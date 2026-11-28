@@ -1,7 +1,8 @@
 //! Surface-safe collision-free 3D linking, overhang shadow residual suppression, and
 //! overhang-cliff chain splitting.
 
-use chip_math::{DVec2, DVec3, point_in_triangle_2d};
+use chip_geom2d::point_in_triangle_2d;
+use chip_math::{DVec2, DVec3};
 use rayon::prelude::*;
 
 use crate::{

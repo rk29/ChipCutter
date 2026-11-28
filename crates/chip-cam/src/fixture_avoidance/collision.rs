@@ -634,7 +634,7 @@ fn evaluate_flat_or_vertical_chord_on_tri(
         // Highest Z among clipped polygon points inside `r_allow` of the chord
         let mut poly_max_z = witness.z;
         for &pt in poly {
-            let dp = chip_math::point_to_segment_dist_2d(DVec2::new(pt.x, pt.y), s0, s1);
+            let dp = chip_geom2d::point_to_segment_dist_2d(DVec2::new(pt.x, pt.y), s0, s1);
             if dp <= r_allow + 1e-6 && pt.z > poly_max_z {
                 poly_max_z = pt.z;
             }
@@ -727,7 +727,7 @@ fn segment_to_convex_poly_xy_dist(s0: DVec2, s1: DVec2, poly: &[DVec3]) -> (f64,
         let b3 = poly[(i + 1) % n];
         let a2 = DVec2::new(a3.x, a3.y);
         let b2 = DVec2::new(b3.x, b3.y);
-        let (d, u_edge) = chip_math::segment_to_segment_dist_2d(s0, s1, a2, b2);
+        let (d, u_edge) = chip_geom2d::segment_to_segment_dist_2d(s0, s1, a2, b2);
         let q = a3.lerp(b3, u_edge);
         if d <= 1e-9 {
             consider_zero(q);

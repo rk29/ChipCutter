@@ -230,4 +230,4 @@ fn try_fit_single_circular_arc(cubic: &CubicBez, tol_mm: f64) -> Option<ArcSegme
     Some(candidate)
 }
 
-pub use chip_math::circumcircle_through_three_points;
+pub use chip_geom2d::circumcircle_through_three_points;

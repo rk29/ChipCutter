@@ -7,7 +7,8 @@
 
 use chip_bvh::{TriMesh3D, clip_triangle_to_z_slab};
 use chip_geom2d::contours_to_region_set;
-use chip_math::{DVec2, DVec3, point_to_segment_dist_sq_2d, trace_binary_grid_contours};
+use chip_geom2d::point_to_segment_dist_sq_2d;
+use chip_math::{DVec2, DVec3, trace_binary_grid_contours};
 use rayon::prelude::*;
 
 use crate::{rest2d::RegionSet2D, surface3d::push_cutter::slice_surface_contours_z};

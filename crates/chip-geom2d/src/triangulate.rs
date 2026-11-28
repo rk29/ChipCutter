@@ -1,6 +1,8 @@
 //! Exact `f64` 2D ear-clipping polygon triangulation (simple polygons and polygons with holes).
 
-use chip_math::{DVec2, point_in_triangle_2d};
+use chip_math::DVec2;
+
+use crate::primitives::point_in_triangle_2d;
 
 #[inline]
 fn cross2d(u: DVec2, v: DVec2) -> f64 {

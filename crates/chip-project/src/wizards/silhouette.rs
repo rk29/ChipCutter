@@ -488,15 +488,15 @@ pub(super) fn extract_swept_clamping_band_silhouette(
 
 #[inline]
 fn point_in_or_near_triangle_2d(p: DVec2, a: DVec2, b: DVec2, c: DVec2, margin_sq: f64) -> bool {
-    if chip_math::point_in_triangle_2d(p, a, b, c) {
+    if chip_geom2d::point_in_triangle_2d(p, a, b, c) {
         return true;
     }
     if margin_sq <= 0.0 {
         return false;
     }
-    chip_math::point_to_segment_dist_sq_2d(p, a, b) <= margin_sq
-        || chip_math::point_to_segment_dist_sq_2d(p, b, c) <= margin_sq
-        || chip_math::point_to_segment_dist_sq_2d(p, c, a) <= margin_sq
+    chip_geom2d::point_to_segment_dist_sq_2d(p, a, b) <= margin_sq
+        || chip_geom2d::point_to_segment_dist_sq_2d(p, b, c) <= margin_sq
+        || chip_geom2d::point_to_segment_dist_sq_2d(p, c, a) <= margin_sq
 }
 
 fn refine_swept_chord<F>(
