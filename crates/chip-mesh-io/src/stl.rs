@@ -1,18 +1,38 @@
 use chip_math::DVec3;
 
-use crate::{
-    kernel::CadError,
-    mesh::{MeshFormat, RawMeshData},
-};
+use crate::{MeshFormat, MeshIoError, RawMeshData};
+
+/// Encodes `tris` as a standard little-endian binary STL byte buffer (`80-byte header + u32 count
+/// + 50 bytes/triangle`) with outward unit facet normals computed from `(v1 - v0) × (v2 - v0)`.
+pub fn encode_binary_stl(header_label: &str, tris: &[[DVec3; 3]]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(84 + tris.len() * 50);
+    let mut header = [0u8; 80];
+    let label_bytes = header_label.as_bytes();
+    let copy_len = label_bytes.len().min(79);
+    header[..copy_len].copy_from_slice(&label_bytes[..copy_len]);
+    out.extend_from_slice(&header);
+    out.extend_from_slice(&(tris.len() as u32).to_le_bytes());
+
+    for &[v0, v1, v2] in tris {
+        let n = (v1 - v0).cross(v2 - v0).normalize_or_zero();
+        for p in [n, v0, v1, v2] {
+            out.extend_from_slice(&(p.x as f32).to_le_bytes());
+            out.extend_from_slice(&(p.y as f32).to_le_bytes());
+            out.extend_from_slice(&(p.z as f32).to_le_bytes());
+        }
+        out.extend_from_slice(&0u16.to_le_bytes());
+    }
+    out
+}
 
 /// Parses a binary or ASCII STL byte buffer into raw triangles.
 ///
 /// Reliably handles binary STLs whose 80-byte header happens to begin with `"solid"` by checking
 /// the exact binary record size (`84 + 50 * tri_count == bytes.len()`) and verifying ASCII syntax
 /// before choosing the ASCII parser.
-pub(crate) fn parse_stl(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, CadError> {
+pub fn parse_stl(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, MeshIoError> {
     if bytes.is_empty() {
-        return Err(CadError::EmptyInput);
+        return Err(MeshIoError::EmptyInput);
     }
 
     let looks_like_exact_binary = if bytes.len() >= 84 {
@@ -40,7 +60,7 @@ pub(crate) fn parse_stl(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, 
     } else if looks_like_ascii {
         parse_ascii_stl(source_name, bytes)
     } else {
-        Err(CadError::MeshParse {
+        Err(MeshIoError::Parse {
             format: "STL",
             detail: format!(
                 "file size ({} bytes) does not match binary STL layout (`84 + 50 * N`) and is not valid ASCII STL",
@@ -75,9 +95,9 @@ fn skip_leading_ascii_ws(bytes: &[u8]) -> &[u8] {
     &bytes[i..]
 }
 
-fn parse_binary_stl(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, CadError> {
+fn parse_binary_stl(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, MeshIoError> {
     if bytes.len() < 84 {
-        return Err(CadError::MeshParse {
+        return Err(MeshIoError::Parse {
             format: "Binary STL",
             detail: "file shorter than 84-byte header".to_string(),
         });
@@ -86,12 +106,12 @@ fn parse_binary_stl(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, CadE
     let expected = tri_count
         .checked_mul(50)
         .and_then(|n| n.checked_add(84))
-        .ok_or_else(|| CadError::MeshParse {
+        .ok_or_else(|| MeshIoError::Parse {
             format: "Binary STL",
             detail: "triangle count overflow".to_string(),
         })?;
     if bytes.len() < expected {
-        return Err(CadError::MeshParse {
+        return Err(MeshIoError::Parse {
             format: "Binary STL",
             detail: format!(
                 "truncated binary STL: expected {expected} bytes for {tri_count} triangles, found {}",
@@ -119,9 +139,9 @@ fn parse_binary_stl(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, CadE
     })
 }
 
-fn read_f32_vec3(slice: &[u8]) -> Result<DVec3, CadError> {
+fn read_f32_vec3(slice: &[u8]) -> Result<DVec3, MeshIoError> {
     if slice.len() < 12 {
-        return Err(CadError::MeshParse {
+        return Err(MeshIoError::Parse {
             format: "Binary STL",
             detail: "unexpected EOF reading vertex coordinates".to_string(),
         });
@@ -130,7 +150,7 @@ fn read_f32_vec3(slice: &[u8]) -> Result<DVec3, CadError> {
     let y = f32::from_le_bytes([slice[4], slice[5], slice[6], slice[7]]) as f64;
     let z = f32::from_le_bytes([slice[8], slice[9], slice[10], slice[11]]) as f64;
     if !x.is_finite() || !y.is_finite() || !z.is_finite() {
-        return Err(CadError::MeshParse {
+        return Err(MeshIoError::Parse {
             format: "Binary STL",
             detail: "non-finite (NaN/Inf) vertex coordinate encountered".to_string(),
         });
@@ -138,8 +158,8 @@ fn read_f32_vec3(slice: &[u8]) -> Result<DVec3, CadError> {
     Ok(DVec3::new(x, y, z))
 }
 
-fn parse_ascii_stl(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, CadError> {
-    let text = std::str::from_utf8(bytes).map_err(|e| CadError::MeshParse {
+fn parse_ascii_stl(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, MeshIoError> {
+    let text = std::str::from_utf8(bytes).map_err(|e| MeshIoError::Parse {
         format: "ASCII STL",
         detail: format!("invalid UTF-8: {e}"),
     })?;
@@ -168,7 +188,7 @@ fn parse_ascii_stl(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, CadEr
             current_loop.clear();
         } else if keyword.eq_ignore_ascii_case("vertex") {
             let (Some(sx), Some(sy), Some(sz)) = (parts.next(), parts.next(), parts.next()) else {
-                return Err(CadError::MeshParse {
+                return Err(MeshIoError::Parse {
                     format: "ASCII STL",
                     detail: format!(
                         "line {}: expected 3 coordinates after `vertex`",
@@ -176,20 +196,20 @@ fn parse_ascii_stl(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, CadEr
                     ),
                 });
             };
-            let x: f64 = sx.parse().map_err(|_| CadError::MeshParse {
+            let x: f64 = sx.parse().map_err(|_| MeshIoError::Parse {
                 format: "ASCII STL",
                 detail: format!("line {}: invalid X float '{sx}'", line_no + 1),
             })?;
-            let y: f64 = sy.parse().map_err(|_| CadError::MeshParse {
+            let y: f64 = sy.parse().map_err(|_| MeshIoError::Parse {
                 format: "ASCII STL",
                 detail: format!("line {}: invalid Y float '{sy}'", line_no + 1),
             })?;
-            let z: f64 = sz.parse().map_err(|_| CadError::MeshParse {
+            let z: f64 = sz.parse().map_err(|_| MeshIoError::Parse {
                 format: "ASCII STL",
                 detail: format!("line {}: invalid Z float '{sz}'", line_no + 1),
             })?;
             if !x.is_finite() || !y.is_finite() || !z.is_finite() {
-                return Err(CadError::MeshParse {
+                return Err(MeshIoError::Parse {
                     format: "ASCII STL",
                     detail: format!("line {}: non-finite vertex coordinate", line_no + 1),
                 });
@@ -208,7 +228,7 @@ fn parse_ascii_stl(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, CadEr
     }
 
     if raw_triangles.is_empty() {
-        return Err(CadError::MeshParse {
+        return Err(MeshIoError::Parse {
             format: "ASCII STL",
             detail: "no valid triangles parsed from ASCII STL".to_string(),
         });
@@ -222,8 +242,6 @@ fn parse_ascii_stl(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, CadEr
         raw_triangles,
     })
 }
-
-pub use chip_math::encode_binary_stl;
 
 fn stem_or_default(source_name: &str, fallback: &str) -> String {
     std::path::Path::new(source_name)

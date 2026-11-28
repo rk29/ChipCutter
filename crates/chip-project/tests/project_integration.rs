@@ -1308,7 +1308,7 @@ sha256 = "abc"
     // 2. Mesh ModelEntry with explicit `unit_override = "inch"` serializes cleanly
     let stl_bytes = sample_sculpted_dome_stl_bytes();
     let obj_bytes = sample_relief_wave_obj_text().into_bytes();
-    let mf_bytes = sample_box_3mf_bytes("inch", None);
+    let mf_bytes = sample_box_3mf_bytes(chip_cad::MeshUnitKind::Inch, None);
 
     let mut proj = ProjectDocument::new("Phase 5 Mesh Bundle");
     proj.models = vec![

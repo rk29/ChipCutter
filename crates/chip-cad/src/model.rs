@@ -273,6 +273,20 @@ pub struct CadDocument {
     pub render_mesh: RenderMesh,
 }
 
+impl From<crate::mesh::MeshUnitKind> for StepUnitKind {
+    fn from(unit: crate::mesh::MeshUnitKind) -> Self {
+        match unit {
+            crate::mesh::MeshUnitKind::Millimeter => Self::Millimeter,
+            crate::mesh::MeshUnitKind::Centimeter => Self::Centimeter,
+            crate::mesh::MeshUnitKind::Meter => Self::Meter,
+            crate::mesh::MeshUnitKind::Inch => Self::Inch,
+            crate::mesh::MeshUnitKind::Foot | crate::mesh::MeshUnitKind::Micron => {
+                Self::CustomScaleToMm(unit.scale_to_mm())
+            }
+        }
+    }
+}
+
 impl CadDocument {
     /// Returns an empty canonical `CadDocument` with zero 3D solid or mesh bodies (used for Pure-2D projects).
     pub fn empty() -> Self {
@@ -297,7 +311,7 @@ impl CadDocument {
     /// Constructs a [`CadDocument`] wrapping a single imported [`TriangleMeshBody`] (`STL`/`OBJ`/`3MF`)
     /// with crease-angle viewport shading (`35°`) and unified `aabb_mm`.
     pub fn from_mesh(source_name: String, mesh: TriangleMeshBody) -> Self {
-        let detected_unit = mesh.applied_unit.to_step_unit_kind();
+        let detected_unit = StepUnitKind::from(mesh.applied_unit);
         let aabb_mm = mesh.aabb_mm;
         let render_mesh = build_render_mesh_for_triangle_mesh(&mesh, 35.0, MESH_FACE_SENTINEL);
         Self {

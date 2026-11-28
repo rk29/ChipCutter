@@ -7,10 +7,7 @@ use std::{
 use chip_math::DVec3;
 use zip::ZipArchive;
 
-use crate::{
-    kernel::CadError,
-    mesh::{MeshFormat, MeshUnitKind, RawMeshData},
-};
+use crate::{MeshFormat, MeshIoError, MeshUnitKind, RawMeshData};
 
 /// Maximum allowed total uncompressed bytes read from a 3MF OPC ZIP archive (`128 MiB`).
 pub const MAX_MESH_UNPACK_BYTES: u64 = 128 * 1024 * 1024;
@@ -38,18 +35,18 @@ impl ThreeMfMat {
         ],
     };
 
-    fn parse(raw: &str) -> Result<Self, CadError> {
+    fn parse(raw: &str) -> Result<Self, MeshIoError> {
         let vals: Vec<f64> = raw
             .split_whitespace()
             .map(|s| {
-                s.parse::<f64>().map_err(|_| CadError::MeshParse {
+                s.parse::<f64>().map_err(|_| MeshIoError::Parse {
                     format: "3MF",
                     detail: format!("invalid float '{s}' in 3MF transform matrix"),
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
         if vals.len() != 12 || vals.iter().any(|v| !v.is_finite()) {
-            return Err(CadError::MeshParse {
+            return Err(MeshIoError::Parse {
                 format: "3MF",
                 detail: format!(
                     "expected 12 finite floats in 3MF transform matrix, found {}",
@@ -124,46 +121,46 @@ struct ThreeMfBuildItem {
 }
 
 /// Parses a 3MF OPC ZIP archive into raw triangles (`f64` in declared 3MF model units).
-pub(crate) fn parse_3mf(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, CadError> {
+pub fn parse_3mf(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, MeshIoError> {
     if bytes.is_empty() {
-        return Err(CadError::EmptyInput);
+        return Err(MeshIoError::EmptyInput);
     }
 
     let cursor = std::io::Cursor::new(bytes);
-    let mut archive = ZipArchive::new(cursor).map_err(|e| CadError::MeshParse {
+    let mut archive = ZipArchive::new(cursor).map_err(|e| MeshIoError::Parse {
         format: "3MF",
         detail: format!("invalid ZIP container: {e}"),
     })?;
 
     // 1. Validate every entry path against zip-slip / symlinks and total unpack size ceiling.
     if archive.len() > MAX_3MF_ARCHIVE_ENTRIES {
-        return Err(CadError::ArchiveTooLarge {
+        return Err(MeshIoError::ArchiveTooLarge {
             limit_bytes: MAX_MESH_UNPACK_BYTES,
         });
     }
     let mut entry_names: Vec<String> = Vec::with_capacity(archive.len());
     let mut total_uncompressed: u64 = 0;
     for idx in 0..archive.len() {
-        let entry = archive.by_index(idx).map_err(|e| CadError::MeshParse {
+        let entry = archive.by_index(idx).map_err(|e| MeshIoError::Parse {
             format: "3MF",
             detail: format!("failed to inspect archive entry #{idx}: {e}"),
         })?;
         let raw_name = entry
             .name()
-            .map_err(|e| CadError::MeshParse {
+            .map_err(|e| MeshIoError::Parse {
                 format: "3MF",
                 detail: format!("non-UTF-8 entry path in 3MF archive: {e}"),
             })?
             .into_owned();
         if entry.is_symlink() {
-            return Err(CadError::UnsafeArchivePath {
+            return Err(MeshIoError::UnsafeArchivePath {
                 entry_path: raw_name,
             });
         }
         validate_safe_archive_path(&raw_name)?;
         total_uncompressed = total_uncompressed.saturating_add(entry.size());
         if total_uncompressed > MAX_MESH_UNPACK_BYTES {
-            return Err(CadError::ArchiveTooLarge {
+            return Err(MeshIoError::ArchiveTooLarge {
                 limit_bytes: MAX_MESH_UNPACK_BYTES,
             });
         }
@@ -201,7 +198,7 @@ pub(crate) fn parse_3mf(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, 
                 .find(|n| n.to_ascii_lowercase().ends_with(".model"))
                 .cloned()
         })
-        .ok_or_else(|| CadError::MeshParse {
+        .ok_or_else(|| MeshIoError::Parse {
             format: "3MF",
             detail: "3MF archive does not contain a `.model` XML payload".to_string(),
         })?;
@@ -211,9 +208,9 @@ pub(crate) fn parse_3mf(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, 
     parse_3mf_model_xml(source_name, &model_xml)
 }
 
-fn validate_safe_archive_path(raw: &str) -> Result<(), CadError> {
+fn validate_safe_archive_path(raw: &str) -> Result<(), MeshIoError> {
     if raw.contains('\\') || raw.starts_with('/') || raw.trim().is_empty() {
-        return Err(CadError::UnsafeArchivePath {
+        return Err(MeshIoError::UnsafeArchivePath {
             entry_path: raw.to_string(),
         });
     }
@@ -222,7 +219,7 @@ fn validate_safe_archive_path(raw: &str) -> Result<(), CadError> {
             Component::Normal(seg) => {
                 let s = seg.to_string_lossy();
                 if s.is_empty() || s == "." || s == ".." {
-                    return Err(CadError::UnsafeArchivePath {
+                    return Err(MeshIoError::UnsafeArchivePath {
                         entry_path: raw.to_string(),
                     });
                 }
@@ -231,7 +228,7 @@ fn validate_safe_archive_path(raw: &str) -> Result<(), CadError> {
             | Component::ParentDir
             | Component::RootDir
             | Component::Prefix(_) => {
-                return Err(CadError::UnsafeArchivePath {
+                return Err(MeshIoError::UnsafeArchivePath {
                     entry_path: raw.to_string(),
                 });
             }
@@ -244,10 +241,10 @@ fn read_archive_entry_utf8(
     archive: &mut ZipArchive<std::io::Cursor<&[u8]>>,
     entry_name: &str,
     actual_bytes_read: &mut u64,
-) -> Result<String, CadError> {
+) -> Result<String, MeshIoError> {
     let mut entry = archive
         .by_name(entry_name)
-        .map_err(|e| CadError::MeshParse {
+        .map_err(|e| MeshIoError::Parse {
             format: "3MF",
             detail: format!("failed to open archive entry '{entry_name}': {e}"),
         })?;
@@ -257,14 +254,14 @@ fn read_archive_entry_utf8(
         .by_ref()
         .take(remaining.saturating_add(1))
         .read_to_end(&mut buf)
-        .map_err(CadError::Io)?;
+        .map_err(MeshIoError::Io)?;
     if buf.len() as u64 > remaining {
-        return Err(CadError::ArchiveTooLarge {
+        return Err(MeshIoError::ArchiveTooLarge {
             limit_bytes: MAX_MESH_UNPACK_BYTES,
         });
     }
     *actual_bytes_read = actual_bytes_read.saturating_add(buf.len() as u64);
-    String::from_utf8(buf).map_err(|e| CadError::MeshParse {
+    String::from_utf8(buf).map_err(|e| MeshIoError::Parse {
         format: "3MF",
         detail: format!("entry '{entry_name}' is not valid UTF-8 XML: {e}"),
     })
@@ -285,7 +282,7 @@ fn extract_3dmodel_target_from_rels(xml: &str) -> Option<String> {
     None
 }
 
-fn parse_3mf_model_xml(source_name: &str, xml: &str) -> Result<RawMeshData, CadError> {
+fn parse_3mf_model_xml(source_name: &str, xml: &str) -> Result<RawMeshData, MeshIoError> {
     // 3MF spec default unit when `<model unit="...">` is omitted is `millimeter`.
     let mut detected_unit = MeshUnitKind::Millimeter;
     let mut objects: HashMap<u32, ThreeMfObject> = HashMap::new();
@@ -309,11 +306,11 @@ fn parse_3mf_model_xml(source_name: &str, xml: &str) -> Result<RawMeshData, CadE
                 detected_unit = u;
             }
         } else if name.eq_ignore_ascii_case("object") {
-            let id_str = tag.attr("id").ok_or_else(|| CadError::MeshParse {
+            let id_str = tag.attr("id").ok_or_else(|| MeshIoError::Parse {
                 format: "3MF",
                 detail: "<object> missing required `id` attribute".to_string(),
             })?;
-            let id: u32 = id_str.parse().map_err(|_| CadError::MeshParse {
+            let id: u32 = id_str.parse().map_err(|_| MeshIoError::Parse {
                 format: "3MF",
                 detail: format!("invalid <object id='{id_str}'>"),
             })?;
@@ -353,11 +350,11 @@ fn parse_3mf_model_xml(source_name: &str, xml: &str) -> Result<RawMeshData, CadE
             if let Some(oid) = current_obj_id
                 && let Some(obj) = objects.get_mut(&oid)
             {
-                let ref_id_str = tag.attr("objectid").ok_or_else(|| CadError::MeshParse {
+                let ref_id_str = tag.attr("objectid").ok_or_else(|| MeshIoError::Parse {
                     format: "3MF",
                     detail: "<component> missing required `objectid` attribute".to_string(),
                 })?;
-                let ref_id: u32 = ref_id_str.parse().map_err(|_| CadError::MeshParse {
+                let ref_id: u32 = ref_id_str.parse().map_err(|_| MeshIoError::Parse {
                     format: "3MF",
                     detail: format!("invalid <component objectid='{ref_id_str}'>"),
                 })?;
@@ -373,7 +370,7 @@ fn parse_3mf_model_xml(source_name: &str, xml: &str) -> Result<RawMeshData, CadE
         } else if name.eq_ignore_ascii_case("item")
             && let Some(ref_id_str) = tag.attr("objectid")
         {
-            let ref_id: u32 = ref_id_str.parse().map_err(|_| CadError::MeshParse {
+            let ref_id: u32 = ref_id_str.parse().map_err(|_| MeshIoError::Parse {
                 format: "3MF",
                 detail: format!("invalid <item objectid='{ref_id_str}'>"),
             })?;
@@ -419,7 +416,7 @@ fn parse_3mf_model_xml(source_name: &str, xml: &str) -> Result<RawMeshData, CadE
     }
 
     if raw_triangles.is_empty() {
-        return Err(CadError::MeshParse {
+        return Err(MeshIoError::Parse {
             format: "3MF",
             detail: "3MF model contains zero triangles".to_string(),
         });
@@ -448,22 +445,22 @@ fn emit_object_triangles(
     objects: &HashMap<u32, ThreeMfObject>,
     out: &mut Vec<[DVec3; 3]>,
     depth: usize,
-) -> Result<(), CadError> {
+) -> Result<(), MeshIoError> {
     if depth > MAX_COMPONENT_RECURSION_DEPTH {
-        return Err(CadError::MeshParse {
+        return Err(MeshIoError::Parse {
             format: "3MF",
             detail: "cyclic or excessively deep 3MF <component> hierarchy".to_string(),
         });
     }
     let Some(obj) = objects.get(&object_id) else {
-        return Err(CadError::MeshParse {
+        return Err(MeshIoError::Parse {
             format: "3MF",
             detail: format!("referenced objectid='{object_id}' not found in <resources>"),
         });
     };
 
     if out.len().saturating_add(obj.triangles.len()) > MAX_3MF_TRIANGLES {
-        return Err(CadError::MeshParse {
+        return Err(MeshIoError::Parse {
             format: "3MF",
             detail: format!(
                 "instantiated 3MF triangle count exceeds maximum allowed limit ({MAX_3MF_TRIANGLES})"
@@ -478,7 +475,7 @@ fn emit_object_triangles(
             obj.vertices.get(i1),
             obj.vertices.get(i2),
         ) else {
-            return Err(CadError::MeshParse {
+            return Err(MeshIoError::Parse {
                 format: "3MF",
                 detail: format!(
                     "triangle vertex index [{i0}, {i1}, {i2}] out of bounds ({} vertices) in object {object_id}",
@@ -503,15 +500,15 @@ fn emit_object_triangles(
     Ok(())
 }
 
-fn parse_xml_f64(tag: &XmlTag, attr_name: &str) -> Result<f64, CadError> {
-    let raw = tag.attr(attr_name).ok_or_else(|| CadError::MeshParse {
+fn parse_xml_f64(tag: &XmlTag, attr_name: &str) -> Result<f64, MeshIoError> {
+    let raw = tag.attr(attr_name).ok_or_else(|| MeshIoError::Parse {
         format: "3MF",
         detail: format!(
             "<{}> missing required attribute `{attr_name}`",
             tag.local_name
         ),
     })?;
-    let val: f64 = raw.parse().map_err(|_| CadError::MeshParse {
+    let val: f64 = raw.parse().map_err(|_| MeshIoError::Parse {
         format: "3MF",
         detail: format!(
             "invalid float `{attr_name}='{raw}'` in <{}>",
@@ -519,7 +516,7 @@ fn parse_xml_f64(tag: &XmlTag, attr_name: &str) -> Result<f64, CadError> {
         ),
     })?;
     if !val.is_finite() {
-        return Err(CadError::MeshParse {
+        return Err(MeshIoError::Parse {
             format: "3MF",
             detail: format!("non-finite float `{attr_name}='{raw}'`"),
         });
@@ -527,15 +524,15 @@ fn parse_xml_f64(tag: &XmlTag, attr_name: &str) -> Result<f64, CadError> {
     Ok(val)
 }
 
-fn parse_xml_usize(tag: &XmlTag, attr_name: &str) -> Result<usize, CadError> {
-    let raw = tag.attr(attr_name).ok_or_else(|| CadError::MeshParse {
+fn parse_xml_usize(tag: &XmlTag, attr_name: &str) -> Result<usize, MeshIoError> {
+    let raw = tag.attr(attr_name).ok_or_else(|| MeshIoError::Parse {
         format: "3MF",
         detail: format!(
             "<{}> missing required attribute `{attr_name}`",
             tag.local_name
         ),
     })?;
-    raw.parse().map_err(|_| CadError::MeshParse {
+    raw.parse().map_err(|_| MeshIoError::Parse {
         format: "3MF",
         detail: format!(
             "invalid integer `{attr_name}='{raw}'` in <{}>",

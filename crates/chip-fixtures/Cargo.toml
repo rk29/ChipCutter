@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 chip-math.workspace = true
+chip-mesh-io.workspace = true
 dxf.workspace = true
 monstertruck-io.workspace = true
 monstertruck-modeling.workspace = true

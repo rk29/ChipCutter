@@ -13,24 +13,25 @@
 
 ---
 
-## Cargo Workspace Layout (17 Crates)
+## Cargo Workspace Layout (18 Crates)
 ```text
 ChipCutter/
-├── Cargo.toml                  # Workspace root, lints, & shared dependency versions (17 crates, Rust 2024)
+├── Cargo.toml                  # Workspace root, lints, & shared dependency versions (18 crates, Rust 2024)
 ├── deny.toml                   # License, wildcard, & advisory enforcement
 ├── specs/                      # Living design specifications
 ├── plans/                      # Sequential milestone implementation plans (`<nn>-milestone-<nn>-plan.md`)
 ├── posts/                      # 6 built-in TOML post-processor profiles (grbl, grbl_rotary_wrap, grblhal_atc, grblhal_4axis, linuxcnc, linuxcnc_4axis)
 ├── machines/                   # 7 built-in TOML machine definitions (generic, milo-1.5, milo-2.0, voron-cascade, carvera, carvera-air, carvera-z1)
 └── crates/
-    ├── chip-math/              # Canonical f64 mm units, tolerances, RigidFrame3, 2D/3D geometry, binary grid contours, STL encoding, cycle-time formatting, expression parser
+    ├── chip-math/              # Canonical f64 mm units, tolerances, RigidFrame3, 2D/3D geometry, binary grid contours, cycle-time formatting, expression parser
+    ├── chip-mesh-io/           # UI-agnostic triangle mesh codecs: binary/ASCII STL parse & binary STL encode, Wavefront OBJ, zip-slip-hardened 3MF OPC archives
     ├── chip-bvh/               # Pure flat-array binary SAH BVH (FlatBvhNode/GpuTriangle Pod), TriMesh3D, Z-slab clipping, SegmentBvh spatial queries
     ├── chip-geom2d/            # Pure exact 2D arc-polyline offsetting, RegionSet2D booleans/sweeps/nesting, Voronoi medial axis, triangulation, marching squares, convex hull, RDP
     ├── chip-tools/             # 10 CutterGeometry variants, AnalyticCutterEnvelope, ToolAssemblyEnvelope, thread tables, SFM/chipload presets, workpiece materials, optional `user-config` PresetStore & `fusion-import`
     ├── chip-machines/          # MachineDefinition, kinematics/spindle/travel/rotary specs, 7 built-in machines, OS user machine preset storage
     ├── chip-cl/                # Typed Cutter Location IR (ClEvent, GeneratedToolpath, ToolpathBuilder, WorkOffsetSlot, RotaryUnwindMode) — zero CAD/CAM dependency
     ├── chip-fixtures/          # Synthetic STEP/STL/OBJ/3MF/DXF/SVG sample & test geometry generators (`monstertruck-modeling` isolated here)
-    ├── chip-cad/               # CadKernel trait, `monstertruck` STEP + periodic-seam loader, STL/OBJ/3MF loaders, unified model loader, ModelTransform, B-Rep topology & measurement, BVH picking, rematch
+    ├── chip-cad/               # CadKernel trait, `monstertruck` STEP + periodic-seam loader, mesh welding & topology (`chip-mesh-io`), unified model loader, ModelTransform, B-Rep topology & measurement, BVH picking, rematch
     ├── chip-sketch/            # 2D Sketch Layers, parametric shapes, DXF/SVG importers, gap-healing, TrueType (`skrifa`) & Hershey text, snapping
     ├── chip-stock/             # Pure volumetric stock kernels (HeightfieldStock, TriDexelStock + rigid transfer, CylindricalStock), GPU BVH/metrics/compute sweeps & raw buffer snapshots, SimStockBackend
     ├── chip-cam/               # Setups, WCS, 18 strategies (2.5D, 3D Surface, Undercut/Deburr, ThreadMill, 4-Axis Rotary), boundary preview, 3D workholding & fixture avoidance, cutting physics & machinability advisor, reach analysis, strategy validation, feed optimization
@@ -85,9 +86,10 @@ flowchart TB
         MACHINES["chip-machines\n7 Built-In Machines · User Storage"]
     end
 
-    subgraph L1["Layer 1 — Spatial, 2D Kernel, Tooling Primitives, & Raw Fixtures"]
+    subgraph L1["Layer 1 — Spatial, 2D Kernel, Mesh Codecs, Tooling Primitives, & Raw Fixtures"]
         BVH["chip-bvh\nFlat SAH BVH · TriMesh3D"]
         GEOM2D["chip-geom2d\nExact 2D Offsets · Booleans · Triangulation"]
+        MESHIO["chip-mesh-io\nSTL · OBJ · 3MF Codecs"]
         TOOLS["chip-tools\nCutters · Envelopes · Threads · Materials"]
         FIXTURES["chip-fixtures\nSynthetic STEP / Mesh / Vector Generators"]
     end
@@ -124,15 +126,18 @@ flowchart TB
     CAM --> MACHINES
 
     CAD --> BVH
+    CAD --> MESHIO
     SKETCH --> GEOM2D
     STOCK --> BVH
     STOCK --> TOOLS
     CL --> TOOLS
     MACHINES --> TOOLS
+    FIXTURES --> MESHIO
     FIXTURES --> MATH
 
     BVH --> MATH
     GEOM2D --> MATH
+    MESHIO --> MATH
     TOOLS --> MATH
 ```
 > **Dependency Rule:** Components may only depend on components in **strictly lower layers** (never on peers in the same layer or components in higher layers). Arrows above indicate the primary layer progression; higher layers may also import types directly from any lower layer (for example, `chip-cam` and `chip-gui` also depend directly on `chip-math` and `chip-tools`). `chip-post` depends only on `chip-cl`, `chip-tools`, and `chip-math` (zero `chip-cam` or CAD dependency); `chip-cam` uses `chip-sim` strictly as a `[dev-dependency]` for verification tests, and core crates use `chip-fixtures` strictly as a `[dev-dependency]` (no runtime cycles).

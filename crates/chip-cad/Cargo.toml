@@ -10,9 +10,9 @@ workspace = true
 [dependencies]
 chip-math.workspace = true
 chip-bvh.workspace = true
+chip-mesh-io.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-zip.workspace = true
 monstertruck-io.workspace = true
 monstertruck-meshing.workspace = true
 monstertruck-topology.workspace = true

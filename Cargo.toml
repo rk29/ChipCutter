@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/chip-math",
+    "crates/chip-mesh-io",
     "crates/chip-fixtures",
     "crates/chip-bvh",
     "crates/chip-geom2d",
@@ -41,6 +42,7 @@ expect_used = "deny"
 
 [workspace.dependencies]
 chip-math = { version = "0.27.1", path = "crates/chip-math" }
+chip-mesh-io = { version = "0.27.1", path = "crates/chip-mesh-io" }
 chip-fixtures = { version = "0.27.1", path = "crates/chip-fixtures" }
 chip-bvh = { version = "0.27.1", path = "crates/chip-bvh" }
 chip-geom2d = { version = "0.27.1", path = "crates/chip-geom2d" }

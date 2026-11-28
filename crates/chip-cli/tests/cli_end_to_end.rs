@@ -691,7 +691,11 @@ fn cli_inspect_import_mesh_validate_and_bundle_roundtrip_for_stl_obj_3mf() {
 
     std::fs::write(&stl_path, sample_sculpted_dome_stl_bytes()).unwrap();
     std::fs::write(&obj_path, sample_relief_wave_obj_text()).unwrap();
-    std::fs::write(&mf_path, sample_box_3mf_bytes("inch", None)).unwrap();
+    std::fs::write(
+        &mf_path,
+        sample_box_3mf_bytes(chip_cad::MeshUnitKind::Inch, None),
+    )
+    .unwrap();
 
     // 1. Inspect STL, OBJ, and 3MF
     for (p, expected_fmt) in [

@@ -700,12 +700,12 @@ dependencies = [
  "chip-bvh",
  "chip-fixtures",
  "chip-math",
+ "chip-mesh-io",
  "monstertruck-io",
  "monstertruck-meshing",
  "monstertruck-topology",
  "serde",
  "thiserror 2.0.21",
- "zip",
 ]
 
 [[package]]
@@ -776,6 +776,7 @@ name = "chip-fixtures"
 version = "0.27.1"
 dependencies = [
  "chip-math",
+ "chip-mesh-io",
  "dxf",
  "monstertruck-io",
  "monstertruck-modeling",
@@ -850,6 +851,16 @@ dependencies = [
  "glam",
  "serde",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "chip-mesh-io"
+version = "0.27.1"
+dependencies = [
+ "chip-math",
+ "serde",
+ "thiserror 2.0.21",
+ "zip",
 ]
 
 [[package]]

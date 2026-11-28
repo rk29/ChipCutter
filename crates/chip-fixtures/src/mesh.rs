@@ -1,6 +1,7 @@
 use std::{f64::consts::PI, io::Write as _};
 
-use chip_math::{DVec3, encode_binary_stl};
+use chip_math::DVec3;
+use chip_mesh_io::{MeshUnitKind, encode_binary_stl};
 use zip::{CompressionMethod, DateTime, System, ZipWriter, write::SimpleFileOptions};
 
 /// Generates a deterministic, 100% watertight binary STL of a **Sculpted Hemispherical Dome**
@@ -208,7 +209,8 @@ pub fn sample_relief_wave_obj_text() -> String {
 
 /// Generates a minimal, valid, watertight 3MF OPC ZIP archive containing a `2 × 1 × 0.5` box
 /// tagged with `unit` and optional 12-float 3×4 `<item transform="...">` string.
-pub fn sample_box_3mf_bytes(unit_attr: &str, transform_str: Option<&str>) -> Vec<u8> {
+pub fn sample_box_3mf_bytes(unit: MeshUnitKind, transform_str: Option<&str>) -> Vec<u8> {
+    let unit_attr = unit.threemf_attr_name();
     let transform_attr = match transform_str {
         Some(t) => format!(r#" transform="{t}""#),
         None => String::new(),
@@ -981,29 +983,58 @@ pub fn sample_two_sided_vise_part_stl_bytes() -> Vec<u8> {
         [bx0, by1, bz1],
     );
 
-    let mut bytes = Vec::with_capacity(84 + tris.len() * 50);
-    let mut header = [0u8; 80];
-    let title = b"ChipCutter Two-Sided Vise Bracket (64x50x16mm)";
-    header[..title.len()].copy_from_slice(title);
-    bytes.extend_from_slice(&header);
-    bytes.extend_from_slice(&(tris.len() as u32).to_le_bytes());
+    let d_tris: Vec<[DVec3; 3]> = tris
+        .into_iter()
+        .map(|(v0, v1, v2)| {
+            [
+                DVec3::new(f64::from(v0[0]), f64::from(v0[1]), f64::from(v0[2])),
+                DVec3::new(f64::from(v1[0]), f64::from(v1[1]), f64::from(v1[2])),
+                DVec3::new(f64::from(v2[0]), f64::from(v2[1]), f64::from(v2[2])),
+            ]
+        })
+        .collect();
+    encode_binary_stl("ChipCutter Two-Sided Vise Bracket (64x50x16mm)", &d_tris)
+}
 
-    for (v0, v1, v2) in tris {
-        let e1 = [v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]];
-        let e2 = [v2[0] - v0[0], v2[1] - v0[1], v2[2] - v0[2]];
-        let nx = e1[1] * e2[2] - e1[2] * e2[1];
-        let ny = e1[2] * e2[0] - e1[0] * e2[2];
-        let nz = e1[0] * e2[1] - e1[1] * e2[0];
-        let len = (nx * nx + ny * ny + nz * nz).sqrt().max(1e-12);
-        for c in [nx / len, ny / len, nz / len] {
-            bytes.extend_from_slice(&c.to_le_bytes());
-        }
-        for v in [v0, v1, v2] {
-            for c in v {
-                bytes.extend_from_slice(&c.to_le_bytes());
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sample_3mf_generators_pin_cross_platform_zip_metadata() {
+        for (label, bytes) in [
+            (
+                "sample_box_3mf_bytes",
+                sample_box_3mf_bytes(MeshUnitKind::Millimeter, None),
+            ),
+            (
+                "sample_sculpted_mount_3mf_bytes",
+                sample_sculpted_mount_3mf_bytes(),
+            ),
+        ] {
+            let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&bytes))
+                .unwrap_or_else(|e| panic!("open {label} as ZIP: {e}"));
+            assert!(archive.len() >= 3, "{label} should contain 3MF OPC entries");
+            for idx in 0..archive.len() {
+                let entry = archive.by_index(idx).unwrap();
+                let name = entry.name().unwrap().into_owned();
+                assert_eq!(
+                    entry.system(),
+                    zip::System::Unix,
+                    "{label} entry '{name}' must pin System::Unix for cross-platform byte determinism"
+                );
+                assert_eq!(
+                    entry.external_attributes(),
+                    0o100644 << 16,
+                    "{label} entry '{name}' must pin 0o100644 permissions"
+                );
+                assert_eq!(
+                    entry.last_modified(),
+                    Some(zip::DateTime::default()),
+                    "{label} entry '{name}' must pin DOS epoch timestamp"
+                );
             }
         }
-        bytes.extend_from_slice(&0u16.to_le_bytes());
     }
-    bytes
 }

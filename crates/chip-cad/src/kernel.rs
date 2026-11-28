@@ -32,6 +32,27 @@ pub enum CadError {
     Io(#[from] std::io::Error),
 }
 
+impl From<chip_mesh_io::MeshIoError> for CadError {
+    fn from(err: chip_mesh_io::MeshIoError) -> Self {
+        match err {
+            chip_mesh_io::MeshIoError::EmptyInput => Self::EmptyInput,
+            chip_mesh_io::MeshIoError::Parse { format, detail } => {
+                Self::MeshParse { format, detail }
+            }
+            chip_mesh_io::MeshIoError::UnsupportedFormat { extension } => {
+                Self::UnsupportedMeshFormat { extension }
+            }
+            chip_mesh_io::MeshIoError::UnsafeArchivePath { entry_path } => {
+                Self::UnsafeArchivePath { entry_path }
+            }
+            chip_mesh_io::MeshIoError::ArchiveTooLarge { limit_bytes } => {
+                Self::ArchiveTooLarge { limit_bytes }
+            }
+            chip_mesh_io::MeshIoError::Io(e) => Self::Io(e),
+        }
+    }
+}
+
 /// Abstract CAD / B-Rep kernel boundary (`chip-cad`).
 ///
 /// Downstream crates (`chip-cam`, `chip-cli`, `chip-gui`) depend solely on this trait and

@@ -1,19 +1,16 @@
 use chip_math::DVec3;
 
-use crate::{
-    kernel::CadError,
-    mesh::{MeshFormat, MeshUnitKind, RawMeshData},
-};
+use crate::{MeshFormat, MeshIoError, MeshUnitKind, RawMeshData};
 
 /// Parses a Wavefront `.obj` mesh into raw triangles (`f64` in source file units).
 ///
 /// Supports `v`, `f` (`v`, `v/vt`, `v//vn`, `v/vt/vn`, negative relative indices), fan triangulation
 /// for quads & n-gons, `o`/`g` object naming, and optional `# units: <mm|in|cm|m>` metadata comments.
-pub(crate) fn parse_obj(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, CadError> {
+pub fn parse_obj(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, MeshIoError> {
     if bytes.is_empty() {
-        return Err(CadError::EmptyInput);
+        return Err(MeshIoError::EmptyInput);
     }
-    let text = std::str::from_utf8(bytes).map_err(|e| CadError::MeshParse {
+    let text = std::str::from_utf8(bytes).map_err(|e| MeshIoError::Parse {
         format: "OBJ",
         detail: format!("invalid UTF-8: {e}"),
     })?;
@@ -54,25 +51,25 @@ pub(crate) fn parse_obj(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, 
             "v" => {
                 let (Some(sx), Some(sy), Some(sz)) = (parts.next(), parts.next(), parts.next())
                 else {
-                    return Err(CadError::MeshParse {
+                    return Err(MeshIoError::Parse {
                         format: "OBJ",
                         detail: format!("line {}: expected 3 coordinates after `v`", line_no + 1),
                     });
                 };
-                let x: f64 = sx.parse().map_err(|_| CadError::MeshParse {
+                let x: f64 = sx.parse().map_err(|_| MeshIoError::Parse {
                     format: "OBJ",
                     detail: format!("line {}: invalid vertex X '{sx}'", line_no + 1),
                 })?;
-                let y: f64 = sy.parse().map_err(|_| CadError::MeshParse {
+                let y: f64 = sy.parse().map_err(|_| MeshIoError::Parse {
                     format: "OBJ",
                     detail: format!("line {}: invalid vertex Y '{sy}'", line_no + 1),
                 })?;
-                let z: f64 = sz.parse().map_err(|_| CadError::MeshParse {
+                let z: f64 = sz.parse().map_err(|_| MeshIoError::Parse {
                     format: "OBJ",
                     detail: format!("line {}: invalid vertex Z '{sz}'", line_no + 1),
                 })?;
                 if !x.is_finite() || !y.is_finite() || !z.is_finite() {
-                    return Err(CadError::MeshParse {
+                    return Err(MeshIoError::Parse {
                         format: "OBJ",
                         detail: format!("line {}: non-finite vertex coordinate", line_no + 1),
                     });
@@ -83,7 +80,7 @@ pub(crate) fn parse_obj(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, 
                 face_verts.clear();
                 for token in parts {
                     let v_tok = token.split('/').next().unwrap_or_default();
-                    let raw_idx: i64 = v_tok.parse().map_err(|_| CadError::MeshParse {
+                    let raw_idx: i64 = v_tok.parse().map_err(|_| MeshIoError::Parse {
                         format: "OBJ",
                         detail: format!(
                             "line {}: invalid face vertex index '{token}'",
@@ -91,7 +88,7 @@ pub(crate) fn parse_obj(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, 
                         ),
                     })?;
                     let resolved = resolve_obj_index(raw_idx, positions.len()).ok_or_else(|| {
-                        CadError::MeshParse {
+                        MeshIoError::Parse {
                             format: "OBJ",
                             detail: format!(
                                 "line {}: face vertex index {raw_idx} out of range (have {} vertices)",
@@ -122,7 +119,7 @@ pub(crate) fn parse_obj(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, 
     }
 
     if raw_triangles.is_empty() {
-        return Err(CadError::MeshParse {
+        return Err(MeshIoError::Parse {
             format: "OBJ",
             detail: "no valid triangular faces found in OBJ file".to_string(),
         });

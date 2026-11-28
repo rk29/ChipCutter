@@ -39,7 +39,7 @@
 ## 2. Non-Negotiable Architectural Invariants
 
 1. **UI-Agnostic Core Crates:**
-   `chip-math`, `chip-bvh`, `chip-geom2d`, `chip-tools`, `chip-machines`, `chip-cl`, `chip-fixtures`, `chip-cad`, `chip-sketch`, `chip-stock`, `chip-cam`, `chip-sim`, `chip-post`, `chip-project`, and `chip-demos` must **never** depend on `egui`, `eframe`, `egui_tiles`, or `wgpu` (except optional headless GPU compute behind `chip-stock`'s `gpu-compute` feature flag). Every core capability must work identically from `chip-cli` and `chip-gui`.
+   `chip-math`, `chip-mesh-io`, `chip-bvh`, `chip-geom2d`, `chip-tools`, `chip-machines`, `chip-cl`, `chip-fixtures`, `chip-cad`, `chip-sketch`, `chip-stock`, `chip-cam`, `chip-sim`, `chip-post`, `chip-project`, and `chip-demos` must **never** depend on `egui`, `eframe`, `egui_tiles`, or `wgpu` (except optional headless GPU compute behind `chip-stock`'s `gpu-compute` feature flag). Every core capability must work identically from `chip-cli` and `chip-gui`.
 2. **Canonical `f64` Millimeter Kernel:**
    Store and compute all internal coordinates, radii, tolerances, and linear feedrates (`mm/min`) in `f64` millimeters. Convert units (`in`, `ipm`, `sfm`, SVG `DPI`) **only** at UI display/expression boundaries, DXF/SVG import boundaries, and inside `chip-post` when emitting `G20` vs `G21`.
 3. **Exact Geometry for Toolpaths (Never Viewport Meshes):**
