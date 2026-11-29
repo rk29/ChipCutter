@@ -141,11 +141,16 @@ const _: () = assert!(TRIDEXEL_PACKED_QUAD_BYTES == 32);
 /// WebGPU default `max_storage_buffer_binding_size`).
 pub const MAX_TRIDEXEL_EMIT_QUADS: u32 = 4_000_000;
 
-/// Computes the exact inline quad capacity for `total_rays` clamped to both
+/// Computes the exact inline + GPU-overflow quad capacity for `total_rays` clamped to both
 /// [`MAX_TRIDEXEL_EMIT_QUADS`] and the active device's `max_storage_buffer_binding_size`.
-pub(crate) fn compute_tridexel_max_quads(device: &wgpu::Device, total_rays: usize) -> u32 {
+pub(crate) fn compute_tridexel_max_quads(
+    device: &wgpu::Device,
+    total_rays: usize,
+    extra_ov_spans: usize,
+) -> u32 {
     let worst_case_quads = (total_rays as u64)
         .saturating_mul(INLINE_DEXEL_SLOTS as u64)
+        .saturating_add(extra_ov_spans as u64)
         .saturating_mul(2);
     let device_quad_cap =
         device.limits().max_storage_buffer_binding_size / (TRIDEXEL_PACKED_QUAD_BYTES as u64);
@@ -192,7 +197,7 @@ fn build_tridexel_emit_pipeline(device: &wgpu::Device) -> TriDexelEmitResources 
         source: wgpu::ShaderSource::Wgsl(include_str!("tridexel_emit.wgsl").into()),
     });
 
-    // 1 uniform + 6 storage buffers (strictly within WebGPU default limit of 8 storage buffers/stage)
+    // 1 uniform + 8 storage buffers (strictly within WebGPU default limit of 8 storage buffers/stage)
     let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("chip_td_emit_bgl"),
         entries: &[
@@ -203,6 +208,8 @@ fn build_tridexel_emit_pipeline(device: &wgpu::Device) -> TriDexelEmitResources 
             storage_entry(4, true),  // t_counts (ro)
             storage_entry(5, false), // out_quads (rw)
             storage_entry(6, false), // draw_args (rw atomic)
+            storage_entry(7, true),  // ov_offsets (ro)
+            storage_entry(8, true),  // ov_spans (ro)
         ],
     });
 
@@ -262,7 +269,7 @@ pub(crate) struct TriDexelEmitUniforms {
     pub dims_and_total: [u32; 4],
     /// `[ray_off_x, ray_off_y, ray_off_z, has_target]`
     pub plane_offsets_and_target: [u32; 4],
-    /// `[color_mode_id, max_quads, mesh_skinning (0/1), 0]`
+    /// `[color_mode_id, max_quads, mesh_skinning (0/1), ov_flags (bit0=m, bit1=t)]`
     pub mode_and_cap: [u32; 4],
     /// `[origin_x, origin_y, origin_z, tolerance_mm]`
     pub origin_and_tol: [f32; 4],
@@ -284,6 +291,7 @@ impl TriDexelEmitUniforms {
         total_rays: u32,
         has_target: bool,
         max_quads: u32,
+        ov_flags: u32,
         options: SimMeshOptions,
     ) -> Self {
         let (mode_id, tol_mm, max_scale_mm) = match options.color_mode {
@@ -306,7 +314,12 @@ impl TriDexelEmitUniforms {
                 plane_ray_offsets[2],
                 u32::from(has_target),
             ],
-            mode_and_cap: [mode_id, max_quads, u32::from(options.mesh_skinning), 0],
+            mode_and_cap: [
+                mode_id,
+                max_quads,
+                u32::from(options.mesh_skinning),
+                ov_flags,
+            ],
             origin_and_tol: [origin_wcs[0], origin_wcs[1], origin_wcs[2], tol_mm],
             pitch_and_scale: [pitch_mm[0], pitch_mm[1], pitch_mm[2], max_scale_mm],
             raw_top_color: RAW_STOCK_TOP_COLOR,
@@ -329,11 +342,12 @@ pub struct GpuTriDexelRenderData {
     pub plane_ray_offsets: [u32; 3],
     pub total_rays: u32,
     pub has_target: bool,
+    pub ov_flags: u32,
     pub quad_buf: Arc<wgpu::Buffer>,
     pub indirect_args_buf: Arc<wgpu::Buffer>,
     pub max_quads: u32,
     pub max_vertices: u32,
-    /// Optional tiny CPU supplement mesh ONLY for rare rays exceeding `K = 4` inline spans.
+    /// Optional fallback CPU supplement mesh ONLY when a ray exceeds 256 spans (normally `None`).
     overflow_data: Option<Arc<TriDexelOverflowData>>,
     pub overflow_mesh: Option<Arc<SimStockMesh>>,
     /// Immutable snapshot buffers kept alive for `emit_bind_group` instant recoloring.
@@ -341,6 +355,8 @@ pub struct GpuTriDexelRenderData {
     _m_counts_buf: Arc<wgpu::Buffer>,
     _t_slots_buf: Arc<wgpu::Buffer>,
     _t_counts_buf: Arc<wgpu::Buffer>,
+    _ov_offsets_buf: Arc<wgpu::Buffer>,
+    _ov_spans_buf: Arc<wgpu::Buffer>,
     emit_uniform_buf: Arc<wgpu::Buffer>,
     emit_bind_group: Arc<wgpu::BindGroup>,
     emitted_options: Mutex<Option<SimMeshOptions>>,
@@ -366,7 +382,11 @@ impl GpuTriDexelRenderData {
         options: SimMeshOptions,
     ) -> Self {
         let device = ctx.device();
-        let max_quads = compute_tridexel_max_quads(device, buffers.total_rays as usize);
+        let max_quads = compute_tridexel_max_quads(
+            device,
+            buffers.total_rays as usize,
+            buffers.extra_ov_spans as usize,
+        );
         let quad_bytes = (max_quads as u64) * (TRIDEXEL_PACKED_QUAD_BYTES as u64);
         let quad_buf = Arc::new(device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("chip_td_render_emit_quads"),
@@ -431,6 +451,14 @@ impl GpuTriDexelRenderData {
                     binding: 6,
                     resource: indirect_args_buf.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: buffers.ov_offsets_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: buffers.ov_spans_buf.as_entire_binding(),
+                },
             ],
         }));
 
@@ -443,6 +471,7 @@ impl GpuTriDexelRenderData {
             plane_ray_offsets: buffers.plane_ray_offsets,
             total_rays: buffers.total_rays,
             has_target: buffers.has_target,
+            ov_flags: buffers.ov_flags,
             quad_buf,
             indirect_args_buf,
             max_quads,
@@ -453,6 +482,8 @@ impl GpuTriDexelRenderData {
             _m_counts_buf: Arc::clone(&buffers.m_counts_buf),
             _t_slots_buf: Arc::clone(&buffers.t_slots_buf),
             _t_counts_buf: Arc::clone(&buffers.t_counts_buf),
+            _ov_offsets_buf: Arc::clone(&buffers.ov_offsets_buf),
+            _ov_spans_buf: Arc::clone(&buffers.ov_spans_buf),
             emit_uniform_buf,
             emit_bind_group,
             emitted_options: Mutex::new(None),
@@ -494,6 +525,7 @@ impl GpuTriDexelRenderData {
             self.total_rays,
             self.has_target,
             self.max_quads,
+            self.ov_flags,
             options,
         );
         self.ctx
@@ -1267,7 +1299,14 @@ mod tests {
             aabb_wcs: Aabb3::new(DVec3::new(-50.0, -40.0, -29.0), DVec3::new(50.0, 40.0, 0.0)),
         };
         let mut td = TriDexelStock::from_stock_spec(&stock_spec, SimResolution::Ultra).unwrap();
-        assert_eq!(td.dims[0], 448);
+        assert!(
+            td.dims[0] >= 448
+                && td.dims[0]
+                    <= TriDexelStock::hard_max_axis_dim_for_resolution(SimResolution::Ultra),
+            "adaptive Ultra dims[0]={} expected in [448, {}]",
+            td.dims[0],
+            TriDexelStock::hard_max_axis_dim_for_resolution(SimResolution::Ultra)
+        );
 
         let slot_tools = vec![make_tool(
             "flat_8",
@@ -1359,7 +1398,7 @@ mod tests {
         );
 
         let cube_rays = 3usize * 448 * 448;
-        let max_quads = compute_tridexel_max_quads(ctx.device(), cube_rays);
+        let max_quads = compute_tridexel_max_quads(ctx.device(), cube_rays, 0);
         let device_cap = (ctx.device().limits().max_storage_buffer_binding_size
             / TRIDEXEL_PACKED_QUAD_BYTES as u64) as u32;
         assert_eq!(max_quads, MAX_TRIDEXEL_EMIT_QUADS.min(device_cap));
@@ -1719,22 +1758,33 @@ mod tests {
                 "skinning={skinning} expected overflow-adjacent inline quads on front ({adj_front_quads}) and back ({adj_back_quads}) walls"
             );
 
-            // Overflow supplement mesh must cover ONLY the spilled middle span (`spans[2]`), never
-            // duplicating the outer front (`Y = 2.0`) or back (`Y = 82.0`) walls.
-            let ov_mesh = td_render.overflow_mesh.as_ref().expect(
-                "5-span overflow rays must produce supplement mesh for spilled middle span",
-            );
+            // Overflow rays up to 256 spans/ray now emit ALL spans (including the interior middle
+            // span `spans[2]` between Y = 34 and Y = 50) natively via GPU Surface Nets with ZERO
+            // crude CPU box-card supplement mesh!
             assert!(
-                !ov_mesh.vertices.is_empty(),
-                "overflow supplement mesh must cover spilled middle span"
+                td_render.overflow_mesh.is_none(),
+                "5-span overflow rays must render natively on GPU with no CPU box-card supplement"
             );
-            for v in &ov_mesh.vertices {
-                assert!(
-                    (v.pos_mm[1] - 2.0).abs() > 5.0 && (v.pos_mm[1] - 82.0).abs() > 5.0,
-                    "overflow supplement mesh must not duplicate front/back outer walls, got Y={:.3}",
-                    v.pos_mm[1]
-                );
-            }
+            let ov_interior_quads = quads
+                .iter()
+                .filter(|q| {
+                    let global_ray = q.ray_dw_flags & 0xFFFFF;
+                    if global_ray < off_y || global_ray >= off_z {
+                        return false;
+                    }
+                    let local_r = global_ray - off_y;
+                    if !ov_set.contains(&local_r) {
+                        return false;
+                    }
+                    let cs = td_render.unpack_quad_corners(q);
+                    let cy = 0.25 * (cs[0].0[1] + cs[1].0[1] + cs[2].0[1] + cs[3].0[1]);
+                    cy > 35.0 && cy < 49.0
+                })
+                .count();
+            assert!(
+                ov_interior_quads > 20,
+                "skinning={skinning} 5-span overflow rays must emit native GPU Surface Nets quads for interior span[2] (got {ov_interior_quads})"
+            );
         }
 
         // Verify ErrorHeatmap against a matching target stock paints BOTH front and back overflow
@@ -1791,5 +1841,290 @@ mod tests {
             }
         }
         assert!(hm_ov_front > 20 && hm_ov_back > 20);
+    }
+
+    #[test]
+    fn gpu_tridexel_dual_axis_overflow_vcarve_grid_is_watertight_with_zero_top_holes() {
+        let Some(ctx) = GpuSimContext::shared_headless() else {
+            return;
+        };
+
+        // Thin 180 x 84 x 12 mm plaque matching the V-Carve sign: cut 6 vertical + 5 horizontal
+        // 60° V-grooves so BOTH X-rays AND Y-rays near Z = -0.7 mm overflow (> 4 spans) at the
+        // same interior voxels. Previously, `ray_contains_local` returned false for evicted
+        // interior spans on both X and Y, collapsing 2-of-3 majority vote to 1 vote and punching
+        // Swiss-cheese holes through uncut top stock while spraying flat CPU overflow cards!
+        let aabb = Aabb3::new(DVec3::new(-90.0, -42.0, -12.0), DVec3::new(90.0, 42.0, 0.0));
+        let stock = TriDexelStock::from_stock_spec(
+            &StockShapeSpec::Box { aabb_wcs: aabb },
+            SimResolution::Standard,
+        )
+        .unwrap();
+
+        let tools = vec![make_tool(
+            "vbit_60",
+            22.0,
+            CutterGeometry::ChamferMill {
+                diameter_mm: 6.0,
+                tip_diameter_mm: 0.2,
+                included_angle_deg: 60.0,
+                flute_length_mm: 14.0,
+                overall_length_mm: 50.0,
+                shank_diameter_mm: 6.0,
+                flutes: 2,
+            },
+        )];
+        let tol = StockVerifyTolerances::default();
+        let mut chords = Vec::new();
+        // 6 vertical grooves across X -> 7 spans on X-rays (> 4!)
+        for &gx in &[-50.0, -30.0, -10.0, 10.0, 30.0, 50.0] {
+            chords.push(SweepChord {
+                motion: SweepMotion::Linear {
+                    p0: DVec3::new(gx, -30.0, -2.0),
+                    p1: DVec3::new(gx, 30.0, -2.0),
+                    rotary_deg_0: 0.0,
+                    rotary_deg_1: 0.0,
+                },
+                op_idx: 0,
+                is_rapid: false,
+                profile_idx: 0,
+                verify_tol: tol,
+            });
+        }
+        // 5 horizontal grooves across Y -> 6 spans on Y-rays (> 4!)
+        for &gy in &[-24.0, -12.0, 0.0, 12.0, 24.0] {
+            chords.push(SweepChord {
+                motion: SweepMotion::Linear {
+                    p0: DVec3::new(-70.0, gy, -2.0),
+                    p1: DVec3::new(70.0, gy, -2.0),
+                    rotary_deg_0: 0.0,
+                    rotary_deg_1: 0.0,
+                },
+                op_idx: 1,
+                is_rapid: false,
+                profile_idx: 0,
+                verify_tol: tol,
+            });
+        }
+
+        let mut gpu = WgpuComputeBackend::new(
+            Arc::clone(&ctx),
+            SimulatedStock::TriDexel(Box::new(stock)),
+            None,
+        );
+        let _ = gpu.sweep_batch(&chords, &tools, false);
+        let snap = gpu.capture_buffer_snapshot();
+        let (SimulatedStock::TriDexel(synced_stock), _) = gpu.into_parts() else {
+            panic!("expected TriDexel stock");
+        };
+
+        assert!(
+            synced_stock.x_plane().overflow_ray_count() > 50,
+            "expected > 50 overflow X-rays, got {}",
+            synced_stock.x_plane().overflow_ray_count()
+        );
+        assert!(
+            synced_stock.y_plane().overflow_ray_count() > 50,
+            "expected > 50 overflow Y-rays, got {}",
+            synced_stock.y_plane().overflow_ray_count()
+        );
+
+        let handle = GpuStockRenderHandle::from_buffer_snapshot(
+            &ctx,
+            &snap,
+            SimMeshOptions::new(SimStockColorMode::ByOperation, true),
+        );
+        let GpuStockRenderHandle::TriDexel(ref td_render) = *handle else {
+            panic!("expected TriDexel GPU render handle");
+        };
+        assert!(
+            td_render.overflow_mesh.is_none(),
+            "dual-axis V-carve overflow must render 100% natively on GPU with zero CPU overflow cards"
+        );
+
+        let quads = td_render.readback_emitted_quads();
+        let off_y = td_render.plane_ray_offsets[1];
+        let off_z = td_render.plane_ray_offsets[2];
+
+        // 1. Interior uncut island around (X = 0, Y = 6) sits where BOTH X-ray and Y-ray overflow:
+        //    must have intact Z=0 top-surface quads (zero Swiss-cheese occupancy holes!).
+        let island_top_quads = quads
+            .iter()
+            .filter(|q| {
+                let global_ray = q.ray_dw_flags & 0xFFFFF;
+                if global_ray < off_z {
+                    return false;
+                }
+                let want_min = (q.ray_dw_flags & 0x8000_0000) != 0;
+                if want_min {
+                    return false;
+                }
+                let cs = td_render.unpack_quad_corners(q);
+                let cx = 0.25 * (cs[0].0[0] + cs[1].0[0] + cs[2].0[0] + cs[3].0[0]);
+                let cy = 0.25 * (cs[0].0[1] + cs[1].0[1] + cs[2].0[1] + cs[3].0[1]);
+                let cz = 0.25 * (cs[0].0[2] + cs[1].0[2] + cs[2].0[2] + cs[3].0[2]);
+                cx.abs() < 6.0 && (cy - 6.0).abs() < 3.0 && cz.abs() < 0.2
+            })
+            .count();
+        assert!(
+            island_top_quads > 100,
+            "interior uncut island under dual-axis overflow must retain intact top surface (got {island_top_quads} Z=0 quads)"
+        );
+
+        // 2. Interior X-plane V-groove walls near X = ±10 mm (middle spans evicted from K=4 slots)
+        //    must be emitted natively on GPU via Surface Nets!
+        let interior_x_vwall_quads = quads
+            .iter()
+            .filter(|q| {
+                let global_ray = q.ray_dw_flags & 0xFFFFF;
+                if global_ray >= off_y {
+                    return false;
+                }
+                let cs = td_render.unpack_quad_corners(q);
+                let cx = 0.25 * (cs[0].0[0] + cs[1].0[0] + cs[2].0[0] + cs[3].0[0]);
+                let cz = 0.25 * (cs[0].0[2] + cs[1].0[2] + cs[2].0[2] + cs[3].0[2]);
+                (cx - 10.0).abs() < 2.0 && cz < -0.1 && cz > -2.2
+            })
+            .count();
+        assert!(
+            interior_x_vwall_quads > 50,
+            "interior X-plane V-groove walls on overflow rays must emit native GPU Surface Nets quads (got {interior_x_vwall_quads})"
+        );
+    }
+
+    #[test]
+    fn tridexel_emit_wgsl_has_fxc_safe_return_paths_and_bounded_complexity() {
+        use wgpu::naga::{Block, Statement, TypeInner, front::wgsl, valid};
+
+        #[derive(Default)]
+        struct Stats {
+            loops: usize,
+            max_depth: usize,
+            switches: usize,
+            stmts: usize,
+            local_arrays: usize,
+        }
+
+        fn count_local_arrays(module: &wgpu::naga::Module, func: &wgpu::naga::Function) -> usize {
+            func.local_variables
+                .iter()
+                .filter(|(_, lv)| matches!(module.types[lv.ty].inner, TypeInner::Array { .. }))
+                .count()
+        }
+
+        fn walk(module: &wgpu::naga::Module, block: &Block, depth: usize) -> Stats {
+            let mut out = Stats {
+                max_depth: depth,
+                ..Default::default()
+            };
+            for stmt in block.iter() {
+                if !matches!(stmt, Statement::Emit(_)) {
+                    out.stmts += 1;
+                }
+                match stmt {
+                    Statement::Block(inner) => {
+                        let s = walk(module, inner, depth);
+                        out.loops += s.loops;
+                        out.max_depth = out.max_depth.max(s.max_depth);
+                        out.switches += s.switches;
+                        out.stmts += s.stmts;
+                        out.local_arrays += s.local_arrays;
+                    }
+                    Statement::If { accept, reject, .. } => {
+                        let a = walk(module, accept, depth);
+                        let r = walk(module, reject, depth);
+                        out.loops += a.loops + r.loops;
+                        out.max_depth = out.max_depth.max(a.max_depth).max(r.max_depth);
+                        out.switches += a.switches + r.switches;
+                        out.stmts += a.stmts + r.stmts;
+                        out.local_arrays += a.local_arrays + r.local_arrays;
+                    }
+                    Statement::Switch { cases, .. } => {
+                        out.switches += 1;
+                        for case in cases {
+                            let s = walk(module, &case.body, depth);
+                            out.loops += s.loops;
+                            out.max_depth = out.max_depth.max(s.max_depth);
+                            out.switches += s.switches;
+                            out.stmts += s.stmts;
+                            out.local_arrays += s.local_arrays;
+                        }
+                    }
+                    Statement::Loop {
+                        body, continuing, ..
+                    } => {
+                        let next_depth = depth + 1;
+                        let b = walk(module, body, next_depth);
+                        let c = walk(module, continuing, next_depth);
+                        out.loops += 1 + b.loops + c.loops;
+                        out.max_depth = out
+                            .max_depth
+                            .max(next_depth)
+                            .max(b.max_depth)
+                            .max(c.max_depth);
+                        out.switches += b.switches + c.switches;
+                        out.stmts += b.stmts + c.stmts;
+                        out.local_arrays += b.local_arrays + c.local_arrays;
+                    }
+                    Statement::Call { function, .. } => {
+                        let callee = &module.functions[*function];
+                        let s = walk(module, &callee.body, depth);
+                        out.loops += s.loops;
+                        out.max_depth = out.max_depth.max(s.max_depth);
+                        out.switches += s.switches;
+                        out.stmts += s.stmts;
+                        out.local_arrays += count_local_arrays(module, callee) + s.local_arrays;
+                    }
+                    _ => {}
+                }
+            }
+            out
+        }
+
+        let module =
+            wgsl::parse_str(include_str!("tridexel_emit.wgsl")).expect("parse tridexel_emit.wgsl");
+        let mut validator =
+            valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::empty());
+        validator
+            .validate(&module)
+            .expect("validate tridexel_emit.wgsl");
+
+        for (_, func) in module.functions.iter() {
+            if func.result.is_some() {
+                assert!(
+                    matches!(func.body.last(), Some(Statement::Return { value: Some(_) })),
+                    "function `{:?}` must end with top-level return for FXC",
+                    func.name
+                );
+            }
+        }
+        for ep in &module.entry_points {
+            let mut stats = walk(&module, &ep.function.body, 0);
+            stats.local_arrays += count_local_arrays(&module, &ep.function);
+            assert!(
+                stats.max_depth <= 3,
+                "tridexel_emit.wgsl max_depth={} (> 3)",
+                stats.max_depth
+            );
+            assert!(
+                stats.loops <= 12,
+                "tridexel_emit.wgsl inlined loops={} (> 12)",
+                stats.loops
+            );
+            assert!(
+                stats.switches <= 12,
+                "tridexel_emit.wgsl inlined switches={} (> 12)",
+                stats.switches
+            );
+            assert!(
+                stats.stmts <= 3_200,
+                "tridexel_emit.wgsl inlined stmts={} (> 3200)",
+                stats.stmts
+            );
+            assert_eq!(
+                stats.local_arrays, 0,
+                "tridexel_emit.wgsl must declare 0 inlined local arrays"
+            );
+        }
     }
 }

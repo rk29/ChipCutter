@@ -16,6 +16,9 @@
 const INLINE_K: u32 = 4u;
 const UNCUT_OP_IDX: u32 = 0xFFFFFFFFu;
 const UNCUT_OP_TAG_U16: u32 = 0xFFFFu;
+const OV_OFFSET_NONE: u32 = 0xFFFFFFFFu;
+const OV_FLAG_MACHINED: u32 = 1u;
+const OV_FLAG_TARGET: u32 = 2u;
 
 const COLOR_MODE_METALLIC: u32 = 0u;
 const COLOR_MODE_BY_OP: u32 = 1u;
@@ -32,7 +35,7 @@ struct TriDexelEmitUniforms {
     dims_and_total: vec4<u32>,
     // [ray_off_x, ray_off_y, ray_off_z, has_target]
     plane_offsets_and_target: vec4<u32>,
-    // [color_mode_id, max_quads, mesh_skinning (0/1), _pad1]
+    // [color_mode_id, max_quads, mesh_skinning (0/1), ov_flags (bit0=machined, bit1=target)]
     mode_and_cap: vec4<u32>,
     // [origin_x, origin_y, origin_z, tolerance_mm]
     origin_and_tol: vec4<f32>,
@@ -72,7 +75,7 @@ struct PackedTriDexelQuad {
     n23_oct: u32,
 }
 
-// 1 uniform + 6 storage buffers (strictly within WebGPU default limit of 8 storage buffers/stage)
+// 1 uniform + 8 storage buffers (strictly within WebGPU default limit of 8 storage buffers/stage)
 @group(0) @binding(0) var<uniform> u: TriDexelEmitUniforms;
 @group(0) @binding(1) var<storage, read> m_slots: array<FlatDexelSpan>;
 @group(0) @binding(2) var<storage, read> m_counts: array<u32>;
@@ -80,6 +83,63 @@ struct PackedTriDexelQuad {
 @group(0) @binding(4) var<storage, read> t_counts: array<u32>;
 @group(0) @binding(5) var<storage, read_write> out_quads: array<PackedTriDexelQuad>;
 @group(0) @binding(6) var<storage, read_write> draw_args: array<atomic<u32>, 4>;
+@group(0) @binding(7) var<storage, read> ov_offsets: array<u32>;
+@group(0) @binding(8) var<storage, read> ov_spans: array<FlatDexelSpan>;
+
+// Branchless pure-SSA 8-step unrolled binary search over sorted overflow spans
+// `ov_spans[ov_off..+cnt]` (exact for up to 2^8 = 256 disjoint spans per ray, zero loops /
+// zero local variables / 1 statement in Naga IR for compact Windows FXC compilation).
+fn ov_bsearch_endpoint(ov_off: u32, cnt: u32, want_min: bool, query_w: f32) -> u32 {
+    let last = max(cnt, 1u) - 1u;
+
+    let m0 = min(cnt >> 1u, last);
+    let s0 = ov_spans[ov_off + m0];
+    let le0 = select(s0.max_local, s0.min_local, want_min) <= query_w;
+    let lo1 = select(0u, m0, le0);
+    let hi1 = select(m0, cnt, le0);
+
+    let m1 = min((lo1 + hi1) >> 1u, last);
+    let s1 = ov_spans[ov_off + m1];
+    let le1 = select(s1.max_local, s1.min_local, want_min) <= query_w;
+    let lo2 = select(lo1, m1, le1);
+    let hi2 = select(m1, hi1, le1);
+
+    let m2 = min((lo2 + hi2) >> 1u, last);
+    let s2 = ov_spans[ov_off + m2];
+    let le2 = select(s2.max_local, s2.min_local, want_min) <= query_w;
+    let lo3 = select(lo2, m2, le2);
+    let hi3 = select(m2, hi2, le2);
+
+    let m3 = min((lo3 + hi3) >> 1u, last);
+    let s3 = ov_spans[ov_off + m3];
+    let le3 = select(s3.max_local, s3.min_local, want_min) <= query_w;
+    let lo4 = select(lo3, m3, le3);
+    let hi4 = select(m3, hi3, le3);
+
+    let m4 = min((lo4 + hi4) >> 1u, last);
+    let s4 = ov_spans[ov_off + m4];
+    let le4 = select(s4.max_local, s4.min_local, want_min) <= query_w;
+    let lo5 = select(lo4, m4, le4);
+    let hi5 = select(m4, hi4, le4);
+
+    let m5 = min((lo5 + hi5) >> 1u, last);
+    let s5 = ov_spans[ov_off + m5];
+    let le5 = select(s5.max_local, s5.min_local, want_min) <= query_w;
+    let lo6 = select(lo5, m5, le5);
+    let hi6 = select(m5, hi5, le5);
+
+    let m6 = min((lo6 + hi6) >> 1u, last);
+    let s6 = ov_spans[ov_off + m6];
+    let le6 = select(s6.max_local, s6.min_local, want_min) <= query_w;
+    let lo7 = select(lo6, m6, le6);
+    let hi7 = select(m6, hi6, le6);
+
+    let m7 = min((lo7 + hi7) >> 1u, last);
+    let s7 = ov_spans[ov_off + m7];
+    let le7 = select(s7.max_local, s7.min_local, want_min) <= query_w;
+
+    return select(lo7, m7, le7);
+}
 
 fn unpack_min_op(op_packed: u32) -> u32 {
     let lo = op_packed & 0xFFFFu;
@@ -136,73 +196,119 @@ fn deviation_to_heatmap_rgba(signed_dev: f32, tol_in: f32, max_scale: f32) -> ve
 }
 
 fn eval_signed_deviation(global_ray: u32, machined_coord: f32) -> f32 {
-    let t_cnt = min(t_counts[global_ray], INLINE_K);
+    let raw_t_cnt = t_counts[global_ray];
     var out = 10.0;
-    if (t_cnt > 0u) {
-        let t_base = global_ray * INLINE_K;
-        var inside = false;
-        var inside_dev = 0.0;
-        var min_dist = 1e30;
+    if (raw_t_cnt > 0u) {
+        var used_ov = false;
+        if (raw_t_cnt > INLINE_K && (u.mode_and_cap.w & OV_FLAG_TARGET) != 0u) {
+            let t_ov_off = ov_offsets[u.dims_and_total.w + global_ray];
+            if (t_ov_off != OV_OFFSET_NONE) {
+                used_ov = true;
+                let lo = ov_bsearch_endpoint(t_ov_off, raw_t_cnt, true, machined_coord);
+                let hi = min(lo + 1u, raw_t_cnt - 1u);
+                let ts0 = ov_spans[t_ov_off + lo];
+                let ts1 = ov_spans[t_ov_off + hi];
+                var inside = false;
+                var inside_dev = 0.0;
+                var min_dist = 1e30;
+                if (machined_coord > ts0.min_local && machined_coord < ts0.max_local) {
+                    inside = true;
+                    inside_dev = -min(machined_coord - ts0.min_local, ts0.max_local - machined_coord);
+                } else {
+                    let d0 = select(
+                        machined_coord - ts0.max_local,
+                        ts0.min_local - machined_coord,
+                        machined_coord <= ts0.min_local,
+                    );
+                    min_dist = min(min_dist, d0);
+                }
+                if (!inside && hi != lo) {
+                    if (machined_coord > ts1.min_local && machined_coord < ts1.max_local) {
+                        inside = true;
+                        inside_dev = -min(machined_coord - ts1.min_local, ts1.max_local - machined_coord);
+                    } else {
+                        let d1 = select(
+                            machined_coord - ts1.max_local,
+                            ts1.min_local - machined_coord,
+                            machined_coord <= ts1.min_local,
+                        );
+                        min_dist = min(min_dist, d1);
+                    }
+                }
+                if (inside) {
+                    out = inside_dev;
+                } else {
+                    out = select(0.0, min_dist, min_dist < 1e20);
+                }
+            }
+        }
+        if (!used_ov) {
+            let t_cnt = min(raw_t_cnt, INLINE_K);
+            let t_base = global_ray * INLINE_K;
+            var inside = false;
+            var inside_dev = 0.0;
+            var min_dist = 1e30;
 
-        let ts0 = t_slots[t_base];
-        if (machined_coord > ts0.min_local && machined_coord < ts0.max_local) {
-            inside = true;
-            inside_dev = -min(machined_coord - ts0.min_local, ts0.max_local - machined_coord);
-        } else {
-            let d0 = select(
-                machined_coord - ts0.max_local,
-                ts0.min_local - machined_coord,
-                machined_coord <= ts0.min_local,
-            );
-            min_dist = min(min_dist, d0);
-        }
-        if (!inside && t_cnt > 1u) {
-            let ts1 = t_slots[t_base + 1u];
-            if (machined_coord > ts1.min_local && machined_coord < ts1.max_local) {
+            let ts0 = t_slots[t_base];
+            if (machined_coord > ts0.min_local && machined_coord < ts0.max_local) {
                 inside = true;
-                inside_dev = -min(machined_coord - ts1.min_local, ts1.max_local - machined_coord);
+                inside_dev = -min(machined_coord - ts0.min_local, ts0.max_local - machined_coord);
             } else {
-                let d1 = select(
-                    machined_coord - ts1.max_local,
-                    ts1.min_local - machined_coord,
-                    machined_coord <= ts1.min_local,
+                let d0 = select(
+                    machined_coord - ts0.max_local,
+                    ts0.min_local - machined_coord,
+                    machined_coord <= ts0.min_local,
                 );
-                min_dist = min(min_dist, d1);
+                min_dist = min(min_dist, d0);
             }
-        }
-        if (!inside && t_cnt > 2u) {
-            let ts2 = t_slots[t_base + 2u];
-            if (machined_coord > ts2.min_local && machined_coord < ts2.max_local) {
-                inside = true;
-                inside_dev = -min(machined_coord - ts2.min_local, ts2.max_local - machined_coord);
-            } else {
-                let d2 = select(
-                    machined_coord - ts2.max_local,
-                    ts2.min_local - machined_coord,
-                    machined_coord <= ts2.min_local,
-                );
-                min_dist = min(min_dist, d2);
+            if (!inside && t_cnt > 1u) {
+                let ts1 = t_slots[t_base + 1u];
+                if (machined_coord > ts1.min_local && machined_coord < ts1.max_local) {
+                    inside = true;
+                    inside_dev = -min(machined_coord - ts1.min_local, ts1.max_local - machined_coord);
+                } else {
+                    let d1 = select(
+                        machined_coord - ts1.max_local,
+                        ts1.min_local - machined_coord,
+                        machined_coord <= ts1.min_local,
+                    );
+                    min_dist = min(min_dist, d1);
+                }
             }
-        }
-        if (!inside && t_cnt > 3u) {
-            let ts3 = t_slots[t_base + 3u];
-            if (machined_coord > ts3.min_local && machined_coord < ts3.max_local) {
-                inside = true;
-                inside_dev = -min(machined_coord - ts3.min_local, ts3.max_local - machined_coord);
-            } else {
-                let d3 = select(
-                    machined_coord - ts3.max_local,
-                    ts3.min_local - machined_coord,
-                    machined_coord <= ts3.min_local,
-                );
-                min_dist = min(min_dist, d3);
+            if (!inside && t_cnt > 2u) {
+                let ts2 = t_slots[t_base + 2u];
+                if (machined_coord > ts2.min_local && machined_coord < ts2.max_local) {
+                    inside = true;
+                    inside_dev = -min(machined_coord - ts2.min_local, ts2.max_local - machined_coord);
+                } else {
+                    let d2 = select(
+                        machined_coord - ts2.max_local,
+                        ts2.min_local - machined_coord,
+                        machined_coord <= ts2.min_local,
+                    );
+                    min_dist = min(min_dist, d2);
+                }
             }
-        }
+            if (!inside && t_cnt > 3u) {
+                let ts3 = t_slots[t_base + 3u];
+                if (machined_coord > ts3.min_local && machined_coord < ts3.max_local) {
+                    inside = true;
+                    inside_dev = -min(machined_coord - ts3.min_local, ts3.max_local - machined_coord);
+                } else {
+                    let d3 = select(
+                        machined_coord - ts3.max_local,
+                        ts3.min_local - machined_coord,
+                        machined_coord <= ts3.min_local,
+                    );
+                    min_dist = min(min_dist, d3);
+                }
+            }
 
-        if (inside) {
-            out = inside_dev;
-        } else {
-            out = select(0.0, min_dist, min_dist < 1e20);
+            if (inside) {
+                out = inside_dev;
+            } else {
+                out = select(0.0, min_dist, min_dist < 1e20);
+            }
         }
     }
     return out;
@@ -295,26 +401,32 @@ fn axis_get_f32(v: vec3<f32>, ax: u32) -> f32 {
     return out;
 }
 
-// Straight-line fixed-K (`K = 4`) point-in-ray test (zero inner loops for fast FXC compile).
+// Straight-line fixed-K (`K = 4`) + exact GPU overflow CSR binary-search point-in-ray test
+// (zero inner loops for fast FXC compile; resolves full 3-axis majority-vote occupancy on rays
+// with up to 256 spans).
 fn ray_contains_local(global_ray: u32, w_local: f32) -> bool {
-    let cnt = min(m_counts[global_ray], INLINE_K);
-    let base = global_ray * INLINE_K;
+    let raw_cnt = m_counts[global_ray];
     var hit = false;
-    if (cnt > 0u) {
+    if (raw_cnt > INLINE_K && (u.mode_and_cap.w & OV_FLAG_MACHINED) != 0u) {
+        let ov_off = ov_offsets[global_ray];
+        if (ov_off != OV_OFFSET_NONE) {
+            let lo = ov_bsearch_endpoint(ov_off, raw_cnt, true, w_local);
+            let hi = min(lo + 1u, raw_cnt - 1u);
+            let s0 = ov_spans[ov_off + lo];
+            let s1 = ov_spans[ov_off + hi];
+            hit = (w_local >= s0.min_local - 1e-5 && w_local <= s0.max_local + 1e-5)
+                || (w_local >= s1.min_local - 1e-5 && w_local <= s1.max_local + 1e-5);
+        }
+    } else if (raw_cnt > 0u) {
+        let base = global_ray * INLINE_K;
         let s0 = m_slots[base];
-        hit = (w_local >= s0.min_local - 1e-5 && w_local <= s0.max_local + 1e-5);
-    }
-    if (!hit && cnt > 1u) {
         let s1 = m_slots[base + 1u];
-        hit = (w_local >= s1.min_local - 1e-5 && w_local <= s1.max_local + 1e-5);
-    }
-    if (!hit && cnt > 2u) {
         let s2 = m_slots[base + 2u];
-        hit = (w_local >= s2.min_local - 1e-5 && w_local <= s2.max_local + 1e-5);
-    }
-    if (!hit && cnt > 3u) {
         let s3 = m_slots[base + 3u];
-        hit = (w_local >= s3.min_local - 1e-5 && w_local <= s3.max_local + 1e-5);
+        hit = (w_local >= s0.min_local - 1e-5 && w_local <= s0.max_local + 1e-5)
+            || (raw_cnt > 1u && w_local >= s1.min_local - 1e-5 && w_local <= s1.max_local + 1e-5)
+            || (raw_cnt > 2u && w_local >= s2.min_local - 1e-5 && w_local <= s2.max_local + 1e-5)
+            || (raw_cnt > 3u && w_local >= s3.min_local - 1e-5 && w_local <= s3.max_local + 1e-5);
     }
     return hit;
 }
@@ -357,10 +469,9 @@ struct EndpointQuery {
     is_overflow: bool,
 }
 
-// Straight-line fixed-K (`K = 4`) nearest endpoint lookup (zero inner loops, compact for FXC).
-// Overflow rays (`raw_cnt > INLINE_K`) pack their outermost head/tail `INLINE_K` spans in
-// `m_slots`, so searching `min(raw_cnt, INLINE_K)` resolves exact front/back boundary endpoints
-// seamlessly while flagging `is_overflow` so callers handle evicted middle spans safely.
+// Straight-line fixed-K (`K = 4`) + exact GPU overflow CSR binary-search nearest endpoint lookup
+// (zero inner loops, compact for FXC). When an overflow ray is present in `ov_spans`, all spans
+// up to 256/ray are searched directly with `is_overflow = false` (zero evicted interior spans).
 fn nearest_endpoint_on_plane(
     ax: u32,
     iu: i32,
@@ -375,46 +486,53 @@ fn nearest_endpoint_on_plane(
     if (iu >= 0 && iv >= 0 && iu < nu && iv < nv) {
         let n_ray = plane_offset_of(ax) + u32(iv) * u32(nu) + u32(iu);
         let raw_cnt = m_counts[n_ray];
-        let is_ov = raw_cnt > INLINE_K;
-        out.is_overflow = is_ov;
-        if (raw_cnt > 0u) {
-            let n_cnt = min(raw_cnt, INLINE_K);
+        if (raw_cnt > INLINE_K && (u.mode_and_cap.w & OV_FLAG_MACHINED) != 0u) {
+            let ov_off = ov_offsets[n_ray];
+            if (ov_off != OV_OFFSET_NONE) {
+                let lo = ov_bsearch_endpoint(ov_off, raw_cnt, want_min, ref_w);
+                let hi = min(lo + 1u, raw_cnt - 1u);
+                let s0 = ov_spans[ov_off + lo];
+                let s1 = ov_spans[ov_off + hi];
+                let c0 = select(s0.max_local, s0.min_local, want_min);
+                let c1 = select(s1.max_local, s1.min_local, want_min);
+                let big = max_dw + 1.0;
+                let d0 = select(big, abs(c0 - ref_w), s0.max_local > s0.min_local);
+                let d1 = select(big, abs(c1 - ref_w), s1.max_local > s1.min_local);
+                let pick1 = d1 < d0;
+                let best_d = select(d0, d1, pick1);
+                let best_c = select(c0, c1, pick1);
+                out = EndpointQuery(best_d <= max_dw, select(ref_w, best_c, best_d <= max_dw), false);
+            } else {
+                out.is_overflow = true;
+            }
+        } else if (raw_cnt > 0u) {
+            let is_ov = raw_cnt > INLINE_K;
             let base = n_ray * INLINE_K;
-            var best_d = max_dw + 1.0;
+            let big = max_dw + 1.0;
 
             let s0 = m_slots[base];
+            let s1 = m_slots[base + 1u];
+            let s2 = m_slots[base + 2u];
+            let s3 = m_slots[base + 3u];
             let c0 = select(s0.max_local, s0.min_local, want_min);
-            let d0 = abs(c0 - ref_w);
-            if (s0.max_local > s0.min_local && d0 <= max_dw && d0 < best_d) {
-                best_d = d0;
-                out = EndpointQuery(true, c0, is_ov);
-            }
-            if (n_cnt > 1u) {
-                let s1 = m_slots[base + 1u];
-                let c1 = select(s1.max_local, s1.min_local, want_min);
-                let d1 = abs(c1 - ref_w);
-                if (s1.max_local > s1.min_local && d1 <= max_dw && d1 < best_d) {
-                    best_d = d1;
-                    out = EndpointQuery(true, c1, is_ov);
-                }
-            }
-            if (n_cnt > 2u) {
-                let s2 = m_slots[base + 2u];
-                let c2 = select(s2.max_local, s2.min_local, want_min);
-                let d2 = abs(c2 - ref_w);
-                if (s2.max_local > s2.min_local && d2 <= max_dw && d2 < best_d) {
-                    best_d = d2;
-                    out = EndpointQuery(true, c2, is_ov);
-                }
-            }
-            if (n_cnt > 3u) {
-                let s3 = m_slots[base + 3u];
-                let c3 = select(s3.max_local, s3.min_local, want_min);
-                let d3 = abs(c3 - ref_w);
-                if (s3.max_local > s3.min_local && d3 <= max_dw && d3 < best_d) {
-                    out = EndpointQuery(true, c3, is_ov);
-                }
-            }
+            let c1 = select(s1.max_local, s1.min_local, want_min);
+            let c2 = select(s2.max_local, s2.min_local, want_min);
+            let c3 = select(s3.max_local, s3.min_local, want_min);
+            let d0 = select(big, abs(c0 - ref_w), s0.max_local > s0.min_local);
+            let d1 = select(big, abs(c1 - ref_w), raw_cnt > 1u && s1.max_local > s1.min_local);
+            let d2 = select(big, abs(c2 - ref_w), raw_cnt > 2u && s2.max_local > s2.min_local);
+            let d3 = select(big, abs(c3 - ref_w), raw_cnt > 3u && s3.max_local > s3.min_local);
+
+            let p01 = d1 < d0;
+            let d01 = select(d0, d1, p01);
+            let c01 = select(c0, c1, p01);
+            let p23 = d3 < d2;
+            let d23 = select(d2, d3, p23);
+            let c23 = select(c2, c3, p23);
+            let p_all = d23 < d01;
+            let best_d = select(d01, d23, p_all);
+            let best_c = select(c01, c23, p_all);
+            out = EndpointQuery(best_d <= max_dw, select(ref_w, best_c, best_d <= max_dw), is_ov);
         }
     }
     return out;
@@ -619,8 +737,11 @@ fn compute_dual_corner_offset(
             edge_v_mm = (f32(rv) + 0.5) * pv;
         } else if (e < 8u) {
             let sub = e - 4u;
-            let ov = sub & 1u;
-            let lw = (sub >> 1u) & 1u;
+            let b0 = sub & 1u;
+            let b1 = (sub >> 1u) & 1u;
+            // Canonical edge-summation order across all 3 planes (Y,Z for X-edges; X,Z for Y-edges)
+            let ov = select(b0, b1, axis_id != 2u);
+            let lw = select(b1, b0, axis_id != 2u);
             let lv = ov_c + ov;
             lo = occ18_bit(occ_mask, ou_c, lv, lw);
             hi = occ18_bit(occ_mask, ou_c + 1u, lv, lw);
@@ -636,8 +757,11 @@ fn compute_dual_corner_offset(
             edge_w_mm = (f32(qw) + 0.5) * pw;
         } else {
             let sub = e - 8u;
-            let ou = sub & 1u;
-            let lw = (sub >> 1u) & 1u;
+            let b0 = sub & 1u;
+            let b1 = (sub >> 1u) & 1u;
+            // Canonical edge-summation order across all 3 planes (X,Y for Z-edges; X,Z for Y-edges)
+            let ou = select(b0, b1, axis_id == 0u);
+            let lw = select(b1, b0, axis_id == 0u);
             let lu = ou_c + ou;
             lo = occ18_bit(occ_mask, lu, ov_c, lw);
             hi = occ18_bit(occ_mask, lu, ov_c + 1u, lw);
@@ -1436,26 +1560,44 @@ fn main(
     let iiu = i32(iu);
     let iiv = i32(iv);
     let inw = i32(nw);
-    var last_dw = -1;
+    var last_dw_min = -1;
+    var last_dw_max = -1;
+
+    var ov_off = OV_OFFSET_NONE;
+    if (cnt > INLINE_K && (u.mode_and_cap.w & OV_FLAG_MACHINED) != 0u) {
+        ov_off = ov_offsets[global_ray];
+    }
+    let use_ov = cnt > INLINE_K && ov_off != OV_OFFSET_NONE;
+    let span_cnt = select(min(cnt, INLINE_K), cnt, use_ov);
 
     // Single flat loop over `(span_idx, side)` keeps `emit_surface_net_quad` at 1 call site.
-    let total_sides = min(cnt, INLINE_K) * 2u;
+    let total_sides = span_cnt * 2u;
     for (var ks = 0u; ks < total_sides; ks = ks + 1u) {
         let k = ks >> 1u;
         let want_min = (ks & 1u) == 0u;
-        let s = m_slots[slot_base + k];
+        var s = FlatDexelSpan(0.0, 0.0, 0u, 0u);
+        if (use_ov) {
+            s = ov_spans[ov_off + k];
+        } else {
+            s = m_slots[slot_base + k];
+        }
         if (s.max_local <= s.min_local) {
             continue;
         }
         let w_local = select(s.max_local, s.min_local, want_min);
         let op_idx = select(unpack_max_op(s.op_packed), unpack_min_op(s.op_packed), want_min);
         let dw_est = clamp(i32(round(w_local / dw_pitch)), 0, inw);
-        let dw = find_boundary_dw(axis_id, iiu, iiv, inw, dw_est, want_min, last_dw);
+        let prev_dw = select(last_dw_max, last_dw_min, want_min);
+        let dw = find_boundary_dw(axis_id, iiu, iiv, inw, dw_est, want_min, prev_dw);
         if (dw >= 0) {
             emit_surface_net_quad(
                 axis_id, global_ray, iu, iv, u32(dw), w_local, op_idx, want_min,
             );
-            last_dw = dw;
+            if (want_min) {
+                last_dw_min = dw;
+            } else {
+                last_dw_max = dw;
+            }
         }
     }
 }

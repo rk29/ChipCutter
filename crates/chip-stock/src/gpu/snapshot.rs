@@ -65,8 +65,146 @@ impl std::fmt::Debug for GpuCylindricalBuffers {
     }
 }
 
-/// CPU-side Tri-Dexel state retained ONLY when rare rays overflow the `K = 4` inline GPU slots,
-/// allowing presentation consumers to emit a tiny supplement mesh for those overflow rays.
+/// Maximum spans per single overflow ray handled natively on the GPU via branchless 8-step
+/// unrolled binary search in `tridexel_emit.wgsl` (`2^8 = 256` disjoint solid intervals per ray).
+pub const MAX_GPU_OVERFLOW_SPANS_PER_RAY: usize = 256;
+
+/// Sentinel offset written into `ov_offsets_buf` for rays without a GPU overflow table entry.
+pub const GPU_OVERFLOW_OFFSET_NONE: u32 = u32::MAX;
+
+/// Bitmask flag in `GpuTriDexelBuffers::ov_flags` indicating machined stock has GPU overflow spans.
+pub const GPU_OV_FLAG_MACHINED: u32 = 1;
+/// Bitmask flag in `GpuTriDexelBuffers::ov_flags` indicating target stock has GPU overflow spans.
+pub const GPU_OV_FLAG_TARGET: u32 = 2;
+
+/// Packs all CPU-side `overflow` ray span lists from machined `stock` (and optional `target`)
+/// into contiguous read-only GPU storage buffers (`ov_offsets_buf`, `ov_spans_buf`) so
+/// `tridexel_emit.wgsl` resolves exact 3-axis majority-vote occupancy, dual-vertex snapping,
+/// smooth normals, and `ErrorHeatmap` natively on GPU for multi-span rays (`> INLINE_DEXEL_SLOTS`).
+///
+/// Returns `(ov_flags, extra_machined_spans, ov_offsets_buf, ov_spans_buf, needs_cpu_fallback)`.
+pub(crate) fn build_tridexel_overflow_gpu_buffers(
+    device: &wgpu::Device,
+    plane_ray_offsets: [usize; 3],
+    total_rays: usize,
+    stock: &TriDexelStock,
+    target: Option<&TriDexelStock>,
+) -> (u32, u32, Arc<wgpu::Buffer>, Arc<wgpu::Buffer>, bool) {
+    let has_m_ov = stock.planes.iter().any(|p| !p.overflow.is_empty());
+    let has_t_ov = target.is_some_and(|t| t.planes.iter().any(|p| !p.overflow.is_empty()));
+    let mut ov_flags = 0u32;
+    if has_m_ov {
+        ov_flags |= GPU_OV_FLAG_MACHINED;
+    }
+    if has_t_ov {
+        ov_flags |= GPU_OV_FLAG_TARGET;
+    }
+
+    if ov_flags == 0 {
+        let dummy_off = [GPU_OVERFLOW_OFFSET_NONE; 4];
+        let dummy_spans = [FlatDexelSpan::ZERO];
+        return (
+            0,
+            0,
+            Arc::new(
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("chip_td_ov_offsets_dummy"),
+                    contents: bytemuck::cast_slice(&dummy_off),
+                    usage: wgpu::BufferUsages::STORAGE,
+                }),
+            ),
+            Arc::new(
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("chip_td_ov_spans_dummy"),
+                    contents: bytemuck::cast_slice(&dummy_spans),
+                    usage: wgpu::BufferUsages::STORAGE,
+                }),
+            ),
+            false,
+        );
+    }
+
+    let off_len = if has_t_ov { total_rays * 2 } else { total_rays };
+    let mut ov_offsets = vec![GPU_OVERFLOW_OFFSET_NONE; off_len.max(1)];
+    let mut ov_spans: Vec<FlatDexelSpan> = Vec::new();
+    let mut extra_machined_spans: usize = 0;
+    let mut needs_cpu_fallback = false;
+
+    if has_m_ov {
+        for axis in Axis3::ALL {
+            let plane = stock.plane(axis);
+            let ray_base = plane_ray_offsets[axis.index()];
+            let origin_w = plane.origin_w_mm;
+            for (&local_r, spans) in &plane.overflow {
+                if spans.len() > MAX_GPU_OVERFLOW_SPANS_PER_RAY {
+                    needs_cpu_fallback = true;
+                    continue;
+                }
+                let global_r = ray_base + local_r as usize;
+                if global_r < total_rays {
+                    ov_offsets[global_r] = ov_spans.len() as u32;
+                    for &s in spans {
+                        ov_spans.push(FlatDexelSpan::from_wcs(s, origin_w));
+                    }
+                    extra_machined_spans = extra_machined_spans
+                        .saturating_add(spans.len().saturating_sub(INLINE_DEXEL_SLOTS));
+                }
+            }
+        }
+    }
+
+    if let Some(tgt) = target
+        && has_t_ov
+    {
+        for axis in Axis3::ALL {
+            let plane = tgt.plane(axis);
+            let ray_base = plane_ray_offsets[axis.index()];
+            let origin_w = plane.origin_w_mm;
+            for (&local_r, spans) in &plane.overflow {
+                if spans.len() > MAX_GPU_OVERFLOW_SPANS_PER_RAY {
+                    continue;
+                }
+                let global_r = ray_base + local_r as usize;
+                if global_r < total_rays {
+                    ov_offsets[total_rays + global_r] = ov_spans.len() as u32;
+                    for &s in spans {
+                        ov_spans.push(FlatDexelSpan::from_wcs(s, origin_w));
+                    }
+                }
+            }
+        }
+    }
+
+    if ov_spans.is_empty() {
+        ov_spans.push(FlatDexelSpan::ZERO);
+    }
+
+    let ov_offsets_buf = Arc::new(
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("chip_td_ov_offsets"),
+            contents: bytemuck::cast_slice(&ov_offsets),
+            usage: wgpu::BufferUsages::STORAGE,
+        }),
+    );
+    let ov_spans_buf = Arc::new(
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("chip_td_ov_spans"),
+            contents: bytemuck::cast_slice(&ov_spans),
+            usage: wgpu::BufferUsages::STORAGE,
+        }),
+    );
+
+    (
+        ov_flags,
+        extra_machined_spans.min(u32::MAX as usize) as u32,
+        ov_offsets_buf,
+        ov_spans_buf,
+        needs_cpu_fallback,
+    )
+}
+
+/// CPU-side Tri-Dexel state retained ONLY when a ray exceeds [`MAX_GPU_OVERFLOW_SPANS_PER_RAY`]
+/// spans (normally `None` because overflow rays up to 256 spans render natively on GPU).
 #[derive(Debug, Clone)]
 pub struct TriDexelOverflowData {
     pub stock: TriDexelStock,
@@ -86,7 +224,15 @@ pub struct GpuTriDexelBuffers {
     pub m_counts_buf: Arc<wgpu::Buffer>,
     pub t_slots_buf: Arc<wgpu::Buffer>,
     pub t_counts_buf: Arc<wgpu::Buffer>,
-    /// Present ONLY when at least one ray overflows `K = 4` inline slots on the CPU shadow copy.
+    /// Bitmask of active GPU overflow CSR tables (`bit 0` = machined, `bit 1` = target).
+    pub ov_flags: u32,
+    /// Additional machined spans beyond `INLINE_DEXEL_SLOTS` across GPU overflow rays.
+    pub extra_ov_spans: u32,
+    /// Per-ray start offset into `ov_spans_buf` (`GPU_OVERFLOW_OFFSET_NONE` if inline).
+    pub ov_offsets_buf: Arc<wgpu::Buffer>,
+    /// Contiguous packed `FlatDexelSpan` pool for all GPU overflow rays (`<= 256` spans/ray).
+    pub ov_spans_buf: Arc<wgpu::Buffer>,
+    /// Present ONLY when a ray exceeds [`MAX_GPU_OVERFLOW_SPANS_PER_RAY`] spans.
     pub overflow_data: Option<Arc<TriDexelOverflowData>>,
 }
 
@@ -293,8 +439,20 @@ impl GpuStockBufferSnapshot {
                     )
                 };
 
-                let has_overflow = td.planes.iter().any(|p| !p.overflow.is_empty());
-                let overflow_data = has_overflow.then(|| {
+                let plane_ray_offsets_usize = [
+                    plane_ray_offsets[0] as usize,
+                    plane_ray_offsets[1] as usize,
+                    plane_ray_offsets[2] as usize,
+                ];
+                let (ov_flags, extra_ov_spans, ov_offsets_buf, ov_spans_buf, needs_cpu_fallback) =
+                    build_tridexel_overflow_gpu_buffers(
+                        device,
+                        plane_ray_offsets_usize,
+                        total_rays,
+                        td,
+                        target_tridexel,
+                    );
+                let overflow_data = needs_cpu_fallback.then(|| {
                     Arc::new(TriDexelOverflowData {
                         stock: (**td).clone(),
                         target: target_tridexel.cloned(),
@@ -320,6 +478,10 @@ impl GpuStockBufferSnapshot {
                     m_counts_buf,
                     t_slots_buf,
                     t_counts_buf,
+                    ov_flags,
+                    extra_ov_spans,
+                    ov_offsets_buf,
+                    ov_spans_buf,
                     overflow_data,
                 }))
             }

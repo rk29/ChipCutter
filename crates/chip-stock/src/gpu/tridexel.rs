@@ -32,7 +32,10 @@ use crate::{
 use super::{
     checkpoints::GpuCheckpointBuffers,
     context::{GpuSimContext, GrowableStorageBuffer},
-    snapshot::{GpuStockBufferSnapshot, GpuTriDexelBuffers, TriDexelOverflowData},
+    snapshot::{
+        GpuStockBufferSnapshot, GpuTriDexelBuffers, TriDexelOverflowData,
+        build_tridexel_overflow_gpu_buffers,
+    },
     types::{
         CHORD_CARDINAL_MASK, CHORD_CARDINAL_SHIFT, CHORD_FLAG_CHECK_HOLDER,
         CHORD_FLAG_ORIENTED_POSE, CHORD_FLAG_RAPID, CHORD_FLAG_VERIFY, GPU_TILE_SIZE,
@@ -588,15 +591,29 @@ impl GpuTriDexelState {
             self.ctx.queue().submit(std::iter::once(encoder.finish()));
         }
 
-        let overflow_data = {
+        let (ov_flags, extra_ov_spans, ov_offsets_buf, ov_spans_buf, overflow_data) = {
             let guard = self.cpu.lock().unwrap_or_else(|e| e.into_inner());
-            let has_overflow = guard.stock.planes.iter().any(|p| !p.overflow.is_empty());
-            has_overflow.then(|| {
+            let (ov_flags, extra_ov_spans, ov_offsets_buf, ov_spans_buf, needs_cpu_fallback) =
+                build_tridexel_overflow_gpu_buffers(
+                    self.ctx.device(),
+                    self.plane_ray_offsets,
+                    self.total_rays,
+                    &guard.stock,
+                    guard.target.as_ref(),
+                );
+            let overflow_data = needs_cpu_fallback.then(|| {
                 Arc::new(TriDexelOverflowData {
                     stock: guard.stock.clone(),
                     target: guard.target.clone(),
                 })
-            })
+            });
+            (
+                ov_flags,
+                extra_ov_spans,
+                ov_offsets_buf,
+                ov_spans_buf,
+                overflow_data,
+            )
         };
 
         Arc::new(GpuStockBufferSnapshot::TriDexel(GpuTriDexelBuffers {
@@ -626,6 +643,10 @@ impl GpuTriDexelState {
             m_counts_buf: m_counts,
             t_slots_buf: Arc::clone(&self.t_slots_buf),
             t_counts_buf: Arc::clone(&self.t_counts_buf),
+            ov_flags,
+            extra_ov_spans,
+            ov_offsets_buf,
+            ov_spans_buf,
             overflow_data,
         }))
     }
