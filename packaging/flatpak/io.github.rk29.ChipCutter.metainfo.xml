@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.27.4" date="2026-11-29">
+      <description>
+        <p>Patch release improving viewport camera interaction performance and Project Browser hover ergonomics:</p>
+        <ul>
+          <li>Kept Project Browser visibility (eyeball) toggles strictly stationary on hover in Sketches and hidden Operations, and positioned destructive Trash buttons leftmost across Sketches, Operations, Keep-Out Regions, and Setups so hovering never shifts a delete button under the pointer.</li>
+          <li>Replaced repeated per-frame toolpath/carryover hash recomputation and TOML sketch serialization with zero-allocation structural hashing and memoized ProjectHashSnapshot caching in ToolpathCache.</li>
+          <li>Shared viewport scene geometry and sketch layers via Arc to eliminate per-frame deep clones, and signature-cached GPU edge, overlay, face-state buffers, and Tri-Dexel overflow checks while skipping hover picking during active orbit, pan, and zoom.</li>
+          <li>Added per-face vertex deduplication in MonstertruckKernel, reducing GPU vertex counts by up to 5.64x and accelerating camera orbit/pan/zoom frame times by up to ~121x on multi-setup carryover projects.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.27.3" date="2026-11-29">
       <description>
         <p>Patch release improving Tri-Dexel volumetric simulation fidelity, GPU overflow rendering, and periodic STEP solid tessellation:</p>

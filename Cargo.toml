@@ -22,7 +22,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.27.3"
+version = "0.27.4"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Open-source 2.5D, 3-axis, and 4th-axis desktop CAM and G-code verification suite"
@@ -41,22 +41,22 @@ unwrap_used = "deny"
 expect_used = "deny"
 
 [workspace.dependencies]
-chip-math = { version = "0.27.3", path = "crates/chip-math" }
-chip-mesh-io = { version = "0.27.3", path = "crates/chip-mesh-io" }
-chip-fixtures = { version = "0.27.3", path = "crates/chip-fixtures" }
-chip-bvh = { version = "0.27.3", path = "crates/chip-bvh" }
-chip-geom2d = { version = "0.27.3", path = "crates/chip-geom2d" }
-chip-cad = { version = "0.27.3", path = "crates/chip-cad" }
-chip-sketch = { version = "0.27.3", path = "crates/chip-sketch" }
-chip-tools = { version = "0.27.3", path = "crates/chip-tools" }
-chip-machines = { version = "0.27.3", path = "crates/chip-machines" }
-chip-cl = { version = "0.27.3", path = "crates/chip-cl" }
-chip-stock = { version = "0.27.3", path = "crates/chip-stock" }
-chip-cam = { version = "0.27.3", path = "crates/chip-cam" }
-chip-sim = { version = "0.27.3", path = "crates/chip-sim" }
-chip-post = { version = "0.27.3", path = "crates/chip-post" }
-chip-project = { version = "0.27.3", path = "crates/chip-project" }
-chip-demos = { version = "0.27.3", path = "crates/chip-demos" }
+chip-math = { version = "0.27.4", path = "crates/chip-math" }
+chip-mesh-io = { version = "0.27.4", path = "crates/chip-mesh-io" }
+chip-fixtures = { version = "0.27.4", path = "crates/chip-fixtures" }
+chip-bvh = { version = "0.27.4", path = "crates/chip-bvh" }
+chip-geom2d = { version = "0.27.4", path = "crates/chip-geom2d" }
+chip-cad = { version = "0.27.4", path = "crates/chip-cad" }
+chip-sketch = { version = "0.27.4", path = "crates/chip-sketch" }
+chip-tools = { version = "0.27.4", path = "crates/chip-tools" }
+chip-machines = { version = "0.27.4", path = "crates/chip-machines" }
+chip-cl = { version = "0.27.4", path = "crates/chip-cl" }
+chip-stock = { version = "0.27.4", path = "crates/chip-stock" }
+chip-cam = { version = "0.27.4", path = "crates/chip-cam" }
+chip-sim = { version = "0.27.4", path = "crates/chip-sim" }
+chip-post = { version = "0.27.4", path = "crates/chip-post" }
+chip-project = { version = "0.27.4", path = "crates/chip-project" }
+chip-demos = { version = "0.27.4", path = "crates/chip-demos" }
 
 glam = { version = "0.29", features = ["serde", "bytemuck"] }
 bytemuck = { version = "1.21", features = ["derive"] }
