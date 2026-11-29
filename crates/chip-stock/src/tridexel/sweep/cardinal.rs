@@ -9,58 +9,76 @@ use super::super::grid::{
 };
 use super::{CardinalSpindle, LinearChord3D, SweepContext};
 
-/// Exact closed-form intersection of horizontal line `y = y_line` with the 2D stadium/capsule
-/// of radius `r >= 0` swept along segment `p0 -> p1`.
+/// Exact closed-form intersection of horizontal line `y = y_line` with the 2D tapered capsule
+/// (convex hull of circle `(p0, r0)` and circle `(p1, r1)`, i.e., a circle whose center moves
+/// linearly `p0 -> p1` and whose radius varies linearly `r0 -> r1`).
 #[inline]
-fn intersect_horizontal_line_with_capsule_2d(
+fn intersect_horizontal_line_with_tapered_capsule_2d(
     p0: DVec2,
+    r0: f64,
     p1: DVec2,
-    r: f64,
+    r1: f64,
     y_line: f64,
 ) -> Option<(f64, f64)> {
-    if r < 0.0 || !r.is_finite() {
+    if !r0.is_finite() || !r1.is_finite() || (r0 < 0.0 && r1 < 0.0) {
         return None;
     }
-    let y_min = p0.y.min(p1.y) - r;
-    let y_max = p0.y.max(p1.y) + r;
+    let ra = r0.max(0.0);
+    let rb = r1.max(0.0);
+    if ra <= 0.0 && rb <= 0.0 {
+        return None;
+    }
+    let y_min = (p0.y - ra).min(p1.y - rb);
+    let y_max = (p0.y + ra).max(p1.y + rb);
     if y_line < y_min || y_line > y_max {
         return None;
     }
 
-    let r2 = r * r;
     let mut x_lo = f64::INFINITY;
     let mut x_hi = f64::NEG_INFINITY;
 
-    let dy0 = y_line - p0.y;
-    let d0_sq = r2 - dy0 * dy0;
-    if d0_sq >= 0.0 {
-        let dx = d0_sq.sqrt();
-        x_lo = x_lo.min(p0.x - dx);
-        x_hi = x_hi.max(p0.x + dx);
+    if r0 >= 0.0 {
+        let dy0 = y_line - p0.y;
+        let d0_sq = ra * ra - dy0 * dy0;
+        if d0_sq >= 0.0 {
+            let dx = d0_sq.sqrt();
+            x_lo = x_lo.min(p0.x - dx);
+            x_hi = x_hi.max(p0.x + dx);
+        }
     }
 
-    let dy1 = y_line - p1.y;
-    let d1_sq = r2 - dy1 * dy1;
-    if d1_sq >= 0.0 {
-        let dx = d1_sq.sqrt();
-        x_lo = x_lo.min(p1.x - dx);
-        x_hi = x_hi.max(p1.x + dx);
+    if r1 >= 0.0 {
+        let dy1 = y_line - p1.y;
+        let d1_sq = rb * rb - dy1 * dy1;
+        if d1_sq >= 0.0 {
+            let dx = d1_sq.sqrt();
+            x_lo = x_lo.min(p1.x - dx);
+            x_hi = x_hi.max(p1.x + dx);
+        }
     }
 
-    let seg_v = p1 - p0;
-    let len = seg_v.length();
-    if len > 1e-12 {
-        let n = DVec2::new(-seg_v.y / len, seg_v.x / len) * r;
-        for sign in [-1.0, 1.0] {
-            let a = p0 + n * sign;
-            let b = p1 + n * sign;
-            let dy = b.y - a.y;
-            if dy.abs() > 1e-12 {
-                let s = (y_line - a.y) / dy;
-                if (0.0..=1.0).contains(&s) {
-                    let xc = a.x + s * (b.x - a.x);
-                    x_lo = x_lo.min(xc);
-                    x_hi = x_hi.max(xc);
+    if r0 >= 0.0 && r1 >= 0.0 {
+        let seg_v = p1 - p0;
+        let len = seg_v.length();
+        let dr = rb - ra;
+        if len > dr.abs() + 1e-12 {
+            let inv_len = 1.0 / len;
+            let e = seg_v * inv_len;
+            let perp = DVec2::new(-e.y, e.x);
+            let cos_a = (-dr * inv_len).clamp(-1.0, 1.0);
+            let sin_a = (1.0 - cos_a * cos_a).max(0.0).sqrt();
+            for sign in [-1.0, 1.0] {
+                let n = e * cos_a + perp * (sin_a * sign);
+                let a = p0 + n * ra;
+                let b = p1 + n * rb;
+                let dy = b.y - a.y;
+                if dy.abs() > 1e-12 {
+                    let s = (y_line - a.y) / dy;
+                    if (0.0..=1.0).contains(&s) {
+                        let xc = a.x + s * (b.x - a.x);
+                        x_lo = x_lo.min(xc);
+                        x_hi = x_hi.max(xc);
+                    }
                 }
             }
         }
@@ -71,6 +89,112 @@ fn intersect_horizontal_line_with_capsule_2d(
     } else {
         None
     }
+}
+
+/// Exact closed-form intersection of horizontal line `y = y_line` with the 2D stadium/capsule
+/// of radius `r >= 0` swept along segment `p0 -> p1`.
+#[inline]
+fn intersect_horizontal_line_with_capsule_2d(
+    p0: DVec2,
+    p1: DVec2,
+    r: f64,
+    y_line: f64,
+) -> Option<(f64, f64)> {
+    intersect_horizontal_line_with_tapered_capsule_2d(p0, r, p1, r, y_line)
+}
+
+/// Exact closed-form intersection of horizontal ray `(u = fixed_u, z = pz)` with the 3D sphere of
+/// radius `r_ball` whose center moves linearly along `(w0, u0, z0_tip + r_ball) -> (w1, u1, z1_tip + r_ball)`.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn eval_horizontal_ray_swept_sphere_interval(
+    w0: f64,
+    u0: f64,
+    z0_tip: f64,
+    w1: f64,
+    u1: f64,
+    z1_tip: f64,
+    r_ball: f64,
+    pz: f64,
+    fixed_u: f64,
+) -> Option<(f64, f64)> {
+    if r_ball <= 1e-9 {
+        return None;
+    }
+    let r2 = r_ball * r_ball;
+    let dw = w1 - w0;
+    let du0 = u0 - fixed_u;
+    let du = u1 - u0;
+    let dz0 = (z0_tip + r_ball) - pz;
+    let dz = z1_tip - z0_tip;
+
+    let a_q = du * du + dz * dz;
+    if a_q <= 1e-12 {
+        let g = r2 - du0 * du0 - dz0 * dz0;
+        if g < 0.0 {
+            return None;
+        }
+        let rad = g.sqrt();
+        return Some((w0.min(w1) - rad, w0.max(w1) + rad));
+    }
+
+    let b_q = du0 * du + dz0 * dz;
+    let c_q = du0 * du0 + dz0 * dz0 - r2;
+    let cross = du0 * dz - dz0 * du;
+    let disc = a_q * r2 - cross * cross;
+    if disc < 0.0 {
+        return None;
+    }
+    let sd = disc.sqrt();
+    let (r_lo, r_hi) = {
+        let q = if b_q >= 0.0 { -b_q - sd } else { -b_q + sd };
+        if q.abs() <= 1e-18 {
+            (-sd / a_q, sd / a_q)
+        } else {
+            let r1 = q / a_q;
+            let r2_root = c_q / q;
+            (r1.min(r2_root), r1.max(r2_root))
+        }
+    };
+    let s_lo = r_lo.max(0.0);
+    let s_hi = r_hi.min(1.0);
+    if s_hi < s_lo {
+        return None;
+    }
+
+    let denom_a = a_q + dw * dw;
+    let t_shift = dw * (disc / denom_a).sqrt();
+    let num_cit = b_q * b_q + dw * dw * c_q;
+    let (s_min_raw, s_max_raw) = if (b_q >= 0.0) == (t_shift >= 0.0) {
+        let q = -b_q - t_shift;
+        let sm = q / a_q;
+        let sx = if q.abs() > 1e-18 {
+            num_cit / (denom_a * q)
+        } else {
+            (-b_q + t_shift) / a_q
+        };
+        (sm, sx)
+    } else {
+        let q = -b_q + t_shift;
+        let sx = q / a_q;
+        let sm = if q.abs() > 1e-18 {
+            num_cit / (denom_a * q)
+        } else {
+            (-b_q - t_shift) / a_q
+        };
+        (sm, sx)
+    };
+
+    let s_min = s_min_raw.clamp(s_lo, s_hi);
+    let s_max = s_max_raw.clamp(s_lo, s_hi);
+    let eval_rad = |s: f64| -> f64 {
+        let uu = du0 + du * s;
+        let zz = dz0 + dz * s;
+        (r2 - uu * uu - zz * zz).max(0.0).sqrt()
+    };
+    let w_lo = (w0 + dw * s_min) - eval_rad(s_min);
+    let w_hi = (w0 + dw * s_max) + eval_rad(s_max);
+    (w_hi >= w_lo).then_some((w_lo, w_hi))
 }
 
 #[inline]
@@ -188,22 +312,33 @@ pub(super) fn eval_horizontal_ray_cut_interval(
             } else {
                 let step = dz_step_mm.min(0.15 * tooth_step).max(0.02);
                 let n_sub = ((sub_dz / step).ceil() as usize).clamp(2, 32);
+                let mut prev_pt = qf0;
+                let mut prev_rs = prof.thread_mill_tooth_radius_at_z(pz - qf0.z) - radial_shrink_mm;
                 for s in 0..n_sub {
-                    let u0 = s as f64 / n_sub as f64;
                     let u1 = (s + 1) as f64 / n_sub as f64;
-                    let a = qf0.lerp(qf1, u0);
-                    let b = qf0.lerp(qf1, u1);
-                    let r_mid = (prof.thread_mill_tooth_radius_at_z(pz - 0.5 * (a.z + b.z))
-                        - radial_shrink_mm)
-                        .max(0.0);
-                    if r_mid > 1e-9 {
-                        merge_hit(intersect_horizontal_line_with_capsule_2d(
+                    let next_pt = qf0.lerp(qf1, u1);
+                    let next_rs =
+                        prof.thread_mill_tooth_radius_at_z(pz - next_pt.z) - radial_shrink_mm;
+                    if prev_rs > 1e-9 || next_rs > 1e-9 {
+                        let (a, ra, b, rb) = if prev_rs < 0.0 {
+                            let u_z = (-prev_rs) / (next_rs - prev_rs);
+                            (prev_pt.lerp(next_pt, u_z), 0.0, next_pt, next_rs)
+                        } else if next_rs < 0.0 {
+                            let u_z = prev_rs / (prev_rs - next_rs);
+                            (prev_pt, prev_rs, prev_pt.lerp(next_pt, u_z), 0.0)
+                        } else {
+                            (prev_pt, prev_rs, next_pt, next_rs)
+                        };
+                        merge_hit(intersect_horizontal_line_with_tapered_capsule_2d(
                             proj2(a),
+                            ra,
                             proj2(b),
-                            r_mid,
+                            rb,
                             fixed_u,
                         ));
                     }
+                    prev_pt = next_pt;
+                    prev_rs = next_rs;
                 }
                 let r_crest = (prof.cutting_radius_mm - radial_shrink_mm).max(0.0);
                 if r_crest > 1e-9 {
@@ -230,14 +365,58 @@ pub(super) fn eval_horizontal_ray_cut_interval(
 
     let q0 = span.p0.lerp(span.p1, t0);
     let q1 = span.p0.lerp(span.p1, t1);
-    let r_at = |z_tip: f64| -> f64 {
-        (eval_r_at_dz(pz - z_tip).unwrap_or(0.0) - radial_shrink_mm).max(0.0)
-    };
+    let r_signed_at =
+        |z_tip: f64| -> f64 { eval_r_at_dz(pz - z_tip).unwrap_or(0.0) - radial_shrink_mm };
+    let r_at = |z_tip: f64| -> f64 { r_signed_at(z_tip).max(0.0) };
 
     let r0 = r_at(q0.z);
     let r1 = r_at(q1.z);
     if !prof.has_relieved_neck && (r0 - r1).abs() <= 1e-7 && r0 > 1e-9 {
         return intersect_horizontal_line_with_capsule_2d(proj2(q0), proj2(q1), r0, fixed_u);
+    }
+
+    // Exact closed-form horizontal sweep for Ball endmills (zero midpoint-capsule over-cut!).
+    if !prof.has_relieved_neck
+        && radial_shrink_mm <= 1e-9
+        && let chip_tools::CutterEnvelopeShape::Ball { radius_mm } = prof.envelope().shape()
+    {
+        let r_ball = radius_mm.max(0.0);
+        let r_ball_h = r_ball.min(max_h);
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        if r_ball_h > 1e-9
+            && let Some((h0, h1)) = clamp_unit_interval(t_at_z(pz - r_ball_h), t_at_z(pz))
+        {
+            let a = span.p0.lerp(span.p1, h0);
+            let b = span.p0.lerp(span.p1, h1);
+            let pa = proj2(a);
+            let pb = proj2(b);
+            if let Some((c0, c1)) = eval_horizontal_ray_swept_sphere_interval(
+                pa.x, pa.y, a.z, pb.x, pb.y, b.z, r_ball, pz, fixed_u,
+            ) {
+                lo = lo.min(c0);
+                hi = hi.max(c1);
+            }
+        }
+        if max_h > r_ball_h + 1e-9
+            && r_ball > 1e-9
+            && let Some((c_t0, c_t1)) =
+                clamp_unit_interval(t_at_z(pz - max_h), t_at_z(pz - r_ball_h))
+        {
+            let a = span.p0.lerp(span.p1, c_t0);
+            let b = span.p0.lerp(span.p1, c_t1);
+            if let Some((c0, c1)) =
+                intersect_horizontal_line_with_capsule_2d(proj2(a), proj2(b), r_ball, fixed_u)
+            {
+                lo = lo.min(c0);
+                hi = hi.max(c1);
+            }
+        }
+        return if lo.is_finite() && hi.is_finite() && hi > lo {
+            Some((lo, hi))
+        } else {
+            None
+        };
     }
 
     let sub_dz = (q1.z - q0.z).abs();
@@ -246,19 +425,35 @@ pub(super) fn eval_horizontal_ray_cut_interval(
     let n_sub = n_sub_z.max(n_sub_r).clamp(2, 32);
     let mut lo = f64::INFINITY;
     let mut hi = f64::NEG_INFINITY;
+    let mut prev_pt = q0;
+    let mut prev_rs = r_signed_at(q0.z);
     for s in 0..n_sub {
-        let u0 = s as f64 / n_sub as f64;
         let u1 = (s + 1) as f64 / n_sub as f64;
-        let a = q0.lerp(q1, u0);
-        let b = q0.lerp(q1, u1);
-        let r_mid = r_at(0.5 * (a.z + b.z));
-        if r_mid > 1e-9
-            && let Some((c0, c1)) =
-                intersect_horizontal_line_with_capsule_2d(proj2(a), proj2(b), r_mid, fixed_u)
-        {
-            lo = lo.min(c0);
-            hi = hi.max(c1);
+        let next_pt = q0.lerp(q1, u1);
+        let next_rs = r_signed_at(next_pt.z);
+        if prev_rs > 1e-9 || next_rs > 1e-9 {
+            let (a, ra, b, rb) = if prev_rs < 0.0 {
+                let u_z = (-prev_rs) / (next_rs - prev_rs);
+                (prev_pt.lerp(next_pt, u_z), 0.0, next_pt, next_rs)
+            } else if next_rs < 0.0 {
+                let u_z = prev_rs / (prev_rs - next_rs);
+                (prev_pt, prev_rs, prev_pt.lerp(next_pt, u_z), 0.0)
+            } else {
+                (prev_pt, prev_rs, next_pt, next_rs)
+            };
+            if let Some((c0, c1)) = intersect_horizontal_line_with_tapered_capsule_2d(
+                proj2(a),
+                ra,
+                proj2(b),
+                rb,
+                fixed_u,
+            ) {
+                lo = lo.min(c0);
+                hi = hi.max(c1);
+            }
         }
+        prev_pt = next_pt;
+        prev_rs = next_rs;
     }
     if let chip_tools::CutterEnvelopeShape::Lollipop {
         sphere_radius_mm, ..
@@ -1112,5 +1307,263 @@ impl TriDexelStock {
         }
 
         (h_mut, h_viol)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chip_math::DisplayUnit;
+    use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId};
+
+    fn make_test_tool(geom: CutterGeometry) -> Tool {
+        Tool {
+            id: ToolId("t_cardinal_test".to_string()),
+            tool_number: 1,
+            length_offset_number: 1,
+            diameter_offset_number: 1,
+            name: "Cardinal Test Tool".to_string(),
+            vendor: None,
+            product_id: None,
+            native_unit: DisplayUnit::Millimeter,
+            spindle_direction: SpindleDirection::Cw,
+            default_coolant: CoolantMode::Mist,
+            stickout_length_mm: 30.0,
+            geometry: geom,
+            presets: Vec::new(),
+        }
+    }
+
+    fn brute_force_tapered_capsule(
+        p0: DVec2,
+        r0: f64,
+        p1: DVec2,
+        r1: f64,
+        y_line: f64,
+        samples: usize,
+    ) -> Option<(f64, f64)> {
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        for k in 0..=samples {
+            let t = k as f64 / samples as f64;
+            let p = p0.lerp(p1, t);
+            let r = r0 + (r1 - r0) * t;
+            if r < 0.0 {
+                continue;
+            }
+            let dy = y_line - p.y;
+            let d2 = r * r - dy * dy;
+            if d2 >= 0.0 {
+                let dx = d2.sqrt();
+                lo = lo.min(p.x - dx);
+                hi = hi.max(p.x + dx);
+            }
+        }
+        (lo.is_finite() && hi.is_finite() && hi >= lo).then_some((lo, hi))
+    }
+
+    fn brute_force_horizontal_cut(
+        span: LinearChord3D,
+        prof: &RadialCutterProfile,
+        pz: f64,
+        fixed_u: f64,
+        swap_xy: bool,
+        samples: usize,
+    ) -> Option<(f64, f64)> {
+        let max_h = prof.horizontal_cut_max_height_mm();
+        let dz_span = span.p1.z - span.p0.z;
+        let (t0, t1) = if dz_span.abs() <= 1e-9 {
+            (0.0, 1.0)
+        } else {
+            clamp_unit_interval(
+                (pz - max_h - span.p0.z) / dz_span,
+                (pz - span.p0.z) / dz_span,
+            )?
+        };
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        for k in 0..=samples {
+            let t = t0 + (t1 - t0) * (k as f64 / samples as f64);
+            let p = span.p0.lerp(span.p1, t);
+            let dz = pz - p.z;
+            if dz < -1e-9 || dz > max_h + 1e-9 {
+                continue;
+            }
+            let Some(r) = prof.radius_at_height_dz(dz.clamp(0.0, max_h)) else {
+                continue;
+            };
+            let (pw, pu) = if swap_xy { (p.y, p.x) } else { (p.x, p.y) };
+            let du = fixed_u - pu;
+            let d2 = r * r - du * du;
+            if d2 >= 0.0 {
+                let dw = d2.sqrt();
+                lo = lo.min(pw - dw);
+                hi = hi.max(pw + dw);
+            }
+        }
+        (lo.is_finite() && hi.is_finite() && hi > lo).then_some((lo, hi))
+    }
+
+    #[test]
+    fn tapered_capsule_matches_dense_linear_sweep_exact() {
+        let cases = [
+            (DVec2::new(0.0, 0.0), 1.5, DVec2::new(4.0, 2.0), 1.5), // equal radii
+            (DVec2::new(0.0, 0.0), 0.5, DVec2::new(3.0, 2.0), 2.0), // growing
+            (DVec2::new(1.0, -1.0), 2.2, DVec2::new(4.0, 1.5), 0.4), // shrinking
+            (DVec2::new(0.0, 0.0), 0.2, DVec2::new(0.5, 0.2), 2.0), // contained circle
+            (DVec2::new(0.0, 0.0), 0.0, DVec2::new(3.0, 1.0), 1.2), // apex outside
+            (DVec2::new(0.0, 0.0), 0.0, DVec2::new(0.3, 0.2), 1.2), // apex inside
+        ];
+        for (p0, r0, p1, r1) in cases {
+            for iy in -25..=40 {
+                let y = iy as f64 * 0.125;
+                let exact = intersect_horizontal_line_with_tapered_capsule_2d(p0, r0, p1, r1, y);
+                let ref_iv = brute_force_tapered_capsule(p0, r0, p1, r1, y, 4000);
+                match (exact, ref_iv) {
+                    (Some((e0, e1)), Some((r_lo, r_hi))) => {
+                        assert!(
+                            (e0 - r_lo).abs() < 1e-4 && (e1 - r_hi).abs() < 1e-4,
+                            "mismatch at y={y}: exact=({e0:.6},{e1:.6}) ref=({r_lo:.6},{r_hi:.6})"
+                        );
+                        // Analytic convex hull encloses sampled points without phantom over-extension.
+                        assert!(e0 <= r_lo + 1e-6 && e1 >= r_hi - 1e-6);
+                    }
+                    (None, None) => {}
+                    (Some((e0, e1)), None) => {
+                        assert!(
+                            (e1 - e0) < 1e-3,
+                            "phantom hit at y={y}: exact=({e0:.6},{e1:.6})"
+                        );
+                    }
+                    (None, Some((r_lo, r_hi))) => {
+                        assert!(
+                            (r_hi - r_lo) < 1e-3,
+                            "missed hit at y={y}: ref=({r_lo:.6},{r_hi:.6})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn swept_sphere_eliminates_m74_grazing_overcut_and_matches_exact_ball_sweep() {
+        let ball = make_test_tool(CutterGeometry::BallEndmill {
+            diameter_mm: 4.0,
+            flute_length_mm: 24.0,
+            overall_length_mm: 60.0,
+            shank_diameter_mm: 4.0,
+            flutes: 2,
+        });
+        let prof = RadialCutterProfile::from_tool(&ball);
+
+        // Exact M74 Scallop3D seg#20813 chord + grazing Y-ray where the legacy midpoint-capsule
+        // approximation over-cut by ~0.032 mm despite > 2 µm physical clearance!
+        let m74_chord = LinearChord3D {
+            p0: DVec3::new(13.9074, -3.3562, 14.2754),
+            p1: DVec3::new(13.9211, -3.3392, 14.2469),
+        };
+        let hit = eval_horizontal_ray_cut_interval(
+            m74_chord,
+            &prof,
+            0.0,
+            15.382_305_730_922_589,
+            12.114_882_506_527_415,
+            true,
+            0.1513,
+        );
+        assert!(
+            hit.is_none(),
+            "exact swept ball must NOT intersect grazing Y-ray with +2.6 µm clearance, got {hit:?}"
+        );
+
+        // Verify exact closed-form match across sloped, equator-crossing, and steep ball chords.
+        let chords = [
+            LinearChord3D {
+                p0: DVec3::new(0.0, 0.0, 0.0),
+                p1: DVec3::new(3.0, 1.5, 3.5),
+            },
+            LinearChord3D {
+                p0: DVec3::new(2.0, -1.0, 4.0),
+                p1: DVec3::new(2.2, 0.8, 0.2),
+            },
+            LinearChord3D {
+                p0: DVec3::new(0.0, 0.0, 0.0),
+                p1: DVec3::new(0.0, 0.0, 5.0),
+            },
+        ];
+        for chord in chords {
+            for swap_xy in [false, true] {
+                for iz in 1..12 {
+                    let pz = iz as f64 * 0.45;
+                    for iu in -8..=12 {
+                        let u = iu as f64 * 0.35;
+                        let exact = eval_horizontal_ray_cut_interval(
+                            chord, &prof, 0.0, pz, u, swap_xy, 0.15,
+                        );
+                        let ref_iv = brute_force_horizontal_cut(chord, &prof, pz, u, swap_xy, 4000);
+                        match (exact, ref_iv) {
+                            (Some((e0, e1)), Some((r0, r1))) => {
+                                assert!(
+                                    (e0 - r0).abs() < 5e-4 && (e1 - r1).abs() < 5e-4,
+                                    "ball mismatch pz={pz} u={u}: exact=({e0:.6},{e1:.6}) ref=({r0:.6},{r1:.6})"
+                                );
+                            }
+                            (None, None) => {}
+                            (Some((e0, e1)), None) => {
+                                assert!((e1 - e0) < 2e-3, "phantom ball hit ({e0},{e1})");
+                            }
+                            (None, Some((r0, r1))) => {
+                                assert!((r1 - r0) < 2e-3, "missed ball hit ({r0},{r1})");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sloped_bullnose_and_vbit_horizontal_sweeps_never_overcut() {
+        let bull = make_test_tool(CutterGeometry::BullNoseEndmill {
+            diameter_mm: 6.0,
+            corner_radius_mm: 1.0,
+            flute_length_mm: 18.0,
+            overall_length_mm: 55.0,
+            shank_diameter_mm: 6.0,
+            flutes: 3,
+        });
+        let vbit = make_test_tool(CutterGeometry::ChamferMill {
+            diameter_mm: 6.0,
+            tip_diameter_mm: 0.2,
+            included_angle_deg: 60.0,
+            flute_length_mm: 10.0,
+            overall_length_mm: 50.0,
+            shank_diameter_mm: 6.0,
+            flutes: 2,
+        });
+        let chord = LinearChord3D {
+            p0: DVec3::new(0.0, 0.0, 0.0),
+            p1: DVec3::new(2.5, 1.0, 2.2),
+        };
+        for tool in [&bull, &vbit] {
+            let prof = RadialCutterProfile::from_tool(tool);
+            for iz in 1..10 {
+                let pz = iz as f64 * 0.35;
+                for iu in -6..=10 {
+                    let u = iu as f64 * 0.4;
+                    let res =
+                        eval_horizontal_ray_cut_interval(chord, &prof, 0.0, pz, u, false, 0.15);
+                    let ref_iv = brute_force_horizontal_cut(chord, &prof, pz, u, false, 4000);
+                    if let (Some((e0, e1)), Some((r0, r1))) = (res, ref_iv) {
+                        // Tapered capsules must never over-cut beyond the exact envelope!
+                        assert!(
+                            e0 >= r0 - 1e-4 && e1 <= r1 + 1e-4,
+                            "over-cut detected at pz={pz} u={u}: res=({e0:.6},{e1:.6}) vs ref=({r0:.6},{r1:.6})"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
