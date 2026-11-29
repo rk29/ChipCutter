@@ -654,16 +654,20 @@ ChipCutter's long-term roadmap focuses on bringing pro-grade CAM capabilities to
 1. **Guided Operation Setup & Reusable Machining Recipes:**
    - **Guided Operation Setup Mode (Automatic Feature Recognition):** Interactive workflow inspecting imported STEP/mesh/sketch geometry against the active Setup WCS, stock, and target machine's tool library to automatically recognize machinable features and propose a sequenced operation plan—**Facing**, **2D Adaptive / Pocket**, **Drill vs. Helical Bore / Thread Mill**, **2D Contour + Tabs**, **Edge Chamfer**, and **3D Roughing/Finishing**—letting the machinist review, tweak, accept, or skip each step.
    - **Reusable Operation Templates & Recipes:** Save proven multi-op patterns (e.g., *"6061-T6 Pocket + Finish + Chamfer"* or *"M6 Counterbored Hole = Spot + Drill + Helical Bore"*) and apply them in one click to new parts.
-2. **2D Sheet Nesting, Multi-Part Arrays, & PCB Isolation Milling:**
+2. **Modular Fixture Plates, Dowel-Pin Registration, & Probed-Pin WCS Workflows:**
+   - **Parametric Modular Fixture Plate Library & Grid-Snapped Workholding:** First-class fixture plate definitions (e.g., SMW `20 mm`, `1/2"`, and `1"` modular plates with alternating threaded + reamed dowel grids) rendered in the 3D viewport, with grid-snapped placement for precision dowel pins (e.g., `Ø6 mm`, `Ø1/4"`, `Ø3 mm`) and bolt-down low-profile clamps (automatically included in collision checking and keep-out regions).
+   - **Vise-to-Fixture-Plate Dowel Flip Workflow:** Guided multi-setup wizard for rough or bandsaw-cut stock—pre-bore grid-spaced dowel pin holes (`N × grid_pitch`) while held in a vise, transfer the billet onto the fixture plate's dowel pins and screw-down clamps for Setup 1 and 180°-flipped Setup 2, and optionally pair with localized facing windows and perimeter holding tabs.
+   - **Probed Dowel-Pin WCS Origin & Offset Support:** Anchor a Setup WCS directly to a named dowel pin (or display the exact XY offset from a 3D-probed reference pin to the part/plate center, with Setup Sheet callouts and optional probe macro headers) so rough stock edges are never used as a datum.
+3. **2D Sheet Nesting, Multi-Part Arrays, & PCB Isolation Milling:**
    - **2D Sheet Nesting & Multi-Part Arrays:** Pack multiple parts onto plate, plywood, or composite sheets with tool-diameter spacing, grain-direction rules, and automatic tabs.
    - **PCB Isolation Milling & Drilling (Gerber / Excellon):** Isolation routing, copper rub-out, Excellon drill import, and height-probe leveling hooks.
-3. **Frictionless CAD Prep, Verification, & Ecosystem:**
+4. **Frictionless CAD Prep, Verification, & Ecosystem:**
    - **Live CAD Auto-Reload & Diff Preview:** Watch exported `.step`/`.dxf`/`.svg` files from FreeCAD/Fusion/Onshape, reload automatically on save, and visually highlight changed faces and re-matched selections.
    - **STL / Mesh 2.5D Feature Extraction:** Auto-detect flat Z-planes, cylindrical holes, and outer silhouettes from triangle meshes so STL models can use fast 2.5D strategies in addition to 3D surface passes.
    - **Standalone G-Code Backplot & Crash Verification Mode:** Open any external `.nc`/`.ngc` file and run ChipCutter's Tri-Dexel simulator and 6-rule crash verifier on it.
    - **Broader Tool Library Interop & Printable Setup Sheets:** Import tool libraries from FreeCAD (`.fctb`), Carbide Create, and Vectric alongside Fusion 360, and generate printable HTML/PDF setup sheets with isometric views, WCS origin diagrams, stock dimensions, tool stickout checklists, and cycle times.
    - **Additional CAD Kernel Backends:** Optional OpenCASCADE (`opencascade-rs`) `CadKernel` feature backend.
-4. **Functional & Behavioral User-Level Testing:**
+5. **Functional & Behavioral User-Level Testing:**
    - Durable end-to-end user-journey and GUI behavioral test harness (`egui_kittest` / headless interactive workflows + CLI workflows) verifying every feature from a machinist's point of view without brittle coupling to internal implementation details.
-5. **Tutorials for Upcoming Future-Phase Capabilities:**
-   - Dedicated illustrated guides and sample projects accompanying upcoming future-phase capabilities (guided operation setup, 2D nesting, and PCB isolation milling).
+6. **Tutorials for Upcoming Future-Phase Capabilities:**
+   - Dedicated illustrated guides and sample projects accompanying upcoming future-phase capabilities (guided operation setup, modular fixture-plate dowel workflows, 2D nesting, and PCB isolation milling).
