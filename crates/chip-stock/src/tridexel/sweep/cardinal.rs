@@ -97,7 +97,10 @@ pub(super) fn eval_horizontal_ray_cut_interval(
     dz_step_mm: f64,
 ) -> Option<(f64, f64)> {
     let max_h = prof.horizontal_cut_max_height_mm();
-    if pz < span.min_z() - 1e-9 || pz > span.max_z() + max_h + 1e-9 {
+    // Half-open lower Z boundary `(min_z + 1e-9, max_z + max_h + 1e-9]` matches the planar
+    // `dz <= 1e-9` guard below so a vertical retract or plunge grazing a coplanar horizontal
+    // dexel plane at `pz == min_z` does not spuriously hit stock skipped by horizontal passes.
+    if pz <= span.min_z() + 1e-9 || pz > span.max_z() + max_h + 1e-9 {
         return None;
     }
 
@@ -290,7 +293,9 @@ pub(super) fn eval_horizontal_ray_cylinder_interval(
     fixed_u: f64,
     swap_xy: bool,
 ) -> Option<(f64, f64)> {
-    if cyl_radius_mm <= 1e-9 || pz < span.min_z() - 1e-9 || pz > span.max_z() + cyl_height_mm + 1e-9
+    if cyl_radius_mm <= 1e-9
+        || pz <= span.min_z() + 1e-9
+        || pz > span.max_z() + cyl_height_mm + 1e-9
     {
         return None;
     }

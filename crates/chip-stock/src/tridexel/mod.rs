@@ -531,4 +531,120 @@ mod tests {
         assert!((spilled[0].min_mm - 37.0).abs() < 1e-9);
         assert!((spilled[0].max_mm - 47.0).abs() < 1e-9);
     }
+
+    #[test]
+    fn coplanar_horizontal_pass_and_vertical_retract_has_no_false_rapid_crash() {
+        use chip_math::DisplayUnit;
+        use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId};
+
+        use crate::types::{
+            RadialCutterProfile, StockVerifyTolerances, SweepChord, SweepMotion, SweepToolSpec,
+        };
+
+        // 180 x 84 x 12 mm stock at Standard resolution has odd `nz = 11`, placing horizontal
+        // ray plane k = 5 at exact `pz = -6.0 mm` (coplanar with a Z = -6.0 mm stepdown floor).
+        let aabb = Aabb3::new(DVec3::new(-90.0, -42.0, -12.0), DVec3::new(90.0, 42.0, 0.0));
+        let mut stock = TriDexelStock::from_stock_spec(
+            &StockShapeSpec::Box { aabb_wcs: aabb },
+            SimResolution::Standard,
+        )
+        .unwrap();
+        assert_eq!(stock.nz(), 11);
+        assert!((stock.y_plane().center_v(5) - (-6.0)).abs() < 1e-12);
+
+        let tool = Tool {
+            id: ToolId("flat_6".to_string()),
+            tool_number: 1,
+            length_offset_number: 1,
+            diameter_offset_number: 1,
+            name: "6mm Flat".to_string(),
+            vendor: None,
+            product_id: None,
+            native_unit: DisplayUnit::Millimeter,
+            spindle_direction: SpindleDirection::Cw,
+            default_coolant: CoolantMode::Mist,
+            stickout_length_mm: 24.0,
+            geometry: CutterGeometry::FlatEndmill {
+                diameter_mm: 6.0,
+                flute_length_mm: 18.0,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: 6.0,
+                flutes: 3,
+            },
+            presets: Vec::new(),
+        };
+        let tools = [SweepToolSpec {
+            profile: RadialCutterProfile::from_tool(&tool),
+            is_flat_endmill: true,
+        }];
+        let tol = StockVerifyTolerances::default();
+
+        // 1. Plunge to Z = -6.0, 2. Horizontal feed at Z = -6.0, 3. Vertical G0 retract from -6.0 -> +5.0.
+        let safe_chords = [
+            SweepChord {
+                motion: SweepMotion::Linear {
+                    p0: DVec3::new(1.4, 38.0, 5.0),
+                    p1: DVec3::new(1.4, 38.0, -6.0),
+                    rotary_deg_0: 0.0,
+                    rotary_deg_1: 0.0,
+                },
+                op_idx: 0,
+                is_rapid: false,
+                profile_idx: 0,
+                verify_tol: tol,
+            },
+            SweepChord {
+                motion: SweepMotion::Linear {
+                    p0: DVec3::new(1.4, 38.0, -6.0),
+                    p1: DVec3::new(2.9, 39.5, -6.0),
+                    rotary_deg_0: 0.0,
+                    rotary_deg_1: 0.0,
+                },
+                op_idx: 0,
+                is_rapid: false,
+                profile_idx: 0,
+                verify_tol: tol,
+            },
+            SweepChord {
+                motion: SweepMotion::Linear {
+                    p0: DVec3::new(2.9, 39.5, -6.0),
+                    p1: DVec3::new(2.9, 39.5, 5.0),
+                    rotary_deg_0: 0.0,
+                    rotary_deg_1: 0.0,
+                },
+                op_idx: 0,
+                is_rapid: true,
+                profile_idx: 0,
+                verify_tol: tol,
+            },
+        ];
+        let out_safe = stock.sweep_chords(&safe_chords, &tools, None, true);
+        assert!(
+            out_safe.violations.rapid.is_none(),
+            "vertical G0 retract from coplanar floor Z=-6.0 must not false-trigger rapid crash: {:?}",
+            out_safe.violations.rapid
+        );
+
+        // 4. Genuine vertical rapid plunge into uncut stock past Z=-6.0 must still be detected.
+        let crash_chords = [SweepChord {
+            motion: SweepMotion::Linear {
+                p0: DVec3::new(20.0, 0.0, 5.0),
+                p1: DVec3::new(20.0, 0.0, -7.0),
+                rotary_deg_0: 0.0,
+                rotary_deg_1: 0.0,
+            },
+            op_idx: 0,
+            is_rapid: true,
+            profile_idx: 0,
+            verify_tol: tol,
+        }];
+        let out_crash = stock.sweep_chords(&crash_chords, &tools, None, true);
+        assert!(
+            out_crash
+                .violations
+                .rapid
+                .is_some_and(|(excess, _)| excess > 1.0),
+            "genuine vertical rapid plunge into uncut stock must still report rapid crash"
+        );
+    }
 }

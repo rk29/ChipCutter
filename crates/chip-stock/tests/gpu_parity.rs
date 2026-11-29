@@ -2427,3 +2427,115 @@ fn gpu_tridexel_mixed_cardinal_and_oriented_single_batch_matches_cpu() {
         "mixed cardinal+oriented batch GPU volume ({vol_gpu:.2}) must match CPU ({vol_cpu:.2}), rel_err={rel_err:.5}"
     );
 }
+
+#[test]
+fn gpu_tridexel_coplanar_vertical_retract_matches_cpu_with_zero_false_rapid() {
+    let ctx = GpuSimContext::shared_headless().expect("expected Vulkan/wgpu compute adapter");
+    // 180 x 84 x 12 mm stock at Standard resolution puts horizontal ray plane k=5 at exact Z=-6.0 mm.
+    let stock_spec = StockShapeSpec::Box {
+        aabb_wcs: Aabb3::new(DVec3::new(-90.0, -42.0, -12.0), DVec3::new(90.0, 42.0, 0.0)),
+    };
+    let td_cpu =
+        chip_stock::tridexel::TriDexelStock::from_stock_spec(&stock_spec, SimResolution::Standard)
+            .unwrap();
+    assert_eq!(td_cpu.nz(), 11);
+    assert!((td_cpu.y_plane().center_v(5) - (-6.0)).abs() < 1e-12);
+    let td_gpu = td_cpu.clone();
+
+    let tools = vec![make_tool(
+        "flat_6",
+        24.0,
+        CutterGeometry::FlatEndmill {
+            diameter_mm: 6.0,
+            flute_length_mm: 18.0,
+            overall_length_mm: 55.0,
+            shank_diameter_mm: 6.0,
+            flutes: 3,
+        },
+    )];
+    let tol = StockVerifyTolerances::default();
+
+    let safe_chords = vec![
+        SweepChord {
+            motion: SweepMotion::Linear {
+                p0: DVec3::new(1.4, 38.0, 5.0),
+                p1: DVec3::new(1.4, 38.0, -6.0),
+                rotary_deg_0: 0.0,
+                rotary_deg_1: 0.0,
+            },
+            op_idx: 0,
+            is_rapid: false,
+            profile_idx: 0,
+            verify_tol: tol,
+        },
+        SweepChord {
+            motion: SweepMotion::Linear {
+                p0: DVec3::new(1.4, 38.0, -6.0),
+                p1: DVec3::new(2.9, 39.5, -6.0),
+                rotary_deg_0: 0.0,
+                rotary_deg_1: 0.0,
+            },
+            op_idx: 0,
+            is_rapid: false,
+            profile_idx: 0,
+            verify_tol: tol,
+        },
+        SweepChord {
+            motion: SweepMotion::Linear {
+                p0: DVec3::new(2.9, 39.5, -6.0),
+                p1: DVec3::new(2.9, 39.5, 5.0),
+                rotary_deg_0: 0.0,
+                rotary_deg_1: 0.0,
+            },
+            op_idx: 0,
+            is_rapid: true,
+            profile_idx: 0,
+            verify_tol: tol,
+        },
+    ];
+
+    let mut cpu = CpuExactBackend::new(SimulatedStock::TriDexel(Box::new(td_cpu)), None);
+    let mut gpu = WgpuComputeBackend::new(ctx, SimulatedStock::TriDexel(Box::new(td_gpu)), None);
+    let out_cpu = cpu.sweep_batch(&safe_chords, &tools, true);
+    let out_gpu = gpu.sweep_batch(&safe_chords, &tools, true);
+    assert!(
+        out_cpu.violations.rapid.is_none(),
+        "CPU Tri-Dexel must not report rapid crash on coplanar vertical retract: {:?}",
+        out_cpu.violations.rapid
+    );
+    assert!(
+        out_gpu.violations.rapid.is_none(),
+        "GPU Tri-Dexel must not report rapid crash on coplanar vertical retract: {:?}",
+        out_gpu.violations.rapid
+    );
+
+    // Genuine rapid plunge into uncut stock must still trigger on both CPU and GPU.
+    let crash_chords = vec![SweepChord {
+        motion: SweepMotion::Linear {
+            p0: DVec3::new(20.0, 0.0, 5.0),
+            p1: DVec3::new(20.0, 0.0, -7.0),
+            rotary_deg_0: 0.0,
+            rotary_deg_1: 0.0,
+        },
+        op_idx: 0,
+        is_rapid: true,
+        profile_idx: 0,
+        verify_tol: tol,
+    }];
+    let crash_cpu = cpu.sweep_batch(&crash_chords, &tools, true);
+    let crash_gpu = gpu.sweep_batch(&crash_chords, &tools, true);
+    assert!(
+        crash_cpu
+            .violations
+            .rapid
+            .is_some_and(|(excess, _)| excess > 1.0),
+        "CPU Tri-Dexel must still detect genuine rapid plunge"
+    );
+    assert!(
+        crash_gpu
+            .violations
+            .rapid
+            .is_some_and(|(excess, _)| excess > 1.0),
+        "GPU Tri-Dexel must still detect genuine rapid plunge"
+    );
+}

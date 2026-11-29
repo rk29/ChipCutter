@@ -743,7 +743,7 @@ fn eval_horizontal_ray_cylinder_interval(
     let miss = Interval1D(false, 0.0, 0.0);
     let min_z = min(p0.z, p1.z);
     let max_z = max(p0.z, p1.z);
-    if (cyl_radius <= 1e-6 || pz < min_z - 1e-6 || pz > max_z + cyl_height + 1e-6) {
+    if (cyl_radius <= 1e-6 || pz <= min_z + 1e-6 || pz > max_z + cyl_height + 1e-6) {
         return miss;
     }
     let dz_span = p1.z - p0.z;
@@ -778,7 +778,9 @@ fn eval_horizontal_ray_cut_interval(
     let max_h = horizontal_cut_max_height(prof);
     let min_z = min(p0.z, p1.z);
     let max_z = max(p0.z, p1.z);
-    if (pz < min_z - 1e-6 || pz > max_z + max_h + 1e-6) {
+    // Half-open lower Z boundary `(min_z + 1e-6, max_z + max_h + 1e-6]` matches the planar
+    // `dz <= 1e-6` guard below so vertical retracts/plunges at `pz == min_z` stay consistent.
+    if (pz <= min_z + 1e-6 || pz > max_z + max_h + 1e-6) {
         return miss;
     }
 

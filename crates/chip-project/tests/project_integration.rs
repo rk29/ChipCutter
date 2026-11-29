@@ -1019,7 +1019,7 @@ fn engraved_nameplate_demo_passes_sim_and_chipz_bundles_custom_ttf_fonts() {
 fn vcarve_sign_and_inlay_demo_passes_sim_and_posts_atc_and_grbl_split_files() {
     use chip_cad::CadDocument;
     use chip_post::resolve_post_profile;
-    use chip_sim::SimResolution;
+    use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution};
 
     let starter = default_starter_tool_library();
     let mut proj = build_vcarve_sign_and_inlay_demo_project(&starter.tools);
@@ -1044,25 +1044,34 @@ fn vcarve_sign_and_inlay_demo_passes_sim_and_posts_atc_and_grbl_split_files() {
     assert_eq!(ready_s0[0].tool.tool_number, 1); // Stage 1 Ø6mm Flat Endmill
     assert_eq!(ready_s0[1].tool.tool_number, 8); // Stage 2 60° V-Bit
 
-    // Both Setup 1 (Female Sign Plaque) and Setup 2 (Male V-Inlay Plug) must pass 3D sim cleanly!
+    // Both Setup 1 (Female Sign Plaque) and Setup 2 (Male V-Inlay Plug) must pass Heightmap and
+    // Tri-Dexel (CPU + GPU/Auto) sims cleanly — including Setup 1's Z = -6.0 mm coplanar retract!
     for setup_idx in [0, 1] {
-        let sim = simulate_project_setup(&SetupSimRequest {
-            project: &proj,
-            setup_idx,
-            cad_doc: &empty_cad,
-            cad_revision: 1,
-            cache: &cache,
-            kinematics: resolve_kinematics_for_key("linuxcnc", None),
-            resolution: SimResolution::Standard,
-            cancel: None,
-            ..SetupSimRequest::new(&proj, setup_idx, &empty_cad, 1, &cache)
-        })
-        .unwrap();
-        assert!(
-            !sim.has_critical_errors(),
-            "V-Carve demo setup {setup_idx} must pass heightfield sim with 0 crashes/gouges, got: {:?}",
-            sim.diagnostics
-        );
+        for (engine, backend_choice) in [
+            (SimEngineKind::Heightmap, SimComputeBackendChoice::Cpu),
+            (SimEngineKind::TriDexel, SimComputeBackendChoice::Cpu),
+            (SimEngineKind::TriDexel, SimComputeBackendChoice::Auto),
+        ] {
+            let sim = simulate_project_setup(&SetupSimRequest {
+                project: &proj,
+                setup_idx,
+                cad_doc: &empty_cad,
+                cad_revision: 1,
+                cache: &cache,
+                kinematics: resolve_kinematics_for_key("linuxcnc", None),
+                resolution: SimResolution::Standard,
+                engine,
+                backend_choice,
+                cancel: None,
+                ..SetupSimRequest::new(&proj, setup_idx, &empty_cad, 1, &cache)
+            })
+            .unwrap();
+            assert!(
+                !sim.has_critical_errors(),
+                "V-Carve demo setup {setup_idx} must pass {engine:?} ({backend_choice:?}) sim with 0 crashes/gouges, got: {:?}",
+                sim.diagnostics
+            );
+        }
     }
 
     // Verify ATC (`linuxcnc`) emits 1 unified program with `T1 M6` + `T8 M6`!
