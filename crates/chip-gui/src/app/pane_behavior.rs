@@ -174,12 +174,18 @@ impl PaneBehavior<'_> {
         let avail = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(avail, egui::Sense::click_and_drag());
 
-        self.app.camera.handle_viewport_input(ui, &response);
+        let camera_navigating = self.app.camera.handle_viewport_input(ui, &response);
+        let skip_hover_pick = camera_navigating
+            && !response.clicked_by(egui::PointerButton::Primary)
+            && !response.clicked_by(egui::PointerButton::Secondary);
         self.app.highlight.preview_tab_marker_wcs = None;
         self.app.highlight.sketch_preview_polys.clear();
         self.app.highlight.sketch_snap_marker = None;
 
-        if let ViewportPickMode::Measure = self.app.selection.pick_mode {
+        if skip_hover_pick {
+            // Skip CPU hover raycasting and sketch hit-testing during active orbit, pan, or zoom
+            // so camera motion stays fluid and GPU highlight buffers remain cached.
+        } else if let ViewportPickMode::Measure = self.app.selection.pick_mode {
             if let Some(cursor_pos) = response.hover_pos()
                 && let Some(ray) = self.app.camera.screen_ray(cursor_pos, avail)
             {
@@ -691,16 +697,22 @@ impl PaneBehavior<'_> {
                         if let Some((_, cad_rev)) = self.app.effective_cad_arc()
                             && let Some(setup) = self.app.project.setups.get(setup_idx)
                         {
+                            let hash_snap = self
+                                .app
+                                .toolpath_cache
+                                .snapshot_hashes(&self.app.project, cad_rev);
                             for (o_idx, op) in setup.operations.iter().enumerate() {
                                 if op.suppressed {
                                     continue;
                                 }
-                                if let Some((_, tp)) = self.app.toolpath_cache.get_for_operation(
-                                    &self.app.project,
-                                    setup_idx,
-                                    o_idx,
-                                    cad_rev,
-                                ) && tp.rapid_lifts_inserted > 0
+                                if let Some((_, tp)) =
+                                    self.app.toolpath_cache.get_for_operation_with_snapshot(
+                                        &hash_snap,
+                                        &self.app.project,
+                                        setup_idx,
+                                        o_idx,
+                                    )
+                                    && tp.rapid_lifts_inserted > 0
                                 {
                                     lifts += tp.rapid_lifts_inserted;
                                     max_z = max_z.max(tp.max_lifted_z_wcs);

@@ -22,8 +22,8 @@ pub use bundle::{
     unpack_chipz_bundle, unpack_chipz_bytes,
 };
 pub use cache::{
-    OperationInputHash, ToolpathCache, compute_operation_input_hash,
-    compute_setup_carryover_digest, resolve_upstream_rest_op_indices,
+    OperationInputHash, ProjectHashSnapshot, ToolpathCache, compute_operation_input_hash,
+    compute_setup_carryover_digest, hash_serde, resolve_upstream_rest_op_indices,
 };
 pub use dispatcher::{
     BatchGenerationReport, DispatcherEvent, GenerationProgressSnapshot, JobDispatcher,

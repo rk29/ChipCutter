@@ -75,6 +75,7 @@ pub(crate) struct CachedFrameGeo {
     pub resolved_setup: Option<Result<ResolvedSetup, String>>,
     pub resolved_fixtures: Vec<ResolvedFixtureSolid>,
     pub fixture_mesh_arcs: Vec<Arc<TriMesh3D>>,
+    pub sketch_arcs: Vec<Arc<chip_sketch::SketchLayer>>,
     pub focused_extracted: Option<Result<ExtractedSelectionSummary, String>>,
 }
 
@@ -199,7 +200,7 @@ pub(crate) struct BackgroundWorkers {
     pub load_generation: u64,
     pub job_tx: Sender<LoadJobResult>,
     pub job_rx: Receiver<LoadJobResult>,
-    pub cached_frame_geo: Option<CachedFrameGeo>,
+    pub cached_frame_geo: Option<Arc<CachedFrameGeo>>,
     pub boundary_preview_cache: BoundaryPreviewCache,
     pub reach_cache_key: Option<u64>,
     pub reach_in_flight_key: Option<u64>,
@@ -783,6 +784,7 @@ impl ChipCutterApp {
     }
 
     fn compute_frame_geo_signature(&self) -> u64 {
+        use chip_project::hash_serde;
         let mut h = std::collections::hash_map::DefaultHasher::new();
         self.assets
             .model
@@ -791,22 +793,50 @@ impl ChipCutterApp {
             .hash(&mut h);
         self.assets.fixture_models_revision.hash(&mut h);
         self.selection.active_setup_idx.hash(&mut h);
-        format!("{:?}", self.project.display_units).hash(&mut h);
-        format!("{:?}", self.selection.inspector_focus).hash(&mut h);
-        for sk in &self.project.sketches {
-            sk.id.hash(&mut h);
-            sk.visible.hash(&mut h);
-            format!("{:?}", sk.anchor).hash(&mut h);
-            sk.entities.len().hash(&mut h);
-            sk.regions.len().hash(&mut h);
+        match self.project.display_units {
+            chip_math::DisplayUnit::Millimeter => 0_u8,
+            chip_math::DisplayUnit::Inch => 1_u8,
         }
+        .hash(&mut h);
+        match self.selection.inspector_focus {
+            InspectorFocus::Project => 0_u8.hash(&mut h),
+            InspectorFocus::CadEntity => 1_u8.hash(&mut h),
+            InspectorFocus::Model { model_idx } => {
+                2_u8.hash(&mut h);
+                model_idx.hash(&mut h);
+            }
+            InspectorFocus::Sketch { sketch_idx } => {
+                3_u8.hash(&mut h);
+                sketch_idx.hash(&mut h);
+            }
+            InspectorFocus::Setup { setup_idx } => {
+                4_u8.hash(&mut h);
+                setup_idx.hash(&mut h);
+            }
+            InspectorFocus::Operation { setup_idx, op_idx } => {
+                5_u8.hash(&mut h);
+                setup_idx.hash(&mut h);
+                op_idx.hash(&mut h);
+            }
+            InspectorFocus::KeepOutRegion { region_idx } => {
+                6_u8.hash(&mut h);
+                region_idx.hash(&mut h);
+            }
+            InspectorFocus::ProjectTool { tool_idx } => {
+                7_u8.hash(&mut h);
+                tool_idx.hash(&mut h);
+            }
+        }
+        hash_serde(&self.project.sketches, &mut h);
         if let Some(setup) = self.project.setups.get(self.selection.active_setup_idx) {
-            format!("{:?}", setup.target_bodies).hash(&mut h);
-            format!("{:?}", setup.wcs).hash(&mut h);
-            format!("{:?}", setup.stock).hash(&mut h);
-            format!("{:?}", setup.heights).hash(&mut h);
-            format!("{:?}", setup.rotary).hash(&mut h);
-            format!("{:?}", setup.fixtures).hash(&mut h);
+            for b in &setup.target_bodies {
+                b.0.hash(&mut h);
+            }
+            hash_serde(&setup.wcs, &mut h);
+            hash_serde(&setup.stock, &mut h);
+            hash_serde(&setup.heights, &mut h);
+            hash_serde(&setup.rotary, &mut h);
+            hash_serde(&setup.fixtures, &mut h);
             setup.auto_avoid_fixtures_on_rapids.hash(&mut h);
         }
         self.session.prefs.auto_rotate_indexed_op.hash(&mut h);
@@ -817,19 +847,19 @@ impl ChipCutterApp {
             && let Some(setup) = self.project.setups.get(setup_idx)
             && let Some(op) = setup.operations.get(op_idx)
         {
-            format!("{:?}", op.selections).hash(&mut h);
-            format!("{:?}", op.rotary).hash(&mut h);
+            hash_serde(&op.selections, &mut h);
+            hash_serde(&op.rotary, &mut h);
             matches!(op.runtime_status, OperationStatus::NeedsRepick { .. }).hash(&mut h);
         }
         if let InspectorFocus::KeepOutRegion { region_idx } = self.selection.inspector_focus
             && let Some(sr) = self.project.avoid_regions.get(region_idx)
         {
-            format!("{sr:?}").hash(&mut h);
+            hash_serde(sr, &mut h);
         }
         h.finish()
     }
 
-    pub(crate) fn ensure_frame_geo_cached(&mut self) -> &CachedFrameGeo {
+    pub(crate) fn ensure_frame_geo_cached(&mut self) -> Arc<CachedFrameGeo> {
         let sig = self.compute_frame_geo_signature();
         if self.workers.cached_frame_geo.as_ref().map(|c| c.sig) != Some(sig) {
             let eff_cad = self.effective_cad_arc();
@@ -872,6 +902,13 @@ impl ChipCutterApp {
                 }
             }
 
+            let sketch_arcs: Vec<Arc<chip_sketch::SketchLayer>> = self
+                .project
+                .sketches
+                .iter()
+                .map(|sk| Arc::new(sk.clone()))
+                .collect();
+
             let sim_active =
                 self.highlight.sim_stock_source.is_some() || self.highlight.sim_tool_mesh.is_some();
             let focused_extracted = match (
@@ -910,19 +947,22 @@ impl ChipCutterApp {
                 _ => None,
             };
 
-            self.workers.cached_frame_geo = Some(CachedFrameGeo {
+            self.workers.cached_frame_geo = Some(Arc::new(CachedFrameGeo {
                 sig,
                 resolved_setup,
                 resolved_fixtures,
                 fixture_mesh_arcs,
+                sketch_arcs,
                 focused_extracted,
-            });
+            }));
         }
         // Safe: populated immediately above when None or stale
-        self.workers
-            .cached_frame_geo
-            .as_ref()
-            .unwrap_or_else(|| unreachable!())
+        Arc::clone(
+            self.workers
+                .cached_frame_geo
+                .as_ref()
+                .unwrap_or_else(|| unreachable!()),
+        )
     }
 
     pub(crate) fn active_resolved_setup(&mut self) -> Option<Result<ResolvedSetup, String>> {

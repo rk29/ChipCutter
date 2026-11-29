@@ -385,6 +385,7 @@ pub fn show_diagnostics_panel(
                         ui.separator();
                     }
 
+                    let hash_snap = cache.snapshot_hashes(project, cad_revision);
                     for (o_idx, op) in setup.operations.iter().enumerate() {
                         if op.suppressed {
                             ui.horizontal(|ui| {
@@ -393,9 +394,12 @@ pub fn show_diagnostics_panel(
                             });
                             continue;
                         }
-                        if let Some((_, tp)) =
-                            cache.get_for_operation(project, active_setup_idx, o_idx, cad_revision)
-                        {
+                        if let Some((_, tp)) = cache.get_for_operation_with_snapshot(
+                            &hash_snap,
+                            project,
+                            active_setup_idx,
+                            o_idx,
+                        ) {
                             total_sec += tp.stats.total_est_time_sec;
                             total_cut_mm += tp.stats.cutting_distance_mm;
                             ui.horizontal_wrapped(|ui| {

@@ -131,6 +131,7 @@ pub(super) fn show_setups_section(
     });
 
     if setups_out.is_open {
+        let hash_snap = toolpath_cache.snapshot_hashes(project, cad_revision);
         let setup_count = project.setups.len();
         let mut setup_row_rects: Vec<Rect> = Vec::with_capacity(setup_count);
         for s_idx in 0..setup_count {
@@ -559,8 +560,8 @@ pub(super) fn show_setups_section(
                             setup_idx: s_idx,
                             op_idx: o_idx,
                         };
-                    let cached_tp =
-                        toolpath_cache.get_for_operation(project, s_idx, o_idx, cad_revision);
+                    let cached_tp = toolpath_cache
+                        .get_for_operation_with_snapshot(&hash_snap, project, s_idx, o_idx);
                     let op = &project.setups[s_idx].operations[o_idx];
                     let op_key = TreeNodeKey::Operation {
                         setup_idx: s_idx,

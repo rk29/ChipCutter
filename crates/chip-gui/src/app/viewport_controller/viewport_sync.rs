@@ -57,8 +57,11 @@ impl ChipCutterApp {
         let sim_active =
             self.highlight.sim_stock_source.is_some() || self.highlight.sim_tool_mesh.is_some();
 
-        let cached_geo = self.ensure_frame_geo_cached().clone();
-        let resolved_opt = cached_geo.resolved_setup.and_then(Result::ok);
+        let cached_geo = self.ensure_frame_geo_cached();
+        let resolved_opt = cached_geo
+            .resolved_setup
+            .as_ref()
+            .and_then(|r| r.as_ref().ok());
 
         let focused_active_op: Option<&Operation> = match self.selection.inspector_focus {
             InspectorFocus::Operation { setup_idx, op_idx }
@@ -72,7 +75,7 @@ impl ChipCutterApp {
             _ => None,
         };
 
-        if let Some(rs) = &resolved_opt {
+        if let Some(rs) = resolved_opt {
             self.highlight.wcs_frame = rs.frame;
             self.camera.turntable_frame = rs.frame;
             self.highlight.stock = Some(rs.stock);
@@ -182,8 +185,14 @@ impl ChipCutterApp {
                     {
                         self.camera.turntable_frame = wf;
                     }
+                    let sk_arc = cached_geo
+                        .sketch_arcs
+                        .get(si)
+                        .map(std::sync::Arc::clone)
+                        .unwrap_or_else(|| std::sync::Arc::new(sk.clone()));
                     self.highlight.sketch_visuals.push(SketchLayerVisual {
-                        sketch: sk.clone(),
+                        revision: cached_geo.sig,
+                        sketch: sk_arc,
                         world_frame: wf,
                     });
                 }
@@ -200,7 +209,7 @@ impl ChipCutterApp {
                 if self.overlay_prefs.show_z_planes
                     && self.selection.setup_tab == SetupTab::Heights
                     && setup_idx == self.selection.active_setup_idx
-                    && let Some(rs) = &resolved_opt
+                    && let Some(rs) = resolved_opt
                 {
                     self.highlight.z_planes_wcs.push(ZPlaneVisual {
                         z_wcs: rs.clearance_z_wcs,
@@ -215,7 +224,7 @@ impl ChipCutterApp {
                 }
             }
             InspectorFocus::Operation { setup_idx, op_idx } => {
-                if let Some(rs) = &resolved_opt
+                if let Some(rs) = resolved_opt
                     && let Some(setup) = self.project.setups.get(setup_idx)
                     && let Some(op) = setup.operations.get(op_idx)
                 {
@@ -343,7 +352,7 @@ impl ChipCutterApp {
                 }
             }
             InspectorFocus::KeepOutRegion { region_idx } => {
-                if let Some(rs) = &resolved_opt
+                if let Some(rs) = resolved_opt
                     && let Some(sr) = self.project.avoid_regions.get(region_idx)
                 {
                     let (doc_opt, cad_rev) = match &self.assets.model {
@@ -433,6 +442,7 @@ impl ChipCutterApp {
         if let Some((_, cad_rev)) = self.effective_cad_arc()
             && let Some(setup) = self.project.setups.get(self.selection.active_setup_idx)
         {
+            let hash_snap = self.toolpath_cache.snapshot_hashes(&self.project, cad_rev);
             let focused_op_idx = match self.selection.inspector_focus {
                 InspectorFocus::Operation { setup_idx, op_idx }
                     if setup_idx == self.selection.active_setup_idx =>
@@ -450,11 +460,11 @@ impl ChipCutterApp {
                 if !self.overlay_prefs.show_all_setup_toolpaths && !is_focused {
                     continue;
                 }
-                if let Some((hash, tp)) = self.toolpath_cache.get_for_operation(
+                if let Some((hash, tp)) = self.toolpath_cache.get_for_operation_with_snapshot(
+                    &hash_snap,
                     &self.project,
                     self.selection.active_setup_idx,
                     o_idx,
-                    cad_rev,
                 ) {
                     if let Some(stage) = &tp.clearing_stage {
                         let mut stage_key = hash.0;

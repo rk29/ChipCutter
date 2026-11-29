@@ -115,6 +115,7 @@ impl GCodePreviewPanelState {
         setup_idx.hash(&mut h);
         project.project_name.hash(&mut h);
         if let Some(setup) = project.setups.get(setup_idx) {
+            let hash_snap = cache.snapshot_hashes(project, cad_revision);
             setup.name.hash(&mut h);
             setup.post_profile.hash(&mut h);
             format!("{:?}", setup.wcs_slot).hash(&mut h);
@@ -123,7 +124,7 @@ impl GCodePreviewPanelState {
                 op.name.hash(&mut h);
                 if !op.suppressed
                     && let Some((hk, _)) =
-                        cache.get_for_operation(project, setup_idx, o_idx, cad_revision)
+                        cache.get_for_operation_with_snapshot(&hash_snap, project, setup_idx, o_idx)
                 {
                     hk.0.hash(&mut h);
                 }

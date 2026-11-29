@@ -152,6 +152,8 @@ pub(crate) struct SimGpuStockRenderer {
     active_draw: Option<ActiveGpuDraw>,
     overflow_mesh_gpu: GrowableSimIndexedMeshGpu,
     overflow_rev: u64,
+    overflow_cache_key: Option<(usize, SimStockColorMode)>,
+    overflow_has_mesh: bool,
 }
 
 impl SimGpuStockRenderer {
@@ -376,12 +378,16 @@ impl SimGpuStockRenderer {
                 "chip_td_overflow_ibuf",
             ),
             overflow_rev: 0,
+            overflow_cache_key: None,
+            overflow_has_mesh: false,
         }
     }
 
     pub(crate) fn clear(&mut self) {
         self.active_draw = None;
         self.overflow_mesh_gpu.clear();
+        self.overflow_cache_key = None;
+        self.overflow_has_mesh = false;
     }
 
     pub(crate) fn prepare_with_options(
@@ -619,21 +625,29 @@ impl SimGpuStockRenderer {
         };
         queue.write_buffer(&self.td_uniform_buf, 0, bytemuck::bytes_of(&uniforms));
 
-        let overflow_mesh = td.overflow_mesh_for_color_mode(options.color_mode);
-        let has_overflow_mesh = if let Some(ov) = &overflow_mesh
-            && !ov.vertices.is_empty()
-            && !ov.indices.is_empty()
-        {
-            self.overflow_rev = self.overflow_rev.wrapping_add(1);
-            self.overflow_mesh_gpu.sync(
-                device,
-                queue,
-                Some((self.overflow_rev, &ov.vertices, &ov.indices)),
-            );
-            true
+        let ov_key = (Arc::as_ptr(&td.quad_buf) as usize, options.color_mode);
+        let has_overflow_mesh = if self.overflow_cache_key == Some(ov_key) {
+            self.overflow_has_mesh
         } else {
-            self.overflow_mesh_gpu.clear();
-            false
+            let overflow_mesh = td.overflow_mesh_for_color_mode(options.color_mode);
+            let has_ov = if let Some(ov) = &overflow_mesh
+                && !ov.vertices.is_empty()
+                && !ov.indices.is_empty()
+            {
+                self.overflow_rev = self.overflow_rev.wrapping_add(1);
+                self.overflow_mesh_gpu.sync(
+                    device,
+                    queue,
+                    Some((self.overflow_rev, &ov.vertices, &ov.indices)),
+                );
+                true
+            } else {
+                self.overflow_mesh_gpu.clear();
+                false
+            };
+            self.overflow_cache_key = Some(ov_key);
+            self.overflow_has_mesh = has_ov;
+            has_ov
         };
 
         let reuse_bg = matches!(

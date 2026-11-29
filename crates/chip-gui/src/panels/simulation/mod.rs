@@ -451,13 +451,16 @@ impl SimulationPanelState {
             setup.post_profile.hash(&mut h);
             setup.auto_avoid_fixtures_on_rapids.hash(&mut h);
             setup.carryover_from_setup_id.hash(&mut h);
+            let hash_snap = cache.snapshot_hashes(project, cad_revision);
             if let Some(ref src_id) = setup.carryover_from_setup_id
                 && let Some(src_idx) = project.setups[..setup_idx]
                     .iter()
                     .position(|s| &s.id == src_id)
             {
-                chip_project::compute_setup_carryover_digest(project, src_idx, cad_revision)
-                    .hash(&mut h);
+                let co_digest = hash_snap.carryover_digest(src_idx).unwrap_or_else(|| {
+                    chip_project::compute_setup_carryover_digest(project, src_idx, cad_revision)
+                });
+                co_digest.hash(&mut h);
             }
             for fix in &setup.fixtures {
                 if fix.enabled {
@@ -470,7 +473,7 @@ impl SimulationPanelState {
                 op.suppressed.hash(&mut h);
                 if !op.suppressed
                     && let Some((hash_key, _)) =
-                        cache.get_for_operation(project, setup_idx, o_idx, cad_revision)
+                        cache.get_for_operation_with_snapshot(&hash_snap, project, setup_idx, o_idx)
                 {
                     hash_key.0.hash(&mut h);
                 }

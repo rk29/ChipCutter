@@ -509,10 +509,12 @@ impl CadCamera {
     }
 
     /// Applies mouse orbit, pan, and scroll-zoom interactions for the active [`MousePreset`].
-    pub fn handle_viewport_input(&mut self, ui: &egui::Ui, response: &egui::Response) {
+    /// Returns `true` when the user is actively navigating (dragging orbit/pan or scroll-zooming)
+    /// so hover picking can be skipped during camera motion.
+    pub fn handle_viewport_input(&mut self, ui: &egui::Ui, response: &egui::Response) -> bool {
         let rect = response.rect;
         if !response.hovered() && !response.dragged() {
-            return;
+            return false;
         }
 
         let (pointer_delta, middle_down, right_down, modifiers, scroll_y, hover_pos) =
@@ -526,6 +528,8 @@ impl CadCamera {
                     i.pointer.hover_pos(),
                 )
             });
+
+        let mut navigating = middle_down || right_down;
 
         if pointer_delta.length_sq() > 0.0 && (middle_down || right_down) {
             let (do_orbit, do_pan) = match self.mouse_preset {
@@ -549,15 +553,20 @@ impl CadCamera {
 
             if do_orbit {
                 self.orbit_pixels(pointer_delta);
+                navigating = true;
             } else if do_pan {
                 self.pan_pixels(pointer_delta, rect.height());
+                navigating = true;
             }
         }
 
         if scroll_y.abs() > 0.1 && response.hovered() {
             let factor = (scroll_y as f64 * 0.0022).exp();
             self.zoom_at_cursor(factor, hover_pos, rect);
+            navigating = true;
         }
+
+        navigating
     }
 }
 

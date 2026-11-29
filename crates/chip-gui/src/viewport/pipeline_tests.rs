@@ -2095,3 +2095,70 @@ fn m95_offscreen_wgpu_renders_measure_leaders_and_reach_heatmap_in_dark_and_ligh
         );
     }
 }
+
+#[test]
+fn scene_edge_and_face_state_signatures_stay_cached_across_camera_motion() {
+    let mut cam = CadCamera::default();
+    let mut hl = HighlightState::default();
+    let fix_sig = compute_fixture_gpu_signature(&hl);
+
+    let sig_edge_0 = compute_scene_edges_signature(Some(1), &hl, &cam, fix_sig).unwrap();
+    let sig_face_0 = compute_face_states_signature(Some(1), &hl);
+
+    // Orbit, pan, and zoom must NOT invalidate cached scene edge or face-state GPU buffers!
+    cam.orbit_pixels(egui::vec2(42.0, -18.0));
+    cam.pan_pixels(egui::vec2(-15.0, 22.0), 800.0);
+    cam.zoom_at_cursor(
+        1.35,
+        Some(egui::pos2(400.0, 300.0)),
+        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)),
+    );
+    assert_eq!(
+        compute_scene_edges_signature(Some(1), &hl, &cam, fix_sig),
+        Some(sig_edge_0)
+    );
+    assert_eq!(compute_face_states_signature(Some(1), &hl), sig_face_0);
+
+    // Changing hover / selection / ghost / CAD revision MUST invalidate the relevant signatures
+    hl.hovered = Some(PickTarget::Face(FaceId(3)));
+    assert_ne!(compute_face_states_signature(Some(1), &hl), sig_face_0);
+    assert_ne!(
+        compute_scene_edges_signature(Some(1), &hl, &cam, fix_sig),
+        Some(sig_edge_0)
+    );
+
+    hl.hovered = None;
+    assert_eq!(compute_face_states_signature(Some(1), &hl), sig_face_0);
+    assert_eq!(
+        compute_scene_edges_signature(Some(1), &hl, &cam, fix_sig),
+        Some(sig_edge_0)
+    );
+
+    // Order-independent HashSet hashing: inserting the same face/edge IDs in reverse order
+    // produces the identical signature!
+    let mut hl_a = HighlightState::default();
+    for id in [1u32, 5, 19, 42, 100] {
+        hl_a.extra_selected_faces.insert(FaceId(id));
+        hl_a.extra_selected_edges.insert(chip_cad::EdgeId(id));
+    }
+    let mut hl_b = HighlightState::default();
+    for id in [100u32, 42, 19, 5, 1] {
+        hl_b.extra_selected_faces.insert(FaceId(id));
+        hl_b.extra_selected_edges.insert(chip_cad::EdgeId(id));
+    }
+    assert_eq!(
+        compute_face_states_signature(Some(1), &hl_a),
+        compute_face_states_signature(Some(1), &hl_b)
+    );
+    assert_eq!(
+        compute_scene_edges_signature(Some(1), &hl_a, &cam, fix_sig),
+        compute_scene_edges_signature(Some(1), &hl_b, &cam, fix_sig)
+    );
+
+    // Changing CAD revision invalidates both caches
+    assert_ne!(compute_face_states_signature(Some(2), &hl), sig_face_0);
+    assert_ne!(
+        compute_scene_edges_signature(Some(2), &hl, &cam, fix_sig),
+        Some(sig_edge_0)
+    );
+}

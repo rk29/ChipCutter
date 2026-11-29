@@ -102,7 +102,8 @@ pub struct ToolpathRenderEntry {
 /// Visible 2D [`SketchLayer`] paired with its resolved 3D World [`RigidFrame3`] for GPU curve rendering.
 #[derive(Debug, Clone)]
 pub struct SketchLayerVisual {
-    pub sketch: SketchLayer,
+    pub revision: u64,
+    pub sketch: Arc<SketchLayer>,
     pub world_frame: RigidFrame3,
 }
 

@@ -1,5 +1,9 @@
-use chip_cad::CadDocument;
-use chip_math::DisplayUnit;
+use std::hash::{Hash as _, Hasher as _};
+
+use chip_cad::{CadDocument, PickTarget};
+use chip_cam::{BoundaryPreviewOverlay, ResolvedStockGeometry};
+use chip_math::{DVec3, DisplayUnit, RigidFrame3};
+use chip_sketch::SketchPickHit;
 use wgpu::util::DeviceExt as _;
 
 #[cfg(feature = "gpu-compute")]
@@ -42,6 +46,9 @@ pub struct ViewportRenderer {
     uploaded_sim_tool: GrowableSimIndexedMeshGpu,
     uploaded_fixtures: GrowableSimIndexedMeshGpu,
     uploaded_fixtures_sig: Option<u64>,
+    uploaded_face_states_sig: Option<u64>,
+    cached_hov_face: u32,
+    uploaded_scene_edges_sig: Option<u64>,
     overlay_buf: GrowableGpuBuffer,
     edge_buf: GrowableGpuBuffer,
 }
@@ -428,6 +435,9 @@ impl ViewportRenderer {
                 "chip_fixtures_ibuf",
             ),
             uploaded_fixtures_sig: None,
+            uploaded_face_states_sig: None,
+            cached_hov_face: u32::MAX,
+            uploaded_scene_edges_sig: None,
             overlay_buf: GrowableGpuBuffer::new("chip_overlay_tris", wgpu::BufferUsages::VERTEX),
             edge_buf: GrowableGpuBuffer::new("chip_edge_instances", wgpu::BufferUsages::VERTEX),
         }
@@ -539,31 +549,33 @@ impl ViewportRenderer {
             }
         }
 
-        // Update face highlight storage buffer
-        let (hov_face, face_states) = highlight.build_face_states(doc.map(|(d, _)| d));
-        if face_states.len() > self.face_state_capacity {
-            self.face_state_capacity = face_states.len().next_power_of_two();
-            self.face_state_buf = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("chip_vp_face_states"),
-                size: (self.face_state_capacity * std::mem::size_of::<u32>()) as u64,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            self.bind_group =
-                create_vp_bind_group(device, &self.bgl, &self.uniform_buf, &self.face_state_buf);
-        }
-        queue.write_buffer(&self.face_state_buf, 0, bytemuck::cast_slice(&face_states));
-
-        // Build translucent overlay triangles + wireframe/edge/arrow instances into reusable GPU buffers
-        let mut overlay_tris = Vec::new();
-        let edge_instances = build_edge_and_scene_instances(
-            doc.map(|(d, _)| d),
-            highlight,
-            camera,
-            &mut overlay_tris,
-        );
-        self.overlay_buf.upload_slice(device, queue, &overlay_tris);
-        self.edge_buf.upload_slice(device, queue, &edge_instances);
+        // Update face highlight storage buffer only when face highlight state or CAD revision changes
+        let doc_rev = doc.map(|(_, rev)| rev);
+        let face_states_sig = compute_face_states_signature(doc_rev, highlight);
+        let hov_face = if self.uploaded_face_states_sig != Some(face_states_sig) {
+            let (hov_face, face_states) = highlight.build_face_states(doc.map(|(d, _)| d));
+            if face_states.len() > self.face_state_capacity {
+                self.face_state_capacity = face_states.len().next_power_of_two();
+                self.face_state_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("chip_vp_face_states"),
+                    size: (self.face_state_capacity * std::mem::size_of::<u32>()) as u64,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                self.bind_group = create_vp_bind_group(
+                    device,
+                    &self.bgl,
+                    &self.uniform_buf,
+                    &self.face_state_buf,
+                );
+            }
+            queue.write_buffer(&self.face_state_buf, 0, bytemuck::cast_slice(&face_states));
+            self.uploaded_face_states_sig = Some(face_states_sig);
+            self.cached_hov_face = hov_face;
+            hov_face
+        } else {
+            self.cached_hov_face
+        };
 
         // Sync translucent shaded 3D Workholding Fixtures GPU buffer only when signature changes
         let fix_sig = compute_fixture_gpu_signature(highlight);
@@ -579,6 +591,27 @@ impl ViewportRenderer {
                 self.uploaded_fixtures.clear();
             }
             self.uploaded_fixtures_sig = Some(fix_sig);
+        }
+
+        // Build & upload translucent overlay triangles + wireframe/edge/arrow instances ONLY when
+        // scene geometry, selection/hover, or gizmo inputs change (zero CPU work or GPU uploads
+        // during camera orbit, pan, and zoom!).
+        let scene_edges_sig = compute_scene_edges_signature(doc_rev, highlight, camera, fix_sig);
+        let need_scene_rebuild = match scene_edges_sig {
+            Some(sig) => self.uploaded_scene_edges_sig != Some(sig),
+            None => true,
+        };
+        if need_scene_rebuild {
+            let mut overlay_tris = Vec::new();
+            let edge_instances = build_edge_and_scene_instances(
+                doc.map(|(d, _)| d),
+                highlight,
+                camera,
+                &mut overlay_tris,
+            );
+            self.overlay_buf.upload_slice(device, queue, &overlay_tris);
+            self.edge_buf.upload_slice(device, queue, &edge_instances);
+            self.uploaded_scene_edges_sig = scene_edges_sig;
         }
 
         // Update cached Pass #5 GPU-instanced toolpaths only when toolpaths/frame/toggles change!
@@ -823,6 +856,339 @@ impl ViewportRenderer {
 
         queue.submit(std::iter::once(encoder.finish()));
     }
+}
+
+fn hash_dvec3(h: &mut impl std::hash::Hasher, v: DVec3) {
+    v.x.to_bits().hash(h);
+    v.y.to_bits().hash(h);
+    v.z.to_bits().hash(h);
+}
+
+fn hash_rigid_frame(h: &mut impl std::hash::Hasher, f: &RigidFrame3) {
+    hash_dvec3(h, f.origin_mm);
+    hash_dvec3(h, f.x_axis);
+    hash_dvec3(h, f.y_axis);
+    hash_dvec3(h, f.z_axis);
+}
+
+fn hash_pick_target(h: &mut impl std::hash::Hasher, target: &Option<PickTarget>) {
+    match target {
+        None => 0_u8.hash(h),
+        Some(PickTarget::Face(fid)) => {
+            1_u8.hash(h);
+            fid.0.hash(h);
+        }
+        Some(PickTarget::Edge(eid)) => {
+            2_u8.hash(h);
+            eid.0.hash(h);
+        }
+        Some(PickTarget::Loop {
+            loop_id,
+            seed_edge,
+            edges,
+        }) => {
+            3_u8.hash(h);
+            loop_id.0.hash(h);
+            seed_edge.0.hash(h);
+            edges.len().hash(h);
+            for e in edges {
+                e.0.hash(h);
+            }
+        }
+    }
+}
+
+fn hash_sketch_pick_hit(h: &mut impl std::hash::Hasher, hit: &Option<SketchPickHit>) {
+    match hit {
+        None => 0_u8.hash(h),
+        Some(SketchPickHit::Entity {
+            sketch_id,
+            entity_id,
+            ..
+        }) => {
+            1_u8.hash(h);
+            sketch_id.hash(h);
+            entity_id.hash(h);
+        }
+        Some(SketchPickHit::Region {
+            sketch_id,
+            region_id,
+            ..
+        }) => {
+            2_u8.hash(h);
+            sketch_id.hash(h);
+            region_id.hash(h);
+        }
+    }
+}
+
+fn hash_unordered_u32_set<I: IntoIterator<Item = u32>>(h: &mut impl std::hash::Hasher, iter: I) {
+    let mut count = 0_u64;
+    let mut xor_acc = 0_u64;
+    let mut sum_acc = 0_u64;
+    for id in iter {
+        let mut x = (id as u64).wrapping_add(0x9e37_79b9_7f4a_7c15);
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^= x >> 31;
+        count += 1;
+        xor_acc ^= x;
+        sum_acc = sum_acc.wrapping_add(x);
+    }
+    count.hash(h);
+    xor_acc.hash(h);
+    sum_acc.hash(h);
+}
+
+fn hash_unordered_str_pair_set<'a, I: IntoIterator<Item = &'a (String, String)>>(
+    h: &mut impl std::hash::Hasher,
+    iter: I,
+) {
+    let mut count = 0_u64;
+    let mut xor_acc = 0_u64;
+    let mut sum_acc = 0_u64;
+    for (a, b) in iter {
+        let mut item_h = std::collections::hash_map::DefaultHasher::new();
+        a.hash(&mut item_h);
+        b.hash(&mut item_h);
+        let x = item_h.finish();
+        count += 1;
+        xor_acc ^= x;
+        sum_acc = sum_acc.wrapping_add(x);
+    }
+    count.hash(h);
+    xor_acc.hash(h);
+    sum_acc.hash(h);
+}
+
+fn compute_face_states_signature(doc_rev: Option<u64>, highlight: &HighlightState) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    doc_rev.hash(&mut h);
+    match &highlight.hovered {
+        Some(PickTarget::Face(fid)) => {
+            1_u8.hash(&mut h);
+            fid.0.hash(&mut h);
+        }
+        _ => 0_u8.hash(&mut h),
+    }
+    match &highlight.selected {
+        Some(PickTarget::Face(fid)) => {
+            1_u8.hash(&mut h);
+            fid.0.hash(&mut h);
+        }
+        _ => 0_u8.hash(&mut h),
+    }
+    hash_unordered_u32_set(
+        &mut h,
+        highlight.extra_selected_faces.iter().map(|fid| fid.0),
+    );
+    h.finish()
+}
+
+fn compute_scene_edges_signature(
+    doc_rev: Option<u64>,
+    highlight: &HighlightState,
+    camera: &CadCamera,
+    fix_sig: u64,
+) -> Option<u64> {
+    // Live sketch rubber-banding/snap markers (depend on camera.basis) and interactive Measure tool
+    // overlays always rebuild directly.
+    if !highlight.sketch_preview_polys.is_empty()
+        || highlight.sketch_snap_marker.is_some()
+        || highlight.measure_state.is_some()
+    {
+        return None;
+    }
+
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    doc_rev.hash(&mut h);
+    highlight.theme.is_light().hash(&mut h);
+    highlight.sim_stock_source.is_some().hash(&mut h);
+    highlight.ghost_part.hash(&mut h);
+    highlight.has_active_cad_rotary_transform().hash(&mut h);
+    highlight.sim_rotary_deg.to_bits().hash(&mut h);
+    camera.scene_radius_mm.to_bits().hash(&mut h);
+
+    hash_pick_target(&mut h, &highlight.hovered);
+    hash_pick_target(&mut h, &highlight.selected);
+    hash_unordered_u32_set(
+        &mut h,
+        highlight.extra_selected_edges.iter().map(|eid| eid.0),
+    );
+
+    hash_sketch_pick_hit(&mut h, &highlight.hovered_sketch);
+    hash_sketch_pick_hit(&mut h, &highlight.selected_sketch);
+    hash_unordered_str_pair_set(&mut h, &highlight.extra_selected_sketch_regions);
+    hash_unordered_str_pair_set(&mut h, &highlight.extra_selected_sketch_entities);
+
+    highlight.sketch_visuals.len().hash(&mut h);
+    for vis in &highlight.sketch_visuals {
+        vis.revision.hash(&mut h);
+        (std::sync::Arc::as_ptr(&vis.sketch) as usize).hash(&mut h);
+        vis.sketch.visible.hash(&mut h);
+        hash_rigid_frame(&mut h, &vis.world_frame);
+    }
+
+    highlight.show_stock.hash(&mut h);
+    match &highlight.stock {
+        None => 0_u8.hash(&mut h),
+        Some(ResolvedStockGeometry::Box { aabb_wcs }) => {
+            1_u8.hash(&mut h);
+            hash_dvec3(&mut h, aabb_wcs.min);
+            hash_dvec3(&mut h, aabb_wcs.max);
+        }
+        Some(ResolvedStockGeometry::Cylinder {
+            axis,
+            center_wcs,
+            radius_mm,
+            min_axial_mm,
+            max_axial_mm,
+            ..
+        }) => {
+            2_u8.hash(&mut h);
+            match axis {
+                chip_cam::StockAxis::X => 0_u8,
+                chip_cam::StockAxis::Y => 1_u8,
+                chip_cam::StockAxis::Z => 2_u8,
+            }
+            .hash(&mut h);
+            hash_dvec3(&mut h, *center_wcs);
+            radius_mm.to_bits().hash(&mut h);
+            min_axial_mm.to_bits().hash(&mut h);
+            max_axial_mm.to_bits().hash(&mut h);
+        }
+    }
+
+    match &highlight.rotary {
+        None => 0_u8.hash(&mut h),
+        Some(rot) => {
+            1_u8.hash(&mut h);
+            rot.axis.hash(&mut h);
+            rot.direction.hash(&mut h);
+            hash_dvec3(&mut h, rot.center_wcs);
+            rot.stock_u_min.to_bits().hash(&mut h);
+            rot.stock_u_max.to_bits().hash(&mut h);
+            rot.stock_outer_radius_mm.to_bits().hash(&mut h);
+            rot.clearance_radius_mm.to_bits().hash(&mut h);
+            rot.chuck_end_positive.hash(&mut h);
+            rot.chuck_u_min.to_bits().hash(&mut h);
+            rot.chuck_u_max.to_bits().hash(&mut h);
+            rot.chuck_radius_mm.to_bits().hash(&mut h);
+        }
+    }
+
+    highlight.show_fixtures.hash(&mut h);
+    fix_sig.hash(&mut h);
+    hash_rigid_frame(&mut h, &highlight.wcs_frame);
+
+    highlight.z_planes_wcs.len().hash(&mut h);
+    for zp in &highlight.z_planes_wcs {
+        zp.z_wcs.to_bits().hash(&mut h);
+        for c in zp.fill_rgba {
+            c.to_bits().hash(&mut h);
+        }
+        for c in zp.border_rgba {
+            c.to_bits().hash(&mut h);
+        }
+    }
+
+    match &highlight.boundary_preview {
+        None => 0_u8.hash(&mut h),
+        Some(bp) => {
+            (std::sync::Arc::as_ptr(bp) as usize).hash(&mut h);
+            match bp.as_ref() {
+                BoundaryPreviewOverlay::Planar2D {
+                    top_z_wcs,
+                    bottom_z_wcs,
+                    show_effective,
+                    nominal_region,
+                    effective_region,
+                    avoid_nominal_region,
+                    avoid_effective_region,
+                    ..
+                } => {
+                    1_u8.hash(&mut h);
+                    top_z_wcs.to_bits().hash(&mut h);
+                    bottom_z_wcs.to_bits().hash(&mut h);
+                    show_effective.hash(&mut h);
+                    nominal_region.regions.len().hash(&mut h);
+                    effective_region.regions.len().hash(&mut h);
+                    avoid_nominal_region.regions.len().hash(&mut h);
+                    avoid_effective_region.regions.len().hash(&mut h);
+                }
+                BoundaryPreviewOverlay::StockOuterEnvelope {
+                    top_z_wcs,
+                    bottom_z_wcs,
+                    stock_region,
+                    avoid_nominal_region,
+                    avoid_effective_region,
+                    ..
+                } => {
+                    2_u8.hash(&mut h);
+                    top_z_wcs.to_bits().hash(&mut h);
+                    bottom_z_wcs.to_bits().hash(&mut h);
+                    stock_region.regions.len().hash(&mut h);
+                    avoid_nominal_region.regions.len().hash(&mut h);
+                    avoid_effective_region.regions.len().hash(&mut h);
+                }
+                BoundaryPreviewOverlay::RotarySector {
+                    window,
+                    avoid_axial_bands,
+                    ..
+                } => {
+                    3_u8.hash(&mut h);
+                    window.u_start.to_bits().hash(&mut h);
+                    window.u_end.to_bits().hash(&mut h);
+                    window.start_angle_deg.to_bits().hash(&mut h);
+                    window.end_angle_deg.to_bits().hash(&mut h);
+                    window.r_floor.to_bits().hash(&mut h);
+                    window.r_ceiling.to_bits().hash(&mut h);
+                    avoid_axial_bands.len().hash(&mut h);
+                }
+            }
+        }
+    }
+
+    highlight.chain_arrows.len().hash(&mut h);
+    for arr in &highlight.chain_arrows {
+        hash_dvec3(&mut h, arr.anchor_world_mm);
+        hash_dvec3(&mut h, arr.tangent_world);
+        hash_dvec3(&mut h, arr.side_normal_world);
+    }
+
+    highlight.show_toolpaths.hash(&mut h);
+    if highlight.show_toolpaths {
+        highlight.toolpaths.len().hash(&mut h);
+        for entry in &highlight.toolpaths {
+            entry.is_focused.hash(&mut h);
+            entry.cache_key.hash(&mut h);
+            entry.toolpath.tab_markers_wcs.len().hash(&mut h);
+        }
+    }
+
+    match &highlight.preview_tab_marker_wcs {
+        None => 0_u8.hash(&mut h),
+        Some(tab) => {
+            1_u8.hash(&mut h);
+            hash_dvec3(&mut h, tab.center_wcs);
+            tab.tangent_xy.x.to_bits().hash(&mut h);
+            tab.tangent_xy.y.to_bits().hash(&mut h);
+            tab.width_mm.to_bits().hash(&mut h);
+            tab.height_mm.to_bits().hash(&mut h);
+            tab.is_triangular.hash(&mut h);
+        }
+    }
+
+    highlight.show_reach_heatmap.hash(&mut h);
+    if highlight.show_reach_heatmap
+        && let Some(r) = &highlight.reach_analysis
+    {
+        (std::sync::Arc::as_ptr(r) as usize).hash(&mut h);
+        r.highlight_faces.len().hash(&mut h);
+        r.highlight_edges.len().hash(&mut h);
+    }
+
+    Some(h.finish())
 }
 
 fn create_vp_bind_group(

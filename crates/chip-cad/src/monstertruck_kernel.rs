@@ -131,6 +131,8 @@ impl CadKernel for MonstertruckKernel {
                     }
                     let positions = poly.positions();
                     let normals = poly.normals();
+                    let mut face_vert_map: std::collections::HashMap<(usize, usize), u32> =
+                        std::collections::HashMap::with_capacity(positions.len());
 
                     for tri in poly.faces().triangle_iter() {
                         let p0 = pt_to_dvec3(positions[tri[0].pos]) * unit_scale;
@@ -147,21 +149,19 @@ impl CadKernel for MonstertruckKernel {
                         weighted_centroid += (p0 + p1 + p2) * (tri_area / 3.0);
 
                         let fallback_n = cross.try_normalize().unwrap_or(DVec3::Z);
-                        let n0 = tri[0]
-                            .nor
-                            .and_then(|idx| normals.as_slice().get(idx).copied())
-                            .and_then(|v| vec_to_dvec3(v).try_normalize())
-                            .unwrap_or(fallback_n);
-                        let n1 = tri[1]
-                            .nor
-                            .and_then(|idx| normals.as_slice().get(idx).copied())
-                            .and_then(|v| vec_to_dvec3(v).try_normalize())
-                            .unwrap_or(fallback_n);
-                        let n2 = tri[2]
-                            .nor
-                            .and_then(|idx| normals.as_slice().get(idx).copied())
-                            .and_then(|v| vec_to_dvec3(v).try_normalize())
-                            .unwrap_or(fallback_n);
+                        let resolve_n = |nor_opt: Option<usize>| -> (DVec3, Option<usize>) {
+                            if let Some(idx) = nor_opt
+                                && let Some(v) = normals.as_slice().get(idx).copied()
+                                && let Some(unit) = vec_to_dvec3(v).try_normalize()
+                            {
+                                (unit, Some(idx))
+                            } else {
+                                (fallback_n, None)
+                            }
+                        };
+                        let (n0, n0_idx) = resolve_n(tri[0].nor);
+                        let (n1, n1_idx) = resolve_n(tri[1].nor);
+                        let (n2, n2_idx) = resolve_n(tri[2].nor);
 
                         if exact_samples.len() < 48 {
                             exact_samples.push((p0, n0));
@@ -169,25 +169,32 @@ impl CadKernel for MonstertruckKernel {
                             exact_samples.push((p2, n2));
                         }
 
-                        let base_v = render_mesh.vertices.len() as u32;
-                        render_mesh.vertices.push(RenderVertex {
-                            position_mm: [p0.x as f32, p0.y as f32, p0.z as f32],
-                            normal: [n0.x as f32, n0.y as f32, n0.z as f32],
-                            face_id: face_id.0,
-                        });
-                        render_mesh.vertices.push(RenderVertex {
-                            position_mm: [p1.x as f32, p1.y as f32, p1.z as f32],
-                            normal: [n1.x as f32, n1.y as f32, n1.z as f32],
-                            face_id: face_id.0,
-                        });
-                        render_mesh.vertices.push(RenderVertex {
-                            position_mm: [p2.x as f32, p2.y as f32, p2.z as f32],
-                            normal: [n2.x as f32, n2.y as f32, n2.z as f32],
-                            face_id: face_id.0,
-                        });
-                        render_mesh
-                            .indices
-                            .extend_from_slice(&[base_v, base_v + 1, base_v + 2]);
+                        let mut push_vert =
+                            |pos_idx: usize, nor_idx: Option<usize>, p: DVec3, n: DVec3| -> u32 {
+                                if let Some(ni) = nor_idx {
+                                    *face_vert_map.entry((pos_idx, ni)).or_insert_with(|| {
+                                        let idx = render_mesh.vertices.len() as u32;
+                                        render_mesh.vertices.push(RenderVertex {
+                                            position_mm: [p.x as f32, p.y as f32, p.z as f32],
+                                            normal: [n.x as f32, n.y as f32, n.z as f32],
+                                            face_id: face_id.0,
+                                        });
+                                        idx
+                                    })
+                                } else {
+                                    let idx = render_mesh.vertices.len() as u32;
+                                    render_mesh.vertices.push(RenderVertex {
+                                        position_mm: [p.x as f32, p.y as f32, p.z as f32],
+                                        normal: [n.x as f32, n.y as f32, n.z as f32],
+                                        face_id: face_id.0,
+                                    });
+                                    idx
+                                }
+                            };
+                        let i0 = push_vert(tri[0].pos, n0_idx, p0, n0);
+                        let i1 = push_vert(tri[1].pos, n1_idx, p1, n1);
+                        let i2 = push_vert(tri[2].pos, n2_idx, p2, n2);
+                        render_mesh.indices.extend_from_slice(&[i0, i1, i2]);
 
                         render_mesh.pick_triangles.push(FaceTriangle {
                             face_id,
