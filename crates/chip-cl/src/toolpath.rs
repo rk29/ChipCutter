@@ -842,24 +842,48 @@ pub fn expand_drill_cycle_segments(
         feed_mm_min,
     } = spec;
     let mut out = Vec::new();
-    let mut cur = start_wcs;
-    let push_rapid = |out: &mut Vec<ToolpathSegment3D>, cur: &mut DVec3, dst: DVec3| {
-        if cur.distance(dst) > 1e-7 {
+    let x = bottom_wcs.x;
+    let y = bottom_wcs.y;
+    let clear_z = clear_z_wcs.max(r_plane_z_wcs);
+    let r_pt = DVec3::new(x, y, r_plane_z_wcs);
+
+    if start_wcs.distance(r_pt) > 1e-7 {
+        out.push(ToolpathSegment3D {
+            start_wcs,
+            end_wcs: r_pt,
+            motion: SegmentMotion3D::Rapid,
+            start_rotary_deg: 0.0,
+            end_rotary_deg: 0.0,
+        });
+    }
+
+    // Track only the axial `cur_z` scalar across the peck loop while keeping `(x, y)` constant.
+    //
+    // WORKAROUND (LLVM 22 / 23 x86-64 SSE2 `opt-level = 3` miscompilation, reproduced on rustc
+    // 1.95.0 / 1.99.1 / 1.100.0): mutating a full `DVec3` across the `DeepPeck` loop causes SLP
+    // vectorization to create a `<2 x double>` PHI for `(x, y)` alongside an extracted scalar `x`.
+    // The baseline x86-64 SSE2 backend then reloads the scalar `x` spill slot via `movsd` (which
+    // zeroes bits 64..127) and writes it via `movapd` into the 128-bit vector PHI slot, silently
+    // corrupting `start_wcs.y` to `0.0` on intermediate peck-retract rapids. Keeping `(x, y)`
+    // immutable and tracking only `cur_z: f64` avoids the vector/scalar PHI pattern entirely.
+    let mut cur_z = r_plane_z_wcs;
+    let push_axial_rapid = |out: &mut Vec<ToolpathSegment3D>, cur_z: &mut f64, dst_z: f64| {
+        if (*cur_z - dst_z).abs() > 1e-7 {
             out.push(ToolpathSegment3D {
-                start_wcs: *cur,
-                end_wcs: dst,
+                start_wcs: DVec3::new(x, y, *cur_z),
+                end_wcs: DVec3::new(x, y, dst_z),
                 motion: SegmentMotion3D::Rapid,
                 start_rotary_deg: 0.0,
                 end_rotary_deg: 0.0,
             });
-            *cur = dst;
+            *cur_z = dst_z;
         }
     };
-    let push_plunge = |out: &mut Vec<ToolpathSegment3D>, cur: &mut DVec3, dst: DVec3| {
-        if cur.distance(dst) > 1e-7 {
+    let push_axial_plunge = |out: &mut Vec<ToolpathSegment3D>, cur_z: &mut f64, dst_z: f64| {
+        if (*cur_z - dst_z).abs() > 1e-7 {
             out.push(ToolpathSegment3D {
-                start_wcs: *cur,
-                end_wcs: dst,
+                start_wcs: DVec3::new(x, y, *cur_z),
+                end_wcs: DVec3::new(x, y, dst_z),
                 motion: SegmentMotion3D::Linear {
                     feed_mm_min,
                     role: MotionRole::Plunge,
@@ -867,19 +891,14 @@ pub fn expand_drill_cycle_segments(
                 start_rotary_deg: 0.0,
                 end_rotary_deg: 0.0,
             });
-            *cur = dst;
+            *cur_z = dst_z;
         }
     };
 
-    let xy = DVec2::new(bottom_wcs.x, bottom_wcs.y);
-    let r_pt = DVec3::new(xy.x, xy.y, r_plane_z_wcs);
-    let clear_pt = DVec3::new(xy.x, xy.y, clear_z_wcs.max(r_plane_z_wcs));
-    push_rapid(&mut out, &mut cur, r_pt);
-
     match kind {
         DrillCycleKind::Spot | DrillCycleKind::Simple => {
-            push_plunge(&mut out, &mut cur, bottom_wcs);
-            push_rapid(&mut out, &mut cur, clear_pt);
+            push_axial_plunge(&mut out, &mut cur_z, bottom_wcs.z);
+            push_axial_rapid(&mut out, &mut cur_z, clear_z);
         }
         DrillCycleKind::ChipBreak | DrillCycleKind::DeepPeck => {
             let mut current_peck = peck_q_mm.max(0.1);
@@ -893,7 +912,7 @@ pub fn expand_drill_cycle_segments(
             while drilled_z > bottom_wcs.z + 1e-6 && guard < 2_000 {
                 guard += 1;
                 let next_z = (drilled_z - current_peck).max(bottom_wcs.z);
-                push_plunge(&mut out, &mut cur, DVec3::new(xy.x, xy.y, next_z));
+                push_axial_plunge(&mut out, &mut cur_z, next_z);
                 drilled_z = next_z;
 
                 if drilled_z <= bottom_wcs.z + 1e-6 {
@@ -903,18 +922,18 @@ pub fn expand_drill_cycle_segments(
                 match kind {
                     DrillCycleKind::ChipBreak => {
                         let lift_z = (drilled_z + chip_ret).min(r_plane_z_wcs);
-                        push_rapid(&mut out, &mut cur, DVec3::new(xy.x, xy.y, lift_z));
+                        push_axial_rapid(&mut out, &mut cur_z, lift_z);
                     }
                     DrillCycleKind::DeepPeck => {
-                        push_rapid(&mut out, &mut cur, r_pt);
+                        push_axial_rapid(&mut out, &mut cur_z, r_plane_z_wcs);
                         let safe_resume_z = (drilled_z + re_entry_clearance).min(r_plane_z_wcs);
-                        push_rapid(&mut out, &mut cur, DVec3::new(xy.x, xy.y, safe_resume_z));
+                        push_axial_rapid(&mut out, &mut cur_z, safe_resume_z);
                     }
                     _ => {}
                 }
                 current_peck = (current_peck * factor).max(min_peck);
             }
-            push_rapid(&mut out, &mut cur, clear_pt);
+            push_axial_rapid(&mut out, &mut cur_z, clear_z);
         }
     }
 
