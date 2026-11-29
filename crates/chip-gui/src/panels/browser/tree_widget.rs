@@ -222,6 +222,12 @@ pub struct TreeRowOutput {
 /// Renders a single lightweight, theme-aware Project Tree row with vertical guide lines,
 /// persisted procedural chevron disclosure, `14 px` procedural vector icon, single-line
 /// truncated label, and dynamically measured right-aligned badges/controls.
+///
+/// **Trailing layout invariant**: `add_trailing` runs inside `Layout::right_to_left`, so the
+/// *first* widget added is pinned to the far right. Always emit persistent interactive controls
+/// (e.g. checkboxes, visibility eye toggles) *before* hover-only or destructive (`Trash`) actions
+/// so persistent controls stay stationary on hover and destructive actions never appear where a
+/// persistent control was.
 pub fn tree_row(
     ui: &mut Ui,
     spec: TreeRowSpec<'_>,

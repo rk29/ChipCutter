@@ -201,13 +201,9 @@ pub(super) fn show_sketches_section(
                             tooltip: Some(&tip),
                         },
                         |ui, hovered| {
-                            if hovered
-                                && active_drag.is_none()
-                                && small_icon_button(ui, IconKind::Trash, "Delete Sketch Layer")
-                                    .clicked()
-                            {
-                                pending.sketch_delete = Some(sk_idx);
-                            }
+                            // Keep the persistent visibility toggle pinned in the rightmost slot
+                            // (right-to-left layout) so hovering never shifts it or places Trash
+                            // underneath a cursor aimed at the eyeball icon.
                             if small_icon_button(
                                 ui,
                                 if sk_visible {
@@ -224,6 +220,14 @@ pub(super) fn show_sketches_section(
                             .clicked()
                             {
                                 pending.sketch_vis_toggle = Some(sk_idx);
+                            }
+                            if hovered && active_drag.is_none() {
+                                ui.add_space(2.0);
+                                if small_icon_button(ui, IconKind::Trash, "Delete Sketch Layer")
+                                    .clicked()
+                                {
+                                    pending.sketch_delete = Some(sk_idx);
+                                }
                             }
                         },
                     );

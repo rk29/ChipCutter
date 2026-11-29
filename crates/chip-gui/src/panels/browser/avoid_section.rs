@@ -202,21 +202,21 @@ pub(super) fn show_avoid_section(
                         if hovered && active_drag.is_none() {
                             if small_icon_button(
                                 ui,
-                                IconKind::Trash,
-                                "Delete shared keep-out region",
-                            )
-                            .clicked()
-                            {
-                                pending.avoid_delete = Some(rid.clone());
-                            }
-                            if small_icon_button(
-                                ui,
                                 IconKind::Duplicate,
                                 "Duplicate shared keep-out region",
                             )
                             .clicked()
                             {
                                 pending.avoid_duplicate = Some(r_idx);
+                            }
+                            if small_icon_button(
+                                ui,
+                                IconKind::Trash,
+                                "Delete shared keep-out region",
+                            )
+                            .clicked()
+                            {
+                                pending.avoid_delete = Some(rid.clone());
                             }
                         } else {
                             tree_badge_pill(

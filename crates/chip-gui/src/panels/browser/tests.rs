@@ -1220,3 +1220,269 @@ fn headless_egui_keyboard_navigation_expands_and_selects_in_tree() {
         "Left arrow on open Sketch must collapse its children"
     );
 }
+
+/// Collects merged horizontal widget clusters painted in a tree row's trailing area (`x > min_x`,
+/// vertically centered within `±11 px` of `row_y`), excluding wide row-background rectangles.
+fn trailing_widget_clusters(
+    shapes: &[egui::epaint::ClippedShape],
+    row_y: f32,
+    min_x: f32,
+) -> Vec<Rect> {
+    fn collect(shape: &egui::Shape, row_y: f32, min_x: f32, out: &mut Vec<Rect>) {
+        match shape {
+            egui::Shape::Vec(v) => {
+                for s in v {
+                    collect(s, row_y, min_x, out);
+                }
+            }
+            egui::Shape::Noop => {}
+            other => {
+                let r = other.visual_bounding_rect();
+                if r.is_positive()
+                    && r.width() <= 26.0
+                    && r.height() <= 24.0
+                    && r.left() > min_x
+                    && (r.center().y - row_y).abs() <= 11.0
+                {
+                    out.push(r);
+                }
+            }
+        }
+    }
+
+    let mut rects = Vec::new();
+    for cs in shapes {
+        collect(&cs.shape, row_y, min_x, &mut rects);
+    }
+    rects.sort_by(|a, b| a.left().total_cmp(&b.left()));
+
+    let mut clusters: Vec<Rect> = Vec::new();
+    for r in rects {
+        if let Some(last) = clusters.last_mut()
+            && r.left() <= last.right() + 1.5
+        {
+            *last = last.union(r);
+        } else {
+            clusters.push(r);
+        }
+    }
+    clusters
+}
+
+#[test]
+fn sketch_eyeball_stays_stationary_on_hover_and_never_swaps_with_trash() {
+    let mut h = BrowserTestHarness::new(build_rich_test_project());
+    let (shapes_unhovered, _) = h.step(Vec::new());
+
+    let sk_label = find_text_rect(&shapes_unhovered, "Mounting Holes").expect("sketch label");
+    let row_y = sk_label.center().y;
+
+    let unhovered_clusters = trailing_widget_clusters(&shapes_unhovered, row_y, sk_label.right());
+    assert_eq!(
+        unhovered_clusters.len(),
+        1,
+        "unhovered sketch row should render only the persistent eye toggle; got {unhovered_clusters:?}"
+    );
+    let unhovered_eye = unhovered_clusters[0];
+
+    // Move pointer directly onto the unhovered eyeball position to trigger row hover.
+    let eye_pos = unhovered_eye.center();
+    let (shapes_hovered, _) = h.step(vec![egui::Event::PointerMoved(eye_pos)]);
+    let hovered_clusters = trailing_widget_clusters(&shapes_hovered, row_y, sk_label.right());
+    assert_eq!(
+        hovered_clusters.len(),
+        2,
+        "hovered sketch row should render [Trash, Eye] left-to-right; got {hovered_clusters:?}"
+    );
+    let trash_rect = hovered_clusters[0];
+    let hovered_eye = hovered_clusters[1];
+
+    assert!(
+        (hovered_eye.center().x - unhovered_eye.center().x).abs() < 0.5,
+        "eyeball X must stay stationary on hover: unhovered={unhovered_eye:?}, hovered={hovered_eye:?}"
+    );
+    assert!(
+        trash_rect.right() < unhovered_eye.left(),
+        "Trash button must appear strictly left of the unhovered eyeball slot: trash={trash_rect:?}, eye={unhovered_eye:?}"
+    );
+    assert!(
+        !trash_rect.intersects(unhovered_eye),
+        "Trash button must never overlap the unhovered eyeball rect"
+    );
+
+    // Clicking where the eyeball was must toggle visibility, NOT delete the sketch.
+    let _ = h.step(click_btn(eye_pos, egui::PointerButton::Primary));
+    assert_eq!(
+        h.project.sketches.len(),
+        1,
+        "clicking eyeball position must never delete the sketch"
+    );
+    assert!(
+        !h.project.sketches[0].visible,
+        "clicking eyeball position must toggle sketch visibility to hidden"
+    );
+
+    // Unhover and confirm EyeOff stays at the exact same horizontal coordinate.
+    let (shapes_hidden_unhovered, _) = h.step(vec![egui::Event::PointerMoved(Pos2::new(5.0, 5.0))]);
+    let hidden_clusters =
+        trailing_widget_clusters(&shapes_hidden_unhovered, row_y, sk_label.right());
+    assert_eq!(hidden_clusters.len(), 1);
+    assert!(
+        (hidden_clusters[0].center().x - unhovered_eye.center().x).abs() < 0.5,
+        "hidden sketch EyeOff must remain in the exact same X slot"
+    );
+
+    // Hover back onto the exact same coordinate and click to re-show the sketch.
+    let _ = h.step(vec![egui::Event::PointerMoved(eye_pos)]);
+    let _ = h.step(click_btn(eye_pos, egui::PointerButton::Primary));
+    assert_eq!(h.project.sketches.len(), 1);
+    assert!(
+        h.project.sketches[0].visible,
+        "second click on eyeball position must restore sketch visibility"
+    );
+
+    // Explicitly moving to the Trash button to the left of Eye still deletes the sketch.
+    let _ = h.step(vec![egui::Event::PointerMoved(trash_rect.center())]);
+    let _ = h.step(click_btn(trash_rect.center(), egui::PointerButton::Primary));
+    assert!(
+        h.project.sketches.is_empty(),
+        "clicking the dedicated Trash slot left of Eye must delete the sketch"
+    );
+}
+
+#[test]
+fn hidden_operation_eyeball_and_checkbox_stay_stationary_on_hover() {
+    let mut h = BrowserTestHarness::new(build_rich_test_project());
+    h.hidden.insert("op_1".to_string());
+
+    let (shapes_unhovered, _) = h.step(Vec::new());
+    let op_label = find_text_rect(&shapes_unhovered, "1. Adaptive Rough").expect("op label");
+    let badge_rect = find_text_rect(&shapes_unhovered, "T1").expect("tool badge");
+    let row_y = op_label.center().y;
+
+    let unhovered_right =
+        trailing_widget_clusters(&shapes_unhovered, row_y, badge_rect.right() + 4.0);
+    assert_eq!(
+        unhovered_right.len(),
+        2,
+        "unhovered hidden operation right of badge should be [EyeOff, Checkbox]; got {unhovered_right:?}"
+    );
+    let unhovered_eye = unhovered_right[0];
+    let unhovered_chk = unhovered_right[1];
+
+    // Hover directly over the unhovered EyeOff button.
+    let eye_pos = unhovered_eye.center();
+    let (shapes_hovered, _) = h.step(vec![egui::Event::PointerMoved(eye_pos)]);
+    let hovered_all = trailing_widget_clusters(&shapes_hovered, row_y, op_label.right());
+    assert_eq!(
+        hovered_all.len(),
+        5,
+        "hovered operation trailing controls should be [Status, Trash, Duplicate, EyeOff, Checkbox]; got {hovered_all:?}"
+    );
+    let trash_rect = hovered_all[1];
+    let dup_rect = hovered_all[2];
+    let hovered_eye = hovered_all[3];
+    let hovered_chk = hovered_all[4];
+
+    assert!(
+        (hovered_chk.center().x - unhovered_chk.center().x).abs() < 0.5,
+        "operation checkbox X must stay stationary on hover"
+    );
+    assert!(
+        (hovered_eye.center().x - unhovered_eye.center().x).abs() < 0.5,
+        "hidden operation EyeOff X must stay stationary on hover: unhovered={unhovered_eye:?}, hovered={hovered_eye:?}"
+    );
+    assert!(
+        trash_rect.right() < dup_rect.left() && dup_rect.right() < unhovered_eye.left(),
+        "Trash and Duplicate must sit strictly left of EyeOff: trash={trash_rect:?}, dup={dup_rect:?}, eye={unhovered_eye:?}"
+    );
+
+    // Clicking the unhovered EyeOff position must un-hide the op, NOT delete or duplicate it.
+    let _ = h.step(click_btn(eye_pos, egui::PointerButton::Primary));
+    assert_eq!(h.project.setups[0].operations.len(), 1);
+    assert!(
+        !h.hidden.contains("op_1"),
+        "clicking EyeOff slot must un-hide the operation"
+    );
+
+    // Clicking the exact same slot while still hovered re-hides it cleanly.
+    let _ = h.step(click_btn(eye_pos, egui::PointerButton::Primary));
+    assert_eq!(h.project.setups[0].operations.len(), 1);
+    assert!(
+        h.hidden.contains("op_1"),
+        "clicking Eye slot again must hide the operation"
+    );
+}
+
+#[test]
+fn keepout_checkbox_and_setup_hover_actions_keep_trash_leftmost_and_stationary() {
+    let mut project = build_rich_test_project();
+    let mut h = BrowserTestHarness::new(project.clone());
+
+    // 1. Keep-Out Region: checkbox stationary, [Trash, Duplicate, Checkbox] on hover.
+    let (shapes_unhovered, _) = h.step(Vec::new());
+    let avoid_label = find_text_rect(&shapes_unhovered, "Strap Clamps").expect("avoid label");
+    let usage_pill = find_text_rect(&shapes_unhovered, "used by 0 ops").expect("usage pill");
+    let avoid_y = avoid_label.center().y;
+    let unhovered_chk =
+        trailing_widget_clusters(&shapes_unhovered, avoid_y, usage_pill.right() + 4.0);
+    assert_eq!(unhovered_chk.len(), 1);
+
+    let chk_pos = unhovered_chk[0].center();
+    let (shapes_hovered, _) = h.step(vec![egui::Event::PointerMoved(chk_pos)]);
+    let hovered_avoid = trailing_widget_clusters(&shapes_hovered, avoid_y, avoid_label.right());
+    assert_eq!(
+        hovered_avoid.len(),
+        3,
+        "hovered keep-out row should be [Trash, Duplicate, Checkbox]; got {hovered_avoid:?}"
+    );
+    assert!((hovered_avoid[2].center().x - unhovered_chk[0].center().x).abs() < 0.5);
+    assert!(
+        hovered_avoid[0].right() < hovered_avoid[1].left()
+            && hovered_avoid[1].right() < unhovered_chk[0].left()
+    );
+
+    let _ = h.step(click_btn(chk_pos, egui::PointerButton::Primary));
+    assert_eq!(h.project.avoid_regions.len(), 1);
+    assert!(h.project.avoid_regions[0].suppressed);
+
+    // 2. Setup row: Generate & TopView stay at identical X whether 1 setup or 2 setups exist,
+    // and Trash appears leftmost when setup_count > 1.
+    let (shapes_s1_base, _) = h.step(vec![egui::Event::PointerMoved(Pos2::new(5.0, 5.0))]);
+    let setup_label = find_text_rect(&shapes_s1_base, "Setup 1 — Top Op").expect("setup label");
+    let setup_y = setup_label.center().y;
+    let (shapes_s1_hov, _) = h.step(vec![egui::Event::PointerMoved(setup_label.center())]);
+    let s1_btns = trailing_widget_clusters(&shapes_s1_hov, setup_y, setup_label.right());
+    assert_eq!(
+        s1_btns.len(),
+        2,
+        "single-setup hover should show [TopView, Generate]; got {s1_btns:?}"
+    );
+
+    project
+        .setups
+        .push(Setup::new("setup_2", "Setup 2 — Flip", WorkOffsetSlot::G55));
+    let mut h2 = BrowserTestHarness::new(project);
+    let (shapes_s2_base, _) = h2.step(Vec::new());
+    let setup_label2 = find_text_rect(&shapes_s2_base, "Setup 1 — Top Op").expect("setup label 2");
+    let (shapes_s2_hov, _) = h2.step(vec![egui::Event::PointerMoved(setup_label2.center())]);
+    let s2_btns = trailing_widget_clusters(
+        &shapes_s2_hov,
+        setup_label2.center().y,
+        setup_label2.right(),
+    );
+    assert_eq!(
+        s2_btns.len(),
+        3,
+        "multi-setup hover should show [Trash, TopView, Generate]; got {s2_btns:?}"
+    );
+    assert!(
+        (s2_btns[2].center().x - s1_btns[1].center().x).abs() < 0.5,
+        "Setup Generate button X must stay stationary when a second setup is added"
+    );
+    assert!(
+        (s2_btns[1].center().x - s1_btns[0].center().x).abs() < 0.5,
+        "Setup TopView button X must stay stationary when a second setup is added"
+    );
+    assert!(s2_btns[0].right() < s2_btns[1].left());
+}

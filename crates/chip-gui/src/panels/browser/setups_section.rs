@@ -202,10 +202,15 @@ pub(super) fn show_setups_section(
                     },
                     |ui, hovered| {
                         if hovered && active_drag.is_none() {
-                            if setup_count > 1
-                                && small_icon_button(ui, IconKind::Trash, "Delete Setup").clicked()
+                            if small_icon_button(
+                                ui,
+                                IconKind::Generate,
+                                "Generate dirty toolpaths in this Setup (Ctrl+G)",
+                            )
+                            .clicked()
                             {
-                                pending.setup_delete = Some(s_idx);
+                                *active_setup_idx = s_idx;
+                                *emitted_action = Some(BrowserAction::GenerateSetup(s_idx));
                             }
                             if small_icon_button(
                                 ui,
@@ -217,15 +222,10 @@ pub(super) fn show_setups_section(
                                 *active_setup_idx = s_idx;
                                 *emitted_action = Some(BrowserAction::AlignCameraToActiveSetup);
                             }
-                            if small_icon_button(
-                                ui,
-                                IconKind::Generate,
-                                "Generate dirty toolpaths in this Setup (Ctrl+G)",
-                            )
-                            .clicked()
+                            if setup_count > 1
+                                && small_icon_button(ui, IconKind::Trash, "Delete Setup").clicked()
                             {
-                                *active_setup_idx = s_idx;
-                                *emitted_action = Some(BrowserAction::GenerateSetup(s_idx));
+                                pending.setup_delete = Some(s_idx);
                             }
                         } else {
                             if is_active_setup {
@@ -731,23 +731,9 @@ pub(super) fn show_setups_section(
                                 pending.op_toggle_suppress = Some((s_idx, o_idx));
                             }
 
-                            if show_hover_tools {
-                                if small_icon_button(ui, IconKind::Trash, "Delete Operation (Del)")
-                                    .clicked()
-                                {
-                                    pending.op_delete = Some((s_idx, o_idx));
-                                }
-                                if small_icon_button(
-                                    ui,
-                                    IconKind::Duplicate,
-                                    "Duplicate Operation (Ctrl+D)",
-                                )
-                                .clicked()
-                                {
-                                    pending.op_duplicate = Some((s_idx, o_idx));
-                                }
-                            }
-
+                            // Keep the visibility toggle pinned directly beside the checkbox
+                            // (right-to-left layout) so a hidden operation's EyeOff icon never
+                            // shifts on hover or gets replaced in-place by Trash.
                             if (show_hover_tools || is_hidden_in_vp)
                                 && small_icon_button(
                                     ui,
@@ -767,7 +753,22 @@ pub(super) fn show_setups_section(
                                 pending.op_toggle_visibility = Some(op_id_clone.clone());
                             }
 
-                            if !show_hover_tools && let Some(badge) = &badge_txt {
+                            if show_hover_tools {
+                                if small_icon_button(
+                                    ui,
+                                    IconKind::Duplicate,
+                                    "Duplicate Operation (Ctrl+D)",
+                                )
+                                .clicked()
+                                {
+                                    pending.op_duplicate = Some((s_idx, o_idx));
+                                }
+                                if small_icon_button(ui, IconKind::Trash, "Delete Operation (Del)")
+                                    .clicked()
+                                {
+                                    pending.op_delete = Some((s_idx, o_idx));
+                                }
+                            } else if let Some(badge) = &badge_txt {
                                 tree_badge_pill(
                                     ui,
                                     badge,
