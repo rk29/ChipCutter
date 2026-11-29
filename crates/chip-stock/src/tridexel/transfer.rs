@@ -357,6 +357,14 @@ impl TriDexelStock {
             let start_w = origin_w - 1.0;
             let ray_dir = axis.unit_vec();
             let row_slot_stride = nu * INLINE_DEXEL_SLOTS;
+            // Match `rasterize_triangles_onto_plane`: negative Z jitter on horizontal X/Y rays so
+            // coplanar horizontal floors/ceilings agree with the cutter's half-open `(z_lo, z_hi]`
+            // lower Z boundary.
+            let jitter_v = if axis == Axis3::Z {
+                JITTER_V
+            } else {
+                -JITTER_V
+            };
 
             let overflow_entries: Vec<(u32, Vec<DexelSpan>)> = plane
                 .slots
@@ -368,7 +376,7 @@ impl TriDexelStock {
                     let mut hits = Vec::with_capacity(8);
                     let mut clean: Vec<(f64, bool)> = Vec::with_capacity(8);
                     let mut spans: Vec<DexelSpan> = Vec::with_capacity(INLINE_DEXEL_SLOTS);
-                    let rv = origin_v + (iv as f64 + 0.5) * dv + JITTER_V;
+                    let rv = origin_v + (iv as f64 + 0.5) * dv + jitter_v;
                     let row_base = iv * nu;
 
                     for (iu, count_slot) in row_counts.iter_mut().enumerate().take(nu) {

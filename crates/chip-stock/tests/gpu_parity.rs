@@ -2645,3 +2645,105 @@ fn gpu_tridexel_adaptive_thin_plaque_vcarve_sweep_matches_cpu() {
         "adaptive thin plaque GPU removed volume ({rem_gpu:.2}) must match CPU ({rem_cpu:.2}), rel_err={rel_err:.5}"
     );
 }
+
+#[test]
+fn gpu_tridexel_coplanar_horizontal_floor_and_ceiling_target_matches_cpu() {
+    let ctx = GpuSimContext::shared_headless().expect("expected Vulkan/wgpu compute adapter");
+    // 100 x 80 x 20 mm stock at Standard adaptive resolution has odd nz (51), placing ray layer
+    // k = nz / 2 at Z = -10.000000 mm exactly coplanar with a horizontal floor or overhang ceiling.
+    let stock_aabb = Aabb3::new(DVec3::new(0.0, 0.0, -20.0), DVec3::new(100.0, 80.0, 0.0));
+    let template = chip_stock::tridexel::TriDexelStock::from_stock_spec(
+        &StockShapeSpec::Box {
+            aabb_wcs: stock_aabb,
+        },
+        SimResolution::Standard,
+    )
+    .unwrap();
+    let k = template.nz() / 2;
+    let pz = template.y_plane().center_v(k);
+    assert!((pz - (-10.0)).abs() < 1e-12);
+
+    // 1. Coplanar floor slab Z ∈ [-20, -10] (normal +Z at Z = -10.0): must be SOLID at iv = k.
+    let floor_mesh = make_box_trimesh(DVec3::new(0.0, 0.0, -20.0), DVec3::new(100.0, 80.0, -10.0));
+    let floor_tris: Vec<[DVec3; 3]> = floor_mesh
+        .triangles
+        .iter()
+        .map(|t| {
+            [
+                floor_mesh.vertices[t.indices[0] as usize],
+                floor_mesh.vertices[t.indices[1] as usize],
+                floor_mesh.vertices[t.indices[2] as usize],
+            ]
+        })
+        .collect();
+    let floor_cpu = chip_stock::tridexel::TriDexelStock::from_target_geometry(
+        &floor_tris,
+        &floor_tris,
+        &[],
+        &template,
+    );
+    let floor_gpu = ctx.rasterize_tridexel_target_mesh(&template, &floor_mesh);
+
+    let ray_len = |plane: &chip_stock::tridexel::DexelPlane, iu: usize, iv: usize| -> f64 {
+        plane.ray_spans(iu, iv).iter().map(|s| s.len_mm()).sum()
+    };
+
+    for (label, target) in [("CPU", &floor_cpu), ("GPU", &floor_gpu)] {
+        let x_solid = (0..target.x_plane().nu)
+            .filter(|&iu| ray_len(target.x_plane(), iu, k) > 99.0)
+            .count();
+        let y_solid = (0..target.y_plane().nu)
+            .filter(|&iu| ray_len(target.y_plane(), iu, k) > 79.0)
+            .count();
+        assert_eq!(
+            x_solid,
+            target.x_plane().nu,
+            "{label} coplanar floor Z=-10.0 must be SOLID on all X-rays"
+        );
+        assert_eq!(
+            y_solid,
+            target.y_plane().nu,
+            "{label} coplanar floor Z=-10.0 must be SOLID on all Y-rays"
+        );
+    }
+
+    // 2. Coplanar ceiling slab Z ∈ [-10, 0] (normal -Z at Z = -10.0): must be AIR at iv = k.
+    let ceil_mesh = make_box_trimesh(DVec3::new(0.0, 0.0, -10.0), DVec3::new(100.0, 80.0, 0.0));
+    let ceil_tris: Vec<[DVec3; 3]> = ceil_mesh
+        .triangles
+        .iter()
+        .map(|t| {
+            [
+                ceil_mesh.vertices[t.indices[0] as usize],
+                ceil_mesh.vertices[t.indices[1] as usize],
+                ceil_mesh.vertices[t.indices[2] as usize],
+            ]
+        })
+        .collect();
+    let ceil_cpu = chip_stock::tridexel::TriDexelStock::from_target_geometry(
+        &ceil_tris,
+        &ceil_tris,
+        &[],
+        &template,
+    );
+    let ceil_gpu = ctx.rasterize_tridexel_target_mesh(&template, &ceil_mesh);
+
+    for (label, target) in [("CPU", &ceil_cpu), ("GPU", &ceil_gpu)] {
+        let x_air = (0..target.x_plane().nu)
+            .filter(|&iu| ray_len(target.x_plane(), iu, k) <= 1e-6)
+            .count();
+        let y_air = (0..target.y_plane().nu)
+            .filter(|&iu| ray_len(target.y_plane(), iu, k) <= 1e-6)
+            .count();
+        assert_eq!(
+            x_air,
+            target.x_plane().nu,
+            "{label} coplanar ceiling Z=-10.0 must be AIR on all X-rays"
+        );
+        assert_eq!(
+            y_air,
+            target.y_plane().nu,
+            "{label} coplanar ceiling Z=-10.0 must be AIR on all Y-rays"
+        );
+    }
+}

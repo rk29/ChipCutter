@@ -797,4 +797,104 @@ mod tests {
             "oblique re-voxelized thin plate must stay inside Standard ray budget, got {ob_rays}"
         );
     }
+
+    #[test]
+    fn coplanar_horizontal_floor_and_ceiling_rasterization_matches_cutter_half_open_z_bound() {
+        // 100 x 80 x 20 mm stock at Standard adaptive resolution gives odd nz (51), so horizontal
+        // dexel ray layer k = nz / 2 sits at Z = -10.000000 mm EXACTLY.
+        let stock_aabb = Aabb3::new(DVec3::new(0.0, 0.0, -20.0), DVec3::new(100.0, 80.0, 0.0));
+        let template = TriDexelStock::from_stock_spec(
+            &StockShapeSpec::Box {
+                aabb_wcs: stock_aabb,
+            },
+            SimResolution::Standard,
+        )
+        .unwrap();
+        let k = template.nz() / 2;
+        let pz = template.y_plane().center_v(k);
+        assert!(
+            (pz - (-10.0)).abs() < 1e-12 && (template.x_plane().center_v(k) - pz).abs() < 1e-12,
+            "expected odd-nz horizontal ray plane at Z=-10.0, got nz={} pz={pz}",
+            template.nz()
+        );
+
+        let box_tris = |min: DVec3, max: DVec3| -> Vec<[DVec3; 3]> {
+            let v = [
+                DVec3::new(min.x, min.y, min.z),
+                DVec3::new(max.x, min.y, min.z),
+                DVec3::new(max.x, max.y, min.z),
+                DVec3::new(min.x, max.y, min.z),
+                DVec3::new(min.x, min.y, max.z),
+                DVec3::new(max.x, min.y, max.z),
+                DVec3::new(max.x, max.y, max.z),
+                DVec3::new(min.x, max.y, max.z),
+            ];
+            vec![
+                [v[0], v[2], v[1]],
+                [v[0], v[3], v[2]],
+                [v[4], v[5], v[6]],
+                [v[4], v[6], v[7]],
+                [v[0], v[1], v[5]],
+                [v[0], v[5], v[4]],
+                [v[2], v[3], v[7]],
+                [v[2], v[7], v[6]],
+                [v[0], v[4], v[7]],
+                [v[0], v[7], v[3]],
+                [v[1], v[2], v[6]],
+                [v[1], v[6], v[5]],
+            ]
+        };
+
+        let ray_len = |plane: &DexelPlane, iu: usize, iv: usize| -> f64 {
+            plane.ray_spans(iu, iv).iter().map(|s| s.len_mm()).sum()
+        };
+
+        // 1. Horizontal floor/top slab Z ∈ [-20, -10] (normal +Z at Z = -10.0):
+        //    Cutter sweeping down to Z = -10.0 uses half-open `(z_lo, z_hi]` so it leaves
+        //    the coplanar plane `iv = k` SOLID; target rasterization must also classify
+        //    `iv = k` as SOLID across both X and Y planes.
+        let floor_tris = box_tris(DVec3::new(0.0, 0.0, -20.0), DVec3::new(100.0, 80.0, -10.0));
+        let floor_target =
+            TriDexelStock::from_target_geometry(&floor_tris, &floor_tris, &[], &template);
+        let x_solid_k = (0..floor_target.x_plane().nu)
+            .filter(|&iu| ray_len(floor_target.x_plane(), iu, k) > 99.0)
+            .count();
+        let y_solid_k = (0..floor_target.y_plane().nu)
+            .filter(|&iu| ray_len(floor_target.y_plane(), iu, k) > 79.0)
+            .count();
+        assert_eq!(
+            x_solid_k,
+            floor_target.x_plane().nu,
+            "coplanar floor plane iv={k} (Z=-10.0) must be SOLID on all X-rays"
+        );
+        assert_eq!(
+            y_solid_k,
+            floor_target.y_plane().nu,
+            "coplanar floor plane iv={k} (Z=-10.0) must be SOLID on all Y-rays"
+        );
+
+        // 2. Horizontal ceiling/overhang slab Z ∈ [-10, 0] (normal -Z at Z = -10.0):
+        //    Undercutting cutter with upper flute at Z = -10.0 uses closed upper bound
+        //    `<= z_hi + eps` so it cuts `iv = k` to AIR; target rasterization must also
+        //    classify `iv = k` as AIR across both X and Y planes.
+        let ceil_tris = box_tris(DVec3::new(0.0, 0.0, -10.0), DVec3::new(100.0, 80.0, 0.0));
+        let ceil_target =
+            TriDexelStock::from_target_geometry(&ceil_tris, &ceil_tris, &[], &template);
+        let x_air_k = (0..ceil_target.x_plane().nu)
+            .filter(|&iu| ray_len(ceil_target.x_plane(), iu, k) <= 1e-6)
+            .count();
+        let y_air_k = (0..ceil_target.y_plane().nu)
+            .filter(|&iu| ray_len(ceil_target.y_plane(), iu, k) <= 1e-6)
+            .count();
+        assert_eq!(
+            x_air_k,
+            ceil_target.x_plane().nu,
+            "coplanar ceiling plane iv={k} (Z=-10.0) must be AIR on all X-rays"
+        );
+        assert_eq!(
+            y_air_k,
+            ceil_target.y_plane().nu,
+            "coplanar ceiling plane iv={k} (Z=-10.0) must be AIR on all Y-rays"
+        );
+    }
 }

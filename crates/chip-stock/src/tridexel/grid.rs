@@ -1198,9 +1198,18 @@ fn rasterize_triangles_onto_plane(
     let u_ax = axis.u_axis();
     let v_ax = axis.v_axis();
 
-    // Tiny deterministic irrational jitter prevents exact edge/vertex ties on axis-aligned boxes
+    // Tiny deterministic irrational jitter prevents exact edge/vertex ties on axis-aligned boxes.
+    // On horizontal ray planes (`Axis3::X` and `Axis3::Y`, where `v_axis == Axis3::Z`), jitter Z
+    // negatively (`-JITTER_V`) so any horizontal dexel plane coplanar with a horizontal floor
+    // (normal `+Z`) or overhang ceiling (normal `-Z`) matches the cutter sweep's half-open lower
+    // Z boundary `(z_lo, z_hi]` (complement solid `(z_bot, z_top]`).
     const JITTER_U: f64 = 1.371_91e-7;
     const JITTER_V: f64 = 2.718_28e-7;
+    let jitter_v = if axis == Axis3::Z {
+        JITTER_V
+    } else {
+        -JITTER_V
+    };
 
     let nu = plane.nu;
     let nv = plane.nv;
@@ -1271,7 +1280,7 @@ fn rasterize_triangles_onto_plane(
         };
 
         for iv in iv0..=iv1 {
-            let rv = plane.center_v(iv) + JITTER_V;
+            let rv = plane.center_v(iv) + jitter_v;
             let row = iv * nu;
             for iu in iu0..=iu1 {
                 let ru = plane.center_u(iu) + JITTER_U;

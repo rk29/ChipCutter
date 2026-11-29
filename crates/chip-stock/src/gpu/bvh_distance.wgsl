@@ -323,9 +323,11 @@ fn rasterize_tridexel_plane(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dv = u.v1.y;
     let max_t = u.v1.z;
 
-    // Deterministic sub-micron jitter scaled cleanly above f32 ULP to avoid shared-edge ties
+    // Deterministic sub-micron jitter scaled cleanly above f32 ULP to avoid shared-edge ties.
+    // On horizontal ray planes (axis_id 0=X, 1=Y where v=Z), jitter Z negatively so coplanar
+    // horizontal floors/ceilings match the cutter sweep's half-open `(z_lo, z_hi]` Z boundary.
     let jitter_u = 1.37191e-4 * du;
-    let jitter_v = 2.71828e-4 * dv;
+    let jitter_v = select(-2.71828e-4 * dv, 2.71828e-4 * dv, axis_id == 2u);
     let pu = origin_u + (f32(iu) + 0.5) * du + jitter_u;
     let pv = origin_v + (f32(iv) + 0.5) * dv + jitter_v;
 
