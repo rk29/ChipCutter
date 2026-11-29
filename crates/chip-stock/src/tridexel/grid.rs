@@ -702,13 +702,18 @@ pub struct TriDexelStock {
     pub origin_wcs: DVec3,
     pub pitch_mm: DVec3,
     pub planes: [DexelPlane; 3],
+    /// Configured [`SimResolution`] tier used to construct this lattice (preserved across
+    /// `empty_like` and rigid-frame transfers so adaptive thin/elongated grids are never
+    /// misclassified as a higher tier).
+    pub resolution: SimResolution,
     /// Optional 4th-axis rotary coordinate frame when simulating a rotary Setup in volumetric
     /// 3D Tri-Dexel mode (`None` for standard 3-axis Setups).
     pub rotary: Option<RotaryStockSpec>,
 }
 
 impl TriDexelStock {
-    /// Maximum single-axis voxel dimension for Tri-Dexel at each [`SimResolution`] tier.
+    /// Cubic-equivalent baseline single-axis voxel dimension for Tri-Dexel at each
+    /// [`SimResolution`] tier (`160³`, `288³`, `448³` ray & voxel budget).
     pub const fn max_axis_dim_for_resolution(resolution: SimResolution) -> usize {
         match resolution {
             SimResolution::Standard => 160,
@@ -717,23 +722,99 @@ impl TriDexelStock {
         }
     }
 
-    /// Infers the matching [`SimResolution`] tier of this [`TriDexelStock`] for oblique
-    /// rigid-frame re-voxelization.
+    /// Hard single-axis dimension cap for adaptive Tri-Dexel refinement at each [`SimResolution`]
+    /// tier so extreme skinny/sheet/bar stock stays safely within GPU dispatch, cache, and
+    /// `PackedTriDexelQuad` 10-bit `dw_idx` (`0..=1023`) packing limits.
+    pub const fn hard_max_axis_dim_for_resolution(resolution: SimResolution) -> usize {
+        match resolution {
+            SimResolution::Standard => 512,
+            SimResolution::Fine => 768,
+            SimResolution::Ultra => 1020,
+        }
+    }
+
+    /// Total 2D orthogonal ray budget (`nx*ny + ny*nz + nx*nz <= 3 * B²`) matching a cubic `B³`
+    /// stock at `resolution`.
+    pub const fn ray_budget_for_resolution(resolution: SimResolution) -> usize {
+        let b = Self::max_axis_dim_for_resolution(resolution);
+        3 * b * b
+    }
+
+    /// Total 3D voxel budget (`nx * ny * nz <= B³`) matching a cubic `B³` stock at `resolution`,
+    /// bounding Surface Nets `occ`/`dual_pos` memory and meshing work.
+    pub const fn voxel_budget_for_resolution(resolution: SimResolution) -> usize {
+        let b = Self::max_axis_dim_for_resolution(resolution);
+        b * b * b
+    }
+
+    /// Solves deterministic isotropic (cubic-voxel) grid dimensions `[nx, ny, nz]` for stock
+    /// extents `size` (`mm`) at `resolution`:
+    ///
+    /// - Never coarser than the cubic-axis baseline (`longest / B`).
+    /// - On thin, flat, or elongated stock, refines pitch isotropically subject to:
+    ///   1. 2D total ray budget (`nx*ny + ny*nz + nx*nz <= 3 * B²`),
+    ///   2. 3D voxel budget (`nx * ny * nz <= B³`),
+    ///   3. Hard per-axis cap (`hard_max_axis_dim_for_resolution`).
+    pub fn solve_adaptive_dims(size: DVec3, resolution: SimResolution) -> [usize; 3] {
+        let base_dim = Self::max_axis_dim_for_resolution(resolution);
+        let hard_cap = Self::hard_max_axis_dim_for_resolution(resolution);
+        let ray_budget = Self::ray_budget_for_resolution(resolution) as u64;
+        let voxel_budget = Self::voxel_budget_for_resolution(resolution) as u64;
+
+        let longest = size.x.max(size.y).max(size.z);
+        let base_pitch = longest / (base_dim as f64);
+
+        let half_surface_area = size.x * size.y + size.y * size.z + size.x * size.z;
+        let volume = size.x * size.y * size.z;
+
+        let p_ray = (half_surface_area / (ray_budget as f64)).sqrt();
+        let p_vox = (volume / (voxel_budget as f64)).cbrt();
+        let p_cap = longest / (hard_cap as f64);
+        let target_pitch = p_ray.max(p_vox).max(p_cap).min(base_pitch);
+
+        let dims_for_pitch = |pitch: f64| -> [usize; 3] {
+            [
+                ((size.x / pitch).round() as usize).clamp(4, hard_cap),
+                ((size.y / pitch).round() as usize).clamp(4, hard_cap),
+                ((size.z / pitch).round() as usize).clamp(4, hard_cap),
+            ]
+        };
+
+        let within_budgets = |d: [usize; 3]| -> bool {
+            let nx = d[0] as u64;
+            let ny = d[1] as u64;
+            let nz = d[2] as u64;
+            let rays = nx * ny + ny * nz + nx * nz;
+            let vox = nx * ny * nz;
+            rays <= ray_budget && vox <= voxel_budget
+        };
+
+        let dims = dims_for_pitch(target_pitch);
+        if within_budgets(dims) || target_pitch >= base_pitch {
+            return dims;
+        }
+
+        // Integer rounding or the min-4-cell floor on ultra-thin sheets nudged the discrete
+        // ray/voxel count slightly over budget. Binary-search upward toward `base_pitch` (which
+        // always satisfies both budgets since `dim <= base_dim` on every axis).
+        let mut lo = target_pitch;
+        let mut hi = base_pitch;
+        for _ in 0..32 {
+            let mid = 0.5 * (lo + hi);
+            if within_budgets(dims_for_pitch(mid)) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        dims_for_pitch(hi)
+    }
+
+    /// Returns the [`SimResolution`] tier of this [`TriDexelStock`] for oblique rigid-frame
+    /// re-voxelization.
+    #[inline]
     pub const fn infer_resolution(&self) -> SimResolution {
-        let mut max_dim = self.dims[0];
-        if self.dims[1] > max_dim {
-            max_dim = self.dims[1];
-        }
-        if self.dims[2] > max_dim {
-            max_dim = self.dims[2];
-        }
-        if max_dim >= 360 {
-            SimResolution::Ultra
-        } else if max_dim >= 220 {
-            SimResolution::Fine
-        } else {
-            SimResolution::Standard
-        }
+        self.resolution
     }
 
     #[inline]
@@ -811,15 +892,8 @@ impl TriDexelStock {
             return Err(SimError::InvalidStockBounds);
         }
 
-        let max_dim = Self::max_axis_dim_for_resolution(resolution);
-        let longest = size.x.max(size.y).max(size.z);
-        let target_pitch = longest / (max_dim as f64);
-
-        let nx = ((size.x / target_pitch).round() as usize).clamp(4, max_dim);
-        let ny = ((size.y / target_pitch).round() as usize).clamp(4, max_dim);
-        let nz = ((size.z / target_pitch).round() as usize).clamp(4, max_dim);
-
-        let dims = [nx, ny, nz];
+        let dims = Self::solve_adaptive_dims(size, resolution);
+        let [nx, ny, nz] = dims;
         let pitch_mm = DVec3::new(size.x / nx as f64, size.y / ny as f64, size.z / nz as f64);
         let origin_wcs = aabb_wcs.min;
 
@@ -847,6 +921,7 @@ impl TriDexelStock {
                 make_plane(Axis3::Y),
                 make_plane(Axis3::Z),
             ],
+            resolution,
             rotary: None,
         })
     }
@@ -875,6 +950,7 @@ impl TriDexelStock {
                 make_plane(Axis3::Y),
                 make_plane(Axis3::Z),
             ],
+            resolution: template.resolution,
             rotary: None,
         }
     }

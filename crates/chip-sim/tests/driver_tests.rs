@@ -2759,10 +2759,12 @@ fn rotary_tridexel_indexed_below_equator_removes_all_cut_material_and_matches_cp
         "deep A=0° cut below equator must remove material all the way to Z=-10.5 at (0, -17), got {:?}",
         td_cpu.sample_top_z(0.0, -17.0)
     );
+    // Analytical breakthrough window at Z=-10.5 on R=21 cylinder for 3.175mm cutter at Y=-17.0 is
+    // Y in [-18.5875, -18.1865]; sample at Y=-18.45 (well inside the breakthrough window).
     assert!(
-        td_cpu.sample_top_z(0.0, -18.3).is_none(),
-        "deep A=0° cut to Z=-10.5 must break cleanly through cylinder bottom at (0, -18.3), got {:?}",
-        td_cpu.sample_top_z(0.0, -18.3)
+        td_cpu.sample_top_z(0.0, -18.45).is_none(),
+        "deep A=0° cut to Z=-10.5 must break cleanly through cylinder bottom at (0, -18.45), got {:?}",
+        td_cpu.sample_top_z(0.0, -18.45)
     );
     assert!(
         td_cpu.sample_top_z(0.0, -20.0).is_some_and(|z| z > 5.0),
@@ -2804,7 +2806,7 @@ fn rotary_tridexel_indexed_below_equator_removes_all_cut_material_and_matches_cp
                 .sample_top_z(0.0, -17.0)
                 .is_some_and(|z| (z - (-10.5)).abs() < 0.05)
         );
-        assert!(td_gpu.sample_top_z(0.0, -18.3).is_none());
+        assert!(td_gpu.sample_top_z(0.0, -18.45).is_none());
         let vol_err = (gpu.remaining_stock_volume_mm3 - cpu.remaining_stock_volume_mm3).abs()
             / cpu.remaining_stock_volume_mm3.max(1.0);
         assert!(

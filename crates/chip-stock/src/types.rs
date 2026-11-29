@@ -432,7 +432,9 @@ impl SimResolution {
         }
     }
 
-    /// Maximum grid cells along the longest stock axis for `engine`.
+    /// Baseline grid cells along the longest stock axis for `engine` (for `TriDexel`, this is
+    /// the cubic-equivalent dimension defining the `B³` voxel and `3 * B²` ray budget; thin,
+    /// flat, or elongated stock adaptively refines beyond `B` within that budget).
     pub const fn max_grid_dim_for_engine(self, engine: SimEngineKind) -> usize {
         match (engine, self) {
             (SimEngineKind::Heightmap, Self::Standard) => 512,

@@ -280,6 +280,7 @@ impl TriDexelStock {
                 build_plane(Axis3::Y),
                 build_plane(Axis3::Z),
             ],
+            resolution: self.resolution,
             rotary: None,
         }
     }

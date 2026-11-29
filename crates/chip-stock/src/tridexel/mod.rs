@@ -541,16 +541,18 @@ mod tests {
             RadialCutterProfile, StockVerifyTolerances, SweepChord, SweepMotion, SweepToolSpec,
         };
 
-        // 180 x 84 x 12 mm stock at Standard resolution has odd `nz = 11`, placing horizontal
-        // ray plane k = 5 at exact `pz = -6.0 mm` (coplanar with a Z = -6.0 mm stepdown floor).
+        // 180 x 84 x 12 mm stock at Standard resolution: pick an exact horizontal ray plane
+        // `pz = stock.y_plane().center_v(k)` so the horizontal stepdown floor is exactly coplanar
+        // with horizontal X/Y dexel rays.
         let aabb = Aabb3::new(DVec3::new(-90.0, -42.0, -12.0), DVec3::new(90.0, 42.0, 0.0));
         let mut stock = TriDexelStock::from_stock_spec(
             &StockShapeSpec::Box { aabb_wcs: aabb },
             SimResolution::Standard,
         )
         .unwrap();
-        assert_eq!(stock.nz(), 11);
-        assert!((stock.y_plane().center_v(5) - (-6.0)).abs() < 1e-12);
+        let k = stock.nz() / 2;
+        let pz = stock.y_plane().center_v(k);
+        assert!((stock.x_plane().center_v(k) - pz).abs() < 1e-12);
 
         let tool = Tool {
             id: ToolId("flat_6".to_string()),
@@ -579,12 +581,12 @@ mod tests {
         }];
         let tol = StockVerifyTolerances::default();
 
-        // 1. Plunge to Z = -6.0, 2. Horizontal feed at Z = -6.0, 3. Vertical G0 retract from -6.0 -> +5.0.
+        // 1. Plunge to Z = pz, 2. Horizontal feed at Z = pz, 3. Vertical G0 retract from pz -> +5.0.
         let safe_chords = [
             SweepChord {
                 motion: SweepMotion::Linear {
                     p0: DVec3::new(1.4, 38.0, 5.0),
-                    p1: DVec3::new(1.4, 38.0, -6.0),
+                    p1: DVec3::new(1.4, 38.0, pz),
                     rotary_deg_0: 0.0,
                     rotary_deg_1: 0.0,
                 },
@@ -595,8 +597,8 @@ mod tests {
             },
             SweepChord {
                 motion: SweepMotion::Linear {
-                    p0: DVec3::new(1.4, 38.0, -6.0),
-                    p1: DVec3::new(2.9, 39.5, -6.0),
+                    p0: DVec3::new(1.4, 38.0, pz),
+                    p1: DVec3::new(2.9, 39.5, pz),
                     rotary_deg_0: 0.0,
                     rotary_deg_1: 0.0,
                 },
@@ -607,7 +609,7 @@ mod tests {
             },
             SweepChord {
                 motion: SweepMotion::Linear {
-                    p0: DVec3::new(2.9, 39.5, -6.0),
+                    p0: DVec3::new(2.9, 39.5, pz),
                     p1: DVec3::new(2.9, 39.5, 5.0),
                     rotary_deg_0: 0.0,
                     rotary_deg_1: 0.0,
@@ -621,15 +623,15 @@ mod tests {
         let out_safe = stock.sweep_chords(&safe_chords, &tools, None, true);
         assert!(
             out_safe.violations.rapid.is_none(),
-            "vertical G0 retract from coplanar floor Z=-6.0 must not false-trigger rapid crash: {:?}",
+            "vertical G0 retract from coplanar floor Z={pz:.6} must not false-trigger rapid crash: {:?}",
             out_safe.violations.rapid
         );
 
-        // 4. Genuine vertical rapid plunge into uncut stock past Z=-6.0 must still be detected.
+        // 4. Genuine vertical rapid plunge into uncut stock past Z=pz must still be detected.
         let crash_chords = [SweepChord {
             motion: SweepMotion::Linear {
                 p0: DVec3::new(20.0, 0.0, 5.0),
-                p1: DVec3::new(20.0, 0.0, -7.0),
+                p1: DVec3::new(20.0, 0.0, pz - 1.0),
                 rotary_deg_0: 0.0,
                 rotary_deg_1: 0.0,
             },
@@ -645,6 +647,154 @@ mod tests {
                 .rapid
                 .is_some_and(|(excess, _)| excess > 1.0),
             "genuine vertical rapid plunge into uncut stock must still report rapid crash"
+        );
+    }
+
+    #[test]
+    fn adaptive_resolution_preserves_cubic_and_refines_flat_and_elongated_within_budgets() {
+        let cases: &[(&str, DVec3)] = &[
+            ("cube_100", DVec3::new(100.0, 100.0, 100.0)),
+            ("cam_torture_100x90x30", DVec3::new(100.0, 90.0, 30.0)),
+            ("vcarve_180x84x12", DVec3::new(180.0, 84.0, 12.0)),
+            ("sheet_300x200x3", DVec3::new(300.0, 200.0, 3.0)),
+            ("paper_300x300x0.05", DVec3::new(300.0, 300.0, 0.05)),
+            ("bar_300x20x20", DVec3::new(300.0, 20.0, 20.0)),
+            ("needle_500x5x5", DVec3::new(500.0, 5.0, 5.0)),
+        ];
+
+        for res in SimResolution::ALL {
+            let base_dim = TriDexelStock::max_axis_dim_for_resolution(res);
+            let hard_cap = TriDexelStock::hard_max_axis_dim_for_resolution(res);
+            let ray_budget = TriDexelStock::ray_budget_for_resolution(res);
+            let voxel_budget = TriDexelStock::voxel_budget_for_resolution(res);
+
+            // Hard cap must stay strictly within PackedTriDexelQuad 10-bit dw_idx (0..=1023)
+            // and total ray budget within 20-bit global_ray (0..=1_048_575).
+            assert!(hard_cap <= 1023);
+            assert!(ray_budget <= 1_048_576);
+
+            for &(name, size) in cases {
+                let aabb = Aabb3::new(DVec3::ZERO, size);
+                let stock = TriDexelStock::empty_for_bounds(aabb, res).unwrap();
+                let [nx, ny, nz] = stock.dims;
+                let total_rays = nx * ny + ny * nz + nx * nz;
+                let total_voxels = nx * ny * nz;
+
+                // Never coarser than legacy cubic-axis baseline on any axis
+                let longest = size.x.max(size.y).max(size.z);
+                let base_pitch = longest / (base_dim as f64);
+                let base_nx = ((size.x / base_pitch).round() as usize).clamp(4, base_dim);
+                let base_ny = ((size.y / base_pitch).round() as usize).clamp(4, base_dim);
+                let base_nz = ((size.z / base_pitch).round() as usize).clamp(4, base_dim);
+                assert!(
+                    nx >= base_nx && ny >= base_ny && nz >= base_nz,
+                    "{name} @ {res:?}: adaptive [{nx},{ny},{nz}] must never be coarser than baseline [{base_nx},{base_ny},{base_nz}]"
+                );
+
+                // Strictly within per-axis cap, 2D ray budget, and 3D voxel budget
+                assert!(
+                    nx <= hard_cap && ny <= hard_cap && nz <= hard_cap,
+                    "{name} @ {res:?}: dims [{nx},{ny},{nz}] exceeded hard cap {hard_cap}"
+                );
+                assert!(
+                    total_rays <= ray_budget,
+                    "{name} @ {res:?}: total_rays {total_rays} exceeded ray_budget {ray_budget}"
+                );
+                assert!(
+                    total_voxels <= voxel_budget,
+                    "{name} @ {res:?}: total_voxels {total_voxels} exceeded voxel_budget {voxel_budget}"
+                );
+                assert_eq!(stock.infer_resolution(), res);
+            }
+
+            // Cubic stock must be exact B x B x B (zero regression!)
+            let cube =
+                TriDexelStock::empty_for_bounds(Aabb3::new(DVec3::ZERO, DVec3::splat(100.0)), res)
+                    .unwrap();
+            assert_eq!(cube.dims, [base_dim, base_dim, base_dim]);
+        }
+
+        // V-Carve plaque (180 x 84 x 12 mm) at Standard should get ~0.45-0.55 mm isotropic pitch
+        let plaque = TriDexelStock::empty_for_bounds(
+            Aabb3::new(DVec3::new(-90.0, -42.0, -12.0), DVec3::new(90.0, 42.0, 0.0)),
+            SimResolution::Standard,
+        )
+        .unwrap();
+        assert!(
+            plaque.dx_mm() >= 0.45 && plaque.dx_mm() <= 0.55,
+            "vcarve Standard dx={:.4} mm expected in [0.45, 0.55]",
+            plaque.dx_mm()
+        );
+        assert!(
+            plaque.dy_mm() >= 0.45 && plaque.dy_mm() <= 0.55,
+            "vcarve Standard dy={:.4} mm expected in [0.45, 0.55]",
+            plaque.dy_mm()
+        );
+        assert!(
+            plaque.dz_mm() >= 0.45 && plaque.dz_mm() <= 0.55,
+            "vcarve Standard dz={:.4} mm expected in [0.45, 0.55]",
+            plaque.dz_mm()
+        );
+        // Pitch should be nearly isotropic across X, Y, Z
+        let p_min = plaque.dx_mm().min(plaque.dy_mm()).min(plaque.dz_mm());
+        let p_max = plaque.dx_mm().max(plaque.dy_mm()).max(plaque.dz_mm());
+        assert!(
+            p_max / p_min < 1.05,
+            "vcarve Standard pitch should be isotropic, got {:?}",
+            plaque.pitch_mm
+        );
+    }
+
+    #[test]
+    fn infer_resolution_round_trips_across_empty_like_and_rigid_transfers_on_thin_plaque() {
+        use chip_math::RigidFrame3;
+
+        let aabb = Aabb3::new(DVec3::new(-90.0, -42.0, -12.0), DVec3::new(90.0, 42.0, 0.0));
+        let plaque = TriDexelStock::from_stock_spec(
+            &StockShapeSpec::Box { aabb_wcs: aabb },
+            SimResolution::Standard,
+        )
+        .unwrap();
+
+        // Adaptive Standard plaque has nx > 360 (which previously triggered Ultra misclassification!)
+        assert!(plaque.nx() >= 360);
+        assert_eq!(plaque.infer_resolution(), SimResolution::Standard);
+
+        // empty_like preserves resolution tier
+        let cloned_like = TriDexelStock::empty_like(&plaque);
+        assert_eq!(cloned_like.infer_resolution(), SimResolution::Standard);
+
+        // Cardinal 90° transfer preserves resolution tier
+        let src_frame = RigidFrame3::IDENTITY;
+        let card_frame =
+            RigidFrame3::from_z_and_x_hint(DVec3::ZERO, DVec3::Z, Some(DVec3::Y), false, false, 0)
+                .unwrap();
+        let card_xformed = plaque
+            .transform_to_frame(src_frame, card_frame, plaque.infer_resolution())
+            .unwrap();
+        assert_eq!(card_xformed.infer_resolution(), SimResolution::Standard);
+
+        // Oblique 35° transfer re-voxelizes at Standard (NOT Fine or Ultra!)
+        let angle = 35.0_f64.to_radians();
+        let oblique_frame = RigidFrame3::from_z_and_x_hint(
+            DVec3::ZERO,
+            DVec3::Z,
+            Some(DVec3::new(angle.cos(), angle.sin(), 0.0)),
+            false,
+            false,
+            0,
+        )
+        .unwrap();
+        let oblique_xformed = plaque
+            .transform_to_frame(src_frame, oblique_frame, plaque.infer_resolution())
+            .unwrap();
+        assert_eq!(oblique_xformed.infer_resolution(), SimResolution::Standard);
+        let ob_rays = oblique_xformed.nx() * oblique_xformed.ny()
+            + oblique_xformed.ny() * oblique_xformed.nz()
+            + oblique_xformed.nx() * oblique_xformed.nz();
+        assert!(
+            ob_rays <= TriDexelStock::ray_budget_for_resolution(SimResolution::Standard),
+            "oblique re-voxelized thin plate must stay inside Standard ray budget, got {ob_rays}"
         );
     }
 }

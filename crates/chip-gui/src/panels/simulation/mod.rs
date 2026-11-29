@@ -43,7 +43,7 @@ pub(crate) const fn sim_engine_description(engine: SimEngineKind) -> &'static st
     }
 }
 
-/// Engine-aware GUI display label reflecting the max-axis grid dimension used by `engine`.
+/// Engine-aware GUI display label reflecting the grid tier used by `engine`.
 pub(crate) const fn sim_resolution_label_for_engine(
     res: SimResolution,
     engine: SimEngineKind,
@@ -52,9 +52,9 @@ pub(crate) const fn sim_resolution_label_for_engine(
         (SimEngineKind::Heightmap, SimResolution::Standard) => "Standard (512)",
         (SimEngineKind::Heightmap, SimResolution::Fine) => "Fine (1024)",
         (SimEngineKind::Heightmap, SimResolution::Ultra) => "Ultra (2048)",
-        (SimEngineKind::TriDexel, SimResolution::Standard) => "Standard (160)",
-        (SimEngineKind::TriDexel, SimResolution::Fine) => "Fine (288)",
-        (SimEngineKind::TriDexel, SimResolution::Ultra) => "Ultra (448)",
+        (SimEngineKind::TriDexel, SimResolution::Standard) => "Standard (160³)",
+        (SimEngineKind::TriDexel, SimResolution::Fine) => "Fine (288³)",
+        (SimEngineKind::TriDexel, SimResolution::Ultra) => "Ultra (448³)",
     }
 }
 
@@ -74,13 +74,13 @@ pub(crate) const fn sim_resolution_description_for_engine(
             "Up to 2048 cells along the longest XY stock axis (16x cells). Highest 2.5D detail for tiny engravings and fine finishes (uses more RAM/CPU)."
         }
         (SimEngineKind::TriDexel, SimResolution::Standard) => {
-            "Up to 160 isotropic cells along the longest 3D axis across X, Y, and Z ray planes. Fast 3D volumetric verification and metrology."
+            "160³ cubic-equivalent 3D budget across X, Y, and Z ray planes (adaptively refines thin/flat stock up to 512 cells/axis). Fast 3D volumetric verification and metrology."
         }
         (SimEngineKind::TriDexel, SimResolution::Fine) => {
-            "Up to 288 isotropic cells along the longest 3D axis across X, Y, and Z ray planes (~3.2x rays). High-precision 3D walls, scallops, and error-volume benchmarking."
+            "288³ cubic-equivalent 3D budget across X, Y, and Z ray planes (~3.2x rays, adaptively up to 768 cells/axis). High-precision 3D walls, scallops, and error-volume benchmarking."
         }
         (SimEngineKind::TriDexel, SimResolution::Ultra) => {
-            "Up to 448 isotropic cells along the longest 3D axis across X, Y, and Z ray planes (~7.8x rays). Ultra-fine 3D inspection and metrology (slower, higher memory use)."
+            "448³ cubic-equivalent 3D budget across X, Y, and Z ray planes (~7.8x rays, adaptively up to 1020 cells/axis). Ultra-fine 3D inspection and metrology (slower, higher memory use)."
         }
     }
 }
