@@ -1461,4 +1461,335 @@ mod tests {
             "GPU Surface Nets quad count ({gpu_quads}) must closely match CPU Surface Nets ({cpu_quads}), ratio={ratio:.4}"
         );
     }
+
+    #[test]
+    fn gpu_tridexel_overflow_boundary_four_collinear_holes_has_zero_seam_front_and_back() {
+        let Some(ctx) = GpuSimContext::shared_headless() else {
+            return;
+        };
+        assert_eq!(
+            INLINE_DEXEL_SLOTS, 4,
+            "regression test must keep INLINE_DEXEL_SLOTS = 4"
+        );
+
+        let aabb = Aabb3::new(DVec3::new(0.0, 0.0, -24.0), DVec3::new(30.0, 84.0, 0.0));
+        let stock = TriDexelStock::from_stock_spec(
+            &StockShapeSpec::Box { aabb_wcs: aabb },
+            SimResolution::Standard,
+        )
+        .unwrap();
+
+        let tools = vec![
+            make_tool(
+                "flat_8",
+                30.0,
+                CutterGeometry::FlatEndmill {
+                    diameter_mm: 8.0,
+                    flute_length_mm: 28.0,
+                    overall_length_mm: 60.0,
+                    shank_diameter_mm: 8.0,
+                    flutes: 3,
+                },
+            ),
+            make_tool(
+                "drill_6",
+                30.0,
+                CutterGeometry::FlatEndmill {
+                    diameter_mm: 6.0,
+                    flute_length_mm: 28.0,
+                    overall_length_mm: 60.0,
+                    shank_diameter_mm: 6.0,
+                    flutes: 2,
+                },
+            ),
+        ];
+        let tol = StockVerifyTolerances::default();
+        let mut chords = vec![
+            // Contour front wall to Y = 2.0 and back wall to Y = 82.0 (interior dual slices!)
+            SweepChord {
+                motion: SweepMotion::Linear {
+                    p0: DVec3::new(-5.0, -2.0, -26.0),
+                    p1: DVec3::new(35.0, -2.0, -26.0),
+                    rotary_deg_0: 0.0,
+                    rotary_deg_1: 0.0,
+                },
+                op_idx: 0,
+                is_rapid: false,
+                profile_idx: 0,
+                verify_tol: tol,
+            },
+            SweepChord {
+                motion: SweepMotion::Linear {
+                    p0: DVec3::new(-5.0, 86.0, -26.0),
+                    p1: DVec3::new(35.0, 86.0, -26.0),
+                    rotary_deg_0: 0.0,
+                    rotary_deg_1: 0.0,
+                },
+                op_idx: 0,
+                is_rapid: false,
+                profile_idx: 0,
+                verify_tol: tol,
+            },
+            // Mill a top shelf at Z = -8.0 across the full part so top shelf edge is also interior
+            SweepChord {
+                motion: SweepMotion::Linear {
+                    p0: DVec3::new(15.0, -5.0, -8.0),
+                    p1: DVec3::new(15.0, 89.0, -8.0),
+                    rotary_deg_0: 0.0,
+                    rotary_deg_1: 0.0,
+                },
+                op_idx: 1,
+                is_rapid: false,
+                profile_idx: 0,
+                verify_tol: tol,
+            },
+        ];
+        // Drill 4 collinear Ø6 mm through-holes along X = 15, Y = 16 / 34 / 50 / 68 => 5 Y-spans!
+        for &hy in &[16.0, 34.0, 50.0, 68.0] {
+            chords.push(SweepChord {
+                motion: SweepMotion::Linear {
+                    p0: DVec3::new(15.0, hy, 2.0),
+                    p1: DVec3::new(15.0, hy, -26.0),
+                    rotary_deg_0: 0.0,
+                    rotary_deg_1: 0.0,
+                },
+                op_idx: 2,
+                is_rapid: false,
+                profile_idx: 1,
+                verify_tol: tol,
+            });
+        }
+
+        let mut gpu = WgpuComputeBackend::new(
+            Arc::clone(&ctx),
+            SimulatedStock::TriDexel(Box::new(stock)),
+            None,
+        );
+        let _ = gpu.sweep_batch(&chords, &tools, false);
+        let snap = gpu.capture_buffer_snapshot();
+        let (SimulatedStock::TriDexel(synced_stock), _) = gpu.into_parts() else {
+            panic!("expected TriDexel stock");
+        };
+
+        let y_plane = synced_stock.y_plane();
+        assert!(
+            y_plane.overflow_ray_count() > 20,
+            "4 collinear holes must produce >20 5-span overflow Y-rays (got {})",
+            y_plane.overflow_ray_count()
+        );
+        assert!(
+            y_plane
+                .overflow
+                .values()
+                .all(|spans| spans.len() > INLINE_DEXEL_SLOTS),
+            "all Y-plane overflow entries must have > INLINE_DEXEL_SLOTS spans"
+        );
+
+        let ov_set: std::collections::HashSet<u32> = y_plane.overflow.keys().copied().collect();
+        let nx = synced_stock.dims[0] as u32;
+        let dx = synced_stock.pitch_mm.x as f32;
+        let dz = synced_stock.pitch_mm.z as f32;
+        let ox = synced_stock.origin_wcs.x as f32;
+        let oz = synced_stock.origin_wcs.z as f32;
+
+        for skinning in [true, false] {
+            let handle = GpuStockRenderHandle::from_buffer_snapshot(
+                &ctx,
+                &snap,
+                SimMeshOptions::new(SimStockColorMode::ByOperation, skinning),
+            );
+            let GpuStockRenderHandle::TriDexel(ref td_render) = *handle else {
+                panic!("expected TriDexel GPU render handle");
+            };
+            let quads = td_render.readback_emitted_quads();
+            let off_y = td_render.plane_ray_offsets[1];
+            let off_z = td_render.plane_ray_offsets[2];
+
+            let mut front_corners: HashMap<(u32, u32, u32), [f32; 3]> = HashMap::new();
+            let mut back_corners: HashMap<(u32, u32, u32), [f32; 3]> = HashMap::new();
+            let mut ov_front_quads = 0usize;
+            let mut ov_back_quads = 0usize;
+            let mut adj_front_quads = 0usize;
+            let mut adj_back_quads = 0usize;
+
+            for q in &quads {
+                let global_ray = q.ray_dw_flags & 0xFFFFF;
+                if global_ray < off_y || global_ray >= off_z {
+                    continue;
+                }
+                let local_r = global_ray - off_y;
+                let dw_idx = (q.ray_dw_flags >> 20) & 0x3FF;
+                let want_min = (q.ray_dw_flags & 0x8000_0000) != 0;
+                let iu = local_r % nx;
+                let iv = local_r / nx;
+                let cs = td_render.unpack_quad_corners(q);
+                let cy = 0.25 * (cs[0].0[1] + cs[1].0[1] + cs[2].0[1] + cs[3].0[1]);
+                let cz = 0.25 * (cs[0].0[2] + cs[1].0[2] + cs[2].0[2] + cs[3].0[2]);
+                let is_front = want_min && (cy - 2.0).abs() < 0.6;
+                let is_back = !want_min && (cy - 82.0).abs() < 0.6;
+                if !is_front && !is_back {
+                    continue;
+                }
+
+                let is_ov = ov_set.contains(&local_r);
+                let touches_ov = !is_ov
+                    && [
+                        iu.checked_sub(1).map(|u| iv * nx + u),
+                        (iu + 1 < nx).then(|| iv * nx + (iu + 1)),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .any(|nr| ov_set.contains(&nr));
+
+                if is_ov {
+                    if is_front {
+                        ov_front_quads += 1;
+                    } else {
+                        ov_back_quads += 1;
+                    }
+                } else if touches_ov {
+                    if is_front {
+                        adj_front_quads += 1;
+                    } else {
+                        adj_back_quads += 1;
+                    }
+                }
+
+                // On interior flat front/back walls (away from shelf top/bottom edges), every
+                // overflow and overflow-adjacent quad must stay on its exact dual grid X/Z lines
+                // (zero 0.5-voxel pull!) and have flat outward +/-Y normals.
+                let on_flat_wall_interior = cz > -22.0 && cz < -10.0;
+                let steps: [(u32, u32); 4] = [(0, 0), (0, 1), (1, 1), (1, 0)];
+                let order: [usize; 4] = if want_min { [0, 3, 2, 1] } else { [0, 1, 2, 3] };
+                let cmap = if is_front {
+                    &mut front_corners
+                } else {
+                    &mut back_corners
+                };
+
+                for (slot, &raw_ci) in order.iter().enumerate() {
+                    let cu = iu + steps[raw_ci].0;
+                    let cv = iv + steps[raw_ci].1;
+                    let (pos, n) = cs[slot];
+                    if (is_ov || touches_ov) && on_flat_wall_interior {
+                        let exp_x = ox + (cu as f32) * dx;
+                        let exp_z = oz + (cv as f32) * dz;
+                        assert!(
+                            (pos[0] - exp_x).abs() < 0.02,
+                            "skinning={skinning} wall={} ray=({iu},{iv}) is_ov={is_ov} pulled in X: got {:.4}, expected {exp_x:.4} (dx={dx:.4})",
+                            if is_front { "front" } else { "back" },
+                            pos[0]
+                        );
+                        assert!(
+                            (pos[2] - exp_z).abs() < 0.02,
+                            "skinning={skinning} wall={} ray=({iu},{iv}) is_ov={is_ov} pulled in Z: got {:.4}, expected {exp_z:.4} (dz={dz:.4})",
+                            if is_front { "front" } else { "back" },
+                            pos[2]
+                        );
+                        let expected_ny = if is_front { -1.0_f32 } else { 1.0_f32 };
+                        assert!(
+                            (n[1] - expected_ny).abs() < 0.02,
+                            "skinning={skinning} wall={} ray=({iu},{iv}) normal discontinuity: got {n:?}",
+                            if is_front { "front" } else { "back" }
+                        );
+                    }
+
+                    let key = (cu, dw_idx, cv);
+                    if let Some(&prev) = cmap.get(&key) {
+                        let err = ((pos[0] - prev[0]).powi(2)
+                            + (pos[1] - prev[1]).powi(2)
+                            + (pos[2] - prev[2]).powi(2))
+                        .sqrt();
+                        assert!(
+                            err < 1e-4,
+                            "skinning={skinning} crack at shared wall corner {key:?}: {pos:?} vs {prev:?} (err={err:.6})"
+                        );
+                    } else {
+                        cmap.insert(key, pos);
+                    }
+                }
+            }
+
+            assert!(
+                ov_front_quads > 20 && ov_back_quads > 20,
+                "skinning={skinning} overflow Y-rays must emit native GPU front ({ov_front_quads}) and back ({ov_back_quads}) quads"
+            );
+            assert!(
+                adj_front_quads > 10 && adj_back_quads > 10,
+                "skinning={skinning} expected overflow-adjacent inline quads on front ({adj_front_quads}) and back ({adj_back_quads}) walls"
+            );
+
+            // Overflow supplement mesh must cover ONLY the spilled middle span (`spans[2]`), never
+            // duplicating the outer front (`Y = 2.0`) or back (`Y = 82.0`) walls.
+            let ov_mesh = td_render.overflow_mesh.as_ref().expect(
+                "5-span overflow rays must produce supplement mesh for spilled middle span",
+            );
+            assert!(
+                !ov_mesh.vertices.is_empty(),
+                "overflow supplement mesh must cover spilled middle span"
+            );
+            for v in &ov_mesh.vertices {
+                assert!(
+                    (v.pos_mm[1] - 2.0).abs() > 5.0 && (v.pos_mm[1] - 82.0).abs() > 5.0,
+                    "overflow supplement mesh must not duplicate front/back outer walls, got Y={:.3}",
+                    v.pos_mm[1]
+                );
+            }
+        }
+
+        // Verify ErrorHeatmap against a matching target stock paints BOTH front and back overflow
+        // walls uniformly in-tolerance green (no false excess blue rectangle on the back wall!).
+        let hm_handle = GpuStockRenderHandle::from_simulated_stock_with_options(
+            &ctx,
+            &SimulatedStock::TriDexel(synced_stock.clone()),
+            Some(&synced_stock),
+            SimMeshOptions::new(
+                SimStockColorMode::ErrorHeatmap {
+                    tolerance_mm: 0.05,
+                    max_scale_mm: 1.0,
+                },
+                true,
+            ),
+        );
+        let GpuStockRenderHandle::TriDexel(ref hm_td) = *hm_handle else {
+            panic!("expected TriDexel GPU render handle");
+        };
+        let hm_quads = hm_td.readback_emitted_quads();
+        let off_y = hm_td.plane_ray_offsets[1];
+        let off_z = hm_td.plane_ray_offsets[2];
+        let mut hm_ov_front = 0usize;
+        let mut hm_ov_back = 0usize;
+        for q in &hm_quads {
+            let global_ray = q.ray_dw_flags & 0xFFFFF;
+            if global_ray < off_y || global_ray >= off_z {
+                continue;
+            }
+            let local_r = global_ray - off_y;
+            if !ov_set.contains(&local_r) {
+                continue;
+            }
+            let want_min = (q.ray_dw_flags & 0x8000_0000) != 0;
+            let cs = hm_td.unpack_quad_corners(q);
+            let cy = 0.25 * (cs[0].0[1] + cs[1].0[1] + cs[2].0[1] + cs[3].0[1]);
+            let is_front = want_min && (cy - 2.0).abs() < 0.6;
+            let is_back = !want_min && (cy - 82.0).abs() < 0.6;
+            if !is_front && !is_back {
+                continue;
+            }
+            let r = (q.color_rgba8 & 0xFF) as f32 / 255.0;
+            let g = ((q.color_rgba8 >> 8) & 0xFF) as f32 / 255.0;
+            let b = ((q.color_rgba8 >> 16) & 0xFF) as f32 / 255.0;
+            assert!(
+                g > 0.70 && r < 0.30 && b < 0.50,
+                "heatmap on matching target overflow {} wall must be in-tolerance green, got rgba=({r:.2},{g:.2},{b:.2})",
+                if is_front { "front" } else { "back" }
+            );
+            if is_front {
+                hm_ov_front += 1;
+            } else {
+                hm_ov_back += 1;
+            }
+        }
+        assert!(hm_ov_front > 20 && hm_ov_back > 20);
+    }
 }

@@ -354,9 +354,13 @@ fn is_voxel_solid_uvw(axis_id: u32, iu: i32, iv: i32, iw: i32) -> bool {
 struct EndpointQuery {
     found: bool,
     coord: f32,
+    is_overflow: bool,
 }
 
 // Straight-line fixed-K (`K = 4`) nearest endpoint lookup (zero inner loops, compact for FXC).
+// Overflow rays (`raw_cnt > INLINE_K`) pack their outermost head/tail `INLINE_K` spans in
+// `m_slots`, so searching `min(raw_cnt, INLINE_K)` resolves exact front/back boundary endpoints
+// seamlessly while flagging `is_overflow` so callers handle evicted middle spans safely.
 fn nearest_endpoint_on_plane(
     ax: u32,
     iu: i32,
@@ -367,11 +371,14 @@ fn nearest_endpoint_on_plane(
 ) -> EndpointQuery {
     let nu = i32(axis_dim(plane_u_axis(ax)));
     let nv = i32(axis_dim(plane_v_axis(ax)));
-    var out = EndpointQuery(false, ref_w);
+    var out = EndpointQuery(false, ref_w, false);
     if (iu >= 0 && iv >= 0 && iu < nu && iv < nv) {
         let n_ray = plane_offset_of(ax) + u32(iv) * u32(nu) + u32(iu);
-        let n_cnt = m_counts[n_ray];
-        if (n_cnt > 0u && n_cnt <= INLINE_K) {
+        let raw_cnt = m_counts[n_ray];
+        let is_ov = raw_cnt > INLINE_K;
+        out.is_overflow = is_ov;
+        if (raw_cnt > 0u) {
+            let n_cnt = min(raw_cnt, INLINE_K);
             let base = n_ray * INLINE_K;
             var best_d = max_dw + 1.0;
 
@@ -380,7 +387,7 @@ fn nearest_endpoint_on_plane(
             let d0 = abs(c0 - ref_w);
             if (s0.max_local > s0.min_local && d0 <= max_dw && d0 < best_d) {
                 best_d = d0;
-                out = EndpointQuery(true, c0);
+                out = EndpointQuery(true, c0, is_ov);
             }
             if (n_cnt > 1u) {
                 let s1 = m_slots[base + 1u];
@@ -388,7 +395,7 @@ fn nearest_endpoint_on_plane(
                 let d1 = abs(c1 - ref_w);
                 if (s1.max_local > s1.min_local && d1 <= max_dw && d1 < best_d) {
                     best_d = d1;
-                    out = EndpointQuery(true, c1);
+                    out = EndpointQuery(true, c1, is_ov);
                 }
             }
             if (n_cnt > 2u) {
@@ -397,7 +404,7 @@ fn nearest_endpoint_on_plane(
                 let d2 = abs(c2 - ref_w);
                 if (s2.max_local > s2.min_local && d2 <= max_dw && d2 < best_d) {
                     best_d = d2;
-                    out = EndpointQuery(true, c2);
+                    out = EndpointQuery(true, c2, is_ov);
                 }
             }
             if (n_cnt > 3u) {
@@ -405,7 +412,7 @@ fn nearest_endpoint_on_plane(
                 let c3 = select(s3.max_local, s3.min_local, want_min);
                 let d3 = abs(c3 - ref_w);
                 if (s3.max_local > s3.min_local && d3 <= max_dw && d3 < best_d) {
-                    out = EndpointQuery(true, c3);
+                    out = EndpointQuery(true, c3, is_ov);
                 }
             }
         }
@@ -533,14 +540,15 @@ fn eval_corner_plane_patch_normal(
     return out;
 }
 
-// Computes the Dual-Vertex Surface Nets sub-voxel offset `(off_u, off_v, off_w)` for dual corner
-// `(iu + ou_c, iv + ov_c, dw)` reading the pre-cached 3×3×2 voxel occupancy bitmask `occ_mask`
-// via a single flat 12-edge loop.
+// Computes the Dual-Vertex Surface Nets sub-voxel offset `(off_u, off_v, off_w)` and evicted-
+// overflow boundary flag (`w = 1.0` when an active crossing belonged to a spilled middle span
+// outside `m_slots`) for dual corner `(iu + ou_c, iv + ov_c, dw)` reading the pre-cached 3×3×2
+// voxel occupancy bitmask `occ_mask` via a single flat 12-edge loop.
 // - When `skinning == false`: axis-decoupled corner averaging (crisp mode).
 // - When `skinning == true`: true 3D Surface Nets crossing-point centroid (`V_SN = (1/|E|) Σ P_e`),
 //   which places every smooth curved/sloped/45° corner directly on the continuous surface with
 //   zero stair-steps, while preserving exact axis-decoupled sharp corners on outer stock
-//   boundaries and genuine 90° multi-plane creases!
+//   boundaries, evicted middle-span overflow boundaries, and genuine 90° multi-plane creases!
 fn compute_dual_corner_offset(
     axis_id: u32,
     iu: i32,
@@ -550,7 +558,7 @@ fn compute_dual_corner_offset(
     ov_c: u32,
     occ_mask: u32,
     skinning: bool,
-) -> vec3<f32> {
+) -> vec4<f32> {
     let u_ax = plane_u_axis(axis_id);
     let v_ax = plane_v_axis(axis_id);
     let pu = axis_pitch(u_ax);
@@ -583,6 +591,7 @@ fn compute_dual_corner_offset(
     var p3_u_sum = vec3<f32>(0.0, 0.0, 0.0);
     var p3_v_sum = vec3<f32>(0.0, 0.0, 0.0);
     var p3_cnt = 0.0;
+    var hit_evicted_overflow = false;
 
     // Flat 12-edge scan: e in 0..4 => W-axis, 4..8 => U-axis, 8..12 => V-axis
     for (var e = 0u; e < 12u; e = e + 1u) {
@@ -667,6 +676,8 @@ fn compute_dual_corner_offset(
                     p3_v_sum = p3_v_sum + from_uvw_f32(axis_id, edge_u_mm, q.coord, edge_w_mm);
                     p3_cnt = p3_cnt + 1.0;
                 }
+            } else if (q.is_overflow) {
+                hit_evicted_overflow = true;
             }
         }
     }
@@ -697,7 +708,8 @@ fn compute_dual_corner_offset(
         let nx = i32(u.dims_and_total.x);
         let ny = i32(u.dims_and_total.y);
         let nz = i32(u.dims_and_total.z);
-        var is_sharp = c_xyz.x <= 0 || c_xyz.x >= nx
+        var is_sharp = hit_evicted_overflow
+            || c_xyz.x <= 0 || c_xyz.x >= nx
             || c_xyz.y <= 0 || c_xyz.y >= ny
             || c_xyz.z <= 0 || c_xyz.z >= nz;
 
@@ -762,7 +774,7 @@ fn compute_dual_corner_offset(
         }
     }
 
-    return out_off;
+    return vec4<f32>(out_off, select(0.0, 1.0, hit_evicted_overflow));
 }
 
 // Evaluates a crease-aware smooth surface normal on the dominant dexel plane of `n_face` so
@@ -796,10 +808,10 @@ fn compute_crease_aware_normal(center_local: vec3<f32>, n_face: vec3<f32>) -> ve
     let max_d = 1.35 * dw;
     let qc = nearest_endpoint_on_plane(dom_ax, diu, div, dom_want_min, cw, max_d);
     if (qc.found) {
-        var ql = EndpointQuery(false, qc.coord);
-        var qr = EndpointQuery(false, qc.coord);
-        var qd = EndpointQuery(false, qc.coord);
-        var qu = EndpointQuery(false, qc.coord);
+        var ql = EndpointQuery(false, qc.coord, false);
+        var qr = EndpointQuery(false, qc.coord, false);
+        var qd = EndpointQuery(false, qc.coord, false);
+        var qu = EndpointQuery(false, qc.coord, false);
 
         for (var ni = 0u; ni < 4u; ni = ni + 1u) {
             var qiu = diu;
@@ -1217,8 +1229,9 @@ fn emit_surface_net_quad(
             ovc = select(1u, 0u, axis_id == 1u);
         }
         let c_xyz = from_uvw_i32(axis_id, iiu + i32(ouc), iiv + i32(ovc), idw);
-        var off = compute_dual_corner_offset(axis_id, iiu, iiv, idw, ouc, ovc, occ_mask, skinning);
-        if (skinning) {
+        let off4 = compute_dual_corner_offset(axis_id, iiu, iiv, idw, ouc, ovc, occ_mask, skinning);
+        var off = off4.xyz;
+        if (skinning && off4.w < 0.5) {
             off = relax_dual_corner_uvw(axis_id, c_xyz, off, ouc, ovc, occ_mask);
         }
         let pos = from_uvw_f32(
@@ -1373,8 +1386,10 @@ fn main(
     }
 
     let cnt = m_counts[global_ray];
-    // Empty rays emit nothing; rare CPU overflow rays (cnt > INLINE_K) are drawn by overflow_mesh.
-    if (cnt == 0u || cnt > INLINE_K) {
+    // Empty rays emit nothing. Overflow rays (`cnt > INLINE_K`) pack their outermost head/tail
+    // `INLINE_K` spans in `m_slots` and emit them here via watertight Surface Nets; CPU
+    // `overflow_mesh` supplements only the remaining spilled interior spans.
+    if (cnt == 0u) {
         return;
     }
 
@@ -1424,7 +1439,7 @@ fn main(
     var last_dw = -1;
 
     // Single flat loop over `(span_idx, side)` keeps `emit_surface_net_quad` at 1 call site.
-    let total_sides = cnt * 2u;
+    let total_sides = min(cnt, INLINE_K) * 2u;
     for (var ks = 0u; ks < total_sides; ks = ks + 1u) {
         let k = ks >> 1u;
         let want_min = (ks & 1u) == 0u;

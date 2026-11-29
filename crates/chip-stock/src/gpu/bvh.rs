@@ -129,13 +129,17 @@ impl GpuSimContext {
         let t_slots_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("chip_bvh_td_slots"),
             size: slots_bytes.max(16),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
         let t_counts_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("chip_bvh_td_counts"),
             size: counts_bytes.max(16),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
         let slots_rb = device.create_buffer(&wgpu::BufferDescriptor {
@@ -363,6 +367,7 @@ impl GpuSimContext {
             ) + 1.0;
             let max_t = (max_w - min_w).max(1.0);
             let dir = axis.unit_vec();
+            let ray_off = plane_ray_offsets[ax];
             let p = target_out.plane_mut(axis);
             let rc = p.ray_count();
             for (word_idx, &bits) in ov_bits[1..].iter().enumerate() {
@@ -393,6 +398,24 @@ impl GpuSimContext {
                             }
                         }
                         p.set_ray_spans(iu, iv, &spans);
+                        // Mirror packed outermost head/tail slots + exact count back to GPU target
+                        // buffers so Error Heatmap and metrics see exact front & back target walls.
+                        let global_r = ray_off + local_r as usize;
+                        let base = (local_r as usize) * INLINE_DEXEL_SLOTS;
+                        let slot_byte_off =
+                            (global_r * INLINE_DEXEL_SLOTS * std::mem::size_of::<FlatDexelSpan>())
+                                as u64;
+                        let cnt_byte_off = (global_r * std::mem::size_of::<u32>()) as u64;
+                        queue.write_buffer(
+                            t_slots_buf,
+                            slot_byte_off,
+                            bytemuck::cast_slice(&p.slots[base..base + INLINE_DEXEL_SLOTS]),
+                        );
+                        queue.write_buffer(
+                            t_counts_buf,
+                            cnt_byte_off,
+                            bytemuck::bytes_of(&p.counts[local_r as usize]),
+                        );
                     }
                     w &= w - 1;
                 }

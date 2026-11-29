@@ -16,6 +16,48 @@ pub(crate) const MIN_DEXEL_SPAN_MM: f64 = 1e-6;
 /// spill into `DexelPlane::overflow`).
 pub const INLINE_DEXEL_SLOTS: usize = 4;
 
+/// Number of leading spans retained inline in [`DexelPlane::slots`] when a ray overflows
+/// [`INLINE_DEXEL_SLOTS`] spans.
+pub const OVERFLOW_INLINE_HEAD: usize = INLINE_DEXEL_SLOTS / 2;
+
+/// Number of trailing spans retained inline in [`DexelPlane::slots`] when a ray overflows
+/// [`INLINE_DEXEL_SLOTS`] spans.
+pub const OVERFLOW_INLINE_TAIL: usize = INLINE_DEXEL_SLOTS - OVERFLOW_INLINE_HEAD;
+
+/// Packs the [`INLINE_DEXEL_SLOTS`] outermost head/tail spans of an overflow ray
+/// (`spans.len() > INLINE_DEXEL_SLOTS`) in strictly ascending order so GPU occupancy, dual-vertex
+/// Surface Nets, and heatmap lookups see exact front AND back boundary faces seamlessly.
+#[inline]
+pub fn pack_overflow_inline_slots(
+    spans: &[DexelSpan],
+    origin_w_mm: f64,
+) -> [FlatDexelSpan; INLINE_DEXEL_SLOTS] {
+    debug_assert!(spans.len() > INLINE_DEXEL_SLOTS);
+    let n = spans.len();
+    let mut out = [FlatDexelSpan::ZERO; INLINE_DEXEL_SLOTS];
+    for (k, slot) in out.iter_mut().enumerate() {
+        let src_idx = if k < OVERFLOW_INLINE_HEAD {
+            k
+        } else {
+            n - (INLINE_DEXEL_SLOTS - k)
+        };
+        *slot = FlatDexelSpan::from_wcs(spans[src_idx], origin_w_mm);
+    }
+    out
+}
+
+/// Returns the spilled interior subslice of an overflow ray's full sorted span list that is NOT
+/// packed into its [`INLINE_DEXEL_SLOTS`] GPU inline slots (emitted by the CPU overflow supplement
+/// mesh while the GPU emits the packed outermost head/tail spans via watertight Surface Nets).
+#[inline]
+pub fn overflow_spilled_spans(spans: &[DexelSpan]) -> &[DexelSpan] {
+    if spans.len() <= INLINE_DEXEL_SLOTS {
+        &[]
+    } else {
+        &spans[OVERFLOW_INLINE_HEAD..spans.len() - OVERFLOW_INLINE_TAIL]
+    }
+}
+
 const UNCUT_OP_TAG_U16: u16 = u16::MAX;
 
 /// Packs `(min_op_idx, max_op_idx)` (`UNCUT_OP_IDX` = `u32::MAX`) into a single WGSL `u32`.
@@ -452,9 +494,8 @@ impl DexelPlane {
             }
             self.counts[ray_idx] = written as u32;
         } else {
-            for k in 0..INLINE_DEXEL_SLOTS {
-                self.slots[base + k] = FlatDexelSpan::from_wcs(spans[k], self.origin_w_mm);
-            }
+            let packed = pack_overflow_inline_slots(spans, self.origin_w_mm);
+            self.slots[base..base + INLINE_DEXEL_SLOTS].copy_from_slice(&packed);
             self.counts[ray_idx] = spans.len() as u32;
             self.overflow.insert(ray_idx as u32, spans.to_vec());
         }
@@ -642,9 +683,8 @@ pub(super) fn write_row_ray_from(
             overflow_deltas.push((ray_idx, None));
         }
     } else {
-        for k in 0..INLINE_DEXEL_SLOTS {
-            row_slots[base + k] = FlatDexelSpan::from_wcs(spans[k], origin_w_mm);
-        }
+        let packed = pack_overflow_inline_slots(spans, origin_w_mm);
+        row_slots[base..base + INLINE_DEXEL_SLOTS].copy_from_slice(&packed);
         row_counts[u] = spans.len() as u32;
         overflow_deltas.push((ray_idx, Some(spans.to_vec())));
     }
@@ -1229,9 +1269,8 @@ fn rasterize_triangles_onto_plane(
                     }
                     row_counts[iu] = written as u32;
                 } else {
-                    for k in 0..INLINE_DEXEL_SLOTS {
-                        row_slots[base + k] = FlatDexelSpan::from_wcs(ray_spans[k], origin_w);
-                    }
+                    let packed = pack_overflow_inline_slots(&ray_spans, origin_w);
+                    row_slots[base..base + INLINE_DEXEL_SLOTS].copy_from_slice(&packed);
                     row_counts[iu] = ray_spans.len() as u32;
                     row_ov.push(((row_base + iu) as u32, ray_spans.clone()));
                 }

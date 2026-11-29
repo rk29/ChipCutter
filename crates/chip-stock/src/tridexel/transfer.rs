@@ -12,7 +12,7 @@ use crate::types::{Axis3, SimError, SimResolution, UNCUT_OP_IDX};
 use super::{
     grid::{
         DexelPlane, DexelSpan, FlatDexelSpan, INLINE_DEXEL_SLOTS, MIN_DEXEL_SPAN_MM, TriDexelStock,
-        query_overlap_length,
+        pack_overflow_inline_slots, query_overlap_length,
     },
     mesher::tessellate_tridexel_stock_mesh,
 };
@@ -254,10 +254,8 @@ impl TriDexelStock {
                             }
                             *count_slot = written as u32;
                         } else {
-                            for k in 0..INLINE_DEXEL_SLOTS {
-                                row_slots[base + k] =
-                                    FlatDexelSpan::from_wcs(mapped[k], dst_origin_w);
-                            }
+                            let packed = pack_overflow_inline_slots(&mapped, dst_origin_w);
+                            row_slots[base..base + INLINE_DEXEL_SLOTS].copy_from_slice(&packed);
                             *count_slot = mapped.len() as u32;
                             row_ov.push(((row_base + iu_dst) as u32, mapped.clone()));
                         }
@@ -425,9 +423,8 @@ impl TriDexelStock {
                             }
                             *count_slot = written as u32;
                         } else {
-                            for k in 0..INLINE_DEXEL_SLOTS {
-                                row_slots[base + k] = FlatDexelSpan::from_wcs(spans[k], origin_w);
-                            }
+                            let packed = pack_overflow_inline_slots(&spans, origin_w);
+                            row_slots[base..base + INLINE_DEXEL_SLOTS].copy_from_slice(&packed);
                             *count_slot = spans.len() as u32;
                             row_ov.push(((row_base + iu) as u32, spans.clone()));
                         }

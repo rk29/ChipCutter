@@ -7,9 +7,11 @@ pub mod sweep;
 pub mod transfer;
 
 pub use grid::{
-    DexelPlane, DexelSpan, FlatDexelSpan, INLINE_DEXEL_SLOTS, RaySpans, TriDexelStock,
-    pack_span_ops, query_overlap_length, query_target_gouge_depth, spans_contain_coord,
-    spans_difference_length, subtract_dexel_interval, unpack_max_op, unpack_min_op,
+    DexelPlane, DexelSpan, FlatDexelSpan, INLINE_DEXEL_SLOTS, OVERFLOW_INLINE_HEAD,
+    OVERFLOW_INLINE_TAIL, RaySpans, TriDexelStock, overflow_spilled_spans,
+    pack_overflow_inline_slots, pack_span_ops, query_overlap_length, query_target_gouge_depth,
+    spans_contain_coord, spans_difference_length, subtract_dexel_interval, unpack_max_op,
+    unpack_min_op,
 };
 pub use mesher::{
     tessellate_tridexel_stock_mesh, tessellate_tridexel_stock_mesh_colored,
@@ -499,5 +501,34 @@ mod tests {
             !stock2.is_voxel_solid(air_i, air_j, air_k),
             "carved pocket center must remain air after 35° oblique transfer"
         );
+    }
+
+    #[test]
+    fn overflow_inline_slot_packing_preserves_outermost_head_and_tail_in_sorted_order() {
+        assert_eq!(INLINE_DEXEL_SLOTS, 4);
+        let spans_5 = [
+            DexelSpan::new(2.0, 13.0, 1, 2),
+            DexelSpan::new(19.0, 31.0, 2, 2),
+            DexelSpan::new(37.0, 47.0, 2, 2),
+            DexelSpan::new(53.0, 65.0, 2, 2),
+            DexelSpan::new(71.0, 82.0, 2, 1),
+        ];
+        let packed = pack_overflow_inline_slots(&spans_5, 0.0);
+        assert!((packed[0].min_local - 2.0).abs() < 1e-5);
+        assert!((packed[0].max_local - 13.0).abs() < 1e-5);
+        assert!((packed[1].min_local - 19.0).abs() < 1e-5);
+        assert!((packed[2].min_local - 53.0).abs() < 1e-5);
+        assert!((packed[3].min_local - 71.0).abs() < 1e-5);
+        assert!((packed[3].max_local - 82.0).abs() < 1e-5);
+        for w in packed.windows(2) {
+            assert!(
+                w[0].max_local < w[1].min_local,
+                "packed overflow inline slots must stay strictly sorted ascending"
+            );
+        }
+        let spilled = overflow_spilled_spans(&spans_5);
+        assert_eq!(spilled.len(), 1);
+        assert!((spilled[0].min_mm - 37.0).abs() < 1e-9);
+        assert!((spilled[0].max_mm - 47.0).abs() < 1e-9);
     }
 }

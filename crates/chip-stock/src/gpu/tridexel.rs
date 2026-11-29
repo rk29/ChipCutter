@@ -15,7 +15,8 @@ use crate::{
     backend::StockCheckpointSnapshot,
     metrics::signed_deviation_at_machined_endpoint,
     tridexel::{
-        DexelSpan, FlatDexelSpan, INLINE_DEXEL_SLOTS, TriDexelStock,
+        DexelSpan, FlatDexelSpan, INLINE_DEXEL_SLOTS, TriDexelStock, overflow_spilled_spans,
+        pack_overflow_inline_slots,
         sweep::{
             LinearChord3D, SweptPrimitive, decompose_chord_for_tridexel, oriented_pose_stock_aabb,
             replay_single_ray_primitive,
@@ -1465,12 +1466,15 @@ impl GpuTriDexelState {
                     bytemuck::bytes_of(&cnt_u32),
                 );
             } else {
-                // Keep exact full span vector in CPU overflow side-table; mark GPU `counts > K`.
-                let mut packed = [FlatDexelSpan::ZERO; INLINE_DEXEL_SLOTS];
-                for (k, slot) in packed.iter_mut().enumerate() {
-                    *slot = FlatDexelSpan::from_wcs(scratch[k], ow);
-                }
+                // Keep exact full span vector in CPU overflow side-table; pack outermost head/tail
+                // spans into GPU `m_slots` and mark `counts > K` so GPU Surface Nets emits
+                // seamless front/back walls and only spilled interior spans use the supplement mesh.
+                let packed = pack_overflow_inline_slots(&scratch, ow);
                 let cnt_u32 = scratch.len() as u32;
+                let cpu_base = (local_r as usize) * INLINE_DEXEL_SLOTS;
+                guard.stock.planes[ax_idx].slots[cpu_base..cpu_base + INLINE_DEXEL_SLOTS]
+                    .copy_from_slice(&packed);
+                guard.stock.planes[ax_idx].counts[local_r as usize] = cnt_u32;
                 guard.stock.planes[ax_idx]
                     .overflow
                     .insert(local_r, scratch.clone());
@@ -1624,6 +1628,13 @@ pub fn build_tridexel_overflow_supplement_mesh(
         let pos_n = axis.unit_vec_f32();
         let neg_n = [-pos_n[0], -pos_n[1], -pos_n[2]];
         for (&local_r, spans) in &plane.overflow {
+            // The outermost head/tail `INLINE_DEXEL_SLOTS` spans are packed into GPU `m_slots` and
+            // emitted natively by `tridexel_emit.wgsl` via watertight Surface Nets; emit only the
+            // remaining spilled interior spans here to avoid duplicate faces and boundary seams.
+            let spilled = overflow_spilled_spans(spans);
+            if spilled.is_empty() {
+                continue;
+            }
             let iu = (local_r as usize) % plane.nu;
             let iv = (local_r as usize) / plane.nu;
             let u0 = plane.origin_u_mm + (iu as f64) * plane.du_mm;
@@ -1631,7 +1642,7 @@ pub fn build_tridexel_overflow_supplement_mesh(
             let v0 = plane.origin_v_mm + (iv as f64) * plane.dv_mm;
             let v1 = v0 + plane.dv_mm;
             let tgt_spans = target_plane.map(|tp| tp.ray_spans(iu, iv));
-            for &s in spans {
+            for &s in spilled {
                 for (want_min, coord_w, op_idx, n) in [
                     (false, s.max_mm, s.max_op_idx, pos_n),
                     (true, s.min_mm, s.min_op_idx, neg_n),
