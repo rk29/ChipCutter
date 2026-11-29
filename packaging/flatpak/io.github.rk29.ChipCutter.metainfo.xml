@@ -50,6 +50,19 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.27.3" date="2026-11-29">
+      <description>
+        <p>Patch release improving Tri-Dexel volumetric simulation fidelity, GPU overflow rendering, and periodic STEP solid tessellation:</p>
+        <ul>
+          <li>Aligned Tri-Dexel horizontal-ray lower Z-boundary handling and coplanar horizontal-ray target rasterization Z-jitter across planar and vertical moves.</li>
+          <li>Implemented exact swept-sphere and tapered-capsule horizontal Tri-Dexel sweeps for accurate ball/bull/chamfer/tapered cutter removal.</li>
+          <li>Added volume/ray-budgeted adaptive Tri-Dexel resolution for thin and elongated stock geometries.</li>
+          <li>Rendered GPU Tri-Dexel overflow rays natively via CSR buffers in tridexel_emit.wgsl.</li>
+          <li>Fixed periodic STEP cylinder trimming and closed-edge orientation bugs in chip-cad.</li>
+          <li>Refreshed tutorial and sample gallery screenshots following the simulation fixes.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.27.2" date="2026-11-29">
       <description>
         <p>Patch release fixing two simulation issues and further refining workspace crate boundaries: worked around an LLVM x86-64 opt-level=3 miscompilation in chip-cl::expand_drill_cycle_segments that corrupted DeepPeck retract coordinates in release builds (with release-mode regression tests in CI); eliminated the GPU Tri-Dexel overflow boundary rendering seam on multi-span rays (such as 4+ collinear through-holes) while keeping INLINE_DEXEL_SLOTS = 4 by packing outermost head/tail spans inline and emitting only evicted interior spans in the CPU supplement mesh; extracted chip-mesh-io for STL/OBJ/3MF codecs; and moved zero-impact 2D geometry helpers from chip-math into chip-geom2d.</p>
