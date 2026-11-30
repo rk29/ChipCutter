@@ -12,14 +12,10 @@ use chip_cam::{
 use chip_math::{
     ArcPolyline2D, ArcSegment2D, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit, ParamLength,
 };
-use chip_project::{
-    ModelEntry, ProjectDocument, SetupSimRequest, compute_sha256_hex, generate_project_blocking,
-    simulate_project_setup,
-};
+use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex, generate_project_blocking};
 use chip_sim::{
-    MachineKinematicsConfig, SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice,
-    SimEngineKind, SimIssueKind, SimOperationInput, SimResolution, SimSeverity,
-    SimVerificationConfig, run_setup_simulation,
+    SetupSimulationResult, SimEngineKind, SimIssueKind, SimResolution, SimSeverity,
+    SimVerificationConfig,
 };
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
 use chip_stock::{Axis3, SimMeshOptions, SimStockColorMode, StockErrorReport, TriDexelStock};
@@ -47,8 +43,8 @@ pub struct SimExtState {
     pub undercut_slot_width_mm: f64,
     pub undercut_bottom_z_wcs: f64,
     pub undercut_slot_height_mm: f64,
-    pub rotary_valid_sim: Option<SetupSimulationResult>,
-    pub rotary_chuck_sim: Option<SetupSimulationResult>,
+    pub rotary_valid_sim: Option<DriverSimResult>,
+    pub rotary_chuck_sim: Option<DriverSimResult>,
 }
 
 pub fn register(reg: &mut StepRegistry) {
@@ -585,17 +581,17 @@ fn when_simulate_clamp_strike_and_spoilboard_overcut(
             )));
         }
     }
-    let sim_clamp = world.driver.simulate_setup(DriverSimSetupRequest {
-        project: &proj_clamp,
-        setup_idx: 0,
-        cad_doc: doc,
-        cad_revision: 1,
-        cache: &cache_clamp,
-        model_bytes: model_ref,
-        resolution: SimResolution::Standard,
-        engine: SimEngineKind::Heightmap,
-        verify_config: SimVerificationConfig::default(),
-    })?;
+    let sim_clamp = world.driver.simulate_setup(DriverSimSetupRequest::new(
+        &proj_clamp,
+        0,
+        doc,
+        1,
+        &cache_clamp,
+        model_ref,
+        SimResolution::Standard,
+        SimEngineKind::Heightmap,
+        SimVerificationConfig::default(),
+    ))?;
 
     // Sub-run B: Spoilboard beneath StockBottom with allowed_overcut, cut shallowly within allowance
     let mut proj_spoil = base_proj;
@@ -655,17 +651,17 @@ fn when_simulate_clamp_strike_and_spoilboard_overcut(
             )));
         }
     }
-    let sim_spoil = world.driver.simulate_setup(DriverSimSetupRequest {
-        project: &proj_spoil,
-        setup_idx: 0,
-        cad_doc: doc,
-        cad_revision: 1,
-        cache: &cache_spoil,
-        model_bytes: model_ref,
-        resolution: SimResolution::Standard,
-        engine: SimEngineKind::Heightmap,
-        verify_config: SimVerificationConfig::default(),
-    })?;
+    let sim_spoil = world.driver.simulate_setup(DriverSimSetupRequest::new(
+        &proj_spoil,
+        0,
+        doc,
+        1,
+        &cache_spoil,
+        model_ref,
+        SimResolution::Standard,
+        SimEngineKind::Heightmap,
+        SimVerificationConfig::default(),
+    ))?;
     world.mark_driver_exercised();
 
     world.sim_ext.clamp_strike_sim = Some(sim_clamp);
@@ -842,7 +838,6 @@ fn then_sim_reports_flute_reach_diagnostic(world: &mut BddWorld) -> Result<(), S
 // ── Scenario 19: Volumetric 3D Overhanging Roof Preservation ─────────────────────────────────────
 
 fn given_setup_with_tslot_undercut_op(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("volumetric_overhang_ray_inspection")?;
     let lx = world.rng.f64_step("tslot_stock_x_mm", 64.0, 84.0, 4.0);
     let ly = world.rng.f64_step("tslot_stock_y_mm", 48.0, 64.0, 4.0);
     let lz = world.rng.f64_step("tslot_stock_z_mm", 22.0, 28.0, 2.0);
@@ -980,23 +975,41 @@ fn when_run_volumetric_stock_simulation(world: &mut BddWorld) -> Result<(), Step
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let mut req = SetupSimRequest::new(
+    let probe_rays = if world.cam_bounds_mig.lollipop_wall_len_x_mm > 0.0 {
+        let mid_x = 0.5 * world.cam_bounds_mig.lollipop_wall_len_x_mm;
+        vec![(DVec3::new(mid_x, -100.0, 18.0), DVec3::Y)]
+    } else {
+        let wing_y =
+            0.25 * (world.sim_ext.undercut_throat_width_mm + world.sim_ext.undercut_slot_width_mm);
+        vec![
+            (DVec3::new(0.0, wing_y, -100.0), DVec3::Z),
+            (DVec3::new(0.0, -wing_y, -100.0), DVec3::Z),
+            (DVec3::new(-8.0, wing_y, -100.0), DVec3::Z),
+            (DVec3::new(8.0, -wing_y, -100.0), DVec3::Z),
+        ]
+    };
+
+    let mut req = DriverSimSetupRequest::new(
         project,
         world.active_setup_idx,
         cad_doc,
         world.cad_revision,
         &world.toolpath_cache,
+        model_ref,
+        SimResolution::Standard,
+        SimEngineKind::TriDexel,
+        SimVerificationConfig::default(),
     );
-    req.resolution = SimResolution::Standard;
-    req.engine = SimEngineKind::TriDexel;
-    req.backend_choice = SimComputeBackendChoice::Cpu;
-    req.verify_config = SimVerificationConfig::default();
+    req.probe_rays = probe_rays;
 
-    let sim = simulate_project_setup(&req).map_err(|e| {
-        StepError::Execution(format!("volumetric simulate_project_setup failed: {e}"))
-    })?;
-    world.sim_results = vec![sim];
+    let sim = world.driver.simulate_setup(req)?;
+    world.mark_driver_exercised();
+    world.driver_sim_results = vec![sim];
     Ok(())
 }
 
@@ -1044,34 +1057,68 @@ pub fn verify_tridexel_preserves_overhanging_roof(
 
 fn then_volumetric_sim_preserves_overhanging_roof(world: &mut BddWorld) -> Result<(), StepError> {
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
     if sim.removed_volume_mm3 <= 10.0 {
         return Err(StepError::Assertion(format!(
             "volumetric simulation removed negligible undercut material ({:.2} mm³)",
             sim.removed_volume_mm3
         )));
     }
-    let td = sim.as_tridexel().ok_or_else(|| {
-        StepError::Assertion(
-            "volumetric simulation did not produce a volumetric 3D stock".to_string(),
-        )
-    })?;
-
-    // Sample points squarely inside the left & right undercut wings (outside the narrow throat,
-    // inside the wider T-slot head width)
-    let wing_y =
-        0.25 * (world.sim_ext.undercut_throat_width_mm + world.sim_ext.undercut_slot_width_mm);
-    let sample_pts = vec![
-        DVec2::new(0.0, wing_y),
-        DVec2::new(0.0, -wing_y),
-        DVec2::new(-8.0, wing_y),
-        DVec2::new(8.0, -wing_y),
-    ];
     let cavity_bottom = world.sim_ext.undercut_bottom_z_wcs;
     let cavity_top = cavity_bottom + world.sim_ext.undercut_slot_height_mm;
-    verify_tridexel_preserves_overhanging_roof(td, &sample_pts, cavity_bottom, cavity_top)
+
+    if let Some(full) = sim.full_result.as_ref() {
+        let td = full.as_tridexel().ok_or_else(|| {
+            StepError::Assertion(
+                "volumetric simulation did not produce a volumetric 3D stock".to_string(),
+            )
+        })?;
+        let wing_y =
+            0.25 * (world.sim_ext.undercut_throat_width_mm + world.sim_ext.undercut_slot_width_mm);
+        let sample_pts = vec![
+            DVec2::new(0.0, wing_y),
+            DVec2::new(0.0, -wing_y),
+            DVec2::new(-8.0, wing_y),
+            DVec2::new(8.0, -wing_y),
+        ];
+        return verify_tridexel_preserves_overhanging_roof(
+            td,
+            &sample_pts,
+            cavity_bottom,
+            cavity_top,
+        );
+    }
+
+    if sim.stock_kind != "tri_dexel" {
+        return Err(StepError::Assertion(format!(
+            "volumetric simulation did not produce a TriDexel stock (got '{}')",
+            sim.stock_kind
+        )));
+    }
+    let verified_overhang_rays =
+        sim.ray_probes
+            .iter()
+            .filter(|probe| {
+                let has_floor = probe
+                    .spans
+                    .iter()
+                    .any(|s| s.exit_wcs[2] <= cavity_bottom + 1.0);
+                let has_roof = probe.spans.iter().any(|s| {
+                    s.entry_wcs[2] >= cavity_top - 1.0 && s.exit_wcs[2] > cavity_top + 0.5
+                });
+                probe.spans.len() >= 2 && has_floor && has_roof
+            })
+            .count();
+    if verified_overhang_rays == 0 {
+        return Err(StepError::Assertion(format!(
+            "volumetric stock did not preserve an overhanging roof above the undercut cavity at any of {} wing sample rays (cavity Z in [{cavity_bottom:.2}, {cavity_top:.2}]): {:?}",
+            sim.ray_probes.len(),
+            sim.ray_probes
+        )));
+    }
+    Ok(())
 }
 
 // ── Scenario 20: 4th-Axis Rotary Simulation & Chuck Collisions ───────────────────────────────────
@@ -1079,7 +1126,6 @@ fn then_volumetric_sim_preserves_overhanging_roof(world: &mut BddWorld) -> Resul
 fn given_rotary_setup_with_cylindrical_stock_and_chuck(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    world.require_in_process_only("rotary_synthetic_cl_simulation")?;
     let lx = world.rng.f64_step("rotsim_part_x_mm", 40.0, 56.0, 4.0);
     let ly = world.rng.f64_step("rotsim_part_y_mm", 14.0, 20.0, 2.0);
     let lz = world.rng.f64_step("rotsim_part_z_mm", 14.0, 20.0, 2.0);
@@ -1160,35 +1206,51 @@ fn given_rotary_setup_with_cylindrical_stock_and_chuck(
 
     world.project = Some(project);
     world.cad_doc = Some(doc);
+    world.set_primary_model_bytes("bdd_rotary_sim.step", step.into_bytes());
     world.sim_ext.part_size_xyz_mm = [lx, ly, lz];
     Ok(())
 }
 
 fn when_run_rotary_valid_and_chuck_collision_sims(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
+    let mut project = world
         .project
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
     // Sub-run A: Generate & simulate the valid Rotary2Linear operation
-    let batch =
-        generate_project_blocking(project, doc, &mut world.toolpath_cache, world.cad_revision);
-    if !batch.is_ok() {
-        return Err(StepError::Execution(format!(
-            "valid rotary toolpath generation failed: {:?}",
-            batch.errors
-        )));
+    if world.driver_kind == crate::driver::DriverKind::InProcess {
+        let batch = generate_project_blocking(
+            &mut project,
+            doc,
+            &mut world.toolpath_cache,
+            world.cad_revision,
+        );
+        if !batch.is_ok() {
+            return Err(StepError::Execution(format!(
+                "valid rotary toolpath generation failed: {:?}",
+                batch.errors
+            )));
+        }
     }
-    let mut req = SetupSimRequest::new(project, 0, doc, world.cad_revision, &world.toolpath_cache);
-    req.resolution = SimResolution::Standard;
-    req.engine = SimEngineKind::Heightmap; // auto-selects CylindricalStock when rotary is active!
-    req.backend_choice = SimComputeBackendChoice::Cpu;
-    let valid_sim = simulate_project_setup(&req)
-        .map_err(|e| StepError::Execution(format!("valid rotary sim failed: {e}")))?;
+    let valid_sim = world.driver.simulate_setup(DriverSimSetupRequest::new(
+        &project,
+        0,
+        doc,
+        world.cad_revision,
+        &world.toolpath_cache,
+        model_ref,
+        SimResolution::Standard,
+        SimEngineKind::Heightmap,
+        SimVerificationConfig::default(),
+    ))?;
 
     // Sub-run B: Simulate a rotary move intentionally entering the rotary chuck keep-out zone
     let resolved = project.setups[0]
@@ -1197,10 +1259,10 @@ fn when_run_rotary_valid_and_chuck_collision_sims(world: &mut BddWorld) -> Resul
     let rot = resolved.rotary.ok_or_else(|| {
         StepError::Execution("rotary config missing on resolved setup".to_string())
     })?;
-    let ball_id = find_ball_endmill_id(project)?;
-    let tool = project
+    let ball_id = find_ball_endmill_id(&project)?;
+    let preset_id = project
         .tool(&ball_id)
-        .ok_or_else(|| StepError::Execution("ball endmill lookup failed".to_string()))?;
+        .and_then(|t| t.presets.first().map(|p| p.id.clone()));
 
     let chuck_u_mid = 0.5 * (rot.chuck_u_min + rot.chuck_u_max);
     let safe_z = rot.clearance_radius_mm + 5.0;
@@ -1224,22 +1286,33 @@ fn when_run_rotary_valid_and_chuck_collision_sims(world: &mut BddWorld) -> Resul
     );
     let bad_tp = b.finish();
 
-    let sim_ops = [SimOperationInput {
-        op_id: "op_chuck_hit",
-        op_name: "Rotary Chuck Strike",
-        tool,
-        toolpath: &bad_tp,
-        fallback_spindle_rpm: 12_000.0,
-        intentional_edge_break_mm: 0.0,
-    }];
-    let sim_input = SetupSimulationInput::new(doc, &resolved, &sim_ops)
-        .with_resolution(SimResolution::Standard)
-        .with_engine(SimEngineKind::Heightmap)
-        .with_backend_choice(SimComputeBackendChoice::Cpu)
-        .with_kinematics(MachineKinematicsConfig::default());
-    let chuck_sim = run_setup_simulation(&sim_input)
-        .map_err(|e| StepError::Execution(format!("rotary chuck collision sim failed: {e}")))?;
+    let mut proj_chuck = project.clone();
+    let mut chuck_op = Operation::new(
+        "op_chuck_hit",
+        "Rotary Chuck Strike",
+        OperationKind::Rotary2Linear,
+    );
+    chuck_op.tool_id = Some(ball_id);
+    chuck_op.preset_id = preset_id;
+    proj_chuck.setups[0].operations = vec![chuck_op];
 
+    let cl_override = vec![("op_chuck_hit".to_string(), bad_tp)];
+    let mut chuck_req = DriverSimSetupRequest::new(
+        &proj_chuck,
+        0,
+        doc,
+        world.cad_revision,
+        &world.toolpath_cache,
+        model_ref,
+        SimResolution::Standard,
+        SimEngineKind::Heightmap,
+        SimVerificationConfig::default(),
+    );
+    chuck_req.cl_override = Some(&cl_override);
+    let chuck_sim = world.driver.simulate_setup(chuck_req)?;
+    world.mark_driver_exercised();
+
+    world.project = Some(project);
     world.sim_ext.rotary_valid_sim = Some(valid_sim);
     world.sim_ext.rotary_chuck_sim = Some(chuck_sim);
     Ok(())
@@ -1264,7 +1337,7 @@ fn then_valid_rotary_sim_removes_material_cleanly(world: &mut BddWorld) -> Resul
             sim.initial_stock_volume_mm3, sim.remaining_stock_volume_mm3, sim.removed_volume_mm3
         )));
     }
-    verify_sim_has_no_diagnostic(sim, SimIssueKind::HolderCollision)
+    verify_diagnostics_lack(&sim.diagnostics, SimIssueKind::HolderCollision)
 }
 
 fn then_rotary_chuck_sim_reports_critical_collision(world: &mut BddWorld) -> Result<(), StepError> {
@@ -1278,8 +1351,8 @@ fn then_rotary_chuck_sim_reports_critical_collision(world: &mut BddWorld) -> Res
             "rotary chuck test did not use rotary cylindrical stock".to_string(),
         ));
     }
-    verify_sim_has_diagnostic(
-        sim,
+    verify_diagnostics_have(
+        &sim.diagnostics,
         SimIssueKind::HolderCollision,
         Some(SimSeverity::CriticalError),
     )
@@ -1434,52 +1507,72 @@ fn then_sim_reports_finite_metrology(world: &mut BddWorld) -> Result<(), StepErr
 }
 
 fn then_smooth_visual_preview_preserves_metrology(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(sim) = world
+    let driver_sim = world
         .driver_sim_results
         .first()
-        .and_then(|r| r.full_result.as_ref())
-    else {
-        return world.require_in_process_only("smooth_visual_preview_mesh");
-    };
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
 
-    let vol_before = sim.final_stock.compute_volume_mm3();
-    let rep_before = sim
-        .compute_error_report_at_tolerance(0.05)
-        .ok_or_else(|| StepError::Assertion("missing baseline StockErrorReport".to_string()))?;
+    if let Some(sim) = driver_sim.full_result.as_ref() {
+        let vol_before = sim.final_stock.compute_volume_mm3();
+        let rep_before = sim
+            .compute_error_report_at_tolerance(0.05)
+            .ok_or_else(|| StepError::Assertion("missing baseline StockErrorReport".to_string()))?;
 
-    let raw_mesh = sim.extract_stock_mesh_with_options(
-        &sim.final_stock,
-        SimMeshOptions::new(SimStockColorMode::ByOperation, false),
-    );
-    let smooth_mesh = sim.extract_stock_mesh_with_options(
-        &sim.final_stock,
-        SimMeshOptions::new(SimStockColorMode::ByOperation, true),
-    );
+        let raw_mesh = sim.extract_stock_mesh_with_options(
+            &sim.final_stock,
+            SimMeshOptions::new(SimStockColorMode::ByOperation, false),
+        );
+        let smooth_mesh = sim.extract_stock_mesh_with_options(
+            &sim.final_stock,
+            SimMeshOptions::new(SimStockColorMode::ByOperation, true),
+        );
 
-    if raw_mesh.vertices.is_empty() || raw_mesh.indices.is_empty() {
+        if raw_mesh.vertices.is_empty() || raw_mesh.indices.is_empty() {
+            return Err(StepError::Assertion(
+                "raw visual preview produced an empty mesh".to_string(),
+            ));
+        }
+        if smooth_mesh.vertices.is_empty() || smooth_mesh.indices.is_empty() {
+            return Err(StepError::Assertion(
+                "smooth visual preview produced an empty mesh".to_string(),
+            ));
+        }
+        let max_idx = smooth_mesh.indices.iter().copied().max().unwrap_or(0) as usize;
+        if max_idx >= smooth_mesh.vertices.len() {
+            return Err(StepError::Assertion(format!(
+                "smooth visual preview mesh index {max_idx} out of bounds for {} vertices",
+                smooth_mesh.vertices.len()
+            )));
+        }
+
+        let vol_after = sim.final_stock.compute_volume_mm3();
+        let rep_after = sim.compute_error_report_at_tolerance(0.05).ok_or_else(|| {
+            StepError::Assertion("missing post-preview StockErrorReport".to_string())
+        })?;
+
+        return verify_metrology_invariant(vol_before, vol_after, &rep_before, &rep_after);
+    }
+
+    let preview = driver_sim.smooth_preview.as_ref().ok_or_else(|| {
+        StepError::Assertion("simulation result missing smooth_preview summary".to_string())
+    })?;
+    if preview.raw_vertex_count == 0 || preview.raw_triangle_count == 0 {
         return Err(StepError::Assertion(
             "raw visual preview produced an empty mesh".to_string(),
         ));
     }
-    if smooth_mesh.vertices.is_empty() || smooth_mesh.indices.is_empty() {
+    if preview.smoothed_vertex_count == 0 || preview.smoothed_triangle_count == 0 {
         return Err(StepError::Assertion(
             "smooth visual preview produced an empty mesh".to_string(),
         ));
     }
-    let max_idx = smooth_mesh.indices.iter().copied().max().unwrap_or(0) as usize;
-    if max_idx >= smooth_mesh.vertices.len() {
+    if !preview.metrology_invariant || preview.volume_delta_mm3 > 1e-9 {
         return Err(StepError::Assertion(format!(
-            "smooth visual preview mesh index {max_idx} out of bounds for {} vertices",
-            smooth_mesh.vertices.len()
+            "smooth visual preview violated metrology invariance: invariant={}, volume_delta={:.9}",
+            preview.metrology_invariant, preview.volume_delta_mm3
         )));
     }
-
-    let vol_after = sim.final_stock.compute_volume_mm3();
-    let rep_after = sim
-        .compute_error_report_at_tolerance(0.05)
-        .ok_or_else(|| StepError::Assertion("missing post-preview StockErrorReport".to_string()))?;
-
-    verify_metrology_invariant(vol_before, vol_after, &rep_before, &rep_after)
+    Ok(())
 }
 
 // ── Unit & Negative Assertion Tests (Rule 4) ─────────────────────────────────────────────────────
@@ -1488,6 +1581,7 @@ fn then_smooth_visual_preview_preserves_metrology(world: &mut BddWorld) -> Resul
 mod tests {
     use chip_cam::{FixedBoxXyAlign, FixedBoxZAlign, Setup, WorkOffsetSlot};
     use chip_math::Aabb3;
+    use chip_sim::{SetupSimulationInput, SimComputeBackendChoice, run_setup_simulation};
     use chip_stock::StockShapeSpec;
 
     use super::*;

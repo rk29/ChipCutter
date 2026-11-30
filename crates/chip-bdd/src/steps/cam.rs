@@ -16,7 +16,7 @@ use chip_cam::{
 use chip_math::{
     ArcPolyline2D, ArcSegment2D, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit, ParamLength,
 };
-use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex, generate_project_blocking};
+use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::{
     CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
@@ -26,6 +26,7 @@ use monstertruck_io::step::save::{CompleteStepDisplay, StepHeaderDescriptor, Ste
 use monstertruck_modeling::{Face, Point3, Shell, Solid, Vector3, Wire, builder};
 
 use crate::{
+    driver::DriverGenerateRequest,
     registry::{StepError, StepRegistry},
     steps::cad::build_parametric_plate_step,
     world::{AdaptiveFixtureState, BddWorld, Finishing3dState, HoldingTabsState, VCarveState},
@@ -110,30 +111,41 @@ pub fn register(reg: &mut StepRegistry) {
 // ── Shared canonical toolpath generation (Rule 4) ────────────────────────────────────────────────
 
 fn when_generate_toolpaths_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
+    let mut project = world
         .project
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let batch = generate_project_blocking(
-        project,
+    let outcome = world.driver.generate_project(DriverGenerateRequest {
+        project: &mut project,
         cad_doc,
-        &mut world.toolpath_cache,
-        world.cad_revision,
-    );
-    if !batch.is_ok() {
+        cad_revision: world.cad_revision,
+        cache: &mut world.toolpath_cache,
+        model_bytes: model_ref,
+        setup_filter: None,
+        op_filter: None,
+    })?;
+    if !outcome.is_ok() {
+        world.mark_driver_exercised();
+        world.project = Some(project);
         return Err(StepError::Execution(format!(
             "toolpath generation errors: {:?}",
-            batch.errors
+            outcome.errors
         )));
     }
-    if batch.generated.is_empty() {
+    if outcome.generated.is_empty() {
+        world.mark_driver_exercised();
+        world.project = Some(project);
         return Err(StepError::Execution(
-            "generate_project_blocking produced zero generated toolpaths".to_string(),
+            "generate_project produced zero generated toolpaths".to_string(),
         ));
     }
 
@@ -156,6 +168,8 @@ fn when_generate_toolpaths_for_setup(world: &mut BddWorld) -> Result<(), StepErr
         af.resolved_fixtures = resolved_fixtures;
     }
 
+    world.mark_driver_exercised();
+    world.project = Some(project);
     Ok(())
 }
 
@@ -371,7 +385,6 @@ fn build_pocketed_plate_step(
 fn given_setup_with_pocketed_part_and_overlapping_fixture(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    world.require_in_process_only("given_setup_with_pocketed_part_and_overlapping_fixture")?;
     let lx = world.rng.f64_step("adaptive_plate_x_mm", 90.0, 110.0, 4.0);
     let ly = world.rng.f64_step("adaptive_plate_y_mm", 74.0, 92.0, 4.0);
     let lz = world.rng.f64_step("adaptive_plate_z_mm", 14.0, 20.0, 2.0);
@@ -450,6 +463,7 @@ fn given_setup_with_pocketed_part_and_overlapping_fixture(
 
     world.project = Some(project);
     world.cad_doc = Some(doc);
+    world.set_primary_model_bytes("bdd_pocketed_plate.step", step.into_bytes());
     world.cad_revision = 1;
     world.active_setup_idx = 0;
     world.adaptive_fixture = Some(AdaptiveFixtureState {
@@ -463,7 +477,6 @@ fn given_setup_with_pocketed_part_and_overlapping_fixture(
 }
 
 fn given_adaptive_2d_with_fixture_clearance(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_adaptive_2d_with_fixture_clearance")?;
     let margin = world
         .rng
         .f64_step("fixture_clearance_margin_mm", 1.5, 3.5, 0.5);
@@ -783,7 +796,6 @@ fn then_rapids_retract_above_fixture_clearance_height(
 // ── Scenario 5: Outer Contour Holding Tabs ───────────────────────────────────────────────────────
 
 fn given_setup_with_outer_contour_triangular_tabs(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_setup_with_outer_contour_triangular_tabs")?;
     let lx = world.rng.f64_step("tabs_part_x_mm", 56.0, 68.0, 2.0);
     let ly = world.rng.f64_step("tabs_part_y_mm", 38.0, 48.0, 2.0);
     let lz = world.rng.f64_step("tabs_part_z_mm", 8.0, 14.0, 1.0);
@@ -832,6 +844,7 @@ fn given_setup_with_outer_contour_triangular_tabs(world: &mut BddWorld) -> Resul
     project
         .models
         .push(ModelEntry::new("model_1", "bdd_tabs_part.step", &sha));
+    world.set_primary_model_bytes("bdd_tabs_part.step", step.into_bytes());
     let tool = make_flat_endmill("bdd_tabs_flat", 1, tool_d);
     project.ensure_tool_embedded(&tool);
 
@@ -1078,7 +1091,6 @@ fn then_toolpath_ramps_over_all_tabs(world: &mut BddWorld) -> Result<(), StepErr
 fn given_setup_with_rough_and_finish_contour_triangular_tabs(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    world.require_in_process_only("given_setup_with_rough_and_finish_contour_triangular_tabs")?;
     given_setup_with_outer_contour_triangular_tabs(world)?;
     let rough_passes = world.rng.u32_range("tabs_roughing_passes", 1, 2);
     let rough_stepover = world
@@ -1269,7 +1281,6 @@ pub fn verify_all_radial_passes_ramp_over_tabs(
 fn given_setup_with_automatic_tabs_near_perimeter_start(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    world.require_in_process_only("given_setup_with_automatic_tabs_near_perimeter_start")?;
     // Aspect ratio `ly / lx ≈ 0.70` with 5 automatic tabs places one automatic tab within ~1 mm
     // of the shifted longest-edge perimeter start point (`s = 0`).
     let lx = world.rng.f64_step("auto_tabs_part_x_mm", 56.0, 68.0, 4.0);
@@ -1326,6 +1337,7 @@ fn given_setup_with_automatic_tabs_near_perimeter_start(
     project
         .models
         .push(ModelEntry::new("model_1", "bdd_auto_tabs_part.step", &sha));
+    world.set_primary_model_bytes("bdd_auto_tabs_part.step", step.into_bytes());
     let tool = make_flat_endmill("bdd_auto_tabs_flat", 1, tool_d);
     project.ensure_tool_embedded(&tool);
 
@@ -1722,7 +1734,6 @@ fn build_curved_dome_stl(lx: f64, ly: f64, base_h: f64, amp: f64, grid_n: usize)
 }
 
 fn given_setup_with_curved_3d_surface(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_setup_with_curved_3d_surface")?;
     let lx = world.rng.f64_step("dome_x_mm", 44.0, 60.0, 4.0);
     let ly = world.rng.f64_step("dome_y_mm", 44.0, 60.0, 4.0);
     let base_h = world.rng.f64_step("dome_base_h_mm", 5.0, 8.0, 1.0);
@@ -1761,13 +1772,13 @@ fn given_setup_with_curved_3d_surface(world: &mut BddWorld) -> Result<(), StepEr
 
     world.project = Some(project);
     world.cad_doc = Some(doc);
+    world.set_primary_model_bytes("bdd_curved_dome.stl", stl_bytes);
     world.cad_revision = 1;
     world.active_setup_idx = 0;
     Ok(())
 }
 
 fn given_ball_nose_3d_finishing_op(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_ball_nose_3d_finishing_op")?;
     let ball_d = world.rng.f64_step("ball_nose_diameter_mm", 3.0, 6.0, 1.0);
     let gouge_tol = world.rng.f64_step("gouge_tolerance_mm", 0.03, 0.06, 0.01);
 
@@ -1815,7 +1826,6 @@ fn given_ball_nose_3d_finishing_op(world: &mut BddWorld) -> Result<(), StepError
 fn given_setup_with_flat_stock_and_acute_vector_contour(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    world.require_in_process_only("given_setup_with_flat_stock_and_acute_vector_contour")?;
     // Generate an isosceles triangle with all 3 interior angles strictly acute (`< 80°`):
     // base in [20..30], height in [20..30] (ratio h/base in [0.8..1.25] -> all angles in [43°, 74°]!).
     let base = world
@@ -1884,7 +1894,6 @@ fn given_setup_with_flat_stock_and_acute_vector_contour(
 }
 
 fn given_vcarve_operation_with_vbit(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_vcarve_operation_with_vbit")?;
     let angle_deg = world
         .rng
         .pick("vbit_included_angle_deg", &[60.0_f64, 75.0_f64, 90.0_f64])

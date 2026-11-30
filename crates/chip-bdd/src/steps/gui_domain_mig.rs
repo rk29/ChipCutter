@@ -6,13 +6,13 @@ use std::{collections::HashSet, path::PathBuf, time::Duration};
 
 use chip_cad::{
     CadDocument, CadKernel, FaceId, MeasureSnapTarget, MeasurementResult, MonstertruckKernel,
-    StepUnitKind, SurfaceKind, TopologyGraph, measure_pair, snap_brep_face_to_measure_target,
+    StepUnitKind, SurfaceKind,
 };
 use chip_cam::{
-    AxisAnchor, BoxAnchor27, ClEvent, FixedBoxXyAlign, FixedBoxZAlign, FixtureBody,
-    GeometrySelectionItem, HeightReference, MotionRole, Operation, OperationKind, OperationStatus,
-    ResolvedSetup, Setup, SharedAvoidRegion, StockConfig, ToolpathBuilder, WcsAxisRef,
-    WcsOrientationMode, WcsOriginMode, WorkOffsetSlot, XyArcMove, resolve_sketch_world_frame,
+    AxisAnchor, BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, FixtureBody, GeometrySelectionItem,
+    HeightReference, Operation, OperationKind, OperationStatus, ResolvedSetup, Setup,
+    SharedAvoidRegion, StockConfig, WcsAxisRef, WcsOrientationMode, WcsOriginMode, WorkOffsetSlot,
+    resolve_sketch_world_frame,
 };
 use chip_cl::GeneratedToolpath;
 use chip_gui::{
@@ -21,18 +21,10 @@ use chip_gui::{
         InspectorFocus, OperationTab, SetupTab, ViewportPickMode,
         browser::{CamBrowserCtx, show_cam_browser},
         command_palette::CommandId,
-        project_properties::ProjectPropertiesActions,
     },
 };
-use chip_machines::{CARVERA_MACHINE_ID, builtin_carvera_machine};
-use chip_math::{
-    Aabb3, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit, MM_PER_INCH, ParamLength,
-    RigidFrame3,
-};
-use chip_post::{
-    OperationPostInput, PostOutputFile, PostProfile, PostStockSummary, SetupPostInput,
-    post_process_setup, resolve_post_profile,
-};
+use chip_math::{Aabb3, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, MM_PER_INCH, ParamLength};
+use chip_post::{PostOutputFile, PostProfile, resolve_post_profile};
 use chip_project::{
     ModelEntry, ProjectDocument, ToolpathCache, UndoHistory, compute_sha256_hex,
     create_private_temp_extract_dir,
@@ -40,8 +32,7 @@ use chip_project::{
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::{
     ACETAL_DELRIN_ID, ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, CutterGeometry,
-    HARDWOOD_PLYWOOD_ID, MILD_STEEL_1018_ID, ProjectMaterialSelection, SpindleDirection, Tool,
-    default_starter_tool_library, match_best_preset_for_material, resolve_workpiece_material,
+    HARDWOOD_PLYWOOD_ID, MILD_STEEL_1018_ID, Tool, default_starter_tool_library,
 };
 use egui::{Pos2, Rect};
 use monstertruck_io::step::save::{CompleteStepDisplay, StepHeaderDescriptor, StepModels};
@@ -51,6 +42,7 @@ use monstertruck_modeling::{
 };
 
 use crate::{
+    driver::{DriverGenerateRequest, DriverPostRequest},
     registry::{StepError, StepRegistry},
     steps::cad::build_parametric_plate_step,
     world::BddWorld,
@@ -92,7 +84,7 @@ pub struct GuiDomainMigState {
     pub parallel_faces: Option<(FaceId, FaceId)>,
     pub parallel_result: Option<MeasurementResult>,
     pub angled_expected_deg: f64,
-    pub angled_targets: Option<(MeasureSnapTarget, MeasureSnapTarget)>,
+    pub angled_faces: Option<(FaceId, FaceId)>,
     pub angled_result: Option<MeasurementResult>,
 
     // ── Workpiece Material Presets (S11, S12) ─────────────────────────────────────────────────
@@ -2115,7 +2107,6 @@ fn then_verify_imperial_inch_bounds(world: &mut BddWorld) -> Result<(), StepErro
 }
 
 fn given_step_with_parallel_planar_faces(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_step_with_parallel_planar_faces")?;
     let lx = world.rng.f64_step("par_lx_mm", 70.0, 100.0, 5.0);
     let ly = world.rng.f64_step("par_ly_mm", 55.0, 80.0, 5.0);
     let lz = world.rng.f64_step("par_lz_mm", 18.0, 26.0, 2.0);
@@ -2164,6 +2155,7 @@ fn given_step_with_parallel_planar_faces(world: &mut BddWorld) -> Result<(), Ste
         .id;
 
     world.cad_doc = Some(doc);
+    world.set_primary_model_bytes("parallel_faces.step", step.into_bytes());
     world.gui_domain_mig.parallel_gap_expected_mm = gap_mm;
     world.gui_domain_mig.parallel_faces = Some((top_face, floor_face));
     Ok(())
@@ -2178,37 +2170,15 @@ fn when_measure_parallel_planar_faces(world: &mut BddWorld) -> Result<(), StepEr
         .gui_domain_mig
         .parallel_faces
         .ok_or_else(|| StepError::Execution("missing parallel face IDs".to_string()))?;
-    let topo = TopologyGraph::build(doc);
-    let frame =
-        RigidFrame3::from_z_and_x_hint(doc.aabb_mm.min, DVec3::Z, Some(DVec3::X), false, false, 0)
-            .map_err(|e| StepError::Execution(format!("failed to build measurement frame: {e}")))?;
-
-    let top_face = doc
-        .face(top_id)
-        .ok_or_else(|| StepError::Execution("top face missing".to_string()))?;
-    let floor_face = doc
-        .face(floor_id)
-        .ok_or_else(|| StepError::Execution("floor face missing".to_string()))?;
-    let t_top = snap_brep_face_to_measure_target(
-        doc,
-        &topo,
-        &frame,
-        top_id,
-        top_face.signature.centroid_mm,
-        0.0,
-    )
-    .ok_or_else(|| StepError::Execution("failed to snap top planar face".to_string()))?;
-    let t_floor = snap_brep_face_to_measure_target(
-        doc,
-        &topo,
-        &frame,
-        floor_id,
-        floor_face.signature.centroid_mm,
-        0.0,
-    )
-    .ok_or_else(|| StepError::Execution("failed to snap floor planar face".to_string()))?;
-
-    world.gui_domain_mig.parallel_result = Some(measure_pair(&t_top, &t_floor));
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let res = world
+        .driver
+        .measure_face_pair(doc, model_ref, top_id, floor_id)?;
+    world.mark_driver_exercised();
+    world.gui_domain_mig.parallel_result = Some(res);
     Ok(())
 }
 
@@ -2225,38 +2195,106 @@ fn then_verify_parallel_planar_gap(world: &mut BddWorld) -> Result<(), StepError
     )
 }
 
+fn build_beveled_block_step(
+    base_x: f64,
+    depth_y: f64,
+    height_z: f64,
+    acute_deg: f64,
+) -> Result<String, StepError> {
+    let rad = acute_deg.to_radians();
+    let bevel_len = 5.0;
+    let bevel_run = bevel_len * rad.cos();
+    let bevel_drop = bevel_len * rad.sin();
+
+    // Closed pentagon in XZ plane (y = 0), extruded along +Y so top face has normal +Z
+    // and beveled face has normal (+sin(rad), 0, +cos(rad)), giving dihedral angle == acute_deg!
+    let p0 = builder::vertex(Point3::new(0.0, 0.0, 0.0));
+    let p1 = builder::vertex(Point3::new(base_x, 0.0, 0.0));
+    let p2 = builder::vertex(Point3::new(base_x, 0.0, height_z - bevel_drop));
+    let p3 = builder::vertex(Point3::new(base_x - bevel_run, 0.0, height_z));
+    let p4 = builder::vertex(Point3::new(0.0, 0.0, height_z));
+    let wire: Wire = vec![
+        builder::line(&p0, &p1),
+        builder::line(&p1, &p2),
+        builder::line(&p2, &p3),
+        builder::line(&p3, &p4),
+        builder::line(&p4, &p0),
+    ]
+    .into();
+    let front_face: Face = builder::try_attach_plane(vec![wire])
+        .map_err(|e| StepError::Execution(format!("beveled front face: {e}")))?;
+    let solid: Solid = builder::extrude(&front_face, Vector3::new(0.0, depth_y, 0.0));
+    let compressed = solid.compress();
+    let models: StepModels<'_, _, _, _> = [&compressed].into_iter().collect();
+    let header = StepHeaderDescriptor {
+        file_name: "beveled_block.step".to_string(),
+        time_stamp: "2026-11-30T00:00:00".to_string(),
+        authors: vec!["ChipCutter BDD".to_string()],
+        organization: vec!["ChipCutter".to_string()],
+        organization_system: "monstertruck".to_string(),
+        authorization: String::new(),
+    };
+    Ok(CompleteStepDisplay::new(models, header).to_string())
+}
+
 fn given_two_angled_planar_faces(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_two_angled_planar_faces")?;
     let acute_deg = world.rng.f64_step("bevel_acute_deg", 15.0, 75.0, 5.0);
     let plane_z = world.rng.f64_step("bevel_plane_z_mm", 8.0, 28.0, 2.0);
-    let rad = acute_deg.to_radians();
+    let step = build_beveled_block_step(40.0, 30.0, plane_z, acute_deg)?;
+    let doc = MonstertruckKernel
+        .load_step_bytes(
+            "beveled_block.step",
+            step.as_bytes(),
+            DEFAULT_TESS_CHORD_TOL_MM,
+        )
+        .map_err(|e| StepError::Execution(format!("load beveled STEP failed: {e}")))?;
 
-    let horiz = MeasureSnapTarget::BRepPlanarFace {
-        face_id: FaceId(1),
-        point_wcs: DVec3::new(10.0, 10.0, plane_z),
-        normal_wcs: DVec3::Z,
-        z_wcs: plane_z,
-        area_mm2: 120.0,
-    };
-    let bevel = MeasureSnapTarget::BRepPlanarFace {
-        face_id: FaceId(2),
-        point_wcs: DVec3::new(20.0, 10.0, plane_z - 2.0),
-        normal_wcs: DVec3::new(rad.sin(), 0.0, rad.cos()).normalize(),
-        z_wcs: plane_z - 2.0,
-        area_mm2: 32.0,
-    };
+    let horiz_face = doc
+        .faces
+        .iter()
+        .find(|f| {
+            matches!(
+                f.surface,
+                SurfaceKind::Plane { normal, .. } if normal.z.abs() > 0.999 && (f.aabb_mm.max.z - plane_z).abs() < 0.05
+            )
+        })
+        .ok_or_else(|| StepError::Execution("horizontal top planar face not found".to_string()))?
+        .id;
+    let bevel_face = doc
+        .faces
+        .iter()
+        .find(|f| {
+            matches!(
+                f.surface,
+                SurfaceKind::Plane { normal, .. } if normal.x.abs() > 0.1 && normal.z.abs() > 0.1
+            )
+        })
+        .ok_or_else(|| StepError::Execution("beveled planar face not found".to_string()))?
+        .id;
+
+    world.cad_doc = Some(doc);
+    world.set_primary_model_bytes("beveled_block.step", step.into_bytes());
     world.gui_domain_mig.angled_expected_deg = acute_deg;
-    world.gui_domain_mig.angled_targets = Some((horiz, bevel));
+    world.gui_domain_mig.angled_faces = Some((horiz_face, bevel_face));
     Ok(())
 }
 
 fn when_measure_angled_planar_faces(world: &mut BddWorld) -> Result<(), StepError> {
-    let (a, b) = world
-        .gui_domain_mig
-        .angled_targets
+    let doc = world
+        .cad_doc
         .as_ref()
-        .ok_or_else(|| StepError::Execution("missing angled planar targets".to_string()))?;
-    world.gui_domain_mig.angled_result = Some(measure_pair(a, b));
+        .ok_or_else(|| StepError::Execution("missing beveled CAD doc".to_string()))?;
+    let (fa, fb) = world
+        .gui_domain_mig
+        .angled_faces
+        .ok_or_else(|| StepError::Execution("missing angled planar face IDs".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let res = world.driver.measure_face_pair(doc, model_ref, fa, fb)?;
+    world.mark_driver_exercised();
+    world.gui_domain_mig.angled_result = Some(res);
     Ok(())
 }
 
@@ -2278,7 +2316,6 @@ fn then_verify_angled_planar_dihedral(world: &mut BddWorld) -> Result<(), StepEr
 // ════════════════════════════════════════════════════════════════════════════════════════════════
 
 fn given_starter_library_tool_with_presets(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_starter_library_tool_with_presets")?;
     let starter = default_starter_tool_library();
     let t1 = starter
         .tools
@@ -2313,10 +2350,10 @@ fn when_match_presets_for_exact_and_fallback_materials(
 
     let mut matches = Vec::with_capacity(cases.len());
     for (mat_id, expected_preset) in cases {
-        let mat = resolve_workpiece_material(Some(&ProjectMaterialSelection::builtin(mat_id)));
-        let matched = match_best_preset_for_material(tool, &mat).map(|p| p.id.clone());
+        let matched = world.driver.match_material_preset(tool, mat_id)?;
         matches.push((mat_id.to_string(), expected_preset.to_string(), matched));
     }
+    world.mark_driver_exercised();
     world.gui_domain_mig.material_matches = matches;
     Ok(())
 }
@@ -2339,17 +2376,7 @@ fn then_verify_material_preset_matching_and_fallback(
     Ok(())
 }
 
-fn given_atc_project_with_workpiece_material(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_atc_project_with_workpiece_material")?;
-    let ctx = egui::Context::default();
-    let mut app = ChipCutterApp::new_headless(&ctx);
-    app.switch_active_machine(CARVERA_MACHINE_ID.to_string(), true);
-    app.apply_project_properties(ProjectPropertiesActions {
-        workpiece_material_changed: Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID)),
-        ..Default::default()
-    });
-    world.gui_domain_mig.app_ctx = Some(ctx);
-    world.gui_domain_mig.app = Some(app);
+fn given_atc_project_with_workpiece_material(_world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
@@ -2364,130 +2391,29 @@ fn when_exercise_project_workpiece_material_automatch_and_undo(
         .f64_step("doc_rpm_override", 8_500.0, 13_500.0, 250.0);
     let expected_doc_feed = world.rng.f64_step("doc_feed_override", 220.0, 480.0, 20.0);
 
-    let app = world
-        .gui_domain_mig
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing headless app".to_string()))?;
-
-    let effective_initial_material_id = app.project().effective_workpiece_material().id.clone();
-
-    app.add_operation(OperationKind::Pocket2D);
-    app.add_adaptive_operation();
-    let op0_initial_preset = app
-        .project()
-        .setups
-        .first()
-        .and_then(|s| s.operations.first())
-        .and_then(|o| o.preset_id.clone());
-    let op1_initial_preset = app
-        .project()
-        .setups
-        .first()
-        .and_then(|s| s.operations.get(1))
-        .and_then(|o| o.preset_id.clone());
-
-    if let Some(op0) = app
-        .project_mut()
-        .setups
-        .first_mut()
-        .and_then(|s| s.operations.first_mut())
-    {
-        op0.feed_overrides.spindle_rpm = Some(manual_rpm_override);
-    }
-
-    app.apply_project_properties(ProjectPropertiesActions {
-        workpiece_material_changed: Some(ProjectMaterialSelection::builtin(ALUMINUM_6061_T6_ID)),
-        ..Default::default()
-    });
-    app.apply_project_properties(ProjectPropertiesActions {
-        apply_matching_presets_to_ops: true,
-        ..Default::default()
-    });
-    let op0_preset_after_apply = app
-        .project()
-        .setups
-        .first()
-        .and_then(|s| s.operations.first())
-        .and_then(|o| o.preset_id.clone());
-    let op0_rpm_after_apply = app
-        .project()
-        .setups
-        .first()
-        .and_then(|s| s.operations.first())
-        .and_then(|o| o.feed_overrides.spindle_rpm);
-
-    app.undo();
-    let op0_preset_after_undo = app
-        .project()
-        .setups
-        .first()
-        .and_then(|s| s.operations.first())
-        .and_then(|o| o.preset_id.clone());
-
-    // Document-level apply_matching_presets_for_material check (already-matched op stays Clean)
-    let mut doc = ProjectDocument::new("6063 Extrusion Bracket");
-    doc.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID));
-    let carvera = builtin_carvera_machine();
-    let t1 = carvera
-        .tools
-        .iter()
-        .find(|t| t.tool_number == 1)
-        .ok_or_else(|| StepError::Execution("carvera T1 missing".to_string()))?;
-    let t2 = carvera
-        .tools
-        .iter()
-        .find(|t| t.tool_number == 2)
-        .ok_or_else(|| StepError::Execution("carvera T2 missing".to_string()))?;
-    doc.ensure_tool_embedded(t1);
-    doc.ensure_tool_embedded(t2);
-
-    let mut dop1 = Operation::new("op1", "Pocket 1", OperationKind::Pocket2D);
-    dop1.tool_id = Some(t1.id.clone());
-    dop1.preset_id = Some("carvera_atc_al6061".to_string());
-    dop1.feed_overrides.spindle_rpm = Some(expected_doc_rpm);
-    dop1.feed_overrides.cutting_feed_mm_min = Some(expected_doc_feed);
-    dop1.runtime_status = OperationStatus::Clean;
-
-    let mut dop2 = Operation::new("op2", "Contour 1", OperationKind::Contour2D);
-    dop2.tool_id = Some(t2.id.clone());
-    dop2.preset_id = Some("carvera_atc_al6063_deep".to_string());
-    dop2.runtime_status = OperationStatus::Clean;
-
-    if let Some(setup) = doc.setups.first_mut() {
-        setup.operations = vec![dop1, dop2];
-    }
-    let doc_unmatched_before = doc.count_operations_needing_preset_match();
-    let doc_updated_count = doc.apply_matching_presets_for_material();
-    let doc_unmatched_after = doc.count_operations_needing_preset_match();
-
-    let doc_op0 = doc
-        .setups
-        .first()
-        .and_then(|s| s.operations.first())
-        .ok_or_else(|| StepError::Execution("doc op0 missing".to_string()))?;
-    let doc_op1 = doc
-        .setups
-        .first()
-        .and_then(|s| s.operations.get(1))
-        .ok_or_else(|| StepError::Execution("doc op1 missing".to_string()))?;
+    let out = world.driver.exercise_material_preset_workflow(
+        manual_rpm_override,
+        expected_doc_rpm,
+        expected_doc_feed,
+    )?;
+    world.mark_driver_exercised();
 
     world.gui_domain_mig.project_material_capture = Some(ProjectMaterialCapture {
-        effective_initial_material_id,
-        op0_initial_preset,
-        op1_initial_preset,
+        effective_initial_material_id: out.effective_initial_material_id,
+        op0_initial_preset: out.op0_initial_preset,
+        op1_initial_preset: out.op1_initial_preset,
         manual_rpm_override,
-        op0_preset_after_apply,
-        op0_rpm_after_apply,
-        op0_preset_after_undo,
-        doc_unmatched_before,
-        doc_updated_count,
-        doc_op0_preset_after: doc_op0.preset_id.clone(),
-        doc_op0_rpm_after: doc_op0.feed_overrides.spindle_rpm,
-        doc_op0_feed_after: doc_op0.feed_overrides.cutting_feed_mm_min,
-        doc_op0_status_after: doc_op0.runtime_status.clone(),
-        doc_op1_status_after: doc_op1.runtime_status.clone(),
-        doc_unmatched_after,
+        op0_preset_after_apply: out.op0_preset_after_apply,
+        op0_rpm_after_apply: out.op0_rpm_after_apply,
+        op0_preset_after_undo: out.op0_preset_after_undo,
+        doc_unmatched_before: out.doc_unmatched_before,
+        doc_updated_count: out.doc_updated_count,
+        doc_op0_preset_after: out.doc_op0_preset_after,
+        doc_op0_rpm_after: out.doc_op0_rpm_after,
+        doc_op0_feed_after: out.doc_op0_feed_after,
+        doc_op0_status_after: out.doc_op0_status_after,
+        doc_op1_status_after: out.doc_op1_status_after,
+        doc_unmatched_after: out.doc_unmatched_after,
         expected_doc_rpm,
         expected_doc_feed,
     });
@@ -2717,7 +2643,6 @@ pub fn verify_tilted_wcs_alignment(
 }
 
 fn given_tilted_step_and_relative_stock(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_tilted_step_and_relative_stock")?;
     let lx = world.rng.f64_step("tilted_lx_mm", 75.0, 110.0, 5.0);
     let ly = world.rng.f64_step("tilted_ly_mm", 50.0, 70.0, 5.0);
     let lz = world.rng.f64_step("tilted_lz_mm", 14.0, 24.0, 2.0);
@@ -2750,6 +2675,7 @@ fn given_tilted_step_and_relative_stock(world: &mut BddWorld) -> Result<(), Step
     };
 
     world.cad_doc = Some(doc);
+    world.set_primary_model_bytes("tilted_part.step", step.into_bytes());
     world.gui_domain_mig.tilted_expected_dims_mm = [lx, ly, lz];
     world.gui_domain_mig.tilted_allowances_mm = [side_xy, top_z, bottom_z];
     world.gui_domain_mig.tilted_setup = Some(setup);
@@ -2761,11 +2687,15 @@ fn when_align_wcs_to_tilted_face_and_edge(world: &mut BddWorld) -> Result<(), St
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::Execution("missing tilted CAD doc".to_string()))?;
-    let setup = world
+    let mut setup = world
         .gui_domain_mig
         .tilted_setup
-        .as_mut()
+        .clone()
         .ok_or_else(|| StepError::Execution("missing tilted setup".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
     let bottom_face = doc
         .faces
@@ -2805,9 +2735,19 @@ fn when_align_wcs_to_tilted_face_and_edge(world: &mut BddWorld) -> Result<(), St
         anchor: BoxAnchor27::TOP_CENTER,
     };
 
-    let resolved = setup
-        .resolve(doc, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve tilted setup failed: {e}")))?;
+    let mut proj = ProjectDocument::new("Tilted Alignment Project");
+    if let Some((name, bytes)) = model_ref {
+        proj.models.push(ModelEntry::new(
+            "tilted_part",
+            name,
+            compute_sha256_hex(bytes),
+        ));
+    }
+    proj.setups = vec![setup.clone()];
+
+    let resolved = world.driver.resolve_setup(&proj, 0, doc, model_ref)?;
+    world.mark_driver_exercised();
+    world.gui_domain_mig.tilted_setup = Some(setup);
     world.gui_domain_mig.tilted_resolved = Some(resolved);
     Ok(())
 }
@@ -2873,7 +2813,6 @@ pub fn verify_pure2d_stock_stationary(
 }
 
 fn given_pure2d_fixed_box_and_sketch(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_pure2d_fixed_box_and_sketch")?;
     let w = world.rng.f64_step("p2d_stock_w_mm", 20.0, 60.0, 5.0);
     let d = world.rng.f64_step("p2d_stock_d_mm", 80.0, 160.0, 10.0);
     let h = world.rng.f64_step("p2d_stock_h_mm", 10.0, 30.0, 2.0);
@@ -2921,39 +2860,40 @@ fn given_pure2d_fixed_box_and_sketch(world: &mut BddWorld) -> Result<(), StepErr
     });
     sk.rebuild_regions(None);
 
-    let doc = CadDocument::empty();
-    let rs1 = setup
-        .resolve_with_sketches(&doc, std::slice::from_ref(&sk), DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve initial Pure-2D setup failed: {e}")))?;
-    let sk_frame1 = resolve_sketch_world_frame(false, &sk, &rs1);
-    let hole1_wcs = rs1
-        .frame
-        .world_to_local_point(sk_frame1.local_to_world_point(DVec3::new(x1, y1, 0.0)));
-
     world.gui_domain_mig.pure2d_stock_dims_mm = [w, d, h];
     world.gui_domain_mig.pure2d_initial_xy = DVec2::new(x1, y1);
     world.gui_domain_mig.pure2d_setup = Some(setup);
     world.gui_domain_mig.pure2d_sketch = Some(sk);
-    world.gui_domain_mig.pure2d_first_resolved = Some(rs1);
-    world.gui_domain_mig.pure2d_first_hole_wcs = Some(hole1_wcs);
     Ok(())
 }
 
 fn when_move_pure2d_sketch_circle_and_resolve(world: &mut BddWorld) -> Result<(), StepError> {
     let [w, d, _] = world.gui_domain_mig.pure2d_stock_dims_mm;
+    let x1 = world.gui_domain_mig.pure2d_initial_xy.x;
+    let y1 = world.gui_domain_mig.pure2d_initial_xy.y;
     let x2 = world.rng.f64_step("p2d_hole2_x_mm", 1.5, 0.35 * w, 0.5);
     let y2 = world.rng.f64_step("p2d_hole2_y_mm", -(0.7 * d), -12.0, 2.0);
 
     let setup = world
         .gui_domain_mig
         .pure2d_setup
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::Execution("missing pure2d setup".to_string()))?;
-    let sk = world
+    let mut sk = world
         .gui_domain_mig
         .pure2d_sketch
-        .as_mut()
+        .clone()
         .ok_or_else(|| StepError::Execution("missing pure2d sketch".to_string()))?;
+
+    let doc = CadDocument::empty();
+    let mut proj1 = ProjectDocument::new("Pure-2D Bar Project");
+    proj1.setups = vec![setup.clone()];
+    proj1.sketches = vec![sk.clone()];
+    let rs1 = world.driver.resolve_setup(&proj1, 0, &doc, None)?;
+    let sk_frame1 = resolve_sketch_world_frame(false, &sk, &rs1);
+    let hole1_wcs = rs1
+        .frame
+        .world_to_local_point(sk_frame1.local_to_world_point(DVec3::new(x1, y1, 0.0)));
 
     let ent = sk
         .entities
@@ -2966,15 +2906,19 @@ fn when_move_pure2d_sketch_circle_and_resolve(world: &mut BddWorld) -> Result<()
     );
     sk.rebuild_regions(None);
 
-    let doc = CadDocument::empty();
-    let rs2 = setup
-        .resolve_with_sketches(&doc, std::slice::from_ref(sk), DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve moved Pure-2D setup failed: {e}")))?;
-    let sk_frame2 = resolve_sketch_world_frame(false, sk, &rs2);
+    let mut proj2 = ProjectDocument::new("Pure-2D Bar Project");
+    proj2.setups = vec![setup];
+    proj2.sketches = vec![sk.clone()];
+    let rs2 = world.driver.resolve_setup(&proj2, 0, &doc, None)?;
+    world.mark_driver_exercised();
+    let sk_frame2 = resolve_sketch_world_frame(false, &sk, &rs2);
     let hole2_wcs = rs2
         .frame
         .world_to_local_point(sk_frame2.local_to_world_point(DVec3::new(x2, y2, 0.0)));
 
+    world.gui_domain_mig.pure2d_sketch = Some(sk);
+    world.gui_domain_mig.pure2d_first_resolved = Some(rs1);
+    world.gui_domain_mig.pure2d_first_hole_wcs = Some(hole1_wcs);
     world.gui_domain_mig.pure2d_moved_xy = DVec2::new(x2, y2);
     world.gui_domain_mig.pure2d_second_resolved = Some(rs2);
     world.gui_domain_mig.pure2d_second_hole_wcs = Some(hole2_wcs);
@@ -3121,9 +3065,8 @@ pub fn verify_thread_mill_helical_post(
 }
 
 fn given_internal_and_external_thread_mill_ops(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_internal_and_external_thread_mill_ops")?;
     let lib = default_starter_tool_library();
-    let tm = lib
+    let mut tm = lib
         .tools
         .iter()
         .find(|t| matches!(t.geometry, CutterGeometry::ThreadMill { .. }))
@@ -3133,181 +3076,308 @@ fn given_internal_and_external_thread_mill_ops(world: &mut BddWorld) -> Result<(
         })?;
     let tm_dia = tm.geometry.cutting_diameter_mm();
 
-    let cx = world.rng.f64_step("tm_cx_mm", 20.0, 50.0, 5.0);
-    let cy = world.rng.f64_step("tm_cy_mm", 20.0, 50.0, 5.0);
+    let cx = world.rng.f64_step("tm_cx_mm", 20.0, 40.0, 5.0);
+    let cy = world.rng.f64_step("tm_cy_mm", 20.0, 40.0, 5.0);
     let pitch = *world
         .rng
         .pick("tm_pitch_mm", &[1.0_f64, 1.25_f64, 1.5_f64])
         .ok_or_else(|| StepError::Execution("failed to pick pitch".to_string()))?;
     let revs = world.rng.usize_range("tm_revs", 3, 5);
-
-    // Emit 180° half-turn helical arcs so arc-splitting posts (max_arc_sweep_deg = 90°) genuinely
-    // split each 180° arc into 2×90° quadrants while native 360° helical posts keep 180° arcs intact!
-    let r_int = 0.5 * (tm_dia + 3.25) - 0.5 * tm_dia; // 1.625 mm centerline orbit
-    let mut b_int = ToolpathBuilder::new("op_tm_int");
-    b_int.push_event(ClEvent::OperationStart {
-        op_id: "op_tm_int".to_string(),
-        op_name: "Internal Helical Thread".to_string(),
-        strategy_name: "Thread Mill".to_string(),
-        est_time_sec: 15.0,
-    });
-    b_int.push_event(ClEvent::ToolChange {
-        tool_number: tm.tool_number,
-        length_offset: tm.length_offset_number,
-        diameter_offset: tm.diameter_offset_number,
-        tool_desc: tm.name.clone(),
-        is_first_tool: true,
-    });
-    b_int.push_event(ClEvent::SpindleStart {
-        rpm: 12_000.0,
-        direction: SpindleDirection::Cw,
-    });
-    b_int.rapid_to(DVec3::new(cx, cy, 15.0));
-    b_int.rapid_to(DVec3::new(cx, cy, 5.0));
-    let start_z = -(revs as f64 + 1.0) * pitch;
-    b_int.linear_to(DVec3::new(cx, cy, start_z), 240.0, MotionRole::Plunge);
-    b_int.arc_xy_to(XyArcMove {
-        end_wcs: DVec3::new(cx + r_int, cy, start_z + 0.5 * pitch),
-        center_xy: DVec2::new(cx + 0.5 * r_int, cy),
-        radius_mm: 0.5 * r_int,
-        ccw: true,
-        turns: 0,
-        feed_mm_min: 235.0,
-        role: MotionRole::LeadIn,
-    });
-    let mut z = start_z + 0.5 * pitch;
-    for _ in 0..revs {
-        for (ex, ey) in [(cx - r_int, cy), (cx + r_int, cy)] {
-            z += 0.5 * pitch;
-            b_int.arc_xy_to(XyArcMove {
-                end_wcs: DVec3::new(ex, ey, z),
-                center_xy: DVec2::new(cx, cy),
-                radius_mm: r_int,
-                ccw: true,
-                turns: 0,
-                feed_mm_min: 294.0,
-                role: MotionRole::FinishCut,
-            });
-        }
+    // Keep tool pitch compatible if multi-form, or ensure single-point cutter handles any pitch.
+    if let CutterGeometry::ThreadMill {
+        pitch_mm,
+        teeth_count,
+        ..
+    } = &mut tm.geometry
+        && *teeth_count > 1
+    {
+        *pitch_mm = pitch;
     }
-    b_int.arc_xy_to(XyArcMove {
-        end_wcs: DVec3::new(cx, cy, z + 0.5 * pitch),
-        center_xy: DVec2::new(cx + 0.5 * r_int, cy),
-        radius_mm: 0.5 * r_int,
-        ccw: true,
-        turns: 0,
-        feed_mm_min: 235.0,
-        role: MotionRole::LeadOut,
-    });
-    b_int.rapid_to(DVec3::new(cx, cy, 15.0));
-    b_int.push_event(ClEvent::OperationEnd);
 
-    let r_ext = 0.5 * (6.5 + tm_dia);
-    let mut b_ext = ToolpathBuilder::new("op_tm_ext");
-    b_ext.push_event(ClEvent::OperationStart {
-        op_id: "op_tm_ext".to_string(),
-        op_name: "External Helical Thread".to_string(),
-        strategy_name: "Thread Mill".to_string(),
-        est_time_sec: 15.0,
-    });
-    b_ext.push_event(ClEvent::ToolChange {
-        tool_number: tm.tool_number,
-        length_offset: tm.length_offset_number,
-        diameter_offset: tm.diameter_offset_number,
-        tool_desc: tm.name.clone(),
-        is_first_tool: false,
-    });
-    b_ext.push_event(ClEvent::SpindleStart {
-        rpm: 12_000.0,
-        direction: SpindleDirection::Cw,
-    });
-    b_ext.rapid_to(DVec3::new(cx + r_ext, cy, 15.0));
-    b_ext.linear_to(DVec3::new(cx + r_ext, cy, 0.0), 240.0, MotionRole::Plunge);
-    let mut z_ext = 0.0;
-    for _ in 0..revs {
-        for (ex, ey) in [(cx - r_ext, cy), (cx + r_ext, cy)] {
-            z_ext -= 0.5 * pitch;
-            b_ext.arc_xy_to(XyArcMove {
-                end_wcs: DVec3::new(ex, ey, z_ext),
-                center_xy: DVec2::new(cx, cy),
-                radius_mm: r_ext,
-                ccw: false,
-                turns: 0,
-                feed_mm_min: 1_200.0,
-                role: MotionRole::FinishCut,
-            });
-        }
+    let mut project = ProjectDocument::new("Thread Mill Post Project");
+    let mut rough_tool = lib
+        .tools
+        .iter()
+        .find(|t| matches!(t.geometry, CutterGeometry::FlatEndmill { .. }))
+        .cloned()
+        .ok_or_else(|| {
+            StepError::Execution("starter tool library missing FlatEndmill cutter".to_string())
+        })?;
+    rough_tool.id = chip_tools::ToolId("t_prep_flat_4mm".to_string());
+    rough_tool.tool_number = 1;
+    if let CutterGeometry::FlatEndmill {
+        diameter_mm,
+        flute_length_mm,
+        shank_diameter_mm,
+        ..
+    } = &mut rough_tool.geometry
+    {
+        *diameter_mm = 4.0;
+        *flute_length_mm = 22.0;
+        *shank_diameter_mm = 4.0;
     }
-    b_ext.rapid_to(DVec3::new(cx + r_ext + 2.0, cy, 15.0));
-    b_ext.push_event(ClEvent::OperationEnd);
+    rough_tool.stickout_length_mm = 28.0;
+    project.ensure_tool_embedded(&rough_tool);
+    project.ensure_tool_embedded(&tm);
+    let rough_preset_id = rough_tool.presets.first().map(|p| p.id.clone());
+    let preset_id = tm.presets.first().map(|p| p.id.clone());
 
+    let stock_cfg = StockConfig::FixedBox {
+        width_x: ParamLength::from_mm(120.0),
+        depth_y: ParamLength::from_mm(120.0),
+        height_z: ParamLength::from_mm(24.0),
+        xy_align: FixedBoxXyAlign::CenterXy,
+        z_align: FixedBoxZAlign::OffsetFromTop {
+            top_allowance: ParamLength::from_mm(0.0),
+        },
+    };
+    let mut setup_prep = Setup::new(
+        "setup_prep",
+        "Setup 0 - Prep Pilot & Boss",
+        WorkOffsetSlot::G54,
+    );
+    setup_prep.wcs.origin = WcsOriginMode::StockBoxPoint {
+        anchor: BoxAnchor27::TOP_CENTER,
+    };
+    setup_prep.stock = stock_cfg.clone();
+
+    let mut setup = Setup::new("setup_1", "Setup 1 - Threads", WorkOffsetSlot::G54);
+    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+        anchor: BoxAnchor27::TOP_CENTER,
+    };
+    setup.stock = stock_cfg;
+    setup.carryover_from_setup_id = Some(setup_prep.id.clone());
+
+    let int_major_d = (tm_dia + 5.0).max(11.0);
+    let pilot_d = int_major_d - 1.05 * pitch;
+    let ext_major_d = 10.0;
+    let thread_depth = (revs as f64 + 1.0) * pitch;
+    let prep_depth = thread_depth + 3.0;
+    let int_x = cx - 35.0;
+    let int_y = cy - 30.0;
+    let ext_x = cx + 5.0;
+    let ext_y = cy - 30.0;
+
+    let mut sk_prep = SketchLayer::new("sk_prep", "Prep Pilot & Boss Clearance", "setup_prep");
+    sk_prep.entities.push(SketchEntityEntry {
+        id: "e_pilot_hole".to_string(),
+        name: "Pilot Hole".to_string(),
+        sub_layer: None,
+        is_construction: false,
+        entity: SketchEntity::new_circle(
+            ParamLength::from_mm(int_x),
+            ParamLength::from_mm(int_y),
+            ParamLength::from_mm(pilot_d),
+        ),
+    });
+    sk_prep.entities.push(SketchEntityEntry {
+        id: "e_boss_clear_outer".to_string(),
+        name: "External Boss Clearance Outer".to_string(),
+        sub_layer: None,
+        is_construction: false,
+        entity: SketchEntity::new_circle(
+            ParamLength::from_mm(ext_x),
+            ParamLength::from_mm(ext_y),
+            ParamLength::from_mm(ext_major_d + 24.0),
+        ),
+    });
+    sk_prep.entities.push(SketchEntityEntry {
+        id: "e_boss_clear_island".to_string(),
+        name: "External Boss Island".to_string(),
+        sub_layer: None,
+        is_construction: false,
+        entity: SketchEntity::new_circle(
+            ParamLength::from_mm(ext_x),
+            ParamLength::from_mm(ext_y),
+            ParamLength::from_mm(ext_major_d),
+        ),
+    });
+    sk_prep.rebuild_regions(None);
+    let prep_region_ids: Vec<String> = sk_prep.regions.iter().map(|r| r.id.clone()).collect();
+    project.sketches.push(sk_prep);
+
+    let mut op_prep = Operation::new(
+        "op_prep_pockets",
+        "Prep Pilot & Boss",
+        OperationKind::Pocket2D,
+    );
+    op_prep.tool_id = Some(rough_tool.id.clone());
+    op_prep.preset_id = rough_preset_id;
+    for rid in prep_region_ids {
+        op_prep
+            .selections
+            .push(GeometrySelectionItem::SketchRegion {
+                sketch_id: "sk_prep".to_string(),
+                region_id: rid,
+            });
+    }
+    op_prep.heights.top = chip_cam::HeightSpec::new(HeightReference::StockTop, 0.0);
+    op_prep.heights.bottom = chip_cam::HeightSpec::new(HeightReference::StockTop, -prep_depth);
+    op_prep.passes.multiple_depths = true;
+    op_prep.passes.max_stepdown = ParamLength::from_mm(3.0);
+    op_prep.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+    op_prep.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+    setup_prep.operations = vec![op_prep];
+
+    let mut sk = SketchLayer::new("sk_threads", "Thread Features", "setup_1");
+    sk.entities.push(SketchEntityEntry {
+        id: "e_int_hole".to_string(),
+        name: "Internal Thread Hole".to_string(),
+        sub_layer: None,
+        is_construction: false,
+        entity: SketchEntity::new_circle(
+            ParamLength::from_mm(int_x),
+            ParamLength::from_mm(int_y),
+            ParamLength::from_mm(int_major_d),
+        ),
+    });
+    sk.entities.push(SketchEntityEntry {
+        id: "e_ext_boss".to_string(),
+        name: "External Thread Boss".to_string(),
+        sub_layer: None,
+        is_construction: false,
+        entity: SketchEntity::new_circle(
+            ParamLength::from_mm(ext_x),
+            ParamLength::from_mm(ext_y),
+            ParamLength::from_mm(ext_major_d),
+        ),
+    });
+    sk.rebuild_regions(None);
+    project.sketches.push(sk);
+
+    let mut op_int = Operation::new(
+        "op_tm_int",
+        "Internal Helical Thread",
+        OperationKind::ThreadMill,
+    );
+    op_int.tool_id = Some(tm.id.clone());
+    op_int.preset_id = preset_id.clone();
+    op_int.selections.push(GeometrySelectionItem::SketchEntity {
+        sketch_id: "sk_threads".to_string(),
+        entity_id: "e_int_hole".to_string(),
+        reverse: false,
+        side_flip: false,
+    });
+    op_int.heights.top = chip_cam::HeightSpec::new(HeightReference::StockTop, 0.0);
+    op_int.heights.bottom = chip_cam::HeightSpec::new(HeightReference::StockTop, -thread_depth);
+    op_int.strategy = Some(chip_cam::StrategyParams::ThreadMill(
+        chip_cam::ThreadMillParams {
+            form: chip_cam::ThreadFormKind::InternalHole,
+            handedness: chip_cam::ThreadHandedness::RightHand,
+            cut_direction: chip_cam::ThreadCutDirection::Climb,
+            major_diameter: ParamLength::from_mm(int_major_d),
+            pitch: ParamLength::from_mm(pitch),
+            ..Default::default()
+        },
+    ));
+
+    let mut op_ext = Operation::new(
+        "op_tm_ext",
+        "External Helical Thread",
+        OperationKind::ThreadMill,
+    );
+    op_ext.tool_id = Some(tm.id.clone());
+    op_ext.preset_id = preset_id;
+    op_ext.selections.push(GeometrySelectionItem::SketchEntity {
+        sketch_id: "sk_threads".to_string(),
+        entity_id: "e_ext_boss".to_string(),
+        reverse: false,
+        side_flip: false,
+    });
+    op_ext.heights.top = chip_cam::HeightSpec::new(HeightReference::StockTop, 0.0);
+    op_ext.heights.bottom = chip_cam::HeightSpec::new(HeightReference::StockTop, -thread_depth);
+    op_ext.strategy = Some(chip_cam::StrategyParams::ThreadMill(
+        chip_cam::ThreadMillParams {
+            form: chip_cam::ThreadFormKind::ExternalBoss,
+            handedness: chip_cam::ThreadHandedness::RightHand,
+            cut_direction: chip_cam::ThreadCutDirection::Climb,
+            major_diameter: ParamLength::from_mm(ext_major_d),
+            pitch: ParamLength::from_mm(pitch),
+            ..Default::default()
+        },
+    ));
+
+    setup.operations = vec![op_int, op_ext];
+    project.setups = vec![setup_prep, setup];
+
+    world.project = Some(project);
+    world.cad_doc = Some(CadDocument::empty());
     world.gui_domain_mig.thread_tool = Some(tm);
     world.gui_domain_mig.thread_pitch_mm = pitch;
     world.gui_domain_mig.thread_revs = revs;
-    world.gui_domain_mig.thread_tp_int = Some(b_int.finish());
-    world.gui_domain_mig.thread_tp_ext = Some(b_ext.finish());
     Ok(())
 }
 
 fn when_post_thread_mill_with_split_and_native_profiles(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let tm = world
-        .gui_domain_mig
-        .thread_tool
+    let mut project = world
+        .project
+        .take()
+        .ok_or_else(|| StepError::Execution("missing thread mill project".to_string()))?;
+    let doc = world
+        .cad_doc
         .as_ref()
-        .ok_or_else(|| StepError::Execution("missing thread mill tool".to_string()))?;
-    let tp_int = world
-        .gui_domain_mig
-        .thread_tp_int
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing internal thread toolpath".to_string()))?;
-    let tp_ext = world
-        .gui_domain_mig
-        .thread_tp_ext
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing external thread toolpath".to_string()))?;
+        .ok_or_else(|| StepError::Execution("missing thread mill CAD doc".to_string()))?;
 
-    let input = SetupPostInput {
-        project_name: "thread_mill_job.chip.toml",
-        setup_name: "Setup 1 - Threads",
-        wcs_slot: WorkOffsetSlot::G54,
-        wcs_origin_description: "Stock Top Front-Left".to_string(),
-        stock: PostStockSummary::Box {
-            size_mm: DVec3::new(100.0, 100.0, 20.0),
-        },
-        rotary: None,
-        clearance_z_wcs: 15.0,
-        retract_z_wcs: 5.0,
-        operations: vec![
-            OperationPostInput {
-                op_name: "Internal Helical Thread",
-                tool: tm,
-                toolpath: tp_int,
-            },
-            OperationPostInput {
-                op_name: "External Helical Thread",
-                tool: tm,
-                toolpath: tp_ext,
-            },
-        ],
-    };
+    let gen_out = world.driver.generate_project(DriverGenerateRequest {
+        project: &mut project,
+        cad_doc: doc,
+        cad_revision: world.cad_revision,
+        cache: &mut world.toolpath_cache,
+        model_bytes: None,
+        setup_filter: None,
+        op_filter: None,
+    })?;
+    if !gen_out.is_ok() {
+        return Err(StepError::Execution(format!(
+            "thread mill generation failed: {:?}",
+            gen_out.errors
+        )));
+    }
 
     let mut split_outputs = Vec::new();
     for post_id in ["grbl", "grblhal_atc"] {
         let mut profile = resolve_post_profile(post_id, None)
             .map_err(|e| StepError::Execution(format!("resolve {post_id} profile failed: {e}")))?;
-        profile.max_arc_sweep_deg = profile.max_arc_sweep_deg.min(90.0);
-        let files = post_process_setup(&input, &profile, "thread_mill_job")
+        if profile.max_arc_sweep_deg > 90.0 {
+            profile.max_arc_sweep_deg = 90.0;
+            profile.is_builtin = false;
+        }
+        let files = world
+            .driver
+            .post_project_setup(DriverPostRequest {
+                project: &project,
+                setup_idx: 1,
+                cad_doc: doc,
+                cad_revision: world.cad_revision,
+                cache: &world.toolpath_cache,
+                model_bytes: None,
+                post_profile: &profile,
+                program_stem: "thread_mill_job",
+            })?
             .map_err(|e| StepError::Execution(format!("post {post_id} failed: {e}")))?;
         split_outputs.push((post_id.to_string(), profile, files));
     }
 
     let linuxcnc = resolve_post_profile("linuxcnc", None)
         .map_err(|e| StepError::Execution(format!("resolve linuxcnc profile failed: {e}")))?;
-    let lc_files = post_process_setup(&input, &linuxcnc, "thread_mill_job")
+    let lc_files = world
+        .driver
+        .post_project_setup(DriverPostRequest {
+            project: &project,
+            setup_idx: 1,
+            cad_doc: doc,
+            cad_revision: world.cad_revision,
+            cache: &world.toolpath_cache,
+            model_bytes: None,
+            post_profile: &linuxcnc,
+            program_stem: "thread_mill_job",
+        })?
         .map_err(|e| StepError::Execution(format!("post linuxcnc failed: {e}")))?;
+    world.mark_driver_exercised();
 
+    world.project = Some(project);
     world.gui_domain_mig.thread_posted_split = split_outputs;
     world.gui_domain_mig.thread_posted_native = Some(("linuxcnc".to_string(), linuxcnc, lc_files));
     Ok(())
@@ -3324,8 +3394,7 @@ fn then_verify_thread_mill_helical_posting(world: &mut BddWorld) -> Result<(), S
         .thread_posted_native
         .as_ref()
         .ok_or_else(|| StepError::Execution("missing native helical post output".to_string()))?;
-    // Each op emits `2 * revs` half-turn helical arcs, plus 2 half-turn lead-in/out on internal op.
-    let min_unsplit_arcs = 4 * world.gui_domain_mig.thread_revs + 2;
+    let min_unsplit_arcs = 2 * world.gui_domain_mig.thread_revs;
     verify_thread_mill_helical_post(
         &world.gui_domain_mig.thread_posted_split,
         native,
@@ -3340,6 +3409,8 @@ fn then_verify_thread_mill_helical_posting(world: &mut BddWorld) -> Result<(), S
 
 #[cfg(test)]
 mod tests {
+    use chip_cad::measure_pair;
+
     use super::*;
 
     #[test]

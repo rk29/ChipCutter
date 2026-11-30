@@ -6,28 +6,23 @@
 //! - `behavior/setups/keepout_and_fixture_avoidance.feature` (6 scenarios)
 //! - `behavior/cam/reach_and_machinability_advisor.feature` (4 scenarios)
 
-use std::{f64::consts::PI, sync::atomic::AtomicBool};
-
 use chip_cad::{
-    BRepFace, BodyId, CadDocument, CadKernel, EntitySignatureKind, FaceId, FaceTriangle,
-    GeometricSignature, MeshImportOptions, MonstertruckKernel, RenderMesh, SolidBody, StepUnitKind,
-    SurfaceKind, find_same_diameter_holes, load_mesh_cad_document,
+    CadDocument, CadKernel, FaceId, MeshImportOptions, MonstertruckKernel, SurfaceKind,
+    find_same_diameter_holes, load_mesh_cad_document,
 };
 use chip_cam::{
-    Adaptive3DParams, AvoidRegionConfig, AxisAnchor, BoxAnchor27, CamError, ClEvent,
-    Contour2DParams, Deburr3DParams, DrillBoreParams, FacingParams, FixedBoxXyAlign,
-    FixedBoxZAlign, FixtureBody, FixtureKind, FixtureZRef, GeneratedToolpath,
-    GeometrySelectionItem, HeightReference, HeightSpec, HoleMachiningMode, MachinabilityCheckKind,
-    MachinabilitySeverity, MachiningBoundaryMode, MotionRole, Operation, OperationGenRequest,
-    OperationKind, OperationRotaryMode, Parallel3DParams, Pocket2DParams, PocketStrategyKind,
-    ReachAnalysisResult, ReachIssueKind, ReachSeverity, ResolvedRotaryConfig, ResolvedSetup,
-    Rotary2LinearParams, Rotary4AxisPattern, Rotary4AxisSimParams, RotaryAxialBoundaryConfig,
-    RotaryAxialBoundaryMode, RotaryAxisKind, RotaryCutDirection, RotaryDriveMode,
-    RotaryPatternMode, RotaryTiltMode, Scallop3DParams, SegmentMotion3D, Setup,
-    SetupMachinabilityReport, StockAxis, StockConfig, StrategyParams, ToolContainmentMode,
-    ToolpathBuilder, VCarveParams, Waterline3DParams, WcsOrientationMode, WcsOriginMode,
-    WorkOffsetSlot, analyze_machinability_reach, analyze_setup_machinability,
-    apply_machinability_fix, extract_selection_features, generate_operation_toolpath_with_rest,
+    Adaptive3DParams, AvoidRegionConfig, AxisAnchor, BoxAnchor27, ClEvent, Contour2DParams,
+    Deburr3DParams, DrillBoreParams, FacingParams, FixedBoxXyAlign, FixedBoxZAlign, FixtureBody,
+    FixtureKind, FixtureZRef, GeneratedToolpath, GeometrySelectionItem, HeightReference,
+    HeightSpec, HoleMachiningMode, MachinabilityCheckKind, MachinabilitySeverity,
+    MachiningBoundaryMode, MotionRole, Operation, OperationKind, OperationRotaryMode,
+    Parallel3DParams, Pocket2DParams, PocketStrategyKind, ReachAnalysisResult, ReachIssueKind,
+    ReachSeverity, ResolvedRotaryConfig, ResolvedSetup, Rotary2LinearParams, Rotary4AxisPattern,
+    Rotary4AxisSimParams, RotaryAxialBoundaryConfig, RotaryAxialBoundaryMode, RotaryAxisKind,
+    RotaryCutDirection, RotaryDriveMode, RotaryPatternMode, RotaryTiltMode, Scallop3DParams,
+    SegmentMotion3D, Setup, SetupMachinabilityReport, StockAxis, StockConfig, StrategyParams,
+    ToolContainmentMode, ToolpathBuilder, VCarveParams, Waterline3DParams, WcsOrientationMode,
+    WcsOriginMode, WorkOffsetSlot, extract_selection_features,
 };
 use chip_fixtures::{
     sample_helical_flute_shaft_stl_bytes, sample_multi_feature_bracket_step,
@@ -37,25 +32,25 @@ use chip_machines::{
     MachineDefinition, builtin_carvera_air_machine, builtin_carvera_z1_machine,
     builtin_milo_1_5_machine,
 };
-use chip_math::{Aabb3, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit, ParamLength};
+use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit, ParamLength};
 use chip_project::{
-    ProjectDocument, ProjectMachinabilityReport, SetupSimRequest, ToolpathCache,
-    generate_project_blocking, resolve_kinematics_for_key, simulate_project_setup,
+    ModelEntry, ProjectDocument, ProjectMachinabilityReport, ToolpathCache, compute_sha256_hex,
+    generate_project_blocking,
 };
 use chip_sim::{
-    MachineKinematicsConfig, SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice,
-    SimEngineKind, SimIssueKind, SimOperationInput, SimResolution, SimVerificationConfig,
-    run_setup_simulation,
+    SetupSimulationResult, SimEngineKind, SimIssueKind, SimResolution, SimVerificationConfig,
 };
 use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_stock::StockErrorReport;
 use chip_tools::{
     ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, CoolantMode, CutterGeometry,
     ProjectMaterialSelection, SpindleDirection, Tool, ToolId, default_starter_tool_library,
-    resolve_workpiece_material,
 };
+use monstertruck_io::step::save::{CompleteStepDisplay, StepHeaderDescriptor, StepModels};
+use monstertruck_modeling::{Face, Point3, Solid, Vector3, Wire, builder};
 
 use crate::{
+    driver::{DriverGenerateRequest, DriverSimResult, DriverSimSetupRequest},
     registry::{StepError, StepRegistry},
     steps::cad::build_parametric_plate_step,
     world::BddWorld,
@@ -66,7 +61,10 @@ use crate::{
 #[derive(Debug, Clone)]
 pub struct Rotary2LinearAxesState {
     pub doc: CadDocument,
+    pub stl_bytes: Vec<u8>,
     pub tool: Tool,
+    pub setup_x_cfg: Setup,
+    pub setup_y_cfg: Setup,
     pub setup_x: ResolvedSetup,
     pub setup_y: ResolvedSetup,
     pub op_spiral: Operation,
@@ -98,7 +96,10 @@ pub struct IndexedFourFlatsState {
 #[derive(Debug, Clone)]
 pub struct Rotary4AxisHelicalState {
     pub doc: CadDocument,
+    pub stl_bytes: Vec<u8>,
     pub tool: Tool,
+    pub setup_x_cfg: Setup,
+    pub setup_y_cfg: Setup,
     pub setup_x: ResolvedSetup,
     pub setup_y: ResolvedSetup,
     pub op_spiral: Operation,
@@ -115,16 +116,20 @@ pub struct Rotary4AxisHelicalState {
 #[derive(Debug, Clone)]
 pub struct RotaryRejectState {
     pub doc: CadDocument,
+    pub stl_bytes: Vec<u8>,
     pub tool: Tool,
+    pub setup_cfg: Setup,
     pub resolved: ResolvedSetup,
     pub op: Operation,
-    pub gen_err: Option<CamError>,
+    pub gen_err_msg: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub struct SteppedCeilingState {
     pub doc: CadDocument,
+    pub stl_bytes: Vec<u8>,
     pub tool: Tool,
+    pub setup_cfg: Setup,
     pub resolved: ResolvedSetup,
     pub op_2l_full: Operation,
     pub op_2l_low: Operation,
@@ -148,16 +153,21 @@ pub struct CeilingSimMetric {
 #[derive(Debug, Clone)]
 pub struct ChuckGuardCasesState {
     pub doc: CadDocument,
+    pub stl_bytes: Vec<u8>,
     pub tool: Tool,
-    pub cases: Vec<(ResolvedSetup, Vec<SketchLayer>, Operation, String)>,
-    pub results: Vec<(String, Result<(), CamError>)>,
+    pub cases: Vec<(Setup, Vec<SketchLayer>, Operation, String)>,
+    pub results: Vec<(String, Option<String>)>,
 }
 
 #[derive(Debug, Clone)]
 pub struct RotaryCuspQualityState {
     pub doc_4ax: CadDocument,
+    pub stl_4ax: Vec<u8>,
     pub doc_2lin: CadDocument,
+    pub stl_2lin: Vec<u8>,
     pub tool: Tool,
+    pub setup_4ax_cfg: Setup,
+    pub setup_2lin_cfg: Setup,
     pub resolved_4ax: ResolvedSetup,
     pub resolved_2lin: ResolvedSetup,
     pub op_4ax: Operation,
@@ -181,7 +191,9 @@ pub struct RotaryZoneQualityMetrics {
 #[derive(Debug, Clone)]
 pub struct RotaryMetrologyState {
     pub doc: CadDocument,
+    pub stl_bytes: Vec<u8>,
     pub tool: Tool,
+    pub setup_cfg: Setup,
     pub resolved: ResolvedSetup,
     pub toolpath: GeneratedToolpath,
     pub op_name: String,
@@ -196,6 +208,7 @@ pub struct RotaryMetrologyState {
 pub struct RapidAvoidState {
     pub project: ProjectDocument,
     pub cad_doc: CadDocument,
+    pub step_bytes: Vec<u8>,
     pub clamp_id: String,
     pub lifts_off: usize,
     pub lifts_on: usize,
@@ -207,8 +220,10 @@ pub struct RapidAvoidState {
 pub struct FixtureTrim25d3dState {
     pub project_25d: ProjectDocument,
     pub cad_25d: CadDocument,
+    pub bytes_25d: Vec<u8>,
     pub project_3d: ProjectDocument,
     pub cad_3d: CadDocument,
+    pub bytes_3d: Vec<u8>,
     pub checks: Vec<FixtureTrimSimCheck>,
 }
 
@@ -249,11 +264,13 @@ pub struct MultiOpKeepoutState {
 #[derive(Debug, Clone)]
 pub struct FullBlockedKeepoutState {
     pub doc: CadDocument,
+    pub stl_bytes: Vec<u8>,
+    pub setup_cfg: Setup,
     pub sketches: Vec<SketchLayer>,
     pub resolved: ResolvedSetup,
     pub op: Operation,
     pub tool: Tool,
-    pub gen_err: Option<CamError>,
+    pub gen_err_msg: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -271,6 +288,8 @@ pub struct IndexedFixtureAvoidState {
 #[derive(Debug, Clone)]
 pub struct ReachCornerHoleState {
     pub doc_3d: CadDocument,
+    pub step_bytes: Vec<u8>,
+    pub fillet_face_id: FaceId,
     pub setup_3d: Setup,
     pub rs_3d: ResolvedSetup,
     pub sketch_2d: SketchLayer,
@@ -288,6 +307,7 @@ pub struct ReachCornerHoleState {
 #[derive(Debug, Clone)]
 pub struct ReachDepthNeckState {
     pub doc: CadDocument,
+    pub step_bytes: Vec<u8>,
     pub setup: Setup,
     pub rs: ResolvedSetup,
     pub pocket_depth_mm: f64,
@@ -922,181 +942,101 @@ fn build_rotary_lobe_stl_bytes(x0: f64, x1: f64, r_base: f64, r_amp: f64) -> Vec
     bytes
 }
 
-fn synthetic_filleted_deep_pocket_doc(fillet_r_mm: f64, pocket_depth_mm: f64) -> CadDocument {
-    let top_z = pocket_depth_mm + 4.0;
-    let floor_z = top_z - pocket_depth_mm;
+/// Builds a real manifold STEP L-plate of height `pocket_depth_mm` whose single concave interior
+/// corner is a 90° vertical cylindrical fillet of radius `fillet_r_mm`, with zero sharp interior
+/// corners and zero narrow opposing walls.
+fn build_filleted_l_plate_step(
+    file_name: &str,
+    fillet_r_mm: f64,
+    pocket_depth_mm: f64,
+) -> Result<(CadDocument, Vec<u8>, FaceId), StepError> {
+    let r = fillet_r_mm;
+    let inv_sqrt2 = std::f64::consts::FRAC_1_SQRT_2;
+    let p0 = builder::vertex(Point3::new(0.0, 0.0, 0.0));
+    let p1 = builder::vertex(Point3::new(40.0, 0.0, 0.0));
+    let p2 = builder::vertex(Point3::new(40.0, 20.0, 0.0));
+    let p3 = builder::vertex(Point3::new(20.0 + r, 20.0, 0.0));
+    let p4 = builder::vertex(Point3::new(20.0, 20.0 + r, 0.0));
+    let p5 = builder::vertex(Point3::new(20.0, 40.0, 0.0));
+    let p6 = builder::vertex(Point3::new(0.0, 40.0, 0.0));
 
-    let mut pick_triangles = Vec::new();
-    let center = DVec3::new(10.0, 10.0, 0.0);
-    let segs = 8;
-    for i in 0..segs {
-        let a0 = (i as f64 / segs as f64) * (0.5 * PI);
-        let a1 = ((i + 1) as f64 / segs as f64) * (0.5 * PI);
-        let p0_b = DVec3::new(
-            center.x + fillet_r_mm * a0.cos(),
-            center.y + fillet_r_mm * a0.sin(),
-            floor_z,
-        );
-        let p1_b = DVec3::new(
-            center.x + fillet_r_mm * a1.cos(),
-            center.y + fillet_r_mm * a1.sin(),
-            floor_z,
-        );
-        let p0_t = DVec3::new(p0_b.x, p0_b.y, top_z);
-        let p1_t = DVec3::new(p1_b.x, p1_b.y, top_z);
-        pick_triangles.push(FaceTriangle {
-            face_id: FaceId(0),
-            v0_mm: p0_b,
-            v1_mm: p1_b,
-            v2_mm: p1_t,
-        });
-        pick_triangles.push(FaceTriangle {
-            face_id: FaceId(0),
-            v0_mm: p0_b,
-            v1_mm: p1_t,
-            v2_mm: p0_t,
-        });
-    }
+    let arc_mid = Point3::new(
+        20.0 + r * (1.0 - inv_sqrt2),
+        20.0 + r * (1.0 - inv_sqrt2),
+        0.0,
+    );
+    let fillet_arc = builder::circle_arc(&p3, &p4, arc_mid);
 
-    pick_triangles.push(FaceTriangle {
-        face_id: FaceId(1),
-        v0_mm: DVec3::new(0.0, 0.0, floor_z),
-        v1_mm: DVec3::new(40.0, 0.0, floor_z),
-        v2_mm: DVec3::new(40.0, 40.0, floor_z),
-    });
-    pick_triangles.push(FaceTriangle {
-        face_id: FaceId(1),
-        v0_mm: DVec3::new(0.0, 0.0, floor_z),
-        v1_mm: DVec3::new(40.0, 40.0, floor_z),
-        v2_mm: DVec3::new(0.0, 40.0, floor_z),
-    });
-    pick_triangles.push(FaceTriangle {
-        face_id: FaceId(2),
-        v0_mm: DVec3::new(0.0, 0.0, top_z),
-        v1_mm: DVec3::new(40.0, 0.0, top_z),
-        v2_mm: DVec3::new(40.0, 40.0, top_z),
-    });
-
-    let aabb = Aabb3::new(DVec3::new(0.0, 0.0, floor_z), DVec3::new(40.0, 40.0, top_z));
-    let make_sig = |kind, normal_or_axis, centroid_mm, measure| GeometricSignature {
-        kind,
-        normal_or_axis,
-        centroid_mm,
-        characteristic_measure: measure,
-        aabb_mm: aabb,
+    let wire: Wire = vec![
+        builder::line(&p0, &p1),
+        builder::line(&p1, &p2),
+        builder::line(&p2, &p3),
+        fillet_arc,
+        builder::line(&p4, &p5),
+        builder::line(&p5, &p6),
+        builder::line(&p6, &p0),
+    ]
+    .into();
+    let bottom_face: Face = builder::try_attach_plane(vec![wire])
+        .map_err(|e| StepError::Execution(format!("attach L-plate bottom face: {e}")))?;
+    let solid: Solid = builder::extrude(&bottom_face, Vector3::new(0.0, 0.0, pocket_depth_mm));
+    let compressed = solid.compress();
+    let models: StepModels<'_, _, _, _> = [&compressed].into_iter().collect();
+    let header = StepHeaderDescriptor {
+        file_name: file_name.to_string(),
+        time_stamp: "2026-11-30T00:00:00".to_string(),
+        authors: vec!["ChipCutter BDD".to_string()],
+        organization: vec!["ChipCutter".to_string()],
+        organization_system: "monstertruck".to_string(),
+        authorization: String::new(),
     };
-
-    let faces = vec![
-        BRepFace {
-            id: FaceId(0),
-            body_id: BodyId(0),
-            surface: SurfaceKind::Cylinder {
-                axis_origin_mm: DVec3::new(center.x, center.y, floor_z),
-                axis_dir: DVec3::Z,
-                radius_mm: fillet_r_mm,
-                is_internal: true,
-            },
-            area_mm2: 0.5 * PI * fillet_r_mm * pocket_depth_mm,
-            aabb_mm: aabb,
-            outer_loop: None,
-            inner_loops: Vec::new(),
-            signature: make_sig(
-                EntitySignatureKind::InternalCylinderFace,
-                DVec3::Z,
-                DVec3::new(center.x, center.y, 0.5 * (top_z + floor_z)),
-                fillet_r_mm,
-            ),
-        },
-        BRepFace {
-            id: FaceId(1),
-            body_id: BodyId(0),
-            surface: SurfaceKind::Plane {
-                origin_mm: DVec3::new(20.0, 20.0, floor_z),
-                normal: DVec3::Z,
-            },
-            area_mm2: 1600.0,
-            aabb_mm: Aabb3::new(
-                DVec3::new(0.0, 0.0, floor_z),
-                DVec3::new(40.0, 40.0, floor_z),
-            ),
-            outer_loop: None,
-            inner_loops: Vec::new(),
-            signature: make_sig(
-                EntitySignatureKind::PlanarFace,
-                DVec3::Z,
-                DVec3::new(20.0, 20.0, floor_z),
-                1600.0,
-            ),
-        },
-        BRepFace {
-            id: FaceId(2),
-            body_id: BodyId(0),
-            surface: SurfaceKind::Plane {
-                origin_mm: DVec3::new(20.0, 20.0, top_z),
-                normal: DVec3::Z,
-            },
-            area_mm2: 800.0,
-            aabb_mm: Aabb3::new(DVec3::new(0.0, 0.0, top_z), DVec3::new(40.0, 40.0, top_z)),
-            outer_loop: None,
-            inner_loops: Vec::new(),
-            signature: make_sig(
-                EntitySignatureKind::PlanarFace,
-                DVec3::Z,
-                DVec3::new(20.0, 20.0, top_z),
-                800.0,
-            ),
-        },
-    ];
-
-    CadDocument {
-        source_name: "synthetic_pocket.step".to_string(),
-        detected_unit: StepUnitKind::Millimeter,
-        bodies: vec![SolidBody {
-            id: BodyId(0),
-            name: "PocketBody".to_string(),
-            faces: vec![FaceId(0), FaceId(1), FaceId(2)],
-            edges: Vec::new(),
-            aabb_mm: aabb,
-        }],
-        meshes: Vec::new(),
-        faces,
-        loops: Vec::new(),
-        edges: Vec::new(),
-        aabb_mm: aabb,
-        render_mesh: RenderMesh {
-            vertices: Vec::new(),
-            indices: Vec::new(),
-            pick_triangles,
-            edge_polylines: Vec::new(),
-        },
-    }
+    let step_text = CompleteStepDisplay::new(models, header).to_string();
+    let doc = MonstertruckKernel
+        .load_step_bytes(file_name, step_text.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+        .map_err(|e| StepError::Execution(format!("load filleted L-plate STEP: {e}")))?;
+    let fillet_face_id = doc
+        .faces
+        .iter()
+        .find(|f| {
+            matches!(
+                f.surface,
+                SurfaceKind::Cylinder {
+                    radius_mm,
+                    is_internal: true,
+                    ..
+                } if (radius_mm - fillet_r_mm).abs() < 0.05
+            )
+        })
+        .ok_or_else(|| {
+            StepError::Execution(format!(
+                "filleted L-plate STEP missing concave R{fillet_r_mm:.2} cylinder face"
+            ))
+        })?
+        .id;
+    Ok((doc, step_text.into_bytes(), fillet_face_id))
 }
 
-fn gen_single_op(
-    doc: &CadDocument,
-    sketches: &[SketchLayer],
-    setup: &ResolvedSetup,
-    op: &Operation,
-    tool: &Tool,
-    clearing_tool: Option<&Tool>,
-    is_first: bool,
-) -> Result<GeneratedToolpath, CamError> {
-    let cancel = AtomicBool::new(false);
-    generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc,
-        sketches,
-        setup,
-        op,
-        tool,
-        clearing_tool,
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: is_first,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
+fn make_single_setup_project(
+    name: &str,
+    model_file: Option<(&str, &[u8])>,
+    setup: Setup,
+    sketches: Vec<SketchLayer>,
+    tools: Vec<Tool>,
+    ops: Vec<Operation>,
+) -> ProjectDocument {
+    let mut project = ProjectDocument::new(name);
+    if let Some((fname, bytes)) = model_file {
+        let sha = compute_sha256_hex(bytes);
+        project.models.push(ModelEntry::new("model_1", fname, &sha));
+    }
+    for t in &tools {
+        project.ensure_tool_embedded(t);
+    }
+    let mut s = setup;
+    s.operations = ops;
+    project.setups = vec![s];
+    project.sketches = sketches;
+    project
 }
 
 fn count_cutting_samples_within_rect_clearance(
@@ -1353,11 +1293,10 @@ fn when_run_rotary_stock_simulation_for_setup(world: &mut BddWorld) -> Result<()
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let setup = project
-        .setups
-        .get(world.active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
-    let kin = resolve_kinematics_for_key(&setup.post_profile, None);
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
     let engines: &[SimEngineKind] = if world.rotary_keepout_mig.sim_both_engines {
         &[SimEngineKind::Heightmap, SimEngineKind::TriDexel]
@@ -1367,30 +1306,28 @@ fn when_run_rotary_stock_simulation_for_setup(world: &mut BddWorld) -> Result<()
 
     let mut results = Vec::with_capacity(engines.len());
     for &engine in engines {
-        let mut req = SetupSimRequest::new(
+        let req = DriverSimSetupRequest::new(
             project,
             world.active_setup_idx,
             cad_doc,
             world.cad_revision,
             &world.toolpath_cache,
+            model_ref,
+            SimResolution::Standard,
+            engine,
+            SimVerificationConfig::default(),
         );
-        req.kinematics = kin;
-        req.resolution = SimResolution::Standard;
-        req.engine = engine;
-        req.backend_choice = SimComputeBackendChoice::Cpu;
-        let sim = simulate_project_setup(&req).map_err(|e| {
-            StepError::Execution(format!("rotary simulate_project_setup ({engine:?}): {e}"))
-        })?;
+        let sim = world.driver.simulate_setup(req)?;
         results.push(sim);
     }
-    world.sim_results = results;
+    world.mark_driver_exercised();
+    world.driver_sim_results = results;
     Ok(())
 }
 
 // ── Scenario R1: 2-linear-plus-rotary across X and Y axes ────────────────────────────────────────
 
 fn given_rotary_2linear_axes(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_rotary_2linear_axes")?;
     let stl = sample_rotary_shaft_stl_bytes();
     let doc = load_mesh_cad_document("rotary_shaft.stl", &stl, &MeshImportOptions::default())
         .map_err(|e| StepError::Execution(format!("load rotary shaft: {e}")))?;
@@ -1486,7 +1423,10 @@ fn given_rotary_2linear_axes(world: &mut BddWorld) -> Result<(), StepError> {
 
     world.rotary_keepout_mig.rotary_2lin_axes = Some(Rotary2LinearAxesState {
         doc,
+        stl_bytes: stl,
         tool: ball_6mm,
+        setup_x_cfg: setup_x,
+        setup_y_cfg: setup_y,
         setup_x: resolved_x,
         setup_y: resolved_y,
         op_spiral,
@@ -1503,79 +1443,104 @@ fn given_rotary_2linear_axes(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn when_gen_sim_rotary_2linear_axes(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
+    let mut st = world
         .rotary_keepout_mig
         .rotary_2lin_axes
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("rotary_2lin_axes".to_string()))?;
 
-    let tp_x_spiral = gen_single_op(
-        &st.doc,
-        &[],
-        &st.setup_x,
-        &st.op_spiral,
-        &st.tool,
-        None,
-        true,
-    )
-    .map_err(|e| StepError::Execution(format!("gen X spiral: {e}")))?;
-    let tp_x_axial = gen_single_op(
-        &st.doc,
-        &[],
-        &st.setup_x,
-        &st.op_axial,
-        &st.tool,
-        None,
-        false,
-    )
-    .map_err(|e| StepError::Execution(format!("gen X axial: {e}")))?;
-    let tp_y_spiral = gen_single_op(
-        &st.doc,
-        &[],
-        &st.setup_y,
-        &st.op_spiral,
-        &st.tool,
-        None,
-        true,
-    )
-    .map_err(|e| StepError::Execution(format!("gen Y spiral: {e}")))?;
+    let model_ref = Some(("rotary_shaft.stl", st.stl_bytes.as_slice()));
 
-    let ops_x = [
-        SimOperationInput::from_operation(&st.op_spiral, &st.tool, &tp_x_spiral),
-        SimOperationInput::from_operation(&st.op_axial, &st.tool, &tp_x_axial),
-    ];
-    let sim_x = run_setup_simulation(&SetupSimulationInput {
-        operations: &ops_x,
-        resolution: SimResolution::Standard,
-        kinematics: MachineKinematicsConfig::default(),
-        verify_config: SimVerificationConfig::default(),
-        backend_choice: SimComputeBackendChoice::Cpu,
-        ..SetupSimulationInput::new(&st.doc, &st.setup_x, &[])
-    })
-    .map_err(|e| StepError::Execution(format!("sim X 2-linear: {e}")))?;
+    let mut proj_x = make_single_setup_project(
+        "Rotary 2Lin X",
+        model_ref,
+        st.setup_x_cfg.clone(),
+        Vec::new(),
+        vec![st.tool.clone()],
+        vec![st.op_spiral.clone(), st.op_axial.clone()],
+    );
+    let mut cache_x = ToolpathCache::new(16);
+    let out_x = world.driver.generate_project(DriverGenerateRequest {
+        project: &mut proj_x,
+        cad_doc: &st.doc,
+        cad_revision: 1,
+        cache: &mut cache_x,
+        model_bytes: model_ref,
+        setup_filter: None,
+        op_filter: None,
+    })?;
+    if !out_x.is_ok() {
+        return Err(StepError::Execution(format!(
+            "gen 2-linear X failed: {:?}",
+            out_x.errors
+        )));
+    }
+    let (_, tp_x_spiral) = cache_x
+        .get_for_operation(&proj_x, 0, 0, 1)
+        .ok_or_else(|| StepError::MissingState("tp_x_spiral".to_string()))?;
+    let (_, tp_x_axial) = cache_x
+        .get_for_operation(&proj_x, 0, 1, 1)
+        .ok_or_else(|| StepError::MissingState("tp_x_axial".to_string()))?;
+    let sim_x = world.driver.simulate_setup(DriverSimSetupRequest::new(
+        &proj_x,
+        0,
+        &st.doc,
+        1,
+        &cache_x,
+        model_ref,
+        SimResolution::Standard,
+        SimEngineKind::Heightmap,
+        SimVerificationConfig::default(),
+    ))?;
 
-    let ops_y = [SimOperationInput::from_operation(
-        &st.op_spiral,
-        &st.tool,
-        &tp_y_spiral,
-    )];
-    let sim_y = run_setup_simulation(&SetupSimulationInput {
-        operations: &ops_y,
-        resolution: SimResolution::Standard,
-        kinematics: MachineKinematicsConfig::default(),
-        verify_config: SimVerificationConfig::default(),
-        backend_choice: SimComputeBackendChoice::Cpu,
-        ..SetupSimulationInput::new(&st.doc, &st.setup_y, &[])
-    })
-    .map_err(|e| StepError::Execution(format!("sim Y 2-linear: {e}")))?;
+    let mut proj_y = make_single_setup_project(
+        "Rotary 2Lin Y",
+        model_ref,
+        st.setup_y_cfg.clone(),
+        Vec::new(),
+        vec![st.tool.clone()],
+        vec![st.op_spiral.clone()],
+    );
+    let mut cache_y = ToolpathCache::new(16);
+    let out_y = world.driver.generate_project(DriverGenerateRequest {
+        project: &mut proj_y,
+        cad_doc: &st.doc,
+        cad_revision: 1,
+        cache: &mut cache_y,
+        model_bytes: model_ref,
+        setup_filter: None,
+        op_filter: None,
+    })?;
+    if !out_y.is_ok() {
+        return Err(StepError::Execution(format!(
+            "gen 2-linear Y failed: {:?}",
+            out_y.errors
+        )));
+    }
+    let (_, tp_y_spiral) = cache_y
+        .get_for_operation(&proj_y, 0, 0, 1)
+        .ok_or_else(|| StepError::MissingState("tp_y_spiral".to_string()))?;
+    let sim_y = world.driver.simulate_setup(DriverSimSetupRequest::new(
+        &proj_y,
+        0,
+        &st.doc,
+        1,
+        &cache_y,
+        model_ref,
+        SimResolution::Standard,
+        SimEngineKind::Heightmap,
+        SimVerificationConfig::default(),
+    ))?;
+    world.mark_driver_exercised();
 
-    st.sim_x_critical = sim_x.critical_error_count();
-    st.sim_y_critical = sim_y.critical_error_count();
+    st.sim_x_critical = sim_x.critical_error_count;
+    st.sim_y_critical = sim_y.critical_error_count;
     st.sim_x_removed_mm3 = sim_x.removed_volume_mm3;
     st.sim_y_removed_mm3 = sim_y.removed_volume_mm3;
-    st.tp_x_spiral = Some(tp_x_spiral);
-    st.tp_x_axial = Some(tp_x_axial);
-    st.tp_y_spiral = Some(tp_y_spiral);
+    st.tp_x_spiral = Some((*tp_x_spiral).clone());
+    st.tp_x_axial = Some((*tp_x_axial).clone());
+    st.tp_y_spiral = Some((*tp_y_spiral).clone());
+    world.rotary_keepout_mig.rotary_2lin_axes = Some(st);
     Ok(())
 }
 
@@ -1634,7 +1599,6 @@ fn then_rotary_2linear_axes_ok(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Scenario R2: Wrapped 2D rectangular pocket ───────────────────────────────────────────────────
 
 fn given_wrapped_2d_pocket(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_wrapped_2d_pocket")?;
     let wrap_r = world.rng.f64_step("wrap_radius_mm", 18.0, 23.0, 1.0);
     let pocket_w = world.rng.f64_step("pocket_axial_w_mm", 18.0, 26.0, 2.0);
     let pocket_h = world.rng.f64_step("pocket_arc_h_mm", 16.0, 22.0, 2.0);
@@ -1726,7 +1690,7 @@ fn then_wrapped_2d_pocket_ok(world: &mut BddWorld) -> Result<(), StepError> {
         .get_for_operation(project, 0, 0, world.cad_revision)
         .ok_or_else(|| StepError::MissingState("wrapped pocket toolpath".to_string()))?;
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
         .ok_or_else(|| StepError::MissingState("wrapped pocket sim".to_string()))?;
 
@@ -1761,11 +1725,10 @@ fn then_wrapped_2d_pocket_ok(world: &mut BddWorld) -> Result<(), StepError> {
             "expected wrapped cut floor radius {expected_floor_r:.3} mm, got {min_r:.3} mm"
         )));
     }
-    if sim.critical_error_count() != 0 {
+    if sim.critical_error_count != 0 {
         return Err(StepError::Assertion(format!(
             "wrapped pocket simulation reported {} critical error(s): {:?}",
-            sim.critical_error_count(),
-            sim.diagnostics
+            sim.critical_error_count, sim.diagnostics
         )));
     }
     if sim.removed_volume_mm3 <= 300.0 {
@@ -1780,7 +1743,6 @@ fn then_wrapped_2d_pocket_ok(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Scenario R3: Indexed 3+1 across four shaft faces ─────────────────────────────────────────────
 
 fn given_indexed_four_flats(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_indexed_four_flats")?;
     let stl = sample_rotary_shaft_stl_bytes();
     let cad_doc = load_mesh_cad_document("rotary_shaft.stl", &stl, &MeshImportOptions::default())
         .map_err(|e| StepError::Execution(format!("load rotary shaft: {e}")))?;
@@ -1791,6 +1753,11 @@ fn given_indexed_four_flats(world: &mut BddWorld) -> Result<(), StepError> {
     let cut_depth = world.rng.f64_step("flat_cut_depth_mm", 4.4, 5.0, 0.2);
 
     let mut project = ProjectDocument::new("Indexed Four Flats");
+    let sha = compute_sha256_hex(&stl);
+    project
+        .models
+        .push(ModelEntry::new("model_1", "rotary_shaft.stl", &sha));
+    world.set_primary_model_bytes("rotary_shaft.stl", stl);
     project.tools.push(flat_6mm.clone());
     let setup = &mut project.setups[0];
     setup.id = "setup_idx_3p1".to_string();
@@ -1870,7 +1837,7 @@ fn then_indexed_four_flats_ok(world: &mut BddWorld) -> Result<(), StepError> {
         .as_ref()
         .ok_or_else(|| StepError::MissingState("indexed_four_flats".to_string()))?;
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
         .ok_or_else(|| StepError::MissingState("indexed sim".to_string()))?;
 
@@ -1882,11 +1849,10 @@ fn then_indexed_four_flats_ok(world: &mut BddWorld) -> Result<(), StepError> {
         verify_indexed_rotary_retract_and_angle(&tp, angle_deg, st.safe_z_wcs)?;
     }
 
-    if sim.critical_error_count() != 0 {
+    if sim.critical_error_count != 0 {
         return Err(StepError::Assertion(format!(
             "indexed 3+1 simulation reported {} critical error(s): {:?}",
-            sim.critical_error_count(),
-            sim.diagnostics
+            sim.critical_error_count, sim.diagnostics
         )));
     }
     if sim.removed_volume_mm3 <= 2_500.0 {
@@ -1901,7 +1867,6 @@ fn then_indexed_four_flats_ok(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Scenario R4: Simultaneous 4th-axis off-centerline helical flutes ─────────────────────────────
 
 fn given_rotary_4axis_helical(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_rotary_4axis_helical")?;
     let stl = sample_helical_flute_shaft_stl_bytes();
     let doc = load_mesh_cad_document(
         "helical_flute_shaft.stl",
@@ -1994,7 +1959,10 @@ fn given_rotary_4axis_helical(world: &mut BddWorld) -> Result<(), StepError> {
 
     world.rotary_keepout_mig.rotary_4ax_helical = Some(Rotary4AxisHelicalState {
         doc,
+        stl_bytes: stl,
         tool: ball_6mm,
+        setup_x_cfg: setup_x,
+        setup_y_cfg: setup_y,
         setup_x: resolved_x,
         setup_y: resolved_y,
         op_spiral,
@@ -2011,78 +1979,103 @@ fn given_rotary_4axis_helical(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn when_gen_sim_rotary_4axis_helical(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
+    let mut st = world
         .rotary_keepout_mig
         .rotary_4ax_helical
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("rotary_4ax_helical".to_string()))?;
 
-    let tp_x_spiral = gen_single_op(
-        &st.doc,
-        &[],
-        &st.setup_x,
-        &st.op_spiral,
-        &st.tool,
-        None,
-        true,
-    )
-    .map_err(|e| StepError::Execution(format!("gen 4ax X spiral: {e}")))?;
-    let tp_x_flow = gen_single_op(
-        &st.doc,
-        &[],
-        &st.setup_x,
-        &st.op_flow,
-        &st.tool,
-        None,
-        false,
-    )
-    .map_err(|e| StepError::Execution(format!("gen 4ax X flow: {e}")))?;
-    let tp_y_spiral = gen_single_op(
-        &st.doc,
-        &[],
-        &st.setup_y,
-        &st.op_spiral,
-        &st.tool,
-        None,
-        true,
-    )
-    .map_err(|e| StepError::Execution(format!("gen 4ax Y spiral: {e}")))?;
+    let model_ref = Some(("helical_flute_shaft.stl", st.stl_bytes.as_slice()));
 
-    let ops_x = [
-        SimOperationInput::from_operation(&st.op_spiral, &st.tool, &tp_x_spiral),
-        SimOperationInput::from_operation(&st.op_flow, &st.tool, &tp_x_flow),
-    ];
-    let sim_x = run_setup_simulation(&SetupSimulationInput {
-        operations: &ops_x,
-        resolution: SimResolution::Standard,
-        kinematics: MachineKinematicsConfig::default(),
-        verify_config: SimVerificationConfig::default(),
-        backend_choice: SimComputeBackendChoice::Cpu,
-        ..SetupSimulationInput::new(&st.doc, &st.setup_x, &[])
-    })
-    .map_err(|e| StepError::Execution(format!("sim 4ax X: {e}")))?;
+    let mut proj_x = make_single_setup_project(
+        "Rotary 4Ax X",
+        model_ref,
+        st.setup_x_cfg.clone(),
+        Vec::new(),
+        vec![st.tool.clone()],
+        vec![st.op_spiral.clone(), st.op_flow.clone()],
+    );
+    let mut cache_x = ToolpathCache::new(16);
+    let out_x = world.driver.generate_project(DriverGenerateRequest {
+        project: &mut proj_x,
+        cad_doc: &st.doc,
+        cad_revision: 1,
+        cache: &mut cache_x,
+        model_bytes: model_ref,
+        setup_filter: None,
+        op_filter: None,
+    })?;
+    if !out_x.is_ok() {
+        return Err(StepError::Execution(format!(
+            "gen 4ax X failed: {:?}",
+            out_x.errors
+        )));
+    }
+    let (_, tp_x_spiral) = cache_x
+        .get_for_operation(&proj_x, 0, 0, 1)
+        .ok_or_else(|| StepError::MissingState("tp_x_spiral".to_string()))?;
+    let (_, tp_x_flow) = cache_x
+        .get_for_operation(&proj_x, 0, 1, 1)
+        .ok_or_else(|| StepError::MissingState("tp_x_flow".to_string()))?;
+    let sim_x = world.driver.simulate_setup(DriverSimSetupRequest::new(
+        &proj_x,
+        0,
+        &st.doc,
+        1,
+        &cache_x,
+        model_ref,
+        SimResolution::Standard,
+        SimEngineKind::Heightmap,
+        SimVerificationConfig::default(),
+    ))?;
 
-    let ops_y = [SimOperationInput::from_operation(
-        &st.op_spiral,
-        &st.tool,
-        &tp_y_spiral,
-    )];
-    let sim_y = run_setup_simulation(&SetupSimulationInput {
-        operations: &ops_y,
-        resolution: SimResolution::Standard,
-        kinematics: MachineKinematicsConfig::default(),
-        verify_config: SimVerificationConfig::default(),
-        backend_choice: SimComputeBackendChoice::Cpu,
-        ..SetupSimulationInput::new(&st.doc, &st.setup_y, &[])
-    })
-    .map_err(|e| StepError::Execution(format!("sim 4ax Y: {e}")))?;
+    let mut proj_y = make_single_setup_project(
+        "Rotary 4Ax Y",
+        model_ref,
+        st.setup_y_cfg.clone(),
+        Vec::new(),
+        vec![st.tool.clone()],
+        vec![st.op_spiral.clone()],
+    );
+    let mut cache_y = ToolpathCache::new(16);
+    let out_y = world.driver.generate_project(DriverGenerateRequest {
+        project: &mut proj_y,
+        cad_doc: &st.doc,
+        cad_revision: 1,
+        cache: &mut cache_y,
+        model_bytes: model_ref,
+        setup_filter: None,
+        op_filter: None,
+    })?;
+    if !out_y.is_ok() {
+        return Err(StepError::Execution(format!(
+            "gen 4ax Y failed: {:?}",
+            out_y.errors
+        )));
+    }
+    let (_, tp_y_spiral) = cache_y
+        .get_for_operation(&proj_y, 0, 0, 1)
+        .ok_or_else(|| StepError::MissingState("tp_y_spiral".to_string()))?;
+    let sim_y = world.driver.simulate_setup(DriverSimSetupRequest::new(
+        &proj_y,
+        0,
+        &st.doc,
+        1,
+        &cache_y,
+        model_ref,
+        SimResolution::Standard,
+        SimEngineKind::Heightmap,
+        SimVerificationConfig::default(),
+    ))?;
+    world.mark_driver_exercised();
 
-    st.sim_x_critical = sim_x.critical_error_count();
-    st.sim_y_critical = sim_y.critical_error_count();
+    st.sim_x_critical = sim_x.critical_error_count;
+    st.sim_y_critical = sim_y.critical_error_count;
     st.sim_x_removed_mm3 = sim_x.removed_volume_mm3;
-    st.tp_x_spiral = Some(tp_x_spiral);
-    st.tp_x_flow = Some(tp_x_flow);
-    st.tp_y_spiral = Some(tp_y_spiral);
+    st.tp_x_spiral = Some((*tp_x_spiral).clone());
+    st.tp_x_flow = Some((*tp_x_flow).clone());
+    st.tp_y_spiral = Some((*tp_y_spiral).clone());
+    world.rotary_keepout_mig.rotary_4ax_helical = Some(st);
     Ok(())
 }
 
@@ -2178,7 +2171,6 @@ fn then_rotary_4axis_helical_ok(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Scenario R5: Simultaneous 4th-axis rejected on 2-linear-plus-rotary setup ────────────────────
 
 fn given_sim4ax_on_2linear_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_sim4ax_on_2linear_setup")?;
     let stl = sample_helical_flute_shaft_stl_bytes();
     let doc = load_mesh_cad_document(
         "helical_flute_shaft.stl",
@@ -2224,24 +2216,44 @@ fn given_sim4ax_on_2linear_setup(world: &mut BddWorld) -> Result<(), StepError> 
 
     world.rotary_keepout_mig.rotary_reject = Some(RotaryRejectState {
         doc,
+        stl_bytes: stl,
         tool: ball_6mm,
+        setup_cfg: setup,
         resolved,
         op,
-        gen_err: None,
+        gen_err_msg: None,
     });
     Ok(())
 }
 
 fn when_attempt_gen_rotary_reject(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
+    let mut st = world
         .rotary_keepout_mig
         .rotary_reject
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("rotary_reject".to_string()))?;
-    match gen_single_op(&st.doc, &[], &st.resolved, &st.op, &st.tool, None, true) {
-        Ok(_) => st.gen_err = None,
-        Err(err) => st.gen_err = Some(err),
-    }
+    let model_ref = Some(("helical_flute_shaft.stl", st.stl_bytes.as_slice()));
+    let mut proj = make_single_setup_project(
+        "Rotary Reject",
+        model_ref,
+        st.setup_cfg.clone(),
+        Vec::new(),
+        vec![st.tool.clone()],
+        vec![st.op.clone()],
+    );
+    let mut cache = ToolpathCache::new(8);
+    let out = world.driver.generate_project(DriverGenerateRequest {
+        project: &mut proj,
+        cad_doc: &st.doc,
+        cad_revision: 1,
+        cache: &mut cache,
+        model_bytes: model_ref,
+        setup_filter: None,
+        op_filter: None,
+    })?;
+    world.mark_driver_exercised();
+    st.gen_err_msg = out.errors.into_iter().next().map(|(_, m)| m);
+    world.rotary_keepout_mig.rotary_reject = Some(st);
     Ok(())
 }
 
@@ -2251,10 +2263,17 @@ fn then_rotary_reject_invalid_setup(world: &mut BddWorld) -> Result<(), StepErro
         .rotary_reject
         .as_ref()
         .ok_or_else(|| StepError::MissingState("rotary_reject".to_string()))?;
-    match &st.gen_err {
-        Some(CamError::InvalidRotarySetup { .. }) => Ok(()),
+    match st.gen_err_msg.as_deref() {
+        Some(msg)
+            if msg
+                .to_ascii_lowercase()
+                .contains("invalid 4th-axis rotary configuration")
+                || msg.to_ascii_lowercase().contains("simultaneous") =>
+        {
+            Ok(())
+        }
         other => Err(StepError::Assertion(format!(
-            "expected CamError::InvalidRotarySetup, got {other:?}"
+            "expected InvalidRotarySetup error, got {other:?}"
         ))),
     }
 }
@@ -2262,7 +2281,6 @@ fn then_rotary_reject_invalid_setup(world: &mut BddWorld) -> Result<(), StepErro
 // ── Scenario R6: Lowering outer radial top height on stepped rotary shaft ────────────────────────
 
 fn given_stepped_shaft_ceiling(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_stepped_shaft_ceiling")?;
     let stl = sample_rotary_shaft_stl_bytes();
     let doc = load_mesh_cad_document("rotary_shaft.stl", &stl, &MeshImportOptions::default())
         .map_err(|e| StepError::Execution(format!("load rotary shaft: {e}")))?;
@@ -2330,7 +2348,9 @@ fn given_stepped_shaft_ceiling(world: &mut BddWorld) -> Result<(), StepError> {
 
     world.rotary_keepout_mig.stepped_ceiling = Some(SteppedCeilingState {
         doc,
+        stl_bytes: stl,
         tool: ball_6mm,
+        setup_cfg: setup,
         resolved,
         op_2l_full,
         op_2l_low,
@@ -2346,52 +2366,54 @@ fn given_stepped_shaft_ceiling(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn when_gen_sim_stepped_ceiling(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
+    let mut st = world
         .rotary_keepout_mig
         .stepped_ceiling
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("stepped_ceiling".to_string()))?;
 
-    let tp_2l_full = gen_single_op(
-        &st.doc,
-        &[],
-        &st.resolved,
-        &st.op_2l_full,
-        &st.tool,
-        None,
-        true,
-    )
-    .map_err(|e| StepError::Execution(format!("gen 2l full: {e}")))?;
-    let tp_2l_low = gen_single_op(
-        &st.doc,
-        &[],
-        &st.resolved,
-        &st.op_2l_low,
-        &st.tool,
-        None,
-        true,
-    )
-    .map_err(|e| StepError::Execution(format!("gen 2l low: {e}")))?;
-    let tp_4a_full = gen_single_op(
-        &st.doc,
-        &[],
-        &st.resolved,
-        &st.op_4a_full,
-        &st.tool,
-        None,
-        true,
-    )
-    .map_err(|e| StepError::Execution(format!("gen 4a full: {e}")))?;
-    let tp_4a_low = gen_single_op(
-        &st.doc,
-        &[],
-        &st.resolved,
-        &st.op_4a_low,
-        &st.tool,
-        None,
-        true,
-    )
-    .map_err(|e| StepError::Execution(format!("gen 4a low: {e}")))?;
+    let model_ref = Some(("rotary_shaft.stl", st.stl_bytes.as_slice()));
+    let mut proj_all = make_single_setup_project(
+        "Stepped Ceiling Gen",
+        model_ref,
+        st.setup_cfg.clone(),
+        Vec::new(),
+        vec![st.tool.clone()],
+        vec![
+            st.op_2l_full.clone(),
+            st.op_2l_low.clone(),
+            st.op_4a_full.clone(),
+            st.op_4a_low.clone(),
+        ],
+    );
+    let mut cache_all = ToolpathCache::new(16);
+    let out_all = world.driver.generate_project(DriverGenerateRequest {
+        project: &mut proj_all,
+        cad_doc: &st.doc,
+        cad_revision: 1,
+        cache: &mut cache_all,
+        model_bytes: model_ref,
+        setup_filter: None,
+        op_filter: None,
+    })?;
+    if !out_all.is_ok() {
+        return Err(StepError::Execution(format!(
+            "gen stepped ceiling failed: {:?}",
+            out_all.errors
+        )));
+    }
+    let (_, tp_2l_full) = cache_all
+        .get_for_operation(&proj_all, 0, 0, 1)
+        .ok_or_else(|| StepError::MissingState("tp_2l_full".to_string()))?;
+    let (_, tp_2l_low) = cache_all
+        .get_for_operation(&proj_all, 0, 1, 1)
+        .ok_or_else(|| StepError::MissingState("tp_2l_low".to_string()))?;
+    let (_, tp_4a_full) = cache_all
+        .get_for_operation(&proj_all, 0, 2, 1)
+        .ok_or_else(|| StepError::MissingState("tp_4a_full".to_string()))?;
+    let (_, tp_4a_low) = cache_all
+        .get_for_operation(&proj_all, 0, 3, 1)
+        .ok_or_else(|| StepError::MissingState("tp_4a_low".to_string()))?;
 
     st.pass_2l_full = tp_2l_full.stats.pass_count;
     st.pass_2l_low = tp_2l_low.stats.pass_count;
@@ -2399,22 +2421,42 @@ fn when_gen_sim_stepped_ceiling(world: &mut BddWorld) -> Result<(), StepError> {
     st.pass_4a_low = tp_4a_low.stats.pass_count;
     st.sim_checks.clear();
 
-    for (label, op, tp) in [
-        ("2-linear lowered ceiling", &st.op_2l_low, &tp_2l_low),
-        ("4-axis lowered ceiling", &st.op_4a_low, &tp_4a_low),
+    for (label, op) in [
+        ("2-linear lowered ceiling", st.op_2l_low.clone()),
+        ("4-axis lowered ceiling", st.op_4a_low.clone()),
     ] {
+        let mut proj_sim = make_single_setup_project(
+            label,
+            model_ref,
+            st.setup_cfg.clone(),
+            Vec::new(),
+            vec![st.tool.clone()],
+            vec![op],
+        );
+        let mut cache_sim = ToolpathCache::new(8);
+        if world.driver_kind == crate::driver::DriverKind::InProcess {
+            let _ = world.driver.generate_project(DriverGenerateRequest {
+                project: &mut proj_sim,
+                cad_doc: &st.doc,
+                cad_revision: 1,
+                cache: &mut cache_sim,
+                model_bytes: model_ref,
+                setup_filter: None,
+                op_filter: None,
+            })?;
+        }
         for engine in [SimEngineKind::Heightmap, SimEngineKind::TriDexel] {
-            let ops = [SimOperationInput::from_operation(op, &st.tool, tp)];
-            let sim = run_setup_simulation(&SetupSimulationInput {
-                operations: &ops,
-                resolution: SimResolution::Standard,
-                kinematics: MachineKinematicsConfig::default(),
-                verify_config: SimVerificationConfig::default(),
+            let sim = world.driver.simulate_setup(DriverSimSetupRequest::new(
+                &proj_sim,
+                0,
+                &st.doc,
+                1,
+                &cache_sim,
+                model_ref,
+                SimResolution::Standard,
                 engine,
-                backend_choice: SimComputeBackendChoice::Cpu,
-                ..SetupSimulationInput::new(&st.doc, &st.resolved, &[])
-            })
-            .map_err(|e| StepError::Execution(format!("sim {label} ({engine:?}): {e}")))?;
+                SimVerificationConfig::default(),
+            ))?;
             let err_rep = sim.error_report.as_ref().ok_or_else(|| {
                 StepError::Assertion(format!("{label} ({engine:?}): missing StockErrorReport"))
             })?;
@@ -2424,12 +2466,14 @@ fn when_gen_sim_stepped_ceiling(world: &mut BddWorld) -> Result<(), StepError> {
             };
             st.sim_checks.push(CeilingSimMetric {
                 label: format!("{label} ({engine:?})"),
-                critical_count: sim.critical_error_count(),
+                critical_count: sim.critical_error_count,
                 max_gouge_mm: err_rep.max_gouge_mm,
                 max_allowed_mm: max_allowed,
             });
         }
     }
+    world.mark_driver_exercised();
+    world.rotary_keepout_mig.stepped_ceiling = Some(st);
     Ok(())
 }
 
@@ -2477,7 +2521,6 @@ fn then_stepped_ceiling_ok(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Scenario R7: Chuck keep-out guard on wrapped and indexed operations ──────────────────────────
 
 fn given_chuck_intruding_wrapped_and_indexed(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_chuck_intruding_wrapped_and_indexed")?;
     let stl = sample_rotary_shaft_stl_bytes();
     let doc = load_mesh_cad_document("rotary_shaft.stl", &stl, &MeshImportOptions::default())
         .map_err(|e| StepError::Execution(format!("load rotary shaft: {e}")))?;
@@ -2515,7 +2558,7 @@ fn given_chuck_intruding_wrapped_and_indexed(world: &mut BddWorld) -> Result<(),
             14.0,
         );
         let sketches = vec![sk];
-        let resolved = setup
+        let _resolved = setup
             .resolve_with_sketches(&doc, &sketches, DisplayUnit::Millimeter)
             .map_err(|e| StepError::Execution(format!("resolve chuck guard setup: {e}")))?;
 
@@ -2546,13 +2589,13 @@ fn given_chuck_intruding_wrapped_and_indexed(world: &mut BddWorld) -> Result<(),
 
         let end_lbl = if chuck_pos { "+U" } else { "-U" };
         cases.push((
-            resolved,
+            setup.clone(),
             sketches.clone(),
             op_wrap,
             format!("WrapCylinder ({end_lbl} chuck)"),
         ));
         cases.push((
-            resolved,
+            setup,
             sketches,
             op_idx,
             format!("Indexed3Plus1 ({end_lbl} chuck)"),
@@ -2561,6 +2604,7 @@ fn given_chuck_intruding_wrapped_and_indexed(world: &mut BddWorld) -> Result<(),
 
     world.rotary_keepout_mig.chuck_guard_cases = Some(ChuckGuardCasesState {
         doc,
+        stl_bytes: stl,
         tool: flat_6mm,
         cases,
         results: Vec::new(),
@@ -2569,16 +2613,37 @@ fn given_chuck_intruding_wrapped_and_indexed(world: &mut BddWorld) -> Result<(),
 }
 
 fn when_attempt_gen_chuck_intruding(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
+    let mut st = world
         .rotary_keepout_mig
         .chuck_guard_cases
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("chuck_guard_cases".to_string()))?;
+    let model_ref = Some(("rotary_shaft.stl", st.stl_bytes.as_slice()));
     st.results.clear();
-    for (resolved, sketches, op, label) in &st.cases {
-        let res = gen_single_op(&st.doc, sketches, resolved, op, &st.tool, None, true).map(|_| ());
-        st.results.push((label.clone(), res));
+    for (setup, sketches, op, label) in &st.cases {
+        let mut proj = make_single_setup_project(
+            label,
+            model_ref,
+            setup.clone(),
+            sketches.clone(),
+            vec![st.tool.clone()],
+            vec![op.clone()],
+        );
+        let mut cache = ToolpathCache::new(8);
+        let out = world.driver.generate_project(DriverGenerateRequest {
+            project: &mut proj,
+            cad_doc: &st.doc,
+            cad_revision: 1,
+            cache: &mut cache,
+            model_bytes: model_ref,
+            setup_filter: None,
+            op_filter: None,
+        })?;
+        st.results
+            .push((label.clone(), out.errors.into_iter().next().map(|(_, m)| m)));
     }
+    world.mark_driver_exercised();
+    world.rotary_keepout_mig.chuck_guard_cases = Some(st);
     Ok(())
 }
 
@@ -2594,10 +2659,9 @@ fn then_chuck_intruding_rejected(world: &mut BddWorld) -> Result<(), StepError> 
             st.results.len()
         )));
     }
-    for (label, res) in &st.results {
-        match res {
-            Err(CamError::InvalidRotarySetup { reason, .. })
-                if reason.contains("chuck keep-out") => {}
+    for (label, err_msg) in &st.results {
+        match err_msg.as_deref() {
+            Some(reason) if reason.contains("chuck keep-out") => {}
             other => {
                 return Err(StepError::Assertion(format!(
                     "{label}: expected InvalidRotarySetup mentioning chuck keep-out, got {other:?}"
@@ -2611,7 +2675,6 @@ fn then_chuck_intruding_rejected(world: &mut BddWorld) -> Result<(), StepError> 
 // ── Scenario R8: WrapCylinder > 360° overlap warning ─────────────────────────────────────────────
 
 fn given_wrap_over_360_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_wrap_over_360_setup")?;
     let stl = sample_rotary_shaft_stl_bytes();
     let cad_doc = load_mesh_cad_document("rotary_shaft.stl", &stl, &MeshImportOptions::default())
         .map_err(|e| StepError::Execution(format!("load rotary shaft: {e}")))?;
@@ -2624,6 +2687,11 @@ fn given_wrap_over_360_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let cut_depth = world.rng.f64_step("cut_depth_mm", 1.2, 2.0, 0.2);
 
     let mut project = ProjectDocument::new("Over 360 Wrap");
+    let sha = compute_sha256_hex(&stl);
+    project
+        .models
+        .push(ModelEntry::new("model_1", "rotary_shaft.stl", &sha));
+    world.set_primary_model_bytes("rotary_shaft.stl", stl);
     project.tools.push(flat_6mm.clone());
     let setup = &mut project.setups[0];
     setup.id = "setup_wrap_360".to_string();
@@ -2697,7 +2765,6 @@ fn then_wrap_over_360_warns(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Scenario R9: Rotary finishing with cusp-height control quality oracle ────────────────────────
 
 fn given_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_rotary_cusp_finishing")?;
     let ball_6 = find_starter_ball(6.0)?;
     let cusp = world.rng.f64_step("cusp_height_mm", 0.014, 0.018, 0.002);
     let gouge_tol = world
@@ -2791,8 +2858,12 @@ fn given_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(), StepError> {
 
     world.rotary_keepout_mig.rotary_cusp_quality = Some(RotaryCuspQualityState {
         doc_4ax,
+        stl_4ax,
         doc_2lin,
+        stl_2lin,
         tool: ball_6,
+        setup_4ax_cfg: setup_4ax,
+        setup_2lin_cfg: setup_2lin,
         resolved_4ax,
         resolved_2lin,
         op_4ax,
@@ -2802,6 +2873,33 @@ fn given_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(), StepError> {
         metrics_2lin: None,
     });
     Ok(())
+}
+
+fn driver_sim_to_rotary_zone_metrics(
+    sim: &DriverSimResult,
+    u_filter: impl Fn(f64) -> bool,
+) -> Result<RotaryZoneQualityMetrics, StepError> {
+    if let Some(full) = sim.full_result.as_ref() {
+        return measure_cylindrical_zone(full, u_filter);
+    }
+    let zm = sim.rotary_zone_metrics.as_ref().ok_or_else(|| {
+        StepError::Assertion("missing rotary_zone_metrics from CLI simulation".to_string())
+    })?;
+    let critical_summary = sim
+        .diagnostics
+        .iter()
+        .map(|d| format!("{:?}/{:?}: {}", d.severity, d.kind, d.message))
+        .collect::<Vec<_>>()
+        .join("; ");
+    Ok(RotaryZoneQualityMetrics {
+        critical_count: sim.critical_error_count,
+        critical_summary,
+        sample_count: zm.sample_count,
+        rms_mm: zm.rms_mm,
+        signed_bias_mm: zm.signed_bias_mm,
+        max_gouge_mm: zm.max_gouge_mm,
+        in_tol_pct: zm.in_tol_pct,
+    })
 }
 
 fn measure_cylindrical_zone(
@@ -2858,10 +2956,10 @@ fn measure_cylindrical_zone(
 }
 
 fn when_gen_sim_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
+    let mut st = world
         .rotary_keepout_mig
         .rotary_cusp_quality
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("rotary_cusp_quality".to_string()))?;
 
     let verify_cfg = SimVerificationConfig {
@@ -2869,69 +2967,95 @@ fn when_gen_sim_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(), StepEr
         ..SimVerificationConfig::default()
     };
 
-    let tp_4ax = gen_single_op(
+    let model_4ax = Some(("helical_flute.stl", st.stl_4ax.as_slice()));
+    let mut proj_4ax = make_single_setup_project(
+        "4Ax Cusp Finish",
+        model_4ax,
+        st.setup_4ax_cfg.clone(),
+        Vec::new(),
+        vec![st.tool.clone()],
+        vec![st.op_4ax.clone()],
+    );
+    let mut cache_4ax = ToolpathCache::new(8);
+    if world.driver_kind == crate::driver::DriverKind::InProcess {
+        let out = world.driver.generate_project(DriverGenerateRequest {
+            project: &mut proj_4ax,
+            cad_doc: &st.doc_4ax,
+            cad_revision: 1,
+            cache: &mut cache_4ax,
+            model_bytes: model_4ax,
+            setup_filter: None,
+            op_filter: None,
+        })?;
+        if !out.is_ok() {
+            return Err(StepError::Execution(format!(
+                "gen 4ax cusp failed: {:?}",
+                out.errors
+            )));
+        }
+    }
+    let mut req_4ax = DriverSimSetupRequest::new(
+        &proj_4ax,
+        0,
         &st.doc_4ax,
-        &[],
-        &st.resolved_4ax,
-        &st.op_4ax,
-        &st.tool,
-        None,
-        true,
-    )
-    .map_err(|e| StepError::Execution(format!("gen 4ax cusp: {e}")))?;
-    let ops_4ax = [SimOperationInput {
-        op_id: &st.op_4ax.id,
-        op_name: &st.op_4ax.name,
-        tool: &st.tool,
-        fallback_spindle_rpm: 12_000.0,
-        intentional_edge_break_mm: 0.0,
-        toolpath: &tp_4ax,
-    }];
-    let sim_4ax = run_setup_simulation(&SetupSimulationInput {
-        operations: &ops_4ax,
-        resolution: SimResolution::Fine,
-        kinematics: MachineKinematicsConfig::default(),
-        verify_config: verify_cfg,
-        engine: SimEngineKind::Heightmap,
-        backend_choice: SimComputeBackendChoice::Cpu,
-        ..SetupSimulationInput::new(&st.doc_4ax, &st.resolved_4ax, &[])
-    })
-    .map_err(|e| StepError::Execution(format!("sim 4ax cusp: {e}")))?;
-    st.metrics_4ax = Some(measure_cylindrical_zone(&sim_4ax, |u| {
+        1,
+        &cache_4ax,
+        model_4ax,
+        SimResolution::Fine,
+        SimEngineKind::Heightmap,
+        verify_cfg,
+    );
+    req_4ax.rotary_u_zones = vec![(-27.5, 27.5)];
+    let sim_4ax = world.driver.simulate_setup(req_4ax)?;
+    st.metrics_4ax = Some(driver_sim_to_rotary_zone_metrics(&sim_4ax, |u| {
         (-27.5..=27.5).contains(&u)
     })?);
 
-    let tp_2lin = gen_single_op(
+    let model_2lin = Some(("rotary_shaft.stl", st.stl_2lin.as_slice()));
+    let mut proj_2lin = make_single_setup_project(
+        "2Lin Cusp Finish",
+        model_2lin,
+        st.setup_2lin_cfg.clone(),
+        Vec::new(),
+        vec![st.tool.clone()],
+        vec![st.op_2lin.clone()],
+    );
+    let mut cache_2lin = ToolpathCache::new(8);
+    if world.driver_kind == crate::driver::DriverKind::InProcess {
+        let out = world.driver.generate_project(DriverGenerateRequest {
+            project: &mut proj_2lin,
+            cad_doc: &st.doc_2lin,
+            cad_revision: 1,
+            cache: &mut cache_2lin,
+            model_bytes: model_2lin,
+            setup_filter: None,
+            op_filter: None,
+        })?;
+        if !out.is_ok() {
+            return Err(StepError::Execution(format!(
+                "gen 2lin cusp failed: {:?}",
+                out.errors
+            )));
+        }
+    }
+    let mut req_2lin = DriverSimSetupRequest::new(
+        &proj_2lin,
+        0,
         &st.doc_2lin,
-        &[],
-        &st.resolved_2lin,
-        &st.op_2lin,
-        &st.tool,
-        None,
-        true,
-    )
-    .map_err(|e| StepError::Execution(format!("gen 2lin cusp: {e}")))?;
-    let ops_2lin = [SimOperationInput {
-        op_id: &st.op_2lin.id,
-        op_name: &st.op_2lin.name,
-        tool: &st.tool,
-        fallback_spindle_rpm: 12_000.0,
-        intentional_edge_break_mm: 0.0,
-        toolpath: &tp_2lin,
-    }];
-    let sim_2lin = run_setup_simulation(&SetupSimulationInput {
-        operations: &ops_2lin,
-        resolution: SimResolution::Fine,
-        kinematics: MachineKinematicsConfig::default(),
-        verify_config: verify_cfg,
-        engine: SimEngineKind::Heightmap,
-        backend_choice: SimComputeBackendChoice::Cpu,
-        ..SetupSimulationInput::new(&st.doc_2lin, &st.resolved_2lin, &[])
-    })
-    .map_err(|e| StepError::Execution(format!("sim 2lin cusp: {e}")))?;
-    st.metrics_2lin = Some(measure_cylindrical_zone(&sim_2lin, |u| {
+        1,
+        &cache_2lin,
+        model_2lin,
+        SimResolution::Fine,
+        SimEngineKind::Heightmap,
+        verify_cfg,
+    );
+    req_2lin.rotary_u_zones = vec![(0.0, 5.0), (14.0, 26.0)];
+    let sim_2lin = world.driver.simulate_setup(req_2lin)?;
+    world.mark_driver_exercised();
+    st.metrics_2lin = Some(driver_sim_to_rotary_zone_metrics(&sim_2lin, |u| {
         (0.0..=5.0).contains(&u) || (14.0..=26.0).contains(&u)
     })?);
+    world.rotary_keepout_mig.rotary_cusp_quality = Some(st);
     Ok(())
 }
 
@@ -2972,7 +3096,6 @@ fn then_rotary_cusp_finishing_ok(world: &mut BddWorld) -> Result<(), StepError> 
 // ── Scenario R10: Rotary stock simulation per-op metrology & monotonic tolerance sweep ───────────
 
 fn given_rotary_metrology_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_rotary_metrology_setup")?;
     let stl = sample_rotary_shaft_stl_bytes();
     let doc = load_mesh_cad_document("rotary_shaft.stl", &stl, &MeshImportOptions::default())
         .map_err(|e| StepError::Execution(format!("load rotary shaft: {e}")))?;
@@ -3020,7 +3143,9 @@ fn given_rotary_metrology_setup(world: &mut BddWorld) -> Result<(), StepError> {
 
     world.rotary_keepout_mig.rotary_metrology = Some(RotaryMetrologyState {
         doc,
+        stl_bytes: stl,
         tool: flat_6mm,
+        setup_cfg: setup,
         resolved,
         toolpath: tp,
         op_name: "Rotary Rough".to_string(),
@@ -3034,34 +3159,78 @@ fn given_rotary_metrology_setup(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn when_run_rotary_metrology_sweep(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
+    let mut st = world
         .rotary_keepout_mig
         .rotary_metrology
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("rotary_metrology".to_string()))?;
 
-    let ops = [SimOperationInput {
-        op_id: "op_turn",
-        op_name: &st.op_name,
-        tool: &st.tool,
-        fallback_spindle_rpm: 10_000.0,
-        intentional_edge_break_mm: 0.0,
-        toolpath: &st.toolpath,
-    }];
-    let sim = run_setup_simulation(&SetupSimulationInput {
-        operations: &ops,
-        resolution: SimResolution::Standard,
-        kinematics: MachineKinematicsConfig::default(),
-        verify_config: SimVerificationConfig::default(),
-        engine: SimEngineKind::TriDexel,
-        backend_choice: SimComputeBackendChoice::Cpu,
-        ..SetupSimulationInput::new(&st.doc, &st.resolved, &[])
-    })
-    .map_err(|e| StepError::Execution(format!("volumetric rotary sim: {e}")))?;
+    let model_ref = Some(("rotary_shaft.stl", st.stl_bytes.as_slice()));
+    let mut op_turn = Operation::new("op_turn", &st.op_name, OperationKind::Rotary2Linear);
+    op_turn.tool_id = Some(st.tool.id.clone());
+    op_turn.feed_overrides.spindle_rpm = Some(10_000.0);
+    let proj = make_single_setup_project(
+        "Rotary Metrology",
+        model_ref,
+        st.setup_cfg.clone(),
+        Vec::new(),
+        vec![st.tool.clone()],
+        vec![op_turn],
+    );
+    let empty_cache = ToolpathCache::new(4);
+    let cl_override = vec![("op_turn".to_string(), st.toolpath.clone())];
 
+    let mut req_base = DriverSimSetupRequest::new(
+        &proj,
+        0,
+        &st.doc,
+        1,
+        &empty_cache,
+        model_ref,
+        SimResolution::Standard,
+        SimEngineKind::TriDexel,
+        SimVerificationConfig::default(),
+    );
+    req_base.cl_override = Some(&cl_override);
+    let sim = world.driver.simulate_setup(req_base)?;
     st.report = sim.error_report.clone();
-    st.tight_report = sim.compute_error_report_at_tolerance(st.tight_tol_mm);
-    st.loose_report = sim.compute_error_report_at_tolerance(st.loose_tol_mm);
+
+    if let Some(full) = sim.full_result.as_ref() {
+        st.tight_report = full.compute_error_report_at_tolerance(st.tight_tol_mm);
+        st.loose_report = full.compute_error_report_at_tolerance(st.loose_tol_mm);
+    } else {
+        let mut req_tight = DriverSimSetupRequest::new(
+            &proj,
+            0,
+            &st.doc,
+            1,
+            &empty_cache,
+            model_ref,
+            SimResolution::Standard,
+            SimEngineKind::TriDexel,
+            SimVerificationConfig::default(),
+        );
+        req_tight.tolerance_mm = Some(st.tight_tol_mm);
+        req_tight.cl_override = Some(&cl_override);
+        st.tight_report = world.driver.simulate_setup(req_tight)?.error_report;
+
+        let mut req_loose = DriverSimSetupRequest::new(
+            &proj,
+            0,
+            &st.doc,
+            1,
+            &empty_cache,
+            model_ref,
+            SimResolution::Standard,
+            SimEngineKind::TriDexel,
+            SimVerificationConfig::default(),
+        );
+        req_loose.tolerance_mm = Some(st.loose_tol_mm);
+        req_loose.cl_override = Some(&cl_override);
+        st.loose_report = world.driver.simulate_setup(req_loose)?.error_report;
+    }
+    world.mark_driver_exercised();
+    world.rotary_keepout_mig.rotary_metrology = Some(st);
     Ok(())
 }
 
@@ -3106,7 +3275,6 @@ fn then_rotary_metrology_ok(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Scenario K1: Automatic rapid fixture avoidance off vs on ─────────────────────────────────────
 
 fn given_drill_holes_with_bridge_clamp(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_drill_holes_with_bridge_clamp")?;
     let lx = world.rng.f64_step("plate_x_mm", 90.0, 110.0, 5.0);
     let ly = world.rng.f64_step("plate_y_mm", 70.0, 90.0, 5.0);
     let lz = world.rng.f64_step("plate_z_mm", 14.0, 18.0, 2.0);
@@ -3140,6 +3308,10 @@ fn given_drill_holes_with_bridge_clamp(world: &mut BddWorld) -> Result<(), StepE
     let stud_h = world.rng.f64_step("stud_height_mm", 8.0, 12.0, 1.0);
 
     let mut project = ProjectDocument::new("Rapid Fixture Avoidance");
+    let sha = compute_sha256_hex(step.as_bytes());
+    project
+        .models
+        .push(ModelEntry::new("model_1", "rapid_avoid_plate.step", &sha));
     project.tools.push(drill.clone());
     let setup = &mut project.setups[0];
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
@@ -3248,6 +3420,7 @@ fn given_drill_holes_with_bridge_clamp(world: &mut BddWorld) -> Result<(), StepE
     world.rotary_keepout_mig.rapid_avoid = Some(RapidAvoidState {
         project,
         cad_doc,
+        step_bytes: step.into_bytes(),
         clamp_id,
         lifts_off: 0,
         lifts_on: 0,
@@ -3258,18 +3431,26 @@ fn given_drill_holes_with_bridge_clamp(world: &mut BddWorld) -> Result<(), StepE
 }
 
 fn when_gen_sim_rapid_avoid_off_vs_on(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
+    let mut st = world
         .rotary_keepout_mig
         .rapid_avoid
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?;
 
-    let kin = resolve_kinematics_for_key(&st.project.setups[0].post_profile, None);
+    let model_ref = Some(("rapid_avoid_plate.step", st.step_bytes.as_slice()));
 
     // 1. Disabled
     st.project.setups[0].auto_avoid_fixtures_on_rapids = false;
     let mut cache_off = ToolpathCache::new(16);
-    let batch_off = generate_project_blocking(&mut st.project, &st.cad_doc, &mut cache_off, 1);
+    let batch_off = world.driver.generate_project(DriverGenerateRequest {
+        project: &mut st.project,
+        cad_doc: &st.cad_doc,
+        cad_revision: 1,
+        cache: &mut cache_off,
+        model_bytes: model_ref,
+        setup_filter: None,
+        op_filter: None,
+    })?;
     if !batch_off.is_ok() {
         return Err(StepError::Execution(format!(
             "auto_avoid=false gen failed: {:?}",
@@ -3281,13 +3462,17 @@ fn when_gen_sim_rapid_avoid_off_vs_on(world: &mut BddWorld) -> Result<(), StepEr
         .iter()
         .map(|(_, _, tp)| tp.rapid_lifts_inserted)
         .sum();
-    let mut req_off = SetupSimRequest::new(&st.project, 0, &st.cad_doc, 1, &cache_off);
-    req_off.kinematics = kin;
-    req_off.resolution = SimResolution::Standard;
-    req_off.engine = SimEngineKind::Heightmap;
-    req_off.backend_choice = SimComputeBackendChoice::Cpu;
-    let sim_off = simulate_project_setup(&req_off)
-        .map_err(|e| StepError::Execution(format!("sim auto_avoid=false: {e}")))?;
+    let sim_off = world.driver.simulate_setup(DriverSimSetupRequest::new(
+        &st.project,
+        0,
+        &st.cad_doc,
+        1,
+        &cache_off,
+        model_ref,
+        SimResolution::Standard,
+        SimEngineKind::Heightmap,
+        SimVerificationConfig::default(),
+    ))?;
     st.collision_off = sim_off.diagnostics.iter().any(|d| {
         d.kind == SimIssueKind::FixtureCollision && d.fixture_id.as_deref() == Some(&st.clamp_id)
     });
@@ -3295,7 +3480,15 @@ fn when_gen_sim_rapid_avoid_off_vs_on(world: &mut BddWorld) -> Result<(), StepEr
     // 2. Enabled
     st.project.setups[0].auto_avoid_fixtures_on_rapids = true;
     let mut cache_on = ToolpathCache::new(16);
-    let batch_on = generate_project_blocking(&mut st.project, &st.cad_doc, &mut cache_on, 1);
+    let batch_on = world.driver.generate_project(DriverGenerateRequest {
+        project: &mut st.project,
+        cad_doc: &st.cad_doc,
+        cad_revision: 1,
+        cache: &mut cache_on,
+        model_bytes: model_ref,
+        setup_filter: None,
+        op_filter: None,
+    })?;
     if !batch_on.is_ok() {
         return Err(StepError::Execution(format!(
             "auto_avoid=true gen failed: {:?}",
@@ -3307,17 +3500,23 @@ fn when_gen_sim_rapid_avoid_off_vs_on(world: &mut BddWorld) -> Result<(), StepEr
         .iter()
         .map(|(_, _, tp)| tp.rapid_lifts_inserted)
         .sum();
-    let mut req_on = SetupSimRequest::new(&st.project, 0, &st.cad_doc, 1, &cache_on);
-    req_on.kinematics = kin;
-    req_on.resolution = SimResolution::Standard;
-    req_on.engine = SimEngineKind::Heightmap;
-    req_on.backend_choice = SimComputeBackendChoice::Cpu;
-    let sim_on = simulate_project_setup(&req_on)
-        .map_err(|e| StepError::Execution(format!("sim auto_avoid=true: {e}")))?;
+    let sim_on = world.driver.simulate_setup(DriverSimSetupRequest::new(
+        &st.project,
+        0,
+        &st.cad_doc,
+        1,
+        &cache_on,
+        model_ref,
+        SimResolution::Standard,
+        SimEngineKind::Heightmap,
+        SimVerificationConfig::default(),
+    ))?;
+    world.mark_driver_exercised();
     st.collision_on = sim_on
         .diagnostics
         .iter()
         .any(|d| d.kind == SimIssueKind::FixtureCollision);
+    world.rotary_keepout_mig.rapid_avoid = Some(st);
     Ok(())
 }
 
@@ -3358,7 +3557,6 @@ fn then_rapid_avoid_off_vs_on_ok(world: &mut BddWorld) -> Result<(), StepError> 
 // ── Scenario K2: Avoid All Setup Fixtures trims 2.5D & 3D while ignoring spoilboard ──────────────
 
 fn given_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_fixture_trimmed_25d_and_3d")?;
     let radial_clr = world
         .rng
         .f64_step("avoid_radial_clearance_mm", 0.8, 1.4, 0.2);
@@ -3370,6 +3568,10 @@ fn given_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(), StepErro
     let tool_25d = make_flat_tool("flat_6", 1, 6.0, 20.0, 40.0);
     project_25d.tools.push(tool_25d.clone());
     let box_bytes = box_stl_bytes(-40.0, -30.0, -20.0, 40.0, 30.0, -1.0);
+    let sha_25d = compute_sha256_hex(&box_bytes);
+    project_25d
+        .models
+        .push(ModelEntry::new("model_1", "block.stl", &sha_25d));
     let cad_25d = load_mesh_cad_document("block.stl", &box_bytes, &MeshImportOptions::default())
         .map_err(|e| StepError::Execution(format!("load 2.5D block STL: {e}")))?;
 
@@ -3445,6 +3647,10 @@ fn given_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(), StepErro
     .map_err(|e| StepError::Execution(format!("load dome STL: {e}")))?;
 
     let mut project_3d = ProjectDocument::new("Fixture Trimmed 3D");
+    let sha_3d = compute_sha256_hex(&dome_stl);
+    project_3d
+        .models
+        .push(ModelEntry::new("model_1", "sculpted_dome.stl", &sha_3d));
     let rough_tool = make_flat_tool("flat_6", 1, 6.0, 26.0, 48.0);
     let fin_tool = make_ball_tool("ball_6", 2, 6.0, 26.0, 48.0);
     project_3d.tools = vec![rough_tool.clone(), fin_tool.clone()];
@@ -3526,26 +3732,29 @@ fn given_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(), StepErro
     world.rotary_keepout_mig.fixture_trim_25d_3d = Some(FixtureTrim25d3dState {
         project_25d,
         cad_25d,
+        bytes_25d: box_bytes,
         project_3d,
         cad_3d,
+        bytes_3d: dome_stl,
         checks: Vec::new(),
     });
     Ok(())
 }
 
 fn when_gen_sim_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
+    let mut st = world
         .rotary_keepout_mig
         .fixture_trim_25d_3d
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("fixture_trim_25d_3d".to_string()))?;
     st.checks.clear();
 
-    for (label, proj, cad, min_removed, check_target_gouges) in [
+    for (label, proj, cad, model_ref, min_removed, check_target_gouges) in [
         (
             "2.5D Facing+Pocket",
             &mut st.project_25d,
             &st.cad_25d,
+            Some(("block.stl", st.bytes_25d.as_slice())),
             5_000.0,
             false,
         ),
@@ -3553,27 +3762,41 @@ fn when_gen_sim_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(), S
             "3D Adaptive+Parallel",
             &mut st.project_3d,
             &st.cad_3d,
+            Some(("sculpted_dome.stl", st.bytes_3d.as_slice())),
             20_000.0,
             true,
         ),
     ] {
         let mut cache = ToolpathCache::new(16);
-        let rep = generate_project_blocking(proj, cad, &mut cache, 1);
-        if !rep.is_ok() {
-            return Err(StepError::Execution(format!(
-                "{label} generation errors: {:?}",
-                rep.errors
-            )));
+        if world.driver_kind == crate::driver::DriverKind::InProcess {
+            let rep = world.driver.generate_project(DriverGenerateRequest {
+                project: proj,
+                cad_doc: cad,
+                cad_revision: 1,
+                cache: &mut cache,
+                model_bytes: model_ref,
+                setup_filter: None,
+                op_filter: None,
+            })?;
+            if !rep.is_ok() {
+                return Err(StepError::Execution(format!(
+                    "{label} generation errors: {:?}",
+                    rep.errors
+                )));
+            }
         }
-        let kin = resolve_kinematics_for_key(&proj.setups[0].post_profile, None);
         for engine in [SimEngineKind::Heightmap, SimEngineKind::TriDexel] {
-            let mut req = SetupSimRequest::new(proj, 0, cad, 1, &cache);
-            req.kinematics = kin;
-            req.resolution = SimResolution::Standard;
-            req.engine = engine;
-            req.backend_choice = SimComputeBackendChoice::Cpu;
-            let sim = simulate_project_setup(&req)
-                .map_err(|e| StepError::Execution(format!("sim {label} ({engine:?}): {e}")))?;
+            let sim = world.driver.simulate_setup(DriverSimSetupRequest::new(
+                proj,
+                0,
+                cad,
+                1,
+                &cache,
+                model_ref,
+                SimResolution::Standard,
+                engine,
+                SimVerificationConfig::default(),
+            ))?;
             let fixture_collisions = sim
                 .diagnostics
                 .iter()
@@ -3600,6 +3823,8 @@ fn when_gen_sim_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(), S
             });
         }
     }
+    world.mark_driver_exercised();
+    world.rotary_keepout_mig.fixture_trim_25d_3d = Some(st);
     Ok(())
 }
 
@@ -3647,7 +3872,6 @@ fn then_fixture_trimmed_25d_and_3d_ok(world: &mut BddWorld) -> Result<(), StepEr
 // ── Scenario K3: Multi-op sketch keep-out (Contour, VCarve, Drill, Deburr3D, Waterline3D) ────────
 
 fn given_multi_op_keepout_scenarios(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_multi_op_keepout_scenarios")?;
     let radial_clr = world.rng.f64_step("radial_clearance_mm", 1.0, 1.6, 0.2);
     let contour_depth = world.rng.f64_step("contour_depth_mm", 3.0, 5.0, 0.5);
     let vcarve_flat_depth = world.rng.f64_step("vcarve_flat_depth_mm", 1.8, 2.4, 0.2);
@@ -3676,10 +3900,10 @@ fn given_multi_op_keepout_scenarios(world: &mut BddWorld) -> Result<(), StepErro
 }
 
 fn when_gen_multi_op_keepout(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
+    let mut st = world
         .rotary_keepout_mig
         .multi_op_keepout
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("multi_op_keepout".to_string()))?;
 
     // 1. Contour2D + VCarve (single-stage + two-stage flat clearing)
@@ -3704,6 +3928,7 @@ fn when_gen_multi_op_keepout(world: &mut BddWorld) -> Result<(), StepError> {
 
     let flat6 = make_flat_tool("flat_6", 1, 6.0, 18.0, 30.0);
     let mut op_cnt = Operation::new("op_cnt", "Contour Keepout", OperationKind::Contour2D);
+    op_cnt.tool_id = Some(flat6.id.clone());
     op_cnt
         .selections
         .push(GeometrySelectionItem::SketchLayerAll {
@@ -3725,21 +3950,38 @@ fn when_gen_multi_op_keepout(world: &mut BddWorld) -> Result<(), StepError> {
             side_flip: false,
         });
     op_cnt.avoid.radial_clearance = ParamLength::from_mm(st.radial_clearance_mm);
-    let tp_cnt = gen_single_op(
-        &cad_empty,
-        &sketches_cnt,
-        &rs_cnt,
-        &op_cnt,
-        &flat6,
+    let mut proj_cnt = make_single_setup_project(
+        "Contour Keepout",
         None,
-        true,
-    )
-    .map_err(|e| StepError::Execution(format!("gen contour keepout: {e}")))?;
+        setup_2d.clone(),
+        sketches_cnt,
+        vec![flat6.clone()],
+        vec![op_cnt],
+    );
+    let mut cache_cnt = ToolpathCache::new(8);
+    let out_cnt = world.driver.generate_project(DriverGenerateRequest {
+        project: &mut proj_cnt,
+        cad_doc: &cad_empty,
+        cad_revision: 1,
+        cache: &mut cache_cnt,
+        model_bytes: None,
+        setup_filter: None,
+        op_filter: None,
+    })?;
+    if !out_cnt.is_ok() {
+        return Err(StepError::Execution(format!(
+            "gen contour keepout: {:?}",
+            out_cnt.errors
+        )));
+    }
+    let (_, tp_cnt) = cache_cnt
+        .get_for_operation(&proj_cnt, 0, 0, 1)
+        .ok_or_else(|| StepError::MissingState("tp_cnt".to_string()))?;
     let ox = rs_cnt.frame.origin_mm.x;
     let oy = rs_cnt.frame.origin_mm.y;
     st.contour_rect_wcs = [30.0 - ox, -12.0 - oy, 50.0 - ox, 12.0 - oy];
     st.contour_min_clr_mm = 3.0 + st.radial_clearance_mm - 0.15;
-    st.contour_tp = Some(tp_cnt);
+    st.contour_tp = Some((*tp_cnt).clone());
 
     // VCarve
     let sk_v = make_rect_sketch("sk_vstrip", "V-Strip", "s1", -40.0, -4.0, 80.0, 8.0);
@@ -3750,6 +3992,7 @@ fn when_gen_multi_op_keepout(world: &mut BddWorld) -> Result<(), StepError> {
         .map_err(|e| StepError::Execution(format!("resolve vcarve keepout setup: {e}")))?;
     let vbit = make_vbit_tool("v90", 2, 12.0, 90.0);
     let mut op_vc = Operation::new("op_vc", "VCarve Keepout", OperationKind::VCarve);
+    op_vc.tool_id = Some(vbit.id.clone());
     op_vc
         .selections
         .push(GeometrySelectionItem::SketchLayerAll {
@@ -3771,32 +4014,52 @@ fn when_gen_multi_op_keepout(world: &mut BddWorld) -> Result<(), StepError> {
             side_flip: false,
         });
     op_vc.avoid.radial_clearance = ParamLength::from_mm(st.radial_clearance_mm);
-    let tp_vc = gen_single_op(&cad_empty, &v_sketches, &rs_vc, &op_vc, &vbit, None, true)
-        .map_err(|e| StepError::Execution(format!("gen vcarve keepout: {e}")))?;
 
     let mut op_vc_flat = op_vc.clone();
     op_vc_flat.id = "op_vc_flat".to_string();
+    op_vc_flat.name = "VCarve Flat Keepout".to_string();
     op_vc_flat.strategy = Some(StrategyParams::VCarve(VCarveParams {
         flat_depth: Some(ParamLength::from_mm(st.vcarve_flat_depth_mm)),
+        clearing_tool_id: Some(flat6.id.clone()),
         ..Default::default()
     }));
-    let tp_vc_flat = gen_single_op(
-        &cad_empty,
-        &v_sketches,
-        &rs_vc,
-        &op_vc_flat,
-        &vbit,
-        Some(&flat6),
-        true,
-    )
-    .map_err(|e| StepError::Execution(format!("gen vcarve flat keepout: {e}")))?;
+    let mut proj_vc = make_single_setup_project(
+        "VCarve Keepout",
+        None,
+        setup_2d,
+        v_sketches,
+        vec![vbit, flat6],
+        vec![op_vc, op_vc_flat],
+    );
+    let mut cache_vc = ToolpathCache::new(8);
+    let out_vc = world.driver.generate_project(DriverGenerateRequest {
+        project: &mut proj_vc,
+        cad_doc: &cad_empty,
+        cad_revision: 1,
+        cache: &mut cache_vc,
+        model_bytes: None,
+        setup_filter: None,
+        op_filter: None,
+    })?;
+    if !out_vc.is_ok() {
+        return Err(StepError::Execution(format!(
+            "gen vcarve keepout: {:?}",
+            out_vc.errors
+        )));
+    }
+    let (_, tp_vc) = cache_vc
+        .get_for_operation(&proj_vc, 0, 0, 1)
+        .ok_or_else(|| StepError::MissingState("tp_vc".to_string()))?;
+    let (_, tp_vc_flat) = cache_vc
+        .get_for_operation(&proj_vc, 0, 1, 1)
+        .ok_or_else(|| StepError::MissingState("tp_vc_flat".to_string()))?;
     let ox_vc = rs_vc.frame.origin_mm.x;
     let oy_vc = rs_vc.frame.origin_mm.y;
     st.vcarve_rect_wcs = [-5.0 - ox_vc, -10.0 - oy_vc, 5.0 - ox_vc, 10.0 - oy_vc];
     st.vcarve_min_clr_mm = 6.0 + st.radial_clearance_mm - 0.15;
     st.vcarve_flat_min_clr_mm = 3.0 + st.radial_clearance_mm - 0.15;
-    st.vcarve_tp = Some(tp_vc);
-    st.vcarve_flat_tp = Some(tp_vc_flat);
+    st.vcarve_tp = Some((*tp_vc).clone());
+    st.vcarve_flat_tp = Some((*tp_vc_flat).clone());
 
     // 2. DrillBore + Deburr3D on bracket STEP
     let step = sample_multi_feature_bracket_step(false)
@@ -3855,12 +4118,10 @@ fn when_gen_multi_op_keepout(world: &mut BddWorld) -> Result<(), StepError> {
         14.0,
     );
     let br_sketches = vec![sk_hole_avoid];
-    let rs_br = setup_br
-        .resolve_with_sketches(&doc_br, &br_sketches, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve bracket with sketch: {e}")))?;
 
     let drill6 = make_drill_tool("d6", 3, 6.0);
     let mut op_drill = Operation::new("op_drill", "Drill 4 Holes", OperationKind::DrillBore);
+    op_drill.tool_id = Some(drill6.id.clone());
     op_drill.selections = hole_items;
     op_drill.strategy = Some(StrategyParams::DrillBore(DrillBoreParams {
         mode: HoleMachiningMode::Drill,
@@ -3875,21 +4136,10 @@ fn when_gen_multi_op_keepout(world: &mut BddWorld) -> Result<(), StepError> {
             reverse: false,
             side_flip: false,
         });
-    st.drill_tp = Some(
-        gen_single_op(
-            &doc_br,
-            &br_sketches,
-            &rs_br,
-            &op_drill,
-            &drill6,
-            None,
-            true,
-        )
-        .map_err(|e| StepError::Execution(format!("gen drill keepout: {e}")))?,
-    );
 
     let chamf6 = make_vbit_tool("ch6", 4, 6.0, 90.0);
     let mut op_deb = Operation::new("op_deb", "Deburr Keepout", OperationKind::Deburr3D);
+    op_deb.tool_id = Some(chamf6.id.clone());
     op_deb.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
     op_deb.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
     op_deb.strategy = Some(StrategyParams::Deburr3D(Deburr3DParams::default()));
@@ -3903,10 +4153,40 @@ fn when_gen_multi_op_keepout(world: &mut BddWorld) -> Result<(), StepError> {
             side_flip: false,
         });
     op_deb.avoid.radial_clearance = ParamLength::from_mm(st.radial_clearance_mm);
-    st.deburr_tp = Some(
-        gen_single_op(&doc_br, &br_sketches, &rs_br, &op_deb, &chamf6, None, true)
-            .map_err(|e| StepError::Execution(format!("gen deburr keepout: {e}")))?,
+
+    let br_ref = Some(("bracket.step", step.as_bytes()));
+    let mut proj_br = make_single_setup_project(
+        "Bracket Keepout",
+        br_ref,
+        setup_br,
+        br_sketches,
+        vec![drill6, chamf6],
+        vec![op_drill, op_deb],
     );
+    let mut cache_br = ToolpathCache::new(8);
+    let out_br = world.driver.generate_project(DriverGenerateRequest {
+        project: &mut proj_br,
+        cad_doc: &doc_br,
+        cad_revision: 1,
+        cache: &mut cache_br,
+        model_bytes: br_ref,
+        setup_filter: None,
+        op_filter: None,
+    })?;
+    if !out_br.is_ok() {
+        return Err(StepError::Execution(format!(
+            "gen bracket keepout: {:?}",
+            out_br.errors
+        )));
+    }
+    let (_, tp_drill) = cache_br
+        .get_for_operation(&proj_br, 0, 0, 1)
+        .ok_or_else(|| StepError::MissingState("tp_drill".to_string()))?;
+    let (_, tp_deb) = cache_br
+        .get_for_operation(&proj_br, 0, 1, 1)
+        .ok_or_else(|| StepError::MissingState("tp_deb".to_string()))?;
+    st.drill_tp = Some((*tp_drill).clone());
+    st.deburr_tp = Some((*tp_deb).clone());
     st.deburr_rect_wcs = [
         first_hole_xy.x - 7.0,
         first_hole_xy.y - 7.0,
@@ -3929,11 +4209,9 @@ fn when_gen_multi_op_keepout(world: &mut BddWorld) -> Result<(), StepError> {
     };
     let sk_half = make_rect_sketch("sk_right", "Right Half Avoid", "s1", 45.0, -5.0, 35.0, 80.0);
     let dome_sketches = vec![sk_half];
-    let rs_dome = setup_dome
-        .resolve_with_sketches(&doc_dome, &dome_sketches, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve dome setup: {e}")))?;
     let ball6 = make_ball_tool("ball_6", 1, 6.0, 24.0, 40.0);
     let mut op_wl = Operation::new("op_wl", "Waterline Keepout", OperationKind::Waterline3D);
+    op_wl.tool_id = Some(ball6.id.clone());
     op_wl.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
     op_wl.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 12.0);
     op_wl.passes.max_stepdown = ParamLength::from_mm(4.0);
@@ -3947,19 +4225,38 @@ fn when_gen_multi_op_keepout(world: &mut BddWorld) -> Result<(), StepError> {
             reverse: false,
             side_flip: false,
         });
-    st.waterline_tp = Some(
-        gen_single_op(
-            &doc_dome,
-            &dome_sketches,
-            &rs_dome,
-            &op_wl,
-            &ball6,
-            None,
-            true,
-        )
-        .map_err(|e| StepError::Execution(format!("gen waterline keepout: {e}")))?,
+    let dome_ref = Some(("sculpted_dome.stl", dome_stl.as_slice()));
+    let mut proj_dome = make_single_setup_project(
+        "Dome Waterline Keepout",
+        dome_ref,
+        setup_dome,
+        dome_sketches,
+        vec![ball6],
+        vec![op_wl],
     );
+    let mut cache_dome = ToolpathCache::new(8);
+    let out_dome = world.driver.generate_project(DriverGenerateRequest {
+        project: &mut proj_dome,
+        cad_doc: &doc_dome,
+        cad_revision: 1,
+        cache: &mut cache_dome,
+        model_bytes: dome_ref,
+        setup_filter: None,
+        op_filter: None,
+    })?;
+    world.mark_driver_exercised();
+    if !out_dome.is_ok() {
+        return Err(StepError::Execution(format!(
+            "gen waterline keepout: {:?}",
+            out_dome.errors
+        )));
+    }
+    let (_, tp_wl) = cache_dome
+        .get_for_operation(&proj_dome, 0, 0, 1)
+        .ok_or_else(|| StepError::MissingState("tp_wl".to_string()))?;
+    st.waterline_tp = Some((*tp_wl).clone());
     st.waterline_rect_wcs = [41.7, -5.0, 80.0, 75.0];
+    world.rotary_keepout_mig.multi_op_keepout = Some(st);
     Ok(())
 }
 
@@ -4059,7 +4356,6 @@ fn then_multi_op_keepout_ok(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Scenario K4: 100%-excluded cutting area returns EmptyToolpath ────────────────────────────────
 
 fn given_fully_blocked_keepout_op(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_fully_blocked_keepout_op")?;
     let dome_stl = sample_sculpted_dome_stl_bytes();
     let doc = load_mesh_cad_document(
         "sculpted_dome.stl",
@@ -4090,6 +4386,7 @@ fn given_fully_blocked_keepout_op(world: &mut BddWorld) -> Result<(), StepError>
     let ball6 = make_ball_tool("ball_6", 1, 6.0, 24.0, 40.0);
 
     let mut op = Operation::new("op_sc", "Scallop Blocked", OperationKind::Scallop3D);
+    op.tool_id = Some(ball6.id.clone());
     op.strategy = Some(StrategyParams::Scallop3D(Scallop3DParams::default()));
     op.avoid
         .selections
@@ -4103,33 +4400,45 @@ fn given_fully_blocked_keepout_op(world: &mut BddWorld) -> Result<(), StepError>
 
     world.rotary_keepout_mig.full_blocked_keepout = Some(FullBlockedKeepoutState {
         doc,
+        stl_bytes: dome_stl,
+        setup_cfg: setup,
         sketches,
         resolved,
         op,
         tool: ball6,
-        gen_err: None,
+        gen_err_msg: None,
     });
     Ok(())
 }
 
 fn when_attempt_gen_fully_blocked(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
+    let mut st = world
         .rotary_keepout_mig
         .full_blocked_keepout
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("full_blocked_keepout".to_string()))?;
-    match gen_single_op(
-        &st.doc,
-        &st.sketches,
-        &st.resolved,
-        &st.op,
-        &st.tool,
-        None,
-        true,
-    ) {
-        Ok(_) => st.gen_err = None,
-        Err(err) => st.gen_err = Some(err),
-    }
+    let model_ref = Some(("sculpted_dome.stl", st.stl_bytes.as_slice()));
+    let mut proj = make_single_setup_project(
+        "Fully Blocked Keepout",
+        model_ref,
+        st.setup_cfg.clone(),
+        st.sketches.clone(),
+        vec![st.tool.clone()],
+        vec![st.op.clone()],
+    );
+    let mut cache = ToolpathCache::new(8);
+    let out = world.driver.generate_project(DriverGenerateRequest {
+        project: &mut proj,
+        cad_doc: &st.doc,
+        cad_revision: 1,
+        cache: &mut cache,
+        model_bytes: model_ref,
+        setup_filter: None,
+        op_filter: None,
+    })?;
+    world.mark_driver_exercised();
+    st.gen_err_msg = out.errors.into_iter().next().map(|(_, m)| m);
+    world.rotary_keepout_mig.full_blocked_keepout = Some(st);
     Ok(())
 }
 
@@ -4139,10 +4448,10 @@ fn then_fully_blocked_empty_toolpath(world: &mut BddWorld) -> Result<(), StepErr
         .full_blocked_keepout
         .as_ref()
         .ok_or_else(|| StepError::MissingState("full_blocked_keepout".to_string()))?;
-    match &st.gen_err {
-        Some(CamError::EmptyToolpath { .. }) => Ok(()),
+    match st.gen_err_msg.as_deref() {
+        Some(msg) if msg.to_ascii_lowercase().contains("empty toolpath") => Ok(()),
         other => Err(StepError::Assertion(format!(
-            "expected CamError::EmptyToolpath when keep-out covers entire area, got {other:?}"
+            "expected EmptyToolpath error when keep-out covers entire area, got {other:?}"
         ))),
     }
 }
@@ -4150,7 +4459,6 @@ fn then_fully_blocked_empty_toolpath(world: &mut BddWorld) -> Result<(), StepErr
 // ── Scenario K5: Rotary axial keep-out splits passes with safe radial retracts ───────────────────
 
 fn given_rotary_axial_keepout_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_rotary_axial_keepout_setup")?;
     let stl_bytes = build_rotary_lobe_stl_bytes(-30.0, 30.0, 12.0, 3.0);
     let cad_doc =
         load_mesh_cad_document("rotary_lobe.stl", &stl_bytes, &MeshImportOptions::default())
@@ -4164,6 +4472,11 @@ fn given_rotary_axial_keepout_setup(world: &mut BddWorld) -> Result<(), StepErro
     let stock_r = 17.0;
 
     let mut project = ProjectDocument::new("Rotary Axial Keep-Out");
+    let sha = compute_sha256_hex(&stl_bytes);
+    project
+        .models
+        .push(ModelEntry::new("model_1", "rotary_lobe.stl", &sha));
+    world.set_primary_model_bytes("rotary_lobe.stl", stl_bytes);
     let ball6 = make_ball_tool("ball_6", 1, 6.0, 24.0, 42.0);
     project.tools.push(ball6.clone());
 
@@ -4271,12 +4584,12 @@ fn then_rotary_axial_keepout_ok(world: &mut BddWorld) -> Result<(), StepError> {
         )?;
     }
 
-    if world.sim_results.len() < 2 {
+    if world.driver_sim_results.len() < 2 {
         return Err(StepError::Assertion(
             "expected both cylindrical and volumetric rotary simulation results".to_string(),
         ));
     }
-    for (idx, sim) in world.sim_results.iter().enumerate() {
+    for (idx, sim) in world.driver_sim_results.iter().enumerate() {
         let bad: Vec<_> = sim
             .diagnostics
             .iter()
@@ -4301,7 +4614,6 @@ fn then_rotary_axial_keepout_ok(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Scenario K6: Indexed 3+1 fixture avoidance orientation awareness ─────────────────────────────
 
 fn given_indexed_fixture_avoid_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_indexed_fixture_avoid_setup")?;
     let box_bytes = box_stl_bytes(-20.0, -15.0, -15.0, 20.0, 15.0, 15.0);
     let cad_doc = load_mesh_cad_document(
         "indexed_block.stl",
@@ -4315,6 +4627,11 @@ fn given_indexed_fixture_avoid_setup(world: &mut BddWorld) -> Result<(), StepErr
     let cut_depth = world.rng.f64_step("face_cut_depth_mm", 1.5, 2.5, 0.5);
 
     let mut project = ProjectDocument::new("Indexed Fixture Avoidance");
+    let sha = compute_sha256_hex(&box_bytes);
+    project
+        .models
+        .push(ModelEntry::new("model_1", "indexed_block.stl", &sha));
+    world.set_primary_model_bytes("indexed_block.stl", box_bytes);
     let flat6 = make_flat_tool("flat_6", 1, 6.0, 20.0, 35.0);
     project.tools.push(flat6.clone());
 
@@ -4440,14 +4757,14 @@ fn zero_margin_setup(doc: &CadDocument) -> Result<(Setup, ResolvedSetup), StepEr
 }
 
 fn given_reach_corner_and_hole(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_reach_corner_and_hole")?;
     let fillet_r = world.rng.f64_step("fillet_radius_mm", 1.8, 2.4, 0.2);
     let pocket_depth = world.rng.f64_step("pocket_depth_mm", 8.0, 12.0, 1.0);
     let big_d = 2.0 * fillet_r + world.rng.f64_step("big_extra_d_mm", 1.5, 2.5, 0.5);
     let small_d = (2.0 * fillet_r - 0.8).max(1.5);
     let hole_d = 2.0 * fillet_r;
 
-    let doc_3d = synthetic_filleted_deep_pocket_doc(fillet_r, pocket_depth);
+    let (doc_3d, step_bytes, fillet_face_id) =
+        build_filleted_l_plate_step("reach_corner.step", fillet_r, pocket_depth)?;
     let (setup_3d, rs_3d) = zero_margin_setup(&doc_3d)?;
 
     let mut sk = SketchLayer::new("sk_1", "Panel", "setup_1");
@@ -4492,6 +4809,8 @@ fn given_reach_corner_and_hole(world: &mut BddWorld) -> Result<(), StepError> {
 
     world.rotary_keepout_mig.reach_corner_hole = Some(ReachCornerHoleState {
         doc_3d,
+        step_bytes,
+        fillet_face_id,
         setup_3d,
         rs_3d,
         sketch_2d: sk,
@@ -4509,43 +4828,58 @@ fn given_reach_corner_and_hole(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn when_inspect_reach_big_and_small(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
+    let mut st = world
         .rotary_keepout_mig
         .reach_corner_hole
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("reach_corner_hole".to_string()))?;
 
-    st.res_3d_big = Some(analyze_machinability_reach(
+    let model_ref = Some(("reach_corner.step", st.step_bytes.as_slice()));
+    let proj_3d = make_single_setup_project(
+        "Reach 3D",
+        model_ref,
+        st.setup_3d.clone(),
+        Vec::new(),
+        vec![st.big_tool.clone(), st.small_tool.clone()],
+        Vec::new(),
+    );
+    st.res_3d_big =
+        Some(
+            world
+                .driver
+                .analyze_tool_reach(&proj_3d, 0, &st.doc_3d, model_ref, &st.big_tool)?,
+        );
+    st.res_3d_small = Some(world.driver.analyze_tool_reach(
+        &proj_3d,
+        0,
         &st.doc_3d,
-        &[],
-        &st.setup_3d,
-        &st.rs_3d,
-        &st.big_tool,
-    ));
-    st.res_3d_small = Some(analyze_machinability_reach(
-        &st.doc_3d,
-        &[],
-        &st.setup_3d,
-        &st.rs_3d,
+        model_ref,
         &st.small_tool,
-    ));
+    )?);
 
     let empty = CadDocument::empty();
-    let sketches = std::slice::from_ref(&st.sketch_2d);
-    st.res_2d_big = Some(analyze_machinability_reach(
-        &empty,
-        sketches,
-        &st.setup_2d,
-        &st.rs_2d,
-        &st.big_tool,
-    ));
-    st.res_2d_small = Some(analyze_machinability_reach(
-        &empty,
-        sketches,
-        &st.setup_2d,
-        &st.rs_2d,
-        &st.small_tool,
-    ));
+    let proj_2d = make_single_setup_project(
+        "Reach 2D",
+        None,
+        st.setup_2d.clone(),
+        vec![st.sketch_2d.clone()],
+        vec![st.big_tool.clone(), st.small_tool.clone()],
+        Vec::new(),
+    );
+    st.res_2d_big =
+        Some(
+            world
+                .driver
+                .analyze_tool_reach(&proj_2d, 0, &empty, None, &st.big_tool)?,
+        );
+    st.res_2d_small =
+        Some(
+            world
+                .driver
+                .analyze_tool_reach(&proj_2d, 0, &empty, None, &st.small_tool)?,
+        );
+    world.mark_driver_exercised();
+    world.rotary_keepout_mig.reach_corner_hole = Some(st);
     Ok(())
 }
 
@@ -4587,7 +4921,7 @@ fn then_reach_corner_and_hole_ok(world: &mut BddWorld) -> Result<(), StepError> 
         || r3_big.crimson_count != 0
         || r3_big.amber_count < 1
         || !r3_big.highlight_faces.iter().any(|f| {
-            f.face_id == Some(FaceId(0))
+            f.face_id == Some(st.fillet_face_id)
                 && f.kind == ReachIssueKind::TightCorner
                 && f.severity == ReachSeverity::Warning
         })
@@ -4628,9 +4962,9 @@ fn then_reach_corner_and_hole_ok(world: &mut BddWorld) -> Result<(), StepError> 
 // ── Scenario A2: Tool reach inspection for deep pocket LOC, stickout & relieved neck ─────────────
 
 fn given_reach_deep_pocket(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_reach_deep_pocket")?;
     let depth = world.rng.f64_step("deep_pocket_depth_mm", 16.0, 22.0, 2.0);
-    let doc = synthetic_filleted_deep_pocket_doc(4.0, depth);
+    let (doc, step_bytes, _fillet_face_id) =
+        build_filleted_l_plate_step("reach_deep.step", 4.0, depth)?;
     let (setup, rs) = zero_margin_setup(&doc)?;
 
     let short_flute = make_flat_tool("short_flute", 1, 6.0, depth - 5.0, depth + 6.0);
@@ -4639,6 +4973,7 @@ fn given_reach_deep_pocket(world: &mut BddWorld) -> Result<(), StepError> {
 
     world.rotary_keepout_mig.reach_depth_neck = Some(ReachDepthNeckState {
         doc,
+        step_bytes,
         setup,
         rs,
         pocket_depth_mm: depth,
@@ -4653,33 +4988,48 @@ fn given_reach_deep_pocket(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn when_inspect_reach_depth_and_neck(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
+    let mut st = world
         .rotary_keepout_mig
         .reach_depth_neck
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("reach_depth_neck".to_string()))?;
 
-    st.res_flute = Some(analyze_machinability_reach(
+    let model_ref = Some(("reach_deep.step", st.step_bytes.as_slice()));
+    let proj = make_single_setup_project(
+        "Reach Deep Pocket",
+        model_ref,
+        st.setup.clone(),
+        Vec::new(),
+        vec![
+            st.short_flute_tool.clone(),
+            st.short_stickout_tool.clone(),
+            st.relieved_tool.clone(),
+        ],
+        Vec::new(),
+    );
+
+    st.res_flute = Some(world.driver.analyze_tool_reach(
+        &proj,
+        0,
         &st.doc,
-        &[],
-        &st.setup,
-        &st.rs,
+        model_ref,
         &st.short_flute_tool,
-    ));
-    st.res_stickout = Some(analyze_machinability_reach(
+    )?);
+    st.res_stickout = Some(world.driver.analyze_tool_reach(
+        &proj,
+        0,
         &st.doc,
-        &[],
-        &st.setup,
-        &st.rs,
+        model_ref,
         &st.short_stickout_tool,
-    ));
-    st.res_relieved = Some(analyze_machinability_reach(
-        &st.doc,
-        &[],
-        &st.setup,
-        &st.rs,
-        &st.relieved_tool,
-    ));
+    )?);
+    st.res_relieved =
+        Some(
+            world
+                .driver
+                .analyze_tool_reach(&proj, 0, &st.doc, model_ref, &st.relieved_tool)?,
+        );
+    world.mark_driver_exercised();
+    world.rotary_keepout_mig.reach_depth_neck = Some(st);
     Ok(())
 }
 
@@ -4913,7 +5263,6 @@ fn then_advisor_power_and_depth_ok(world: &mut BddWorld) -> Result<(), StepError
 // ── Scenario A4: Deep helical bore hazards & applying all recommended fixes ──────────────────────
 
 fn given_advisor_deep_helical_bore(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_advisor_deep_helical_bore")?;
     let machine = builtin_carvera_air_machine();
     let t2 = machine
         .tools
@@ -4982,45 +5331,29 @@ fn given_advisor_deep_helical_bore(world: &mut BddWorld) -> Result<(), StepError
 }
 
 fn when_run_and_fix_deep_helical_bore(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
+    let mut st = world
         .rotary_keepout_mig
         .advisor_helical_bore
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("advisor_helical_bore".to_string()))?;
 
-    let al6063 = resolve_workpiece_material(Some(&ProjectMaterialSelection::builtin(
-        ALUMINUM_6063_T5_ID,
-    )));
-    let rep_bad = analyze_setup_machinability(
-        &st.setup,
-        &st.machine.tools,
-        &al6063,
-        &st.machine,
-        None,
-        &st.sketches,
-        DisplayUnit::Millimeter,
-    );
+    let mut proj = ProjectDocument::new("Deep Helical Bore Advisor");
+    proj.machine_id = Some(st.machine.id.clone());
+    proj.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID));
+    proj.tools = st.machine.tools.clone();
+    proj.setups = vec![st.setup.clone()];
+    proj.sketches = st.sketches.clone();
 
-    let mut op_tuned = st.setup.operations[0].clone();
-    for f in &rep_bad.operations[0].findings {
-        if let Some(fix) = &f.suggested_fix {
-            apply_machinability_fix(&mut op_tuned, fix);
-        }
-    }
-    st.setup.operations = vec![op_tuned];
+    let outcome =
+        world
+            .driver
+            .apply_machinability_fixes(&mut proj, &st.machine, None, None, true)?;
+    world.mark_driver_exercised();
 
-    let rep_tuned = analyze_setup_machinability(
-        &st.setup,
-        &st.machine.tools,
-        &al6063,
-        &st.machine,
-        None,
-        &st.sketches,
-        DisplayUnit::Millimeter,
-    );
-
-    st.rep_initial = Some(rep_bad);
-    st.rep_fixed = Some(rep_tuned);
+    st.setup = proj.setups.into_iter().next().unwrap_or(st.setup);
+    st.rep_initial = outcome.before.setups.into_iter().next();
+    st.rep_fixed = outcome.after.setups.into_iter().next();
+    world.rotary_keepout_mig.advisor_helical_bore = Some(st);
     Ok(())
 }
 

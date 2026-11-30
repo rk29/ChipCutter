@@ -1062,3 +1062,253 @@ fn cli_driver_handles_real_cli_errors_and_exit_codes() {
         })
     ));
 }
+
+#[test]
+fn cli_driver_m103_feeds_and_material_preset_json_roundtrip() {
+    use chip_tools::{ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, default_starter_tool_library};
+
+    use crate::driver::{BddDriver as _, CliDriver, DriverFeedsCalcRequest};
+
+    let mut drv = CliDriver::new();
+    let calc = drv.calculate_feeds_and_speeds(&DriverFeedsCalcRequest {
+        diameter_mm: 6.0,
+        flutes: 3,
+        vc_initial_m_min: 180.0,
+        fz_initial_mm_tooth: 0.04,
+        vc_updated_m_min: 240.0,
+        rpm_updated: 12_000.0,
+        fz_updated_mm_tooth: 0.05,
+        vf_updated_mm_min: 1500.0,
+        stepover_mm: 0.6,
+    });
+    assert!(calc.is_ok(), "CliDriver tools calc failed: {calc:?}");
+    if let Ok(res) = calc {
+        assert!(res.preset_after_vc_lock.spindle_rpm > 0.0);
+        assert!(res.thinning_hint.is_some());
+        assert!(res.no_thinning_hint.is_none());
+        assert!(res.adaptive_feed > res.preset_after_vc_lock.cutting_feed_mm_min * 0.5);
+    }
+
+    let starter = default_starter_tool_library();
+    let Some(first_tool) = starter.tools.first() else {
+        panic!("starter tool library must not be empty");
+    };
+    let exact = drv.match_material_preset(first_tool, ALUMINUM_6061_T6_ID);
+    assert!(
+        matches!(exact, Ok(Some(_))),
+        "expected matched preset for 6061-T6 via CLI, got: {exact:?}"
+    );
+    let fallback = drv.match_material_preset(first_tool, ALUMINUM_6063_T5_ID);
+    assert!(
+        matches!(fallback, Ok(Some(_))),
+        "expected aluminum family fallback preset via CLI, got: {fallback:?}"
+    );
+}
+
+#[test]
+fn cli_driver_m103_post_and_machine_guard_isolation() {
+    use chip_machines::builtin_machine_definitions;
+    use chip_post::builtin_post_profiles;
+
+    use crate::driver::{BddDriver as _, CliDriver};
+
+    let mut drv = CliDriver::new();
+
+    let posts = builtin_post_profiles();
+    let Some(builtin_post) = posts.first() else {
+        panic!("builtin post profiles must not be empty");
+    };
+    let post_outcome = drv.exercise_post_profile_guards_and_clone(
+        builtin_post,
+        "bdd_unit_custom_post",
+        "BDD Unit Custom Post",
+        4,
+    );
+    assert!(
+        post_outcome.is_ok(),
+        "CliDriver post guard workflow failed: {post_outcome:?}"
+    );
+    if let Ok(po) = post_outcome {
+        assert!(po.save_builtin_err.is_some());
+        assert!(po.delete_builtin_err.is_some());
+        assert!(po.shadow_clone_err.is_some());
+        assert!(po.reloaded_custom.is_some());
+        assert!(po.custom_deleted);
+    }
+
+    let machines = builtin_machine_definitions();
+    let Some(builtin_machine) = machines.first() else {
+        panic!("builtin machine definitions must not be empty");
+    };
+    let mach_outcome = drv.exercise_machine_profile_guards_and_clone(
+        builtin_machine,
+        "bdd_unit_custom_mach",
+        "BDD Unit Custom Machine",
+        450.0,
+    );
+    assert!(
+        mach_outcome.is_ok(),
+        "CliDriver machine guard workflow failed: {mach_outcome:?}"
+    );
+    if let Ok(mo) = mach_outcome {
+        assert!(mo.save_builtin_err.is_some());
+        assert!(mo.delete_builtin_err.is_some());
+        assert!(mo.shadow_clone_err.is_some());
+        assert!(mo.reloaded_custom.is_some());
+        assert!(mo.builtin_still_readonly);
+    }
+}
+
+#[test]
+fn cli_driver_m103_sketch_keepout_and_error_propagation() {
+    use chip_cad::{CadDocument, FaceId};
+    use chip_cam::{
+        BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, Operation, OperationKind, Setup,
+        SharedAvoidRegion, StockConfig, WcsOriginMode, WorkOffsetSlot,
+    };
+    use chip_math::ParamLength;
+    use chip_project::ProjectDocument;
+    use chip_sketch::{
+        HersheyFontKind, SketchAnchor, SketchFontSource, SketchLayer, SketchPlaneRef,
+        SketchTextSpec, TextHAlign, TextVAlign,
+    };
+
+    use crate::driver::{
+        BddDriver as _, CliDriver, DriverKind, DriverParametricSketchSpec, GuiDriver,
+    };
+
+    let mut drv = CliDriver::new();
+
+    // 1. Author parametric sketch + toggle construction + add Hershey text via real CLI
+    let mut proj = ProjectDocument::new("BDD Unit Sketch Project");
+    let mut setup = Setup::new("setup_1", "Setup 1", WorkOffsetSlot::G54);
+    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+        anchor: BoxAnchor27::TOP_CENTER,
+    };
+    setup.stock = StockConfig::FixedBox {
+        width_x: ParamLength::from_mm(80.0),
+        depth_y: ParamLength::from_mm(60.0),
+        height_z: ParamLength::from_mm(12.0),
+        xy_align: FixedBoxXyAlign::CenterXy,
+        z_align: FixedBoxZAlign::OffsetFromTop {
+            top_allowance: ParamLength::from_mm(0.0),
+        },
+    };
+    let mut op = Operation::new("op_1", "Pocket 1", OperationKind::Pocket2D);
+    op.passes.max_stepdown = ParamLength::from_mm(2.0);
+    setup.operations.push(op);
+    proj.setups = vec![setup];
+
+    let spec = DriverParametricSketchSpec {
+        setup_id: "setup_1".to_string(),
+        sketch_id: "sk_param".to_string(),
+        sketch_name: "Param Sketch".to_string(),
+        rect_entity_id: "e_rect".to_string(),
+        pattern_entity_id: "e_bolt".to_string(),
+        margin_mm: 6.0,
+        corner_radius_mm: 2.0,
+        bolt_circle_dia_mm: 24.0,
+        hole_dia_mm: 5.0,
+        hole_count: 4,
+        start_angle_deg: 0.0,
+    };
+    let author_res = drv.author_parametric_sketch(&mut proj, &spec);
+    assert!(
+        author_res.is_ok(),
+        "CliDriver author_parametric_sketch failed: {author_res:?}"
+    );
+    assert_eq!(proj.sketches.len(), 1);
+    assert_eq!(proj.sketches[0].entities.len(), 2);
+
+    let constr_res = drv.set_sketch_entity_construction(&mut proj, "sk_param", "e_rect", true);
+    assert!(
+        constr_res.is_ok(),
+        "CliDriver set_sketch_entity_construction failed: {constr_res:?}"
+    );
+    assert!(proj.sketches[0].entities[0].is_construction);
+
+    let mut text_sk = SketchLayer::new("sk_txt", "Text Sketch", "setup_1");
+    text_sk.anchor = SketchAnchor::SetupXy {
+        setup_id: "setup_1".to_string(),
+        plane_ref: SketchPlaneRef::StockTop,
+        z_offset: ParamLength::from_mm(0.0),
+    };
+    proj.sketches.push(text_sk);
+    let text_spec = SketchTextSpec {
+        content: "M103".to_string(),
+        font: SketchFontSource::Hershey {
+            font: HersheyFontKind::SimplexSans,
+        },
+        cap_height: ParamLength::from_mm(8.0),
+        x: ParamLength::from_mm(0.0),
+        y: ParamLength::from_mm(0.0),
+        rotation_deg: 0.0,
+        h_align: TextHAlign::Center,
+        v_align: TextVAlign::Middle,
+        letter_spacing: ParamLength::from_mm(0.0),
+        line_spacing_factor: 1.25,
+        mirror_x: false,
+        arc_fit_tolerance_mm: 0.05,
+    };
+    let text_res = drv.add_typography_sketch(&mut proj, "sk_txt", &text_spec);
+    assert!(
+        matches!(text_res, Ok(ref loops) if !loops.is_empty()),
+        "CliDriver add_typography_sketch failed: {text_res:?}"
+    );
+
+    // 2. Link shared keep-out region via `chipcutter keepout link`
+    proj.avoid_regions.push(SharedAvoidRegion {
+        id: "ko_1".to_string(),
+        name: "Clamp 1".to_string(),
+        suppressed: false,
+        selections: Vec::new(),
+        fixture_ids: Vec::new(),
+        radial_clearance: Some(ParamLength::from_mm(2.0)),
+        axial_clearance: Some(ParamLength::from_mm(2.0)),
+    });
+    let op_ids = vec!["op_1".to_string()];
+    let link_res = drv.link_shared_keepout(&mut proj, 0, "ko_1", &op_ids, None);
+    assert!(
+        link_res.is_ok(),
+        "CliDriver link_shared_keepout failed: {link_res:?}"
+    );
+    assert!(
+        proj.setups[0].operations[0]
+            .avoid
+            .shared_region_ids
+            .iter()
+            .any(|id| id == "ko_1")
+    );
+
+    // 3. Error propagation: editing nonexistent operation ID fails cleanly (not silent ok)
+    let bad_edit = drv.edit_operation_stepdown(&mut proj, 0, "op_nonexistent", 1.5, None);
+    assert!(
+        matches!(bad_edit, Err(StepError::Execution(_))),
+        "expected Execution error for nonexistent op edit, got: {bad_edit:?}"
+    );
+
+    // 4. Error propagation: measuring corrupt STEP bytes fails cleanly via `chipcutter measure`
+    let bad_measure = drv.measure_single_bore(
+        &CadDocument::empty(),
+        Some(("broken.step", b"NOT A STEP")),
+        FaceId(0),
+    );
+    assert!(
+        matches!(bad_measure, Err(StepError::Execution(_))),
+        "expected Execution error for corrupt STEP measure, got: {bad_measure:?}"
+    );
+
+    // 5. GuiDriver stubs return UnsupportedByDriver cleanly until M104b
+    let mut gui = GuiDriver;
+    let gui_res = gui.link_shared_keepout(&mut proj, 0, "ko_1", &op_ids, None);
+    assert!(
+        matches!(
+            gui_res,
+            Err(StepError::UnsupportedByDriver {
+                driver: DriverKind::Gui,
+                ..
+            })
+        ),
+        "expected GuiDriver UnsupportedByDriver stub, got: {gui_res:?}"
+    );
+}

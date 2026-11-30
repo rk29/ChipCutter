@@ -11,13 +11,13 @@ use std::{
 use chip_cad::{
     CadDocument, CadError, CadKernel, FaceId, MeasureSnapTarget, MeasurementResult, MeshUnitKind,
     ModelTransform, MonstertruckKernel, SurfaceKind, TopologyGraph, encode_binary_stl,
-    group_coaxial_holes, measure_pair, measure_single, snap_brep_face_to_measure_target,
+    group_coaxial_holes,
 };
 use chip_cam::{
     LinkingParams, Operation, OperationFeedOverrides, OperationHeights, OperationKind,
     OperationStatus, PassesParams, StrategyParams,
 };
-use chip_math::{Aabb3, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, MM_PER_INCH, RigidFrame3};
+use chip_math::{Aabb3, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, MM_PER_INCH};
 use chip_project::{CadReloadReport, OperationReloadOutcome, compute_sha256_hex};
 use chip_tools::ToolId;
 
@@ -1245,7 +1245,6 @@ fn then_model_transform_validation_fails(world: &mut BddWorld) -> Result<(), Ste
 // ── 5. CAD bore & pair spacing measurement ───────────────────────────────────────────────────────
 
 fn given_imported_step_with_parallel_bores(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("cad_geometry_measurement")?;
     let lx = world.rng.f64_step("meas_plate_x_mm", 96.0, 130.0, 2.0);
     let ly = world.rng.f64_step("meas_plate_y_mm", 66.0, 96.0, 2.0);
     let lz = world.rng.f64_step("meas_plate_z_mm", 12.0, 22.0, 1.0);
@@ -1310,6 +1309,7 @@ fn given_imported_step_with_parallel_bores(world: &mut BddWorld) -> Result<(), S
     let bore2_face = find_bore(x2, y2, r2)?;
 
     world.cad_doc = Some(doc);
+    world.set_primary_model_bytes("bdd_measure_plate.step", step_text.into_bytes());
     world.cad_ext.measurement = Some(CadMeasureScenarioState {
         topo,
         bore1_face,
@@ -1330,29 +1330,24 @@ fn when_measure_single_bore(world: &mut BddWorld) -> Result<(), StepError> {
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let st = world
+    let bore1_face = world
         .cad_ext
         .measurement
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("cad_ext.measurement".to_string()))?;
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_ext.measurement".to_string()))?
+        .bore1_face;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let hit_pt = DVec3::new(
-        st.bore1_center_xy.x + 0.5 * st.bore1_diameter_mm,
-        st.bore1_center_xy.y,
-        0.5 * st.plate_height_mm,
-    );
-    let target = snap_brep_face_to_measure_target(
-        doc,
-        &st.topo,
-        &RigidFrame3::IDENTITY,
-        st.bore1_face,
-        hit_pt,
-        0.0,
-    )
-    .ok_or_else(|| {
-        StepError::Execution("failed to snap cylindrical bore face for measurement".to_string())
-    })?;
-    st.last_result = Some(measure_single(&target));
+    let res = world
+        .driver
+        .measure_single_bore(doc, model_ref, bore1_face)?;
+    world.mark_driver_exercised();
+    if let Some(st) = world.cad_ext.measurement.as_mut() {
+        st.last_result = Some(res);
+    }
     Ok(())
 }
 
@@ -1403,46 +1398,26 @@ fn when_measure_pair_of_parallel_bores(world: &mut BddWorld) -> Result<(), StepE
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let st = world
-        .cad_ext
-        .measurement
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("cad_ext.measurement".to_string()))?;
+    let (bore1_face, bore2_face) = {
+        let st = world
+            .cad_ext
+            .measurement
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("cad_ext.measurement".to_string()))?;
+        (st.bore1_face, st.bore2_face)
+    };
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let hit1 = DVec3::new(
-        st.bore1_center_xy.x + 0.5 * st.bore1_diameter_mm,
-        st.bore1_center_xy.y,
-        0.5 * st.plate_height_mm,
-    );
-    let hit2 = DVec3::new(
-        st.bore2_center_xy.x + 0.5 * st.bore2_diameter_mm,
-        st.bore2_center_xy.y,
-        0.5 * st.plate_height_mm,
-    );
-    let t1 = snap_brep_face_to_measure_target(
-        doc,
-        &st.topo,
-        &RigidFrame3::IDENTITY,
-        st.bore1_face,
-        hit1,
-        0.0,
-    )
-    .ok_or_else(|| {
-        StepError::Execution("failed to snap first bore for pair measure".to_string())
-    })?;
-    let t2 = snap_brep_face_to_measure_target(
-        doc,
-        &st.topo,
-        &RigidFrame3::IDENTITY,
-        st.bore2_face,
-        hit2,
-        0.0,
-    )
-    .ok_or_else(|| {
-        StepError::Execution("failed to snap second bore for pair measure".to_string())
-    })?;
-
-    st.last_result = Some(measure_pair(&t1, &t2));
+    let res = world
+        .driver
+        .measure_bore_pair(doc, model_ref, bore1_face, bore2_face)?;
+    world.mark_driver_exercised();
+    if let Some(st) = world.cad_ext.measurement.as_mut() {
+        st.last_result = Some(res);
+    }
     Ok(())
 }
 

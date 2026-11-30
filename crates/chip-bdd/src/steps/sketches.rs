@@ -3,27 +3,24 @@
 
 use std::fmt::Write as _;
 
-use chip_cad::{CadKernel, FaceId, MonstertruckKernel, SurfaceKind, TopologyGraph};
+use chip_cad::{CadKernel, FaceId, MonstertruckKernel, SurfaceKind};
 use chip_cam::{
-    BoxAnchor27, CamError, FixedBoxXyAlign, FixedBoxZAlign, GeometrySelectionItem, Setup,
-    StockConfig, WcsOriginMode, WorkOffsetSlot, cad_binding_to_sketch_face,
-    extract_selection_features_with_sketches, resolve_sketch_world_frame_with_doc,
+    BoxAnchor27, CamError, FixedBoxXyAlign, FixedBoxZAlign, Setup, StockConfig, WcsOriginMode,
+    WorkOffsetSlot, cad_binding_to_sketch_face, resolve_sketch_world_frame_with_doc,
 };
 use chip_math::{
     Aabb2, ArcPolyline2D, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit, MM_PER_INCH,
     ParamLength,
 };
-use chip_project::{
-    CadReloadReport, ModelEntry, ProjectDocument, compute_sha256_hex,
-    rebind_project_to_reloaded_cad,
-};
+use chip_project::{CadReloadReport, ModelEntry, ProjectDocument, compute_sha256_hex};
 use chip_sketch::{
-    DxfImportReport, FaceSketchOriginMode, HersheyFontKind, PointPatternSpec, RectAnchorMode,
-    SketchAnchor, SketchDiagnosticKind, SketchEntity, SketchEntityEntry, SketchFontSource,
-    SketchLayer, SketchTextSpec, SvgImportReport, TextHAlign, TextVAlign, VectorImportUnits,
+    DxfImportReport, FaceSketchOriginMode, HersheyFontKind, RectAnchorMode, SketchAnchor,
+    SketchDiagnosticKind, SketchEntity, SketchEntityEntry, SketchFontSource, SketchLayer,
+    SketchTextSpec, SvgImportReport, TextHAlign, TextVAlign, VectorImportUnits,
 };
 
 use crate::{
+    driver::DriverParametricSketchSpec,
     registry::{StepError, StepRegistry},
     steps::cad::build_parametric_plate_step,
     world::BddWorld,
@@ -297,7 +294,6 @@ fn make_pure_2d_setup(stock_x: f64, stock_y: f64, stock_z: f64) -> Setup {
 }
 
 fn given_pure_2d_project_with_stock(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_pure_2d_project_with_stock")?;
     let stock_x = world.rng.f64_step("pure2d_stock_x_mm", 110.0, 200.0, 5.0);
     let stock_y = world.rng.f64_step("pure2d_stock_y_mm", 80.0, 150.0, 5.0);
     let stock_z = world.rng.f64_step("pure2d_stock_z_mm", 6.0, 18.0, 2.0);
@@ -350,63 +346,33 @@ fn when_add_parametric_sketch_linked_to_stock(world: &mut BddWorld) -> Result<()
         .rng
         .record_param("sketch_bc_dia_mm", format!("{bc_dia:.4}"));
 
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let project = world
+    let mut project = world
         .project
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let setup = project
+    let setup_id = project
         .setups
         .first()
-        .ok_or_else(|| StepError::MissingState("setup_1".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("setup_1".to_string()))?
+        .id
+        .clone();
 
-    let resolved = setup
-        .resolve_immutable(doc, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve pure-2D setup: {e}")))?;
-    let eval_ctx = resolved.eval_context(DisplayUnit::Millimeter);
-
-    let parse_len = |expr: &str| -> Result<ParamLength, StepError> {
-        ParamLength::parse(expr, &eval_ctx)
-            .map_err(|e| StepError::Execution(format!("parse formula '{expr}': {e}")))
+    let spec = DriverParametricSketchSpec {
+        setup_id,
+        sketch_id,
+        sketch_name: "Parametric Plate".to_string(),
+        rect_entity_id: rect_id,
+        pattern_entity_id: pat_id,
+        margin_mm: margin,
+        corner_radius_mm: corner_r,
+        bolt_circle_dia_mm: bc_dia,
+        hole_dia_mm: hole_dia,
+        hole_count,
+        start_angle_deg,
     };
-
-    let mut sketch = SketchLayer::new(&sketch_id, "Parametric Plate", &setup.id);
-    sketch.entities.push(SketchEntityEntry {
-        id: rect_id,
-        name: "Stock-Linked Perimeter".to_string(),
-        sub_layer: Some("PERIMETER".to_string()),
-        is_construction: false,
-        entity: SketchEntity::Rectangle {
-            anchor: RectAnchorMode::Center,
-            x: parse_len("stock_x / 2")?,
-            y: parse_len("stock_y / 2")?,
-            width: parse_len(&format!("stock_x - {margin}"))?,
-            height: parse_len(&format!("stock_y - {margin}"))?,
-            corner_radius: ParamLength::from_mm(corner_r),
-            rotation_deg: 0.0,
-        },
-    });
-    sketch.entities.push(SketchEntityEntry {
-        id: pat_id,
-        name: "Bolt Circle".to_string(),
-        sub_layer: Some("HOLES".to_string()),
-        is_construction: false,
-        entity: SketchEntity::PointPattern(PointPatternSpec::BoltCircle {
-            center_x: parse_len("stock_x / 2")?,
-            center_y: parse_len("stock_y / 2")?,
-            bolt_circle_diameter: ParamLength::from_mm(bc_dia),
-            hole_diameter: ParamLength::from_mm(hole_dia),
-            count: hole_count,
-            start_angle_deg,
-        }),
-    });
-
-    sketch.reevaluate(&eval_ctx);
-    sketch.rebuild_regions(None);
-    project.sketches.push(sketch);
+    world.driver.author_parametric_sketch(&mut project, &spec)?;
+    world.mark_driver_exercised();
+    world.project = Some(project);
 
     if let Some(st) = world.sketches.pure_2d.as_mut() {
         st.margin_mm = margin;
@@ -568,7 +534,6 @@ fn then_sketch_hole_locations_match_pattern(world: &mut BddWorld) -> Result<(), 
 }
 
 fn given_pure_2d_sketch_with_machinable_and_helper(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_pure_2d_sketch_with_machinable_and_helper")?;
     let stock_x = world.rng.f64_step("constr_stock_x_mm", 120.0, 180.0, 5.0);
     let stock_y = world.rng.f64_step("constr_stock_y_mm", 90.0, 140.0, 5.0);
     let mach_w = world.rng.f64_step("constr_mach_w_mm", 30.0, 50.0, 2.0);
@@ -644,23 +609,15 @@ fn when_mark_helper_as_construction_and_rebuild(world: &mut BddWorld) -> Result<
             .ok_or_else(|| StepError::MissingState("sketches.construction".to_string()))?;
         (st.sketch_id.clone(), st.helper_entity_id.clone())
     };
-    let project = world
+    let mut project = world
         .project
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let sk = project
-        .sketches
-        .iter_mut()
-        .find(|s| s.id == sketch_id)
-        .ok_or(StepError::MissingState(sketch_id))?;
-
-    let helper = sk
-        .entities
-        .iter_mut()
-        .find(|e| e.id == helper_id)
-        .ok_or(StepError::MissingState(helper_id))?;
-    helper.is_construction = true;
-    sk.rebuild_regions(None);
+    world
+        .driver
+        .set_sketch_entity_construction(&mut project, &sketch_id, &helper_id, true)?;
+    world.mark_driver_exercised();
+    world.project = Some(project);
     Ok(())
 }
 
@@ -828,6 +785,7 @@ fn build_face_anchored_project(
 
     world.project = Some(project);
     world.cad_doc = Some(doc_v1);
+    world.set_primary_model_bytes("bdd_face_sk_v1.step", step_v1.into_bytes());
     world.cad_revision = 1;
     world.sketches.face_anchored = Some(FaceAnchoredSketchState {
         plate_x_mm: lx,
@@ -843,7 +801,6 @@ fn build_face_anchored_project(
 }
 
 fn given_project_with_top_face_anchored_sketch(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_project_with_top_face_anchored_sketch")?;
     build_face_anchored_project(world, false)
 }
 
@@ -864,34 +821,31 @@ fn when_reload_step_with_changed_top_height(world: &mut BddWorld) -> Result<(), 
         &[],
         true,
     )?;
-    let doc_v2 = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_face_sk_v2.step",
-            step_v2.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load Rev 2 STEP for face sketch: {e}")))?;
-    let topo_v2 = TopologyGraph::build(&doc_v2);
-    let sha_v2 = compute_sha256_hex(step_v2.as_bytes());
-
-    let project = world
+    let (v1_name, v1_bytes) = world
+        .primary_model_bytes
+        .clone()
+        .ok_or_else(|| StepError::MissingState("primary_model_bytes".to_string()))?;
+    let mut project = world
         .project
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
 
-    let report = rebind_project_to_reloaded_cad(
-        project,
-        0,
-        &doc_v2,
-        &topo_v2,
-        &sha_v2,
-        Some("bdd_face_sk_v2.step".to_string()),
-    );
+    let outcome = world.driver.reload_step(
+        &mut project,
+        &v1_name,
+        &v1_bytes,
+        "bdd_face_sk_v2.step",
+        step_v2.as_bytes(),
+        false,
+    )?;
+    world.mark_driver_exercised();
 
-    world.cad_doc = Some(doc_v2);
+    world.project = Some(project);
+    world.cad_doc = Some(outcome.cad_doc);
+    world.set_primary_model_bytes("bdd_face_sk_v2.step", step_v2.into_bytes());
     world.cad_revision = world.cad_revision.saturating_add(1);
     if let Some(slot) = world.sketches.face_anchored.as_mut() {
-        slot.reload_report = Some(report);
+        slot.reload_report = Some(outcome.report);
     }
     Ok(())
 }
@@ -1010,7 +964,6 @@ fn then_sketch_plane_aligns_with_revised_face(world: &mut BddWorld) -> Result<()
 }
 
 fn given_project_with_side_face_anchored_sketch(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_project_with_side_face_anchored_sketch")?;
     build_face_anchored_project(world, true)
 }
 
@@ -1023,6 +976,10 @@ fn when_attempt_extract_misaligned_sketch(world: &mut BddWorld) -> Result<(), St
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
     let sketch_id = world
         .sketches
         .face_anchored
@@ -1030,14 +987,6 @@ fn when_attempt_extract_misaligned_sketch(world: &mut BddWorld) -> Result<(), St
         .ok_or_else(|| StepError::MissingState("sketches.face_anchored".to_string()))?
         .sketch_id
         .clone();
-
-    let setup = project
-        .setups
-        .first()
-        .ok_or_else(|| StepError::MissingState("setup_1".to_string()))?;
-    let resolved = setup
-        .resolve_with_sketches(doc, &project.sketches, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve setup for misaligned sketch: {e}")))?;
 
     let sk = project
         .sketches
@@ -1050,11 +999,10 @@ fn when_attempt_extract_misaligned_sketch(world: &mut BddWorld) -> Result<(), St
         .map(|r| r.id.clone())
         .ok_or_else(|| StepError::MissingState("side face sketch region".to_string()))?;
 
-    let sel = GeometrySelectionItem::SketchRegion {
-        sketch_id,
-        region_id,
-    };
-    let res = extract_selection_features_with_sketches(doc, &project.sketches, &resolved, &[sel]);
+    let res = world
+        .driver
+        .extract_sketch_features(project, 0, doc, model_ref, &sketch_id, &region_id)?;
+    world.mark_driver_exercised();
     if let Some(st) = world.sketches.face_anchored.as_mut() {
         st.misalignment_error = res.err();
     }
@@ -1556,7 +1504,6 @@ fn then_vector_import_fails_with_parse_error(world: &mut BddWorld) -> Result<(),
 // ── 9. CAM Typography (outline & single-line engraving) ──────────────────────────────────────────
 
 fn given_pure_2d_sketch_for_lettering(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_pure_2d_sketch_for_lettering")?;
     let sketch = SketchLayer::new("sk_text_1", "Lettering Sketch", "setup_1");
     world.sketches.typography = Some(TypographyScenarioState {
         sketch,
@@ -1621,20 +1568,38 @@ fn when_place_outline_typography(world: &mut BddWorld) -> Result<(), StepError> 
         ..SketchTextSpec::default()
     };
 
+    let existing_sketch = world
+        .sketches
+        .typography
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("sketches.typography".to_string()))?
+        .sketch
+        .clone();
+    let sketch_id = existing_sketch.id.clone();
+
+    let mut project = ProjectDocument::new("Outline Typography Project");
+    project.setups = vec![make_pure_2d_setup(200.0, 100.0, 12.0)];
+    project.sketches.push(existing_sketch);
+
+    let _strokes = world
+        .driver
+        .add_typography_sketch(&mut project, &sketch_id, &spec)?;
+    world.mark_driver_exercised();
+
+    let updated_sketch = project
+        .sketches
+        .into_iter()
+        .find(|s| s.id == sketch_id)
+        .ok_or_else(|| {
+            StepError::Execution("updated outline typography sketch missing".to_string())
+        })?;
+
     let st = world
         .sketches
         .typography
         .as_mut()
         .ok_or_else(|| StepError::MissingState("sketches.typography".to_string()))?;
-
-    st.sketch.entities.push(SketchEntityEntry {
-        id: "ent_outline_text".to_string(),
-        name: "Outline Lettering".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::Text(spec),
-    });
-    st.sketch.rebuild_regions(None);
+    st.sketch = updated_sketch;
     st.cap_height_mm = cap_height;
     st.expected_region_count = chosen.regions;
     st.expected_sorted_islands = chosen.sorted_islands.to_vec();
@@ -1740,22 +1705,38 @@ fn when_place_single_line_typography(world: &mut BddWorld) -> Result<(), StepErr
         v_align: TextVAlign::Baseline,
         ..SketchTextSpec::default()
     };
-    let strokes = spec.evaluate_polylines(None);
+    let existing_sketch = world
+        .sketches
+        .typography
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("sketches.typography".to_string()))?
+        .sketch
+        .clone();
+    let sketch_id = existing_sketch.id.clone();
+
+    let mut project = ProjectDocument::new("Single-Line Typography Project");
+    project.setups = vec![make_pure_2d_setup(200.0, 100.0, 12.0)];
+    project.sketches.push(existing_sketch);
+
+    let strokes = world
+        .driver
+        .add_typography_sketch(&mut project, &sketch_id, &spec)?;
+    world.mark_driver_exercised();
+
+    let updated_sketch = project
+        .sketches
+        .into_iter()
+        .find(|s| s.id == sketch_id)
+        .ok_or_else(|| {
+            StepError::Execution("updated single-line typography sketch missing".to_string())
+        })?;
 
     let st = world
         .sketches
         .typography
         .as_mut()
         .ok_or_else(|| StepError::MissingState("sketches.typography".to_string()))?;
-
-    st.sketch.entities.push(SketchEntityEntry {
-        id: "ent_single_line_text".to_string(),
-        name: "Single-Line Engraving".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::Text(spec),
-    });
-    st.sketch.rebuild_regions(None);
+    st.sketch = updated_sketch;
     st.cap_height_mm = cap_height;
     st.single_line_strokes = strokes;
     Ok(())
@@ -1857,7 +1838,7 @@ mod tests {
             "wrong rectangle width must fail parametric contour assertion"
         );
 
-        let bc = SketchEntity::PointPattern(PointPatternSpec::BoltCircle {
+        let bc = SketchEntity::PointPattern(chip_sketch::PointPatternSpec::BoltCircle {
             center_x: ParamLength::from_mm(50.0),
             center_y: ParamLength::from_mm(40.0),
             bolt_circle_diameter: ParamLength::from_mm(40.0),

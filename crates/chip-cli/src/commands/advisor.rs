@@ -309,32 +309,38 @@ pub fn run_advisor_fix(args: AdvisorFixArgs) -> Result<CliExitCode, Box<dyn std:
     let mut applied_fixes = Vec::new();
     let apply_non_critical = args.all || args.op_filter.is_some();
 
-    for setup_rep in &before.setups {
-        let Some(setup_mut) = proj_doc
-            .setups
-            .iter_mut()
-            .find(|s| s.id == setup_rep.setup_id)
-        else {
-            continue;
-        };
-        for op_rep in &setup_rep.operations {
-            if op_rep.suppressed {
-                continue;
-            }
-            let Some(op_mut) = setup_mut
-                .operations
+    // Converge across up to 4 fix-and-reanalyze passes, applying at most one fix per operation per
+    // pass so interacting recommendations (e.g., RPM clamping vs. stepdown reduction) never overwrite
+    // a tighter limit with stale pre-fix values.
+    let mut current_report = before.clone();
+    for _pass in 0..4 {
+        let mut applied_in_pass = 0usize;
+        for setup_rep in &current_report.setups {
+            let Some(setup_mut) = proj_doc
+                .setups
                 .iter_mut()
-                .find(|o| o.id == op_rep.op_id)
+                .find(|s| s.id == setup_rep.setup_id)
             else {
                 continue;
             };
-            for finding in &op_rep.findings {
-                if !apply_non_critical && finding.severity != MachinabilitySeverity::Critical {
+            for op_rep in &setup_rep.operations {
+                if op_rep.suppressed {
                     continue;
                 }
-                if let Some(ref fix) = finding.suggested_fix
+                let Some(op_mut) = setup_mut
+                    .operations
+                    .iter_mut()
+                    .find(|o| o.id == op_rep.op_id)
+                else {
+                    continue;
+                };
+                if let Some(finding) = op_rep.findings.iter().find(|f| {
+                    (apply_non_critical || f.severity == MachinabilitySeverity::Critical)
+                        && f.suggested_fix.is_some()
+                }) && let Some(ref fix) = finding.suggested_fix
                     && apply_machinability_fix(op_mut, fix)
                 {
+                    applied_in_pass += 1;
                     applied_fixes.push(AppliedFixRecordJson {
                         setup_id: setup_rep.setup_id.clone(),
                         setup_name: setup_rep.setup_name.clone(),
@@ -347,6 +353,15 @@ pub fn run_advisor_fix(args: AdvisorFixArgs) -> Result<CliExitCode, Box<dyn std:
                 }
             }
         }
+        if applied_in_pass == 0 {
+            break;
+        }
+        let next_full = analyze_project_machinability(&proj_doc, &machine, loaded_cad.as_ref());
+        current_report = filter_machinability_report(
+            next_full,
+            args.setup_filter.as_deref(),
+            args.op_filter.as_deref(),
+        )?;
     }
 
     if let Some(parent) = dest_path.parent()
@@ -356,12 +371,7 @@ pub fn run_advisor_fix(args: AdvisorFixArgs) -> Result<CliExitCode, Box<dyn std:
     }
     proj_doc.save_to_path(&dest_path)?;
 
-    let after_full = analyze_project_machinability(&proj_doc, &machine, loaded_cad.as_ref());
-    let after = filter_machinability_report(
-        after_full,
-        args.setup_filter.as_deref(),
-        args.op_filter.as_deref(),
-    )?;
+    let after = current_report;
 
     let report = AdvisorFixReportJson {
         project_name: proj_doc.project_name.clone(),

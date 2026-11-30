@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use chip_cad::{BodyId, EdgeId, FaceId};
 use chip_cam::{
     BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, ResolvedRotaryConfig, ResolvedSetup,
-    RotaryAxisKind, RotaryDirection, RotaryDriveMode, RotaryUnwindMode, StockAxis, StockConfig,
-    WcsAxisRef, WcsFeaturePointRef, WcsOrientationMode, WcsOriginMode,
+    ResolvedStockGeometry, RotaryAxisKind, RotaryDirection, RotaryDriveMode, RotaryUnwindMode,
+    StockAxis, StockConfig, WcsAxisRef, WcsFeaturePointRef, WcsOrientationMode, WcsOriginMode,
 };
 use chip_math::{EvalContext, ParamLength};
 use chip_project::{
@@ -445,6 +445,15 @@ impl From<ResolvedRotaryConfig> for RotaryEnvelopeJson {
 }
 
 #[derive(Debug, Serialize)]
+struct StockCylinderJson {
+    axis: StockAxis,
+    center_wcs: [f64; 3],
+    radius_mm: f64,
+    min_axial_mm: f64,
+    max_axial_mm: f64,
+}
+
+#[derive(Debug, Serialize)]
 struct SetupInspectJson {
     index: usize,
     id: String,
@@ -456,6 +465,8 @@ struct SetupInspectJson {
     wcs_frame: FrameJson,
     stock_kind: String,
     stock_aabb_wcs: AabbJson,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stock_cylinder: Option<StockCylinderJson>,
     model_aabb_wcs: AabbJson,
     clearance_z_wcs: f64,
     retract_z_wcs: f64,
@@ -474,6 +485,23 @@ fn build_setup_inspect_json(
 ) -> SetupInspectJson {
     let s = &proj.setups[idx];
     let f = resolved.frame;
+    let stock_cylinder = match resolved.stock {
+        ResolvedStockGeometry::Cylinder {
+            axis,
+            center_wcs,
+            radius_mm,
+            min_axial_mm,
+            max_axial_mm,
+            ..
+        } => Some(StockCylinderJson {
+            axis,
+            center_wcs: [center_wcs.x, center_wcs.y, center_wcs.z],
+            radius_mm,
+            min_axial_mm,
+            max_axial_mm,
+        }),
+        ResolvedStockGeometry::Box { .. } => None,
+    };
     SetupInspectJson {
         index: idx,
         id: s.id.clone(),
@@ -490,6 +518,7 @@ fn build_setup_inspect_json(
         },
         stock_kind: s.stock.kind_label().to_string(),
         stock_aabb_wcs: resolved.stock.aabb_wcs().into(),
+        stock_cylinder,
         model_aabb_wcs: resolved.model_aabb_wcs.into(),
         clearance_z_wcs: resolved.clearance_z_wcs,
         retract_z_wcs: resolved.retract_z_wcs,

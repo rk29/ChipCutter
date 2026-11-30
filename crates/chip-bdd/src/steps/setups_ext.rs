@@ -19,13 +19,13 @@ use chip_math::{
 use chip_project::{
     DiagnosticSeverity, FlipAxis, FlipJigConfig, FlipJigPinCount, ModelEntry, ModelRole,
     ProjectDocument, ProjectValidationReport, SoftJawBoltPattern, SoftJawConfig, SoftJawOutputMode,
-    compute_sha256_hex, generate_project_blocking, validate_project,
+    compute_sha256_hex,
 };
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
 use chip_tools::{CutterGeometry, ToolId, default_starter_tool_library};
 
 use crate::{
-    driver::{DriverFlipJigOutcome, DriverSoftJawOutcome},
+    driver::{DriverFlipJigOutcome, DriverGenerateRequest, DriverSoftJawOutcome},
     registry::{StepError, StepRegistry},
     steps::cad::build_parametric_plate_step,
     world::BddWorld,
@@ -385,14 +385,18 @@ fn when_anchor_wcs_to_stock_box_with_offset(world: &mut BddWorld) -> Result<(), 
     let off_y = world.rng.f64_step("wcs_offset_y_mm", -12.0, 12.0, 0.5);
     let off_z = world.rng.f64_step("wcs_offset_z_mm", -6.0, 6.0, 0.5);
 
-    let project = world
+    let mut project = world
         .project
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
     let setup = &mut project.setups[0];
     setup.wcs.orientation = WcsOrientationMode::ModelOrientation {
@@ -408,10 +412,10 @@ fn when_anchor_wcs_to_stock_box_with_offset(world: &mut BddWorld) -> Result<(), 
         ParamLength::from_mm(off_z),
     ];
 
-    let resolved = setup
-        .resolve_with_sketches(doc, &project.sketches, project.display_units)
-        .map_err(|e| StepError::Execution(format!("resolve WCS setup failed: {e}")))?;
+    let resolved = world.driver.resolve_setup(&project, 0, doc, model_ref)?;
+    world.mark_driver_exercised();
 
+    world.project = Some(project);
     world.setups_ext.wcs_anchor = Some(anchor);
     world.setups_ext.wcs_extra_offset_mm = DVec3::new(off_x, off_y, off_z);
     world.setups_ext.resolved_setup = Some(resolved);
@@ -779,18 +783,22 @@ fn when_resolve_setup_across_stock_modes(world: &mut BddWorld) -> Result<(), Ste
         ),
     ];
 
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+
     world.setups_ext.stock_mode_checks.clear();
     for (label, cfg, exp) in modes {
-        let mut setup = project.setups[0].clone();
-        setup.stock = cfg;
-        let resolved = setup
-            .resolve_with_sketches(doc, &project.sketches, project.display_units)
-            .map_err(|e| StepError::Execution(format!("resolve {label} stock failed: {e}")))?;
+        let mut proj_copy = project.clone();
+        proj_copy.setups[0].stock = cfg;
+        let resolved = world.driver.resolve_setup(&proj_copy, 0, doc, model_ref)?;
         world
             .setups_ext
             .stock_mode_checks
             .push((label, resolved.stock, exp));
     }
+    world.mark_driver_exercised();
     Ok(())
 }
 
@@ -1064,14 +1072,18 @@ fn when_invert_height_planes_validate_and_generate(world: &mut BddWorld) -> Resu
         .rng
         .f64_step("height_inversion_delta_mm", 1.5, 6.0, 0.5);
 
-    let project = world
+    let mut project = world
         .project
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
     let op = project.setups[0]
         .operations
@@ -1104,18 +1116,29 @@ fn when_invert_height_planes_validate_and_generate(world: &mut BddWorld) -> Resu
         }
     }
 
-    let report = validate_project(project, None, Some(doc));
-    let batch =
-        generate_project_blocking(project, doc, &mut world.toolpath_cache, world.cad_revision);
+    let report = world
+        .driver
+        .validate_project(&project, None, Some(doc), model_ref, None)?;
+    let outcome = world.driver.generate_project(DriverGenerateRequest {
+        project: &mut project,
+        cad_doc: doc,
+        cad_revision: world.cad_revision,
+        cache: &mut world.toolpath_cache,
+        model_bytes: model_ref,
+        setup_filter: None,
+        op_filter: None,
+    })?;
+    world.mark_driver_exercised();
 
+    world.project = Some(project);
     world.setups_ext.validation_reports.clear();
     world
         .setups_ext
         .validation_reports
         .push(("inverted_heights".to_string(), report));
-    world.setups_ext.last_generation_failed = Some(!batch.is_ok());
+    world.setups_ext.last_generation_failed = Some(!outcome.errors.is_empty());
     world.setups_ext.last_generation_errors =
-        batch.errors.iter().map(|(_, msg)| msg.clone()).collect();
+        outcome.errors.into_iter().map(|(_, msg)| msg).collect();
     Ok(())
 }
 
@@ -1312,7 +1335,6 @@ fn then_validation_recognizes_fixture_role_model(world: &mut BddWorld) -> Result
 }
 
 fn given_setup_with_two_ops_over_same_face(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_setup_with_two_ops_over_same_face")?;
     let lx = world.rng.f64_step("keepout_part_x_mm", 76.0, 96.0, 2.0);
     let ly = world.rng.f64_step("keepout_part_y_mm", 64.0, 80.0, 2.0);
     let lz = world.rng.f64_step("keepout_part_z_mm", 12.0, 18.0, 1.0);
@@ -1421,7 +1443,6 @@ fn given_setup_with_two_ops_over_same_face(world: &mut BddWorld) -> Result<(), S
 fn given_reusable_keepout_region_inside_machining_area(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    world.require_in_process_only("given_reusable_keepout_region_inside_machining_area")?;
     let keep_w = world.rng.f64_step("keepout_width_mm", 12.0, 18.0, 1.0);
     let keep_h = world.rng.f64_step("keepout_height_mm", 10.0, 16.0, 1.0);
     let cx = world.rng.f64_step("keepout_cx_mm", -5.0, 5.0, 1.0);
@@ -1479,19 +1500,30 @@ fn given_reusable_keepout_region_inside_machining_area(
 }
 
 fn when_link_reusable_keepout_to_both_ops(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
+    let mut project = world
         .project
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
     let shared_id = project
         .avoid_regions
         .first()
         .ok_or_else(|| StepError::MissingState("shared avoid_region".to_string()))?
         .id
         .clone();
-    for op in &mut project.setups[0].operations {
-        op.avoid.shared_region_ids.push(shared_id.clone());
-    }
+    let op_ids: Vec<String> = project.setups[0]
+        .operations
+        .iter()
+        .map(|op| op.id.clone())
+        .collect();
+    world
+        .driver
+        .link_shared_keepout(&mut project, 0, &shared_id, &op_ids, model_ref)?;
+    world.mark_driver_exercised();
+    world.project = Some(project);
     Ok(())
 }
 
@@ -2114,7 +2146,6 @@ fn then_soft_jaw_stls_are_closed_meshes(world: &mut BddWorld) -> Result<(), Step
 // ── Scenario 12 & 13: 4th-Axis Rotary Setup Configuration ────────────────────────────────────────
 
 fn given_3d_part_inside_cylindrical_stock(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_3d_part_inside_cylindrical_stock")?;
     let lx = world.rng.f64_step("rot_part_x_mm", 36.0, 64.0, 2.0);
     let ly = world.rng.f64_step("rot_part_y_mm", 16.0, 26.0, 2.0);
     let lz = world.rng.f64_step("rot_part_z_mm", 16.0, 26.0, 2.0);
@@ -2164,14 +2195,18 @@ fn when_enable_rotary_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let stock_dia = (ly.hypot(lz).max(lx.hypot(lz)) + 8.0).ceil();
     let stock_len = lx.max(ly) + 12.0;
 
-    let project = world
+    let mut project = world
         .project
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
     let setup = &mut project.setups[0];
     setup.stock = StockConfig::FixedCylinder {
@@ -2193,9 +2228,9 @@ fn when_enable_rotary_setup(world: &mut BddWorld) -> Result<(), StepError> {
         unwind_mode: chip_cam::RotaryUnwindMode::ContinuousMultiTurn,
     };
 
-    let resolved = setup
-        .resolve_with_sketches(doc, &project.sketches, project.display_units)
-        .map_err(|e| StepError::Execution(format!("resolve rotary setup failed: {e}")))?;
+    let resolved = world.driver.resolve_setup(&project, 0, doc, model_ref)?;
+    world.mark_driver_exercised();
+    world.project = Some(project);
 
     let expected_center = match axis {
         RotaryAxisKind::XAxis => DVec3::new(0.0, off_a, off_b),

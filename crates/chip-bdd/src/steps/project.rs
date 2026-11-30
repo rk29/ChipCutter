@@ -266,8 +266,15 @@ fn when_save_and_reload_project(world: &mut BddWorld) -> Result<(), StepError> {
         .map_err(|e| StepError::Execution(format!("save project: {e}")))?;
     let saved_toml = std::fs::read_to_string(&path)
         .map_err(|e| StepError::Execution(format!("read saved project TOML: {e}")))?;
-    let reloaded = ProjectDocument::load_from_path(&path)
-        .map_err(|e| StepError::Execution(format!("reload saved project: {e}")))?;
+    let reloaded = match world.driver.open_project_file(&path)? {
+        DriverProjectOpenOutcome::Loaded(doc) => *doc,
+        other => {
+            return Err(StepError::Execution(format!(
+                "reload saved project failed via driver: {other:?}"
+            )));
+        }
+    };
+    world.mark_driver_exercised();
     let resaved_toml = reloaded
         .to_toml_string()
         .map_err(|e| StepError::Execution(format!("re-serialize reloaded project: {e}")))?;

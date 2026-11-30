@@ -1,7 +1,7 @@
 //! Stock simulation & metrology BDD steps (shared `When` + Scenarios 5 & 6 `Then` assertions).
 
 use chip_cam::{GeneratedToolpath, StrategyParams, TabProfileKind};
-use chip_math::DVec2;
+use chip_math::{DVec2, DVec3};
 use chip_sim::{SetupSimulationResult, SimEngineKind, SimResolution, SimVerificationConfig};
 
 use crate::{
@@ -31,9 +31,6 @@ pub fn register(reg: &mut StepRegistry) {
 }
 
 fn when_run_stock_simulation_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    if world.holding_tabs.is_some() || world.finishing_3d.is_some() {
-        world.require_in_process_only("holding_tabs_or_3d_finishing_sim")?;
-    }
     let project = world
         .project
         .as_ref()
@@ -52,17 +49,37 @@ fn when_run_stock_simulation_for_setup(world: &mut BddWorld) -> Result<(), StepE
         verify_config.gouge_tol_mm = f3d.gouge_tolerance_mm;
     }
 
-    let mut sim = world.driver.simulate_setup(DriverSimSetupRequest {
+    let mut req = DriverSimSetupRequest::new(
         project,
-        setup_idx: world.active_setup_idx,
+        world.active_setup_idx,
         cad_doc,
-        cad_revision: world.cad_revision,
-        cache: &world.toolpath_cache,
-        model_bytes: model_ref,
-        resolution: SimResolution::Fine,
-        engine: SimEngineKind::Heightmap,
+        world.cad_revision,
+        &world.toolpath_cache,
+        model_ref,
+        SimResolution::Fine,
+        SimEngineKind::Heightmap,
         verify_config,
-    })?;
+    );
+    req.verify_tabs = world.holding_tabs.is_some();
+    req.smooth_preview = true;
+    if let Some(f3d) = &world.finishing_3d {
+        req.tolerance_mm = Some(f3d.gouge_tolerance_mm);
+    }
+    if world.cam_bounds_mig.l_arm_mm > 0.0 {
+        let boss_c = 0.5 * world.cam_bounds_mig.l_arm_mm;
+        let far = 1.6 * world.cam_bounds_mig.l_arm_mm;
+        for (x, y) in [
+            (boss_c, boss_c),
+            (far, boss_c),
+            (boss_c, far),
+            (5.0, 5.0),
+            (far, far),
+        ] {
+            req.probe_rays.push((DVec3::new(x, y, -100.0), DVec3::Z));
+        }
+    }
+
+    let mut sim = world.driver.simulate_setup(req)?;
     world.mark_driver_exercised();
 
     world.sim_results.clear();
@@ -153,12 +170,10 @@ fn then_uncut_bridge_remains_at_all_tabs(world: &mut BddWorld) -> Result<(), Ste
         .project
         .as_ref()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let sim = world
+    let driver_sim = world
         .driver_sim_results
         .first()
-        .and_then(|r| r.full_result.as_ref())
-        .or_else(|| world.sim_results.first())
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
     let (_, tp) = world
         .toolpath_cache
         .get_for_operation(project, world.active_setup_idx, 0, world.cad_revision)
@@ -173,7 +188,35 @@ fn then_uncut_bridge_remains_at_all_tabs(world: &mut BddWorld) -> Result<(), Ste
         .ok_or_else(|| StepError::MissingState("contour tool".to_string()))?;
     let tool_r = 0.5 * tool.geometry.cutting_diameter_mm();
 
-    verify_uncut_tab_bridges_in_stock(sim, &tp, st.part_bottom_z_wcs, st.tab_height_mm, tool_r)?;
+    if let Some(full_sim) = driver_sim
+        .full_result
+        .as_ref()
+        .or_else(|| world.sim_results.first())
+    {
+        verify_uncut_tab_bridges_in_stock(
+            full_sim,
+            &tp,
+            st.part_bottom_z_wcs,
+            st.tab_height_mm,
+            tool_r,
+        )?;
+    } else if let Some(tv) = &driver_sim.tab_verification {
+        if tv.total_tabs == 0 {
+            return Err(StepError::Assertion(
+                "tab verification reported 0 tabs".to_string(),
+            ));
+        }
+        if !tv.passed || tv.failed_tabs > 0 {
+            return Err(StepError::Assertion(format!(
+                "tab verification failed ({}/{} intact): {:?}",
+                tv.intact_tabs, tv.total_tabs, tv.checks
+            )));
+        }
+    } else {
+        return Err(StepError::MissingState(
+            "sim_results or driver tab_verification".to_string(),
+        ));
+    }
 
     // For roughing + finishing outer contour operations with triangular holding tabs (S2),
     // also verify every radial roughing and finishing pass below tab top height emits `TabRamp`
@@ -216,7 +259,17 @@ pub fn verify_max_gouge_within_tolerance(
     sim: &SetupSimulationResult,
     configured_gouge_tolerance_mm: f64,
 ) -> Result<(), StepError> {
-    let report = sim.error_report.as_ref().ok_or_else(|| {
+    verify_error_report_gouge_within_tolerance(
+        sim.error_report.as_ref(),
+        configured_gouge_tolerance_mm,
+    )
+}
+
+fn verify_error_report_gouge_within_tolerance(
+    report: Option<&chip_stock::StockErrorReport>,
+    configured_gouge_tolerance_mm: f64,
+) -> Result<(), StepError> {
+    let report = report.ok_or_else(|| {
         StepError::Assertion("simulation result has no StockErrorReport for 3D target".to_string())
     })?;
     if !report.max_gouge_mm.is_finite() {
@@ -238,11 +291,15 @@ fn then_max_simulated_gouge_within_tolerance(world: &mut BddWorld) -> Result<(),
         .finishing_3d
         .as_ref()
         .ok_or_else(|| StepError::MissingState("finishing_3d".to_string()))?;
-    let sim = world
+    let report = world
         .driver_sim_results
         .first()
-        .and_then(|r| r.full_result.as_ref())
-        .or_else(|| world.sim_results.first())
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
-    verify_max_gouge_within_tolerance(sim, f3d.gouge_tolerance_mm)
+        .and_then(|r| r.error_report.as_ref())
+        .or_else(|| {
+            world
+                .sim_results
+                .first()
+                .and_then(|s| s.error_report.as_ref())
+        });
+    verify_error_report_gouge_within_tolerance(report, f3d.gouge_tolerance_mm)
 }

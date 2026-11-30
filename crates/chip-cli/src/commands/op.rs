@@ -1030,7 +1030,16 @@ pub fn run_op_edit(args: OpEditArgs) -> Result<CliExitCode, Box<dyn std::error::
     }
 
     apply_op_param_flags(&mut proj.setups[si].operations[oi], &args.params, &ctx)?;
+    for op in &mut proj.setups[si].operations {
+        op.runtime_status = chip_cam::OperationStatus::Clean;
+    }
     mark_ops_dirty_with_rest(&mut proj.setups[si], &[oi]);
+    let invalidated_op_ids: Vec<String> = proj.setups[si]
+        .operations
+        .iter()
+        .filter(|o| o.runtime_status == chip_cam::OperationStatus::Dirty)
+        .map(|o| o.id.clone())
+        .collect();
 
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
     let setup_id = proj.setups[si].id.clone();
@@ -1042,12 +1051,14 @@ pub fn run_op_edit(args: OpEditArgs) -> Result<CliExitCode, Box<dyn std::error::
             setup_id: &'a str,
             op_index: usize,
             output_path: String,
+            invalidated_op_ids: Vec<String>,
             operation: &'a Operation,
         }
         print_json(&Resp {
             setup_id: &setup_id,
             op_index: oi,
             output_path: dest.display().to_string(),
+            invalidated_op_ids,
             operation: op,
         })?;
     } else {

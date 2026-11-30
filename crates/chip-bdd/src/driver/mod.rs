@@ -15,13 +15,15 @@ use std::{
     env, fmt,
     path::{Path, PathBuf},
     str::FromStr,
+    sync::Arc,
 };
 
-use chip_cad::{CadDocument, CadError, MeshUnitKind, ModelTransform};
+use chip_cad::{CadDocument, CadError, FaceId, MeasurementResult, MeshUnitKind, ModelTransform};
+use chip_cam::{CamError, GeneratedToolpath, OperationStatus, ReachAnalysisResult, ResolvedSetup};
 use chip_cli::CliRunOutput;
 use chip_machines::MachineDefinition;
-use chip_math::DVec2;
-use chip_post::{PostOutputFile, PostProfile};
+use chip_math::{ArcPolyline2D, DVec2, DVec3};
+use chip_post::{PostError, PostOutputFile, PostProfile};
 use chip_project::{
     CadReloadReport, FlipJigConfig, FlipJigPlan, ProjectDocument, ProjectMachinabilityReport,
     ProjectValidationReport, SoftJawConfig, SoftJawPlan, ToolpathCache,
@@ -29,9 +31,9 @@ use chip_project::{
 use chip_sim::{
     SetupSimulationResult, SimDiagnostic, SimEngineKind, SimResolution, SimVerificationConfig,
 };
-use chip_sketch::{DxfImportReport, SvgImportReport, VectorImportUnits};
+use chip_sketch::{DxfImportReport, SketchTextSpec, SvgImportReport, VectorImportUnits};
 use chip_stock::StockErrorReport;
-use chip_tools::{FusionImportError, FusionImportReport};
+use chip_tools::{ChipThinningHint, CuttingPreset, FusionImportError, FusionImportReport, Tool};
 
 use crate::registry::StepError;
 
@@ -164,10 +166,69 @@ pub fn not_applicable(driver: DriverKind, action: impl Into<String>) -> StepErro
     }
 }
 
+/// Summary of raw vs. smoothed preview mesh extraction and metrology invariance.
+#[derive(Debug, Clone)]
+pub struct DriverSmoothPreviewSummary {
+    pub raw_vertex_count: usize,
+    pub raw_triangle_count: usize,
+    pub raw_non_flat_quad_count: usize,
+    pub smoothed_vertex_count: usize,
+    pub smoothed_triangle_count: usize,
+    pub smoothed_non_flat_quad_count: usize,
+    pub volume_before_mm3: f64,
+    pub volume_after_mm3: f64,
+    pub volume_delta_mm3: f64,
+    pub metrology_invariant: bool,
+}
+
+/// One solid span intersected along a WCS ray probe in final simulated stock.
+#[derive(Debug, Clone)]
+pub struct DriverRaySpan {
+    pub t_enter: f64,
+    pub t_exit: f64,
+    pub length_mm: f64,
+    pub entry_wcs: [f64; 3],
+    pub exit_wcs: [f64; 3],
+}
+
+/// Result of probing final simulated stock along a single WCS ray.
+#[derive(Debug, Clone)]
+pub struct DriverRayProbeResult {
+    pub origin_wcs: [f64; 3],
+    pub dir_wcs: [f64; 3],
+    pub hit: bool,
+    pub span_count: usize,
+    pub spans: Vec<DriverRaySpan>,
+}
+
+/// Verification result for a single holding-tab bridge in simulated final stock.
+#[derive(Debug, Clone)]
+pub struct DriverTabCheck {
+    pub op_id: String,
+    pub op_name: String,
+    pub tab_index: usize,
+    pub expected_min_bridge_z_wcs: f64,
+    pub actual_bridge_z_wcs: f64,
+    pub adjacent_kerf_z_wcs: f64,
+    pub intact: bool,
+    pub detail: Option<String>,
+}
+
+/// Aggregate holding-tab verification summary from simulation.
+#[derive(Debug, Clone)]
+pub struct DriverTabVerification {
+    pub total_tabs: usize,
+    pub intact_tabs: usize,
+    pub failed_tabs: usize,
+    pub passed: bool,
+    pub checks: Vec<DriverTabCheck>,
+}
+
 /// Driver-neutral simulation summary returned by both [`InProcessDriver`] and [`CliDriver`].
 #[derive(Debug)]
 pub struct DriverSimResult {
     pub carried_over_from_setup: Option<String>,
+    pub stock_kind: String,
     pub initial_stock_volume_mm3: f64,
     pub starting_stock_volume_mm3: f64,
     pub remaining_stock_volume_mm3: f64,
@@ -176,8 +237,23 @@ pub struct DriverSimResult {
     pub warning_count: usize,
     pub diagnostics: Vec<SimDiagnostic>,
     pub error_report: Option<StockErrorReport>,
+    pub smooth_preview: Option<DriverSmoothPreviewSummary>,
+    pub ray_probes: Vec<DriverRayProbeResult>,
+    pub tab_verification: Option<DriverTabVerification>,
+    /// Optional cylindrical rotary U-zone quality metrics when `rotary_u_zones` were requested.
+    pub rotary_zone_metrics: Option<DriverRotaryZoneMetrics>,
     /// Populated by [`InProcessDriver`] for deep stock/mesh assertions (tab bridges, display mesh).
     pub full_result: Option<SetupSimulationResult>,
+}
+
+/// Cylindrical rotary U-zone surface quality metrology summary.
+#[derive(Debug, Clone)]
+pub struct DriverRotaryZoneMetrics {
+    pub sample_count: usize,
+    pub rms_mm: f64,
+    pub signed_bias_mm: f64,
+    pub max_gouge_mm: f64,
+    pub in_tol_pct: f64,
 }
 
 impl DriverSimResult {
@@ -185,8 +261,15 @@ impl DriverSimResult {
     #[must_use]
     pub fn from_in_process(sim: SetupSimulationResult) -> Self {
         let starting_stock_volume_mm3 = sim.reconstruct_stock_at_time(0.0).compute_volume_mm3();
+        let stock_kind = match sim.stock_kind() {
+            chip_sim::StockModelKind::Heightfield25D => "heightfield",
+            chip_sim::StockModelKind::TriDexel3D => "tri_dexel",
+            chip_sim::StockModelKind::Cylindrical4Axis(_) => "cylindrical",
+        }
+        .to_string();
         Self {
             carried_over_from_setup: sim.carried_over_from_setup.clone(),
+            stock_kind,
             initial_stock_volume_mm3: sim.initial_stock_volume_mm3,
             starting_stock_volume_mm3,
             remaining_stock_volume_mm3: sim.remaining_stock_volume_mm3,
@@ -195,8 +278,24 @@ impl DriverSimResult {
             warning_count: sim.warning_count(),
             diagnostics: sim.diagnostics.clone(),
             error_report: sim.error_report.clone(),
+            smooth_preview: None,
+            ray_probes: Vec::new(),
+            tab_verification: None,
+            rotary_zone_metrics: None,
             full_result: Some(sim),
         }
+    }
+
+    /// Returns `true` when this simulation used rotary cylindrical stock.
+    #[must_use]
+    pub fn is_cylindrical(&self) -> bool {
+        self.stock_kind == "cylindrical"
+    }
+
+    /// Returns `true` when this simulation reported at least one critical error.
+    #[must_use]
+    pub fn has_critical_errors(&self) -> bool {
+        self.critical_error_count > 0
     }
 }
 
@@ -218,6 +317,172 @@ pub struct DriverSimSetupRequest<'a> {
     pub resolution: SimResolution,
     pub engine: SimEngineKind,
     pub verify_config: SimVerificationConfig,
+    /// Initialize volumetric Tri-Dexel stock from the target part solid.
+    pub initial_stock_from_part: bool,
+    /// Extract raw vs. crease-preserving smoothed preview meshes and verify metrology invariance.
+    pub smooth_preview: bool,
+    /// Verify uncut holding-tab bridge Z material at every generated tab marker.
+    pub verify_tabs: bool,
+    /// Optional WCS rays `(origin, dir)` to probe solid stock spans in final stock.
+    pub probe_rays: Vec<(DVec3, DVec3)>,
+    /// Optional surface deviation tolerance override (`--tolerance`) for `StockErrorReport`.
+    pub tolerance_mm: Option<f64>,
+    /// Optional pre-built `(op_id, GeneratedToolpath)` pairs for fault-injection / synthetic CL sim.
+    pub cl_override: Option<&'a [(String, GeneratedToolpath)]>,
+    /// Optional cylindrical rotary U-intervals `(u_min, u_max)` for surface-quality metrology.
+    pub rotary_u_zones: Vec<(f64, f64)>,
+}
+
+impl<'a> DriverSimSetupRequest<'a> {
+    /// Builds a standard simulation request with optional extensions defaulted off.
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        project: &'a ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &'a CadDocument,
+        cad_revision: u64,
+        cache: &'a ToolpathCache,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        resolution: SimResolution,
+        engine: SimEngineKind,
+        verify_config: SimVerificationConfig,
+    ) -> Self {
+        Self {
+            project,
+            setup_idx,
+            cad_doc,
+            cad_revision,
+            cache,
+            model_bytes,
+            resolution,
+            engine,
+            verify_config,
+            initial_stock_from_part: false,
+            smooth_preview: false,
+            verify_tabs: false,
+            probe_rays: Vec::new(),
+            tolerance_mm: None,
+            cl_override: None,
+            rotary_u_zones: Vec::new(),
+        }
+    }
+}
+
+/// Parameters for parallel toolpath generation through [`BddDriver::generate_project`].
+pub struct DriverGenerateRequest<'a> {
+    pub project: &'a mut ProjectDocument,
+    pub cad_doc: &'a CadDocument,
+    pub cad_revision: u64,
+    pub cache: &'a mut ToolpathCache,
+    pub model_bytes: Option<(&'a str, &'a [u8])>,
+    pub setup_filter: Option<&'a str>,
+    pub op_filter: Option<&'a str>,
+}
+
+/// Outcome of toolpath generation through [`BddDriver::generate_project`].
+#[derive(Debug)]
+pub struct DriverGenerateOutcome {
+    pub generated: Vec<(String, String, Arc<GeneratedToolpath>)>,
+    pub errors: Vec<(String, String)>,
+}
+
+impl DriverGenerateOutcome {
+    /// Returns `true` when zero operation errors occurred.
+    #[must_use]
+    pub fn is_ok(&self) -> bool {
+        self.errors.is_empty()
+    }
+}
+
+/// Outcome of applying Machinability Advisor fixes through [`BddDriver::apply_machinability_fixes`].
+#[derive(Debug)]
+pub struct DriverAdvisorFixOutcome {
+    pub before: ProjectMachinabilityReport,
+    pub after: ProjectMachinabilityReport,
+    pub applied_count: usize,
+}
+
+/// Inputs for the coupled feeds/speeds & radial chip-thinning calculator.
+#[derive(Debug, Clone)]
+pub struct DriverFeedsCalcRequest {
+    pub diameter_mm: f64,
+    pub flutes: u32,
+    pub vc_initial_m_min: f64,
+    pub fz_initial_mm_tooth: f64,
+    pub vc_updated_m_min: f64,
+    pub rpm_updated: f64,
+    pub fz_updated_mm_tooth: f64,
+    pub vf_updated_mm_min: f64,
+    pub stepover_mm: f64,
+}
+
+/// Coupled feeds/speeds & radial chip-thinning results across all update modes.
+#[derive(Debug, Clone)]
+pub struct DriverFeedsCalcResult {
+    pub preset_after_vc_lock: CuttingPreset,
+    pub preset_after_vc_unlock: CuttingPreset,
+    pub preset_after_rpm: CuttingPreset,
+    pub preset_after_fz: CuttingPreset,
+    pub preset_after_vf: CuttingPreset,
+    pub thinning_hint: Option<ChipThinningHint>,
+    pub no_thinning_hint: Option<ChipThinningHint>,
+    pub adaptive_feed: f64,
+}
+
+/// Outcome of exercising built-in post-processor read-only guards and custom cloning.
+#[derive(Debug)]
+pub struct DriverPostGuardOutcome {
+    pub save_builtin_err: Option<PostError>,
+    pub delete_builtin_err: Option<PostError>,
+    pub shadow_clone_err: Option<PostError>,
+    pub reloaded_custom: Option<PostProfile>,
+    pub custom_deleted: bool,
+}
+
+/// Outcome of exercising built-in machine profile read-only guards and custom cloning.
+#[derive(Debug)]
+pub struct DriverMachineGuardOutcome {
+    pub save_builtin_err: Option<String>,
+    pub delete_builtin_err: Option<String>,
+    pub shadow_clone_err: Option<String>,
+    pub reloaded_custom: Option<MachineDefinition>,
+    pub builtin_still_readonly: bool,
+}
+
+/// Specification for authoring a parametric stock-linked sketch with rectangle and bolt circle.
+#[derive(Debug, Clone)]
+pub struct DriverParametricSketchSpec {
+    pub setup_id: String,
+    pub sketch_id: String,
+    pub sketch_name: String,
+    pub rect_entity_id: String,
+    pub pattern_entity_id: String,
+    pub margin_mm: f64,
+    pub corner_radius_mm: f64,
+    pub bolt_circle_dia_mm: f64,
+    pub hole_dia_mm: f64,
+    pub hole_count: u32,
+    pub start_angle_deg: f64,
+}
+
+/// Outcome of exercising the ATC workpiece material auto-match & preset application workflow.
+#[derive(Debug, Clone)]
+pub struct DriverMaterialWorkflowOutcome {
+    pub effective_initial_material_id: String,
+    pub op0_initial_preset: Option<String>,
+    pub op1_initial_preset: Option<String>,
+    pub op0_preset_after_apply: Option<String>,
+    pub op0_rpm_after_apply: Option<f64>,
+    pub op0_preset_after_undo: Option<String>,
+    pub doc_unmatched_before: (usize, usize),
+    pub doc_updated_count: usize,
+    pub doc_op0_preset_after: Option<String>,
+    pub doc_op0_rpm_after: Option<f64>,
+    pub doc_op0_feed_after: Option<f64>,
+    pub doc_op0_status_after: OperationStatus,
+    pub doc_op1_status_after: OperationStatus,
+    pub doc_unmatched_after: (usize, usize),
 }
 
 /// Parameters for posting G-code for a setup through [`BddDriver::post_project_setup`].
@@ -448,4 +713,169 @@ pub trait BddDriver {
         raw_bytes: &[u8],
         lib_name: &str,
     ) -> Result<Result<FusionImportReport, FusionImportError>, StepError>;
+
+    /// Generates toolpaths in parallel for a project (or filtered setup/operation) and populates `cache`.
+    fn generate_project(
+        &mut self,
+        req: DriverGenerateRequest<'_>,
+    ) -> Result<DriverGenerateOutcome, StepError>;
+
+    /// Suppresses an operation by ID within `project.setups[setup_idx]`.
+    fn suppress_operation(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        op_id: &str,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<(), StepError>;
+
+    /// Edits an operation's max axial stepdown (`mm`) and returns invalidated operation IDs (including Rest DAG dependents).
+    fn edit_operation_stepdown(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        op_id: &str,
+        stepdown_mm: f64,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<Vec<String>, StepError>;
+
+    /// Measures a single cylindrical B-Rep bore face on `cad_doc`.
+    fn measure_single_bore(
+        &mut self,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        face_id: FaceId,
+    ) -> Result<MeasurementResult, StepError>;
+
+    /// Measures center-to-center pitch and minimum wall thickness between two cylindrical bore faces.
+    fn measure_bore_pair(
+        &mut self,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        face_a: FaceId,
+        face_b: FaceId,
+    ) -> Result<MeasurementResult, StepError>;
+
+    /// Measures gap or dihedral angle between two planar B-Rep faces.
+    fn measure_face_pair(
+        &mut self,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        face_a: FaceId,
+        face_b: FaceId,
+    ) -> Result<MeasurementResult, StepError>;
+
+    /// Analyzes minimum internal radii, blocked holes/slots, and flute/stickout reach for `tool` in `setup_idx`.
+    fn analyze_tool_reach(
+        &mut self,
+        project: &ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        tool: &Tool,
+    ) -> Result<ReachAnalysisResult, StepError>;
+
+    /// Runs Machinability Advisor check + fix (`--all` when `apply_all` is true) and reloads `project`.
+    fn apply_machinability_fixes(
+        &mut self,
+        project: &mut ProjectDocument,
+        machine: &MachineDefinition,
+        cad_doc: Option<&CadDocument>,
+        model_bytes: Option<(&str, &[u8])>,
+        apply_all: bool,
+    ) -> Result<DriverAdvisorFixOutcome, StepError>;
+
+    /// Evaluates coupled SFM/RPM/chipload/feed kinematics and radial chip thinning.
+    fn calculate_feeds_and_speeds(
+        &mut self,
+        req: &DriverFeedsCalcRequest,
+    ) -> Result<DriverFeedsCalcResult, StepError>;
+
+    /// Matches the best cutting preset on `tool` for workpiece material `material_id` (with family fallback).
+    fn match_material_preset(
+        &mut self,
+        tool: &Tool,
+        material_id: &str,
+    ) -> Result<Option<String>, StepError>;
+
+    /// Exercises the ATC project workpiece material auto-match, override preservation, and rollback workflow.
+    fn exercise_material_preset_workflow(
+        &mut self,
+        manual_rpm_override: f64,
+        expected_doc_rpm: f64,
+        expected_doc_feed: f64,
+    ) -> Result<DriverMaterialWorkflowOutcome, StepError>;
+
+    /// Exercises read-only guards on a built-in post profile plus cloning, editing, discovery, and deletion.
+    fn exercise_post_profile_guards_and_clone(
+        &mut self,
+        builtin: &PostProfile,
+        custom_id: &str,
+        custom_name: &str,
+        custom_decimals: usize,
+    ) -> Result<DriverPostGuardOutcome, StepError>;
+
+    /// Exercises read-only guards on a built-in machine profile plus cloning, editing, and discovery.
+    fn exercise_machine_profile_guards_and_clone(
+        &mut self,
+        builtin: &MachineDefinition,
+        custom_id: &str,
+        custom_name: &str,
+        new_x_travel_mm: f64,
+    ) -> Result<DriverMachineGuardOutcome, StepError>;
+
+    /// Resolves a Setup's WCS frame, stock AABB, model AABB, and rotary envelope.
+    fn resolve_setup(
+        &mut self,
+        project: &ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<ResolvedSetup, StepError>;
+
+    /// Authors a stock-linked parametric sketch with perimeter rectangle and bolt circle pattern.
+    fn author_parametric_sketch(
+        &mut self,
+        project: &mut ProjectDocument,
+        spec: &DriverParametricSketchSpec,
+    ) -> Result<(), StepError>;
+
+    /// Toggles `is_construction` on a sketch entity and rebuilds regions.
+    fn set_sketch_entity_construction(
+        &mut self,
+        project: &mut ProjectDocument,
+        sketch_id: &str,
+        entity_id: &str,
+        is_construction: bool,
+    ) -> Result<(), StepError>;
+
+    /// Extracts 2.5D CAM features from a sketch against `setup_idx` (validating spindle-axis alignment).
+    fn extract_sketch_features(
+        &mut self,
+        project: &ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        sketch_id: &str,
+        region_id: &str,
+    ) -> Result<Result<(), CamError>, StepError>;
+
+    /// Adds a typography entity (outline TrueType or single-line Hershey) to `sketch_id`, rebuilds regions,
+    /// and returns evaluated stroke polylines.
+    fn add_typography_sketch(
+        &mut self,
+        project: &mut ProjectDocument,
+        sketch_id: &str,
+        spec: &SketchTextSpec,
+    ) -> Result<Vec<ArcPolyline2D>, StepError>;
+
+    /// Links a shared keep-out region to the specified operation IDs in `setup_idx`.
+    fn link_shared_keepout(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        keepout_id: &str,
+        op_ids: &[String],
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<(), StepError>;
 }

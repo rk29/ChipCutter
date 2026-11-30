@@ -100,6 +100,15 @@ pub struct TabVerificationJson {
 }
 
 #[derive(Debug, Serialize)]
+pub struct RotaryZoneMetricsJson {
+    pub sample_count: usize,
+    pub rms_mm: f64,
+    pub signed_bias_mm: f64,
+    pub max_gouge_mm: f64,
+    pub in_tol_pct: f64,
+}
+
+#[derive(Debug, Serialize)]
 pub struct SetupSimReportJson {
     pub setup_id: String,
     pub setup_name: String,
@@ -134,6 +143,8 @@ pub struct SetupSimReportJson {
     pub exported_stock_stl: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exported_stock_stl_triangles: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotary_zone_metrics: Option<RotaryZoneMetricsJson>,
 }
 
 #[derive(Debug, Serialize)]

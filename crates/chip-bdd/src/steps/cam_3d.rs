@@ -17,9 +17,8 @@ use chip_cam::{
     ResolvedRotaryConfig, RestMachiningMode, RotaryAxialBoundaryMode, RotaryAxisKind,
     RotaryCutDirection, RotaryDriveMode, RotaryPatternMode, SegmentMotion3D, Setup,
     SlotUndercutMode, StockAxis, StockConfig, StrategyParams, ToolContainmentMode,
-    UndercutEntryMode, WcsOriginMode, WorkOffsetSlot, apply_machinability_fix,
-    generate_operation_toolpath_with_rest, rotary_chuck_guard_u,
-    validate_toolpath_rotary_chuck_clearance,
+    UndercutEntryMode, WcsOriginMode, WorkOffsetSlot, generate_operation_toolpath_with_rest,
+    rotary_chuck_guard_u, validate_toolpath_rotary_chuck_clearance,
 };
 use chip_machines::{MachineDefinition, builtin_machine_definitions};
 use chip_math::{
@@ -28,19 +27,18 @@ use chip_math::{
 use chip_post::resolve_post_profile;
 use chip_project::{
     BatchGenerationReport, DiagnosticSeverity, ModelEntry, ProjectDocument,
-    ProjectValidationReport, SetupPostRequest, compute_sha256_hex,
-    evaluate_operation_machinability, generate_project_blocking, mark_ops_dirty_with_rest,
-    post_process_project_setup, validate_project,
+    ProjectValidationReport, compute_sha256_hex, generate_project_blocking,
 };
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::{
     ALUMINUM_6061_T6_ID, CoolantMode, CutterGeometry, CuttingPreset, MILD_STEEL_1018_ID,
-    ProjectMaterialSelection, SpindleDirection, SurfaceSpeedPresetSpec, Tool, ToolId, ToolLibrary,
+    ProjectMaterialSelection, SpindleDirection, SurfaceSpeedPresetSpec, Tool, ToolId,
 };
 use monstertruck_io::step::save::{CompleteStepDisplay, StepHeaderDescriptor, StepModels};
 use monstertruck_modeling::{Point3, Solid, Vector3, Wire, builder};
 
 use crate::{
+    driver::{DriverGenerateRequest, DriverPostRequest},
     registry::{StepError, StepRegistry},
     steps::cad::build_parametric_plate_step,
     world::BddWorld,
@@ -826,7 +824,6 @@ fn cutting_path_length_mm(tp: &GeneratedToolpath) -> f64 {
 // ── Scenario 1: 3-Axis Roughing/Finishing Boundaries & Rest Machining ────────────────────────────
 
 fn given_setup_with_bossed_3d_part_and_boundary(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_setup_with_bossed_3d_part_and_boundary")?;
     let lx = world.rng.f64_step("s1_part_x_mm", 60.0, 76.0, 4.0);
     let ly = world.rng.f64_step("s1_part_y_mm", 56.0, 72.0, 4.0);
     let base_h = world.rng.f64_step("s1_base_h_mm", 5.0, 8.0, 1.0);
@@ -856,6 +853,7 @@ fn given_setup_with_bossed_3d_part_and_boundary(world: &mut BddWorld) -> Result<
     project
         .models
         .push(ModelEntry::new("model_1", "bdd_bossed_part.stl", &sha));
+    world.set_primary_model_bytes("bdd_bossed_part.stl", stl_bytes);
 
     let mut setup = Setup::new(
         "setup_1",
@@ -909,7 +907,6 @@ fn given_setup_with_bossed_3d_part_and_boundary(world: &mut BddWorld) -> Result<
 }
 
 fn given_3axis_roughing_and_rest_finishing_ops(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_3axis_roughing_and_rest_finishing_ops")?;
     let rough_d = world.rng.f64_step("s1_rough_tool_d_mm", 8.0, 10.0, 2.0);
     let finish_d = world.rng.f64_step("s1_finish_tool_d_mm", 3.0, 4.0, 1.0);
     let radial_stl = world.rng.f64_step("s1_rough_radial_stl_mm", 0.3, 0.5, 0.1);
@@ -1212,7 +1209,6 @@ fn then_rest_3axis_finishing_focuses_on_boss_and_skips_flats(
 // ── Scenario 2: 3-Axis Finishing Overhang Roof Protection ────────────────────────────────────────
 
 fn given_setup_with_overhanging_roof_3d_part(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_setup_with_overhanging_roof_3d_part")?;
     let base_half_x = world.rng.f64_step("s2_base_half_x_mm", 34.0, 42.0, 2.0);
     let roof_half_x = world.rng.f64_step("s2_roof_half_x_mm", 18.0, 24.0, 2.0);
     let overhang_wing = world.rng.f64_step("s2_overhang_wing_mm", 7.0, 10.0, 1.0);
@@ -1254,6 +1250,7 @@ fn given_setup_with_overhanging_roof_3d_part(world: &mut BddWorld) -> Result<(),
     project
         .models
         .push(ModelEntry::new("model_1", "bdd_overhang_roof.step", &sha));
+    world.set_primary_model_bytes("bdd_overhang_roof.step", step_text.into_bytes());
 
     let mut setup = Setup::new(
         "setup_1",
@@ -1298,7 +1295,6 @@ fn given_setup_with_overhanging_roof_3d_part(world: &mut BddWorld) -> Result<(),
 }
 
 fn given_3axis_finishing_over_roof_and_floor(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_3axis_finishing_over_roof_and_floor")?;
     let ball_d = world.rng.f64_step("s2_ball_d_mm", 3.0, 5.0, 1.0);
     if let Some(st) = world.cam_3d.overhang_protection.as_mut() {
         st.finish_tool_d_mm = ball_d;
@@ -1432,7 +1428,6 @@ fn then_no_vertical_plunge_through_overhang_roof(world: &mut BddWorld) -> Result
 // ── Scenario 3: 3D Edge Deburring Wall-Clearance Trimming ────────────────────────────────────────
 
 fn given_setup_with_stepped_shelf_adjacent_wall(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_setup_with_stepped_shelf_adjacent_wall")?;
     let lx = world.rng.f64_step("s3_part_x_mm", 54.0, 72.0, 4.0);
     let ly = world.rng.f64_step("s3_part_y_mm", 32.0, 46.0, 2.0);
     let wall_w = world.rng.f64_step("s3_wall_w_mm", 12.0, 18.0, 2.0);
@@ -1463,6 +1458,7 @@ fn given_setup_with_stepped_shelf_adjacent_wall(world: &mut BddWorld) -> Result<
     project
         .models
         .push(ModelEntry::new("model_1", "bdd_stepped_deburr.step", &sha));
+    world.set_primary_model_bytes("bdd_stepped_deburr.step", step_text.into_bytes());
 
     let mut setup = Setup::new("setup_1", "Setup 1 — 3D Deburr", WorkOffsetSlot::G54);
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
@@ -1508,7 +1504,6 @@ fn given_setup_with_stepped_shelf_adjacent_wall(world: &mut BddWorld) -> Result<
 }
 
 fn given_deburr3d_with_wall_clearance_on_shelf_edge(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_deburr3d_with_wall_clearance_on_shelf_edge")?;
     let cutter_d = world.rng.f64_step("s3_chamfer_d_mm", 6.0, 8.0, 2.0);
     let chamfer_w = world.rng.f64_step("s3_chamfer_w_mm", 0.4, 0.7, 0.1);
     let tip_offset = world.rng.f64_step("s3_tip_offset_mm", 0.5, 0.8, 0.1);
@@ -1676,7 +1671,6 @@ fn then_deburr3d_trims_clear_of_adjacent_wall(world: &mut BddWorld) -> Result<()
 // ── Scenario 4: Undercut T-Slot & Dovetail Open-Air Entry/Exit ───────────────────────────────────
 
 fn given_setup_with_open_ended_tslot_and_dovetail(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_setup_with_open_ended_tslot_and_dovetail")?;
     let lx = world.rng.f64_step("s4_stock_x_mm", 80.0, 110.0, 10.0);
     let ly = world.rng.f64_step("s4_stock_y_mm", 70.0, 90.0, 10.0);
     let lz = world.rng.f64_step("s4_stock_z_mm", 22.0, 28.0, 2.0);
@@ -1929,7 +1923,6 @@ fn then_undercut_plunges_and_retracts_in_open_air(world: &mut BddWorld) -> Resul
 // ── Scenario 5: Invalid Undercut / Underside Deburr Validation Errors ────────────────────────────
 
 fn given_setup_with_invalid_undercut_and_deburr_ops(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_setup_with_invalid_undercut_and_deburr_ops")?;
     let lx = world.rng.f64_step("s5_plate_x_mm", 70.0, 90.0, 10.0);
     let ly = world.rng.f64_step("s5_plate_y_mm", 60.0, 80.0, 10.0);
     let lz = world.rng.f64_step("s5_plate_z_mm", 18.0, 24.0, 2.0);
@@ -1970,6 +1963,7 @@ fn given_setup_with_invalid_undercut_and_deburr_ops(world: &mut BddWorld) -> Res
         "bdd_invalid_undercut.step",
         &sha,
     ));
+    world.set_primary_model_bytes("bdd_invalid_undercut.step", step_text.into_bytes());
 
     let chamfer_tool = make_chamfer_mill("bdd_s5_chamfer", 1, chamfer_d, 90.0);
     let bad_dove_tool =
@@ -2097,7 +2091,14 @@ fn when_validate_undercut_and_deburr_ops(world: &mut BddWorld) -> Result<(), Ste
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let report = validate_project(project, None, Some(cad_doc));
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let report = world
+        .driver
+        .validate_project(project, None, Some(cad_doc), model_ref, None)?;
+    world.mark_driver_exercised();
     let st = world
         .cam_3d
         .undercut_validation
@@ -2170,7 +2171,6 @@ fn then_validation_rejects_invalid_undercut_and_deburr_ops(
 // ── Scenario 6: 4th-Axis Rotary Bounds & Chuck Keep-Out ──────────────────────────────────────────
 
 fn given_rotary_setup_with_shaft_and_chuck(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_rotary_setup_with_shaft_and_chuck")?;
     let shaft_len = world.rng.f64_step("s6_shaft_len_mm", 70.0, 90.0, 5.0);
     let base_r = world.rng.f64_step("s6_shaft_base_r_mm", 9.0, 12.0, 1.0);
     let lobe_amp = world.rng.f64_step("s6_lobe_amp_mm", 2.0, 3.5, 0.5);
@@ -2191,6 +2191,7 @@ fn given_rotary_setup_with_shaft_and_chuck(world: &mut BddWorld) -> Result<(), S
     project
         .models
         .push(ModelEntry::new("model_1", "bdd_rotary_shaft.stl", &sha));
+    world.set_primary_model_bytes("bdd_rotary_shaft.stl", stl_bytes);
 
     let mut setup = Setup::new("setup_1", "Setup 1 — 4th-Axis Rotary", WorkOffsetSlot::G54);
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
@@ -2236,7 +2237,6 @@ fn given_rotary_setup_with_shaft_and_chuck(world: &mut BddWorld) -> Result<(), S
 fn given_rotary_surfacing_with_explicit_bounds_and_sector(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    world.require_in_process_only("given_rotary_surfacing_with_explicit_bounds_and_sector")?;
     let tool_d = world.rng.f64_step("s6_rotary_ball_d_mm", 4.0, 6.0, 2.0);
     let start_ang = world.rng.f64_step("s6_start_ang_deg", 20.0, 70.0, 10.0);
     let ang_span = world.rng.f64_step("s6_ang_span_deg", 110.0, 180.0, 10.0);
@@ -2389,7 +2389,6 @@ fn then_rotary_cuts_stay_within_bounds_and_clear_of_chuck(
 fn given_indexed_rotary_setup_with_sequential_rest_ops(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    world.require_in_process_only("given_indexed_rotary_setup_with_sequential_rest_ops")?;
     let bar_len = world.rng.f64_step("s7_bar_len_mm", 44.0, 56.0, 4.0);
     let bar_side = world.rng.f64_step("s7_bar_side_mm", 14.0, 18.0, 2.0);
     // Inscribed square bar inside cylindrical stock (stock radius comfortably > half-diagonal)
@@ -2424,6 +2423,7 @@ fn given_indexed_rotary_setup_with_sequential_rest_ops(
     project
         .models
         .push(ModelEntry::new("model_1", "bdd_indexed_bar.step", &sha));
+    world.set_primary_model_bytes("bdd_indexed_bar.step", step_text.into_bytes());
     let tool = make_flat_endmill("bdd_s7_flat", 1, tool_d, 22.0);
     project.ensure_tool_embedded(&tool);
 
@@ -2612,7 +2612,6 @@ fn then_indexed_rotary_carries_stock_and_cuts_less(world: &mut BddWorld) -> Resu
 fn given_rotary_setup_with_inverted_span_and_chuck_wrap(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    world.require_in_process_only("given_rotary_setup_with_inverted_span_and_chuck_wrap")?;
     let shaft_len = world.rng.f64_step("s8_shaft_len_mm", 70.0, 90.0, 5.0);
     let stock_d = world.rng.f64_step("s8_stock_d_mm", 24.0, 32.0, 2.0);
     let chuck_len = world.rng.f64_step("s8_chuck_len_mm", 14.0, 20.0, 2.0);
@@ -2632,6 +2631,7 @@ fn given_rotary_setup_with_inverted_span_and_chuck_wrap(
     project
         .models
         .push(ModelEntry::new("model_1", "bdd_rotary_val_shaft.stl", &sha));
+    world.set_primary_model_bytes("bdd_rotary_val_shaft.stl", stl_bytes);
 
     let tool = make_ball_endmill("bdd_s8_ball", 1, 4.0, 18.0);
     project.ensure_tool_embedded(&tool);
@@ -2755,7 +2755,14 @@ fn when_validate_rotary_ops(world: &mut BddWorld) -> Result<(), StepError> {
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let report = validate_project(project, None, Some(cad_doc));
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let report = world
+        .driver
+        .validate_project(project, None, Some(cad_doc), model_ref, None)?;
+    world.mark_driver_exercised();
     let st = world
         .cam_3d
         .rotary_validation
@@ -2834,7 +2841,6 @@ fn then_validation_warns_wrapped_chuck_intrusion(world: &mut BddWorld) -> Result
 fn given_setup_with_rough_rest_and_extra_generated_ops(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    world.require_in_process_only("given_setup_with_rough_rest_and_extra_generated_ops")?;
     let lx = world.rng.f64_step("s9_plate_x_mm", 70.0, 90.0, 10.0);
     let ly = world.rng.f64_step("s9_plate_y_mm", 60.0, 80.0, 10.0);
     let lz = world.rng.f64_step("s9_plate_z_mm", 12.0, 18.0, 2.0);
@@ -2859,6 +2865,7 @@ fn given_setup_with_rough_rest_and_extra_generated_ops(
     project
         .models
         .push(ModelEntry::new("model_1", "bdd_lifecycle.step", &sha));
+    world.set_primary_model_bytes("bdd_lifecycle.step", step_text.into_bytes());
 
     let rough_tool = make_flat_endmill("bdd_s9_rough", 1, rough_d, 20.0);
     let rest_tool = make_flat_endmill("bdd_s9_rest", 2, rest_d, 16.0);
@@ -2966,47 +2973,71 @@ fn given_setup_with_rough_rest_and_extra_generated_ops(
 }
 
 fn when_suppress_extra_op_regenerate_and_post(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
+    let mut project = world
         .project
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    // Suppress Op 2 and clear cache so regeneration cleanly records every newly generated op
-    project.setups[world.active_setup_idx].operations[2].suppressed = true;
+    // Suppress Op 2 via the active driver and clear cache so regeneration cleanly records every active op
+    let suppress_id = project.setups[world.active_setup_idx].operations[2]
+        .id
+        .clone();
+    world.driver.suppress_operation(
+        &mut project,
+        world.active_setup_idx,
+        &suppress_id,
+        model_ref,
+    )?;
     world.toolpath_cache.clear();
-    let regen_batch = generate_project_blocking(
-        project,
+    let regen_out = world.driver.generate_project(DriverGenerateRequest {
+        project: &mut project,
         cad_doc,
-        &mut world.toolpath_cache,
-        world.cad_revision,
-    );
-    if !regen_batch.is_ok() {
+        cad_revision: world.cad_revision,
+        cache: &mut world.toolpath_cache,
+        model_bytes: model_ref,
+        setup_filter: None,
+        op_filter: None,
+    })?;
+    if !regen_out.is_ok() {
+        world.project = Some(project);
         return Err(StepError::Execution(format!(
             "regeneration after suppression failed: {:?}",
-            regen_batch.errors
+            regen_out.errors
         )));
     }
+    let regen_batch = BatchGenerationReport {
+        generated: regen_out.generated,
+        errors: regen_out.errors,
+    };
 
     // Post G-code for the setup using its resolved post profile
     let setup = &project.setups[world.active_setup_idx];
     let profile = resolve_post_profile(&setup.post_profile, None)
         .map_err(|e| StepError::Execution(format!("resolve post profile: {e}")))?;
-    let files = post_process_project_setup(&SetupPostRequest {
-        project,
-        setup_idx: world.active_setup_idx,
-        cad_doc,
-        cad_revision: world.cad_revision,
-        cache: &world.toolpath_cache,
-        post_profile: &profile,
-        project_label: "BDD Lifecycle Job",
-        program_stem: "bdd_lifecycle_job",
-    })
-    .map_err(|e| StepError::Execution(format!("post_process_project_setup failed: {e}")))?;
+    let files = world
+        .driver
+        .post_project_setup(DriverPostRequest {
+            project: &project,
+            setup_idx: world.active_setup_idx,
+            cad_doc,
+            cad_revision: world.cad_revision,
+            cache: &world.toolpath_cache,
+            model_bytes: model_ref,
+            post_profile: &profile,
+            program_stem: "bdd_lifecycle_job",
+        })?
+        .map_err(|e| StepError::Execution(format!("post_project_setup failed: {e}")))?;
+    world.mark_driver_exercised();
 
+    world.project = Some(project);
     world.posted_files = files;
     if let Some(st) = world.cam_3d.lifecycle.as_mut() {
         st.regen_batch = Some(regen_batch);
@@ -3016,13 +3047,26 @@ fn when_suppress_extra_op_regenerate_and_post(world: &mut BddWorld) -> Result<()
 
 fn when_edit_upstream_roughing_op(world: &mut BddWorld) -> Result<(), StepError> {
     let new_stepdown = world.rng.f64_step("s9_edited_stepdown_mm", 1.2, 2.0, 0.2);
-    let project = world
+    let mut project = world
         .project
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let setup = &mut project.setups[world.active_setup_idx];
-    setup.operations[0].passes.max_stepdown = ParamLength::from_mm(new_stepdown);
-    mark_ops_dirty_with_rest(setup, &[0]);
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let rough_id = project.setups[world.active_setup_idx].operations[0]
+        .id
+        .clone();
+    let _invalidated = world.driver.edit_operation_stepdown(
+        &mut project,
+        world.active_setup_idx,
+        &rough_id,
+        new_stepdown,
+        model_ref,
+    )?;
+    world.mark_driver_exercised();
+    world.project = Some(project);
     Ok(())
 }
 
@@ -3170,7 +3214,6 @@ fn then_edited_rough_and_downstream_rest_flagged_dirty(
 fn given_setup_with_corner_arc_pocket_and_canned_drill(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    world.require_in_process_only("given_setup_with_corner_arc_pocket_and_canned_drill")?;
     let tool_d = world.rng.f64_step("s10_mill_d_mm", 4.0, 6.0, 2.0);
     let tool_r = 0.5 * tool_d;
     let drill_d = world.rng.f64_step("s10_drill_d_mm", 4.0, 6.0, 1.0);
@@ -3232,6 +3275,7 @@ fn given_setup_with_corner_arc_pocket_and_canned_drill(
     project
         .models
         .push(ModelEntry::new("model_1", "bdd_feedopt_plate.step", &sha));
+    world.set_primary_model_bytes("bdd_feedopt_plate.step", step_text.into_bytes());
     let mill = make_flat_endmill("bdd_s10_mill", 1, tool_d, 18.0);
     let drill = make_twist_drill("bdd_s10_drill", 2, drill_d);
     project.ensure_tool_embedded(&mill);
@@ -3378,39 +3422,47 @@ fn when_generate_and_compare_feed_optimization(world: &mut BddWorld) -> Result<(
         .as_ref()
         .ok_or_else(|| StepError::MissingState("feed_opt".to_string()))?
         .min_feed_fraction;
-    let project = world
+    let mut project = world
         .project
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
     // 1. Baseline generation with feed optimization disabled
     for op in &mut project.setups[world.active_setup_idx].operations {
         op.passes.feed_optimization.enabled = false;
     }
     world.toolpath_cache.clear();
-    let base_batch = generate_project_blocking(
-        project,
+    let base_out = world.driver.generate_project(DriverGenerateRequest {
+        project: &mut project,
         cad_doc,
-        &mut world.toolpath_cache,
-        world.cad_revision,
-    );
-    if !base_batch.is_ok() {
+        cad_revision: world.cad_revision,
+        cache: &mut world.toolpath_cache,
+        model_bytes: model_ref,
+        setup_filter: None,
+        op_filter: None,
+    })?;
+    if !base_out.is_ok() {
+        world.project = Some(project);
         return Err(StepError::Execution(format!(
             "baseline feedopt generation failed: {:?}",
-            base_batch.errors
+            base_out.errors
         )));
     }
     let (_, base_pkt) = world
         .toolpath_cache
-        .get_for_operation(project, world.active_setup_idx, 0, world.cad_revision)
+        .get_for_operation(&project, world.active_setup_idx, 0, world.cad_revision)
         .ok_or_else(|| StepError::MissingState("baseline pocket toolpath".to_string()))?;
     let (_, base_drill) = world
         .toolpath_cache
-        .get_for_operation(project, world.active_setup_idx, 1, world.cad_revision)
+        .get_for_operation(&project, world.active_setup_idx, 1, world.cad_revision)
         .ok_or_else(|| StepError::MissingState("baseline drill toolpath".to_string()))?;
 
     // 2. Optimized generation with corner slowdown + internal arc scaling enabled on BOTH ops
@@ -3428,27 +3480,33 @@ fn when_generate_and_compare_feed_optimization(world: &mut BddWorld) -> Result<(
         op.passes.feed_optimization = opt_cfg.clone();
     }
     world.toolpath_cache.clear();
-    let opt_batch = generate_project_blocking(
-        project,
+    let opt_out = world.driver.generate_project(DriverGenerateRequest {
+        project: &mut project,
         cad_doc,
-        &mut world.toolpath_cache,
-        world.cad_revision,
-    );
-    if !opt_batch.is_ok() {
+        cad_revision: world.cad_revision,
+        cache: &mut world.toolpath_cache,
+        model_bytes: model_ref,
+        setup_filter: None,
+        op_filter: None,
+    })?;
+    world.mark_driver_exercised();
+    if !opt_out.is_ok() {
+        world.project = Some(project);
         return Err(StepError::Execution(format!(
             "optimized feedopt generation failed: {:?}",
-            opt_batch.errors
+            opt_out.errors
         )));
     }
     let (_, opt_pkt) = world
         .toolpath_cache
-        .get_for_operation(project, world.active_setup_idx, 0, world.cad_revision)
+        .get_for_operation(&project, world.active_setup_idx, 0, world.cad_revision)
         .ok_or_else(|| StepError::MissingState("optimized pocket toolpath".to_string()))?;
     let (_, opt_drill) = world
         .toolpath_cache
-        .get_for_operation(project, world.active_setup_idx, 1, world.cad_revision)
+        .get_for_operation(&project, world.active_setup_idx, 1, world.cad_revision)
         .ok_or_else(|| StepError::MissingState("optimized drill toolpath".to_string()))?;
 
+    world.project = Some(project);
     let st = world
         .cam_3d
         .feed_opt
@@ -3656,7 +3714,6 @@ fn then_feed_opt_preserves_rapids_plunges_and_drills(
 fn given_setup_targeting_low_power_machine_with_aggressive_cut(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    world.require_in_process_only("given_setup_targeting_low_power_machine_with_aggressive_cut")?;
     let low_power_machines: Vec<MachineDefinition> = builtin_machine_definitions()
         .into_iter()
         .filter(|m| m.spindle.power_watts.is_some_and(|w| w <= 350.0))
@@ -3743,67 +3800,51 @@ fn when_run_advisor_and_apply_recommended_fix(world: &mut BddWorld) -> Result<()
         .ok_or_else(|| StepError::MissingState("advisor".to_string()))?
         .machine
         .clone();
-    let project = world
+    let mut project = world
         .project
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
+    let cad_doc = world.cad_doc.as_ref();
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let empty_global = ToolLibrary::default();
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let resolved = project.setups[world.active_setup_idx]
-        .resolve_immutable(cad_doc, project.display_units)
-        .map_err(|e| StepError::Execution(format!("resolve advisor setup: {e}")))?;
+    let outcome = world.driver.apply_machinability_fixes(
+        &mut project,
+        &machine,
+        cad_doc,
+        model_ref,
+        false,
+    )?;
+    world.mark_driver_exercised();
+    world.project = Some(project);
 
-    let initial = evaluate_operation_machinability(
-        project,
-        world.active_setup_idx,
-        0,
-        &empty_global,
-        Some(&machine),
-        Some(&resolved),
-        Some(cad_doc),
-    )
-    .ok_or_else(|| {
-        StepError::Execution("evaluate_operation_machinability returned None".to_string())
-    })?;
+    let initial = outcome
+        .before
+        .setups
+        .get(world.active_setup_idx)
+        .and_then(|s| s.operations.first())
+        .cloned()
+        .ok_or_else(|| {
+            StepError::Execution("before machinability report missing op 0".to_string())
+        })?;
+    let after = outcome
+        .after
+        .setups
+        .get(world.active_setup_idx)
+        .and_then(|s| s.operations.first())
+        .cloned()
+        .ok_or_else(|| {
+            StepError::Execution("after machinability report missing op 0".to_string())
+        })?;
 
-    // Extract the primary critical fixable finding and apply its recommended fix
-    let mut applied_kind = None;
-    let mut applied_fix = None;
-    if let Some(finding) = initial
+    let primary_fix = initial
         .findings
         .iter()
-        .find(|f| f.severity == MachinabilitySeverity::Critical && f.suggested_fix.is_some())
-        && let Some(fix) = finding.suggested_fix.clone()
-    {
-        let mutated = apply_machinability_fix(
-            &mut project.setups[world.active_setup_idx].operations[0],
-            &fix,
-        );
-        if !mutated {
-            return Err(StepError::Execution(format!(
-                "apply_machinability_fix returned false for {fix:?}"
-            )));
-        }
-        applied_kind = Some(finding.kind);
-        applied_fix = Some(fix);
-    }
-
-    let after = evaluate_operation_machinability(
-        project,
-        world.active_setup_idx,
-        0,
-        &empty_global,
-        Some(&machine),
-        Some(&resolved),
-        Some(cad_doc),
-    )
-    .ok_or_else(|| {
-        StepError::Execution("post-fix evaluate_operation_machinability returned None".to_string())
-    })?;
+        .find(|f| f.severity == MachinabilitySeverity::Critical && f.suggested_fix.is_some());
+    let applied_kind = primary_fix.map(|f| f.kind);
+    let applied_fix = primary_fix.and_then(|f| f.suggested_fix.clone());
 
     let st = world
         .cam_3d

@@ -8,24 +8,27 @@
 
 use std::path::Path;
 
-use chip_cad::{CadDocument, CadError, MeshUnitKind, ModelTransform};
+use chip_cad::{CadDocument, CadError, FaceId, MeasurementResult, MeshUnitKind, ModelTransform};
+use chip_cam::{CamError, ReachAnalysisResult, ResolvedSetup};
 use chip_cli::CliRunOutput;
 use chip_machines::MachineDefinition;
-use chip_math::DVec2;
-use chip_post::PostOutputFile;
+use chip_math::{ArcPolyline2D, DVec2};
+use chip_post::{PostOutputFile, PostProfile};
 use chip_project::{
     FlipJigConfig, ProjectDocument, ProjectMachinabilityReport, ProjectValidationReport,
     SoftJawConfig, ToolpathCache,
 };
-use chip_sketch::{DxfImportReport, SvgImportReport, VectorImportUnits};
-use chip_tools::{FusionImportError, FusionImportReport};
+use chip_sketch::{DxfImportReport, SketchTextSpec, SvgImportReport, VectorImportUnits};
+use chip_tools::{FusionImportError, FusionImportReport, Tool};
 
 use crate::{
     driver::{
-        BddDriver, DriverBundleRoundtripOutcome, DriverFlipJigOutcome, DriverKind,
-        DriverPostRequest, DriverProjectOpenOutcome, DriverReloadOutcome, DriverSimResult,
-        DriverSimSetupRequest, DriverSoftJawOutcome, DriverUnsafeBundleError, not_applicable,
-        unsupported,
+        BddDriver, DriverAdvisorFixOutcome, DriverBundleRoundtripOutcome, DriverFeedsCalcRequest,
+        DriverFeedsCalcResult, DriverFlipJigOutcome, DriverGenerateOutcome, DriverGenerateRequest,
+        DriverKind, DriverMachineGuardOutcome, DriverMaterialWorkflowOutcome,
+        DriverParametricSketchSpec, DriverPostGuardOutcome, DriverPostRequest,
+        DriverProjectOpenOutcome, DriverReloadOutcome, DriverSimResult, DriverSimSetupRequest,
+        DriverSoftJawOutcome, DriverUnsafeBundleError, not_applicable, unsupported,
     },
     registry::StepError,
 };
@@ -221,5 +224,200 @@ impl BddDriver for GuiDriver {
         _lib_name: &str,
     ) -> Result<Result<FusionImportReport, FusionImportError>, StepError> {
         Err(unsupported(DriverKind::Gui, "import_fusion_tools"))
+    }
+
+    fn generate_project(
+        &mut self,
+        _req: DriverGenerateRequest<'_>,
+    ) -> Result<DriverGenerateOutcome, StepError> {
+        Err(unsupported(DriverKind::Gui, "generate_project"))
+    }
+
+    fn suppress_operation(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _setup_idx: usize,
+        _op_id: &str,
+        _model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<(), StepError> {
+        Err(unsupported(DriverKind::Gui, "suppress_operation"))
+    }
+
+    fn edit_operation_stepdown(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _setup_idx: usize,
+        _op_id: &str,
+        _stepdown_mm: f64,
+        _model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<Vec<String>, StepError> {
+        Err(unsupported(DriverKind::Gui, "edit_operation_stepdown"))
+    }
+
+    fn measure_single_bore(
+        &mut self,
+        _cad_doc: &CadDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        _face_id: FaceId,
+    ) -> Result<MeasurementResult, StepError> {
+        Err(unsupported(DriverKind::Gui, "measure_single_bore"))
+    }
+
+    fn measure_bore_pair(
+        &mut self,
+        _cad_doc: &CadDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        _face_a: FaceId,
+        _face_b: FaceId,
+    ) -> Result<MeasurementResult, StepError> {
+        Err(unsupported(DriverKind::Gui, "measure_bore_pair"))
+    }
+
+    fn measure_face_pair(
+        &mut self,
+        _cad_doc: &CadDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        _face_a: FaceId,
+        _face_b: FaceId,
+    ) -> Result<MeasurementResult, StepError> {
+        Err(unsupported(DriverKind::Gui, "measure_face_pair"))
+    }
+
+    fn analyze_tool_reach(
+        &mut self,
+        _project: &ProjectDocument,
+        _setup_idx: usize,
+        _cad_doc: &CadDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        _tool: &Tool,
+    ) -> Result<ReachAnalysisResult, StepError> {
+        Err(unsupported(DriverKind::Gui, "analyze_tool_reach"))
+    }
+
+    fn apply_machinability_fixes(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _machine: &MachineDefinition,
+        _cad_doc: Option<&CadDocument>,
+        _model_bytes: Option<(&str, &[u8])>,
+        _apply_all: bool,
+    ) -> Result<DriverAdvisorFixOutcome, StepError> {
+        Err(unsupported(DriverKind::Gui, "apply_machinability_fixes"))
+    }
+
+    fn calculate_feeds_and_speeds(
+        &mut self,
+        _req: &DriverFeedsCalcRequest,
+    ) -> Result<DriverFeedsCalcResult, StepError> {
+        Err(unsupported(DriverKind::Gui, "calculate_feeds_and_speeds"))
+    }
+
+    fn match_material_preset(
+        &mut self,
+        _tool: &Tool,
+        _material_id: &str,
+    ) -> Result<Option<String>, StepError> {
+        Err(unsupported(DriverKind::Gui, "match_material_preset"))
+    }
+
+    fn exercise_material_preset_workflow(
+        &mut self,
+        _manual_rpm_override: f64,
+        _expected_doc_rpm: f64,
+        _expected_doc_feed: f64,
+    ) -> Result<DriverMaterialWorkflowOutcome, StepError> {
+        Err(unsupported(
+            DriverKind::Gui,
+            "exercise_material_preset_workflow",
+        ))
+    }
+
+    fn exercise_post_profile_guards_and_clone(
+        &mut self,
+        _builtin: &PostProfile,
+        _custom_id: &str,
+        _custom_name: &str,
+        _custom_decimals: usize,
+    ) -> Result<DriverPostGuardOutcome, StepError> {
+        Err(unsupported(
+            DriverKind::Gui,
+            "exercise_post_profile_guards_and_clone",
+        ))
+    }
+
+    fn exercise_machine_profile_guards_and_clone(
+        &mut self,
+        _builtin: &MachineDefinition,
+        _custom_id: &str,
+        _custom_name: &str,
+        _new_x_travel_mm: f64,
+    ) -> Result<DriverMachineGuardOutcome, StepError> {
+        Err(unsupported(
+            DriverKind::Gui,
+            "exercise_machine_profile_guards_and_clone",
+        ))
+    }
+
+    fn resolve_setup(
+        &mut self,
+        _project: &ProjectDocument,
+        _setup_idx: usize,
+        _cad_doc: &CadDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<ResolvedSetup, StepError> {
+        Err(unsupported(DriverKind::Gui, "resolve_setup"))
+    }
+
+    fn author_parametric_sketch(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _spec: &DriverParametricSketchSpec,
+    ) -> Result<(), StepError> {
+        Err(unsupported(DriverKind::Gui, "author_parametric_sketch"))
+    }
+
+    fn set_sketch_entity_construction(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _sketch_id: &str,
+        _entity_id: &str,
+        _is_construction: bool,
+    ) -> Result<(), StepError> {
+        Err(unsupported(
+            DriverKind::Gui,
+            "set_sketch_entity_construction",
+        ))
+    }
+
+    fn extract_sketch_features(
+        &mut self,
+        _project: &ProjectDocument,
+        _setup_idx: usize,
+        _cad_doc: &CadDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        _sketch_id: &str,
+        _region_id: &str,
+    ) -> Result<Result<(), CamError>, StepError> {
+        Err(unsupported(DriverKind::Gui, "extract_sketch_features"))
+    }
+
+    fn add_typography_sketch(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _sketch_id: &str,
+        _spec: &SketchTextSpec,
+    ) -> Result<Vec<ArcPolyline2D>, StepError> {
+        Err(unsupported(DriverKind::Gui, "add_typography_sketch"))
+    }
+
+    fn link_shared_keepout(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _setup_idx: usize,
+        _keepout_id: &str,
+        _op_ids: &[String],
+        _model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<(), StepError> {
+        Err(unsupported(DriverKind::Gui, "link_shared_keepout"))
     }
 }

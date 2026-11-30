@@ -5,36 +5,56 @@
 //! stdout/stderr, and written `.chip.toml`/`.nc`/`.ngc`/`.stl`/`.chipz`/`.tools.toml` artifacts.
 
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use chip_cad::{
-    CadDocument, CadError, MeshImportOptions, MeshUnitKind, ModelTransform, load_mesh_bytes,
-    load_model_entry_cad_doc,
+    CadDocument, CadError, FaceId, MeasureSnapTarget, MeasurementResult, MeshImportOptions,
+    MeshUnitKind, ModelTransform, load_mesh_bytes, load_model_entry_cad_doc,
 };
-use chip_cam::OperationStatus;
+use chip_cam::{
+    CamError, GeneratedToolpath, Operation, OperationKind, OperationStatus, ReachAnalysisResult,
+    ReachHighlightFace, ReachIssueKind, ReachSeverity, ResolvedRotaryConfig, ResolvedSetup,
+    ResolvedStockGeometry, RotaryAxisKind, RotaryDirection, RotaryDriveMode, RotaryUnwindMode,
+    StockAxis,
+};
 use chip_cli::CliRunOutput;
-use chip_machines::{MachineDefinition, export_machine_to_path};
-use chip_math::{DVec2, MM_PER_INCH};
-use chip_post::PostOutputFile;
+use chip_machines::{
+    CARVERA_MACHINE_ID, MachineDefinition, builtin_carvera_machine, export_machine_to_path,
+};
+use chip_math::{Aabb3, ArcPolyline2D, DVec2, DVec3, MM_PER_INCH, RigidFrame3};
+use chip_post::{PostError, PostOutputFile, PostProfile};
 use chip_project::{
     CadReloadReport, FlipAxis, FlipJigConfig, FlipJigPinCount, ModelEntry, OperationReloadOutcome,
     ProjectDocument, ProjectMachinabilityReport, ProjectValidationReport, SoftJawBoltPattern,
-    SoftJawConfig, TempExtractGuard, ToolpathCache, ValidationDiagnostic, compute_sha256_hex,
-    create_private_temp_extract_dir, load_primary_cad_for_project,
+    SoftJawConfig, TempExtractGuard, ToolpathCache, ValidationDiagnostic,
+    compute_operation_input_hash, compute_sha256_hex, create_private_temp_extract_dir,
+    load_primary_cad_for_project,
 };
 use chip_sim::{SimDiagnostic, SimEngineKind, SimResolution};
-use chip_sketch::{DxfImportReport, SvgImportReport, VectorImportUnits};
+use chip_sketch::{
+    DxfImportReport, HersheyFontKind, SketchFontSource, SketchTextSpec, SvgImportReport,
+    TextHAlign, TextVAlign, VectorImportUnits,
+};
 use chip_stock::StockErrorReport;
-use chip_tools::{FusionImportError, FusionImportReport, ToolLibrary};
-use serde::Deserialize;
+use chip_tools::{
+    ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, ChipThinningHint, CuttingPreset, FusionImportError,
+    FusionImportReport, ProjectMaterialSelection, Tool, ToolLibrary,
+};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     driver::{
-        BddDriver, DriverBundleRoundtripOutcome, DriverFlipJigOutcome, DriverKind,
-        DriverPostRequest, DriverProjectOpenOutcome, DriverReloadOutcome, DriverSimResult,
-        DriverSimSetupRequest, DriverSoftJawOutcome, DriverUnsafeBundleError, not_applicable,
+        BddDriver, DriverAdvisorFixOutcome, DriverBundleRoundtripOutcome, DriverFeedsCalcRequest,
+        DriverFeedsCalcResult, DriverFlipJigOutcome, DriverGenerateOutcome, DriverGenerateRequest,
+        DriverKind, DriverMachineGuardOutcome, DriverMaterialWorkflowOutcome,
+        DriverParametricSketchSpec, DriverPostGuardOutcome, DriverPostRequest,
+        DriverProjectOpenOutcome, DriverRayProbeResult, DriverRaySpan, DriverReloadOutcome,
+        DriverSimResult, DriverSimSetupRequest, DriverSmoothPreviewSummary, DriverSoftJawOutcome,
+        DriverTabCheck, DriverTabVerification, DriverUnsafeBundleError, not_applicable,
         unsupported,
     },
     registry::StepError,
@@ -108,9 +128,76 @@ struct ValidateReportCliJson {
 }
 
 #[derive(Debug, Deserialize)]
+struct SmoothPreviewCliJson {
+    raw_vertex_count: usize,
+    raw_triangle_count: usize,
+    raw_non_flat_quad_count: usize,
+    smoothed_vertex_count: usize,
+    smoothed_triangle_count: usize,
+    smoothed_non_flat_quad_count: usize,
+    volume_before_mm3: f64,
+    volume_after_mm3: f64,
+    volume_delta_mm3: f64,
+    metrology_invariant: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct RaySpanCliJson {
+    t_enter: f64,
+    t_exit: f64,
+    length_mm: f64,
+    entry_wcs: [f64; 3],
+    exit_wcs: [f64; 3],
+}
+
+#[derive(Debug, Deserialize)]
+struct RayProbeResultCliJson {
+    origin_wcs: [f64; 3],
+    dir_wcs: [f64; 3],
+    hit: bool,
+    span_count: usize,
+    #[serde(default)]
+    spans: Vec<RaySpanCliJson>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TabCheckCliJson {
+    op_id: String,
+    op_name: String,
+    tab_index: usize,
+    expected_min_bridge_z_wcs: f64,
+    actual_bridge_z_wcs: f64,
+    adjacent_kerf_z_wcs: f64,
+    intact: bool,
+    #[serde(default)]
+    detail: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TabVerificationCliJson {
+    total_tabs: usize,
+    intact_tabs: usize,
+    failed_tabs: usize,
+    passed: bool,
+    #[serde(default)]
+    checks: Vec<TabCheckCliJson>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RotaryZoneMetricsCliJson {
+    sample_count: usize,
+    rms_mm: f64,
+    signed_bias_mm: f64,
+    max_gouge_mm: f64,
+    in_tol_pct: f64,
+}
+
+#[derive(Debug, Deserialize)]
 struct SetupSimReportCliJson {
     #[serde(default)]
     carried_over_from_setup: Option<String>,
+    #[serde(default)]
+    stock_kind: String,
     initial_stock_volume_mm3: f64,
     #[serde(default)]
     starting_stock_volume_mm3: Option<f64>,
@@ -122,6 +209,544 @@ struct SetupSimReportCliJson {
     diagnostics: Vec<SimDiagnostic>,
     #[serde(default)]
     error_report: Option<StockErrorReport>,
+    #[serde(default)]
+    smooth_preview: Option<SmoothPreviewCliJson>,
+    #[serde(default)]
+    ray_probes: Vec<RayProbeResultCliJson>,
+    #[serde(default)]
+    tab_verification: Option<TabVerificationCliJson>,
+    #[serde(default)]
+    rotary_zone_metrics: Option<RotaryZoneMetricsCliJson>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GenerateErrorCliJson {
+    scope: String,
+    message: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GenerateReportCliJson {
+    passed: bool,
+    #[serde(default)]
+    errors: Vec<GenerateErrorCliJson>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ClExportSetupCliJson {
+    setup_id: String,
+    setup_name: String,
+    operation_ids: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ClExportOperationCliJson {
+    setup_id: String,
+    setup_name: String,
+    op_id: String,
+    op_name: String,
+    op_kind: String,
+    toolpath: GeneratedToolpath,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ClExportBundleCliJson {
+    schema_version: u32,
+    project_name: String,
+    setups: Vec<ClExportSetupCliJson>,
+    operations: BTreeMap<String, ClExportOperationCliJson>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpEditCliJson {
+    #[serde(default)]
+    invalidated_op_ids: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum MeasurePayloadCliJson {
+    SingleCylinder {
+        face_id: u32,
+        is_internal: bool,
+        diameter_mm: f64,
+        depth_mm: f64,
+        center_wcs: [f64; 3],
+        axis_wcs: [f64; 3],
+        top_z_wcs: f64,
+        bottom_z_wcs: f64,
+    },
+    SinglePlane {
+        face_id: u32,
+        point_wcs: [f64; 3],
+        normal_wcs: [f64; 3],
+        z_wcs: f64,
+        area_mm2: f64,
+    },
+    SinglePoint {
+        pos_wcs: [f64; 3],
+    },
+    ParallelPlanes {
+        p1_wcs: [f64; 3],
+        p2_wcs: [f64; 3],
+        normal_wcs: [f64; 3],
+        perpendicular_gap_mm: f64,
+        distance_3d_mm: f64,
+        delta_z_wcs: f64,
+        is_horizontal: bool,
+    },
+    AngledPlanes {
+        p1_wcs: [f64; 3],
+        p2_wcs: [f64; 3],
+        normal1_wcs: [f64; 3],
+        normal2_wcs: [f64; 3],
+        acute_angle_deg: f64,
+        supplementary_angle_deg: f64,
+        intersection_dir_wcs: [f64; 3],
+    },
+    CylinderToCylinder {
+        c1_wcs: [f64; 3],
+        c2_wcs: [f64; 3],
+        diameter1_mm: f64,
+        diameter2_mm: f64,
+        center_distance_3d_mm: f64,
+        center_distance_xy_mm: f64,
+        #[serde(default)]
+        perpendicular_pitch_mm: Option<f64>,
+        delta_wcs: [f64; 3],
+        #[serde(default)]
+        min_wall_thickness_mm: Option<f64>,
+        parallel_axes: bool,
+    },
+    PointToPlane {
+        point_wcs: [f64; 3],
+        plane_point_wcs: [f64; 3],
+        plane_normal_wcs: [f64; 3],
+        signed_distance_mm: f64,
+        abs_distance_mm: f64,
+        delta_z_wcs: f64,
+    },
+    PointToPoint {
+        p1_wcs: [f64; 3],
+        p2_wcs: [f64; 3],
+        distance_3d_mm: f64,
+        distance_xy_mm: f64,
+        delta_wcs: [f64; 3],
+    },
+}
+
+#[derive(Debug, Deserialize)]
+struct MeasureReportCliJson {
+    measurement: MeasurePayloadCliJson,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReachFaceIssueCliJson {
+    face_id: Option<u32>,
+    kind: String,
+    severity: String,
+    measured_value_mm: f64,
+    limit_value_mm: f64,
+    detail: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReachReportCliJson {
+    tool_name: String,
+    tool_diameter_mm: f64,
+    tool_flute_length_mm: f64,
+    tool_effective_reach_mm: f64,
+    tool_stickout_length_mm: f64,
+    #[serde(default)]
+    min_internal_radius_mm: Option<f64>,
+    has_sharp_internal_corners: bool,
+    max_feature_depth_mm: f64,
+    amber_count: usize,
+    crimson_count: usize,
+    tight_corner_count: usize,
+    narrow_slot_count: usize,
+    flute_exceeded_count: usize,
+    stickout_exceeded_count: usize,
+    #[serde(default)]
+    face_issues: Vec<ReachFaceIssueCliJson>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AdvisorFixReportCliJson {
+    applied_count: usize,
+    after_report: ProjectMachinabilityReport,
+}
+
+#[derive(Debug, Deserialize)]
+struct RadialThinningCliJson {
+    thinning_active: bool,
+    thickness_ratio: f64,
+    actual_hex_mm: f64,
+    compensated_feed_mm_min: f64,
+    uncapped_hint_feed_mm_min: f64,
+}
+
+#[derive(Debug, Deserialize)]
+struct ToolsCalcCliJson {
+    surface_speed_m_min: f64,
+    spindle_rpm: f64,
+    chipload_mm_tooth: f64,
+    cutting_feed_mm_min: f64,
+    lead_feed_mm_min: f64,
+    ramp_feed_mm_min: f64,
+    plunge_feed_mm_min: f64,
+    #[serde(default)]
+    radial_thinning: Option<RadialThinningCliJson>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MatchPresetCliJson {
+    #[serde(default)]
+    matched_preset: Option<CuttingPreset>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PostProfileCliJson {
+    is_builtin: bool,
+    #[serde(flatten)]
+    profile: PostProfile,
+}
+
+#[derive(Debug, Deserialize)]
+struct MachineCliJson {
+    is_builtin: bool,
+    #[serde(flatten)]
+    machine: MachineDefinition,
+}
+
+#[derive(Debug, Deserialize)]
+struct AabbCliJson {
+    min: [f64; 3],
+    max: [f64; 3],
+}
+
+#[derive(Debug, Deserialize)]
+struct FrameCliJson {
+    origin_world_mm: [f64; 3],
+    x_axis: [f64; 3],
+    y_axis: [f64; 3],
+    z_axis: [f64; 3],
+}
+
+#[derive(Debug, Deserialize)]
+struct RotaryEnvelopeCliJson {
+    mode: RotaryDriveMode,
+    axis: RotaryAxisKind,
+    direction: RotaryDirection,
+    axis_letter: char,
+    center_wcs: [f64; 3],
+    stock_u_min_mm: f64,
+    stock_u_max_mm: f64,
+    stock_outer_radius_mm: f64,
+    clearance_radius_mm: f64,
+    chuck_end_positive: bool,
+    chuck_u_min_mm: f64,
+    chuck_u_max_mm: f64,
+    chuck_radius_mm: f64,
+    unwind_mode: RotaryUnwindMode,
+}
+
+#[derive(Debug, Deserialize)]
+struct StockCylinderCliJson {
+    axis: StockAxis,
+    center_wcs: [f64; 3],
+    radius_mm: f64,
+    min_axial_mm: f64,
+    max_axial_mm: f64,
+}
+
+#[derive(Debug, Deserialize)]
+struct SetupInspectCliJson {
+    wcs_frame: FrameCliJson,
+    stock_aabb_wcs: AabbCliJson,
+    #[serde(default)]
+    stock_cylinder: Option<StockCylinderCliJson>,
+    model_aabb_wcs: AabbCliJson,
+    clearance_z_wcs: f64,
+    retract_z_wcs: f64,
+    #[serde(default)]
+    rotary_envelope: Option<RotaryEnvelopeCliJson>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SketchExtractMisalignedCliJson {
+    aligned: bool,
+    #[serde(default)]
+    cos_z: f64,
+    #[serde(default)]
+    error_kind: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ProjectSetPropsCliJson {
+    presets_updated: usize,
+}
+
+fn convert_sim_report(s: SetupSimReportCliJson) -> DriverSimResult {
+    DriverSimResult {
+        carried_over_from_setup: s.carried_over_from_setup,
+        stock_kind: s.stock_kind,
+        initial_stock_volume_mm3: s.initial_stock_volume_mm3,
+        starting_stock_volume_mm3: s
+            .starting_stock_volume_mm3
+            .unwrap_or(s.initial_stock_volume_mm3),
+        remaining_stock_volume_mm3: s.remaining_stock_volume_mm3,
+        removed_volume_mm3: s.removed_volume_mm3,
+        critical_error_count: s.critical_error_count,
+        warning_count: s.warning_count,
+        diagnostics: s.diagnostics,
+        error_report: s.error_report,
+        smooth_preview: s.smooth_preview.map(|sp| DriverSmoothPreviewSummary {
+            raw_vertex_count: sp.raw_vertex_count,
+            raw_triangle_count: sp.raw_triangle_count,
+            raw_non_flat_quad_count: sp.raw_non_flat_quad_count,
+            smoothed_vertex_count: sp.smoothed_vertex_count,
+            smoothed_triangle_count: sp.smoothed_triangle_count,
+            smoothed_non_flat_quad_count: sp.smoothed_non_flat_quad_count,
+            volume_before_mm3: sp.volume_before_mm3,
+            volume_after_mm3: sp.volume_after_mm3,
+            volume_delta_mm3: sp.volume_delta_mm3,
+            metrology_invariant: sp.metrology_invariant,
+        }),
+        ray_probes: s
+            .ray_probes
+            .into_iter()
+            .map(|rp| DriverRayProbeResult {
+                origin_wcs: rp.origin_wcs,
+                dir_wcs: rp.dir_wcs,
+                hit: rp.hit,
+                span_count: rp.span_count,
+                spans: rp
+                    .spans
+                    .into_iter()
+                    .map(|sp| DriverRaySpan {
+                        t_enter: sp.t_enter,
+                        t_exit: sp.t_exit,
+                        length_mm: sp.length_mm,
+                        entry_wcs: sp.entry_wcs,
+                        exit_wcs: sp.exit_wcs,
+                    })
+                    .collect(),
+            })
+            .collect(),
+        tab_verification: s.tab_verification.map(|tv| DriverTabVerification {
+            total_tabs: tv.total_tabs,
+            intact_tabs: tv.intact_tabs,
+            failed_tabs: tv.failed_tabs,
+            passed: tv.passed,
+            checks: tv
+                .checks
+                .into_iter()
+                .map(|c| DriverTabCheck {
+                    op_id: c.op_id,
+                    op_name: c.op_name,
+                    tab_index: c.tab_index,
+                    expected_min_bridge_z_wcs: c.expected_min_bridge_z_wcs,
+                    actual_bridge_z_wcs: c.actual_bridge_z_wcs,
+                    adjacent_kerf_z_wcs: c.adjacent_kerf_z_wcs,
+                    intact: c.intact,
+                    detail: c.detail,
+                })
+                .collect(),
+        }),
+        rotary_zone_metrics: s
+            .rotary_zone_metrics
+            .map(|m| super::DriverRotaryZoneMetrics {
+                sample_count: m.sample_count,
+                rms_mm: m.rms_mm,
+                signed_bias_mm: m.signed_bias_mm,
+                max_gouge_mm: m.max_gouge_mm,
+                in_tol_pct: m.in_tol_pct,
+            }),
+        full_result: None,
+    }
+}
+
+fn measure_payload_to_result(payload: MeasurePayloadCliJson) -> MeasurementResult {
+    let v3 = |a: [f64; 3]| DVec3::new(a[0], a[1], a[2]);
+    match payload {
+        MeasurePayloadCliJson::SingleCylinder {
+            face_id,
+            is_internal,
+            diameter_mm,
+            depth_mm,
+            center_wcs,
+            axis_wcs,
+            top_z_wcs,
+            bottom_z_wcs,
+        } => {
+            let anchor = v3(center_wcs);
+            MeasurementResult::SingleEntity {
+                target: MeasureSnapTarget::BRepCylindricalFace {
+                    face_id: FaceId(face_id),
+                    axis_origin_wcs: anchor,
+                    axis_dir_wcs: v3(axis_wcs),
+                    diameter_mm,
+                    depth_mm,
+                    is_internal,
+                    top_z_wcs,
+                    bottom_z_wcs,
+                },
+                anchor_wcs: anchor,
+                primary_value_mm: Some(diameter_mm),
+            }
+        }
+        MeasurePayloadCliJson::SinglePlane {
+            face_id,
+            point_wcs,
+            normal_wcs,
+            z_wcs,
+            area_mm2,
+        } => {
+            let anchor = v3(point_wcs);
+            MeasurementResult::SingleEntity {
+                target: MeasureSnapTarget::BRepPlanarFace {
+                    face_id: FaceId(face_id),
+                    point_wcs: anchor,
+                    normal_wcs: v3(normal_wcs),
+                    z_wcs,
+                    area_mm2,
+                },
+                anchor_wcs: anchor,
+                primary_value_mm: Some(z_wcs),
+            }
+        }
+        MeasurePayloadCliJson::SinglePoint { pos_wcs } => {
+            let anchor = v3(pos_wcs);
+            MeasurementResult::SingleEntity {
+                target: MeasureSnapTarget::BRepVertex { pos_wcs: anchor },
+                anchor_wcs: anchor,
+                primary_value_mm: None,
+            }
+        }
+        MeasurePayloadCliJson::ParallelPlanes {
+            p1_wcs,
+            p2_wcs,
+            normal_wcs,
+            perpendicular_gap_mm,
+            distance_3d_mm,
+            delta_z_wcs,
+            is_horizontal,
+        } => {
+            let p1 = v3(p1_wcs);
+            let p2 = v3(p2_wcs);
+            MeasurementResult::ParallelPlanes {
+                p1_wcs: p1,
+                p2_wcs: p2,
+                leader_p1_wcs: p1,
+                leader_p2_wcs: p2,
+                normal_wcs: v3(normal_wcs),
+                perpendicular_gap_mm,
+                distance_3d_mm,
+                delta_z_wcs,
+                is_horizontal,
+            }
+        }
+        MeasurePayloadCliJson::AngledPlanes {
+            p1_wcs,
+            p2_wcs,
+            normal1_wcs,
+            normal2_wcs,
+            acute_angle_deg,
+            supplementary_angle_deg,
+            intersection_dir_wcs,
+        } => MeasurementResult::AngledPlanes {
+            p1_wcs: v3(p1_wcs),
+            p2_wcs: v3(p2_wcs),
+            normal1_wcs: v3(normal1_wcs),
+            normal2_wcs: v3(normal2_wcs),
+            acute_angle_deg,
+            supplementary_angle_deg,
+            intersection_dir_wcs: v3(intersection_dir_wcs),
+        },
+        MeasurePayloadCliJson::CylinderToCylinder {
+            c1_wcs,
+            c2_wcs,
+            diameter1_mm,
+            diameter2_mm,
+            center_distance_3d_mm,
+            center_distance_xy_mm,
+            perpendicular_pitch_mm,
+            delta_wcs,
+            min_wall_thickness_mm,
+            parallel_axes,
+        } => MeasurementResult::CylinderToCylinder {
+            c1_wcs: v3(c1_wcs),
+            c2_wcs: v3(c2_wcs),
+            diameter1_mm,
+            diameter2_mm,
+            center_distance_3d_mm,
+            center_distance_xy_mm,
+            perpendicular_pitch_mm,
+            delta_wcs: v3(delta_wcs),
+            min_wall_thickness_mm,
+            parallel_axes,
+        },
+        MeasurePayloadCliJson::PointToPlane {
+            point_wcs,
+            plane_point_wcs,
+            plane_normal_wcs,
+            signed_distance_mm,
+            abs_distance_mm,
+            delta_z_wcs,
+        } => {
+            let p = v3(point_wcs);
+            let n = v3(plane_normal_wcs);
+            MeasurementResult::PointToPlane {
+                point_wcs: p,
+                plane_point_wcs: v3(plane_point_wcs),
+                plane_normal_wcs: n,
+                projected_on_plane_wcs: p - n * signed_distance_mm,
+                signed_distance_mm,
+                abs_distance_mm,
+                delta_z_wcs,
+            }
+        }
+        MeasurePayloadCliJson::PointToPoint {
+            p1_wcs,
+            p2_wcs,
+            distance_3d_mm,
+            distance_xy_mm,
+            delta_wcs,
+        } => MeasurementResult::PointToPoint {
+            p1_wcs: v3(p1_wcs),
+            p2_wcs: v3(p2_wcs),
+            distance_3d_mm,
+            delta_wcs: v3(delta_wcs),
+            distance_xy_mm,
+        },
+    }
+}
+
+fn parse_reach_issue_kind(s: &str) -> ReachIssueKind {
+    match s {
+        "narrow_slot_blocked" => ReachIssueKind::NarrowSlotBlocked,
+        "exceeds_flute_length" => ReachIssueKind::ExceedsFluteLength,
+        "exceeds_stickout" => ReachIssueKind::ExceedsStickout,
+        _ => ReachIssueKind::TightCorner,
+    }
+}
+
+fn parse_reach_severity(s: &str) -> ReachSeverity {
+    if s == "critical" {
+        ReachSeverity::Critical
+    } else {
+        ReachSeverity::Warning
+    }
+}
+
+fn hershey_cli_name(font: HersheyFontKind) -> &'static str {
+    match font {
+        HersheyFontKind::SimplexSans => "hershey-simplex",
+        HersheyFontKind::DuplexRoman => "hershey-duplex",
+        HersheyFontKind::Mono => "hershey-mono",
+        HersheyFontKind::Script => "hershey-script",
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -1383,14 +2008,20 @@ impl BddDriver for CliDriver {
     fn open_project_file(&mut self, path: &Path) -> Result<DriverProjectOpenOutcome, StepError> {
         let out = Self::run_cli(&[
             "chipcutter".to_string(),
-            "validate".to_string(),
+            "project".to_string(),
+            "info".to_string(),
             path.to_string_lossy().into_owned(),
             "--json".to_string(),
         ]);
         if out.success() {
-            let loaded = ProjectDocument::load_from_path(path).map_err(|e| {
-                StepError::Execution(format!("reload validated legacy project: {e}"))
+            let _val: serde_json::Value = serde_json::from_str(&out.stdout).map_err(|e| {
+                StepError::Execution(format!(
+                    "parse `project info --json`: {e}\nstdout: {}",
+                    out.stdout
+                ))
             })?;
+            let loaded = ProjectDocument::load_from_path(path)
+                .map_err(|e| StepError::Execution(format!("reload validated project: {e}")))?;
             return Ok(DriverProjectOpenOutcome::Loaded(Box::new(loaded)));
         }
         let msg = if out.stderr.trim().is_empty() {
@@ -1420,23 +2051,32 @@ impl BddDriver for CliDriver {
         &mut self,
         req: DriverSimSetupRequest<'_>,
     ) -> Result<DriverSimResult, StepError> {
-        let Some((model_name, bytes)) = req.model_bytes else {
+        if !req.project.models.is_empty() && req.model_bytes.is_none() {
             return Err(unsupported(
                 DriverKind::Cli,
-                "simulate_setup (missing model bytes)",
+                "simulate_setup (missing model bytes for 3D project)",
             ));
-        };
+        }
         let (dir, proj_path) = self.write_project_and_optional_model(
             "bdd_cli_sim_setup",
             req.project,
-            Some((model_name, bytes)),
+            req.model_bytes,
         )?;
         let report_path = dir.join("sim_report.json");
+        let setup_id = req
+            .project
+            .setups
+            .get(req.setup_idx)
+            .map(|s| s.id.clone())
+            .ok_or_else(|| StepError::MissingState(format!("setup #{}", req.setup_idx)))?;
+        let tol_mm = req.tolerance_mm.unwrap_or(req.verify_config.gouge_tol_mm);
 
-        let out = Self::run_cli(&[
+        let mut args = vec![
             "chipcutter".to_string(),
             "simulate".to_string(),
             proj_path.to_string_lossy().into_owned(),
+            "--setup".to_string(),
+            setup_id.clone(),
             "--engine".to_string(),
             sim_engine_cli_arg(req.engine).to_string(),
             "--resolution".to_string(),
@@ -1444,11 +2084,76 @@ impl BddDriver for CliDriver {
             "--backend".to_string(),
             "cpu".to_string(),
             "--tolerance".to_string(),
-            format!("{}", req.verify_config.gouge_tol_mm),
+            format!("{tol_mm}"),
             "--report".to_string(),
             report_path.to_string_lossy().into_owned(),
             "--json".to_string(),
-        ]);
+        ];
+        if req.initial_stock_from_part {
+            args.push("--initial-stock-from-part".to_string());
+        }
+        if req.smooth_preview {
+            args.push("--smooth-preview".to_string());
+        }
+        if req.verify_tabs {
+            args.push("--verify-tabs".to_string());
+        }
+        for &(origin, dir_v) in &req.probe_rays {
+            args.push("--probe-ray".to_string());
+            args.push(format!(
+                "{},{},{},{},{},{}",
+                origin.x, origin.y, origin.z, dir_v.x, dir_v.y, dir_v.z
+            ));
+        }
+        if (req.verify_config.gouge_tol_mm - 0.05).abs() > 1e-6 {
+            args.push("--gouge-tol".to_string());
+            args.push(format!("{}", req.verify_config.gouge_tol_mm));
+        }
+        for &(u_min, u_max) in &req.rotary_u_zones {
+            args.push("--rotary-u-zone".to_string());
+            args.push(format!("{u_min},{u_max}"));
+        }
+        if let Some(cl_ops) = req.cl_override {
+            let setup = &req.project.setups[req.setup_idx];
+            let mut ops_map = BTreeMap::new();
+            let mut op_ids = Vec::with_capacity(cl_ops.len());
+            for (op_id, tp) in cl_ops {
+                let op_meta = setup.operations.iter().find(|o| &o.id == op_id);
+                let op_name = op_meta.map_or_else(|| op_id.clone(), |o| o.name.clone());
+                let op_kind =
+                    op_meta.map_or_else(|| "Custom".to_string(), |o| o.kind.label().to_string());
+                op_ids.push(op_id.clone());
+                ops_map.insert(
+                    op_id.clone(),
+                    ClExportOperationCliJson {
+                        setup_id: setup.id.clone(),
+                        setup_name: setup.name.clone(),
+                        op_id: op_id.clone(),
+                        op_name,
+                        op_kind,
+                        toolpath: tp.clone(),
+                    },
+                );
+            }
+            let bundle = ClExportBundleCliJson {
+                schema_version: 1,
+                project_name: req.project.project_name.clone(),
+                setups: vec![ClExportSetupCliJson {
+                    setup_id: setup.id.clone(),
+                    setup_name: setup.name.clone(),
+                    operation_ids: op_ids,
+                }],
+                operations: ops_map,
+            };
+            let cl_path = dir.join("cl_override.json");
+            let cl_json = serde_json::to_string_pretty(&bundle)
+                .map_err(|e| StepError::Execution(format!("serialize cl_override bundle: {e}")))?;
+            Self::write_file(&cl_path, cl_json.as_bytes())?;
+            args.push("--cl-bundle".to_string());
+            args.push(cl_path.to_string_lossy().into_owned());
+        }
+
+        let out = Self::run_cli(&args);
 
         let parsed: ProjectSimReportCliJson = serde_json::from_str(&out.stdout).map_err(|e| {
             StepError::Execution(format!(
@@ -1479,16 +2184,11 @@ impl BddDriver for CliDriver {
             ));
         }
 
-        let setup_rep = parsed
-            .setups
-            .into_iter()
-            .nth(req.setup_idx)
-            .ok_or_else(|| {
-                StepError::Assertion(format!(
-                    "`chipcutter simulate --json` missing setup index {}",
-                    req.setup_idx
-                ))
-            })?;
+        let setup_rep = parsed.setups.into_iter().next().ok_or_else(|| {
+            StepError::Assertion(format!(
+                "`chipcutter simulate --setup {setup_id} --json` returned 0 setup reports"
+            ))
+        })?;
         if let Some(err_rep) = &setup_rep.error_report {
             if err_rep.total_error_volume_mm3 < 0.0 || err_rep.rms_error_mm < 0.0 {
                 return Err(StepError::Assertion(format!(
@@ -1496,6 +2196,7 @@ impl BddDriver for CliDriver {
                 )));
             }
             if !req.project.setups[req.setup_idx].operations.is_empty()
+                && req.cl_override.is_none()
                 && err_rep.per_operation.is_empty()
             {
                 return Err(StepError::Assertion(
@@ -1504,20 +2205,7 @@ impl BddDriver for CliDriver {
                 ));
             }
         }
-        Ok(DriverSimResult {
-            carried_over_from_setup: setup_rep.carried_over_from_setup,
-            initial_stock_volume_mm3: setup_rep.initial_stock_volume_mm3,
-            starting_stock_volume_mm3: setup_rep
-                .starting_stock_volume_mm3
-                .unwrap_or(setup_rep.initial_stock_volume_mm3),
-            remaining_stock_volume_mm3: setup_rep.remaining_stock_volume_mm3,
-            removed_volume_mm3: setup_rep.removed_volume_mm3,
-            critical_error_count: setup_rep.critical_error_count,
-            warning_count: setup_rep.warning_count,
-            diagnostics: setup_rep.diagnostics,
-            error_report: setup_rep.error_report,
-            full_result: None,
-        })
+        Ok(convert_sim_report(setup_rep))
     }
 
     fn simulate_all_setups(
@@ -1599,41 +2287,21 @@ impl BddDriver for CliDriver {
             )));
         }
 
-        Ok(parsed
-            .setups
-            .into_iter()
-            .map(|s| DriverSimResult {
-                carried_over_from_setup: s.carried_over_from_setup,
-                initial_stock_volume_mm3: s.initial_stock_volume_mm3,
-                starting_stock_volume_mm3: s
-                    .starting_stock_volume_mm3
-                    .unwrap_or(s.initial_stock_volume_mm3),
-                remaining_stock_volume_mm3: s.remaining_stock_volume_mm3,
-                removed_volume_mm3: s.removed_volume_mm3,
-                critical_error_count: s.critical_error_count,
-                warning_count: s.warning_count,
-                diagnostics: s.diagnostics,
-                error_report: s.error_report,
-                full_result: None,
-            })
-            .collect())
+        Ok(parsed.setups.into_iter().map(convert_sim_report).collect())
     }
 
     fn post_project_setup(
         &mut self,
         req: DriverPostRequest<'_>,
     ) -> Result<Result<Vec<PostOutputFile>, String>, StepError> {
-        let Some((model_name, bytes)) = req.model_bytes else {
+        if !req.project.models.is_empty() && req.model_bytes.is_none() {
             return Err(unsupported(
                 DriverKind::Cli,
-                "post_project_setup (missing model bytes)",
+                "post_project_setup (missing model bytes for 3D project)",
             ));
-        };
-        let (dir, proj_path) = self.write_project_and_optional_model(
-            "bdd_cli_build",
-            req.project,
-            Some((model_name, bytes)),
-        )?;
+        }
+        let (dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_build", req.project, req.model_bytes)?;
         let out_dir = dir.join("gcode_out");
 
         // Write custom post profile to a `.post.toml` file when not built-in (or modified clone).
@@ -1880,6 +2548,1534 @@ impl BddDriver for CliDriver {
             imported_preset_count,
             warnings,
         }))
+    }
+
+    fn generate_project(
+        &mut self,
+        req: DriverGenerateRequest<'_>,
+    ) -> Result<DriverGenerateOutcome, StepError> {
+        if !req.project.models.is_empty() && req.model_bytes.is_none() {
+            return Err(unsupported(
+                DriverKind::Cli,
+                "generate_project (missing model bytes for 3D project)",
+            ));
+        }
+        let (dir, proj_path) = self.write_project_and_optional_model(
+            "bdd_cli_generate",
+            req.project,
+            req.model_bytes,
+        )?;
+        let cl_path = dir.join("generated_cl.json");
+
+        let mut args = vec![
+            "chipcutter".to_string(),
+            "generate".to_string(),
+            proj_path.to_string_lossy().into_owned(),
+            "--emit-cl".to_string(),
+            cl_path.to_string_lossy().into_owned(),
+            "--json".to_string(),
+        ];
+        if let Some(sf) = req.setup_filter {
+            args.push("--setup".to_string());
+            args.push(sf.to_string());
+        }
+        if let Some(of) = req.op_filter {
+            args.push("--op".to_string());
+            args.push(of.to_string());
+        }
+
+        let out = Self::run_cli(&args);
+        let parsed: GenerateReportCliJson = serde_json::from_str(&out.stdout).map_err(|e| {
+            StepError::Execution(format!(
+                "parse `chipcutter generate --json`: {e}\nexit={}\nstdout:\n{}\nstderr:\n{}",
+                out.exit_code, out.stdout, out.stderr
+            ))
+        })?;
+        if out.success() != parsed.passed {
+            return Err(StepError::Assertion(format!(
+                "`chipcutter generate --json` exit_code={} disagrees with passed={}",
+                out.exit_code, parsed.passed
+            )));
+        }
+
+        let mut generated = Vec::new();
+        if cl_path.exists() {
+            let cl_raw = fs::read_to_string(&cl_path).map_err(|e| {
+                StepError::Assertion(format!(
+                    "read emitted CL bundle '{}': {e}",
+                    cl_path.display()
+                ))
+            })?;
+            let bundle: ClExportBundleCliJson = serde_json::from_str(&cl_raw)
+                .map_err(|e| StepError::Assertion(format!("parse emitted CL bundle JSON: {e}")))?;
+
+            for setup in &mut req.project.setups {
+                let setup_name = setup.name.clone();
+                for op in &mut setup.operations {
+                    let op_id = op.id.clone();
+                    let op_name = op.name.clone();
+                    if let Some(cl_op) = bundle.operations.get(&op_id) {
+                        let tp_arc = Arc::new(cl_op.toolpath.clone());
+                        op.runtime_status = OperationStatus::Clean;
+                        generated.push((
+                            format!("Setup '{setup_name}' -> Op '{op_name}'"),
+                            op_id,
+                            tp_arc,
+                        ));
+                    }
+                }
+            }
+
+            // Insert generated toolpaths into `req.cache` keyed by current input hash
+            for (s_idx, setup) in req.project.setups.iter().enumerate() {
+                for (o_idx, op) in setup.operations.iter().enumerate() {
+                    if let Some((_, _, tp_arc)) = generated.iter().find(|(_, id, _)| id == &op.id)
+                        && let Some(hash) = compute_operation_input_hash(
+                            req.project,
+                            s_idx,
+                            o_idx,
+                            req.cad_revision,
+                        )
+                    {
+                        req.cache.insert(op.id.clone(), hash, Arc::clone(tp_arc));
+                    }
+                }
+            }
+        }
+
+        let errors: Vec<(String, String)> = parsed
+            .errors
+            .into_iter()
+            .map(|e| (e.scope, e.message))
+            .collect();
+
+        Ok(DriverGenerateOutcome { generated, errors })
+    }
+
+    fn suppress_operation(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        op_id: &str,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<(), StepError> {
+        let (_dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_op_suppress", project, model_bytes)?;
+        let setup_id = project
+            .setups
+            .get(setup_idx)
+            .map(|s| s.id.clone())
+            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+
+        let out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "op".to_string(),
+            "suppress".to_string(),
+            proj_path.to_string_lossy().into_owned(),
+            "--setup".to_string(),
+            setup_id,
+            "--op".to_string(),
+            op_id.to_string(),
+            "--json".to_string(),
+        ]);
+        if !out.success() {
+            return Err(StepError::Execution(format!(
+                "`chipcutter op suppress` failed (exit {}):\nstdout: {}\nstderr: {}",
+                out.exit_code, out.stdout, out.stderr
+            )));
+        }
+        let reloaded = ProjectDocument::load_from_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("reload project after op suppress: {e}")))?;
+        *project = reloaded;
+        Ok(())
+    }
+
+    fn edit_operation_stepdown(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        op_id: &str,
+        stepdown_mm: f64,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<Vec<String>, StepError> {
+        let (_dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_op_edit", project, model_bytes)?;
+        let setup_id = project
+            .setups
+            .get(setup_idx)
+            .map(|s| s.id.clone())
+            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+
+        let out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "op".to_string(),
+            "edit".to_string(),
+            proj_path.to_string_lossy().into_owned(),
+            "--setup".to_string(),
+            setup_id,
+            "--op".to_string(),
+            op_id.to_string(),
+            "--stepdown".to_string(),
+            format!("{stepdown_mm}"),
+            "--json".to_string(),
+        ]);
+        if !out.success() {
+            return Err(StepError::Execution(format!(
+                "`chipcutter op edit` failed (exit {}):\nstdout: {}\nstderr: {}",
+                out.exit_code, out.stdout, out.stderr
+            )));
+        }
+        let parsed: OpEditCliJson = serde_json::from_str(&out.stdout).map_err(|e| {
+            StepError::Execution(format!(
+                "parse `op edit --json`: {e}\nstdout: {}",
+                out.stdout
+            ))
+        })?;
+        let mut reloaded = ProjectDocument::load_from_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("reload project after op edit: {e}")))?;
+        if let Some(setup) = reloaded.setups.get_mut(setup_idx) {
+            for op in &mut setup.operations {
+                if parsed.invalidated_op_ids.iter().any(|id| id == &op.id) {
+                    op.runtime_status = OperationStatus::Dirty;
+                } else {
+                    op.runtime_status = OperationStatus::Clean;
+                }
+            }
+        }
+        *project = reloaded;
+        Ok(parsed.invalidated_op_ids)
+    }
+
+    fn measure_single_bore(
+        &mut self,
+        _cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        face_id: FaceId,
+    ) -> Result<MeasurementResult, StepError> {
+        let Some((name, bytes)) = model_bytes else {
+            return Err(unsupported(
+                DriverKind::Cli,
+                "measure_single_bore (missing model bytes)",
+            ));
+        };
+        let dir = self.alloc_workspace("bdd_cli_measure_bore")?;
+        let model_path = dir.join(name);
+        Self::write_file(&model_path, bytes)?;
+        let out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "measure".to_string(),
+            model_path.to_string_lossy().into_owned(),
+            "--bore".to_string(),
+            face_id.0.to_string(),
+            "--json".to_string(),
+        ]);
+        if !out.success() {
+            return Err(StepError::Execution(format!(
+                "`chipcutter measure --bore` failed (exit {}):\nstdout: {}\nstderr: {}",
+                out.exit_code, out.stdout, out.stderr
+            )));
+        }
+        let parsed: MeasureReportCliJson = serde_json::from_str(&out.stdout).map_err(|e| {
+            StepError::Execution(format!(
+                "parse `measure --bore --json`: {e}\nstdout: {}",
+                out.stdout
+            ))
+        })?;
+        Ok(measure_payload_to_result(parsed.measurement))
+    }
+
+    fn measure_bore_pair(
+        &mut self,
+        _cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        face_a: FaceId,
+        face_b: FaceId,
+    ) -> Result<MeasurementResult, StepError> {
+        let Some((name, bytes)) = model_bytes else {
+            return Err(unsupported(
+                DriverKind::Cli,
+                "measure_bore_pair (missing model bytes)",
+            ));
+        };
+        let dir = self.alloc_workspace("bdd_cli_measure_bores")?;
+        let model_path = dir.join(name);
+        Self::write_file(&model_path, bytes)?;
+        let out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "measure".to_string(),
+            model_path.to_string_lossy().into_owned(),
+            "--bores".to_string(),
+            format!("{},{}", face_a.0, face_b.0),
+            "--json".to_string(),
+        ]);
+        if !out.success() {
+            return Err(StepError::Execution(format!(
+                "`chipcutter measure --bores` failed (exit {}):\nstdout: {}\nstderr: {}",
+                out.exit_code, out.stdout, out.stderr
+            )));
+        }
+        let parsed: MeasureReportCliJson = serde_json::from_str(&out.stdout).map_err(|e| {
+            StepError::Execution(format!(
+                "parse `measure --bores --json`: {e}\nstdout: {}",
+                out.stdout
+            ))
+        })?;
+        Ok(measure_payload_to_result(parsed.measurement))
+    }
+
+    fn measure_face_pair(
+        &mut self,
+        _cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        face_a: FaceId,
+        face_b: FaceId,
+    ) -> Result<MeasurementResult, StepError> {
+        let Some((name, bytes)) = model_bytes else {
+            return Err(unsupported(
+                DriverKind::Cli,
+                "measure_face_pair (missing model bytes)",
+            ));
+        };
+        let dir = self.alloc_workspace("bdd_cli_measure_faces")?;
+        let model_path = dir.join(name);
+        Self::write_file(&model_path, bytes)?;
+        let out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "measure".to_string(),
+            model_path.to_string_lossy().into_owned(),
+            "--faces".to_string(),
+            format!("{},{}", face_a.0, face_b.0),
+            "--json".to_string(),
+        ]);
+        if !out.success() {
+            return Err(StepError::Execution(format!(
+                "`chipcutter measure --faces` failed (exit {}):\nstdout: {}\nstderr: {}",
+                out.exit_code, out.stdout, out.stderr
+            )));
+        }
+        let parsed: MeasureReportCliJson = serde_json::from_str(&out.stdout).map_err(|e| {
+            StepError::Execution(format!(
+                "parse `measure --faces --json`: {e}\nstdout: {}",
+                out.stdout
+            ))
+        })?;
+        Ok(measure_payload_to_result(parsed.measurement))
+    }
+
+    fn analyze_tool_reach(
+        &mut self,
+        project: &ProjectDocument,
+        setup_idx: usize,
+        _cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        tool: &Tool,
+    ) -> Result<ReachAnalysisResult, StepError> {
+        if !project.models.is_empty() && model_bytes.is_none() {
+            return Err(unsupported(
+                DriverKind::Cli,
+                "analyze_tool_reach (missing model bytes for 3D project)",
+            ));
+        }
+        let mut proj_copy = project.clone();
+        proj_copy.ensure_tool_embedded(tool);
+        let (_dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_reach", &proj_copy, model_bytes)?;
+        let setup_id = proj_copy
+            .setups
+            .get(setup_idx)
+            .map(|s| s.id.clone())
+            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+
+        let out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "reach".to_string(),
+            proj_path.to_string_lossy().into_owned(),
+            "--setup".to_string(),
+            setup_id,
+            "--tool".to_string(),
+            tool.id.0.clone(),
+            "--json".to_string(),
+        ]);
+        if !out.success() {
+            return Err(StepError::Execution(format!(
+                "`chipcutter reach --json` failed (exit {}):\nstdout: {}\nstderr: {}",
+                out.exit_code, out.stdout, out.stderr
+            )));
+        }
+        let parsed: ReachReportCliJson = serde_json::from_str(&out.stdout).map_err(|e| {
+            StepError::Execution(format!(
+                "parse `chipcutter reach --json`: {e}\nstdout: {}",
+                out.stdout
+            ))
+        })?;
+        Ok(ReachAnalysisResult {
+            tool_name: parsed.tool_name,
+            tool_diameter_mm: parsed.tool_diameter_mm,
+            tool_flute_length_mm: parsed.tool_flute_length_mm,
+            tool_effective_reach_mm: parsed.tool_effective_reach_mm,
+            tool_stickout_length_mm: parsed.tool_stickout_length_mm,
+            min_internal_radius_mm: parsed.min_internal_radius_mm,
+            has_sharp_internal_corners: parsed.has_sharp_internal_corners,
+            max_feature_depth_mm: parsed.max_feature_depth_mm,
+            amber_count: parsed.amber_count,
+            crimson_count: parsed.crimson_count,
+            tight_corner_count: parsed.tight_corner_count,
+            narrow_slot_count: parsed.narrow_slot_count,
+            flute_exceeded_count: parsed.flute_exceeded_count,
+            stickout_exceeded_count: parsed.stickout_exceeded_count,
+            highlight_faces: parsed
+                .face_issues
+                .into_iter()
+                .map(|f| ReachHighlightFace {
+                    face_id: f.face_id.map(FaceId),
+                    kind: parse_reach_issue_kind(&f.kind),
+                    severity: parse_reach_severity(&f.severity),
+                    triangles_world: Vec::new(),
+                    measured_value_mm: f.measured_value_mm,
+                    limit_value_mm: f.limit_value_mm,
+                    detail: f.detail,
+                })
+                .collect(),
+            highlight_edges: Vec::new(),
+        })
+    }
+
+    fn apply_machinability_fixes(
+        &mut self,
+        project: &mut ProjectDocument,
+        machine: &MachineDefinition,
+        _cad_doc: Option<&CadDocument>,
+        model_bytes: Option<(&str, &[u8])>,
+        apply_all: bool,
+    ) -> Result<DriverAdvisorFixOutcome, StepError> {
+        let (dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_advisor_fix", project, model_bytes)?;
+        let fixed_path = dir.join("advisor_fixed.chip.toml");
+        let machine_arg = if machine.is_builtin {
+            machine.id.clone()
+        } else {
+            let mp = dir.join(format!("{}.machine.toml", machine.id));
+            export_machine_to_path(machine, &mp)
+                .map_err(|e| StepError::Execution(format!("export custom machine: {e}")))?;
+            mp.to_string_lossy().into_owned()
+        };
+
+        // 1. Run `chipcutter advisor check --json`
+        let chk_out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "advisor".to_string(),
+            "check".to_string(),
+            proj_path.to_string_lossy().into_owned(),
+            "--machine".to_string(),
+            machine_arg.clone(),
+            "--json".to_string(),
+        ]);
+        if !chk_out.success() {
+            return Err(StepError::Execution(format!(
+                "`chipcutter advisor check --json` failed (exit {}):\nstdout: {}\nstderr: {}",
+                chk_out.exit_code, chk_out.stdout, chk_out.stderr
+            )));
+        }
+        let before: ProjectMachinabilityReport =
+            serde_json::from_str(&chk_out.stdout).map_err(|e| {
+                StepError::Execution(format!(
+                    "parse `advisor check --json`: {e}\nstdout: {}",
+                    chk_out.stdout
+                ))
+            })?;
+
+        // 2. Run `chipcutter advisor fix [--all] -o fixed.chip.toml --json`
+        let mut fix_args = vec![
+            "chipcutter".to_string(),
+            "advisor".to_string(),
+            "fix".to_string(),
+            proj_path.to_string_lossy().into_owned(),
+            "--machine".to_string(),
+            machine_arg,
+            "-o".to_string(),
+            fixed_path.to_string_lossy().into_owned(),
+            "--json".to_string(),
+        ];
+        if apply_all {
+            fix_args.push("--all".to_string());
+        }
+        let fix_out = Self::run_cli(&fix_args);
+        if !fix_out.success() {
+            return Err(StepError::Execution(format!(
+                "`chipcutter advisor fix --json` failed (exit {}):\nstdout: {}\nstderr: {}",
+                fix_out.exit_code, fix_out.stdout, fix_out.stderr
+            )));
+        }
+        let fix_rep: AdvisorFixReportCliJson =
+            serde_json::from_str(&fix_out.stdout).map_err(|e| {
+                StepError::Execution(format!(
+                    "parse `advisor fix --json`: {e}\nstdout: {}",
+                    fix_out.stdout
+                ))
+            })?;
+
+        let reloaded = ProjectDocument::load_from_path(&fixed_path)
+            .map_err(|e| StepError::Execution(format!("reload fixed project: {e}")))?;
+        *project = reloaded;
+
+        Ok(DriverAdvisorFixOutcome {
+            before,
+            after: fix_rep.after_report,
+            applied_count: fix_rep.applied_count,
+        })
+    }
+
+    fn calculate_feeds_and_speeds(
+        &mut self,
+        req: &DriverFeedsCalcRequest,
+    ) -> Result<DriverFeedsCalcResult, StepError> {
+        let run_calc = |extra: &[(&str, String)]| -> Result<ToolsCalcCliJson, StepError> {
+            let mut args = vec![
+                "chipcutter".to_string(),
+                "tools".to_string(),
+                "calc".to_string(),
+                "--diameter".to_string(),
+                format!("{}", req.diameter_mm),
+                "--flutes".to_string(),
+                format!("{}", req.flutes),
+                "--json".to_string(),
+            ];
+            for (k, v) in extra {
+                args.push((*k).to_string());
+                args.push(v.clone());
+            }
+            let out = Self::run_cli(&args);
+            if !out.success() {
+                return Err(StepError::Execution(format!(
+                    "`chipcutter tools calc` failed (exit {}):\nstdout: {}\nstderr: {}",
+                    out.exit_code, out.stdout, out.stderr
+                )));
+            }
+            serde_json::from_str(&out.stdout).map_err(|e| {
+                StepError::Execution(format!(
+                    "parse `tools calc --json`: {e}\nstdout: {}",
+                    out.stdout
+                ))
+            })
+        };
+
+        let to_preset = |c: &ToolsCalcCliJson| CuttingPreset {
+            id: "cli_calc".to_string(),
+            name: "CLI Calc".to_string(),
+            material: "Aluminum 6061".to_string(),
+            spindle_rpm: c.spindle_rpm,
+            surface_speed_m_min: c.surface_speed_m_min,
+            chipload_mm_tooth: c.chipload_mm_tooth,
+            cutting_feed_mm_min: c.cutting_feed_mm_min,
+            lead_feed_mm_min: c.lead_feed_mm_min,
+            ramp_feed_mm_min: c.ramp_feed_mm_min,
+            plunge_feed_mm_min: c.plunge_feed_mm_min,
+            default_stepdown_mm: req.diameter_mm * 0.5,
+            default_stepover_mm: req.stepover_mm,
+            optimal_load_mm: None,
+            coolant_override: None,
+        };
+
+        let base = run_calc(&[
+            ("--sfm", format!("{}", req.vc_initial_m_min)),
+            ("--chipload", format!("{}", req.fz_initial_mm_tooth)),
+            ("--ae", format!("{}", req.stepover_mm)),
+            ("--max-thinning-mult", "2.5".to_string()),
+        ])?;
+        let no_thin = run_calc(&[
+            ("--sfm", format!("{}", req.vc_initial_m_min)),
+            ("--chipload", format!("{}", req.fz_initial_mm_tooth)),
+            ("--ae", format!("{}", req.diameter_mm * 0.55)),
+            ("--max-thinning-mult", "2.5".to_string()),
+        ])?;
+        let vc_lock = run_calc(&[
+            ("--sfm", format!("{}", req.vc_updated_m_min)),
+            ("--chipload", format!("{}", req.fz_initial_mm_tooth)),
+        ])?;
+        let vc_unlock = run_calc(&[
+            ("--sfm", format!("{}", req.vc_updated_m_min)),
+            ("--feed", format!("{}", base.cutting_feed_mm_min)),
+        ])?;
+        let rpm_upd = run_calc(&[
+            ("--rpm", format!("{}", req.rpm_updated)),
+            ("--chipload", format!("{}", req.fz_initial_mm_tooth)),
+        ])?;
+        let fz_upd = run_calc(&[
+            ("--sfm", format!("{}", req.vc_initial_m_min)),
+            ("--chipload", format!("{}", req.fz_updated_mm_tooth)),
+        ])?;
+        let vf_upd = run_calc(&[
+            ("--sfm", format!("{}", req.vc_initial_m_min)),
+            ("--feed", format!("{}", req.vf_updated_mm_min)),
+        ])?;
+
+        let thinning_hint = base.radial_thinning.as_ref().and_then(|rt| {
+            rt.thinning_active.then_some(ChipThinningHint {
+                thickness_ratio: rt.thickness_ratio,
+                actual_hex_mm: rt.actual_hex_mm,
+                compensated_feed_mm_min: rt.uncapped_hint_feed_mm_min,
+            })
+        });
+        let no_thinning_hint = no_thin.radial_thinning.as_ref().and_then(|rt| {
+            rt.thinning_active.then_some(ChipThinningHint {
+                thickness_ratio: rt.thickness_ratio,
+                actual_hex_mm: rt.actual_hex_mm,
+                compensated_feed_mm_min: rt.uncapped_hint_feed_mm_min,
+            })
+        });
+        let adaptive_feed = base
+            .radial_thinning
+            .as_ref()
+            .map_or(base.cutting_feed_mm_min, |rt| rt.compensated_feed_mm_min);
+
+        Ok(DriverFeedsCalcResult {
+            preset_after_vc_lock: to_preset(&vc_lock),
+            preset_after_vc_unlock: to_preset(&vc_unlock),
+            preset_after_rpm: to_preset(&rpm_upd),
+            preset_after_fz: to_preset(&fz_upd),
+            preset_after_vf: to_preset(&vf_upd),
+            thinning_hint,
+            no_thinning_hint,
+            adaptive_feed,
+        })
+    }
+
+    fn match_material_preset(
+        &mut self,
+        tool: &Tool,
+        material_id: &str,
+    ) -> Result<Option<String>, StepError> {
+        let mut proj = ProjectDocument::new("Preset Match Temp");
+        proj.ensure_tool_embedded(tool);
+        let (_dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_match_preset", &proj, None)?;
+        let out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "tools".to_string(),
+            "match-preset".to_string(),
+            "--tool".to_string(),
+            tool.id.0.clone(),
+            "--project".to_string(),
+            proj_path.to_string_lossy().into_owned(),
+            "--material".to_string(),
+            material_id.to_string(),
+            "--json".to_string(),
+        ]);
+        if !out.success() {
+            return Err(StepError::Execution(format!(
+                "`chipcutter tools match-preset` failed (exit {}):\nstdout: {}\nstderr: {}",
+                out.exit_code, out.stdout, out.stderr
+            )));
+        }
+        let parsed: MatchPresetCliJson = serde_json::from_str(&out.stdout).map_err(|e| {
+            StepError::Execution(format!(
+                "parse `tools match-preset --json`: {e}\nstdout: {}",
+                out.stdout
+            ))
+        })?;
+        Ok(parsed.matched_preset.map(|p| p.id))
+    }
+
+    fn exercise_material_preset_workflow(
+        &mut self,
+        manual_rpm_override: f64,
+        expected_doc_rpm: f64,
+        expected_doc_feed: f64,
+    ) -> Result<DriverMaterialWorkflowOutcome, StepError> {
+        let dir = self.alloc_workspace("bdd_cli_mat_workflow")?;
+        let proj_path = dir.join("atc_mat.chip.toml");
+        let switched_path = dir.join("atc_mat_switched.chip.toml");
+
+        // 1. `chipcutter project new --machine carvera --material aluminum-6063-t5 --pure-2d`
+        let new_out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "project".to_string(),
+            "new".to_string(),
+            proj_path.to_string_lossy().into_owned(),
+            "--machine".to_string(),
+            CARVERA_MACHINE_ID.to_string(),
+            "--material".to_string(),
+            ALUMINUM_6063_T5_ID.to_string(),
+            "--pure-2d".to_string(),
+            "--json".to_string(),
+        ]);
+        if !new_out.success() {
+            return Err(StepError::Execution(format!(
+                "`project new` failed:\nstderr: {}",
+                new_out.stderr
+            )));
+        }
+        let initial_doc = ProjectDocument::load_from_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("load created ATC project: {e}")))?;
+        let effective_initial_material_id = initial_doc.effective_workpiece_material().id.clone();
+
+        // 2. `chipcutter op add --strategy pocket-2d` & `adaptive-2d`
+        for strat in ["pocket-2d", "adaptive-2d"] {
+            let add_out = Self::run_cli(&[
+                "chipcutter".to_string(),
+                "op".to_string(),
+                "add".to_string(),
+                proj_path.to_string_lossy().into_owned(),
+                "--strategy".to_string(),
+                strat.to_string(),
+                "--json".to_string(),
+            ]);
+            if !add_out.success() {
+                return Err(StepError::Execution(format!(
+                    "`op add --strategy {strat}` failed:\nstderr: {}",
+                    add_out.stderr
+                )));
+            }
+        }
+        let after_add = ProjectDocument::load_from_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("load project after op add: {e}")))?;
+        let op0_id = after_add.setups[0].operations[0].id.clone();
+        let op0_initial_preset = after_add.setups[0].operations[0].preset_id.clone();
+        let op1_initial_preset = after_add.setups[0].operations[1].preset_id.clone();
+
+        // 3. Apply manual spindle RPM override via `chipcutter op edit`
+        let edit_out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "op".to_string(),
+            "edit".to_string(),
+            proj_path.to_string_lossy().into_owned(),
+            "--op".to_string(),
+            op0_id.clone(),
+            "--rpm".to_string(),
+            format!("{manual_rpm_override}"),
+            "--json".to_string(),
+        ]);
+        if !edit_out.success() {
+            return Err(StepError::Execution(format!(
+                "`op edit --rpm` failed:\nstderr: {}",
+                edit_out.stderr
+            )));
+        }
+
+        // 4. Switch material to 6061-T6 and apply matching presets (`-o switched_path` keeps pre-switch snapshot for undo!)
+        let sw_out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "project".to_string(),
+            "set-properties".to_string(),
+            proj_path.to_string_lossy().into_owned(),
+            "--material".to_string(),
+            ALUMINUM_6061_T6_ID.to_string(),
+            "--apply-presets".to_string(),
+            "-o".to_string(),
+            switched_path.to_string_lossy().into_owned(),
+            "--json".to_string(),
+        ]);
+        if !sw_out.success() {
+            return Err(StepError::Execution(format!(
+                "`project set-properties --apply-presets` failed:\nstderr: {}",
+                sw_out.stderr
+            )));
+        }
+        let after_sw = ProjectDocument::load_from_path(&switched_path)
+            .map_err(|e| StepError::Execution(format!("load switched project: {e}")))?;
+        let op0_preset_after_apply = after_sw.setups[0].operations[0].preset_id.clone();
+        let op0_rpm_after_apply = after_sw.setups[0].operations[0].feed_overrides.spindle_rpm;
+
+        // 5. Rollback to prior material presets via `project set-properties --material aluminum-6063-t5 --apply-presets`
+        let rb_out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "project".to_string(),
+            "set-properties".to_string(),
+            switched_path.to_string_lossy().into_owned(),
+            "--material".to_string(),
+            ALUMINUM_6063_T5_ID.to_string(),
+            "--apply-presets".to_string(),
+            "--json".to_string(),
+        ]);
+        if !rb_out.success() {
+            return Err(StepError::Execution(format!(
+                "`project set-properties` rollback failed:\nstderr: {}",
+                rb_out.stderr
+            )));
+        }
+        let after_rb = ProjectDocument::load_from_path(&switched_path)
+            .map_err(|e| StepError::Execution(format!("load rolled-back project: {e}")))?;
+        let op0_preset_after_undo = after_rb.setups[0].operations[0].preset_id.clone();
+
+        // 6. Document-level 2-op test (1 unmatched with overrides + 1 already matched) via CLI
+        let mut doc = ProjectDocument::new("6063 Extrusion Bracket");
+        doc.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID));
+        let carvera = builtin_carvera_machine();
+        let t1 = carvera
+            .tools
+            .iter()
+            .find(|t| t.tool_number == 1)
+            .ok_or_else(|| StepError::Execution("carvera T1 missing".to_string()))?;
+        let t2 = carvera
+            .tools
+            .iter()
+            .find(|t| t.tool_number == 2)
+            .ok_or_else(|| StepError::Execution("carvera T2 missing".to_string()))?;
+        doc.ensure_tool_embedded(t1);
+        doc.ensure_tool_embedded(t2);
+
+        let mut dop1 = Operation::new("op1", "Pocket 1", OperationKind::Pocket2D);
+        dop1.tool_id = Some(t1.id.clone());
+        dop1.preset_id = Some("carvera_atc_al6061".to_string());
+        dop1.feed_overrides.spindle_rpm = Some(expected_doc_rpm);
+        dop1.feed_overrides.cutting_feed_mm_min = Some(expected_doc_feed);
+        let mut dop2 = Operation::new("op2", "Contour 1", OperationKind::Contour2D);
+        dop2.tool_id = Some(t2.id.clone());
+        dop2.preset_id = Some("carvera_atc_al6063_deep".to_string());
+        doc.setups[0].operations = vec![dop1, dop2];
+
+        let doc_unmatched_before = doc.count_operations_needing_preset_match();
+        let doc_path = dir.join("doc_presets.chip.toml");
+        doc.save_to_path(&doc_path)
+            .map_err(|e| StepError::Execution(format!("save doc_presets: {e}")))?;
+
+        let doc_out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "project".to_string(),
+            "set-properties".to_string(),
+            doc_path.to_string_lossy().into_owned(),
+            "--material".to_string(),
+            ALUMINUM_6063_T5_ID.to_string(),
+            "--apply-presets".to_string(),
+            "--json".to_string(),
+        ]);
+        if !doc_out.success() {
+            return Err(StepError::Execution(format!(
+                "`project set-properties --apply-presets` on doc failed:\nstderr: {}",
+                doc_out.stderr
+            )));
+        }
+        let doc_json: ProjectSetPropsCliJson =
+            serde_json::from_str(&doc_out.stdout).map_err(|e| {
+                StepError::Execution(format!(
+                    "parse `project set-properties --json`: {e}\nstdout: {}",
+                    doc_out.stdout
+                ))
+            })?;
+        let reloaded_doc = ProjectDocument::load_from_path(&doc_path)
+            .map_err(|e| StepError::Execution(format!("reload doc_presets: {e}")))?;
+        let doc_unmatched_after = reloaded_doc.count_operations_needing_preset_match();
+        let doc_op0 = &reloaded_doc.setups[0].operations[0];
+        let doc_op1 = &reloaded_doc.setups[0].operations[1];
+        let op0_changed = doc_op0.preset_id.as_deref() != Some("carvera_atc_al6061");
+        let op1_unchanged = doc_op1.preset_id.as_deref() == Some("carvera_atc_al6063_deep");
+
+        Ok(DriverMaterialWorkflowOutcome {
+            effective_initial_material_id,
+            op0_initial_preset,
+            op1_initial_preset,
+            op0_preset_after_apply,
+            op0_rpm_after_apply,
+            op0_preset_after_undo,
+            doc_unmatched_before,
+            doc_updated_count: doc_json.presets_updated,
+            doc_op0_preset_after: doc_op0.preset_id.clone(),
+            doc_op0_rpm_after: doc_op0.feed_overrides.spindle_rpm,
+            doc_op0_feed_after: doc_op0.feed_overrides.cutting_feed_mm_min,
+            doc_op0_status_after: if op0_changed {
+                OperationStatus::Dirty
+            } else {
+                OperationStatus::Clean
+            },
+            doc_op1_status_after: if op1_unchanged {
+                OperationStatus::Clean
+            } else {
+                OperationStatus::Dirty
+            },
+            doc_unmatched_after,
+        })
+    }
+
+    fn exercise_post_profile_guards_and_clone(
+        &mut self,
+        builtin: &PostProfile,
+        custom_id: &str,
+        custom_name: &str,
+        custom_decimals: usize,
+    ) -> Result<DriverPostGuardOutcome, StepError> {
+        let cfg_dir = self.alloc_workspace("bdd_cli_post_guard")?;
+        let cfg_str = cfg_dir.to_string_lossy().into_owned();
+
+        let classify_ro = |out: &CliRunOutput, id: &str| -> Option<PostError> {
+            if out.success() {
+                return None;
+            }
+            let txt = format!("{}\n{}", out.stdout, out.stderr).to_ascii_lowercase();
+            if txt.contains("built-in") || txt.contains("read-only") || txt.contains("readonly") {
+                Some(PostError::BuiltInReadOnly { id: id.to_string() })
+            } else {
+                Some(PostError::UnknownProfile { id_or_path: txt })
+            }
+        };
+
+        // 1. Attempt edit, delete, and shadow-clone of built-in profile -> all must fail read-only!
+        let edit_bi = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "posts".to_string(),
+            "edit".to_string(),
+            builtin.id.clone(),
+            "--coord-decimals".to_string(),
+            format!("{custom_decimals}"),
+            "--config-dir".to_string(),
+            cfg_str.clone(),
+        ]);
+        let del_bi = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "posts".to_string(),
+            "delete".to_string(),
+            builtin.id.clone(),
+            "--config-dir".to_string(),
+            cfg_str.clone(),
+        ]);
+        let shadow_bi = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "posts".to_string(),
+            "clone".to_string(),
+            builtin.id.clone(),
+            builtin.id.clone(),
+            "--name".to_string(),
+            "Shadow Builtin".to_string(),
+            "--config-dir".to_string(),
+            cfg_str.clone(),
+        ]);
+
+        // 2. Clone built-in -> custom_id, edit coord_decimals, verify via `posts list --json`
+        let clone_out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "posts".to_string(),
+            "clone".to_string(),
+            builtin.id.clone(),
+            custom_id.to_string(),
+            "--name".to_string(),
+            custom_name.to_string(),
+            "--config-dir".to_string(),
+            cfg_str.clone(),
+            "--json".to_string(),
+        ]);
+        if !clone_out.success() {
+            return Err(StepError::Execution(format!(
+                "`posts clone` failed:\nstderr: {}",
+                clone_out.stderr
+            )));
+        }
+        let edit_custom = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "posts".to_string(),
+            "edit".to_string(),
+            custom_id.to_string(),
+            "--coord-decimals".to_string(),
+            format!("{custom_decimals}"),
+            "--config-dir".to_string(),
+            cfg_str.clone(),
+            "--json".to_string(),
+        ]);
+        if !edit_custom.success() {
+            return Err(StepError::Execution(format!(
+                "`posts edit` on custom profile failed:\nstderr: {}",
+                edit_custom.stderr
+            )));
+        }
+        let list_before = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "posts".to_string(),
+            "list".to_string(),
+            "--config-dir".to_string(),
+            cfg_str.clone(),
+            "--json".to_string(),
+        ]);
+        if !list_before.success() {
+            return Err(StepError::Execution(format!(
+                "`posts list --json` failed:\nstderr: {}",
+                list_before.stderr
+            )));
+        }
+        let profiles_before: Vec<PostProfileCliJson> = serde_json::from_str(&list_before.stdout)
+            .map_err(|e| {
+                StepError::Execution(format!(
+                    "parse `posts list --json`: {e}\nstdout: {}",
+                    list_before.stdout
+                ))
+            })?;
+        let reloaded_custom = profiles_before
+            .into_iter()
+            .find(|p| p.profile.id == custom_id)
+            .map(|mut p| {
+                p.profile.is_builtin = p.is_builtin;
+                p.profile
+            });
+
+        // 3. Delete custom profile and confirm it disappears from `posts list --json`
+        let del_custom = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "posts".to_string(),
+            "delete".to_string(),
+            custom_id.to_string(),
+            "--config-dir".to_string(),
+            cfg_str.clone(),
+            "--json".to_string(),
+        ]);
+        if !del_custom.success() {
+            return Err(StepError::Execution(format!(
+                "`posts delete` on custom profile failed:\nstderr: {}",
+                del_custom.stderr
+            )));
+        }
+        let list_after = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "posts".to_string(),
+            "list".to_string(),
+            "--config-dir".to_string(),
+            cfg_str,
+            "--json".to_string(),
+        ]);
+        let profiles_after: Vec<PostProfileCliJson> = serde_json::from_str(&list_after.stdout)
+            .map_err(|e| {
+                StepError::Execution(format!("parse `posts list --json` after del: {e}"))
+            })?;
+        let custom_deleted = !profiles_after.iter().any(|p| p.profile.id == custom_id);
+
+        Ok(DriverPostGuardOutcome {
+            save_builtin_err: classify_ro(&edit_bi, &builtin.id),
+            delete_builtin_err: classify_ro(&del_bi, &builtin.id),
+            shadow_clone_err: classify_ro(&shadow_bi, &builtin.id),
+            reloaded_custom,
+            custom_deleted,
+        })
+    }
+
+    fn exercise_machine_profile_guards_and_clone(
+        &mut self,
+        builtin: &MachineDefinition,
+        custom_id: &str,
+        custom_name: &str,
+        new_x_travel_mm: f64,
+    ) -> Result<DriverMachineGuardOutcome, StepError> {
+        let cfg_dir = self.alloc_workspace("bdd_cli_machine_guard")?;
+        let cfg_str = cfg_dir.to_string_lossy().into_owned();
+
+        let classify_ro = |out: &CliRunOutput, id: &str| -> Option<String> {
+            if out.success() {
+                return None;
+            }
+            let txt = format!("{}\n{}", out.stdout, out.stderr);
+            let low = txt.to_ascii_lowercase();
+            if low.contains("built-in") || low.contains("read-only") || low.contains("readonly") {
+                Some(format!("BuiltInReadOnly:{id}"))
+            } else {
+                Some(format!("Unexpected:{txt}"))
+            }
+        };
+
+        let edit_bi = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "machines".to_string(),
+            "edit".to_string(),
+            builtin.id.clone(),
+            "--travel-x".to_string(),
+            format!("{new_x_travel_mm}"),
+            "--config-dir".to_string(),
+            cfg_str.clone(),
+        ]);
+        let del_bi = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "machines".to_string(),
+            "delete".to_string(),
+            builtin.id.clone(),
+            "--config-dir".to_string(),
+            cfg_str.clone(),
+        ]);
+        let shadow_bi = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "machines".to_string(),
+            "clone".to_string(),
+            builtin.id.clone(),
+            builtin.id.clone(),
+            "--name".to_string(),
+            "Shadow Machine".to_string(),
+            "--config-dir".to_string(),
+            cfg_str.clone(),
+        ]);
+
+        let clone_out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "machines".to_string(),
+            "clone".to_string(),
+            builtin.id.clone(),
+            custom_id.to_string(),
+            "--name".to_string(),
+            custom_name.to_string(),
+            "--config-dir".to_string(),
+            cfg_str.clone(),
+            "--json".to_string(),
+        ]);
+        if !clone_out.success() {
+            return Err(StepError::Execution(format!(
+                "`machines clone` failed:\nstderr: {}",
+                clone_out.stderr
+            )));
+        }
+        let edit_custom = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "machines".to_string(),
+            "edit".to_string(),
+            custom_id.to_string(),
+            "--travel-x".to_string(),
+            format!("{new_x_travel_mm}"),
+            "--config-dir".to_string(),
+            cfg_str.clone(),
+            "--json".to_string(),
+        ]);
+        if !edit_custom.success() {
+            return Err(StepError::Execution(format!(
+                "`machines edit` failed:\nstderr: {}",
+                edit_custom.stderr
+            )));
+        }
+        let list_out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "machines".to_string(),
+            "list".to_string(),
+            "--config-dir".to_string(),
+            cfg_str,
+            "--json".to_string(),
+        ]);
+        if !list_out.success() {
+            return Err(StepError::Execution(format!(
+                "`machines list --json` failed:\nstderr: {}",
+                list_out.stderr
+            )));
+        }
+        let machines: Vec<MachineCliJson> =
+            serde_json::from_str(&list_out.stdout).map_err(|e| {
+                StepError::Execution(format!(
+                    "parse `machines list --json`: {e}\nstdout: {}",
+                    list_out.stdout
+                ))
+            })?;
+        let builtin_still_readonly = machines
+            .iter()
+            .any(|m| m.machine.id == builtin.id && m.is_builtin);
+        let reloaded_custom = machines
+            .into_iter()
+            .find(|m| m.machine.id == custom_id)
+            .map(|mut m| {
+                m.machine.is_builtin = m.is_builtin;
+                m.machine
+            });
+
+        Ok(DriverMachineGuardOutcome {
+            save_builtin_err: classify_ro(&edit_bi, &builtin.id),
+            delete_builtin_err: classify_ro(&del_bi, &builtin.id),
+            shadow_clone_err: classify_ro(&shadow_bi, &builtin.id),
+            reloaded_custom,
+            builtin_still_readonly,
+        })
+    }
+
+    fn resolve_setup(
+        &mut self,
+        project: &ProjectDocument,
+        setup_idx: usize,
+        _cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<ResolvedSetup, StepError> {
+        if !project.models.is_empty() && model_bytes.is_none() {
+            return Err(unsupported(
+                DriverKind::Cli,
+                "resolve_setup (missing model bytes for 3D project)",
+            ));
+        }
+        let (_dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_setup_inspect", project, model_bytes)?;
+        let setup_id = project
+            .setups
+            .get(setup_idx)
+            .map(|s| s.id.clone())
+            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+
+        let out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "setup".to_string(),
+            "inspect".to_string(),
+            proj_path.to_string_lossy().into_owned(),
+            "--setup".to_string(),
+            setup_id,
+            "--json".to_string(),
+        ]);
+        if !out.success() {
+            return Err(StepError::Execution(format!(
+                "`chipcutter setup inspect --json` failed (exit {}):\nstdout: {}\nstderr: {}",
+                out.exit_code, out.stdout, out.stderr
+            )));
+        }
+        let parsed: SetupInspectCliJson = serde_json::from_str(&out.stdout).map_err(|e| {
+            StepError::Execution(format!(
+                "parse `setup inspect --json`: {e}\nstdout: {}",
+                out.stdout
+            ))
+        })?;
+        let v3 = |a: [f64; 3]| DVec3::new(a[0], a[1], a[2]);
+        let stock_aabb = Aabb3::new(v3(parsed.stock_aabb_wcs.min), v3(parsed.stock_aabb_wcs.max));
+        let model_aabb = Aabb3::new(v3(parsed.model_aabb_wcs.min), v3(parsed.model_aabb_wcs.max));
+        let rotary = parsed.rotary_envelope.map(|r| ResolvedRotaryConfig {
+            mode: r.mode,
+            axis: r.axis,
+            direction: r.direction,
+            axis_letter: r.axis_letter,
+            center_wcs: v3(r.center_wcs),
+            stock_u_min: r.stock_u_min_mm,
+            stock_u_max: r.stock_u_max_mm,
+            stock_outer_radius_mm: r.stock_outer_radius_mm,
+            clearance_radius_mm: r.clearance_radius_mm,
+            chuck_end_positive: r.chuck_end_positive,
+            chuck_u_min: r.chuck_u_min_mm,
+            chuck_u_max: r.chuck_u_max_mm,
+            chuck_radius_mm: r.chuck_radius_mm,
+            unwind_mode: r.unwind_mode,
+        });
+        let stock = if let Some(cyl) = parsed.stock_cylinder {
+            ResolvedStockGeometry::Cylinder {
+                axis: cyl.axis,
+                center_wcs: v3(cyl.center_wcs),
+                radius_mm: cyl.radius_mm,
+                min_axial_mm: cyl.min_axial_mm,
+                max_axial_mm: cyl.max_axial_mm,
+                aabb_wcs: stock_aabb,
+            }
+        } else if let Some(ref rot) = rotary {
+            let axis = match rot.axis {
+                RotaryAxisKind::XAxis => StockAxis::X,
+                RotaryAxisKind::YAxis => StockAxis::Y,
+                RotaryAxisKind::ZAxis => StockAxis::Z,
+            };
+            ResolvedStockGeometry::Cylinder {
+                axis,
+                center_wcs: stock_aabb.center(),
+                radius_mm: rot.stock_outer_radius_mm,
+                min_axial_mm: rot.stock_u_min,
+                max_axial_mm: rot.stock_u_max,
+                aabb_wcs: stock_aabb,
+            }
+        } else {
+            ResolvedStockGeometry::Box {
+                aabb_wcs: stock_aabb,
+            }
+        };
+
+        Ok(ResolvedSetup {
+            frame: RigidFrame3 {
+                origin_mm: v3(parsed.wcs_frame.origin_world_mm),
+                x_axis: v3(parsed.wcs_frame.x_axis),
+                y_axis: v3(parsed.wcs_frame.y_axis),
+                z_axis: v3(parsed.wcs_frame.z_axis),
+            },
+            model_aabb_wcs: model_aabb,
+            stock,
+            rotary,
+            clearance_z_wcs: parsed.clearance_z_wcs,
+            retract_z_wcs: parsed.retract_z_wcs,
+        })
+    }
+
+    fn author_parametric_sketch(
+        &mut self,
+        project: &mut ProjectDocument,
+        spec: &DriverParametricSketchSpec,
+    ) -> Result<(), StepError> {
+        let (_dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_param_sketch", project, None)?;
+        let p_str = proj_path.to_string_lossy().into_owned();
+
+        let cr_out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "sketch".to_string(),
+            "create".to_string(),
+            p_str.clone(),
+            "--name".to_string(),
+            spec.sketch_name.clone(),
+            "--id".to_string(),
+            spec.sketch_id.clone(),
+            "--setup".to_string(),
+            spec.setup_id.clone(),
+            "--json".to_string(),
+        ]);
+        if !cr_out.success() {
+            return Err(StepError::Execution(format!(
+                "`sketch create` failed:\nstderr: {}",
+                cr_out.stderr
+            )));
+        }
+
+        let rect_out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "sketch".to_string(),
+            "add-rect".to_string(),
+            p_str.clone(),
+            "--sketch".to_string(),
+            spec.sketch_id.clone(),
+            "--id".to_string(),
+            spec.rect_entity_id.clone(),
+            "--name".to_string(),
+            "Stock-Linked Perimeter".to_string(),
+            "--sub-layer".to_string(),
+            "PERIMETER".to_string(),
+            "--anchor".to_string(),
+            "center".to_string(),
+            "--x".to_string(),
+            "stock_x / 2".to_string(),
+            "--y".to_string(),
+            "stock_y / 2".to_string(),
+            "--width".to_string(),
+            format!("stock_x - {}", spec.margin_mm),
+            "--height".to_string(),
+            format!("stock_y - {}", spec.margin_mm),
+            "--corner-radius".to_string(),
+            format!("{}", spec.corner_radius_mm),
+            "--json".to_string(),
+        ]);
+        if !rect_out.success() {
+            return Err(StepError::Execution(format!(
+                "`sketch add-rect` failed:\nstderr: {}",
+                rect_out.stderr
+            )));
+        }
+
+        let bc_out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "sketch".to_string(),
+            "add-bolt-circle".to_string(),
+            p_str.clone(),
+            "--sketch".to_string(),
+            spec.sketch_id.clone(),
+            "--id".to_string(),
+            spec.pattern_entity_id.clone(),
+            "--name".to_string(),
+            "Bolt Circle".to_string(),
+            "--sub-layer".to_string(),
+            "HOLES".to_string(),
+            "--x".to_string(),
+            "stock_x / 2".to_string(),
+            "--y".to_string(),
+            "stock_y / 2".to_string(),
+            "--bcd".to_string(),
+            format!("{}", spec.bolt_circle_dia_mm),
+            "--hole-diameter".to_string(),
+            format!("{}", spec.hole_dia_mm),
+            "--count".to_string(),
+            format!("{}", spec.hole_count),
+            "--start-angle".to_string(),
+            format!("{}", spec.start_angle_deg),
+            "--json".to_string(),
+        ]);
+        if !bc_out.success() {
+            return Err(StepError::Execution(format!(
+                "`sketch add-bolt-circle` failed:\nstderr: {}",
+                bc_out.stderr
+            )));
+        }
+
+        let mut reloaded = ProjectDocument::load_from_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("reload parametric sketch project: {e}")))?;
+        for sk in &mut reloaded.sketches {
+            sk.rebuild_regions(None);
+        }
+        *project = reloaded;
+        Ok(())
+    }
+
+    fn set_sketch_entity_construction(
+        &mut self,
+        project: &mut ProjectDocument,
+        sketch_id: &str,
+        entity_id: &str,
+        is_construction: bool,
+    ) -> Result<(), StepError> {
+        let (_dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_sketch_constr", project, None)?;
+        let out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "sketch".to_string(),
+            "set-construction".to_string(),
+            proj_path.to_string_lossy().into_owned(),
+            "--sketch".to_string(),
+            sketch_id.to_string(),
+            "--entity".to_string(),
+            entity_id.to_string(),
+            "--value".to_string(),
+            if is_construction { "true" } else { "false" }.to_string(),
+            "--json".to_string(),
+        ]);
+        if !out.success() {
+            return Err(StepError::Execution(format!(
+                "`sketch set-construction` failed:\nstderr: {}",
+                out.stderr
+            )));
+        }
+        let mut reloaded = ProjectDocument::load_from_path(&proj_path).map_err(|e| {
+            StepError::Execution(format!("reload construction sketch project: {e}"))
+        })?;
+        for sk in &mut reloaded.sketches {
+            sk.rebuild_regions(None);
+        }
+        *project = reloaded;
+        Ok(())
+    }
+
+    fn extract_sketch_features(
+        &mut self,
+        project: &ProjectDocument,
+        setup_idx: usize,
+        _cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        sketch_id: &str,
+        _region_id: &str,
+    ) -> Result<Result<(), CamError>, StepError> {
+        let (_dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_sketch_extract", project, model_bytes)?;
+        let setup_id = project
+            .setups
+            .get(setup_idx)
+            .map(|s| s.id.clone())
+            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+
+        let out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "sketch".to_string(),
+            "extract-features".to_string(),
+            proj_path.to_string_lossy().into_owned(),
+            "--sketch".to_string(),
+            sketch_id.to_string(),
+            "--setup".to_string(),
+            setup_id,
+            "--json".to_string(),
+        ]);
+        if out.success() {
+            return Ok(Ok(()));
+        }
+        if let Ok(mis) = serde_json::from_str::<SketchExtractMisalignedCliJson>(&out.stdout)
+            && !mis.aligned
+            && mis.error_kind == "sketch_not_aligned_with_setup_z"
+        {
+            return Ok(Err(CamError::SketchNotAlignedWithSetupZ {
+                sketch_name: sketch_id.to_string(),
+                cos_z: mis.cos_z,
+            }));
+        }
+        Err(StepError::Execution(format!(
+            "`sketch extract-features` failed unexpectedly (exit {}):\nstdout: {}\nstderr: {}",
+            out.exit_code, out.stdout, out.stderr
+        )))
+    }
+
+    fn add_typography_sketch(
+        &mut self,
+        project: &mut ProjectDocument,
+        sketch_id: &str,
+        spec: &SketchTextSpec,
+    ) -> Result<Vec<ArcPolyline2D>, StepError> {
+        let (_dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_sketch_text", project, None)?;
+        let font_arg = match &spec.font {
+            SketchFontSource::BuiltinSansBold => "outline".to_string(),
+            SketchFontSource::Hershey { font } => hershey_cli_name(*font).to_string(),
+            SketchFontSource::CustomFile { path, .. } => format!("@{path}"),
+        };
+        let h_align = match spec.h_align {
+            TextHAlign::Left => "left",
+            TextHAlign::Center => "center",
+            TextHAlign::Right => "right",
+        };
+        let v_align = match spec.v_align {
+            TextVAlign::Baseline => "baseline",
+            TextVAlign::Middle => "middle",
+            TextVAlign::Top => "top",
+        };
+        let out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "sketch".to_string(),
+            "add-text".to_string(),
+            proj_path.to_string_lossy().into_owned(),
+            "--sketch".to_string(),
+            sketch_id.to_string(),
+            "--text".to_string(),
+            spec.content.clone(),
+            "--font".to_string(),
+            font_arg,
+            "--height".to_string(),
+            format!("{}", spec.cap_height.value_mm),
+            "--x".to_string(),
+            format!("{}", spec.x.value_mm),
+            "--y".to_string(),
+            format!("{}", spec.y.value_mm),
+            "--h-align".to_string(),
+            h_align.to_string(),
+            "--v-align".to_string(),
+            v_align.to_string(),
+            "--json".to_string(),
+        ]);
+        if !out.success() {
+            return Err(StepError::Execution(format!(
+                "`sketch add-text` failed (exit {}):\nstdout: {}\nstderr: {}",
+                out.exit_code, out.stdout, out.stderr
+            )));
+        }
+        let mut reloaded = ProjectDocument::load_from_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("reload typography project: {e}")))?;
+        let mut strokes = Vec::new();
+        for sk in &mut reloaded.sketches {
+            sk.rebuild_regions(None);
+            if sk.id == sketch_id
+                && let Some(last) = sk.entities.last()
+                && let chip_sketch::SketchEntity::Text(ts) = &last.entity
+            {
+                strokes = ts.evaluate_polylines(None);
+            }
+        }
+        *project = reloaded;
+        Ok(strokes)
+    }
+
+    fn link_shared_keepout(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        keepout_id: &str,
+        op_ids: &[String],
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<(), StepError> {
+        let (_dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_keepout_link", project, model_bytes)?;
+        let setup_id = project
+            .setups
+            .get(setup_idx)
+            .map(|s| s.id.clone())
+            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+
+        for op_id in op_ids {
+            let out = Self::run_cli(&[
+                "chipcutter".to_string(),
+                "keepout".to_string(),
+                "link".to_string(),
+                proj_path.to_string_lossy().into_owned(),
+                "--id".to_string(),
+                keepout_id.to_string(),
+                "--op".to_string(),
+                op_id.clone(),
+                "--setup".to_string(),
+                setup_id.clone(),
+                "--json".to_string(),
+            ]);
+            if !out.success() {
+                return Err(StepError::Execution(format!(
+                    "`keepout link` failed for op '{op_id}' (exit {}):\nstdout: {}\nstderr: {}",
+                    out.exit_code, out.stdout, out.stderr
+                )));
+            }
+        }
+        let reloaded = ProjectDocument::load_from_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("reload project after keepout link: {e}")))?;
+        *project = reloaded;
+        Ok(())
     }
 }
 

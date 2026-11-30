@@ -12,15 +12,11 @@ use chip_cam::{
     StrategyParams, WcsOriginMode, WorkOffsetSlot,
 };
 use chip_cl::ClEvent;
-use chip_machines::{
-    MachineDefinition, MachineStorageError, builtin_machine_definitions, clone_machine_definition,
-    delete_user_machine_in, load_available_machines_in, save_user_machine_in,
-};
+use chip_machines::{MachineDefinition, builtin_machine_definitions};
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DisplayUnit, MM_PER_INCH, ParamLength};
 use chip_post::{
     PostError, PostOutputFile, PostProfile, PostUnits, SwapAxisTarget, ToolChangeMode,
-    builtin_post_profiles, clone_post_profile, delete_user_post_profile_in,
-    load_available_post_profiles_in, resolve_post_profile, save_user_post_profile_in,
+    builtin_post_profiles, clone_post_profile, resolve_post_profile,
 };
 use chip_project::{
     DiagnosticSeverity, ModelEntry, ProjectDocument, ProjectValidationReport, TempExtractGuard,
@@ -1078,7 +1074,6 @@ fn then_verify_rotary_4axis_and_wrap(world: &mut BddWorld) -> Result<(), StepErr
 // ── Scenario 4: Built-in post-processor guards & custom cloning ─────────────────────────────────
 
 fn given_builtin_readonly_post_profile(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_builtin_readonly_post_profile")?;
     let builtins = builtin_post_profiles();
     let picked = world
         .rng
@@ -1098,35 +1093,23 @@ fn when_guard_and_clone_post_profile(world: &mut BddWorld) -> Result<(), StepErr
     let suffix = world.rng.u32_range("custom_post_suffix", 100, 999);
     let custom_decimals = world.rng.usize_range("custom_post_decimals", 2, 5);
     let custom_id = format!("shop_custom_post_{suffix}");
+    let custom_name = format!("Shop Custom {suffix}");
 
-    let temp_dir = create_private_temp_extract_dir("bdd_post_guard")
-        .map_err(|e| StepError::Execution(format!("create temp dir: {e}")))?;
-    let _guard = TempExtractGuard::new(temp_dir.clone());
+    let outcome = world.driver.exercise_post_profile_guards_and_clone(
+        &builtin,
+        &custom_id,
+        &custom_name,
+        custom_decimals,
+    )?;
+    world.mark_driver_exercised();
 
-    world.post_ext.post_guard_save_err = save_user_post_profile_in(&builtin, &temp_dir).err();
-    world.post_ext.post_guard_delete_err =
-        delete_user_post_profile_in(&builtin.id, &temp_dir).err();
-    world.post_ext.post_guard_shadow_clone_err =
-        clone_post_profile(&builtin, &builtin.id, "Shadow Builtin").err();
-
-    let mut cloned = clone_post_profile(&builtin, &custom_id, format!("Shop Custom {suffix}"))
-        .map_err(|e| StepError::Execution(format!("clone custom post failed: {e}")))?;
-    cloned.coord_decimals = custom_decimals;
-    save_user_post_profile_in(&cloned, &temp_dir)
-        .map_err(|e| StepError::Execution(format!("save custom post failed: {e}")))?;
-
-    let available = load_available_post_profiles_in(Some(&temp_dir), None);
-    let reloaded = available.into_iter().find(|p| p.id == custom_id);
-
-    delete_user_post_profile_in(&custom_id, &temp_dir)
-        .map_err(|e| StepError::Execution(format!("delete custom post failed: {e}")))?;
-    let after_del = load_available_post_profiles_in(Some(&temp_dir), None);
-    let still_exists = after_del.iter().any(|p| p.id == custom_id);
-
+    world.post_ext.post_guard_save_err = outcome.save_builtin_err;
+    world.post_ext.post_guard_delete_err = outcome.delete_builtin_err;
+    world.post_ext.post_guard_shadow_clone_err = outcome.shadow_clone_err;
     world.post_ext.post_guard_custom_id = custom_id;
     world.post_ext.post_guard_expected_decimals = custom_decimals;
-    world.post_ext.post_guard_reloaded_custom = reloaded;
-    world.post_ext.post_guard_custom_deleted = !still_exists;
+    world.post_ext.post_guard_reloaded_custom = outcome.reloaded_custom;
+    world.post_ext.post_guard_custom_deleted = outcome.custom_deleted;
     Ok(())
 }
 
@@ -1505,7 +1488,6 @@ fn then_verify_cli_build_blocked_no_gcode(world: &mut BddWorld) -> Result<(), St
 // ── Scenario 7: Built-in machine profile guards & cloning ───────────────────────────────────────
 
 fn given_builtin_readonly_machine_profile(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_builtin_readonly_machine_profile")?;
     let builtins = builtin_machine_definitions();
     let picked = world
         .rng
@@ -1527,46 +1509,25 @@ fn when_guard_and_clone_machine_profile(world: &mut BddWorld) -> Result<(), Step
         .rng
         .f64_step("custom_machine_extra_x_mm", 25.0, 125.0, 25.0);
     let custom_id = format!("shop-mill-{suffix}");
-
-    let temp_dir = create_private_temp_extract_dir("bdd_machine_guard")
-        .map_err(|e| StepError::Execution(format!("create machine temp dir: {e}")))?;
-    let _guard = TempExtractGuard::new(temp_dir.clone());
-
-    world.post_ext.machine_guard_save_err = match save_user_machine_in(&builtin, &temp_dir) {
-        Err(MachineStorageError::BuiltInReadOnly { id }) => Some(format!("BuiltInReadOnly:{id}")),
-        Err(other) => Some(format!("Unexpected:{other}")),
-        Ok(_) => None,
-    };
-    world.post_ext.machine_guard_delete_err = match delete_user_machine_in(&builtin.id, &temp_dir) {
-        Err(MachineStorageError::BuiltInReadOnly { id }) => Some(format!("BuiltInReadOnly:{id}")),
-        Err(other) => Some(format!("Unexpected:{other}")),
-        Ok(_) => None,
-    };
-    world.post_ext.machine_guard_shadow_clone_err =
-        match clone_machine_definition(&builtin, &builtin.id, "Shadow Machine") {
-            Err(MachineStorageError::BuiltInReadOnly { id }) => {
-                Some(format!("BuiltInReadOnly:{id}"))
-            }
-            Err(other) => Some(format!("Unexpected:{other}")),
-            Ok(_) => None,
-        };
-
-    let mut cloned = clone_machine_definition(&builtin, &custom_id, format!("Shop Mill {suffix}"))
-        .map_err(|e| StepError::Execution(format!("clone custom machine failed: {e}")))?;
+    let custom_name = format!("Shop Mill {suffix}");
     let expected_x = builtin.travel_mm.x_mm + extra_x;
-    cloned.travel_mm.x_mm = expected_x;
-    save_user_machine_in(&cloned, &temp_dir)
-        .map_err(|e| StepError::Execution(format!("save custom machine failed: {e}")))?;
 
-    let all = load_available_machines_in(Some(&temp_dir), None);
-    let builtin_still_ro = all.iter().any(|m| m.id == builtin.id && m.is_builtin);
-    let reloaded = all.into_iter().find(|m| m.id == custom_id);
+    let outcome = world.driver.exercise_machine_profile_guards_and_clone(
+        &builtin,
+        &custom_id,
+        &custom_name,
+        expected_x,
+    )?;
+    world.mark_driver_exercised();
 
+    world.post_ext.machine_guard_save_err = outcome.save_builtin_err;
+    world.post_ext.machine_guard_delete_err = outcome.delete_builtin_err;
+    world.post_ext.machine_guard_shadow_clone_err = outcome.shadow_clone_err;
     world.post_ext.machine_guard_custom_id = custom_id;
     world.post_ext.machine_guard_expected_x_travel_mm = expected_x;
     world.post_ext.machine_guard_expected_tool_count = builtin.tools.len();
-    world.post_ext.machine_guard_reloaded_custom = reloaded;
-    world.post_ext.machine_guard_builtin_still_readonly = builtin_still_ro;
+    world.post_ext.machine_guard_reloaded_custom = outcome.reloaded_custom;
+    world.post_ext.machine_guard_builtin_still_readonly = outcome.builtin_still_readonly;
     Ok(())
 }
 

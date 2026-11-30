@@ -18,7 +18,7 @@ use chip_post::{
 use chip_project::{
     AllSetupsSimRequest, DiagnosticSeverity, ProjectDocument, ProjectMachinabilityReport,
     SetupPostRequest, SetupSimRequest, ToolpathCache, ValidationDiagnostic,
-    analyze_project_machinability, collect_ready_setup_operations,
+    analyze_project_machinability, collect_ready_setup_operations, compute_operation_input_hash,
     generate_project_blocking_in_dir, kinematics_for_post_profile, post_process_project_setup,
     resolve_setup_kinematics, setup_requires_volumetric_sim, simulate_all_setups,
     simulate_project_setup, validate_project, validate_project_with_machine,
@@ -36,8 +36,9 @@ use serde::Serialize;
 use crate::commands::{
     BuildFileSummaryJson, BuildSummaryJson, ProjectSimReportJson, RayProbeResultJson, RaySpanJson,
     SetupSimReportJson, SmoothPreviewReportJson, TabCheckJson, TabVerificationJson,
-    generate::matches_setup_filter, load_primary_cad_for_project, load_project_or_chipz,
-    parse_sim_backend, parse_sim_engine, parse_sim_resolution,
+    generate::{ClExportBundle, matches_setup_filter},
+    load_primary_cad_for_project, load_project_or_chipz, parse_sim_backend, parse_sim_engine,
+    parse_sim_resolution,
 };
 
 #[derive(Debug)]
@@ -290,7 +291,7 @@ pub struct SimulateArgs {
     #[arg(long)]
     pub export_stock_stl: Option<PathBuf>,
     /// Probe solid stock spans along a WCS ray `ox,oy,oz,dx,dy,dz` (repeatable).
-    #[arg(long = "probe-ray")]
+    #[arg(long = "probe-ray", allow_hyphen_values = true)]
     pub probe_rays: Vec<String>,
     /// Verify uncut holding-tab bridge Z material remains in final stock at every generated tab marker.
     #[arg(long)]
@@ -298,12 +299,79 @@ pub struct SimulateArgs {
     /// Initialize volumetric `TriDexel` stock from the target part solid (for pre-machined 3D deburring/undercut verification).
     #[arg(long)]
     pub initial_stock_from_part: bool,
+    /// Optional path to a pre-generated JSON CL-data bundle (`chipcutter generate --emit-cl`) to simulate directly.
+    #[arg(long = "cl-bundle")]
+    pub cl_bundle: Option<PathBuf>,
+    /// Optional target-part gouge verification tolerance in millimeters (defaults to 0.05 mm).
+    #[arg(long = "gouge-tol")]
+    pub gouge_tol: Option<f64>,
+    /// Optional cylindrical rotary U-interval `u_min,u_max` for zone surface-quality metrology (repeatable).
+    #[arg(long = "rotary-u-zone", allow_hyphen_values = true)]
+    pub rotary_u_zones: Vec<String>,
     /// Emit structured JSON simulation, backend, timing, and error-volume report to stdout.
     #[arg(long)]
     pub json: bool,
     /// Optional path to write structured JSON simulation & error-volume report.
     #[arg(long)]
     pub report: Option<PathBuf>,
+}
+
+fn parse_rotary_u_zone(raw: &str) -> Result<(f64, f64), Box<dyn std::error::Error>> {
+    let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
+    if parts.len() != 2 {
+        return Err(format!("invalid --rotary-u-zone '{raw}': expected `u_min,u_max`").into());
+    }
+    let u_min = parts[0].parse::<f64>()?;
+    let u_max = parts[1].parse::<f64>()?;
+    if !u_min.is_finite() || !u_max.is_finite() || u_min > u_max {
+        return Err(
+            format!("invalid --rotary-u-zone '{raw}': require finite u_min <= u_max").into(),
+        );
+    }
+    Ok((u_min, u_max))
+}
+
+fn evaluate_rotary_u_zones(
+    sim: &SetupSimulationResult,
+    zones: &[(f64, f64)],
+) -> Option<crate::commands::RotaryZoneMetricsJson> {
+    let cyl = sim.as_cylindrical()?;
+    let mut sum_sq = 0.0_f64;
+    let mut sum_signed = 0.0_f64;
+    let mut max_gouge = 0.0_f64;
+    let mut in_tol = 0usize;
+    let mut total = 0usize;
+    for iu in 0..cyl.nu {
+        let u = cyl.u_min + (iu as f64 + 0.5) * cyl.du;
+        if !zones.iter().any(|&(lo, hi)| (lo..=hi).contains(&u)) {
+            continue;
+        }
+        for it in 0..cyl.ntheta {
+            let idx = iu * cyl.ntheta + it;
+            let rt = f64::from(cyl.r_target[idx]);
+            if rt < 0.0 {
+                continue;
+            }
+            let dev = f64::from(cyl.r_stock[idx]) - rt;
+            sum_sq += dev * dev;
+            sum_signed += dev;
+            if dev < 0.0 {
+                max_gouge = max_gouge.max(-dev);
+            }
+            if dev.abs() <= 0.05 {
+                in_tol += 1;
+            }
+            total += 1;
+        }
+    }
+    let denom = total.max(1) as f64;
+    Some(crate::commands::RotaryZoneMetricsJson {
+        sample_count: total,
+        rms_mm: (sum_sq / denom).sqrt(),
+        signed_bias_mm: sum_signed / denom,
+        max_gouge_mm: max_gouge,
+        in_tol_pct: 100.0 * (in_tol as f64) / denom,
+    })
 }
 
 fn parse_probe_ray(raw: &str) -> Result<(DVec3, DVec3), Box<dyn std::error::Error>> {
@@ -865,36 +933,64 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
         .iter()
         .map(|r| parse_probe_ray(r))
         .collect::<Result<Vec<_>, _>>()?;
+    let parsed_rotary_zones: Vec<(f64, f64)> = args
+        .rotary_u_zones
+        .iter()
+        .map(|z| parse_rotary_u_zone(z))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut verify_config = chip_sim::SimVerificationConfig::default();
+    if let Some(gt) = args.gouge_tol {
+        verify_config.gouge_tol_mm = gt.abs().max(1e-4);
+    }
 
     let loaded = load_project_or_chipz(&args.project)?;
     let mut proj_doc = loaded.proj;
     let proj_dir = loaded.dir.as_deref();
     let cad_doc = load_primary_cad_for_project(&proj_doc, proj_dir)?;
 
-    let val_report = validate_project(&proj_doc, proj_dir, Some(&cad_doc));
-    if !val_report.is_valid() {
-        for d in &val_report.diagnostics {
-            crate::cli_eprintln!(
-                "  [{}] {}: {}",
-                if d.severity == DiagnosticSeverity::Error {
-                    "ERROR"
-                } else {
-                    "WARN"
-                },
-                d.scope,
-                d.message
-            );
-        }
-        return Ok(CliExitCode::FAILURE);
-    }
-
     let mut cache = ToolpathCache::new(128);
-    let batch = generate_project_blocking_in_dir(&mut proj_doc, &cad_doc, proj_dir, &mut cache, 1);
-    if !batch.errors.is_empty() {
-        for (scope, msg) in &batch.errors {
-            crate::cli_eprintln!("  [GEN ERROR] {scope}: {msg}");
+    if let Some(cl_path) = &args.cl_bundle {
+        let raw_cl = std::fs::read_to_string(cl_path)?;
+        let bundle: ClExportBundle = serde_json::from_str(&raw_cl)?;
+        for (s_idx, setup) in proj_doc.setups.iter().enumerate() {
+            for (o_idx, op) in setup.operations.iter().enumerate() {
+                if let Some(entry) = bundle.operations.get(&op.id)
+                    && let Some(hash) = compute_operation_input_hash(&proj_doc, s_idx, o_idx, 1)
+                {
+                    cache.insert(
+                        op.id.clone(),
+                        hash,
+                        std::sync::Arc::new(entry.toolpath.clone()),
+                    );
+                }
+            }
         }
-        return Ok(CliExitCode::FAILURE);
+    } else {
+        let val_report = validate_project(&proj_doc, proj_dir, Some(&cad_doc));
+        if !val_report.is_valid() {
+            for d in &val_report.diagnostics {
+                crate::cli_eprintln!(
+                    "  [{}] {}: {}",
+                    if d.severity == DiagnosticSeverity::Error {
+                        "ERROR"
+                    } else {
+                        "WARN"
+                    },
+                    d.scope,
+                    d.message
+                );
+            }
+            return Ok(CliExitCode::FAILURE);
+        }
+
+        let batch =
+            generate_project_blocking_in_dir(&mut proj_doc, &cad_doc, proj_dir, &mut cache, 1);
+        if !batch.errors.is_empty() {
+            for (scope, msg) in &batch.errors {
+                crate::cli_eprintln!("  [GEN ERROR] {scope}: {msg}");
+            }
+            return Ok(CliExitCode::FAILURE);
+        }
     }
 
     if !args.json {
@@ -933,6 +1029,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
                     resolution: sim_res_enum,
                     engine: sim_engine,
                     backend_choice: sim_backend,
+                    verify_config,
                     ..SetupSimRequest::new(&proj_doc, s_idx, &cad_doc, 1, &cache)
                 };
                 simulate_project_setup(&req)?
@@ -989,6 +1086,11 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
             .iter()
             .map(|&(o, d)| probe_stock_ray(&sim.final_stock, o, d))
             .collect();
+        let rotary_zone_metrics = if parsed_rotary_zones.is_empty() {
+            None
+        } else {
+            evaluate_rotary_u_zones(&sim, &parsed_rotary_zones)
+        };
 
         let tab_verification = if args.verify_tabs {
             let tv = verify_setup_tabs(&proj_doc, s_idx, &cache, &sim);
@@ -1176,6 +1278,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
         rep.tab_verification = tab_verification;
         rep.exported_stock_stl = exported_stock_stl;
         rep.exported_stock_stl_triangles = exported_stock_stl_triangles;
+        rep.rotary_zone_metrics = rotary_zone_metrics;
         setup_reports.push(rep);
     }
 
@@ -1317,6 +1420,23 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
     let mut sim_summaries = Vec::new();
     let mut matched_any_setup = false;
 
+    let mut carryover_sims: Option<Vec<Option<SetupSimulationResult>>> = if proj_doc
+        .setups
+        .iter()
+        .any(|s| s.carryover_from_setup_id.is_some())
+    {
+        let all = simulate_all_setups(&AllSetupsSimRequest {
+            project_dir: proj_dir,
+            resolution: SimResolution::Standard,
+            engine: SimEngineKind::TriDexel,
+            backend_choice: SimComputeBackendChoice::Cpu,
+            ..AllSetupsSimRequest::new(&proj_doc, &cad_doc, 1, &cache)
+        })?;
+        Some(all.into_iter().map(Some).collect())
+    } else {
+        None
+    };
+
     for (s_idx, setup) in proj_doc.setups.iter().enumerate() {
         if let Some(filter) = &args.setup_filter {
             let f_low = filter.to_ascii_lowercase();
@@ -1347,24 +1467,30 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
         // Mandatory pre-post physical crash, gouge, & fixture gate (`06-simulation.md` §4)!
         // Automatically select full-3D Tri-Dexel when a Setup carries over volumetric stock or
         // runs undercut strategies / relieved-neck undercut/thread cutters.
-        let needs_tridexel = setup_requires_volumetric_sim(&proj_doc, s_idx);
-        let sim_req = SetupSimRequest {
-            project_dir: proj_dir,
-            kinematics: kin,
-            resolution: SimResolution::Standard,
-            engine: if needs_tridexel {
-                SimEngineKind::TriDexel
-            } else {
-                SimEngineKind::Heightmap
-            },
-            backend_choice: if needs_tridexel {
-                SimComputeBackendChoice::Auto
-            } else {
-                SimComputeBackendChoice::Cpu
-            },
-            ..SetupSimRequest::new(&proj_doc, s_idx, &cad_doc, 1, &cache)
+        let sim = if let Some(slot) = carryover_sims.as_mut().and_then(|v| v.get_mut(s_idx))
+            && let Some(precomputed) = slot.take()
+        {
+            precomputed
+        } else {
+            let needs_tridexel = setup_requires_volumetric_sim(&proj_doc, s_idx);
+            let sim_req = SetupSimRequest {
+                project_dir: proj_dir,
+                kinematics: kin,
+                resolution: SimResolution::Standard,
+                engine: if needs_tridexel {
+                    SimEngineKind::TriDexel
+                } else {
+                    SimEngineKind::Heightmap
+                },
+                backend_choice: if needs_tridexel {
+                    SimComputeBackendChoice::Auto
+                } else {
+                    SimComputeBackendChoice::Cpu
+                },
+                ..SetupSimRequest::new(&proj_doc, s_idx, &cad_doc, 1, &cache)
+            };
+            simulate_project_setup(&sim_req)?
         };
-        let sim = simulate_project_setup(&sim_req)?;
 
         for d in &sim.diagnostics {
             crate::cli_eprintln!(
@@ -1504,5 +1630,6 @@ fn build_sim_report_json(
         tab_verification: None,
         exported_stock_stl: None,
         exported_stock_stl_triangles: None,
+        rotary_zone_metrics: None,
     }
 }

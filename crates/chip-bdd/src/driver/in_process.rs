@@ -3,35 +3,69 @@
 use std::path::Path;
 
 use chip_cad::{
-    CadDocument, CadError, CadKernel, MeshUnitKind, ModelTransform, MonstertruckKernel,
-    TopologyGraph, load_model_bytes_cad_doc, load_model_entry_cad_doc,
-    load_model_entry_cad_doc_transformed,
+    CadDocument, CadError, CadKernel, FaceId, MeasurementResult, MeshUnitKind, ModelTransform,
+    MonstertruckKernel, TopologyGraph, load_model_bytes_cad_doc, load_model_entry_cad_doc,
+    load_model_entry_cad_doc_transformed, measure_pair, measure_single,
+    snap_brep_face_to_measure_target,
 };
-use chip_cam::FixtureBody;
+use chip_cam::{
+    CamError, FixtureBody, GeometrySelectionItem, MachinabilitySeverity, Operation, OperationKind,
+    OperationStatus, ReachAnalysisResult, ResolvedSetup, analyze_machinability_reach,
+    apply_machinability_fix, extract_selection_features_with_sketches,
+    resolve_setup_fixtures_parametric,
+};
 use chip_cli::CliRunOutput;
-use chip_machines::MachineDefinition;
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2};
-use chip_post::PostOutputFile;
+use chip_gui::{app::ChipCutterApp, panels::project_properties::ProjectPropertiesActions};
+use chip_machines::{
+    CARVERA_MACHINE_ID, MachineDefinition, MachineStorageError, builtin_carvera_machine,
+    clone_machine_definition, delete_user_machine_in, load_available_machines_in,
+    save_user_machine_in,
+};
+use chip_math::{
+    Aabb3, ArcPolyline2D, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit, ParamLength,
+    RigidFrame3,
+};
+use chip_post::{
+    PostOutputFile, PostProfile, clone_post_profile, delete_user_post_profile_in,
+    load_available_post_profiles_in, save_user_post_profile_in,
+};
 use chip_project::{
     AllSetupsSimRequest, BundleError, FlipJigConfig, ModelEntry, ProjectDocument, ProjectIoError,
     ProjectMachinabilityReport, ProjectValidationReport, SetupPostRequest, SetupSimRequest,
-    SoftJawConfig, ToolpathCache, analyze_project_machinability, build_soft_jaw_plan,
-    build_two_sided_flip_jig, compute_sha256_hex, export_chipz_bundle, generate_project_blocking,
-    post_process_project_setup, rebind_project_to_reloaded_cad, simulate_all_setups,
+    SoftJawConfig, TempExtractGuard, ToolpathCache, analyze_project_machinability,
+    build_soft_jaw_plan, build_two_sided_flip_jig, collect_ready_setup_operations,
+    compute_sha256_hex, create_private_temp_extract_dir, export_chipz_bundle,
+    generate_project_blocking, mark_ops_dirty_with_rest, post_process_project_setup,
+    rebind_project_to_reloaded_cad, resolve_setup_kinematics, simulate_all_setups,
     simulate_project_setup, unpack_chipz_bundle, validate_project, validate_project_with_machine,
 };
-use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution};
-use chip_sketch::{
-    DxfImportOptions, DxfImportReport, SvgImportOptions, SvgImportReport, VectorImportUnits,
-    import_dxf_bytes, import_svg_bytes,
+use chip_sim::{
+    Axis3, HeightfieldStock, SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice,
+    SimEngineKind, SimMeshOptions, SimOperationInput, SimResolution, SimStockColorMode,
+    SimStockMesh, SimulatedStock, TriDexelStock, chip_stock::tridexel::spans_contain_coord,
+    extract_tridexel_target_from_cad, run_setup_simulation, stock_shape_spec_from_cam,
 };
-use chip_tools::{FusionImportError, FusionImportReport, import_fusion_library_bytes};
+use chip_sketch::{
+    DxfImportOptions, DxfImportReport, PointPatternSpec, RectAnchorMode, SketchEntity,
+    SketchEntityEntry, SketchLayer, SketchTextSpec, SvgImportOptions, SvgImportReport,
+    VectorImportUnits, import_dxf_bytes, import_svg_bytes,
+};
+use chip_tools::{
+    ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, CuttingPreset, FusionImportError, FusionImportReport,
+    ProjectMaterialSelection, SurfaceSpeedPresetSpec, Tool, compute_adaptive_thinning_feed,
+    compute_radial_chip_thinning, import_fusion_library_bytes, match_best_preset_for_material,
+    resolve_workpiece_material,
+};
 
 use crate::{
     driver::{
-        BddDriver, DriverBundleRoundtripOutcome, DriverFlipJigOutcome, DriverKind,
-        DriverPostRequest, DriverProjectOpenOutcome, DriverReloadOutcome, DriverSimResult,
-        DriverSimSetupRequest, DriverSoftJawOutcome, DriverUnsafeBundleError,
+        BddDriver, DriverAdvisorFixOutcome, DriverBundleRoundtripOutcome, DriverFeedsCalcRequest,
+        DriverFeedsCalcResult, DriverFlipJigOutcome, DriverGenerateOutcome, DriverGenerateRequest,
+        DriverKind, DriverMachineGuardOutcome, DriverMaterialWorkflowOutcome,
+        DriverParametricSketchSpec, DriverPostGuardOutcome, DriverPostRequest,
+        DriverProjectOpenOutcome, DriverRayProbeResult, DriverRaySpan, DriverReloadOutcome,
+        DriverSimResult, DriverSimSetupRequest, DriverSmoothPreviewSummary, DriverSoftJawOutcome,
+        DriverTabCheck, DriverTabVerification, DriverUnsafeBundleError,
     },
     registry::StepError,
 };
@@ -293,21 +327,163 @@ impl BddDriver for InProcessDriver {
         &mut self,
         req: DriverSimSetupRequest<'_>,
     ) -> Result<DriverSimResult, StepError> {
-        let mut sim_req = SetupSimRequest::new(
-            req.project,
-            req.setup_idx,
-            req.cad_doc,
-            req.cad_revision,
-            req.cache,
-        );
-        sim_req.resolution = req.resolution;
-        sim_req.engine = req.engine;
-        sim_req.backend_choice = SimComputeBackendChoice::Cpu;
-        sim_req.verify_config = req.verify_config;
+        let mut sim = if let Some(cl_ops) = req.cl_override {
+            let setup = req
+                .project
+                .setups
+                .get(req.setup_idx)
+                .ok_or_else(|| StepError::MissingState(format!("setup #{}", req.setup_idx)))?;
+            let resolved = setup
+                .resolve_with_sketches(
+                    req.cad_doc,
+                    &req.project.sketches,
+                    req.project.display_units,
+                )
+                .map_err(|e| StepError::Execution(format!("resolve setup for cl sim: {e}")))?;
+            let resolved_fixtures = if setup.fixtures.iter().any(|f| f.enabled) {
+                resolve_setup_fixtures_parametric(setup, &resolved, req.project.display_units)
+                    .map_err(|e| StepError::Execution(format!("resolve fixtures: {e}")))?
+            } else {
+                Vec::new()
+            };
+            let mut sim_ops = Vec::with_capacity(cl_ops.len());
+            for (op_id, tp) in cl_ops {
+                let op = setup
+                    .operations
+                    .iter()
+                    .find(|o| &o.id == op_id)
+                    .ok_or_else(|| StepError::MissingState(format!("op '{op_id}'")))?;
+                let tid = op
+                    .tool_id
+                    .as_ref()
+                    .ok_or_else(|| StepError::MissingState(format!("op '{op_id}' tool_id")))?;
+                let tool = req
+                    .project
+                    .tool(tid)
+                    .ok_or_else(|| StepError::MissingState(format!("tool '{}'", tid.0)))?;
+                sim_ops.push(SimOperationInput::from_operation(op, tool, tp));
+            }
+            let mut input = SetupSimulationInput::new(req.cad_doc, &resolved, &sim_ops);
+            input.target_bodies = &setup.target_bodies;
+            input.fixtures = &resolved_fixtures;
+            input.resolution = req.resolution;
+            input.engine = req.engine;
+            input.backend_choice = SimComputeBackendChoice::Cpu;
+            input.verify_config = req.verify_config;
+            input.kinematics = resolve_setup_kinematics(req.project, req.setup_idx, None);
+            run_setup_simulation(&input)
+                .map_err(|e| StepError::Execution(format!("cl override sim failed: {e}")))?
+        } else if req.initial_stock_from_part {
+            let setup = req
+                .project
+                .setups
+                .get(req.setup_idx)
+                .ok_or_else(|| StepError::MissingState(format!("setup #{}", req.setup_idx)))?;
+            let resolved = setup
+                .resolve_with_sketches(
+                    req.cad_doc,
+                    &req.project.sketches,
+                    req.project.display_units,
+                )
+                .map_err(|e| StepError::Execution(format!("resolve setup for part sim: {e}")))?;
+            let template = TriDexelStock::from_stock_spec(
+                &stock_shape_spec_from_cam(&resolved.stock),
+                req.resolution,
+            )
+            .map_err(|e| StepError::Execution(format!("build TriDexel template: {e}")))?;
+            let init_stock = extract_tridexel_target_from_cad(
+                req.cad_doc,
+                &resolved,
+                &setup.target_bodies,
+                &template,
+            )
+            .ok_or_else(|| {
+                StepError::Execution("extract machined part stock failed".to_string())
+            })?;
+            let ready = collect_ready_setup_operations(
+                req.project,
+                req.setup_idx,
+                req.cache,
+                req.cad_revision,
+            );
+            let sim_ops: Vec<SimOperationInput<'_>> = ready
+                .iter()
+                .map(|item| {
+                    SimOperationInput::from_operation(item.op, item.tool, item.toolpath.as_ref())
+                })
+                .collect();
+            let resolved_fixtures = if setup.fixtures.iter().any(|f| f.enabled) {
+                resolve_setup_fixtures_parametric(setup, &resolved, req.project.display_units)
+                    .map_err(|e| StepError::Execution(format!("resolve fixtures: {e}")))?
+            } else {
+                Vec::new()
+            };
+            let mut input = SetupSimulationInput::new(req.cad_doc, &resolved, &sim_ops);
+            input.target_bodies = &setup.target_bodies;
+            input.fixtures = &resolved_fixtures;
+            input.resolution = req.resolution;
+            input.engine = SimEngineKind::TriDexel;
+            input.backend_choice = SimComputeBackendChoice::Cpu;
+            input.verify_config = req.verify_config;
+            input.kinematics = resolve_setup_kinematics(req.project, req.setup_idx, None);
+            input.initial_stock = Some(&init_stock);
+            run_setup_simulation(&input)
+                .map_err(|e| StepError::Execution(format!("machined-part sim failed: {e}")))?
+        } else {
+            let mut sim_req = SetupSimRequest::new(
+                req.project,
+                req.setup_idx,
+                req.cad_doc,
+                req.cad_revision,
+                req.cache,
+            );
+            sim_req.resolution = req.resolution;
+            sim_req.engine = req.engine;
+            sim_req.backend_choice = SimComputeBackendChoice::Cpu;
+            sim_req.verify_config = req.verify_config;
+            sim_req.kinematics = resolve_setup_kinematics(req.project, req.setup_idx, None);
 
-        let sim = simulate_project_setup(&sim_req)
-            .map_err(|e| StepError::Execution(format!("simulate_project_setup failed: {e}")))?;
-        Ok(DriverSimResult::from_in_process(sim))
+            simulate_project_setup(&sim_req)
+                .map_err(|e| StepError::Execution(format!("simulate_project_setup failed: {e}")))?
+        };
+
+        let tol_mm = req.tolerance_mm.unwrap_or(req.verify_config.gouge_tol_mm);
+        if let Some(tol) = req.tolerance_mm
+            && let Some(recomputed) = sim.compute_error_report_at_tolerance(tol)
+        {
+            sim.error_report = Some(recomputed);
+        }
+
+        let smooth_preview = if req.smooth_preview {
+            Some(in_process_smooth_preview(&sim, tol_mm))
+        } else {
+            None
+        };
+        let ray_probes: Vec<DriverRayProbeResult> = req
+            .probe_rays
+            .iter()
+            .map(|&(origin, dir)| {
+                let d = dir.normalize_or_zero();
+                in_process_probe_ray(&sim.final_stock, origin, d)
+            })
+            .collect();
+        let tab_verification = if req.verify_tabs {
+            Some(in_process_verify_tabs(
+                req.project,
+                req.setup_idx,
+                req.cache,
+                req.cad_revision,
+                &sim,
+            ))
+        } else {
+            None
+        };
+
+        let mut out = DriverSimResult::from_in_process(sim);
+        out.smooth_preview = smooth_preview;
+        out.ray_probes = ray_probes;
+        out.tab_verification = tab_verification;
+        Ok(out)
     }
 
     fn simulate_all_setups(
@@ -418,5 +594,1064 @@ impl BddDriver for InProcessDriver {
         lib_name: &str,
     ) -> Result<Result<FusionImportReport, FusionImportError>, StepError> {
         Ok(import_fusion_library_bytes(raw_bytes, lib_name))
+    }
+
+    fn generate_project(
+        &mut self,
+        req: DriverGenerateRequest<'_>,
+    ) -> Result<DriverGenerateOutcome, StepError> {
+        let orig_suppressed: Vec<Vec<bool>> = req
+            .project
+            .setups
+            .iter()
+            .map(|s| s.operations.iter().map(|o| o.suppressed).collect())
+            .collect();
+        let has_filter = req.setup_filter.is_some() || req.op_filter.is_some();
+        if has_filter {
+            for (s_idx, setup) in req.project.setups.iter_mut().enumerate() {
+                let s_match = req.setup_filter.is_none_or(|sf| {
+                    sf.eq_ignore_ascii_case(&setup.id)
+                        || sf.eq_ignore_ascii_case(&setup.name)
+                        || sf.parse::<usize>().is_ok_and(|i| i == s_idx)
+                });
+                for op in &mut setup.operations {
+                    let o_match = s_match
+                        && req.op_filter.is_none_or(|of| {
+                            of.eq_ignore_ascii_case(&op.id) || of.eq_ignore_ascii_case(&op.name)
+                        });
+                    if !o_match {
+                        op.suppressed = true;
+                    }
+                }
+            }
+        }
+
+        let batch =
+            generate_project_blocking(req.project, req.cad_doc, req.cache, req.cad_revision);
+
+        if has_filter {
+            for (s_idx, setup) in req.project.setups.iter_mut().enumerate() {
+                for (o_idx, op) in setup.operations.iter_mut().enumerate() {
+                    op.suppressed = orig_suppressed[s_idx][o_idx];
+                }
+            }
+        }
+
+        Ok(DriverGenerateOutcome {
+            generated: batch.generated,
+            errors: batch.errors,
+        })
+    }
+
+    fn suppress_operation(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        op_id: &str,
+        _model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<(), StepError> {
+        let setup = project
+            .setups
+            .get_mut(setup_idx)
+            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+        let op = setup
+            .operations
+            .iter_mut()
+            .find(|o| o.id == op_id)
+            .ok_or_else(|| StepError::MissingState(format!("op '{op_id}'")))?;
+        op.suppressed = true;
+        Ok(())
+    }
+
+    fn edit_operation_stepdown(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        op_id: &str,
+        stepdown_mm: f64,
+        _model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<Vec<String>, StepError> {
+        let setup = project
+            .setups
+            .get_mut(setup_idx)
+            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+        let op_idx = setup
+            .operations
+            .iter()
+            .position(|o| o.id == op_id)
+            .ok_or_else(|| StepError::MissingState(format!("op '{op_id}'")))?;
+        setup.operations[op_idx].passes.max_stepdown = ParamLength::from_mm(stepdown_mm);
+        mark_ops_dirty_with_rest(setup, &[op_idx]);
+        let dirty_ids = setup
+            .operations
+            .iter()
+            .filter(|o| o.runtime_status == OperationStatus::Dirty)
+            .map(|o| o.id.clone())
+            .collect();
+        Ok(dirty_ids)
+    }
+
+    fn measure_single_bore(
+        &mut self,
+        cad_doc: &CadDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        face_id: FaceId,
+    ) -> Result<MeasurementResult, StepError> {
+        let topo = TopologyGraph::build(cad_doc);
+        let face = cad_doc
+            .face(face_id)
+            .ok_or_else(|| StepError::Execution(format!("missing face {face_id:?}")))?;
+        let target = snap_brep_face_to_measure_target(
+            cad_doc,
+            &topo,
+            &RigidFrame3::IDENTITY,
+            face_id,
+            face.signature.centroid_mm,
+            0.0,
+        )
+        .ok_or_else(|| StepError::Execution("failed to snap bore face".to_string()))?;
+        Ok(measure_single(&target))
+    }
+
+    fn measure_bore_pair(
+        &mut self,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        face_a: FaceId,
+        face_b: FaceId,
+    ) -> Result<MeasurementResult, StepError> {
+        self.measure_face_pair(cad_doc, model_bytes, face_a, face_b)
+    }
+
+    fn measure_face_pair(
+        &mut self,
+        cad_doc: &CadDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        face_a: FaceId,
+        face_b: FaceId,
+    ) -> Result<MeasurementResult, StepError> {
+        let topo = TopologyGraph::build(cad_doc);
+        let fa = cad_doc
+            .face(face_a)
+            .ok_or_else(|| StepError::Execution(format!("missing face {face_a:?}")))?;
+        let fb = cad_doc
+            .face(face_b)
+            .ok_or_else(|| StepError::Execution(format!("missing face {face_b:?}")))?;
+        let ta = snap_brep_face_to_measure_target(
+            cad_doc,
+            &topo,
+            &RigidFrame3::IDENTITY,
+            face_a,
+            fa.signature.centroid_mm,
+            0.0,
+        )
+        .ok_or_else(|| StepError::Execution("failed to snap face A".to_string()))?;
+        let tb = snap_brep_face_to_measure_target(
+            cad_doc,
+            &topo,
+            &RigidFrame3::IDENTITY,
+            face_b,
+            fb.signature.centroid_mm,
+            0.0,
+        )
+        .ok_or_else(|| StepError::Execution("failed to snap face B".to_string()))?;
+        Ok(measure_pair(&ta, &tb))
+    }
+
+    fn analyze_tool_reach(
+        &mut self,
+        project: &ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        tool: &Tool,
+    ) -> Result<ReachAnalysisResult, StepError> {
+        let setup = project
+            .setups
+            .get(setup_idx)
+            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+        let resolved = setup
+            .resolve_with_sketches(cad_doc, &project.sketches, project.display_units)
+            .map_err(|e| StepError::Execution(format!("resolve reach setup: {e}")))?;
+        Ok(analyze_machinability_reach(
+            cad_doc,
+            &project.sketches,
+            setup,
+            &resolved,
+            tool,
+        ))
+    }
+
+    fn apply_machinability_fixes(
+        &mut self,
+        project: &mut ProjectDocument,
+        machine: &MachineDefinition,
+        cad_doc: Option<&CadDocument>,
+        _model_bytes: Option<(&str, &[u8])>,
+        apply_all: bool,
+    ) -> Result<DriverAdvisorFixOutcome, StepError> {
+        let before = analyze_project_machinability(project, machine, cad_doc);
+        let mut applied_count = 0usize;
+        let mut current = before.clone();
+        for _pass in 0..4 {
+            let mut applied_in_pass = 0usize;
+            for s_rep in &current.setups {
+                let Some(setup_mut) = project.setups.iter_mut().find(|s| s.id == s_rep.setup_id)
+                else {
+                    continue;
+                };
+                for op_rep in &s_rep.operations {
+                    if op_rep.suppressed {
+                        continue;
+                    }
+                    let Some(op_mut) = setup_mut
+                        .operations
+                        .iter_mut()
+                        .find(|o| o.id == op_rep.op_id)
+                    else {
+                        continue;
+                    };
+                    if let Some(finding) = op_rep.findings.iter().find(|f| {
+                        (apply_all || f.severity == MachinabilitySeverity::Critical)
+                            && f.suggested_fix.is_some()
+                    }) && let Some(ref fix) = finding.suggested_fix
+                        && apply_machinability_fix(op_mut, fix)
+                    {
+                        applied_in_pass += 1;
+                        applied_count += 1;
+                    }
+                }
+            }
+            if applied_in_pass == 0 {
+                break;
+            }
+            current = analyze_project_machinability(project, machine, cad_doc);
+        }
+        Ok(DriverAdvisorFixOutcome {
+            before,
+            after: current,
+            applied_count,
+        })
+    }
+
+    fn calculate_feeds_and_speeds(
+        &mut self,
+        req: &DriverFeedsCalcRequest,
+    ) -> Result<DriverFeedsCalcResult, StepError> {
+        let base = CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+            id: "bdd_fs",
+            name: "BDD Preset",
+            material: "Aluminum 6061",
+            diameter_mm: req.diameter_mm,
+            flutes: req.flutes,
+            surface_speed_m_min: req.vc_initial_m_min,
+            chipload_mm_tooth: req.fz_initial_mm_tooth,
+            default_stepdown_mm: req.diameter_mm * 0.5,
+            default_stepover_mm: req.stepover_mm,
+            coolant_override: None,
+        });
+
+        let mut p_vc_lock = base.clone();
+        p_vc_lock.set_surface_speed_m_min(req.vc_updated_m_min, req.diameter_mm, req.flutes, true);
+
+        let mut p_vc_unlock = base.clone();
+        p_vc_unlock.set_surface_speed_m_min(
+            req.vc_updated_m_min,
+            req.diameter_mm,
+            req.flutes,
+            false,
+        );
+
+        let mut p_rpm = base.clone();
+        p_rpm.set_spindle_rpm(req.rpm_updated, req.diameter_mm, req.flutes, true);
+
+        let mut p_fz = base.clone();
+        p_fz.set_chipload_mm_tooth(req.fz_updated_mm_tooth, req.flutes);
+
+        let mut p_vf = base.clone();
+        p_vf.set_cutting_feed_mm_min(req.vf_updated_mm_min, req.flutes);
+
+        let thinning_hint = compute_radial_chip_thinning(
+            req.diameter_mm,
+            req.stepover_mm,
+            base.chipload_mm_tooth,
+            base.cutting_feed_mm_min,
+        );
+        let no_thinning_hint = compute_radial_chip_thinning(
+            req.diameter_mm,
+            req.diameter_mm * 0.55,
+            base.chipload_mm_tooth,
+            base.cutting_feed_mm_min,
+        );
+        let adaptive_feed = compute_adaptive_thinning_feed(
+            req.diameter_mm,
+            req.stepover_mm,
+            base.cutting_feed_mm_min,
+            2.5,
+        );
+
+        Ok(DriverFeedsCalcResult {
+            preset_after_vc_lock: p_vc_lock,
+            preset_after_vc_unlock: p_vc_unlock,
+            preset_after_rpm: p_rpm,
+            preset_after_fz: p_fz,
+            preset_after_vf: p_vf,
+            thinning_hint,
+            no_thinning_hint,
+            adaptive_feed,
+        })
+    }
+
+    fn match_material_preset(
+        &mut self,
+        tool: &Tool,
+        material_id: &str,
+    ) -> Result<Option<String>, StepError> {
+        let mat = resolve_workpiece_material(Some(&ProjectMaterialSelection::builtin(material_id)));
+        Ok(match_best_preset_for_material(tool, &mat).map(|p| p.id.clone()))
+    }
+
+    fn exercise_material_preset_workflow(
+        &mut self,
+        manual_rpm_override: f64,
+        expected_doc_rpm: f64,
+        expected_doc_feed: f64,
+    ) -> Result<DriverMaterialWorkflowOutcome, StepError> {
+        let ctx = egui::Context::default();
+        let mut app = ChipCutterApp::new_headless(&ctx);
+        app.switch_active_machine(CARVERA_MACHINE_ID.to_string(), true);
+        app.apply_project_properties(ProjectPropertiesActions {
+            workpiece_material_changed: Some(ProjectMaterialSelection::builtin(
+                ALUMINUM_6063_T5_ID,
+            )),
+            ..Default::default()
+        });
+        let effective_initial_material_id = app.project().effective_workpiece_material().id.clone();
+
+        app.add_operation(OperationKind::Pocket2D);
+        app.add_adaptive_operation();
+        let op0_initial_preset = app
+            .project()
+            .setups
+            .first()
+            .and_then(|s| s.operations.first())
+            .and_then(|o| o.preset_id.clone());
+        let op1_initial_preset = app
+            .project()
+            .setups
+            .first()
+            .and_then(|s| s.operations.get(1))
+            .and_then(|o| o.preset_id.clone());
+
+        if let Some(op0) = app
+            .project_mut()
+            .setups
+            .first_mut()
+            .and_then(|s| s.operations.first_mut())
+        {
+            op0.feed_overrides.spindle_rpm = Some(manual_rpm_override);
+        }
+
+        app.apply_project_properties(ProjectPropertiesActions {
+            workpiece_material_changed: Some(ProjectMaterialSelection::builtin(
+                ALUMINUM_6061_T6_ID,
+            )),
+            ..Default::default()
+        });
+        app.apply_project_properties(ProjectPropertiesActions {
+            apply_matching_presets_to_ops: true,
+            ..Default::default()
+        });
+        let op0_preset_after_apply = app
+            .project()
+            .setups
+            .first()
+            .and_then(|s| s.operations.first())
+            .and_then(|o| o.preset_id.clone());
+        let op0_rpm_after_apply = app
+            .project()
+            .setups
+            .first()
+            .and_then(|s| s.operations.first())
+            .and_then(|o| o.feed_overrides.spindle_rpm);
+
+        app.undo();
+        let op0_preset_after_undo = app
+            .project()
+            .setups
+            .first()
+            .and_then(|s| s.operations.first())
+            .and_then(|o| o.preset_id.clone());
+
+        let mut doc = ProjectDocument::new("6063 Extrusion Bracket");
+        doc.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID));
+        let carvera = builtin_carvera_machine();
+        let t1 = carvera
+            .tools
+            .iter()
+            .find(|t| t.tool_number == 1)
+            .ok_or_else(|| StepError::Execution("carvera T1 missing".to_string()))?;
+        let t2 = carvera
+            .tools
+            .iter()
+            .find(|t| t.tool_number == 2)
+            .ok_or_else(|| StepError::Execution("carvera T2 missing".to_string()))?;
+        doc.ensure_tool_embedded(t1);
+        doc.ensure_tool_embedded(t2);
+
+        let mut dop1 = Operation::new("op1", "Pocket 1", OperationKind::Pocket2D);
+        dop1.tool_id = Some(t1.id.clone());
+        dop1.preset_id = Some("carvera_atc_al6061".to_string());
+        dop1.feed_overrides.spindle_rpm = Some(expected_doc_rpm);
+        dop1.feed_overrides.cutting_feed_mm_min = Some(expected_doc_feed);
+        dop1.runtime_status = OperationStatus::Clean;
+
+        let mut dop2 = Operation::new("op2", "Contour 1", OperationKind::Contour2D);
+        dop2.tool_id = Some(t2.id.clone());
+        dop2.preset_id = Some("carvera_atc_al6063_deep".to_string());
+        dop2.runtime_status = OperationStatus::Clean;
+
+        if let Some(setup) = doc.setups.first_mut() {
+            setup.operations = vec![dop1, dop2];
+        }
+        let doc_unmatched_before = doc.count_operations_needing_preset_match();
+        let doc_updated_count = doc.apply_matching_presets_for_material();
+        let doc_unmatched_after = doc.count_operations_needing_preset_match();
+
+        let doc_op0 = doc
+            .setups
+            .first()
+            .and_then(|s| s.operations.first())
+            .ok_or_else(|| StepError::Execution("doc op0 missing".to_string()))?;
+        let doc_op1 = doc
+            .setups
+            .first()
+            .and_then(|s| s.operations.get(1))
+            .ok_or_else(|| StepError::Execution("doc op1 missing".to_string()))?;
+
+        Ok(DriverMaterialWorkflowOutcome {
+            effective_initial_material_id,
+            op0_initial_preset,
+            op1_initial_preset,
+            op0_preset_after_apply,
+            op0_rpm_after_apply,
+            op0_preset_after_undo,
+            doc_unmatched_before,
+            doc_updated_count,
+            doc_op0_preset_after: doc_op0.preset_id.clone(),
+            doc_op0_rpm_after: doc_op0.feed_overrides.spindle_rpm,
+            doc_op0_feed_after: doc_op0.feed_overrides.cutting_feed_mm_min,
+            doc_op0_status_after: doc_op0.runtime_status.clone(),
+            doc_op1_status_after: doc_op1.runtime_status.clone(),
+            doc_unmatched_after,
+        })
+    }
+
+    fn exercise_post_profile_guards_and_clone(
+        &mut self,
+        builtin: &PostProfile,
+        custom_id: &str,
+        custom_name: &str,
+        custom_decimals: usize,
+    ) -> Result<DriverPostGuardOutcome, StepError> {
+        let temp_dir = create_private_temp_extract_dir("bdd_post_guard")
+            .map_err(|e| StepError::Execution(format!("create temp dir: {e}")))?;
+        let _guard = TempExtractGuard::new(temp_dir.clone());
+
+        let save_builtin_err = save_user_post_profile_in(builtin, &temp_dir).err();
+        let delete_builtin_err = delete_user_post_profile_in(&builtin.id, &temp_dir).err();
+        let shadow_clone_err = clone_post_profile(builtin, &builtin.id, "Shadow Builtin").err();
+
+        let mut cloned = clone_post_profile(builtin, custom_id, custom_name.to_string())
+            .map_err(|e| StepError::Execution(format!("clone custom post failed: {e}")))?;
+        cloned.coord_decimals = custom_decimals;
+        save_user_post_profile_in(&cloned, &temp_dir)
+            .map_err(|e| StepError::Execution(format!("save custom post failed: {e}")))?;
+
+        let available = load_available_post_profiles_in(Some(&temp_dir), None);
+        let reloaded_custom = available.into_iter().find(|p| p.id == custom_id);
+
+        delete_user_post_profile_in(custom_id, &temp_dir)
+            .map_err(|e| StepError::Execution(format!("delete custom post failed: {e}")))?;
+        let after_del = load_available_post_profiles_in(Some(&temp_dir), None);
+        let custom_deleted = !after_del.iter().any(|p| p.id == custom_id);
+
+        Ok(DriverPostGuardOutcome {
+            save_builtin_err,
+            delete_builtin_err,
+            shadow_clone_err,
+            reloaded_custom,
+            custom_deleted,
+        })
+    }
+
+    fn exercise_machine_profile_guards_and_clone(
+        &mut self,
+        builtin: &MachineDefinition,
+        custom_id: &str,
+        custom_name: &str,
+        new_x_travel_mm: f64,
+    ) -> Result<DriverMachineGuardOutcome, StepError> {
+        let temp_dir = create_private_temp_extract_dir("bdd_machine_guard")
+            .map_err(|e| StepError::Execution(format!("create machine temp dir: {e}")))?;
+        let _guard = TempExtractGuard::new(temp_dir.clone());
+
+        let save_builtin_err = match save_user_machine_in(builtin, &temp_dir) {
+            Err(MachineStorageError::BuiltInReadOnly { id }) => {
+                Some(format!("BuiltInReadOnly:{id}"))
+            }
+            Err(other) => Some(format!("Unexpected:{other}")),
+            Ok(_) => None,
+        };
+        let delete_builtin_err = match delete_user_machine_in(&builtin.id, &temp_dir) {
+            Err(MachineStorageError::BuiltInReadOnly { id }) => {
+                Some(format!("BuiltInReadOnly:{id}"))
+            }
+            Err(other) => Some(format!("Unexpected:{other}")),
+            Ok(_) => None,
+        };
+        let shadow_clone_err =
+            match clone_machine_definition(builtin, &builtin.id, "Shadow Machine") {
+                Err(MachineStorageError::BuiltInReadOnly { id }) => {
+                    Some(format!("BuiltInReadOnly:{id}"))
+                }
+                Err(other) => Some(format!("Unexpected:{other}")),
+                Ok(_) => None,
+            };
+
+        let mut cloned = clone_machine_definition(builtin, custom_id, custom_name.to_string())
+            .map_err(|e| StepError::Execution(format!("clone custom machine failed: {e}")))?;
+        cloned.travel_mm.x_mm = new_x_travel_mm;
+        save_user_machine_in(&cloned, &temp_dir)
+            .map_err(|e| StepError::Execution(format!("save custom machine failed: {e}")))?;
+
+        let all = load_available_machines_in(Some(&temp_dir), None);
+        let builtin_still_readonly = all.iter().any(|m| m.id == builtin.id && m.is_builtin);
+        let reloaded_custom = all.into_iter().find(|m| m.id == custom_id);
+
+        Ok(DriverMachineGuardOutcome {
+            save_builtin_err,
+            delete_builtin_err,
+            shadow_clone_err,
+            reloaded_custom,
+            builtin_still_readonly,
+        })
+    }
+
+    fn resolve_setup(
+        &mut self,
+        project: &ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<ResolvedSetup, StepError> {
+        let setup = project
+            .setups
+            .get(setup_idx)
+            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+        setup
+            .resolve_with_sketches(cad_doc, &project.sketches, project.display_units)
+            .map_err(|e| StepError::Execution(format!("resolve_setup failed: {e}")))
+    }
+
+    fn author_parametric_sketch(
+        &mut self,
+        project: &mut ProjectDocument,
+        spec: &DriverParametricSketchSpec,
+    ) -> Result<(), StepError> {
+        let setup = project
+            .setups
+            .iter()
+            .find(|s| s.id == spec.setup_id)
+            .ok_or_else(|| StepError::MissingState(spec.setup_id.clone()))?;
+        let empty = CadDocument::empty();
+        let resolved = setup
+            .resolve_immutable(&empty, DisplayUnit::Millimeter)
+            .map_err(|e| StepError::Execution(format!("resolve pure-2D setup: {e}")))?;
+        let eval_ctx = resolved.eval_context(DisplayUnit::Millimeter);
+        let parse_len = |expr: &str| -> Result<ParamLength, StepError> {
+            ParamLength::parse(expr, &eval_ctx)
+                .map_err(|e| StepError::Execution(format!("parse formula '{expr}': {e}")))
+        };
+
+        let mut sketch = SketchLayer::new(&spec.sketch_id, &spec.sketch_name, &spec.setup_id);
+        sketch.entities.push(SketchEntityEntry {
+            id: spec.rect_entity_id.clone(),
+            name: "Stock-Linked Perimeter".to_string(),
+            sub_layer: Some("PERIMETER".to_string()),
+            is_construction: false,
+            entity: SketchEntity::Rectangle {
+                anchor: RectAnchorMode::Center,
+                x: parse_len("stock_x / 2")?,
+                y: parse_len("stock_y / 2")?,
+                width: parse_len(&format!("stock_x - {}", spec.margin_mm))?,
+                height: parse_len(&format!("stock_y - {}", spec.margin_mm))?,
+                corner_radius: ParamLength::from_mm(spec.corner_radius_mm),
+                rotation_deg: 0.0,
+            },
+        });
+        sketch.entities.push(SketchEntityEntry {
+            id: spec.pattern_entity_id.clone(),
+            name: "Bolt Circle".to_string(),
+            sub_layer: Some("HOLES".to_string()),
+            is_construction: false,
+            entity: SketchEntity::PointPattern(PointPatternSpec::BoltCircle {
+                center_x: parse_len("stock_x / 2")?,
+                center_y: parse_len("stock_y / 2")?,
+                bolt_circle_diameter: ParamLength::from_mm(spec.bolt_circle_dia_mm),
+                hole_diameter: ParamLength::from_mm(spec.hole_dia_mm),
+                count: spec.hole_count,
+                start_angle_deg: spec.start_angle_deg,
+            }),
+        });
+        sketch.reevaluate(&eval_ctx);
+        sketch.rebuild_regions(None);
+        project.sketches.push(sketch);
+        Ok(())
+    }
+
+    fn set_sketch_entity_construction(
+        &mut self,
+        project: &mut ProjectDocument,
+        sketch_id: &str,
+        entity_id: &str,
+        is_construction: bool,
+    ) -> Result<(), StepError> {
+        let sk = project
+            .sketches
+            .iter_mut()
+            .find(|s| s.id == sketch_id)
+            .ok_or_else(|| StepError::MissingState(sketch_id.to_string()))?;
+        let ent = sk
+            .entities
+            .iter_mut()
+            .find(|e| e.id == entity_id)
+            .ok_or_else(|| StepError::MissingState(entity_id.to_string()))?;
+        ent.is_construction = is_construction;
+        sk.rebuild_regions(None);
+        Ok(())
+    }
+
+    fn extract_sketch_features(
+        &mut self,
+        project: &ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        sketch_id: &str,
+        region_id: &str,
+    ) -> Result<Result<(), CamError>, StepError> {
+        let setup = project
+            .setups
+            .get(setup_idx)
+            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+        let resolved = setup
+            .resolve_with_sketches(cad_doc, &project.sketches, project.display_units)
+            .map_err(|e| StepError::Execution(format!("resolve setup for sketch extract: {e}")))?;
+        let sel = GeometrySelectionItem::SketchRegion {
+            sketch_id: sketch_id.to_string(),
+            region_id: region_id.to_string(),
+        };
+        match extract_selection_features_with_sketches(
+            cad_doc,
+            &project.sketches,
+            &resolved,
+            &[sel],
+        ) {
+            Ok(_) => Ok(Ok(())),
+            Err(err) => Ok(Err(err)),
+        }
+    }
+
+    fn add_typography_sketch(
+        &mut self,
+        project: &mut ProjectDocument,
+        sketch_id: &str,
+        spec: &SketchTextSpec,
+    ) -> Result<Vec<ArcPolyline2D>, StepError> {
+        let sk = project
+            .sketches
+            .iter_mut()
+            .find(|s| s.id == sketch_id)
+            .ok_or_else(|| StepError::MissingState(sketch_id.to_string()))?;
+        let strokes = spec.evaluate_polylines(None);
+        sk.entities.push(SketchEntityEntry {
+            id: format!("ent_text_{}", sk.entities.len() + 1),
+            name: "Typography".to_string(),
+            sub_layer: None,
+            is_construction: false,
+            entity: SketchEntity::Text(spec.clone()),
+        });
+        sk.rebuild_regions(None);
+        Ok(strokes)
+    }
+
+    fn link_shared_keepout(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        keepout_id: &str,
+        op_ids: &[String],
+        _model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<(), StepError> {
+        let setup = project
+            .setups
+            .get_mut(setup_idx)
+            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+        for op_id in op_ids {
+            if let Some(op) = setup.operations.iter_mut().find(|o| &o.id == op_id)
+                && !op.avoid.shared_region_ids.iter().any(|id| id == keepout_id)
+            {
+                op.avoid.shared_region_ids.push(keepout_id.to_string());
+            }
+        }
+        Ok(())
+    }
+}
+
+fn in_process_count_non_flat_quads(mesh: &SimStockMesh) -> usize {
+    if mesh.vertices.len() < 4 || !mesh.vertices.len().is_multiple_of(4) {
+        return 0;
+    }
+    let mut non_flat = 0usize;
+    for vs in mesh.vertices.as_chunks::<4>().0 {
+        let mut max_angle_deg = 0.0_f64;
+        for (a, va) in vs.iter().enumerate() {
+            let na = DVec3::new(
+                f64::from(va.normal[0]),
+                f64::from(va.normal[1]),
+                f64::from(va.normal[2]),
+            );
+            for vb in &vs[(a + 1)..] {
+                let nb = DVec3::new(
+                    f64::from(vb.normal[0]),
+                    f64::from(vb.normal[1]),
+                    f64::from(vb.normal[2]),
+                );
+                let ang = na.cross(nb).length().atan2(na.dot(nb)).to_degrees();
+                if ang > max_angle_deg {
+                    max_angle_deg = ang;
+                }
+            }
+        }
+        if max_angle_deg > 0.1 {
+            non_flat += 1;
+        }
+    }
+    non_flat
+}
+
+fn in_process_smooth_preview(
+    sim: &SetupSimulationResult,
+    tol_mm: f64,
+) -> DriverSmoothPreviewSummary {
+    let volume_before_mm3 = sim.final_stock.compute_volume_mm3();
+    let err_before = sim.compute_error_report_at_tolerance(tol_mm);
+    let raw_mesh = sim.extract_stock_mesh_with_options(
+        &sim.final_stock,
+        SimMeshOptions::new(SimStockColorMode::ByOperation, false),
+    );
+    let smooth_mesh = sim.extract_stock_mesh_with_options(
+        &sim.final_stock,
+        SimMeshOptions::new(SimStockColorMode::ByOperation, true),
+    );
+    let volume_after_mm3 = sim.final_stock.compute_volume_mm3();
+    let volume_delta_mm3 = (volume_after_mm3 - volume_before_mm3).abs();
+    let err_after = sim.compute_error_report_at_tolerance(tol_mm);
+    let error_identical = err_before == err_after;
+    DriverSmoothPreviewSummary {
+        raw_vertex_count: raw_mesh.vertices.len(),
+        raw_triangle_count: raw_mesh.indices.len() / 3,
+        raw_non_flat_quad_count: in_process_count_non_flat_quads(&raw_mesh),
+        smoothed_vertex_count: smooth_mesh.vertices.len(),
+        smoothed_triangle_count: smooth_mesh.indices.len() / 3,
+        smoothed_non_flat_quad_count: in_process_count_non_flat_quads(&smooth_mesh),
+        volume_before_mm3,
+        volume_after_mm3,
+        volume_delta_mm3,
+        metrology_invariant: volume_delta_mm3 <= 1e-9 && error_identical,
+    }
+}
+
+fn in_process_ray_spans_from_axis(
+    origin: DVec3,
+    dir: DVec3,
+    axis: Axis3,
+    raw_spans: &[(f64, f64)],
+) -> Vec<DriverRaySpan> {
+    let o_w = axis.get(origin);
+    let d_w = axis.get(dir);
+    if d_w.abs() <= 1e-12 {
+        return Vec::new();
+    }
+    let mut intervals: Vec<(f64, f64)> = Vec::with_capacity(raw_spans.len());
+    for &(lo, hi) in raw_spans {
+        let mut t0 = (lo - o_w) / d_w;
+        let mut t1 = (hi - o_w) / d_w;
+        if t0 > t1 {
+            std::mem::swap(&mut t0, &mut t1);
+        }
+        if t1 < 0.0 {
+            continue;
+        }
+        let t_enter = t0.max(0.0);
+        if t1 > t_enter + 1e-9 {
+            intervals.push((t_enter, t1));
+        }
+    }
+    intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
+    intervals
+        .into_iter()
+        .map(|(t_enter, t_exit)| {
+            let pe = origin + dir * t_enter;
+            let px = origin + dir * t_exit;
+            DriverRaySpan {
+                t_enter,
+                t_exit,
+                length_mm: t_exit - t_enter,
+                entry_wcs: [pe.x, pe.y, pe.z],
+                exit_wcs: [px.x, px.y, px.z],
+            }
+        })
+        .collect()
+}
+
+fn in_process_probe_ray(stock: &SimulatedStock, origin: DVec3, dir: DVec3) -> DriverRayProbeResult {
+    let spans = match stock {
+        SimulatedStock::TriDexel(td) => {
+            let aligned_axis = if dir.y.abs() <= 1e-6 && dir.z.abs() <= 1e-6 {
+                Some(Axis3::X)
+            } else if dir.x.abs() <= 1e-6 && dir.z.abs() <= 1e-6 {
+                Some(Axis3::Y)
+            } else if dir.x.abs() <= 1e-6 && dir.y.abs() <= 1e-6 {
+                Some(Axis3::Z)
+            } else {
+                None
+            };
+            if let Some(axis) = aligned_axis {
+                let u_ax = axis.u_axis();
+                let v_ax = axis.v_axis();
+                let iu = ((u_ax.get(origin) - u_ax.get(td.origin_wcs)) / td.pitch(u_ax)).floor()
+                    as isize;
+                let iv = ((v_ax.get(origin) - v_ax.get(td.origin_wcs)) / td.pitch(v_ax)).floor()
+                    as isize;
+                if iu >= 0
+                    && iv >= 0
+                    && (iu as usize) < td.dim(u_ax)
+                    && (iv as usize) < td.dim(v_ax)
+                {
+                    let raw: Vec<(f64, f64)> = td
+                        .plane(axis)
+                        .ray_spans(iu as usize, iv as usize)
+                        .iter()
+                        .map(|s| (s.min_mm, s.max_mm))
+                        .collect();
+                    in_process_ray_spans_from_axis(origin, dir, axis, &raw)
+                } else {
+                    Vec::new()
+                }
+            } else {
+                // Majority-vote fallback along oblique rays
+                let aabb = td.aabb_wcs();
+                if let Some((t0, t1)) = ray_aabb_interval(origin, dir, aabb) {
+                    let step = (td.mean_pitch_mm() * 0.25).max(0.02);
+                    let n = (((t1 - t0) / step).ceil() as usize).clamp(1, 200_000);
+                    let dt = (t1 - t0) / (n as f64);
+                    let mut out = Vec::new();
+                    let mut inside = false;
+                    let mut s0 = t0;
+                    for k in 0..=n {
+                        let t = t0 + (k as f64) * dt;
+                        let p = origin + dir * (t + 0.5 * dt);
+                        let solid = k < n && {
+                            let mut votes = 0u8;
+                            for ax in Axis3::ALL {
+                                let ua = ax.u_axis();
+                                let va = ax.v_axis();
+                                let iu = ((ua.get(p) - ua.get(td.origin_wcs)) / td.pitch(ua))
+                                    .floor() as isize;
+                                let iv = ((va.get(p) - va.get(td.origin_wcs)) / td.pitch(va))
+                                    .floor() as isize;
+                                if iu >= 0
+                                    && iv >= 0
+                                    && (iu as usize) < td.dim(ua)
+                                    && (iv as usize) < td.dim(va)
+                                    && spans_contain_coord(
+                                        &td.plane(ax).ray_spans(iu as usize, iv as usize),
+                                        ax.get(p),
+                                    )
+                                {
+                                    votes += 1;
+                                }
+                            }
+                            votes >= 2
+                        };
+                        if solid && !inside {
+                            s0 = t;
+                            inside = true;
+                        } else if !solid && inside {
+                            if t > s0 + 1e-9 {
+                                let pe = origin + dir * s0;
+                                let px = origin + dir * t;
+                                out.push(DriverRaySpan {
+                                    t_enter: s0,
+                                    t_exit: t,
+                                    length_mm: t - s0,
+                                    entry_wcs: [pe.x, pe.y, pe.z],
+                                    exit_wcs: [px.x, px.y, px.z],
+                                });
+                            }
+                            inside = false;
+                        }
+                    }
+                    out
+                } else {
+                    Vec::new()
+                }
+            }
+        }
+        SimulatedStock::Heightfield(hf) => in_process_probe_hf(hf, origin, dir),
+        SimulatedStock::Cylindrical(_) => Vec::new(),
+    };
+    DriverRayProbeResult {
+        origin_wcs: [origin.x, origin.y, origin.z],
+        dir_wcs: [dir.x, dir.y, dir.z],
+        hit: !spans.is_empty(),
+        span_count: spans.len(),
+        spans,
+    }
+}
+
+fn in_process_probe_hf(hf: &HeightfieldStock, origin: DVec3, dir: DVec3) -> Vec<DriverRaySpan> {
+    if dir.x.abs() <= 1e-6 && dir.y.abs() <= 1e-6 {
+        let Some(top_z) = hf.sample_stock_z(origin.x, origin.y) else {
+            return Vec::new();
+        };
+        if top_z <= hf.min_bottom_z_mm + 1e-9 {
+            return Vec::new();
+        }
+        return in_process_ray_spans_from_axis(
+            origin,
+            dir,
+            Axis3::Z,
+            &[(hf.min_bottom_z_mm, top_z)],
+        );
+    }
+    Vec::new()
+}
+
+fn ray_aabb_interval(origin: DVec3, dir: DVec3, aabb: Aabb3) -> Option<(f64, f64)> {
+    let mut tmin = 0.0_f64;
+    let mut tmax = f64::INFINITY;
+    for axis in 0..3 {
+        let (o, d, bmin, bmax) = match axis {
+            0 => (origin.x, dir.x, aabb.min.x, aabb.max.x),
+            1 => (origin.y, dir.y, aabb.min.y, aabb.max.y),
+            _ => (origin.z, dir.z, aabb.min.z, aabb.max.z),
+        };
+        if d.abs() <= 1e-12 {
+            if o < bmin || o > bmax {
+                return None;
+            }
+        } else {
+            let mut t1 = (bmin - o) / d;
+            let mut t2 = (bmax - o) / d;
+            if t1 > t2 {
+                std::mem::swap(&mut t1, &mut t2);
+            }
+            tmin = tmin.max(t1);
+            tmax = tmax.min(t2);
+            if tmin > tmax {
+                return None;
+            }
+        }
+    }
+    (tmax >= tmin && tmax >= 0.0).then_some((tmin, tmax))
+}
+
+fn in_process_verify_tabs(
+    proj_doc: &ProjectDocument,
+    setup_idx: usize,
+    cache: &ToolpathCache,
+    cad_revision: u64,
+    sim: &SetupSimulationResult,
+) -> DriverTabVerification {
+    let ready = collect_ready_setup_operations(proj_doc, setup_idx, cache, cad_revision);
+    let mut checks = Vec::new();
+    let mut intact_tabs = 0usize;
+    let mut failed_tabs = 0usize;
+    for item in ready {
+        if item.toolpath.tab_markers_wcs.is_empty() {
+            continue;
+        }
+        let tool_r = 0.5 * item.tool.geometry.cutting_diameter_mm().max(1e-6);
+        for (tab_idx, tab) in item.toolpath.tab_markers_wcs.iter().enumerate() {
+            let part_bottom_z = tab.center_wcs.z;
+            let min_bridge_z = part_bottom_z + (tab.height_mm * 0.45).max(0.35);
+            let center_xy = DVec2::new(tab.center_wcs.x, tab.center_wcs.y);
+            let tan = tab.tangent_xy.normalize_or_zero();
+            let n_left = DVec2::new(-tan.y, tan.x);
+            let n_right = -n_left;
+            let kerf_left = center_xy + n_left * tool_r;
+            let kerf_right = center_xy + n_right * tool_r;
+            let shift = tan * (tab.width_mm + tool_r + 2.0);
+            let away_left_z = sim
+                .final_stock
+                .sample_stock_z(kerf_left.x + shift.x, kerf_left.y + shift.y)
+                .unwrap_or(part_bottom_z);
+            let away_right_z = sim
+                .final_stock
+                .sample_stock_z(kerf_right.x + shift.x, kerf_right.y + shift.y)
+                .unwrap_or(part_bottom_z);
+            let (kerf_pt, away_z) = if away_left_z <= away_right_z {
+                (kerf_left, away_left_z)
+            } else {
+                (kerf_right, away_right_z)
+            };
+            let bridge_z = sim
+                .final_stock
+                .sample_stock_z(kerf_pt.x, kerf_pt.y)
+                .unwrap_or(part_bottom_z);
+            let (intact, detail) = if bridge_z < min_bridge_z {
+                (
+                    false,
+                    Some(format!(
+                        "kerf Z={bridge_z:.3} < min_bridge_z={min_bridge_z:.3}"
+                    )),
+                )
+            } else if bridge_z <= away_z + 0.35 {
+                (
+                    false,
+                    Some(format!(
+                        "bridge Z={bridge_z:.3} not raised above adjacent kerf Z={away_z:.3}"
+                    )),
+                )
+            } else {
+                (true, None)
+            };
+            if intact {
+                intact_tabs += 1;
+            } else {
+                failed_tabs += 1;
+            }
+            checks.push(DriverTabCheck {
+                op_id: item.op.id.clone(),
+                op_name: item.op.name.clone(),
+                tab_index: tab_idx,
+                expected_min_bridge_z_wcs: min_bridge_z,
+                actual_bridge_z_wcs: bridge_z,
+                adjacent_kerf_z_wcs: away_z,
+                intact,
+                detail,
+            });
+        }
+    }
+    let total_tabs = checks.len();
+    DriverTabVerification {
+        total_tabs,
+        intact_tabs,
+        failed_tabs,
+        passed: failed_tabs == 0 && total_tabs > 0,
+        checks,
     }
 }

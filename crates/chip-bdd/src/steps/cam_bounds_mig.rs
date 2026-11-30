@@ -14,28 +14,26 @@ use chip_cam::{
     ExtractedSelectionSummary, FixedBoxXyAlign, FixedBoxZAlign, GeneratedToolpath,
     GeometrySelectionItem, HeightReference, HeightSpec, HoleMachiningMode, MachiningBoundaryConfig,
     MachiningBoundaryMode, MotionRole, Operation, OperationKind, ParallelCutDirection,
-    PocketBoundaryMode, PocketPassOrder, PocketStrategyKind, ResolvedSetup, ResolvedStockGeometry,
-    RestMachiningConfig, RestMachiningMode, SegmentMotion3D, Setup, SlotUndercutMode,
-    SlotUndercutParams, SlotUndercutPreset, StockAxis, StockConfig, StrategyParams, SurfaceMesh3D,
-    ThreadCutDirection, ThreadFormKind, ThreadHandedness, ThreadMillParams, ToolContainmentMode,
-    ToolpathBuilder, ToolpathSegment3D, Undercut3DParams, UndercutEntryMode, WcsOriginMode,
-    WorkOffsetSlot, XyArcMove, resolve_3d_boundary_config_detailed,
-    resolve_3d_containment_region_detailed, stock_xy_region,
+    PocketBoundaryMode, PocketPassOrder, PocketStrategyKind, RestMachiningConfig,
+    RestMachiningMode, SegmentMotion3D, Setup, SlotUndercutMode, SlotUndercutParams,
+    SlotUndercutPreset, StockAxis, StockConfig, StrategyParams, SurfaceMesh3D, ThreadCutDirection,
+    ThreadFormKind, ThreadHandedness, ThreadMillParams, ToolContainmentMode, ToolpathBuilder,
+    ToolpathSegment3D, Undercut3DParams, UndercutEntryMode, WcsOriginMode, WorkOffsetSlot,
+    XyArcMove, resolve_3d_boundary_config_detailed, resolve_3d_containment_region_detailed,
+    stock_xy_region,
 };
 use chip_fixtures::{
     sample_machined_plate_step, sample_multi_feature_bracket_step, sample_overhang_flange_step,
     tutorial_adaptive_pocket_step,
 };
 use chip_math::{
-    Aabb3, ArcPolyline2D, ArcSegment2D, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit,
-    ParamLength, RigidFrame3, approx_eq,
+    ArcPolyline2D, ArcSegment2D, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit, ParamLength,
+    approx_eq,
 };
 use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
 use chip_sim::{
-    MachineKinematicsConfig, SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice,
-    SimEngineKind, SimIssueKind, SimOperationInput, SimResolution, SimSeverity,
-    SimVerificationConfig, TriDexelStock, extract_tridexel_target_from_cad, run_setup_simulation,
-    stock_shape_spec_from_cam,
+    SetupSimulationResult, SimEngineKind, SimIssueKind, SimResolution, SimSeverity,
+    SimVerificationConfig,
 };
 use chip_sketch::{
     RectAnchorMode, SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef,
@@ -47,6 +45,7 @@ use chip_tools::{
 };
 
 use crate::{
+    driver::{DriverSimResult, DriverSimSetupRequest},
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
@@ -130,8 +129,8 @@ pub struct CamBoundsMigState {
     // Thread mill fault-injection state
     pub tm_fault_no_pilot_z_mm: f64,
     pub tm_fault_too_deep_z_mm: f64,
-    pub tm_no_pilot_sims: Vec<(&'static str, SetupSimulationResult)>,
-    pub tm_too_deep_sims: Vec<(&'static str, SetupSimulationResult)>,
+    pub tm_no_pilot_sims: Vec<(&'static str, DriverSimResult)>,
+    pub tm_too_deep_sims: Vec<(&'static str, DriverSimResult)>,
 }
 
 // ── Step Registration ────────────────────────────────────────────────────────────────────────────
@@ -766,12 +765,19 @@ fn make_drill_tool(id: &str, tool_number: u32, diameter_mm: f64, flute_len: f64)
     }
 }
 
-fn project_with_model(name: &str, model_file: &str, bytes: &[u8], setup: Setup) -> ProjectDocument {
+fn project_with_model(
+    world: &mut BddWorld,
+    name: &str,
+    model_file: &str,
+    bytes: &[u8],
+    setup: Setup,
+) -> ProjectDocument {
     let mut project = ProjectDocument::new(name);
     let sha = compute_sha256_hex(bytes);
     project
         .models
         .push(ModelEntry::new("model_1", model_file, &sha));
+    world.set_primary_model_bytes(model_file, bytes.to_vec());
     project.setups = vec![setup];
     project
 }
@@ -941,14 +947,13 @@ pub fn verify_lollipop_neck_clipping_and_open_air(
     Ok(())
 }
 
-/// Verifies `sim` contains zero diagnostics of any kind in `forbidden_kinds`.
-pub fn verify_sim_has_none_of_kinds(
-    sim: &SetupSimulationResult,
+/// Verifies `diagnostics` contains zero entries of any kind in `forbidden_kinds`.
+pub fn verify_diagnostics_have_none_of_kinds(
+    diagnostics: &[chip_sim::SimDiagnostic],
     forbidden_kinds: &[SimIssueKind],
     label: &str,
 ) -> Result<(), StepError> {
-    let bad: Vec<_> = sim
-        .diagnostics
+    let bad: Vec<_> = diagnostics
         .iter()
         .filter(|d| forbidden_kinds.contains(&d.kind))
         .collect();
@@ -956,6 +961,36 @@ pub fn verify_sim_has_none_of_kinds(
         return Err(StepError::Assertion(format!(
             "{label}: unexpected simulation diagnostics ({} found): {bad:#?}",
             bad.len()
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies `sim` contains zero diagnostics of any kind in `forbidden_kinds`.
+pub fn verify_sim_has_none_of_kinds(
+    sim: &SetupSimulationResult,
+    forbidden_kinds: &[SimIssueKind],
+    label: &str,
+) -> Result<(), StepError> {
+    verify_diagnostics_have_none_of_kinds(&sim.diagnostics, forbidden_kinds, label)
+}
+
+/// Verifies `diagnostics` reports a diagnostic of `kind` (and optional `severity` and `op_id`).
+pub fn verify_diagnostics_report_issue(
+    diagnostics: &[chip_sim::SimDiagnostic],
+    kind: SimIssueKind,
+    severity: Option<SimSeverity>,
+    op_id: Option<&str>,
+    label: &str,
+) -> Result<(), StepError> {
+    let found = diagnostics.iter().any(|d| {
+        d.kind == kind
+            && severity.is_none_or(|s| d.severity == s)
+            && op_id.is_none_or(|id| d.op_id == id)
+    });
+    if !found {
+        return Err(StepError::Assertion(format!(
+            "{label}: expected diagnostic kind={kind:?} severity={severity:?} op_id={op_id:?}, got: {diagnostics:#?}"
         )));
     }
     Ok(())
@@ -969,24 +1004,12 @@ pub fn verify_sim_reports_issue(
     op_id: Option<&str>,
     label: &str,
 ) -> Result<(), StepError> {
-    let found = sim.diagnostics.iter().any(|d| {
-        d.kind == kind
-            && severity.is_none_or(|s| d.severity == s)
-            && op_id.is_none_or(|id| d.op_id == id)
-    });
-    if !found {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected diagnostic kind={kind:?} severity={severity:?} op_id={op_id:?}, got: {:#?}",
-            sim.diagnostics
-        )));
-    }
-    Ok(())
+    verify_diagnostics_report_issue(&sim.diagnostics, kind, severity, op_id, label)
 }
 
 // ── Scenario 1: Circular Dome ModelSilhouette ────────────────────────────────────────────────────
 
 fn given_circular_dome_silhouette_finishing(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_circular_dome_silhouette_finishing")?;
     let radius = world.rng.f64_step("dome_radius_mm", 18.0, 22.0, 1.0);
     let base_h = world.rng.f64_step("dome_base_h_mm", 5.0, 7.0, 1.0);
     let stl = build_circular_dome_boss_stl(radius, base_h);
@@ -1041,7 +1064,7 @@ fn given_circular_dome_silhouette_finishing(world: &mut BddWorld) -> Result<(), 
     setup.operations.push(op_par);
     setup.operations.push(op_sc);
 
-    let mut project = project_with_model("Circular Dome", "circular_dome.stl", &stl, setup);
+    let mut project = project_with_model(world, "Circular Dome", "circular_dome.stl", &stl, setup);
     project.ensure_tool_embedded(&ball_6);
 
     world.project = Some(project);
@@ -1114,14 +1137,13 @@ fn then_circular_silhouette_no_corner_air_cuts(world: &mut BddWorld) -> Result<(
     verify_toolpath_within_radius(&tp_sc, max_r_par + 0.3, "Scallop3D ModelSilhouette")?;
 
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
-    if sim.critical_error_count() != 0 {
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    if sim.critical_error_count != 0 {
         return Err(StepError::Assertion(format!(
             "Circular dome Parallel3D + Scallop3D had {} critical errors: {:#?}",
-            sim.critical_error_count(),
-            sim.diagnostics
+            sim.critical_error_count, sim.diagnostics
         )));
     }
     Ok(())
@@ -1130,7 +1152,6 @@ fn then_circular_silhouette_no_corner_air_cuts(world: &mut BddWorld) -> Result<(
 // ── Scenario 2: Empty SelectedRegions Fallback Warning ───────────────────────────────────────────
 
 fn given_circular_dome_empty_selected_regions(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_circular_dome_empty_selected_regions")?;
     let radius = world.rng.f64_step("warn_dome_radius_mm", 16.0, 22.0, 1.0);
     let stl = build_circular_dome_boss_stl(radius, 6.0);
     let doc = load_mesh_cad_document(
@@ -1171,7 +1192,7 @@ fn given_circular_dome_empty_selected_regions(world: &mut BddWorld) -> Result<()
     }
     setup.operations.push(op_warn);
 
-    let mut project = project_with_model("Dome Warn", "circular_dome_warn.stl", &stl, setup);
+    let mut project = project_with_model(world, "Dome Warn", "circular_dome_warn.stl", &stl, setup);
     project.ensure_tool_embedded(&ball_6);
 
     world.project = Some(project);
@@ -1200,7 +1221,6 @@ fn then_selected_regions_emits_fallback_warning(world: &mut BddWorld) -> Result<
 fn given_adaptive3d_containment_and_cylindrical_stock(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    world.require_in_process_only("given_adaptive3d_containment_and_cylindrical_stock")?;
     let radius = world.rng.f64_step("a3d_dome_r_mm", 15.0, 18.0, 1.0);
     let box_margin = world.rng.f64_step("a3d_box_margin_mm", 7.0, 9.0, 1.0);
     let neg_off = world.rng.f64_step("a3d_neg_offset_mm", 2.0, 3.0, 0.5);
@@ -1294,7 +1314,8 @@ fn given_adaptive3d_containment_and_cylindrical_stock(
         -neg_off,
     ));
 
-    let mut project = project_with_model("Adaptive3D Bounds", "boss_cyl.stl", &stl, cyl_setup);
+    let mut project =
+        project_with_model(world, "Adaptive3D Bounds", "boss_cyl.stl", &stl, cyl_setup);
     project.setups.push(box_setup);
     project.ensure_tool_embedded(&flat_6);
 
@@ -1386,14 +1407,13 @@ fn then_adaptive3d_honors_cylindrical_stock_and_sim(world: &mut BddWorld) -> Res
     verify_toolpath_within_radius(&tp_cyl, max_cyl_r, "Adaptive3D Cylindrical Z-Stock")?;
 
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
-    if sim.critical_error_count() != 0 {
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    if sim.critical_error_count != 0 {
         return Err(StepError::Assertion(format!(
             "Cylindrical Z-stock Adaptive3D had {} critical errors: {:#?}",
-            sim.critical_error_count(),
-            sim.diagnostics
+            sim.critical_error_count, sim.diagnostics
         )));
     }
     Ok(())
@@ -1402,7 +1422,6 @@ fn then_adaptive3d_honors_cylindrical_stock_and_sim(world: &mut BddWorld) -> Res
 // ── Scenario 4: ModelSilhouette Fill Through-Holes Toggle ────────────────────────────────────────
 
 fn given_hollow_ring_silhouette_fill_holes(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_hollow_ring_silhouette_fill_holes")?;
     let r_outer = world.rng.f64_step("ring_r_outer_mm", 22.0, 26.0, 1.0);
     let r_inner = world.rng.f64_step("ring_r_inner_mm", 11.0, 13.0, 1.0);
     let height = world.rng.f64_step("ring_height_mm", 9.0, 12.0, 1.0);
@@ -1448,7 +1467,7 @@ fn given_hollow_ring_silhouette_fill_holes(world: &mut BddWorld) -> Result<(), S
     let setup_fill = build_ring_setup("s_ring_fill", "op_ring_fill", true);
     let setup_keep = build_ring_setup("s_ring_keep", "op_ring_keep", false);
 
-    let mut project = project_with_model("Hollow Ring", "hollow_ring.stl", &stl, setup_fill);
+    let mut project = project_with_model(world, "Hollow Ring", "hollow_ring.stl", &stl, setup_fill);
     project.setups.push(setup_keep);
     project.ensure_tool_embedded(&flat_3);
 
@@ -1536,14 +1555,13 @@ fn then_hollow_ring_fill_holes_toggles_interior_machining(
     }
 
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
-    if sim.critical_error_count() != 0 {
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    if sim.critical_error_count != 0 {
         return Err(StepError::Assertion(format!(
             "Filled-hole Adaptive3D had {} critical errors: {:#?}",
-            sim.critical_error_count(),
-            sim.diagnostics
+            sim.critical_error_count, sim.diagnostics
         )));
     }
     Ok(())
@@ -1552,7 +1570,6 @@ fn then_hollow_ring_fill_holes_toggles_interior_machining(
 // ── Scenario 5: ModelBoundingBox Per-Side Offsets & Concave Bay Clearing ─────────────────────────
 
 fn given_wavy_bar_model_bounding_box_ops(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_wavy_bar_model_bounding_box_ops")?;
     let half_x = world.rng.f64_step("wavy_half_x_mm", 25.0, 30.0, 1.0);
     let y_end = world.rng.f64_step("wavy_y_end_mm", 13.0, 16.0, 1.0);
     let bay_depth = world.rng.f64_step("wavy_bay_depth_mm", 6.5, 8.0, 0.5);
@@ -1612,7 +1629,7 @@ fn given_wavy_bar_model_bounding_box_ops(world: &mut BddWorld) -> Result<(), Ste
     setup.operations.push(face_op);
     setup.operations.push(rough_op);
 
-    let mut project = project_with_model("Wavy Bar", "wavy_bar.stl", &stl, setup);
+    let mut project = project_with_model(world, "Wavy Bar", "wavy_bar.stl", &stl, setup);
     project.ensure_tool_embedded(&flat_4);
 
     world.project = Some(project);
@@ -1758,14 +1775,13 @@ fn then_model_bounding_box_offsets_and_bay_clearing(world: &mut BddWorld) -> Res
     }
 
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
-    if sim.critical_error_count() != 0 {
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    if sim.critical_error_count != 0 {
         return Err(StepError::Assertion(format!(
             "ModelBoundingBox Facing + Adaptive3D had {} critical errors: {:#?}",
-            sim.critical_error_count(),
-            sim.diagnostics
+            sim.critical_error_count, sim.diagnostics
         )));
     }
     Ok(())
@@ -1774,7 +1790,6 @@ fn then_model_bounding_box_offsets_and_bay_clearing(world: &mut BddWorld) -> Res
 // ── Scenario 6: Collapsed ModelBoundingBox Guard ─────────────────────────────────────────────────
 
 fn given_wavy_bar_collapsed_model_bounding_box(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_wavy_bar_collapsed_model_bounding_box")?;
     let half_x = world.rng.f64_step("col_half_x_mm", 22.0, 28.0, 2.0);
     let collapse_neg = -(half_x + world.rng.f64_step("col_excess_mm", 2.0, 6.0, 1.0));
     let stl = build_wavy_concave_bar_stl(half_x, 14.0, 7.0, 10.0);
@@ -1817,7 +1832,8 @@ fn given_wavy_bar_collapsed_model_bounding_box(world: &mut BddWorld) -> Result<(
     }
     setup.operations.push(op);
 
-    let mut project = project_with_model("Collapsed Bounds", "wavy_collapsed.stl", &stl, setup);
+    let mut project =
+        project_with_model(world, "Collapsed Bounds", "wavy_collapsed.stl", &stl, setup);
     project.ensure_tool_embedded(&flat_4);
 
     world.project = Some(project);
@@ -1884,7 +1900,6 @@ fn then_collapsed_model_bounding_box_warns_safely(world: &mut BddWorld) -> Resul
 // ── Scenario 7: Undercut3D SelectedRegions ───────────────────────────────────────────────────────
 
 fn given_undercut3d_selected_regions(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_undercut3d_selected_regions")?;
     let wall_len = world.rng.f64_step("u3d_wall_len_mm", 38.0, 44.0, 2.0);
     let win_w = world.rng.f64_step("u3d_win_w_mm", 14.0, 18.0, 1.0);
     let out_off = world.rng.f64_step("u3d_out_off_mm", 0.5, 1.5, 0.5);
@@ -1962,7 +1977,13 @@ fn given_undercut3d_selected_regions(world: &mut BddWorld) -> Result<(), StepErr
         out_off,
     );
 
-    let mut project = project_with_model("Undercut3D Bounds", "overhang_u3d.stl", &stl, setup_in);
+    let mut project = project_with_model(
+        world,
+        "Undercut3D Bounds",
+        "overhang_u3d.stl",
+        &stl,
+        setup_in,
+    );
     project.setups.push(setup_out);
     project.sketches.push(make_rect_sketch(
         "sk_u3d_in",
@@ -2026,14 +2047,13 @@ fn then_undercut3d_respects_selected_regions_and_sim(
     }
 
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
-    if sim.critical_error_count() != 0 {
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    if sim.critical_error_count != 0 {
         return Err(StepError::Assertion(format!(
             "Undercut3D SelectedRegions volumetric sim had {} critical errors: {:#?}",
-            sim.critical_error_count(),
-            sim.diagnostics
+            sim.critical_error_count, sim.diagnostics
         )));
     }
     Ok(())
@@ -2042,7 +2062,6 @@ fn then_undercut3d_respects_selected_regions_and_sim(
 // ── Scenario 8: Deburr3D Auto-Detect SelectedRegions ─────────────────────────────────────────────
 
 fn given_deburr3d_selected_regions(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_deburr3d_selected_regions")?;
     let shift_x = world.rng.f64_step("deburr_split_shift_mm", -4.0, 4.0, 2.0);
     let step = sample_machined_plate_step()
         .map_err(|e| StepError::Execution(format!("build sample plate STEP: {e}")))?;
@@ -2112,8 +2131,13 @@ fn given_deburr3d_selected_regions(world: &mut BddWorld) -> Result<(), StepError
     }));
     setup_full.operations.push(op_full);
 
-    let mut project =
-        project_with_model("Deburr Bounds", "plate.step", step.as_bytes(), setup_left);
+    let mut project = project_with_model(
+        world,
+        "Deburr Bounds",
+        "plate.step",
+        step.as_bytes(),
+        setup_left,
+    );
     project.setups.push(setup_full);
     project.sketches.push(sk_left);
     project.ensure_tool_embedded(&chamfer_90);
@@ -2164,14 +2188,13 @@ fn then_deburr3d_restricted_to_selected_boundary_and_sim(
     }
 
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
-    if sim.critical_error_count() != 0 {
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    if sim.critical_error_count != 0 {
         return Err(StepError::Assertion(format!(
             "Deburr3D SelectedRegions had {} critical errors: {:#?}",
-            sim.critical_error_count(),
-            sim.diagnostics
+            sim.critical_error_count, sim.diagnostics
         )));
     }
     Ok(())
@@ -2180,7 +2203,6 @@ fn then_deburr3d_restricted_to_selected_boundary_and_sim(
 // ── Scenario 9: Facing L-Shape with Raised Boss ──────────────────────────────────────────────────
 
 fn given_facing_l_shape_with_raised_boss(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_facing_l_shape_with_raised_boss")?;
     let arm = world.rng.f64_step("l_arm_mm", 38.0, 44.0, 2.0);
     let deck_z = world.rng.f64_step("l_deck_z_mm", 9.0, 11.0, 1.0);
     let boss_h = world.rng.f64_step("l_boss_h_mm", 5.0, 7.0, 1.0);
@@ -2291,7 +2313,7 @@ fn given_facing_l_shape_with_raised_boss(world: &mut BddWorld) -> Result<(), Ste
     }
     setup.operations.push(op);
 
-    let mut project = project_with_model("L-Shape Facing", "l_boss.stl", &stl, setup);
+    let mut project = project_with_model(world, "L-Shape Facing", "l_boss.stl", &stl, setup);
     project.sketches.push(sk);
     project.ensure_tool_embedded(&tool);
 
@@ -2352,21 +2374,24 @@ fn then_facing_l_shape_avoids_boss_and_missing_quadrant(
     }
 
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
-    if sim.critical_error_count() != 0 {
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    if sim.critical_error_count != 0 {
         return Err(StepError::Assertion(format!(
             "L-shape + boss Facing had {} critical sim errors: {:#?}",
-            sim.critical_error_count(),
-            sim.diagnostics
+            sim.critical_error_count, sim.diagnostics
         )));
     }
+    let sample_probe_z = |idx: usize, label: &str| -> Result<f64, StepError> {
+        sim.ray_probes
+            .get(idx)
+            .and_then(|p| p.spans.first())
+            .map(|s| s.exit_wcs[2])
+            .ok_or_else(|| StepError::Assertion(format!("{label} missing from stock")))
+    };
     let boss_c = 0.5 * st.l_arm_mm;
-    let z_boss = sim
-        .final_stock
-        .sample_stock_z(boss_c, boss_c)
-        .ok_or_else(|| StepError::Assertion("boss center missing from stock".to_string()))?;
+    let z_boss = sample_probe_z(0, "boss center")?;
     if z_boss < st.l_boss_top_z_mm - 0.1 {
         return Err(StepError::Assertion(format!(
             "Raised boss center gouged: expected >= {:.2}, got {z_boss:.3}",
@@ -2374,15 +2399,12 @@ fn then_facing_l_shape_avoids_boss_and_missing_quadrant(
         )));
     }
     let far = 1.6 * st.l_arm_mm;
-    for (label, x, y) in [
-        ("lower-right arm", far, boss_c),
-        ("upper-left arm", boss_c, far),
-        ("lower-left corner", 5.0, 5.0),
+    for (probe_idx, label, x, y) in [
+        (1usize, "lower-right arm", far, boss_c),
+        (2usize, "upper-left arm", boss_c, far),
+        (3usize, "lower-left corner", 5.0, 5.0),
     ] {
-        let z_deck = sim
-            .final_stock
-            .sample_stock_z(x, y)
-            .ok_or_else(|| StepError::Assertion(format!("{label} missing from stock")))?;
+        let z_deck = sample_probe_z(probe_idx, label)?;
         if (z_deck - st.l_deck_z_mm).abs() > 0.15 {
             return Err(StepError::Assertion(format!(
                 "L-shape {label} ({x:.1}, {y:.1}) expected cleared to {:.2}, got {z_deck:.3}",
@@ -2390,10 +2412,7 @@ fn then_facing_l_shape_avoids_boss_and_missing_quadrant(
             )));
         }
     }
-    let z_missing = sim
-        .final_stock
-        .sample_stock_z(far, far)
-        .ok_or_else(|| StepError::Assertion("missing quadrant probe out of stock".to_string()))?;
+    let z_missing = sample_probe_z(4, "missing quadrant probe")?;
     if z_missing < st.l_boss_top_z_mm - 0.1 {
         return Err(StepError::Assertion(format!(
             "Missing quadrant ({far:.1}, {far:.1}) must stay untouched at {:.2}, got {z_missing:.3}",
@@ -2406,7 +2425,6 @@ fn then_facing_l_shape_avoids_boss_and_missing_quadrant(
 // ── Scenario 10: Pocket2D Closed vs Open Outer Boundary ──────────────────────────────────────────
 
 fn given_pocket2d_closed_vs_open_outer_boundary(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_pocket2d_closed_vs_open_outer_boundary")?;
     let stock_w = world.rng.f64_step("open_pkt_stock_w_mm", 60.0, 72.0, 4.0);
     let stock_h = world.rng.f64_step("open_pkt_stock_h_mm", 50.0, 62.0, 4.0);
     let pkt_w = world.rng.f64_step("open_pkt_w_mm", 26.0, 34.0, 2.0);
@@ -2530,7 +2548,6 @@ fn then_pocket2d_open_approaches_outside_closed_stays_inside(
 // ── Scenario 11: Inside-Out Island Pocket Helical Entry ──────────────────────────────────────────
 
 fn given_inside_out_island_pocket_thin_leaf(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_inside_out_island_pocket_thin_leaf")?;
     let tool_d = world.rng.f64_step("isl_tool_d_mm", 3.5, 5.0, 0.5);
     let tool_r = 0.5 * tool_d;
     let stepover = tool_d * 0.45;
@@ -2668,7 +2685,6 @@ fn then_inside_out_island_pocket_helical_and_clear(world: &mut BddWorld) -> Resu
 // ── Scenario 12: 2D Adaptive Rest Around Circular Island ─────────────────────────────────────────
 
 fn given_adaptive2d_rest_circular_island(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_adaptive2d_rest_circular_island")?;
     let rough_stl = world.rng.f64_step("rest_rough_stl_mm", 0.15, 0.30, 0.05);
     let step = tutorial_adaptive_pocket_step()
         .map_err(|e| StepError::Execution(format!("build tutorial adaptive STEP: {e}")))?;
@@ -2732,8 +2748,13 @@ fn given_adaptive2d_rest_circular_island(world: &mut BddWorld) -> Result<(), Ste
     setup.operations.push(op1);
     setup.operations.push(op2);
 
-    let mut project =
-        project_with_model("Adaptive Rest Island", "adap.step", step.as_bytes(), setup);
+    let mut project = project_with_model(
+        world,
+        "Adaptive Rest Island",
+        "adap.step",
+        step.as_bytes(),
+        setup,
+    );
     project.ensure_tool_embedded(&t10);
     project.ensure_tool_embedded(&t3);
 
@@ -2774,6 +2795,7 @@ fn then_adaptive2d_rest_finishes_circular_island(world: &mut BddWorld) -> Result
 // ── Scenarios 13 & 14: Contour2D Open-Chain Extension & Clip to Stock Bounds ─────────────────────
 
 fn build_contour_plate_project(
+    world: &mut BddWorld,
     lx: f64,
     ly: f64,
     line_x0: f64,
@@ -2838,14 +2860,13 @@ fn build_contour_plate_project(
     }
     setup.operations.push(op);
 
-    let mut project = project_with_model("Contour Bounds", "stock_plate.stl", &stl, setup);
+    let mut project = project_with_model(world, "Contour Bounds", "stock_plate.stl", &stl, setup);
     project.sketches.push(sk);
     project.ensure_tool_embedded(&tool);
     Ok((project, doc))
 }
 
 fn given_contour2d_open_chain_extension(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_contour2d_open_chain_extension")?;
     let lx = world.rng.f64_step("cnt_ext_lx_mm", 46.0, 58.0, 2.0);
     let ly = world.rng.f64_step("cnt_ext_ly_mm", 36.0, 44.0, 2.0);
     let inset = world.rng.f64_step("cnt_ext_inset_mm", 4.0, 7.0, 1.0);
@@ -2853,7 +2874,7 @@ fn given_contour2d_open_chain_extension(world: &mut BddWorld) -> Result<(), Step
     let x0 = inset;
     let x1 = lx - inset;
 
-    let (project, doc) = build_contour_plate_project(lx, ly, x0, x1, ext, false)?;
+    let (project, doc) = build_contour_plate_project(world, lx, ly, x0, x1, ext, false)?;
     world.project = Some(project);
     world.cad_doc = Some(doc);
     world.active_setup_idx = 0;
@@ -2883,12 +2904,11 @@ fn then_contour2d_extends_tangentially(world: &mut BddWorld) -> Result<(), StepE
 }
 
 fn given_contour2d_clip_to_stock_bounds(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_contour2d_clip_to_stock_bounds")?;
     let lx = world.rng.f64_step("cnt_clip_lx_mm", 46.0, 58.0, 2.0);
     let ly = world.rng.f64_step("cnt_clip_ly_mm", 36.0, 44.0, 2.0);
     let over = world.rng.f64_step("cnt_clip_over_mm", 8.0, 14.0, 2.0);
 
-    let (project, doc) = build_contour_plate_project(lx, ly, -over, lx + over, 0.0, true)?;
+    let (project, doc) = build_contour_plate_project(world, lx, ly, -over, lx + over, 0.0, true)?;
     world.project = Some(project);
     world.cad_doc = Some(doc);
     world.active_setup_idx = 0;
@@ -2912,7 +2932,6 @@ fn then_contour2d_clips_to_stock_bounds(world: &mut BddWorld) -> Result<(), Step
 // ── Scenario 15: Wider-Shank Overhang Reach Limits ───────────────────────────────────────────────
 
 fn given_overhang_tflange_wider_shank(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_overhang_tflange_wider_shank")?;
     let roof_top_z = world.rng.f64_step("shank_roof_top_z_mm", 15.5, 17.5, 0.5);
     let stl = build_overhanging_t_flange_stl(roof_top_z);
     let doc = load_mesh_cad_document("t_flange.stl", &stl, &MeshImportOptions::default())
@@ -2967,7 +2986,7 @@ fn given_overhang_tflange_wider_shank(world: &mut BddWorld) -> Result<(), StepEr
     setup.operations.push(op_adap);
     setup.operations.push(op_wl);
 
-    let mut project = project_with_model("T-Flange Shank", "t_flange.stl", &stl, setup);
+    let mut project = project_with_model(world, "T-Flange Shank", "t_flange.stl", &stl, setup);
     project.ensure_tool_embedded(&tool);
 
     world.project = Some(project);
@@ -2991,11 +3010,11 @@ fn then_overhang_wider_shank_warns_and_sim_clean(world: &mut BddWorld) -> Result
     )?;
 
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
-    verify_sim_has_none_of_kinds(
-        sim,
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    verify_diagnostics_have_none_of_kinds(
+        &sim.diagnostics,
         &[
             SimIssueKind::FluteLengthExceeded,
             SimIssueKind::HolderCollision,
@@ -3009,7 +3028,6 @@ fn then_overhang_wider_shank_warns_and_sim_clean(world: &mut BddWorld) -> Result
 // ── Scenario 16: Limited-Stickout Holder Clearance Limits ────────────────────────────────────────
 
 fn given_overhang_tflange_limited_stickout(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_overhang_tflange_limited_stickout")?;
     let roof_top_z = world.rng.f64_step("holder_roof_top_z_mm", 21.0, 23.0, 0.5);
     let stl = build_overhanging_t_flange_stl(roof_top_z);
     let doc = load_mesh_cad_document("t_flange_tall.stl", &stl, &MeshImportOptions::default())
@@ -3064,7 +3082,8 @@ fn given_overhang_tflange_limited_stickout(world: &mut BddWorld) -> Result<(), S
     setup.operations.push(op_adap);
     setup.operations.push(op_wl);
 
-    let mut project = project_with_model("T-Flange Holder", "t_flange_tall.stl", &stl, setup);
+    let mut project =
+        project_with_model(world, "T-Flange Holder", "t_flange_tall.stl", &stl, setup);
     project.ensure_tool_embedded(&tool);
 
     world.project = Some(project);
@@ -3090,11 +3109,11 @@ fn then_overhang_limited_stickout_warns_and_sim_clean(
     )?;
 
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
-    verify_sim_has_none_of_kinds(
-        sim,
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    verify_diagnostics_have_none_of_kinds(
+        &sim.diagnostics,
         &[
             SimIssueKind::HolderCollision,
             SimIssueKind::TargetModelGouge,
@@ -3107,7 +3126,6 @@ fn then_overhang_limited_stickout_warns_and_sim_clean(
 // ── Scenario 17: 2.5D Operations Beneath Overhanging Bridge ──────────────────────────────────────
 
 fn given_overhang_bridge_25d_ops(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_overhang_bridge_25d_ops")?;
     let bridge_half_y = world.rng.f64_step("bridge_half_y_mm", 4.5, 5.5, 0.5);
     let clear_hole_y = bridge_half_y + 6.5;
 
@@ -3313,8 +3331,13 @@ fn given_overhang_bridge_25d_ops(world: &mut BddWorld) -> Result<(), StepError> 
     let setup_safe = build_bridge_setup("s_bridge_safe", "sk_safe", true);
     let setup_warn = build_bridge_setup("s_bridge_warn", "sk_warn", false);
 
-    let mut project =
-        project_with_model("Bridge Overhang", "bridge_overhang.stl", &stl, setup_safe);
+    let mut project = project_with_model(
+        world,
+        "Bridge Overhang",
+        "bridge_overhang.stl",
+        &stl,
+        setup_safe,
+    );
     project.setups.push(setup_warn);
     project
         .sketches
@@ -3376,11 +3399,11 @@ fn then_overhang_bridge_25d_warns_and_avoids_cleanly(
     }
 
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
-    verify_sim_has_none_of_kinds(
-        sim,
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    verify_diagnostics_have_none_of_kinds(
+        &sim.diagnostics,
         &[
             SimIssueKind::TargetModelGouge,
             SimIssueKind::HolderCollision,
@@ -3392,7 +3415,6 @@ fn then_overhang_bridge_25d_warns_and_avoids_cleanly(
 // ── Scenario 18: Standard Prismatic Bracket Emits Zero False Overhang Warnings ───────────────────
 
 fn given_prismatic_bracket_25d_ops(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_prismatic_bracket_25d_ops")?;
     let side_allow = world.rng.f64_step("bracket_side_allow_mm", 1.5, 3.0, 0.5);
     let top_allow = world.rng.f64_step("bracket_top_allow_mm", 0.5, 1.5, 0.5);
 
@@ -3531,8 +3553,13 @@ fn given_prismatic_bracket_25d_ops(world: &mut BddWorld) -> Result<(), StepError
     setup.operations.push(op_drill);
     setup.operations.push(op_ch);
 
-    let mut project =
-        project_with_model("Prismatic Bracket", "bracket.step", step.as_bytes(), setup);
+    let mut project = project_with_model(
+        world,
+        "Prismatic Bracket",
+        "bracket.step",
+        step.as_bytes(),
+        setup,
+    );
     project.ensure_tool_embedded(&flat_6);
     project.ensure_tool_embedded(&chamfer_tool);
     project.ensure_tool_embedded(&drill_6);
@@ -3575,91 +3602,38 @@ fn when_run_volumetric_sim_on_machined_part(world: &mut BddWorld) -> Result<(), 
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let setup = project
-        .setups
-        .get(world.active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
-    let resolved = setup
-        .resolve_with_sketches(doc, &project.sketches, project.display_units)
-        .map_err(|e| StepError::Execution(format!("resolve setup for machined-part sim: {e}")))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let template = TriDexelStock::from_stock_spec(
-        &stock_shape_spec_from_cam(&resolved.stock),
+    let mut req = DriverSimSetupRequest::new(
+        project,
+        world.active_setup_idx,
+        doc,
+        world.cad_revision,
+        &world.toolpath_cache,
+        model_ref,
         SimResolution::Standard,
-    )
-    .map_err(|e| StepError::Execution(format!("build TriDexel template: {e}")))?;
-    let init_stock = extract_tridexel_target_from_cad(doc, &resolved, &[], &template)
-        .ok_or_else(|| StepError::Execution("extract machined part stock failed".to_string()))?;
-
-    let mut owned_tps = Vec::new();
-    let mut owned_tools = Vec::new();
-    let mut op_indices = Vec::new();
-    for (op_idx, op) in setup.operations.iter().enumerate() {
-        if op.suppressed {
-            continue;
-        }
-        let (_, tp) = world
-            .toolpath_cache
-            .get_for_operation(project, world.active_setup_idx, op_idx, world.cad_revision)
-            .ok_or_else(|| {
-                StepError::MissingState(format!("cached toolpath for op '{}'", op.id))
-            })?;
-        let tool_id = op
-            .tool_id
-            .as_ref()
-            .ok_or_else(|| StepError::Execution(format!("op '{}' missing tool_id", op.id)))?;
-        let tool = project
-            .tools
-            .iter()
-            .find(|t| &t.id == tool_id)
-            .ok_or_else(|| {
-                StepError::Execution(format!("tool '{}' missing from project", tool_id.0))
-            })?
-            .clone();
-        owned_tps.push(tp);
-        owned_tools.push(tool);
-        op_indices.push(op_idx);
+        SimEngineKind::TriDexel,
+        SimVerificationConfig::default(),
+    );
+    req.initial_stock_from_part = true;
+    if world.cam_bounds_mig.lollipop_wall_len_x_mm > 0.0 {
+        let mid_x = 0.5 * world.cam_bounds_mig.lollipop_wall_len_x_mm;
+        req.probe_rays
+            .push((DVec3::new(mid_x, -5.0, 18.0), DVec3::Y));
     }
 
-    let sim_ops: Vec<SimOperationInput<'_>> = op_indices
-        .iter()
-        .enumerate()
-        .map(|(i, &op_idx)| {
-            SimOperationInput::from_operation(
-                &setup.operations[op_idx],
-                &owned_tools[i],
-                &owned_tps[i],
-            )
-        })
-        .collect();
-
-    let sim = run_setup_simulation(&SetupSimulationInput {
-        doc,
-        setup: &resolved,
-        target_bodies: &[],
-        fixtures: &[],
-        operations: &sim_ops,
-        resolution: SimResolution::Standard,
-        kinematics: MachineKinematicsConfig::default(),
-        verify_config: SimVerificationConfig::default(),
-        initial_stock: Some(&init_stock),
-        initial_raw_volume_mm3: None,
-        carried_over_from_setup: None,
-        cancel: None,
-        engine: SimEngineKind::TriDexel,
-        backend_choice: SimComputeBackendChoice::Cpu,
-        ..SetupSimulationInput::new(doc, &resolved, &[])
-    })
-    .map_err(|e| StepError::Execution(format!("machined-part volumetric sim failed: {e}")))?;
-
-    world.sim_results = vec![sim];
+    let sim = world.driver.simulate_setup(req)?;
+    world.mark_driver_exercised();
+    world.driver_sim_results = vec![sim];
     Ok(())
 }
 
 // ── Scenario 19: Lollipop Underside Back-Chamfer ─────────────────────────────────────────────────
 
 fn given_lollipop_underside_deburr_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_lollipop_underside_deburr_setup")?;
     let chamfer_w = world.rng.f64_step("lolli_deburr_w_mm", 0.4, 0.6, 0.1);
     let wall_clr = world.rng.f64_step("lolli_deburr_clr_mm", 0.12, 0.20, 0.04);
 
@@ -3708,6 +3682,7 @@ fn given_lollipop_underside_deburr_setup(world: &mut BddWorld) -> Result<(), Ste
     setup.operations.push(op);
 
     let mut project = project_with_model(
+        world,
         "Lollipop Back-Chamfer",
         "overhang_flange.step",
         step.as_bytes(),
@@ -3734,9 +3709,9 @@ fn then_lollipop_underside_deburr_clean(world: &mut BddWorld) -> Result<(), Step
         )));
     }
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
     if sim.has_critical_errors() {
         return Err(StepError::Assertion(format!(
             "Lollipop underside back-chamfer had critical errors: {:#?}",
@@ -3755,7 +3730,6 @@ fn then_lollipop_underside_deburr_clean(world: &mut BddWorld) -> Result<(), Step
 // ── Scenario 20: Auto-Detect Sharp Edges Ignores Smooth Fillets & Vertical Walls ─────────────────
 
 fn given_auto_detect_sharp_edges_deburr_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_auto_detect_sharp_edges_deburr_setup")?;
     let chamfer_w = world.rng.f64_step("auto_deb_w_mm", 0.4, 0.6, 0.1);
     let tip_off = world.rng.f64_step("auto_deb_tip_off_mm", 0.6, 0.9, 0.1);
 
@@ -3795,7 +3769,13 @@ fn given_auto_detect_sharp_edges_deburr_setup(world: &mut BddWorld) -> Result<()
     }));
     setup.operations.push(op);
 
-    let mut project = project_with_model("Auto Sharp Deburr", "plate.step", step.as_bytes(), setup);
+    let mut project = project_with_model(
+        world,
+        "Auto Sharp Deburr",
+        "plate.step",
+        step.as_bytes(),
+        setup,
+    );
     project.ensure_tool_embedded(&chamfer_90);
 
     world.project = Some(project);
@@ -3834,9 +3814,9 @@ fn then_auto_detect_sharp_edges_clean(world: &mut BddWorld) -> Result<(), StepEr
     }
 
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
     if sim.has_critical_errors() {
         return Err(StepError::Assertion(format!(
             "Auto-detected plate Deburr3D had critical errors: {:#?}",
@@ -3849,7 +3829,6 @@ fn then_auto_detect_sharp_edges_clean(world: &mut BddWorld) -> Result<(), StepEr
 // ── Scenario 21: 3D Lollipop Undercut Neck Clipping & Open-Air Entry ─────────────────────────────
 
 fn given_lollipop_undercut_neck_clipping_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_lollipop_undercut_neck_clipping_setup")?;
     let len_x = world.rng.f64_step("lolli_wall_len_x_mm", 52.0, 64.0, 4.0);
     let neck_clr = world.rng.f64_step("lolli_neck_clr_mm", 0.20, 0.35, 0.05);
 
@@ -3912,7 +3891,13 @@ fn given_lollipop_undercut_neck_clipping_setup(world: &mut BddWorld) -> Result<(
     }));
     setup.operations.push(op);
 
-    let mut project = project_with_model("3D Lollipop Neck Clip", "m66_overhang.stl", &stl, setup);
+    let mut project = project_with_model(
+        world,
+        "3D Lollipop Neck Clip",
+        "m66_overhang.stl",
+        &stl,
+        setup,
+    );
     project.ensure_tool_embedded(&lolli_6);
 
     world.project = Some(project);
@@ -3938,9 +3923,9 @@ fn then_lollipop_undercut_neck_clipping_verified(world: &mut BddWorld) -> Result
     )?;
 
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
     if sim.has_critical_errors() {
         return Err(StepError::Assertion(format!(
             "Undercut3D Lollipop had critical errors: {:#?}",
@@ -3953,23 +3938,35 @@ fn then_lollipop_undercut_neck_clipping_verified(world: &mut BddWorld) -> Result
             sim.removed_volume_mm3
         )));
     }
-    let td = sim
-        .as_tridexel()
-        .ok_or_else(|| StepError::Assertion("expected volumetric stock result".to_string()))?;
-    let y_plane = td.y_plane();
-    let mid_x = 0.5 * st.lollipop_wall_len_x_mm;
-    let u_mid = ((mid_x - y_plane.origin_u_mm) / y_plane.du_mm)
-        .round()
-        .clamp(0.0, (y_plane.nu.saturating_sub(1)) as f64) as usize;
-    let v_z18 = ((18.0 - y_plane.origin_v_mm) / y_plane.dv_mm)
-        .round()
-        .clamp(0.0, (y_plane.nv.saturating_sub(1)) as f64) as usize;
-    let roof_spans = y_plane.ray_spans(u_mid, v_z18);
-    if roof_spans.len() != 1 || roof_spans[0].max_mm <= st.lollipop_lip_y_mm - 0.2 {
-        return Err(StepError::Assertion(format!(
-            "overhanging roof at Z=18 must stay intact out to Y={:.1}, got spans={roof_spans:?}",
-            st.lollipop_lip_y_mm
-        )));
+    if let Some(full) = sim.full_result.as_ref() {
+        let td = full
+            .as_tridexel()
+            .ok_or_else(|| StepError::Assertion("expected volumetric stock result".to_string()))?;
+        let y_plane = td.y_plane();
+        let mid_x = 0.5 * st.lollipop_wall_len_x_mm;
+        let u_mid = ((mid_x - y_plane.origin_u_mm) / y_plane.du_mm)
+            .round()
+            .clamp(0.0, (y_plane.nu.saturating_sub(1)) as f64) as usize;
+        let v_z18 = ((18.0 - y_plane.origin_v_mm) / y_plane.dv_mm)
+            .round()
+            .clamp(0.0, (y_plane.nv.saturating_sub(1)) as f64) as usize;
+        let roof_spans = y_plane.ray_spans(u_mid, v_z18);
+        if roof_spans.len() != 1 || roof_spans[0].max_mm <= st.lollipop_lip_y_mm - 0.2 {
+            return Err(StepError::Assertion(format!(
+                "overhanging roof at Z=18 must stay intact out to Y={:.1}, got spans={roof_spans:?}",
+                st.lollipop_lip_y_mm
+            )));
+        }
+    } else {
+        let probe = sim.ray_probes.first().ok_or_else(|| {
+            StepError::Assertion("missing Y-axis overhanging roof ray probe result".to_string())
+        })?;
+        if probe.spans.len() != 1 || probe.spans[0].exit_wcs[1] <= st.lollipop_lip_y_mm - 0.2 {
+            return Err(StepError::Assertion(format!(
+                "overhanging roof at Z=18 must stay intact out to Y={:.1}, got probe={probe:?}",
+                st.lollipop_lip_y_mm
+            )));
+        }
     }
     Ok(())
 }
@@ -3977,7 +3974,6 @@ fn then_lollipop_undercut_neck_clipping_verified(world: &mut BddWorld) -> Result
 // ── Scenario 22: Pre-Drilled STEP Hole + Helical Thread Milling ──────────────────────────────────
 
 fn given_pre_drilled_step_hole_thread_mill_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_pre_drilled_step_hole_thread_mill_setup")?;
     let thread_depth = world.rng.f64_step("tm_depth_mm", 8.5, 11.5, 1.0);
     let radial_passes = world.rng.u32_range("tm_radial_passes", 1, 2);
 
@@ -4038,7 +4034,13 @@ fn given_pre_drilled_step_hole_thread_mill_setup(world: &mut BddWorld) -> Result
     setup.operations.push(op_drill);
     setup.operations.push(op_tm);
 
-    let mut project = project_with_model("STEP Thread Mill", "plate.step", step.as_bytes(), setup);
+    let mut project = project_with_model(
+        world,
+        "STEP Thread Mill",
+        "plate.step",
+        step.as_bytes(),
+        setup,
+    );
     project.ensure_tool_embedded(&drill_8);
     project.ensure_tool_embedded(&tm_475);
 
@@ -4050,9 +4052,9 @@ fn given_pre_drilled_step_hole_thread_mill_setup(world: &mut BddWorld) -> Result
 
 fn then_pre_drilled_thread_mill_zero_diagnostics(world: &mut BddWorld) -> Result<(), StepError> {
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
     if sim.has_critical_errors() {
         return Err(StepError::Assertion(format!(
             "Pre-drilled + thread-milled setup reported critical errors: {:#?}",
@@ -4157,7 +4159,6 @@ fn build_internal_helical_thread_tp(
 }
 
 fn given_thread_mill_fault_injection_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_thread_mill_fault_injection_setup")?;
     world.cam_bounds_mig.tm_fault_no_pilot_z_mm =
         -world.rng.f64_step("tm_no_pilot_depth_mm", 7.0, 9.5, 0.5);
     world.cam_bounds_mig.tm_fault_too_deep_z_mm =
@@ -4173,19 +4174,61 @@ fn when_simulate_thread_mill_fault_sequences(world: &mut BddWorld) -> Result<(),
         .tools
         .iter()
         .find(|t| matches!(t.geometry, CutterGeometry::ThreadMill { .. }))
+        .cloned()
         .ok_or_else(|| StepError::Execution("missing starter ThreadMill".to_string()))?;
     let pilot_drill = make_drill_tool("t_pilot_68", 6, 6.8, 26.0);
-
-    let aabb = Aabb3::new(DVec3::new(-15.0, -15.0, -22.0), DVec3::new(15.0, 15.0, 0.0));
-    let resolved = ResolvedSetup {
-        frame: RigidFrame3::IDENTITY,
-        model_aabb_wcs: aabb,
-        stock: ResolvedStockGeometry::Box { aabb_wcs: aabb },
-        rotary: None,
-        clearance_z_wcs: 12.0,
-        retract_z_wcs: 5.0,
-    };
     let doc = CadDocument::empty();
+
+    let make_fault_setup = || {
+        let mut setup = Setup::new("setup_1", "Thread Fault Stock", WorkOffsetSlot::G54);
+        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        };
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(30.0),
+            depth_y: ParamLength::from_mm(30.0),
+            height_z: ParamLength::from_mm(22.0),
+            xy_align: FixedBoxXyAlign::CenterXy,
+            z_align: FixedBoxZAlign::OffsetFromTop {
+                top_allowance: ParamLength::from_mm(0.0),
+            },
+        };
+        setup
+    };
+
+    let mut proj_no_pilot = ProjectDocument::new("Thread Mill No Pilot Fault");
+    proj_no_pilot.ensure_tool_embedded(&tm_475);
+    let mut setup_np = make_fault_setup();
+    let mut op_np = Operation::new(
+        "op_no_pilot",
+        "Un-Drilled Thread Plunge",
+        OperationKind::ThreadMill,
+    );
+    op_np.tool_id = Some(tm_475.id.clone());
+    op_np.feed_overrides.spindle_rpm = Some(10_000.0);
+    setup_np.operations = vec![op_np];
+    proj_no_pilot.setups = vec![setup_np];
+
+    let mut proj_too_deep = ProjectDocument::new("Thread Mill Too Deep Fault");
+    proj_too_deep.ensure_tool_embedded(&pilot_drill);
+    proj_too_deep.ensure_tool_embedded(&tm_475);
+    let mut setup_td = make_fault_setup();
+    let mut op_drill = Operation::new(
+        "op_deep_pilot",
+        "Deep Pilot Drill",
+        OperationKind::DrillBore,
+    );
+    op_drill.tool_id = Some(pilot_drill.id.clone());
+    op_drill.feed_overrides.spindle_rpm = Some(3_500.0);
+    let mut op_td = Operation::new(
+        "op_too_deep",
+        "Over-Reach Thread Mill",
+        OperationKind::ThreadMill,
+    );
+    op_td.tool_id = Some(tm_475.id.clone());
+    op_td.feed_overrides.spindle_rpm = Some(10_000.0);
+    setup_td.operations = vec![op_drill, op_td];
+    proj_too_deep.setups = vec![setup_td];
 
     let tp_no_pilot = build_internal_helical_thread_tp(
         "op_no_pilot",
@@ -4211,6 +4254,12 @@ fn when_simulate_thread_mill_fault_sequences(world: &mut BddWorld) -> Result<(),
         2,
     );
 
+    let cl_no_pilot = vec![("op_no_pilot".to_string(), tp_no_pilot)];
+    let cl_too_deep = vec![
+        ("op_deep_pilot".to_string(), tp_deep_drill),
+        ("op_too_deep".to_string(), tp_too_deep),
+    ];
+
     let mut no_pilot_sims = Vec::new();
     let mut too_deep_sims = Vec::new();
 
@@ -4218,73 +4267,38 @@ fn when_simulate_thread_mill_fault_sequences(world: &mut BddWorld) -> Result<(),
         ("Heightmap", SimEngineKind::Heightmap),
         ("TriDexel", SimEngineKind::TriDexel),
     ] {
-        let sim_no_pilot = run_setup_simulation(&SetupSimulationInput {
-            doc: &doc,
-            setup: &resolved,
-            target_bodies: &[],
-            fixtures: &[],
-            operations: &[SimOperationInput {
-                op_id: "op_no_pilot",
-                op_name: "Un-Drilled Thread Plunge",
-                tool: tm_475,
-                fallback_spindle_rpm: 10_000.0,
-                intentional_edge_break_mm: 0.0,
-                toolpath: &tp_no_pilot,
-            }],
-            resolution: SimResolution::Standard,
-            kinematics: MachineKinematicsConfig::default(),
-            verify_config: SimVerificationConfig::default(),
-            initial_stock: None,
-            initial_raw_volume_mm3: None,
-            carried_over_from_setup: None,
-            cancel: None,
+        let mut req_np = DriverSimSetupRequest::new(
+            &proj_no_pilot,
+            0,
+            &doc,
+            1,
+            &world.toolpath_cache,
+            None,
+            SimResolution::Standard,
             engine,
-            backend_choice: SimComputeBackendChoice::Cpu,
-            ..SetupSimulationInput::new(&doc, &resolved, &[])
-        })
-        .map_err(|e| StepError::Execution(format!("no-pilot thread sim ({label}) failed: {e}")))?;
+            SimVerificationConfig::default(),
+        );
+        req_np.cl_override = Some(&cl_no_pilot);
+        let sim_no_pilot = world.driver.simulate_setup(req_np)?;
 
-        let sim_too_deep = run_setup_simulation(&SetupSimulationInput {
-            doc: &doc,
-            setup: &resolved,
-            target_bodies: &[],
-            fixtures: &[],
-            operations: &[
-                SimOperationInput {
-                    op_id: "op_deep_pilot",
-                    op_name: "Deep Pilot Drill",
-                    tool: &pilot_drill,
-                    fallback_spindle_rpm: 3_500.0,
-                    intentional_edge_break_mm: 0.0,
-                    toolpath: &tp_deep_drill,
-                },
-                SimOperationInput {
-                    op_id: "op_too_deep",
-                    op_name: "Over-Reach Thread Mill",
-                    tool: tm_475,
-                    fallback_spindle_rpm: 10_000.0,
-                    intentional_edge_break_mm: 0.0,
-                    toolpath: &tp_too_deep,
-                },
-            ],
-            resolution: SimResolution::Standard,
-            kinematics: MachineKinematicsConfig::default(),
-            verify_config: SimVerificationConfig::default(),
-            initial_stock: None,
-            initial_raw_volume_mm3: None,
-            carried_over_from_setup: None,
-            cancel: None,
+        let mut req_td = DriverSimSetupRequest::new(
+            &proj_too_deep,
+            0,
+            &doc,
+            1,
+            &world.toolpath_cache,
+            None,
+            SimResolution::Standard,
             engine,
-            backend_choice: SimComputeBackendChoice::Cpu,
-            ..SetupSimulationInput::new(&doc, &resolved, &[])
-        })
-        .map_err(|e| {
-            StepError::Execution(format!("over-depth thread sim ({label}) failed: {e}"))
-        })?;
+            SimVerificationConfig::default(),
+        );
+        req_td.cl_override = Some(&cl_too_deep);
+        let sim_too_deep = world.driver.simulate_setup(req_td)?;
 
         no_pilot_sims.push((label, sim_no_pilot));
         too_deep_sims.push((label, sim_too_deep));
     }
+    world.mark_driver_exercised();
 
     world.cam_bounds_mig.tm_no_pilot_sims = no_pilot_sims;
     world.cam_bounds_mig.tm_too_deep_sims = too_deep_sims;
@@ -4296,8 +4310,8 @@ fn then_thread_mill_no_pilot_flags_unsafe_plunge(world: &mut BddWorld) -> Result
         return Err(StepError::MissingState("tm_no_pilot_sims".to_string()));
     }
     for (label, sim) in &world.cam_bounds_mig.tm_no_pilot_sims {
-        verify_sim_reports_issue(
-            sim,
+        verify_diagnostics_report_issue(
+            &sim.diagnostics,
             SimIssueKind::UnsafeVerticalPlunge,
             Some(SimSeverity::CriticalError),
             Some("op_no_pilot"),
@@ -4312,8 +4326,8 @@ fn then_thread_mill_too_deep_flags_flute_reach(world: &mut BddWorld) -> Result<(
         return Err(StepError::MissingState("tm_too_deep_sims".to_string()));
     }
     for (label, sim) in &world.cam_bounds_mig.tm_too_deep_sims {
-        verify_sim_reports_issue(
-            sim,
+        verify_diagnostics_report_issue(
+            &sim.diagnostics,
             SimIssueKind::FluteLengthExceeded,
             None,
             Some("op_too_deep"),
@@ -4326,7 +4340,6 @@ fn then_thread_mill_too_deep_flags_flute_reach(world: &mut BddWorld) -> Result<(
 // ── Scenario 24: Missing Entry Throat Pre-Slot Triggers T-Slot & Dovetail Neck Collisions ────────
 
 fn given_undercut_missing_preslot_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_in_process_only("given_undercut_missing_preslot_setup")?;
     let lx = world.rng.f64_step("nopre_lx_mm", 68.0, 84.0, 4.0);
     let ly = world.rng.f64_step("nopre_ly_mm", 60.0, 72.0, 4.0);
     let lz = world.rng.f64_step("nopre_lz_mm", 22.0, 28.0, 2.0);
@@ -4456,6 +4469,7 @@ fn given_undercut_missing_preslot_setup(world: &mut BddWorld) -> Result<(), Step
     setup.operations.push(op_dove);
 
     let mut project = project_with_model(
+        world,
         "Missing Pre-Slot Fault",
         "solid_undercut_block.stl",
         &stl,
@@ -4475,24 +4489,24 @@ fn then_undercut_missing_preslot_flags_neck_collisions(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
     if !sim.has_critical_errors() {
         return Err(StepError::Assertion(
             "omitting entry throat pre-slot must trigger critical neck collision diagnostics"
                 .to_string(),
         ));
     }
-    verify_sim_reports_issue(
-        sim,
+    verify_diagnostics_report_issue(
+        &sim.diagnostics,
         SimIssueKind::FluteLengthExceeded,
         Some(SimSeverity::CriticalError),
         Some("op_tslot_no_preslot"),
         "T-Slot missing pre-slot",
     )?;
-    verify_sim_reports_issue(
-        sim,
+    verify_diagnostics_report_issue(
+        &sim.diagnostics,
         SimIssueKind::FluteLengthExceeded,
         Some(SimSeverity::CriticalError),
         Some("op_dovetail_no_preslot"),
@@ -4505,9 +4519,11 @@ fn then_undercut_missing_preslot_flags_neck_collisions(
 
 #[cfg(test)]
 mod tests {
-    use chip_cam::{MotionRole, ToolpathBuilder};
-    use chip_math::DVec3;
-    use chip_sim::{SimDiagnostic, SimIssueKind, SimSeverity};
+    use chip_cam::{MotionRole, ResolvedSetup, ResolvedStockGeometry, ToolpathBuilder};
+    use chip_math::{Aabb3, DVec3, RigidFrame3};
+    use chip_sim::{
+        SetupSimulationInput, SimDiagnostic, SimIssueKind, SimSeverity, run_setup_simulation,
+    };
 
     use super::*;
 
