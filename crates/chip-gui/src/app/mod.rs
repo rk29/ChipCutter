@@ -653,6 +653,40 @@ impl ChipCutterApp {
         self.project.display_units
     }
 
+    /// Read-only access to the active [`ProjectDocument`] for headless verification.
+    pub fn project(&self) -> &ProjectDocument {
+        &self.project
+    }
+
+    /// Sets the active viewport pick mode and cutting/keep-out pick target for headless picking tests.
+    pub fn set_headless_pick_state(
+        &mut self,
+        pick_mode: ViewportPickMode,
+        pick_target: GeometryPickTarget,
+    ) {
+        self.selection.pick_mode = pick_mode;
+        self.selection.geometry_pick_target = pick_target;
+    }
+
+    /// Casts a viewport picking ray using the active pick filter, dispatches the resulting CAD pick
+    /// through [`Self::handle_viewport_pick_click`], and synchronizes viewport state.
+    pub fn pick_viewport_ray_click(
+        &mut self,
+        ray: &chip_math::Ray3,
+        mm_per_px: f64,
+    ) -> Option<chip_cad::PickTarget> {
+        let filter = self.effective_pick_filter();
+        let picked = self.assets.model.as_ref().and_then(|m| {
+            let pick_ray = self.highlight.world_ray_to_cad_model_space(ray);
+            m.picker
+                .pick(&m.doc, &pick_ray, mm_per_px, filter)
+                .map(|h| h.target)
+        });
+        self.handle_viewport_pick_click(picked.clone());
+        self.sync_viewport_scene_state();
+        picked
+    }
+
     #[cfg(test)]
     pub(crate) fn new_headless_for_test(egui_ctx: &egui::Context) -> Self {
         Self::new_headless(egui_ctx)

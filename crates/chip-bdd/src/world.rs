@@ -11,7 +11,8 @@ use chip_sim::SetupSimulationResult;
 use crate::{
     gen_ctx::GenCtx,
     steps::{
-        cad_ext::CadExtState, setups_ext::SetupsExtState, sim_ext::SimExtState,
+        cad_ext::CadExtState, gui_ext::GuiExtState, post_ext::PostExtState,
+        project::ProjectExtState, setups_ext::SetupsExtState, sim_ext::SimExtState,
         sketches::SketchesState,
     },
 };
@@ -167,6 +168,9 @@ pub struct BddWorld {
     pub sketches: SketchesState,
     pub setups_ext: SetupsExtState,
     pub sim_ext: SimExtState,
+    pub post_ext: PostExtState,
+    pub project_ext: ProjectExtState,
+    pub gui_ext: GuiExtState,
 }
 
 impl BddWorld {
@@ -196,6 +200,9 @@ impl BddWorld {
             sketches: SketchesState::default(),
             setups_ext: SetupsExtState::default(),
             sim_ext: SimExtState::default(),
+            post_ext: PostExtState::default(),
+            project_ext: ProjectExtState::default(),
+            gui_ext: GuiExtState::default(),
         }
     }
 }

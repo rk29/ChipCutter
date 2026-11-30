@@ -692,6 +692,7 @@ dependencies = [
  "chip-cad",
  "chip-cam",
  "chip-cl",
+ "chip-cli",
  "chip-fixtures",
  "chip-geom2d",
  "chip-gui",

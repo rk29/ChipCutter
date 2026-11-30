@@ -4,7 +4,10 @@ pub mod cad;
 pub mod cad_ext;
 pub mod cam;
 pub mod gui;
+pub mod gui_ext;
 pub mod post;
+pub mod post_ext;
+pub mod project;
 pub mod setups;
 pub mod setups_ext;
 pub mod sim;
@@ -26,6 +29,9 @@ pub fn build_default_registry() -> StepRegistry {
     sim::register(&mut reg);
     sim_ext::register(&mut reg);
     post::register(&mut reg);
+    post_ext::register(&mut reg);
+    project::register(&mut reg);
     gui::register(&mut reg);
+    gui_ext::register(&mut reg);
     reg
 }
