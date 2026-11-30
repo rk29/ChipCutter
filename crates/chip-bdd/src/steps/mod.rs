@@ -1,11 +1,13 @@
 //! Shared composable BDD step library organized by ChipCutter domain (`Rule 4`).
 
 pub mod cad;
+pub mod cad_ext;
 pub mod cam;
 pub mod gui;
 pub mod post;
 pub mod setups;
 pub mod sim;
+pub mod sketches;
 
 use crate::registry::StepRegistry;
 
@@ -14,6 +16,8 @@ use crate::registry::StepRegistry;
 pub fn build_default_registry() -> StepRegistry {
     let mut reg = StepRegistry::new();
     cad::register(&mut reg);
+    cad_ext::register(&mut reg);
+    sketches::register(&mut reg);
     setups::register(&mut reg);
     cam::register(&mut reg);
     sim::register(&mut reg);

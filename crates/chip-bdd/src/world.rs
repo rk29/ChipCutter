@@ -8,7 +8,10 @@ use chip_post::PostOutputFile;
 use chip_project::{ProjectDocument, ToolpathCache};
 use chip_sim::SetupSimulationResult;
 
-use crate::gen_ctx::GenCtx;
+use crate::{
+    gen_ctx::GenCtx,
+    steps::{cad_ext::CadExtState, sketches::SketchesState},
+};
 
 /// Scenario 1 state: parametric STEP solid with generated through-holes and counterbores.
 #[derive(Debug, Clone)]
@@ -157,6 +160,8 @@ pub struct BddWorld {
     pub atc_post: Option<AtcPostState>,
     pub browser_hover: Option<BrowserHoverState>,
     pub viewport_perf: Option<ViewportPerfState>,
+    pub cad_ext: CadExtState,
+    pub sketches: SketchesState,
 }
 
 impl BddWorld {
@@ -182,6 +187,8 @@ impl BddWorld {
             atc_post: None,
             browser_hover: None,
             viewport_perf: None,
+            cad_ext: CadExtState::default(),
+            sketches: SketchesState::default(),
         }
     }
 }
