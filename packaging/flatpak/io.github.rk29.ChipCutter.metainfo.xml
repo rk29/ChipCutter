@@ -50,6 +50,18 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.27.5" date="2026-11-30">
+      <description>
+        <p>Patch release adding a persona-grounded 102-scenario Gherkin BDD verification suite and fixing five CAM, security, and post-processor bugs:</p>
+        <ul>
+          <li>Preserved 2D Contour holding tabs on roughing passes when finishing passes are enabled, and aligned automatic holding tab markers with seam-clamped lifted ramp centers.</li>
+          <li>Kept helical entry active in wide enclosed inside-out 2D Pockets regardless of stepover leaf sliver remainder.</li>
+          <li>Hardened Fusion 360 .tools archive import in chip-tools to validate safe relative ZIP entry paths on every archive member and reject path-traversal entries.</li>
+          <li>Hardened chip-post to reject injected control characters before collapsing ASCII spaces across all post-processor templates.</li>
+          <li>Added the compile-time Gherkin BDD behavioral test suite (chip-bdd, 50 feature files and 102 active passing scenarios across all 7 domains) with the bdd-report CI summary binary.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.27.4" date="2026-11-29">
       <description>
         <p>Patch release improving viewport camera interaction performance and Project Browser hover ergonomics:</p>
