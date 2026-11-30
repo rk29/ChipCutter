@@ -55,6 +55,7 @@ fn ensure_parent_dir(path: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
+#[inline(never)]
 pub fn run_generate_sample_step(
     args: GenerateSampleArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {

@@ -6,7 +6,8 @@ pub mod commands;
 pub mod io;
 
 pub use cli::{
-    BundleCommands, Cli, Commands, MachineCommands, ReloadStepArgs, ToolCommands, ValidateArgs,
-    WorkholdingCommands, WorkholdingListArgs, dispatch_cli, run_env, run_from_args,
+    AdvisorCommands, BundleCommands, BundlePackArgs, BundleUnpackArgs, Cli, Commands, GenerateArgs,
+    MachineCommands, MeasureArgs, PostCommands, ReachArgs, ReloadStepArgs, ToolCommands,
+    ValidateArgs, WorkholdingCommands, WorkholdingListArgs, dispatch_cli, run_env, run_from_args,
 };
 pub use io::{CliExitCode, CliRunOutput};

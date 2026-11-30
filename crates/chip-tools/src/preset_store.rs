@@ -74,8 +74,14 @@ pub enum PresetStoreError<E> {
 }
 
 /// Returns the root OS user configuration directory for ChipCutter
-/// (e.g. `~/.config/chipcutter` on Linux).
+/// (e.g. `~/.config/chipcutter` on Linux), honoring an explicit `CHIPCUTTER_CONFIG_DIR`
+/// environment variable override when set and non-empty.
 pub fn chipcutter_config_dir() -> Option<PathBuf> {
+    if let Some(env_dir) = std::env::var_os("CHIPCUTTER_CONFIG_DIR")
+        && !env_dir.is_empty()
+    {
+        return Some(PathBuf::from(env_dir));
+    }
     dirs::config_dir().map(|base| base.join("chipcutter"))
 }
 

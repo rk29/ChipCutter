@@ -54,6 +54,7 @@ pub(super) fn parse_mesh_unit_override(raw: &str) -> Result<Option<MeshUnitKind>
         })
 }
 
+#[inline(never)]
 pub fn run_import_mesh(args: ImportMeshArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let ext = args
         .input

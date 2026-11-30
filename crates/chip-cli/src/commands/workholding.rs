@@ -207,6 +207,7 @@ fn parse_z_ref(raw: &str) -> Result<FixtureZRef, String> {
     }
 }
 
+#[inline(never)]
 pub fn run_workholding_list(
     project: PathBuf,
     setup_filter: Option<String>,
@@ -290,6 +291,7 @@ pub fn run_workholding_list(
     Ok(CliExitCode::SUCCESS)
 }
 
+#[inline(never)]
 pub fn run_workholding_add_vise(
     args: AddViseArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
@@ -327,6 +329,7 @@ pub fn run_workholding_add_vise(
     Ok(CliExitCode::SUCCESS)
 }
 
+#[inline(never)]
 pub fn run_workholding_add_clamp(
     args: AddClampArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
@@ -380,6 +383,7 @@ pub fn run_workholding_add_clamp(
     Ok(CliExitCode::SUCCESS)
 }
 
+#[inline(never)]
 pub fn run_workholding_add_spoilboard(
     args: AddSpoilboardArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
@@ -567,6 +571,7 @@ fn parse_bolt_pattern(raw: &str) -> Result<SoftJawBoltPattern, String> {
     }
 }
 
+#[inline(never)]
 pub fn run_workholding_flip_jig(
     args: FlipJigArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
@@ -643,6 +648,7 @@ pub fn run_workholding_flip_jig(
     Ok(CliExitCode::SUCCESS)
 }
 
+#[inline(never)]
 pub fn run_workholding_soft_jaws(
     args: SoftJawsArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {

@@ -68,6 +68,7 @@ pub struct TransformModelArgs {
     pub reset: bool,
 }
 
+#[inline(never)]
 pub fn run_transform_model(
     args: TransformModelArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {

@@ -4,17 +4,29 @@ use crate::io::CliExitCode;
 
 use chip_cad::{TopologyGraph, load_model_bytes_cad_doc};
 use chip_project::{
-    BundleError, OperationReloadOutcome, ProjectDocument, compute_sha256_hex, export_chipz_bundle,
-    external_or_suspicious_assets_referenced, portable_model_path, rebind_project_to_reloaded_cad,
-    resolve_model_path, unpack_chipz_bundle,
+    BundleError, CadReloadReport, OperationReloadOutcome, ProjectDocument, compute_sha256_hex,
+    export_chipz_bundle, external_or_suspicious_assets_referenced, portable_model_path,
+    rebind_project_to_reloaded_cad, resolve_model_path, unpack_chipz_bundle,
 };
 use chip_tools::import_fusion_library_path;
+use serde::Serialize;
 
+#[derive(Debug, Serialize)]
+struct ReloadStepReportJson {
+    passed: bool,
+    output_path: String,
+    summary: String,
+    #[serde(flatten)]
+    report: CadReloadReport,
+}
+
+#[inline(never)]
 pub fn run_reload_step(
     project: PathBuf,
     step: Option<PathBuf>,
     output: Option<PathBuf>,
     allow_needs_repick: bool,
+    json: bool,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let mut proj_doc = ProjectDocument::load_from_path(&project)?;
     let dest_proj = output.unwrap_or_else(|| project.clone());
@@ -56,52 +68,66 @@ pub fn run_reload_step(
         &sha,
         Some(new_rel),
     );
-    crate::cli_println!("=== ChipCutter Associative STEP Reload ===");
-    crate::cli_println!("{}", report.summary_line());
-    for w in &report.setup_wcs_warnings {
-        crate::cli_println!("  [WCS WARN] {w}");
-    }
-    for out in &report.operation_outcomes {
-        match out {
-            OperationReloadOutcome::ReboundDirty {
-                setup_name,
-                op_name,
-                updated_indices,
-                ..
-            } => {
-                crate::cli_println!(
-                    "  [REBOUND ] {setup_name} -> {op_name} ({updated_indices} topology index update(s))"
-                );
-            }
-            OperationReloadOutcome::NeedsRepick {
-                setup_name,
-                op_name,
-                reason,
-                ..
-            } => {
-                crate::cli_println!("  [REPICK! ] {setup_name} -> {op_name}: {reason}");
-            }
-            OperationReloadOutcome::SuppressedSkipped {
-                setup_name,
-                op_name,
-                ..
-            } => {
-                crate::cli_println!("  [SKIPPED ] {setup_name} -> {op_name} (Suppressed)");
+    proj_doc.save_to_path(&dest_proj)?;
+
+    let passed = !((report.needs_repick_count > 0 || !report.setup_wcs_warnings.is_empty())
+        && !allow_needs_repick);
+
+    if json {
+        let summary = report.summary_line();
+        let payload = ReloadStepReportJson {
+            passed,
+            output_path: dest_proj.display().to_string(),
+            summary,
+            report,
+        };
+        crate::cli_println!("{}", serde_json::to_string_pretty(&payload)?);
+    } else {
+        crate::cli_println!("=== ChipCutter Associative STEP Reload ===");
+        crate::cli_println!("{}", report.summary_line());
+        for w in &report.setup_wcs_warnings {
+            crate::cli_println!("  [WCS WARN] {w}");
+        }
+        for out in &report.operation_outcomes {
+            match out {
+                OperationReloadOutcome::ReboundDirty {
+                    setup_name,
+                    op_name,
+                    updated_indices,
+                    ..
+                } => {
+                    crate::cli_println!(
+                        "  [REBOUND ] {setup_name} -> {op_name} ({updated_indices} topology index update(s))"
+                    );
+                }
+                OperationReloadOutcome::NeedsRepick {
+                    setup_name,
+                    op_name,
+                    reason,
+                    ..
+                } => {
+                    crate::cli_println!("  [REPICK! ] {setup_name} -> {op_name}: {reason}");
+                }
+                OperationReloadOutcome::SuppressedSkipped {
+                    setup_name,
+                    op_name,
+                    ..
+                } => {
+                    crate::cli_println!("  [SKIPPED ] {setup_name} -> {op_name} (Suppressed)");
+                }
             }
         }
+        crate::cli_println!("Saved updated project to {}", dest_proj.display());
     }
-    proj_doc.save_to_path(&dest_proj)?;
-    crate::cli_println!("Saved updated project to {}", dest_proj.display());
 
-    if (report.needs_repick_count > 0 || !report.setup_wcs_warnings.is_empty())
-        && !allow_needs_repick
-    {
-        Ok(CliExitCode::FAILURE)
-    } else {
+    if passed {
         Ok(CliExitCode::SUCCESS)
+    } else {
+        Ok(CliExitCode::FAILURE)
     }
 }
 
+#[inline(never)]
 pub fn run_bundle_pack(
     project: PathBuf,
     output: PathBuf,
@@ -125,6 +151,7 @@ pub fn run_bundle_pack(
     Ok(CliExitCode::SUCCESS)
 }
 
+#[inline(never)]
 pub fn run_bundle_unpack(
     archive: PathBuf,
     output_dir: PathBuf,
@@ -139,6 +166,7 @@ pub fn run_bundle_unpack(
     Ok(CliExitCode::SUCCESS)
 }
 
+#[inline(never)]
 pub fn run_import_fusion(
     input: PathBuf,
     output: PathBuf,

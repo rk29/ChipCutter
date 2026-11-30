@@ -1,9 +1,15 @@
+pub mod advisor;
 pub mod bundle_reload_tools;
+pub mod generate;
 pub mod generate_sample;
 pub mod import_2d;
 pub mod import_mesh;
 pub mod inspect;
 pub mod machines;
+pub mod measure;
+pub mod posts;
+pub mod reach;
+pub mod tools;
 pub mod transform_model;
 pub mod validate_sim_build;
 pub mod workholding;
@@ -25,6 +31,66 @@ pub fn parse_sim_engine(raw: &str) -> Result<SimEngineKind, String> {
 
 pub fn parse_sim_backend(raw: &str) -> Result<SimComputeBackendChoice, String> {
     SimComputeBackendChoice::from_str_loose(raw)
+}
+
+#[derive(Debug, Serialize)]
+pub struct SmoothPreviewReportJson {
+    pub raw_vertex_count: usize,
+    pub raw_triangle_count: usize,
+    pub raw_non_flat_quad_count: usize,
+    pub smoothed_vertex_count: usize,
+    pub smoothed_triangle_count: usize,
+    pub smoothed_non_flat_quad_count: usize,
+    pub volume_before_mm3: f64,
+    pub volume_after_mm3: f64,
+    pub volume_delta_mm3: f64,
+    pub metrology_invariant: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RaySpanJson {
+    pub t_enter: f64,
+    pub t_exit: f64,
+    pub length_mm: f64,
+    pub entry_wcs: [f64; 3],
+    pub exit_wcs: [f64; 3],
+}
+
+#[derive(Debug, Serialize)]
+pub struct RayProbeResultJson {
+    pub origin_wcs: [f64; 3],
+    pub dir_wcs: [f64; 3],
+    pub hit: bool,
+    pub span_count: usize,
+    pub spans: Vec<RaySpanJson>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TabCheckJson {
+    pub op_id: String,
+    pub op_name: String,
+    pub tab_index: usize,
+    pub contour_index: usize,
+    pub center_wcs: [f64; 3],
+    pub kerf_point_xy: [f64; 2],
+    pub width_mm: f64,
+    pub height_mm: f64,
+    pub is_triangular: bool,
+    pub expected_min_bridge_z_wcs: f64,
+    pub actual_bridge_z_wcs: f64,
+    pub adjacent_kerf_z_wcs: f64,
+    pub intact: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TabVerificationJson {
+    pub total_tabs: usize,
+    pub intact_tabs: usize,
+    pub failed_tabs: usize,
+    pub passed: bool,
+    pub checks: Vec<TabCheckJson>,
 }
 
 #[derive(Debug, Serialize)]
@@ -52,6 +118,16 @@ pub struct SetupSimReportJson {
     pub diagnostics: Vec<SimDiagnostic>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_report: Option<StockErrorReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smooth_preview: Option<SmoothPreviewReportJson>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ray_probes: Vec<RayProbeResultJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tab_verification: Option<TabVerificationJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exported_stock_stl: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exported_stock_stl_triangles: Option<usize>,
 }
 
 #[derive(Debug, Serialize)]

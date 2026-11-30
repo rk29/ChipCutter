@@ -4,14 +4,14 @@ use crate::io::CliExitCode;
 
 use chip_cad::{
     CadKernel, CurveKind, MeshImportOptions, MeshUnitKind, MonstertruckKernel, SurfaceKind,
-    is_mesh_extension, load_mesh_bytes,
+    group_coaxial_holes, is_mesh_extension, load_mesh_bytes,
 };
-use chip_math::{ArcSegment2D, DEFAULT_TESS_CHORD_TOL_MM, DisplayUnit};
+use chip_math::{ArcSegment2D, DEFAULT_TESS_CHORD_TOL_MM, DVec3, DisplayUnit};
 use chip_sketch::{
     DxfImportOptions, SvgImportOptions, VectorImportUnits, import_dxf_path, import_svg_path,
 };
-
 use clap::Args;
+use serde::Serialize;
 
 use super::import_mesh::parse_mesh_unit_override;
 
@@ -31,8 +31,86 @@ pub struct InspectArgs {
     /// Endpoint gap-healing join tolerance in millimeters (`0.0` disables gap healing).
     #[arg(long, default_value_t = 0.05)]
     pub join_tol: f64,
+    /// Emit structured JSON inspection summary to stdout.
+    #[arg(long)]
+    pub json: bool,
 }
 
+#[derive(Debug, Serialize)]
+struct BoundsMmJson {
+    min: [f64; 3],
+    max: [f64; 3],
+    size: [f64; 3],
+    z_min_mm: f64,
+    z_max_mm: f64,
+}
+
+#[derive(Debug, Serialize)]
+struct StepInspectJson {
+    kind: &'static str,
+    source: String,
+    detected_unit: String,
+    display_unit: String,
+    solid_bodies: usize,
+    bounds_mm: BoundsMmJson,
+    face_count: usize,
+    planar_faces: usize,
+    internal_hole_faces: usize,
+    external_cylinder_faces: usize,
+    cone_faces: usize,
+    freeform_faces: usize,
+    logical_hole_count: usize,
+    loop_count: usize,
+    edge_count: usize,
+    line_edges: usize,
+    arc_edges: usize,
+    other_edges: usize,
+    triangle_count: usize,
+    vertex_count: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct Vector2dInspectJson {
+    kind: &'static str,
+    source: String,
+    format: String,
+    scale_info: String,
+    display_unit: String,
+    bounds_mm: BoundsMmJson,
+    layers: Vec<String>,
+    entity_count: usize,
+    circle_count: usize,
+    closed_loop_count: usize,
+    open_chain_count: usize,
+    line_segment_count: usize,
+    arc_segment_count: usize,
+    region_count: usize,
+    island_count: usize,
+    diagnostics: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct MeshInspectJson {
+    kind: &'static str,
+    source: String,
+    format: String,
+    mesh_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detected_unit: Option<String>,
+    applied_unit: String,
+    display_unit: String,
+    bounds_mm: BoundsMmJson,
+    valid_triangle_count: usize,
+    raw_triangle_count: usize,
+    degenerate_triangles_removed: usize,
+    welded_vertex_count: usize,
+    is_watertight: bool,
+    open_boundary_edges: usize,
+    non_manifold_edges: usize,
+    signed_volume_mm3: f64,
+}
+
+#[inline(never)]
 pub fn run_inspect(args: InspectArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let InspectArgs {
         path,
@@ -40,6 +118,7 @@ pub fn run_inspect(args: InspectArgs) -> Result<CliExitCode, Box<dyn std::error:
         mesh_units,
         svg_dpi,
         join_tol,
+        json,
     } = args;
     let display_unit = match units.trim().to_ascii_lowercase().as_str() {
         "in" | "inch" | "inches" => DisplayUnit::Inch,
@@ -52,11 +131,11 @@ pub fn run_inspect(args: InspectArgs) -> Result<CliExitCode, Box<dyn std::error:
         .unwrap_or_default()
         .to_ascii_lowercase();
     if ext == "dxf" || ext == "svg" {
-        return inspect_2d_vector(&path, &ext, display_unit, svg_dpi, join_tol);
+        return inspect_2d_vector(&path, &ext, display_unit, svg_dpi, join_tol, json);
     }
     if is_mesh_extension(&ext) {
         let unit_override = parse_mesh_unit_override(&mesh_units)?;
-        return inspect_3d_mesh(&path, display_unit, unit_override);
+        return inspect_3d_mesh(&path, display_unit, unit_override, json);
     }
 
     let bytes = std::fs::read(&path)?;
@@ -73,12 +152,16 @@ pub fn run_inspect(args: InspectArgs) -> Result<CliExitCode, Box<dyn std::error:
     let mut external_cyls = 0usize;
     let mut cones = 0usize;
     let mut other_faces = 0usize;
+    let mut hole_face_ids = Vec::new();
     for f in &doc.faces {
         match f.surface {
             SurfaceKind::Plane { .. } => planes += 1,
             SurfaceKind::Cylinder {
                 is_internal: true, ..
-            } => internal_holes += 1,
+            } => {
+                internal_holes += 1;
+                hole_face_ids.push(f.id);
+            }
             SurfaceKind::Cylinder {
                 is_internal: false, ..
             } => external_cyls += 1,
@@ -86,6 +169,7 @@ pub fn run_inspect(args: InspectArgs) -> Result<CliExitCode, Box<dyn std::error:
             SurfaceKind::Torus { .. } | SurfaceKind::OtherNurbs => other_faces += 1,
         }
     }
+    let logical_hole_count = group_coaxial_holes(&doc, &hole_face_ids, DVec3::Z).len();
 
     let mut line_edges = 0usize;
     let mut arc_edges = 0usize;
@@ -96,6 +180,39 @@ pub fn run_inspect(args: InspectArgs) -> Result<CliExitCode, Box<dyn std::error:
             CurveKind::CircleArc { .. } => arc_edges += 1,
             CurveKind::EllipseArc | CurveKind::OtherNurbs => other_edges += 1,
         }
+    }
+
+    if json {
+        let payload = StepInspectJson {
+            kind: "step",
+            source: doc.source_name,
+            detected_unit: doc.detected_unit.label().to_string(),
+            display_unit: display_unit.suffix().to_string(),
+            solid_bodies: doc.bodies.len(),
+            bounds_mm: BoundsMmJson {
+                min: [doc.aabb_mm.min.x, doc.aabb_mm.min.y, doc.aabb_mm.min.z],
+                max: [doc.aabb_mm.max.x, doc.aabb_mm.max.y, doc.aabb_mm.max.z],
+                size: [size.x, size.y, size.z],
+                z_min_mm: doc.aabb_mm.min.z,
+                z_max_mm: doc.aabb_mm.max.z,
+            },
+            face_count: doc.faces.len(),
+            planar_faces: planes,
+            internal_hole_faces: internal_holes,
+            external_cylinder_faces: external_cyls,
+            cone_faces: cones,
+            freeform_faces: other_faces,
+            logical_hole_count,
+            loop_count: doc.loops.len(),
+            edge_count: doc.edges.len(),
+            line_edges,
+            arc_edges,
+            other_edges,
+            triangle_count: doc.render_mesh.indices.len() / 3,
+            vertex_count: doc.render_mesh.vertices.len(),
+        };
+        crate::cli_println!("{}", serde_json::to_string_pretty(&payload)?);
+        return Ok(CliExitCode::SUCCESS);
     }
 
     crate::cli_println!("=== ChipCutter STEP Inspection ===");
@@ -139,6 +256,7 @@ fn inspect_2d_vector(
     display_unit: DisplayUnit,
     svg_dpi: f64,
     join_tol: f64,
+    json: bool,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let (sketch, fmt_label, scale_info, layers) = if ext == "dxf" {
         let rep = import_dxf_path(
@@ -186,6 +304,39 @@ fn inspect_2d_vector(
     }
     let island_count: usize = sketch.regions.iter().map(|r| r.islands_cw.len()).sum();
 
+    if json {
+        let payload = Vector2dInspectJson {
+            kind: "vector_2d",
+            source: path.display().to_string(),
+            format: fmt_label.to_string(),
+            scale_info,
+            display_unit: display_unit.suffix().to_string(),
+            bounds_mm: BoundsMmJson {
+                min: [aabb.min.x, aabb.min.y, 0.0],
+                max: [aabb.max.x, aabb.max.y, 0.0],
+                size: [sz.x, sz.y, 0.0],
+                z_min_mm: 0.0,
+                z_max_mm: 0.0,
+            },
+            layers,
+            entity_count: sketch.entities.len(),
+            circle_count: sketch.circle_count(),
+            closed_loop_count: sketch.closed_loop_count(),
+            open_chain_count: sketch.open_chain_count(),
+            line_segment_count: line_seg_count,
+            arc_segment_count: arc_seg_count,
+            region_count: sketch.regions.len(),
+            island_count,
+            diagnostics: sketch
+                .diagnostics
+                .iter()
+                .map(|d| d.message.clone())
+                .collect(),
+        };
+        crate::cli_println!("{}", serde_json::to_string_pretty(&payload)?);
+        return Ok(CliExitCode::SUCCESS);
+    }
+
     crate::cli_println!("=== ChipCutter 2D Vector Inspection ===");
     crate::cli_println!("Source:         {} ({fmt_label})", path.display());
     crate::cli_println!("Units / Scale:  {scale_info}");
@@ -220,6 +371,7 @@ fn inspect_3d_mesh(
     path: &std::path::Path,
     display_unit: DisplayUnit,
     unit_override: Option<MeshUnitKind>,
+    json: bool,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let bytes = std::fs::read(path)?;
     let source_name = path
@@ -239,6 +391,35 @@ fn inspect_3d_mesh(
     let detected_str = mesh
         .detected_unit
         .map_or("None (unitless)", MeshUnitKind::label);
+
+    if json {
+        let payload = MeshInspectJson {
+            kind: "mesh",
+            source: path.display().to_string(),
+            format: mesh.format.label().to_string(),
+            mesh_name: mesh.name,
+            detected_unit: mesh.detected_unit.map(|u| u.label().to_string()),
+            applied_unit: mesh.applied_unit.label().to_string(),
+            display_unit: display_unit.suffix().to_string(),
+            bounds_mm: BoundsMmJson {
+                min: [mesh.aabb_mm.min.x, mesh.aabb_mm.min.y, mesh.aabb_mm.min.z],
+                max: [mesh.aabb_mm.max.x, mesh.aabb_mm.max.y, mesh.aabb_mm.max.z],
+                size: [sz.x, sz.y, sz.z],
+                z_min_mm: mesh.aabb_mm.min.z,
+                z_max_mm: mesh.aabb_mm.max.z,
+            },
+            valid_triangle_count: d.valid_triangle_count,
+            raw_triangle_count: d.raw_triangle_count,
+            degenerate_triangles_removed: d.degenerate_triangles_removed,
+            welded_vertex_count: d.welded_vertex_count,
+            is_watertight: d.is_watertight,
+            open_boundary_edges: d.open_boundary_edges,
+            non_manifold_edges: d.non_manifold_edges,
+            signed_volume_mm3: d.signed_volume_mm3,
+        };
+        crate::cli_println!("{}", serde_json::to_string_pretty(&payload)?);
+        return Ok(CliExitCode::SUCCESS);
+    }
 
     crate::cli_println!("=== ChipCutter 3D Mesh Inspection ===");
     crate::cli_println!(

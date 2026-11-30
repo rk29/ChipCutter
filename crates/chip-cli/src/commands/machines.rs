@@ -1,14 +1,230 @@
-use std::path::PathBuf;
+//! `chipcutter machines` — Machine definition management (`list`, `inspect`, `clone`, `edit`,
+//! `delete`, `export`, `import`).
+
+use std::path::{Path, PathBuf};
+
+use chip_machines::{
+    MachineDefinition, MachineStorageError, clone_machine_definition, delete_user_machine_in,
+    export_machine_to_path, import_machine_from_path_in, is_builtin_machine_id,
+    load_available_machines_in, resolve_machine_definition_cli_override_in, save_user_machine_in,
+    user_machines_dir,
+};
+use clap::{Args, Subcommand};
+use serde::Serialize;
 
 use crate::io::CliExitCode;
 
-use chip_machines::{
-    clone_machine_definition, export_machine_to_path, import_machine_from_path,
-    load_available_machines, resolve_machine_definition_cli_override, save_user_machine,
-};
+#[derive(Debug, Subcommand)]
+pub enum MachineCommands {
+    /// List all built-in (read-only) and custom user machine definitions.
+    List(Box<MachinesListArgs>),
+    /// Print full specifications and tool library for a machine ID or `.machine.toml` path.
+    Inspect(Box<MachinesInspectArgs>),
+    /// Clone any built-in or custom machine (plus its tool set) into user configuration space.
+    Clone(Box<MachinesCloneArgs>),
+    /// Edit a custom user machine definition (built-in machines are strictly read-only).
+    Edit(Box<MachinesEditArgs>),
+    /// Delete a custom user machine definition (built-in machines are strictly read-only).
+    Delete(Box<MachinesDeleteArgs>),
+    /// Export any machine definition and its full tool set as a shareable `.machine.toml`.
+    Export(Box<MachinesExportArgs>),
+    /// Validate and import a shared `.machine.toml` into user configuration space.
+    Import(Box<MachinesImportArgs>),
+}
 
-pub fn run_machines_list() -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let machines = load_available_machines(None);
+#[derive(Debug, Args)]
+pub struct MachinesListArgs {
+    /// Override user configuration root directory (searches `<dir>/machines`).
+    #[arg(long)]
+    pub config_dir: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct MachinesInspectArgs {
+    /// Machine ID (e.g. `generic`, `milo-1.5`, `milo-2.0`, `voron-cascade`, `carvera`, `carvera-air`, `carvera-z1`) or `.machine.toml` path.
+    pub id: String,
+    /// Override user configuration root directory (searches `<dir>/machines`).
+    #[arg(long)]
+    pub config_dir: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct MachinesCloneArgs {
+    /// Source machine ID or `.machine.toml` path to clone.
+    pub source: String,
+    /// New custom machine slug ID (e.g. `my-milo`).
+    pub new_id: String,
+    /// Optional display name for the cloned machine.
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Override user configuration root directory (stores machines under `<dir>/machines`).
+    #[arg(long)]
+    pub config_dir: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct MachinesEditArgs {
+    /// Custom machine ID to edit (built-in IDs are rejected with BuiltInReadOnly).
+    pub id: String,
+    /// Replace machine fields from an existing `.machine.toml` file before applying field overrides.
+    #[arg(long)]
+    pub from_file: Option<PathBuf>,
+    /// Update display name.
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Update manufacturer label.
+    #[arg(long)]
+    pub manufacturer: Option<String>,
+    /// Update description.
+    #[arg(long)]
+    pub description: Option<String>,
+    /// Update X-axis travel (`mm`).
+    #[arg(long)]
+    pub travel_x: Option<f64>,
+    /// Update Y-axis travel (`mm`).
+    #[arg(long)]
+    pub travel_y: Option<f64>,
+    /// Update Z-axis travel (`mm`).
+    #[arg(long)]
+    pub travel_z: Option<f64>,
+    /// Update minimum spindle speed (`RPM`).
+    #[arg(long)]
+    pub min_rpm: Option<f64>,
+    /// Update maximum spindle speed (`RPM`).
+    #[arg(long)]
+    pub max_rpm: Option<f64>,
+    /// Update spindle motor rated power (`W`).
+    #[arg(long)]
+    pub power_watts: Option<f64>,
+    /// Update default post-processor profile ID.
+    #[arg(long)]
+    pub default_post: Option<String>,
+    /// Update maximum XY rapid rate (`mm/min`).
+    #[arg(long)]
+    pub max_rapid_xy: Option<f64>,
+    /// Update maximum Z rapid rate (`mm/min`).
+    #[arg(long)]
+    pub max_rapid_z: Option<f64>,
+    /// Update maximum XY cutting feedrate (`mm/min`).
+    #[arg(long)]
+    pub max_cut_xy: Option<f64>,
+    /// Update maximum Z cutting feedrate (`mm/min`).
+    #[arg(long)]
+    pub max_cut_z: Option<f64>,
+    /// Update axis acceleration (`mm/s^2`).
+    #[arg(long)]
+    pub accel: Option<f64>,
+    /// Override user configuration root directory (stores machines under `<dir>/machines`).
+    #[arg(long)]
+    pub config_dir: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct MachinesDeleteArgs {
+    /// Custom machine ID to delete (built-in IDs are rejected with BuiltInReadOnly).
+    pub id: String,
+    /// Override user configuration root directory (deletes from `<dir>/machines`).
+    #[arg(long)]
+    pub config_dir: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct MachinesExportArgs {
+    /// Machine ID or `.machine.toml` path to export.
+    pub id: String,
+    /// Output `.machine.toml` destination path.
+    #[arg(short, long)]
+    pub output: PathBuf,
+    /// Override user configuration root directory (searches `<dir>/machines`).
+    #[arg(long)]
+    pub config_dir: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct MachinesImportArgs {
+    /// Input `.machine.toml` file path.
+    pub input: PathBuf,
+    /// Optional explicit custom machine ID override (auto-disambiguated if omitted).
+    #[arg(long)]
+    pub id: Option<String>,
+    /// Override user configuration root directory (imports into `<dir>/machines`).
+    #[arg(long)]
+    pub config_dir: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct MachineJson {
+    is_builtin: bool,
+    #[serde(flatten)]
+    machine: MachineDefinition,
+}
+
+#[derive(Debug, Serialize)]
+struct MachineMutationJson {
+    action: &'static str,
+    id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    machine: Option<MachineJson>,
+}
+
+fn wrap_machine(machine: MachineDefinition) -> MachineJson {
+    let is_builtin = machine.is_builtin;
+    MachineJson {
+        is_builtin,
+        machine,
+    }
+}
+
+fn resolve_machines_user_dir(config_dir: Option<&Path>) -> Result<PathBuf, MachineStorageError> {
+    if let Some(root) = config_dir {
+        Ok(root.join("machines"))
+    } else {
+        user_machines_dir().ok_or(MachineStorageError::NoUserConfigDir)
+    }
+}
+
+fn optional_machines_user_dir(config_dir: Option<&Path>) -> Option<PathBuf> {
+    config_dir
+        .map(|d| d.join("machines"))
+        .or_else(user_machines_dir)
+}
+
+#[inline(never)]
+pub fn run_machines_list(
+    args: MachinesListArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let user_dir = optional_machines_user_dir(args.config_dir.as_deref());
+    let machines = load_available_machines_in(user_dir.as_deref(), None);
+
+    if args.json {
+        let wrapped: Vec<MachineJson> = machines.into_iter().map(wrap_machine).collect();
+        crate::cli_println!("{}", serde_json::to_string_pretty(&wrapped)?);
+        return Ok(CliExitCode::SUCCESS);
+    }
+
     crate::cli_println!(
         "{:<16} {:<10} {:<20} {:<15} {:<7} {:<14} {:<6} Name",
         "ID",
@@ -45,8 +261,18 @@ pub fn run_machines_list() -> Result<CliExitCode, Box<dyn std::error::Error>> {
     Ok(CliExitCode::SUCCESS)
 }
 
-pub fn run_machines_inspect(id_or_path: String) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let m = resolve_machine_definition_cli_override(&id_or_path, None)?;
+#[inline(never)]
+pub fn run_machines_inspect(
+    args: MachinesInspectArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let user_dir = optional_machines_user_dir(args.config_dir.as_deref());
+    let m = resolve_machine_definition_cli_override_in(&args.id, user_dir.as_deref(), None)?;
+
+    if args.json {
+        crate::cli_println!("{}", serde_json::to_string_pretty(&wrap_machine(m))?);
+        return Ok(CliExitCode::SUCCESS);
+    }
+
     crate::cli_println!("=== Machine Definition: '{}' ({}) ===", m.name, m.id);
     crate::cli_println!(
         "Source:       {}",
@@ -123,50 +349,206 @@ pub fn run_machines_inspect(id_or_path: String) -> Result<CliExitCode, Box<dyn s
     Ok(CliExitCode::SUCCESS)
 }
 
+#[inline(never)]
 pub fn run_machines_clone(
-    source_id: String,
-    new_id: String,
-    name: Option<String>,
+    args: MachinesCloneArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let source = resolve_machine_definition_cli_override(&source_id, None)?;
-    let display_name = name.unwrap_or_else(|| format!("{} (Custom)", source.name));
-    let cloned = clone_machine_definition(&source, &new_id, display_name)?;
-    let saved = save_user_machine(&cloned)?;
-    crate::cli_println!(
-        "Cloned machine '{}' -> '{}' ({} tools) to {}",
-        source.id,
-        cloned.id,
-        cloned.tools.len(),
-        saved.display()
-    );
+    let user_dir = resolve_machines_user_dir(args.config_dir.as_deref())?;
+    let source = resolve_machine_definition_cli_override_in(&args.source, Some(&user_dir), None)?;
+    let display_name = args
+        .name
+        .unwrap_or_else(|| format!("{} (Custom)", source.name));
+    let cloned = clone_machine_definition(&source, &args.new_id, display_name)?;
+    let saved = save_user_machine_in(&cloned, &user_dir)?;
+
+    if args.json {
+        let payload = MachineMutationJson {
+            action: "clone",
+            id: cloned.id.clone(),
+            path: Some(saved.display().to_string()),
+            machine: Some(wrap_machine(cloned)),
+        };
+        crate::cli_println!("{}", serde_json::to_string_pretty(&payload)?);
+    } else {
+        crate::cli_println!(
+            "Cloned machine '{}' -> '{}' ({} tools) to {}",
+            source.id,
+            cloned.id,
+            cloned.tools.len(),
+            saved.display()
+        );
+    }
     Ok(CliExitCode::SUCCESS)
 }
 
+#[inline(never)]
+pub fn run_machines_edit(
+    args: MachinesEditArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    if is_builtin_machine_id(&args.id) {
+        return Err(Box::new(MachineStorageError::BuiltInReadOnly {
+            id: args.id,
+        }));
+    }
+    let user_dir = resolve_machines_user_dir(args.config_dir.as_deref())?;
+    let mut machine = resolve_machine_definition_cli_override_in(&args.id, Some(&user_dir), None)?;
+    if machine.is_builtin {
+        return Err(Box::new(MachineStorageError::BuiltInReadOnly {
+            id: machine.id,
+        }));
+    }
+
+    if let Some(from_file) = &args.from_file {
+        let mut replacement = MachineDefinition::load_from_path(from_file)?;
+        replacement.id = machine.id.clone();
+        replacement.is_builtin = false;
+        machine = replacement;
+    }
+
+    if let Some(name) = args.name {
+        machine.name = name;
+    }
+    if let Some(mfr) = args.manufacturer {
+        machine.manufacturer = Some(mfr);
+    }
+    if let Some(desc) = args.description {
+        machine.description = Some(desc);
+    }
+    if let Some(tx) = args.travel_x {
+        machine.travel_mm.x_mm = tx;
+    }
+    if let Some(ty) = args.travel_y {
+        machine.travel_mm.y_mm = ty;
+    }
+    if let Some(tz) = args.travel_z {
+        machine.travel_mm.z_mm = tz;
+    }
+    if let Some(min_rpm) = args.min_rpm {
+        machine.spindle.min_rpm = min_rpm;
+    }
+    if let Some(max_rpm) = args.max_rpm {
+        machine.spindle.max_rpm = max_rpm;
+    }
+    if let Some(pw) = args.power_watts {
+        machine.spindle.power_watts = Some(pw);
+    }
+    if let Some(dp) = args.default_post {
+        machine.default_post_profile = dp;
+    }
+    if let Some(v) = args.max_rapid_xy {
+        machine.kinematics.max_rapid_xy_mm_min = v;
+    }
+    if let Some(v) = args.max_rapid_z {
+        machine.kinematics.max_rapid_z_mm_min = v;
+    }
+    if let Some(v) = args.max_cut_xy {
+        machine.kinematics.max_cut_feed_xy_mm_min = v;
+    }
+    if let Some(v) = args.max_cut_z {
+        machine.kinematics.max_cut_feed_z_mm_min = v;
+    }
+    if let Some(v) = args.accel {
+        machine.kinematics.accel_mm_s2 = v;
+    }
+
+    machine.is_builtin = false;
+    machine.validate()?;
+    let saved = save_user_machine_in(&machine, &user_dir)?;
+
+    if args.json {
+        let payload = MachineMutationJson {
+            action: "edit",
+            id: machine.id.clone(),
+            path: Some(saved.display().to_string()),
+            machine: Some(wrap_machine(machine)),
+        };
+        crate::cli_println!("{}", serde_json::to_string_pretty(&payload)?);
+    } else {
+        crate::cli_println!("Updated machine '{}' at {}", machine.id, saved.display());
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
+pub fn run_machines_delete(
+    args: MachinesDeleteArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let user_dir = resolve_machines_user_dir(args.config_dir.as_deref())?;
+    delete_user_machine_in(&args.id, &user_dir)?;
+
+    if args.json {
+        let payload = MachineMutationJson {
+            action: "delete",
+            id: args.id,
+            path: None,
+            machine: None,
+        };
+        crate::cli_println!("{}", serde_json::to_string_pretty(&payload)?);
+    } else {
+        crate::cli_println!("Deleted custom machine '{}'.", args.id);
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
 pub fn run_machines_export(
-    id_or_path: String,
-    output: PathBuf,
+    args: MachinesExportArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let machine = resolve_machine_definition_cli_override(&id_or_path, None)?;
-    export_machine_to_path(&machine, &output)?;
-    crate::cli_println!(
-        "Exported machine '{}' ({} tools) to {}",
-        machine.id,
-        machine.tools.len(),
-        output.display()
-    );
+    let user_dir = optional_machines_user_dir(args.config_dir.as_deref());
+    let machine = resolve_machine_definition_cli_override_in(&args.id, user_dir.as_deref(), None)?;
+    export_machine_to_path(&machine, &args.output)?;
+
+    if args.json {
+        let payload = MachineMutationJson {
+            action: "export",
+            id: machine.id.clone(),
+            path: Some(args.output.display().to_string()),
+            machine: Some(wrap_machine(machine)),
+        };
+        crate::cli_println!("{}", serde_json::to_string_pretty(&payload)?);
+    } else {
+        crate::cli_println!(
+            "Exported machine '{}' ({} tools) to {}",
+            machine.id,
+            machine.tools.len(),
+            args.output.display()
+        );
+    }
     Ok(CliExitCode::SUCCESS)
 }
 
+#[inline(never)]
 pub fn run_machines_import(
-    input: PathBuf,
-    id_override: Option<String>,
+    args: MachinesImportArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let imported = import_machine_from_path(&input, id_override.as_deref())?;
-    crate::cli_println!(
-        "Imported machine '{}' ('{}', {} tools) into user configuration.",
-        imported.id,
-        imported.name,
-        imported.tools.len()
-    );
+    let user_dir = resolve_machines_user_dir(args.config_dir.as_deref())?;
+    let existing: Vec<String> = load_available_machines_in(Some(&user_dir), None)
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
+    let imported =
+        import_machine_from_path_in(&args.input, &user_dir, &existing, args.id.as_deref())?;
+
+    if args.json {
+        let payload = MachineMutationJson {
+            action: "import",
+            id: imported.id.clone(),
+            path: Some(
+                user_dir
+                    .join(format!("{}.machine.toml", imported.id))
+                    .display()
+                    .to_string(),
+            ),
+            machine: Some(wrap_machine(imported)),
+        };
+        crate::cli_println!("{}", serde_json::to_string_pretty(&payload)?);
+    } else {
+        crate::cli_println!(
+            "Imported machine '{}' ('{}', {} tools) into user configuration.",
+            imported.id,
+            imported.name,
+            imported.tools.len()
+        );
+    }
     Ok(CliExitCode::SUCCESS)
 }

@@ -5,18 +5,31 @@ use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 
 use clap::{Args, Parser, Subcommand};
 
+pub use crate::commands::{
+    advisor::AdvisorCommands, generate::GenerateArgs, machines::MachineCommands,
+    measure::MeasureArgs, posts::PostCommands, reach::ReachArgs, tools::ToolCommands,
+};
 use crate::{
     commands::{
-        bundle_reload_tools::{
-            run_bundle_pack, run_bundle_unpack, run_import_fusion, run_reload_step,
-        },
+        advisor::{run_advisor_check, run_advisor_fix},
+        bundle_reload_tools::{run_bundle_pack, run_bundle_unpack, run_reload_step},
+        generate::run_generate,
         generate_sample::{GenerateSampleArgs, run_generate_sample_step},
         import_2d::{Import2dArgs, run_import_2d},
         import_mesh::{ImportMeshArgs, run_import_mesh},
         inspect::{InspectArgs, run_inspect},
         machines::{
-            run_machines_clone, run_machines_export, run_machines_import, run_machines_inspect,
-            run_machines_list,
+            run_machines_clone, run_machines_delete, run_machines_edit, run_machines_export,
+            run_machines_import, run_machines_inspect, run_machines_list,
+        },
+        measure::run_measure,
+        posts::{
+            run_list_posts_alias, run_posts_clone, run_posts_delete, run_posts_edit,
+            run_posts_export, run_posts_import, run_posts_inspect, run_posts_list,
+        },
+        reach::run_reach,
+        tools::{
+            run_tools_calc, run_tools_import_fusion, run_tools_match_preset, run_tools_materials,
         },
         transform_model::{TransformModelArgs, run_transform_model},
         validate_sim_build::{
@@ -35,7 +48,7 @@ use crate::{
 #[command(
     name = "chipcutter",
     version,
-    about = "ChipCutter headless CAM CLI (STEP inspection, validation, simulation, G-code build, & tool import)"
+    about = "ChipCutter headless CAM CLI (STEP inspection, measurement, reach, advisor, generation, validation, simulation, G-code build, & profile libraries)"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -76,6 +89,9 @@ pub struct ReloadStepArgs {
     /// Exit 0 even if one or more deleted/ambiguous features require manual re-pick.
     #[arg(long)]
     pub allow_needs_repick: bool,
+    /// Emit structured JSON reload & re-binding report to stdout.
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -87,10 +103,40 @@ pub struct WorkholdingListArgs {
     pub setup: Option<String>,
 }
 
+#[derive(Debug, Args)]
+pub struct BundlePackArgs {
+    /// Input `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Destination `.chipz` bundle file.
+    #[arg(short, long)]
+    pub output: PathBuf,
+    /// Explicitly allow packing asset files located outside the project directory or with non-standard extensions.
+    #[arg(long)]
+    pub allow_external_assets: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct BundleUnpackArgs {
+    /// Input `.chipz` bundle file.
+    pub archive: PathBuf,
+    /// Destination directory to extract `project.chip.toml`, `models/`, and `posts/`.
+    #[arg(short, long)]
+    pub output_dir: PathBuf,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum Commands {
     /// Inspect a 3D STEP (`.step`/`.stp`), Triangle Mesh (`.stl`/`.obj`/`.3mf`), or 2D Vector (`.dxf`/`.svg`) file.
     Inspect(Box<InspectArgs>),
+    /// Exact `f64` B-Rep and Setup WCS geometric measurement (`--bore`, `--bores`, `--faces`, `--entities`).
+    Measure(Box<MeasureArgs>),
+    /// Analyze minimum internal corner radii, blocked slots/holes, and flute/stickout reach against a cutter.
+    Reach(Box<ReachArgs>),
+    /// Cutting-physics machinability advisor (`check`, `fix`).
+    Advisor {
+        #[command(subcommand)]
+        action: Box<AdvisorCommands>,
+    },
     /// Import a 3D triangle mesh (`.stl`, `.obj`, or `.3mf`) into a new `schema_version = 3` `.chip.toml` project.
     #[command(name = "import-mesh")]
     ImportMesh(Box<ImportMeshArgs>),
@@ -102,6 +148,8 @@ pub enum Commands {
     Import2d(Box<Import2dArgs>),
     /// Write ChipCutter's programmatic machined sample STEP file (and optional `.chip.toml` job) to disk.
     GenerateSampleStep(Box<GenerateSampleArgs>),
+    /// Generate toolpaths in parallel and optionally emit structured CL-data JSON (`--emit-cl`).
+    Generate(Box<GenerateArgs>),
     /// Validate a `.chip.toml` project's STEP hashes, tools, Setups, WCS, selections, Z heights, and machine limits.
     Validate(Box<ValidateArgs>),
     /// Run headless CAM stock removal (Heightmap or Tri-Dexel) & 5-rule crash/gouge + error-volume verification.
@@ -113,31 +161,36 @@ pub enum Commands {
     /// Portable `.chipz` archive utilities (`pack` / `unpack`, `09-persistence-cli.md` §2).
     Bundle {
         #[command(subcommand)]
-        action: BundleCommands,
+        action: Box<BundleCommands>,
     },
-    /// Tool library utilities (`import-fusion`).
+    /// Tool library & cutting calculator utilities (`import-fusion`, `calc`, `match-preset`, `materials`).
     Tools {
         #[command(subcommand)]
-        action: ToolCommands,
+        action: Box<ToolCommands>,
     },
-    /// Machine definition utilities (`list`, `inspect`, `clone`, `export`, `import`).
+    /// Machine definition utilities (`list`, `inspect`, `clone`, `edit`, `delete`, `export`, `import`).
     Machines {
         #[command(subcommand)]
-        action: MachineCommands,
+        action: Box<MachineCommands>,
+    },
+    /// Post-processor profile utilities (`list`, `inspect`, `clone`, `edit`, `delete`, `export`, `import`).
+    Posts {
+        #[command(subcommand)]
+        action: Box<PostCommands>,
     },
     /// 3D workholding fixture & wizard utilities (`list`, `add-vise`, `add-clamp`, `add-spoilboard`, `flip-jig`, `soft-jaws`).
     Workholding {
         #[command(subcommand)]
         action: Box<WorkholdingCommands>,
     },
-    /// List all built-in and discovered custom post-processor profiles.
+    /// List all built-in and discovered custom post-processor profiles (backward-compatible alias for `posts list`).
     ListPosts,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum WorkholdingCommands {
     /// List all configured Setup fixtures, resolved WCS bounding boxes, margins, and triangle counts.
-    List(WorkholdingListArgs),
+    List(Box<WorkholdingListArgs>),
     /// Add a parametric two-jaw machinist vise (with optional step shelves & parallels) to a Setup.
     #[command(name = "add-vise")]
     AddVise(Box<AddViseArgs>),
@@ -158,86 +211,27 @@ pub enum WorkholdingCommands {
 #[derive(Debug, Subcommand)]
 pub enum BundleCommands {
     /// Pack a `.chip.toml` project, its STEP models, and custom `.post.toml` files into a portable `.chipz` archive.
-    Pack {
-        /// Input `.chip.toml` project file.
-        project: PathBuf,
-        /// Destination `.chipz` bundle file.
-        #[arg(short, long)]
-        output: PathBuf,
-        /// Explicitly allow packing asset files located outside the project directory or with non-standard extensions.
-        #[arg(long)]
-        allow_external_assets: bool,
-    },
+    Pack(Box<BundlePackArgs>),
     /// Unpack a `.chipz` bundle archive into a directory on disk.
-    Unpack {
-        /// Input `.chipz` bundle file.
-        archive: PathBuf,
-        /// Destination directory to extract `project.chip.toml`, `models/`, and `posts/`.
-        #[arg(short, long)]
-        output_dir: PathBuf,
-    },
-}
-
-#[derive(Debug, Subcommand)]
-pub enum ToolCommands {
-    /// Convert a Fusion 360 `.json` or `.tools` (ZIP) library into a native `.tools.toml` file.
-    ImportFusion {
-        /// Input Fusion 360 `.json` or `.tools` file.
-        input: PathBuf,
-        /// Output `.tools.toml` destination path.
-        #[arg(short, long)]
-        output: PathBuf,
-        /// Optional custom library name.
-        #[arg(long)]
-        name: Option<String>,
-    },
-}
-
-#[derive(Debug, Subcommand)]
-pub enum MachineCommands {
-    /// List all built-in (read-only) and custom user machine definitions.
-    List,
-    /// Print full specifications and tool library for a machine ID or `.machine.toml` path.
-    Inspect {
-        /// Machine ID (e.g. `generic`, `milo-1.5`, `milo-2.0`, `voron-cascade`, `carvera`, `carvera-air`, `carvera-z1`) or `.machine.toml` path.
-        id: String,
-    },
-    /// Clone any built-in or custom machine (plus its tool set) into user configuration space.
-    Clone {
-        /// Source machine ID or `.machine.toml` path to clone.
-        source: String,
-        /// New custom machine slug ID (e.g. `my-milo`).
-        new_id: String,
-        /// Optional display name for the cloned machine.
-        #[arg(long)]
-        name: Option<String>,
-    },
-    /// Export any machine definition and its full tool set as a shareable `.machine.toml`.
-    Export {
-        /// Machine ID or `.machine.toml` path to export.
-        id: String,
-        /// Output `.machine.toml` destination path.
-        #[arg(short, long)]
-        output: PathBuf,
-    },
-    /// Validate and import a shared `.machine.toml` into user configuration space.
-    Import {
-        /// Input `.machine.toml` file path.
-        input: PathBuf,
-        /// Optional explicit custom machine ID override (auto-disambiguated if omitted).
-        #[arg(long)]
-        id: Option<String>,
-    },
+    Unpack(Box<BundleUnpackArgs>),
 }
 
 /// Dispatches a parsed [`Cli`] command to its concrete handler.
+#[inline(never)]
 pub fn dispatch_cli(cli: Cli) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     match cli.command {
         Commands::Inspect(args) => run_inspect(*args),
+        Commands::Measure(args) => run_measure(*args),
+        Commands::Reach(args) => run_reach(*args),
+        Commands::Advisor { action } => match *action {
+            AdvisorCommands::Check(args) => run_advisor_check(*args),
+            AdvisorCommands::Fix(args) => run_advisor_fix(*args),
+        },
         Commands::ImportMesh(args) => run_import_mesh(*args),
         Commands::TransformModel(args) => run_transform_model(*args),
         Commands::Import2d(args) => run_import_2d(*args),
         Commands::GenerateSampleStep(args) => run_generate_sample_step(*args),
+        Commands::Generate(args) => run_generate(*args),
         Commands::Validate(args) => run_validate(ValidateOptions {
             project: args.project,
             generate: args.generate,
@@ -253,35 +247,37 @@ pub fn dispatch_cli(cli: Cli) -> Result<CliExitCode, Box<dyn std::error::Error>>
             args.step,
             args.output,
             args.allow_needs_repick,
+            args.json,
         ),
-        Commands::Bundle { action } => match action {
-            BundleCommands::Pack {
-                project,
-                output,
-                allow_external_assets,
-            } => run_bundle_pack(project, output, allow_external_assets),
-            BundleCommands::Unpack {
-                archive,
-                output_dir,
-            } => run_bundle_unpack(archive, output_dir),
+        Commands::Bundle { action } => match *action {
+            BundleCommands::Pack(args) => {
+                run_bundle_pack(args.project, args.output, args.allow_external_assets)
+            }
+            BundleCommands::Unpack(args) => run_bundle_unpack(args.archive, args.output_dir),
         },
-        Commands::Tools { action } => match action {
-            ToolCommands::ImportFusion {
-                input,
-                output,
-                name,
-            } => run_import_fusion(input, output, name),
+        Commands::Tools { action } => match *action {
+            ToolCommands::ImportFusion(args) => run_tools_import_fusion(*args),
+            ToolCommands::Calc(args) => run_tools_calc(*args),
+            ToolCommands::MatchPreset(args) => run_tools_match_preset(*args),
+            ToolCommands::Materials(args) => run_tools_materials(*args),
         },
-        Commands::Machines { action } => match action {
-            MachineCommands::List => run_machines_list(),
-            MachineCommands::Inspect { id } => run_machines_inspect(id),
-            MachineCommands::Clone {
-                source,
-                new_id,
-                name,
-            } => run_machines_clone(source, new_id, name),
-            MachineCommands::Export { id, output } => run_machines_export(id, output),
-            MachineCommands::Import { input, id } => run_machines_import(input, id),
+        Commands::Machines { action } => match *action {
+            MachineCommands::List(args) => run_machines_list(*args),
+            MachineCommands::Inspect(args) => run_machines_inspect(*args),
+            MachineCommands::Clone(args) => run_machines_clone(*args),
+            MachineCommands::Edit(args) => run_machines_edit(*args),
+            MachineCommands::Delete(args) => run_machines_delete(*args),
+            MachineCommands::Export(args) => run_machines_export(*args),
+            MachineCommands::Import(args) => run_machines_import(*args),
+        },
+        Commands::Posts { action } => match *action {
+            PostCommands::List(args) => run_posts_list(*args),
+            PostCommands::Inspect(args) => run_posts_inspect(*args),
+            PostCommands::Clone(args) => run_posts_clone(*args),
+            PostCommands::Edit(args) => run_posts_edit(*args),
+            PostCommands::Delete(args) => run_posts_delete(*args),
+            PostCommands::Export(args) => run_posts_export(*args),
+            PostCommands::Import(args) => run_posts_import(*args),
         },
         Commands::Workholding { action } => match *action {
             WorkholdingCommands::List(args) => run_workholding_list(args.project, args.setup),
@@ -291,12 +287,7 @@ pub fn dispatch_cli(cli: Cli) -> Result<CliExitCode, Box<dyn std::error::Error>>
             WorkholdingCommands::FlipJig(args) => run_workholding_flip_jig(*args),
             WorkholdingCommands::SoftJaws(args) => run_workholding_soft_jaws(*args),
         },
-        Commands::ListPosts => {
-            for profile in chip_post::load_available_post_profiles(None) {
-                crate::cli_println!("{}\t{} (.{})", profile.id, profile.name, profile.extension);
-            }
-            Ok(CliExitCode::SUCCESS)
-        }
+        Commands::ListPosts => run_list_posts_alias(),
     }
 }
 

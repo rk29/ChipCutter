@@ -49,6 +49,7 @@ fn parse_vector_units(raw: &str) -> VectorImportUnits {
     }
 }
 
+#[inline(never)]
 pub fn run_import_2d(args: Import2dArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let ext = args
         .input
