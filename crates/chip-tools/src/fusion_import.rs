@@ -1,4 +1,7 @@
-use std::{io::Read as _, path::Path};
+use std::{
+    io::Read as _,
+    path::{Component, Path},
+};
 
 use chip_math::{DisplayUnit, METERS_PER_FOOT, MM_PER_INCH};
 use serde::Deserialize;
@@ -225,12 +228,13 @@ pub fn import_fusion_library_bytes(
         for i in 0..archive.len() {
             let mut file = archive.by_index(i)?;
             let entry_name = file.name()?.into_owned();
-            if file.is_symlink() {
+            if file.is_symlink() || file.enclosed_name().is_none() {
                 return Err(FusionImportError::UnsafeArchiveEntry {
                     entry_path: entry_name,
                 });
             }
-            if entry_name.ends_with(".json") {
+            validate_safe_relative_entry_path(&entry_name)?;
+            if extracted.is_none() && !file.is_dir() && entry_name.ends_with(".json") {
                 if file.size() > MAX_FUSION_JSON_BYTES {
                     return Err(FusionImportError::ArchiveTooLarge {
                         limit_bytes: MAX_FUSION_JSON_BYTES,
@@ -250,7 +254,6 @@ pub fn import_fusion_library_bytes(
                     });
                 }
                 extracted = Some(buf);
-                break;
             }
         }
         extracted.ok_or(FusionImportError::MissingJsonInArchive)?
@@ -749,6 +752,49 @@ pub fn import_fusion_library_bytes(
     })
 }
 
+fn validate_safe_relative_entry_path(raw: &str) -> Result<(), FusionImportError> {
+    let bytes = raw.as_bytes();
+    let has_drive_prefix = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    if raw.contains('\0')
+        || raw.contains('\\')
+        || raw.starts_with('/')
+        || raw.trim().is_empty()
+        || has_drive_prefix
+    {
+        return Err(FusionImportError::UnsafeArchiveEntry {
+            entry_path: raw.to_string(),
+        });
+    }
+    let mut has_normal_component = false;
+    for comp in Path::new(raw).components() {
+        match comp {
+            Component::Normal(seg) => {
+                let s = seg.to_string_lossy();
+                if s.is_empty() || s == "." || s == ".." {
+                    return Err(FusionImportError::UnsafeArchiveEntry {
+                        entry_path: raw.to_string(),
+                    });
+                }
+                has_normal_component = true;
+            }
+            Component::CurDir
+            | Component::ParentDir
+            | Component::RootDir
+            | Component::Prefix(_) => {
+                return Err(FusionImportError::UnsafeArchiveEntry {
+                    entry_path: raw.to_string(),
+                });
+            }
+        }
+    }
+    if !has_normal_component {
+        return Err(FusionImportError::UnsafeArchiveEntry {
+            entry_path: raw.to_string(),
+        });
+    }
+    Ok(())
+}
+
 fn non_empty_opt(s: &str) -> Option<String> {
     let trimmed = s.trim();
     if trimmed.is_empty() {
@@ -783,5 +829,184 @@ fn parse_fusion_coolant(s: Option<&str>) -> Option<CoolantMode> {
         "mist" => Some(CoolantMode::Mist),
         "air" | "air through tool" => Some(CoolantMode::AirBlast),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MINIMAL_FUSION_JSON: &[u8] = br#"{"data":[{"type":"flat end mill","unit":"millimeters","description":"6mm Flat","geometry":{"DC":6.0,"NOF":2}}]}"#;
+
+    fn crc32_ieee(bytes: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &b in bytes {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                if (crc & 1) != 0 {
+                    crc = (crc >> 1) ^ 0xEDB8_8320;
+                } else {
+                    crc >>= 1;
+                }
+            }
+        }
+        !crc
+    }
+
+    fn build_raw_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut central_dir = Vec::new();
+
+        for &(name, data) in entries {
+            let local_offset = out.len() as u32;
+            let name_bytes = name.as_bytes();
+            let crc = crc32_ieee(data);
+            let size = data.len() as u32;
+
+            // Local file header
+            out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&crc.to_le_bytes());
+            out.extend_from_slice(&size.to_le_bytes());
+            out.extend_from_slice(&size.to_le_bytes());
+            out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(name_bytes);
+            out.extend_from_slice(data);
+
+            // Central directory file header
+            central_dir.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+            central_dir.extend_from_slice(&20u16.to_le_bytes());
+            central_dir.extend_from_slice(&20u16.to_le_bytes());
+            central_dir.extend_from_slice(&0u16.to_le_bytes());
+            central_dir.extend_from_slice(&0u16.to_le_bytes());
+            central_dir.extend_from_slice(&0u16.to_le_bytes());
+            central_dir.extend_from_slice(&0u16.to_le_bytes());
+            central_dir.extend_from_slice(&crc.to_le_bytes());
+            central_dir.extend_from_slice(&size.to_le_bytes());
+            central_dir.extend_from_slice(&size.to_le_bytes());
+            central_dir.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+            central_dir.extend_from_slice(&0u16.to_le_bytes());
+            central_dir.extend_from_slice(&0u16.to_le_bytes());
+            central_dir.extend_from_slice(&0u16.to_le_bytes());
+            central_dir.extend_from_slice(&0u16.to_le_bytes());
+            central_dir.extend_from_slice(&0u32.to_le_bytes());
+            central_dir.extend_from_slice(&local_offset.to_le_bytes());
+            central_dir.extend_from_slice(name_bytes);
+        }
+
+        let cd_offset = out.len() as u32;
+        let cd_size = central_dir.len() as u32;
+        let count = entries.len() as u16;
+        out.extend_from_slice(&central_dir);
+
+        // End of central directory record
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn rejects_parent_traversal_entries_in_tools_archive() {
+        for bad_entry in ["../escape/tools.json", "nested/../../tools.json"] {
+            let zip_bytes = build_raw_stored_zip(&[(bad_entry, MINIMAL_FUSION_JSON)]);
+            let res = import_fusion_library_bytes(&zip_bytes, "Traversal");
+            assert!(
+                matches!(
+                    res,
+                    Err(FusionImportError::UnsafeArchiveEntry { ref entry_path }) if entry_path == bad_entry
+                ),
+                "expected UnsafeArchiveEntry for '{bad_entry}', got {res:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_absolute_unix_path_entries_in_tools_archive() {
+        for bad_entry in ["/etc/passwd", "/etc/tools.json"] {
+            let zip_bytes = build_raw_stored_zip(&[(bad_entry, MINIMAL_FUSION_JSON)]);
+            let res = import_fusion_library_bytes(&zip_bytes, "Absolute");
+            assert!(
+                matches!(
+                    res,
+                    Err(FusionImportError::UnsafeArchiveEntry { ref entry_path }) if entry_path == bad_entry
+                ),
+                "expected UnsafeArchiveEntry for '{bad_entry}', got {res:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_windows_drive_prefix_entries_in_tools_archive() {
+        for bad_entry in [r"C:\tools.json", "C:/tools.json", "c:tools.json"] {
+            let zip_bytes = build_raw_stored_zip(&[(bad_entry, MINIMAL_FUSION_JSON)]);
+            let res = import_fusion_library_bytes(&zip_bytes, "DrivePrefix");
+            assert!(
+                matches!(
+                    res,
+                    Err(FusionImportError::UnsafeArchiveEntry { ref entry_path }) if entry_path == bad_entry
+                ),
+                "expected UnsafeArchiveEntry for '{bad_entry}', got {res:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_backslash_traversal_and_nul_entries_in_tools_archive() {
+        for bad_entry in [
+            r"..\tools.json",
+            r"dir\..\tools.json",
+            r"\tools.json",
+            "tools.json\0.txt",
+        ] {
+            let zip_bytes = build_raw_stored_zip(&[(bad_entry, MINIMAL_FUSION_JSON)]);
+            let res = import_fusion_library_bytes(&zip_bytes, "BackslashOrNul");
+            assert!(
+                matches!(
+                    res,
+                    Err(FusionImportError::UnsafeArchiveEntry { ref entry_path }) if entry_path == bad_entry
+                ),
+                "expected UnsafeArchiveEntry for '{bad_entry:?}', got {res:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn validates_all_entries_even_after_valid_json_entry() {
+        let zip_bytes = build_raw_stored_zip(&[
+            ("tools.json", MINIMAL_FUSION_JSON),
+            ("../escape.txt", b"malicious"),
+        ]);
+        let res = import_fusion_library_bytes(&zip_bytes, "TrailingTraversal");
+        assert!(
+            matches!(
+                res,
+                Err(FusionImportError::UnsafeArchiveEntry { ref entry_path }) if entry_path == "../escape.txt"
+            ),
+            "expected UnsafeArchiveEntry for trailing traversal entry, got {res:?}"
+        );
+    }
+
+    #[test]
+    fn accepts_safe_nested_directory_and_json_entries() {
+        let zip_bytes = build_raw_stored_zip(&[
+            ("library/", b""),
+            ("library/tools.json", MINIMAL_FUSION_JSON),
+        ]);
+        let res = import_fusion_library_bytes(&zip_bytes, "SafeNested");
+        assert!(
+            matches!(res, Ok(ref report) if report.imported_tool_count == 1),
+            "safe nested archive should import cleanly, got {res:?}"
+        );
     }
 }
