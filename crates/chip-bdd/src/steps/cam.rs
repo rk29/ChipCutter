@@ -1077,6 +1077,9 @@ fn given_setup_with_rough_and_finish_contour_triangular_tabs(
 ) -> Result<(), StepError> {
     given_setup_with_outer_contour_triangular_tabs(world)?;
     let rough_passes = world.rng.u32_range("tabs_roughing_passes", 1, 2);
+    let rough_stepover = world
+        .rng
+        .f64_step("tabs_roughing_stepover_mm", 1.0, 1.6, 0.2);
     let finish_stepover = world.rng.f64_step("tabs_finish_stepover_mm", 0.2, 0.4, 0.1);
 
     let project = world
@@ -1090,8 +1093,171 @@ fn given_setup_with_rough_and_finish_contour_triangular_tabs(
         .ok_or_else(|| StepError::MissingState("contour operation".to_string()))?;
     if let StrategyParams::Contour2D(p) = op.strategy_mut() {
         p.roughing_passes = rough_passes;
+        p.roughing_stepover = ParamLength::from_mm(rough_stepover);
         p.finish_passes = 1;
         p.finish_stepover = ParamLength::from_mm(finish_stepover);
+    }
+    Ok(())
+}
+
+/// Verifies every configured radial pass (each roughing pass and finishing pass) cutting below
+/// `tab_top_z_wcs` emits `MotionRole::TabRamp` lifts reaching `tab_top_z_wcs` over every holding
+/// tab marker and never slices through a tab center below `tab_top_z_wcs`.
+pub fn verify_all_radial_passes_ramp_over_tabs(
+    tp: &GeneratedToolpath,
+    expected_radial_offsets: &[f64],
+    tab_top_z_wcs: f64,
+) -> Result<(), StepError> {
+    if tp.tab_markers_wcs.is_empty() {
+        return Err(StepError::Assertion(
+            "contour toolpath has zero holding tab markers".to_string(),
+        ));
+    }
+    if expected_radial_offsets.is_empty() {
+        return Err(StepError::Assertion(
+            "expected_radial_offsets must not be empty".to_string(),
+        ));
+    }
+    let max_expected_perp = expected_radial_offsets
+        .iter()
+        .copied()
+        .fold(0.0_f64, f64::max);
+
+    for (idx, tab) in tp.tab_markers_wcs.iter().enumerate() {
+        let tab_xy = DVec2::new(tab.center_wcs.x, tab.center_wcs.y);
+        let tan = tab.tangent_xy.normalize_or_zero();
+
+        for &expected_perp in expected_radial_offsets {
+            // Collect distinct cutting Z levels strictly below `tab_top_z_wcs` on this radial pass.
+            let mut cut_zs: Vec<f64> = Vec::new();
+            for seg in &tp.segments_wcs {
+                let is_cut = matches!(
+                    seg.motion,
+                    SegmentMotion3D::Linear {
+                        role: MotionRole::Cut | MotionRole::FinishCut,
+                        ..
+                    } | SegmentMotion3D::Arc {
+                        role: MotionRole::Cut | MotionRole::FinishCut,
+                        ..
+                    }
+                );
+                if !is_cut {
+                    continue;
+                }
+                let mid = seg.sample_point(0.5);
+                if mid.z >= tab_top_z_wcs - 0.08 {
+                    continue;
+                }
+                let delta = DVec2::new(mid.x, mid.y) - tab_xy;
+                let perp = delta.perp_dot(tan).abs();
+                let seg_dir = DVec2::new(
+                    seg.end_wcs.x - seg.start_wcs.x,
+                    seg.end_wcs.y - seg.start_wcs.y,
+                )
+                .normalize_or_zero();
+                if (perp - expected_perp).abs() <= 0.15
+                    && seg_dir.dot(tan).abs() >= 0.9
+                    && !cut_zs.iter().any(|&z| (z - mid.z).abs() <= 0.05)
+                {
+                    cut_zs.push(mid.z);
+                }
+            }
+
+            if cut_zs.is_empty() {
+                return Err(StepError::Assertion(format!(
+                    "tab #{idx} has no cutting pass below tab_top_z={tab_top_z_wcs:.2} mm at radial offset {expected_perp:.2} mm"
+                )));
+            }
+
+            // Confirm this radial pass reaches `tab_top_z_wcs` at the tab apex via `MotionRole::TabRamp`.
+            let reached_apex = tp.segments_wcs.iter().any(|seg| {
+                let is_ramp = matches!(
+                    seg.motion,
+                    SegmentMotion3D::Linear {
+                        role: MotionRole::TabRamp,
+                        ..
+                    } | SegmentMotion3D::Arc {
+                        role: MotionRole::TabRamp,
+                        ..
+                    }
+                );
+                if !is_ramp {
+                    return false;
+                }
+                let mid = seg.sample_point(0.5);
+                let delta = DVec2::new(mid.x, mid.y) - tab_xy;
+                let along = delta.dot(tan).abs();
+                let perp = delta.perp_dot(tan).abs();
+                let z_peak = seg.start_wcs.z.max(seg.end_wcs.z).max(mid.z);
+                along <= 1.0
+                    && (perp - expected_perp).abs() <= 0.15
+                    && (z_peak - tab_top_z_wcs).abs() <= 0.08
+            });
+            if !reached_apex {
+                return Err(StepError::Assertion(format!(
+                    "tab #{idx} missing TabRamp lift to Z={tab_top_z_wcs:.2} mm at radial offset {expected_perp:.2} mm"
+                )));
+            }
+
+            // Confirm every depth pass below `tab_top_z_wcs` at this radial offset emits a TabRamp lift!
+            let ramp_search_along = 0.5 * tab.width_mm + 12.0;
+            for &z_cut in &cut_zs {
+                let has_level_lift = tp.segments_wcs.iter().any(|seg| {
+                    let is_ramp = matches!(
+                        seg.motion,
+                        SegmentMotion3D::Linear {
+                            role: MotionRole::TabRamp,
+                            ..
+                        } | SegmentMotion3D::Arc {
+                            role: MotionRole::TabRamp,
+                            ..
+                        }
+                    );
+                    if !is_ramp {
+                        return false;
+                    }
+                    let mid = seg.sample_point(0.5);
+                    let delta = DVec2::new(mid.x, mid.y) - tab_xy;
+                    let along = delta.dot(tan).abs();
+                    let perp = delta.perp_dot(tan).abs();
+                    let z_low = seg.start_wcs.z.min(seg.end_wcs.z);
+                    let z_high = seg.start_wcs.z.max(seg.end_wcs.z);
+                    along <= ramp_search_along
+                        && (perp - expected_perp).abs() <= 0.15
+                        && (z_low - z_cut).abs() <= 0.08
+                        && z_high > z_cut + 0.05
+                });
+                if !has_level_lift {
+                    return Err(StepError::Assertion(format!(
+                        "tab #{idx} missing TabRamp lift from pass Z={z_cut:.2} mm at radial offset {expected_perp:.2} mm"
+                    )));
+                }
+            }
+        }
+
+        // Confirm no non-rapid segment slices through the tab center at any radial offset below `tab_top_z_wcs`
+        let center_strip_r = (0.35 * tab.width_mm).min(0.8);
+        for seg in &tp.segments_wcs {
+            if matches!(seg.motion, SegmentMotion3D::Rapid) {
+                continue;
+            }
+            let steps = ((seg.length_mm() / 0.25).ceil() as usize).clamp(2, 32);
+            for k in 0..=steps {
+                let p = seg.sample_point(k as f64 / steps as f64);
+                let delta = DVec2::new(p.x, p.y) - tab_xy;
+                let along = delta.dot(tan).abs();
+                let perp = delta.perp_dot(tan).abs();
+                if along < center_strip_r
+                    && perp <= max_expected_perp + 0.5
+                    && p.z < tab_top_z_wcs - 0.1
+                {
+                    return Err(StepError::Assertion(format!(
+                        "tab #{idx} at ({:.2}, {:.2}) sliced at radial offset {perp:.2} mm with Z={:.3} < tab_top_z={tab_top_z_wcs:.3}",
+                        tab_xy.x, tab_xy.y, p.z
+                    )));
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -1208,7 +1374,14 @@ fn given_setup_with_automatic_tabs_near_perimeter_start(
         p.tabs.width = ParamLength::from_mm(tab_width);
         p.tabs.height = ParamLength::from_mm(tab_height);
     }
+    let mut op_multi = op.clone();
+    op_multi.id = "op_auto_tabs_multi".to_string();
+    op_multi.name = "Outer Profile Auto Tabs (Multi-Depth)".to_string();
+    op_multi.passes.multiple_depths = true;
+    op_multi.passes.max_stepdown = ParamLength::from_mm((tab_height * 0.45).max(0.5));
+
     setup.operations.push(op);
+    setup.operations.push(op_multi);
 
     let resolved = setup
         .resolve_immutable(&doc, DisplayUnit::Millimeter)
@@ -1337,6 +1510,25 @@ pub fn verify_tab_markers_align_with_ramp_centers(
             }
         }
     }
+
+    // Reverse check: every lifted tab ramp apex across all Z passes must correspond to a displayed
+    // holding tab marker (catching stray ramps or multi-depth clamping drift).
+    for (apex_idx, &apex) in ramp_apex_centers.iter().enumerate() {
+        let matched = tp.tab_markers_wcs.iter().any(|marker| {
+            let marker_xy = DVec2::new(marker.center_wcs.x, marker.center_wcs.y);
+            let tan = marker.tangent_xy.normalize_or_zero();
+            let delta = apex - marker_xy;
+            let perp = delta.perp_dot(tan).abs();
+            let along = delta.dot(tan).abs();
+            (perp - tool_radius_mm).abs() <= 1.0 && along <= max_center_offset_mm
+        });
+        if !matched {
+            return Err(StepError::Assertion(format!(
+                "lifted tab ramp apex #{apex_idx} at ({:.2}, {:.2}) does not match any displayed holding tab marker within {max_center_offset_mm:.2} mm",
+                apex.x, apex.y
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -1349,17 +1541,70 @@ fn then_tab_markers_align_with_ramp_centers(world: &mut BddWorld) -> Result<(), 
         .project
         .as_ref()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let tp = active_first_toolpath(world)?;
-    let tool_id = project.setups[world.active_setup_idx].operations[0]
-        .tool_id
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("contour op tool_id".to_string()))?;
-    let tool = project
-        .tool(tool_id)
-        .ok_or_else(|| StepError::MissingState("contour tool".to_string()))?;
-    let tool_r = 0.5 * tool.geometry.cutting_diameter_mm();
+    let setup = project
+        .setups
+        .get(world.active_setup_idx)
+        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
     let tab_top_z = st.part_bottom_z_wcs + st.tab_height_mm;
-    verify_tab_markers_align_with_ramp_centers(&tp, tab_top_z, tool_r, 1.0)
+
+    for (op_idx, op) in setup.operations.iter().enumerate() {
+        let (_, tp) = world
+            .toolpath_cache
+            .get_for_operation(project, world.active_setup_idx, op_idx, world.cad_revision)
+            .ok_or_else(|| {
+                StepError::MissingState(format!("cached toolpath for setup op {op_idx}"))
+            })?;
+        let tool_id = op
+            .tool_id
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState(format!("contour op {op_idx} tool_id")))?;
+        let tool = project
+            .tool(tool_id)
+            .ok_or_else(|| StepError::MissingState(format!("contour op {op_idx} tool")))?;
+        let tool_r = 0.5 * tool.geometry.cutting_diameter_mm();
+
+        if tp.tab_markers_wcs.len() != st.tab_count as usize {
+            return Err(StepError::Assertion(format!(
+                "op '{}' expected {} holding tab markers, got {}",
+                op.name,
+                st.tab_count,
+                tp.tab_markers_wcs.len()
+            )));
+        }
+        verify_tab_markers_align_with_ramp_centers(&tp, tab_top_z, tool_r, 1.0)?;
+
+        // For multi-depth passes, confirm at least 2 distinct Z levels below `tab_top_z` emitted TabRamps.
+        if op.passes.multiple_depths {
+            let mut lifted_depths: Vec<f64> = Vec::new();
+            for seg in &tp.segments_wcs {
+                let is_tab_ramp = matches!(
+                    seg.motion,
+                    SegmentMotion3D::Linear {
+                        role: MotionRole::TabRamp,
+                        ..
+                    } | SegmentMotion3D::Arc {
+                        role: MotionRole::TabRamp,
+                        ..
+                    }
+                );
+                if is_tab_ramp {
+                    let z_low = seg.start_wcs.z.min(seg.end_wcs.z);
+                    if z_low < tab_top_z - 0.08
+                        && !lifted_depths.iter().any(|&z| (z - z_low).abs() <= 0.05)
+                    {
+                        lifted_depths.push(z_low);
+                    }
+                }
+            }
+            if lifted_depths.len() < 2 {
+                return Err(StepError::Assertion(format!(
+                    "multi-depth op '{}' expected >= 2 distinct Z levels below tab_top_z={tab_top_z:.2} mm with TabRamps, got {:?}",
+                    op.name, lifted_depths
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 // ── Scenario 6: 3D Ball-Nose Surface Finishing Gouge Accuracy ────────────────────────────────────

@@ -1,6 +1,6 @@
 //! Stock simulation & metrology BDD steps (shared `When` + Scenarios 5 & 6 `Then` assertions).
 
-use chip_cam::GeneratedToolpath;
+use chip_cam::{GeneratedToolpath, StrategyParams, TabProfileKind};
 use chip_math::DVec2;
 use chip_project::{SetupSimRequest, simulate_project_setup};
 use chip_sim::{
@@ -157,7 +157,8 @@ fn then_uncut_bridge_remains_at_all_tabs(world: &mut BddWorld) -> Result<(), Ste
         .toolpath_cache
         .get_for_operation(project, world.active_setup_idx, 0, world.cad_revision)
         .ok_or_else(|| StepError::MissingState("contour toolpath".to_string()))?;
-    let tool_id = project.setups[world.active_setup_idx].operations[0]
+    let op = &project.setups[world.active_setup_idx].operations[0];
+    let tool_id = op
         .tool_id
         .as_ref()
         .ok_or_else(|| StepError::MissingState("contour tool_id".to_string()))?;
@@ -166,7 +167,41 @@ fn then_uncut_bridge_remains_at_all_tabs(world: &mut BddWorld) -> Result<(), Ste
         .ok_or_else(|| StepError::MissingState("contour tool".to_string()))?;
     let tool_r = 0.5 * tool.geometry.cutting_diameter_mm();
 
-    verify_uncut_tab_bridges_in_stock(sim, &tp, st.part_bottom_z_wcs, st.tab_height_mm, tool_r)
+    verify_uncut_tab_bridges_in_stock(sim, &tp, st.part_bottom_z_wcs, st.tab_height_mm, tool_r)?;
+
+    // For roughing + finishing outer contour operations with triangular holding tabs (S2),
+    // also verify every radial roughing and finishing pass below tab top height emits `TabRamp`
+    // lifts and never slices through any tab center.
+    if let Some(StrategyParams::Contour2D(p)) = &op.strategy
+        && p.tabs.enabled
+        && matches!(p.tabs.profile, TabProfileKind::Triangular { .. })
+        && p.finish_passes > 0
+    {
+        let radial_leave = op.passes.stock_to_leave_radial.value_mm.max(0.0);
+        let finish_count = p.finish_passes as usize;
+        let finish_step = p.finish_stepover.value_mm.max(0.01);
+        let rough_count = p.roughing_passes as usize;
+        let rough_step = p.roughing_stepover.value_mm.max(0.05);
+        let total_finish_stock = (finish_count as f64) * finish_step;
+
+        let mut expected_offsets = Vec::with_capacity(rough_count + finish_count);
+        for r_idx in (0..rough_count).rev() {
+            expected_offsets
+                .push(tool_r + radial_leave + total_finish_stock + (r_idx as f64) * rough_step);
+        }
+        for f_idx in (0..finish_count).rev() {
+            expected_offsets.push(tool_r + radial_leave + (f_idx as f64) * finish_step);
+        }
+
+        let tab_top_z = st.part_bottom_z_wcs + st.tab_height_mm;
+        crate::steps::cam::verify_all_radial_passes_ramp_over_tabs(
+            &tp,
+            &expected_offsets,
+            tab_top_z,
+        )?;
+    }
+
+    Ok(())
 }
 
 /// Verifies `sim.error_report.max_gouge_mm <= configured_gouge_tolerance_mm`.

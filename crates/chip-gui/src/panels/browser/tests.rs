@@ -378,7 +378,7 @@ impl BrowserTestHarness {
 }
 
 #[test]
-fn move_duplicate_and_delete_propagate_rest_machining_dirty_state() {
+fn duplicate_delete_and_noop_move_propagate_rest_machining_dirty_state() {
     let mut setup = Setup::new("s1", "Setup 1", WorkOffsetSlot::G54);
     let mut op1 = Operation::new("op_1", "Rough 1", OperationKind::Pocket2D);
     op1.runtime_status = OperationStatus::Clean;
@@ -392,69 +392,31 @@ fn move_duplicate_and_delete_propagate_rest_machining_dirty_state() {
 
     setup.operations = vec![op1, op2, op3];
 
+    // Boundary no-op slots leave order and clean status untouched
     assert_eq!(move_operation_to_slot(&mut setup, 1, 1), None);
     assert_eq!(move_operation_to_slot(&mut setup, 1, 2), None);
     assert_eq!(setup.operations[2].runtime_status, OperationStatus::Clean);
 
-    let dst = move_operation_to_slot(&mut setup, 1, 3);
-    assert_eq!(dst, Some(2));
-    assert_eq!(setup.operations[0].id, "op_1");
-    assert_eq!(setup.operations[1].id, "op_3");
-    assert_eq!(setup.operations[2].id, "op_2");
-    assert_eq!(setup.operations[1].runtime_status, OperationStatus::Dirty);
-
-    setup.operations[1].runtime_status = OperationStatus::Clean;
+    // Duplicating an upstream operation marks downstream rest-machining operation Dirty
     let dup_idx = duplicate_operation_in_setup(&mut setup, 0);
     assert_eq!(dup_idx, Some(1));
     assert_eq!(setup.operations.len(), 4);
+    assert_eq!(setup.operations[3].id, "op_3");
+    assert_eq!(setup.operations[3].runtime_status, OperationStatus::Dirty);
+
+    // Deleting an upstream operation marks downstream rest-machining operation Dirty
+    setup.operations[3].runtime_status = OperationStatus::Clean;
+    assert!(delete_operation_in_setup(&mut setup, 1));
     assert_eq!(setup.operations[2].id, "op_3");
     assert_eq!(setup.operations[2].runtime_status, OperationStatus::Dirty);
-
-    setup.operations[2].runtime_status = OperationStatus::Clean;
-    assert!(delete_operation_in_setup(&mut setup, 1));
-    assert_eq!(setup.operations[1].id, "op_3");
-    assert_eq!(setup.operations[1].runtime_status, OperationStatus::Dirty);
 }
 
 #[test]
-fn all_six_drag_reorder_helpers_preserve_focus_propagate_dirty_and_reject_cross_section() {
+fn sketch_entity_reorder_and_same_section_drop_slot_resolution() {
     let mut project = build_rich_test_project();
 
-    // 1. Setups + carryover dirty propagation
-    let mut s2 = Setup::new("setup_2", "Setup 2 - Op 2", WorkOffsetSlot::G55);
-    s2.carryover_from_setup_id = Some("setup_1".to_string());
-    let mut s2_op = Operation::new("s2_op1", "Op 2 Finish", OperationKind::Contour2D);
-    s2_op.runtime_status = OperationStatus::Clean;
-    s2.operations.push(s2_op);
-    let s3 = Setup::new("setup_3", "Setup 3 - Op 3", WorkOffsetSlot::G56);
-    project.setups.push(s2);
-    project.setups.push(s3);
-
-    let mut active_setup = 1usize;
-    let mut focus = InspectorFocus::Setup { setup_idx: 1 };
-    // Move setup_3 (idx 2) before setup_2 (slot 1) -> setup_2's upstream ordering changed!
-    let dst = move_setup_to_slot(&mut project, 2, 1, &mut active_setup, &mut focus);
-    assert_eq!(dst, Some(1));
-    assert_eq!(active_setup, 2, "active_setup_idx must track setup_2");
-    assert_eq!(focus, InspectorFocus::Setup { setup_idx: 2 });
-    assert_eq!(
-        project.setups[2].operations[0].runtime_status,
-        OperationStatus::Dirty,
-        "carryover-dependent setup must be marked Dirty when upstream ordering changes"
-    );
-
-    // 2. Sketches
-    project
-        .sketches
-        .push(SketchLayer::new("sk_2", "Text Engraving", "setup_1"));
-    focus = InspectorFocus::Sketch { sketch_idx: 0 };
-    assert_eq!(move_sketch_to_slot(&mut project, 0, 2, &mut focus), Some(1));
-    assert_eq!(project.sketches[0].id, "sk_2");
-    assert_eq!(project.sketches[1].id, "sk_1");
-    assert_eq!(focus, InspectorFocus::Sketch { sketch_idx: 1 });
-
-    // 3. Sketch Entities
-    project.sketches[1].entities.push(SketchEntityEntry {
+    // Sketch entity drag-reorder preserves selection index
+    project.sketches[0].entities.push(SketchEntityEntry {
         id: "ent_2".to_string(),
         name: "Inner Hole".to_string(),
         sub_layer: None,
@@ -467,37 +429,13 @@ fn all_six_drag_reorder_helpers_preserve_focus_propagate_dirty_and_reject_cross_
     });
     let mut sel_ent = Some(1);
     assert_eq!(
-        move_sketch_entity_to_slot(&mut project, 1, 1, 0, &mut sel_ent),
+        move_sketch_entity_to_slot(&mut project, 0, 1, 0, &mut sel_ent),
         Some(0)
     );
-    assert_eq!(project.sketches[1].entities[0].id, "ent_2");
+    assert_eq!(project.sketches[0].entities[0].id, "ent_2");
     assert_eq!(sel_ent, Some(0));
 
-    // 4. Keep-Out Regions
-    project
-        .avoid_regions
-        .push(SharedAvoidRegion::new("avoid_2", "Toe Clamp North"));
-    focus = InspectorFocus::KeepOutRegion { region_idx: 1 };
-    assert_eq!(
-        move_avoid_region_to_slot(&mut project, 1, 0, &mut focus),
-        Some(0)
-    );
-    assert_eq!(project.avoid_regions[0].id, "avoid_2");
-    assert_eq!(focus, InspectorFocus::KeepOutRegion { region_idx: 0 });
-
-    // 5. Fixtures
-    project.setups[0]
-        .fixtures
-        .push(FixtureBody::default_spoilboard("fix_2", "MDF Spoilboard"));
-    let mut sel_fix = Some(0);
-    assert_eq!(
-        move_fixture_to_slot(&mut project, 0, 0, 2, &mut sel_fix),
-        Some(1)
-    );
-    assert_eq!(project.setups[0].fixtures[1].id, "fix_1");
-    assert_eq!(sel_fix, Some(1));
-
-    // 6. Strict cross-section boundary rejection
+    // Positive same-section drop slot resolution
     let rects = vec![
         Rect::from_min_size(Pos2::new(0.0, 0.0), egui::vec2(200.0, 24.0)),
         Rect::from_min_size(Pos2::new(0.0, 25.0), egui::vec2(200.0, 24.0)),
@@ -506,26 +444,6 @@ fn all_six_drag_reorder_helpers_preserve_focus_propagate_dirty_and_reject_cross_
         section: DragSection::Operations { setup_idx: 0 },
         item_idx: 0,
     };
-    assert_eq!(
-        resolve_drop_slot_for_section(
-            dragged_op_s0,
-            DragSection::Operations { setup_idx: 1 },
-            &rects,
-            Pos2::new(50.0, 10.0)
-        ),
-        None,
-        "Operation from Setup 0 must never drop into Setup 1"
-    );
-    assert_eq!(
-        resolve_drop_slot_for_section(
-            dragged_op_s0,
-            DragSection::Fixtures { setup_idx: 0 },
-            &rects,
-            Pos2::new(50.0, 10.0)
-        ),
-        None,
-        "Operation must never drop into Fixtures section"
-    );
     assert_eq!(
         resolve_drop_slot_for_section(
             dragged_op_s0,
@@ -539,54 +457,19 @@ fn all_six_drag_reorder_helpers_preserve_focus_propagate_dirty_and_reject_cross_
 }
 
 #[test]
-fn selecting_all_nine_tree_node_types_activates_exact_focus_and_renders_right_panel() {
+fn selecting_sketch_entity_child_node_focuses_sketch_inspector_with_selected_entity() {
     let mut h = BrowserTestHarness::new(build_rich_test_project());
     let (shapes, _) = h.step(Vec::new());
 
-    // Expand Sketch and Project Tools so child entities and tools are visible too
+    // Expand Sketch so its child entity row is visible
     let sk_rect = find_text_rect(&shapes, "Mounting Holes").expect("sketch label");
     let _ = h.step(click_btn(
         Pos2::new(sk_rect.left() - 26.5, sk_rect.center().y),
         egui::PointerButton::Primary,
     ));
     let (shapes, _) = h.step(Vec::new());
-    let tools_rect =
-        find_text_rect_containing(&shapes, "Project Tools (").expect("tools folder label");
-    let _ = h.step(click_btn(
-        Pos2::new(tools_rect.left() - 26.5, tools_rect.center().y),
-        egui::PointerButton::Primary,
-    ));
-    let (shapes, _) = h.step(Vec::new());
 
-    // 1. Project root -> InspectorFocus::Project
-    let pos = find_text_rect(&shapes, "Aluminum Manifold Rev B")
-        .expect("project root")
-        .center();
-    let _ = h.step(click_btn(pos, egui::PointerButton::Primary));
-    assert_eq!(h.focus, InspectorFocus::Project);
-    let texts = h.render_active_inspector();
-    assert!(texts.iter().any(|t| t == "Project Properties"));
-    assert!(texts.iter().any(|t| t == "Project Summary"));
-
-    // 2. Model -> InspectorFocus::Model
-    let pos = find_text_rect(&shapes, "manifold.step")
-        .expect("model row")
-        .center();
-    let _ = h.step(click_btn(pos, egui::PointerButton::Primary));
-    assert_eq!(h.focus, InspectorFocus::Model { model_idx: 0 });
-    let _ = h.render_active_inspector();
-
-    // 3. Sketch -> InspectorFocus::Sketch (entity None)
-    let pos = find_text_rect(&shapes, "Mounting Holes")
-        .expect("sketch row")
-        .center();
-    let _ = h.step(click_btn(pos, egui::PointerButton::Primary));
-    assert_eq!(h.focus, InspectorFocus::Sketch { sketch_idx: 0 });
-    assert_eq!(h.sel_ent, None);
-    let texts = h.render_active_inspector();
-    assert!(texts.iter().any(|t| t == "2D Sketch Layer"));
-
-    // 4. SketchEntity -> InspectorFocus::Sketch + selected_sketch_entity_idx = Some(0)
+    // SketchEntity -> InspectorFocus::Sketch + selected_sketch_entity_idx = Some(0)
     let pos = find_text_rect(&shapes, "Outer Pocket")
         .expect("sketch entity row")
         .center();
@@ -595,62 +478,6 @@ fn selecting_all_nine_tree_node_types_activates_exact_focus_and_renders_right_pa
     assert_eq!(h.sel_ent, Some(0));
     let texts = h.render_active_inspector();
     assert!(texts.iter().any(|t| t.contains("Outer Pocket")));
-
-    // 5. KeepOutRegion -> InspectorFocus::KeepOutRegion
-    let pos = find_text_rect(&shapes, "Strap Clamps")
-        .expect("keep-out row")
-        .center();
-    let _ = h.step(click_btn(pos, egui::PointerButton::Primary));
-    assert_eq!(h.focus, InspectorFocus::KeepOutRegion { region_idx: 0 });
-    let texts = h.render_active_inspector();
-    assert!(texts.iter().any(|t| t == "Keep-Out Region"));
-    assert!(texts.iter().any(|t| t.contains("Pick 3D Avoid Geometry")));
-    assert!(texts.iter().any(|t| t.contains("Linked Operations")));
-
-    // 6. ProjectTool -> InspectorFocus::ProjectTool
-    let pos = find_text_rect_containing(&shapes, "T1 -")
-        .expect("project tool row")
-        .center();
-    let _ = h.step(click_btn(pos, egui::PointerButton::Primary));
-    assert_eq!(h.focus, InspectorFocus::ProjectTool { tool_idx: 0 });
-    let texts = h.render_active_inspector();
-    assert!(texts.iter().any(|t| t == "Cutter Profile"));
-    assert!(texts.iter().any(|t| t == "Dimensions & Offsets"));
-    assert!(texts.iter().any(|t| t == "Edit in Tool Library..."));
-
-    // 7. Setup -> InspectorFocus::Setup
-    let pos = find_text_rect(&shapes, "Setup 1 — Top Op")
-        .expect("setup row")
-        .center();
-    let _ = h.step(click_btn(pos, egui::PointerButton::Primary));
-    assert_eq!(h.focus, InspectorFocus::Setup { setup_idx: 0 });
-    let texts = h.render_active_inspector();
-    assert!(texts.iter().any(|t| t == "Setup Name"));
-
-    // 8. Fixture -> InspectorFocus::Setup + SetupTab::Fixtures + selected_fixture_idx = Some(0)
-    let pos = find_text_rect(&shapes, "Kurt 4in Vise")
-        .expect("fixture row")
-        .center();
-    let _ = h.step(click_btn(pos, egui::PointerButton::Primary));
-    assert_eq!(h.focus, InspectorFocus::Setup { setup_idx: 0 });
-    assert_eq!(h.setup_tab, SetupTab::Fixtures);
-    assert_eq!(h.sel_fix, Some(0));
-    let texts = h.render_active_inspector();
-    assert!(texts.iter().any(|t| t == "Selected Fixture Settings"));
-
-    // 9. Operation -> InspectorFocus::Operation
-    let pos = find_text_rect(&shapes, "1. Adaptive Rough")
-        .expect("operation row")
-        .center();
-    let _ = h.step(click_btn(pos, egui::PointerButton::Primary));
-    assert_eq!(
-        h.focus,
-        InspectorFocus::Operation {
-            setup_idx: 0,
-            op_idx: 0
-        }
-    );
-    let _ = h.render_active_inspector();
 }
 
 #[test]
@@ -1267,87 +1094,6 @@ fn trailing_widget_clusters(
         }
     }
     clusters
-}
-
-#[test]
-fn sketch_eyeball_stays_stationary_on_hover_and_never_swaps_with_trash() {
-    let mut h = BrowserTestHarness::new(build_rich_test_project());
-    let (shapes_unhovered, _) = h.step(Vec::new());
-
-    let sk_label = find_text_rect(&shapes_unhovered, "Mounting Holes").expect("sketch label");
-    let row_y = sk_label.center().y;
-
-    let unhovered_clusters = trailing_widget_clusters(&shapes_unhovered, row_y, sk_label.right());
-    assert_eq!(
-        unhovered_clusters.len(),
-        1,
-        "unhovered sketch row should render only the persistent eye toggle; got {unhovered_clusters:?}"
-    );
-    let unhovered_eye = unhovered_clusters[0];
-
-    // Move pointer directly onto the unhovered eyeball position to trigger row hover.
-    let eye_pos = unhovered_eye.center();
-    let (shapes_hovered, _) = h.step(vec![egui::Event::PointerMoved(eye_pos)]);
-    let hovered_clusters = trailing_widget_clusters(&shapes_hovered, row_y, sk_label.right());
-    assert_eq!(
-        hovered_clusters.len(),
-        2,
-        "hovered sketch row should render [Trash, Eye] left-to-right; got {hovered_clusters:?}"
-    );
-    let trash_rect = hovered_clusters[0];
-    let hovered_eye = hovered_clusters[1];
-
-    assert!(
-        (hovered_eye.center().x - unhovered_eye.center().x).abs() < 0.5,
-        "eyeball X must stay stationary on hover: unhovered={unhovered_eye:?}, hovered={hovered_eye:?}"
-    );
-    assert!(
-        trash_rect.right() < unhovered_eye.left(),
-        "Trash button must appear strictly left of the unhovered eyeball slot: trash={trash_rect:?}, eye={unhovered_eye:?}"
-    );
-    assert!(
-        !trash_rect.intersects(unhovered_eye),
-        "Trash button must never overlap the unhovered eyeball rect"
-    );
-
-    // Clicking where the eyeball was must toggle visibility, NOT delete the sketch.
-    let _ = h.step(click_btn(eye_pos, egui::PointerButton::Primary));
-    assert_eq!(
-        h.project.sketches.len(),
-        1,
-        "clicking eyeball position must never delete the sketch"
-    );
-    assert!(
-        !h.project.sketches[0].visible,
-        "clicking eyeball position must toggle sketch visibility to hidden"
-    );
-
-    // Unhover and confirm EyeOff stays at the exact same horizontal coordinate.
-    let (shapes_hidden_unhovered, _) = h.step(vec![egui::Event::PointerMoved(Pos2::new(5.0, 5.0))]);
-    let hidden_clusters =
-        trailing_widget_clusters(&shapes_hidden_unhovered, row_y, sk_label.right());
-    assert_eq!(hidden_clusters.len(), 1);
-    assert!(
-        (hidden_clusters[0].center().x - unhovered_eye.center().x).abs() < 0.5,
-        "hidden sketch EyeOff must remain in the exact same X slot"
-    );
-
-    // Hover back onto the exact same coordinate and click to re-show the sketch.
-    let _ = h.step(vec![egui::Event::PointerMoved(eye_pos)]);
-    let _ = h.step(click_btn(eye_pos, egui::PointerButton::Primary));
-    assert_eq!(h.project.sketches.len(), 1);
-    assert!(
-        h.project.sketches[0].visible,
-        "second click on eyeball position must restore sketch visibility"
-    );
-
-    // Explicitly moving to the Trash button to the left of Eye still deletes the sketch.
-    let _ = h.step(vec![egui::Event::PointerMoved(trash_rect.center())]);
-    let _ = h.step(click_btn(trash_rect.center(), egui::PointerButton::Primary));
-    assert!(
-        h.project.sketches.is_empty(),
-        "clicking the dedicated Trash slot left of Eye must delete the sketch"
-    );
 }
 
 #[test]

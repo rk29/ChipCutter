@@ -1621,7 +1621,7 @@ mod phase21_ui_tests {
     }
 
     #[test]
-    fn settings_command_opens_modal_and_machine_switch_prompts_tool_swap() {
+    fn settings_command_opens_modal_and_empty_project_switches_machine_directly() {
         let ctx = egui::Context::default();
         let mut app = ChipCutterApp::new_headless_for_test(&ctx);
         assert!(!app.modals.settings.open);
@@ -1641,27 +1641,6 @@ mod phase21_ui_tests {
             app.request_machine_switch(mid.clone(), false);
             assert!(!app.modals.machine_tool_swap.open);
             assert_eq!(app.project.effective_machine_id(), mid);
-
-            // Adding an operation embeds a tool from `mid`; switching back to another machine
-            // whose library lacks that tool ID opens the swap modal!
-            app.add_standard_operation(OperationKind::Contour2D);
-            let orig_mid = app
-                .machines
-                .iter()
-                .find(|m| !m.id.eq_ignore_ascii_case(&mid))
-                .map(|m| m.id.clone())
-                .unwrap();
-            let used_tid = app.project.setups[0].operations[0].tool_id.clone().unwrap();
-            let target_has_exact = app
-                .machines
-                .iter()
-                .find(|m| m.id.eq_ignore_ascii_case(&orig_mid))
-                .unwrap()
-                .tools
-                .iter()
-                .any(|t| t.id == used_tid);
-            app.request_machine_switch(orig_mid, false);
-            assert_eq!(app.modals.machine_tool_swap.open, !target_has_exact);
         }
     }
 

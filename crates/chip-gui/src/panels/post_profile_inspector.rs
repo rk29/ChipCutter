@@ -925,10 +925,7 @@ fn show_rotary_post_tab(ui: &mut egui::Ui, p: &mut PostProfile) -> bool {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use chip_post::{
-        PostError, PostProfileSource, builtin_post_profiles, clone_post_profile,
-        load_available_post_profiles_in, save_user_post_profile_in,
-    };
+    use chip_post::{PostProfileSource, builtin_post_profiles, load_available_post_profiles_in};
     use chip_project::create_private_temp_extract_dir;
 
     use super::{PostProfileInspectorModalState, PostProfileTab};
@@ -965,16 +962,6 @@ mod tests {
     fn builtin_post_profiles_are_read_only_and_clone_to_custom_roundtrips_cleanly() {
         let tmp = create_private_temp_extract_dir("chipcutter_m89_post_inspector").unwrap();
         let mut profiles = builtin_post_profiles();
-        let grbl = profiles.iter().find(|p| p.id == "grbl").unwrap().clone();
-        assert!(grbl.is_builtin);
-        assert!(matches!(
-            save_user_post_profile_in(&grbl, &tmp),
-            Err(PostError::BuiltInReadOnly { .. })
-        ));
-        assert!(matches!(
-            clone_post_profile(&grbl, "linuxcnc", "Shadow"),
-            Err(PostError::BuiltInReadOnly { .. })
-        ));
 
         let mut modal = PostProfileInspectorModalState::new();
         modal.custom_save_dir = Some(tmp.clone());

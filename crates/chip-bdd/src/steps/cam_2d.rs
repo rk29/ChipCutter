@@ -2039,6 +2039,12 @@ pub fn verify_enclosed_pocket_helical_entry(
             "enclosed pocket toolpath contained zero descending helical Ramp arcs".to_string(),
         ));
     }
+    if !tp.warnings.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "enclosed pocket helical entry emitted unexpected warnings: {:?}",
+            tp.warnings
+        )));
+    }
     Ok(())
 }
 

@@ -358,6 +358,24 @@ fn then_delete_control_does_not_overlap_visibility_icon(
     verify_delete_control_no_overlap(unhov, trash)
 }
 
+fn click_primary(pos: Pos2) -> Vec<egui::Event> {
+    vec![
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]
+}
+
 fn then_clicking_toggles_visibility_without_deleting(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
@@ -369,27 +387,13 @@ fn then_clicking_toggles_visibility_without_deleting(
         .browser_hover
         .as_mut()
         .ok_or_else(|| StepError::MissingState("browser_hover".to_string()))?;
-    let eye_pos = bh
+    let unhovered_eye = bh
         .unhovered_eye_rect
-        .ok_or_else(|| StepError::MissingState("unhovered_eye_rect".to_string()))?
-        .center();
+        .ok_or_else(|| StepError::MissingState("unhovered_eye_rect".to_string()))?;
+    let eye_pos = unhovered_eye.center();
 
-    let click_events = vec![
-        egui::Event::PointerMoved(eye_pos),
-        egui::Event::PointerButton {
-            pos: eye_pos,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        },
-        egui::Event::PointerButton {
-            pos: eye_pos,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        },
-    ];
-    let _ = step_browser_frame(bh, project, &world.toolpath_cache, click_events);
+    // 1. First click at the unhovered visibility icon position toggles visibility without deleting.
+    let _ = step_browser_frame(bh, project, &world.toolpath_cache, click_primary(eye_pos));
 
     if project.sketches.len() != bh.initial_sketch_count {
         return Err(StepError::Assertion(format!(
@@ -398,14 +402,139 @@ fn then_clicking_toggles_visibility_without_deleting(
             project.sketches.len()
         )));
     }
-    let cur_vis = project
+    let after_first_vis = project
         .sketches
         .get(bh.sketch_idx)
         .map(|s| s.visible)
         .ok_or_else(|| StepError::Assertion("target sketch missing after click".to_string()))?;
-    if cur_vis == bh.initial_visible {
+    if after_first_vis == bh.initial_visible {
         return Err(StepError::Assertion(format!(
-            "clicking visibility icon did not toggle visibility (remained {cur_vis})"
+            "clicking visibility icon did not toggle visibility (remained {after_first_vis})"
+        )));
+    }
+
+    // 2. Unhover and confirm the toggled icon (Eye / EyeOff) stays at the exact same X coordinate.
+    let shapes_toggled_unhovered = step_browser_frame(
+        bh,
+        project,
+        &world.toolpath_cache,
+        vec![egui::Event::PointerMoved(Pos2::new(5.0, 5.0))],
+    );
+    let sk_label = find_text_rect(&shapes_toggled_unhovered, &bh.sketch_name).ok_or_else(|| {
+        StepError::Assertion(format!(
+            "sketch label '{}' missing after toggling visibility",
+            bh.sketch_name
+        ))
+    })?;
+    let row_y = sk_label.center().y;
+    let toggled_unhovered_clusters =
+        trailing_widget_clusters(&shapes_toggled_unhovered, row_y, sk_label.right());
+    if toggled_unhovered_clusters.len() != 1 {
+        return Err(StepError::Assertion(format!(
+            "expected 1 unhovered trailing icon after visibility toggle, got {}: {toggled_unhovered_clusters:?}",
+            toggled_unhovered_clusters.len()
+        )));
+    }
+    verify_visibility_icon_stationary(unhovered_eye, toggled_unhovered_clusters[0])?;
+
+    // 3. Re-hover onto the exact same coordinate and confirm both icons stay stationary & non-overlapping.
+    let shapes_rehovered = step_browser_frame(
+        bh,
+        project,
+        &world.toolpath_cache,
+        vec![egui::Event::PointerMoved(eye_pos)],
+    );
+    let rehovered_clusters = trailing_widget_clusters(&shapes_rehovered, row_y, sk_label.right());
+    if rehovered_clusters.len() != 2 {
+        return Err(StepError::Assertion(format!(
+            "expected 2 re-hovered trailing icons [Delete, Eye/EyeOff], got {}: {rehovered_clusters:?}",
+            rehovered_clusters.len()
+        )));
+    }
+    verify_visibility_icon_stationary(unhovered_eye, rehovered_clusters[1])?;
+    verify_delete_control_no_overlap(unhovered_eye, rehovered_clusters[0])?;
+
+    // 4. Second click at the exact same coordinate toggles visibility back cleanly without deleting.
+    let _ = step_browser_frame(bh, project, &world.toolpath_cache, click_primary(eye_pos));
+    if project.sketches.len() != bh.initial_sketch_count {
+        return Err(StepError::Assertion(format!(
+            "second click on visibility icon deleted a sketch (count {} -> {})",
+            bh.initial_sketch_count,
+            project.sketches.len()
+        )));
+    }
+    let after_second_vis = project
+        .sketches
+        .get(bh.sketch_idx)
+        .map(|s| s.visible)
+        .ok_or_else(|| {
+            StepError::Assertion("target sketch missing after second click".to_string())
+        })?;
+    if after_second_vis != bh.initial_visible {
+        return Err(StepError::Assertion(format!(
+            "second click on visibility icon did not restore visibility to {} (got {after_second_vis})",
+            bh.initial_visible
+        )));
+    }
+
+    // 5. Unhover once more so BOTH Eye and EyeOff unhovered stationarity are guaranteed regardless
+    // of `initial_visible`, then re-hover and verify clicking the dedicated Delete slot left of
+    // the visibility icon deletes the sketch.
+    let shapes_restored_unhovered = step_browser_frame(
+        bh,
+        project,
+        &world.toolpath_cache,
+        vec![egui::Event::PointerMoved(Pos2::new(5.0, 5.0))],
+    );
+    let restored_clusters =
+        trailing_widget_clusters(&shapes_restored_unhovered, row_y, sk_label.right());
+    if restored_clusters.len() != 1 {
+        return Err(StepError::Assertion(format!(
+            "expected 1 unhovered trailing icon after second toggle, got {}: {restored_clusters:?}",
+            restored_clusters.len()
+        )));
+    }
+    verify_visibility_icon_stationary(unhovered_eye, restored_clusters[0])?;
+
+    let shapes_before_delete = step_browser_frame(
+        bh,
+        project,
+        &world.toolpath_cache,
+        vec![egui::Event::PointerMoved(eye_pos)],
+    );
+    let delete_clusters = trailing_widget_clusters(&shapes_before_delete, row_y, sk_label.right());
+    if delete_clusters.len() != 2 {
+        return Err(StepError::Assertion(format!(
+            "expected 2 hovered trailing icons before explicit delete, got {}: {delete_clusters:?}",
+            delete_clusters.len()
+        )));
+    }
+    let trash_rect = delete_clusters[0];
+    verify_delete_control_no_overlap(unhovered_eye, trash_rect)?;
+
+    let _ = step_browser_frame(
+        bh,
+        project,
+        &world.toolpath_cache,
+        vec![egui::Event::PointerMoved(trash_rect.center())],
+    );
+    let _ = step_browser_frame(
+        bh,
+        project,
+        &world.toolpath_cache,
+        click_primary(trash_rect.center()),
+    );
+    if project.sketches.len() != bh.initial_sketch_count - 1 {
+        return Err(StepError::Assertion(format!(
+            "clicking dedicated hover Delete slot left of visibility icon did not delete sketch (count {} -> {})",
+            bh.initial_sketch_count,
+            project.sketches.len()
+        )));
+    }
+    if project.sketches.iter().any(|s| s.name == bh.sketch_name) {
+        return Err(StepError::Assertion(format!(
+            "target sketch '{}' still exists after clicking dedicated hover Delete slot",
+            bh.sketch_name
         )));
     }
     Ok(())
