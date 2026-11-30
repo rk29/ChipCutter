@@ -503,8 +503,9 @@ impl ChipCutterApp {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn new_headless_for_test(egui_ctx: &egui::Context) -> Self {
+    /// Creates a headless [`ChipCutterApp`] instance without an OS window or presentation surface,
+    /// suitable for automated UI/viewport verification.
+    pub fn new_headless(egui_ctx: &egui::Context) -> Self {
         let prefs = UserPreferences::default();
         let active_theme = prefs.theme;
         let (job_tx, job_rx) = crossbeam_channel::unbounded();
@@ -574,6 +575,87 @@ impl ChipCutterApp {
             logs: Vec::new(),
             self_test: None,
         }
+    }
+
+    /// Loads a project, CAD document, and toolpath cache into a headless [`ChipCutterApp`].
+    pub fn install_headless_scene(
+        &mut self,
+        project: ProjectDocument,
+        cad_doc: Arc<CadDocument>,
+        cad_revision: u64,
+        cache: ToolpathCache,
+        active_setup_idx: usize,
+    ) {
+        self.assets.next_revision = cad_revision.saturating_add(1);
+        let picker = CadPicker::build(&cad_doc);
+        let topo = TopologyGraph::build(&cad_doc);
+        self.camera.fit_aabb(&cad_doc.aabb_mm);
+        self.assets.model = Some(LoadedModelState {
+            raw_doc: Arc::clone(&cad_doc),
+            applied_transform: chip_cad::ModelTransform::IDENTITY,
+            applied_unit_override: None,
+            doc: cad_doc,
+            picker,
+            topo,
+            raw_step_bytes: Vec::new(),
+            source_path: None,
+            revision: cad_revision,
+        });
+        self.project = project;
+        self.toolpath_cache = cache;
+        self.selection.active_setup_idx =
+            active_setup_idx.min(self.project.setups.len().saturating_sub(1));
+        self.selection.inspector_focus = InspectorFocus::Setup {
+            setup_idx: self.selection.active_setup_idx,
+        };
+        self.workers.cached_frame_geo = None;
+    }
+
+    /// Installs a completed simulation result and optional GPU compute context for headless
+    /// viewport rendering.
+    #[cfg(feature = "gpu-compute")]
+    pub fn install_headless_simulation(
+        &mut self,
+        setup_idx: usize,
+        sim_result: Arc<chip_sim::SetupSimulationResult>,
+        gpu_ctx: Option<Arc<chip_sim::GpuSimContext>>,
+    ) {
+        self.sim_panel.set_gpu_context(gpu_ctx);
+        self.sim_panel
+            .install_headless_result(setup_idx, sim_result);
+        // Resolve the initial stock mesh/GPU handle synchronously once so steady-state navigation
+        // frames exercise the exact cached GPU/CPU viewport path without background worker delay.
+        let _ = self
+            .sim_panel
+            .resolve_viewport_visuals_sync(&self.project, setup_idx);
+    }
+
+    /// Mutable access to the 3D viewport camera for programmatic navigation tests.
+    pub fn camera_mut(&mut self) -> &mut CadCamera {
+        &mut self.camera
+    }
+
+    /// Read-only access to the current synchronized [`HighlightState`].
+    pub fn highlight(&self) -> &HighlightState {
+        &self.highlight
+    }
+
+    /// Returns the active primary CAD document and its revision counter.
+    pub fn effective_cad_doc_and_rev(&self) -> Option<(&CadDocument, u64)> {
+        self.assets
+            .model
+            .as_ref()
+            .map(|m| (m.doc.as_ref(), m.revision))
+    }
+
+    /// Returns the project's active display unit.
+    pub fn display_unit(&self) -> chip_math::DisplayUnit {
+        self.project.display_units
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_headless_for_test(egui_ctx: &egui::Context) -> Self {
+        Self::new_headless(egui_ctx)
     }
 
     pub(crate) fn record_recent_file(&mut self, path: &Path) {

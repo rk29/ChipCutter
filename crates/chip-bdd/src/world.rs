@@ -1,0 +1,187 @@
+//! Typed scenario execution world (`BddWorld`) holding `GenCtx`, core ChipCutter documents,
+//! and domain-specific scenario state slots.
+
+use chip_cad::{CadDocument, FaceId};
+use chip_cam::ResolvedFixtureSolid;
+use chip_math::{ArcPolyline2D, DVec2};
+use chip_post::PostOutputFile;
+use chip_project::{ProjectDocument, ToolpathCache};
+use chip_sim::SetupSimulationResult;
+
+use crate::gen_ctx::GenCtx;
+
+/// Scenario 1 state: parametric STEP solid with generated through-holes and counterbores.
+#[derive(Debug, Clone)]
+pub struct StepIntegrityState {
+    pub step_text: String,
+    pub length_x_mm: f64,
+    pub width_y_mm: f64,
+    pub height_z_mm: f64,
+    pub z_base_mm: f64,
+    /// `(cx, cy, radius_mm)` of each generated through-hole.
+    pub through_holes: Vec<(f64, f64, f64)>,
+    /// `(cx, cy, cb_radius_mm, pilot_radius_mm, cb_depth_mm)` of each generated counterbore.
+    pub counterbores: Vec<(f64, f64, f64, f64, f64)>,
+}
+
+/// Scenario 2 state: Rev 1 & Rev 2 STEP solids for associative bore rebinding.
+#[derive(Debug, Clone)]
+pub struct ReloadRebindState {
+    pub plate_length_x_mm: f64,
+    pub plate_width_y_mm: f64,
+    pub plate_height_z_mm: f64,
+    pub target_bore_old_xy: DVec2,
+    pub target_bore_new_xy: DVec2,
+    pub target_bore_radius_mm: f64,
+    pub other_holes_xyr: Vec<(f64, f64, f64)>,
+    pub op_id: String,
+    pub initial_bound_face: FaceId,
+    pub reload_report: Option<chip_project::CadReloadReport>,
+}
+
+/// Scenario 3 state: two-sided part & carryover setup parameters.
+#[derive(Debug, Clone)]
+pub struct TwoSidedCarryoverState {
+    pub part_size_xyz_mm: [f64; 3],
+    pub top_extra_stock_mm: f64,
+    pub bottom_extra_stock_mm: f64,
+    pub setup1_id: String,
+    pub setup2_id: String,
+}
+
+/// Scenario 4 state: pocketed part + overlapping fixture + 2D Adaptive clearance margin.
+#[derive(Debug, Clone)]
+pub struct AdaptiveFixtureState {
+    pub fixture_id: String,
+    pub clearance_margin_mm: f64,
+    pub resolved_fixtures: Vec<ResolvedFixtureSolid>,
+    pub expected_fixture_clearance_z_wcs: f64,
+    pub tool_radius_mm: f64,
+}
+
+/// Scenario 5 state: outer contour with generated triangular holding tabs.
+#[derive(Debug, Clone)]
+pub struct HoldingTabsState {
+    pub part_height_mm: f64,
+    pub tab_count: u32,
+    pub tab_width_mm: f64,
+    pub tab_height_mm: f64,
+    pub ramp_angle_deg: f64,
+    pub part_bottom_z_wcs: f64,
+    pub outer_contour_wcs: ArcPolyline2D,
+}
+
+/// Scenario 6 state: curved 3D surface finishing with ball-nose cutter and gouge tolerance.
+#[derive(Debug, Clone)]
+pub struct Finishing3dState {
+    pub ball_diameter_mm: f64,
+    pub gouge_tolerance_mm: f64,
+}
+
+/// Scenario 7 state: V-Carve acute interior corner contour & V-bit geometry.
+#[derive(Debug, Clone)]
+pub struct VCarveState {
+    pub stock_thickness_mm: f64,
+    pub vbit_angle_deg: f64,
+    pub vbit_tip_diameter_mm: f64,
+    pub vbit_outer_diameter_mm: f64,
+    pub top_z_wcs: f64,
+    pub contour_wcs: ArcPolyline2D,
+    /// Vertices of the closed contour that form acute interior corners (`< 90°`).
+    pub acute_corners_xy: Vec<DVec2>,
+}
+
+/// Scenario 8 state: ATC-capable machine & multi-tool setup expectations.
+#[derive(Debug, Clone)]
+pub struct AtcPostState {
+    pub machine_id: String,
+    pub post_profile_id: String,
+    pub expected_tool_sequence: Vec<u32>,
+}
+
+/// Scenario 9 state: headless egui Project Browser sketch hover safety capture.
+pub struct BrowserHoverState {
+    pub ctx: egui::Context,
+    pub time: f64,
+    pub sketch_idx: usize,
+    pub sketch_name: String,
+    pub unhovered_eye_rect: Option<egui::Rect>,
+    pub hovered_eye_rect: Option<egui::Rect>,
+    pub hovered_trash_rect: Option<egui::Rect>,
+    pub initial_sketch_count: usize,
+    pub initial_visible: bool,
+    pub history: chip_project::UndoHistory,
+    pub global_tools: chip_tools::ToolLibrary,
+    pub active_setup_idx: usize,
+    pub focus: chip_gui::panels::InspectorFocus,
+    pub setup_tab: chip_gui::panels::SetupTab,
+    pub op_tab: chip_gui::panels::OperationTab,
+    pub pick_mode: chip_gui::panels::ViewportPickMode,
+    pub hidden_op_ids: std::collections::HashSet<String>,
+    pub editing_shared_avoid_id: Option<String>,
+    pub selected_sketch_entity_idx: Option<usize>,
+    pub selected_fixture_idx: Option<usize>,
+}
+
+/// Scenario 10 state: real viewport navigation responsiveness telemetry.
+#[derive(Debug, Clone)]
+pub struct ViewportPerfState {
+    pub adapter_name: String,
+    pub is_hardware_gpu: bool,
+    pub frame_count: usize,
+    pub mean_frame_ms: f64,
+    pub p95_frame_ms: f64,
+    pub max_frame_ms: f64,
+    pub mean_cpu_prep_ms: f64,
+    pub max_cpu_prep_ms: f64,
+}
+
+/// Mutable state passed through every step of a BDD scenario execution.
+pub struct BddWorld {
+    pub rng: GenCtx,
+    pub project: Option<ProjectDocument>,
+    pub cad_doc: Option<CadDocument>,
+    pub cad_revision: u64,
+    pub toolpath_cache: ToolpathCache,
+    pub active_setup_idx: usize,
+    pub sim_results: Vec<SetupSimulationResult>,
+    pub posted_files: Vec<PostOutputFile>,
+
+    pub step_integrity: Option<StepIntegrityState>,
+    pub reload_rebind: Option<ReloadRebindState>,
+    pub two_sided: Option<TwoSidedCarryoverState>,
+    pub adaptive_fixture: Option<AdaptiveFixtureState>,
+    pub holding_tabs: Option<HoldingTabsState>,
+    pub finishing_3d: Option<Finishing3dState>,
+    pub vcarve: Option<VCarveState>,
+    pub atc_post: Option<AtcPostState>,
+    pub browser_hover: Option<BrowserHoverState>,
+    pub viewport_perf: Option<ViewportPerfState>,
+}
+
+impl BddWorld {
+    /// Creates an empty world initialized with `rng`.
+    #[must_use]
+    pub fn new(rng: GenCtx) -> Self {
+        Self {
+            rng,
+            project: None,
+            cad_doc: None,
+            cad_revision: 1,
+            toolpath_cache: ToolpathCache::new(64),
+            active_setup_idx: 0,
+            sim_results: Vec::new(),
+            posted_files: Vec::new(),
+            step_integrity: None,
+            reload_rebind: None,
+            two_sided: None,
+            adaptive_fixture: None,
+            holding_tabs: None,
+            finishing_3d: None,
+            vcarve: None,
+            atc_post: None,
+            browser_hover: None,
+            viewport_perf: None,
+        }
+    }
+}

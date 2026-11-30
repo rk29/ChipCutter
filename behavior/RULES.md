@@ -1,0 +1,60 @@
+# Rules for Defining Testable Behaviors
+
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14 [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174) when, and only when, they appear in all capitals, as shown here.
+
+These rules govern how BDD scenarios in `behavior/` are written so that every scenario stays focused on real system behavior, remains resilient to incidental changes, and translates cleanly into a maintainable automated test suite.
+
+## Rule 1: Setup Values MUST Be Behaviorally Significant
+
+Any specific value mentioned in the setup (`Given` / `When`) of a scenario **MUST** be significant to the behavior of the code — meaning changing that value would exercise a different branch, mode, boundary condition, or behavioral outcome.
+
+- Scenarios **SHOULD** specify values that define a behavioral contract or regime (for example: a `180°` flip for two-sided machining, `zero` stock-to-leave for a finishing pass, a `ball-nose` or `V-bit` cutter type, an `ATC`-capable machine profile, or a `hidden` operation row).
+- Scenarios **MUST NOT** hardcode arbitrary dimensions, counts, IDs, or names (for example: `5.0 mm` thickness, `102 × 102 × 6.0 mm` stock, `3.175 mm` tool diameter, `4` tabs, `2.0 mm` shift, `"G55"`, or `"Makera Carvera Air"`) when any valid value in the same equivalence class would behave the same way.
+- Arbitrary values needed to execute a scenario **MUST** be generated at test time within valid domain constraints (e.g., stock thicker than the part, cutter smaller than the pocket, shift within rebinding range), and `Then` assertions **MUST** verify outcomes against those generated values.
+
+## Rule 2: Unrelated Behaviors MUST Be Tested Independently
+
+Each scenario **MUST** verify one cohesive behavior, and every setup or action step **MUST** be a required precondition for exercising that behavior.
+
+- Scenarios **MUST NOT** bundle unrelated assertions into a single scenario (for example: combining STEP import geometry integrity with viewport picking, combining 3D gouge metrology with CPU/GPU backend parity, combining sketch hover safety with operation hover safety, or combining ATC tool-change posting with travel-limit validation and determinism).
+- If a step, feature, operation, fixture, or state transition is not required as a precondition to test the target behavior, it **MUST NOT** be included in the scenario and **SHOULD** instead be covered in its own independent scenario.
+
+## Rule 3: Complete Coverage of User-Observable Behaviors and Input Combinations
+
+*(Applied when building the full scenario suite to define completeness — OPTIONAL for the initial 10-scenario sample.)*
+
+Every user-observable behavior **MUST** be covered by at least one scenario:
+
+- If a user can perform a task in ChipCutter, that task **MUST** be covered in at least one scenario.
+- If the outcome of a task depends on input from the user, every input class or combination of inputs that changes the behavior of the code (branches, modes, boundary conditions, validation or error states) **MUST** be covered.
+- Together, Rule 1 (equivalence classes instead of arbitrary literals), Rule 2 (independent single-behavior scenarios), and Rule 3 (complete coverage of every behavior-changing combination) define the scope of a complete scenario suite without redundant permutations.
+
+## Rule 4: Steps SHOULD Be Reusable via a Shared Step Library
+
+Steps in a scenario **SHOULD** be written to be reusable across scenarios wherever possible rather than bespoke to a single scenario.
+
+- Scenarios **SHOULD** prefer a consistent, canonical phrasing for recurring setup, action, and verification steps (for example, `When I generate toolpaths for the setup`, `And I run stock simulation for the setup`, `When I post G-code for the setup`) and **SHOULD NOT** fuse distinct reusable actions into one-off compound steps.
+- Test implementations **SHOULD** be built from a shared library of composable step definitions so that:
+  - the step library itself can be independently unit-tested, and
+  - adding new scenarios does not generate large amounts of duplicated test code.
+- Scenario-specific steps **MAY** be introduced only when a behavior genuinely has no matching canonical step in the shared library.
+
+## Rule 5: Scenario Files MUST Only Change When Behavior Changes
+
+Scenario files represent the behavioral contract of the system and **MUST** remain stable across internal refactoring, test-harness updates, and infrastructure changes.
+
+- Existing scenario files **MUST NOT** be modified unless the intended user-observable behavior itself changes.
+- As the project reaches stability, changes to existing behaviors **SHOULD** occur infrequently.
+- Adding new scenarios (or new scenario files) for new behaviors is **RECOMMENDED** and **MAY** occur at any time.
+- Removing scenarios whose behaviors are no longer required **MUST** be done in a controlled fashion on planned version boundaries (rather than silently dropped during routine fixes or refactors).
+- Scenario files **MUST NOT** embed test-runner mechanics, CI environment flags, or implementation-specific names that would force edits when test infrastructure or internal code changes.
+
+## Rule 6: Scenarios MUST Use Defined User Persona Vocabulary
+
+Scenarios **MUST** be written in terms that are directly understandable by the user performing the task, grounded in explicitly defined user personas.
+
+- Every persona a user **MAY** assume **MUST** be defined in its own file under `behavior/personas/` describing that persona's background, goals, domain vocabulary, and technical implementation terms outside their vocabulary. A project **MAY** define as few as one persona.
+- Every `Feature:` header **MUST** reference a defined persona (e.g., `As a CNC Machinist` or `As a Signmaker`).
+- Scenario steps (`Given` / `When` / `Then`) **MUST** use terms meaningful to that persona and **MUST NOT** leak internal software implementation jargon (for example: data structure names, shader or graphics-API names, cache/dirty flags, or internal crate names) unless that term is explicitly part of the persona's defined vocabulary.
+
+

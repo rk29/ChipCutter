@@ -1,0 +1,12 @@
+@cam @contour @tabs
+Feature: Outer Contour Holding Tabs
+  As a CNC Machinist
+  I want outer contour operations to leave holding tabs on the perimeter
+  So that the finished part remains attached to the surrounding stock at final breakthrough
+
+  Scenario: Outer contour profiling preserves triangular holding tabs along the perimeter
+    Given a setup with an outer perimeter contour operation configured with triangular holding tabs shorter than the part height
+    When I generate toolpaths for the setup
+    And I run stock simulation for the setup
+    Then the toolpath ramps over every generated tab location on every pass below the generated tab top height
+    And uncut bridge material remains at every generated tab location connecting the part to the surrounding stock

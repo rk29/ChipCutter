@@ -494,6 +494,30 @@ impl ViewportRenderer {
         self.egui_tex_id.unwrap_or(egui::TextureId::Managed(0))
     }
 
+    /// Renders one frame offscreen onto an existing `(wgpu::Device, wgpu::Queue)` without an
+    /// `egui_wgpu::RenderState` (lazily reusing the offscreen MSAA/resolve targets across frames).
+    pub fn render_offscreen_on_device(
+        &mut self,
+        gpu: (&wgpu::Device, &wgpu::Queue),
+        size_px: [u32; 2],
+        camera: &CadCamera,
+        doc: Option<(&CadDocument, u64)>,
+        highlight: &HighlightState,
+        display_unit: DisplayUnit,
+    ) {
+        let (device, queue) = gpu;
+        let w = size_px[0].clamp(2, 4096);
+        let h = size_px[1].clamp(2, 4096);
+        let needs_recreate = self
+            .targets
+            .as_ref()
+            .is_none_or(|t| t.width != w || t.height != h);
+        if needs_recreate {
+            self.targets = Some(FrameTargets::create(device, w, h));
+        }
+        self.render_internal(device, queue, camera, doc, highlight, display_unit);
+    }
+
     fn render_internal(
         &mut self,
         device: &wgpu::Device,

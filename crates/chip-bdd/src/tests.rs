@@ -1,0 +1,538 @@
+//! Unit tests for `GenCtx`, `StepRegistry`, and negative assertion tests for the step library
+//! (Rule 4 self-testing — zero `.unwrap()` / `.expect()` per workspace lints).
+
+use chip_cad::{CadDocument, CadKernel, MonstertruckKernel};
+use chip_cam::{
+    BoxAnchor27, FixtureBody, FixtureKind, FixtureZRef, MotionRole, Setup, StockConfig,
+    TabMarker3D, ToolpathBuilder, WcsOriginMode, WorkOffsetSlot, resolve_setup_fixtures_parametric,
+};
+use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit, ParamLength};
+use chip_post::PostOutputFile;
+use chip_sim::{
+    MachineKinematicsConfig, SetupSimulationInput, SimComputeBackendChoice, SimEngineKind,
+    SimOperationInput, SimResolution, SimVerificationConfig, run_setup_simulation,
+};
+use chip_tools::{CutterGeometry, default_starter_tool_library};
+use egui::{Pos2, Rect};
+
+use crate::{
+    gen_ctx::{DEFAULT_BASE_SEED, GenCtx},
+    registry::{StepError, StepKind, StepRegistry},
+    steps::{
+        cad::{
+            STEP_STRAY_BOUND_TOL_MM, STEP_Z_BOUND_TOL_MM, build_parametric_plate_step,
+            verify_step_bores_and_no_stray_artifacts, verify_step_vertical_bounds,
+        },
+        cam::{
+            verify_cutting_passes_clear_of_fixtures, verify_rapids_above_fixture_clearance_height,
+            verify_toolpath_ramps_over_tabs,
+        },
+        gui::{
+            verify_delete_control_no_overlap, verify_viewport_responsiveness,
+            verify_visibility_icon_stationary,
+        },
+        post::verify_atc_tool_change_sequences,
+        sim::{verify_max_gouge_within_tolerance, verify_uncut_tab_bridges_in_stock},
+    },
+    world::{BddWorld, StepIntegrityState, ViewportPerfState},
+};
+
+// ── GenCtx unit tests ────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn gen_ctx_is_deterministic_within_bounds_and_records_audit_log() {
+    let mut g1 = GenCtx::for_scenario("cad/test.feature::Demo", DEFAULT_BASE_SEED, 0);
+    let mut g2 = GenCtx::for_scenario("cad/test.feature::Demo", DEFAULT_BASE_SEED, 0);
+    let mut g_diff_iter = GenCtx::for_scenario("cad/test.feature::Demo", DEFAULT_BASE_SEED, 1);
+
+    assert_eq!(g1.seed(), g2.seed());
+    assert_ne!(g1.seed(), g_diff_iter.seed());
+
+    let a1 = g1.f64_range("len_mm", 50.0, 100.0);
+    let a2 = g2.f64_range("len_mm", 50.0, 100.0);
+    let a_iter = g_diff_iter.f64_range("len_mm", 50.0, 100.0);
+    assert_eq!(a1.to_bits(), a2.to_bits());
+    assert!((50.0..=100.0).contains(&a1));
+    assert!((50.0..=100.0).contains(&a_iter));
+
+    let s1 = g1.f64_step("step_mm", 10.0, 20.0, 2.5);
+    assert!((10.0..=20.0).contains(&s1));
+    assert!(((s1 - 10.0) / 2.5 - ((s1 - 10.0) / 2.5).round()).abs() < 1e-9);
+
+    let n1 = g1.usize_range("holes", 2, 5);
+    assert!((2..=5).contains(&n1));
+
+    let u1 = g1.u32_range("tool_num", 1, 12);
+    assert!((1..=12).contains(&u1));
+
+    let picked = g1.pick("angle", &[60.0_f64, 90.0_f64]);
+    assert!(matches!(picked, Some(60.0) | Some(90.0)));
+
+    assert_eq!(g1.recorded_params().len(), 5);
+    let table = g1.format_param_table();
+    assert!(table.contains("len_mm = "));
+    assert!(table.contains("holes = "));
+    assert!(table.contains("angle = "));
+}
+
+// ── StepRegistry unit tests ──────────────────────────────────────────────────────────────────────
+
+fn dummy_handler_a(_w: &mut BddWorld) -> Result<(), StepError> {
+    Ok(())
+}
+
+fn dummy_handler_b(_w: &mut BddWorld) -> Result<(), StepError> {
+    Ok(())
+}
+
+#[test]
+fn step_registry_resolves_canonical_aliases_missing_and_ambiguous() {
+    let mut reg = StepRegistry::new();
+    reg.register(
+        StepKind::When,
+        "I generate toolpaths for the setup",
+        &["I regenerate the setup toolpaths"],
+        dummy_handler_a,
+    );
+
+    assert!(
+        reg.resolve(StepKind::When, "I generate toolpaths for the setup")
+            .is_ok()
+    );
+    assert!(
+        reg.resolve(StepKind::When, "I regenerate the setup toolpaths")
+            .is_ok()
+    );
+    assert!(matches!(
+        reg.resolve(StepKind::Given, "I generate toolpaths for the setup"),
+        Err(StepError::MissingBinding { .. })
+    ));
+    assert!(matches!(
+        reg.resolve(StepKind::When, "an unknown step"),
+        Err(StepError::MissingBinding { .. })
+    ));
+
+    // Register a second conflicting handler sharing the same alias -> AmbiguousBinding
+    reg.register(
+        StepKind::When,
+        "another canonical step",
+        &["I regenerate the setup toolpaths"],
+        dummy_handler_b,
+    );
+    assert!(matches!(
+        reg.resolve(StepKind::When, "I regenerate the setup toolpaths"),
+        Err(StepError::AmbiguousBinding { .. })
+    ));
+}
+
+// ── Negative assertion unit tests (Rule 4) ───────────────────────────────────────────────────────
+
+#[test]
+fn negative_step_bounds_and_stray_vertex_assertions_reject_defective_cad() {
+    let step = match build_parametric_plate_step(
+        "neg_plate.step",
+        [80.0, 60.0, 15.0],
+        0.0,
+        &[(25.0, 20.0, 4.0)],
+        &[],
+        false,
+    ) {
+        Ok(s) => s,
+        Err(e) => panic!("failed to build valid plate STEP: {e}"),
+    };
+    let mut doc = match MonstertruckKernel.load_step_bytes(
+        "neg_plate.step",
+        step.as_bytes(),
+        DEFAULT_TESS_CHORD_TOL_MM,
+    ) {
+        Ok(d) => d,
+        Err(e) => panic!("failed to load valid plate STEP: {e}"),
+    };
+
+    // Defective Z-bounds check: claim model is 16.0 mm tall instead of 15.0 mm -> MUST fail!
+    let z_err = verify_step_vertical_bounds(&doc, 0.0, 16.0, STEP_Z_BOUND_TOL_MM);
+    assert!(
+        matches!(z_err, Err(StepError::Assertion(_))),
+        "expected out-of-bounds Z height to fail, got {z_err:?}"
+    );
+
+    // Defective stray vertex check: inject a stray vertex outside part bounds -> MUST fail!
+    let state = StepIntegrityState {
+        step_text: step,
+        length_x_mm: 80.0,
+        width_y_mm: 60.0,
+        height_z_mm: 15.0,
+        z_base_mm: 0.0,
+        through_holes: vec![(25.0, 20.0, 4.0)],
+        counterbores: Vec::new(),
+    };
+    if let Some(first_v) = doc.render_mesh.vertices.first_mut() {
+        first_v.position_mm[0] = 150.0;
+    }
+    let stray_err = verify_step_bores_and_no_stray_artifacts(&doc, &state, STEP_STRAY_BOUND_TOL_MM);
+    assert!(
+        matches!(stray_err, Err(StepError::Assertion(_))),
+        "expected stray tessellation vertex to fail, got {stray_err:?}"
+    );
+}
+
+#[test]
+fn negative_fixture_clearance_and_rapid_height_reject_colliding_toolpaths() {
+    let mut setup = Setup::new("s1", "Setup 1", WorkOffsetSlot::G54);
+    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+        anchor: BoxAnchor27::TOP_CENTER,
+    };
+    setup.stock = StockConfig::FixedBox {
+        width_x: ParamLength::from_mm(100.0),
+        depth_y: ParamLength::from_mm(80.0),
+        height_z: ParamLength::from_mm(20.0),
+        xy_align: chip_cam::FixedBoxXyAlign::CenterXy,
+        z_align: chip_cam::FixedBoxZAlign::OffsetFromTop {
+            top_allowance: ParamLength::from_mm(0.0),
+        },
+    };
+    let mut clamp = FixtureBody::default_toe_clamp("c1", "Test Clamp", DVec2::new(0.0, 0.0), 0.0);
+    clamp.clearance_margin = ParamLength::from_mm(2.0);
+    if let FixtureKind::ToeClamp {
+        z_reference,
+        strap_height,
+        stud_height_above_strap,
+        ..
+    } = &mut clamp.kind
+    {
+        *z_reference = FixtureZRef::StockTop;
+        *strap_height = ParamLength::from_mm(8.0);
+        *stud_height_above_strap = ParamLength::from_mm(10.0);
+    }
+    setup.fixtures.push(clamp);
+
+    let doc = CadDocument::empty();
+    let resolved = match setup.resolve(&doc, DisplayUnit::Millimeter) {
+        Ok(r) => r,
+        Err(e) => panic!("resolve setup failed: {e}"),
+    };
+    let fixtures =
+        match resolve_setup_fixtures_parametric(&setup, &resolved, DisplayUnit::Millimeter) {
+            Ok(f) => f,
+            Err(e) => panic!("resolve fixtures failed: {e}"),
+        };
+    let starter = default_starter_tool_library();
+    let flat_tool = match starter
+        .tools
+        .iter()
+        .find(|t| matches!(t.geometry, CutterGeometry::FlatEndmill { .. }))
+    {
+        Some(t) => t,
+        None => panic!("starter tool library missing flat endmill"),
+    };
+
+    // 1. Defective cutting pass slicing right through the clamp at Z = -2.0 -> MUST fail!
+    let mut bad_cut = ToolpathBuilder::new("bad_cut");
+    bad_cut.rapid_to(DVec3::new(-20.0, 0.0, 35.0));
+    bad_cut.linear_to(DVec3::new(-20.0, 0.0, -2.0), 400.0, MotionRole::Plunge);
+    bad_cut.linear_to(DVec3::new(25.0, 0.0, -2.0), 800.0, MotionRole::Cut);
+    let tp_bad_cut = bad_cut.finish();
+    let cut_err = verify_cutting_passes_clear_of_fixtures(&tp_bad_cut, &fixtures, flat_tool, 2.0);
+    assert!(
+        matches!(cut_err, Err(StepError::Assertion(_))),
+        "expected fixture-colliding cut to fail, got {cut_err:?}"
+    );
+
+    // 2. Defective low rapid traversing clamp footprint at Z = 5.0 (below clamp top ~18 mm) -> MUST fail!
+    let mut bad_rapid = ToolpathBuilder::new("bad_rapid");
+    bad_rapid.rapid_to(DVec3::new(-25.0, 0.0, 5.0));
+    bad_rapid.rapid_to(DVec3::new(30.0, 0.0, 5.0));
+    let tp_bad_rapid = bad_rapid.finish();
+    let rapid_err = verify_rapids_above_fixture_clearance_height(
+        &tp_bad_rapid,
+        &fixtures,
+        0.5 * flat_tool.geometry.cutting_diameter_mm(),
+        2.0,
+    );
+    assert!(
+        matches!(rapid_err, Err(StepError::Assertion(_))),
+        "expected low rapid traversing fixture to fail, got {rapid_err:?}"
+    );
+}
+
+#[test]
+fn negative_holding_tab_assertions_reject_missing_ramps_and_missing_bridges() {
+    let mut setup = Setup::new("s1", "Tab Neg Test", WorkOffsetSlot::G54);
+    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+        anchor: BoxAnchor27::TOP_CENTER,
+    };
+    setup.stock = StockConfig::FixedBox {
+        width_x: ParamLength::from_mm(60.0),
+        depth_y: ParamLength::from_mm(60.0),
+        height_z: ParamLength::from_mm(10.0),
+        xy_align: chip_cam::FixedBoxXyAlign::CenterXy,
+        z_align: chip_cam::FixedBoxZAlign::OffsetFromTop {
+            top_allowance: ParamLength::from_mm(0.0),
+        },
+    };
+    let doc = CadDocument::empty();
+    let resolved = match setup.resolve(&doc, DisplayUnit::Millimeter) {
+        Ok(r) => r,
+        Err(e) => panic!("resolve failed: {e}"),
+    };
+    let starter = default_starter_tool_library();
+    let flat = match starter
+        .tools
+        .iter()
+        .find(|t| matches!(t.geometry, CutterGeometry::FlatEndmill { .. }))
+    {
+        Some(t) => t,
+        None => panic!("missing flat endmill"),
+    };
+    let tool_r = 0.5 * flat.geometry.cutting_diameter_mm();
+
+    // Flat perimeter cut straight through Z = -10 with a tab marker but ZERO TabRamps -> cuts through tab!
+    let mut b = ToolpathBuilder::new("flat_no_tab_ramp");
+    b.rapid_to(DVec3::new(-20.0, -20.0 - tool_r, 5.0));
+    b.linear_to(
+        DVec3::new(-20.0, -20.0 - tool_r, -10.0),
+        400.0,
+        MotionRole::Plunge,
+    );
+    b.linear_to(
+        DVec3::new(20.0, -20.0 - tool_r, -10.0),
+        800.0,
+        MotionRole::Cut,
+    );
+    b.tab_markers_wcs.push(TabMarker3D {
+        center_wcs: DVec3::new(0.0, -20.0, -10.0),
+        tangent_xy: DVec2::new(1.0, 0.0),
+        width_mm: 6.0,
+        height_mm: 2.0,
+        is_triangular: true,
+        contour_index: 0,
+        s_norm: 0.5,
+    });
+    let tp = b.finish();
+
+    let ramp_err = verify_toolpath_ramps_over_tabs(&tp, 1, -8.0, tool_r);
+    assert!(
+        matches!(ramp_err, Err(StepError::Assertion(_))),
+        "expected missing tab ramp to fail, got {ramp_err:?}"
+    );
+
+    let sim_res = match run_setup_simulation(&SetupSimulationInput {
+        doc: &doc,
+        setup: &resolved,
+        target_bodies: &[],
+        fixtures: &[],
+        operations: &[SimOperationInput {
+            op_id: "flat_no_tab_ramp",
+            op_name: "No Tab Cut",
+            tool: flat,
+            fallback_spindle_rpm: 12_000.0,
+            intentional_edge_break_mm: 0.0,
+            toolpath: &tp,
+        }],
+        resolution: SimResolution::Standard,
+        engine: SimEngineKind::Heightmap,
+        backend_choice: SimComputeBackendChoice::Cpu,
+        kinematics: MachineKinematicsConfig::default(),
+        verify_config: SimVerificationConfig::default(),
+        initial_stock: None,
+        initial_raw_volume_mm3: None,
+        carried_over_from_setup: None,
+        cancel: None,
+        progress: None,
+        ..SetupSimulationInput::new(&doc, &resolved, &[])
+    }) {
+        Ok(s) => s,
+        Err(e) => panic!("sim failed: {e}"),
+    };
+    let bridge_err = verify_uncut_tab_bridges_in_stock(&sim_res, &tp, -10.0, 2.0, tool_r);
+    assert!(
+        matches!(bridge_err, Err(StepError::Assertion(_))),
+        "expected severed tab bridge to fail, got {bridge_err:?}"
+    );
+}
+
+#[test]
+fn negative_3d_gouge_assertion_rejects_over_gouged_stock() {
+    let step = match build_parametric_plate_step(
+        "gouge_block.step",
+        [40.0, 40.0, 12.0],
+        0.0,
+        &[],
+        &[],
+        false,
+    ) {
+        Ok(s) => s,
+        Err(e) => panic!("STEP build failed: {e}"),
+    };
+    let doc = match MonstertruckKernel.load_step_bytes(
+        "gouge_block.step",
+        step.as_bytes(),
+        DEFAULT_TESS_CHORD_TOL_MM,
+    ) {
+        Ok(d) => d,
+        Err(e) => panic!("STEP load failed: {e}"),
+    };
+    let mut setup = Setup::new("s1", "Gouge Neg Test", WorkOffsetSlot::G54);
+    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+        anchor: BoxAnchor27::TOP_CENTER,
+    };
+    setup.stock = StockConfig::RelativeBox {
+        side_pos_x: ParamLength::from_mm(0.0),
+        side_neg_x: ParamLength::from_mm(0.0),
+        side_pos_y: ParamLength::from_mm(0.0),
+        side_neg_y: ParamLength::from_mm(0.0),
+        symmetric_xy: true,
+        top_offset_z: ParamLength::from_mm(0.0),
+        bottom_offset_z: ParamLength::from_mm(0.0),
+        sheet_thickness_z: ParamLength::from_mm(12.0),
+        round_increment_mm: None,
+    };
+    let resolved = match setup.resolve(&doc, DisplayUnit::Millimeter) {
+        Ok(r) => r,
+        Err(e) => panic!("resolve failed: {e}"),
+    };
+    let starter = default_starter_tool_library();
+    let flat = match starter
+        .tools
+        .iter()
+        .find(|t| matches!(t.geometry, CutterGeometry::FlatEndmill { .. }))
+    {
+        Some(t) => t,
+        None => panic!("missing flat endmill"),
+    };
+
+    // Intentionally plunge 3.0 mm straight into the top of the solid part (Z = -3.0 when model top = 0.0)!
+    let mut b = ToolpathBuilder::new("gouge_op");
+    b.rapid_to(DVec3::new(-10.0, 0.0, 5.0));
+    b.linear_to(DVec3::new(-10.0, 0.0, -3.0), 400.0, MotionRole::Plunge);
+    b.linear_to(DVec3::new(10.0, 0.0, -3.0), 800.0, MotionRole::Cut);
+    let tp = b.finish();
+
+    let sim = match run_setup_simulation(&SetupSimulationInput {
+        doc: &doc,
+        setup: &resolved,
+        target_bodies: &[],
+        fixtures: &[],
+        operations: &[SimOperationInput {
+            op_id: "gouge_op",
+            op_name: "Intentional Gouge",
+            tool: flat,
+            fallback_spindle_rpm: 12_000.0,
+            intentional_edge_break_mm: 0.0,
+            toolpath: &tp,
+        }],
+        resolution: SimResolution::Standard,
+        engine: SimEngineKind::Heightmap,
+        backend_choice: SimComputeBackendChoice::Cpu,
+        kinematics: MachineKinematicsConfig::default(),
+        verify_config: SimVerificationConfig::default(),
+        initial_stock: None,
+        initial_raw_volume_mm3: None,
+        carried_over_from_setup: None,
+        cancel: None,
+        progress: None,
+        ..SetupSimulationInput::new(&doc, &resolved, &[])
+    }) {
+        Ok(s) => s,
+        Err(e) => panic!("sim failed: {e}"),
+    };
+
+    let err = verify_max_gouge_within_tolerance(&sim, 0.05);
+    assert!(
+        matches!(err, Err(StepError::Assertion(_))),
+        "expected 3.0 mm gouge to fail 0.05 mm tolerance check, got {err:?}"
+    );
+}
+
+#[test]
+fn negative_atc_posting_assertion_rejects_missing_tool_change_and_split_files() {
+    let missing_m6 = vec![PostOutputFile {
+        filename: "job.nc".to_string(),
+        content: "G90 G21\nT1 M6\nG0 X0 Y0\nG1 Z-1 F300\nM30\n".to_string(),
+        tool_numbers: vec![1, 4],
+        operation_names: vec!["Op 1".to_string(), "Op 2".to_string()],
+        est_time_sec: 10.0,
+        line_count: 5,
+        max_line_chars: 14,
+        warnings: Vec::new(),
+    }];
+    let err = verify_atc_tool_change_sequences(&missing_m6, &[1, 4]);
+    assert!(
+        matches!(err, Err(StepError::Assertion(_))),
+        "expected missing second T4 M6 to fail, got {err:?}"
+    );
+
+    let split_files = vec![
+        PostOutputFile {
+            filename: "job_01_T1.nc".to_string(),
+            content: "T1 M6\n".to_string(),
+            tool_numbers: vec![1],
+            operation_names: vec!["Op 1".to_string()],
+            est_time_sec: 5.0,
+            line_count: 1,
+            max_line_chars: 5,
+            warnings: Vec::new(),
+        },
+        PostOutputFile {
+            filename: "job_02_T4.nc".to_string(),
+            content: "T4 M6\n".to_string(),
+            tool_numbers: vec![4],
+            operation_names: vec!["Op 2".to_string()],
+            est_time_sec: 5.0,
+            line_count: 1,
+            max_line_chars: 5,
+            warnings: Vec::new(),
+        },
+    ];
+    let split_err = verify_atc_tool_change_sequences(&split_files, &[1, 4]);
+    assert!(
+        matches!(split_err, Err(StepError::Assertion(_))),
+        "expected split multi-file output to fail ATC single-file check, got {split_err:?}"
+    );
+}
+
+#[test]
+fn negative_gui_hover_and_viewport_perf_assertions_reject_regressions() {
+    let unhovered_eye = Rect::from_min_size(Pos2::new(320.0, 100.0), egui::vec2(18.0, 18.0));
+    let shifted_eye = Rect::from_min_size(Pos2::new(300.0, 100.0), egui::vec2(18.0, 18.0));
+    let overlapping_trash = Rect::from_min_size(Pos2::new(318.0, 100.0), egui::vec2(18.0, 18.0));
+
+    assert!(matches!(
+        verify_visibility_icon_stationary(unhovered_eye, shifted_eye),
+        Err(StepError::Assertion(_))
+    ));
+    assert!(matches!(
+        verify_delete_control_no_overlap(unhovered_eye, overlapping_trash),
+        Err(StepError::Assertion(_))
+    ));
+
+    let slow_hw = ViewportPerfState {
+        adapter_name: "Test Discrete GPU".to_string(),
+        is_hardware_gpu: true,
+        frame_count: 30,
+        mean_frame_ms: 21.0,
+        p95_frame_ms: 24.5,
+        max_frame_ms: 28.0,
+        mean_cpu_prep_ms: 2.0,
+        max_cpu_prep_ms: 3.0,
+    };
+    assert!(matches!(
+        verify_viewport_responsiveness(&slow_hw),
+        Err(StepError::Assertion(_))
+    ));
+
+    let slow_sw_cpu = ViewportPerfState {
+        adapter_name: "llvmpipe".to_string(),
+        is_hardware_gpu: false,
+        frame_count: 30,
+        mean_frame_ms: 45.0,
+        p95_frame_ms: 52.0,
+        max_frame_ms: 60.0,
+        mean_cpu_prep_ms: 11.2,
+        max_cpu_prep_ms: 15.0,
+    };
+    assert!(matches!(
+        verify_viewport_responsiveness(&slow_sw_cpu),
+        Err(StepError::Assertion(_))
+    ));
+}

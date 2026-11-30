@@ -19,6 +19,7 @@ members = [
     "crates/chip-demos",
     "crates/chip-cli",
     "crates/chip-gui",
+    "crates/chip-bdd",
 ]
 
 [workspace.package]

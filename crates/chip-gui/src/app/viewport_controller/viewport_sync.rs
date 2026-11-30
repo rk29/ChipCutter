@@ -16,7 +16,7 @@ use crate::{
 };
 
 impl ChipCutterApp {
-    pub(crate) fn sync_viewport_scene_state(&mut self) {
+    pub fn sync_viewport_scene_state(&mut self) {
         self.highlight.theme = self.theme;
         self.highlight.extra_selected_faces.clear();
         self.highlight.extra_selected_edges.clear();

@@ -1,0 +1,186 @@
+//! Decoupled synchronous step registry (`StepRegistry`, Rules 4 & 5).
+//!
+//! Maps `(StepKind, canonical_text | alias)` to pure synchronous Rust handlers
+//! `fn(&mut BddWorld) -> Result<(), StepError>`, detecting missing or ambiguous bindings.
+
+use std::fmt;
+
+use thiserror::Error;
+
+use crate::world::BddWorld;
+
+/// Fundamental Gherkin step kind (`And`/`But` inherit the preceding kind at parse time).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StepKind {
+    Given,
+    When,
+    Then,
+}
+
+impl fmt::Display for StepKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Given => f.write_str("Given"),
+            Self::When => f.write_str("When"),
+            Self::Then => f.write_str("Then"),
+        }
+    }
+}
+
+/// Static metadata for a single step discovered from a `.feature` file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StepSpec {
+    pub kind: StepKind,
+    pub text: &'static str,
+}
+
+/// Static metadata for a single scenario discovered from a `.feature` file.
+#[derive(Debug, Clone, Copy)]
+pub struct ScenarioSpec {
+    pub id: &'static str,
+    pub file_path: &'static str,
+    pub feature_name: &'static str,
+    pub feature_description: &'static str,
+    pub tags: &'static [&'static str],
+    pub scenario_name: &'static str,
+    pub steps: &'static [StepSpec],
+}
+
+/// Error returned by step resolution, setup/action execution, or verification assertions.
+#[derive(Debug, Error)]
+pub enum StepError {
+    #[error("no step handler bound for `{kind} {text}`")]
+    MissingBinding { kind: StepKind, text: String },
+
+    #[error("ambiguous step binding for `{kind} {text}`: matched {matched_canonicals:?}")]
+    AmbiguousBinding {
+        kind: StepKind,
+        text: String,
+        matched_canonicals: Vec<&'static str>,
+    },
+
+    #[error("missing required scenario state: {0}")]
+    MissingState(String),
+
+    #[error("setup/action failed: {0}")]
+    Execution(String),
+
+    #[error("assertion failed: {0}")]
+    Assertion(String),
+}
+
+/// Pure synchronous BDD step handler function pointer.
+pub type StepHandler = fn(&mut BddWorld) -> Result<(), StepError>;
+
+struct StepEntry {
+    kind: StepKind,
+    canonical: &'static str,
+    aliases: &'static [&'static str],
+    handler: StepHandler,
+}
+
+impl StepEntry {
+    fn matches(&self, kind: StepKind, text: &str) -> bool {
+        if self.kind != kind {
+            return false;
+        }
+        let norm = text.trim();
+        self.canonical == norm || self.aliases.contains(&norm)
+    }
+}
+
+/// Registry mapping canonical Gherkin step strings (and optional aliases) to Rust handlers.
+#[derive(Default)]
+pub struct StepRegistry {
+    entries: Vec<StepEntry>,
+}
+
+impl StepRegistry {
+    /// Creates an empty registry.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers a handler for `(kind, canonical)` with optional `aliases`.
+    pub fn register(
+        &mut self,
+        kind: StepKind,
+        canonical: &'static str,
+        aliases: &'static [&'static str],
+        handler: StepHandler,
+    ) {
+        self.entries.push(StepEntry {
+            kind,
+            canonical,
+            aliases,
+            handler,
+        });
+    }
+
+    /// Convenience registration for a `Given` step without aliases.
+    pub fn given(&mut self, canonical: &'static str, handler: StepHandler) {
+        self.register(StepKind::Given, canonical, &[], handler);
+    }
+
+    /// Convenience registration for a `When` step without aliases.
+    pub fn when(&mut self, canonical: &'static str, handler: StepHandler) {
+        self.register(StepKind::When, canonical, &[], handler);
+    }
+
+    /// Convenience registration for a `Then` step without aliases.
+    pub fn then(&mut self, canonical: &'static str, handler: StepHandler) {
+        self.register(StepKind::Then, canonical, &[], handler);
+    }
+
+    /// Resolves `(kind, text)` to a unique handler, returning `MissingBinding` or `AmbiguousBinding`.
+    pub fn resolve(&self, kind: StepKind, text: &str) -> Result<StepHandler, StepError> {
+        let mut matched_handlers: Vec<(&'static str, StepHandler)> = Vec::new();
+        for entry in &self.entries {
+            if entry.matches(kind, text) {
+                matched_handlers.push((entry.canonical, entry.handler));
+            }
+        }
+        match matched_handlers.as_slice() {
+            [] => Err(StepError::MissingBinding {
+                kind,
+                text: text.trim().to_string(),
+            }),
+            [(_, handler)] => Ok(*handler),
+            many => Err(StepError::AmbiguousBinding {
+                kind,
+                text: text.trim().to_string(),
+                matched_canonicals: many.iter().map(|(c, _)| *c).collect(),
+            }),
+        }
+    }
+
+    /// Returns total number of registered canonical step entries.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Returns `true` if no steps are registered.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Verifies that every step across every discovered [`ScenarioSpec`] resolves unambiguously.
+    pub fn audit_scenarios(&self, scenarios: &[ScenarioSpec]) -> Result<(), Vec<String>> {
+        let mut errors = Vec::new();
+        for sc in scenarios {
+            for step in sc.steps {
+                if let Err(err) = self.resolve(step.kind, step.text) {
+                    errors.push(format!("[{} :: {}] {err}", sc.file_path, sc.scenario_name));
+                }
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+}

@@ -370,6 +370,25 @@ impl SimulationPanelState {
         }
     }
 
+    /// Installs a precomputed simulation result for headless viewport/BDD testing without
+    /// spawning background threads.
+    pub fn install_headless_result(
+        &mut self,
+        setup_idx: usize,
+        result: Arc<SetupSimulationResult>,
+    ) {
+        self.engine = result.engine;
+        self.resolution = result.resolution;
+        self.current_time_sec = result.timeline.total_time_sec;
+        self.is_playing = false;
+        self.next_run_id = self.next_run_id.saturating_add(1);
+        self.active_run_id = self.next_run_id;
+        self.active_setup_idx = setup_idx;
+        self.active_result = Some(result);
+        self.show_machined_stock = true;
+        self.clear_stock_display_cache();
+    }
+
     #[inline]
     pub(crate) fn is_gpu_direct_active(&self) -> bool {
         #[cfg(feature = "gpu-compute")]
