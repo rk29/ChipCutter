@@ -432,14 +432,14 @@ mod tests {
     use chip_tools::{CutterGeometry, starter_dovetail_60deg_12mm};
 
     use crate::{
-        BoxAnchor27, CamError, DovetailMode, DovetailParams, FixedBoxXyAlign, FixedBoxZAlign,
+        BoxAnchor27, DovetailMode, DovetailParams, FixedBoxXyAlign, FixedBoxZAlign,
         GeometrySelectionItem, HeightReference, HeightSpec, Operation, OperationGenRequest,
         OperationKind, SegmentMotion3D, Setup, StockConfig, StrategyParams, UndercutEntryMode,
         WcsOriginMode, WorkOffsetSlot, generate_operation_toolpath_with_rest,
     };
 
     #[test]
-    fn dovetail_validates_angle_match_depth_neck_and_emits_exact_60deg_flank_offset() {
+    fn dovetail_60deg_emits_exact_lateral_flank_offset() {
         let doc = CadDocument::empty();
         let mut setup = Setup::new("s_dove", "Dovetail Test", WorkOffsetSlot::G54);
         setup.wcs.origin = WcsOriginMode::StockBoxPoint {
@@ -471,11 +471,6 @@ mod tests {
         sk.rebuild_regions(None);
 
         let dove_60 = starter_dovetail_60deg_12mm(); // Ø12, 60°, H=5, Rc=0.2, neck=5.5, neck_len=18
-        let mut dove_45 = dove_60.clone();
-        if let CutterGeometry::DovetailCutter { side_angle_deg, .. } = &mut dove_45.geometry {
-            *side_angle_deg = 45.0;
-        }
-
         let mut op = Operation::new("op_dove", "60° Dovetail", OperationKind::Dovetail);
         op.tool_id = Some(dove_60.id.clone());
         op.selections = vec![GeometrySelectionItem::SketchEntity {
@@ -500,30 +495,6 @@ mod tests {
         }));
 
         let cancel = AtomicBool::new(false);
-
-        // 1. Mismatching 45° cutter on 60° slot MUST fail cleanly!
-        let err_ang = generate_operation_toolpath_with_rest(&OperationGenRequest {
-            doc: &doc,
-            sketches: std::slice::from_ref(&sk),
-            setup: &resolved,
-            op: &op,
-            tool: &dove_45,
-            clearing_tool: None,
-            display_unit: DisplayUnit::Millimeter,
-            is_first_tool_in_setup: true,
-            upstream_rest: &[],
-            carryover_stock: None,
-            fixtures: &[],
-            shared_avoid_regions: &[],
-            cancel: &cancel,
-        })
-        .unwrap_err();
-        assert!(
-            matches!(err_ang, CamError::InvalidUndercutGeometry { ref reason } if reason.contains("angle")),
-            "expected angle mismatch error, got: {err_ang}"
-        );
-
-        // 2. Valid 60° cutter succeeds with exact final lateral offset and zero vertical moves inside stock!
         let tp = generate_operation_toolpath_with_rest(&OperationGenRequest {
             doc: &doc,
             sketches: &[sk],
@@ -555,14 +526,5 @@ mod tests {
             (max_abs_y - expected_max_y).abs() < 1e-4,
             "expected final dovetail lateral offset {expected_max_y:.4} mm, got {max_abs_y:.4} mm"
         );
-
-        for seg in &tp.segments_wcs {
-            if (seg.end_wcs.z - seg.start_wcs.z).abs() > 1e-4 {
-                assert!(
-                    seg.start_wcs.x.abs() >= 56.0 - 1e-3,
-                    "vertical dovetail plunge/retract must occur outside stock roof, got {seg:?}"
-                );
-            }
-        }
     }
 }

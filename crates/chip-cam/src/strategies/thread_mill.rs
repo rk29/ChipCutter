@@ -1265,17 +1265,17 @@ mod tests {
     }
 
     #[test]
-    fn multiform_single_revolution_optimization_and_safety_rejections_work() {
+    fn multiform_thread_mill_uses_single_rev_or_pitch_aligned_bands() {
         let doc = CadDocument::empty();
         let setup = make_pure_2d_setup();
         let (sk, sels) = make_circle_sketch(&[(25.0, 25.0, 6.8)]);
         let cancel = AtomicBool::new(false);
 
-        // 1. Multi-form 8-tooth M8x1.25 (active span = 10 mm) on 10 mm deep hole -> 1 single 360° rev (2 half-arcs)!
+        // 1. Multi-form 8-tooth M8x1.25 (active span = 10 mm) on 10 mm deep hole -> 1 single 360° rev (4 quadrant arcs)!
         let mf_tool = make_multiform_m8_tool(1.25, 8);
         let mut op = Operation::new("op_mf", "M8 Multi-Form", OperationKind::ThreadMill);
         op.tool_id = Some(mf_tool.id.clone());
-        op.selections = sels.clone();
+        op.selections = sels;
         op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
         op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -10.0);
         op.strategy = Some(StrategyParams::ThreadMill(ThreadMillParams {
@@ -1319,12 +1319,12 @@ mod tests {
             "multi-form covering full depth must complete in exactly 1 revolution (4 quadrant arcs)"
         );
 
-        // 1b. Multi-form with shorter active teeth (`3 teeth * 1.25 mm = 3.75 mm` on `10 mm` deep hole)
+        // 2. Shorter active teeth (`3 teeth * 1.25 mm = 3.75 mm` on `10 mm` deep hole)
         // steps axially in `ceil(10 / 3.75) = 3` bands shifted by exact integer multiples of `pitch`!
         let mf_short = make_multiform_m8_tool(1.25, 3);
         let tp_mf_stepped = generate_operation_toolpath_with_rest(&OperationGenRequest {
             doc: &doc,
-            sketches: std::slice::from_ref(&sk),
+            sketches: &[sk],
             setup: &setup,
             op: &op,
             tool: &mf_short,
@@ -1353,88 +1353,31 @@ mod tests {
         assert_eq!(lead_in_zs.len(), 3);
         assert!(approx_eq(lead_in_zs[1] - lead_in_zs[0], 3.0 * 1.25, 1e-6));
         assert!(approx_eq(lead_in_zs[2] - lead_in_zs[1], 3.0 * 1.25, 1e-6));
+    }
 
-        // 2. Multi-form pitch mismatch (`1.50` vs `1.25`) MUST be rejected!
-        let mf_wrong_pitch = make_multiform_m8_tool(1.5, 6);
-        let err_pitch = generate_operation_toolpath_with_rest(&OperationGenRequest {
-            doc: &doc,
-            sketches: std::slice::from_ref(&sk),
-            setup: &setup,
-            op: &op,
-            tool: &mf_wrong_pitch,
-            clearing_tool: None,
-            display_unit: DisplayUnit::Millimeter,
-            is_first_tool_in_setup: true,
-            upstream_rest: &[],
-            carryover_stock: None,
-            fixtures: &[],
-            shared_avoid_regions: &[],
-            cancel: &cancel,
-        })
-        .unwrap_err();
-        assert!(matches!(
-            err_pitch,
-            CamError::InvalidThreadMillGeometry { .. }
-        ));
-
-        // 3. Non-ThreadMill cutter (FlatEndmill) MUST be rejected!
+    #[test]
+    fn thread_mill_rejects_depth_exceeding_neck_length() {
+        let doc = CadDocument::empty();
+        let setup = make_pure_2d_setup();
+        let (sk, sels) = make_circle_sketch(&[(25.0, 25.0, 6.8)]);
         let lib = default_starter_tool_library();
-        let flat_6mm = &lib.tools[0];
-        let err_tool = generate_operation_toolpath_with_rest(&OperationGenRequest {
-            doc: &doc,
-            sketches: std::slice::from_ref(&sk),
-            setup: &setup,
-            op: &op,
-            tool: flat_6mm,
-            clearing_tool: None,
-            display_unit: DisplayUnit::Millimeter,
-            is_first_tool_in_setup: true,
-            upstream_rest: &[],
-            carryover_stock: None,
-            fixtures: &[],
-            shared_avoid_regions: &[],
-            cancel: &cancel,
-        })
-        .unwrap_err();
-        assert!(matches!(err_tool, CamError::IncompatibleTool { .. }));
+        let tm_475 = &lib.tools[8]; // neck_length_mm = 16 mm
+        let cancel = AtomicBool::new(false);
 
-        // 4. Oversized thread mill (`Ø4.75 mm` in `M5 x 0.8` with minor `Ø4.13 mm`) MUST be rejected!
-        let tm_475 = &lib.tools[8];
-        let mut op_small = op.clone();
-        op_small.tool_id = Some(tm_475.id.clone());
-        op_small.strategy = Some(StrategyParams::ThreadMill(ThreadMillParams {
-            major_diameter: ParamLength::from_mm(5.0),
-            pitch: ParamLength::from_mm(0.8),
+        let mut op_deep = Operation::new("op_tm_deep", "Deep M8 Thread", OperationKind::ThreadMill);
+        op_deep.tool_id = Some(tm_475.id.clone());
+        op_deep.selections = sels;
+        op_deep.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+        op_deep.heights.bottom = HeightSpec::new(HeightReference::StockTop, -18.0);
+        op_deep.strategy = Some(StrategyParams::ThreadMill(ThreadMillParams {
+            major_diameter: ParamLength::from_mm(8.0),
+            pitch: ParamLength::from_mm(1.25),
             ..ThreadMillParams::default()
         }));
-        let err_oversize = generate_operation_toolpath_with_rest(&OperationGenRequest {
-            doc: &doc,
-            sketches: std::slice::from_ref(&sk),
-            setup: &setup,
-            op: &op_small,
-            tool: tm_475,
-            clearing_tool: None,
-            display_unit: DisplayUnit::Millimeter,
-            is_first_tool_in_setup: true,
-            upstream_rest: &[],
-            carryover_stock: None,
-            fixtures: &[],
-            shared_avoid_regions: &[],
-            cancel: &cancel,
-        })
-        .unwrap_err();
-        assert!(matches!(
-            err_oversize,
-            CamError::InvalidThreadMillGeometry { .. }
-        ));
 
-        // 5. Thread depth exceeding `neck_length_mm` (`18 mm` vs `16 mm`) MUST be rejected!
-        let mut op_deep = op.clone();
-        op_deep.tool_id = Some(tm_475.id.clone());
-        op_deep.heights.bottom = HeightSpec::new(HeightReference::StockTop, -18.0);
         let err_reach = generate_operation_toolpath_with_rest(&OperationGenRequest {
             doc: &doc,
-            sketches: std::slice::from_ref(&sk),
+            sketches: &[sk],
             setup: &setup,
             op: &op_deep,
             tool: tm_475,

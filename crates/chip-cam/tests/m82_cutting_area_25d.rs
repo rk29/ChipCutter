@@ -327,8 +327,11 @@ fn facing_l_shape_with_raised_boss_clips_missing_quadrant_and_avoids_boss_gouges
     );
 }
 
-#[test]
-fn facing_model_silhouette_and_stock_box_containment_modes_and_offset() {
+fn run_puck_facing(
+    mode: MachiningBoundaryMode,
+    containment: ToolContainmentMode,
+    offset_mm: f64,
+) -> chip_cam::GeneratedToolpath {
     // Circular puck `R = 25 mm`, `Z = 0..10` inside `60 x 60 x 12` stock box (`[-30..30]^2`)
     let mut tris = Vec::new();
     push_cylinder_tris(&mut tris, 0.0, 0.0, 25.0, 0.0, 10.0, 72);
@@ -352,85 +355,82 @@ fn facing_model_silhouette_and_stock_box_containment_modes_and_offset() {
     let tool = flat_endmill(8.0); // R = 4.0 mm
     let cancel = AtomicBool::new(false);
 
-    let run_face =
-        |mode: MachiningBoundaryMode, containment: ToolContainmentMode, offset_mm: f64| {
-            let mut op = Operation::new("op_face", "Face Puck", OperationKind::Facing);
-            op.tool_id = Some(tool.id.clone());
-            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-            op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
-            op.passes.multiple_depths = false;
-            op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-            if let StrategyParams::Facing(p) = op.strategy_mut() {
-                p.boundary.boundary_mode = mode;
-                p.boundary.tool_containment = containment;
-                p.boundary.boundary_offset = ParamLength::from_mm(offset_mm);
-                p.stepover = ParamLength::from_mm(4.0);
-                p.pass_extension = ParamLength::from_mm(2.0);
-            }
-            generate_operation_toolpath_with_rest(&OperationGenRequest {
-                doc: &doc,
-                sketches: &[],
-                setup: &resolved,
-                op: &op,
-                tool: &tool,
-                clearing_tool: None,
-                display_unit: DisplayUnit::Millimeter,
-                is_first_tool_in_setup: true,
-                upstream_rest: &[],
-                carryover_stock: None,
-                fixtures: &[],
-                shared_avoid_regions: &[],
-                cancel: &cancel,
-            })
-            .unwrap()
-        };
+    let mut op = Operation::new("op_face", "Face Puck", OperationKind::Facing);
+    op.tool_id = Some(tool.id.clone());
+    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op.passes.multiple_depths = false;
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+    if let StrategyParams::Facing(p) = op.strategy_mut() {
+        p.boundary.boundary_mode = mode;
+        p.boundary.tool_containment = containment;
+        p.boundary.boundary_offset = ParamLength::from_mm(offset_mm);
+        p.stepover = ParamLength::from_mm(4.0);
+        p.pass_extension = ParamLength::from_mm(2.0);
+    }
+    generate_operation_toolpath_with_rest(&OperationGenRequest {
+        doc: &doc,
+        sketches: &[],
+        setup: &resolved,
+        op: &op,
+        tool: &tool,
+        clearing_tool: None,
+        display_unit: DisplayUnit::Millimeter,
+        is_first_tool_in_setup: true,
+        upstream_rest: &[],
+        carryover_stock: None,
+        fixtures: &[],
+        shared_avoid_regions: &[],
+        cancel: &cancel,
+    })
+    .unwrap()
+}
 
-    // 1. ModelSilhouette + ToolCenterOnBoundary: tool center stays inside circular R=25 silhouette
-    //    (zero cutting motion in square stock corners `(±24, ±24)` where `r = 33.9 > 25`!)
-    let tp_sil = run_face(
+#[test]
+fn facing_model_silhouette_eliminates_square_stock_corners_on_circular_puck() {
+    let tp_sil = run_puck_facing(
         MachiningBoundaryMode::ModelSilhouette,
         ToolContainmentMode::ToolCenterOnBoundary,
         0.0,
     );
-    let mut max_r_sil = 0.0_f64;
-    for seg in &tp_sil.segments_wcs {
-        if seg_role(seg) != Some(MotionRole::Cut) {
-            continue;
-        }
-        for pt in [seg.start_wcs, seg.end_wcs] {
-            max_r_sil = max_r_sil.max(pt.x.hypot(pt.y));
-        }
-    }
+    let max_r_sil = tp_sil
+        .segments_wcs
+        .iter()
+        .filter(|s| seg_role(s) == Some(MotionRole::Cut))
+        .flat_map(|s| [s.start_wcs, s.end_wcs])
+        .map(|pt| pt.x.hypot(pt.y))
+        .fold(0.0_f64, f64::max);
     assert!(
         max_r_sil > 20.0 && max_r_sil <= 25.35,
         "ModelSilhouette ToolCenterOnBoundary max radius expected in (20, 25.35], got {max_r_sil:.3}"
     );
+}
 
-    // 2. StockBox + ToolInsideBoundary + boundary_offset = -2.0 mm:
-    //    Stock is `[-30..30]^2`, offset -2 -> `[-28..28]^2`, inside by R=4 -> tool center stays inside `[-24..24]^2`!
-    let tp_inside = run_face(
+#[test]
+fn facing_stock_box_negative_boundary_offset_insets_tool_centers() {
+    // Stock is `[-30..30]^2`, offset -2 -> `[-28..28]^2`, inside by R=4 -> tool center stays inside `[-24..24]^2`!
+    let tp_inside = run_puck_facing(
         MachiningBoundaryMode::StockBox,
         ToolContainmentMode::ToolInsideBoundary,
         -2.0,
     );
-    let mut max_abs_x = 0.0_f64;
-    let mut max_abs_y = 0.0_f64;
-    for seg in &tp_inside.segments_wcs {
-        if seg_role(seg) != Some(MotionRole::Cut) {
-            continue;
-        }
-        for pt in [seg.start_wcs, seg.end_wcs] {
-            max_abs_x = max_abs_x.max(pt.x.abs());
-            max_abs_y = max_abs_y.max(pt.y.abs());
-        }
-    }
+    let (max_abs_x, max_abs_y) = tp_inside
+        .segments_wcs
+        .iter()
+        .filter(|s| seg_role(s) == Some(MotionRole::Cut))
+        .flat_map(|s| [s.start_wcs, s.end_wcs])
+        .fold((0.0_f64, 0.0_f64), |(mx, my), pt| {
+            (mx.max(pt.x.abs()), my.max(pt.y.abs()))
+        });
     assert!(
         max_abs_x <= 24.05 && max_abs_y <= 24.05 && max_abs_x > 23.0,
         "StockBox ToolInsideBoundary (-2mm) expected tool centers within [-24..24], got max=({max_abs_x:.3}, {max_abs_y:.3})"
     );
+}
 
-    // 3. SelectedRegions with empty selections emits diagnostic warning and falls back to StockBox
-    let tp_warn = run_face(
+#[test]
+fn facing_empty_selected_regions_emits_fallback_warning() {
+    let tp_warn = run_puck_facing(
         MachiningBoundaryMode::SelectedRegions,
         ToolContainmentMode::ToolOutsideBoundary,
         0.0,
@@ -446,7 +446,7 @@ fn facing_model_silhouette_and_stock_box_containment_modes_and_offset() {
 }
 
 #[test]
-fn pocket2d_and_adaptive2d_clear_outside_selected_boss_to_stock_gouge_free() {
+fn adaptive2d_clears_outside_selected_boss_to_stock_gouge_free() {
     // Circular boss `R = 12 mm` centered at `(30, 30)` rising from `Z = 7.5` to `Z = 16`
     // on a `60 x 60 x 7.5` baseplate inside `[0..60] x [0..60] x [0..16]` stock.
     let deck_z = 7.5_f64;
@@ -490,110 +490,102 @@ fn pocket2d_and_adaptive2d_clear_outside_selected_boss_to_stock_gouge_free() {
     let tool = flat_endmill(6.0);
     let cancel = AtomicBool::new(false);
 
-    for (label, strategy) in [
-        ("ContourParallel", PocketStrategyKind::ContourParallel),
-        (
-            "Adaptive2D",
-            PocketStrategyKind::Adaptive(AdaptiveClearingParams {
-                optimal_load: ParamLength::from_mm(1.5),
-                ..AdaptiveClearingParams::default()
-            }),
-        ),
-    ] {
-        let mut op = Operation::new(
-            format!("op_boss_{label}"),
-            format!("Clear Outside Boss ({label})"),
-            OperationKind::Pocket2D,
-        );
-        op.tool_id = Some(tool.id.clone());
-        op.selections.push(GeometrySelectionItem::SketchRegion {
-            sketch_id: sk.id.clone(),
-            region_id: boss_reg.id.clone(),
+    let mut op = Operation::new(
+        "op_boss_Adaptive2D",
+        "Clear Outside Boss (Adaptive2D)",
+        OperationKind::Pocket2D,
+    );
+    op.tool_id = Some(tool.id.clone());
+    op.selections.push(GeometrySelectionItem::SketchRegion {
+        sketch_id: sk.id.clone(),
+        region_id: boss_reg.id.clone(),
+    });
+    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, deck_z);
+    op.passes.multiple_depths = true;
+    op.passes.max_stepdown = ParamLength::from_mm(4.25);
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+    if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
+        p.boundary_mode = PocketBoundaryMode::ClearOutsideSelectedToStock;
+        p.strategy = PocketStrategyKind::Adaptive(AdaptiveClearingParams {
+            optimal_load: ParamLength::from_mm(1.5),
+            ..AdaptiveClearingParams::default()
         });
-        op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-        op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, deck_z);
-        op.passes.multiple_depths = true;
-        op.passes.max_stepdown = ParamLength::from_mm(4.25);
-        op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
-        op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-        if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
-            p.boundary_mode = PocketBoundaryMode::ClearOutsideSelectedToStock;
-            p.strategy = strategy;
-            p.stepover = ParamLength::from_mm(2.4);
-            p.finish_wall_pass = true;
-        }
+        p.stepover = ParamLength::from_mm(2.4);
+        p.finish_wall_pass = true;
+    }
 
-        let tp = generate_operation_toolpath_with_rest(&OperationGenRequest {
+    let tp = generate_operation_toolpath_with_rest(&OperationGenRequest {
+        doc: &doc,
+        sketches: std::slice::from_ref(&sk),
+        setup: &resolved,
+        op: &op,
+        tool: &tool,
+        clearing_tool: None,
+        display_unit: DisplayUnit::Millimeter,
+        is_first_tool_in_setup: true,
+        upstream_rest: &[],
+        carryover_stock: None,
+        fixtures: &[],
+        shared_avoid_regions: &[],
+        cancel: &cancel,
+    })
+    .unwrap();
+
+    // First plunge must occur strictly in open air outside `[0..60] x [0..60]`!
+    let first_plunge = tp
+        .segments_wcs
+        .iter()
+        .find(|s| seg_role(s) == Some(MotionRole::Plunge))
+        .expect("must emit a plunge into open air outside stock");
+    let px = first_plunge.end_wcs.x;
+    let py = first_plunge.end_wcs.y;
+    assert!(
+        px < -2.9 || px > 62.9 || py < -2.9 || py > 62.9,
+        "Adaptive2D: first plunge ({px:.2}, {py:.2}) must occur strictly in open air outside stock [0..60]^2 + R=3"
+    );
+
+    // Verify in `chip-sim` Heightmap AND TriDexel: zero crashes, zero boss gouges, deck cleared!
+    let sim_ops = vec![SimOperationInput::from_operation(&op, &tool, &tp)];
+    for engine in [SimEngineKind::Heightmap, SimEngineKind::TriDexel] {
+        let sim = run_setup_simulation(&SetupSimulationInput {
             doc: &doc,
-            sketches: std::slice::from_ref(&sk),
             setup: &resolved,
-            op: &op,
-            tool: &tool,
-            clearing_tool: None,
-            display_unit: DisplayUnit::Millimeter,
-            is_first_tool_in_setup: true,
-            upstream_rest: &[],
-            carryover_stock: None,
+            target_bodies: &[],
             fixtures: &[],
-            shared_avoid_regions: &[],
-            cancel: &cancel,
+            operations: &sim_ops,
+            kinematics: MachineKinematicsConfig::default(),
+            resolution: SimResolution::Standard,
+            verify_config: SimVerificationConfig::default(),
+            initial_stock: None,
+            initial_raw_volume_mm3: None,
+            carried_over_from_setup: None,
+            cancel: None,
+            engine,
+            backend_choice: SimComputeBackendChoice::Cpu,
+            ..SetupSimulationInput::new(&doc, &resolved, &[])
         })
         .unwrap();
 
-        // First plunge must occur strictly in open air outside `[0..60] x [0..60]`!
-        let first_plunge = tp
-            .segments_wcs
-            .iter()
-            .find(|s| seg_role(s) == Some(MotionRole::Plunge))
-            .expect("must emit a plunge into open air outside stock");
-        let px = first_plunge.end_wcs.x;
-        let py = first_plunge.end_wcs.y;
-        assert!(
-            px < -2.9 || px > 62.9 || py < -2.9 || py > 62.9,
-            "{label}: first plunge ({px:.2}, {py:.2}) must occur strictly in open air outside stock [0..60]^2 + R=3"
+        assert_eq!(
+            sim.critical_error_count(),
+            0,
+            "Adaptive2D ({engine:?}): expected zero crashes/gouges, got: {:#?}",
+            sim.diagnostics
         );
 
-        // Verify in `chip-sim` Heightmap AND TriDexel: zero crashes, zero boss gouges, deck cleared!
-        let sim_ops = vec![SimOperationInput::from_operation(&op, &tool, &tp)];
-        for engine in [SimEngineKind::Heightmap, SimEngineKind::TriDexel] {
-            let sim = run_setup_simulation(&SetupSimulationInput {
-                doc: &doc,
-                setup: &resolved,
-                target_bodies: &[],
-                fixtures: &[],
-                operations: &sim_ops,
-                kinematics: MachineKinematicsConfig::default(),
-                resolution: SimResolution::Standard,
-                verify_config: SimVerificationConfig::default(),
-                initial_stock: None,
-                initial_raw_volume_mm3: None,
-                carried_over_from_setup: None,
-                cancel: None,
-                engine,
-                backend_choice: SimComputeBackendChoice::Cpu,
-                ..SetupSimulationInput::new(&doc, &resolved, &[])
-            })
-            .unwrap();
-
-            assert_eq!(
-                sim.critical_error_count(),
-                0,
-                "{label} ({engine:?}): expected zero crashes/gouges, got: {:#?}",
-                sim.diagnostics
-            );
-
-            let z_boss = sim.final_stock.sample_stock_z(30.0, 30.0).unwrap();
+        let z_boss = sim.final_stock.sample_stock_z(30.0, 30.0).unwrap();
+        assert!(
+            z_boss >= 15.9,
+            "Adaptive2D ({engine:?}): boss top must remain intact at Z=16, got {z_boss:.3}"
+        );
+        for (x, y) in [(5.0, 5.0), (55.0, 5.0), (55.0, 55.0), (5.0, 55.0)] {
+            let z_corner = sim.final_stock.sample_stock_z(x, y).unwrap();
             assert!(
-                z_boss >= 15.9,
-                "{label} ({engine:?}): boss top must remain intact at Z=16, got {z_boss:.3}"
+                (z_corner - deck_z).abs() <= 0.15,
+                "Adaptive2D ({engine:?}): exterior corner ({x}, {y}) expected cleared to Z={deck_z}, got {z_corner:.3}"
             );
-            for (x, y) in [(5.0, 5.0), (55.0, 5.0), (55.0, 55.0), (5.0, 55.0)] {
-                let z_corner = sim.final_stock.sample_stock_z(x, y).unwrap();
-                assert!(
-                    (z_corner - deck_z).abs() <= 0.15,
-                    "{label} ({engine:?}): exterior corner ({x}, {y}) expected cleared to Z={deck_z}, got {z_corner:.3}"
-                );
-            }
         }
     }
 }

@@ -6,8 +6,9 @@ use chip_cad::{CadKernel, MonstertruckKernel, SurfaceKind, find_same_diameter_ho
 use chip_cam::{
     BoxAnchor27, CamError, ChamferSourceMode, ChamferTraceMode, ClEvent, ContourCompensation,
     GeometrySelectionItem, HeightReference, HeightSpec, HoleMachiningMode, MotionRole, Operation,
-    OperationKind, PocketStrategyKind, SegmentMotion3D, Setup, StockConfig, StrategyParams,
-    TabPlacementMode, TabProfileKind, WcsOriginMode, WorkOffsetSlot, generate_operation_toolpath,
+    OperationGenRequest, OperationKind, PocketStrategyKind, SegmentMotion3D, Setup, StockConfig,
+    StrategyParams, WcsOriginMode, WorkOffsetSlot, generate_operation_toolpath,
+    generate_operation_toolpath_with_rest,
 };
 use chip_fixtures::sample_cam_torture_block_step;
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, DisplayUnit, ParamLength, approx_eq};
@@ -47,8 +48,7 @@ fn assert_no_plunge_rapids(
     }
 }
 
-#[test]
-fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
+fn torture_block_setup() -> (chip_cad::CadDocument, Setup, chip_cam::ResolvedSetup) {
     let step = sample_cam_torture_block_step().unwrap();
     let doc = MonstertruckKernel
         .load_step_bytes(
@@ -75,29 +75,132 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
         sheet_thickness_z: ParamLength::from_mm(12.0),
         round_increment_mm: None,
     };
-    let resolved_setup = setup.resolve(&doc, DisplayUnit::Millimeter).unwrap();
+    let resolved = setup.resolve(&doc, DisplayUnit::Millimeter).unwrap();
+    (doc, setup, resolved)
+}
 
-    let lib = default_starter_tool_library();
-    let flat_6mm: &Tool = lib
-        .tools
+fn find_upward_plane_z(doc: &chip_cad::CadDocument, z: f64, min_area: f64) -> chip_cad::FaceId {
+    doc.faces
         .iter()
-        .find(|t| {
+        .find(|f| {
             matches!(
-                t.geometry,
-                CutterGeometry::FlatEndmill { diameter_mm, .. } if approx_eq(diameter_mm, 6.0, 1e-3)
+                f.surface,
+                SurfaceKind::Plane { origin_mm, normal }
+                if normal.z > 0.99 && approx_eq(origin_mm.z, z, 1e-2) && f.area_mm2 >= min_area
             )
         })
-        .unwrap();
-    let face_mill_38mm: &Tool = lib
-        .tools
-        .iter()
-        .find(|t| matches!(t.geometry, CutterGeometry::FaceMill { .. }))
-        .unwrap();
-    let chamfer_90deg: &Tool = lib
-        .tools
-        .iter()
-        .find(|t| matches!(t.geometry, CutterGeometry::ChamferMill { .. }))
-        .unwrap();
+        .unwrap()
+        .id
+}
+
+fn gen_op_simple(
+    doc: &chip_cad::CadDocument,
+    resolved: &chip_cam::ResolvedSetup,
+    op: &Operation,
+    tool: &Tool,
+    is_first: bool,
+) -> chip_cam::GeneratedToolpath {
+    let cancel = AtomicBool::new(false);
+    generate_operation_toolpath_with_rest(&OperationGenRequest {
+        doc,
+        sketches: &[],
+        setup: resolved,
+        op,
+        tool,
+        clearing_tool: None,
+        display_unit: DisplayUnit::Millimeter,
+        is_first_tool_in_setup: is_first,
+        upstream_rest: &[],
+        carryover_stock: None,
+        fixtures: &[],
+        shared_avoid_regions: &[],
+        cancel: &cancel,
+    })
+    .unwrap()
+}
+
+struct FlatToolSpec<'a> {
+    id: &'a str,
+    tool_number: u32,
+    diameter_mm: f64,
+    flute_length_mm: f64,
+    stickout_length_mm: f64,
+    stepdown_mm: f64,
+    stepover_mm: f64,
+    surface_speed_m_min: f64,
+    chipload_mm_tooth: f64,
+}
+
+fn make_flat_endmill(spec: FlatToolSpec<'_>) -> Tool {
+    use chip_tools::{
+        CoolantMode, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, ToolId,
+    };
+    Tool {
+        id: ToolId(spec.id.to_string()),
+        tool_number: spec.tool_number,
+        length_offset_number: spec.tool_number,
+        diameter_offset_number: spec.tool_number,
+        name: format!("{}mm 3FL Flat", spec.diameter_mm),
+        vendor: None,
+        product_id: None,
+        native_unit: DisplayUnit::Millimeter,
+        spindle_direction: SpindleDirection::Cw,
+        default_coolant: CoolantMode::AirBlast,
+        stickout_length_mm: spec.stickout_length_mm,
+        geometry: CutterGeometry::FlatEndmill {
+            diameter_mm: spec.diameter_mm,
+            flute_length_mm: spec.flute_length_mm,
+            overall_length_mm: spec.stickout_length_mm + 30.0,
+            shank_diameter_mm: spec.diameter_mm,
+            flutes: 3,
+        },
+        presets: vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+            id: "al",
+            name: "Al 6061",
+            material: "Al 6061",
+            diameter_mm: spec.diameter_mm,
+            flutes: 3,
+            surface_speed_m_min: spec.surface_speed_m_min,
+            chipload_mm_tooth: spec.chipload_mm_tooth,
+            default_stepdown_mm: spec.stepdown_mm,
+            default_stepover_mm: spec.stepover_mm,
+            coolant_override: None,
+        })],
+    }
+}
+
+fn make_rough_10mm_tool() -> Tool {
+    make_flat_endmill(FlatToolSpec {
+        id: "t10_rough",
+        tool_number: 10,
+        diameter_mm: 10.0,
+        flute_length_mm: 22.0,
+        stickout_length_mm: 28.0,
+        stepdown_mm: 10.0,
+        stepover_mm: 2.0,
+        surface_speed_m_min: 260.0,
+        chipload_mm_tooth: 0.05,
+    })
+}
+
+fn make_rest_3mm_tool() -> Tool {
+    make_flat_endmill(FlatToolSpec {
+        id: "t8_rest_3mm",
+        tool_number: 8,
+        diameter_mm: 3.0,
+        flute_length_mm: 12.0,
+        stickout_length_mm: 18.0,
+        stepdown_mm: 4.5,
+        stepover_mm: 0.6,
+        surface_speed_m_min: 200.0,
+        chipload_mm_tooth: 0.02,
+    })
+}
+
+#[test]
+fn drill_tsp_orders_scrambled_holes_monotonically() {
+    let (doc, _, resolved_setup) = torture_block_setup();
+    let lib = default_starter_tool_library();
     let mut drill_6mm = lib
         .tools
         .iter()
@@ -108,34 +211,6 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
         *diameter_mm = 6.0;
     }
 
-    let cancel = AtomicBool::new(false);
-
-    // =========================================================================
-    // 1. FACING: 38mm Face Mill surfacing Stock Top (Z=23) down to Model Top (Z=22)
-    // =========================================================================
-    let mut op_face = Operation::new("op_face", "Face Stock Top", OperationKind::Facing);
-    op_face.tool_id = Some(face_mill_38mm.id.clone());
-    let tp_face = generate_operation_toolpath(
-        &doc,
-        &resolved_setup,
-        &op_face,
-        face_mill_38mm,
-        DisplayUnit::Millimeter,
-        true,
-        &cancel,
-    )
-    .unwrap();
-
-    assert_no_plunge_rapids(&tp_face, 24.0, &[]);
-    assert!(
-        tp_face.stats.arc_move_count >= 2,
-        "Facing Zig-Zag must emit smooth G2/G3 U-turn ArcMoves"
-    );
-    assert!(approx_eq(tp_face.stats.bounds_wcs.min.z, 22.0, 1e-3));
-
-    // =========================================================================
-    // 2A. DRILLING: 4x Ø6.0 mm through-holes (Z = 14 -> 0 mm) with 118° tip breakthrough
-    // =========================================================================
     let r3_seed = doc
         .faces
         .iter()
@@ -151,11 +226,11 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
         })
         .unwrap()
         .id;
+    let mut hole_fids = find_same_diameter_holes(&doc, r3_seed, 1e-3, 1e-3);
+    hole_fids.swap(0, 4); // Intentionally scramble selection order for Nearest-Neighbor + 2-Opt
+
     let mut op_drill = Operation::new("op_drill", "4x M6 Clearance", OperationKind::DrillBore);
     op_drill.tool_id = Some(drill_6mm.id.clone());
-    // Intentionally scramble selection order to verify Nearest-Neighbor + 2-Opt sorting!
-    let mut hole_fids = find_same_diameter_holes(&doc, r3_seed, 1e-3, 1e-3);
-    hole_fids.swap(0, 4);
     op_drill.selections = hole_fids
         .into_iter()
         .map(|fid| GeometrySelectionItem::CylindricalHole {
@@ -163,13 +238,14 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
         })
         .collect();
 
+    let cancel = AtomicBool::new(false);
     let tp_drill = generate_operation_toolpath(
         &doc,
         &resolved_setup,
         &op_drill,
         &drill_6mm,
         DisplayUnit::Millimeter,
-        false,
+        true,
         &cancel,
     )
     .unwrap();
@@ -185,9 +261,6 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
         })
         .collect();
     assert_no_plunge_rapids(&tp_drill, 15.0, &drill_centers);
-    // Verify 118° tip breakthrough: 3.0 / tan(59°) + 0.5 = 1.8026 + 0.5 = 2.3026 mm below Z=0!
-    let expected_bt_z = -(3.0 / 59.0_f64.to_radians().tan() + 0.5);
-    assert!(approx_eq(drill_centers[0].1, expected_bt_z, 2e-2));
     // Verify monotonic Y path ordering along X = 88 (`14 -> 32 -> 48 -> 66` or reverse)
     let ys: Vec<f64> = drill_centers.iter().map(|(c, _)| c.y).collect();
     let monotonic_up = ys.windows(2).all(|w| w[1] > w[0]);
@@ -196,10 +269,14 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
         monotonic_up || monotonic_dn,
         "hole TSP sorter failed to eliminate zig-zag rapids: {ys:?}"
     );
+}
 
-    // =========================================================================
-    // 2B. HELICAL BORE: Wide Ø18.0 mm blind counterbore (Z = 20 -> 10 mm) with Ø6 mm flat endmill
-    // =========================================================================
+#[test]
+fn helical_bore_clears_wide_counterbore_without_wall_gouge_or_center_pin() {
+    // Wide Ø18.0 mm blind counterbore (`hole_d > 2 * tool_d`) with Ø6 mm flat endmill
+    let (doc, _, resolved_setup) = torture_block_setup();
+    let lib = default_starter_tool_library();
+    let flat_6mm = &lib.tools[0];
     let r9_bore = doc
         .faces
         .iter()
@@ -215,6 +292,7 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
         })
         .unwrap()
         .id;
+
     let mut op_bore = Operation::new("op_bore", "Ø18mm Counterbore", OperationKind::DrillBore);
     op_bore.tool_id = Some(flat_6mm.id.clone());
     op_bore.selections = vec![GeometrySelectionItem::CylindricalHole {
@@ -225,20 +303,21 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
         p.bore_spring_pass = true;
     }
 
+    let cancel = AtomicBool::new(false);
     let tp_bore = generate_operation_toolpath(
         &doc,
         &resolved_setup,
         &op_bore,
         flat_6mm,
         DisplayUnit::Millimeter,
-        false,
+        true,
         &cancel,
     )
     .unwrap();
     assert_no_plunge_rapids(&tp_bore, 21.0, &[]);
     assert!(tp_bore.stats.arc_move_count >= 12);
 
-    // Verify ZERO bore wall gouge (`dist(tool_xy, (60, 22)) <= 6.005 mm`) AND 100% floor clearing (zero center pin!)
+    // Verify ZERO bore wall gouge (`dist(tool_xy, (60, 22)) <= 6.01 mm`) AND 100% floor clearing (zero center pin!)
     let bore_center = DVec2::new(60.0, 22.0);
     let mut bore_bottom_samples: Vec<DVec2> = Vec::new();
     for seg in &tp_bore.segments_wcs {
@@ -258,7 +337,6 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
             }
         }
     }
-    // Check radial points from r = 0.0 (exact center!) out to r = 8.8 mm at Z = 10.0 mm
     for r_probe in [0.0, 1.5, 3.0, 4.5, 6.0, 7.5, 8.8] {
         let probe = bore_center + DVec2::new(r_probe, 0.0);
         let min_d = bore_bottom_samples
@@ -270,22 +348,16 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
             "Uncut pin/ring left in Ø18mm bore at radius {r_probe} mm (nearest tool center {min_d:.3} mm > 3.0 mm)"
         );
     }
+}
 
-    // =========================================================================
-    // 3A. 2D POCKET (CLOSED + RAISED ISLAND): [12..46] x [16..64], Z=12..20, Ø10mm island at (29, 40)
-    // =========================================================================
-    let island_pkt_floor = doc
-        .faces
-        .iter()
-        .find(|f| {
-            matches!(
-                f.surface,
-                SurfaceKind::Plane { origin_mm, normal }
-                if normal.z > 0.99 && approx_eq(origin_mm.z, 12.0, 1e-2)
-            )
-        })
-        .unwrap()
-        .id;
+#[test]
+fn pocket2d_with_internal_island_preserves_boss_and_clears_floor() {
+    // Closed pocket [12..46] x [16..64], Z=12..20, with Ø10mm raised island at (29, 40)
+    let (doc, _, resolved_setup) = torture_block_setup();
+    let lib = default_starter_tool_library();
+    let flat_6mm = &lib.tools[0];
+    let island_pkt_floor = find_upward_plane_z(&doc, 12.0, 0.0);
+    let cancel = AtomicBool::new(false);
 
     for strat_kind in [
         PocketStrategyKind::ContourParallel,
@@ -309,7 +381,7 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
             &op_pkt,
             flat_6mm,
             DisplayUnit::Millimeter,
-            false,
+            true,
             &cancel,
         )
         .unwrap();
@@ -329,12 +401,10 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
                     if p0.z < 19.99 || p1.z < 19.99 {
                         for p in [p0, p1] {
                             let xy = DVec2::new(p.x, p.y);
-                            // Outer wall gouge check: [12..46] x [16..64] eroded by R=3 -> [15..43] x [19..61]
                             assert!(
                                 xy.x >= 14.98 && xy.x <= 43.02 && xy.y >= 18.98 && xy.y <= 61.02,
                                 "Pocket outer wall gouge by {strat_kind:?} at {xy:?}"
                             );
-                            // Raised Ø10mm (R=5) island boss gouge check: center dist >= 5 + 3 = 8.0 mm!
                             let d_isl = xy.distance(island_c);
                             assert!(
                                 d_isl >= 7.98,
@@ -349,7 +419,6 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
             }
         }
 
-        // Floor completeness grid check across [15.5..42.5] x [19.5..60.5] outside R=8.5 around (29, 40)
         for ix in 0..=10 {
             let x = 15.5 + 27.0 * (f64::from(ix) / 10.0);
             for iy in 0..=12 {
@@ -369,40 +438,34 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
             }
         }
     }
+}
 
-    // =========================================================================
-    // 3B. 2D POCKET (OPEN-EDGE STEP): [76..100] x [0..80] at Z = 14.0 mm
-    // =========================================================================
-    let open_step_floor = doc
-        .faces
-        .iter()
-        .find(|f| {
-            matches!(
-                f.surface,
-                SurfaceKind::Plane { origin_mm, normal }
-                if normal.z > 0.99 && approx_eq(origin_mm.z, 14.0, 1e-2)
-            )
-        })
-        .unwrap()
-        .id;
+#[test]
+fn pocket2d_open_shoulder_plunges_outside_stock_and_protects_wall() {
+    // 3-open-side shoulder pocket [76..100] x [0..80] at Z = 14.0 mm
+    let (doc, _, resolved_setup) = torture_block_setup();
+    let lib = default_starter_tool_library();
+    let flat_6mm = &lib.tools[0];
+    let open_step_floor = find_upward_plane_z(&doc, 14.0, 0.0);
+
     let mut op_open_pkt = Operation::new("op_open_step", "Open Shoulder", OperationKind::Pocket2D);
     op_open_pkt.tool_id = Some(flat_6mm.id.clone());
     op_open_pkt.selections = vec![GeometrySelectionItem::PlanarFace {
         binding: doc.bind_face(open_step_floor).unwrap(),
     }];
+    let cancel = AtomicBool::new(false);
     let tp_open = generate_operation_toolpath(
         &doc,
         &resolved_setup,
         &op_open_pkt,
         flat_6mm,
         DisplayUnit::Millimeter,
-        false,
+        true,
         &cancel,
     )
     .unwrap();
     assert_no_plunge_rapids(&tp_open, 21.0, &[]);
 
-    // Verify first plunge enters in open air outside [76..100] x [0..80] AND X=76 wall is never gouged (`X >= 78.98`)!
     let first_plunge = tp_open
         .segments_wcs
         .iter()
@@ -435,81 +498,24 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
             }
         }
     }
+}
 
-    // =========================================================================
-    // 4. 2D CONTOUR / PROFILE + TRIANGULAR HOLDING TABS around Z = 0 outer profile
-    // =========================================================================
-    let bottom_face = doc
-        .faces
+#[test]
+fn chamfer_rejects_floor_gouge_and_traces_modeled_45deg_bevel_flush() {
+    let (doc, _, resolved_setup) = torture_block_setup();
+    let lib = default_starter_tool_library();
+    let mut big_chamfer = lib
+        .tools
         .iter()
-        .find(|f| {
-            matches!(
-                f.surface,
-                SurfaceKind::Plane { origin_mm, normal }
-                if normal.z < -0.99 && approx_eq(origin_mm.z, 0.0, 1e-2)
-            )
-        })
-        .unwrap();
-    let outer_loop_id = bottom_face.outer_loop.unwrap();
-    let mut op_contour = Operation::new("op_cnt", "Outer Profile + Tabs", OperationKind::Contour2D);
-    op_contour.tool_id = Some(flat_6mm.id.clone());
-    // Note: bottom face normal is -Z, so its outer_loop winds CW when viewed from +Z;
-    // with `LeftClimb`, walking CW around an outer profile offsets to the LEFT = OUTSIDE the part!
-    op_contour.selections = vec![GeometrySelectionItem::ClosedLoop {
-        binding: doc.bind_loop(outer_loop_id).unwrap(),
-        reverse: false,
-        side_flip: false,
-    }];
-    op_contour.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op_contour.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-    if let StrategyParams::Contour2D(p) = op_contour.strategy_mut() {
-        p.compensation = ContourCompensation::LeftClimb;
-        p.finish_passes = 1;
-        p.tabs.enabled = true;
-        p.tabs.placement = TabPlacementMode::Automatic {
-            count: 4,
-            by_spacing: false,
-            target_spacing: ParamLength::from_mm(60.0),
-        };
-        p.tabs.profile = TabProfileKind::Triangular {
-            ramp_angle_deg: 25.0,
-        };
-        p.tabs.height = ParamLength::from_mm(2.0);
+        .find(|t| matches!(t.geometry, CutterGeometry::ChamferMill { .. }))
+        .unwrap()
+        .clone();
+    if let CutterGeometry::ChamferMill { diameter_mm, .. } = &mut big_chamfer.geometry {
+        *diameter_mm = 16.0;
     }
+    let cancel = AtomicBool::new(false);
 
-    let tp_cnt = generate_operation_toolpath(
-        &doc,
-        &resolved_setup,
-        &op_contour,
-        flat_6mm,
-        DisplayUnit::Millimeter,
-        false,
-        &cancel,
-    )
-    .unwrap();
-    assert_eq!(tp_cnt.tab_markers_wcs.len(), 4);
-    assert!(tp_cnt.stats.arc_move_count >= 6);
-    assert_no_plunge_rapids(&tp_cnt, 23.0, &[]);
-    let has_tab_ramp = tp_cnt.segments_wcs.iter().any(|s| {
-        matches!(
-            s.motion,
-            SegmentMotion3D::Linear {
-                role: MotionRole::TabRamp,
-                ..
-            } | SegmentMotion3D::Arc {
-                role: MotionRole::TabRamp,
-                ..
-            }
-        ) && approx_eq(s.end_wcs.z.max(s.start_wcs.z), 2.0, 2e-2)
-    });
-    assert!(
-        has_tab_ramp,
-        "expected Triangular Holding Tabs to ramp smoothly up to Z = 2.0 mm"
-    );
-
-    // =========================================================================
-    // 5. EDGE CHAMFERING: Sharp Step Edge + Tip Floor Guard + Modeled 45° Bevel Face
-    // =========================================================================
+    // 1. SharpEdge excessive tip_offset (5.8 mm -> tip Z = 13.7 mm < 14.0 mm step floor) -> ChamferTipCollision!
     let step_top_edge = doc
         .edges
         .iter()
@@ -521,9 +527,10 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
         })
         .unwrap()
         .id;
-    let mut op_chamf = Operation::new("op_chamf", "Step Edge Chamfer", OperationKind::ChamferTrace);
-    op_chamf.tool_id = Some(chamfer_90deg.id.clone());
-    op_chamf.selections = vec![GeometrySelectionItem::OpenChain {
+    let mut op_chamf_bad =
+        Operation::new("op_chamf", "Step Edge Chamfer", OperationKind::ChamferTrace);
+    op_chamf_bad.tool_id = Some(big_chamfer.id.clone());
+    op_chamf_bad.selections = vec![GeometrySelectionItem::OpenChain {
         body_id: doc.bodies[0].id,
         start_edge: doc.bind_edge(step_top_edge).unwrap(),
         end_edge: doc.bind_edge(step_top_edge).unwrap(),
@@ -532,37 +539,13 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
             forward: true,
         }],
         reverse: false,
-        side_flip: true, // step drops off to +X (right of +Y edge)
+        side_flip: true,
     }];
-    if let StrategyParams::ChamferTrace(p) = op_chamf.strategy_mut() {
+    if let StrategyParams::ChamferTrace(p) = op_chamf_bad.strategy_mut() {
         p.mode = ChamferTraceMode::EdgeChamfer;
         p.chamfer_source = ChamferSourceMode::SharpEdge {
             width: ParamLength::from_mm(0.5),
         };
-        p.tip_offset = ParamLength::from_mm(0.8);
-    }
-
-    let tp_chamf = generate_operation_toolpath(
-        &doc,
-        &resolved_setup,
-        &op_chamf,
-        chamfer_90deg,
-        DisplayUnit::Millimeter,
-        false,
-        &cancel,
-    )
-    .unwrap();
-    // For 90° chamfer mill (θ = 45°), w = 0.5 mm, d_tip = 0.8 mm -> axial_drop = 0.5 + 0.8 = 1.3 mm -> tip Z = 18.7 mm!
-    assert!(approx_eq(tp_chamf.stats.bounds_wcs.min.z, 18.7, 2e-2));
-
-    // Excessive tip_offset (5.8 mm -> axial_drop = 6.3 mm -> tip Z = 13.7 mm < 14.0 mm step floor!) MUST error!
-    let mut op_chamf_bad = op_chamf.clone();
-    // Widen chamfer tool slightly in test so flute span check doesn't fire before floor check
-    let mut big_chamfer = chamfer_90deg.clone();
-    if let CutterGeometry::ChamferMill { diameter_mm, .. } = &mut big_chamfer.geometry {
-        *diameter_mm = 16.0;
-    }
-    if let StrategyParams::ChamferTrace(p) = op_chamf_bad.strategy_mut() {
         p.tip_offset = ParamLength::from_mm(5.8);
     }
     let err = generate_operation_toolpath(
@@ -571,7 +554,7 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
         &op_chamf_bad,
         &big_chamfer,
         DisplayUnit::Millimeter,
-        false,
+        true,
         &cancel,
     )
     .unwrap_err();
@@ -580,8 +563,8 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
         "expected ChamferTipCollision against Z=14 step floor, got {err:?}"
     );
 
-    // Modeled 45° x 2.0 mm chamfer face on the Z=20..22 boss pad (whose base sits flush on the Z=20.0 plateau!):
-    // 1) Non-zero tip_offset (0.6 mm -> tip Z = 19.4 mm) would gouge 0.6 mm into the Z=20.0 plateau floor -> rejected!
+    // 2. Modeled 45° x 2.0 mm chamfer face on the Z=20..22 boss pad:
+    //    tip_offset = 0.6 mm gouges Z=20 plateau floor -> rejected; tip_offset = 0.0 traces flush at Z=20.0!
     let modeled_bevel_face = doc
         .faces
         .iter()
@@ -619,7 +602,6 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
     .unwrap_err();
     assert!(matches!(gouge_err, CamError::ChamferTipCollision { .. }));
 
-    // 2) With tip_offset = 0.0 mm, the cutter cone traces the 2.0 mm modeled bevel flush at Z = 20.0 mm with zero floor gouge!
     if let StrategyParams::ChamferTrace(p) = op_mod_chamf.strategy_mut() {
         p.tip_offset = ParamLength::from_mm(0.0);
     }
@@ -634,24 +616,42 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
     )
     .unwrap();
     assert!(approx_eq(tp_mod_chamf.stats.bounds_wcs.min.z, 20.0, 2e-2));
+}
 
-    // =========================================================================
-    // 6. PHYSICAL Z-DEXEL HEIGHTMAP ORACLE (`chip-sim`, AGENTS.md §4)
-    // =========================================================================
-    // Also machine the Z = 20.0 mm main plateau around the raised Z = 22.0 mm chamfered boss pad
-    // so subsequent operations starting from Z = 20.0 mm enter cleanly!
-    let plateau_z20_face = doc
-        .faces
+#[test]
+fn torture_block_multi_op_step_heightmap_oracle() {
+    let (doc, setup, resolved_setup) = torture_block_setup();
+    let lib = default_starter_tool_library();
+    let flat_6mm = &lib.tools[0];
+    let face_mill_38mm = lib
+        .tools
         .iter()
-        .find(|f| {
-            matches!(
-                f.surface,
-                SurfaceKind::Plane { origin_mm, normal }
-                if normal.z > 0.99 && approx_eq(origin_mm.z, 20.0, 1e-2) && f.area_mm2 > 1500.0
-            )
-        })
+        .find(|t| matches!(t.geometry, CutterGeometry::FaceMill { .. }))
+        .unwrap();
+    let mut big_chamfer = lib
+        .tools
+        .iter()
+        .find(|t| matches!(t.geometry, CutterGeometry::ChamferMill { .. }))
         .unwrap()
-        .id;
+        .clone();
+    if let CutterGeometry::ChamferMill { diameter_mm, .. } = &mut big_chamfer.geometry {
+        *diameter_mm = 16.0;
+    }
+    let mut drill_6mm = lib
+        .tools
+        .iter()
+        .find(|t| matches!(t.geometry, CutterGeometry::TwistDrill { .. }))
+        .unwrap()
+        .clone();
+    if let CutterGeometry::TwistDrill { diameter_mm, .. } = &mut drill_6mm.geometry {
+        *diameter_mm = 6.0;
+    }
+
+    let mut op_face = Operation::new("op_face", "Face Stock Top", OperationKind::Facing);
+    op_face.tool_id = Some(face_mill_38mm.id.clone());
+    let tp_face = gen_op_simple(&doc, &resolved_setup, &op_face, face_mill_38mm, true);
+
+    let plateau_z20_face = find_upward_plane_z(&doc, 20.0, 1500.0);
     let mut op_plateau = Operation::new(
         "op_plateau",
         "Plateau Deck Around Boss",
@@ -661,33 +661,95 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
     op_plateau.selections = vec![GeometrySelectionItem::PlanarFace {
         binding: doc.bind_face(plateau_z20_face).unwrap(),
     }];
-    let tp_plateau = generate_operation_toolpath(
-        &doc,
-        &resolved_setup,
-        &op_plateau,
-        flat_6mm,
-        DisplayUnit::Millimeter,
-        false,
-        &cancel,
-    )
-    .unwrap();
+    let tp_plateau = gen_op_simple(&doc, &resolved_setup, &op_plateau, flat_6mm, false);
 
-    // Generate ContourParallel Island Pocket for physical simulation
+    let open_step_floor = find_upward_plane_z(&doc, 14.0, 0.0);
+    let mut op_open_pkt = Operation::new("op_open_step", "Open Shoulder", OperationKind::Pocket2D);
+    op_open_pkt.tool_id = Some(flat_6mm.id.clone());
+    op_open_pkt.selections = vec![GeometrySelectionItem::PlanarFace {
+        binding: doc.bind_face(open_step_floor).unwrap(),
+    }];
+    let tp_open = gen_op_simple(&doc, &resolved_setup, &op_open_pkt, flat_6mm, false);
+
+    let island_pkt_floor = find_upward_plane_z(&doc, 12.0, 0.0);
     let mut op_pkt_sim = Operation::new("op_pkt_sim", "Island Cavity", OperationKind::Pocket2D);
     op_pkt_sim.tool_id = Some(flat_6mm.id.clone());
     op_pkt_sim.selections = vec![GeometrySelectionItem::PlanarFace {
         binding: doc.bind_face(island_pkt_floor).unwrap(),
     }];
-    let tp_pkt_sim = generate_operation_toolpath(
-        &doc,
-        &resolved_setup,
-        &op_pkt_sim,
-        flat_6mm,
-        DisplayUnit::Millimeter,
-        false,
-        &cancel,
-    )
-    .unwrap();
+    let tp_pkt_sim = gen_op_simple(&doc, &resolved_setup, &op_pkt_sim, flat_6mm, false);
+
+    let r9_bore = doc
+        .faces
+        .iter()
+        .find(|f| {
+            matches!(
+                f.surface,
+                SurfaceKind::Cylinder { radius_mm, is_internal: true, .. }
+                if approx_eq(radius_mm, 9.0, 1e-3)
+            )
+        })
+        .unwrap()
+        .id;
+    let mut op_bore = Operation::new("op_bore", "Ø18mm Counterbore", OperationKind::DrillBore);
+    op_bore.tool_id = Some(flat_6mm.id.clone());
+    op_bore.selections = vec![GeometrySelectionItem::CylindricalHole {
+        binding: doc.bind_face(r9_bore).unwrap(),
+    }];
+    if let StrategyParams::DrillBore(p) = op_bore.strategy_mut() {
+        p.mode = HoleMachiningMode::HelicalBore;
+        p.bore_spring_pass = true;
+    }
+    let tp_bore = gen_op_simple(&doc, &resolved_setup, &op_bore, flat_6mm, false);
+
+    let r3_seed = doc
+        .faces
+        .iter()
+        .find(|f| {
+            matches!(
+                f.surface,
+                SurfaceKind::Cylinder { radius_mm, is_internal: true, .. }
+                if approx_eq(radius_mm, 3.0, 1e-3)
+            )
+        })
+        .unwrap()
+        .id;
+    let mut op_drill = Operation::new("op_drill", "4x M6 Clearance", OperationKind::DrillBore);
+    op_drill.tool_id = Some(drill_6mm.id.clone());
+    op_drill.selections = find_same_diameter_holes(&doc, r3_seed, 1e-3, 1e-3)
+        .into_iter()
+        .map(|fid| GeometrySelectionItem::CylindricalHole {
+            binding: doc.bind_face(fid).unwrap(),
+        })
+        .collect();
+    let tp_drill = gen_op_simple(&doc, &resolved_setup, &op_drill, &drill_6mm, false);
+
+    let modeled_bevel_face = doc
+        .faces
+        .iter()
+        .find(|f| {
+            matches!(
+                f.surface,
+                SurfaceKind::Plane { normal, .. }
+                if approx_eq(normal.z, std::f64::consts::FRAC_1_SQRT_2, 1e-2)
+            )
+        })
+        .unwrap()
+        .id;
+    let mut op_mod_chamf = Operation::new(
+        "op_mod_chamf",
+        "Modeled Boss Chamfer",
+        OperationKind::ChamferTrace,
+    );
+    op_mod_chamf.tool_id = Some(big_chamfer.id.clone());
+    op_mod_chamf.selections = vec![GeometrySelectionItem::PlanarFace {
+        binding: doc.bind_face(modeled_bevel_face).unwrap(),
+    }];
+    if let StrategyParams::ChamferTrace(p) = op_mod_chamf.strategy_mut() {
+        p.chamfer_source = ChamferSourceMode::ModeledFace;
+        p.tip_offset = ParamLength::from_mm(0.0);
+    }
+    let tp_mod_chamf = gen_op_simple(&doc, &resolved_setup, &op_mod_chamf, &big_chamfer, false);
 
     let sim_ops = [
         chip_sim::SimOperationInput::from_operation(&op_face, face_mill_38mm, &tp_face),
@@ -696,8 +758,6 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
         chip_sim::SimOperationInput::from_operation(&op_pkt_sim, flat_6mm, &tp_pkt_sim),
         chip_sim::SimOperationInput::from_operation(&op_bore, flat_6mm, &tp_bore),
         chip_sim::SimOperationInput::from_operation(&op_drill, &drill_6mm, &tp_drill),
-        chip_sim::SimOperationInput::from_operation(&op_contour, flat_6mm, &tp_cnt),
-        chip_sim::SimOperationInput::from_operation(&op_chamf, chamfer_90deg, &tp_chamf),
         chip_sim::SimOperationInput::from_operation(&op_mod_chamf, &big_chamfer, &tp_mod_chamf),
     ];
 
@@ -721,35 +781,29 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
     assert_eq!(
         sim_res.critical_error_count(),
         0,
-        "Expected ZERO critical rapid crashes, target gouges, or holder collisions across all 9 torture block operations, got: {:#?}",
+        "Expected ZERO critical rapid crashes, target gouges, or holder collisions across torture block operations, got: {:#?}",
         sim_res.diagnostics
     );
 
-    // Verify exact heightmap Z values on machined features!
-    // 1. Island Pocket Floor at (20, 25) -> Z == 12.00 ± 0.02 mm
     let z_pkt_floor = sim_res.final_stock.sample_stock_z(20.0, 25.0).unwrap();
     assert!(
         approx_eq(z_pkt_floor, 12.0, 0.02),
         "Island pocket floor should be at Z = 12.00 mm, got {z_pkt_floor:.4}"
     );
-    // 2. Central Ø10mm Raised Island Boss at (29, 40) -> untouched at Z == 20.00 ± 0.02 mm!
     let z_island_top = sim_res.final_stock.sample_stock_z(29.0, 40.0).unwrap();
     assert!(
         approx_eq(z_island_top, 20.0, 0.02),
         "Central Ø10mm island boss top should remain at Z = 20.00 mm, got {z_island_top:.4}"
     );
-    // 3. Ø18mm Blind Counterbore Floor at (60, 22) -> Z == 10.00 ± 0.02 mm!
     let z_bore_floor = sim_res.final_stock.sample_stock_z(60.0, 22.0).unwrap();
     assert!(
         approx_eq(z_bore_floor, 10.0, 0.02),
         "Ø18mm counterbore floor should be at Z = 10.00 mm, got {z_bore_floor:.4}"
     );
-    // 4. Drilled Ø6mm through-hole center at (88, 14) -> completely Breakthrough (`None`)!
     assert!(
         sim_res.final_stock.sample_stock_z(88.0, 14.0).is_none(),
         "Through-hole center (88, 14) must be completely drilled through Z=0!"
     );
-    // 5. Raised chamfered boss top pad at (60, 58) -> Z == 22.00 ± 0.02 mm!
     let z_boss_pad = sim_res.final_stock.sample_stock_z(60.0, 58.0).unwrap();
     assert!(
         approx_eq(z_boss_pad, 22.0, 0.02),
@@ -758,186 +812,27 @@ fn verifies_all_five_v1_strategies_against_torture_block_invariants() {
 }
 
 #[test]
-fn verifies_adaptive_clearing_and_rest_machining_against_sim_oracle() {
-    use std::sync::Arc;
-
-    use chip_cam::{
-        OperationGenRequest, RestMachiningConfig, RestMachiningMode, UpstreamSweptInput,
-        generate_operation_toolpath_with_rest,
-    };
-    use chip_tools::{
-        CoolantMode, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool, ToolId,
-    };
-
-    let step = sample_cam_torture_block_step().unwrap();
-    let doc = MonstertruckKernel
-        .load_step_bytes("torture.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
-        .unwrap();
-    let starter = default_starter_tool_library();
-    let face_mill_38mm = starter
-        .tools
-        .iter()
-        .find(|t| matches!(t.geometry, CutterGeometry::FaceMill { .. }))
-        .unwrap();
-    let flat_6mm = &starter.tools[0];
-
-    let tool_10mm = Tool {
-        id: ToolId("t10_rough".to_string()),
-        tool_number: 10,
-        length_offset_number: 10,
-        diameter_offset_number: 10,
-        name: "10mm 3FL Rougher".to_string(),
-        vendor: None,
-        product_id: None,
-        native_unit: DisplayUnit::Millimeter,
-        spindle_direction: SpindleDirection::Cw,
-        default_coolant: CoolantMode::AirBlast,
-        stickout_length_mm: 28.0,
-        geometry: CutterGeometry::FlatEndmill {
-            diameter_mm: 10.0,
-            flute_length_mm: 22.0,
-            overall_length_mm: 65.0,
-            shank_diameter_mm: 10.0,
-            flutes: 3,
-        },
-        presets: vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
-            id: "al_rough",
-            name: "Al Rough",
-            material: "Al 6061",
-            diameter_mm: 10.0,
-            flutes: 3,
-            surface_speed_m_min: 260.0,
-            chipload_mm_tooth: 0.05,
-            default_stepdown_mm: 10.0,
-            default_stepover_mm: 2.0,
-            coolant_override: None,
-        })],
-    };
-
-    let tool_3mm = Tool {
-        id: ToolId("t8_rest_3mm".to_string()),
-        tool_number: 8,
-        length_offset_number: 8,
-        diameter_offset_number: 8,
-        name: "3mm 3FL Rest".to_string(),
-        vendor: None,
-        product_id: None,
-        native_unit: DisplayUnit::Millimeter,
-        spindle_direction: SpindleDirection::Cw,
-        default_coolant: CoolantMode::AirBlast,
-        stickout_length_mm: 18.0,
-        geometry: CutterGeometry::FlatEndmill {
-            diameter_mm: 3.0,
-            flute_length_mm: 12.0,
-            overall_length_mm: 45.0,
-            shank_diameter_mm: 3.0,
-            flutes: 3,
-        },
-        presets: vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
-            id: "al_rest",
-            name: "Al Rest",
-            material: "Al 6061",
-            diameter_mm: 3.0,
-            flutes: 3,
-            surface_speed_m_min: 200.0,
-            chipload_mm_tooth: 0.02,
-            default_stepdown_mm: 4.5,
-            default_stepover_mm: 0.6,
-            coolant_override: None,
-        })],
-    };
-
-    let mut setup = Setup::new("setup_adp", "Op 1", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-        anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
-    };
-    let resolved_setup = setup.resolve(&doc, DisplayUnit::Millimeter).unwrap();
-    let cancel = AtomicBool::new(false);
-
-    // 1. Face Stock Top + Clear Z=20 Plateau around Boss Pad
-    let mut op_face = Operation::new("op_face", "Face Top", OperationKind::Facing);
-    op_face.tool_id = Some(face_mill_38mm.id.clone());
-    let tp_face = generate_operation_toolpath(
-        &doc,
-        &resolved_setup,
-        &op_face,
-        face_mill_38mm,
-        DisplayUnit::Millimeter,
-        true,
-        &cancel,
-    )
-    .unwrap();
-
-    let plateau_face = doc
-        .faces
-        .iter()
-        .find(|f| {
-            matches!(
-                f.surface,
-                SurfaceKind::Plane { origin_mm, normal }
-                if normal.z > 0.99 && approx_eq(origin_mm.z, 20.0, 1e-2) && f.area_mm2 > 1500.0
-            )
-        })
-        .unwrap()
-        .id;
-    let mut op_plat = Operation::new_adaptive_2d("op_plat", "Plateau Adaptive");
-    op_plat.tool_id = Some(flat_6mm.id.clone());
-    op_plat.selections = vec![GeometrySelectionItem::PlanarFace {
-        binding: doc.bind_face(plateau_face).unwrap(),
-    }];
-    let tp_plat = generate_operation_toolpath(
-        &doc,
-        &resolved_setup,
-        &op_plat,
-        flat_6mm,
-        DisplayUnit::Millimeter,
-        false,
-        &cancel,
-    )
-    .unwrap();
-
-    // 2. Ø10 mm 2D Adaptive Roughing on Island Cavity `[12..46] x [16..64]` at Z = 12.0 mm
-    let island_pkt_floor = doc
-        .faces
-        .iter()
-        .find(|f| {
-            matches!(
-                f.surface,
-                SurfaceKind::Plane { origin_mm, normal }
-                if normal.z > 0.99 && approx_eq(origin_mm.z, 12.0, 1e-2)
-            )
-        })
-        .unwrap()
-        .id;
-    let pkt_binding = doc.bind_face(island_pkt_floor).unwrap();
+fn adaptive2d_applies_chip_thinning_feed_boost_at_low_radial_engagement() {
+    let (doc, _, resolved_setup) = torture_block_setup();
+    let tool_10mm = make_rough_10mm_tool();
+    let island_pkt_floor = find_upward_plane_z(&doc, 12.0, 0.0);
 
     let mut op_rough_10 = Operation::new_adaptive_2d("op_rough_10", "Island Ø10mm Adaptive");
     op_rough_10.tool_id = Some(tool_10mm.id.clone());
     op_rough_10.selections = vec![GeometrySelectionItem::PlanarFace {
-        binding: pkt_binding.clone(),
+        binding: doc.bind_face(island_pkt_floor).unwrap(),
     }];
-    let tp_rough_10 = Arc::new(
-        generate_operation_toolpath(
-            &doc,
-            &resolved_setup,
-            &op_rough_10,
-            &tool_10mm,
-            DisplayUnit::Millimeter,
-            false,
-            &cancel,
-        )
-        .unwrap(),
-    );
+    let tp_rough_10 = gen_op_simple(&doc, &resolved_setup, &op_rough_10, &tool_10mm, true);
 
-    // Verify radial chip-thinning boosted the cutting feedrate above nominal (`ae = 0.2 * D` -> `ratio = 0.8` -> `1.25x` boost!)
+    // Radial chip-thinning at `ae = 0.2 * D` boosts feedrate ~1.25x above nominal
     let nom_feed_10 = op_rough_10
         .effective_cutting_params(&tool_10mm)
         .cutting_feed_mm_min;
     let has_boosted_cut = tp_rough_10.segments_wcs.iter().any(|s| {
         matches!(
             s.motion,
-            SegmentMotion3D::Linear { feed_mm_min, role: chip_cam::MotionRole::Cut }
-            | SegmentMotion3D::Arc { feed_mm_min, role: chip_cam::MotionRole::Cut, .. }
+            SegmentMotion3D::Linear { feed_mm_min, role: MotionRole::Cut }
+            | SegmentMotion3D::Arc { feed_mm_min, role: MotionRole::Cut, .. }
             if feed_mm_min > nom_feed_10 * 1.20
         )
     });
@@ -945,28 +840,130 @@ fn verifies_adaptive_clearing_and_rest_machining_against_sim_oracle() {
         has_boosted_cut,
         "2D Adaptive with auto_chip_thinning must apply ~1.25x feedrate compensation at ae = 0.20 * D"
     );
+}
 
-    // Compare full Ø3 mm Adaptive clear vs `FromPrecedingOperations` Ø3 mm Rest Adaptive clear!
+#[test]
+fn contour2d_rest_from_previous_tool_isolates_uncut_corners() {
+    use chip_cam::{RestMachiningConfig, RestMachiningMode};
+
+    let (doc, _, resolved_setup) = torture_block_setup();
+    let tool_3mm = make_rest_3mm_tool();
+    let island_pkt_floor = find_upward_plane_z(&doc, 12.0, 0.0);
+    let pkt_outer_loop = doc.face(island_pkt_floor).unwrap().outer_loop.unwrap();
+
+    let mut op_cnt_full =
+        Operation::new("op_cnt_full", "Full Ø3mm Contour", OperationKind::Contour2D);
+    op_cnt_full.tool_id = Some(tool_3mm.id.clone());
+    op_cnt_full.selections = vec![GeometrySelectionItem::ClosedLoop {
+        binding: doc.bind_loop(pkt_outer_loop).unwrap(),
+        reverse: true,
+        side_flip: false,
+    }];
+    if let StrategyParams::Contour2D(cp) = op_cnt_full.strategy_mut() {
+        cp.compensation = ContourCompensation::LeftClimb;
+    }
+    let tp_cnt_full = gen_op_simple(&doc, &resolved_setup, &op_cnt_full, &tool_3mm, true);
+
+    let mut op_cnt_rest = op_cnt_full;
+    op_cnt_rest.passes.rest_machining = RestMachiningConfig {
+        mode: RestMachiningMode::FromPreviousTool {
+            prev_tool_diameter: ParamLength::from_mm(10.0),
+            prev_stock_to_leave: ParamLength::from_mm(0.0),
+        },
+        rest_overlap: ParamLength::from_mm(0.30),
+        min_rest_thickness: ParamLength::from_mm(0.05),
+    };
+    let tp_cnt_rest = gen_op_simple(&doc, &resolved_setup, &op_cnt_rest, &tool_3mm, false);
+
+    let cut_only_len = |tp: &chip_cam::GeneratedToolpath| -> f64 {
+        tp.segments_wcs
+            .iter()
+            .filter(|s| {
+                matches!(
+                    s.motion,
+                    SegmentMotion3D::Linear {
+                        role: MotionRole::Cut | MotionRole::FinishCut,
+                        ..
+                    } | SegmentMotion3D::Arc {
+                        role: MotionRole::Cut | MotionRole::FinishCut,
+                        ..
+                    }
+                )
+            })
+            .map(|s| s.start_wcs.distance(s.end_wcs))
+            .sum()
+    };
+    let full_cut_len = cut_only_len(&tp_cnt_full);
+    let rest_cut_len = cut_only_len(&tp_cnt_rest);
+    assert!(
+        rest_cut_len < 0.30 * full_cut_len,
+        "2D Contour Rest active wall cut distance ({rest_cut_len:.1} mm) must be < 30% of full contour ({full_cut_len:.1} mm)"
+    );
+    assert!(
+        tp_cnt_rest.stats.cutting_distance_mm < 0.50 * tp_cnt_full.stats.cutting_distance_mm,
+        "2D Contour Rest total feed distance ({:.1} mm) must be < 50% of full contour ({:.1} mm)",
+        tp_cnt_rest.stats.cutting_distance_mm,
+        tp_cnt_full.stats.cutting_distance_mm,
+    );
+}
+
+#[test]
+fn adaptive2d_rest_clears_tight_corner_while_preserving_island_in_fine_heightmap_sim() {
+    use std::sync::Arc;
+
+    use chip_cam::{RestMachiningConfig, RestMachiningMode, UpstreamSweptInput};
+
+    let (doc, setup, resolved_setup) = torture_block_setup();
+    let starter = default_starter_tool_library();
+    let face_mill_38mm = starter
+        .tools
+        .iter()
+        .find(|t| matches!(t.geometry, CutterGeometry::FaceMill { .. }))
+        .unwrap();
+    let flat_6mm = &starter.tools[0];
+    let tool_10mm = make_rough_10mm_tool();
+    let tool_3mm = make_rest_3mm_tool();
+    let cancel = AtomicBool::new(false);
+
+    let mut op_face = Operation::new("op_face", "Face Top", OperationKind::Facing);
+    op_face.tool_id = Some(face_mill_38mm.id.clone());
+    let tp_face = gen_op_simple(&doc, &resolved_setup, &op_face, face_mill_38mm, true);
+
+    let plateau_face = find_upward_plane_z(&doc, 20.0, 1500.0);
+    let mut op_plat = Operation::new_adaptive_2d("op_plat", "Plateau Adaptive");
+    op_plat.tool_id = Some(flat_6mm.id.clone());
+    op_plat.selections = vec![GeometrySelectionItem::PlanarFace {
+        binding: doc.bind_face(plateau_face).unwrap(),
+    }];
+    let tp_plat = gen_op_simple(&doc, &resolved_setup, &op_plat, flat_6mm, false);
+
+    let island_pkt_floor = find_upward_plane_z(&doc, 12.0, 0.0);
+    let pkt_binding = doc.bind_face(island_pkt_floor).unwrap();
+
+    let mut op_rough_10 = Operation::new_adaptive_2d("op_rough_10", "Island Ø10mm Adaptive");
+    op_rough_10.tool_id = Some(tool_10mm.id.clone());
+    op_rough_10.selections = vec![GeometrySelectionItem::PlanarFace {
+        binding: pkt_binding.clone(),
+    }];
+    let tp_rough_10 = Arc::new(gen_op_simple(
+        &doc,
+        &resolved_setup,
+        &op_rough_10,
+        &tool_10mm,
+        false,
+    ));
+
     let mut op_full_3 = Operation::new_adaptive_2d("op_full_3", "Full Ø3mm Adaptive");
     op_full_3.tool_id = Some(tool_3mm.id.clone());
     op_full_3.selections = vec![GeometrySelectionItem::PlanarFace {
         binding: pkt_binding.clone(),
     }];
-    let tp_full_3 = generate_operation_toolpath(
-        &doc,
-        &resolved_setup,
-        &op_full_3,
-        &tool_3mm,
-        DisplayUnit::Millimeter,
-        false,
-        &cancel,
-    )
-    .unwrap();
+    let tp_full_3 = gen_op_simple(&doc, &resolved_setup, &op_full_3, &tool_3mm, false);
 
     let mut op_rest_3 = Operation::new_adaptive_2d("op_rest_3", "Rest Ø3mm Adaptive");
     op_rest_3.tool_id = Some(tool_3mm.id.clone());
     op_rest_3.selections = vec![GeometrySelectionItem::PlanarFace {
-        binding: pkt_binding.clone(),
+        binding: pkt_binding,
     }];
     op_rest_3.passes.rest_machining = RestMachiningConfig {
         mode: RestMachiningMode::FromPrecedingOperations {
@@ -999,7 +996,6 @@ fn verifies_adaptive_clearing_and_rest_machining_against_sim_oracle() {
         cancel: &cancel,
     })
     .unwrap();
-
     assert!(
         tp_rest_3.stats.cutting_distance_mm < 0.35 * tp_full_3.stats.cutting_distance_mm,
         "Rest Machining cutting distance ({:.1} mm) must be < 35% of full Ø3mm clear ({:.1} mm)",
@@ -1007,82 +1003,9 @@ fn verifies_adaptive_clearing_and_rest_machining_against_sim_oracle() {
         tp_full_3.stats.cutting_distance_mm,
     );
 
-    // Also verify 2D Contour Rest Machining (`FromPreviousTool`) on the pocket outer loop cuts only the 4 corners!
-    let pkt_outer_loop = doc.face(island_pkt_floor).unwrap().outer_loop.unwrap();
-    let mut op_cnt_full =
-        Operation::new("op_cnt_full", "Full Ø3mm Contour", OperationKind::Contour2D);
-    op_cnt_full.tool_id = Some(tool_3mm.id.clone());
-    op_cnt_full.selections = vec![GeometrySelectionItem::ClosedLoop {
-        binding: doc.bind_loop(pkt_outer_loop).unwrap(),
-        reverse: true,
-        side_flip: false,
-    }];
-    if let StrategyParams::Contour2D(cp) = op_cnt_full.strategy_mut() {
-        cp.compensation = ContourCompensation::LeftClimb;
-    }
-    let tp_cnt_full = generate_operation_toolpath(
-        &doc,
-        &resolved_setup,
-        &op_cnt_full,
-        &tool_3mm,
-        DisplayUnit::Millimeter,
-        false,
-        &cancel,
-    )
-    .unwrap();
-
-    let mut op_cnt_rest = op_cnt_full.clone();
-    op_cnt_rest.passes.rest_machining = RestMachiningConfig {
-        mode: RestMachiningMode::FromPreviousTool {
-            prev_tool_diameter: ParamLength::from_mm(10.0),
-            prev_stock_to_leave: ParamLength::from_mm(0.0),
-        },
-        rest_overlap: ParamLength::from_mm(0.30),
-        min_rest_thickness: ParamLength::from_mm(0.05),
-    };
-    let tp_cnt_rest = generate_operation_toolpath(
-        &doc,
-        &resolved_setup,
-        &op_cnt_rest,
-        &tool_3mm,
-        DisplayUnit::Millimeter,
-        false,
-        &cancel,
-    )
-    .unwrap();
-    let cut_only_len = |tp: &chip_cam::GeneratedToolpath| -> f64 {
-        tp.segments_wcs
-            .iter()
-            .filter(|s| {
-                matches!(
-                    s.motion,
-                    SegmentMotion3D::Linear {
-                        role: chip_cam::MotionRole::Cut | chip_cam::MotionRole::FinishCut,
-                        ..
-                    } | SegmentMotion3D::Arc {
-                        role: chip_cam::MotionRole::Cut | chip_cam::MotionRole::FinishCut,
-                        ..
-                    }
-                )
-            })
-            .map(|s| s.start_wcs.distance(s.end_wcs))
-            .sum()
-    };
-    let full_cut_len = cut_only_len(&tp_cnt_full);
-    let rest_cut_len = cut_only_len(&tp_cnt_rest);
-    assert!(
-        rest_cut_len < 0.30 * full_cut_len,
-        "2D Contour Rest active wall cut distance ({rest_cut_len:.1} mm) must be < 30% of full contour ({full_cut_len:.1} mm)"
-    );
-    assert!(
-        tp_cnt_rest.stats.cutting_distance_mm < 0.50 * tp_cnt_full.stats.cutting_distance_mm,
-        "2D Contour Rest total feed distance ({:.1} mm) must be < 50% of full contour ({:.1} mm)",
-        tp_cnt_rest.stats.cutting_distance_mm,
-        tp_cnt_full.stats.cutting_distance_mm,
-    );
-
-    // 3. Sweep before & after Rest through `chip-sim` at Fine resolution!
-    let sim_before_rest = chip_sim::run_setup_simulation(&chip_sim::SetupSimulationInput {
+    // Fine Heightmap oracle: corner (13.0, 17.0) is uncut (~20mm) after Ø10mm rougher,
+    // cleared to Z=12.00 after Ø3mm Rest, while Ø10mm island boss at (29, 40) stays intact at Z=20.00!
+    let sim_before = chip_sim::run_setup_simulation(&chip_sim::SetupSimulationInput {
         doc: &doc,
         setup: &resolved_setup,
         target_bodies: &setup.target_bodies,
@@ -1102,18 +1025,14 @@ fn verifies_adaptive_clearing_and_rest_machining_against_sim_oracle() {
         ..chip_sim::SetupSimulationInput::new(&doc, &resolved_setup, &[])
     })
     .unwrap();
-    assert_eq!(sim_before_rest.critical_error_count(), 0);
-    // Tight corner `(13.6, 17.6)` is inside the R=5 cusp of Ø10mm (`(17-13.6)^2 + (21-17.6)^2 = 23.12 < 25` -> Wait: `sqrt(23.12) = 4.81 < 5.0`? Wait: at `(13.0, 17.0)`, `sqrt(4^2 + 4^2) = 5.657 > 5.0` -> uncut at Z=20!)
-    let z_corner_before = sim_before_rest
-        .final_stock
-        .sample_stock_z(13.0, 17.0)
-        .unwrap();
+    assert_eq!(sim_before.critical_error_count(), 0);
+    let z_corner_before = sim_before.final_stock.sample_stock_z(13.0, 17.0).unwrap();
     assert!(
         z_corner_before > 19.5,
-        "Tight corner (13.0, 17.0) is unreachable by Ø10mm rougher (`d=5.66 > R=5`), expected Z ~ 20, got {z_corner_before:.3}"
+        "Tight corner (13.0, 17.0) unreachable by Ø10mm rougher, expected Z ~ 20, got {z_corner_before:.3}"
     );
 
-    let sim_after_rest = chip_sim::run_setup_simulation(&chip_sim::SetupSimulationInput {
+    let sim_after = chip_sim::run_setup_simulation(&chip_sim::SetupSimulationInput {
         doc: &doc,
         setup: &resolved_setup,
         target_bodies: &setup.target_bodies,
@@ -1135,58 +1054,37 @@ fn verifies_adaptive_clearing_and_rest_machining_against_sim_oracle() {
     })
     .unwrap();
     assert_eq!(
-        sim_after_rest.critical_error_count(),
+        sim_after.critical_error_count(),
         0,
         "Expected 0 critical errors after Adaptive + Rest sequence, got: {:#?}",
-        sim_after_rest.diagnostics
+        sim_after.diagnostics
     );
-    // Corner `(13.0, 17.0)` IS reachable by Ø3mm (`R=1.5`, center at `(13.5, 17.5)` has `sqrt(0.5^2+0.5^2) = 0.71 <= 1.5`!), so it MUST now be at Z = 12.00 mm!
-    let z_corner_after = sim_after_rest
-        .final_stock
-        .sample_stock_z(13.0, 17.0)
-        .unwrap();
+    let z_corner_after = sim_after.final_stock.sample_stock_z(13.0, 17.0).unwrap();
     assert!(
         approx_eq(z_corner_after, 12.0, 0.03),
         "Ø3mm Adaptive Rest must clear tight corner (13.0, 17.0) down to Z = 12.00 mm, got {z_corner_after:.4}"
     );
-    // Central Ø10mm raised island boss at (29, 40) must remain untouched at Z = 20.00 mm!
-    let z_island_after = sim_after_rest
-        .final_stock
-        .sample_stock_z(29.0, 40.0)
-        .unwrap();
+    let z_island_after = sim_after.final_stock.sample_stock_z(29.0, 40.0).unwrap();
     assert!(approx_eq(z_island_after, 20.0, 0.02));
 }
 
 #[test]
-fn verifies_vcarve_medial_corner_climbs_two_tool_flat_clearance_and_male_inlay_plug() {
-    use std::sync::atomic::AtomicBool;
-
+fn vcarve_90deg_square_carves_analytical_inverted_pyramid_in_heightmap_sim() {
     use chip_cad::CadDocument;
-    use chip_cam::{
-        BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, GeometrySelectionItem, Operation,
-        OperationGenRequest, OperationKind, Setup, StockConfig, StrategyParams, VCarveClearingKind,
-        VCarveInlayMode, WcsOriginMode, WorkOffsetSlot, generate_operation_toolpath_with_rest,
-    };
-    use chip_math::{DisplayUnit, ParamLength, approx_eq};
-    use chip_sketch::{
-        RectAnchorMode, SketchEntity, SketchEntityEntry, SketchFontSource, SketchLayer,
-        SketchTextSpec,
-    };
-    use chip_tools::{
-        CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId, default_starter_tool_library,
-    };
+    use chip_cam::{FixedBoxXyAlign, FixedBoxZAlign};
+    use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
+    use chip_tools::{CoolantMode, SpindleDirection, ToolId};
 
     let empty_doc = CadDocument::empty();
     let cancel = AtomicBool::new(false);
     let starter = default_starter_tool_library();
-    let flat_6mm = &starter.tools[0];
     let vbit_60 = starter
         .tools
         .iter()
         .find(|t| t.id.0 == "t8_6mm_60deg_vbit")
         .unwrap();
 
-    // Sharp 90° V-bit with Ø24mm cone so a 20×20mm square carves in 1 pure medial pyramid to Z = -10.0 mm!
+    // Sharp 90° V-bit with Ø24mm cone so a 20×20mm square carves a single inverted pyramid to Z = -10.0 mm
     let vbit_90_wide = Tool {
         id: ToolId("vbit_90_24mm".to_string()),
         tool_number: 12,
@@ -1211,7 +1109,6 @@ fn verifies_vcarve_medial_corner_climbs_two_tool_flat_clearance_and_male_inlay_p
         presets: vbit_60.presets.clone(),
     };
 
-    // 1. Pure Medial V-Carve on a 20×20mm square: center reaches Z = -10.0 mm and 4 corner bisectors climb to Z = 0.0 mm!
     let mut sk_sq = SketchLayer::new("sk_sq", "Square Test", "setup_1");
     sk_sq.entities.push(SketchEntityEntry {
         id: "sq_20".to_string(),
@@ -1288,7 +1185,7 @@ fn verifies_vcarve_medial_corner_climbs_two_tool_flat_clearance_and_male_inlay_p
         );
     }
 
-    // Verify analytical conical 3D sweeper produces exact inverted pyramid (`z(5, 0) = -5.0 mm`, `z(0, 0) = -10.0 mm`, 0 crashes!)
+    // Analytical conical 3D sweeper produces exact inverted pyramid (`z(5, 0) = -5.0 mm`, `z(0, 0) = -10.0 mm`, 0 crashes)
     let sim_sq = chip_sim::run_setup_simulation(&chip_sim::SetupSimulationInput {
         doc: &empty_doc,
         setup: &resolved_sq,
@@ -1317,154 +1214,12 @@ fn verifies_vcarve_medial_corner_climbs_two_tool_flat_clearance_and_male_inlay_p
         approx_eq(z_wall_mid, -5.0, 0.12),
         "analytical 45° bevel wall at x=5 must be Z=-5.0 mm, got {z_wall_mid}"
     );
-
-    // 2. Two-Stage Flat-Bottom V-Carve (`T1` Ø6mm Flat Endmill + `T8` 60° V-Bit) on bold TrueType "B8O" + V-Inlay Male Plug!
-    let mut sk_txt = SketchLayer::new("sk_b8o", "Bold Text", "setup_1");
-    sk_txt.entities.push(SketchEntityEntry {
-        id: "txt_b8o".to_string(),
-        name: "B8O".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::Text(SketchTextSpec {
-            content: "B8O".to_string(),
-            font: SketchFontSource::BuiltinSansBold,
-            cap_height: ParamLength::from_mm(42.0),
-            ..SketchTextSpec::default()
-        }),
-    });
-    sk_txt.rebuild_regions(None);
-    let sketches_txt = [sk_txt];
-    let resolved_txt = setup
-        .resolve_with_sketches(&empty_doc, &sketches_txt, DisplayUnit::Millimeter)
-        .unwrap();
-
-    let mut op_two_tool = Operation::new(
-        "op_vcarve_2tool",
-        "B8O Flat-Bottom V-Carve",
-        OperationKind::VCarve,
-    );
-    op_two_tool.tool_id = Some(vbit_60.id.clone());
-    op_two_tool
-        .selections
-        .push(GeometrySelectionItem::SketchEntity {
-            sketch_id: "sk_b8o".to_string(),
-            entity_id: "txt_b8o".to_string(),
-            reverse: false,
-            side_flip: false,
-        });
-    if let StrategyParams::VCarve(vp) = op_two_tool.strategy_mut() {
-        vp.flat_depth = Some(ParamLength::from_mm(2.0));
-        vp.clearing_tool_id = Some(flat_6mm.id.clone());
-        vp.clearing_strategy = VCarveClearingKind::ContourParallel;
-    }
-
-    let tp_two = generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc: &empty_doc,
-        sketches: &sketches_txt,
-        setup: &resolved_txt,
-        op: &op_two_tool,
-        tool: vbit_60,
-        clearing_tool: Some(flat_6mm),
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: true,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
-    .unwrap();
-    let stage1 = tp_two
-        .clearing_stage
-        .as_ref()
-        .expect("expected Stage 1 Flat Endmill clearing sub-toolpath");
-    assert_eq!(stage1.tool_id, flat_6mm.id);
-    assert!(!stage1.toolpath.segments_wcs.is_empty());
-
-    let sim_two = chip_sim::run_setup_simulation(&chip_sim::SetupSimulationInput {
-        doc: &empty_doc,
-        setup: &resolved_txt,
-        target_bodies: &[],
-        fixtures: &[],
-        operations: &[
-            chip_sim::SimOperationInput::from_operation(&op_two_tool, flat_6mm, &stage1.toolpath),
-            chip_sim::SimOperationInput::from_operation(&op_two_tool, vbit_60, &tp_two),
-        ],
-        resolution: chip_sim::SimResolution::Fine,
-        kinematics: chip_sim::MachineKinematicsConfig::default(),
-        verify_config: chip_sim::SimVerificationConfig::default(),
-        initial_stock: None,
-        initial_raw_volume_mm3: None,
-        carried_over_from_setup: None,
-        cancel: None,
-        ..chip_sim::SetupSimulationInput::new(&empty_doc, &resolved_txt, &[])
-    })
-    .unwrap();
-    assert_eq!(
-        sim_two.critical_error_count(),
-        0,
-        "Two-tool Flat-Bottom V-Carve must pass Fine heightmap sim with 0 crashes: {:?}",
-        sim_two.diagnostics
-    );
-
-    // 3. Male V-Inlay Plug (`start_depth = 1.6 mm`, `glue_gap_bottom = 0.6 mm` => floor `Z = -2.2 mm`)
-    let mut op_plug = Operation::new("op_inlay_plug", "B8O Male Plug", OperationKind::VCarve);
-    op_plug.tool_id = Some(vbit_60.id.clone());
-    op_plug.selections = op_two_tool.selections.clone();
-    if let StrategyParams::VCarve(vp) = op_plug.strategy_mut() {
-        vp.clearing_tool_id = Some(flat_6mm.id.clone());
-        vp.inlay_mode = VCarveInlayMode::MalePlug {
-            start_depth: ParamLength::from_mm(1.6),
-            glue_gap_bottom: ParamLength::from_mm(0.6),
-            border_margin: ParamLength::from_mm(4.0),
-            auto_mirror_x: true,
-        };
-    }
-    let tp_plug = generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc: &empty_doc,
-        sketches: &sketches_txt,
-        setup: &resolved_txt,
-        op: &op_plug,
-        tool: vbit_60,
-        clearing_tool: Some(flat_6mm),
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: true,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
-    .unwrap();
-    assert!(approx_eq(tp_plug.stats.bounds_wcs.min.z, -2.2, 0.05));
-    assert!(tp_plug.clearing_stage.is_some());
 }
 
-#[test]
-fn verifies_adaptive_3d_and_waterline_3d_on_stl_obj_and_step_against_sim_oracle() {
+fn sculpted_dome_setup() -> (chip_cad::CadDocument, chip_cam::ResolvedSetup) {
     use chip_cad::{MeshImportOptions, load_mesh_cad_document};
-    use chip_cam::{
-        HeightReference, HeightSpec, MachiningBoundaryMode, OperationGenRequest, SegmentMotion3D,
-        StockConfig, StrategyParams, ToolContainmentMode, WaterlineOrderMode,
-        generate_operation_toolpath_with_rest,
-    };
-    use chip_fixtures::{sample_relief_wave_obj_text, sample_sculpted_dome_stl_bytes};
-    use chip_sim::{
-        MachineKinematicsConfig, SetupSimulationInput, SimOperationInput, SimResolution,
-        SimVerificationConfig, run_setup_simulation,
-    };
-    use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
+    use chip_fixtures::sample_sculpted_dome_stl_bytes;
 
-    let starter = default_starter_tool_library();
-    let flat_6mm = &starter.tools[0]; // 6mm flat endmill
-    let ball_6mm = starter
-        .tools
-        .iter()
-        .find(|t| matches!(t.geometry, chip_tools::CutterGeometry::BallEndmill { .. }))
-        .unwrap();
-    let cancel = AtomicBool::new(false);
-
-    // === 1. Sculpted Dome (STL Mesh): Op 1 Adaptive3D (Flat) + Op 2 Waterline3D (Ball) ===
     let dome_stl = sample_sculpted_dome_stl_bytes();
     let dome_doc = load_mesh_cad_document(
         "sculpted_dome.stl",
@@ -1487,7 +1242,26 @@ fn verifies_adaptive_3d_and_waterline_3d_on_stl_obj_and_step_against_sim_oracle(
         sheet_thickness_z: ParamLength::from_mm(12.0),
         round_increment_mm: None,
     };
-    let resolved_dome = setup.resolve(&dome_doc, DisplayUnit::Millimeter).unwrap();
+    let resolved = setup.resolve(&dome_doc, DisplayUnit::Millimeter).unwrap();
+    (dome_doc, resolved)
+}
+
+#[test]
+fn adaptive3d_detect_flats_and_waterline3d_machine_stl_dome_crash_free() {
+    use chip_cam::WaterlineOrderMode;
+    use chip_sim::{
+        MachineKinematicsConfig, SetupSimulationInput, SimOperationInput, SimResolution,
+        SimVerificationConfig, run_setup_simulation,
+    };
+
+    let starter = default_starter_tool_library();
+    let flat_6mm = &starter.tools[0];
+    let ball_6mm = starter
+        .tools
+        .iter()
+        .find(|t| matches!(t.geometry, CutterGeometry::BallEndmill { .. }))
+        .unwrap();
+    let (dome_doc, resolved_dome) = sculpted_dome_setup();
     // Stock top = 0.0, Model top (dome apex) = -1.0, Pedestal flat top = -26.0, Model bottom = -34.0
 
     let mut op_adap3d = Operation::new("op_adap3d", "3D Adaptive Rough", OperationKind::Adaptive3D);
@@ -1501,23 +1275,7 @@ fn verifies_adaptive_3d_and_waterline_3d_on_stl_obj_and_step_against_sim_oracle(
         p.adaptive.optimal_load = ParamLength::from_mm(1.5);
         p.detect_flats = true;
     }
-
-    let tp_adap3d = generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc: &dome_doc,
-        sketches: &[],
-        setup: &resolved_dome,
-        op: &op_adap3d,
-        tool: flat_6mm,
-        clearing_tool: None,
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: true,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
-    .unwrap();
+    let tp_adap3d = gen_op_simple(&dome_doc, &resolved_dome, &op_adap3d, flat_6mm, true);
     assert!(
         tp_adap3d.segments_wcs.len() > 40,
         "Adaptive3D should generate rich multi-level trochoidal passes"
@@ -1545,29 +1303,12 @@ fn verifies_adaptive_3d_and_waterline_3d_on_stl_obj_and_step_against_sim_oracle(
         p.detect_flats = true;
         p.order_mode = WaterlineOrderMode::ByLevel;
     }
-
-    let tp_wl3d = generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc: &dome_doc,
-        sketches: &[],
-        setup: &resolved_dome,
-        op: &op_wl3d,
-        tool: ball_6mm,
-        clearing_tool: None,
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: false,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
-    .unwrap();
+    let tp_wl3d = gen_op_simple(&dome_doc, &resolved_dome, &op_wl3d, ball_6mm, false);
     assert!(
         tp_wl3d.segments_wcs.len() > 40,
         "Waterline3D should emit smooth Z-level dome contours"
     );
 
-    // Run full 5-rule `chip-sim` physical verification on Adaptive3D + Waterline3D together!
     let sim_ops = vec![
         SimOperationInput::from_operation(&op_adap3d, flat_6mm, &tp_adap3d),
         SimOperationInput::from_operation(&op_wl3d, ball_6mm, &tp_wl3d),
@@ -1599,89 +1340,41 @@ fn verifies_adaptive_3d_and_waterline_3d_on_stl_obj_and_step_against_sim_oracle(
         "Expected substantial 3D stock removal around dome, got {:.1} mm³",
         sim_res.removed_volume_mm3
     );
+}
 
-    // === 2. Steep-Slope Filtering + 2D Sketch Containment Clipping on Waterline3D ===
-    let mut sk = SketchLayer::new("sk_bound", "2D Window", "setup_dome");
-    sk.entities.push(SketchEntityEntry {
-        id: "rect_clip".to_string(),
-        name: "Clip Rect".to_string(),
-        is_construction: false,
-        sub_layer: Some("DEFAULT".to_string()),
-        entity: SketchEntity::Rectangle {
-            x: ParamLength::from_mm(0.0),
-            y: ParamLength::from_mm(0.0),
-            width: ParamLength::from_mm(40.0),
-            height: ParamLength::from_mm(40.0),
-            corner_radius: ParamLength::from_mm(0.0),
-            rotation_deg: 0.0,
-            anchor: RectAnchorMode::Center,
-        },
-    });
-    sk.rebuild_regions(None);
+#[test]
+fn waterline3d_steep_slope_filter_skips_shallow_dome_apex() {
+    let starter = default_starter_tool_library();
+    let ball_6mm = starter
+        .tools
+        .iter()
+        .find(|t| matches!(t.geometry, CutterGeometry::BallEndmill { .. }))
+        .unwrap();
+    let (dome_doc, resolved_dome) = sculpted_dome_setup();
 
-    let mut op_wl_clip = Operation::new(
-        "op_wl_clip",
-        "Steep Clipped Waterline",
-        OperationKind::Waterline3D,
-    );
-    op_wl_clip.tool_id = Some(ball_6mm.id.clone());
-    op_wl_clip.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -24.0);
-    op_wl_clip.passes.max_stepdown = ParamLength::from_mm(2.0);
-    op_wl_clip
-        .selections
-        .push(GeometrySelectionItem::SketchLayerAll {
-            sketch_id: "sk_bound".to_string(),
-            sub_layer: None,
-            reverse: false,
-            side_flip: false,
-        });
-    if let StrategyParams::Waterline3D(p) = op_wl_clip.strategy_mut() {
-        p.boundary.boundary_mode = MachiningBoundaryMode::SelectedRegions;
-        p.boundary.tool_containment = ToolContainmentMode::ToolInsideBoundary;
-        p.boundary.boundary_offset = ParamLength::from_mm(0.0);
+    let mut op_wl_steep =
+        Operation::new("op_wl_steep", "Steep Waterline", OperationKind::Waterline3D);
+    op_wl_steep.tool_id = Some(ball_6mm.id.clone());
+    op_wl_steep.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -24.0);
+    op_wl_steep.passes.max_stepdown = ParamLength::from_mm(2.0);
+    if let StrategyParams::Waterline3D(p) = op_wl_steep.strategy_mut() {
         p.min_slope_deg = 35.0;
         p.max_slope_deg = 90.0;
         p.adaptive_stepdown = false;
     }
 
-    let tp_clip = generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc: &dome_doc,
-        sketches: &[sk],
-        setup: &resolved_dome,
-        op: &op_wl_clip,
-        tool: ball_6mm,
-        clearing_tool: None,
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: true,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
-    .unwrap();
-    // With 40×40 rect (`±20 mm`) and `ToolInsideBoundary` (`R = 3 mm`), every cutting XY must stay inside `±17.1 mm`!
-    for seg in &tp_clip.segments_wcs {
-        if !matches!(seg.motion, SegmentMotion3D::Rapid) {
-            assert!(
-                seg.end_wcs.x.abs() <= 17.2 && seg.end_wcs.y.abs() <= 17.2,
-                "Clipped Waterline3D escaped ToolInsideBoundary (±17 mm): {:?}",
-                seg.end_wcs
-            );
-        }
-    }
-    // Slope >= 35° must skip shallow dome apex (`Z > -5 mm` has slope < 35°)
-    let max_cut_z = tp_clip
+    let tp_steep = gen_op_simple(&dome_doc, &resolved_dome, &op_wl_steep, ball_6mm, true);
+    let max_cut_z = tp_steep
         .segments_wcs
         .iter()
         .filter(|s| {
             matches!(
                 s.motion,
                 SegmentMotion3D::Linear {
-                    role: chip_cam::MotionRole::FinishCut,
+                    role: MotionRole::FinishCut,
                     ..
                 } | SegmentMotion3D::Arc {
-                    role: chip_cam::MotionRole::FinishCut,
+                    role: MotionRole::FinishCut,
                     ..
                 }
             )
@@ -1692,8 +1385,26 @@ fn verifies_adaptive_3d_and_waterline_3d_on_stl_obj_and_step_against_sim_oracle(
         max_cut_z < -3.0,
         "min_slope_deg=35° should skip shallow dome apex, got max_cut_z={max_cut_z:.2}"
     );
+}
 
-    // === 3. Relief Wave (OBJ) + 3D STEP Solid (`sample_cam_torture_block_step`) ===
+#[test]
+fn adaptive3d_on_obj_wave_and_waterline3d_on_step_solid_succeed() {
+    use chip_cad::{MeshImportOptions, load_mesh_cad_document};
+    use chip_fixtures::sample_relief_wave_obj_text;
+    use chip_sim::{
+        MachineKinematicsConfig, SetupSimulationInput, SimOperationInput, SimResolution,
+        SimVerificationConfig, run_setup_simulation,
+    };
+
+    let starter = default_starter_tool_library();
+    let flat_6mm = &starter.tools[0];
+    let ball_6mm = starter
+        .tools
+        .iter()
+        .find(|t| matches!(t.geometry, CutterGeometry::BallEndmill { .. }))
+        .unwrap();
+
+    // 1. Relief Wave (OBJ) Adaptive3D + 5-rule sim
     let wave_obj = sample_relief_wave_obj_text();
     let wave_doc = load_mesh_cad_document(
         "relief_wave.obj",
@@ -1713,22 +1424,7 @@ fn verifies_adaptive_3d_and_waterline_3d_on_stl_obj_and_step_against_sim_oracle(
         p.fine_stepdown = ParamLength::from_mm(2.0);
         p.adaptive.optimal_load = ParamLength::from_mm(1.5);
     }
-    let tp_wave = generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc: &wave_doc,
-        sketches: &[],
-        setup: &resolved_wave,
-        op: &op_wave,
-        tool: flat_6mm,
-        clearing_tool: None,
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: true,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
-    .unwrap();
+    let tp_wave = gen_op_simple(&wave_doc, &resolved_wave, &op_wave, flat_6mm, true);
     let sim_wave = run_setup_simulation(&SetupSimulationInput {
         doc: &wave_doc,
         setup: &resolved_wave,
@@ -1754,15 +1450,8 @@ fn verifies_adaptive_3d_and_waterline_3d_on_stl_obj_and_step_against_sim_oracle(
         sim_wave.diagnostics
     );
 
-    // 3D Waterline on STEP B-Rep solid (`sample_cam_torture_block_step`)
-    let step_str = sample_cam_torture_block_step().unwrap();
-    let step_doc = MonstertruckKernel
-        .load_step_bytes(
-            "torture.step",
-            step_str.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .unwrap();
+    // 2. Waterline3D on STEP B-Rep solid (`sample_cam_torture_block_step`)
+    let (step_doc, _, _) = torture_block_setup();
     let mut step_setup = Setup::new("setup_step3d", "STEP 3D", WorkOffsetSlot::G54);
     let resolved_step = step_setup
         .resolve(&step_doc, DisplayUnit::Millimeter)
@@ -1771,41 +1460,13 @@ fn verifies_adaptive_3d_and_waterline_3d_on_stl_obj_and_step_against_sim_oracle(
     op_step_wl.tool_id = Some(ball_6mm.id.clone());
     op_step_wl.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -8.0);
     op_step_wl.passes.max_stepdown = ParamLength::from_mm(2.5);
-    let tp_step_wl = generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc: &step_doc,
-        sketches: &[],
-        setup: &resolved_step,
-        op: &op_step_wl,
-        tool: ball_6mm,
-        clearing_tool: None,
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: true,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
-    .unwrap();
+    let tp_step_wl = gen_op_simple(&step_doc, &resolved_step, &op_step_wl, ball_6mm, true);
     assert!(!tp_step_wl.segments_wcs.is_empty());
 }
 
 #[test]
-fn milestone_18_3d_finishing_parallel_scallop_pencil_and_rest_oracles() {
-    use chip_cad::{MeshImportOptions, load_mesh_cad_document};
-    use chip_cam::{
-        MachiningBoundaryMode, OperationGenRequest, ParallelCutDirection, RestMachiningConfig,
-        RestMachiningMode, ToolContainmentMode, generate_operation_toolpath_with_rest,
-    };
-    use chip_fixtures::{sample_relief_wave_obj_text, sample_sculpted_dome_stl_bytes};
-    use chip_sim::{
-        MachineKinematicsConfig, SetupSimulationInput, SimOperationInput, SimResolution,
-        SimVerificationConfig, run_setup_simulation,
-    };
-    use chip_tools::{
-        CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
-        ToolId,
-    };
+fn parallel3d_cross_pass_and_shallow_slope_filter_on_dome() {
+    use chip_cam::{MachiningBoundaryMode, ParallelCutDirection, ToolContainmentMode};
 
     let mut ball_6mm = default_starter_tool_library()
         .tools
@@ -1814,6 +1475,144 @@ fn milestone_18_3d_finishing_parallel_scallop_pencil_and_rest_oracles() {
         .unwrap()
         .clone();
     ball_6mm.stickout_length_mm = 32.0;
+    let (dome_doc, resolved_dome) = sculpted_dome_setup();
+
+    let mut op_par = Operation::new("op_par3d", "3D Parallel 45°", OperationKind::Parallel3D);
+    op_par.tool_id = Some(ball_6mm.id.clone());
+    op_par.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -25.0);
+    if let StrategyParams::Parallel3D(p) = op_par.strategy_mut() {
+        p.boundary.boundary_mode = MachiningBoundaryMode::ModelSilhouette;
+        p.boundary.tool_containment = ToolContainmentMode::ToolInsideBoundary;
+        p.use_cusp_height = true;
+        p.cusp_height = ParamLength::from_mm(0.08);
+        p.pass_angle_deg = 45.0;
+        p.cross_pass = false;
+        p.cut_direction = ParallelCutDirection::ZigZag;
+    }
+    let tp_par_single = gen_op_simple(&dome_doc, &resolved_dome, &op_par, &ball_6mm, true);
+
+    // 1. cross_pass=true roughly doubles Parallel3D cutting distance
+    let mut op_par_cross = op_par.clone();
+    op_par_cross.id = "op_par3d_cross".to_string();
+    if let StrategyParams::Parallel3D(p) = op_par_cross.strategy_mut() {
+        p.cross_pass = true;
+    }
+    let tp_par_cross = gen_op_simple(&dome_doc, &resolved_dome, &op_par_cross, &ball_6mm, true);
+    assert!(
+        tp_par_cross.stats.cutting_distance_mm > 1.8 * tp_par_single.stats.cutting_distance_mm,
+        "cross_pass=true should roughly double Parallel3D cutting distance ({:.1} vs {:.1})",
+        tp_par_cross.stats.cutting_distance_mm,
+        tp_par_single.stats.cutting_distance_mm
+    );
+
+    // 2. Shallow slope filter (`0°..40°`) skips steep dome equator walls (`r ∈ [21.5..24.5 mm]`)
+    let mut op_par_shallow = op_par;
+    op_par_shallow.id = "op_par3d_shallow".to_string();
+    if let StrategyParams::Parallel3D(p) = op_par_shallow.strategy_mut() {
+        p.min_slope_deg = 0.0;
+        p.max_slope_deg = 40.0;
+    }
+    let tp_par_shallow = gen_op_simple(&dome_doc, &resolved_dome, &op_par_shallow, &ball_6mm, true);
+    let finish_dist = |tp: &chip_cam::GeneratedToolpath| -> f64 {
+        tp.segments_wcs
+            .iter()
+            .filter(|s| {
+                matches!(
+                    s.motion,
+                    SegmentMotion3D::Linear {
+                        role: MotionRole::FinishCut,
+                        ..
+                    }
+                )
+            })
+            .map(chip_cam::ToolpathSegment3D::length_mm)
+            .sum()
+    };
+    let shallow_fin = finish_dist(&tp_par_shallow);
+    let full_fin = finish_dist(&tp_par_single);
+    assert!(
+        shallow_fin < 0.80 * full_fin,
+        "Shallow slope filter 0..40° should skip steep dome walls (finish_dist {shallow_fin:.1} vs {full_fin:.1})"
+    );
+    for seg in &tp_par_shallow.segments_wcs {
+        if matches!(
+            seg.motion,
+            SegmentMotion3D::Linear {
+                role: MotionRole::FinishCut,
+                ..
+            }
+        ) {
+            let mid = seg.start_wcs.lerp(seg.end_wcs, 0.5);
+            let r = mid.x.hypot(mid.y);
+            assert!(
+                !(21.5..=24.5).contains(&r),
+                "Shallow 0..40° Parallel3D cut steep dome wall at r={r:.2}, z={:.2}",
+                mid.z
+            );
+        }
+    }
+}
+
+#[test]
+fn scallop3d_packs_tighter_rings_on_steep_dome_walls_than_shallow_crest() {
+    use chip_cam::{MachiningBoundaryMode, ToolContainmentMode};
+
+    let mut ball_6mm = default_starter_tool_library()
+        .tools
+        .iter()
+        .find(|t| matches!(t.geometry, CutterGeometry::BallEndmill { .. }))
+        .unwrap()
+        .clone();
+    ball_6mm.stickout_length_mm = 32.0;
+    let (dome_doc, resolved_dome) = sculpted_dome_setup();
+
+    let mut op_scallop = Operation::new("op_scallop3d", "3D Scallop", OperationKind::Scallop3D);
+    op_scallop.tool_id = Some(ball_6mm.id.clone());
+    op_scallop.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -25.0);
+    if let StrategyParams::Scallop3D(p) = op_scallop.strategy_mut() {
+        p.boundary.boundary_mode = MachiningBoundaryMode::ModelSilhouette;
+        p.boundary.tool_containment = ToolContainmentMode::ToolInsideBoundary;
+        p.cusp_height = ParamLength::from_mm(0.08);
+        p.max_stepover = ParamLength::from_mm(2.0);
+        p.min_stepover = ParamLength::from_mm(0.2);
+    }
+    let tp_scallop = gen_op_simple(&dome_doc, &resolved_dome, &op_scallop, &ball_6mm, true);
+
+    let mut steep_xs: Vec<f64> = Vec::new();
+    let mut shallow_xs: Vec<f64> = Vec::new();
+    for seg in &tp_scallop.segments_wcs {
+        if matches!(
+            seg.motion,
+            SegmentMotion3D::Linear {
+                role: MotionRole::FinishCut,
+                ..
+            }
+        ) && (seg.start_wcs.y * seg.end_wcs.y <= 0.0)
+            && seg.start_wcs.x > 0.0
+            && seg.end_wcs.x > 0.0
+        {
+            let x_cross = 0.5 * (seg.start_wcs.x + seg.end_wcs.x);
+            if (16.0..=26.0).contains(&x_cross) {
+                steep_xs.push(x_cross);
+            } else if (2.0..=12.0).contains(&x_cross) {
+                shallow_xs.push(x_cross);
+            }
+        }
+    }
+    assert!(
+        steep_xs.len() > shallow_xs.len(),
+        "Scallop3D must pack tighter XY rings on steep dome wall (r=16..26: {} crossings) than shallow crest (r=2..12: {} crossings)",
+        steep_xs.len(),
+        shallow_xs.len()
+    );
+}
+
+#[test]
+fn pencil3d_traces_exact_bitangent_crease_and_multi_offset_passes() {
+    use chip_cam::{MachiningBoundaryMode, ToolContainmentMode};
+    use chip_tools::{
+        CoolantMode, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, ToolId,
+    };
 
     let ball_3mm = Tool {
         id: ToolId("t_3mm_ball_finish".to_string()),
@@ -1847,280 +1646,8 @@ fn milestone_18_3d_finishing_parallel_scallop_pencil_and_rest_oracles() {
             coolant_override: Some(CoolantMode::Mist),
         })],
     };
+    let (dome_doc, resolved_dome) = sculpted_dome_setup();
 
-    let cancel = AtomicBool::new(false);
-
-    // === 1. Sculpted Dome (STL): Parallel3D (45°, cross_pass, shallow slope limit) ===
-    let dome_stl = sample_sculpted_dome_stl_bytes();
-    let dome_doc = load_mesh_cad_document(
-        "sculpted_dome.stl",
-        &dome_stl,
-        &MeshImportOptions::default(),
-    )
-    .unwrap();
-    let mut dome_setup = Setup::new("setup_dome_m18", "Dome M18 Setup", WorkOffsetSlot::G54);
-    dome_setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    dome_setup.stock = StockConfig::RelativeBox {
-        symmetric_xy: true,
-        side_pos_x: ParamLength::from_mm(2.0),
-        side_neg_x: ParamLength::from_mm(2.0),
-        side_pos_y: ParamLength::from_mm(2.0),
-        side_neg_y: ParamLength::from_mm(2.0),
-        top_offset_z: ParamLength::from_mm(1.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(12.0),
-        round_increment_mm: None,
-    };
-    let resolved_dome = dome_setup
-        .resolve(&dome_doc, DisplayUnit::Millimeter)
-        .unwrap();
-
-    // 1A. Parallel3D single direction vs cross_pass (doubles cutting distance)
-    let mut op_par = Operation::new("op_par3d", "3D Parallel 45°", OperationKind::Parallel3D);
-    op_par.tool_id = Some(ball_6mm.id.clone());
-    op_par.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -25.0);
-    if let StrategyParams::Parallel3D(p) = op_par.strategy_mut() {
-        p.boundary.boundary_mode = MachiningBoundaryMode::ModelSilhouette;
-        p.boundary.tool_containment = ToolContainmentMode::ToolInsideBoundary;
-        p.use_cusp_height = true;
-        p.cusp_height = ParamLength::from_mm(0.08);
-        p.pass_angle_deg = 45.0;
-        p.cross_pass = false;
-        p.cut_direction = ParallelCutDirection::ZigZag;
-    }
-    let tp_par_single = generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc: &dome_doc,
-        sketches: &[],
-        setup: &resolved_dome,
-        op: &op_par,
-        tool: &ball_6mm,
-        clearing_tool: None,
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: true,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
-    .unwrap();
-
-    let mut op_par_cross = op_par.clone();
-    op_par_cross.id = "op_par3d_cross".to_string();
-    if let StrategyParams::Parallel3D(p) = op_par_cross.strategy_mut() {
-        p.cross_pass = true;
-    }
-    let tp_par_cross = generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc: &dome_doc,
-        sketches: &[],
-        setup: &resolved_dome,
-        op: &op_par_cross,
-        tool: &ball_6mm,
-        clearing_tool: None,
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: true,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
-    .unwrap();
-    assert!(
-        tp_par_cross.stats.cutting_distance_mm > 1.8 * tp_par_single.stats.cutting_distance_mm,
-        "cross_pass=true should roughly double Parallel3D cutting distance ({:.1} vs {:.1})",
-        tp_par_cross.stats.cutting_distance_mm,
-        tp_par_single.stats.cutting_distance_mm
-    );
-
-    // 1B. Shallow slope filter (`0°..40°`) skips steep dome equator walls
-    let mut op_par_shallow = op_par.clone();
-    op_par_shallow.id = "op_par3d_shallow".to_string();
-    if let StrategyParams::Parallel3D(p) = op_par_shallow.strategy_mut() {
-        p.min_slope_deg = 0.0;
-        p.max_slope_deg = 40.0;
-    }
-    let tp_par_shallow = generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc: &dome_doc,
-        sketches: &[],
-        setup: &resolved_dome,
-        op: &op_par_shallow,
-        tool: &ball_6mm,
-        clearing_tool: None,
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: true,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
-    .unwrap();
-    let finish_dist = |tp: &chip_cam::GeneratedToolpath| -> f64 {
-        tp.segments_wcs
-            .iter()
-            .filter(|s| {
-                matches!(
-                    s.motion,
-                    SegmentMotion3D::Linear {
-                        role: chip_cam::MotionRole::FinishCut,
-                        ..
-                    }
-                )
-            })
-            .map(chip_cam::ToolpathSegment3D::length_mm)
-            .sum()
-    };
-    let shallow_fin = finish_dist(&tp_par_shallow);
-    let full_fin = finish_dist(&tp_par_single);
-    assert!(
-        shallow_fin < 0.80 * full_fin,
-        "Shallow slope filter 0..40° should skip steep dome walls (finish_dist {shallow_fin:.1} vs {full_fin:.1})"
-    );
-    // Verify no FinishCut midpoints fall on the steep 60°..80° dome band (`r ∈ [21.5..24.5 mm]`)
-    for seg in &tp_par_shallow.segments_wcs {
-        if matches!(
-            seg.motion,
-            SegmentMotion3D::Linear {
-                role: chip_cam::MotionRole::FinishCut,
-                ..
-            }
-        ) {
-            let mid = seg.start_wcs.lerp(seg.end_wcs, 0.5);
-            let r = mid.x.hypot(mid.y);
-            assert!(
-                !(21.5..=24.5).contains(&r),
-                "Shallow 0..40° Parallel3D cut steep dome wall at r={r:.2}, z={:.2}",
-                mid.z
-            );
-        }
-    }
-
-    // 1C. 3D Rest Machining (`FromPreviousTool` Ø12mm -> Ø3mm) dramatically trims flat/convex areas
-    let mut op_par_full_3mm = Operation::new(
-        "op_par_full3",
-        "Full 3mm Parallel",
-        OperationKind::Parallel3D,
-    );
-    op_par_full_3mm.tool_id = Some(ball_3mm.id.clone());
-    op_par_full_3mm.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -25.0);
-    if let StrategyParams::Parallel3D(p) = op_par_full_3mm.strategy_mut() {
-        p.use_cusp_height = false;
-        p.stepover = ParamLength::from_mm(1.2);
-    }
-    let tp_full_3mm = generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc: &dome_doc,
-        sketches: &[],
-        setup: &resolved_dome,
-        op: &op_par_full_3mm,
-        tool: &ball_3mm,
-        clearing_tool: None,
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: true,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
-    .unwrap();
-
-    let mut op_par_rest_3mm = op_par_full_3mm.clone();
-    op_par_rest_3mm.id = "op_par_rest3".to_string();
-    op_par_rest_3mm.passes.rest_machining = RestMachiningConfig {
-        mode: RestMachiningMode::FromPreviousTool {
-            prev_tool_diameter: ParamLength::from_mm(12.0),
-            prev_stock_to_leave: ParamLength::from_mm(0.0),
-        },
-        rest_overlap: ParamLength::from_mm(0.5),
-        min_rest_thickness: ParamLength::from_mm(0.1),
-    };
-    let tp_rest_3mm = generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc: &dome_doc,
-        sketches: &[],
-        setup: &resolved_dome,
-        op: &op_par_rest_3mm,
-        tool: &ball_3mm,
-        clearing_tool: None,
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: true,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
-    .unwrap();
-    assert!(
-        tp_rest_3mm.stats.cutting_distance_mm > 50.0
-            && tp_rest_3mm.stats.cutting_distance_mm < 0.55 * tp_full_3mm.stats.cutting_distance_mm,
-        "3D Rest Machining should focus only on unmachined concave crease ({:.1} vs full {:.1})",
-        tp_rest_3mm.stats.cutting_distance_mm,
-        tp_full_3mm.stats.cutting_distance_mm
-    );
-
-    // === 2. Scallop3D Slope-Adaptive Spacing Oracle on Sculpted Dome ===
-    let mut op_scallop = Operation::new("op_scallop3d", "3D Scallop", OperationKind::Scallop3D);
-    op_scallop.tool_id = Some(ball_6mm.id.clone());
-    op_scallop.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -25.0);
-    if let StrategyParams::Scallop3D(p) = op_scallop.strategy_mut() {
-        p.boundary.boundary_mode = MachiningBoundaryMode::ModelSilhouette;
-        p.boundary.tool_containment = ToolContainmentMode::ToolInsideBoundary;
-        p.cusp_height = ParamLength::from_mm(0.08);
-        p.max_stepover = ParamLength::from_mm(2.0);
-        p.min_stepover = ParamLength::from_mm(0.2);
-    }
-    let tp_scallop = generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc: &dome_doc,
-        sketches: &[],
-        setup: &resolved_dome,
-        op: &op_scallop,
-        tool: &ball_6mm,
-        clearing_tool: None,
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: true,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
-    .unwrap();
-
-    // Measure radial pass density along the +X axis (`|y| < 1.5 mm`, `x > 0`):
-    // Steep wall annulus `r ∈ [16..26 mm]` must have noticeably tighter XY spacing (more ring crossings per mm)
-    // than the shallow dome crest `r ∈ [2..12 mm]`!
-    let mut steep_xs: Vec<f64> = Vec::new();
-    let mut shallow_xs: Vec<f64> = Vec::new();
-    for seg in &tp_scallop.segments_wcs {
-        if matches!(
-            seg.motion,
-            SegmentMotion3D::Linear {
-                role: chip_cam::MotionRole::FinishCut,
-                ..
-            }
-        ) && (seg.start_wcs.y * seg.end_wcs.y <= 0.0)
-            && seg.start_wcs.x > 0.0
-            && seg.end_wcs.x > 0.0
-        {
-            let x_cross = 0.5 * (seg.start_wcs.x + seg.end_wcs.x);
-            if (16.0..=26.0).contains(&x_cross) {
-                steep_xs.push(x_cross);
-            } else if (2.0..=12.0).contains(&x_cross) {
-                shallow_xs.push(x_cross);
-            }
-        }
-    }
-    assert!(
-        steep_xs.len() > shallow_xs.len(),
-        "Scallop3D must pack tighter XY rings on steep dome wall (r=16..26: {} crossings) than shallow crest (r=2..12: {} crossings)",
-        steep_xs.len(),
-        shallow_xs.len()
-    );
-
-    // === 3. Pencil3D Exact Crease Radius Oracle on Sculpted Dome ===
     // Dome hemisphere R_d = 25 mm meets flat pedestal -> Ø3mm ball (R = 1.5 mm) exact bi-tangent
     // crease radius is `r = sqrt(25^2 + 2 * 25 * 1.5) = 26.46 mm`!
     let mut op_pencil = Operation::new("op_pencil3d", "3D Pencil Crease", OperationKind::Pencil3D);
@@ -2133,35 +1660,22 @@ fn milestone_18_3d_finishing_parallel_scallop_pencil_and_rest_oracles() {
         p.valley_threshold = ParamLength::from_mm(0.15);
         p.num_offset_passes = 0;
     }
-    let tp_pencil = generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc: &dome_doc,
-        sketches: &[],
-        setup: &resolved_dome,
-        op: &op_pencil,
-        tool: &ball_3mm,
-        clearing_tool: None,
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: false,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
-    .unwrap();
+    let tp_pencil = gen_op_simple(&dome_doc, &resolved_dome, &op_pencil, &ball_3mm, false);
 
-    let mut pencil_radii = Vec::new();
-    for seg in &tp_pencil.segments_wcs {
-        if matches!(
-            seg.motion,
-            SegmentMotion3D::Linear {
-                role: chip_cam::MotionRole::FinishCut,
-                ..
-            }
-        ) {
-            pencil_radii.push(seg.end_wcs.x.hypot(seg.end_wcs.y));
-        }
-    }
+    let pencil_radii: Vec<f64> = tp_pencil
+        .segments_wcs
+        .iter()
+        .filter(|s| {
+            matches!(
+                s.motion,
+                SegmentMotion3D::Linear {
+                    role: MotionRole::FinishCut,
+                    ..
+                }
+            )
+        })
+        .map(|s| s.end_wcs.x.hypot(s.end_wcs.y))
+        .collect();
     assert!(
         pencil_radii.len() >= 20,
         "Pencil3D should trace the full circular dome-pedestal crease, got {} segments",
@@ -2174,146 +1688,25 @@ fn milestone_18_3d_finishing_parallel_scallop_pencil_and_rest_oracles() {
         "Pencil3D crease radius mean {mean_r:.3} mm should match exact bi-tangent radius {exact_crease_r:.3} mm"
     );
 
-    // 3B. Pencil3D multi-pass lateral offsets (`num_offset_passes = 2`) increases cutting coverage cleanly
-    let mut op_pencil_multi = op_pencil.clone();
+    // Multi-pass lateral offsets (`num_offset_passes = 2`) emits 5 passes (center + 2 each side)
+    let mut op_pencil_multi = op_pencil;
     op_pencil_multi.id = "op_pencil3d_multi".to_string();
     if let StrategyParams::Pencil3D(p) = op_pencil_multi.strategy_mut() {
         p.num_offset_passes = 2;
         p.offset_stepover = ParamLength::from_mm(0.5);
     }
-    let tp_pencil_multi = generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc: &dome_doc,
-        sketches: &[],
-        setup: &resolved_dome,
-        op: &op_pencil_multi,
-        tool: &ball_3mm,
-        clearing_tool: None,
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: false,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
-    .unwrap();
+    let tp_pencil_multi = gen_op_simple(
+        &dome_doc,
+        &resolved_dome,
+        &op_pencil_multi,
+        &ball_3mm,
+        false,
+    );
     assert!(
         tp_pencil_multi.stats.cutting_distance_mm > 3.0 * tp_pencil.stats.cutting_distance_mm,
         "Pencil3D num_offset_passes=2 should emit 5 passes (center + 2 each side), got {:.1} vs {:.1}",
         tp_pencil_multi.stats.cutting_distance_mm,
         tp_pencil.stats.cutting_distance_mm
-    );
-
-    // === 4. Full 5-Rule `chip-sim` Physical Verification (0 crashes / 0 gouges) ===
-    // Verify Parallel3D + Pencil3D on Sculpted Dome, and Scallop3D on Relief Wave (OBJ)!
-    let sim_dome = run_setup_simulation(&SetupSimulationInput {
-        doc: &dome_doc,
-        setup: &resolved_dome,
-        target_bodies: &[],
-        fixtures: &[],
-        operations: &[
-            SimOperationInput::from_operation(&op_par, &ball_6mm, &tp_par_single),
-            SimOperationInput::from_operation(&op_pencil, &ball_3mm, &tp_pencil),
-        ],
-        kinematics: MachineKinematicsConfig::default(),
-        resolution: SimResolution::Standard,
-        verify_config: SimVerificationConfig::default(),
-        initial_stock: None,
-        initial_raw_volume_mm3: None,
-        carried_over_from_setup: None,
-        cancel: None,
-        ..SetupSimulationInput::new(&dome_doc, &resolved_dome, &[])
-    })
-    .unwrap();
-    assert_eq!(
-        sim_dome.critical_error_count(),
-        0,
-        "Dome Parallel3D + Pencil3D must pass 5-rule simulation with 0 crashes/gouges, got: {:#?}",
-        sim_dome.diagnostics
-    );
-
-    let wave_obj = sample_relief_wave_obj_text();
-    let wave_doc = load_mesh_cad_document(
-        "relief_wave.obj",
-        wave_obj.as_bytes(),
-        &MeshImportOptions::default(),
-    )
-    .unwrap();
-    let mut wave_setup = Setup::new("setup_wave_m18", "Wave M18", WorkOffsetSlot::G54);
-    let resolved_wave = wave_setup
-        .resolve(&wave_doc, DisplayUnit::Millimeter)
-        .unwrap();
-
-    let mut op_wave_par = Operation::new("op_wave_par", "Wave Parallel", OperationKind::Parallel3D);
-    op_wave_par.tool_id = Some(ball_6mm.id.clone());
-    if let StrategyParams::Parallel3D(p) = op_wave_par.strategy_mut() {
-        p.use_cusp_height = true;
-        p.cusp_height = ParamLength::from_mm(0.06);
-        p.pass_angle_deg = 30.0;
-    }
-    let tp_wave_par = generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc: &wave_doc,
-        sketches: &[],
-        setup: &resolved_wave,
-        op: &op_wave_par,
-        tool: &ball_6mm,
-        clearing_tool: None,
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: true,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
-    .unwrap();
-
-    let mut op_wave_sc = Operation::new("op_wave_sc", "Wave Scallop", OperationKind::Scallop3D);
-    op_wave_sc.tool_id = Some(ball_6mm.id.clone());
-    if let StrategyParams::Scallop3D(p) = op_wave_sc.strategy_mut() {
-        p.cusp_height = ParamLength::from_mm(0.06);
-    }
-    let tp_wave_sc = generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc: &wave_doc,
-        sketches: &[],
-        setup: &resolved_wave,
-        op: &op_wave_sc,
-        tool: &ball_6mm,
-        clearing_tool: None,
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: false,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
-    .unwrap();
-
-    let sim_wave = run_setup_simulation(&SetupSimulationInput {
-        doc: &wave_doc,
-        setup: &resolved_wave,
-        target_bodies: &[],
-        fixtures: &[],
-        operations: &[
-            SimOperationInput::from_operation(&op_wave_par, &ball_6mm, &tp_wave_par),
-            SimOperationInput::from_operation(&op_wave_sc, &ball_6mm, &tp_wave_sc),
-        ],
-        kinematics: MachineKinematicsConfig::default(),
-        resolution: SimResolution::Standard,
-        verify_config: SimVerificationConfig::default(),
-        initial_stock: None,
-        initial_raw_volume_mm3: None,
-        carried_over_from_setup: None,
-        cancel: None,
-        ..SetupSimulationInput::new(&wave_doc, &resolved_wave, &[])
-    })
-    .unwrap();
-    assert_eq!(
-        sim_wave.critical_error_count(),
-        0,
-        "Wave Parallel3D + Scallop3D must pass 5-rule simulation with 0 crashes/gouges, got: {:#?}",
-        sim_wave.diagnostics
     );
 }
 

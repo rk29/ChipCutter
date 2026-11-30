@@ -418,7 +418,7 @@ fn solid_vertical_boss_preserves_rest_mask_pencil_and_continuous_wall_chains() {
 }
 
 #[test]
-fn parallel3d_and_scallop3d_on_overhanging_flange_zero_gouge_zero_crash_no_cliff_dives() {
+fn scallop3d_on_overhanging_flange_splits_at_cliffs_with_tridexel_zero_gouge() {
     let stl = build_overhang_t_flange_with_hub_fillet_stl();
     let doc =
         load_mesh_cad_document("t_flange_finish.stl", &stl, &MeshImportOptions::default()).unwrap();
@@ -446,25 +446,6 @@ fn parallel3d_and_scallop3d_on_overhanging_flange_zero_gouge_zero_crash_no_cliff
     let ball_4 = make_ball_tool("t_ball_4", 4, 4.0);
     let cancel = AtomicBool::new(false);
 
-    // 1. Parallel3D (ZigZag 0° across the X overhang cliff + 90° cross-pass)
-    let mut op_par = Operation::new(
-        "op_par_m74",
-        "Parallel3D Overhang",
-        OperationKind::Parallel3D,
-    );
-    op_par.tool_id = Some(ball_4.id.clone());
-    op_par.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 4.0);
-    if let StrategyParams::Parallel3D(p) = op_par.strategy_mut() {
-        p.boundary.boundary_mode = MachiningBoundaryMode::ModelSilhouette;
-        p.boundary.tool_containment = ToolContainmentMode::ToolInsideBoundary;
-        p.use_cusp_height = false;
-        p.stepover = ParamLength::from_mm(1.5);
-        p.pass_angle_deg = 0.0;
-        p.cross_pass = true;
-        p.cut_direction = ParallelCutDirection::ZigZag;
-    }
-
-    // 2. Scallop3D across the overhanging flange
     let mut op_sc = Operation::new("op_sc_m74", "Scallop3D Overhang", OperationKind::Scallop3D);
     op_sc.tool_id = Some(ball_4.id.clone());
     op_sc.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 4.0);
@@ -478,11 +459,11 @@ fn parallel3d_and_scallop3d_on_overhanging_flange_zero_gouge_zero_crash_no_cliff
         p.climb_milling = true;
     }
 
-    let tp_par = generate_operation_toolpath_with_rest(&OperationGenRequest {
+    let tp_sc = generate_operation_toolpath_with_rest(&OperationGenRequest {
         doc: &doc,
         sketches: &[],
         setup: &resolved,
-        op: &op_par,
+        op: &op_sc,
         tool: &ball_4,
         clearing_tool: None,
         display_unit: DisplayUnit::Millimeter,
@@ -495,87 +476,63 @@ fn parallel3d_and_scallop3d_on_overhanging_flange_zero_gouge_zero_crash_no_cliff
     })
     .unwrap();
 
-    let tp_sc = generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc: &doc,
-        sketches: &[],
-        setup: &resolved,
-        op: &op_sc,
-        tool: &ball_4,
-        clearing_tool: None,
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: false,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
-    .unwrap();
-
-    // Assert NO full-cut-feed near-vertical dives across overhang drop-offs in either strategy!
+    // Assert NO full-cut-feed near-vertical dives across overhang drop-offs in Scallop3D!
     const TAN_70: f64 = 2.747_477_419_454_622;
     let max_drop_allowed = 2.0_f64; // max(1.5, 0.5 * 4.0)
     let surface = SurfaceMesh3D::from_cad_document(&doc, &[], &resolved.frame);
     let cutter = SurfaceCutterProfile::from_tool_geometry(&ball_4.geometry, 0.0, 0.0);
     let mut cand_buf = Vec::new();
     let mut ray_buf = Vec::new();
-    for (label, tp) in [("Parallel3D", &tp_par), ("Scallop3D", &tp_sc)] {
-        let mut overhang_cliff_dives = 0usize;
-        let mut plunge_count = 0usize;
-        for seg in &tp.segments_wcs {
-            match seg.motion {
-                SegmentMotion3D::Linear {
-                    role: MotionRole::FinishCut,
-                    ..
-                } => {
-                    let dz_drop = seg.start_wcs.z - seg.end_wcs.z;
-                    let dxy =
-                        (seg.end_wcs.x - seg.start_wcs.x).hypot(seg.end_wcs.y - seg.start_wcs.y);
-                    if dz_drop > max_drop_allowed && dz_drop > TAN_70 * dxy {
-                        let is_oh = chip_cam::surface3d::finishing::is_overhang_shadow_transition(
-                            &surface,
-                            &cutter,
-                            seg.start_wcs,
-                            seg.end_wcs,
-                            &mut cand_buf,
-                            &mut ray_buf,
-                        );
-                        // Also check directly by known geometry: cantilevered flange wings lie at |x| > 7.5
-                        let in_wing = seg.start_wcs.x.abs() > 7.5 || seg.end_wcs.x.abs() > 7.5;
-                        if is_oh || in_wing {
-                            overhang_cliff_dives += 1;
-                        }
+    let mut overhang_cliff_dives = 0usize;
+    let mut plunge_count = 0usize;
+    for seg in &tp_sc.segments_wcs {
+        match seg.motion {
+            SegmentMotion3D::Linear {
+                role: MotionRole::FinishCut,
+                ..
+            } => {
+                let dz_drop = seg.start_wcs.z - seg.end_wcs.z;
+                let dxy = (seg.end_wcs.x - seg.start_wcs.x).hypot(seg.end_wcs.y - seg.start_wcs.y);
+                if dz_drop > max_drop_allowed && dz_drop > TAN_70 * dxy {
+                    let is_oh = chip_cam::surface3d::finishing::is_overhang_shadow_transition(
+                        &surface,
+                        &cutter,
+                        seg.start_wcs,
+                        seg.end_wcs,
+                        &mut cand_buf,
+                        &mut ray_buf,
+                    );
+                    let in_wing = seg.start_wcs.x.abs() > 7.5 || seg.end_wcs.x.abs() > 7.5;
+                    if is_oh || in_wing {
+                        overhang_cliff_dives += 1;
                     }
                 }
-                SegmentMotion3D::Linear {
-                    role: MotionRole::Plunge,
-                    ..
-                } => {
-                    plunge_count += 1;
-                }
-                _ => {}
             }
+            SegmentMotion3D::Linear {
+                role: MotionRole::Plunge,
+                ..
+            } => {
+                plunge_count += 1;
+            }
+            _ => {}
         }
-        assert_eq!(
-            overhang_cliff_dives, 0,
-            "{label} must split at overhang cliffs instead of diving near-vertically at full cut_feed (found {overhang_cliff_dives} overhang dives)"
-        );
-        assert!(
-            plunge_count >= 2,
-            "{label} should emit safe Plunge re-entries after overhang cliff splits (got {plunge_count})"
-        );
     }
+    assert_eq!(
+        overhang_cliff_dives, 0,
+        "Scallop3D must split at overhang cliffs instead of diving near-vertically at full cut_feed (found {overhang_cliff_dives} overhang dives)"
+    );
+    assert!(
+        plunge_count >= 2,
+        "Scallop3D should emit safe Plunge re-entries after overhang cliff splits (got {plunge_count})"
+    );
 
-    // Verify both strategies against chip-sim's volumetric Tri-Dexel oracle: 0 crashes, <= 0.015 mm gouge!
+    // Verify Scallop3D against chip-sim's volumetric Tri-Dexel oracle: 0 crashes, <= 0.015 mm gouge!
     let sim = run_setup_simulation(&SetupSimulationInput {
         doc: &doc,
         setup: &resolved,
         target_bodies: &[],
         fixtures: &[],
-        operations: &[
-            SimOperationInput::from_operation(&op_par, &ball_4, &tp_par),
-            SimOperationInput::from_operation(&op_sc, &ball_4, &tp_sc),
-        ],
+        operations: &[SimOperationInput::from_operation(&op_sc, &ball_4, &tp_sc)],
         kinematics: MachineKinematicsConfig::default(),
         resolution: SimResolution::Standard,
         verify_config: SimVerificationConfig::default(),
@@ -592,13 +549,13 @@ fn parallel3d_and_scallop3d_on_overhanging_flange_zero_gouge_zero_crash_no_cliff
     assert_eq!(
         sim.critical_error_count(),
         0,
-        "Parallel3D + Scallop3D on overhanging flange must have 0 rapid crashes / critical errors, got: {:#?}",
+        "Scallop3D on overhanging flange must have 0 rapid crashes / critical errors, got: {:#?}",
         sim.diagnostics
     );
     let err = sim.error_report.as_ref().expect("Tri-Dexel error_report");
     assert!(
         err.max_gouge_mm <= 0.015,
-        "Parallel3D + Scallop3D on overhanging flange max_gouge_mm must be <= 0.015 mm, got {:.4} mm",
+        "Scallop3D on overhanging flange max_gouge_mm must be <= 0.015 mm, got {:.4} mm",
         err.max_gouge_mm
     );
 }

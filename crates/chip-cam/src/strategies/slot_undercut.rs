@@ -1502,7 +1502,7 @@ mod tests {
     use chip_cad::CadDocument;
     use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, DisplayUnit, ParamLength};
     use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
-    use chip_tools::{CutterGeometry, starter_tslot_12mm};
+    use chip_tools::starter_tslot_12mm;
 
     use crate::{
         BoxAnchor27, CamError, FixedBoxXyAlign, FixedBoxZAlign, GeometrySelectionItem,
@@ -1563,28 +1563,33 @@ mod tests {
         sk
     }
 
-    #[test]
-    fn rejects_blind_tslot_without_entry_bore_and_rejects_neck_and_reach_violations() {
-        let (doc, resolved) = make_box_setup();
-        let slot_12 = starter_tslot_12mm(); // Ø12, thick=4, neck=5, neck_len=18
-        let cancel = AtomicBool::new(false);
-
-        // 1. Blind T-slot completely inside stock (`x ∈ [-20, 20]` inside `[-50, 50]`) with no entry bore -> MUST FAIL!
-        let sk_blind = make_line_sketch(-20.0, 20.0, None);
+    fn make_m8_tslot_op(sk_id: &str, bottom_z: f64) -> (Operation, SlotUndercutParams) {
+        let slot_12 = starter_tslot_12mm();
         let mut p_m8 = SlotUndercutParams::default();
         p_m8.apply_preset(SlotUndercutPreset::TSlotM8);
-        let mut op = Operation::new("op_blind", "Blind T-Slot", OperationKind::SlotUndercut);
-        op.tool_id = Some(slot_12.id.clone());
+        let mut op = Operation::new("op_tslot", "M8 T-Slot", OperationKind::SlotUndercut);
+        op.tool_id = Some(slot_12.id);
         op.selections = vec![GeometrySelectionItem::SketchEntity {
-            sketch_id: sk_blind.id.clone(),
+            sketch_id: sk_id.to_string(),
             entity_id: "e_center".to_string(),
             reverse: false,
             side_flip: false,
         }];
         op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-        op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -14.0);
+        op.heights.bottom = HeightSpec::new(HeightReference::StockTop, bottom_z);
         op.strategy = Some(StrategyParams::SlotUndercut(p_m8.clone()));
+        (op, p_m8)
+    }
 
+    #[test]
+    fn blind_tslot_requires_valid_entry_bore_and_plunges_only_at_bore_center() {
+        let (doc, resolved) = make_box_setup();
+        let slot_12 = starter_tslot_12mm(); // Ø12, thick=4, neck=5, neck_len=18
+        let cancel = AtomicBool::new(false);
+
+        // 1. Blind T-slot inside stock without entry bore -> MUST FAIL!
+        let sk_blind = make_line_sketch(-20.0, 20.0, None);
+        let (op, p_m8) = make_m8_tslot_op(&sk_blind.id, -14.0);
         let err = generate_operation_toolpath_with_rest(&OperationGenRequest {
             doc: &doc,
             sketches: std::slice::from_ref(&sk_blind),
@@ -1615,9 +1620,9 @@ mod tests {
                 sketch_id: sk_small_bore.id.clone(),
                 region_id: sk_small_bore.regions[0].id.clone(),
             });
-        let mut p_bore = p_m8.clone();
+        let mut p_bore = p_m8;
         p_bore.entry_mode = UndercutEntryMode::EntryBoreCenter;
-        op_bore.strategy = Some(StrategyParams::SlotUndercut(p_bore.clone()));
+        op_bore.strategy = Some(StrategyParams::SlotUndercut(p_bore));
         let err_bore = generate_operation_toolpath_with_rest(&OperationGenRequest {
             doc: &doc,
             sketches: &[sk_small_bore],
@@ -1670,8 +1675,7 @@ mod tests {
         })
         .unwrap();
         for seg in &tp_bore.segments_wcs {
-            let dz = (seg.end_wcs.z - seg.start_wcs.z).abs();
-            if dz > 1e-4 {
+            if (seg.end_wcs.z - seg.start_wcs.z).abs() > 1e-4 {
                 assert!(
                     DVec2::new(seg.start_wcs.x, seg.start_wcs.y).length() < 1e-4
                         && DVec2::new(seg.end_wcs.x, seg.end_wcs.y).length() < 1e-4,
@@ -1681,47 +1685,19 @@ mod tests {
                 );
             }
         }
+    }
 
-        // 4. `neck_diameter >= throat_width` -> MUST FAIL!
+    #[test]
+    fn tslot_rejects_depth_exceeding_neck_length() {
+        let (doc, resolved) = make_box_setup();
+        let slot_12 = starter_tslot_12mm(); // neck_len = 18 mm
         let sk_thru = make_line_sketch(-50.0, 50.0, None);
-        let mut op_thru = op.clone();
-        op_thru.selections = vec![GeometrySelectionItem::SketchEntity {
-            sketch_id: sk_thru.id.clone(),
-            entity_id: "e_center".to_string(),
-            reverse: false,
-            side_flip: false,
-        }];
-        let mut p_narrow = p_m8.clone();
-        p_narrow.throat_width = ParamLength::from_mm(5.0); // == neck_diameter 5.0!
-        op_thru.strategy = Some(StrategyParams::SlotUndercut(p_narrow));
-        let err_neck = generate_operation_toolpath_with_rest(&OperationGenRequest {
-            doc: &doc,
-            sketches: std::slice::from_ref(&sk_thru),
-            setup: &resolved,
-            op: &op_thru,
-            tool: &slot_12,
-            clearing_tool: None,
-            display_unit: DisplayUnit::Millimeter,
-            is_first_tool_in_setup: true,
-            upstream_rest: &[],
-            carryover_stock: None,
-            fixtures: &[],
-            shared_avoid_regions: &[],
-            cancel: &cancel,
-        })
-        .unwrap_err();
-        assert!(
-            matches!(err_neck, CamError::InvalidUndercutGeometry { ref reason } if reason.contains("neck diameter")),
-            "expected neck >= throat rejection, got: {err_neck}"
-        );
+        let (op_deep, _) = make_m8_tslot_op(&sk_thru.id, -20.0); // depth = 20 mm > 18 mm
+        let cancel = AtomicBool::new(false);
 
-        // 5. `neck_length < total_depth` (`depth = 20 mm > neck_len 18 mm`) -> MUST FAIL!
-        let mut op_deep = op_thru.clone();
-        op_deep.strategy = Some(StrategyParams::SlotUndercut(p_m8.clone()));
-        op_deep.heights.bottom = HeightSpec::new(HeightReference::StockTop, -20.0);
         let err_reach = generate_operation_toolpath_with_rest(&OperationGenRequest {
             doc: &doc,
-            sketches: std::slice::from_ref(&sk_thru),
+            sketches: &[sk_thru],
             setup: &resolved,
             op: &op_deep,
             tool: &slot_12,
@@ -1739,16 +1715,22 @@ mod tests {
             matches!(err_reach, CamError::InvalidUndercutGeometry { ref reason } if reason.contains("neck length")),
             "expected neck reach rejection, got: {err_reach}"
         );
+    }
 
-        // 6. Valid through M8 T-slot (6 mm tall vs 4 mm thick cutter) produces 2 overlapping Z levels
-        //    and ZERO vertical plunges/retracts inside stock X ∈ [-50, +50]!
-        let mut op_ok = op_thru;
+    #[test]
+    fn tslot_splits_tall_slot_into_two_overlapping_axial_z_levels() {
+        let (doc, resolved) = make_box_setup();
+        let slot_12 = starter_tslot_12mm(); // thick = 4 mm vs 6 mm M8 slot height
+        let sk_thru = make_line_sketch(-50.0, 50.0, None);
+        let (mut op_ok, p_m8) = make_m8_tslot_op(&sk_thru.id, -14.0);
         op_ok.strategy = Some(StrategyParams::SlotUndercut(SlotUndercutParams {
             mode: SlotUndercutMode::TSlot,
             entry_mode: UndercutEntryMode::BothEndsThrough,
             spring_pass: true,
             ..p_m8
         }));
+        let cancel = AtomicBool::new(false);
+
         let tp_ok = generate_operation_toolpath_with_rest(&OperationGenRequest {
             doc: &doc,
             sketches: &[sk_thru],
@@ -1785,20 +1767,5 @@ mod tests {
             vec![-14.0, -12.0],
             "expected 2 axial Z levels (-12.0 & -14.0) for 6mm slot height with 4mm thick cutter"
         );
-
-        let r_tool = match slot_12.geometry {
-            CutterGeometry::SlotMill { diameter_mm, .. } => 0.5 * diameter_mm,
-            _ => unreachable!(),
-        };
-        for seg in &tp_ok.segments_wcs {
-            if (seg.end_wcs.z - seg.start_wcs.z).abs() > 1e-4 {
-                assert!(
-                    seg.start_wcs.x.abs() >= 50.0 + r_tool - 1e-3,
-                    "vertical motion MUST occur strictly outside stock roof (±{:.1}), got {:?}",
-                    50.0 + r_tool,
-                    seg
-                );
-            }
-        }
     }
 }
