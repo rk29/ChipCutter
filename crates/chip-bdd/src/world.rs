@@ -11,7 +11,7 @@ use chip_sim::SetupSimulationResult;
 use crate::{
     gen_ctx::GenCtx,
     steps::{
-        cad_ext::CadExtState, gui_ext::GuiExtState, post_ext::PostExtState,
+        cad_ext::CadExtState, cam_2d::Cam2dState, gui_ext::GuiExtState, post_ext::PostExtState,
         project::ProjectExtState, setups_ext::SetupsExtState, sim_ext::SimExtState,
         sketches::SketchesState,
     },
@@ -165,6 +165,7 @@ pub struct BddWorld {
     pub browser_hover: Option<BrowserHoverState>,
     pub viewport_perf: Option<ViewportPerfState>,
     pub cad_ext: CadExtState,
+    pub cam_2d: Cam2dState,
     pub sketches: SketchesState,
     pub setups_ext: SetupsExtState,
     pub sim_ext: SimExtState,
@@ -197,6 +198,7 @@ impl BddWorld {
             browser_hover: None,
             viewport_perf: None,
             cad_ext: CadExtState::default(),
+            cam_2d: Cam2dState::default(),
             sketches: SketchesState::default(),
             setups_ext: SetupsExtState::default(),
             sim_ext: SimExtState::default(),
