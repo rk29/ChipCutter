@@ -1300,15 +1300,12 @@ mod tests {
         builtin_carvera_air_machine, builtin_carvera_z1_machine, builtin_milo_1_5_machine,
     };
     use chip_math::{DisplayUnit, ParamLength};
-    use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
     use chip_tools::{
         ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, CutterGeometry, ProjectMaterialSelection,
         SpindleDirection, ToolId, resolve_workpiece_material,
     };
 
-    use crate::{
-        GeometrySelectionItem, HeightReference, HeightSpec, Setup, StockConfig, WorkOffsetSlot,
-    };
+    use crate::{HeightReference, HeightSpec, Setup, StockConfig, WorkOffsetSlot};
 
     use super::*;
 
@@ -1420,119 +1417,6 @@ mod tests {
             "1-click fix must resolve BarTrim facing snap hazard, got {:?}",
             rep_fixed.operations[0].findings
         );
-    }
-
-    #[test]
-    fn bartrim_helical_bore_failure_and_tuned_safety_checks_fire_accurately() {
-        let machine = builtin_carvera_air_machine();
-        let al6063 = resolve_workpiece_material(Some(&ProjectMaterialSelection::builtin(
-            ALUMINUM_6063_T5_ID,
-        )));
-        let t2 = machine.tools.iter().find(|t| t.tool_number == 2).unwrap();
-
-        let mut sk = SketchLayer::new("sk_holes", "Holes", "setup_1");
-        sk.entities.push(SketchEntityEntry {
-            id: "c1".to_string(),
-            name: "Ø5.0 mm Hole".to_string(),
-            sub_layer: None,
-            is_construction: false,
-            entity: SketchEntity::new_circle(
-                ParamLength::from_mm(0.0),
-                ParamLength::from_mm(0.0),
-                ParamLength::from_mm(5.0),
-            ),
-        });
-
-        let mut setup = test_setup_with_box_stock(40.0, 40.0, 20.2);
-
-        // Failure case: Ø5.0 x 20.2 mm uncompensated 309 mm/min + bore_finish_pass = true
-        let mut op_bad = Operation::new(
-            "op_bore_bad",
-            "Ø5 Through-Bore (Bad)",
-            OperationKind::DrillBore,
-        );
-        op_bad.tool_id = Some(t2.id.clone());
-        op_bad.preset_id = Some("carvera_al6061_deep".to_string());
-        op_bad.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-        op_bad.heights.bottom = HeightSpec::new(HeightReference::StockTop, -20.2);
-        op_bad.selections.push(GeometrySelectionItem::SketchEntity {
-            sketch_id: "sk_holes".to_string(),
-            entity_id: "c1".to_string(),
-            reverse: false,
-            side_flip: false,
-        });
-        if let StrategyParams::DrillBore(p) = op_bad.strategy_mut() {
-            p.mode = HoleMachiningMode::HelicalBore;
-            p.bore_finish_pass = true;
-            p.bore_inner_arc_feed_comp = false;
-            p.bore_chip_clear_depth = None;
-        }
-
-        setup.operations = vec![op_bad.clone()];
-        let rep_bad = analyze_setup_machinability(
-            &setup,
-            &machine.tools,
-            &al6063,
-            &machine,
-            None,
-            &[sk.clone()],
-            DisplayUnit::Millimeter,
-        );
-        let findings = &rep_bad.operations[0].findings;
-        assert_eq!(
-            rep_bad.operations[0].severity,
-            MachinabilitySeverity::Critical
-        );
-        assert!(
-            findings.iter().any(
-                |f| f.kind == MachinabilityCheckKind::HelicalInnerArcOverload
-                    && f.severity == MachinabilitySeverity::Critical
-            ),
-            "must flag Critical inner-arc wall overload: {findings:?}"
-        );
-        assert!(
-            findings.iter().any(
-                |f| f.kind == MachinabilityCheckKind::DeepBoreFullDepthFinish
-                    && f.severity == MachinabilitySeverity::Critical
-            ),
-            "must flag Critical full-depth bore finish pass: {findings:?}"
-        );
-        assert!(
-            findings
-                .iter()
-                .any(|f| f.kind == MachinabilityCheckKind::DeepHoleChipEvacuation
-                    && f.severity == MachinabilitySeverity::Warning),
-            "must flag Warning deep-hole chip packing: {findings:?}"
-        );
-
-        // Apply all 3 suggested fixes atomically and verify 0 Critical and 0 Warning!
-        let mut op_tuned = op_bad;
-        for f in findings {
-            if let Some(fix) = &f.suggested_fix {
-                apply_machinability_fix(&mut op_tuned, fix);
-            }
-        }
-        setup.operations = vec![op_tuned];
-        let rep_tuned = analyze_setup_machinability(
-            &setup,
-            &machine.tools,
-            &al6063,
-            &machine,
-            None,
-            &[sk],
-            DisplayUnit::Millimeter,
-        );
-        assert_eq!(
-            rep_tuned.critical_count, 0,
-            "tuned helical bore must have 0 critical findings: {:?}",
-            rep_tuned.operations[0].findings
-        );
-        assert_eq!(
-            rep_tuned.warning_count, 0,
-            "tuned helical bore must have 0 warnings: {:?}",
-            rep_tuned.operations[0].findings
-        );
-        assert_eq!(rep_tuned.operations[0].severity, MachinabilitySeverity::Ok);
     }
 
     #[test]

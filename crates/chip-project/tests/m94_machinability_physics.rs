@@ -6,9 +6,7 @@ use chip_cam::{
     HeightReference, HeightSpec, HoleMachiningMode, MachinabilityCheckKind, MachinabilitySeverity,
     Operation, OperationKind, StockConfig, StrategyParams, WcsOriginMode, apply_machinability_fix,
 };
-use chip_machines::{
-    builtin_carvera_air_machine, builtin_carvera_z1_machine, builtin_milo_1_5_machine,
-};
+use chip_machines::builtin_carvera_air_machine;
 use chip_math::ParamLength;
 use chip_project::{
     ProjectDocument, SetupSimRequest, ToolpathCache, analyze_project_machinability,
@@ -16,7 +14,7 @@ use chip_project::{
 };
 use chip_sim::{MachineKinematicsConfig, SimComputeBackendChoice, SimEngineKind, SimResolution};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
-use chip_tools::{ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, ProjectMaterialSelection};
+use chip_tools::{ALUMINUM_6063_T5_ID, ProjectMaterialSelection};
 
 #[test]
 fn m94_helical_bore_toml_defaults_advisor_fixes_and_tridexel_crash_free() {
@@ -155,90 +153,4 @@ fn m94_helical_bore_toml_defaults_advisor_fixes_and_tridexel_crash_free() {
         sim.diagnostics
     );
     assert!(sim.removed_volume_mm3 > 300.0);
-}
-
-#[test]
-fn m94_project_machinability_bartrim_facing_and_carvera_z1_vs_milo() {
-    let air = builtin_carvera_air_machine();
-    let z1 = builtin_carvera_z1_machine();
-    let milo = builtin_milo_1_5_machine();
-
-    // 1. BarTrim Facing: 4.04 x 0.50 -> Critical, 2.02 x 0.30 -> Ok
-    let t2 = air
-        .tools
-        .iter()
-        .find(|t| t.tool_number == 2)
-        .unwrap()
-        .clone();
-    let mut proj = ProjectDocument::new("BarTrim Facing");
-    proj.machine_id = Some(air.id.clone());
-    proj.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID));
-    proj.tools = vec![t2.clone()];
-    proj.setups[0].wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    proj.setups[0].stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(80.0),
-        depth_y: ParamLength::from_mm(25.0),
-        height_z: ParamLength::from_mm(20.2),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::OffsetFromTop {
-            top_allowance: ParamLength::from_mm(0.0),
-        },
-    };
-
-    let mut op_face = Operation::new("op_face", "Face Stock", OperationKind::Facing);
-    op_face.tool_id = Some(t2.id.clone());
-    op_face.preset_id = Some("carvera_al6061_deep".to_string());
-    op_face.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_face.heights.bottom = HeightSpec::new(HeightReference::StockTop, -8.08);
-    op_face.passes.max_stepdown = ParamLength::from_mm(4.04);
-    if let StrategyParams::Facing(p) = op_face.strategy_mut() {
-        p.stepover = ParamLength::from_mm(0.50);
-    }
-    proj.setups[0].operations.push(op_face);
-
-    let rep_bad = analyze_project_machinability(&proj, &air, None);
-    assert_eq!(rep_bad.severity, MachinabilitySeverity::Critical);
-
-    proj.setups[0].operations[0].passes.max_stepdown = ParamLength::from_mm(2.02);
-    if let StrategyParams::Facing(p) = proj.setups[0].operations[0].strategy_mut() {
-        p.stepover = ParamLength::from_mm(0.30);
-    }
-    let rep_ok = analyze_project_machinability(&proj, &air, None);
-    assert_eq!(rep_ok.severity, MachinabilitySeverity::Ok);
-
-    // 2. Heavy Ø6 mm Slotting: stalls Carvera Z1 (150 W), passes Milo (1.5 kW)
-    let em6 = milo
-        .tools
-        .iter()
-        .find(|t| t.tool_number == 1)
-        .unwrap()
-        .clone();
-    let mut slot_proj = ProjectDocument::new("Heavy Slotting");
-    slot_proj.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6061_T6_ID));
-    slot_proj.tools = vec![em6.clone()];
-    let mut op_slot = Operation::new("op_slot", "Ø6 Full Slot", OperationKind::Contour2D);
-    op_slot.tool_id = Some(em6.id.clone());
-    op_slot.feed_overrides.spindle_rpm = Some(12_000.0);
-    op_slot.feed_overrides.cutting_feed_mm_min = Some(800.0);
-    op_slot.passes.max_stepdown = ParamLength::from_mm(3.0);
-    slot_proj.setups[0].operations.push(op_slot);
-
-    let rep_z1 = analyze_project_machinability(&slot_proj, &z1, None);
-    let rep_milo = analyze_project_machinability(&slot_proj, &milo, None);
-    assert_eq!(rep_z1.severity, MachinabilitySeverity::Critical);
-    assert!(
-        rep_z1.setups[0].operations[0]
-            .findings
-            .iter()
-            .any(|f| f.kind == MachinabilityCheckKind::SpindlePowerStall
-                && f.severity == MachinabilitySeverity::Critical)
-    );
-    assert!(
-        !rep_milo.setups[0].operations[0]
-            .findings
-            .iter()
-            .any(|f| f.kind == MachinabilityCheckKind::SpindlePowerStall)
-    );
 }

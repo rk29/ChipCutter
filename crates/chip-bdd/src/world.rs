@@ -13,8 +13,8 @@ use crate::{
     steps::{
         cad_ext::CadExtState, cam_2d::Cam2dState, cam_3d::Cam3dState,
         cam_bounds_mig::CamBoundsMigState, gui_ext::GuiExtState, post_ext::PostExtState,
-        project::ProjectExtState, setups_ext::SetupsExtState, sim_ext::SimExtState,
-        sketches::SketchesState,
+        project::ProjectExtState, rotary_keepout_mig::RotaryKeepoutMigState,
+        setups_ext::SetupsExtState, sim_ext::SimExtState, sketches::SketchesState,
     },
 };
 
@@ -175,6 +175,7 @@ pub struct BddWorld {
     pub gui_ext: GuiExtState,
     pub cam_3d: Cam3dState,
     pub cam_bounds_mig: CamBoundsMigState,
+    pub rotary_keepout_mig: RotaryKeepoutMigState,
 }
 
 impl BddWorld {
@@ -210,6 +211,7 @@ impl BddWorld {
             gui_ext: GuiExtState::default(),
             cam_3d: Cam3dState::default(),
             cam_bounds_mig: CamBoundsMigState::default(),
+            rotary_keepout_mig: RotaryKeepoutMigState::default(),
         }
     }
 }
