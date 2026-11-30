@@ -769,7 +769,7 @@ pub fn generate_pocket2d(
                         builder.pass_count += 1;
 
                         // Rotate closed ring seam onto `cleared_air` (when Rest Machining) or closest cursor point!
-                        let poly = if sp.polyline.closed && !cleared_air.is_empty() {
+                        let mut poly = if sp.polyline.closed && !cleared_air.is_empty() {
                             rotate_seam_to_cleared_air(&sp.polyline, cleared_air)
                         } else if sp.polyline.closed
                             && !sp.prefer_air_entry
@@ -809,9 +809,10 @@ pub fn generate_pocket2d(
                             emit_pocket_cavity_entry(
                                 ctx,
                                 builder,
-                                &PocketCavityEntrySpec {
+                                &mut PocketCavityEntrySpec {
                                     entry_region: entry_reg,
-                                    first_ring: &poly,
+                                    cavity_region: sub_reg,
+                                    first_ring: &mut poly,
                                     ring_start_xy: start_xy,
                                     prev_level_z,
                                     z_cut,
@@ -1156,7 +1157,10 @@ fn retract_and_plunge(
 
 struct PocketCavityEntrySpec<'a> {
     entry_region: &'a PocketRegion2D,
-    first_ring: &'a ArcPolyline2D,
+    /// Full collision-free eroded pocket cavity containing `entry_region` (used when an inside-out
+    /// innermost leaf sliver is narrower than `min_ramp_diameter` despite the cavity being wide).
+    cavity_region: &'a PocketRegion2D,
+    first_ring: &'a mut ArcPolyline2D,
     ring_start_xy: DVec2,
     prev_level_z: f64,
     z_cut: f64,
@@ -1172,19 +1176,134 @@ struct RingLinearRampSpec<'a> {
     retract_z: f64,
 }
 
+struct ResolvedHelicalEntry {
+    center_xy: DVec2,
+    radius_mm: f64,
+    target_ring_xy: DVec2,
+    rotate_ring_seam_s_mm: Option<f64>,
+}
+
+/// Resolves a collision-free helical entry pole for `entry_region`, falling back to the full
+/// collision-free `cavity_region` when an inside-out innermost leaf ring is narrower than
+/// `min_helix_r` due to stepover remainder while still verifying a collision-free transition into
+/// `first_ring`.
+fn resolve_helical_entry_in_cavity(
+    entry_region: &PocketRegion2D,
+    cavity_region: &PocketRegion2D,
+    first_ring: &ArcPolyline2D,
+    ring_start_xy: DVec2,
+    min_helix_r: f64,
+    max_helix_r: f64,
+) -> Option<ResolvedHelicalEntry> {
+    // 1. Primary path: if the local entry sub-region already fits `min_helix_r`, keep its exact pole.
+    let leaf_pole = find_helical_entry_pole(entry_region);
+    if let Some(pole) = leaf_pole
+        && pole.max_helix_radius_mm >= min_helix_r
+    {
+        return Some(ResolvedHelicalEntry {
+            center_xy: pole.center_xy,
+            radius_mm: pole.max_helix_radius_mm.min(max_helix_r).max(min_helix_r),
+            target_ring_xy: ring_start_xy,
+            rotate_ring_seam_s_mm: None,
+        });
+    }
+
+    // 2. Fallback into the full collision-free eroded cavity (`cavity_region`): evaluate candidate
+    //    poles locally near the leaf ring first (keeping multi-lobe island pockets inside their own
+    //    lobe), then fall back to the cavity-wide pole if needed, always verifying that the bottom
+    //    transition chord into `first_ring` stays strictly inside `cavity_region`.
+    let eval_candidate = |c: DVec2| -> Option<(ResolvedHelicalEntry, f64, f64)> {
+        if !cavity_region.contains_interior_point(c) {
+            return None;
+        }
+        let clr = cavity_region.min_boundary_distance(c);
+        if clr < min_helix_r {
+            return None;
+        }
+        let r_helix = clr.min(max_helix_r).max(min_helix_r);
+        let h_start = c + DVec2::new(r_helix, 0.0);
+        let (target_ring_xy, rotate_ring_seam_s_mm) =
+            if is_chord_inside_region(h_start, ring_start_xy, cavity_region) {
+                (ring_start_xy, None)
+            } else if first_ring.closed
+                && let Some(proj) = first_ring.project_point(h_start)
+                && is_chord_inside_region(h_start, proj.point, cavity_region)
+            {
+                (proj.point, Some(proj.s_mm))
+            } else {
+                return None;
+            };
+        let link_dist = h_start.distance(target_ring_xy);
+        Some((
+            ResolvedHelicalEntry {
+                center_xy: c,
+                radius_mm: r_helix,
+                target_ring_xy,
+                rotate_ring_seam_s_mm,
+            },
+            clr,
+            link_dist,
+        ))
+    };
+
+    let mut local_candidates: Vec<DVec2> = Vec::with_capacity(18);
+    if let Some(pole) = leaf_pole {
+        local_candidates.push(pole.center_xy);
+    }
+    let leaf_aabb = entry_region.exact_aabb();
+    if leaf_aabb.is_valid() {
+        local_candidates.push(leaf_aabb.center());
+    }
+    for i in 0..16 {
+        let frac = (i as f64 + 0.5) / 16.0;
+        if let Some((pt, _)) = first_ring.sample_at_fraction(frac) {
+            local_candidates.push(pt);
+        }
+    }
+
+    let mut best_local: Option<(ResolvedHelicalEntry, f64, f64)> = None;
+    for cand in local_candidates {
+        if let Some(res) = eval_candidate(cand) {
+            let better = match &best_local {
+                None => true,
+                Some((prev, prev_clr, prev_dist)) => {
+                    if (res.0.radius_mm - prev.radius_mm).abs() > 1e-3 {
+                        res.0.radius_mm > prev.radius_mm
+                    } else if (res.1 - *prev_clr).abs() > 1e-3 {
+                        res.1 > *prev_clr
+                    } else {
+                        res.2 < *prev_dist
+                    }
+                }
+            };
+            if better {
+                best_local = Some(res);
+            }
+        }
+    }
+    if let Some((entry, _, _)) = best_local {
+        return Some(entry);
+    }
+
+    // 3. Last resort: evaluate the global widest pole of `cavity_region` (accepted only when a
+    //    collision-free straight transition chord into `first_ring` exists inside `cavity_region`).
+    find_helical_entry_pole(cavity_region)
+        .and_then(|pole| eval_candidate(pole.center_xy))
+        .map(|(entry, _, _)| entry)
+}
+
 fn emit_pocket_cavity_entry(
     ctx: &StrategyExecContext<'_>,
     builder: &mut ToolpathBuilder,
-    spec: &PocketCavityEntrySpec<'_>,
+    spec: &mut PocketCavityEntrySpec<'_>,
 ) {
-    let &PocketCavityEntrySpec {
-        entry_region,
-        first_ring,
-        ring_start_xy,
-        prev_level_z,
-        z_cut,
-        retract_z,
-    } = spec;
+    let entry_region = spec.entry_region;
+    let cavity_region = spec.cavity_region;
+    let ring_start_xy = spec.ring_start_xy;
+    let prev_level_z = spec.prev_level_z;
+    let z_cut = spec.z_cut;
+    let retract_z = spec.retract_z;
+
     let tool_d = ctx.tool.geometry.cutting_diameter_mm();
     let ramp_top_z = (prev_level_z + 0.5).min(ctx.heights.feed_z_wcs);
     let angle_rad = ctx.linking.ramp_angle_deg.clamp(0.5, 25.0).to_radians();
@@ -1203,11 +1322,21 @@ fn emit_pocket_cavity_entry(
         }
         EntryStrategy::HelicalRamp => {
             let min_helix_r = 0.5 * ctx.linking.min_ramp_diameter.value_mm.max(0.2);
-            if let Some(pole) = find_helical_entry_pole(entry_region)
-                && pole.max_helix_radius_mm >= min_helix_r
-            {
-                let r_helix = pole.max_helix_radius_mm.min(0.42 * tool_d).max(min_helix_r);
-                let c = pole.center_xy;
+            let max_helix_r = 0.42 * tool_d;
+            if let Some(resolved) = resolve_helical_entry_in_cavity(
+                entry_region,
+                cavity_region,
+                spec.first_ring,
+                ring_start_xy,
+                min_helix_r,
+                max_helix_r,
+            ) {
+                if let Some(rot_s) = resolved.rotate_ring_seam_s_mm {
+                    *spec.first_ring = spec.first_ring.rotate_closed_seam(rot_s);
+                }
+                let r_helix = resolved.radius_mm;
+                let c = resolved.center_xy;
+                let target_ring_xy = resolved.target_ring_xy;
                 let h_start = c + DVec2::new(r_helix, 0.0);
                 let h_opp = c - DVec2::new(r_helix, 0.0);
 
@@ -1256,7 +1385,7 @@ fn emit_pocket_cavity_entry(
                         role: MotionRole::Ramp,
                     });
                 }
-                // Flat cleanup circle at helix bottom, then feed to `ring_start_xy`!
+                // Flat cleanup circle at helix bottom, then feed to `target_ring_xy`!
                 builder.arc_xy_to(XyArcMove {
                     end_wcs: DVec3::new(h_opp.x, h_opp.y, z_cut),
                     center_xy: c,
@@ -1276,7 +1405,7 @@ fn emit_pocket_cavity_entry(
                     role: MotionRole::Ramp,
                 });
                 builder.linear_to(
-                    DVec3::new(ring_start_xy.x, ring_start_xy.y, z_cut),
+                    DVec3::new(target_ring_xy.x, target_ring_xy.y, z_cut),
                     ctx.cutting.lead_feed_mm_min,
                     MotionRole::LeadIn,
                 );
@@ -1294,7 +1423,7 @@ fn emit_pocket_cavity_entry(
                 ctx,
                 builder,
                 &RingLinearRampSpec {
-                    ring: first_ring,
+                    ring: spec.first_ring,
                     ring_start_xy,
                     ramp_top_z,
                     z_cut,
@@ -1308,7 +1437,7 @@ fn emit_pocket_cavity_entry(
                 ctx,
                 builder,
                 &RingLinearRampSpec {
-                    ring: first_ring,
+                    ring: spec.first_ring,
                     ring_start_xy,
                     ramp_top_z,
                     z_cut,
@@ -1598,6 +1727,435 @@ mod tests {
         assert!(
             island_fin_segs >= 4,
             "Rest finish pass must clean the 0.2 mm radial stock left around the Ø16 mm circular island, got {island_fin_segs} arc segments"
+        );
+    }
+
+    fn rect_ccw_poly(cx: f64, cy: f64, w: f64, h: f64) -> chip_math::ArcPolyline2D {
+        let hx = 0.5 * w;
+        let hy = 0.5 * h;
+        let pts = [
+            chip_math::DVec2::new(cx - hx, cy - hy),
+            chip_math::DVec2::new(cx + hx, cy - hy),
+            chip_math::DVec2::new(cx + hx, cy + hy),
+            chip_math::DVec2::new(cx - hx, cy + hy),
+        ];
+        chip_math::ArcPolyline2D {
+            segments: vec![
+                chip_math::ArcSegment2D::Line {
+                    start: pts[0],
+                    end: pts[1],
+                },
+                chip_math::ArcSegment2D::Line {
+                    start: pts[1],
+                    end: pts[2],
+                },
+                chip_math::ArcSegment2D::Line {
+                    start: pts[2],
+                    end: pts[3],
+                },
+                chip_math::ArcSegment2D::Line {
+                    start: pts[3],
+                    end: pts[0],
+                },
+            ],
+            closed: true,
+        }
+    }
+
+    fn make_pocket_tool(diameter_mm: f64) -> Tool {
+        Tool {
+            id: ToolId(format!("pkt_{diameter_mm}")),
+            tool_number: 1,
+            length_offset_number: 1,
+            diameter_offset_number: 1,
+            name: format!("{diameter_mm}mm Flat"),
+            vendor: None,
+            product_id: None,
+            native_unit: DisplayUnit::Millimeter,
+            spindle_direction: SpindleDirection::Cw,
+            default_coolant: CoolantMode::AirBlast,
+            stickout_length_mm: 25.0,
+            geometry: CutterGeometry::FlatEndmill {
+                diameter_mm,
+                flute_length_mm: 16.0,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: diameter_mm,
+                flutes: 3,
+            },
+            presets: vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+                id: "al",
+                name: "Al",
+                material: "Al",
+                diameter_mm,
+                flutes: 3,
+                surface_speed_m_min: 220.0,
+                chipload_mm_tooth: 0.04,
+                default_stepdown_mm: 5.0,
+                default_stepover_mm: diameter_mm * 0.45,
+                coolant_override: Some(CoolantMode::AirBlast),
+            })],
+        }
+    }
+
+    #[test]
+    fn inside_out_wide_pocket_uses_helical_entry_despite_thin_leaf_sliver() {
+        let tool_d = 5.0;
+        let tool_r = 0.5 * tool_d;
+        let stepover = tool_d * 0.45;
+        let finish_step = 0.2;
+        let leaf_rem = tool_d * 0.04; // thin leaf sliver strictly < min_helix_r (0.2 * tool_d)
+        let enc_h = 2.0 * (tool_r + finish_step + 4.0 * stepover + leaf_rem);
+        let enc_w = enc_h + 12.0;
+
+        let doc = chip_cad::CadDocument::empty();
+        let mut sk = chip_sketch::SketchLayer::new("sk_io", "Wide Pocket", "setup_1");
+        sk.entities.push(chip_sketch::SketchEntityEntry {
+            id: "ent_io".to_string(),
+            name: "Wide Pocket".to_string(),
+            sub_layer: None,
+            is_construction: false,
+            entity: chip_sketch::SketchEntity::new_polyline(rect_ccw_poly(0.0, 0.0, enc_w, enc_h)),
+        });
+        sk.rebuild_regions(None);
+        let reg_id = sk.regions[0].id.clone();
+
+        let mut setup = Setup::new("setup_1", "Top", WorkOffsetSlot::G54);
+        setup.wcs.origin = crate::WcsOriginMode::StockBoxPoint {
+            anchor: crate::BoxAnchor27::TOP_CENTER,
+        };
+        setup.stock = crate::StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(enc_w + 20.0),
+            depth_y: ParamLength::from_mm(enc_h + 20.0),
+            height_z: ParamLength::from_mm(12.0),
+            xy_align: crate::FixedBoxXyAlign::CenterXy,
+            z_align: crate::FixedBoxZAlign::OffsetFromTop {
+                top_allowance: ParamLength::from_mm(0.0),
+            },
+        };
+        let resolved = setup
+            .resolve_immutable(&doc, DisplayUnit::Millimeter)
+            .unwrap();
+        let tool = make_pocket_tool(tool_d);
+
+        let mut op = Operation::new("op_io", "Inside-Out Wide", crate::OperationKind::Pocket2D);
+        op.tool_id = Some(tool.id.clone());
+        op.preset_id = Some("al".to_string());
+        op.selections.push(GeometrySelectionItem::SketchRegion {
+            sketch_id: "sk_io".to_string(),
+            region_id: reg_id,
+        });
+        op.heights.top = crate::HeightSpec::new(crate::HeightReference::StockTop, 0.0);
+        op.heights.bottom = crate::HeightSpec::new(crate::HeightReference::StockTop, -5.0);
+        op.passes.multiple_depths = false;
+        op.linking.entry_mode = crate::EntryStrategy::HelicalRamp;
+        op.linking.min_ramp_diameter = ParamLength::from_mm(tool_d * 0.4);
+        if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
+            p.boundary_mode = crate::PocketBoundaryMode::SelectedPockets;
+            p.strategy = PocketStrategyKind::ContourParallel;
+            p.pass_order = crate::PocketPassOrder::InsideOut;
+            p.stepover = ParamLength::from_mm(stepover);
+            p.finish_wall_pass = true;
+            p.finish_wall_stepover = ParamLength::from_mm(finish_step);
+        }
+
+        let cancel = AtomicBool::new(false);
+        let tp = generate_operation_toolpath_with_rest(&OperationGenRequest {
+            doc: &doc,
+            sketches: &[sk],
+            setup: &resolved,
+            op: &op,
+            tool: &tool,
+            clearing_tool: None,
+            display_unit: DisplayUnit::Millimeter,
+            is_first_tool_in_setup: true,
+            upstream_rest: &[],
+            carryover_stock: None,
+            fixtures: &[],
+            shared_avoid_regions: &[],
+            cancel: &cancel,
+        })
+        .unwrap();
+
+        let helical_ramp_arcs = tp
+            .segments_wcs
+            .iter()
+            .filter(|s| {
+                matches!(
+                    s.motion,
+                    crate::SegmentMotion3D::Arc {
+                        role: crate::MotionRole::Ramp,
+                        ..
+                    }
+                ) && s.end_wcs.z < s.start_wcs.z - 1e-4
+            })
+            .count();
+        assert!(
+            helical_ramp_arcs >= 2,
+            "expected descending helical ramp arcs in wide inside-out pocket, got {helical_ramp_arcs}"
+        );
+        assert!(
+            tp.warnings.is_empty(),
+            "wide pocket must not emit narrow-helix fallback warning, got: {:?}",
+            tp.warnings
+        );
+
+        let lim_x = 0.5 * enc_w - tool_r + 0.05;
+        let lim_y = 0.5 * enc_h - tool_r + 0.05;
+        for seg in &tp.segments_wcs {
+            if matches!(seg.motion, crate::SegmentMotion3D::Rapid) {
+                continue;
+            }
+            for pt in [seg.start_wcs, seg.sample_point(0.5), seg.end_wcs] {
+                assert!(
+                    pt.x.abs() <= lim_x && pt.y.abs() <= lim_y,
+                    "pocket segment point ({:.2}, {:.2}) violated wall bounds ±({lim_x:.2}, {lim_y:.2})",
+                    pt.x,
+                    pt.y
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn inside_out_island_pocket_with_thin_leaf_keeps_helical_entry_clear_of_island() {
+        let tool_d = 4.0;
+        let tool_r = 0.5 * tool_d;
+        let stepover = 1.8;
+        let island_half = 5.0; // 10 x 10 mm central island
+        // Distance from island wall to outer pocket wall = tool_r + 3 * stepover + 0.15 (thin leaf sliver!)
+        let channel_w = 2.0 * tool_r + 2.0 * (2.0 * stepover + 0.15);
+        let outer_w = 2.0 * (island_half + channel_w);
+        let outer_h = 2.0 * (island_half + channel_w) + 6.0;
+
+        let doc = chip_cad::CadDocument::empty();
+        let mut sk = chip_sketch::SketchLayer::new("sk_isl", "Island Pocket", "setup_1");
+        sk.entities.push(chip_sketch::SketchEntityEntry {
+            id: "ent_outer".to_string(),
+            name: "Outer".to_string(),
+            sub_layer: None,
+            is_construction: false,
+            entity: chip_sketch::SketchEntity::new_polyline(rect_ccw_poly(
+                0.0, 0.0, outer_w, outer_h,
+            )),
+        });
+        sk.entities.push(chip_sketch::SketchEntityEntry {
+            id: "ent_island".to_string(),
+            name: "Island".to_string(),
+            sub_layer: None,
+            is_construction: false,
+            entity: chip_sketch::SketchEntity::new_polyline(rect_ccw_poly(
+                0.0,
+                0.0,
+                2.0 * island_half,
+                2.0 * island_half,
+            )),
+        });
+        sk.rebuild_regions(None);
+        let annular_reg = sk
+            .regions
+            .iter()
+            .find(|r| !r.islands_cw.is_empty())
+            .expect("annular pocket region with island")
+            .id
+            .clone();
+
+        let mut setup = Setup::new("setup_1", "Top", WorkOffsetSlot::G54);
+        setup.wcs.origin = crate::WcsOriginMode::StockBoxPoint {
+            anchor: crate::BoxAnchor27::TOP_CENTER,
+        };
+        setup.stock = crate::StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(outer_w + 16.0),
+            depth_y: ParamLength::from_mm(outer_h + 16.0),
+            height_z: ParamLength::from_mm(12.0),
+            xy_align: crate::FixedBoxXyAlign::CenterXy,
+            z_align: crate::FixedBoxZAlign::OffsetFromTop {
+                top_allowance: ParamLength::from_mm(0.0),
+            },
+        };
+        let resolved = setup
+            .resolve_immutable(&doc, DisplayUnit::Millimeter)
+            .unwrap();
+        let tool = make_pocket_tool(tool_d);
+
+        let mut op = Operation::new(
+            "op_isl",
+            "Island Inside-Out",
+            crate::OperationKind::Pocket2D,
+        );
+        op.tool_id = Some(tool.id.clone());
+        op.preset_id = Some("al".to_string());
+        op.selections.push(GeometrySelectionItem::SketchRegion {
+            sketch_id: "sk_isl".to_string(),
+            region_id: annular_reg,
+        });
+        op.heights.top = crate::HeightSpec::new(crate::HeightReference::StockTop, 0.0);
+        op.heights.bottom = crate::HeightSpec::new(crate::HeightReference::StockTop, -4.0);
+        op.passes.multiple_depths = false;
+        op.linking.entry_mode = crate::EntryStrategy::HelicalRamp;
+        op.linking.min_ramp_diameter = ParamLength::from_mm(tool_d * 0.4);
+        if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
+            p.boundary_mode = crate::PocketBoundaryMode::SelectedPockets;
+            p.strategy = PocketStrategyKind::ContourParallel;
+            p.pass_order = crate::PocketPassOrder::InsideOut;
+            p.stepover = ParamLength::from_mm(stepover);
+            p.finish_wall_pass = false;
+        }
+
+        let cancel = AtomicBool::new(false);
+        let tp = generate_operation_toolpath_with_rest(&OperationGenRequest {
+            doc: &doc,
+            sketches: &[sk],
+            setup: &resolved,
+            op: &op,
+            tool: &tool,
+            clearing_tool: None,
+            display_unit: DisplayUnit::Millimeter,
+            is_first_tool_in_setup: true,
+            upstream_rest: &[],
+            carryover_stock: None,
+            fixtures: &[],
+            shared_avoid_regions: &[],
+            cancel: &cancel,
+        })
+        .unwrap();
+
+        let helical_ramp_arcs = tp
+            .segments_wcs
+            .iter()
+            .filter(|s| {
+                matches!(
+                    s.motion,
+                    crate::SegmentMotion3D::Arc {
+                        role: crate::MotionRole::Ramp,
+                        ..
+                    }
+                ) && s.end_wcs.z < s.start_wcs.z - 1e-4
+            })
+            .count();
+        assert!(
+            helical_ramp_arcs >= 2,
+            "expected helical entry arcs in wide annular island pocket, got {helical_ramp_arcs}"
+        );
+
+        // Verify NO cutting/ramp/lead-in move gouges the central square island (exact Euclidean distance >= tool_r)
+        for seg in &tp.segments_wcs {
+            if matches!(seg.motion, crate::SegmentMotion3D::Rapid) {
+                continue;
+            }
+            if seg.start_wcs.z.min(seg.end_wcs.z) >= -0.05 {
+                continue;
+            }
+            let steps = ((seg.length_mm() / 0.5).ceil() as usize).clamp(2, 32);
+            for k in 0..=steps {
+                let pt = seg.sample_point(k as f64 / steps as f64);
+                let dx = (pt.x.abs() - island_half).max(0.0);
+                let dy = (pt.y.abs() - island_half).max(0.0);
+                let dist_to_island = (dx * dx + dy * dy).sqrt();
+                assert!(
+                    dist_to_island >= tool_r - 0.05,
+                    "island pocket segment gouged central island at ({:.2}, {:.2}, {:.2}) (dist={dist_to_island:.3} < tool_r={tool_r:.2})",
+                    pt.x,
+                    pt.y,
+                    pt.z
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn genuinely_narrow_slot_pocket_still_falls_back_to_linear_ramp() {
+        let tool_d = 5.0;
+        // 6.2 mm wide slot with 5.0 mm tool -> eroded cavity is 1.2 mm wide (`max_helix_r = 0.6 mm < min_helix_r = 1.0 mm`)
+        let (enc_w, enc_h) = (26.0, 6.2);
+
+        let doc = chip_cad::CadDocument::empty();
+        let mut sk = chip_sketch::SketchLayer::new("sk_slot", "Narrow Slot", "setup_1");
+        sk.entities.push(chip_sketch::SketchEntityEntry {
+            id: "ent_slot".to_string(),
+            name: "Narrow Slot".to_string(),
+            sub_layer: None,
+            is_construction: false,
+            entity: chip_sketch::SketchEntity::new_polyline(rect_ccw_poly(0.0, 0.0, enc_w, enc_h)),
+        });
+        sk.rebuild_regions(None);
+        let reg_id = sk.regions[0].id.clone();
+
+        let mut setup = Setup::new("setup_1", "Top", WorkOffsetSlot::G54);
+        setup.wcs.origin = crate::WcsOriginMode::StockBoxPoint {
+            anchor: crate::BoxAnchor27::TOP_CENTER,
+        };
+        setup.stock = crate::StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(40.0),
+            depth_y: ParamLength::from_mm(20.0),
+            height_z: ParamLength::from_mm(10.0),
+            xy_align: crate::FixedBoxXyAlign::CenterXy,
+            z_align: crate::FixedBoxZAlign::OffsetFromTop {
+                top_allowance: ParamLength::from_mm(0.0),
+            },
+        };
+        let resolved = setup
+            .resolve_immutable(&doc, DisplayUnit::Millimeter)
+            .unwrap();
+        let tool = make_pocket_tool(tool_d);
+
+        let mut op = Operation::new("op_slot", "Narrow Slot", crate::OperationKind::Pocket2D);
+        op.tool_id = Some(tool.id.clone());
+        op.preset_id = Some("al".to_string());
+        op.selections.push(GeometrySelectionItem::SketchRegion {
+            sketch_id: "sk_slot".to_string(),
+            region_id: reg_id,
+        });
+        op.heights.top = crate::HeightSpec::new(crate::HeightReference::StockTop, 0.0);
+        op.heights.bottom = crate::HeightSpec::new(crate::HeightReference::StockTop, -4.0);
+        op.passes.multiple_depths = false;
+        op.linking.entry_mode = crate::EntryStrategy::HelicalRamp;
+        op.linking.min_ramp_diameter = ParamLength::from_mm(2.0);
+        if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
+            p.boundary_mode = crate::PocketBoundaryMode::SelectedPockets;
+            p.strategy = PocketStrategyKind::ContourParallel;
+            p.pass_order = crate::PocketPassOrder::InsideOut;
+            p.stepover = ParamLength::from_mm(2.0);
+            p.finish_wall_pass = false;
+        }
+
+        let cancel = AtomicBool::new(false);
+        let tp = generate_operation_toolpath_with_rest(&OperationGenRequest {
+            doc: &doc,
+            sketches: &[sk],
+            setup: &resolved,
+            op: &op,
+            tool: &tool,
+            clearing_tool: None,
+            display_unit: DisplayUnit::Millimeter,
+            is_first_tool_in_setup: true,
+            upstream_rest: &[],
+            carryover_stock: None,
+            fixtures: &[],
+            shared_avoid_regions: &[],
+            cancel: &cancel,
+        })
+        .unwrap();
+
+        let helical_ramp_arcs = tp
+            .segments_wcs
+            .iter()
+            .filter(|s| {
+                matches!(
+                    s.motion,
+                    crate::SegmentMotion3D::Arc {
+                        role: crate::MotionRole::Ramp,
+                        ..
+                    }
+                ) && s.end_wcs.z < s.start_wcs.z - 1e-4
+            })
+            .count();
+        assert_eq!(helical_ramp_arcs, 0);
+        assert!(
+            tp.warnings
+                .iter()
+                .any(|w| w.contains("narrower than min helix diameter")),
+            "expected linear-ramp fallback warning on genuinely narrow slot, got: {:?}",
+            tp.warnings
         );
     }
 }

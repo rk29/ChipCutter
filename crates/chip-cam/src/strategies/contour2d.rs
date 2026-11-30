@@ -191,28 +191,31 @@ pub fn generate_contour2d(
             ContourCompensation::CenterOff => 0.0,
         };
 
-        // Precompute holding tab centers on the source contour (so markers display on the CAD edge
-        // and project cleanly onto the final offset pass!)
+        // Precompute holding tab centers on the source contour, then resolve them against the
+        // innermost closed offset pass at `target_bottom_z` so `tab_markers_wcs` and ALL radial /
+        // depth passes share the exact same seam-safe, non-overlapping tab positions.
         let src_tab_s_norms = if params.tabs.enabled && src.poly_wcs.closed {
             resolve_tab_s_norms(contour_idx, &src.poly_wcs, &params.tabs, tool_d)
         } else {
             Vec::new()
         };
 
-        let is_tri = matches!(params.tabs.profile, TabProfileKind::Triangular { .. });
-        for &s_norm in &src_tab_s_norms {
-            if let Some((pt2, tan2)) = src.poly_wcs.sample_at_fraction(s_norm) {
-                builder.tab_markers_wcs.push(TabMarker3D {
-                    center_wcs: DVec3::new(pt2.x, pt2.y, target_bottom_z),
-                    tangent_xy: tan2,
-                    width_mm: params.tabs.width.value_mm.max(0.5),
-                    height_mm: params.tabs.height.value_mm.max(0.1),
-                    is_triangular: is_tri,
-                    contour_index: contour_idx,
-                    s_norm,
-                });
-            }
-        }
+        let resolved_tabs = if !src_tab_s_norms.is_empty() {
+            resolve_contour_tabs(&ResolveContourTabsSpec {
+                contour_index: contour_idx,
+                src_poly: &src.poly_wcs,
+                src_tab_s_norms: &src_tab_s_norms,
+                base_sign,
+                tool_r,
+                radial_leave,
+                target_bottom_z,
+                tabs: &params.tabs,
+                stock_clip_region: stock_clip_region.as_ref(),
+            })
+        } else {
+            ResolvedContourTabs::default()
+        };
+        builder.tab_markers_wcs.extend(resolved_tabs.markers);
 
         for &(extra_radial, is_finish) in &side_passes {
             ctx.check_cancel()?;
@@ -241,6 +244,7 @@ pub fn generate_contour2d(
                 MotionRole::Cut
             };
 
+            let mut closed_poly_idx = 0usize;
             for raw_loop in offset_loops {
                 ctx.check_cancel()?;
                 // Shift closed-loop seam to the midpoint of its longest smooth segment so lead-in/out never lands on a sharp corner!
@@ -265,20 +269,31 @@ pub fn generate_contour2d(
                         continue;
                     }
 
-                    // Project holding tabs onto this offset loop (only needed on the innermost radial pass where extra_radial == 0,
-                    // or any pass touching the part wall)
-                    let loop_tabs_s_mm: Vec<f64> =
-                        if !src_tab_s_norms.is_empty() && extra_radial <= 1e-4 && poly.closed {
-                            src_tab_s_norms
+                    // Project resolved holding tabs onto EVERY closed offset pass (both roughing
+                    // and finishing) so roughing passes below tab top height never slice through
+                    // the holding tab bridges!
+                    let loop_tabs_s_mm: Vec<f64> = if poly.closed {
+                        let cur_closed_idx = closed_poly_idx;
+                        closed_poly_idx += 1;
+                        if extra_radial <= 1e-4
+                            && let Some(exact_inner) =
+                                resolved_tabs.inner_closed_s_mm.get(cur_closed_idx)
+                        {
+                            exact_inner.clone()
+                        } else if !resolved_tabs.anchor_pts_xy.is_empty() {
+                            resolved_tabs
+                                .anchor_pts_xy
                                 .iter()
-                                .filter_map(|&sn| {
-                                    let (src_pt, _) = src.poly_wcs.sample_at_fraction(sn)?;
-                                    poly.project_point(src_pt).map(|pr| pr.s_mm)
+                                .filter_map(|&anchor_pt| {
+                                    poly.project_point(anchor_pt).map(|pr| pr.s_mm)
                                 })
                                 .collect()
                         } else {
                             Vec::new()
-                        };
+                        }
+                    } else {
+                        Vec::new()
+                    };
 
                     let rest_enabled = !ctx.passes.rest_machining.is_disabled();
                     let avoid_overhangs = overhang_field.is_some();
@@ -353,14 +368,22 @@ pub fn generate_contour2d(
                                     (None, false) => None,
                                 };
                             for span in &spans {
-                                let span_tabs: Vec<f64> = if !src_tab_s_norms.is_empty()
-                                    && extra_radial <= 1e-4
-                                    && span.closed
-                                {
-                                    loop_tabs_s_mm.clone()
-                                } else {
-                                    Vec::new()
-                                };
+                                let span_tabs: Vec<f64> =
+                                    if !resolved_tabs.anchor_pts_xy.is_empty() && span.closed {
+                                        if (span.perimeter() - poly.perimeter()).abs() <= 1e-3 {
+                                            loop_tabs_s_mm.clone()
+                                        } else {
+                                            resolved_tabs
+                                                .anchor_pts_xy
+                                                .iter()
+                                                .filter_map(|&anchor_pt| {
+                                                    span.project_point(anchor_pt).map(|pr| pr.s_mm)
+                                                })
+                                                .collect()
+                                        }
+                                    } else {
+                                        Vec::new()
+                                    };
                                 emit_single_depth_contour_pass(
                                     ctx,
                                     params,
@@ -601,6 +624,146 @@ fn shift_seam_to_longest_segment_midpoint(poly: &ArcPolyline2D) -> ArcPolyline2D
         accum += len;
     }
     poly.rotate_closed_seam(best_mid_s)
+}
+
+#[derive(Debug, Clone, Default)]
+struct ResolvedContourTabs {
+    markers: Vec<TabMarker3D>,
+    anchor_pts_xy: Vec<DVec2>,
+    inner_closed_s_mm: Vec<Vec<f64>>,
+}
+
+struct ResolveContourTabsSpec<'a> {
+    contour_index: usize,
+    src_poly: &'a ArcPolyline2D,
+    src_tab_s_norms: &'a [f64],
+    base_sign: f64,
+    tool_r: f64,
+    radial_leave: f64,
+    target_bottom_z: f64,
+    tabs: &'a HoldingTabsConfig,
+    stock_clip_region: Option<&'a RegionSet2D>,
+}
+
+/// Resolves holding tabs against the innermost closed offset loop at `target_bottom_z` so that:
+/// 1. `TabMarker3D` markers match the exact seam-clamped, non-overlapping lifted tab ramp centers.
+/// 2. All outer roughing passes and upper Z-levels share the exact same tab centers without drift.
+fn resolve_contour_tabs(spec: &ResolveContourTabsSpec<'_>) -> ResolvedContourTabs {
+    let &ResolveContourTabsSpec {
+        contour_index,
+        src_poly,
+        src_tab_s_norms,
+        base_sign,
+        tool_r,
+        radial_leave,
+        target_bottom_z,
+        tabs,
+        stock_clip_region,
+    } = spec;
+
+    let is_tri = matches!(tabs.profile, TabProfileKind::Triangular { .. });
+    let tab_width = tabs.width.value_mm.max(0.5);
+    let tab_height = tabs.height.value_mm.max(0.1);
+    let tab_top_z = target_bottom_z + tabs.height.value_mm.max(0.0);
+    let src_perim = src_poly.perimeter().max(1e-6);
+
+    let mut out = ResolvedContourTabs::default();
+
+    let inner_offset_mag = if base_sign == 0.0 {
+        0.0
+    } else {
+        (tool_r + radial_leave).max(0.0)
+    };
+    let inner_loops = offset_polyline(src_poly, base_sign * inner_offset_mag);
+
+    if target_bottom_z < tab_top_z - 1e-5 {
+        for raw_loop in inner_loops {
+            let base_poly = if raw_loop.closed {
+                shift_seam_to_longest_segment_midpoint(&raw_loop)
+            } else {
+                raw_loop
+            };
+            if base_poly.perimeter() <= 1e-4 {
+                continue;
+            }
+            let clipped_polys = if let Some(stock_reg) = stock_clip_region {
+                clip_contour_to_region_exact(&base_poly, stock_reg)
+            } else {
+                vec![base_poly]
+            };
+            for poly in clipped_polys {
+                if !poly.closed || poly.perimeter() <= 1e-4 {
+                    continue;
+                }
+                let raw_centers_s_mm: Vec<f64> = src_tab_s_norms
+                    .iter()
+                    .filter_map(|&sn| {
+                        let (src_pt, _) = src_poly.sample_at_fraction(sn)?;
+                        poly.project_point(src_pt).map(|pr| pr.s_mm)
+                    })
+                    .collect();
+                let intervals = build_sorted_tab_intervals(
+                    poly.perimeter(),
+                    &raw_centers_s_mm,
+                    tabs,
+                    tool_r,
+                    target_bottom_z,
+                    tab_top_z,
+                );
+                let mut loop_s_mm = Vec::with_capacity(intervals.len());
+                for tab in intervals {
+                    loop_s_mm.push(tab.center_s_mm);
+                    if let Some((offset_pt, offset_tan)) = poly.eval_at_distance(tab.center_s_mm) {
+                        out.anchor_pts_xy.push(offset_pt);
+                        if let Some(src_proj) = src_poly.project_point(offset_pt) {
+                            let s_norm = (src_proj.s_mm / src_perim).rem_euclid(1.0);
+                            let tan_xy = if offset_tan.length_squared() > 1e-8 {
+                                offset_tan.normalize_or_zero()
+                            } else {
+                                src_poly
+                                    .eval_at_distance(src_proj.s_mm)
+                                    .map_or(DVec2::X, |(_, t)| t.normalize_or_zero())
+                            };
+                            out.markers.push(TabMarker3D {
+                                center_wcs: DVec3::new(
+                                    src_proj.point.x,
+                                    src_proj.point.y,
+                                    target_bottom_z,
+                                ),
+                                tangent_xy: tan_xy,
+                                width_mm: tab_width,
+                                height_mm: tab_height,
+                                is_triangular: is_tri,
+                                contour_index,
+                                s_norm,
+                            });
+                        }
+                    }
+                }
+                out.inner_closed_s_mm.push(loop_s_mm);
+            }
+        }
+    }
+
+    // Fallback when no closed innermost offset loop produced intervals (e.g. clipped open or zero-height tabs)
+    if out.markers.is_empty() {
+        for &s_norm in src_tab_s_norms {
+            if let Some((pt2, tan2)) = src_poly.sample_at_fraction(s_norm) {
+                out.anchor_pts_xy.push(pt2);
+                out.markers.push(TabMarker3D {
+                    center_wcs: DVec3::new(pt2.x, pt2.y, target_bottom_z),
+                    tangent_xy: tan2,
+                    width_mm: tab_width,
+                    height_mm: tab_height,
+                    is_triangular: is_tri,
+                    contour_index,
+                    s_norm,
+                });
+            }
+        }
+    }
+
+    out
 }
 
 fn resolve_tab_s_norms(
@@ -1386,5 +1549,394 @@ fn emit_lead_out_and_retract(
 
     if let Some(cur) = builder.current_pos() {
         builder.rapid_to(DVec3::new(cur.x, cur.y, retract_z));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use std::sync::atomic::AtomicBool;
+
+    use chip_cad::CadDocument;
+    use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, DisplayUnit, ParamLength};
+    use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
+    use chip_tools::{
+        CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
+        ToolId,
+    };
+
+    use crate::{
+        BoxAnchor27, ContourCompensation, FixedBoxXyAlign, FixedBoxZAlign, GeometrySelectionItem,
+        HeightReference, HeightSpec, ManualTabAnchor, MotionRole, Operation, OperationGenRequest,
+        OperationKind, SegmentMotion3D, Setup, StockConfig, StrategyParams, TabPlacementMode,
+        TabProfileKind, WcsOriginMode, WorkOffsetSlot, generate_operation_toolpath_with_rest,
+    };
+
+    fn make_flat_tool(diameter_mm: f64) -> Tool {
+        Tool {
+            id: ToolId(format!("flat_{diameter_mm}")),
+            tool_number: 1,
+            length_offset_number: 1,
+            diameter_offset_number: 1,
+            name: format!("{diameter_mm}mm Flat"),
+            vendor: None,
+            product_id: None,
+            native_unit: DisplayUnit::Millimeter,
+            spindle_direction: SpindleDirection::Cw,
+            default_coolant: CoolantMode::AirBlast,
+            stickout_length_mm: 24.0,
+            geometry: CutterGeometry::FlatEndmill {
+                diameter_mm,
+                flute_length_mm: 16.0,
+                overall_length_mm: 50.0,
+                shank_diameter_mm: diameter_mm,
+                flutes: 3,
+            },
+            presets: vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+                id: "al",
+                name: "Al",
+                material: "Al",
+                diameter_mm,
+                flutes: 3,
+                surface_speed_m_min: 220.0,
+                chipload_mm_tooth: 0.04,
+                default_stepdown_mm: 3.0,
+                default_stepover_mm: diameter_mm * 0.4,
+                coolant_override: Some(CoolantMode::AirBlast),
+            })],
+        }
+    }
+
+    fn rect_cw(w: f64, h: f64) -> ArcPolyline2D {
+        let hx = 0.5 * w;
+        let hy = 0.5 * h;
+        let pts = [
+            DVec2::new(-hx, -hy),
+            DVec2::new(-hx, hy),
+            DVec2::new(hx, hy),
+            DVec2::new(hx, -hy),
+        ];
+        ArcPolyline2D {
+            segments: vec![
+                ArcSegment2D::Line {
+                    start: pts[0],
+                    end: pts[1],
+                },
+                ArcSegment2D::Line {
+                    start: pts[1],
+                    end: pts[2],
+                },
+                ArcSegment2D::Line {
+                    start: pts[2],
+                    end: pts[3],
+                },
+                ArcSegment2D::Line {
+                    start: pts[3],
+                    end: pts[0],
+                },
+            ],
+            closed: true,
+        }
+    }
+
+    fn make_rect_sketch(sketch_id: &str, w: f64, h: f64) -> (SketchLayer, String) {
+        let mut sk = SketchLayer::new(sketch_id, "Rect", "setup_1");
+        sk.entities.push(SketchEntityEntry {
+            id: "ent_rect".to_string(),
+            name: "Outer Rect".to_string(),
+            sub_layer: None,
+            is_construction: false,
+            entity: SketchEntity::new_polyline(rect_cw(w, h)),
+        });
+        sk.rebuild_regions(None);
+        (sk, "ent_rect".to_string())
+    }
+
+    fn make_box_setup(w: f64, h: f64, lz: f64) -> Setup {
+        let mut setup = Setup::new("setup_1", "Top", WorkOffsetSlot::G54);
+        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        };
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(w + 20.0),
+            depth_y: ParamLength::from_mm(h + 20.0),
+            height_z: ParamLength::from_mm(lz),
+            xy_align: FixedBoxXyAlign::CenterXy,
+            z_align: FixedBoxZAlign::OffsetFromTop {
+                top_allowance: ParamLength::from_mm(0.0),
+            },
+        };
+        setup
+    }
+
+    #[test]
+    fn roughing_and_finishing_passes_both_lift_over_holding_tabs() {
+        let (lx, ly, lz) = (60.0, 40.0, 8.0);
+        let tool_d = 4.0;
+        let tool_r = 0.5 * tool_d;
+        let tab_height = 2.0;
+        let tab_top_z = -lz + tab_height;
+
+        let doc = CadDocument::empty();
+        let (sk, ent_id) = make_rect_sketch("sk_tabs_rf", lx, ly);
+        let setup = make_box_setup(lx, ly, lz);
+        let resolved = setup
+            .resolve_immutable(&doc, DisplayUnit::Millimeter)
+            .unwrap();
+        let tool = make_flat_tool(tool_d);
+
+        let mut op = Operation::new("op_tabs_rf", "Rough+Finish Tabs", OperationKind::Contour2D);
+        op.tool_id = Some(tool.id.clone());
+        op.preset_id = Some("al".to_string());
+        op.selections.push(GeometrySelectionItem::SketchEntity {
+            sketch_id: "sk_tabs_rf".to_string(),
+            entity_id: ent_id,
+            reverse: false,
+            side_flip: false,
+        });
+        op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+        op.heights.bottom = HeightSpec::new(HeightReference::StockBottom, 0.0);
+        op.passes.multiple_depths = true;
+        op.passes.max_stepdown = ParamLength::from_mm(3.5);
+        if let StrategyParams::Contour2D(p) = op.strategy_mut() {
+            p.compensation = ContourCompensation::LeftClimb;
+            p.roughing_passes = 2;
+            p.roughing_stepover = ParamLength::from_mm(1.5);
+            p.finish_passes = 1;
+            p.finish_stepover = ParamLength::from_mm(0.3);
+            p.tabs.enabled = true;
+            p.tabs.placement = TabPlacementMode::Manual;
+            p.tabs.manual_anchors = vec![
+                ManualTabAnchor {
+                    contour_index: 0,
+                    s_norm: 0.10, // on -X edge
+                    world_point_mm: chip_math::DVec3::ZERO,
+                },
+                ManualTabAnchor {
+                    contour_index: 0,
+                    s_norm: 0.60, // on +X edge
+                    world_point_mm: chip_math::DVec3::ZERO,
+                },
+            ];
+            p.tabs.profile = TabProfileKind::Triangular {
+                ramp_angle_deg: 30.0,
+            };
+            p.tabs.width = ParamLength::from_mm(6.0);
+            p.tabs.height = ParamLength::from_mm(tab_height);
+        }
+
+        let cancel = AtomicBool::new(false);
+        let tp = generate_operation_toolpath_with_rest(&OperationGenRequest {
+            doc: &doc,
+            sketches: &[sk],
+            setup: &resolved,
+            op: &op,
+            tool: &tool,
+            clearing_tool: None,
+            display_unit: DisplayUnit::Millimeter,
+            is_first_tool_in_setup: true,
+            upstream_rest: &[],
+            carryover_stock: None,
+            fixtures: &[],
+            shared_avoid_regions: &[],
+            cancel: &cancel,
+        })
+        .unwrap();
+
+        assert_eq!(tp.tab_markers_wcs.len(), 2);
+
+        // Verify ALL 3 radial passes (roughing at extra=1.8, roughing at extra=0.3, finishing at extra=0.0)
+        // lift to `tab_top_z` over every tab and NEVER cut straight through the tab center below `tab_top_z`!
+        let expected_offsets = [tool_r, tool_r + 0.3, tool_r + 1.8];
+        for (idx, tab) in tp.tab_markers_wcs.iter().enumerate() {
+            let tab_xy = DVec2::new(tab.center_wcs.x, tab.center_wcs.y);
+            let tan = tab.tangent_xy.normalize_or_zero();
+
+            for &expected_perp in &expected_offsets {
+                let lifted_at_offset = tp.segments_wcs.iter().any(|seg| {
+                    let is_ramp = matches!(
+                        seg.motion,
+                        SegmentMotion3D::Linear {
+                            role: MotionRole::TabRamp,
+                            ..
+                        } | SegmentMotion3D::Arc {
+                            role: MotionRole::TabRamp,
+                            ..
+                        }
+                    );
+                    if !is_ramp {
+                        return false;
+                    }
+                    let mid = seg.sample_point(0.5);
+                    let delta = DVec2::new(mid.x, mid.y) - tab_xy;
+                    let along = delta.dot(tan).abs();
+                    let perp = delta.perp_dot(tan).abs();
+                    along <= 1.0
+                        && (perp - expected_perp).abs() <= 0.15
+                        && (mid.z - tab_top_z).abs() <= 0.08
+                });
+                assert!(
+                    lifted_at_offset,
+                    "tab #{idx} missing TabRamp lift at radial offset {expected_perp:.2} mm"
+                );
+            }
+
+            // Confirm NO non-rapid segment slices through the tab center at any radial offset below tab_top_z
+            for seg in &tp.segments_wcs {
+                if matches!(seg.motion, SegmentMotion3D::Rapid) {
+                    continue;
+                }
+                let steps = ((seg.length_mm() / 0.25).ceil() as usize).clamp(2, 32);
+                for k in 0..=steps {
+                    let p = seg.sample_point(k as f64 / steps as f64);
+                    let delta = DVec2::new(p.x, p.y) - tab_xy;
+                    let along = delta.dot(tan).abs();
+                    let perp = delta.perp_dot(tan).abs();
+                    if along < 0.8 && perp <= tool_r + 2.5 {
+                        assert!(
+                            p.z >= tab_top_z - 0.1,
+                            "tab #{idx} sliced at radial offset {perp:.2} mm with Z={:.3} < tab_top_z={tab_top_z:.3}",
+                            p.z
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn automatic_tab_markers_align_with_clamped_ramp_centers_near_seam() {
+        // Aspect ratio 0.70 with 5 automatic tabs places one candidate right at the shifted
+        // longest-edge seam (`s = 0`), triggering seam clamping in `build_sorted_tab_intervals`.
+        let (lx, ly, lz) = (60.0, 42.0, 10.0);
+        let tool_d = 4.0;
+        let tool_r = 0.5 * tool_d;
+        let tab_height = 3.0;
+        let tab_top_z = -lz + tab_height;
+
+        let doc = CadDocument::empty();
+        let (sk, ent_id) = make_rect_sketch("sk_auto_seam", lx, ly);
+        let setup = make_box_setup(lx, ly, lz);
+        let resolved = setup
+            .resolve_immutable(&doc, DisplayUnit::Millimeter)
+            .unwrap();
+        let tool = make_flat_tool(tool_d);
+
+        // Exercise BOTH single-depth and multi-depth (2 Z levels below tab_top_z)
+        for multi_depth in [false, true] {
+            let mut op = Operation::new("op_auto_seam", "Auto Tabs Seam", OperationKind::Contour2D);
+            op.tool_id = Some(tool.id.clone());
+            op.preset_id = Some("al".to_string());
+            op.selections.push(GeometrySelectionItem::SketchEntity {
+                sketch_id: "sk_auto_seam".to_string(),
+                entity_id: ent_id.clone(),
+                reverse: false,
+                side_flip: false,
+            });
+            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+            op.heights.bottom = HeightSpec::new(HeightReference::StockBottom, 0.0);
+            op.passes.multiple_depths = multi_depth;
+            op.passes.max_stepdown = ParamLength::from_mm(1.5);
+            if let StrategyParams::Contour2D(p) = op.strategy_mut() {
+                p.compensation = ContourCompensation::LeftClimb;
+                p.roughing_passes = 1;
+                p.finish_passes = 0;
+                p.tabs.enabled = true;
+                p.tabs.placement = TabPlacementMode::Automatic {
+                    count: 5,
+                    by_spacing: false,
+                    target_spacing: ParamLength::from_mm(50.0),
+                };
+                p.tabs.profile = TabProfileKind::Triangular {
+                    ramp_angle_deg: 30.0,
+                };
+                p.tabs.width = ParamLength::from_mm(6.0);
+                p.tabs.height = ParamLength::from_mm(tab_height);
+            }
+
+            let cancel = AtomicBool::new(false);
+            let tp = generate_operation_toolpath_with_rest(&OperationGenRequest {
+                doc: &doc,
+                sketches: std::slice::from_ref(&sk),
+                setup: &resolved,
+                op: &op,
+                tool: &tool,
+                clearing_tool: None,
+                display_unit: DisplayUnit::Millimeter,
+                is_first_tool_in_setup: true,
+                upstream_rest: &[],
+                carryover_stock: None,
+                fixtures: &[],
+                shared_avoid_regions: &[],
+                cancel: &cancel,
+            })
+            .unwrap();
+
+            assert_eq!(tp.tab_markers_wcs.len(), 5);
+
+            // Cluster contiguous TabRamp apex peaks into lifted ramp center points
+            let mut apex_centers: Vec<DVec2> = Vec::new();
+            let mut cur_pts: Vec<DVec2> = Vec::new();
+            for seg in &tp.segments_wcs {
+                let is_ramp = matches!(
+                    seg.motion,
+                    SegmentMotion3D::Linear {
+                        role: MotionRole::TabRamp,
+                        ..
+                    } | SegmentMotion3D::Arc {
+                        role: MotionRole::TabRamp,
+                        ..
+                    }
+                );
+                if is_ramp {
+                    if (seg.start_wcs.z - tab_top_z).abs() <= 0.05 {
+                        cur_pts.push(DVec2::new(seg.start_wcs.x, seg.start_wcs.y));
+                    }
+                    if (seg.end_wcs.z - tab_top_z).abs() <= 0.05 {
+                        cur_pts.push(DVec2::new(seg.end_wcs.x, seg.end_wcs.y));
+                    }
+                } else if !cur_pts.is_empty() {
+                    let sum = cur_pts.iter().copied().fold(DVec2::ZERO, |a, b| a + b);
+                    apex_centers.push(sum / (cur_pts.len() as f64));
+                    cur_pts.clear();
+                }
+            }
+            if !cur_pts.is_empty() {
+                let sum = cur_pts.iter().copied().fold(DVec2::ZERO, |a, b| a + b);
+                apex_centers.push(sum / (cur_pts.len() as f64));
+            }
+
+            // Every single tab marker must align within 0.05 mm along contour with an apex center,
+            // and EVERY emitted apex center (across all Z levels!) must align with a tab marker!
+            for (idx, m) in tp.tab_markers_wcs.iter().enumerate() {
+                let m_xy = DVec2::new(m.center_wcs.x, m.center_wcs.y);
+                let tan = m.tangent_xy.normalize_or_zero();
+                let best_along = apex_centers
+                    .iter()
+                    .filter_map(|&ap| {
+                        let d = ap - m_xy;
+                        let perp = d.perp_dot(tan).abs();
+                        ((perp - tool_r).abs() <= 0.1).then_some(d.dot(tan).abs())
+                    })
+                    .min_by(|a, b| a.total_cmp(b))
+                    .expect("matching lifted ramp apex");
+                assert!(
+                    best_along <= 0.05,
+                    "multi_depth={multi_depth} marker #{idx} drifted by {best_along:.4} mm along contour"
+                );
+            }
+            for &ap in &apex_centers {
+                let matched = tp.tab_markers_wcs.iter().any(|m| {
+                    let d = ap - DVec2::new(m.center_wcs.x, m.center_wcs.y);
+                    let tan = m.tangent_xy.normalize_or_zero();
+                    (d.perp_dot(tan).abs() - tool_r).abs() <= 0.1 && d.dot(tan).abs() <= 0.05
+                });
+                assert!(
+                    matched,
+                    "multi_depth={multi_depth} emitted tab ramp apex ({:.2}, {:.2}) did not match any tab marker",
+                    ap.x, ap.y
+                );
+            }
+        }
     }
 }

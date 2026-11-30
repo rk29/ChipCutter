@@ -20,7 +20,6 @@ Feature: 2.5D Facing and Pocket Clearing
     When I attempt to generate toolpaths for the setup
     Then toolpath generation fails with a clear error stating the pocket is too narrow for the cutter
 
-  @ignore
   Scenario: Inside-out 2D Pocket enters wide enclosed pockets via helical ramp regardless of stepover remainder
     Given a setup with a wide enclosed inside-out 2D Pocket operation whose interior is much larger than the minimum helix diameter
     When I generate toolpaths for the setup

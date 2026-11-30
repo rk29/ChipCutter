@@ -11,14 +11,12 @@ Feature: Outer Contour Holding Tabs
     Then the toolpath ramps over every generated tab location on every pass below the generated tab top height
     And uncut bridge material remains at every generated tab location connecting the part to the surrounding stock
 
-  @ignore
   Scenario: Outer contour with both roughing and finishing passes preserves holding tabs across all passes
     Given a setup with an outer perimeter contour operation configured with roughing passes, a finishing pass, and triangular holding tabs shorter than the part height
     When I generate toolpaths for the setup
     And I run stock simulation for the setup
     Then uncut bridge material remains at every generated tab location connecting the part to the surrounding stock
 
-  @ignore
   Scenario: Automatically placed holding tab markers align with the actual uncut tab bridges even near the perimeter start point
     Given a setup with an outer perimeter contour operation configured with automatic triangular holding tabs including a tab near the perimeter start point
     When I generate toolpaths for the setup
