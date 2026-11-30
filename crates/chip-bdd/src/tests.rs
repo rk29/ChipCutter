@@ -1512,3 +1512,107 @@ fn gui_driver_m104b_profile_guards_feeds_and_home_config_isolation() {
         "GuiDriver headless operations must never create or modify $HOME prefs.toml"
     );
 }
+
+#[test]
+fn multi_driver_report_has_unsupported_distinguishes_unsupported_from_not_applicable() {
+    use crate::{
+        driver::{DriverKind, DriverSelection},
+        run_multi_driver_suite_report,
+    };
+
+    fn cli_only_step(w: &mut BddWorld) -> Result<(), StepError> {
+        if w.driver_kind == DriverKind::Gui {
+            return Err(StepError::NotApplicableToDriver {
+                driver: DriverKind::Gui,
+                action: "cli-only build".to_string(),
+            });
+        }
+        w.mark_driver_exercised();
+        Ok(())
+    }
+
+    fn gui_only_step(w: &mut BddWorld) -> Result<(), StepError> {
+        w.require_gui("gui-only hover")
+    }
+
+    fn unwired_step(_w: &mut BddWorld) -> Result<(), StepError> {
+        Ok(())
+    }
+
+    let mut reg = StepRegistry::new();
+    reg.register(StepKind::When, "cli only", &[], cli_only_step);
+    reg.register(StepKind::When, "gui only", &[], gui_only_step);
+    reg.register(StepKind::When, "unwired", &[], unwired_step);
+
+    const STEP_CLI: &[StepSpec] = &[StepSpec {
+        kind: StepKind::When,
+        text: "cli only",
+    }];
+    const STEP_GUI: &[StepSpec] = &[StepSpec {
+        kind: StepKind::When,
+        text: "gui only",
+    }];
+    const STEP_UNWIRED: &[StepSpec] = &[StepSpec {
+        kind: StepKind::When,
+        text: "unwired",
+    }];
+
+    let mk = |id: &'static str, name: &'static str, steps: &'static [StepSpec]| ScenarioSpec {
+        id,
+        file_path: "behavior/test/parity_gate.feature",
+        feature_name: "Parity Gate Synthetic",
+        feature_description: "",
+        scenario_name: name,
+        tags: &["cad"],
+        execution_mode: ExecutionMode::Active,
+        steps,
+    };
+
+    // 1. Suite with permanently out-of-surface `not_applicable_to_driver > 0` on both `cli` and `gui`
+    //    but ZERO `unsupported_by_driver` MUST pass `has_unsupported() == false`.
+    let clean_parity_suite = [
+        mk("pg_1", "CLI Only Action", STEP_CLI),
+        mk("pg_2", "GUI Only Action", STEP_GUI),
+    ];
+    let clean_report = run_multi_driver_suite_report(
+        &clean_parity_suite,
+        &reg,
+        DriverSelection::All,
+        DEFAULT_BASE_SEED,
+        1,
+    );
+    assert!(clean_report.is_ok());
+    assert!(
+        !clean_report.has_unsupported(),
+        "not_applicable_to_driver must NOT trigger has_unsupported()"
+    );
+    assert_eq!(clean_report.total_unsupported(), 0);
+    assert_eq!(clean_report.reports[1].not_applicable_to_driver, 1);
+    assert!(!clean_report.reports[1].has_unsupported());
+    assert_eq!(clean_report.reports[2].not_applicable_to_driver, 1);
+    assert!(!clean_report.reports[2].has_unsupported());
+
+    // 2. Adding a single unwired scenario triggers `unsupported_by_driver > 0` on `cli` and `gui`,
+    //    so `has_unsupported()` MUST return `true` and `total_unsupported()` MUST equal 2!
+    let backlog_suite = [
+        mk("pg_1", "CLI Only Action", STEP_CLI),
+        mk("pg_2", "GUI Only Action", STEP_GUI),
+        mk("pg_3", "Unwired Action", STEP_UNWIRED),
+    ];
+    let backlog_report = run_multi_driver_suite_report(
+        &backlog_suite,
+        &reg,
+        DriverSelection::All,
+        DEFAULT_BASE_SEED,
+        1,
+    );
+    assert!(backlog_report.is_ok());
+    assert!(
+        backlog_report.has_unsupported(),
+        "unsupported_by_driver > 0 MUST trigger has_unsupported()"
+    );
+    assert_eq!(backlog_report.total_unsupported(), 2);
+    assert!(!backlog_report.reports[0].has_unsupported());
+    assert!(backlog_report.reports[1].has_unsupported());
+    assert!(backlog_report.reports[2].has_unsupported());
+}

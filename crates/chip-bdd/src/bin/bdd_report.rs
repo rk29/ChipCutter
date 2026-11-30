@@ -5,7 +5,8 @@
 //! prints a crisp multi-driver parity scoreboard table and per-driver failure/ignored details to
 //! stdout, writes a GitHub-Flavored Markdown summary when `GITHUB_STEP_SUMMARY` or
 //! `--markdown <path>` is set, and exits with status `0` iff all supported Active scenarios pass
-//! across every selected driver.
+//! across every selected driver (and, when `--fail-on-unsupported` is passed, zero applicable
+//! scenarios report `Not Yet Supported`).
 
 use std::{env, fs, io::Write as _, path::PathBuf, process::ExitCode, str::FromStr as _};
 
@@ -14,6 +15,7 @@ use chip_bdd::{DriverSelection, configured_driver_selection, run_default_multi_d
 fn main() -> ExitCode {
     let mut markdown_out: Option<PathBuf> = None;
     let mut driver_override: Option<DriverSelection> = None;
+    let mut fail_on_unsupported = false;
     let mut args = env::args().skip(1);
 
     while let Some(arg) = args.next() {
@@ -42,9 +44,17 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             }
+            "--fail-on-unsupported" => {
+                fail_on_unsupported = true;
+            }
             "--help" | "-h" => {
                 println!(
-                    "Usage: bdd-report [--driver <in-process|cli|gui|all>] [--markdown <path>]\n\n\
+                    "Usage: bdd-report [--driver <in-process|cli|gui|all>] [--markdown <path>] [--fail-on-unsupported]\n\n\
+                     Flags:\n  \
+                       --driver <sel>          Driver(s) to execute (`in-process`, `cli`, `gui`, or `all`)\n  \
+                       --markdown <path>       Write GitHub-Flavored Markdown parity report to `<path>`\n  \
+                       --fail-on-unsupported   Exit non-zero if any selected driver reports `Not Yet Supported > 0`\n  \
+                                               (permanently out-of-surface `Not Applicable` scenarios remain allowed)\n\n\
                      Environment variables:\n  \
                        CHIP_BDD_DRIVER         Default driver (`in-process`, `cli`, `gui`, or `all`)\n  \
                        CHIP_BDD_SEED=<u64>     Pin deterministic base seed\n  \
@@ -113,9 +123,24 @@ fn main() -> ExitCode {
         }
     }
 
-    if report.is_ok() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+    if !report.is_ok() {
+        return ExitCode::FAILURE;
     }
+
+    if fail_on_unsupported && report.has_unsupported() {
+        let offending: Vec<String> = report
+            .reports
+            .iter()
+            .filter(|r| r.has_unsupported())
+            .map(|r| format!("{} ({})", r.driver, r.unsupported_by_driver))
+            .collect();
+        eprintln!(
+            "error: --fail-on-unsupported parity gate failed: {} Not Yet Supported scenario(s) across driver(s): {}",
+            report.total_unsupported(),
+            offending.join(", ")
+        );
+        return ExitCode::FAILURE;
+    }
+
+    ExitCode::SUCCESS
 }

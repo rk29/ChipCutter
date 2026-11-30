@@ -375,6 +375,14 @@ impl SuiteReport {
         self.active_failed == 0
     }
 
+    /// Returns `true` iff this driver reported at least one `Not Yet Supported` scenario
+    /// (`unsupported_by_driver > 0`). Permanently out-of-surface `not_applicable_to_driver`
+    /// scenarios do NOT count as unsupported.
+    #[must_use]
+    pub const fn has_unsupported(&self) -> bool {
+        self.unsupported_by_driver > 0
+    }
+
     /// Number of scenarios applicable to this driver (`total - not_applicable`).
     #[must_use]
     pub const fn applicable_count(&self) -> usize {
@@ -643,6 +651,19 @@ impl MultiDriverReport {
     #[must_use]
     pub fn is_ok(&self) -> bool {
         self.reports.iter().all(SuiteReport::is_ok)
+    }
+
+    /// Returns `true` iff any included driver report has `unsupported_by_driver > 0`.
+    /// Permanently out-of-surface `not_applicable_to_driver` scenarios do NOT trigger this.
+    #[must_use]
+    pub fn has_unsupported(&self) -> bool {
+        self.reports.iter().any(SuiteReport::has_unsupported)
+    }
+
+    /// Returns the total count of `Not Yet Supported` scenarios across all included drivers.
+    #[must_use]
+    pub fn total_unsupported(&self) -> usize {
+        self.reports.iter().map(|r| r.unsupported_by_driver).sum()
     }
 
     /// Formats a crisp multi-driver parity scoreboard table + per-driver failure/ignored details.

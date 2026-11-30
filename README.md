@@ -124,7 +124,7 @@ Get-FileHash .\ChipCutter-<version>-windows-x86_64.msi -Algorithm SHA256
 
 - **Configurable TOML Post-Processors & Portable `.chipz` Bundles:**
   - Ships with built-in **Grbl 1.1 / FluidNC** (automatic file-per-tool splitting—including Two-Stage Flat Endmill + V-Bit V-Carve operations—`<= 80`-char line guard, quadrant arc splitting, expanded peck drills), **grblHAL / FluidNC ATC**, and **LinuxCNC (RS274NGC)** (`M6` + `G43 H`, `G64 P`, native canned cycles) profiles in [`posts/`](posts/).
-  - Git-diff-friendly `.chip.toml` project manifests (`schema_version = 2`, backward-compatible with `v1`) plus byte-deterministic, self-contained **`.chipz`** portable bundles (`project.chip.toml` + `models/*.step` + `vectors/*.{dxf,svg}` + `fonts/*.{ttf,otf}` + custom `posts/*.post.toml` + custom `machines/*.machine.toml`).
+  - Git-diff-friendly `.chip.toml` project manifests (`schema_version = 3`, backward-compatible with `v1` and `v2`) plus byte-deterministic, self-contained **`.chipz`** portable bundles (`project.chip.toml` + `models/*.step` + `vectors/*.{dxf,svg}` + `fonts/*.{ttf,otf}` + custom `posts/*.post.toml` + custom `machines/*.machine.toml`).
 
 - **Studio Dark / Daylight Light Desktop UX, Active Setup Workflow, & Unified Settings (`Ctrl+,`):**
   - Centralized `ThemeTokens` design system with WCAG-verified **Studio Dark** and **Daylight High-Contrast Light** themes (including theme-coupled 3D `wgpu` studio background & WCS grid), zero-dependency procedural HiDPI vector iconography, aligned two-column Inspector property grids, live 3D `[Geometry]` cutting-area boundary previews, and `fx` scoped-variable expression autocomplete & nudging.
@@ -178,46 +178,51 @@ cargo run --release -p chip-gui -- path/to/part.step
 | `Esc` | Exit active 3D picking / sketch mode or cancel in-flight generation |
 
 ### 3. Headless CLI Workflow (`chipcutter`)
-Every CAD, toolpath, simulation, post-processing, associative reload, and bundling feature works headlessly without a GPU or display server:
+Every non-visual CAD, scriptable project/setup/sketch/operation/keep-out/workholding authoring, measurement, reach, cutting-physics advisor, toolpath generation, simulation, post-processing, associative reload, profile management, and bundling feature works headlessly without a GPU or display server (with `--json` machine-readable output and `--config-dir` / `CHIPCUTTER_CONFIG_DIR` isolation):
 
 ```bash
-# 1. Generate a sample machined STEP solid + seeded 8-operation .chip.toml project
+# 1. Script a new Pure-2D or 3D project from scratch (project / setup / sketch / op / keepout / workholding)
+cargo run -p chip-cli -- project new /tmp/plate.chip.toml --name "Sensor Plate" --machine milo-1.5 --material aluminum-6061-t6 --pure-2d
+cargo run -p chip-cli -- setup set-stock /tmp/plate.chip.toml --mode fixed-box --x 100 --y 60 --z 12
+cargo run -p chip-cli -- sketch create /tmp/plate.chip.toml --setup setup_1 --id sk_panel --name "Plate Outline"
+cargo run -p chip-cli -- sketch add-rect /tmp/plate.chip.toml --sketch sk_panel --width 80 --height 40 --corner-radius 4
+cargo run -p chip-cli -- op add /tmp/plate.chip.toml --strategy contour-2d --name "Outer Profile" --tool T1
+cargo run -p chip-cli -- keepout add /tmp/plate.chip.toml --name "Clamp Zone" --box 40,0,5,20,20,10 --radial-clearance 2.0
+cargo run -p chip-cli -- workholding add-vise /tmp/plate.chip.toml --jaw-width 100 --jaw-height 30
+
+# 2. Generate a sample machined STEP solid + seeded 8-operation .chip.toml project, then inspect & measure
 cargo run -p chip-cli -- generate-sample-step /tmp/torture.step --cam-torture --project-out /tmp/torture.chip.toml
+cargo run -p chip-cli -- inspect /tmp/torture.step --json
+cargo run -p chip-cli -- measure /tmp/torture.step --entities --json
 
-# 2. Inspect normalized STEP B-Rep geometry (planes, cylindrical holes, cones, arcs)
-cargo run -p chip-cli -- inspect /tmp/torture.step
+# 3. Check cutter reach / min internal radius & cutting-physics machinability advisor (and apply safe fixes)
+cargo run -p chip-cli -- reach /tmp/torture.chip.toml --tool T1 --json
+cargo run -p chip-cli -- advisor check /tmp/torture.chip.toml --json
+cargo run -p chip-cli -- advisor fix /tmp/torture.chip.toml --all -o /tmp/torture_safe.chip.toml
 
-# 3. Validate project invariants and generate all 2.5D toolpaths
-cargo run -p chip-cli -- validate --generate /tmp/torture.chip.toml
+# 4. Generate toolpaths (with optional structured CL-data JSON) & validate project/physics invariants
+cargo run -p chip-cli -- generate /tmp/torture.chip.toml --emit-cl /tmp/torture_cl.json --json
+cargo run -p chip-cli -- validate --generate --physics /tmp/torture.chip.toml
 
-# 4. Run headless stock removal (heightmap or tri-dexel) & 6-rule crash/gouge + error-volume/RMS report
+# 5. Run headless stock removal (heightmap or tri-dexel) & 6-rule crash/gouge + error-volume/RMS report
 cargo run -p chip-cli -- simulate /tmp/torture.chip.toml --engine tri-dexel --resolution fine --tolerance 0.05 --report /tmp/sim_report.json
 
-# 5. Build safety-verified G-code (LinuxCNC single ATC file or Grbl split-by-tool files)
+# 6. Build safety-verified G-code (LinuxCNC single ATC file or Grbl split-by-tool files)
 cargo run -p chip-cli -- build /tmp/torture.chip.toml -o /tmp/out_linuxcnc --post linuxcnc
 cargo run -p chip-cli -- build /tmp/torture.chip.toml -o /tmp/out_grbl --post grbl
 
-# 6. Pack a self-contained portable .chipz archive (and build directly from it)
+# 7. Pack a self-contained portable .chipz archive & associatively reload a revised STEP model
 cargo run -p chip-cli -- bundle pack /tmp/torture.chip.toml -o /tmp/torture.chipz
-cargo run -p chip-cli -- build /tmp/torture.chipz -o /tmp/out_from_bundle --post linuxcnc
-
-# 7. Reload a revised STEP file and associatively re-bind operations
 cargo run -p chip-cli -- reload-step /tmp/torture.chip.toml --step /tmp/torture_v2.step -o /tmp/torture_v2.chip.toml
 
-# 8. Inspect & import a 2D DXF or SVG vector drawing into a Pure-2D .chip.toml job
-cargo run -p chip-cli -- inspect panel.dxf
-cargo run -p chip-cli -- import-2d panel.dxf -o /tmp/panel.chip.toml --thickness 6.0
-
-# 9. Convert a Fusion 360 tool library (.json or .tools) into native .tools.toml
+# 8. Manage tool libraries, coupled feeds/speeds calculator, machines, & post-processor profiles
+cargo run -p chip-cli -- tools list --project /tmp/torture.chip.toml --json
+cargo run -p chip-cli -- tools calc --diameter 6.0 --flutes 3 --vc 200 --fz 0.04 --ae 0.6 --json
 cargo run -p chip-cli -- tools import-fusion shop_tools.json -o shop.tools.toml
-
-# 10. List, inspect, clone, export, and import machine definitions (Generic, Milo v1.5/v2.0, Voron Cascade, Carvera / Air / Z1)
 cargo run -p chip-cli -- machines list
-cargo run -p chip-cli -- machines inspect milo-2.0
-cargo run -p chip-cli -- machines inspect voron-cascade
-cargo run -p chip-cli -- machines inspect carvera
 cargo run -p chip-cli -- machines clone carvera-air my-carvera --name "My Carvera Air"
-cargo run -p chip-cli -- machines export my-carvera -o my-carvera.machine.toml
+cargo run -p chip-cli -- posts list
+cargo run -p chip-cli -- posts clone grbl my_grbl --name "Shop GRBL"
 ```
 
 ---
@@ -228,7 +233,7 @@ cargo run -p chip-cli -- machines export my-carvera -o my-carvera.machine.toml
 - [**`docs/tutorials/`**](docs/tutorials/README.md) — Illustrated step-by-step Getting Started, 2.5D, Helical Thread Milling, Two-Sided Flip Workholding & Soft Jaws, GPU Simulation & Feedrate Optimization, 3D Edge Deburring, Undercut/T-Slot/Dovetail/Lollipop Milling, 3-Axis Surface, 4th-Axis Rotary, Machine Definitions, Model Orientation/Scaling, Tri-Dexel Simulation & Error Metrics, & Production Workflow tutorials (`00`–`22`)
 - [**`ARCHITECTURE.md`**](ARCHITECTURE.md) — Architecture entry point & index into [`specs/01-architecture.md`](specs/01-architecture.md) and the full [`specs/`](specs/) design documentation
 - [**`DEVELOPMENT.md`**](DEVELOPMENT.md) — Workspace layout, platform build prerequisites, native Linux/macOS/Windows setup, and headless CI instructions
-- [**`specs/00-overview.md`**](specs/00-overview.md) — Product scope, non-goals, and full specification index (`00` through `11`)
+- [**`specs/00-overview.md`**](specs/00-overview.md) — Product scope, non-goals, and full specification index (`00` through `12`)
 - [**`specs/10-roadmap.md`**](specs/10-roadmap.md) — Completed phases/milestones and future phases
 - [**`AGENTS.md`**](AGENTS.md) — Architectural invariants and contributor guidelines
 
@@ -242,8 +247,11 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo deny check
 
-# Full unit, physical heightmap oracle, offscreen wgpu, and golden CLI snapshot suite
-cargo test --workspace
+# Full unit, physical heightmap/Tri-Dexel oracle, offscreen wgpu, and golden CLI snapshot suite
+cargo test --release --workspace
+
+# Strict 3-driver BDD parity verification (in-process, cli, gui — 0 Not Yet Supported)
+cargo run --release -p chip-bdd --bin bdd-report -- --driver all --fail-on-unsupported
 
 # Headless Linux GUI launch + screenshot self-test (using Lavapipe + Xvfb)
 WGPU_BACKEND=vulkan xvfb-run -a cargo run -p chip-gui -- --self-test-screenshot /tmp/preview.png

@@ -647,9 +647,9 @@ Refactors the workspace across all crates to eliminate cross-crate misplacement,
 
 ---
 
-## Phase 28 — Full CLI ↔ GUI Feature Parity & Multi-Driver Behavioral Verification (Planned — M101–M105)
+## Phase 28 — Full CLI ↔ GUI Feature Parity & Multi-Driver Behavioral Verification (Completed — M101–M105)
 
-Brings the `chipcutter` CLI to 100% non-visual feature parity with the desktop GUI and wires all applicable `behavior/**/*.feature` scenarios across all three BDD drivers (`InProcessDriver`, `CliDriver`, `GuiDriver`), driving `Not Yet Supported` from `104` (`cli`) and `145` (`gui`) down to **`0`** across every applicable scenario (`161/161` in-process, `146/146` CLI, `160/160` GUI) while preserving 100% backward compatibility with existing CLI flags, byte-for-byte golden G-code parity, zero `.feature` edits (Rule 5), and the Windows `768 KiB` CLI parser stack guard.
+Brought the `chipcutter` CLI to 100% non-visual feature parity with the desktop GUI and wired all applicable `behavior/**/*.feature` scenarios across all three BDD drivers (`InProcessDriver`, `CliDriver`, `GuiDriver`), driving `Not Yet Supported` from `104` (`cli`) and `145` (`gui`) down to **`0`** across every applicable scenario (`161/161` in-process, `146/146` CLI, `160/160` GUI) while preserving 100% backward compatibility with existing CLI flags, byte-for-byte golden G-code parity, zero `.feature` edits (Rule 5), and the Windows `768 KiB` CLI parser stack guard.
 
 ### Milestone 101 — CLI Core Pipeline, Analysis, & Profile Parity (`plans/101-milestone-101-plan.md`)
 - **Core Pipeline & Inspection Commands (`chip-cli`):** Add `generate` (`--emit-cl`, `--json`), `measure` (bores, pitches, parallel gaps, dihedral angles), `reach` (min-radius & flute/stickout reach), `advisor check|fix` (physics diagnostics & typed `MachinabilityFix` application), `posts` (`list|inspect|clone|edit|delete|export|import --config-dir`), `machines delete|edit --config-dir`, `tools calc|match-preset|materials`, and `simulate`/`inspect`/`reload-step` JSON & verification extensions (`--setup`, `--smooth-preview`, `--export-stock-stl`, `--probe-ray`, `--verify-tabs`).

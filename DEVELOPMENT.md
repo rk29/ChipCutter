@@ -122,6 +122,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 # Run all unit, STEP/DXF/SVG/typography, heightmap oracle, golden G-code, and offscreen GPU render tests
 WGPU_BACKEND=vulkan cargo test --workspace
 
+# Run the multi-driver BDD parity suite (enforcing 0 Not Yet Supported across in-process, cli, and gui)
+cargo run --release -p chip-bdd --bin bdd-report -- --driver all --fail-on-unsupported
+
 # Run the headless CLI (no window server or GPU required):
 #   STEP & 2D DXF/SVG inspection, validation, heightmap simulation, G-code build, & .chipz bundling
 cargo run -p chip-cli -- generate-sample-step /tmp/torture.step --cam-torture --project-out /tmp/torture.chip.toml
@@ -176,7 +179,7 @@ All core geometry, CAM, simulation, post-processing, and project persistence cra
 | [`crates/chip-cli`](crates/chip-cli) | `chipcutter` headless CLI binary and Phase 1–5 golden end-to-end G-code snapshot suite |
 | [`crates/chip-gui`](crates/chip-gui) | `eframe` + `egui_tiles` + `wgpu` 4x MSAA 3D/2D CAD/CAM desktop application |
 | [`posts/`](posts) | Built-in TOML post-processor profiles (`grbl`, `grblhal_atc`, `linuxcnc`, `linuxcnc_4axis`, `grblhal_4axis`, `grbl_rotary_wrap`) |
-| [`specs/`](specs) | Authoritative subsystem architecture & algorithm specifications (`00-overview.md` – `11-sketches-vectors.md`) |
+| [`specs/`](specs) | Authoritative subsystem architecture & algorithm specifications (`00-overview.md` – `12-behavior-testing.md`) |
 | [`plans/`](plans) | Milestone 1–24 engineering implementation plans (`01-milestone-1-plan.md` – `24-milestone-24-plan.md`) |
 
 ---

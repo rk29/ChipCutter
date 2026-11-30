@@ -16,27 +16,22 @@ The system is governed by seven formal authoring rules in [behavior/RULES.md](..
 
 ## Directory Layout
 
+The behavioral catalog comprises **161 scenarios** organized across 8 stable domain directories (plus formal personas and authoring rules):
+
 ```text
 behavior/
 ├── RULES.md                                     # Authoritative BDD authoring rules (RFC 2119/8174)
 ├── personas/
 │   ├── cnc-machinist.md                         # Primary CAD/CAM/CNC mill & router persona
 │   └── signmaker.md                             # 2D vector / V-Carve router persona
-├── cad/
-│   ├── step_import_geometric_integrity.feature
-│   └── associative_cad_reload_rebinding.feature
-├── setups/
-│   └── two_sided_stock_carryover.feature
-├── cam/
-│   ├── adaptive_fixture_avoidance.feature
-│   ├── outer_contour_holding_tabs.feature
-│   ├── 3d_finishing_gouge_accuracy.feature
-│   └── vcarve_corner_ramping.feature
-├── post/
-│   └── atc_multi_tool_posting.feature
-└── gui/
-    ├── browser_sketch_hover_safety.feature
-    └── viewport_navigation_responsiveness.feature
+├── cad/                                         # STEP/mesh import, transforms, reload, & measurement
+├── cam/                                         # 2.5D, 3D, 4th-axis, V-Carve, threads, reach, & advisor
+├── gui/                                         # Project tree, menus, undo/redo, hover safety, & viewport
+├── post/                                        # ATC/split posting, dialects, threads, & profile guards
+├── project/                                     # .chip.toml persistence/migration & .chipz bundles
+├── setups/                                      # Stock, WCS, heights, rotary, workholding, & carryover
+├── simulation/                                  # Heightmap, Tri-Dexel, cylindrical, crashes, & metrology
+└── sketches/                                    # DXF/SVG import, parametric 2D/3D sketches, & typography
 ```
 
 ### Naming & Tagging Rationale (Rule 5)
@@ -119,28 +114,46 @@ When documenting desired behaviors before a bug is fixed — or temporarily quar
   3. **Negative assertion unit tests** proving that key `Then` assertion steps genuinely fail when fed defective inputs (e.g., an out-of-bounds STEP Z-range, a fixture-colliding toolpath, a missing holding tab, an over-gouged 3D surface, a shifting browser eyeball, or missing ATC `M6` sequences).
 
 ### 4. Multi-Driver Architecture (`driver/`, `BddDriver`, Rule 5 & Rule 7)
-To verify the **exact same `behavior/**/*.feature` scenarios** across multiple user-interface boundaries without duplicating or adding runner/driver tags to `.feature` files (Rule 5), `BddWorld` delegates user actions through the polymorphic `BddDriver` trait (`crates/chip-bdd/src/driver/`):
+To verify the **exact same `behavior/**/*.feature` scenarios** across every user-interface boundary without duplicating or adding runner/driver tags to `.feature` files (Rule 5), `BddWorld` delegates user actions through the polymorphic `BddDriver` trait (`crates/chip-bdd/src/driver/mod.rs`):
 
-- **`InProcessDriver` (`in-process`, default):** Executes every scenario directly against ChipCutter's Rust workspace crates (`chip-cad`, `chip-sketch`, `chip-cam`, `chip-stock`, `chip-sim`, `chip-post`, `chip-project`, `chip-gui`). Runs all scenarios at full speed.
-- **`CliDriver` (`cli`):** Drives the real `chipcutter` CLI parser and command dispatcher (`chip_cli::run_from_args(...)`) against scoped temporary project workspaces on disk — asserting real exit codes, stdout/stderr, JSON reports, `.chip.toml` migrations/updates, `.nc`/`.ngc` G-code outputs, `.stl` exports, and `.chipz` bundles across CLI-supported domain behaviors (`inspect`, `reload-step`, `import-mesh`, `transform-model`, `import-2d`, `workholding`, `validate`, `simulate`, `build`, `bundle`, `tools import-fusion`, `machines`).
-- **`GuiDriver` (`gui`):** Executes the `@gui` interaction and viewport-responsiveness scenarios through headless `egui::Context` and offscreen `wgpu` viewport harnesses in `chip-gui`, returning `NotApplicableToDriver` on CLI-only actions and `UnsupportedByDriver` on domain actions not yet wired through the GUI driver.
+- **`InProcessDriver` (`in-process`, default):** Executes all 161 scenarios directly against ChipCutter's Rust workspace crates (`chip-cad`, `chip-sketch`, `chip-cam`, `chip-stock`, `chip-sim`, `chip-post`, `chip-project`, `chip-machines`, `chip-gui`).
+- **`CliDriver` (`cli`):** Drives the real `chipcutter` CLI parser and command dispatcher (`chip_cli::run_from_args(...)`) against scoped temporary project workspaces and isolated `--config-dir` roots on disk — asserting real exit codes, stdout/stderr, `--json` reports, `.chip.toml` authoring/migrations, CL-data exports, `.nc`/`.ngc` G-code outputs, `.stl` exports, and `.chipz` bundles across all 146 applicable domain behaviors (`project`, `setup`, `sketch`, `op`, `keepout`, `inspect`, `measure`, `reach`, `advisor`, `generate`, `validate`, `simulate`, `build`, `reload-step`, `import-mesh`, `transform-model`, `import-2d`, `workholding`, `bundle`, `tools`, `machines`, `posts`). Returns `NotApplicableToDriver` solely for the 15 GUI-surface pointer/viewport/history scenarios.
+- **`GuiDriver` (`gui`):** Drives a real headless **`ChipCutterApp::new_headless()`** instance via dialog-free programmatic action hooks in `crates/chip-gui/src/app/headless_api.rs` (bypassing OS `rfd` dialogs, deterministically settling background `rayon` generation/simulation workers, and enforcing `suppress_prefs_save == true` + scoped config directories so `$HOME/.config/chipcutter` is never mutated), alongside headless `egui::Context` and offscreen `wgpu` viewport harnesses for `@gui` interaction and responsiveness checks. Executes all 160 applicable scenarios and returns `NotApplicableToDriver` solely for the 1 CLI-only `chipcutter build` on-disk scenario.
+
+#### Finalized `BddDriver` Trait Surface
+`BddDriver` (`crates/chip-bdd/src/driver/mod.rs`) exposes **39 domain action methods** plus **1 CLI-only `build` action** (`run_cli_build_on_disk`), alongside `kind()` and `require_in_process_only()`:
+- **GUI surface gate (1):** `require_gui`.
+- **CAD, Mesh, Vector, & Measurement (10):** `import_step`, `attempt_import_step_file`, `reload_step`, `import_mesh`, `transform_model`, `import_dxf`, `import_svg`, `measure_single_bore`, `measure_bore_pair`, `measure_face_pair`.
+- **Workholding, Setups, Sketches, & Keep-Outs (10):** `resolve_setup`, `add_workholding_fixtures`, `run_flip_jig_wizard`, `run_soft_jaw_wizard`, `author_parametric_sketch`, `set_sketch_entity_construction`, `extract_sketch_features`, `add_typography_sketch`, `link_shared_keepout`, `open_project_file`.
+- **CAM Generation, Lifecycle, Reach, Advisor, & Tools/Profiles (12):** `generate_project`, `suppress_operation`, `edit_operation_stepdown`, `analyze_tool_reach`, `analyze_machinability`, `apply_machinability_fixes`, `calculate_feeds_and_speeds`, `match_material_preset`, `exercise_material_preset_workflow`, `import_fusion_tools`, `exercise_post_profile_guards_and_clone`, `exercise_machine_profile_guards_and_clone`.
+- **Validation, Simulation, Posting, & Bundles (6):** `validate_project`, `simulate_setup`, `simulate_all_setups`, `post_project_setup`, `pack_and_unpack_bundle`, `attempt_unpack_bundle`.
+- **CLI-only Disk Build (1):** `run_cli_build_on_disk` (`InProcess` & `Cli`; `NotApplicableToDriver` on `Gui`).
+
+#### Multi-Driver Parity Scoreboard (Phase 28)
+Every applicable scenario across the full 161-scenario catalog runs and passes across all three drivers with **0 `Not Yet Supported`**:
+
+| Driver | Total | Applicable | Supported | Passed | Failed | Ignored | Disabled | Not Yet Supported | Not Applicable |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `in-process` | 161 | 161 | 161 | 161 | 0 | 0 | 0 | **0** | 0 |
+| `cli` | 161 | 146 | 146 | 146 | 0 | 0 | 0 | **0** | 15 |
+| `gui` | 161 | 160 | 160 | 160 | 0 | 0 | 0 | **0** | 1 |
 
 #### `UnsupportedByDriver` vs. `NotApplicableToDriver` & Zero-Fake-Pass Guarantee
-- **`NotApplicableToDriver` (`Not Applicable`):** Returned when a scenario requires an interface surface permanently outside the driver (for example, pointer hover, drag-and-drop tree reordering, or 3D viewport frame-rate interactions under `cli`, or CLI-only `build` command behavior under `gui`). These scenarios are excluded from the driver's **Applicable** denominator.
-- **`UnsupportedByDriver` (`Not Yet Supported`):** Returned when an applicable scenario invokes a user action that the driver does not yet expose or wire up (for example, CLI subcommands not yet implemented for setup/operation authoring, or domain workflows not yet wired into `GuiDriver`). Together, `Supported / Applicable` measures real **CLI ↔ GUI feature parity**.
-- Both `NotApplicableToDriver` and `UnsupportedByDriver` are strictly distinct from test failures, `@ignore`, and `@disabled`: neither fails the build and neither requires tags in `.feature` files.
+- **`NotApplicableToDriver` (`Not Applicable`):** Returned when a scenario requires an interface surface permanently outside the driver (for example, pointer hover, drag-and-drop tree reordering, or 3D viewport frame-rate interactions under `cli`, or CLI-only `build` command behavior under `gui`). These scenarios are excluded from the driver's **Applicable** denominator and remain permitted under `--fail-on-unsupported`.
+- **`UnsupportedByDriver` (`Not Yet Supported`):** Returned when an applicable scenario invokes a user action that a driver has not yet wired up. Under `--fail-on-unsupported` (enforced in CI), any `unsupported_by_driver > 0` fails the build immediately.
 - **Fake-pass prevention:** `BddWorld` tracks a `driver_invoked` flag; for any non-`InProcess` driver (`cli` or `gui`), a scenario that completes its steps without invoking a real driver action is automatically reclassified as `UnsupportedByDriver` rather than falsely reporting `Passed`.
 - Driver selection is configured strictly out-of-band via `CHIP_BDD_DRIVER=<in-process|cli|gui|all>` or `bdd-report --driver <in-process|cli|gui|all>`.
 
-### 5. Multi-Driver Build Report Statistics (`bdd-report`)
-`crates/chip-bdd` ships a companion report binary (`cargo run --release -p chip-bdd --bin bdd-report -- --driver <in-process|cli|gui|all>`) backed by `chip_bdd::SuiteReport`, `chip_bdd::MultiDriverReport`, and the shared compile-time catalog (`chip_bdd::catalog::ALL_SCENARIOS`):
+### 5. Multi-Driver Build Report Statistics & Strict Parity CI Gate (`bdd-report`)
+`crates/chip-bdd` ships a companion report binary (`cargo run --release -p chip-bdd --bin bdd-report -- --driver <in-process|cli|gui|all> [--markdown <path>] [--fail-on-unsupported]`) backed by `chip_bdd::SuiteReport`, `chip_bdd::MultiDriverReport`, and the shared compile-time catalog (`chip_bdd::catalog::ALL_SCENARIOS`):
 - Executes every `Active` and `Ignored` (`@ignore`) scenario across the selected driver(s) (honoring `CHIP_BDD_SEED`, `CHIP_BDD_SEEDS`, and `CHIP_BDD_DRIVER`) while skipping `Disabled` (`@disabled`) scenarios.
 - Prints a structured multi-driver parity scoreboard table to stdout and (when `GITHUB_STEP_SUMMARY` or `--markdown <path>` is set) emits a GitHub-Flavored Markdown parity table plus per-driver failure/ignored/disabled details:
   - Per-driver **Total**, **Applicable**, **Supported**, **Passed**, **Failed**, **Ignored**, **Disabled**, **Not Yet Supported**, and **Not Applicable** counts
   - Active failure diagnostics with exact `CHIP_BDD_DRIVER` + `CHIP_BDD_SEED` reproduction commands
   - Ignored (`@ignore`) known-fail and now-passing lists, plus Disabled (`@disabled`) lists
   - Seed, iteration count, and total elapsed time
-- Exits with status `0` iff `active_failed == 0` across all selected drivers, and status `1` on any `Active` failure. CI invokes `bdd-report --driver all` on every push and pull request so build summaries surface exact parity across `in-process`, `cli`, and `gui`.
+- **Strict `--fail-on-unsupported` CI Enforcement:** `SuiteReport::has_unsupported()`, `MultiDriverReport::has_unsupported()`, and `MultiDriverReport::total_unsupported()` expose parity backlog counts programmatically. Passing `--fail-on-unsupported` causes `bdd-report` to exit non-zero (with a clear stderr diagnostic naming the offending drivers and counts) if **any** selected driver reports `unsupported_by_driver > 0`, while continuing to allow `not_applicable_to_driver` for permanently out-of-surface scenarios.
+- `.github/workflows/ci.yml` executes `cargo run --release -p chip-bdd --bin bdd-report -- --driver all --fail-on-unsupported` on every push and pull request across Linux, Windows, and macOS and publishes the full 3-driver parity table to `$GITHUB_STEP_SUMMARY`—locking in permanent **0 `Not Yet Supported`** parity whenever new behaviors are added.
 
 ### 6. Execution Environments (Domain vs. Headless GUI vs. Hardware GPU)
 Without leaking any environment tags into `.feature` files:
