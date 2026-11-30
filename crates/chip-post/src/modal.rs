@@ -65,11 +65,7 @@ impl<'a> LineWriter<'a> {
     }
 
     pub(crate) fn push_code_line(&mut self, raw_line: &str) -> Result<(), PostError> {
-        if raw_line.contains('\r') || raw_line.contains('\n') || raw_line.contains('\0') {
-            return Err(PostError::UnsafeGCodeLine {
-                reason: "control character (newline or NUL) inside single G-code block".to_string(),
-            });
-        }
+        validate_no_control_chars(raw_line)?;
         let trimmed = raw_line.trim();
         if trimmed.is_empty() {
             return Ok(());
@@ -253,13 +249,72 @@ pub(crate) fn sanitize_comment_ascii(raw: &str) -> String {
     out.trim().to_string()
 }
 
+pub(crate) fn validate_no_control_chars(raw_line: &str) -> Result<(), PostError> {
+    if let Some(ch) = raw_line
+        .chars()
+        .find(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+    {
+        let desc = match ch {
+            '\n' => "newline (LF)".to_string(),
+            '\r' => "carriage return (CR)".to_string(),
+            '\0' => "NUL byte".to_string(),
+            '\t' => "tab (HT)".to_string(),
+            other => format!("U+{:04X}", other as u32),
+        };
+        return Err(PostError::UnsafeGCodeLine {
+            reason: format!("control character {desc} inside single G-code block"),
+        });
+    }
+    Ok(())
+}
+
 pub(crate) fn collapse_spaces(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    for word in s.split_whitespace() {
+    for word in s.split(' ') {
+        if word.is_empty() {
+            continue;
+        }
         if !out.is_empty() {
             out.push(' ');
         }
         out.push_str(word);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collapse_spaces_only_collapses_ascii_spaces_and_preserves_control_chars() {
+        assert_eq!(collapse_spaces("  G17  G21   G90  "), "G17 G21 G90");
+        assert_eq!(collapse_spaces("   "), "");
+        assert_eq!(collapse_spaces("G90 G17\nM30"), "G90 G17\nM30");
+        assert_eq!(collapse_spaces("G90 G17\rM30"), "G90 G17\rM30");
+        assert_eq!(collapse_spaces("G90\tG17"), "G90\tG17");
+        assert_eq!(collapse_spaces("\n"), "\n");
+
+        for bad in [
+            "G90\nM30",
+            "G90\rM30",
+            "G90\0M30",
+            "G90\tM30",
+            "G90\x0bM30",
+            "G90\x0cM30",
+            "G90\x1bM30",
+            "G90\x7fM30",
+            "G90\u{2028}M30",
+            "G90\u{2029}M30",
+        ] {
+            let collapsed = collapse_spaces(bad);
+            assert!(
+                matches!(
+                    validate_no_control_chars(&collapsed),
+                    Err(PostError::UnsafeGCodeLine { .. })
+                ),
+                "expected control-char rejection for {bad:?}, collapsed to {collapsed:?}"
+            );
+        }
+    }
 }

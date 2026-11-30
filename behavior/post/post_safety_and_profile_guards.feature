@@ -9,7 +9,6 @@ Feature: Post-Processor Safety and Built-In Profile Guards
     When I attempt to modify or delete the built-in post-processor profile and then clone it to a custom profile
     Then direct modification and deletion of the built-in post-processor profile are rejected while the cloned custom profile saves, reloads, and deletes cleanly
 
-  @ignore
   Scenario: G-code posting rejects an empty setup or unsafe injected control characters with a clear error
     Given a setup with no enabled operations and a custom post-processor profile containing unsafe injected control characters
     When I attempt to post G-code for both unsafe setups

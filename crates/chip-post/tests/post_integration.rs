@@ -895,3 +895,148 @@ fn milestone_45_thread_mill_helical_arcs_emit_cleanly_for_grbl_grblhal_atc_and_l
         "linuxcnc expected >= 32 helical X/Y/Z/I/J arcs, got {lc_helical_xy_z_ij}:\n{ngc}"
     );
 }
+
+#[test]
+fn injected_control_chars_in_any_profile_block_are_rejected_with_unsafe_gcode_line() {
+    let lib = default_starter_tool_library();
+    let t1 = &lib.tools[0];
+
+    let mut b = ToolpathBuilder::new("op_ctrl");
+    b.push_event(ClEvent::OperationStart {
+        op_id: "op_ctrl".to_string(),
+        op_name: "Face Top".to_string(),
+        strategy_name: "Facing".to_string(),
+        est_time_sec: 1.0,
+    });
+    b.push_event(ClEvent::ToolChange {
+        tool_number: t1.tool_number,
+        length_offset: t1.length_offset_number,
+        diameter_offset: t1.diameter_offset_number,
+        tool_desc: t1.name.clone(),
+        is_first_tool: true,
+    });
+    b.push_event(ClEvent::SpindleStart {
+        rpm: 10_000.0,
+        direction: SpindleDirection::Cw,
+    });
+    b.rapid_to(DVec3::new(0.0, 0.0, 10.0));
+    b.linear_to(DVec3::new(10.0, 0.0, 0.0), 600.0, MotionRole::Cut);
+    b.push_event(ClEvent::OperationEnd);
+    let tp = b.finish();
+
+    let input = SetupPostInput {
+        project_name: "ctrl_test",
+        setup_name: "Setup 1",
+        wcs_slot: WorkOffsetSlot::G54,
+        wcs_origin_description: "Stock Top Front-Left".to_string(),
+        stock: PostStockSummary::Box {
+            size_mm: DVec3::new(50.0, 50.0, 10.0),
+        },
+        rotary: None,
+        clearance_z_wcs: 10.0,
+        retract_z_wcs: 5.0,
+        operations: vec![OperationPostInput {
+            op_name: "Face Top",
+            tool: t1,
+            toolpath: &tp,
+        }],
+    };
+
+    let base_linuxcnc = resolve_post_profile("linuxcnc", None).unwrap();
+    let base_grbl = resolve_post_profile("grbl", None).unwrap();
+
+    // Baseline clean profiles post successfully
+    assert!(post_process_setup(&input, &base_linuxcnc, "ctrl_clean").is_ok());
+    assert!(post_process_setup(&input, &base_grbl, "ctrl_clean").is_ok());
+
+    let ctrl_chars = ['\n', '\r', '\0', '\t', '\x0b', '\x0c', '\x1b', '\x7f'];
+
+    for &ch in &ctrl_chars {
+        // 1. program_header (both inline injection and whitespace-only control char)
+        for line in [format!("G90 G17{ch}M30"), format!("  {ch}  ")] {
+            let mut prof = base_grbl.clone();
+            prof.program_header.push(line.clone());
+            let err = post_process_setup(&input, &prof, "ctrl_hdr").unwrap_err();
+            assert!(
+                matches!(err, PostError::UnsafeGCodeLine { .. }),
+                "program_header {line:?} must fail with UnsafeGCodeLine, got {err:?}"
+            );
+        }
+
+        // 2. program_footer (including inside G53 when safe_home_z_on_end = false)
+        for line in [format!("M5{ch}G0 Z-50"), format!("G53 G0 Z0{ch}M30")] {
+            let mut prof = base_grbl.clone();
+            prof.safe_home_z_on_end = false;
+            prof.program_footer.push(line.clone());
+            let err = post_process_setup(&input, &prof, "ctrl_ftr").unwrap_err();
+            assert!(
+                matches!(err, PostError::UnsafeGCodeLine { .. }),
+                "program_footer {line:?} must fail with UnsafeGCodeLine, got {err:?}"
+            );
+        }
+
+        // 3. operation_header (including inside a comment-style template)
+        for line in [
+            format!("M0{ch}G0 Z-50"),
+            format!("({{op_name}}{ch}G0 Z-50)"),
+        ] {
+            let mut prof = base_linuxcnc.clone();
+            prof.operation_header.push(line.clone());
+            let err = post_process_setup(&input, &prof, "ctrl_ophdr").unwrap_err();
+            assert!(
+                matches!(err, PostError::UnsafeGCodeLine { .. }),
+                "operation_header {line:?} must fail with UnsafeGCodeLine, got {err:?}"
+            );
+        }
+
+        // 4. operation_footer (including trailing control char on skipped G80)
+        for line in [format!("M9{ch}G0 Z-50"), format!("G80{ch}")] {
+            let mut prof = base_linuxcnc.clone();
+            prof.operation_footer.push(line.clone());
+            let err = post_process_setup(&input, &prof, "ctrl_opftr").unwrap_err();
+            assert!(
+                matches!(err, PostError::UnsafeGCodeLine { .. }),
+                "operation_footer {line:?} must fail with UnsafeGCodeLine, got {err:?}"
+            );
+        }
+
+        // 5. spindle_start_block
+        {
+            let mut prof = base_linuxcnc.clone();
+            prof.spindle_start_block = vec![format!("S{{rpm}} {{spindle_dir}}{ch}G0 Z-50")];
+            let err = post_process_setup(&input, &prof, "ctrl_spindle").unwrap_err();
+            assert!(
+                matches!(err, PostError::UnsafeGCodeLine { .. }),
+                "spindle_start_block with {ch:?} must fail with UnsafeGCodeLine, got {err:?}"
+            );
+        }
+
+        // 6. tool_change_block (both ATC M6 profile and split-by-tool GRBL profile, plus G43 skip case)
+        for (label, mut prof) in [
+            ("linuxcnc_m6", base_linuxcnc.clone()),
+            ("grbl_split", base_grbl.clone()),
+        ] {
+            prof.use_g43_length_offset = false;
+            prof.tool_change_block = vec![
+                format!("T{{tool_number}} M6{ch}G0 Z-50"),
+                format!("G43 H{{length_offset}}{ch}M30"),
+            ];
+            let err = post_process_setup(&input, &prof, "ctrl_tc").unwrap_err();
+            assert!(
+                matches!(err, PostError::UnsafeGCodeLine { .. }),
+                "tool_change_block ({label}) with {ch:?} must fail with UnsafeGCodeLine, got {err:?}"
+            );
+        }
+
+        // 7. rotary.axis_letter
+        {
+            let mut prof = base_linuxcnc.clone();
+            prof.rotary.axis_letter = ch;
+            let err = post_process_setup(&input, &prof, "ctrl_rotary").unwrap_err();
+            assert!(
+                matches!(err, PostError::UnsafeGCodeLine { .. }),
+                "rotary.axis_letter {ch:?} must fail with UnsafeGCodeLine, got {err:?}"
+            );
+        }
+    }
+}

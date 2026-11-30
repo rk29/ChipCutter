@@ -9,7 +9,7 @@ use crate::{
     },
     modal::{
         LineWriter, ModalState, collapse_spaces, emit_linear_or_rapid, format_decimal,
-        format_finite_decimal, sanitize_comment_ascii,
+        format_finite_decimal, sanitize_comment_ascii, validate_no_control_chars,
     },
     partition::{
         PostOutputFile, PostPartition, PostRotarySetup, PostStockSummary, SetupPostInput,
@@ -33,6 +33,7 @@ pub fn post_process_setup(
             setup_name: input.setup_name.to_string(),
         });
     }
+    validate_profile_templates(profile)?;
 
     let partitions = partition_operations(&input.operations, profile, stem);
     let mut outputs = Vec::with_capacity(partitions.len());
@@ -42,6 +43,30 @@ pub fn post_process_setup(
     }
 
     Ok(outputs)
+}
+
+fn validate_profile_templates(profile: &PostProfile) -> Result<(), PostError> {
+    for block in [
+        &profile.program_header,
+        &profile.operation_header,
+        &profile.tool_change_block,
+        &profile.spindle_start_block,
+        &profile.operation_footer,
+        &profile.program_footer,
+    ] {
+        for line in block {
+            validate_no_control_chars(line)?;
+        }
+    }
+    if profile.rotary.axis_letter.is_control() {
+        return Err(PostError::UnsafeGCodeLine {
+            reason: format!(
+                "control character U+{:04X} in rotary axis_letter",
+                profile.rotary.axis_letter as u32
+            ),
+        });
+    }
+    Ok(())
 }
 
 fn emit_partition(
@@ -101,6 +126,7 @@ fn emit_partition(
             .replace("{unit_code}", profile.units.g_code())
             .replace("{wcs_code}", &wcs_code)
             .replace("{blend_code}", &blend_code);
+        validate_no_control_chars(&expanded)?;
         let collapsed = collapse_spaces(&expanded);
         if !collapsed.is_empty() {
             writer.push_code_line(&collapsed)?;
@@ -238,6 +264,7 @@ fn emit_partition(
                             let line = tmpl
                                 .replace("{rpm}", &rpm_str)
                                 .replace("{spindle_dir}", m_dir);
+                            validate_no_control_chars(&line)?;
                             writer.push_code_line(&collapse_spaces(&line))?;
                         }
                     }
@@ -451,6 +478,7 @@ fn emit_partition(
                         modal.cutter_comp = CutterCompMode::Off;
                     }
                     for line in &profile.operation_footer {
+                        validate_no_control_chars(line)?;
                         if line.trim() == "G80" && !modal.canned_active {
                             continue;
                         }
@@ -486,6 +514,7 @@ fn emit_partition(
 
     // 4. Emit `program_footer`
     for line in &profile.program_footer {
+        validate_no_control_chars(line)?;
         if line.contains("G53") && !profile.safe_home_z_on_end {
             continue;
         }

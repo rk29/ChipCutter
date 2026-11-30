@@ -7,7 +7,7 @@ use chip_math::DVec3;
 use crate::{
     modal::{
         LineWriter, ModalState, collapse_spaces, emit_linear_or_rapid, format_finite_decimal,
-        sanitize_comment_ascii,
+        sanitize_comment_ascii, validate_no_control_chars,
     },
     profile::{ArcCenterMode, PostError, PostProfile, PostUnits},
 };
@@ -75,6 +75,7 @@ pub(crate) fn handle_tool_change(
     } else {
         let safe_desc = sanitize_comment_ascii(spec.tool_desc);
         for tmpl in &profile.tool_change_block {
+            validate_no_control_chars(tmpl)?;
             if tmpl.contains("G43") && !profile.use_g43_length_offset {
                 continue;
             }
@@ -82,6 +83,7 @@ pub(crate) fn handle_tool_change(
                 .replace("{tool_number}", &spec.tool_number.to_string())
                 .replace("{length_offset}", &spec.length_offset.to_string())
                 .replace("{tool_desc}", &safe_desc);
+            validate_no_control_chars(&line)?;
             let collapsed = collapse_spaces(&line);
             if !collapsed.is_empty() {
                 writer.push_code_line(&collapsed)?;
