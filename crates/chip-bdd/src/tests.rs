@@ -1298,17 +1298,217 @@ fn cli_driver_m103_sketch_keepout_and_error_propagation() {
         "expected Execution error for corrupt STEP measure, got: {bad_measure:?}"
     );
 
-    // 5. GuiDriver stubs return UnsupportedByDriver cleanly until M104b
-    let mut gui = GuiDriver;
+    // 5. GuiDriver executes link_shared_keepout natively via headless ChipCutterApp (M104b)
+    let mut gui = GuiDriver::new();
+    proj.setups[0].operations[0].avoid.shared_region_ids.clear();
     let gui_res = gui.link_shared_keepout(&mut proj, 0, "ko_1", &op_ids, None);
     assert!(
+        gui_res.is_ok(),
+        "expected GuiDriver link_shared_keepout to succeed, got: {gui_res:?}"
+    );
+    assert!(
+        proj.setups[0].operations[0]
+            .avoid
+            .shared_region_ids
+            .iter()
+            .any(|id| id == "ko_1")
+    );
+    assert_eq!(gui.kind(), DriverKind::Gui);
+}
+
+#[test]
+fn gui_driver_m104b_handles_errors_and_not_applicable_cli_build() {
+    use chip_cad::{CadDocument, CadError, FaceId};
+    use chip_project::{ProjectDocument, TempExtractGuard, create_private_temp_extract_dir};
+
+    use crate::driver::{BddDriver as _, DriverKind, DriverProjectOpenOutcome, GuiDriver};
+
+    let dir = match create_private_temp_extract_dir("bdd_unit_gui_driver") {
+        Ok(d) => d,
+        Err(e) => panic!("create temp dir failed: {e}"),
+    };
+    let tmp = TempExtractGuard::new(dir);
+
+    let mut drv = GuiDriver::new();
+    assert_eq!(drv.kind(), DriverKind::Gui);
+    assert!(drv.require_gui("browser hover").is_ok());
+
+    // 1. Corrupt STEP file returns structured CadError via ChipCutterApp::import_step_headless
+    let step_path = tmp.path().join("broken.step");
+    assert!(std::fs::write(&step_path, b"NOT A VALID STEP FILE").is_ok());
+    let step_res = drv.attempt_import_step_file(&step_path);
+    assert!(
         matches!(
-            gui_res,
-            Err(StepError::UnsupportedByDriver {
+            step_res,
+            Ok(Err(CadError::StepParse(_) | CadError::NoGeometry))
+        ),
+        "expected structured STEP parse failure from GuiDriver, got: {step_res:?}"
+    );
+
+    // 2. Future schema version `.chip.toml` returns UnsupportedVersion via open_project_headless
+    let future_path = tmp.path().join("future.chip.toml");
+    assert!(
+        std::fs::write(
+            &future_path,
+            b"schema_version = 999\nproject_name = \"Future\"\n"
+        )
+        .is_ok()
+    );
+    let open_res = drv.open_project_file(&future_path);
+    assert!(
+        matches!(
+            open_res,
+            Ok(DriverProjectOpenOutcome::UnsupportedVersion {
+                found: Some(999),
+                ..
+            })
+        ),
+        "expected UnsupportedVersion(999) from GuiDriver, got: {open_res:?}"
+    );
+
+    // 3. Corrupt TOML syntax returns ParseError via open_project_headless
+    let corrupt_path = tmp.path().join("corrupt.chip.toml");
+    assert!(std::fs::write(&corrupt_path, b"schema_version = [unclosed").is_ok());
+    let bad_open = drv.open_project_file(&corrupt_path);
+    assert!(
+        matches!(bad_open, Ok(DriverProjectOpenOutcome::ParseError(_))),
+        "expected ParseError from GuiDriver, got: {bad_open:?}"
+    );
+
+    // 4. Editing nonexistent operation returns Execution error
+    let mut proj = ProjectDocument::new("GUI Error Check");
+    let bad_edit = drv.edit_operation_stepdown(&mut proj, 0, "op_missing", 2.0, None);
+    assert!(
+        matches!(bad_edit, Err(StepError::Execution(_))),
+        "expected Execution error for nonexistent op edit, got: {bad_edit:?}"
+    );
+
+    // 5. Measuring corrupt STEP bytes returns Execution error
+    let bad_measure = drv.measure_single_bore(
+        &CadDocument::empty(),
+        Some(("broken.step", b"NOT A STEP")),
+        FaceId(0),
+    );
+    assert!(
+        matches!(bad_measure, Err(StepError::Execution(_))),
+        "expected Execution error for corrupt STEP measure, got: {bad_measure:?}"
+    );
+
+    // 6. CLI-only build on disk cleanly returns NotApplicableToDriver on GuiDriver
+    let out_dir = tmp.path().join("out");
+    let cli_only = drv.run_cli_build_on_disk(&future_path, &out_dir);
+    assert!(
+        matches!(
+            cli_only,
+            Err(StepError::NotApplicableToDriver {
                 driver: DriverKind::Gui,
                 ..
             })
         ),
-        "expected GuiDriver UnsupportedByDriver stub, got: {gui_res:?}"
+        "expected NotApplicableToDriver for run_cli_build_on_disk on GuiDriver, got: {cli_only:?}"
+    );
+}
+
+#[test]
+fn gui_driver_m104b_profile_guards_feeds_and_home_config_isolation() {
+    use chip_machines::builtin_machine_definitions;
+    use chip_post::builtin_post_profiles;
+    use chip_tools::{ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, default_starter_tool_library};
+
+    use crate::driver::{BddDriver as _, DriverFeedsCalcRequest, GuiDriver};
+
+    let prefs_path = chip_gui::prefs::default_prefs_path();
+    let prefs_before = prefs_path
+        .as_deref()
+        .and_then(|p| std::fs::metadata(p).ok())
+        .and_then(|m| m.modified().ok());
+
+    let mut drv = GuiDriver::new();
+
+    // 1. Coupled feeds/speeds & radial chip thinning via headless ChipCutterApp
+    let calc = drv.calculate_feeds_and_speeds(&DriverFeedsCalcRequest {
+        diameter_mm: 6.0,
+        flutes: 3,
+        vc_initial_m_min: 180.0,
+        fz_initial_mm_tooth: 0.04,
+        vc_updated_m_min: 240.0,
+        rpm_updated: 12_000.0,
+        fz_updated_mm_tooth: 0.05,
+        vf_updated_mm_min: 1500.0,
+        stepover_mm: 0.6,
+    });
+    assert!(calc.is_ok(), "GuiDriver feeds calc failed: {calc:?}");
+    if let Ok(res) = calc {
+        assert!(res.preset_after_vc_lock.spindle_rpm > 0.0);
+        assert!(res.thinning_hint.is_some());
+        assert!(res.no_thinning_hint.is_none());
+    }
+
+    // 2. Material preset matching (exact + family fallback)
+    let starter = default_starter_tool_library();
+    let Some(first_tool) = starter.tools.first() else {
+        panic!("starter tool library must not be empty");
+    };
+    assert!(matches!(
+        drv.match_material_preset(first_tool, ALUMINUM_6061_T6_ID),
+        Ok(Some(_))
+    ));
+    assert!(matches!(
+        drv.match_material_preset(first_tool, ALUMINUM_6063_T5_ID),
+        Ok(Some(_))
+    ));
+
+    // 3. Post & Machine built-in read-only guards + custom clone/delete strictly isolated from $HOME
+    let posts = builtin_post_profiles();
+    let Some(builtin_post) = posts.first() else {
+        panic!("builtin post profiles must not be empty");
+    };
+    let post_out = drv.exercise_post_profile_guards_and_clone(
+        builtin_post,
+        "bdd_gui_unit_post",
+        "BDD GUI Unit Post",
+        4,
+    );
+    assert!(
+        post_out.is_ok(),
+        "GuiDriver post guard workflow failed: {post_out:?}"
+    );
+    if let Ok(po) = post_out {
+        assert!(po.save_builtin_err.is_some());
+        assert!(po.delete_builtin_err.is_some());
+        assert!(po.shadow_clone_err.is_some());
+        assert!(po.reloaded_custom.is_some());
+        assert!(po.custom_deleted);
+    }
+
+    let machines = builtin_machine_definitions();
+    let Some(builtin_machine) = machines.first() else {
+        panic!("builtin machine definitions must not be empty");
+    };
+    let mach_out = drv.exercise_machine_profile_guards_and_clone(
+        builtin_machine,
+        "bdd_gui_unit_mach",
+        "BDD GUI Unit Machine",
+        450.0,
+    );
+    assert!(
+        mach_out.is_ok(),
+        "GuiDriver machine guard workflow failed: {mach_out:?}"
+    );
+    if let Ok(mo) = mach_out {
+        assert!(mo.save_builtin_err.is_some());
+        assert!(mo.delete_builtin_err.is_some());
+        assert!(mo.shadow_clone_err.is_some());
+        assert!(mo.reloaded_custom.is_some());
+        assert!(mo.builtin_still_readonly);
+    }
+
+    let prefs_after = prefs_path
+        .as_deref()
+        .and_then(|p| std::fs::metadata(p).ok())
+        .and_then(|m| m.modified().ok());
+    assert_eq!(
+        prefs_before, prefs_after,
+        "GuiDriver headless operations must never create or modify $HOME prefs.toml"
     );
 }

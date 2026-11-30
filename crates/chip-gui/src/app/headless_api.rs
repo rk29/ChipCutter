@@ -5,43 +5,57 @@
 //! headless BDD / integration runs never mutate `$HOME/.config/chipcutter`.
 
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use chip_cad::{
-    CadDocument, CadError, CadKernel as _, CadPicker, MeasureSnapTarget, MeasurementResult,
+    CadDocument, CadError, CadKernel as _, CadPicker, FaceId, MeasureSnapTarget, MeasurementResult,
     MeshImportOptions, MeshUnitKind, ModelTransform, MonstertruckKernel, TopologyGraph,
-    load_mesh_cad_document, load_model_entry_cad_doc_transformed,
+    load_mesh_cad_document, load_model_entry_cad_doc_transformed, snap_brep_face_to_measure_target,
 };
 use chip_cam::{
-    CamError, FixtureBody, MachinabilityFix, ReachAnalysisResult, ResolvedSetup, RotaryConfig,
-    SharedAvoidRegion, StockConfig, WcsConfig, analyze_machinability_reach,
-    apply_machinability_fix, compute_reach_cache_key,
+    CamError, FixtureBody, GeneratedToolpath, GeometrySelectionItem, MachinabilityFix,
+    OperationStatus, ReachAnalysisResult, ResolvedSetup, RotaryConfig, SharedAvoidRegion,
+    StockConfig, WcsConfig, analyze_machinability_reach, apply_machinability_fix,
+    compute_reach_cache_key, extract_selection_features_with_sketches,
+    resolve_setup_fixtures_parametric,
 };
 use chip_machines::{
     MachineDefinition, MachineStorageError, builtin_generic_machine, clone_machine_definition,
-    delete_user_machine_in, resolve_machine_definition_in, save_user_machine_in,
+    delete_user_machine_in, load_available_machines_in, resolve_machine_definition_in,
+    save_user_machine_in,
 };
-use chip_math::DEFAULT_TESS_CHORD_TOL_MM;
+use chip_math::{ArcPolyline2D, DEFAULT_TESS_CHORD_TOL_MM, ParamLength, RigidFrame3};
 use chip_post::{
     PostError, PostOutputFile, PostProfile, clone_post_profile, delete_user_post_profile_in,
     load_available_post_profiles_in, save_user_post_profile_in,
 };
 use chip_project::{
-    BundleError, CadReloadReport, FlipJigConfig, FlipJigPlan, ModelEntry, ProjectDocument,
-    ProjectIoError, ProjectMachinabilityReport, ProjectValidationReport, SoftJawConfig,
-    SoftJawPlan, ToolpathCache, analyze_project_machinability, compute_sha256_hex,
-    export_chipz_bundle, external_or_suspicious_assets_referenced, mark_ops_dirty_with_rest,
+    BundleError, CadReloadReport, ChipzExportSummary, FlipJigConfig, FlipJigPlan, ModelEntry,
+    ProjectDocument, ProjectIoError, ProjectMachinabilityReport, ProjectValidationReport,
+    SoftJawConfig, SoftJawPlan, ToolpathCache, analyze_project_machinability,
+    collect_ready_setup_operations, compute_sha256_hex, export_chipz_bundle,
+    external_or_suspicious_assets_referenced, mark_ops_dirty_with_rest,
     mark_sketch_dependent_ops_dirty, portable_model_path, resolve_model_path,
-    setup_requires_volumetric_sim, unpack_chipz_bundle, validate_project_with_machine,
+    resolve_setup_kinematics, setup_requires_volumetric_sim, unpack_chipz_bundle,
+    validate_project_with_machine,
 };
-use chip_sim::{SetupSimulationResult, SimEngineKind, SimResolution, SimVerificationConfig};
+use chip_sim::{
+    SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice, SimEngineKind,
+    SimOperationInput, SimResolution, SimStockMesh, SimVerificationConfig, TriDexelStock,
+    extract_tridexel_target_from_cad, run_setup_simulation, stock_shape_spec_from_cam,
+};
 use chip_sketch::{
-    DxfImportOptions, DxfImportReport, SketchLayer, SvgImportOptions, SvgImportReport,
+    DxfImportOptions, DxfImportReport, SketchEntity, SketchEntityEntry, SketchLayer,
+    SketchTextSpec, SvgImportOptions, SvgImportReport,
 };
-use chip_tools::{FusionImportError, FusionImportReport, Tool};
+use chip_tools::{
+    ChipThinningHint, CuttingPreset, FusionImportError, FusionImportReport,
+    ProjectMaterialSelection, SurfaceSpeedPresetSpec, Tool, compute_adaptive_thinning_feed,
+    compute_radial_chip_thinning, match_best_preset_for_material, resolve_workpiece_material,
+};
 
 use crate::{
     app::{
@@ -355,6 +369,17 @@ impl ChipCutterApp {
         out_path: &Path,
         allow_external_assets: bool,
     ) -> Result<(), BundleError> {
+        self.export_chipz_summary_headless(out_path, allow_external_assets)
+            .map(|_| ())
+    }
+
+    /// Exports the active project as a portable `.chipz` bundle to `out_path` without OS dialogs,
+    /// returning the full [`ChipzExportSummary`] for programmatic inspection.
+    pub fn export_chipz_summary_headless(
+        &mut self,
+        out_path: &Path,
+        allow_external_assets: bool,
+    ) -> Result<ChipzExportSummary, BundleError> {
         let proj_dir = self.active_project_dir();
         let external_assets = external_or_suspicious_assets_referenced(&self.project, proj_dir);
         if !allow_external_assets && let Some(first_ext) = external_assets.first() {
@@ -387,7 +412,7 @@ impl ChipCutterApp {
             sum.custom_post_files.len(),
             sum.custom_machine_files.len(),
         ));
-        Ok(())
+        Ok(sum)
     }
 
     /// Unpacks a `.chipz` bundle from `archive_path` into caller-owned `extract_dir` (validating
@@ -1205,6 +1230,728 @@ impl ChipCutterApp {
             file_stem,
         )
     }
+
+    // -------------------------------------------------------------------------
+    // 5. Extended Headless Helpers for Full GUI Parity (`M104b`)
+    // -------------------------------------------------------------------------
+
+    /// Installs a project without a loaded primary CAD model (e.g., pure-2D or validation-only
+    /// scenarios), optionally binding `project_dir` as the active project directory.
+    pub fn install_headless_project_only(
+        &mut self,
+        project: ProjectDocument,
+        project_dir: Option<&Path>,
+        active_setup_idx: usize,
+    ) {
+        self.workers.dispatcher.reset();
+        self.sim_panel.cancel_in_flight();
+        self.sim_panel.active_result = None;
+        self.sim_panel.multi_setup_summary = None;
+        self.assets.model = None;
+        self.project = project;
+        self.session.project_file_path = project_dir.map(|d| d.join("project.chip.toml"));
+        self.selection.active_setup_idx =
+            active_setup_idx.min(self.project.setups.len().saturating_sub(1));
+        self.selection.inspector_focus = InspectorFocus::Setup {
+            setup_idx: self.selection.active_setup_idx,
+        };
+        self.workers.cached_frame_geo = None;
+        self.workers.boundary_preview_cache.clear();
+        self.gcode_panel.invalidate_preview();
+        if project_dir.is_some() {
+            self.reload_fixture_models_from_disk();
+        }
+    }
+
+    /// Binds a virtual project directory on the headless session so asset resolution and `.chipz`
+    /// export resolve relative paths against `dir`.
+    pub fn set_project_dir_headless(&mut self, dir: Option<&Path>) {
+        self.session.project_file_path = dir.map(|d| d.join("project.chip.toml"));
+        if dir.is_some() {
+            self.reload_fixture_models_from_disk();
+        }
+    }
+
+    /// Suppresses operation `op_id` in `self.project.setups[setup_idx]` with atomic Undo and
+    /// invalidates dependent preview caches.
+    pub fn suppress_operation_headless(
+        &mut self,
+        setup_idx: usize,
+        op_id: &str,
+    ) -> Result<(), String> {
+        let Some(setup) = self.project.setups.get(setup_idx) else {
+            return Err(format!("invalid setup index {setup_idx}"));
+        };
+        let Some(op_idx) = setup.operations.iter().position(|o| o.id == op_id) else {
+            return Err(format!("unknown operation '{op_id}' in setup {setup_idx}"));
+        };
+        self.history
+            .record_before_edit("Suppress Operation", None, &self.project);
+        self.project.setups[setup_idx].operations[op_idx].suppressed = true;
+        self.workers.cached_frame_geo = None;
+        self.workers.boundary_preview_cache.clear();
+        self.gcode_panel.invalidate_preview();
+        Ok(())
+    }
+
+    /// Updates `passes.max_stepdown` on operation `op_id` in `self.project.setups[setup_idx]`
+    /// with atomic Undo, propagates dirty status to downstream Rest Machining dependents, and
+    /// returns all dirty operation IDs in that setup.
+    pub fn edit_operation_stepdown_headless(
+        &mut self,
+        setup_idx: usize,
+        op_id: &str,
+        stepdown_mm: f64,
+    ) -> Result<Vec<String>, String> {
+        let Some(setup) = self.project.setups.get(setup_idx) else {
+            return Err(format!("invalid setup index {setup_idx}"));
+        };
+        let Some(op_idx) = setup.operations.iter().position(|o| o.id == op_id) else {
+            return Err(format!("unknown operation '{op_id}' in setup {setup_idx}"));
+        };
+        self.history
+            .record_before_edit("Edit Operation Stepdown", None, &self.project);
+        self.project.setups[setup_idx].operations[op_idx]
+            .passes
+            .max_stepdown = ParamLength::from_mm(stepdown_mm);
+        mark_ops_dirty_with_rest(&mut self.project.setups[setup_idx], &[op_idx]);
+        self.workers.cached_frame_geo = None;
+        self.workers.boundary_preview_cache.clear();
+        self.gcode_panel.invalidate_preview();
+        let dirty_ids = self.project.setups[setup_idx]
+            .operations
+            .iter()
+            .filter(|o| o.runtime_status == OperationStatus::Dirty)
+            .map(|o| o.id.clone())
+            .collect();
+        Ok(dirty_ids)
+    }
+
+    /// Triggers dirty toolpath generation through the GUI [`chip_project::JobDispatcher`] with
+    /// optional setup/operation filters, polls until settled, and returns generated toolpaths plus
+    /// any operation errors.
+    pub fn generate_filtered_and_wait_headless(
+        &mut self,
+        ctx: &egui::Context,
+        setup_filter: Option<&str>,
+        op_filter: Option<&str>,
+        timeout: Duration,
+    ) -> Result<HeadlessGenerateOutcome, String> {
+        let Some((_, cad_rev)) = self.effective_cad_arc() else {
+            return Err(
+                "Cannot generate toolpaths: load a STEP model or 2D Sketch first.".to_string(),
+            );
+        };
+
+        // Resolve matching (setup_idx, op_idx) pairs without altering Rest DAG upstream semantics.
+        let mut matched_targets: Vec<(usize, usize)> = Vec::new();
+        for (s_idx, setup) in self.project.setups.iter().enumerate() {
+            let s_match = setup_filter.is_none_or(|sf| {
+                sf.eq_ignore_ascii_case(&setup.id)
+                    || sf.eq_ignore_ascii_case(&setup.name)
+                    || sf.parse::<usize>().is_ok_and(|i| i == s_idx)
+            });
+            if !s_match {
+                continue;
+            }
+            for (o_idx, op) in setup.operations.iter().enumerate() {
+                if op.suppressed {
+                    continue;
+                }
+                let o_match = op_filter.is_none_or(|of| {
+                    of.eq_ignore_ascii_case(&op.id) || of.eq_ignore_ascii_case(&op.name)
+                });
+                if o_match {
+                    matched_targets.push((s_idx, o_idx));
+                }
+            }
+        }
+
+        if matched_targets.is_empty() {
+            return Ok(HeadlessGenerateOutcome::default());
+        }
+
+        self.overlay_prefs.auto_sim_after_gen = false;
+        let has_filter = setup_filter.is_some() || op_filter.is_some();
+        if !has_filter {
+            self.trigger_generate_dirty(None, None);
+        } else if let Some(sf) = setup_filter
+            && op_filter.is_none()
+        {
+            let matching_setups: Vec<usize> = self
+                .project
+                .setups
+                .iter()
+                .enumerate()
+                .filter(|(s_idx, setup)| {
+                    sf.eq_ignore_ascii_case(&setup.id)
+                        || sf.eq_ignore_ascii_case(&setup.name)
+                        || sf.parse::<usize>().is_ok_and(|i| i == *s_idx)
+                })
+                .map(|(s_idx, _)| s_idx)
+                .collect();
+            for s_idx in matching_setups {
+                self.trigger_generate_dirty(Some(s_idx), None);
+            }
+        } else {
+            let targets: Vec<(usize, String)> = matched_targets
+                .iter()
+                .map(|&(s_idx, o_idx)| {
+                    (
+                        s_idx,
+                        self.project.setups[s_idx].operations[o_idx].id.clone(),
+                    )
+                })
+                .collect();
+            for (s_idx, op_id) in targets {
+                self.trigger_generate_dirty(Some(s_idx), Some(&op_id));
+            }
+        }
+
+        let deadline = Instant::now() + timeout;
+        while self.workers.dispatcher.is_busy() && Instant::now() < deadline {
+            self.poll_background_jobs(ctx);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        self.poll_background_jobs(ctx);
+        if self.workers.dispatcher.is_busy() {
+            self.workers.dispatcher.reset();
+            return Err(format!(
+                "toolpath generation timed out after {} ms",
+                timeout.as_millis()
+            ));
+        }
+
+        let snap = self.toolpath_cache.snapshot_hashes(&self.project, cad_rev);
+        let mut generated = Vec::new();
+        let mut errors = Vec::new();
+        for &(s_idx, o_idx) in &matched_targets {
+            let setup = &self.project.setups[s_idx];
+            let op = &setup.operations[o_idx];
+            let scope = format!("Setup '{}' -> Op '{}'", setup.name, op.name);
+            if let Some(hash) = snap.op_hash(s_idx, o_idx) {
+                if let Some(tp) = self.toolpath_cache.get(&op.id, hash) {
+                    generated.push((scope, op.id.clone(), tp));
+                } else if let Some(err_msg) = self.toolpath_cache.get_error(&op.id, hash) {
+                    errors.push((scope, err_msg.to_string()));
+                } else if let OperationStatus::Error { message } = &op.runtime_status {
+                    errors.push((scope, message.clone()));
+                }
+            }
+        }
+        Ok(HeadlessGenerateOutcome { generated, errors })
+    }
+
+    /// Runs single-setup simulation with full options (including CPU backend override, auto
+    /// dirty-generation when needed, initial-stock-from-part, synthetic CL override, and tolerance
+    /// override), installing the settled result on [`SimulationPanelState`].
+    pub fn simulate_setup_with_options_headless(
+        &mut self,
+        ctx: &egui::Context,
+        setup_idx: usize,
+        opts: &HeadlessSimOptions<'_>,
+        timeout: Duration,
+    ) -> Result<SetupSimulationResult, String> {
+        if setup_idx >= self.project.setups.len() {
+            return Err(format!("invalid setup index {setup_idx}"));
+        }
+        let (cad_doc, cad_rev) = self
+            .effective_cad_arc()
+            .ok_or_else(|| "Cannot simulate: load a STEP model or 2D Sketch first.".to_string())?;
+
+        self.sim_panel.backend_choice = opts.backend_choice;
+        self.sim_panel.engine = opts.engine;
+        self.sim_panel.resolution = opts.resolution;
+        self.sim_panel.verify_config = opts.verify_config;
+
+        if opts.cl_override.is_none() && opts.auto_generate_if_needed {
+            let needs_gen = {
+                let snap = self.toolpath_cache.snapshot_hashes(&self.project, cad_rev);
+                self.project.setups[setup_idx]
+                    .operations
+                    .iter()
+                    .enumerate()
+                    .any(|(o_idx, op)| {
+                        !op.suppressed
+                            && snap
+                                .op_hash(setup_idx, o_idx)
+                                .is_none_or(|h| self.toolpath_cache.get(&op.id, h).is_none())
+                    })
+            };
+            if needs_gen {
+                let setup_id = self.project.setups[setup_idx].id.clone();
+                let outcome =
+                    self.generate_filtered_and_wait_headless(ctx, Some(&setup_id), None, timeout)?;
+                if !outcome.errors.is_empty() {
+                    return Err(format!(
+                        "auto-generation before simulation failed: {:?}",
+                        outcome.errors
+                    ));
+                }
+            }
+        }
+
+        let mut sim = if let Some(cl_ops) = opts.cl_override {
+            self.selection.active_setup_idx = setup_idx;
+            let resolved = self
+                .resolve_active_setup_headless()
+                .map_err(|e| format!("resolve setup for cl sim: {e}"))?;
+            let setup = &self.project.setups[setup_idx];
+            let resolved_fixtures = if setup.fixtures.iter().any(|f| f.enabled) {
+                resolve_setup_fixtures_parametric(setup, &resolved, self.project.display_units)
+                    .map_err(|e| format!("resolve fixtures: {e}"))?
+            } else {
+                Vec::new()
+            };
+            let mut sim_ops = Vec::with_capacity(cl_ops.len());
+            for (op_id, tp) in cl_ops {
+                let op = setup
+                    .operations
+                    .iter()
+                    .find(|o| &o.id == op_id)
+                    .ok_or_else(|| format!("missing op '{op_id}'"))?;
+                let tid = op
+                    .tool_id
+                    .as_ref()
+                    .ok_or_else(|| format!("missing tool_id on op '{op_id}'"))?;
+                let tool = self
+                    .project
+                    .tool(tid)
+                    .ok_or_else(|| format!("missing tool '{}'", tid.0))?;
+                sim_ops.push(SimOperationInput::from_operation(op, tool, tp));
+            }
+            let mut input = SetupSimulationInput::new(cad_doc.as_ref(), &resolved, &sim_ops);
+            input.target_bodies = &setup.target_bodies;
+            input.fixtures = &resolved_fixtures;
+            input.resolution = opts.resolution;
+            input.engine = opts.engine;
+            input.backend_choice = opts.backend_choice;
+            input.verify_config = opts.verify_config;
+            input.kinematics =
+                resolve_setup_kinematics(&self.project, setup_idx, self.active_project_dir());
+            let res =
+                run_setup_simulation(&input).map_err(|e| format!("cl override sim failed: {e}"))?;
+            self.sim_panel
+                .install_headless_result(setup_idx, Arc::new(res.clone()));
+            res
+        } else if opts.initial_stock_from_part {
+            self.selection.active_setup_idx = setup_idx;
+            let resolved = self
+                .resolve_active_setup_headless()
+                .map_err(|e| format!("resolve setup for part sim: {e}"))?;
+            let setup = &self.project.setups[setup_idx];
+            let template = TriDexelStock::from_stock_spec(
+                &stock_shape_spec_from_cam(&resolved.stock),
+                opts.resolution,
+            )
+            .map_err(|e| format!("build TriDexel template: {e}"))?;
+            let init_stock = extract_tridexel_target_from_cad(
+                cad_doc.as_ref(),
+                &resolved,
+                &setup.target_bodies,
+                &template,
+            )
+            .ok_or_else(|| "extract machined part stock failed".to_string())?;
+            let ready = collect_ready_setup_operations(
+                &self.project,
+                setup_idx,
+                &self.toolpath_cache,
+                cad_rev,
+            );
+            let sim_ops: Vec<SimOperationInput<'_>> = ready
+                .iter()
+                .map(|item| {
+                    SimOperationInput::from_operation(item.op, item.tool, item.toolpath.as_ref())
+                })
+                .collect();
+            let resolved_fixtures = if setup.fixtures.iter().any(|f| f.enabled) {
+                resolve_setup_fixtures_parametric(setup, &resolved, self.project.display_units)
+                    .map_err(|e| format!("resolve fixtures: {e}"))?
+            } else {
+                Vec::new()
+            };
+            let mut input = SetupSimulationInput::new(cad_doc.as_ref(), &resolved, &sim_ops);
+            input.target_bodies = &setup.target_bodies;
+            input.fixtures = &resolved_fixtures;
+            input.resolution = opts.resolution;
+            input.engine = SimEngineKind::TriDexel;
+            input.backend_choice = opts.backend_choice;
+            input.verify_config = opts.verify_config;
+            input.kinematics =
+                resolve_setup_kinematics(&self.project, setup_idx, self.active_project_dir());
+            input.initial_stock = Some(&init_stock);
+            let res = run_setup_simulation(&input)
+                .map_err(|e| format!("machined-part sim failed: {e}"))?;
+            self.sim_panel
+                .install_headless_result(setup_idx, Arc::new(res.clone()));
+            res
+        } else {
+            self.simulate_setup_and_wait_headless(
+                ctx,
+                setup_idx,
+                opts.engine,
+                opts.resolution,
+                opts.verify_config,
+                timeout,
+            )?
+        };
+
+        if let Some(tol) = opts.tolerance_mm {
+            self.sim_panel.heatmap_tolerance_mm = tol;
+            if let Some(recomputed) = sim.compute_error_report_at_tolerance(tol) {
+                sim.error_report = Some(recomputed);
+                self.sim_panel
+                    .install_headless_result(setup_idx, Arc::new(sim.clone()));
+            }
+        }
+        Ok(sim)
+    }
+
+    /// Extracts the full [`SimStockMesh`] from [`SimulationPanelState::extract_preview_mesh`] with
+    /// the requested `smooth_skinning` toggle.
+    pub fn extract_preview_stock_mesh_headless(
+        &self,
+        smooth_skinning: bool,
+    ) -> Result<SimStockMesh, String> {
+        self.sim_panel.extract_preview_mesh(smooth_skinning)
+    }
+
+    /// Snaps B-Rep `face_id` on the loaded primary model and measures it via [`MeasureToolState`].
+    pub fn measure_brep_face_headless(&self, face_id: FaceId) -> Result<MeasurementResult, String> {
+        let model = self
+            .assets
+            .model
+            .as_ref()
+            .ok_or_else(|| "no loaded CAD model".to_string())?;
+        let face = model
+            .doc
+            .face(face_id)
+            .ok_or_else(|| format!("missing face {face_id:?}"))?;
+        let target = snap_brep_face_to_measure_target(
+            model.doc.as_ref(),
+            &model.topo,
+            &RigidFrame3::IDENTITY,
+            face_id,
+            face.signature.centroid_mm,
+            0.0,
+        )
+        .ok_or_else(|| format!("failed to snap face {face_id:?}"))?;
+        self.measure_single_headless(target)
+            .ok_or_else(|| "MeasureToolState returned no single-target result".to_string())
+    }
+
+    /// Snaps a pair of B-Rep faces on the loaded primary model and measures them via
+    /// [`MeasureToolState`].
+    pub fn measure_brep_face_pair_headless(
+        &self,
+        face_a: FaceId,
+        face_b: FaceId,
+    ) -> Result<MeasurementResult, String> {
+        let model = self
+            .assets
+            .model
+            .as_ref()
+            .ok_or_else(|| "no loaded CAD model".to_string())?;
+        let fa = model
+            .doc
+            .face(face_a)
+            .ok_or_else(|| format!("missing face {face_a:?}"))?;
+        let fb = model
+            .doc
+            .face(face_b)
+            .ok_or_else(|| format!("missing face {face_b:?}"))?;
+        let ta = snap_brep_face_to_measure_target(
+            model.doc.as_ref(),
+            &model.topo,
+            &RigidFrame3::IDENTITY,
+            face_a,
+            fa.signature.centroid_mm,
+            0.0,
+        )
+        .ok_or_else(|| format!("failed to snap face {face_a:?}"))?;
+        let tb = snap_brep_face_to_measure_target(
+            model.doc.as_ref(),
+            &model.topo,
+            &RigidFrame3::IDENTITY,
+            face_b,
+            fb.signature.centroid_mm,
+            0.0,
+        )
+        .ok_or_else(|| format!("failed to snap face {face_b:?}"))?;
+        self.measure_pair_headless(ta, tb)
+            .ok_or_else(|| "MeasureToolState returned no pair-target result".to_string())
+    }
+
+    /// Evaluates coupled SFM/RPM/chipload/feed kinematics and radial chip thinning using the
+    /// headless app's `lock_chipload` inspector preference.
+    #[allow(clippy::too_many_arguments)]
+    pub fn evaluate_coupled_preset_headless(
+        &mut self,
+        diameter_mm: f64,
+        flutes: u32,
+        vc_initial_m_min: f64,
+        fz_initial_mm_tooth: f64,
+        vc_updated_m_min: f64,
+        rpm_updated: f64,
+        fz_updated_mm_tooth: f64,
+        vf_updated_mm_min: f64,
+        stepover_mm: f64,
+    ) -> HeadlessFeedsEval {
+        let base = CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+            id: "headless_fs",
+            name: "Headless Preset",
+            material: "Aluminum 6061",
+            diameter_mm,
+            flutes,
+            surface_speed_m_min: vc_initial_m_min,
+            chipload_mm_tooth: fz_initial_mm_tooth,
+            default_stepdown_mm: diameter_mm * 0.5,
+            default_stepover_mm: stepover_mm,
+            coolant_override: None,
+        });
+
+        self.overlay_prefs.lock_chipload = true;
+        let mut preset_after_vc_lock = base.clone();
+        preset_after_vc_lock.set_surface_speed_m_min(
+            vc_updated_m_min,
+            diameter_mm,
+            flutes,
+            self.overlay_prefs.lock_chipload,
+        );
+
+        self.overlay_prefs.lock_chipload = false;
+        let mut preset_after_vc_unlock = base.clone();
+        preset_after_vc_unlock.set_surface_speed_m_min(
+            vc_updated_m_min,
+            diameter_mm,
+            flutes,
+            self.overlay_prefs.lock_chipload,
+        );
+
+        self.overlay_prefs.lock_chipload = true;
+        let mut preset_after_rpm = base.clone();
+        preset_after_rpm.set_spindle_rpm(
+            rpm_updated,
+            diameter_mm,
+            flutes,
+            self.overlay_prefs.lock_chipload,
+        );
+
+        let mut preset_after_fz = base.clone();
+        preset_after_fz.set_chipload_mm_tooth(fz_updated_mm_tooth, flutes);
+
+        let mut preset_after_vf = base.clone();
+        preset_after_vf.set_cutting_feed_mm_min(vf_updated_mm_min, flutes);
+
+        let thinning_hint = compute_radial_chip_thinning(
+            diameter_mm,
+            stepover_mm,
+            base.chipload_mm_tooth,
+            base.cutting_feed_mm_min,
+        );
+        let no_thinning_hint = compute_radial_chip_thinning(
+            diameter_mm,
+            diameter_mm * 0.55,
+            base.chipload_mm_tooth,
+            base.cutting_feed_mm_min,
+        );
+        let adaptive_feed =
+            compute_adaptive_thinning_feed(diameter_mm, stepover_mm, base.cutting_feed_mm_min, 2.5);
+
+        HeadlessFeedsEval {
+            preset_after_vc_lock,
+            preset_after_vc_unlock,
+            preset_after_rpm,
+            preset_after_fz,
+            preset_after_vf,
+            thinning_hint,
+            no_thinning_hint,
+            adaptive_feed,
+        }
+    }
+
+    /// Resolves `material_id` and selects the best matching cutting preset on `tool`.
+    pub fn match_tool_preset_headless(&self, tool: &Tool, material_id: &str) -> Option<String> {
+        let mat = resolve_workpiece_material(Some(&ProjectMaterialSelection::builtin(material_id)));
+        match_best_preset_for_material(tool, &mat).map(|p| p.id.clone())
+    }
+
+    /// Saves a machine definition strictly inside caller-supplied `config_dir` and updates the
+    /// headless app's machine roster. Built-in profiles are rejected with
+    /// [`MachineStorageError::BuiltInReadOnly`].
+    pub fn save_machine_headless(
+        &mut self,
+        machine: &MachineDefinition,
+        config_dir: &Path,
+    ) -> Result<PathBuf, MachineStorageError> {
+        let path = save_user_machine_in(machine, config_dir)?;
+        if let Some(existing) = self
+            .machines
+            .iter_mut()
+            .find(|m| !m.is_builtin && m.id.eq_ignore_ascii_case(&machine.id))
+        {
+            *existing = machine.clone();
+        } else {
+            self.machines.push(machine.clone());
+        }
+        Ok(path)
+    }
+
+    /// Lists all available machines (built-ins + custom profiles strictly in `config_dir`).
+    pub fn load_available_machines_headless(&self, config_dir: &Path) -> Vec<MachineDefinition> {
+        load_available_machines_in(Some(config_dir), self.active_project_dir())
+    }
+
+    /// Saves a post profile strictly inside caller-supplied `config_dir` and updates the headless
+    /// app's G-code preview panel profile list. Built-in profiles are rejected with
+    /// [`PostError::BuiltInReadOnly`].
+    pub fn save_post_profile_headless(
+        &mut self,
+        profile: &PostProfile,
+        config_dir: &Path,
+    ) -> Result<PathBuf, PostError> {
+        let path = save_user_post_profile_in(profile, config_dir)?;
+        let profiles = self.gcode_panel.available_profiles_mut();
+        if let Some(existing) = profiles
+            .iter_mut()
+            .find(|p| !p.is_builtin && p.id.eq_ignore_ascii_case(&profile.id))
+        {
+            *existing = profile.clone();
+        } else {
+            profiles.push(profile.clone());
+        }
+        self.gcode_panel.invalidate_preview();
+        Ok(path)
+    }
+
+    /// Lists all available post profiles (built-ins + custom profiles strictly in `config_dir`).
+    pub fn load_available_post_profiles_headless(&self, config_dir: &Path) -> Vec<PostProfile> {
+        load_available_post_profiles_in(Some(config_dir), self.active_project_dir())
+    }
+
+    /// Appends a [`SketchEntityEntry`] to `self.project.sketches[sketch_idx]` with atomic Undo,
+    /// reevaluates parametric expressions against the owning setup, and rebuilds closed regions.
+    pub fn add_sketch_entity_headless(
+        &mut self,
+        sketch_idx: usize,
+        entry: SketchEntityEntry,
+    ) -> Result<(), String> {
+        if sketch_idx >= self.project.sketches.len() {
+            return Err(format!("invalid sketch index {sketch_idx}"));
+        }
+        self.history
+            .record_before_edit("Add Sketch Entity", None, &self.project);
+        self.project.sketches[sketch_idx].entities.push(entry);
+        let setup_id = self.project.sketches[sketch_idx]
+            .anchor
+            .setup_id()
+            .to_string();
+        let sk_id = self.project.sketches[sketch_idx].id.clone();
+        if let Some(s_idx) = self.project.setups.iter().position(|s| s.id == setup_id) {
+            self.selection.active_setup_idx = s_idx;
+            if let Ok(resolved) = self.resolve_active_setup_headless() {
+                let eval_ctx = resolved.eval_context(self.project.display_units);
+                self.project.sketches[sketch_idx].reevaluate(&eval_ctx);
+            }
+        }
+        self.project.sketches[sketch_idx].rebuild_regions(None);
+        mark_sketch_dependent_ops_dirty(&mut self.project, &sk_id);
+        self.workers.cached_frame_geo = None;
+        Ok(())
+    }
+
+    /// Extracts 2.5D CAM features for a sketch region against `setup_idx`, validating spindle-axis
+    /// alignment through the active headless scene.
+    pub fn extract_sketch_features_headless(
+        &mut self,
+        setup_idx: usize,
+        sketch_id: &str,
+        region_id: &str,
+    ) -> Result<(), CamError> {
+        if setup_idx >= self.project.setups.len() {
+            return Err(CamError::EmptyCadDocument);
+        }
+        self.selection.active_setup_idx = setup_idx;
+        let resolved = self.resolve_active_setup_headless()?;
+        let (cad_doc, _) = self.effective_cad_arc().ok_or(CamError::EmptyCadDocument)?;
+        let sel = GeometrySelectionItem::SketchRegion {
+            sketch_id: sketch_id.to_string(),
+            region_id: region_id.to_string(),
+        };
+        extract_selection_features_with_sketches(
+            cad_doc.as_ref(),
+            &self.project.sketches,
+            &resolved,
+            &[sel],
+        )?;
+        Ok(())
+    }
+
+    /// Adds a typography entity (`SketchEntity::Text`) to sketch `sketch_id` with atomic Undo,
+    /// rebuilds closed planar regions, marks sketch-dependent operations dirty, and returns the
+    /// evaluated stroke polylines.
+    pub fn add_typography_to_sketch_headless(
+        &mut self,
+        sketch_id: &str,
+        spec: SketchTextSpec,
+    ) -> Result<Vec<ArcPolyline2D>, String> {
+        let Some(sk_idx) = self.project.sketches.iter().position(|s| s.id == sketch_id) else {
+            return Err(format!("unknown sketch '{sketch_id}'"));
+        };
+        let strokes = spec.evaluate_polylines(None);
+        let ent_id = format!(
+            "ent_text_{}",
+            self.project.sketches[sk_idx].entities.len() + 1
+        );
+        self.history
+            .record_before_edit("Add Typography Sketch Entity", None, &self.project);
+        self.project.sketches[sk_idx]
+            .entities
+            .push(SketchEntityEntry {
+                id: ent_id,
+                name: "Typography".to_string(),
+                sub_layer: None,
+                is_construction: false,
+                entity: SketchEntity::Text(spec),
+            });
+        self.project.sketches[sk_idx].rebuild_regions(None);
+        mark_sketch_dependent_ops_dirty(&mut self.project, sketch_id);
+        self.workers.cached_frame_geo = None;
+        Ok(strokes)
+    }
+}
+
+/// Result of filtered headless toolpath generation through [`ChipCutterApp::generate_filtered_and_wait_headless`].
+#[derive(Debug, Default)]
+pub struct HeadlessGenerateOutcome {
+    pub generated: Vec<(String, String, Arc<GeneratedToolpath>)>,
+    pub errors: Vec<(String, String)>,
+}
+
+/// Options for [`ChipCutterApp::simulate_setup_with_options_headless`].
+pub struct HeadlessSimOptions<'a> {
+    pub engine: SimEngineKind,
+    pub resolution: SimResolution,
+    pub backend_choice: SimComputeBackendChoice,
+    pub verify_config: SimVerificationConfig,
+    pub initial_stock_from_part: bool,
+    pub tolerance_mm: Option<f64>,
+    pub cl_override: Option<&'a [(String, GeneratedToolpath)]>,
+    pub auto_generate_if_needed: bool,
+}
+
+/// Coupled SFM/RPM/chipload/feed kinematics and radial chip-thinning evaluation from
+/// [`ChipCutterApp::evaluate_coupled_preset_headless`].
+#[derive(Debug, Clone)]
+pub struct HeadlessFeedsEval {
+    pub preset_after_vc_lock: CuttingPreset,
+    pub preset_after_vc_unlock: CuttingPreset,
+    pub preset_after_rpm: CuttingPreset,
+    pub preset_after_fz: CuttingPreset,
+    pub preset_after_vf: CuttingPreset,
+    pub thinning_hint: Option<ChipThinningHint>,
+    pub no_thinning_hint: Option<ChipThinningHint>,
+    pub adaptive_feed: f64,
 }
 
 #[cfg(test)]
@@ -1686,5 +2433,103 @@ mod tests {
             prefs_before, prefs_after,
             "headless operations must never create or modify $HOME prefs.toml"
         );
+    }
+
+    #[test]
+    fn headless_m104b_op_edit_suppress_feeds_typography_and_filtered_generate() {
+        use chip_cam::{OperationStatus, RestMachiningMode};
+        use chip_sketch::{
+            HersheyFontKind, SketchAnchor, SketchFontSource, SketchLayer, SketchPlaneRef,
+            SketchTextSpec, TextHAlign, TextVAlign,
+        };
+        use chip_tools::{ALUMINUM_6061_T6_ID, default_starter_tool_library};
+
+        let ctx = egui::Context::default();
+        let mut app = ChipCutterApp::new_headless(&ctx);
+        let pure2d = build_pure2d_router_panel_demo_project(None, &app.global_tools.tools);
+        app.project = pure2d;
+
+        // Filtered generation of a single operation
+        let first_op_id = app.project().setups[0].operations[0].id.clone();
+        let gen_out = app
+            .generate_filtered_and_wait_headless(
+                &ctx,
+                None,
+                Some(&first_op_id),
+                Duration::from_secs(30),
+            )
+            .expect("filtered headless generation should settle");
+        assert!(gen_out.errors.is_empty());
+        assert_eq!(gen_out.generated.len(), 1);
+        assert_eq!(gen_out.generated[0].1, first_op_id);
+
+        // Mark op Clean and link a downstream Rest op, then edit stepdown -> both become Dirty
+        app.project_mut().setups[0].operations[0].runtime_status = OperationStatus::Clean;
+        let mut rest_op = Operation::new("op_rest_child", "Rest Child", OperationKind::Pocket2D);
+        rest_op.passes.rest_machining.mode = RestMachiningMode::FromPrecedingOperations {
+            source_op_ids: vec![first_op_id.clone()],
+        };
+        rest_op.runtime_status = OperationStatus::Clean;
+        app.project_mut().setups[0].operations.push(rest_op);
+        let dirty = app
+            .edit_operation_stepdown_headless(0, &first_op_id, 1.5)
+            .expect("edit_operation_stepdown_headless should succeed");
+        assert!(dirty.contains(&first_op_id));
+        assert!(dirty.contains(&"op_rest_child".to_string()));
+
+        // Suppress op
+        app.suppress_operation_headless(0, "op_rest_child")
+            .expect("suppress_operation_headless should succeed");
+        assert!(
+            app.project().setups[0]
+                .operations
+                .iter()
+                .find(|o| o.id == "op_rest_child")
+                .is_some_and(|o| o.suppressed)
+        );
+
+        // Coupled feeds/speeds & material preset match
+        let eval = app.evaluate_coupled_preset_headless(
+            6.0, 3, 180.0, 0.04, 240.0, 12_000.0, 0.05, 1500.0, 0.6,
+        );
+        assert!(eval.preset_after_vc_lock.spindle_rpm > 0.0);
+        assert!(eval.thinning_hint.is_some());
+        let starter = default_starter_tool_library();
+        assert!(
+            app.match_tool_preset_headless(&starter.tools[0], ALUMINUM_6061_T6_ID)
+                .is_some()
+        );
+
+        // Typography sketch entity
+        let setup_id = app.project().setups[0].id.clone();
+        let mut text_sk = SketchLayer::new("sk_typo_test", "Typo Test", &setup_id);
+        text_sk.anchor = SketchAnchor::SetupXy {
+            setup_id,
+            plane_ref: SketchPlaneRef::StockTop,
+            z_offset: ParamLength::from_mm(0.0),
+        };
+        app.add_sketch_headless(text_sk);
+        let strokes = app
+            .add_typography_to_sketch_headless(
+                "sk_typo_test",
+                SketchTextSpec {
+                    content: "M104B".to_string(),
+                    font: SketchFontSource::Hershey {
+                        font: HersheyFontKind::SimplexSans,
+                    },
+                    cap_height: ParamLength::from_mm(8.0),
+                    x: ParamLength::from_mm(0.0),
+                    y: ParamLength::from_mm(0.0),
+                    rotation_deg: 0.0,
+                    h_align: TextHAlign::Center,
+                    v_align: TextVAlign::Middle,
+                    letter_spacing: ParamLength::from_mm(0.0),
+                    line_spacing_factor: 1.25,
+                    mirror_x: false,
+                    arc_fit_tolerance_mm: 0.05,
+                },
+            )
+            .expect("add_typography_to_sketch_headless should succeed");
+        assert!(!strokes.is_empty());
     }
 }

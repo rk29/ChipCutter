@@ -72,7 +72,7 @@ impl DriverKind {
         match self {
             Self::InProcess => Box::new(InProcessDriver),
             Self::Cli => Box::new(CliDriver::new()),
-            Self::Gui => Box::new(GuiDriver),
+            Self::Gui => Box::new(GuiDriver::new()),
         }
     }
 }

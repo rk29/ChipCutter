@@ -1309,7 +1309,7 @@ impl BddDriver for InProcessDriver {
     }
 }
 
-fn in_process_count_non_flat_quads(mesh: &SimStockMesh) -> usize {
+pub(crate) fn in_process_count_non_flat_quads(mesh: &SimStockMesh) -> usize {
     if mesh.vertices.len() < 4 || !mesh.vertices.len().is_multiple_of(4) {
         return 0;
     }
@@ -1416,7 +1416,11 @@ fn in_process_ray_spans_from_axis(
         .collect()
 }
 
-fn in_process_probe_ray(stock: &SimulatedStock, origin: DVec3, dir: DVec3) -> DriverRayProbeResult {
+pub(crate) fn in_process_probe_ray(
+    stock: &SimulatedStock,
+    origin: DVec3,
+    dir: DVec3,
+) -> DriverRayProbeResult {
     let spans = match stock {
         SimulatedStock::TriDexel(td) => {
             let aligned_axis = if dir.y.abs() <= 1e-6 && dir.z.abs() <= 1e-6 {
@@ -1569,7 +1573,7 @@ fn ray_aabb_interval(origin: DVec3, dir: DVec3, aabb: Aabb3) -> Option<(f64, f64
     (tmax >= tmin && tmax >= 0.0).then_some((tmin, tmax))
 }
 
-fn in_process_verify_tabs(
+pub(crate) fn in_process_verify_tabs(
     proj_doc: &ProjectDocument,
     setup_idx: usize,
     cache: &ToolpathCache,
