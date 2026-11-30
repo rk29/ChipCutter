@@ -79,6 +79,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 );
             }
 
+            let mut has_ignore = false;
+            let mut has_disabled = false;
+            for tag in &tags {
+                let norm = tag.trim().trim_start_matches('@').to_ascii_lowercase();
+                if norm == "ignore" {
+                    has_ignore = true;
+                } else if norm == "disabled" {
+                    has_disabled = true;
+                }
+            }
+            if has_ignore && has_disabled {
+                return Err(format!(
+                    "Scenario '{}' in '{rel_path}' carries both `@ignore` and `@disabled` tags (mutually exclusive)",
+                    sc.name
+                )
+                .into());
+            }
+            let execution_mode = if has_disabled {
+                GeneratedExecutionMode::Disabled
+            } else if has_ignore {
+                GeneratedExecutionMode::Ignored
+            } else {
+                GeneratedExecutionMode::Active
+            };
+
             let scenario_slug = slugify(&sc.name);
             let base_fn_name = make_valid_ident(&format!("{domain}__{file_stem}__{scenario_slug}"));
             let fn_name = disambiguate_name(base_fn_name, &mut used_fn_names);
@@ -96,6 +121,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 feature_name: feature.name.clone(),
                 feature_description: description.clone(),
                 tags,
+                execution_mode,
                 scenario_name: sc.name.clone(),
                 steps,
             });
@@ -121,6 +147,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             write!(generated, "{tag:?}, ")?;
         }
         writeln!(generated, "],")?;
+        let mode_str = match sc.execution_mode {
+            GeneratedExecutionMode::Active => "chip_bdd::ExecutionMode::Active",
+            GeneratedExecutionMode::Ignored => "chip_bdd::ExecutionMode::Ignored",
+            GeneratedExecutionMode::Disabled => "chip_bdd::ExecutionMode::Disabled",
+        };
+        writeln!(generated, "        execution_mode: {mode_str},")?;
         writeln!(generated, "        scenario_name: {:?},", sc.scenario_name)?;
         writeln!(generated, "        steps: &[")?;
         for (ty, text) in &sc.steps {
@@ -141,6 +173,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     for (idx, sc) in scenario_entries.iter().enumerate() {
         writeln!(generated, "#[test]")?;
+        if sc.execution_mode == GeneratedExecutionMode::Disabled {
+            writeln!(
+                generated,
+                "#[ignore = \"disabled via @disabled tag in .feature file\"]"
+            )?;
+        }
         writeln!(generated, "#[allow(non_snake_case)]")?;
         writeln!(generated, "fn {}() {{", sc.fn_name)?;
         writeln!(
@@ -155,6 +193,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GeneratedExecutionMode {
+    Active,
+    Ignored,
+    Disabled,
+}
+
 struct GeneratedScenario {
     fn_name: String,
     scenario_id: String,
@@ -162,6 +207,7 @@ struct GeneratedScenario {
     feature_name: String,
     feature_description: String,
     tags: Vec<String>,
+    execution_mode: GeneratedExecutionMode,
     scenario_name: String,
     steps: Vec<(StepType, String)>,
 }

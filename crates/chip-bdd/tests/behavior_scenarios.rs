@@ -107,14 +107,32 @@ fn extract_persona_from_description(description: &str) -> Option<&str> {
 
 #[test]
 fn no_runner_mechanic_tags_in_feature_files() {
+    // Only `@ignore` and `@disabled` are permitted formal lifecycle status tags (Rule 5 & Spec 12).
+    // Ad-hoc CI/runner tags remain strictly forbidden.
     const FORBIDDEN_EXACT: &[&str] = &[
-        "skip", "ignore", "ignored", "ci", "slow", "fast", "flaky", "seed", "wip", "todo",
-        "manual", "only", "focus", "gpu", "cpu", "headless", "timeout",
+        "skip", "ignored", "ci", "slow", "fast", "flaky", "seed", "wip", "todo", "manual", "only",
+        "focus", "gpu", "cpu", "headless", "timeout",
     ];
     const FORBIDDEN_PREFIXES: &[&str] = &["skip_", "ignore_", "ci_", "seed_", "seed=", "timeout_"];
 
     let mut violations = Vec::new();
     for sc in ALL_SCENARIOS {
+        match sc.execution_mode_from_tags() {
+            Ok(resolved) => {
+                if resolved != sc.execution_mode {
+                    violations.push(format!(
+                        "{} (Scenario '{}'): codegen execution_mode {:?} disagrees with tags {:?}",
+                        sc.file_path, sc.scenario_name, sc.execution_mode, resolved
+                    ));
+                }
+            }
+            Err(err) => {
+                violations.push(format!(
+                    "{} (Scenario '{}'): {err}",
+                    sc.file_path, sc.scenario_name
+                ));
+            }
+        }
         for &raw_tag in sc.tags {
             let tag = raw_tag.trim().trim_start_matches('@').to_ascii_lowercase();
             let bad_exact = FORBIDDEN_EXACT.contains(&tag.as_str());
@@ -130,7 +148,7 @@ fn no_runner_mechanic_tags_in_feature_files() {
 
     if !violations.is_empty() {
         panic!(
-            "Rule 5 tag audit failed (runner mechanics leaked into .feature files):\n  - {}",
+            "Rule 5 tag audit failed (runner mechanics or mutually exclusive lifecycle tags in .feature files):\n  - {}",
             violations.join("\n  - ")
         );
     }

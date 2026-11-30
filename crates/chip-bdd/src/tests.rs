@@ -16,8 +16,12 @@ use chip_tools::{CutterGeometry, default_starter_tool_library};
 use egui::{Pos2, Rect};
 
 use crate::{
+    ScenarioOutcome, execute_scenario_with_registry,
     gen_ctx::{DEFAULT_BASE_SEED, GenCtx},
-    registry::{StepError, StepKind, StepRegistry},
+    registry::{
+        ExecutionMode, ScenarioSpec, StepError, StepKind, StepRegistry, StepSpec,
+        resolve_execution_mode,
+    },
     steps::{
         cad::{
             STEP_STRAY_BOUND_TOL_MM, STEP_Z_BOUND_TOL_MM, build_parametric_plate_step,
@@ -535,4 +539,142 @@ fn negative_gui_hover_and_viewport_perf_assertions_reject_regressions() {
         verify_viewport_responsiveness(&slow_sw_cpu),
         Err(StepError::Assertion(_))
     ));
+}
+
+// ── ExecutionMode (`@ignore` vs `@disabled`) unit tests ──────────────────────────────────────────
+
+#[test]
+fn execution_mode_resolution_handles_active_ignored_disabled_and_rejects_dual_tags() {
+    assert_eq!(
+        resolve_execution_mode(&["cad", "step"]),
+        Ok(ExecutionMode::Active)
+    );
+    assert_eq!(resolve_execution_mode(&[]), Ok(ExecutionMode::Active));
+    assert_eq!(
+        resolve_execution_mode(&["cam", "ignore"]),
+        Ok(ExecutionMode::Ignored)
+    );
+    assert_eq!(
+        resolve_execution_mode(&["@IGNORE"]),
+        Ok(ExecutionMode::Ignored)
+    );
+    assert_eq!(
+        resolve_execution_mode(&["gui", "disabled"]),
+        Ok(ExecutionMode::Disabled)
+    );
+    assert_eq!(
+        resolve_execution_mode(&["@Disabled"]),
+        Ok(ExecutionMode::Disabled)
+    );
+
+    // Mutually exclusive: `@ignore` + `@disabled` on the same scenario MUST be rejected!
+    assert!(resolve_execution_mode(&["cad", "ignore", "disabled"]).is_err());
+    assert!(resolve_execution_mode(&["@IGNORE", "@disabled"]).is_err());
+}
+
+fn step_record_executed(world: &mut BddWorld) -> Result<(), StepError> {
+    world.rng.record_param("executed_marker", "yes");
+    Ok(())
+}
+
+fn step_always_fail_assertion(_world: &mut BddWorld) -> Result<(), StepError> {
+    Err(StepError::Assertion(
+        "known unfixed defect in prototype".to_string(),
+    ))
+}
+
+#[test]
+fn ignored_scenario_executes_steps_without_failing_on_error_and_detects_now_passing() {
+    let mut reg = StepRegistry::new();
+    reg.given("a setup step that records execution", step_record_executed);
+    reg.then(
+        "an assertion that currently fails",
+        step_always_fail_assertion,
+    );
+    reg.then("an assertion that passes", dummy_handler_a);
+
+    // 1. `@ignore` scenario with a failing `Then` step: MUST execute preceding steps and return
+    //    `Ok(ScenarioOutcome::IgnoredFailed(..))` without failing/panicking!
+    let ignored_failing = ScenarioSpec {
+        id: "test/ignored_fail.feature::Known defect",
+        file_path: "behavior/test/ignored_fail.feature",
+        feature_name: "Ignored Defect Test",
+        feature_description: "As a CNC Machinist",
+        tags: &["cam", "ignore"],
+        execution_mode: ExecutionMode::Ignored,
+        scenario_name: "Known defect",
+        steps: &[
+            StepSpec {
+                kind: StepKind::Given,
+                text: "a setup step that records execution",
+            },
+            StepSpec {
+                kind: StepKind::Then,
+                text: "an assertion that currently fails",
+            },
+        ],
+    };
+    let res_ignored_fail =
+        execute_scenario_with_registry(&ignored_failing, &reg, DEFAULT_BASE_SEED, 2);
+    match res_ignored_fail {
+        Ok(ScenarioOutcome::IgnoredFailed(failure)) => {
+            assert_eq!(failure.failing_step_idx, 1);
+            assert!(
+                failure.param_table.contains("executed_marker = yes"),
+                "Ignored scenario must genuinely execute its steps before reporting failure; got:\n{}",
+                failure.param_table
+            );
+            assert!(matches!(failure.error, StepError::Assertion(_)));
+        }
+        other => panic!("expected Ok(ScenarioOutcome::IgnoredFailed), got {other:?}"),
+    }
+
+    // 2. `@ignore` scenario where all steps pass: MUST return `Ok(ScenarioOutcome::IgnoredNowPassing)`!
+    let ignored_passing = ScenarioSpec {
+        id: "test/ignored_pass.feature::Fixed defect",
+        file_path: "behavior/test/ignored_pass.feature",
+        feature_name: "Ignored Fixed Test",
+        feature_description: "As a CNC Machinist",
+        tags: &["cam", "ignore"],
+        execution_mode: ExecutionMode::Ignored,
+        scenario_name: "Fixed defect",
+        steps: &[
+            StepSpec {
+                kind: StepKind::Given,
+                text: "a setup step that records execution",
+            },
+            StepSpec {
+                kind: StepKind::Then,
+                text: "an assertion that passes",
+            },
+        ],
+    };
+    let res_ignored_pass =
+        execute_scenario_with_registry(&ignored_passing, &reg, DEFAULT_BASE_SEED, 2);
+    assert!(
+        matches!(res_ignored_pass, Ok(ScenarioOutcome::IgnoredNowPassing)),
+        "expected Ok(ScenarioOutcome::IgnoredNowPassing), got {res_ignored_pass:?}"
+    );
+
+    // 3. `Active` scenario with the exact same failing step MUST return `Err(...)`!
+    let active_failing = ScenarioSpec {
+        tags: &["cam"],
+        execution_mode: ExecutionMode::Active,
+        ..ignored_failing
+    };
+    assert!(
+        execute_scenario_with_registry(&active_failing, &reg, DEFAULT_BASE_SEED, 1).is_err(),
+        "Active scenario with failing step must return Err"
+    );
+
+    // 4. Dual `@ignore` + `@disabled` tags MUST return `Err(...)` even if constructed directly!
+    let dual_tagged = ScenarioSpec {
+        tags: &["ignore", "disabled"],
+        execution_mode: ExecutionMode::Disabled,
+        ..ignored_passing
+    };
+    assert!(
+        execute_scenario_with_registry(&dual_tagged, &reg, DEFAULT_BASE_SEED, 1).is_err(),
+        "Scenario carrying both @ignore and @disabled must return Err"
+    );
 }

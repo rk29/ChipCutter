@@ -3,13 +3,14 @@
 ## Overview
 ChipCutter pairs its existing unit, physics-oracle, and golden-output test suites with a **Behavior-Driven Development (BDD)** test layer whose plain-text Gherkin specifications live in `behavior/` and are executed as first-class Rust tests by the internal workspace crate `crates/chip-bdd` (`publish = false`).
 
-The system is designed around six formal authoring rules in [behavior/RULES.md](../behavior/RULES.md) (governed by BCP 14 / RFC 2119 & RFC 8174 requirement terms):
+The system is governed by seven formal authoring rules in [behavior/RULES.md](../behavior/RULES.md) (using BCP 14 / RFC 2119 & RFC 8174 requirement terms):
 1. **Rule 1 — Behaviorally Significant Setup Values:** Arbitrary dimensions, counts, IDs, and names are generated dynamically at test time within valid domain constraints and verified against those generated values; only values that alter code behavior appear in `Given`/`When`.
 2. **Rule 2 — Independent Behaviors & Minimal Preconditions:** Each scenario tests one cohesive behavior with only its necessary preconditions.
-3. **Rule 3 — Complete Behavioral Coverage *(Full-Suite Target)*:** Every user task and every behavior-changing input combination is covered by at least one scenario.
+3. **Rule 3 — Complete Coverage of Behaviors & Error Results *(Full-Suite Target)*:** Every user task, every disallowed action that should present an error, and every behavior-changing input combination is covered by at least one scenario.
 4. **Rule 4 — Reusable Canonical Step Library:** Scenarios share canonical step phrasing backed by an independently unit-tested Rust step library to minimize duplicated test code.
 5. **Rule 5 — Scenario Stability & Version-Boundary Governance:** `.feature` files change only when intended behavior changes; new behaviors may be added freely, while removals happen deliberately on planned version boundaries.
 6. **Rule 6 — Persona-Grounded Vocabulary:** Every scenario targets a persona defined in `behavior/personas/*.md` and stays strictly within that persona's domain language.
+7. **Rule 7 — User-Accessible Mechanisms:** Most scenario steps exercise mechanisms available to a real user, with narrow exceptions where a precondition cannot be produced inside the program (such as preparing a malformed external file to verify load-error handling).
 
 ---
 
@@ -38,15 +39,15 @@ behavior/
     └── viewport_navigation_responsiveness.feature
 ```
 
-### Naming & Organization Rationale (Rule 5)
-- `.feature` files are organized by **stable domain subdirectory and descriptive slug** rather than sequential numeric prefixes (`01_`, `02_`, ...), so new behaviors can be added anywhere and obsolete behaviors can be retired on version boundaries without renaming untouched scenario files.
-- Gherkin `@tags` represent **domain taxonomy only** (`@cad`, `@cam`, `@simulation`, `@post`, `@gui`, `@performance`). Execution mechanics (CI skips, seed overrides, hardware-GPU detection, timeouts) MUST NOT appear in `.feature` files.
+### Naming & Tagging Rationale (Rule 5)
+- `.feature` files are organized by **stable domain subdirectory and descriptive slug** rather than sequential numeric prefixes, so new behaviors can be added anywhere and obsolete behaviors can be retired on version boundaries without renaming untouched scenario files.
+- Gherkin `@tags` represent **domain taxonomy** (`@cad`, `@cam`, `@simulation`, `@post`, `@gui`, `@performance`), plus the two formal lifecycle status tags (`@ignore` and `@disabled`) defined below. Ad-hoc CI/runner flags (`@skip`, `@ci`, `@slow`, `@flaky`, `@seed`) MUST NOT appear in `.feature` files.
 
 ---
 
-## Architecture: Compile-Time Gherkin Codegen → Native `#[test]` (Option C)
+## Architecture: Compile-Time Gherkin Codegen to Native `#[test]`
 
-ChipCutter adopts **Option C** — build-time Gherkin parsing into native Rust `#[test]` functions backed by a decoupled synchronous step registry:
+ChipCutter parses `behavior/**/*.feature` at compile time and emits native Rust `#[test]` functions backed by a decoupled synchronous step registry:
 
 ```text
 behavior/**/*.feature
@@ -56,13 +57,15 @@ generated_scenarios.rs  ──► one native `#[test] fn <domain>__<file>__<scen
         │                   per Gherkin scenario + deterministic scenario metadata
         ▼ (runtime: crates/chip-bdd)
    BddRunner::run_scenario(&ScenarioSpec, &StepRegistry)
+        ├── ExecutionMode (Active | Ignored | Disabled)
         ├── GenCtx (deterministic seeded PRNG; CHIP_BDD_SEED / CHIP_BDD_SEEDS)
         ├── BddWorld (typed scenario state: project, generated params, sim, G-code, GUI state)
         └── StepRegistry (decoupled pattern/alias dispatch → composable `steps::*` functions)
 ```
 
-### Why Option C Was Chosen Over Alternatives
-| Criterion | Option A (`cucumber`) | Option B (`gherkin` + custom harness) | **Option C (`build.rs` codegen → native `#[test]`)** |
+### Architecture Comparison & Rationale
+
+| Criterion | Alternative 1 (`cucumber` crate) | Alternative 2 (`gherkin` + custom sync harness) | Selected Design (`build.rs` codegen → native `#[test]`) |
 |---|---|---|---|
 | **Single source of truth (`behavior/**/*.feature`)** | Yes | Yes | **Yes** |
 | **Native `cargo test` filtering & parallel execution** | Single binary (`harness = false`) | Single binary (`harness = false`) | **First-class `#[test]` per scenario** |
@@ -73,42 +76,60 @@ generated_scenarios.rs  ──► one native `#[test] fn <domain>__<file>__<scen
 
 ---
 
-## Core Components of `crates/chip-bdd`
+## Scenario Execution Modes: Active vs. Ignored vs. Disabled
 
-### 1. Build-Time Discovery & Codegen (`build.rs`)
-- Recursively scans `../../behavior/**/*.feature` in deterministic sorted order and emits `cargo:rerun-if-changed` directives for `../../behavior` and every discovered `.feature` file.
-- Parses each `.feature` file with the `gherkin` crate (`MIT OR Apache-2.0`, build-dependency only). Malformed Gherkin fails the build immediately.
-- Emits a static `ALL_SCENARIOS: &[ScenarioSpec]` catalog plus one native `#[test]` function per scenario (`tests/behavior_scenarios.rs` includes the generated file via `include!(concat!(env!("OUT_DIR"), "/generated_scenarios.rs"))`).
-- Does **not** map step prose directly to Rust identifiers; instead, each generated test invokes `chip_bdd::run_scenario(&SPEC)` so Rust helpers can be refactored freely without violating Rule 5.
+When documenting desired behaviors before a bug is fixed — or temporarily quarantining a scenario — `chip-bdd` distinguishes sharply between **ignored** tests and **disabled** tests:
 
-### 2. Seeded Domain Generator (`GenCtx`, Rule 1)
-- Every scenario run initializes `GenCtx` from a deterministic 64-bit SplitMix64 seed derived from FNV-1a(`scenario_id`) XOR `iteration_index`.
-- Environment overrides (kept entirely outside `.feature` files per Rule 5):
-  - `CHIP_BDD_SEED=<u64>`: Pin all scenarios to a specific base seed for reproducing a failure.
-  - `CHIP_BDD_SEEDS=<N>` (default `1`, e.g., `3` or `5` in thorough sweeps): Re-run every scenario across `N` distinct generated parameter sets to verify the equivalence class holds broadly rather than for one lucky number.
-- `GenCtx` records every generated parameter (`name -> value`) into an audit log attached to `BddWorld`. On any failure, the panic/error report prints the exact `CHIP_BDD_SEED`, scenario path, failing step, and full table of generated parameters so failures are instantaneously reproducible.
+| Mode | Gherkin Tag | Runs During `cargo test`? | Build Outcome on Failure | Intended Use |
+|---|---|---|---|---|
+| **Active** *(default)* | *(none)* | **Yes** | **Fails build** | Normal passing behavioral contract. |
+| **Ignored** *(known failure)* | `@ignore` | **Yes** — executes every step normally | **Does NOT fail build** (prints `[BDD IGNORED]` diagnostic with seed & failing step; prints `[BDD IGNORED -> NOW PASSING]` if it passes so it can be un-ignored) | Behaviors that currently fail against existing code and are queued for a follow-up fix. Running them continuously ensures they do not silently rot, crash, or break step bindings while awaiting the fix. |
+| **Disabled** *(skipped)* | `@disabled` | **No** — emitted with Rust's `#[ignore]` attribute (runs only if explicitly requested via `--ignored`) | Skipped | Scenarios that cannot safely execute yet (e.g., trigger a hang, abort, or require unavailable external tooling) and must be excluded from normal runs until remediated. |
 
-### 3. Decoupled Step Registry & Shared Step Library (`registry.rs`, `steps/`, Rule 4)
-- `StepRegistry` maps `(StepKind, canonical_pattern)` — plus optional aliases — to pure synchronous Rust handlers `fn(&mut BddWorld) -> Result<(), StepError>`.
-- Every step handler returns `Result<(), StepError>` (zero `unwrap`/`expect`, respecting workspace lints).
-- **Self-testing the test library (Rule 4):** `crates/chip-bdd` includes unit tests directly exercising:
-  1. `GenCtx` determinism, range bounds, and parameter logging.
-  2. `StepRegistry` binding completeness (`all_discovered_feature_steps_are_bound`), ambiguity detection (no two handlers match the same step), and `persona_headers_match_defined_personas` (Rule 6 mechanical audit!).
-  3. **Step unit tests — including negative tests** proving that key `Then` assertion steps genuinely fail when fed defective inputs (e.g., an out-of-bounds STEP Z-range, a fixture-colliding toolpath, a missing holding tab, an over-gouged 3D surface, a shifting browser eyeball, or missing ATC `M6` sequences).
-
-### 4. Execution Environments (Domain vs Headless GUI vs Hardware GPU)
-Without leaking any environment tags into `.feature` files:
-- **CAD / Setups / CAM / Simulation / Post scenarios:** Run purely in-process against ChipCutter's core crates (`chip-cad`, `chip-sketch`, `chip-cam`, `chip-stock`, `chip-sim`, `chip-post`, `chip-project`).
-- **Headless GUI scenarios (e.g. Project Browser hover safety):** Run in-process using `egui::Context` headless frames (`chip-gui` public test/panel entry points), requiring no display server.
-- **Hardware GPU viewport performance scenarios:** Run an offscreen `wgpu` + `egui` viewport loop via `chip-gui`. When a hardware GPU adapter (`DiscreteGpu` / `IntegratedGpu`) is available, the harness enforces the interactive 60 FPS (`< 16.6 ms/frame`) redraw bound; when running on a software rasterizer (`Cpu` / `llvmpipe`, such as headless CI containers), the harness enforces the strict CPU frame-budget (`< 8.0 ms/frame` CPU prep + zero stutter) while logging that hardware-GPU wall-clock timing was evaluated on CPU prep only.
+### Constraints on Lifecycle Tags
+- `@ignore` and `@disabled` are **mutually exclusive** on the same scenario; tagging a scenario with both fails the meta-audit.
+- Both `@ignore` and `@disabled` scenarios are still parsed at compile time and verified by `all_discovered_feature_steps_are_bound` so their step bindings cannot drift.
+- `@ignore` and `@disabled` are temporary lifecycle states: once the underlying bug is fixed, the tag is removed so the scenario returns to **Active** enforcement.
 
 ---
 
-## Governance & Lifecycle (Rules 3 & 5)
+## Core Components of `crates/chip-bdd`
+
+### 1. Build-Time Discovery & Codegen (`build.rs`)
+- Recursively scans `../../behavior/**/*.feature` in deterministic sorted order and emits `cargo:rerun-if-changed` directives for `../../behavior` and every discovered subdirectory and `.feature` file.
+- Parses each `.feature` file with the `gherkin` crate (`MIT OR Apache-2.0`, build-dependency only). Malformed Gherkin fails the build immediately.
+- Determines each scenario's `ExecutionMode` (`Active`, `Ignored`, or `Disabled`) from combined feature + scenario tags.
+- Emits a static `ALL_SCENARIOS: &[ScenarioSpec]` catalog plus one native `#[test]` function per scenario (`tests/behavior_scenarios.rs` includes `OUT_DIR/generated_scenarios.rs`), adding `#[ignore = "disabled via @disabled tag"]` only for `Disabled` scenarios.
+- Does **not** map step prose directly to Rust identifiers; instead, each generated test invokes `chip_bdd::run_scenario_or_panic(&SPEC)` so Rust helpers can be refactored freely without touching `.feature` files.
+
+### 2. Seeded Domain Generator (`GenCtx`, Rule 1)
+- Every scenario run initializes `GenCtx` from a deterministic 64-bit SplitMix64 seed derived from FNV-1a(`scenario_id`) XOR `base_seed` XOR `iteration`.
+- Environment overrides (kept entirely outside `.feature` files per Rule 5):
+  - `CHIP_BDD_SEED=<u64>`: Pin all scenarios to a specific base seed for reproducing a failure.
+  - `CHIP_BDD_SEEDS=<N>` (default `1`, e.g., `3` or `5` in thorough sweeps): Re-run every scenario across `N` distinct generated parameter sets to verify the equivalence class holds broadly rather than for one lucky number.
+- `GenCtx` records every generated parameter (`name -> value`) into an audit log attached to `BddWorld`. On any failure, the report prints the exact `CHIP_BDD_SEED`, scenario path, failing step, and full table of generated parameters so failures are immediately reproducible.
+
+### 3. Decoupled Step Registry & Shared Step Library (`registry.rs`, `steps/`, Rules 4 & 7)
+- `StepRegistry` maps `(StepKind, canonical_pattern)` — plus optional aliases — to pure synchronous Rust handlers `fn(&mut BddWorld) -> Result<(), StepError>`.
+- Every step handler returns `Result<(), StepError>` (zero `unwrap`/`expect`/`unsafe`, respecting workspace lints) and exercises user-accessible application mechanisms wherever possible (Rule 7).
+- **Self-testing the test library (Rule 4):** `crates/chip-bdd` includes unit tests directly exercising:
+  1. `GenCtx` determinism, range bounds, and parameter logging.
+  2. `StepRegistry` binding completeness (`all_discovered_feature_steps_are_bound`), ambiguity detection, and `ExecutionMode` handling (`Ignored` runs without failing the build; `Disabled` is skipped; dual `@ignore` + `@disabled` is rejected).
+  3. **Negative assertion unit tests** proving that key `Then` assertion steps genuinely fail when fed defective inputs (e.g., an out-of-bounds STEP Z-range, a fixture-colliding toolpath, a missing holding tab, an over-gouged 3D surface, a shifting browser eyeball, or missing ATC `M6` sequences).
+
+### 4. Execution Environments (Domain vs. Headless GUI vs. Hardware GPU)
+Without leaking any environment tags into `.feature` files:
+- **CAD / Setups / CAM / Simulation / Post scenarios:** Run purely in-process against ChipCutter's core crates (`chip-cad`, `chip-sketch`, `chip-cam`, `chip-stock`, `chip-sim`, `chip-post`, `chip-project`).
+- **Headless GUI scenarios (e.g., Project Browser hover safety):** Run in-process using headless `egui::Context` frames through `chip-gui`, requiring no display server.
+- **Hardware GPU viewport performance scenarios:** Run an offscreen `wgpu` + `egui` viewport loop via `chip-gui`. When a hardware GPU adapter (`DiscreteGpu` / `IntegratedGpu`) is available, the harness enforces the interactive 60 FPS (`< 16.6 ms/frame`) redraw bound; when running on a software rasterizer (`Cpu` / `llvmpipe`, such as headless CI containers), the harness enforces the strict CPU frame-budget (`< 8.0 ms/frame` CPU prep + zero stutter) while noting that hardware-GPU wall-clock timing was evaluated on CPU prep only.
+
+---
+
+## Governance & Lifecycle (Rules 3, 5 & 6)
 
 - **Adding behaviors:** Add a new `.feature` file (or a new `Scenario:` in an existing domain file), ensure its `As a <Persona>` header matches `behavior/personas/*.md`, and bind any new canonical steps in `crates/chip-bdd/src/steps/`.
 - **Changing or removing behaviors:** Only modify an existing `Scenario:` when the product behavior intentionally changes; remove retired scenarios only at planned version boundaries with release-note traceability.
 - **Mechanical audits in `crates/chip-bdd`:** Built-in meta-tests automatically verify:
   - Every `behavior/**/*.feature` file parses cleanly and every step resolves to exactly one handler.
   - Every `Feature:` references a defined persona in `behavior/personas/`.
-  - No runner/CI-mechanics tags leak into `.feature` files.
+  - No forbidden runner/CI-mechanics tags leak into `.feature` files, and no scenario carries both `@ignore` and `@disabled`.

@@ -19,15 +19,16 @@ Each scenario **MUST** verify one cohesive behavior, and every setup or action s
 - Scenarios **MUST NOT** bundle unrelated assertions into a single scenario (for example: combining STEP import geometry integrity with viewport picking, combining 3D gouge metrology with CPU/GPU backend parity, combining sketch hover safety with operation hover safety, or combining ATC tool-change posting with travel-limit validation and determinism).
 - If a step, feature, operation, fixture, or state transition is not required as a precondition to test the target behavior, it **MUST NOT** be included in the scenario and **SHOULD** instead be covered in its own independent scenario.
 
-## Rule 3: Complete Coverage of User-Observable Behaviors and Input Combinations
+## Rule 3: Complete Coverage of User-Observable Behaviors, Error Results, and Input Combinations
 
 *(Applied when building the full scenario suite to define completeness — OPTIONAL for the initial 10-scenario sample.)*
 
-Every user-observable behavior **MUST** be covered by at least one scenario:
+Every user-observable behavior **MUST** be covered by at least one scenario, including both successful outcomes and negative/error outcomes:
 
 - If a user can perform a task in ChipCutter, that task **MUST** be covered in at least one scenario.
+- When a user attempts an action or provides input that is not allowed, the application **SHOULD** present an error; presenting that error is itself a user-observable behavior and **MUST** be covered by a scenario.
 - If the outcome of a task depends on input from the user, every input class or combination of inputs that changes the behavior of the code (branches, modes, boundary conditions, validation or error states) **MUST** be covered.
-- Together, Rule 1 (equivalence classes instead of arbitrary literals), Rule 2 (independent single-behavior scenarios), and Rule 3 (complete coverage of every behavior-changing combination) define the scope of a complete scenario suite without redundant permutations.
+- Together, Rule 1 (equivalence classes instead of arbitrary literals), Rule 2 (independent single-behavior scenarios), and Rule 3 (complete coverage of every behavior-changing combination and error behavior) define the scope of a complete scenario suite without redundant permutations.
 
 ## Rule 4: Steps SHOULD Be Reusable via a Shared Step Library
 
@@ -47,7 +48,7 @@ Scenario files represent the behavioral contract of the system and **MUST** rema
 - As the project reaches stability, changes to existing behaviors **SHOULD** occur infrequently.
 - Adding new scenarios (or new scenario files) for new behaviors is **RECOMMENDED** and **MAY** occur at any time.
 - Removing scenarios whose behaviors are no longer required **MUST** be done in a controlled fashion on planned version boundaries (rather than silently dropped during routine fixes or refactors).
-- Scenario files **MUST NOT** embed test-runner mechanics, CI environment flags, or implementation-specific names that would force edits when test infrastructure or internal code changes.
+- Scenario files **MUST NOT** embed ad-hoc test-runner mechanics, CI environment flags, or implementation-specific names that would force edits when test infrastructure or internal code changes. The only permitted lifecycle status tags are `@ignore` (known failure against current code — still runs without failing the build until fixed) and `@disabled` (temporarily skipped without running), as specified in `specs/12-behavior-testing.md`.
 
 ## Rule 6: Scenarios MUST Use Defined User Persona Vocabulary
 
@@ -57,4 +58,9 @@ Scenarios **MUST** be written in terms that are directly understandable by the u
 - Every `Feature:` header **MUST** reference a defined persona (e.g., `As a CNC Machinist` or `As a Signmaker`).
 - Scenario steps (`Given` / `When` / `Then`) **MUST** use terms meaningful to that persona and **MUST NOT** leak internal software implementation jargon (for example: data structure names, shader or graphics-API names, cache/dirty flags, or internal crate names) unless that term is explicitly part of the persona's defined vocabulary.
 
+## Rule 7: Steps SHOULD Use Mechanisms Available to the User
 
+Most steps in a scenario **SHOULD** set up state, perform actions, and verify outcomes through mechanisms that are genuinely available to a user of the application rather than bypassing user workflows to inject artificial internal states.
+
+- Setup (`Given`) and action (`When`) steps **SHOULD** mirror actions a user can actually perform (such as importing a model, adding a sketch, configuring a setup or operation, generating toolpaths, running simulation, or interacting with UI controls).
+- Controlled exceptions **MAY** be used when a precondition cannot be created within ChipCutter itself — for example, preparing a damaged, truncated, or malformed external file on disk so a scenario can verify that ChipCutter reports an appropriate error when the user attempts to load it.

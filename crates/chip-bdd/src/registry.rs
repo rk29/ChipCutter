@@ -34,6 +34,46 @@ pub struct StepSpec {
     pub text: &'static str,
 }
 
+/// Lifecycle execution mode for a discovered BDD scenario (`specs/12-behavior-testing.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ExecutionMode {
+    /// Default mode: runs during `cargo test` and fails the build on any step failure.
+    Active,
+    /// `@ignore` tag: runs every step normally during `cargo test`, logs `[BDD IGNORED]` on
+    /// failure without failing the build, and logs `[BDD IGNORED -> NOW PASSING]` if it passes.
+    Ignored,
+    /// `@disabled` tag: emitted with Rust's `#[ignore]` so `cargo test` skips it unless invoked
+    /// with `--ignored`.
+    Disabled,
+}
+
+/// Resolves [`ExecutionMode`] from a slice of Gherkin tags, rejecting scenarios that carry both
+/// `@ignore` and `@disabled` simultaneously.
+pub fn resolve_execution_mode(tags: &[&str]) -> Result<ExecutionMode, String> {
+    let mut has_ignore = false;
+    let mut has_disabled = false;
+    for &raw_tag in tags {
+        let norm = raw_tag.trim().trim_start_matches('@').to_ascii_lowercase();
+        if norm == "ignore" {
+            has_ignore = true;
+        } else if norm == "disabled" {
+            has_disabled = true;
+        }
+    }
+    if has_ignore && has_disabled {
+        return Err(
+            "scenario cannot carry both `@ignore` and `@disabled` tags simultaneously".to_string(),
+        );
+    }
+    if has_disabled {
+        Ok(ExecutionMode::Disabled)
+    } else if has_ignore {
+        Ok(ExecutionMode::Ignored)
+    } else {
+        Ok(ExecutionMode::Active)
+    }
+}
+
 /// Static metadata for a single scenario discovered from a `.feature` file.
 #[derive(Debug, Clone, Copy)]
 pub struct ScenarioSpec {
@@ -42,8 +82,16 @@ pub struct ScenarioSpec {
     pub feature_name: &'static str,
     pub feature_description: &'static str,
     pub tags: &'static [&'static str],
+    pub execution_mode: ExecutionMode,
     pub scenario_name: &'static str,
     pub steps: &'static [StepSpec],
+}
+
+impl ScenarioSpec {
+    /// Derives and validates [`ExecutionMode`] directly from `self.tags`.
+    pub fn execution_mode_from_tags(&self) -> Result<ExecutionMode, String> {
+        resolve_execution_mode(self.tags)
+    }
 }
 
 /// Error returned by step resolution, setup/action execution, or verification assertions.
