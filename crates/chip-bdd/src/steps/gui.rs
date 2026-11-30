@@ -183,6 +183,7 @@ fn step_browser_frame(
 }
 
 fn given_open_project_with_sketch_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_open_project_with_sketch_in_browser")?;
     let sketch_count = world.rng.usize_range("browser_sketch_count", 1, 3);
     let target_idx = world
         .rng
@@ -545,6 +546,7 @@ fn then_clicking_toggles_visibility_without_deleting(
 fn given_open_carryover_project_with_sketches_toolpaths_and_sim(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    world.require_gui("given_open_carryover_project_with_sketches_toolpaths_and_sim")?;
     let lx = world.rng.f64_step("vp_part_x_mm", 52.0, 68.0, 4.0);
     let ly = world.rng.f64_step("vp_part_y_mm", 40.0, 56.0, 4.0);
     let lz = world.rng.f64_step("vp_part_z_mm", 10.0, 16.0, 2.0);

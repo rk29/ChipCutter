@@ -547,6 +547,7 @@ impl HeadlessBrowserHarness {
 }
 
 fn given_rich_project_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_rich_project_in_browser")?;
     let suffix = world.rng.u32_range("browser_sel_suffix", 100, 999);
     let circle_dia = world.rng.f64_step("browser_sel_circle_mm", 12.0, 28.0, 4.0);
 
@@ -750,6 +751,7 @@ fn then_verify_browser_selection_focuses_inspectors(world: &mut BddWorld) -> Res
 // ── Scenario 16: Drag-and-drop reordering & cross-section rejection ─────────────────────────────
 
 fn given_project_with_multiple_reorderable_sections(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_project_with_multiple_reorderable_sections")?;
     let suffix = world.rng.u32_range("drag_suffix", 100, 999);
     let mut project = ProjectDocument::new(format!("Drag Reorder Job {suffix}"));
 
@@ -987,6 +989,7 @@ fn then_verify_drag_reordering_and_cross_section_rejection(
 // ── Scenario 17: Undo/Redo document history ─────────────────────────────────────────────────────
 
 fn given_project_with_undo_history(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_project_with_undo_history")?;
     let suffix = world.rng.u32_range("undo_job_suffix", 100, 999);
     let project = ProjectDocument::new(format!("Undo History Job {suffix}"));
     world.project = Some(project);
@@ -1130,6 +1133,7 @@ fn then_verify_undo_redo_and_branch_clear(world: &mut BddWorld) -> Result<(), St
 // ── Scenario 18: Formula expression input & unit conversion ─────────────────────────────────────
 
 fn given_expression_input_with_scoped_vars(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_expression_input_with_scoped_vars")?;
     let tool_d_mm = world.rng.f64_step("expr_tool_d_mm", 3.0, 12.0, 1.0);
     let stock_z_mm = world.rng.f64_step("expr_stock_z_mm", 10.0, 30.0, 2.0);
     let inch_num = *world
@@ -1367,6 +1371,7 @@ fn then_verify_expression_eval_and_error_safety(world: &mut BddWorld) -> Result<
 // ── Scenario 19: Machine switch tool swap ───────────────────────────────────────────────────────
 
 fn given_project_for_machine_switch_tool_swap(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_project_for_machine_switch_tool_swap")?;
     let builtins = builtin_machine_definitions();
     let generic_like: Vec<_> = builtins
         .iter()
@@ -1679,6 +1684,7 @@ fn then_verify_machine_switch_tool_swap(world: &mut BddWorld) -> Result<(), Step
 // ── Scenario 20: 3D Viewport picking for cutting & keep-out targets ─────────────────────────────
 
 fn given_open_cad_model_in_3d_viewport(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_open_cad_model_in_3d_viewport")?;
     let lx = world.rng.f64_step("pick_plate_x_mm", 72.0, 96.0, 4.0);
     let ly = world.rng.f64_step("pick_plate_y_mm", 56.0, 76.0, 4.0);
     let lz = world.rng.f64_step("pick_plate_z_mm", 12.0, 18.0, 2.0);

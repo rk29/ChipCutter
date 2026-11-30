@@ -40,8 +40,7 @@ use chip_machines::{
 use chip_math::{Aabb3, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit, ParamLength};
 use chip_project::{
     ProjectDocument, ProjectMachinabilityReport, SetupSimRequest, ToolpathCache,
-    analyze_project_machinability, generate_project_blocking, resolve_kinematics_for_key,
-    simulate_project_setup,
+    generate_project_blocking, resolve_kinematics_for_key, simulate_project_setup,
 };
 use chip_sim::{
     MachineKinematicsConfig, SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice,
@@ -1391,6 +1390,7 @@ fn when_run_rotary_stock_simulation_for_setup(world: &mut BddWorld) -> Result<()
 // ── Scenario R1: 2-linear-plus-rotary across X and Y axes ────────────────────────────────────────
 
 fn given_rotary_2linear_axes(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_rotary_2linear_axes")?;
     let stl = sample_rotary_shaft_stl_bytes();
     let doc = load_mesh_cad_document("rotary_shaft.stl", &stl, &MeshImportOptions::default())
         .map_err(|e| StepError::Execution(format!("load rotary shaft: {e}")))?;
@@ -1634,6 +1634,7 @@ fn then_rotary_2linear_axes_ok(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Scenario R2: Wrapped 2D rectangular pocket ───────────────────────────────────────────────────
 
 fn given_wrapped_2d_pocket(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_wrapped_2d_pocket")?;
     let wrap_r = world.rng.f64_step("wrap_radius_mm", 18.0, 23.0, 1.0);
     let pocket_w = world.rng.f64_step("pocket_axial_w_mm", 18.0, 26.0, 2.0);
     let pocket_h = world.rng.f64_step("pocket_arc_h_mm", 16.0, 22.0, 2.0);
@@ -1779,6 +1780,7 @@ fn then_wrapped_2d_pocket_ok(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Scenario R3: Indexed 3+1 across four shaft faces ─────────────────────────────────────────────
 
 fn given_indexed_four_flats(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_indexed_four_flats")?;
     let stl = sample_rotary_shaft_stl_bytes();
     let cad_doc = load_mesh_cad_document("rotary_shaft.stl", &stl, &MeshImportOptions::default())
         .map_err(|e| StepError::Execution(format!("load rotary shaft: {e}")))?;
@@ -1899,6 +1901,7 @@ fn then_indexed_four_flats_ok(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Scenario R4: Simultaneous 4th-axis off-centerline helical flutes ─────────────────────────────
 
 fn given_rotary_4axis_helical(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_rotary_4axis_helical")?;
     let stl = sample_helical_flute_shaft_stl_bytes();
     let doc = load_mesh_cad_document(
         "helical_flute_shaft.stl",
@@ -2175,6 +2178,7 @@ fn then_rotary_4axis_helical_ok(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Scenario R5: Simultaneous 4th-axis rejected on 2-linear-plus-rotary setup ────────────────────
 
 fn given_sim4ax_on_2linear_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_sim4ax_on_2linear_setup")?;
     let stl = sample_helical_flute_shaft_stl_bytes();
     let doc = load_mesh_cad_document(
         "helical_flute_shaft.stl",
@@ -2258,6 +2262,7 @@ fn then_rotary_reject_invalid_setup(world: &mut BddWorld) -> Result<(), StepErro
 // ── Scenario R6: Lowering outer radial top height on stepped rotary shaft ────────────────────────
 
 fn given_stepped_shaft_ceiling(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_stepped_shaft_ceiling")?;
     let stl = sample_rotary_shaft_stl_bytes();
     let doc = load_mesh_cad_document("rotary_shaft.stl", &stl, &MeshImportOptions::default())
         .map_err(|e| StepError::Execution(format!("load rotary shaft: {e}")))?;
@@ -2472,6 +2477,7 @@ fn then_stepped_ceiling_ok(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Scenario R7: Chuck keep-out guard on wrapped and indexed operations ──────────────────────────
 
 fn given_chuck_intruding_wrapped_and_indexed(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_chuck_intruding_wrapped_and_indexed")?;
     let stl = sample_rotary_shaft_stl_bytes();
     let doc = load_mesh_cad_document("rotary_shaft.stl", &stl, &MeshImportOptions::default())
         .map_err(|e| StepError::Execution(format!("load rotary shaft: {e}")))?;
@@ -2605,6 +2611,7 @@ fn then_chuck_intruding_rejected(world: &mut BddWorld) -> Result<(), StepError> 
 // ── Scenario R8: WrapCylinder > 360° overlap warning ─────────────────────────────────────────────
 
 fn given_wrap_over_360_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_wrap_over_360_setup")?;
     let stl = sample_rotary_shaft_stl_bytes();
     let cad_doc = load_mesh_cad_document("rotary_shaft.stl", &stl, &MeshImportOptions::default())
         .map_err(|e| StepError::Execution(format!("load rotary shaft: {e}")))?;
@@ -2690,6 +2697,7 @@ fn then_wrap_over_360_warns(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Scenario R9: Rotary finishing with cusp-height control quality oracle ────────────────────────
 
 fn given_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_rotary_cusp_finishing")?;
     let ball_6 = find_starter_ball(6.0)?;
     let cusp = world.rng.f64_step("cusp_height_mm", 0.014, 0.018, 0.002);
     let gouge_tol = world
@@ -2964,6 +2972,7 @@ fn then_rotary_cusp_finishing_ok(world: &mut BddWorld) -> Result<(), StepError> 
 // ── Scenario R10: Rotary stock simulation per-op metrology & monotonic tolerance sweep ───────────
 
 fn given_rotary_metrology_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_rotary_metrology_setup")?;
     let stl = sample_rotary_shaft_stl_bytes();
     let doc = load_mesh_cad_document("rotary_shaft.stl", &stl, &MeshImportOptions::default())
         .map_err(|e| StepError::Execution(format!("load rotary shaft: {e}")))?;
@@ -3097,6 +3106,7 @@ fn then_rotary_metrology_ok(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Scenario K1: Automatic rapid fixture avoidance off vs on ─────────────────────────────────────
 
 fn given_drill_holes_with_bridge_clamp(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_drill_holes_with_bridge_clamp")?;
     let lx = world.rng.f64_step("plate_x_mm", 90.0, 110.0, 5.0);
     let ly = world.rng.f64_step("plate_y_mm", 70.0, 90.0, 5.0);
     let lz = world.rng.f64_step("plate_z_mm", 14.0, 18.0, 2.0);
@@ -3348,6 +3358,7 @@ fn then_rapid_avoid_off_vs_on_ok(world: &mut BddWorld) -> Result<(), StepError> 
 // ── Scenario K2: Avoid All Setup Fixtures trims 2.5D & 3D while ignoring spoilboard ──────────────
 
 fn given_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_fixture_trimmed_25d_and_3d")?;
     let radial_clr = world
         .rng
         .f64_step("avoid_radial_clearance_mm", 0.8, 1.4, 0.2);
@@ -3636,6 +3647,7 @@ fn then_fixture_trimmed_25d_and_3d_ok(world: &mut BddWorld) -> Result<(), StepEr
 // ── Scenario K3: Multi-op sketch keep-out (Contour, VCarve, Drill, Deburr3D, Waterline3D) ────────
 
 fn given_multi_op_keepout_scenarios(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_multi_op_keepout_scenarios")?;
     let radial_clr = world.rng.f64_step("radial_clearance_mm", 1.0, 1.6, 0.2);
     let contour_depth = world.rng.f64_step("contour_depth_mm", 3.0, 5.0, 0.5);
     let vcarve_flat_depth = world.rng.f64_step("vcarve_flat_depth_mm", 1.8, 2.4, 0.2);
@@ -4047,6 +4059,7 @@ fn then_multi_op_keepout_ok(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Scenario K4: 100%-excluded cutting area returns EmptyToolpath ────────────────────────────────
 
 fn given_fully_blocked_keepout_op(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_fully_blocked_keepout_op")?;
     let dome_stl = sample_sculpted_dome_stl_bytes();
     let doc = load_mesh_cad_document(
         "sculpted_dome.stl",
@@ -4137,6 +4150,7 @@ fn then_fully_blocked_empty_toolpath(world: &mut BddWorld) -> Result<(), StepErr
 // ── Scenario K5: Rotary axial keep-out splits passes with safe radial retracts ───────────────────
 
 fn given_rotary_axial_keepout_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_rotary_axial_keepout_setup")?;
     let stl_bytes = build_rotary_lobe_stl_bytes(-30.0, 30.0, 12.0, 3.0);
     let cad_doc =
         load_mesh_cad_document("rotary_lobe.stl", &stl_bytes, &MeshImportOptions::default())
@@ -4287,6 +4301,7 @@ fn then_rotary_axial_keepout_ok(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Scenario K6: Indexed 3+1 fixture avoidance orientation awareness ─────────────────────────────
 
 fn given_indexed_fixture_avoid_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_indexed_fixture_avoid_setup")?;
     let box_bytes = box_stl_bytes(-20.0, -15.0, -15.0, 20.0, 15.0, 15.0);
     let cad_doc = load_mesh_cad_document(
         "indexed_block.stl",
@@ -4425,6 +4440,7 @@ fn zero_margin_setup(doc: &CadDocument) -> Result<(Setup, ResolvedSetup), StepEr
 }
 
 fn given_reach_corner_and_hole(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_reach_corner_and_hole")?;
     let fillet_r = world.rng.f64_step("fillet_radius_mm", 1.8, 2.4, 0.2);
     let pocket_depth = world.rng.f64_step("pocket_depth_mm", 8.0, 12.0, 1.0);
     let big_d = 2.0 * fillet_r + world.rng.f64_step("big_extra_d_mm", 1.5, 2.5, 0.5);
@@ -4612,6 +4628,7 @@ fn then_reach_corner_and_hole_ok(world: &mut BddWorld) -> Result<(), StepError> 
 // ── Scenario A2: Tool reach inspection for deep pocket LOC, stickout & relieved neck ─────────────
 
 fn given_reach_deep_pocket(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_reach_deep_pocket")?;
     let depth = world.rng.f64_step("deep_pocket_depth_mm", 16.0, 22.0, 2.0);
     let doc = synthetic_filleted_deep_pocket_doc(4.0, depth);
     let (setup, rs) = zero_margin_setup(&doc)?;
@@ -4798,39 +4815,41 @@ fn given_advisor_power_and_depth(world: &mut BddWorld) -> Result<(), StepError> 
 }
 
 fn when_run_advisor_power_and_depth(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
+    let mut st = world
         .rotary_keepout_mig
         .advisor_power_depth
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("advisor_power_depth".to_string()))?;
 
-    st.rep_face_bad = Some(analyze_project_machinability(
-        &st.facing_proj,
-        &st.air,
-        None,
-    ));
+    st.rep_face_bad = Some(
+        world
+            .driver
+            .analyze_machinability(&st.facing_proj, &st.air, None)?,
+    );
 
     st.facing_proj.setups[0].operations[0].passes.max_stepdown =
         ParamLength::from_mm(st.reduced_stepdown_mm);
     if let StrategyParams::Facing(p) = st.facing_proj.setups[0].operations[0].strategy_mut() {
         p.stepover = ParamLength::from_mm(st.reduced_stepover_mm);
     }
-    st.rep_face_ok = Some(analyze_project_machinability(
-        &st.facing_proj,
-        &st.air,
-        None,
-    ));
+    st.rep_face_ok = Some(
+        world
+            .driver
+            .analyze_machinability(&st.facing_proj, &st.air, None)?,
+    );
 
-    st.rep_z1 = Some(analyze_project_machinability(
-        &st.slotting_proj,
-        &st.z1,
-        None,
-    ));
-    st.rep_milo = Some(analyze_project_machinability(
-        &st.slotting_proj,
-        &st.milo,
-        None,
-    ));
+    st.rep_z1 = Some(
+        world
+            .driver
+            .analyze_machinability(&st.slotting_proj, &st.z1, None)?,
+    );
+    st.rep_milo = Some(
+        world
+            .driver
+            .analyze_machinability(&st.slotting_proj, &st.milo, None)?,
+    );
+    world.mark_driver_exercised();
+    world.rotary_keepout_mig.advisor_power_depth = Some(st);
     Ok(())
 }
 
@@ -4894,6 +4913,7 @@ fn then_advisor_power_and_depth_ok(world: &mut BddWorld) -> Result<(), StepError
 // ── Scenario A4: Deep helical bore hazards & applying all recommended fixes ──────────────────────
 
 fn given_advisor_deep_helical_bore(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_advisor_deep_helical_bore")?;
     let machine = builtin_carvera_air_machine();
     let t2 = machine
         .tools

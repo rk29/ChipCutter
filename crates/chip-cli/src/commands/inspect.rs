@@ -1,4 +1,6 @@
-use std::{path::PathBuf, process::ExitCode};
+use std::path::PathBuf;
+
+use crate::io::CliExitCode;
 
 use chip_cad::{
     CadKernel, CurveKind, MeshImportOptions, MeshUnitKind, MonstertruckKernel, SurfaceKind,
@@ -31,7 +33,7 @@ pub struct InspectArgs {
     pub join_tol: f64,
 }
 
-pub fn run_inspect(args: InspectArgs) -> Result<ExitCode, Box<dyn std::error::Error>> {
+pub fn run_inspect(args: InspectArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let InspectArgs {
         path,
         units,
@@ -96,17 +98,17 @@ pub fn run_inspect(args: InspectArgs) -> Result<ExitCode, Box<dyn std::error::Er
         }
     }
 
-    println!("=== ChipCutter STEP Inspection ===");
-    println!("Source:         {}", doc.source_name);
-    println!("STEP File Unit: {}", doc.detected_unit.label());
-    println!("Solid Bodies:   {}", doc.bodies.len());
-    println!(
+    crate::cli_println!("=== ChipCutter STEP Inspection ===");
+    crate::cli_println!("Source:         {}", doc.source_name);
+    crate::cli_println!("STEP File Unit: {}", doc.detected_unit.label());
+    crate::cli_println!("Solid Bodies:   {}", doc.bodies.len());
+    crate::cli_println!(
         "Bounding Box:   X={}  Y={}  Z={}",
         display_unit.format_length(size.x),
         display_unit.format_length(size.y),
         display_unit.format_length(size.z),
     );
-    println!(
+    crate::cli_println!(
         "Faces ({:>3}):    {} Planar, {} Cylindrical Hole Faces, {} External Cylinders, {} Cones, {} Freeform",
         doc.faces.len(),
         planes,
@@ -115,20 +117,20 @@ pub fn run_inspect(args: InspectArgs) -> Result<ExitCode, Box<dyn std::error::Er
         cones,
         other_faces
     );
-    println!("Loops:          {}", doc.loops.len());
-    println!(
+    crate::cli_println!("Loops:          {}", doc.loops.len());
+    crate::cli_println!(
         "Edges ({:>3}):    {} Lines, {} Circular Arcs, {} Other",
         doc.edges.len(),
         line_edges,
         arc_edges,
         other_edges
     );
-    println!(
+    crate::cli_println!(
         "Tessellation:   {} triangles, {} vertices",
         doc.render_mesh.indices.len() / 3,
         doc.render_mesh.vertices.len()
     );
-    Ok(ExitCode::SUCCESS)
+    Ok(CliExitCode::SUCCESS)
 }
 
 fn inspect_2d_vector(
@@ -137,7 +139,7 @@ fn inspect_2d_vector(
     display_unit: DisplayUnit,
     svg_dpi: f64,
     join_tol: f64,
-) -> Result<ExitCode, Box<dyn std::error::Error>> {
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let (sketch, fmt_label, scale_info, layers) = if ext == "dxf" {
         let rep = import_dxf_path(
             path,
@@ -184,41 +186,41 @@ fn inspect_2d_vector(
     }
     let island_count: usize = sketch.regions.iter().map(|r| r.islands_cw.len()).sum();
 
-    println!("=== ChipCutter 2D Vector Inspection ===");
-    println!("Source:         {} ({fmt_label})", path.display());
-    println!("Units / Scale:  {scale_info}");
-    println!(
+    crate::cli_println!("=== ChipCutter 2D Vector Inspection ===");
+    crate::cli_println!("Source:         {} ({fmt_label})", path.display());
+    crate::cli_println!("Units / Scale:  {scale_info}");
+    crate::cli_println!(
         "2D Bounds:      X={}  Y={}",
         display_unit.format_length(sz.x),
         display_unit.format_length(sz.y)
     );
     if !layers.is_empty() {
-        println!("Layers ({:>2}):    {}", layers.len(), layers.join(", "));
+        crate::cli_println!("Layers ({:>2}):    {}", layers.len(), layers.join(", "));
     }
-    println!(
+    crate::cli_println!(
         "Entities ({:>3}): {} Circles, {} Closed Loops, {} Open Chains ({line_seg_count} lines, {arc_seg_count} circular arcs)",
         sketch.entities.len(),
         sketch.circle_count(),
         sketch.closed_loop_count(),
         sketch.open_chain_count(),
     );
-    println!(
+    crate::cli_println!(
         "Regions ({:>3}):  {} Planar Regions ({} interior island(s))",
         sketch.regions.len(),
         sketch.regions.len(),
         island_count
     );
     for d in &sketch.diagnostics {
-        println!("  [DIAG] {}", d.message);
+        crate::cli_println!("  [DIAG] {}", d.message);
     }
-    Ok(ExitCode::SUCCESS)
+    Ok(CliExitCode::SUCCESS)
 }
 
 fn inspect_3d_mesh(
     path: &std::path::Path,
     display_unit: DisplayUnit,
     unit_override: Option<MeshUnitKind>,
-) -> Result<ExitCode, Box<dyn std::error::Error>> {
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let bytes = std::fs::read(path)?;
     let source_name = path
         .file_name()
@@ -238,29 +240,29 @@ fn inspect_3d_mesh(
         .detected_unit
         .map_or("None (unitless)", MeshUnitKind::label);
 
-    println!("=== ChipCutter 3D Mesh Inspection ===");
-    println!(
+    crate::cli_println!("=== ChipCutter 3D Mesh Inspection ===");
+    crate::cli_println!(
         "Source:         {} ({})",
         path.display(),
         mesh.format.label()
     );
-    println!("Mesh Name:      {}", mesh.name);
-    println!("Detected Unit:  {detected_str}");
-    println!("Applied Unit:   {}", mesh.applied_unit.label());
-    println!(
+    crate::cli_println!("Mesh Name:      {}", mesh.name);
+    crate::cli_println!("Detected Unit:  {detected_str}");
+    crate::cli_println!("Applied Unit:   {}", mesh.applied_unit.label());
+    crate::cli_println!(
         "Bounding Box:   X={}  Y={}  Z={}",
         display_unit.format_length(sz.x),
         display_unit.format_length(sz.y),
         display_unit.format_length(sz.z),
     );
-    println!(
+    crate::cli_println!(
         "Topology:       {} triangles ({} raw, {} degenerate removed), {} welded vertices",
         d.valid_triangle_count,
         d.raw_triangle_count,
         d.degenerate_triangles_removed,
         d.welded_vertex_count
     );
-    println!(
+    crate::cli_println!(
         "Manifold Check: {} (open boundary edges: {}, non-manifold edges: {})",
         if d.is_watertight {
             "Watertight"
@@ -270,6 +272,6 @@ fn inspect_3d_mesh(
         d.open_boundary_edges,
         d.non_manifold_edges
     );
-    println!("Signed Volume:  {:.2} mm³", d.signed_volume_mm3);
-    Ok(ExitCode::SUCCESS)
+    crate::cli_println!("Signed Volume:  {:.2} mm³", d.signed_volume_mm3);
+    Ok(CliExitCode::SUCCESS)
 }

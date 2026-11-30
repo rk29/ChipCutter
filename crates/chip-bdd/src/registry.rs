@@ -7,7 +7,7 @@ use std::fmt;
 
 use thiserror::Error;
 
-use crate::world::BddWorld;
+use crate::{driver::DriverKind, world::BddWorld};
 
 /// Fundamental Gherkin step kind (`And`/`But` inherit the preceding kind at parse time).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -115,6 +115,9 @@ pub enum StepError {
 
     #[error("assertion failed: {0}")]
     Assertion(String),
+
+    #[error("action `{action}` is not yet supported by driver `{driver}`")]
+    UnsupportedByDriver { driver: DriverKind, action: String },
 }
 
 /// Pure synchronous BDD step handler function pointer.

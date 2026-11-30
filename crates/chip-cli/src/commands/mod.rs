@@ -44,6 +44,7 @@ pub struct SetupSimReportJson {
     pub rapid_time_sec: f64,
     pub tool_change_time_sec: f64,
     pub initial_stock_volume_mm3: f64,
+    pub starting_stock_volume_mm3: f64,
     pub remaining_stock_volume_mm3: f64,
     pub removed_volume_mm3: f64,
     pub critical_error_count: usize,
@@ -72,6 +73,8 @@ pub struct BuildFileSummaryJson {
     pub tool_numbers: Vec<u32>,
     pub operation_names: Vec<String>,
     pub est_time_sec: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]

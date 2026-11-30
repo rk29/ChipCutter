@@ -12,7 +12,6 @@ use chip_cam::{
     StrategyParams, WcsOriginMode, WorkOffsetSlot,
 };
 use chip_cl::ClEvent;
-use chip_cli::commands::validate_sim_build::{BuildArgs, run_build};
 use chip_machines::{
     MachineDefinition, MachineStorageError, builtin_machine_definitions, clone_machine_definition,
     delete_user_machine_in, load_available_machines_in, save_user_machine_in,
@@ -24,9 +23,8 @@ use chip_post::{
     load_available_post_profiles_in, resolve_post_profile, save_user_post_profile_in,
 };
 use chip_project::{
-    DiagnosticSeverity, ModelEntry, ProjectDocument, ProjectValidationReport, SetupPostRequest,
-    TempExtractGuard, compute_sha256_hex, create_private_temp_extract_dir,
-    generate_project_blocking, post_process_project_setup, validate_project_with_machine,
+    DiagnosticSeverity, ModelEntry, ProjectDocument, ProjectValidationReport, TempExtractGuard,
+    compute_sha256_hex, create_private_temp_extract_dir, generate_project_blocking,
 };
 use chip_tools::{
     CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
@@ -34,6 +32,7 @@ use chip_tools::{
 };
 
 use crate::{
+    driver::DriverPostRequest,
     registry::{StepError, StepRegistry},
     steps::cad::build_parametric_plate_step,
     world::BddWorld,
@@ -276,6 +275,7 @@ fn given_project_targeting_split_by_tool_post(world: &mut BddWorld) -> Result<()
 
     world.project = Some(project);
     world.cad_doc = Some(doc);
+    world.set_primary_model_bytes("bdd_split_part.step", step.into_bytes());
     world.cad_revision = 1;
     world.active_setup_idx = 0;
     Ok(())
@@ -558,6 +558,7 @@ fn given_setup_with_generated_peck_drilling(world: &mut BddWorld) -> Result<(), 
 
     world.project = Some(project);
     world.cad_doc = Some(doc);
+    world.set_primary_model_bytes("bdd_drill_plate.step", step.into_bytes());
     world.active_setup_idx = 0;
     world.post_ext.expected_drill_holes_wcs_mm = expected_holes;
     Ok(())
@@ -572,6 +573,10 @@ fn when_post_drilling_native_and_expanded_inch(world: &mut BddWorld) -> Result<(
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
     let base = resolve_post_profile("linuxcnc", None)
         .map_err(|e| StepError::Execution(format!("resolve linuxcnc post: {e}")))?;
@@ -588,29 +593,34 @@ fn when_post_drilling_native_and_expanded_inch(world: &mut BddWorld) -> Result<(
     expanded_inch.coord_decimals = 4;
     expanded_inch.expand_drill_cycles = true;
 
-    let native_files = post_process_project_setup(&SetupPostRequest {
-        project,
-        setup_idx: world.active_setup_idx,
-        cad_doc,
-        cad_revision: world.cad_revision,
-        cache: &world.toolpath_cache,
-        post_profile: &native_inch,
-        project_label: &project.project_name,
-        program_stem: "bdd_drill_native_in",
-    })
-    .map_err(|e| StepError::Execution(format!("native inch drill post failed: {e}")))?;
+    let native_files = world
+        .driver
+        .post_project_setup(DriverPostRequest {
+            project,
+            setup_idx: world.active_setup_idx,
+            cad_doc,
+            cad_revision: world.cad_revision,
+            cache: &world.toolpath_cache,
+            model_bytes: model_ref,
+            post_profile: &native_inch,
+            program_stem: "bdd_drill_native_in",
+        })?
+        .map_err(|e| StepError::Execution(format!("native inch drill post failed: {e}")))?;
 
-    let expanded_files = post_process_project_setup(&SetupPostRequest {
-        project,
-        setup_idx: world.active_setup_idx,
-        cad_doc,
-        cad_revision: world.cad_revision,
-        cache: &world.toolpath_cache,
-        post_profile: &expanded_inch,
-        project_label: &project.project_name,
-        program_stem: "bdd_drill_expanded_in",
-    })
-    .map_err(|e| StepError::Execution(format!("expanded inch drill post failed: {e}")))?;
+    let expanded_files = world
+        .driver
+        .post_project_setup(DriverPostRequest {
+            project,
+            setup_idx: world.active_setup_idx,
+            cad_doc,
+            cad_revision: world.cad_revision,
+            cache: &world.toolpath_cache,
+            model_bytes: model_ref,
+            post_profile: &expanded_inch,
+            program_stem: "bdd_drill_expanded_in",
+        })?
+        .map_err(|e| StepError::Execution(format!("expanded inch drill post failed: {e}")))?;
+    world.mark_driver_exercised();
 
     world.post_ext.drill_native_inch_files = native_files;
     world.post_ext.drill_expanded_inch_files = expanded_files;
@@ -866,6 +876,7 @@ fn given_rotary_4axis_setup_with_simultaneous_op(world: &mut BddWorld) -> Result
 
     world.project = Some(project);
     world.cad_doc = Some(doc);
+    world.set_primary_model_bytes("bdd_rotary_part.step", step.into_bytes());
     world.active_setup_idx = 0;
     Ok(())
 }
@@ -891,6 +902,10 @@ fn when_post_rotary_4axis_and_wrap(world: &mut BddWorld) -> Result<(), StepError
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
     let sim_prof = resolve_post_profile(sim_post_id, None)
         .map_err(|e| StepError::Execution(format!("resolve '{sim_post_id}': {e}")))?;
@@ -900,29 +915,34 @@ fn when_post_rotary_4axis_and_wrap(world: &mut BddWorld) -> Result<(), StepError
         .map_err(|e| StepError::Execution(format!("clone rotary wrap post: {e}")))?;
     wrap_prof.rotary.swap_linear_axis = Some(swap_target);
 
-    let sim_files = post_process_project_setup(&SetupPostRequest {
-        project,
-        setup_idx: world.active_setup_idx,
-        cad_doc,
-        cad_revision: world.cad_revision,
-        cache: &world.toolpath_cache,
-        post_profile: &sim_prof,
-        project_label: &project.project_name,
-        program_stem: "bdd_rotary_4axis",
-    })
-    .map_err(|e| StepError::Execution(format!("4-axis G93 post failed: {e}")))?;
+    let sim_files = world
+        .driver
+        .post_project_setup(DriverPostRequest {
+            project,
+            setup_idx: world.active_setup_idx,
+            cad_doc,
+            cad_revision: world.cad_revision,
+            cache: &world.toolpath_cache,
+            model_bytes: model_ref,
+            post_profile: &sim_prof,
+            program_stem: "bdd_rotary_4axis",
+        })?
+        .map_err(|e| StepError::Execution(format!("4-axis G93 post failed: {e}")))?;
 
-    let wrap_files = post_process_project_setup(&SetupPostRequest {
-        project,
-        setup_idx: world.active_setup_idx,
-        cad_doc,
-        cad_revision: world.cad_revision,
-        cache: &world.toolpath_cache,
-        post_profile: &wrap_prof,
-        project_label: &project.project_name,
-        program_stem: "bdd_rotary_wrap",
-    })
-    .map_err(|e| StepError::Execution(format!("rotary-wrap post failed: {e}")))?;
+    let wrap_files = world
+        .driver
+        .post_project_setup(DriverPostRequest {
+            project,
+            setup_idx: world.active_setup_idx,
+            cad_doc,
+            cad_revision: world.cad_revision,
+            cache: &world.toolpath_cache,
+            model_bytes: model_ref,
+            post_profile: &wrap_prof,
+            program_stem: "bdd_rotary_wrap",
+        })?
+        .map_err(|e| StepError::Execution(format!("rotary-wrap post failed: {e}")))?;
+    world.mark_driver_exercised();
 
     world.post_ext.rotary_4axis_files = sim_files;
     world.post_ext.rotary_wrap_files = wrap_files;
@@ -1058,6 +1078,7 @@ fn then_verify_rotary_4axis_and_wrap(world: &mut BddWorld) -> Result<(), StepErr
 // ── Scenario 4: Built-in post-processor guards & custom cloning ─────────────────────────────────
 
 fn given_builtin_readonly_post_profile(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_builtin_readonly_post_profile")?;
     let builtins = builtin_post_profiles();
     let picked = world
         .rng
@@ -1249,6 +1270,7 @@ fn given_empty_setup_and_unsafe_control_char_post(world: &mut BddWorld) -> Resul
 
     world.project = Some(project);
     world.cad_doc = Some(doc);
+    world.set_primary_model_bytes("bdd_unsafe_part.step", step.into_bytes());
     world.post_ext.unsafe_ctrl_profile = Some(bad_profile);
     Ok(())
 }
@@ -1262,6 +1284,10 @@ fn when_attempt_post_unsafe_setups(world: &mut BddWorld) -> Result<(), StepError
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
     let bad_profile = world
         .post_ext
         .unsafe_ctrl_profile
@@ -1270,29 +1296,34 @@ fn when_attempt_post_unsafe_setups(world: &mut BddWorld) -> Result<(), StepError
     let good_profile = resolve_post_profile("grbl", None)
         .map_err(|e| StepError::Execution(format!("resolve grbl: {e}")))?;
 
-    world.post_ext.empty_setup_post_err = post_process_project_setup(&SetupPostRequest {
-        project,
-        setup_idx: 0,
-        cad_doc,
-        cad_revision: world.cad_revision,
-        cache: &world.toolpath_cache,
-        post_profile: &good_profile,
-        project_label: &project.project_name,
-        program_stem: "empty_job",
-    })
-    .err();
+    world.post_ext.empty_setup_post_err = world
+        .driver
+        .post_project_setup(DriverPostRequest {
+            project,
+            setup_idx: 0,
+            cad_doc,
+            cad_revision: world.cad_revision,
+            cache: &world.toolpath_cache,
+            model_bytes: model_ref,
+            post_profile: &good_profile,
+            program_stem: "empty_job",
+        })?
+        .err();
 
-    world.post_ext.ctrl_char_post_err = post_process_project_setup(&SetupPostRequest {
-        project,
-        setup_idx: 1,
-        cad_doc,
-        cad_revision: world.cad_revision,
-        cache: &world.toolpath_cache,
-        post_profile: bad_profile,
-        project_label: &project.project_name,
-        program_stem: "ctrl_inject_job",
-    })
-    .err();
+    world.post_ext.ctrl_char_post_err = world
+        .driver
+        .post_project_setup(DriverPostRequest {
+            project,
+            setup_idx: 1,
+            cad_doc,
+            cad_revision: world.cad_revision,
+            cache: &world.toolpath_cache,
+            model_bytes: model_ref,
+            post_profile: bad_profile,
+            program_stem: "ctrl_inject_job",
+        })?
+        .err();
+    world.mark_driver_exercised();
     Ok(())
 }
 
@@ -1416,16 +1447,18 @@ fn when_run_cli_build_for_project(world: &mut BddWorld) -> Result<(), StepError>
         .clone()
         .ok_or_else(|| StepError::MissingState("cli_output_dir".to_string()))?;
 
-    let exit = run_build(BuildArgs {
-        project: proj_path,
-        output_dir: out_dir,
-        setup_filter: None,
-        post_override: None,
-        allow_warnings: false,
-    })
-    .map_err(|e| StepError::Execution(format!("run_build returned unexpected Err: {e}")))?;
-
-    world.post_ext.cli_build_exit = Some(exit);
+    let res = world.driver.run_cli_build_on_disk(&proj_path, &out_dir)?;
+    world.mark_driver_exercised();
+    if !res.success()
+        && !res.stderr.contains("Build ABORTED")
+        && !res.stderr.contains("Target Model Gouge")
+    {
+        return Err(StepError::Assertion(format!(
+            "CLI build aborted without expected target-gouge diagnostic on stderr:\n{}",
+            res.stderr
+        )));
+    }
+    world.post_ext.cli_build_exit = Some(ExitCode::from(res.exit_code));
     Ok(())
 }
 
@@ -1472,6 +1505,7 @@ fn then_verify_cli_build_blocked_no_gcode(world: &mut BddWorld) -> Result<(), St
 // ── Scenario 7: Built-in machine profile guards & cloning ───────────────────────────────────────
 
 fn given_builtin_readonly_machine_profile(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_builtin_readonly_machine_profile")?;
     let builtins = builtin_machine_definitions();
     let picked = world
         .rng
@@ -1647,7 +1681,10 @@ fn when_validate_project_against_target_machine(world: &mut BddWorld) -> Result<
         .as_ref()
         .ok_or_else(|| StepError::MissingState("travel_target_machine".to_string()))?;
 
-    let report = validate_project_with_machine(project, None, cad_doc, Some(machine));
+    let report = world
+        .driver
+        .validate_project(project, None, cad_doc, None, Some(machine))?;
+    world.mark_driver_exercised();
     world.post_ext.travel_validation_report = Some(report);
     Ok(())
 }

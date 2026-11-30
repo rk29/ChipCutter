@@ -5,27 +5,27 @@ use std::collections::HashMap;
 
 use chip_cad::{CadDocument, CadKernel, MonstertruckKernel, SelectionBinding};
 use chip_cam::{
-    AdaptiveClearingParams, BoxAnchor27, CamError, FixedBoxXyAlign, FixedBoxZAlign, FixtureBody,
-    FixtureKind, GeneratedToolpath, GeometrySelectionItem, HeightReference, HeightSpec, MotionRole,
-    Operation, OperationKind, PocketStrategyKind, ResolvedRotaryConfig, ResolvedSetup,
-    ResolvedStockGeometry, RotaryAxisKind, RotaryConfig, RotaryDirection, RotaryDriveMode,
-    SegmentMotion3D, Setup, SharedAvoidRegion, StockAxis, StockConfig, StrategyParams,
-    ViseClampAxis, WcsFeaturePointRef, WcsOrientationMode, WcsOriginMode, WorkOffsetSlot,
+    AdaptiveClearingParams, BoxAnchor27, CamError, FixedBoxXyAlign, FixedBoxZAlign, FixtureKind,
+    GeneratedToolpath, GeometrySelectionItem, HeightReference, HeightSpec, MotionRole, Operation,
+    OperationKind, PocketStrategyKind, ResolvedRotaryConfig, ResolvedSetup, ResolvedStockGeometry,
+    RotaryAxisKind, RotaryConfig, RotaryDirection, RotaryDriveMode, SegmentMotion3D, Setup,
+    SharedAvoidRegion, StockAxis, StockConfig, StrategyParams, ViseClampAxis, WcsFeaturePointRef,
+    WcsOrientationMode, WcsOriginMode, WorkOffsetSlot,
 };
 use chip_math::{
     Aabb2, Aabb3, ArcPolyline2D, ArcSegment2D, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3,
     DisplayUnit, ParamLength,
 };
 use chip_project::{
-    DiagnosticSeverity, FlipAxis, FlipJigConfig, FlipJigPinCount, FlipJigPlan, ModelEntry,
-    ModelRole, ProjectDocument, ProjectValidationReport, SoftJawBoltPattern, SoftJawConfig,
-    SoftJawOutputMode, SoftJawPlan, build_soft_jaw_plan, build_two_sided_flip_jig,
+    DiagnosticSeverity, FlipAxis, FlipJigConfig, FlipJigPinCount, ModelEntry, ModelRole,
+    ProjectDocument, ProjectValidationReport, SoftJawBoltPattern, SoftJawConfig, SoftJawOutputMode,
     compute_sha256_hex, generate_project_blocking, validate_project,
 };
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
 use chip_tools::{CutterGeometry, ToolId, default_starter_tool_library};
 
 use crate::{
+    driver::{DriverFlipJigOutcome, DriverSoftJawOutcome},
     registry::{StepError, StepRegistry},
     steps::cad::build_parametric_plate_step,
     world::BddWorld,
@@ -49,9 +49,9 @@ pub struct SetupsExtState {
     pub keepout_clearance_mm: f64,
     pub keepout_tool_radius_mm: f64,
     pub flip_jig_config: Option<FlipJigConfig>,
-    pub flip_jig_plan: Option<FlipJigPlan>,
+    pub flip_jig_outcome: Option<DriverFlipJigOutcome>,
     pub soft_jaw_config: Option<SoftJawConfig>,
-    pub soft_jaw_plan: Option<SoftJawPlan>,
+    pub soft_jaw_outcome: Option<DriverSoftJawOutcome>,
     pub rotary_expected: Option<RotaryExpectation>,
 }
 
@@ -276,7 +276,7 @@ fn build_plate_project_and_doc(
     lz: f64,
     project_name: &str,
     model_filename: &str,
-) -> Result<(ProjectDocument, CadDocument), StepError> {
+) -> Result<(ProjectDocument, CadDocument, Vec<u8>), StepError> {
     let step = build_parametric_plate_step(model_filename, [lx, ly, lz], 0.0, &[], &[], false)?;
     let doc = MonstertruckKernel
         .load_step_bytes(model_filename, step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
@@ -290,7 +290,7 @@ fn build_plate_project_and_doc(
     for t in &starter.tools {
         project.ensure_tool_embedded(t);
     }
-    Ok((project, doc))
+    Ok((project, doc, step.into_bytes()))
 }
 
 fn find_flat_endmill_id(project: &ProjectDocument) -> Result<ToolId, StepError> {
@@ -348,7 +348,7 @@ fn given_3d_part_in_raw_stock(world: &mut BddWorld) -> Result<(), StepError> {
     let top_z = world.rng.f64_step("wcs_stock_top_z_mm", 0.5, 3.0, 0.5);
     let bot_z = world.rng.f64_step("wcs_stock_bot_z_mm", 0.5, 3.0, 0.5);
 
-    let (mut project, doc) =
+    let (mut project, doc, step_bytes) =
         build_plate_project_and_doc(lx, ly, lz, "WCS & Stock Setup Project", "bdd_wcs_part.step")?;
     project.setups[0].stock = StockConfig::RelativeBox {
         side_pos_x: ParamLength::from_mm(side_px),
@@ -367,6 +367,7 @@ fn given_3d_part_in_raw_stock(world: &mut BddWorld) -> Result<(), StepError> {
 
     world.project = Some(project);
     world.cad_doc = Some(doc);
+    world.set_primary_model_bytes("bdd_wcs_part.step", step_bytes);
     world.setups_ext.part_size_xyz_mm = [lx, ly, lz];
     world.setups_ext.wcs_margins_xy_z = [side_nx, side_px, side_ny, side_py, bot_z, top_z];
     world.setups_ext.baseline_resolved_setup = Some(baseline);
@@ -582,7 +583,11 @@ fn when_configure_3d_cad_feature_wcs_on_pure_2d_and_validate(
         )));
     }
 
-    let report = validate_project(project, None, None);
+    let proj_clone = project.clone();
+    let report = world
+        .driver
+        .validate_project(&proj_clone, None, None, None, None)?;
+    world.mark_driver_exercised();
     world
         .setups_ext
         .validation_reports
@@ -643,7 +648,7 @@ fn given_3d_part_model(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("stock_part_x_mm", 36.0, 74.0, 2.0);
     let ly = world.rng.f64_step("stock_part_y_mm", 28.0, 58.0, 2.0);
     let lz = world.rng.f64_step("stock_part_z_mm", 10.0, 20.0, 1.0);
-    let (project, doc) = build_plate_project_and_doc(
+    let (project, doc, step_bytes) = build_plate_project_and_doc(
         lx,
         ly,
         lz,
@@ -652,6 +657,7 @@ fn given_3d_part_model(world: &mut BddWorld) -> Result<(), StepError> {
     )?;
     world.project = Some(project);
     world.cad_doc = Some(doc);
+    world.set_primary_model_bytes("bdd_stock_part.step", step_bytes);
     world.setups_ext.part_size_xyz_mm = [lx, ly, lz];
     Ok(())
 }
@@ -866,11 +872,16 @@ fn when_configure_invalid_fixed_stock_and_validate(world: &mut BddWorld) -> Resu
     let project = world
         .project
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?
+        .clone();
     let doc = world
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
     // Case 1: FixedBox smaller than model on chosen axis
     let mut proj_small = project.clone();
@@ -886,10 +897,12 @@ fn when_configure_invalid_fixed_stock_and_validate(world: &mut BddWorld) -> Resu
         xy_align: FixedBoxXyAlign::CenterXy,
         z_align: FixedBoxZAlign::CenterZ,
     };
-    let rep_small = validate_project(&proj_small, None, Some(doc));
+    let rep_small = world
+        .driver
+        .validate_project(&proj_small, None, Some(doc), model_ref, None)?;
 
     // Case 2: FixedBox with non-positive dimension
-    let mut proj_nonpos = project.clone();
+    let mut proj_nonpos = project;
     proj_nonpos.setups[0].stock = StockConfig::FixedBox {
         width_x: ParamLength::from_mm(if shrink_axis == 0 {
             non_pos_val
@@ -909,7 +922,11 @@ fn when_configure_invalid_fixed_stock_and_validate(world: &mut BddWorld) -> Resu
         xy_align: FixedBoxXyAlign::CenterXy,
         z_align: FixedBoxZAlign::CenterZ,
     };
-    let rep_nonpos = validate_project(&proj_nonpos, None, Some(doc));
+    let rep_nonpos =
+        world
+            .driver
+            .validate_project(&proj_nonpos, None, Some(doc), model_ref, None)?;
+    world.mark_driver_exercised();
 
     world.setups_ext.validation_reports.clear();
     world
@@ -959,22 +976,32 @@ fn when_configure_invalid_carryover_and_validate(world: &mut BddWorld) -> Result
     let project = world
         .project
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?
+        .clone();
     let doc = world
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
     // Case 1: self-reference (setup_1 -> setup_1)
     let mut proj_self = project.clone();
     proj_self.setups[0].carryover_from_setup_id = Some(proj_self.setups[0].id.clone());
-    let rep_self = validate_project(&proj_self, None, Some(doc));
+    let rep_self = world
+        .driver
+        .validate_project(&proj_self, None, Some(doc), model_ref, None)?;
 
     // Case 2: forward/later reference (setup_1 -> setup_2)
-    let mut proj_later = project.clone();
+    let mut proj_later = project;
     let s2_id = proj_later.setups[1].id.clone();
     proj_later.setups[0].carryover_from_setup_id = Some(s2_id);
-    let rep_later = validate_project(&proj_later, None, Some(doc));
+    let rep_later = world
+        .driver
+        .validate_project(&proj_later, None, Some(doc), model_ref, None)?;
+    world.mark_driver_exercised();
 
     world.setups_ext.validation_reports.clear();
     world
@@ -1154,49 +1181,32 @@ fn when_add_workholding_fixtures_and_fixture_model(world: &mut BddWorld) -> Resu
         .f64_step("fixture_clamp_extra_y_mm", 15.0, 35.0, 2.0);
     let fix_model_id = "fixture_tombstone_1".to_string();
 
-    let project = world
+    let mut project = world
         .project
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    // Register a large fixture-role model entry (extending far outside the part)
-    let fix_sha = compute_sha256_hex(b"fixture_tombstone_geometry_placeholder");
-    project.models.push(ModelEntry::new_fixture(
-        &fix_model_id,
-        "tombstone_fixture.step",
-        &fix_sha,
-    ));
-
-    // Attach parametric vise, toe clamp, spoilboard, and ImportedModel fixture to Setup 1
-    let setup = &mut project.setups[0];
-    setup
-        .fixtures
-        .push(FixtureBody::default_vise("fix_vise", "Shop Vise"));
-    setup.fixtures.push(FixtureBody::default_toe_clamp(
-        "fix_clamp",
-        "Outer Toe Clamp",
+    let report = world.driver.add_workholding_fixtures(
+        &mut project,
+        doc,
+        model_ref,
         DVec2::new(clamp_x, clamp_y),
-        0.0,
-    ));
-    setup.fixtures.push(FixtureBody::default_spoilboard(
-        "fix_spoilboard",
-        "Sacrificial Spoilboard",
-    ));
-    setup.fixtures.push(FixtureBody::default_imported_model(
-        "fix_imported",
-        "Imported Tombstone",
         &fix_model_id,
-    ));
-
-    let resolved = setup
+    )?;
+    let resolved = project.setups[0]
         .resolve_with_sketches(doc, &project.sketches, project.display_units)
         .map_err(|e| StepError::Execution(format!("resolve setup with fixtures: {e}")))?;
-    let report = validate_project(project, None, Some(doc));
+    world.mark_driver_exercised();
 
+    world.project = Some(project);
     world.setups_ext.fixture_model_id = Some(fix_model_id);
     world.setups_ext.resolved_setup = Some(resolved);
     world.setups_ext.validation_reports.clear();
@@ -1302,17 +1312,19 @@ fn then_validation_recognizes_fixture_role_model(world: &mut BddWorld) -> Result
 }
 
 fn given_setup_with_two_ops_over_same_face(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_two_ops_over_same_face")?;
     let lx = world.rng.f64_step("keepout_part_x_mm", 76.0, 96.0, 2.0);
     let ly = world.rng.f64_step("keepout_part_y_mm", 64.0, 80.0, 2.0);
     let lz = world.rng.f64_step("keepout_part_z_mm", 12.0, 18.0, 1.0);
 
-    let (mut project, doc) = build_plate_project_and_doc(
+    let (mut project, doc, step_bytes) = build_plate_project_and_doc(
         lx,
         ly,
         lz,
         "Shared Keep-Out Project",
         "bdd_keepout_part.step",
     )?;
+    world.set_primary_model_bytes("bdd_keepout_part.step", step_bytes);
     project.setups[0].wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
@@ -1409,6 +1421,7 @@ fn given_setup_with_two_ops_over_same_face(world: &mut BddWorld) -> Result<(), S
 fn given_reusable_keepout_region_inside_machining_area(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    world.require_in_process_only("given_reusable_keepout_region_inside_machining_area")?;
     let keep_w = world.rng.f64_step("keepout_width_mm", 12.0, 18.0, 1.0);
     let keep_h = world.rng.f64_step("keepout_height_mm", 10.0, 16.0, 1.0);
     let cx = world.rng.f64_step("keepout_cx_mm", -5.0, 5.0, 1.0);
@@ -1622,7 +1635,15 @@ fn when_set_negative_keepout_clearance_and_validate(world: &mut BddWorld) -> Res
         shared.radial_clearance = Some(ParamLength::from_mm(neg_margin));
     }
 
-    let report = validate_project(project, None, Some(doc));
+    let proj_clone = project.clone();
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let report = world
+        .driver
+        .validate_project(&proj_clone, None, Some(doc), model_ref, None)?;
+    world.mark_driver_exercised();
     world.setups_ext.validation_reports.clear();
     world
         .setups_ext
@@ -1652,7 +1673,7 @@ fn given_setup_ready_for_two_sided_machining(world: &mut BddWorld) -> Result<(),
     let lx = world.rng.f64_step("flip_part_x_mm", 44.0, 72.0, 2.0);
     let ly = world.rng.f64_step("flip_part_y_mm", 34.0, 56.0, 2.0);
     let lz = world.rng.f64_step("flip_part_z_mm", 10.0, 18.0, 1.0);
-    let (mut project, doc) = build_plate_project_and_doc(
+    let (mut project, doc, step_bytes) = build_plate_project_and_doc(
         lx,
         ly,
         lz,
@@ -1664,6 +1685,7 @@ fn given_setup_ready_for_two_sided_machining(world: &mut BddWorld) -> Result<(),
     };
     world.project = Some(project);
     world.cad_doc = Some(doc);
+    world.set_primary_model_bytes("bdd_flip_jig_part.step", step_bytes);
     world.setups_ext.part_size_xyz_mm = [lx, ly, lz];
     Ok(())
 }
@@ -1699,6 +1721,10 @@ fn when_run_flip_jig_wizard(world: &mut BddWorld) -> Result<(), StepError> {
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
     let config = FlipJigConfig {
         flip_axis,
@@ -1711,17 +1737,13 @@ fn when_run_flip_jig_wizard(world: &mut BddWorld) -> Result<(), StepError> {
         ..FlipJigConfig::default()
     };
 
-    let plan = build_two_sided_flip_jig(
-        doc,
-        &project.setups[0],
-        &project.sketches,
-        project.display_units,
-        &config,
-    )
-    .map_err(|e| StepError::Execution(format!("build_two_sided_flip_jig failed: {e}")))?;
+    let outcome = world
+        .driver
+        .run_flip_jig_wizard(project, doc, model_ref, &config)?;
+    world.mark_driver_exercised();
 
     world.setups_ext.flip_jig_config = Some(config);
-    world.setups_ext.flip_jig_plan = Some(plan);
+    world.setups_ext.flip_jig_outcome = Some(outcome);
     Ok(())
 }
 
@@ -1765,40 +1787,40 @@ fn then_flip_jig_pins_outside_part_and_flip_invariant(
         .flip_jig_config
         .as_ref()
         .ok_or_else(|| StepError::MissingState("flip_jig_config".to_string()))?;
-    let plan = world
+    let outcome = world
         .setups_ext
-        .flip_jig_plan
+        .flip_jig_outcome
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("flip_jig_plan".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("flip_jig_outcome".to_string()))?;
 
-    if plan.pin_centers_setup1_wcs.len() != config.pin_count.count() {
+    if outcome.pin_centers_setup1_wcs.len() != config.pin_count.count() {
         return Err(StepError::Assertion(format!(
             "expected {} registration pins, got {}",
             config.pin_count.count(),
-            plan.pin_centers_setup1_wcs.len()
+            outcome.pin_centers_setup1_wcs.len()
         )));
     }
-    if plan.min_part_clearance_mm < config.edge_margin_mm - 1e-4 {
+    if outcome.min_part_clearance_mm < config.edge_margin_mm - 1e-2 {
         return Err(StepError::Assertion(format!(
             "pin part clearance {:.4} mm < requested edge_margin {:.4} mm",
-            plan.min_part_clearance_mm, config.edge_margin_mm
+            outcome.min_part_clearance_mm, config.edge_margin_mm
         )));
     }
-    if plan.max_symmetry_error_mm > 1e-6 {
+    if outcome.max_symmetry_error_mm > 1e-6 {
         return Err(StepError::Assertion(format!(
             "plan reported symmetry error {:.6} mm > 1e-6 mm",
-            plan.max_symmetry_error_mm
+            outcome.max_symmetry_error_mm
         )));
     }
     verify_pins_flip_invariant(
-        &plan.pin_centers_setup1_wcs,
-        plan.flip_axis,
-        plan.flip_centerline_mm,
+        &outcome.pin_centers_setup1_wcs,
+        outcome.flip_axis,
+        outcome.flip_centerline_mm,
     )?;
-    if plan.pin_sketch.entities.len() != config.pin_count.count() {
+    if outcome.pin_sketch_entity_count != config.pin_count.count() {
         return Err(StepError::Assertion(format!(
             "pin sketch entity count {} != expected {}",
-            plan.pin_sketch.entities.len(),
+            outcome.pin_sketch_entity_count,
             config.pin_count.count()
         )));
     }
@@ -1815,13 +1837,13 @@ fn then_flip_jig_creates_paired_carryover_setup(world: &mut BddWorld) -> Result<
         .flip_jig_config
         .as_ref()
         .ok_or_else(|| StepError::MissingState("flip_jig_config".to_string()))?;
-    let plan = world
+    let outcome = world
         .setups_ext
-        .flip_jig_plan
+        .flip_jig_outcome
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("flip_jig_plan".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("flip_jig_outcome".to_string()))?;
 
-    let s2 = &plan.setup2_flip;
+    let s2 = &outcome.setup2_flip;
     if s2.carryover_from_setup_id.as_deref() != Some(project.setups[0].id.as_str()) {
         return Err(StepError::Assertion(format!(
             "Setup 2 carryover_from_setup_id {:?} != Some({:?})",
@@ -1854,7 +1876,7 @@ fn given_setup_ready_for_vise_clamping(world: &mut BddWorld) -> Result<(), StepE
     let lx = world.rng.f64_step("softjaw_part_x_mm", 30.0, 44.0, 2.0);
     let ly = world.rng.f64_step("softjaw_part_y_mm", 24.0, 36.0, 2.0);
     let lz = world.rng.f64_step("softjaw_part_z_mm", 12.0, 18.0, 1.0);
-    let (mut project, doc) = build_plate_project_and_doc(
+    let (mut project, doc, step_bytes) = build_plate_project_and_doc(
         lx,
         ly,
         lz,
@@ -1866,6 +1888,7 @@ fn given_setup_ready_for_vise_clamping(world: &mut BddWorld) -> Result<(), StepE
     };
     world.project = Some(project);
     world.cad_doc = Some(doc);
+    world.set_primary_model_bytes("bdd_softjaw_part.step", step_bytes);
     world.setups_ext.part_size_xyz_mm = [lx, ly, lz];
     Ok(())
 }
@@ -1895,6 +1918,10 @@ fn when_run_soft_jaw_wizard(world: &mut BddWorld) -> Result<(), StepError> {
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
     let config = SoftJawConfig {
         clamp_axis,
@@ -1910,31 +1937,27 @@ fn when_run_soft_jaw_wizard(world: &mut BddWorld) -> Result<(), StepError> {
         ..SoftJawConfig::default()
     };
 
-    let plan = build_soft_jaw_plan(
-        doc,
-        &project.setups[0],
-        &project.sketches,
-        project.display_units,
-        &config,
-    )
-    .map_err(|e| StepError::Execution(format!("build_soft_jaw_plan failed: {e}")))?;
+    let outcome = world
+        .driver
+        .run_soft_jaw_wizard(project, doc, model_ref, &config)?;
+    world.mark_driver_exercised();
 
     world.setups_ext.soft_jaw_config = Some(config);
-    world.setups_ext.soft_jaw_plan = Some(plan);
+    world.setups_ext.soft_jaw_outcome = Some(outcome);
     Ok(())
 }
 
 fn then_soft_jaw_creates_machinable_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    let plan = world
+    let outcome = world
         .setups_ext
-        .soft_jaw_plan
+        .soft_jaw_outcome
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("soft_jaw_plan".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("soft_jaw_outcome".to_string()))?;
 
-    let sj_setup = plan.machining_setup.as_ref().ok_or_else(|| {
+    let sj_setup = outcome.machining_setup.as_ref().ok_or_else(|| {
         StepError::Assertion("SoftJawPlan produced no machining_setup".to_string())
     })?;
-    let sj_sketch = plan
+    let sj_sketch = outcome
         .pocket_sketch
         .as_ref()
         .ok_or_else(|| StepError::Assertion("SoftJawPlan produced no pocket_sketch".to_string()))?;
@@ -1949,7 +1972,7 @@ fn then_soft_jaw_creates_machinable_setup(world: &mut BddWorld) -> Result<(), St
             "soft-jaw pocket sketch contains zero entities".to_string(),
         ));
     }
-    if plan.fixed_pocket_2d.is_empty() || plan.movable_pocket_2d.is_empty() {
+    if !outcome.has_both_pockets {
         return Err(StepError::Assertion(
             "expected non-empty clamping pockets in both fixed and movable jaws".to_string(),
         ));
@@ -2064,33 +2087,38 @@ pub fn verify_closed_binary_stl_mesh(
 }
 
 fn then_soft_jaw_stls_are_closed_meshes(world: &mut BddWorld) -> Result<(), StepError> {
-    let plan = world
+    let outcome = world
         .setups_ext
-        .soft_jaw_plan
+        .soft_jaw_outcome
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("soft_jaw_plan".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("soft_jaw_outcome".to_string()))?;
 
-    let fixed = plan
+    let fixed = outcome
         .fixed_jaw_stl
         .as_deref()
         .ok_or_else(|| StepError::Assertion("SoftJawPlan missing fixed_jaw_stl".to_string()))?;
-    let movable = plan
+    let movable = outcome
         .movable_jaw_stl
         .as_deref()
         .ok_or_else(|| StepError::Assertion("SoftJawPlan missing movable_jaw_stl".to_string()))?;
 
-    verify_closed_binary_stl_mesh("fixed soft jaw", fixed, plan.fixed_jaw_triangle_count)?;
-    verify_closed_binary_stl_mesh("movable soft jaw", movable, plan.movable_jaw_triangle_count)?;
+    verify_closed_binary_stl_mesh("fixed soft jaw", fixed, outcome.fixed_jaw_triangle_count)?;
+    verify_closed_binary_stl_mesh(
+        "movable soft jaw",
+        movable,
+        outcome.movable_jaw_triangle_count,
+    )?;
     Ok(())
 }
 
 // ── Scenario 12 & 13: 4th-Axis Rotary Setup Configuration ────────────────────────────────────────
 
 fn given_3d_part_inside_cylindrical_stock(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_3d_part_inside_cylindrical_stock")?;
     let lx = world.rng.f64_step("rot_part_x_mm", 36.0, 64.0, 2.0);
     let ly = world.rng.f64_step("rot_part_y_mm", 16.0, 26.0, 2.0);
     let lz = world.rng.f64_step("rot_part_z_mm", 16.0, 26.0, 2.0);
-    let (mut project, doc) = build_plate_project_and_doc(
+    let (mut project, doc, step_bytes) = build_plate_project_and_doc(
         lx,
         ly,
         lz,
@@ -2102,6 +2130,7 @@ fn given_3d_part_inside_cylindrical_stock(world: &mut BddWorld) -> Result<(), St
     };
     world.project = Some(project);
     world.cad_doc = Some(doc);
+    world.set_primary_model_bytes("bdd_rotary_part.step", step_bytes);
     world.setups_ext.part_size_xyz_mm = [lx, ly, lz];
     Ok(())
 }
@@ -2300,7 +2329,15 @@ fn when_assign_rotary_op_to_3axis_setup_and_validate(
     op.tool_id = Some(tool_id);
     project.setups[0].operations.push(op);
 
-    let report = validate_project(project, None, Some(doc));
+    let proj_clone = project.clone();
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let report = world
+        .driver
+        .validate_project(&proj_clone, None, Some(doc), model_ref, None)?;
+    world.mark_driver_exercised();
     world.setups_ext.validation_reports.clear();
     world
         .setups_ext

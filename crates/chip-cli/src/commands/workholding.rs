@@ -1,7 +1,6 @@
-use std::{
-    path::{Path, PathBuf},
-    process::ExitCode,
-};
+use std::path::{Path, PathBuf};
+
+use crate::io::CliExitCode;
 
 use chip_cam::{
     FixtureBody, FixtureKind, FixtureZRef, Setup, ViseClampAxis, ViseFixedSide, WorkOffsetSlot,
@@ -211,13 +210,13 @@ fn parse_z_ref(raw: &str) -> Result<FixtureZRef, String> {
 pub fn run_workholding_list(
     project: PathBuf,
     setup_filter: Option<String>,
-) -> Result<ExitCode, Box<dyn std::error::Error>> {
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let loaded = load_project_or_chipz(&project)?;
     let proj = &loaded.proj;
     let cad_doc = load_primary_cad_for_project(proj, loaded.dir.as_deref())?;
     let fixture_docs = proj.load_fixture_cad_documents(loaded.dir.as_deref());
 
-    println!("=== ChipCutter Workholding: {} ===", proj.project_name);
+    crate::cli_println!("=== ChipCutter Workholding: {} ===", proj.project_name);
     let mut matched_any = false;
 
     for (s_idx, setup) in proj.setups.iter().enumerate() {
@@ -235,7 +234,7 @@ pub fn run_workholding_list(
         let stock_aabb = resolved.stock.aabb_wcs();
         let eval_ctx = resolved.eval_context(proj.display_units);
 
-        println!(
+        crate::cli_println!(
             "\nSetup #{s_idx}: {} [{}] (auto_avoid_rapids = {}, {} fixture(s))",
             setup.name,
             setup.wcs_slot.short_code(),
@@ -243,7 +242,7 @@ pub fn run_workholding_list(
             setup.fixtures.len()
         );
         if setup.fixtures.is_empty() {
-            println!("  (no workholding fixtures configured)");
+            crate::cli_println!("  (no workholding fixtures configured)");
             continue;
         }
 
@@ -253,7 +252,7 @@ pub fn run_workholding_list(
             {
                 Ok(sol) => {
                     let b = sol.aabb_wcs;
-                    println!(
+                    crate::cli_println!(
                         "  [{status}] {} ({}) — {} | margin={:.2} mm, overcut={:.2} mm | {} tris | WCS AABB X:[{:.2}..{:.2}] Y:[{:.2}..{:.2}] Z:[{:.2}..{:.2}] mm",
                         fix.id,
                         fix.kind.short_badge(),
@@ -270,7 +269,7 @@ pub fn run_workholding_list(
                     );
                 }
                 Err(err) => {
-                    println!(
+                    crate::cli_println!(
                         "  [{status}] {} ({}) — {} | ERROR: {err}",
                         fix.id,
                         fix.kind.short_badge(),
@@ -288,10 +287,12 @@ pub fn run_workholding_list(
         )
         .into());
     }
-    Ok(ExitCode::SUCCESS)
+    Ok(CliExitCode::SUCCESS)
 }
 
-pub fn run_workholding_add_vise(args: AddViseArgs) -> Result<ExitCode, Box<dyn std::error::Error>> {
+pub fn run_workholding_add_vise(
+    args: AddViseArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let mut proj = ProjectDocument::load_from_path(&args.project)?;
     let s_idx = find_setup_index(&proj, args.setup.as_deref())?;
     let clamp_axis = parse_vise_axis(&args.axis)?;
@@ -322,13 +323,13 @@ pub fn run_workholding_add_vise(args: AddViseArgs) -> Result<ExitCode, Box<dyn s
     };
 
     validate_and_save_fixture(&mut proj, &args.project, args.output, s_idx, fixture)?;
-    println!("Added ViseJaws fixture '{id}' ({name}) to setup #{s_idx}.");
-    Ok(ExitCode::SUCCESS)
+    crate::cli_println!("Added ViseJaws fixture '{id}' ({name}) to setup #{s_idx}.");
+    Ok(CliExitCode::SUCCESS)
 }
 
 pub fn run_workholding_add_clamp(
     args: AddClampArgs,
-) -> Result<ExitCode, Box<dyn std::error::Error>> {
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let mut proj = ProjectDocument::load_from_path(&args.project)?;
     let s_idx = find_setup_index(&proj, args.setup.as_deref())?;
     let z_reference = parse_z_ref(&args.z_ref)?;
@@ -375,13 +376,13 @@ pub fn run_workholding_add_clamp(
     }
 
     validate_and_save_fixture(&mut proj, &args.project, args.output, s_idx, fixture)?;
-    println!("Added ToeClamp fixture '{id}' ({name}) to setup #{s_idx}.");
-    Ok(ExitCode::SUCCESS)
+    crate::cli_println!("Added ToeClamp fixture '{id}' ({name}) to setup #{s_idx}.");
+    Ok(CliExitCode::SUCCESS)
 }
 
 pub fn run_workholding_add_spoilboard(
     args: AddSpoilboardArgs,
-) -> Result<ExitCode, Box<dyn std::error::Error>> {
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let mut proj = ProjectDocument::load_from_path(&args.project)?;
     let s_idx = find_setup_index(&proj, args.setup.as_deref())?;
     let z_top_ref = parse_z_ref(&args.z_ref)?;
@@ -404,8 +405,8 @@ pub fn run_workholding_add_spoilboard(
     };
 
     validate_and_save_fixture(&mut proj, &args.project, args.output, s_idx, fixture)?;
-    println!("Added Spoilboard fixture '{id}' ({name}) to setup #{s_idx}.");
-    Ok(ExitCode::SUCCESS)
+    crate::cli_println!("Added Spoilboard fixture '{id}' ({name}) to setup #{s_idx}.");
+    Ok(CliExitCode::SUCCESS)
 }
 
 fn validate_and_save_fixture(
@@ -436,7 +437,7 @@ fn validate_and_save_fixture(
     )?;
     if let Some(last) = solids.last() {
         let b = last.aabb_wcs;
-        println!(
+        crate::cli_println!(
             "  Resolved {} tris | WCS AABB X:[{:.2}..{:.2}] Y:[{:.2}..{:.2}] Z:[{:.2}..{:.2}] mm",
             last.mesh_wcs.len(),
             b.min.x,
@@ -450,7 +451,7 @@ fn validate_and_save_fixture(
 
     let dest = output_path.unwrap_or_else(|| source_path.to_path_buf());
     proj.save_to_path(&dest)?;
-    println!("Saved updated project to {}", dest.display());
+    crate::cli_println!("Saved updated project to {}", dest.display());
     Ok(())
 }
 
@@ -566,7 +567,9 @@ fn parse_bolt_pattern(raw: &str) -> Result<SoftJawBoltPattern, String> {
     }
 }
 
-pub fn run_workholding_flip_jig(args: FlipJigArgs) -> Result<ExitCode, Box<dyn std::error::Error>> {
+pub fn run_workholding_flip_jig(
+    args: FlipJigArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let mut proj = ProjectDocument::load_from_path(&args.project)?;
     let s_idx = find_setup_index(&proj, args.setup.as_deref())?;
     let flip_axis = parse_flip_axis(&args.axis)?;
@@ -618,29 +621,31 @@ pub fn run_workholding_flip_jig(args: FlipJigArgs) -> Result<ExitCode, Box<dyn s
     let dest = args.output.unwrap_or_else(|| args.project.clone());
     proj.save_to_path(&dest)?;
 
-    println!(
+    crate::cli_println!(
         "=== Flip-Jig Wizard Applied ({} · {} pins · Ø{:.2} mm holes) ===",
         summary_axis,
         pin_centers.len(),
         hole_dia_out
     );
-    println!("  Symmetry error: {max_sym_err:.2e} mm | Min part clearance: {min_clear:.2} mm");
+    crate::cli_println!(
+        "  Symmetry error: {max_sym_err:.2e} mm | Min part clearance: {min_clear:.2} mm"
+    );
     for (i, pt) in pin_centers.iter().enumerate() {
-        println!(
+        crate::cli_println!(
             "  Pin #{}: X={:.3} mm, Y={:.3} mm (Setup 1 WCS)",
             i + 1,
             pt.x,
             pt.y
         );
     }
-    println!("  Created paired flip setup: '{s2_name}'");
-    println!("Saved updated project to {}", dest.display());
-    Ok(ExitCode::SUCCESS)
+    crate::cli_println!("  Created paired flip setup: '{s2_name}'");
+    crate::cli_println!("Saved updated project to {}", dest.display());
+    Ok(CliExitCode::SUCCESS)
 }
 
 pub fn run_workholding_soft_jaws(
     args: SoftJawsArgs,
-) -> Result<ExitCode, Box<dyn std::error::Error>> {
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let mut proj = ProjectDocument::load_from_path(&args.project)?;
     let s_idx = find_setup_index(&proj, args.setup.as_deref())?;
     let clamp_axis = parse_vise_axis(&args.axis)?;
@@ -689,7 +694,7 @@ pub fn run_workholding_soft_jaws(
         &cfg,
     )?;
 
-    println!(
+    crate::cli_println!(
         "=== Auto Soft-Jaw Wizard ({:.1}×{:.1}×{:.1} mm · grip={:.2} mm · clearance={:.2} mm · {} corner relief(s)) ===",
         plan.jaw_width_mm,
         plan.jaw_depth_mm,
@@ -704,7 +709,7 @@ pub fn run_workholding_soft_jaws(
         if let Some(fixed_bytes) = &plan.fixed_jaw_stl {
             let p = dir.join("fixed_jaw.stl");
             std::fs::write(&p, fixed_bytes)?;
-            println!(
+            crate::cli_println!(
                 "  Exported {} ({} triangles, {} bytes)",
                 p.display(),
                 plan.fixed_jaw_triangle_count,
@@ -714,7 +719,7 @@ pub fn run_workholding_soft_jaws(
         if let Some(movable_bytes) = &plan.movable_jaw_stl {
             let p = dir.join("movable_jaw.stl");
             std::fs::write(&p, movable_bytes)?;
-            println!(
+            crate::cli_println!(
                 "  Exported {} ({} triangles, {} bytes)",
                 p.display(),
                 plan.movable_jaw_triangle_count,
@@ -725,15 +730,15 @@ pub fn run_workholding_soft_jaws(
 
     if args.add_setup {
         if let Some(new_idx) = apply_soft_jaw_plan(&mut proj, plan) {
-            println!(
+            crate::cli_println!(
                 "  Added CNC machining setup: '{}'",
                 proj.setups[new_idx].name
             );
         }
         let dest = args.output.unwrap_or_else(|| args.project.clone());
         proj.save_to_path(&dest)?;
-        println!("Saved updated project to {}", dest.display());
+        crate::cli_println!("Saved updated project to {}", dest.display());
     }
 
-    Ok(ExitCode::SUCCESS)
+    Ok(CliExitCode::SUCCESS)
 }

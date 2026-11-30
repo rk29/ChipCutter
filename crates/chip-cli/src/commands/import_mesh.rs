@@ -1,4 +1,6 @@
-use std::{path::PathBuf, process::ExitCode};
+use std::path::PathBuf;
+
+use crate::io::CliExitCode;
 
 use chip_cad::{
     MeshImportOptions, MeshUnitKind, ModelTransform, is_mesh_extension, load_mesh_bytes,
@@ -52,7 +54,7 @@ pub(super) fn parse_mesh_unit_override(raw: &str) -> Result<Option<MeshUnitKind>
         })
 }
 
-pub fn run_import_mesh(args: ImportMeshArgs) -> Result<ExitCode, Box<dyn std::error::Error>> {
+pub fn run_import_mesh(args: ImportMeshArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let ext = args
         .input
         .extension()
@@ -114,7 +116,7 @@ pub fn run_import_mesh(args: ImportMeshArgs) -> Result<ExitCode, Box<dyn std::er
 
     proj.save_to_path(&args.output)?;
     let sz = mesh.aabb_mm.size();
-    println!(
+    crate::cli_println!(
         "Imported {} '{}' ({}, {} triangles, {} vertices, {:.2} × {:.2} × {:.2} mm, {}).",
         mesh.format.label(),
         args.input.display(),
@@ -130,10 +132,10 @@ pub fn run_import_mesh(args: ImportMeshArgs) -> Result<ExitCode, Box<dyn std::er
             "Open/Non-Manifold"
         }
     );
-    println!(
+    crate::cli_println!(
         "Saved schema v{} project to {}",
         proj.schema_version,
         args.output.display()
     );
-    Ok(ExitCode::SUCCESS)
+    Ok(CliExitCode::SUCCESS)
 }

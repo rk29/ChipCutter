@@ -1,4 +1,6 @@
-use std::{path::PathBuf, process::ExitCode};
+use std::path::PathBuf;
+
+use crate::io::CliExitCode;
 
 use chip_project::ProjectDocument;
 use clap::Args;
@@ -68,7 +70,7 @@ pub struct TransformModelArgs {
 
 pub fn run_transform_model(
     args: TransformModelArgs,
-) -> Result<ExitCode, Box<dyn std::error::Error>> {
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let mut proj = ProjectDocument::load_from_path(&args.project)?;
     let part_idx = proj
         .primary_part_model_index()
@@ -152,16 +154,24 @@ pub fn run_transform_model(
     proj.save_to_path(&dest)?;
 
     let after_sz = cur_doc.aabb_mm.size();
-    println!("Transformed model '{}' in {}", first.id, dest.display());
-    println!(
+    crate::cli_println!("Transformed model '{}' in {}", first.id, dest.display());
+    crate::cli_println!(
         "  Before: {:.2} × {:.2} × {:.2} mm (Z [{:.2} .. {:.2}])",
-        before_sz.x, before_sz.y, before_sz.z, before_doc.aabb_mm.min.z, before_doc.aabb_mm.max.z
+        before_sz.x,
+        before_sz.y,
+        before_sz.z,
+        before_doc.aabb_mm.min.z,
+        before_doc.aabb_mm.max.z
     );
-    println!(
+    crate::cli_println!(
         "  After:  {:.2} × {:.2} × {:.2} mm (Z [{:.2} .. {:.2}])",
-        after_sz.x, after_sz.y, after_sz.z, cur_doc.aabb_mm.min.z, cur_doc.aabb_mm.max.z
+        after_sz.x,
+        after_sz.y,
+        after_sz.z,
+        cur_doc.aabb_mm.min.z,
+        cur_doc.aabb_mm.max.z
     );
-    println!(
+    crate::cli_println!(
         "  Transform: rot=({:.2}°, {:.2}°, {:.2}°)  scale=({:.4}, {:.4}, {:.4})  move=({:.3}, {:.3}, {:.3}) mm",
         xf.rotate_deg[0],
         xf.rotate_deg[1],
@@ -173,5 +183,5 @@ pub fn run_transform_model(
         xf.translate_mm[1],
         xf.translate_mm[2],
     );
-    Ok(ExitCode::SUCCESS)
+    Ok(CliExitCode::SUCCESS)
 }

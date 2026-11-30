@@ -18,11 +18,9 @@ use chip_project::{
     rebind_project_to_reloaded_cad,
 };
 use chip_sketch::{
-    DxfImportError, DxfImportOptions, DxfImportReport, FaceSketchOriginMode, HersheyFontKind,
-    PointPatternSpec, RectAnchorMode, SketchAnchor, SketchDiagnosticKind, SketchEntity,
-    SketchEntityEntry, SketchFontSource, SketchLayer, SketchTextSpec, SvgImportError,
-    SvgImportOptions, SvgImportReport, TextHAlign, TextVAlign, VectorImportUnits, import_dxf_bytes,
-    import_svg_bytes,
+    DxfImportReport, FaceSketchOriginMode, HersheyFontKind, PointPatternSpec, RectAnchorMode,
+    SketchAnchor, SketchDiagnosticKind, SketchEntity, SketchEntityEntry, SketchFontSource,
+    SketchLayer, SketchTextSpec, SvgImportReport, TextHAlign, TextVAlign, VectorImportUnits,
 };
 
 use crate::{
@@ -299,6 +297,7 @@ fn make_pure_2d_setup(stock_x: f64, stock_y: f64, stock_z: f64) -> Setup {
 }
 
 fn given_pure_2d_project_with_stock(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_pure_2d_project_with_stock")?;
     let stock_x = world.rng.f64_step("pure2d_stock_x_mm", 110.0, 200.0, 5.0);
     let stock_y = world.rng.f64_step("pure2d_stock_y_mm", 80.0, 150.0, 5.0);
     let stock_z = world.rng.f64_step("pure2d_stock_z_mm", 6.0, 18.0, 2.0);
@@ -569,6 +568,7 @@ fn then_sketch_hole_locations_match_pattern(world: &mut BddWorld) -> Result<(), 
 }
 
 fn given_pure_2d_sketch_with_machinable_and_helper(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_pure_2d_sketch_with_machinable_and_helper")?;
     let stock_x = world.rng.f64_step("constr_stock_x_mm", 120.0, 180.0, 5.0);
     let stock_y = world.rng.f64_step("constr_stock_y_mm", 90.0, 140.0, 5.0);
     let mach_w = world.rng.f64_step("constr_mach_w_mm", 30.0, 50.0, 2.0);
@@ -843,6 +843,7 @@ fn build_face_anchored_project(
 }
 
 fn given_project_with_top_face_anchored_sketch(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_project_with_top_face_anchored_sketch")?;
     build_face_anchored_project(world, false)
 }
 
@@ -1009,6 +1010,7 @@ fn then_sketch_plane_aligns_with_revised_face(world: &mut BddWorld) -> Result<()
 }
 
 fn given_project_with_side_face_anchored_sketch(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_project_with_side_face_anchored_sketch")?;
     build_face_anchored_project(world, true)
 }
 
@@ -1181,18 +1183,11 @@ fn when_import_dxf_with_inch_override(world: &mut BddWorld) -> Result<(), StepEr
         .dxf_bytes
         .clone();
 
-    let report = import_dxf_bytes(
-        &bytes,
-        &DxfImportOptions {
-            sketch_id: "sk_dxf_1".to_string(),
-            sketch_name: "Imported DXF".to_string(),
-            setup_id: "setup_1".to_string(),
-            units: VectorImportUnits::Inches,
-            join_tolerance_mm: 0.05,
-            ..DxfImportOptions::default()
-        },
-    )
-    .map_err(|e| StepError::Execution(format!("DXF import failed: {e}")))?;
+    let report = world
+        .driver
+        .import_dxf(&bytes, VectorImportUnits::Inches, 0.05)?
+        .map_err(|e| StepError::Execution(format!("DXF import failed: {e}")))?;
+    world.mark_driver_exercised();
 
     if let Some(st) = world.sketches.dxf_import.as_mut() {
         st.report = Some(report);
@@ -1385,17 +1380,11 @@ fn when_import_svg_with_dpi(world: &mut BddWorld) -> Result<(), StepError> {
         (st.svg_bytes.clone(), st.dpi)
     };
 
-    let report = import_svg_bytes(
-        &bytes,
-        &SvgImportOptions {
-            sketch_id: "sk_svg_1".to_string(),
-            sketch_name: "Imported SVG".to_string(),
-            setup_id: "setup_1".to_string(),
-            svg_dpi: dpi,
-            ..SvgImportOptions::default()
-        },
-    )
-    .map_err(|e| StepError::Execution(format!("SVG import failed: {e}")))?;
+    let report = world
+        .driver
+        .import_svg(&bytes, dpi)?
+        .map_err(|e| StepError::Execution(format!("SVG import failed: {e}")))?;
+    world.mark_driver_exercised();
 
     if let Some(st) = world.sketches.svg_import.as_mut() {
         st.report = Some(report);
@@ -1522,21 +1511,20 @@ fn when_attempt_import_malformed_vector(world: &mut BddWorld) -> Result<(), Step
 
     match kind {
         MalformedVectorKind::CorruptDxf => {
-            let err = import_dxf_bytes(&payload, &DxfImportOptions::default()).err();
+            let err = world
+                .driver
+                .import_dxf(&payload, VectorImportUnits::default(), 0.05)?
+                .err();
+            world.mark_driver_exercised();
             if let Some(st) = world.sketches.malformed_vector.as_mut() {
-                st.dxf_error = err.map(|e| match e {
-                    DxfImportError::DxfParse(msg) => msg,
-                    other => other.to_string(),
-                });
+                st.dxf_error = err;
             }
         }
         MalformedVectorKind::CorruptSvgXml | MalformedVectorKind::NonXmlSvg => {
-            let err = import_svg_bytes(&payload, &SvgImportOptions::default()).err();
+            let err = world.driver.import_svg(&payload, 96.0)?.err();
+            world.mark_driver_exercised();
             if let Some(st) = world.sketches.malformed_vector.as_mut() {
-                st.svg_error = err.map(|e| match e {
-                    SvgImportError::SvgParse(msg) => msg,
-                    other => other.to_string(),
-                });
+                st.svg_error = err;
             }
         }
     }
@@ -1568,6 +1556,7 @@ fn then_vector_import_fails_with_parse_error(world: &mut BddWorld) -> Result<(),
 // ── 9. CAM Typography (outline & single-line engraving) ──────────────────────────────────────────
 
 fn given_pure_2d_sketch_for_lettering(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_pure_2d_sketch_for_lettering")?;
     let sketch = SketchLayer::new("sk_text_1", "Lettering Sketch", "setup_1");
     world.sketches.typography = Some(TypographyScenarioState {
         sketch,
@@ -1839,7 +1828,7 @@ fn then_single_line_matches_height(world: &mut BddWorld) -> Result<(), StepError
 
 #[cfg(test)]
 mod tests {
-    use chip_sketch::build_rectangle_polyline;
+    use chip_sketch::{DxfImportOptions, build_rectangle_polyline, import_dxf_bytes};
 
     use super::*;
 

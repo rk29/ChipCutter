@@ -826,6 +826,7 @@ fn cutting_path_length_mm(tp: &GeneratedToolpath) -> f64 {
 // ── Scenario 1: 3-Axis Roughing/Finishing Boundaries & Rest Machining ────────────────────────────
 
 fn given_setup_with_bossed_3d_part_and_boundary(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_bossed_3d_part_and_boundary")?;
     let lx = world.rng.f64_step("s1_part_x_mm", 60.0, 76.0, 4.0);
     let ly = world.rng.f64_step("s1_part_y_mm", 56.0, 72.0, 4.0);
     let base_h = world.rng.f64_step("s1_base_h_mm", 5.0, 8.0, 1.0);
@@ -908,6 +909,7 @@ fn given_setup_with_bossed_3d_part_and_boundary(world: &mut BddWorld) -> Result<
 }
 
 fn given_3axis_roughing_and_rest_finishing_ops(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_3axis_roughing_and_rest_finishing_ops")?;
     let rough_d = world.rng.f64_step("s1_rough_tool_d_mm", 8.0, 10.0, 2.0);
     let finish_d = world.rng.f64_step("s1_finish_tool_d_mm", 3.0, 4.0, 1.0);
     let radial_stl = world.rng.f64_step("s1_rough_radial_stl_mm", 0.3, 0.5, 0.1);
@@ -1210,6 +1212,7 @@ fn then_rest_3axis_finishing_focuses_on_boss_and_skips_flats(
 // ── Scenario 2: 3-Axis Finishing Overhang Roof Protection ────────────────────────────────────────
 
 fn given_setup_with_overhanging_roof_3d_part(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_overhanging_roof_3d_part")?;
     let base_half_x = world.rng.f64_step("s2_base_half_x_mm", 34.0, 42.0, 2.0);
     let roof_half_x = world.rng.f64_step("s2_roof_half_x_mm", 18.0, 24.0, 2.0);
     let overhang_wing = world.rng.f64_step("s2_overhang_wing_mm", 7.0, 10.0, 1.0);
@@ -1295,6 +1298,7 @@ fn given_setup_with_overhanging_roof_3d_part(world: &mut BddWorld) -> Result<(),
 }
 
 fn given_3axis_finishing_over_roof_and_floor(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_3axis_finishing_over_roof_and_floor")?;
     let ball_d = world.rng.f64_step("s2_ball_d_mm", 3.0, 5.0, 1.0);
     if let Some(st) = world.cam_3d.overhang_protection.as_mut() {
         st.finish_tool_d_mm = ball_d;
@@ -1428,6 +1432,7 @@ fn then_no_vertical_plunge_through_overhang_roof(world: &mut BddWorld) -> Result
 // ── Scenario 3: 3D Edge Deburring Wall-Clearance Trimming ────────────────────────────────────────
 
 fn given_setup_with_stepped_shelf_adjacent_wall(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_stepped_shelf_adjacent_wall")?;
     let lx = world.rng.f64_step("s3_part_x_mm", 54.0, 72.0, 4.0);
     let ly = world.rng.f64_step("s3_part_y_mm", 32.0, 46.0, 2.0);
     let wall_w = world.rng.f64_step("s3_wall_w_mm", 12.0, 18.0, 2.0);
@@ -1503,6 +1508,7 @@ fn given_setup_with_stepped_shelf_adjacent_wall(world: &mut BddWorld) -> Result<
 }
 
 fn given_deburr3d_with_wall_clearance_on_shelf_edge(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_deburr3d_with_wall_clearance_on_shelf_edge")?;
     let cutter_d = world.rng.f64_step("s3_chamfer_d_mm", 6.0, 8.0, 2.0);
     let chamfer_w = world.rng.f64_step("s3_chamfer_w_mm", 0.4, 0.7, 0.1);
     let tip_offset = world.rng.f64_step("s3_tip_offset_mm", 0.5, 0.8, 0.1);
@@ -1670,6 +1676,7 @@ fn then_deburr3d_trims_clear_of_adjacent_wall(world: &mut BddWorld) -> Result<()
 // ── Scenario 4: Undercut T-Slot & Dovetail Open-Air Entry/Exit ───────────────────────────────────
 
 fn given_setup_with_open_ended_tslot_and_dovetail(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_open_ended_tslot_and_dovetail")?;
     let lx = world.rng.f64_step("s4_stock_x_mm", 80.0, 110.0, 10.0);
     let ly = world.rng.f64_step("s4_stock_y_mm", 70.0, 90.0, 10.0);
     let lz = world.rng.f64_step("s4_stock_z_mm", 22.0, 28.0, 2.0);
@@ -1922,6 +1929,7 @@ fn then_undercut_plunges_and_retracts_in_open_air(world: &mut BddWorld) -> Resul
 // ── Scenario 5: Invalid Undercut / Underside Deburr Validation Errors ────────────────────────────
 
 fn given_setup_with_invalid_undercut_and_deburr_ops(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_invalid_undercut_and_deburr_ops")?;
     let lx = world.rng.f64_step("s5_plate_x_mm", 70.0, 90.0, 10.0);
     let ly = world.rng.f64_step("s5_plate_y_mm", 60.0, 80.0, 10.0);
     let lz = world.rng.f64_step("s5_plate_z_mm", 18.0, 24.0, 2.0);
@@ -2162,6 +2170,7 @@ fn then_validation_rejects_invalid_undercut_and_deburr_ops(
 // ── Scenario 6: 4th-Axis Rotary Bounds & Chuck Keep-Out ──────────────────────────────────────────
 
 fn given_rotary_setup_with_shaft_and_chuck(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_rotary_setup_with_shaft_and_chuck")?;
     let shaft_len = world.rng.f64_step("s6_shaft_len_mm", 70.0, 90.0, 5.0);
     let base_r = world.rng.f64_step("s6_shaft_base_r_mm", 9.0, 12.0, 1.0);
     let lobe_amp = world.rng.f64_step("s6_lobe_amp_mm", 2.0, 3.5, 0.5);
@@ -2227,6 +2236,7 @@ fn given_rotary_setup_with_shaft_and_chuck(world: &mut BddWorld) -> Result<(), S
 fn given_rotary_surfacing_with_explicit_bounds_and_sector(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    world.require_in_process_only("given_rotary_surfacing_with_explicit_bounds_and_sector")?;
     let tool_d = world.rng.f64_step("s6_rotary_ball_d_mm", 4.0, 6.0, 2.0);
     let start_ang = world.rng.f64_step("s6_start_ang_deg", 20.0, 70.0, 10.0);
     let ang_span = world.rng.f64_step("s6_ang_span_deg", 110.0, 180.0, 10.0);
@@ -2379,6 +2389,7 @@ fn then_rotary_cuts_stay_within_bounds_and_clear_of_chuck(
 fn given_indexed_rotary_setup_with_sequential_rest_ops(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    world.require_in_process_only("given_indexed_rotary_setup_with_sequential_rest_ops")?;
     let bar_len = world.rng.f64_step("s7_bar_len_mm", 44.0, 56.0, 4.0);
     let bar_side = world.rng.f64_step("s7_bar_side_mm", 14.0, 18.0, 2.0);
     // Inscribed square bar inside cylindrical stock (stock radius comfortably > half-diagonal)
@@ -2601,6 +2612,7 @@ fn then_indexed_rotary_carries_stock_and_cuts_less(world: &mut BddWorld) -> Resu
 fn given_rotary_setup_with_inverted_span_and_chuck_wrap(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    world.require_in_process_only("given_rotary_setup_with_inverted_span_and_chuck_wrap")?;
     let shaft_len = world.rng.f64_step("s8_shaft_len_mm", 70.0, 90.0, 5.0);
     let stock_d = world.rng.f64_step("s8_stock_d_mm", 24.0, 32.0, 2.0);
     let chuck_len = world.rng.f64_step("s8_chuck_len_mm", 14.0, 20.0, 2.0);
@@ -2822,6 +2834,7 @@ fn then_validation_warns_wrapped_chuck_intrusion(world: &mut BddWorld) -> Result
 fn given_setup_with_rough_rest_and_extra_generated_ops(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_rough_rest_and_extra_generated_ops")?;
     let lx = world.rng.f64_step("s9_plate_x_mm", 70.0, 90.0, 10.0);
     let ly = world.rng.f64_step("s9_plate_y_mm", 60.0, 80.0, 10.0);
     let lz = world.rng.f64_step("s9_plate_z_mm", 12.0, 18.0, 2.0);
@@ -3157,6 +3170,7 @@ fn then_edited_rough_and_downstream_rest_flagged_dirty(
 fn given_setup_with_corner_arc_pocket_and_canned_drill(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_corner_arc_pocket_and_canned_drill")?;
     let tool_d = world.rng.f64_step("s10_mill_d_mm", 4.0, 6.0, 2.0);
     let tool_r = 0.5 * tool_d;
     let drill_d = world.rng.f64_step("s10_drill_d_mm", 4.0, 6.0, 1.0);
@@ -3642,6 +3656,7 @@ fn then_feed_opt_preserves_rapids_plunges_and_drills(
 fn given_setup_targeting_low_power_machine_with_aggressive_cut(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_targeting_low_power_machine_with_aggressive_cut")?;
     let low_power_machines: Vec<MachineDefinition> = builtin_machine_definitions()
         .into_iter()
         .filter(|m| m.spindle.power_watts.is_some_and(|w| w <= 350.0))

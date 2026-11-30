@@ -9,7 +9,9 @@ use chip_project::{ProjectDocument, ToolpathCache};
 use chip_sim::SetupSimulationResult;
 
 use crate::{
+    driver::{BddDriver, DriverKind, DriverSimResult},
     gen_ctx::GenCtx,
+    registry::StepError,
     steps::{
         cad_ext::CadExtState, cam_2d::Cam2dState, cam_3d::Cam3dState,
         cam_bounds_mig::CamBoundsMigState, gui_domain_mig::GuiDomainMigState, gui_ext::GuiExtState,
@@ -148,12 +150,17 @@ pub struct ViewportPerfState {
 /// Mutable state passed through every step of a BDD scenario execution.
 pub struct BddWorld {
     pub rng: GenCtx,
+    pub driver_kind: DriverKind,
+    pub driver: Box<dyn BddDriver>,
+    pub driver_invoked: bool,
     pub project: Option<ProjectDocument>,
     pub cad_doc: Option<CadDocument>,
+    pub primary_model_bytes: Option<(String, Vec<u8>)>,
     pub cad_revision: u64,
     pub toolpath_cache: ToolpathCache,
     pub active_setup_idx: usize,
     pub sim_results: Vec<SetupSimulationResult>,
+    pub driver_sim_results: Vec<DriverSimResult>,
     pub posted_files: Vec<PostOutputFile>,
 
     pub step_integrity: Option<StepIntegrityState>,
@@ -181,17 +188,28 @@ pub struct BddWorld {
 }
 
 impl BddWorld {
-    /// Creates an empty world initialized with `rng`.
+    /// Creates an empty world initialized with `rng` and the default [`DriverKind::InProcess`] driver.
     #[must_use]
     pub fn new(rng: GenCtx) -> Self {
+        Self::new_with_driver(rng, DriverKind::InProcess)
+    }
+
+    /// Creates an empty world initialized with `rng` and the specified [`DriverKind`].
+    #[must_use]
+    pub fn new_with_driver(rng: GenCtx, driver_kind: DriverKind) -> Self {
         Self {
             rng,
+            driver_kind,
+            driver: driver_kind.create_driver(),
+            driver_invoked: false,
             project: None,
             cad_doc: None,
+            primary_model_bytes: None,
             cad_revision: 1,
             toolpath_cache: ToolpathCache::new(64),
             active_setup_idx: 0,
             sim_results: Vec::new(),
+            driver_sim_results: Vec::new(),
             posted_files: Vec::new(),
             step_integrity: None,
             reload_rebind: None,
@@ -216,5 +234,36 @@ impl BddWorld {
             cam_bounds_mig: CamBoundsMigState::default(),
             rotary_keepout_mig: RotaryKeepoutMigState::default(),
         }
+    }
+
+    /// Marks that a real driver action was exercised during this scenario execution.
+    pub fn mark_driver_exercised(&mut self) {
+        self.driver_invoked = true;
+    }
+
+    /// Asserts the active driver supports GUI interaction (`InProcess` or `Gui`) and marks it exercised.
+    pub fn require_gui(&mut self, action: &str) -> Result<(), StepError> {
+        self.driver.require_gui(action)?;
+        self.driver_invoked = true;
+        Ok(())
+    }
+
+    /// Asserts the active driver is `InProcess`, returning [`StepError::UnsupportedByDriver`] otherwise.
+    pub fn require_in_process_only(&mut self, action: &str) -> Result<(), StepError> {
+        self.driver.require_in_process_only(action)
+    }
+
+    /// Records raw bytes for the primary CAD model so filesystem-backed drivers (e.g. `CliDriver`)
+    /// can materialize the exact CAD file on disk.
+    pub fn set_primary_model_bytes(&mut self, file_name: impl Into<String>, bytes: Vec<u8>) {
+        self.primary_model_bytes = Some((file_name.into(), bytes));
+    }
+
+    /// Returns the stored `(file_name, bytes)` for the primary CAD model, if present.
+    #[must_use]
+    pub fn primary_model_bytes_ref(&self) -> Option<(&str, &[u8])> {
+        self.primary_model_bytes
+            .as_ref()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
     }
 }

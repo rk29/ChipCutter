@@ -29,6 +29,7 @@ use chip_tools::{
 };
 
 use crate::{
+    driver::{DriverSimResult, DriverSimSetupRequest},
     registry::{StepError, StepRegistry},
     steps::cad::build_parametric_plate_step,
     world::BddWorld,
@@ -40,8 +41,8 @@ pub struct SimExtState {
     pub part_size_xyz_mm: [f64; 3],
     pub allowed_overcut_mm: f64,
     pub shallow_overcut_mm: f64,
-    pub clamp_strike_sim: Option<SetupSimulationResult>,
-    pub spoilboard_overcut_sim: Option<SetupSimulationResult>,
+    pub clamp_strike_sim: Option<DriverSimResult>,
+    pub spoilboard_overcut_sim: Option<DriverSimResult>,
     pub undercut_throat_width_mm: f64,
     pub undercut_slot_width_mm: f64,
     pub undercut_bottom_z_wcs: f64,
@@ -161,7 +162,7 @@ fn build_plate_project_and_doc(
     xy_margin: f64,
     project_name: &str,
     model_filename: &str,
-) -> Result<(ProjectDocument, CadDocument), StepError> {
+) -> Result<(ProjectDocument, CadDocument, Vec<u8>), StepError> {
     let step = build_parametric_plate_step(model_filename, [lx, ly, lz], 0.0, &[], &[], false)?;
     let doc = MonstertruckKernel
         .load_step_bytes(model_filename, step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
@@ -189,7 +190,7 @@ fn build_plate_project_and_doc(
         sheet_thickness_z: ParamLength::from_mm(lz + top_extra),
         round_increment_mm: None,
     };
-    Ok((project, doc))
+    Ok((project, doc, step.into_bytes()))
 }
 
 fn find_flat_endmill_id(project: &ProjectDocument) -> Result<ToolId, StepError> {
@@ -276,22 +277,20 @@ fn make_custom_flat_endmill(
     }
 }
 
-/// Verifies `sim` contains at least one diagnostic with `expected_kind` and optional `required_severity`.
-/// Exposed publicly for negative unit tests.
-pub fn verify_sim_has_diagnostic(
-    sim: &SetupSimulationResult,
+/// Verifies `diagnostics` contains at least one diagnostic with `expected_kind` and optional `required_severity`.
+pub fn verify_diagnostics_have(
+    diagnostics: &[chip_sim::SimDiagnostic],
     expected_kind: SimIssueKind,
     required_severity: Option<SimSeverity>,
 ) -> Result<(), StepError> {
-    let found = sim.diagnostics.iter().any(|d| {
+    let found = diagnostics.iter().any(|d| {
         d.kind == expected_kind
             && required_severity.is_none_or(|sev| d.severity == sev)
             && d.max_excess_mm.is_finite()
             && d.max_excess_mm > 0.0
     });
     if !found {
-        let kinds: Vec<(SimIssueKind, SimSeverity, f64)> = sim
-            .diagnostics
+        let kinds: Vec<(SimIssueKind, SimSeverity, f64)> = diagnostics
             .iter()
             .map(|d| (d.kind, d.severity, d.max_excess_mm))
             .collect();
@@ -302,14 +301,22 @@ pub fn verify_sim_has_diagnostic(
     Ok(())
 }
 
-/// Verifies `sim` contains ZERO diagnostics of `forbidden_kind`.
+/// Verifies `sim` contains at least one diagnostic with `expected_kind` and optional `required_severity`.
 /// Exposed publicly for negative unit tests.
-pub fn verify_sim_has_no_diagnostic(
+pub fn verify_sim_has_diagnostic(
     sim: &SetupSimulationResult,
+    expected_kind: SimIssueKind,
+    required_severity: Option<SimSeverity>,
+) -> Result<(), StepError> {
+    verify_diagnostics_have(&sim.diagnostics, expected_kind, required_severity)
+}
+
+/// Verifies `diagnostics` contains ZERO diagnostics of `forbidden_kind`.
+pub fn verify_diagnostics_lack(
+    diagnostics: &[chip_sim::SimDiagnostic],
     forbidden_kind: SimIssueKind,
 ) -> Result<(), StepError> {
-    let offending: Vec<&str> = sim
-        .diagnostics
+    let offending: Vec<&str> = diagnostics
         .iter()
         .filter(|d| d.kind == forbidden_kind)
         .map(|d| d.message.as_str())
@@ -323,6 +330,15 @@ pub fn verify_sim_has_no_diagnostic(
     Ok(())
 }
 
+/// Verifies `sim` contains ZERO diagnostics of `forbidden_kind`.
+/// Exposed publicly for negative unit tests.
+pub fn verify_sim_has_no_diagnostic(
+    sim: &SetupSimulationResult,
+    forbidden_kind: SimIssueKind,
+) -> Result<(), StepError> {
+    verify_diagnostics_lack(&sim.diagnostics, forbidden_kind)
+}
+
 // ── Scenario 14: Rapid Crash Detection ───────────────────────────────────────────────────────────
 
 fn given_setup_with_rapid_below_stock_top(world: &mut BddWorld) -> Result<(), StepError> {
@@ -332,7 +348,7 @@ fn given_setup_with_rapid_below_stock_top(world: &mut BddWorld) -> Result<(), St
     let crash_depth = world.rng.f64_step("rapid_crash_depth_mm", 1.5, 3.0, 0.5);
     let top_extra = crash_depth + 3.0;
 
-    let (mut project, doc) = build_plate_project_and_doc(
+    let (mut project, doc, step_bytes) = build_plate_project_and_doc(
         lx,
         ly,
         lz,
@@ -341,6 +357,7 @@ fn given_setup_with_rapid_below_stock_top(world: &mut BddWorld) -> Result<(), St
         "Rapid Crash Sim Project",
         "bdd_rapid_crash.step",
     )?;
+    world.set_primary_model_bytes("bdd_rapid_crash.step", step_bytes);
     let tool_id = find_flat_endmill_id(&project)?;
     let preset_id = project
         .tool(&tool_id)
@@ -410,11 +427,11 @@ fn given_setup_with_rapid_below_stock_top(world: &mut BddWorld) -> Result<(), St
 
 fn then_sim_reports_critical_rapid_crash(world: &mut BddWorld) -> Result<(), StepError> {
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
-    verify_sim_has_diagnostic(
-        sim,
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    verify_diagnostics_have(
+        &sim.diagnostics,
         SimIssueKind::RapidIntoStock,
         Some(SimSeverity::CriticalError),
     )
@@ -429,7 +446,7 @@ fn given_setup_cutting_deeper_than_gouge_tol(world: &mut BddWorld) -> Result<(),
     let top_extra = world.rng.f64_step("gouge_top_extra_mm", 1.0, 2.5, 0.5);
     let gouge_depth = world.rng.f64_step("gouge_excess_mm", 0.6, 2.0, 0.2);
 
-    let (mut project, doc) = build_plate_project_and_doc(
+    let (mut project, doc, step_bytes) = build_plate_project_and_doc(
         lx,
         ly,
         lz,
@@ -438,6 +455,7 @@ fn given_setup_cutting_deeper_than_gouge_tol(world: &mut BddWorld) -> Result<(),
         "Target Gouge Sim Project",
         "bdd_target_gouge.step",
     )?;
+    world.set_primary_model_bytes("bdd_target_gouge.step", step_bytes);
     let tool_id = find_flat_endmill_id(&project)?;
     let preset_id = project
         .tool(&tool_id)
@@ -461,11 +479,11 @@ fn given_setup_cutting_deeper_than_gouge_tol(world: &mut BddWorld) -> Result<(),
 
 fn then_sim_reports_critical_target_gouge(world: &mut BddWorld) -> Result<(), StepError> {
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
-    verify_sim_has_diagnostic(
-        sim,
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    verify_diagnostics_have(
+        &sim.diagnostics,
         SimIssueKind::TargetModelGouge,
         Some(SimSeverity::CriticalError),
     )
@@ -483,7 +501,7 @@ fn given_setup_with_clamp_and_spoilboard(world: &mut BddWorld) -> Result<(), Ste
     let shallow_frac = world.rng.f64_range("spoilboard_shallow_frac", 0.25, 0.65);
     let shallow_overcut = (allowed_overcut * shallow_frac).max(0.15);
 
-    let (project, doc) = build_plate_project_and_doc(
+    let (project, doc, step_bytes) = build_plate_project_and_doc(
         lx,
         ly,
         lz,
@@ -494,6 +512,7 @@ fn given_setup_with_clamp_and_spoilboard(world: &mut BddWorld) -> Result<(), Ste
     )?;
     world.project = Some(project);
     world.cad_doc = Some(doc);
+    world.set_primary_model_bytes("bdd_fix_spoilboard.step", step_bytes);
     world.sim_ext.part_size_xyz_mm = [lx, ly, lz];
     world.sim_ext.allowed_overcut_mm = allowed_overcut;
     world.sim_ext.shallow_overcut_mm = shallow_overcut;
@@ -506,16 +525,21 @@ fn when_simulate_clamp_strike_and_spoilboard_overcut(
     let base_proj = world
         .project
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?
+        .clone();
     let doc = world
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
     let allowed_overcut = world.sim_ext.allowed_overcut_mm;
     let shallow_overcut = world.sim_ext.shallow_overcut_mm;
     let [lx, ly, _lz] = world.sim_ext.part_size_xyz_mm;
 
-    let tool_id = find_flat_endmill_id(base_proj)?;
+    let tool_id = find_flat_endmill_id(&base_proj)?;
     let preset_id = base_proj
         .tool(&tool_id)
         .and_then(|t| t.presets.first().map(|p| p.id.clone()));
@@ -552,22 +576,29 @@ fn when_simulate_clamp_strike_and_spoilboard_overcut(
     proj_clamp.setups[0].operations.push(op_clamp);
 
     let mut cache_clamp = chip_project::ToolpathCache::new(16);
-    let batch_clamp = generate_project_blocking(&mut proj_clamp, doc, &mut cache_clamp, 1);
-    if !batch_clamp.is_ok() {
-        return Err(StepError::Execution(format!(
-            "clamp strike op generation failed: {:?}",
-            batch_clamp.errors
-        )));
+    if world.driver_kind == crate::driver::DriverKind::InProcess {
+        let batch_clamp = generate_project_blocking(&mut proj_clamp, doc, &mut cache_clamp, 1);
+        if !batch_clamp.is_ok() {
+            return Err(StepError::Execution(format!(
+                "clamp strike op generation failed: {:?}",
+                batch_clamp.errors
+            )));
+        }
     }
-    let mut req_clamp = SetupSimRequest::new(&proj_clamp, 0, doc, 1, &cache_clamp);
-    req_clamp.resolution = SimResolution::Standard;
-    req_clamp.engine = SimEngineKind::Heightmap;
-    req_clamp.backend_choice = SimComputeBackendChoice::Cpu;
-    let sim_clamp = simulate_project_setup(&req_clamp)
-        .map_err(|e| StepError::Execution(format!("clamp strike sim failed: {e}")))?;
+    let sim_clamp = world.driver.simulate_setup(DriverSimSetupRequest {
+        project: &proj_clamp,
+        setup_idx: 0,
+        cad_doc: doc,
+        cad_revision: 1,
+        cache: &cache_clamp,
+        model_bytes: model_ref,
+        resolution: SimResolution::Standard,
+        engine: SimEngineKind::Heightmap,
+        verify_config: SimVerificationConfig::default(),
+    })?;
 
     // Sub-run B: Spoilboard beneath StockBottom with allowed_overcut, cut shallowly within allowance
-    let mut proj_spoil = base_proj.clone();
+    let mut proj_spoil = base_proj;
     let mut spoilboard = FixtureBody::default_spoilboard("fix_spoil", "MDF Spoilboard");
     spoilboard.allowed_overcut = ParamLength::from_mm(allowed_overcut);
     proj_spoil.setups[0].fixtures.push(spoilboard);
@@ -615,19 +646,27 @@ fn when_simulate_clamp_strike_and_spoilboard_overcut(
     proj_spoil.setups[0].operations.push(op_spoil);
 
     let mut cache_spoil = chip_project::ToolpathCache::new(16);
-    let batch_spoil = generate_project_blocking(&mut proj_spoil, doc, &mut cache_spoil, 1);
-    if !batch_spoil.is_ok() {
-        return Err(StepError::Execution(format!(
-            "spoilboard overcut op generation failed: {:?}",
-            batch_spoil.errors
-        )));
+    if world.driver_kind == crate::driver::DriverKind::InProcess {
+        let batch_spoil = generate_project_blocking(&mut proj_spoil, doc, &mut cache_spoil, 1);
+        if !batch_spoil.is_ok() {
+            return Err(StepError::Execution(format!(
+                "spoilboard overcut op generation failed: {:?}",
+                batch_spoil.errors
+            )));
+        }
     }
-    let mut req_spoil = SetupSimRequest::new(&proj_spoil, 0, doc, 1, &cache_spoil);
-    req_spoil.resolution = SimResolution::Standard;
-    req_spoil.engine = SimEngineKind::Heightmap;
-    req_spoil.backend_choice = SimComputeBackendChoice::Cpu;
-    let sim_spoil = simulate_project_setup(&req_spoil)
-        .map_err(|e| StepError::Execution(format!("spoilboard overcut sim failed: {e}")))?;
+    let sim_spoil = world.driver.simulate_setup(DriverSimSetupRequest {
+        project: &proj_spoil,
+        setup_idx: 0,
+        cad_doc: doc,
+        cad_revision: 1,
+        cache: &cache_spoil,
+        model_bytes: model_ref,
+        resolution: SimResolution::Standard,
+        engine: SimEngineKind::Heightmap,
+        verify_config: SimVerificationConfig::default(),
+    })?;
+    world.mark_driver_exercised();
 
     world.sim_ext.clamp_strike_sim = Some(sim_clamp);
     world.sim_ext.spoilboard_overcut_sim = Some(sim_spoil);
@@ -642,8 +681,8 @@ fn then_clamp_sim_reports_critical_fixture_collision(
         .clamp_strike_sim
         .as_ref()
         .ok_or_else(|| StepError::MissingState("clamp_strike_sim".to_string()))?;
-    verify_sim_has_diagnostic(
-        sim,
+    verify_diagnostics_have(
+        &sim.diagnostics,
         SimIssueKind::FixtureCollision,
         Some(SimSeverity::CriticalError),
     )
@@ -655,7 +694,7 @@ fn then_spoilboard_sim_reports_no_fixture_collision(world: &mut BddWorld) -> Res
         .spoilboard_overcut_sim
         .as_ref()
         .ok_or_else(|| StepError::MissingState("spoilboard_overcut_sim".to_string()))?;
-    verify_sim_has_no_diagnostic(sim, SimIssueKind::FixtureCollision)
+    verify_diagnostics_lack(&sim.diagnostics, SimIssueKind::FixtureCollision)
 }
 
 // ── Scenario 17: Tool Holder Collision ───────────────────────────────────────────────────────────
@@ -669,7 +708,7 @@ fn given_setup_with_short_stickout_cutter(world: &mut BddWorld) -> Result<(), St
         .f64_step("holder_short_stickout_mm", 7.0, 10.0, 1.0);
     let cut_depth = stickout + world.rng.f64_step("holder_extra_depth_mm", 4.0, 7.0, 1.0);
 
-    let (mut project, doc) = build_plate_project_and_doc(
+    let (mut project, doc, step_bytes) = build_plate_project_and_doc(
         lx,
         ly,
         lz,
@@ -678,6 +717,7 @@ fn given_setup_with_short_stickout_cutter(world: &mut BddWorld) -> Result<(), St
         "Holder Collision Sim Project",
         "bdd_holder_collision.step",
     )?;
+    world.set_primary_model_bytes("bdd_holder_collision.step", step_bytes);
 
     let short_tool =
         make_custom_flat_endmill("tool_short_stickout", 91, 6.0, stickout.min(7.0), stickout);
@@ -735,11 +775,11 @@ fn given_setup_with_short_stickout_cutter(world: &mut BddWorld) -> Result<(), St
 
 fn then_sim_reports_critical_holder_collision(world: &mut BddWorld) -> Result<(), StepError> {
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
-    verify_sim_has_diagnostic(
-        sim,
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    verify_diagnostics_have(
+        &sim.diagnostics,
         SimIssueKind::HolderCollision,
         Some(SimSeverity::CriticalError),
     )
@@ -756,7 +796,7 @@ fn given_setup_with_cut_deeper_than_flute_length(world: &mut BddWorld) -> Result
     let cut_depth = flute_len + excess;
     let top_extra = cut_depth + 2.0;
 
-    let (mut project, doc) = build_plate_project_and_doc(
+    let (mut project, doc, step_bytes) = build_plate_project_and_doc(
         lx,
         ly,
         lz,
@@ -765,6 +805,7 @@ fn given_setup_with_cut_deeper_than_flute_length(world: &mut BddWorld) -> Result
         "Flute Reach Sim Project",
         "bdd_flute_reach.step",
     )?;
+    world.set_primary_model_bytes("bdd_flute_reach.step", step_bytes);
 
     // Short flute length with generous stickout so shank rubs uncut stock without hitting the holder
     let short_flute_tool = make_custom_flat_endmill("tool_short_flute", 92, 6.0, flute_len, 30.0);
@@ -792,15 +833,16 @@ fn given_setup_with_cut_deeper_than_flute_length(world: &mut BddWorld) -> Result
 
 fn then_sim_reports_flute_reach_diagnostic(world: &mut BddWorld) -> Result<(), StepError> {
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
-    verify_sim_has_diagnostic(sim, SimIssueKind::FluteLengthExceeded, None)
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    verify_diagnostics_have(&sim.diagnostics, SimIssueKind::FluteLengthExceeded, None)
 }
 
 // ── Scenario 19: Volumetric 3D Overhanging Roof Preservation ─────────────────────────────────────
 
 fn given_setup_with_tslot_undercut_op(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("volumetric_overhang_ray_inspection")?;
     let lx = world.rng.f64_step("tslot_stock_x_mm", 64.0, 84.0, 4.0);
     let ly = world.rng.f64_step("tslot_stock_y_mm", 48.0, 64.0, 4.0);
     let lz = world.rng.f64_step("tslot_stock_z_mm", 22.0, 28.0, 2.0);
@@ -811,7 +853,7 @@ fn given_setup_with_tslot_undercut_op(world: &mut BddWorld) -> Result<(), StepEr
     let slot_height = world.rng.f64_step("tslot_height_mm", 5.0, 6.0, 0.5);
     let bottom_depth = world.rng.f64_step("tslot_bottom_depth_mm", 13.0, 15.0, 0.5);
 
-    let (mut project, doc) = build_plate_project_and_doc(
+    let (mut project, doc, step_bytes) = build_plate_project_and_doc(
         lx,
         ly,
         lz,
@@ -820,6 +862,7 @@ fn given_setup_with_tslot_undercut_op(world: &mut BddWorld) -> Result<(), StepEr
         "Volumetric Undercut Sim Project",
         "bdd_tslot_block.step",
     )?;
+    world.set_primary_model_bytes("bdd_tslot_block.step", step_bytes);
 
     // Ensure a Ø12 mm T-slot cutter (`SlotMill`) is embedded in project tools
     let slot_tool = project
@@ -1036,6 +1079,7 @@ fn then_volumetric_sim_preserves_overhanging_roof(world: &mut BddWorld) -> Resul
 fn given_rotary_setup_with_cylindrical_stock_and_chuck(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    world.require_in_process_only("rotary_synthetic_cl_simulation")?;
     let lx = world.rng.f64_step("rotsim_part_x_mm", 40.0, 56.0, 4.0);
     let ly = world.rng.f64_step("rotsim_part_y_mm", 14.0, 20.0, 2.0);
     let lz = world.rng.f64_step("rotsim_part_z_mm", 14.0, 20.0, 2.0);
@@ -1250,7 +1294,7 @@ fn given_setup_with_part_in_larger_stock_and_facing(world: &mut BddWorld) -> Res
     let top_extra = world.rng.f64_step("metro_top_extra_mm", 1.5, 3.0, 0.5);
     let xy_margin = world.rng.f64_step("metro_xy_margin_mm", 2.0, 4.0, 0.5);
 
-    let (mut project, doc) = build_plate_project_and_doc(
+    let (mut project, doc, step_bytes) = build_plate_project_and_doc(
         lx,
         ly,
         lz,
@@ -1259,6 +1303,7 @@ fn given_setup_with_part_in_larger_stock_and_facing(world: &mut BddWorld) -> Res
         "Simulation Metrology Project",
         "bdd_metrology_part.step",
     )?;
+    world.set_primary_model_bytes("bdd_metrology_part.step", step_bytes);
     let tool_id = find_flat_endmill_id(&project)?;
     let preset_id = project
         .tool(&tool_id)
@@ -1341,19 +1386,61 @@ pub fn verify_metrology_invariant(
     Ok(())
 }
 
+fn verify_driver_sim_finite_metrology(sim: &DriverSimResult) -> Result<(), StepError> {
+    if !sim.initial_stock_volume_mm3.is_finite()
+        || !sim.remaining_stock_volume_mm3.is_finite()
+        || !sim.removed_volume_mm3.is_finite()
+    {
+        return Err(StepError::Assertion(
+            "simulation stock volume metrics contain non-finite values".to_string(),
+        ));
+    }
+    if sim.removed_volume_mm3 <= 10.0
+        || sim.remaining_stock_volume_mm3 <= 10.0
+        || sim.remaining_stock_volume_mm3 >= sim.initial_stock_volume_mm3
+    {
+        return Err(StepError::Assertion(format!(
+            "inconsistent stock volume metrology: initial={:.2}, remaining={:.2}, removed={:.2}",
+            sim.initial_stock_volume_mm3, sim.remaining_stock_volume_mm3, sim.removed_volume_mm3
+        )));
+    }
+    let rep = sim.error_report.as_ref().ok_or_else(|| {
+        StepError::Assertion("simulation result is missing StockErrorReport".to_string())
+    })?;
+    if rep.sample_count == 0 {
+        return Err(StepError::Assertion(
+            "StockErrorReport has zero surface samples".to_string(),
+        ));
+    }
+    if !rep.rms_error_mm.is_finite()
+        || !rep.mean_abs_error_mm.is_finite()
+        || !rep.max_excess_mm.is_finite()
+        || !rep.max_gouge_mm.is_finite()
+        || !(0.0..=100.0).contains(&rep.in_tolerance_surface_pct)
+    {
+        return Err(StepError::Assertion(format!(
+            "StockErrorReport contains invalid/non-finite deviation metrics: {rep:?}"
+        )));
+    }
+    Ok(())
+}
+
 fn then_sim_reports_finite_metrology(world: &mut BddWorld) -> Result<(), StepError> {
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
-    verify_finite_simulation_metrology(sim)
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    verify_driver_sim_finite_metrology(sim)
 }
 
 fn then_smooth_visual_preview_preserves_metrology(world: &mut BddWorld) -> Result<(), StepError> {
-    let sim = world
-        .sim_results
+    let Some(sim) = world
+        .driver_sim_results
         .first()
-        .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
+        .and_then(|r| r.full_result.as_ref())
+    else {
+        return world.require_in_process_only("smooth_visual_preview_mesh");
+    };
 
     let vol_before = sim.final_stock.compute_volume_mm3();
     let rep_before = sim

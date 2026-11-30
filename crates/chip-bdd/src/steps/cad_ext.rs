@@ -11,18 +11,14 @@ use std::{
 use chip_cad::{
     CadDocument, CadError, CadKernel, FaceId, MeasureSnapTarget, MeasurementResult, MeshUnitKind,
     ModelTransform, MonstertruckKernel, SurfaceKind, TopologyGraph, encode_binary_stl,
-    group_coaxial_holes, load_model_bytes_cad_doc, load_model_entry_cad_doc,
-    load_model_entry_cad_doc_transformed, measure_pair, measure_single,
-    snap_brep_face_to_measure_target,
+    group_coaxial_holes, measure_pair, measure_single, snap_brep_face_to_measure_target,
 };
 use chip_cam::{
     LinkingParams, Operation, OperationFeedOverrides, OperationHeights, OperationKind,
     OperationStatus, PassesParams, StrategyParams,
 };
 use chip_math::{Aabb3, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, MM_PER_INCH, RigidFrame3};
-use chip_project::{
-    CadReloadReport, OperationReloadOutcome, compute_sha256_hex, rebind_project_to_reloaded_cad,
-};
+use chip_project::{CadReloadReport, OperationReloadOutcome, compute_sha256_hex};
 use chip_tools::ToolId;
 
 use crate::{
@@ -291,9 +287,9 @@ fn when_reload_revised_step_with_removed_bore(world: &mut BddWorld) -> Result<()
         .ok_or_else(|| StepError::MissingState("reload_rebind".to_string()))?
         .clone();
 
-    let project = world
+    let mut project = world
         .project
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
 
     let snapshot = project
@@ -317,29 +313,28 @@ fn when_reload_revised_step_with_removed_bore(world: &mut BddWorld) -> Result<()
         &[],
         true,
     )?;
-    let doc_v2 = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_reload_missing_v2.step",
-            step_v2.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load Rev 2 STEP without target bore: {e}")))?;
-    let topo_v2 = TopologyGraph::build(&doc_v2);
-    let sha_v2 = compute_sha256_hex(step_v2.as_bytes());
 
-    let report = rebind_project_to_reloaded_cad(
-        project,
-        0,
-        &doc_v2,
-        &topo_v2,
-        &sha_v2,
-        Some("bdd_reload_missing_v2.step".to_string()),
-    );
+    let (v1_name, v1_bytes) = world
+        .primary_model_bytes
+        .clone()
+        .unwrap_or_else(|| ("bdd_reload_v1.step".to_string(), Vec::new()));
 
-    world.cad_doc = Some(doc_v2);
+    let outcome = world.driver.reload_step(
+        &mut project,
+        &v1_name,
+        &v1_bytes,
+        "bdd_reload_missing_v2.step",
+        step_v2.as_bytes(),
+        true,
+    )?;
+    world.mark_driver_exercised();
+
+    world.project = Some(project);
+    world.cad_doc = Some(outcome.cad_doc);
+    world.set_primary_model_bytes("bdd_reload_missing_v2.step", step_v2.into_bytes());
     world.cad_revision = world.cad_revision.saturating_add(1);
     if let Some(slot) = world.reload_rebind.as_mut() {
-        slot.reload_report = Some(report);
+        slot.reload_report = Some(outcome.report);
     }
     Ok(())
 }
@@ -507,7 +502,8 @@ fn when_attempt_import_step_file(world: &mut BddWorld) -> Result<(), StepError> 
         .path
         .clone();
 
-    let res = load_model_entry_cad_doc(&path, None);
+    let res = world.driver.attempt_import_step_file(&path)?;
+    world.mark_driver_exercised();
     if let Some(st) = world.cad_ext.step_error.as_mut() {
         match res {
             Ok(doc) => {
@@ -818,8 +814,11 @@ fn when_import_triangle_mesh_inch_override(world: &mut BddWorld) -> Result<(), S
             .ok_or_else(|| StepError::MissingState("cad_ext.mesh_import".to_string()))?;
         (st.file_name.clone(), st.raw_bytes.clone())
     };
-    let doc = load_model_bytes_cad_doc(&file_name, &bytes, Some(MeshUnitKind::Inch))
+    let doc = world
+        .driver
+        .import_mesh(&file_name, &bytes, Some(MeshUnitKind::Inch))?
         .map_err(|e| StepError::Execution(format!("triangle mesh import failed: {e}")))?;
+    world.mark_driver_exercised();
     world.cad_doc = Some(doc);
     Ok(())
 }
@@ -931,7 +930,8 @@ fn when_attempt_import_mesh_archive(world: &mut BddWorld) -> Result<(), StepErro
             .ok_or_else(|| StepError::MissingState("cad_ext.mesh_import".to_string()))?;
         (st.file_name.clone(), st.raw_bytes.clone())
     };
-    let res = load_model_bytes_cad_doc(&file_name, &bytes, None);
+    let res = world.driver.import_mesh(&file_name, &bytes, None)?;
+    world.mark_driver_exercised();
     if let Some(st) = world.cad_ext.mesh_import.as_mut() {
         match res {
             Ok(doc) => {
@@ -1069,8 +1069,11 @@ fn when_load_model_with_transform(world: &mut BddWorld) -> Result<(), StepError>
         .path
         .clone();
 
-    let doc = load_model_entry_cad_doc_transformed(&path, None, &xf)
+    let doc = world
+        .driver
+        .transform_model(&path, &xf)?
         .map_err(|e| StepError::Execution(format!("transformed model load failed: {e}")))?;
+    world.mark_driver_exercised();
 
     world.cad_doc = Some(doc);
     if let Some(st) = world.cad_ext.model_transform.as_mut() {
@@ -1201,7 +1204,8 @@ fn when_attempt_non_positive_scale(world: &mut BddWorld) -> Result<(), StepError
         .path
         .clone();
 
-    let res = load_model_entry_cad_doc_transformed(&path, None, &bad_xf);
+    let res = world.driver.transform_model(&path, &bad_xf)?;
+    world.mark_driver_exercised();
     if let Some(st) = world.cad_ext.model_transform.as_mut() {
         st.applied_transform = Some(bad_xf);
         match res {
@@ -1241,6 +1245,7 @@ fn then_model_transform_validation_fails(world: &mut BddWorld) -> Result<(), Ste
 // ── 5. CAD bore & pair spacing measurement ───────────────────────────────────────────────────────
 
 fn given_imported_step_with_parallel_bores(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("cad_geometry_measurement")?;
     let lx = world.rng.f64_step("meas_plate_x_mm", 96.0, 130.0, 2.0);
     let ly = world.rng.f64_step("meas_plate_y_mm", 66.0, 96.0, 2.0);
     let lz = world.rng.f64_step("meas_plate_z_mm", 12.0, 22.0, 1.0);
@@ -1518,6 +1523,8 @@ fn then_reported_center_spacing_matches(world: &mut BddWorld) -> Result<(), Step
 
 #[cfg(test)]
 mod tests {
+    use chip_cad::load_model_bytes_cad_doc;
+
     use super::*;
 
     #[test]

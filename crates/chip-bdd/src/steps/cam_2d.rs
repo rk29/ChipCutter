@@ -27,7 +27,7 @@ use chip_tools::{
     ChipThinningHint, CoolantMode, CutterGeometry, CuttingPreset, FusionImportError,
     FusionImportReport, SpindleDirection, SurfaceSpeedPresetSpec, Tool, ToolId, chipload_from_feed,
     compute_adaptive_thinning_feed, compute_radial_chip_thinning, feed_from_chipload,
-    import_fusion_library_bytes, rpm_from_surface_speed, surface_speed_from_rpm,
+    rpm_from_surface_speed, surface_speed_from_rpm,
 };
 use monstertruck_io::step::save::{CompleteStepDisplay, StepHeaderDescriptor, StepModels};
 use monstertruck_modeling::{Face, Point3, Shell, Solid, Vector3, Wire, builder};
@@ -820,6 +820,7 @@ fn when_attempt_generate_toolpaths_for_setup(world: &mut BddWorld) -> Result<(),
 // ── File 1: Tool Library Feeds/Speeds & Fusion 360 Import ────────────────────────────────────────
 
 fn given_cutting_tool_preset_params(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_cutting_tool_preset_params")?;
     let d = world.rng.f64_step("fs_diameter_mm", 3.0, 12.0, 1.0);
     let flutes = world.rng.u32_range("fs_flutes", 2, 6);
     let vc0 = world
@@ -1181,8 +1182,12 @@ fn given_fusion_archive_supported_and_unsupported(world: &mut BddWorld) -> Resul
 }
 
 fn when_import_fusion_library(world: &mut BddWorld) -> Result<(), StepError> {
-    let report = import_fusion_library_bytes(&world.cam_2d.fusion_archive_bytes, "BDD Shop Tools")
-        .map_err(|e| StepError::Execution(format!("import_fusion_library_bytes failed: {e}")))?;
+    let bytes = world.cam_2d.fusion_archive_bytes.clone();
+    let report = world
+        .driver
+        .import_fusion_tools("tools", &bytes, "BDD Shop Tools")?
+        .map_err(|e| StepError::Execution(format!("import_fusion_tools failed: {e}")))?;
+    world.mark_driver_exercised();
     world.cam_2d.fusion_report = Some(report);
     Ok(())
 }
@@ -1340,14 +1345,18 @@ fn given_invalid_and_traversal_fusion_archives(world: &mut BddWorld) -> Result<(
 }
 
 fn when_attempt_import_invalid_fusion_libraries(world: &mut BddWorld) -> Result<(), StepError> {
-    world.cam_2d.fusion_malformed_result = Some(import_fusion_library_bytes(
-        &world.cam_2d.fusion_malformed_bytes,
-        "Malformed Fusion",
-    ));
-    world.cam_2d.fusion_traversal_result = Some(import_fusion_library_bytes(
-        &world.cam_2d.fusion_traversal_bytes,
-        "Traversal Fusion",
-    ));
+    let malformed = world.cam_2d.fusion_malformed_bytes.clone();
+    let traversal = world.cam_2d.fusion_traversal_bytes.clone();
+    let res_malformed = world
+        .driver
+        .import_fusion_tools("json", &malformed, "Malformed Fusion")?;
+    let res_traversal =
+        world
+            .driver
+            .import_fusion_tools("tools", &traversal, "Traversal Fusion")?;
+    world.mark_driver_exercised();
+    world.cam_2d.fusion_malformed_result = Some(res_malformed);
+    world.cam_2d.fusion_traversal_result = Some(res_traversal);
     Ok(())
 }
 
@@ -1397,6 +1406,7 @@ fn then_fusion_traversal_rejected(world: &mut BddWorld) -> Result<(), StepError>
 // ── File 2: Tool Geometry & Operation Cutter Compatibility Validation ────────────────────────────
 
 fn given_project_with_invalid_dimension_cutters(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_project_with_invalid_dimension_cutters")?;
     let d_valid = world.rng.f64_step("val_tool_dia_mm", 4.0, 10.0, 1.0);
     let bad_dia = -world.rng.f64_step("val_neg_dia_mm", 0.5, 4.0, 0.5);
     let flute_len = world.rng.f64_step("val_flute_mm", 18.0, 26.0, 2.0);
@@ -1495,6 +1505,7 @@ fn then_validation_reports_invalid_cutter_dimensions(
 }
 
 fn given_setup_with_incompatible_cutter_ops(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_incompatible_cutter_ops")?;
     let lx = world.rng.f64_step("incompat_lx_mm", 60.0, 80.0, 4.0);
     let ly = world.rng.f64_step("incompat_ly_mm", 50.0, 70.0, 4.0);
     let lz = world.rng.f64_step("incompat_lz_mm", 12.0, 18.0, 2.0);
@@ -1643,6 +1654,7 @@ fn then_incompatible_cutters_rejected_both_ways(world: &mut BddWorld) -> Result<
 // ── File 3: Facing & 2D Pocket ───────────────────────────────────────────────────────────────────
 
 fn given_setup_with_three_facing_boundaries(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_three_facing_boundaries")?;
     let lx = world.rng.f64_step("face_lx_mm", 56.0, 76.0, 4.0);
     let ly = world.rng.f64_step("face_ly_mm", 44.0, 60.0, 4.0);
     let lz = world.rng.f64_step("face_lz_mm", 12.0, 18.0, 2.0);
@@ -1876,6 +1888,7 @@ fn then_facing_boundaries_and_containment_respected(world: &mut BddWorld) -> Res
 fn given_setup_with_enclosed_and_outside_boss_pockets(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_enclosed_and_outside_boss_pockets")?;
     let tool_d = world.rng.f64_step("pkt_tool_d_mm", 4.0, 6.0, 1.0);
     let stock_x = world.rng.f64_step("pkt_stock_x_mm", 80.0, 100.0, 4.0);
     let stock_y = world.rng.f64_step("pkt_stock_y_mm", 68.0, 84.0, 4.0);
@@ -2134,6 +2147,7 @@ fn then_outside_boss_pocket_uses_open_air_entry_and_spares_boss(
 }
 
 fn given_setup_with_narrow_pocket(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_narrow_pocket")?;
     let tool_d = world.rng.f64_step("narrow_tool_d_mm", 6.0, 12.0, 2.0);
     let pocket_w = tool_d * world.rng.f64_range("narrow_ratio", 0.55, 0.85);
     let pocket_h = tool_d * 3.0;
@@ -2210,6 +2224,7 @@ fn then_narrow_pocket_generation_fails(world: &mut BddWorld) -> Result<(), StepE
 fn given_setup_with_wide_inside_out_pocket_small_leaf(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_wide_inside_out_pocket_small_leaf")?;
     // Wide enclosed pocket (`> 5 * tool_d`) whose half-height modulo `stepover` leaves a thin
     // innermost leaf offset ring (`< min_helix_r`), exercising the inside-out helical entry defect
     // where `collect_tree_inside_out` checks only the innermost collapsed leaf ring instead of the
@@ -2298,6 +2313,7 @@ fn given_setup_with_wide_inside_out_pocket_small_leaf(
 // ── File 4: Rectangular Holding Tabs & 2D Rest Machining ─────────────────────────────────────────
 
 fn given_setup_with_outer_contour_rectangular_tabs(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_outer_contour_rectangular_tabs")?;
     // Keep `lx > ly` strictly so the longest-edge contour seam sits on `y = ±half_y` near `x = 0`,
     // cleanly separated from manual tab positions (the seam-crossing edge case is tracked separately).
     let lx = world.rng.f64_step("rtabs_lx_mm", 56.0, 72.0, 4.0);
@@ -2552,6 +2568,7 @@ fn then_toolpath_retracts_vertically_over_rectangular_tabs(
 }
 
 fn given_setup_with_2d_rest_machining(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_2d_rest_machining")?;
     let pw = world.rng.f64_step("rest_pw_mm", 44.0, 60.0, 4.0);
     let ph = world.rng.f64_step("rest_ph_mm", 36.0, 52.0, 4.0);
     let d_rough = world.rng.f64_step("rest_d_rough_mm", 10.0, 14.0, 2.0);
@@ -2730,6 +2747,7 @@ fn then_rest_machining_cuts_only_uncut_corners(world: &mut BddWorld) -> Result<(
 // ── File 5: Drilling & Helical Bore Milling ──────────────────────────────────────────────────────
 
 fn given_setup_with_peck_and_chipbreak_drilling(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_peck_and_chipbreak_drilling")?;
     let lx = world.rng.f64_step("drill_lx_mm", 64.0, 84.0, 4.0);
     let ly = world.rng.f64_step("drill_ly_mm", 48.0, 64.0, 4.0);
     let lz = world.rng.f64_step("drill_lz_mm", 10.0, 18.0, 2.0);
@@ -2899,6 +2917,7 @@ fn then_drilling_emits_cycles_with_tip_breakthrough(world: &mut BddWorld) -> Res
 }
 
 fn given_setup_with_deep_helical_bore(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_deep_helical_bore")?;
     let tool_d = world.rng.f64_step("bore_tool_d_mm", 4.0, 6.0, 1.0);
     // Keep `hole_d` in `[1.45 * tool_d, 1.75 * tool_d]` so single-core helical bore runs clean Z stages!
     let hole_d = (tool_d * world.rng.f64_range("bore_dia_ratio", 1.48, 1.72) * 2.0).round() * 0.5;
@@ -3084,6 +3103,7 @@ fn then_helical_bore_performs_chip_clear_retracts(world: &mut BddWorld) -> Resul
 fn given_setup_with_undersized_hole_for_drill_and_bore(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_undersized_hole_for_drill_and_bore")?;
     let hole_d = world.rng.f64_step("small_hole_d_mm", 4.0, 6.0, 1.0);
     let tool_d = hole_d + world.rng.f64_step("oversize_tool_delta_mm", 2.0, 4.0, 1.0);
     let lz = 12.0;
@@ -3184,6 +3204,7 @@ fn then_undersized_hole_fails_for_both_ops(world: &mut BddWorld) -> Result<(), S
 // ── File 6: Helical Thread Milling ───────────────────────────────────────────────────────────────
 
 fn given_setup_with_internal_thread_milling(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_internal_thread_milling")?;
     let &(major_d, pitch, tool_d) = world
         .rng
         .pick(
@@ -3390,6 +3411,7 @@ fn then_thread_mill_scales_centerline_feed(world: &mut BddWorld) -> Result<(), S
 }
 
 fn given_setup_with_invalid_thread_mill_ops(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_invalid_thread_mill_ops")?;
     let major_d = 10.0;
     let target_pitch = 1.5;
     let minor_d =
@@ -3507,6 +3529,7 @@ fn then_invalid_thread_mill_ops_fail(world: &mut BddWorld) -> Result<(), StepErr
 // ── File 7: Edge Chamfering & Curve Trace Engraving ──────────────────────────────────────────────
 
 fn given_setup_with_stepped_edge_chamfer(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_stepped_edge_chamfer")?;
     let base_x = world.rng.f64_step("chamf_base_x_mm", 64.0, 80.0, 4.0);
     let base_y = world.rng.f64_step("chamf_base_y_mm", 52.0, 68.0, 4.0);
     let base_h = world.rng.f64_step("chamf_base_h_mm", 6.0, 10.0, 2.0);
@@ -3696,6 +3719,7 @@ fn then_edge_chamfer_clear_of_adjacent_floor(world: &mut BddWorld) -> Result<(),
 }
 
 fn given_setup_with_curve_trace_engraving(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_curve_trace_engraving")?;
     let span = world.rng.f64_step("trace_span_mm", 20.0, 36.0, 4.0);
     let depth = world.rng.f64_step("trace_depth_mm", 0.3, 1.2, 0.15);
     let gap = world.rng.f64_step("trace_gap_mm", 8.0, 14.0, 2.0);
@@ -3878,6 +3902,7 @@ fn then_curve_trace_follows_open_strokes_at_depth(world: &mut BddWorld) -> Resul
 // ── File 8: Two-Stage Flat-Depth V-Carving & V-Inlay Male Plugs ──────────────────────────────────
 
 fn given_setup_with_two_stage_flat_vcarve(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_two_stage_flat_vcarve")?;
     let shape_w = world.rng.f64_step("vc_wide_w_mm", 38.0, 50.0, 4.0);
     let shape_h = world.rng.f64_step("vc_wide_h_mm", 28.0, 38.0, 2.0);
     let flat_depth = world.rng.f64_step("vc_flat_depth_mm", 2.0, 3.5, 0.5);
@@ -4065,6 +4090,7 @@ fn then_vcarve_vbit_finishes_bevels_inside_outline(world: &mut BddWorld) -> Resu
 }
 
 fn given_setup_with_vcarve_male_plug_inlay(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_vcarve_male_plug_inlay")?;
     // Asymmetric L-shape centered around X = 0 (vertical bar on the LEFT `-X`, foot extending `+X` on bottom)
     // so horizontal X-mirroring moves the vertical bar to the RIGHT (`+X`)!
     let w = world.rng.f64_step("inlay_w_mm", 28.0, 36.0, 4.0);

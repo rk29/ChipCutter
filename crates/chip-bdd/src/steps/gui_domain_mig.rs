@@ -793,6 +793,7 @@ pub fn verify_keepout_and_setup_hover_controls(
 }
 
 fn given_project_with_hidden_op_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_project_with_hidden_op_in_browser")?;
     let suffix = world.rng.u32_range("hidden_op_suffix", 10, 99);
     let op_id = format!("op_{suffix}");
     let op_name = format!("Adaptive Rough {suffix}");
@@ -911,6 +912,7 @@ fn then_clicking_op_visibility_toggles_safely(world: &mut BddWorld) -> Result<()
 }
 
 fn given_project_with_keepout_and_setups_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_project_with_keepout_and_setups_in_browser")?;
     let suffix = world.rng.u32_range("keepout_hover_suffix", 10, 99);
     let avoid_name = format!("Clamp Zone {suffix}");
     let setup1_name = format!("Setup 1 - Top {suffix}");
@@ -1070,6 +1072,7 @@ fn then_setup_hover_controls_stationary_with_trash_leftmost(
 // ════════════════════════════════════════════════════════════════════════════════════════════════
 
 fn given_project_with_named_op_for_rename(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_project_with_named_op_for_rename")?;
     let suffix = world.rng.u32_range("rename_suffix", 10, 99);
     let original_name = format!("Adaptive Pass {suffix}");
     let cancelled_name = format!("Cancelled {suffix}");
@@ -1186,6 +1189,7 @@ fn then_verify_inline_rename_lifecycle(world: &mut BddWorld) -> Result<(), StepE
 }
 
 fn given_rich_project_for_context_menus(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_rich_project_for_context_menus")?;
     let suffix = world.rng.u32_range("ctx_menu_suffix", 10, 99);
     let project_name = format!("Manifold Job {suffix}");
     let sketch_name = format!("Mounting Sketch {suffix}");
@@ -1441,6 +1445,7 @@ fn then_verify_browser_context_menu_actions(world: &mut BddWorld) -> Result<(), 
 // ════════════════════════════════════════════════════════════════════════════════════════════════
 
 fn given_open_clean_project_in_app(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_open_clean_project_in_app")?;
     let ctx = egui::Context::default();
     let app = ChipCutterApp::new_headless(&ctx);
     world.gui_domain_mig.app_ctx = Some(ctx);
@@ -1529,6 +1534,7 @@ fn then_verify_unsaved_changes_guard_lifecycle(world: &mut BddWorld) -> Result<(
 }
 
 fn given_saved_project_with_missing_step(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_saved_project_with_missing_step")?;
     let suffix = world.rng.u32_range("missing_step_suffix", 100, 999);
     let lx = world.rng.f64_step("rec_plate_lx_mm", 70.0, 100.0, 5.0);
     let ly = world.rng.f64_step("rec_plate_ly_mm", 55.0, 80.0, 5.0);
@@ -1713,6 +1719,7 @@ fn then_verify_missing_model_recovery_and_rebind(world: &mut BddWorld) -> Result
 }
 
 fn given_open_project_with_focused_op_in_app(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_open_project_with_focused_op_in_app")?;
     let top_z_mm = world.rng.f64_step("measure_top_z_mm", 0.0, 20.0, 0.5);
     let depth_mm = world.rng.f64_step("measure_depth_mm", 4.0, 24.0, 0.5);
     let floor_z_mm = top_z_mm - depth_mm;
@@ -2080,18 +2087,17 @@ fn given_imperial_inch_step_model(world: &mut BddWorld) -> Result<(), StepError>
 }
 
 fn when_import_imperial_step_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let step = world
+    let step_bytes = world
         .gui_domain_mig
         .inch_step_text
         .as_ref()
-        .ok_or_else(|| StepError::Execution("missing imperial STEP text".to_string()))?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "imperial_part.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("imperial STEP load failed: {e}")))?;
+        .ok_or_else(|| StepError::Execution("missing imperial STEP text".to_string()))?
+        .as_bytes()
+        .to_vec();
+    let doc = world
+        .driver
+        .import_step("imperial_part.step", &step_bytes)?;
+    world.mark_driver_exercised();
     world.cad_doc = Some(doc);
     Ok(())
 }
@@ -2109,6 +2115,7 @@ fn then_verify_imperial_inch_bounds(world: &mut BddWorld) -> Result<(), StepErro
 }
 
 fn given_step_with_parallel_planar_faces(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_step_with_parallel_planar_faces")?;
     let lx = world.rng.f64_step("par_lx_mm", 70.0, 100.0, 5.0);
     let ly = world.rng.f64_step("par_ly_mm", 55.0, 80.0, 5.0);
     let lz = world.rng.f64_step("par_lz_mm", 18.0, 26.0, 2.0);
@@ -2219,6 +2226,7 @@ fn then_verify_parallel_planar_gap(world: &mut BddWorld) -> Result<(), StepError
 }
 
 fn given_two_angled_planar_faces(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_two_angled_planar_faces")?;
     let acute_deg = world.rng.f64_step("bevel_acute_deg", 15.0, 75.0, 5.0);
     let plane_z = world.rng.f64_step("bevel_plane_z_mm", 8.0, 28.0, 2.0);
     let rad = acute_deg.to_radians();
@@ -2270,6 +2278,7 @@ fn then_verify_angled_planar_dihedral(world: &mut BddWorld) -> Result<(), StepEr
 // ════════════════════════════════════════════════════════════════════════════════════════════════
 
 fn given_starter_library_tool_with_presets(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_starter_library_tool_with_presets")?;
     let starter = default_starter_tool_library();
     let t1 = starter
         .tools
@@ -2331,6 +2340,7 @@ fn then_verify_material_preset_matching_and_fallback(
 }
 
 fn given_atc_project_with_workpiece_material(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_atc_project_with_workpiece_material")?;
     let ctx = egui::Context::default();
     let mut app = ChipCutterApp::new_headless(&ctx);
     app.switch_active_machine(CARVERA_MACHINE_ID.to_string(), true);
@@ -2707,6 +2717,7 @@ pub fn verify_tilted_wcs_alignment(
 }
 
 fn given_tilted_step_and_relative_stock(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_tilted_step_and_relative_stock")?;
     let lx = world.rng.f64_step("tilted_lx_mm", 75.0, 110.0, 5.0);
     let ly = world.rng.f64_step("tilted_ly_mm", 50.0, 70.0, 5.0);
     let lz = world.rng.f64_step("tilted_lz_mm", 14.0, 24.0, 2.0);
@@ -2862,6 +2873,7 @@ pub fn verify_pure2d_stock_stationary(
 }
 
 fn given_pure2d_fixed_box_and_sketch(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_pure2d_fixed_box_and_sketch")?;
     let w = world.rng.f64_step("p2d_stock_w_mm", 20.0, 60.0, 5.0);
     let d = world.rng.f64_step("p2d_stock_d_mm", 80.0, 160.0, 10.0);
     let h = world.rng.f64_step("p2d_stock_h_mm", 10.0, 30.0, 2.0);
@@ -3109,6 +3121,7 @@ pub fn verify_thread_mill_helical_post(
 }
 
 fn given_internal_and_external_thread_mill_ops(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_internal_and_external_thread_mill_ops")?;
     let lib = default_starter_tool_library();
     let tm = lib
         .tools

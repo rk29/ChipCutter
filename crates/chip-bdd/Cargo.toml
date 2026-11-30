@@ -39,4 +39,7 @@ monstertruck-modeling.workspace = true
 egui.workspace = true
 wgpu.workspace = true
 pollster.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+toml.workspace = true

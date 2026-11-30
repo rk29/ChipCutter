@@ -1,4 +1,6 @@
-use std::{path::PathBuf, process::ExitCode};
+use std::path::PathBuf;
+
+use crate::io::CliExitCode;
 
 use chip_math::DisplayUnit;
 use chip_project::{ProjectDocument, portable_model_path};
@@ -47,7 +49,7 @@ fn parse_vector_units(raw: &str) -> VectorImportUnits {
     }
 }
 
-pub fn run_import_2d(args: Import2dArgs) -> Result<ExitCode, Box<dyn std::error::Error>> {
+pub fn run_import_2d(args: Import2dArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let ext = args
         .input
         .extension()
@@ -123,7 +125,7 @@ pub fn run_import_2d(args: Import2dArgs) -> Result<ExitCode, Box<dyn std::error:
         }
     };
 
-    println!(
+    crate::cli_println!(
         "Imported '{}' -> Sketch '{}' ({} entities, {} planar regions, {} circle(s), {} open chain(s)).",
         args.input.display(),
         sketch.name,
@@ -134,6 +136,6 @@ pub fn run_import_2d(args: Import2dArgs) -> Result<ExitCode, Box<dyn std::error:
     );
     proj.sketches.push(sketch);
     proj.save_to_path(&args.output)?;
-    println!("Saved project to {}", args.output.display());
-    Ok(ExitCode::SUCCESS)
+    crate::cli_println!("Saved project to {}", args.output.display());
+    Ok(CliExitCode::SUCCESS)
 }

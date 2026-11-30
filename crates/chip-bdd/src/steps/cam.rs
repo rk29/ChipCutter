@@ -371,6 +371,7 @@ fn build_pocketed_plate_step(
 fn given_setup_with_pocketed_part_and_overlapping_fixture(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_pocketed_part_and_overlapping_fixture")?;
     let lx = world.rng.f64_step("adaptive_plate_x_mm", 90.0, 110.0, 4.0);
     let ly = world.rng.f64_step("adaptive_plate_y_mm", 74.0, 92.0, 4.0);
     let lz = world.rng.f64_step("adaptive_plate_z_mm", 14.0, 20.0, 2.0);
@@ -462,6 +463,7 @@ fn given_setup_with_pocketed_part_and_overlapping_fixture(
 }
 
 fn given_adaptive_2d_with_fixture_clearance(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_adaptive_2d_with_fixture_clearance")?;
     let margin = world
         .rng
         .f64_step("fixture_clearance_margin_mm", 1.5, 3.5, 0.5);
@@ -781,6 +783,7 @@ fn then_rapids_retract_above_fixture_clearance_height(
 // ── Scenario 5: Outer Contour Holding Tabs ───────────────────────────────────────────────────────
 
 fn given_setup_with_outer_contour_triangular_tabs(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_outer_contour_triangular_tabs")?;
     let lx = world.rng.f64_step("tabs_part_x_mm", 56.0, 68.0, 2.0);
     let ly = world.rng.f64_step("tabs_part_y_mm", 38.0, 48.0, 2.0);
     let lz = world.rng.f64_step("tabs_part_z_mm", 8.0, 14.0, 1.0);
@@ -1075,6 +1078,7 @@ fn then_toolpath_ramps_over_all_tabs(world: &mut BddWorld) -> Result<(), StepErr
 fn given_setup_with_rough_and_finish_contour_triangular_tabs(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_rough_and_finish_contour_triangular_tabs")?;
     given_setup_with_outer_contour_triangular_tabs(world)?;
     let rough_passes = world.rng.u32_range("tabs_roughing_passes", 1, 2);
     let rough_stepover = world
@@ -1265,6 +1269,7 @@ pub fn verify_all_radial_passes_ramp_over_tabs(
 fn given_setup_with_automatic_tabs_near_perimeter_start(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_automatic_tabs_near_perimeter_start")?;
     // Aspect ratio `ly / lx ≈ 0.70` with 5 automatic tabs places one automatic tab within ~1 mm
     // of the shifted longest-edge perimeter start point (`s = 0`).
     let lx = world.rng.f64_step("auto_tabs_part_x_mm", 56.0, 68.0, 4.0);
@@ -1717,6 +1722,7 @@ fn build_curved_dome_stl(lx: f64, ly: f64, base_h: f64, amp: f64, grid_n: usize)
 }
 
 fn given_setup_with_curved_3d_surface(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_curved_3d_surface")?;
     let lx = world.rng.f64_step("dome_x_mm", 44.0, 60.0, 4.0);
     let ly = world.rng.f64_step("dome_y_mm", 44.0, 60.0, 4.0);
     let base_h = world.rng.f64_step("dome_base_h_mm", 5.0, 8.0, 1.0);
@@ -1761,6 +1767,7 @@ fn given_setup_with_curved_3d_surface(world: &mut BddWorld) -> Result<(), StepEr
 }
 
 fn given_ball_nose_3d_finishing_op(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_ball_nose_3d_finishing_op")?;
     let ball_d = world.rng.f64_step("ball_nose_diameter_mm", 3.0, 6.0, 1.0);
     let gouge_tol = world.rng.f64_step("gouge_tolerance_mm", 0.03, 0.06, 0.01);
 
@@ -1808,6 +1815,7 @@ fn given_ball_nose_3d_finishing_op(world: &mut BddWorld) -> Result<(), StepError
 fn given_setup_with_flat_stock_and_acute_vector_contour(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    world.require_in_process_only("given_setup_with_flat_stock_and_acute_vector_contour")?;
     // Generate an isosceles triangle with all 3 interior angles strictly acute (`< 80°`):
     // base in [20..30], height in [20..30] (ratio h/base in [0.8..1.25] -> all angles in [43°, 74°]!).
     let base = world
@@ -1876,6 +1884,7 @@ fn given_setup_with_flat_stock_and_acute_vector_contour(
 }
 
 fn given_vcarve_operation_with_vbit(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_vcarve_operation_with_vbit")?;
     let angle_deg = world
         .rng
         .pick("vbit_included_angle_deg", &[60.0_f64, 75.0_f64, 90.0_f64])

@@ -833,3 +833,224 @@ fn suite_report_aggregates_active_ignored_and_disabled_counts_and_formats_tables
     assert!(bad_rep.format_terminal().contains("FAIL"));
     assert!(bad_rep.format_markdown().contains("Active Fail"));
 }
+
+// ── Multi-driver BDD architecture unit tests ─────────────────────────────────────────────────────
+
+#[test]
+fn driver_kind_and_selection_parse_and_display_roundtrip() {
+    use crate::driver::{DriverKind, DriverSelection};
+
+    assert_eq!(
+        "in-process".parse::<DriverKind>(),
+        Ok(DriverKind::InProcess)
+    );
+    assert_eq!(
+        "in_process".parse::<DriverKind>(),
+        Ok(DriverKind::InProcess)
+    );
+    assert_eq!("cli".parse::<DriverKind>(), Ok(DriverKind::Cli));
+    assert_eq!("GUI".parse::<DriverKind>(), Ok(DriverKind::Gui));
+    assert!("web".parse::<DriverKind>().is_err());
+
+    assert_eq!(DriverKind::InProcess.as_str(), "in-process");
+    assert_eq!(DriverKind::Cli.as_str(), "cli");
+    assert_eq!(DriverKind::Gui.as_str(), "gui");
+    assert_eq!(format!("{}", DriverKind::Cli), "cli");
+
+    assert_eq!("all".parse::<DriverSelection>(), Ok(DriverSelection::All));
+    assert_eq!(
+        "cli".parse::<DriverSelection>(),
+        Ok(DriverSelection::Single(DriverKind::Cli))
+    );
+    assert!("invalid".parse::<DriverSelection>().is_err());
+
+    assert_eq!(
+        DriverSelection::All.drivers(),
+        vec![DriverKind::InProcess, DriverKind::Cli, DriverKind::Gui]
+    );
+    assert_eq!(
+        DriverSelection::Single(DriverKind::Gui).drivers(),
+        vec![DriverKind::Gui]
+    );
+    assert_eq!(format!("{}", DriverSelection::All), "all");
+}
+
+#[test]
+fn multi_driver_suite_report_tracks_unsupported_and_prevents_fake_passes() {
+    use crate::{
+        driver::{DriverKind, DriverSelection},
+        run_multi_driver_suite_report,
+    };
+
+    fn cli_exercised_step(w: &mut BddWorld) -> Result<(), StepError> {
+        if w.driver_kind == DriverKind::Gui {
+            return Err(StepError::UnsupportedByDriver {
+                driver: DriverKind::Gui,
+                action: "cli-only action".to_string(),
+            });
+        }
+        w.mark_driver_exercised();
+        Ok(())
+    }
+
+    fn gui_only_step(w: &mut BddWorld) -> Result<(), StepError> {
+        w.require_gui("gui-only action")
+    }
+
+    fn passive_unwired_step(_w: &mut BddWorld) -> Result<(), StepError> {
+        // Deliberately never marks driver exercised — must NOT count as a fake pass on cli/gui!
+        Ok(())
+    }
+
+    let mut reg = StepRegistry::new();
+    reg.register(StepKind::When, "cli exercised", &[], cli_exercised_step);
+    reg.register(StepKind::When, "gui only", &[], gui_only_step);
+    reg.register(StepKind::When, "passive unwired", &[], passive_unwired_step);
+
+    const STEP_CLI: &[StepSpec] = &[StepSpec {
+        kind: StepKind::When,
+        text: "cli exercised",
+    }];
+    const STEP_GUI: &[StepSpec] = &[StepSpec {
+        kind: StepKind::When,
+        text: "gui only",
+    }];
+    const STEP_PASSIVE: &[StepSpec] = &[StepSpec {
+        kind: StepKind::When,
+        text: "passive unwired",
+    }];
+
+    let mk = |id: &'static str, name: &'static str, steps: &'static [StepSpec]| ScenarioSpec {
+        id,
+        file_path: "behavior/test/multi_driver.feature",
+        feature_name: "Multi-Driver Synthetic",
+        feature_description: "",
+        scenario_name: name,
+        tags: &["cad"],
+        execution_mode: ExecutionMode::Active,
+        steps,
+    };
+
+    let suite = [
+        mk("md_1", "CLI Supported", STEP_CLI),
+        mk("md_2", "GUI Supported", STEP_GUI),
+        mk("md_3", "Unwired Passive", STEP_PASSIVE),
+    ];
+
+    let multi =
+        run_multi_driver_suite_report(&suite, &reg, DriverSelection::All, DEFAULT_BASE_SEED, 1);
+    assert!(
+        multi.is_ok(),
+        "unsupported scenarios must never fail the build"
+    );
+    assert_eq!(multi.reports.len(), 3);
+
+    // in-process: all 3 supported & passed
+    let ip = &multi.reports[0];
+    assert_eq!(ip.driver, DriverKind::InProcess);
+    assert_eq!(ip.supported_count(), 3);
+    assert_eq!(ip.active_passed, 3);
+    assert_eq!(ip.unsupported_by_driver, 0);
+
+    // cli: 1 passed (`cli exercised`), 2 unsupported (`gui only` + `passive unwired` fake-pass guard!)
+    let cli = &multi.reports[1];
+    assert_eq!(cli.driver, DriverKind::Cli);
+    assert_eq!(cli.supported_count(), 1);
+    assert_eq!(cli.active_passed, 1);
+    assert_eq!(cli.active_failed, 0);
+    assert_eq!(cli.unsupported_by_driver, 2);
+
+    // gui: 1 passed (`gui only`), 2 unsupported (`cli exercised` + `passive unwired` fake-pass guard!)
+    let gui = &multi.reports[2];
+    assert_eq!(gui.driver, DriverKind::Gui);
+    assert_eq!(gui.supported_count(), 1);
+    assert_eq!(gui.active_passed, 1);
+    assert_eq!(gui.active_failed, 0);
+    assert_eq!(gui.unsupported_by_driver, 2);
+
+    let term = multi.format_terminal();
+    assert!(term.contains("Multi-Driver Behavior Report — PASS"));
+    assert!(term.contains("Not Yet Supported"));
+    assert!(term.contains("in-process"));
+    assert!(term.contains("cli"));
+    assert!(term.contains("gui"));
+
+    let md = multi.format_markdown();
+    assert!(md.contains(
+        "| Driver | Total | Supported | Passed | Failed | Ignored | Disabled | Not Yet Supported |"
+    ));
+    assert!(md.contains("| `in-process` | 3 | 3 | 3 | 0 | 0 | 0 | 0 |"));
+    assert!(md.contains("| `cli` | 3 | 1 | 1 | 0 | 0 | 0 | 2 |"));
+    assert!(md.contains("| `gui` | 3 | 1 | 1 | 0 | 0 | 0 | 2 |"));
+}
+
+#[test]
+fn cli_driver_handles_real_cli_errors_and_exit_codes() {
+    use crate::driver::{BddDriver, DriverKind, DriverProjectOpenOutcome, cli::CliDriver};
+    use chip_cad::CadError;
+    use chip_project::TempExtractGuard;
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!(
+        "bdd_unit_cli_driver_{}_{nanos}",
+        std::process::id()
+    ));
+    assert!(std::fs::create_dir_all(&dir).is_ok());
+    let tmp = TempExtractGuard::new(dir);
+
+    let mut drv = CliDriver::new();
+    assert_eq!(drv.kind(), DriverKind::Cli);
+
+    // 1. Corrupt STEP file returns structured CadError via real `chipcutter inspect`
+    let step_path = tmp.path().join("broken.step");
+    assert!(std::fs::write(&step_path, b"NOT A VALID STEP FILE").is_ok());
+    let step_res = drv.attempt_import_step_file(&step_path);
+    assert!(
+        matches!(
+            step_res,
+            Ok(Err(CadError::StepParse(_) | CadError::NoGeometry))
+        ),
+        "expected structured STEP parse failure from CliDriver, got: {step_res:?}"
+    );
+
+    // 2. Future schema version `.chip.toml` returns UnsupportedVersion via real `chipcutter validate`
+    let future_path = tmp.path().join("future.chip.toml");
+    assert!(
+        std::fs::write(
+            &future_path,
+            b"schema_version = 999\nproject_name = \"Future\"\n"
+        )
+        .is_ok()
+    );
+    let open_res = drv.open_project_file(&future_path);
+    assert!(
+        matches!(
+            open_res,
+            Ok(DriverProjectOpenOutcome::UnsupportedVersion {
+                found: Some(999),
+                ..
+            })
+        ),
+        "expected UnsupportedVersion(999) from CliDriver, got: {open_res:?}"
+    );
+
+    // 3. Corrupt TOML syntax returns ParseError via real `chipcutter validate`
+    let corrupt_path = tmp.path().join("corrupt.chip.toml");
+    assert!(std::fs::write(&corrupt_path, b"schema_version = [unclosed").is_ok());
+    let bad_open = drv.open_project_file(&corrupt_path);
+    assert!(
+        matches!(bad_open, Ok(DriverProjectOpenOutcome::ParseError(_))),
+        "expected ParseError from CliDriver, got: {bad_open:?}"
+    );
+
+    // 4. GUI requirement cleanly returns UnsupportedByDriver on CliDriver
+    assert!(matches!(
+        drv.require_gui("browser hover"),
+        Err(StepError::UnsupportedByDriver {
+            driver: DriverKind::Cli,
+            ..
+        })
+    ));
+}

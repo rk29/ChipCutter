@@ -2,13 +2,10 @@
 
 use chip_cam::{GeneratedToolpath, StrategyParams, TabProfileKind};
 use chip_math::DVec2;
-use chip_project::{SetupSimRequest, simulate_project_setup};
-use chip_sim::{
-    SetupSimulationResult, SimComputeBackendChoice, SimEngineKind, SimResolution,
-    SimVerificationConfig,
-};
+use chip_sim::{SetupSimulationResult, SimEngineKind, SimResolution, SimVerificationConfig};
 
 use crate::{
+    driver::DriverSimSetupRequest,
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
@@ -34,6 +31,9 @@ pub fn register(reg: &mut StepRegistry) {
 }
 
 fn when_run_stock_simulation_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.holding_tabs.is_some() || world.finishing_3d.is_some() {
+        world.require_in_process_only("holding_tabs_or_3d_finishing_sim")?;
+    }
     let project = world
         .project
         .as_ref()
@@ -42,30 +42,34 @@ fn when_run_stock_simulation_for_setup(world: &mut BddWorld) -> Result<(), StepE
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
     let mut verify_config = SimVerificationConfig::default();
     if let Some(f3d) = &world.finishing_3d {
         verify_config.gouge_tol_mm = f3d.gouge_tolerance_mm;
     }
 
-    // Use Fine Heightmap for crisp 3D curved surface metrology & holding tab bridge sampling
-    // (exact CPU deterministic kernel).
-    let mut req = SetupSimRequest::new(
+    let mut sim = world.driver.simulate_setup(DriverSimSetupRequest {
         project,
-        world.active_setup_idx,
+        setup_idx: world.active_setup_idx,
         cad_doc,
-        world.cad_revision,
-        &world.toolpath_cache,
-    );
-    req.resolution = SimResolution::Fine;
-    req.engine = SimEngineKind::Heightmap;
-    req.backend_choice = SimComputeBackendChoice::Cpu;
-    req.verify_config = verify_config;
+        cad_revision: world.cad_revision,
+        cache: &world.toolpath_cache,
+        model_bytes: model_ref,
+        resolution: SimResolution::Fine,
+        engine: SimEngineKind::Heightmap,
+        verify_config,
+    })?;
+    world.mark_driver_exercised();
 
-    let sim = simulate_project_setup(&req)
-        .map_err(|e| StepError::Execution(format!("simulate_project_setup failed: {e}")))?;
-
-    world.sim_results = vec![sim];
+    world.sim_results.clear();
+    if let Some(full) = sim.full_result.take() {
+        world.sim_results.push(full);
+    }
+    world.driver_sim_results = vec![sim];
     Ok(())
 }
 
@@ -150,8 +154,10 @@ fn then_uncut_bridge_remains_at_all_tabs(world: &mut BddWorld) -> Result<(), Ste
         .as_ref()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
+        .and_then(|r| r.full_result.as_ref())
+        .or_else(|| world.sim_results.first())
         .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
     let (_, tp) = world
         .toolpath_cache
@@ -233,8 +239,10 @@ fn then_max_simulated_gouge_within_tolerance(world: &mut BddWorld) -> Result<(),
         .as_ref()
         .ok_or_else(|| StepError::MissingState("finishing_3d".to_string()))?;
     let sim = world
-        .sim_results
+        .driver_sim_results
         .first()
+        .and_then(|r| r.full_result.as_ref())
+        .or_else(|| world.sim_results.first())
         .ok_or_else(|| StepError::MissingState("sim_results".to_string()))?;
     verify_max_gouge_within_tolerance(sim, f3d.gouge_tolerance_mm)
 }

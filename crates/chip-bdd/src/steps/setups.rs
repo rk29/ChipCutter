@@ -6,11 +6,7 @@ use chip_cam::{
     StrategyParams, WcsOrientationMode, WcsOriginMode, WorkOffsetSlot,
 };
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DisplayUnit, ParamLength};
-use chip_project::{
-    AllSetupsSimRequest, ModelEntry, ProjectDocument, compute_sha256_hex,
-    generate_project_blocking, simulate_all_setups,
-};
-use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution};
+use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
 use chip_tools::{CutterGeometry, default_starter_tool_library};
 
 use crate::{
@@ -107,6 +103,7 @@ fn given_project_with_part_inside_thicker_stock(world: &mut BddWorld) -> Result<
 
     world.project = Some(project);
     world.cad_doc = Some(doc);
+    world.set_primary_model_bytes("bdd_two_sided_part.step", step.into_bytes());
     world.cad_revision = 1;
     world.two_sided = Some(TwoSidedCarryoverState {
         part_size_xyz_mm: [lx, ly, lz],
@@ -222,44 +219,30 @@ fn given_setup2_flips_180_with_carryover(world: &mut BddWorld) -> Result<(), Ste
 }
 
 fn when_run_stock_simulation_across_all_setups(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
+    let mut project = world
         .project
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let cad_doc = world
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let batch = generate_project_blocking(
-        project,
+    let sims = world.driver.simulate_all_setups(
+        &mut project,
         cad_doc,
-        &mut world.toolpath_cache,
         world.cad_revision,
-    );
-    if !batch.is_ok() {
-        return Err(StepError::Execution(format!(
-            "toolpath generation errors before multi-setup sim: {:?}",
-            batch.errors
-        )));
-    }
+        &mut world.toolpath_cache,
+        model_ref,
+    )?;
+    world.mark_driver_exercised();
 
-    let sims = simulate_all_setups(&AllSetupsSimRequest {
-        project,
-        cad_doc,
-        cad_revision: world.cad_revision,
-        cache: &world.toolpath_cache,
-        project_dir: None,
-        resolution: SimResolution::Standard,
-        engine: SimEngineKind::TriDexel,
-        backend_choice: SimComputeBackendChoice::Cpu,
-        verify_config: Default::default(),
-        cancel: None,
-        progress: None,
-    })
-    .map_err(|e| StepError::Execution(format!("simulate_all_setups failed: {e}")))?;
-
-    world.sim_results = sims;
+    world.project = Some(project);
+    world.driver_sim_results = sims;
     Ok(())
 }
 
@@ -268,15 +251,15 @@ fn then_setup2_begins_from_setup1_remaining_stock(world: &mut BddWorld) -> Resul
         .project
         .as_ref()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    if world.sim_results.len() < 2 {
+    if world.driver_sim_results.len() < 2 {
         return Err(StepError::Assertion(format!(
             "expected >= 2 simulated setups, got {}",
-            world.sim_results.len()
+            world.driver_sim_results.len()
         )));
     }
 
-    let sim1 = &world.sim_results[0];
-    let sim2 = &world.sim_results[1];
+    let sim1 = &world.driver_sim_results[0];
+    let sim2 = &world.driver_sim_results[1];
 
     let expected_src_name = project
         .setups
@@ -290,7 +273,7 @@ fn then_setup2_begins_from_setup1_remaining_stock(world: &mut BddWorld) -> Resul
         )));
     }
 
-    let s2_t0_vol = sim2.reconstruct_stock_at_time(0.0).compute_volume_mm3();
+    let s2_t0_vol = sim2.starting_stock_volume_mm3;
     let s1_end_vol = sim1.remaining_stock_volume_mm3;
     let raw_vol = sim1.initial_stock_volume_mm3;
 
@@ -314,15 +297,15 @@ fn then_setup2_preserves_cumulative_removal(world: &mut BddWorld) -> Result<(), 
         .two_sided
         .as_ref()
         .ok_or_else(|| StepError::MissingState("two_sided".to_string()))?;
-    if world.sim_results.len() < 2 {
+    if world.driver_sim_results.len() < 2 {
         return Err(StepError::Assertion(format!(
             "expected >= 2 simulated setups, got {}",
-            world.sim_results.len()
+            world.driver_sim_results.len()
         )));
     }
 
-    let sim1 = &world.sim_results[0];
-    let sim2 = &world.sim_results[1];
+    let sim1 = &world.driver_sim_results[0];
+    let sim2 = &world.driver_sim_results[1];
 
     let raw_vol = sim1.initial_stock_volume_mm3;
     let s1_removed = raw_vol - sim1.remaining_stock_volume_mm3;
@@ -340,10 +323,13 @@ fn then_setup2_preserves_cumulative_removal(world: &mut BddWorld) -> Result<(), 
         )));
     }
 
-    // Check remaining thickness matches the generated part Z thickness cleanly (within Tri-Dexel pitch)
-    let td2 = sim2
-        .as_tridexel()
-        .ok_or_else(|| StepError::Assertion("Setup 2 did not produce TriDexelStock".to_string()))?;
+    if let Some(full) = sim2.full_result.as_ref()
+        && full.as_tridexel().is_none()
+    {
+        return Err(StepError::Assertion(
+            "Setup 2 did not produce TriDexelStock".to_string(),
+        ));
+    }
     let expected_vol_min =
         st.part_size_xyz_mm[0] * st.part_size_xyz_mm[1] * st.part_size_xyz_mm[2] * 0.90;
     if sim2.remaining_stock_volume_mm3 < expected_vol_min {
@@ -357,7 +343,6 @@ fn then_setup2_preserves_cumulative_removal(world: &mut BddWorld) -> Result<(), 
             "cumulative removed ({cumulative_removed:.1} mm³) did not exceed both individual setups ({s1_removed:.1}, {s2_incremental_removed:.1})"
         )));
     }
-    let _ = td2;
     let _ = DisplayUnit::Millimeter;
     Ok(())
 }

@@ -3,18 +3,14 @@
 use std::sync::atomic::AtomicBool;
 
 use chip_cad::{
-    CadDocument, CadKernel, FaceId, MonstertruckKernel, SurfaceKind, TopologyGraph,
-    group_coaxial_holes,
+    CadDocument, CadKernel, FaceId, MonstertruckKernel, SurfaceKind, group_coaxial_holes,
 };
 use chip_cam::{
     GeometrySelectionItem, Operation, OperationKind, OperationStatus, Setup, WorkOffsetSlot,
     generate_operation_toolpath,
 };
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit};
-use chip_project::{
-    ModelEntry, OperationReloadOutcome, ProjectDocument, compute_sha256_hex,
-    rebind_project_to_reloaded_cad,
-};
+use chip_project::{ModelEntry, OperationReloadOutcome, ProjectDocument, compute_sha256_hex};
 use chip_tools::{
     CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
     ToolId,
@@ -339,13 +335,10 @@ fn when_import_step_model_into_project(world: &mut BddWorld) -> Result<(), StepE
         .as_bytes()
         .to_vec();
 
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_integrity_plate.step",
-            &step_bytes,
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("STEP import failed: {e}")))?;
+    let doc = world
+        .driver
+        .import_step("bdd_integrity_plate.step", &step_bytes)?;
+    world.mark_driver_exercised();
 
     let sha = compute_sha256_hex(&step_bytes);
     let mut project = ProjectDocument::new("STEP Integrity Project");
@@ -355,6 +348,7 @@ fn when_import_step_model_into_project(world: &mut BddWorld) -> Result<(), StepE
 
     world.cad_doc = Some(doc);
     world.project = Some(project);
+    world.set_primary_model_bytes("bdd_integrity_plate.step", step_bytes);
     world.cad_revision = 1;
     Ok(())
 }
@@ -682,6 +676,7 @@ fn given_project_with_initial_step_and_hole_op(world: &mut BddWorld) -> Result<(
 
     world.project = Some(project);
     world.cad_doc = Some(doc_v1);
+    world.set_primary_model_bytes("bdd_reload_v1.step", step_v1.into_bytes());
     world.cad_revision = 1;
     world.reload_rebind = Some(ReloadRebindState {
         plate_length_x_mm: lx,
@@ -725,34 +720,32 @@ fn when_reload_revised_step_with_moved_bore(world: &mut BddWorld) -> Result<(), 
         &[],
         true,
     )?;
-    let doc_v2 = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_reload_v2.step",
-            step_v2.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load Rev 2 STEP: {e}")))?;
-    let topo_v2 = TopologyGraph::build(&doc_v2);
-    let sha_v2 = compute_sha256_hex(step_v2.as_bytes());
 
-    let project = world
+    let (v1_name, v1_bytes) = world
+        .primary_model_bytes
+        .clone()
+        .unwrap_or_else(|| ("bdd_reload_v1.step".to_string(), Vec::new()));
+    let mut project = world
         .project
-        .as_mut()
+        .take()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
 
-    let report = rebind_project_to_reloaded_cad(
-        project,
-        0,
-        &doc_v2,
-        &topo_v2,
-        &sha_v2,
-        Some("bdd_reload_v2.step".to_string()),
-    );
+    let outcome = world.driver.reload_step(
+        &mut project,
+        &v1_name,
+        &v1_bytes,
+        "bdd_reload_v2.step",
+        step_v2.as_bytes(),
+        false,
+    )?;
+    world.mark_driver_exercised();
 
-    world.cad_doc = Some(doc_v2);
+    world.project = Some(project);
+    world.cad_doc = Some(outcome.cad_doc);
+    world.set_primary_model_bytes("bdd_reload_v2.step", step_v2.into_bytes());
     world.cad_revision = world.cad_revision.saturating_add(1);
     if let Some(slot) = world.reload_rebind.as_mut() {
-        slot.reload_report = Some(report);
+        slot.reload_report = Some(outcome.report);
     }
     Ok(())
 }

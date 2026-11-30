@@ -986,6 +986,7 @@ pub fn verify_sim_reports_issue(
 // ── Scenario 1: Circular Dome ModelSilhouette ────────────────────────────────────────────────────
 
 fn given_circular_dome_silhouette_finishing(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_circular_dome_silhouette_finishing")?;
     let radius = world.rng.f64_step("dome_radius_mm", 18.0, 22.0, 1.0);
     let base_h = world.rng.f64_step("dome_base_h_mm", 5.0, 7.0, 1.0);
     let stl = build_circular_dome_boss_stl(radius, base_h);
@@ -1129,6 +1130,7 @@ fn then_circular_silhouette_no_corner_air_cuts(world: &mut BddWorld) -> Result<(
 // ── Scenario 2: Empty SelectedRegions Fallback Warning ───────────────────────────────────────────
 
 fn given_circular_dome_empty_selected_regions(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_circular_dome_empty_selected_regions")?;
     let radius = world.rng.f64_step("warn_dome_radius_mm", 16.0, 22.0, 1.0);
     let stl = build_circular_dome_boss_stl(radius, 6.0);
     let doc = load_mesh_cad_document(
@@ -1198,6 +1200,7 @@ fn then_selected_regions_emits_fallback_warning(world: &mut BddWorld) -> Result<
 fn given_adaptive3d_containment_and_cylindrical_stock(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    world.require_in_process_only("given_adaptive3d_containment_and_cylindrical_stock")?;
     let radius = world.rng.f64_step("a3d_dome_r_mm", 15.0, 18.0, 1.0);
     let box_margin = world.rng.f64_step("a3d_box_margin_mm", 7.0, 9.0, 1.0);
     let neg_off = world.rng.f64_step("a3d_neg_offset_mm", 2.0, 3.0, 0.5);
@@ -1399,6 +1402,7 @@ fn then_adaptive3d_honors_cylindrical_stock_and_sim(world: &mut BddWorld) -> Res
 // ── Scenario 4: ModelSilhouette Fill Through-Holes Toggle ────────────────────────────────────────
 
 fn given_hollow_ring_silhouette_fill_holes(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_hollow_ring_silhouette_fill_holes")?;
     let r_outer = world.rng.f64_step("ring_r_outer_mm", 22.0, 26.0, 1.0);
     let r_inner = world.rng.f64_step("ring_r_inner_mm", 11.0, 13.0, 1.0);
     let height = world.rng.f64_step("ring_height_mm", 9.0, 12.0, 1.0);
@@ -1548,6 +1552,7 @@ fn then_hollow_ring_fill_holes_toggles_interior_machining(
 // ── Scenario 5: ModelBoundingBox Per-Side Offsets & Concave Bay Clearing ─────────────────────────
 
 fn given_wavy_bar_model_bounding_box_ops(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_wavy_bar_model_bounding_box_ops")?;
     let half_x = world.rng.f64_step("wavy_half_x_mm", 25.0, 30.0, 1.0);
     let y_end = world.rng.f64_step("wavy_y_end_mm", 13.0, 16.0, 1.0);
     let bay_depth = world.rng.f64_step("wavy_bay_depth_mm", 6.5, 8.0, 0.5);
@@ -1769,6 +1774,7 @@ fn then_model_bounding_box_offsets_and_bay_clearing(world: &mut BddWorld) -> Res
 // ── Scenario 6: Collapsed ModelBoundingBox Guard ─────────────────────────────────────────────────
 
 fn given_wavy_bar_collapsed_model_bounding_box(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_wavy_bar_collapsed_model_bounding_box")?;
     let half_x = world.rng.f64_step("col_half_x_mm", 22.0, 28.0, 2.0);
     let collapse_neg = -(half_x + world.rng.f64_step("col_excess_mm", 2.0, 6.0, 1.0));
     let stl = build_wavy_concave_bar_stl(half_x, 14.0, 7.0, 10.0);
@@ -1878,6 +1884,7 @@ fn then_collapsed_model_bounding_box_warns_safely(world: &mut BddWorld) -> Resul
 // ── Scenario 7: Undercut3D SelectedRegions ───────────────────────────────────────────────────────
 
 fn given_undercut3d_selected_regions(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_undercut3d_selected_regions")?;
     let wall_len = world.rng.f64_step("u3d_wall_len_mm", 38.0, 44.0, 2.0);
     let win_w = world.rng.f64_step("u3d_win_w_mm", 14.0, 18.0, 1.0);
     let out_off = world.rng.f64_step("u3d_out_off_mm", 0.5, 1.5, 0.5);
@@ -2035,6 +2042,7 @@ fn then_undercut3d_respects_selected_regions_and_sim(
 // ── Scenario 8: Deburr3D Auto-Detect SelectedRegions ─────────────────────────────────────────────
 
 fn given_deburr3d_selected_regions(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_deburr3d_selected_regions")?;
     let shift_x = world.rng.f64_step("deburr_split_shift_mm", -4.0, 4.0, 2.0);
     let step = sample_machined_plate_step()
         .map_err(|e| StepError::Execution(format!("build sample plate STEP: {e}")))?;
@@ -2172,6 +2180,7 @@ fn then_deburr3d_restricted_to_selected_boundary_and_sim(
 // ── Scenario 9: Facing L-Shape with Raised Boss ──────────────────────────────────────────────────
 
 fn given_facing_l_shape_with_raised_boss(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_facing_l_shape_with_raised_boss")?;
     let arm = world.rng.f64_step("l_arm_mm", 38.0, 44.0, 2.0);
     let deck_z = world.rng.f64_step("l_deck_z_mm", 9.0, 11.0, 1.0);
     let boss_h = world.rng.f64_step("l_boss_h_mm", 5.0, 7.0, 1.0);
@@ -2397,6 +2406,7 @@ fn then_facing_l_shape_avoids_boss_and_missing_quadrant(
 // ── Scenario 10: Pocket2D Closed vs Open Outer Boundary ──────────────────────────────────────────
 
 fn given_pocket2d_closed_vs_open_outer_boundary(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_pocket2d_closed_vs_open_outer_boundary")?;
     let stock_w = world.rng.f64_step("open_pkt_stock_w_mm", 60.0, 72.0, 4.0);
     let stock_h = world.rng.f64_step("open_pkt_stock_h_mm", 50.0, 62.0, 4.0);
     let pkt_w = world.rng.f64_step("open_pkt_w_mm", 26.0, 34.0, 2.0);
@@ -2520,6 +2530,7 @@ fn then_pocket2d_open_approaches_outside_closed_stays_inside(
 // ── Scenario 11: Inside-Out Island Pocket Helical Entry ──────────────────────────────────────────
 
 fn given_inside_out_island_pocket_thin_leaf(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_inside_out_island_pocket_thin_leaf")?;
     let tool_d = world.rng.f64_step("isl_tool_d_mm", 3.5, 5.0, 0.5);
     let tool_r = 0.5 * tool_d;
     let stepover = tool_d * 0.45;
@@ -2657,6 +2668,7 @@ fn then_inside_out_island_pocket_helical_and_clear(world: &mut BddWorld) -> Resu
 // ── Scenario 12: 2D Adaptive Rest Around Circular Island ─────────────────────────────────────────
 
 fn given_adaptive2d_rest_circular_island(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_adaptive2d_rest_circular_island")?;
     let rough_stl = world.rng.f64_step("rest_rough_stl_mm", 0.15, 0.30, 0.05);
     let step = tutorial_adaptive_pocket_step()
         .map_err(|e| StepError::Execution(format!("build tutorial adaptive STEP: {e}")))?;
@@ -2833,6 +2845,7 @@ fn build_contour_plate_project(
 }
 
 fn given_contour2d_open_chain_extension(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_contour2d_open_chain_extension")?;
     let lx = world.rng.f64_step("cnt_ext_lx_mm", 46.0, 58.0, 2.0);
     let ly = world.rng.f64_step("cnt_ext_ly_mm", 36.0, 44.0, 2.0);
     let inset = world.rng.f64_step("cnt_ext_inset_mm", 4.0, 7.0, 1.0);
@@ -2870,6 +2883,7 @@ fn then_contour2d_extends_tangentially(world: &mut BddWorld) -> Result<(), StepE
 }
 
 fn given_contour2d_clip_to_stock_bounds(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_contour2d_clip_to_stock_bounds")?;
     let lx = world.rng.f64_step("cnt_clip_lx_mm", 46.0, 58.0, 2.0);
     let ly = world.rng.f64_step("cnt_clip_ly_mm", 36.0, 44.0, 2.0);
     let over = world.rng.f64_step("cnt_clip_over_mm", 8.0, 14.0, 2.0);
@@ -2898,6 +2912,7 @@ fn then_contour2d_clips_to_stock_bounds(world: &mut BddWorld) -> Result<(), Step
 // ── Scenario 15: Wider-Shank Overhang Reach Limits ───────────────────────────────────────────────
 
 fn given_overhang_tflange_wider_shank(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_overhang_tflange_wider_shank")?;
     let roof_top_z = world.rng.f64_step("shank_roof_top_z_mm", 15.5, 17.5, 0.5);
     let stl = build_overhanging_t_flange_stl(roof_top_z);
     let doc = load_mesh_cad_document("t_flange.stl", &stl, &MeshImportOptions::default())
@@ -2994,6 +3009,7 @@ fn then_overhang_wider_shank_warns_and_sim_clean(world: &mut BddWorld) -> Result
 // ── Scenario 16: Limited-Stickout Holder Clearance Limits ────────────────────────────────────────
 
 fn given_overhang_tflange_limited_stickout(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_overhang_tflange_limited_stickout")?;
     let roof_top_z = world.rng.f64_step("holder_roof_top_z_mm", 21.0, 23.0, 0.5);
     let stl = build_overhanging_t_flange_stl(roof_top_z);
     let doc = load_mesh_cad_document("t_flange_tall.stl", &stl, &MeshImportOptions::default())
@@ -3091,6 +3107,7 @@ fn then_overhang_limited_stickout_warns_and_sim_clean(
 // ── Scenario 17: 2.5D Operations Beneath Overhanging Bridge ──────────────────────────────────────
 
 fn given_overhang_bridge_25d_ops(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_overhang_bridge_25d_ops")?;
     let bridge_half_y = world.rng.f64_step("bridge_half_y_mm", 4.5, 5.5, 0.5);
     let clear_hole_y = bridge_half_y + 6.5;
 
@@ -3375,6 +3392,7 @@ fn then_overhang_bridge_25d_warns_and_avoids_cleanly(
 // ── Scenario 18: Standard Prismatic Bracket Emits Zero False Overhang Warnings ───────────────────
 
 fn given_prismatic_bracket_25d_ops(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_prismatic_bracket_25d_ops")?;
     let side_allow = world.rng.f64_step("bracket_side_allow_mm", 1.5, 3.0, 0.5);
     let top_allow = world.rng.f64_step("bracket_top_allow_mm", 0.5, 1.5, 0.5);
 
@@ -3641,6 +3659,7 @@ fn when_run_volumetric_sim_on_machined_part(world: &mut BddWorld) -> Result<(), 
 // ── Scenario 19: Lollipop Underside Back-Chamfer ─────────────────────────────────────────────────
 
 fn given_lollipop_underside_deburr_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_lollipop_underside_deburr_setup")?;
     let chamfer_w = world.rng.f64_step("lolli_deburr_w_mm", 0.4, 0.6, 0.1);
     let wall_clr = world.rng.f64_step("lolli_deburr_clr_mm", 0.12, 0.20, 0.04);
 
@@ -3736,6 +3755,7 @@ fn then_lollipop_underside_deburr_clean(world: &mut BddWorld) -> Result<(), Step
 // ── Scenario 20: Auto-Detect Sharp Edges Ignores Smooth Fillets & Vertical Walls ─────────────────
 
 fn given_auto_detect_sharp_edges_deburr_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_auto_detect_sharp_edges_deburr_setup")?;
     let chamfer_w = world.rng.f64_step("auto_deb_w_mm", 0.4, 0.6, 0.1);
     let tip_off = world.rng.f64_step("auto_deb_tip_off_mm", 0.6, 0.9, 0.1);
 
@@ -3829,6 +3849,7 @@ fn then_auto_detect_sharp_edges_clean(world: &mut BddWorld) -> Result<(), StepEr
 // ── Scenario 21: 3D Lollipop Undercut Neck Clipping & Open-Air Entry ─────────────────────────────
 
 fn given_lollipop_undercut_neck_clipping_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_lollipop_undercut_neck_clipping_setup")?;
     let len_x = world.rng.f64_step("lolli_wall_len_x_mm", 52.0, 64.0, 4.0);
     let neck_clr = world.rng.f64_step("lolli_neck_clr_mm", 0.20, 0.35, 0.05);
 
@@ -3956,6 +3977,7 @@ fn then_lollipop_undercut_neck_clipping_verified(world: &mut BddWorld) -> Result
 // ── Scenario 22: Pre-Drilled STEP Hole + Helical Thread Milling ──────────────────────────────────
 
 fn given_pre_drilled_step_hole_thread_mill_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_pre_drilled_step_hole_thread_mill_setup")?;
     let thread_depth = world.rng.f64_step("tm_depth_mm", 8.5, 11.5, 1.0);
     let radial_passes = world.rng.u32_range("tm_radial_passes", 1, 2);
 
@@ -4135,6 +4157,7 @@ fn build_internal_helical_thread_tp(
 }
 
 fn given_thread_mill_fault_injection_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_thread_mill_fault_injection_setup")?;
     world.cam_bounds_mig.tm_fault_no_pilot_z_mm =
         -world.rng.f64_step("tm_no_pilot_depth_mm", 7.0, 9.5, 0.5);
     world.cam_bounds_mig.tm_fault_too_deep_z_mm =
@@ -4303,6 +4326,7 @@ fn then_thread_mill_too_deep_flags_flute_reach(world: &mut BddWorld) -> Result<(
 // ── Scenario 24: Missing Entry Throat Pre-Slot Triggers T-Slot & Dovetail Neck Collisions ────────
 
 fn given_undercut_missing_preslot_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_in_process_only("given_undercut_missing_preslot_setup")?;
     let lx = world.rng.f64_step("nopre_lx_mm", 68.0, 84.0, 4.0);
     let ly = world.rng.f64_step("nopre_ly_mm", 60.0, 72.0, 4.0);
     let lz = world.rng.f64_step("nopre_lz_mm", 22.0, 28.0, 2.0);

@@ -9,16 +9,14 @@ use chip_cam::{
 use chip_machines::{MachineToolChangeKind, builtin_machine_definitions};
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DisplayUnit, ParamLength};
 use chip_post::{PostOutputFile, ToolChangeMode, resolve_post_profile};
-use chip_project::{
-    ModelEntry, ProjectDocument, SetupPostRequest, compute_sha256_hex, generate_project_blocking,
-    post_process_project_setup,
-};
+use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex, generate_project_blocking};
 use chip_tools::{
     CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
     ToolId,
 };
 
 use crate::{
+    driver::DriverPostRequest,
     registry::{StepError, StepRegistry},
     steps::cad::build_parametric_plate_step,
     world::{AtcPostState, BddWorld},
@@ -103,6 +101,7 @@ fn given_project_targeting_atc_machine(world: &mut BddWorld) -> Result<(), StepE
 
     world.project = Some(project);
     world.cad_doc = Some(doc);
+    world.set_primary_model_bytes("bdd_atc_part.step", step.into_bytes());
     world.cad_revision = 1;
     world.active_setup_idx = 0;
     world.atc_post = Some(AtcPostState {
@@ -230,6 +229,10 @@ fn when_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
     let setup = project
         .setups
         .get(world.active_setup_idx)
@@ -242,17 +245,20 @@ fn when_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
         ))
     })?;
 
-    let files = post_process_project_setup(&SetupPostRequest {
-        project,
-        setup_idx: world.active_setup_idx,
-        cad_doc,
-        cad_revision: world.cad_revision,
-        cache: &world.toolpath_cache,
-        post_profile: &profile,
-        project_label: &project.project_name,
-        program_stem: "bdd_atc_job",
-    })
-    .map_err(|e| StepError::Execution(format!("post_process_project_setup failed: {e}")))?;
+    let files = world
+        .driver
+        .post_project_setup(DriverPostRequest {
+            project,
+            setup_idx: world.active_setup_idx,
+            cad_doc,
+            cad_revision: world.cad_revision,
+            cache: &world.toolpath_cache,
+            model_bytes: model_ref,
+            post_profile: &profile,
+            program_stem: "bdd_atc_job",
+        })?
+        .map_err(|e| StepError::Execution(format!("post_project_setup failed: {e}")))?;
+    world.mark_driver_exercised();
 
     world.posted_files = files;
     Ok(())

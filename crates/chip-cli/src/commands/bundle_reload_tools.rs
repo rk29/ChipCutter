@@ -1,4 +1,6 @@
-use std::{path::PathBuf, process::ExitCode};
+use std::path::PathBuf;
+
+use crate::io::CliExitCode;
 
 use chip_cad::{TopologyGraph, load_model_bytes_cad_doc};
 use chip_project::{
@@ -13,7 +15,7 @@ pub fn run_reload_step(
     step: Option<PathBuf>,
     output: Option<PathBuf>,
     allow_needs_repick: bool,
-) -> Result<ExitCode, Box<dyn std::error::Error>> {
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let mut proj_doc = ProjectDocument::load_from_path(&project)?;
     let dest_proj = output.unwrap_or_else(|| project.clone());
     let part_idx = proj_doc.primary_part_model_index().unwrap_or(0);
@@ -54,10 +56,10 @@ pub fn run_reload_step(
         &sha,
         Some(new_rel),
     );
-    println!("=== ChipCutter Associative STEP Reload ===");
-    println!("{}", report.summary_line());
+    crate::cli_println!("=== ChipCutter Associative STEP Reload ===");
+    crate::cli_println!("{}", report.summary_line());
     for w in &report.setup_wcs_warnings {
-        println!("  [WCS WARN] {w}");
+        crate::cli_println!("  [WCS WARN] {w}");
     }
     for out in &report.operation_outcomes {
         match out {
@@ -67,7 +69,7 @@ pub fn run_reload_step(
                 updated_indices,
                 ..
             } => {
-                println!(
+                crate::cli_println!(
                     "  [REBOUND ] {setup_name} -> {op_name} ({updated_indices} topology index update(s))"
                 );
             }
@@ -77,26 +79,26 @@ pub fn run_reload_step(
                 reason,
                 ..
             } => {
-                println!("  [REPICK! ] {setup_name} -> {op_name}: {reason}");
+                crate::cli_println!("  [REPICK! ] {setup_name} -> {op_name}: {reason}");
             }
             OperationReloadOutcome::SuppressedSkipped {
                 setup_name,
                 op_name,
                 ..
             } => {
-                println!("  [SKIPPED ] {setup_name} -> {op_name} (Suppressed)");
+                crate::cli_println!("  [SKIPPED ] {setup_name} -> {op_name} (Suppressed)");
             }
         }
     }
     proj_doc.save_to_path(&dest_proj)?;
-    println!("Saved updated project to {}", dest_proj.display());
+    crate::cli_println!("Saved updated project to {}", dest_proj.display());
 
     if (report.needs_repick_count > 0 || !report.setup_wcs_warnings.is_empty())
         && !allow_needs_repick
     {
-        Ok(ExitCode::FAILURE)
+        Ok(CliExitCode::FAILURE)
     } else {
-        Ok(ExitCode::SUCCESS)
+        Ok(CliExitCode::SUCCESS)
     }
 }
 
@@ -104,7 +106,7 @@ pub fn run_bundle_pack(
     project: PathBuf,
     output: PathBuf,
     allow_external_assets: bool,
-) -> Result<ExitCode, Box<dyn std::error::Error>> {
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let proj_doc = ProjectDocument::load_from_path(&project)?;
     let flagged = external_or_suspicious_assets_referenced(&proj_doc, project.parent());
     if !flagged.is_empty() && !allow_external_assets {
@@ -112,7 +114,7 @@ pub fn run_bundle_pack(
         return Err(Box::new(BundleError::ExternalAssetBlocked { path: first }));
     }
     let sum = export_chipz_bundle(&proj_doc, project.parent(), &[], &[], &output)?;
-    println!(
+    crate::cli_println!(
         "Packed portable bundle '{}' ({} bytes, {} model(s), {} vector(s), {} custom post(s)).",
         output.display(),
         sum.archive_size_bytes,
@@ -120,31 +122,31 @@ pub fn run_bundle_pack(
         sum.vector_files.len(),
         sum.custom_post_files.len()
     );
-    Ok(ExitCode::SUCCESS)
+    Ok(CliExitCode::SUCCESS)
 }
 
 pub fn run_bundle_unpack(
     archive: PathBuf,
     output_dir: PathBuf,
-) -> Result<ExitCode, Box<dyn std::error::Error>> {
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let unpacked = unpack_chipz_bundle(&archive, &output_dir)?;
-    println!(
+    crate::cli_println!(
         "Unpacked '{}' ({} file(s)) -> '{}'.",
         unpacked.project.project_name,
         unpacked.extracted_files.len(),
         unpacked.project_toml_path.display()
     );
-    Ok(ExitCode::SUCCESS)
+    Ok(CliExitCode::SUCCESS)
 }
 
 pub fn run_import_fusion(
     input: PathBuf,
     output: PathBuf,
     name: Option<String>,
-) -> Result<ExitCode, Box<dyn std::error::Error>> {
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let report = import_fusion_library_path(&input, name.as_deref())?;
     report.library.save_to_path(&output)?;
-    println!(
+    crate::cli_println!(
         "Imported {} tool(s) and {} cutting preset(s) from '{}' -> '{}'.",
         report.imported_tool_count,
         report.imported_preset_count,
@@ -152,7 +154,7 @@ pub fn run_import_fusion(
         output.display()
     );
     for warn in &report.warnings {
-        println!("  [WARN] {warn}");
+        crate::cli_println!("  [WARN] {warn}");
     }
-    Ok(ExitCode::SUCCESS)
+    Ok(CliExitCode::SUCCESS)
 }

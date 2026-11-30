@@ -1,4 +1,6 @@
-use std::{path::PathBuf, process::ExitCode};
+use std::path::PathBuf;
+
+use crate::io::CliExitCode;
 
 use chip_cam::MachinabilitySeverity;
 use chip_machines::{
@@ -50,7 +52,7 @@ struct ValidateReportJson {
     physics: Option<ProjectMachinabilityReport>,
 }
 
-pub fn run_validate(opts: ValidateOptions) -> Result<ExitCode, Box<dyn std::error::Error>> {
+pub fn run_validate(opts: ValidateOptions) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let loaded = load_project_or_chipz(&opts.project)?;
     let mut proj_doc = loaded.proj;
     let proj_dir = loaded.dir.as_deref();
@@ -72,11 +74,11 @@ pub fn run_validate(opts: ValidateOptions) -> Result<ExitCode, Box<dyn std::erro
         .to_string();
 
     if !opts.json {
-        println!(
+        crate::cli_println!(
             "=== ChipCutter Project Validation: '{}' ===",
             proj_doc.project_name
         );
-        println!(
+        crate::cli_println!(
             "Machine: {} | Models: {} | Sketches: {} | Tools: {} | Setups: {}",
             active_machine_label,
             proj_doc.models.len(),
@@ -89,7 +91,7 @@ pub fn run_validate(opts: ValidateOptions) -> Result<ExitCode, Box<dyn std::erro
                 DiagnosticSeverity::Warning => "WARN ",
                 DiagnosticSeverity::Error => "ERROR",
             };
-            println!("  [{tag}] {}: {}", diag.scope, diag.message);
+            crate::cli_println!("  [{tag}] {}: {}", diag.scope, diag.message);
         }
     }
 
@@ -100,9 +102,9 @@ pub fn run_validate(opts: ValidateOptions) -> Result<ExitCode, Box<dyn std::erro
             let batch =
                 generate_project_blocking_in_dir(&mut proj_doc, cad_doc, proj_dir, &mut cache, 1);
             if !opts.json {
-                println!("=== Toolpath Generation Summary ===");
+                crate::cli_println!("=== Toolpath Generation Summary ===");
                 for (scope, _id, tp) in &batch.generated {
-                    println!(
+                    crate::cli_println!(
                         "  [OK  ] {}: {} pass(es), {} G1, {} G2/G3, {} drill, cut={:.1} mm, rapid={:.1} mm, est={:.1}s",
                         scope,
                         tp.stats.pass_count,
@@ -114,19 +116,21 @@ pub fn run_validate(opts: ValidateOptions) -> Result<ExitCode, Box<dyn std::erro
                         tp.stats.total_est_time_sec
                     );
                     for w in &tp.warnings {
-                        println!("         [WARN] {w}");
+                        crate::cli_println!("         [WARN] {w}");
                     }
                 }
             }
             for (scope, err_msg) in &batch.errors {
                 if !opts.json {
-                    eprintln!("  [FAIL] {scope}: {err_msg}");
+                    crate::cli_eprintln!("  [FAIL] {scope}: {err_msg}");
                 }
                 gen_failed = true;
             }
         } else {
             if !opts.json {
-                eprintln!("  [FAIL] Cannot generate toolpaths: no valid STEP model loaded.");
+                crate::cli_eprintln!(
+                    "  [FAIL] Cannot generate toolpaths: no valid STEP model loaded."
+                );
             }
             gen_failed = true;
         }
@@ -140,9 +144,10 @@ pub fn run_validate(opts: ValidateOptions) -> Result<ExitCode, Box<dyn std::erro
         };
         let phys = analyze_project_machinability(&proj_doc, &resolved_machine, loaded_cad.as_ref());
         if !opts.json {
-            println!(
+            crate::cli_println!(
                 "=== Machinability & Cutting Physics (Material: {} | Machine: {}) ===",
-                phys.material_name, phys.machine_name
+                phys.material_name,
+                phys.machine_name
             );
             for s in &phys.setups {
                 for op in &s.operations {
@@ -158,7 +163,7 @@ pub fn run_validate(opts: ValidateOptions) -> Result<ExitCode, Box<dyn std::erro
                         } else {
                             "inf".to_string()
                         };
-                        println!(
+                        crate::cli_println!(
                             "  [{:<8}] {}/{}: MRR={:.2} cm^3/min | Load={} ({:.1}W) | Defl={:.1}um | SF={} | h_max={:.4}mm",
                             op.severity.label(),
                             s.setup_name,
@@ -177,7 +182,7 @@ pub fn run_validate(opts: ValidateOptions) -> Result<ExitCode, Box<dyn std::erro
                             .as_ref()
                             .map(|fx| format!(" -> Fix: {}", fx.label()))
                             .unwrap_or_default();
-                        println!(
+                        crate::cli_println!(
                             "             [{}] {}: {}{}",
                             f.severity.label(),
                             f.title,
@@ -187,7 +192,7 @@ pub fn run_validate(opts: ValidateOptions) -> Result<ExitCode, Box<dyn std::erro
                     }
                 }
             }
-            println!(
+            crate::cli_println!(
                 "Physics summary: {} critical, {} warning(s), {} info (overall: {}).",
                 phys.critical_count,
                 phys.warning_count,
@@ -216,19 +221,19 @@ pub fn run_validate(opts: ValidateOptions) -> Result<ExitCode, Box<dyn std::erro
             diagnostics: report.diagnostics,
             physics: physics_report,
         };
-        println!("{}", serde_json::to_string_pretty(&payload)?);
+        crate::cli_println!("{}", serde_json::to_string_pretty(&payload)?);
     } else if passed {
-        println!(
+        crate::cli_println!(
             "Validation PASSED ({} warning(s), 0 errors).",
             report.warning_count()
         );
     } else if strict_physics_failed {
-        eprintln!(
+        crate::cli_eprintln!(
             "Validation FAILED (--strict-physics: {} critical machinability finding(s)).",
             physics_report.as_ref().map_or(0, |p| p.critical_count)
         );
     } else {
-        eprintln!(
+        crate::cli_eprintln!(
             "Validation FAILED ({} validation error(s), {} warning(s)).",
             report.error_count(),
             report.warning_count()
@@ -236,9 +241,9 @@ pub fn run_validate(opts: ValidateOptions) -> Result<ExitCode, Box<dyn std::erro
     }
 
     Ok(if passed {
-        ExitCode::SUCCESS
+        CliExitCode::SUCCESS
     } else {
-        ExitCode::FAILURE
+        CliExitCode::FAILURE
     })
 }
 
@@ -272,7 +277,7 @@ pub struct SimulateArgs {
     pub report: Option<PathBuf>,
 }
 
-pub fn run_simulate(args: SimulateArgs) -> Result<ExitCode, Box<dyn std::error::Error>> {
+pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let sim_engine = parse_sim_engine(&args.engine)?;
     let sim_backend = parse_sim_backend(&args.backend)?;
     let sim_res_enum = parse_sim_resolution(&args.resolution);
@@ -285,7 +290,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<ExitCode, Box<dyn std::error::
     let val_report = validate_project(&proj_doc, proj_dir, Some(&cad_doc));
     if !val_report.is_valid() {
         for d in &val_report.diagnostics {
-            eprintln!(
+            crate::cli_eprintln!(
                 "  [{}] {}: {}",
                 if d.severity == DiagnosticSeverity::Error {
                     "ERROR"
@@ -296,20 +301,20 @@ pub fn run_simulate(args: SimulateArgs) -> Result<ExitCode, Box<dyn std::error::
                 d.message
             );
         }
-        return Ok(ExitCode::FAILURE);
+        return Ok(CliExitCode::FAILURE);
     }
 
     let mut cache = ToolpathCache::new(128);
     let batch = generate_project_blocking_in_dir(&mut proj_doc, &cad_doc, proj_dir, &mut cache, 1);
     if !batch.errors.is_empty() {
         for (scope, msg) in &batch.errors {
-            eprintln!("  [GEN ERROR] {scope}: {msg}");
+            crate::cli_eprintln!("  [GEN ERROR] {scope}: {msg}");
         }
-        return Ok(ExitCode::FAILURE);
+        return Ok(CliExitCode::FAILURE);
     }
 
     if !args.json {
-        println!(
+        crate::cli_println!(
             "=== ChipCutter {} Simulation: '{}' [{:?} ({})] ===",
             sim_engine.label(),
             proj_doc.project_name,
@@ -350,7 +355,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<ExitCode, Box<dyn std::error::
                 .as_deref()
                 .map(|src| format!(" · carried over from '{src}'"))
                 .unwrap_or_default();
-            println!(
+            crate::cli_println!(
                 "Setup '{}' [{}] ({} · {}{}): Cycle = {} ({:.1}s cut, {:.1}s rapid, {:.1}s ATC) | Stock: {:.0} -> {:.0} mm^3 (removed {:.0} mm^3)",
                 setup.name,
                 setup.wcs_slot.short_code(),
@@ -371,7 +376,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<ExitCode, Box<dyn std::error::
                 } else {
                     "cpu"
                 };
-                println!(
+                crate::cli_println!(
                     "  Benchmark: backend={} | adapter='{}' ({}) | engine={} | stock={} | resolution={:?} ({})",
                     backend_mode,
                     sim.active_backend.adapter_name,
@@ -381,7 +386,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<ExitCode, Box<dyn std::error::
                     sim.resolution,
                     sim.resolution.max_grid_dim_for_engine(sim.engine),
                 );
-                println!(
+                crate::cli_println!(
                     "  Timing: total={:.2} ms (target_setup={:.2} ms, sweep={:.2} ms, metrics={:.2} ms) | segments={} | throughput={:.1} seg/s",
                     sim.timing.total_ms,
                     sim.timing.target_setup_ms,
@@ -392,7 +397,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<ExitCode, Box<dyn std::error::
                 );
             }
             if let Some(err) = &sim.error_report {
-                println!(
+                crate::cli_println!(
                     "  Error Volume: total={:.2} mm^3 ({:.2}% of target) | excess={:.2} mm^3 | gouge={:.2} mm^3 | efficiency={:.1}%",
                     err.total_error_volume_mm3,
                     err.error_volume_pct_of_target,
@@ -400,7 +405,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<ExitCode, Box<dyn std::error::
                     err.gouge_volume_mm3,
                     err.material_removal_efficiency_pct
                 );
-                println!(
+                crate::cli_println!(
                     "  Surface Deviation (±{:.3} mm): RMS={:.4} mm | MAE={:.4} mm | Bias={:+.4} mm | P95={:.4} mm | P99={:.4} mm | In-Tol={:.1}% | MaxExcess=+{:.4} mm | MaxGouge=-{:.4} mm",
                     err.tolerance_mm,
                     err.rms_error_mm,
@@ -414,7 +419,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<ExitCode, Box<dyn std::error::
                 );
             }
             for d in &sim.diagnostics {
-                println!(
+                crate::cli_println!(
                     "  {} [{}] {} (seg #{}, t={:.2}s): {}",
                     d.severity.badge(),
                     d.kind.label(),
@@ -450,12 +455,12 @@ pub fn run_simulate(args: SimulateArgs) -> Result<ExitCode, Box<dyn std::error::
         && args.all_setups
         && let Some(ref cum) = cumulative_error_report
     {
-        println!(
+        crate::cli_println!(
             "=== Cumulative Multi-Setup Metrology ({} Setup(s), ±{:.3} mm) ===",
             setup_reports.len(),
             cum.tolerance_mm
         );
-        println!(
+        crate::cli_println!(
             "  Final Error Volume: total={:.2} mm^3 ({:.2}% of target) | excess={:.2} mm^3 | gouge={:.2} mm^3 | efficiency={:.1}%",
             cum.total_error_volume_mm3,
             cum.error_volume_pct_of_target,
@@ -463,9 +468,12 @@ pub fn run_simulate(args: SimulateArgs) -> Result<ExitCode, Box<dyn std::error::
             cum.gouge_volume_mm3,
             cum.material_removal_efficiency_pct
         );
-        println!(
+        crate::cli_println!(
             "  Final Surface Deviation: RMS={:.4} mm | In-Tol={:.1}% | MaxExcess=+{:.4} mm | MaxGouge=-{:.4} mm",
-            cum.rms_error_mm, cum.in_tolerance_surface_pct, cum.max_excess_mm, cum.max_gouge_mm
+            cum.rms_error_mm,
+            cum.in_tolerance_surface_pct,
+            cum.max_excess_mm,
+            cum.max_gouge_mm
         );
     }
 
@@ -491,24 +499,24 @@ pub fn run_simulate(args: SimulateArgs) -> Result<ExitCode, Box<dyn std::error::
             std::fs::write(&report_path, text)?;
         }
         if !args.json {
-            println!("Wrote JSON simulation report to {}", report_path.display());
+            crate::cli_println!("Wrote JSON simulation report to {}", report_path.display());
         }
     }
 
     if args.json {
         if let Some(text) = &json_text {
-            println!("{text}");
+            crate::cli_println!("{text}");
         }
     } else if any_critical {
-        eprintln!("Simulation FAILED: Critical crash or gouge detected!");
+        crate::cli_eprintln!("Simulation FAILED: Critical crash or gouge detected!");
     } else {
-        println!("Simulation PASSED (0 critical crashes/gouges).");
+        crate::cli_println!("Simulation PASSED (0 critical crashes/gouges).");
     }
 
     if any_critical {
-        Ok(ExitCode::FAILURE)
+        Ok(CliExitCode::FAILURE)
     } else {
-        Ok(ExitCode::SUCCESS)
+        Ok(CliExitCode::SUCCESS)
     }
 }
 
@@ -530,7 +538,7 @@ pub struct BuildArgs {
     pub allow_warnings: bool,
 }
 
-pub fn run_build(args: BuildArgs) -> Result<ExitCode, Box<dyn std::error::Error>> {
+pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let loaded = load_project_or_chipz(&args.project)?;
     let mut proj_doc = loaded.proj;
     let proj_dir = loaded.dir.as_deref();
@@ -539,18 +547,18 @@ pub fn run_build(args: BuildArgs) -> Result<ExitCode, Box<dyn std::error::Error>
     let val_report = validate_project(&proj_doc, proj_dir, Some(&cad_doc));
     if !val_report.is_valid() {
         for d in &val_report.diagnostics {
-            eprintln!("  [VALIDATION] {}: {}", d.scope, d.message);
+            crate::cli_eprintln!("  [VALIDATION] {}: {}", d.scope, d.message);
         }
-        return Ok(ExitCode::FAILURE);
+        return Ok(CliExitCode::FAILURE);
     }
 
     let mut cache = ToolpathCache::new(128);
     let batch = generate_project_blocking_in_dir(&mut proj_doc, &cad_doc, proj_dir, &mut cache, 1);
     if !batch.errors.is_empty() {
         for (scope, msg) in &batch.errors {
-            eprintln!("  [GEN ERROR] {scope}: {msg}");
+            crate::cli_eprintln!("  [GEN ERROR] {scope}: {msg}");
         }
-        return Ok(ExitCode::FAILURE);
+        return Ok(CliExitCode::FAILURE);
     }
 
     std::fs::create_dir_all(&args.output_dir)?;
@@ -582,9 +590,10 @@ pub fn run_build(args: BuildArgs) -> Result<ExitCode, Box<dyn std::error::Error>
             resolve_post_profile(&setup.post_profile, proj_dir)?
         };
         if post_profile.source == PostProfileSource::ProjectOrBundle {
-            eprintln!(
+            crate::cli_eprintln!(
                 "  [POST WARN] Setup '{}' uses custom post profile '{}' loaded from project/bundle directory; review emitted header/footer G-code before machining.",
-                setup.name, post_profile.id
+                setup.name,
+                post_profile.id
             );
         }
         let kin = if proj_doc.machine_id.is_some() {
@@ -616,7 +625,7 @@ pub fn run_build(args: BuildArgs) -> Result<ExitCode, Box<dyn std::error::Error>
         let sim = simulate_project_setup(&sim_req)?;
 
         for d in &sim.diagnostics {
-            eprintln!(
+            crate::cli_eprintln!(
                 "  {} [{}] {}: {}",
                 d.severity.badge(),
                 d.kind.label(),
@@ -625,15 +634,15 @@ pub fn run_build(args: BuildArgs) -> Result<ExitCode, Box<dyn std::error::Error>
             );
         }
         if sim.has_critical_errors() {
-            eprintln!(
+            crate::cli_eprintln!(
                 "Build ABORTED for Setup '{}': {} critical crash/gouge error(s) detected!",
                 setup.name,
                 sim.critical_error_count()
             );
-            return Ok(ExitCode::FAILURE);
+            return Ok(CliExitCode::FAILURE);
         }
         if sim.warning_count() > 0 && !args.allow_warnings {
-            println!(
+            crate::cli_println!(
                 "  [NOTE] Setup '{}' has {} simulation advisory warning(s) (continuing; pass --allow-warnings to acknowledge).",
                 setup.name,
                 sim.warning_count()
@@ -660,7 +669,7 @@ pub fn run_build(args: BuildArgs) -> Result<ExitCode, Box<dyn std::error::Error>
             let safe_name = validate_safe_output_filename(&nc.filename)?;
             let out_path = args.output_dir.join(safe_name);
             std::fs::write(&out_path, &nc.content)?;
-            println!(
+            crate::cli_println!(
                 "  [NC  ] Wrote {} ({} lines, max {} chars/line, tools {:?})",
                 out_path.display(),
                 nc.line_count,
@@ -676,6 +685,7 @@ pub fn run_build(args: BuildArgs) -> Result<ExitCode, Box<dyn std::error::Error>
                 tool_numbers: nc.tool_numbers,
                 operation_names: nc.operation_names,
                 est_time_sec: nc.est_time_sec,
+                warnings: nc.warnings,
             });
         }
 
@@ -688,8 +698,8 @@ pub fn run_build(args: BuildArgs) -> Result<ExitCode, Box<dyn std::error::Error>
     }
 
     if !matched_any_setup {
-        eprintln!("No Setup matched filter {:?}.", args.setup_filter);
-        return Ok(ExitCode::FAILURE);
+        crate::cli_eprintln!("No Setup matched filter {:?}.", args.setup_filter);
+        return Ok(CliExitCode::FAILURE);
     }
 
     let summary_path = args.output_dir.join("build_summary.json");
@@ -699,11 +709,11 @@ pub fn run_build(args: BuildArgs) -> Result<ExitCode, Box<dyn std::error::Error>
         simulation: sim_summaries,
     };
     std::fs::write(&summary_path, serde_json::to_string_pretty(&summary)?)?;
-    println!(
+    crate::cli_println!(
         "Build SUCCEEDED — summary written to {}",
         summary_path.display()
     );
-    Ok(ExitCode::SUCCESS)
+    Ok(CliExitCode::SUCCESS)
 }
 
 fn stock_kind_slug(kind: StockModelKind) -> &'static str {
@@ -724,6 +734,7 @@ fn build_sim_report_json(
     let crit = sim.critical_error_count();
     let warn = sim.warning_count();
     let stock_kind = stock_kind_slug(sim.stock_kind()).to_string();
+    let starting_stock_volume_mm3 = sim.reconstruct_stock_at_time(0.0).compute_volume_mm3();
     SetupSimReportJson {
         setup_id: setup_id.to_string(),
         setup_name: setup_name.to_string(),
@@ -739,6 +750,7 @@ fn build_sim_report_json(
         rapid_time_sec: sim.timeline.total_rapid_time_sec,
         tool_change_time_sec: sim.timeline.total_tool_change_time_sec,
         initial_stock_volume_mm3: sim.initial_stock_volume_mm3,
+        starting_stock_volume_mm3,
         remaining_stock_volume_mm3: sim.remaining_stock_volume_mm3,
         removed_volume_mm3: sim.removed_volume_mm3,
         critical_error_count: crit,

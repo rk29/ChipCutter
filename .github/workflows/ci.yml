@@ -87,11 +87,11 @@ jobs:
       - name: Run release-mode drill cycle codegen regression tests
         run: cargo test --release -p chip-cl --test drill_cycle_expansion
 
-      - name: Run BDD behavior suite & publish report
+      - name: Run BDD behavior suite & publish multi-driver report
         run: |
           cargo test --release -p chip-bdd --lib
           cargo test --release -p chip-bdd --test behavior_scenarios -- all_discovered_feature_steps_are_bound all_feature_personas_are_defined no_runner_mechanic_tags_in_feature_files
-          cargo run --release -p chip-bdd --bin bdd-report
+          cargo run --release -p chip-bdd --bin bdd-report -- --driver all
 
       - name: Run chip-gui non-GPU unit tests
         run: |

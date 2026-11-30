@@ -1,4 +1,6 @@
-use std::{path::PathBuf, process::ExitCode};
+use std::path::PathBuf;
+
+use crate::io::CliExitCode;
 
 use chip_cad::{CadKernel, MonstertruckKernel};
 use chip_demos::{SampleAssetKind, SampleBuildContext, SampleCatalog, SampleId};
@@ -55,7 +57,7 @@ fn ensure_parent_dir(path: &std::path::Path) -> std::io::Result<()> {
 
 pub fn run_generate_sample_step(
     args: GenerateSampleArgs,
-) -> Result<ExitCode, Box<dyn std::error::Error>> {
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let explicit_machine = match args.machine.as_deref() {
         Some(mid) => Some(resolve_machine_definition_cli_override(mid, None)?),
         None => None,
@@ -102,18 +104,18 @@ pub fn run_generate_sample_step(
         let dest = args.project_out.unwrap_or(args.output);
         ensure_parent_dir(&dest)?;
         proj.save_to_path(&dest)?;
-        println!(
+        crate::cli_println!(
             "Wrote {} project ({} setup(s)) to {}",
             spec.canonical_slug,
             proj.setups.len(),
             dest.display()
         );
-        return Ok(ExitCode::SUCCESS);
+        return Ok(CliExitCode::SUCCESS);
     };
 
     ensure_parent_dir(&args.output)?;
     std::fs::write(&args.output, &asset_bytes)?;
-    println!(
+    crate::cli_println!(
         "Wrote sample {} asset ({} bytes) to {}",
         spec.asset_kind.format_label(),
         asset_bytes.len(),
@@ -155,12 +157,12 @@ pub fn run_generate_sample_step(
         }
         ensure_parent_dir(&proj_path)?;
         proj.save_to_path(&proj_path)?;
-        println!(
+        crate::cli_println!(
             "Wrote seeded CAM project ({} operations) to {}",
             proj.setups.first().map_or(0, |s| s.operations.len()),
             proj_path.display()
         );
     }
 
-    Ok(ExitCode::SUCCESS)
+    Ok(CliExitCode::SUCCESS)
 }

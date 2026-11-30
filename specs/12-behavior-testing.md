@@ -58,8 +58,9 @@ generated_scenarios.rs  ──► one native `#[test] fn <domain>__<file>__<scen
         ▼ (runtime: crates/chip-bdd)
    BddRunner::run_scenario(&ScenarioSpec, &StepRegistry)
         ├── ExecutionMode (Active | Ignored | Disabled)
+        ├── DriverKind (InProcess | Cli | Gui) via `CHIP_BDD_DRIVER` / `--driver`
         ├── GenCtx (deterministic seeded PRNG; CHIP_BDD_SEED / CHIP_BDD_SEEDS)
-        ├── BddWorld (typed scenario state: project, generated params, sim, G-code, GUI state)
+        ├── BddWorld (typed scenario state + `Box<dyn BddDriver>` + `driver_invoked` guard)
         └── StepRegistry (decoupled pattern/alias dispatch → composable `steps::*` functions)
 ```
 
@@ -117,18 +118,30 @@ When documenting desired behaviors before a bug is fixed — or temporarily quar
   2. `StepRegistry` binding completeness (`all_discovered_feature_steps_are_bound`), ambiguity detection, and `ExecutionMode` handling (`Ignored` runs without failing the build; `Disabled` is skipped; dual `@ignore` + `@disabled` is rejected).
   3. **Negative assertion unit tests** proving that key `Then` assertion steps genuinely fail when fed defective inputs (e.g., an out-of-bounds STEP Z-range, a fixture-colliding toolpath, a missing holding tab, an over-gouged 3D surface, a shifting browser eyeball, or missing ATC `M6` sequences).
 
-### 4. Build Report Statistics (`bdd-report`)
-`crates/chip-bdd` ships a companion report binary (`cargo run --release -p chip-bdd --bin bdd-report`) backed by `chip_bdd::SuiteReport` and the shared compile-time catalog (`chip_bdd::catalog::ALL_SCENARIOS`):
-- Executes every `Active` and `Ignored` (`@ignore`) scenario (honoring `CHIP_BDD_SEED` / `CHIP_BDD_SEEDS`) while skipping `Disabled` (`@disabled`) scenarios.
-- Prints a structured terminal summary table and (when `GITHUB_STEP_SUMMARY` or `--markdown <path>` is set) emits a GitHub-Flavored Markdown report showing:
-  - Total scenarios
-  - Active scenarios: **passed** and **failed** (with failure details and reproduction seeds)
-  - Ignored (`@ignore`) scenarios: **total**, **known-fail**, and **now-passing** (listing scenario names so newly passing scenarios can be un-ignored)
-  - Disabled (`@disabled`) scenarios: **skipped** count and scenario names
-  - Seed, iteration count, and elapsed time
-- Exits with status `0` iff `active_failed == 0`, and status `1` on any `Active` failure. CI invokes `bdd-report` on every push and pull request so build summaries always surface exact pass/fail/ignored/disabled counts.
+### 4. Multi-Driver Architecture (`driver/`, `BddDriver`, Rule 5 & Rule 7)
+To verify the **exact same `behavior/**/*.feature` scenarios** across multiple user-interface boundaries without duplicating or adding runner/driver tags to `.feature` files (Rule 5), `BddWorld` delegates user actions through the polymorphic `BddDriver` trait (`crates/chip-bdd/src/driver/`):
 
-### 5. Execution Environments (Domain vs. Headless GUI vs. Hardware GPU)
+- **`InProcessDriver` (`in-process`, default):** Executes every scenario directly against ChipCutter's Rust workspace crates (`chip-cad`, `chip-sketch`, `chip-cam`, `chip-stock`, `chip-sim`, `chip-post`, `chip-project`, `chip-gui`). Runs all scenarios at full speed.
+- **`CliDriver` (`cli`):** Drives the real `chipcutter` CLI parser and command dispatcher (`chip_cli::run_from_args(...)`) against scoped temporary project workspaces on disk — asserting real exit codes, stdout/stderr, JSON reports, `.chip.toml` migrations/updates, `.nc`/`.ngc` G-code outputs, `.stl` exports, and `.chipz` bundles across CLI-supported domain behaviors (`inspect`, `reload-step`, `import-mesh`, `transform-model`, `import-2d`, `workholding`, `validate`, `simulate`, `build`, `bundle`, `tools import-fusion`, `machines`).
+- **`GuiDriver` (`gui`):** Executes the `@gui` interaction and viewport-responsiveness scenarios through headless `egui::Context` and offscreen `wgpu` viewport harnesses in `chip-gui`, returning `UnsupportedByDriver` on non-GUI scenarios.
+
+#### `UnsupportedByDriver` & Zero-Fake-Pass Guarantee
+- When a step invokes an action a given driver does not yet expose (or declares `world.require_in_process_only(...)` / `world.require_gui(...)`), it returns `StepError::UnsupportedByDriver { driver, action }`, recorded as `ScenarioOutcome::UnsupportedByDriver` (**Not Yet Supported**).
+- `UnsupportedByDriver` is strictly distinct from test failures, `@ignore`, and `@disabled`: it does **not** fail the build and requires **zero** tags in `.feature` files.
+- **Fake-pass prevention:** `BddWorld` tracks a `driver_invoked` flag; for any non-`InProcess` driver (`cli` or `gui`), a scenario that completes its steps without invoking a real driver action is automatically reclassified as `UnsupportedByDriver` rather than falsely reporting `Passed`.
+- Driver selection is configured strictly out-of-band via `CHIP_BDD_DRIVER=<in-process|cli|gui|all>` or `bdd-report --driver <in-process|cli|gui|all>`.
+
+### 5. Multi-Driver Build Report Statistics (`bdd-report`)
+`crates/chip-bdd` ships a companion report binary (`cargo run --release -p chip-bdd --bin bdd-report -- --driver <in-process|cli|gui|all>`) backed by `chip_bdd::SuiteReport`, `chip_bdd::MultiDriverReport`, and the shared compile-time catalog (`chip_bdd::catalog::ALL_SCENARIOS`):
+- Executes every `Active` and `Ignored` (`@ignore`) scenario across the selected driver(s) (honoring `CHIP_BDD_SEED`, `CHIP_BDD_SEEDS`, and `CHIP_BDD_DRIVER`) while skipping `Disabled` (`@disabled`) scenarios.
+- Prints a structured multi-driver parity scoreboard table to stdout and (when `GITHUB_STEP_SUMMARY` or `--markdown <path>` is set) emits a GitHub-Flavored Markdown parity table plus per-driver failure/ignored/disabled details:
+  - Per-driver **Total**, **Supported**, **Passed**, **Failed**, **Ignored**, **Disabled**, and **Not Yet Supported** counts
+  - Active failure diagnostics with exact `CHIP_BDD_DRIVER` + `CHIP_BDD_SEED` reproduction commands
+  - Ignored (`@ignore`) known-fail and now-passing lists, plus Disabled (`@disabled`) lists
+  - Seed, iteration count, and total elapsed time
+- Exits with status `0` iff `active_failed == 0` across all selected drivers, and status `1` on any `Active` failure. CI invokes `bdd-report --driver all` on every push and pull request so build summaries surface exact parity across `in-process`, `cli`, and `gui`.
+
+### 6. Execution Environments (Domain vs. Headless GUI vs. Hardware GPU)
 Without leaking any environment tags into `.feature` files:
 - **CAD / Setups / CAM / Simulation / Post scenarios:** Run purely in-process against ChipCutter's core crates (`chip-cad`, `chip-sketch`, `chip-cam`, `chip-stock`, `chip-sim`, `chip-post`, `chip-project`).
 - **Headless GUI scenarios (e.g., Project Browser hover safety):** Run in-process using headless `egui::Context` frames through `chip-gui`, requiring no display server.
