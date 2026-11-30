@@ -123,6 +123,7 @@ pub(crate) struct WorkspaceSession {
     pub bundle_extract_dir: Option<PathBuf>,
     pub clean_undo_len: Option<usize>,
     pub allow_close_without_prompt: bool,
+    pub suppress_prefs_save: bool,
     pub last_window_title: String,
     pub last_disk_check: Instant,
     pub external_step_modified: bool,
@@ -387,6 +388,7 @@ impl ChipCutterApp {
                 bundle_extract_dir: None,
                 clean_undo_len: Some(0),
                 allow_close_without_prompt: false,
+                suppress_prefs_save: false,
                 last_window_title: String::new(),
                 last_disk_check: Instant::now(),
                 external_step_modified: false,
@@ -547,6 +549,7 @@ impl ChipCutterApp {
                 bundle_extract_dir: None,
                 clean_undo_len: Some(0),
                 allow_close_without_prompt: false,
+                suppress_prefs_save: true,
                 last_window_title: String::new(),
                 last_disk_check: Instant::now(),
                 external_step_modified: false,
@@ -658,6 +661,144 @@ impl ChipCutterApp {
         &self.project
     }
 
+    /// Mutable access to the active [`ProjectDocument`] for headless verification.
+    pub fn project_mut(&mut self) -> &mut ProjectDocument {
+        &mut self.project
+    }
+
+    /// Returns whether the project has unsaved edits relative to its last save/open point.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.is_project_dirty()
+    }
+
+    /// Returns whether closing the window should currently prompt for unsaved changes.
+    pub fn should_prompt_on_close(&self) -> bool {
+        self.should_intercept_close()
+    }
+
+    /// Returns whether the unsaved-changes close confirmation modal is currently open.
+    pub fn is_unsaved_close_modal_open(&self) -> bool {
+        self.modals.show_unsaved_close
+    }
+
+    /// Records a project rename edit into Undo history for headless session testing.
+    pub fn record_project_rename_edit(&mut self, description: &str, new_name: String) {
+        self.history
+            .record_before_edit(description, None, &self.project);
+        self.project.project_name = new_name;
+    }
+
+    /// Requests closing the desktop application, activating the unsaved-changes prompt if dirty.
+    pub fn trigger_app_close(&mut self, ctx: &egui::Context) {
+        self.request_app_close(ctx);
+    }
+
+    /// Confirms discarding unsaved changes so subsequent close checks proceed without prompting.
+    pub fn confirm_discard_on_close(&mut self) {
+        self.session.allow_close_without_prompt = true;
+    }
+
+    /// Saves the active project to `path` on disk and clears the unsaved-changes guard on success.
+    pub fn save_project_file(&mut self, path: &Path) {
+        self.save_project_to_disk(path);
+    }
+
+    /// Loads a `.chip.toml` project file from disk and kicks off loading any referenced CAD model.
+    pub fn open_project_file(&mut self, path: &Path, egui_ctx: egui::Context) {
+        self.load_project_from_disk(path, egui_ctx);
+    }
+
+    /// Loads a replacement STEP model via associative reload/rebind, updating the stored model path.
+    pub fn replace_step_model_with_rebind(&mut self, path: PathBuf, egui_ctx: egui::Context) {
+        self.spawn_step_file_load_with_purpose(
+            path,
+            loader::LoadPurpose::ReloadRebind { update_path: true },
+            egui_ctx,
+        );
+    }
+
+    /// Polls background model-load jobs until idle or `timeout` elapses; returns `true` if settled.
+    pub fn wait_for_model_load_settled(
+        &mut self,
+        ctx: &egui::Context,
+        timeout: std::time::Duration,
+    ) -> bool {
+        let deadline = Instant::now() + timeout;
+        while self.workers.loading_in_flight && Instant::now() < deadline {
+            self.poll_background_jobs(ctx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        self.poll_background_jobs(ctx);
+        !self.workers.loading_in_flight
+    }
+
+    /// Switches the active machine definition (optionally syncing setups) for headless testing.
+    pub fn switch_active_machine(&mut self, target_machine_id: String, sync_setups: bool) {
+        self.request_machine_switch(target_machine_id, sync_setups);
+    }
+
+    /// Applies Project Properties panel actions (such as workpiece material changes or preset sync).
+    pub fn apply_project_properties(
+        &mut self,
+        actions: crate::panels::project_properties::ProjectPropertiesActions,
+    ) {
+        self.apply_project_properties_actions(actions);
+    }
+
+    /// Adds a standard CAM operation to the active setup and focuses it in the inspector.
+    pub fn add_operation(&mut self, kind: chip_cam::OperationKind) {
+        self.add_standard_operation(kind);
+    }
+
+    /// Creates a new 2D Adaptive operation in the active setup and focuses it in the inspector.
+    pub fn add_adaptive_operation(&mut self) {
+        self.create_new_adaptive_operation();
+    }
+
+    /// Executes a command-palette command against the active headless application state.
+    pub fn run_palette_command(
+        &mut self,
+        cmd: crate::panels::command_palette::CommandId,
+        ctx: &egui::Context,
+    ) {
+        self.execute_palette_command(cmd, ctx);
+    }
+
+    /// Processes global keyboard shortcuts (such as `Escape` and `M`) for the current egui frame.
+    pub fn process_global_shortcuts(&mut self, ctx: &egui::Context) {
+        self.handle_global_shortcuts(ctx);
+    }
+
+    /// Applies a measured WCS Z coordinate to the focused operation's Bottom Height with atomic Undo.
+    pub fn apply_measured_bottom_z(&mut self, z_wcs: f64) {
+        self.apply_measure_bottom_z_to_focused_op(z_wcs);
+    }
+
+    /// Invokes document-level Undo on the active application state.
+    pub fn undo(&mut self) {
+        self.perform_undo();
+    }
+
+    /// Returns the active inspector focus.
+    pub fn inspector_focus(&self) -> InspectorFocus {
+        self.selection.inspector_focus
+    }
+
+    /// Returns the active viewport pick mode.
+    pub fn pick_mode(&self) -> ViewportPickMode {
+        self.selection.pick_mode
+    }
+
+    /// Read-only access to the viewport measurement tool state.
+    pub fn measure_state(&self) -> &MeasureToolState {
+        &self.selection.measure_state
+    }
+
+    /// Mutable access to the viewport measurement tool state.
+    pub fn measure_state_mut(&mut self) -> &mut MeasureToolState {
+        &mut self.selection.measure_state
+    }
+
     /// Sets the active viewport pick mode and cutting/keep-out pick target for headless picking tests.
     pub fn set_headless_pick_state(
         &mut self,
@@ -694,7 +835,7 @@ impl ChipCutterApp {
 
     pub(crate) fn record_recent_file(&mut self, path: &Path) {
         self.session.prefs.push_recent_file(path);
-        if self.self_test.is_none() && !cfg!(test) {
+        if self.self_test.is_none() && !self.session.suppress_prefs_save && !cfg!(test) {
             let _ = save_prefs(&self.session.prefs);
             self.session.last_saved_prefs = self.session.prefs.clone();
         }
@@ -1750,71 +1891,5 @@ mod phase21_ui_tests {
         app.modals.project_properties.open = false;
         app.execute_palette_command(CommandId::OpenProjectProperties, &ctx);
         assert!(app.modals.project_properties.open);
-    }
-
-    #[test]
-    fn new_operations_automatch_project_workpiece_material_and_project_actions_undo() {
-        use chip_machines::CARVERA_MACHINE_ID;
-        use chip_tools::{ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, ProjectMaterialSelection};
-
-        use crate::panels::project_properties::ProjectPropertiesActions;
-
-        let ctx = egui::Context::default();
-        let mut app = ChipCutterApp::new_headless_for_test(&ctx);
-        app.request_machine_switch(CARVERA_MACHINE_ID.to_string(), true);
-        app.apply_project_properties_actions(ProjectPropertiesActions {
-            workpiece_material_changed: Some(ProjectMaterialSelection::builtin(
-                ALUMINUM_6063_T5_ID,
-            )),
-            ..Default::default()
-        });
-        assert_eq!(
-            app.project.effective_workpiece_material().id,
-            ALUMINUM_6063_T5_ID
-        );
-
-        // New standard & adaptive operations on Carvera auto-select the 6063-T5 preset!
-        app.add_standard_operation(OperationKind::Pocket2D);
-        app.create_new_adaptive_operation();
-        assert_eq!(
-            app.project.setups[0].operations[0].preset_id.as_deref(),
-            Some("carvera_atc_al6063")
-        );
-        assert_eq!(
-            app.project.setups[0].operations[1].preset_id.as_deref(),
-            Some("carvera_atc_al6063")
-        );
-
-        // Switch project material back to 6061-T6 and click Apply Matching Presets -> atomic Undo!
-        app.project.setups[0].operations[0]
-            .feed_overrides
-            .spindle_rpm = Some(12_345.0);
-        app.apply_project_properties_actions(ProjectPropertiesActions {
-            workpiece_material_changed: Some(ProjectMaterialSelection::builtin(
-                ALUMINUM_6061_T6_ID,
-            )),
-            ..Default::default()
-        });
-        app.apply_project_properties_actions(ProjectPropertiesActions {
-            apply_matching_presets_to_ops: true,
-            ..Default::default()
-        });
-        assert_eq!(
-            app.project.setups[0].operations[0].preset_id.as_deref(),
-            Some("carvera_atc_al6061")
-        );
-        assert_eq!(
-            app.project.setups[0].operations[0]
-                .feed_overrides
-                .spindle_rpm,
-            Some(12_345.0)
-        );
-
-        // Undo reverts Apply Matching Presets cleanly
-        app.perform_undo();
-        assert_eq!(
-            app.project.setups[0].operations[0].preset_id.as_deref(),
-            Some("carvera_atc_al6063")
-        );
     }
 }

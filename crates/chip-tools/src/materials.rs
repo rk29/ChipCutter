@@ -535,8 +535,6 @@ pub fn match_best_preset_for_material<'a>(
 mod tests {
     use std::collections::BTreeSet;
 
-    use crate::default_starter_tool_library;
-
     use super::*;
 
     #[test]
@@ -650,45 +648,6 @@ mod tests {
         assert_eq!(
             resolve_workpiece_material(Some(&bad_custom)).name,
             "Valid Name"
-        );
-    }
-
-    #[test]
-    fn match_best_preset_falls_back_cleanly_on_starter_library() {
-        let al6063 = resolve_workpiece_material(Some(&ProjectMaterialSelection::builtin(
-            ALUMINUM_6063_T5_ID,
-        )));
-        let wood = resolve_workpiece_material(Some(&ProjectMaterialSelection::builtin(
-            HARDWOOD_PLYWOOD_ID,
-        )));
-        let steel = resolve_workpiece_material(Some(&ProjectMaterialSelection::builtin(
-            MILD_STEEL_1018_ID,
-        )));
-        let delrin =
-            resolve_workpiece_material(Some(&ProjectMaterialSelection::builtin(ACETAL_DELRIN_ID)));
-
-        // Generic starter library T1 has no 6063 preset -> falls back to Aluminum 6061 preset
-        let starter = default_starter_tool_library();
-        let starter_t1 = &starter.tools[0];
-        let matched_6063 = match_best_preset_for_material(starter_t1, &al6063).unwrap();
-        assert_eq!(matched_6063.id, "al6061_rough");
-        assert_eq!(
-            match_best_preset_for_material(starter_t1, &wood)
-                .unwrap()
-                .id,
-            "plywood"
-        );
-        assert_eq!(
-            match_best_preset_for_material(starter_t1, &delrin)
-                .unwrap()
-                .id,
-            "delrin"
-        );
-        assert_eq!(
-            match_best_preset_for_material(starter_t1, &steel)
-                .unwrap()
-                .id,
-            "steel1018"
         );
     }
 }

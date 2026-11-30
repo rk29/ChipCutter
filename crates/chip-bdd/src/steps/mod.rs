@@ -7,6 +7,7 @@ pub mod cam_2d;
 pub mod cam_3d;
 pub mod cam_bounds_mig;
 pub mod gui;
+pub mod gui_domain_mig;
 pub mod gui_ext;
 pub mod post;
 pub mod post_ext;
@@ -40,6 +41,7 @@ pub fn build_default_registry() -> StepRegistry {
     project::register(&mut reg);
     gui::register(&mut reg);
     gui_ext::register(&mut reg);
+    gui_domain_mig::register(&mut reg);
     rotary_keepout_mig::register(&mut reg);
     reg
 }

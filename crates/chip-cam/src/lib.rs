@@ -162,93 +162,29 @@ pub use workholding::{
 mod tests {
     use chip_cad::{CadKernel, MonstertruckKernel, SurfaceKind, find_same_diameter_holes};
     use chip_fixtures::sample_multi_feature_bracket_step;
-    use chip_math::{ArcSegment2D, DEFAULT_TESS_CHORD_TOL_MM, DisplayUnit, ParamLength, approx_eq};
+    use chip_math::{ArcSegment2D, DEFAULT_TESS_CHORD_TOL_MM, DisplayUnit, approx_eq};
 
     use super::*;
 
     #[test]
-    fn aligns_wcs_on_tilted_step_solid_and_computes_tight_27_point_stock_bounds() {
-        let tilted_step = sample_multi_feature_bracket_step(true).unwrap();
-        let doc = MonstertruckKernel
-            .load_step_bytes(
-                "tilted_bracket.step",
-                tilted_step.as_bytes(),
-                DEFAULT_TESS_CHORD_TOL_MM,
-            )
-            .unwrap();
+    fn box_anchor_27_produces_27_distinct_stock_points() {
+        use chip_math::{Aabb3, DVec3};
 
-        // Find the largest planar face (the 90x70 bottom face, area ~ 6100 mm^2, whose outward normal points -Z_part)
-        // and flip Z so WCS +Z points straight up into the pocketed top of the bracket!
-        let bottom_face = doc
-            .faces
-            .iter()
-            .filter(|f| matches!(f.surface, SurfaceKind::Plane { .. }))
-            .max_by(|a, b| a.area_mm2.total_cmp(&b.area_mm2))
-            .unwrap();
-
-        // Find the longest linear edge on that bottom face (80mm front edge along +X_part)
-        let longest_bottom_edge = doc
-            .brep_loop(bottom_face.outer_loop.unwrap())
-            .unwrap()
-            .edges
-            .iter()
-            .filter_map(|u| doc.edge(u.edge_id))
-            .max_by(|a, b| a.length_mm.total_cmp(&b.length_mm))
-            .unwrap();
-
-        let mut setup = Setup::new("setup_1", "Op 1 - Tilted Alignment", WorkOffsetSlot::G54);
-        setup.wcs.orientation = WcsOrientationMode::SelectZAndX {
-            z_ref: WcsAxisRef::FaceAxis(doc.bind_face(bottom_face.id).unwrap()),
-            flip_z: true,
-            x_ref: Some(WcsAxisRef::EdgeDirection(
-                doc.bind_edge(longest_bottom_edge.id).unwrap(),
-            )),
-            flip_x: false,
-            clock_90: 0,
-            extra_z_rot_deg: 0.0,
-        };
-        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-            anchor: BoxAnchor27::TOP_CENTER,
-        };
-        setup.stock = StockConfig::RelativeBox {
-            side_pos_x: ParamLength::from_mm(2.0),
-            side_neg_x: ParamLength::from_mm(2.0),
-            side_pos_y: ParamLength::from_mm(2.0),
-            side_neg_y: ParamLength::from_mm(2.0),
-            symmetric_xy: true,
-            top_offset_z: ParamLength::from_mm(1.0),
-            bottom_offset_z: ParamLength::from_mm(0.0),
-            sheet_thickness_z: ParamLength::from_mm(12.0),
-            round_increment_mm: None,
-        };
-
-        let resolved = setup.resolve(&doc, DisplayUnit::Millimeter).unwrap();
-        assert!(resolved.frame.is_orthonormal_right_handed(1e-12));
-
-        // Even though the STEP model is rotated 30° around X and 25° around Z in world space,
-        // the WCS-aligned tight model AABB recovers the exact 90 × 70 × 20 mm part dimensions!
-        let m_size = resolved.model_aabb_wcs.size();
-        assert!(
-            (m_size.x - 90.0).abs() < 0.08 && (m_size.y - 70.0).abs() < 0.08
-                || (m_size.x - 70.0).abs() < 0.08 && (m_size.y - 90.0).abs() < 0.08,
-            "unexpected oriented XY size: {m_size:?}"
-        );
-        assert!(approx_eq(m_size.z, 20.0, 0.05));
-
-        // With WCS origin at `Stock Top Center`:
-        // - Stock Top Z == 0.0 mm
-        // - Model Top Z == -1.0 mm (`1.0 mm` facing stock allowance)
-        // - Stock Bottom Z == -21.0 mm
-        let s_aabb = resolved.stock.aabb_wcs();
-        assert!(approx_eq(s_aabb.max.z, 0.0, 1e-6));
-        assert!(approx_eq(resolved.model_aabb_wcs.max.z, -1.0, 0.05));
-        assert!(approx_eq(s_aabb.min.z, -21.0, 0.05));
-        assert!(approx_eq(s_aabb.center().x, 0.0, 1e-6));
-        assert!(approx_eq(s_aabb.center().y, 0.0, 1e-6));
-
-        // Verify all 27 BoxAnchor27 points are distinct on a non-degenerate box
+        let aabb = Aabb3::new(DVec3::new(-45.0, -35.0, -20.0), DVec3::new(45.0, 35.0, 0.0));
         let anchors = BoxAnchor27::all_27();
         assert_eq!(anchors.len(), 27);
+        let pts: Vec<DVec3> = anchors.iter().map(|a| a.eval_on_aabb(&aabb)).collect();
+        for i in 0..pts.len() {
+            for j in (i + 1)..pts.len() {
+                assert!(
+                    pts[i].distance(pts[j]) > 1.0,
+                    "anchors {:?} and {:?} collapsed to same point {:?}",
+                    anchors[i],
+                    anchors[j],
+                    pts[i]
+                );
+            }
+        }
     }
 
     #[test]

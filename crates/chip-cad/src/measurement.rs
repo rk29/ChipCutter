@@ -899,7 +899,7 @@ mod tests {
     use crate::{CadKernel, MonstertruckKernel, find_same_diameter_holes};
 
     #[test]
-    fn exact_f64_brep_bracket_measures_same_diameter_hole_depths_and_parallel_plane_gap() {
+    fn exact_f64_brep_bracket_measures_same_diameter_hole_depths() {
         let step = sample_multi_feature_bracket_step(false).unwrap();
         let doc = MonstertruckKernel
             .load_step_bytes("bracket.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
@@ -915,7 +915,7 @@ mod tests {
         )
         .unwrap();
 
-        // 1. Same-diameter hole discovery (`find_same_diameter_holes`) + exact `depth_mm`
+        // Same-diameter hole discovery (`find_same_diameter_holes`) + exact `depth_mm`
         let r3_seed = doc
             .faces
             .iter()
@@ -975,71 +975,10 @@ mod tests {
             }
             other => panic!("expected SingleEntity cylindrical hole, got {other:?}"),
         }
-
-        // 2. Parallel face Z depth (top face Z=20.0 mm to Pocket A floor Z=12.0 mm => 8.0 mm gap)
-        let top_face = doc
-            .faces
-            .iter()
-            .find(|f| {
-                matches!(
-                    f.surface,
-                    SurfaceKind::Plane { origin_mm, normal }
-                    if normal.z > 0.99 && approx_eq(origin_mm.z, 20.0, 1e-2)
-                )
-            })
-            .unwrap();
-        let pkt_floor = doc
-            .faces
-            .iter()
-            .find(|f| {
-                matches!(
-                    f.surface,
-                    SurfaceKind::Plane { origin_mm, normal }
-                    if normal.z > 0.99 && approx_eq(origin_mm.z, 12.0, 1e-2)
-                )
-            })
-            .unwrap();
-
-        let t_top = snap_brep_face_to_measure_target(
-            &doc,
-            &topo,
-            &frame,
-            top_face.id,
-            top_face.signature.centroid_mm,
-            0.0,
-        )
-        .unwrap();
-        let t_pkt = snap_brep_face_to_measure_target(
-            &doc,
-            &topo,
-            &frame,
-            pkt_floor.id,
-            pkt_floor.signature.centroid_mm,
-            0.0,
-        )
-        .unwrap();
-
-        match measure_pair(&t_top, &t_pkt) {
-            MeasurementResult::ParallelPlanes {
-                perpendicular_gap_mm,
-                delta_z_wcs,
-                is_horizontal,
-                ..
-            } => {
-                assert!(is_horizontal);
-                assert!(
-                    (perpendicular_gap_mm - 8.0).abs() < 1e-6,
-                    "expected 8.0 mm pocket depth, got {perpendicular_gap_mm}"
-                );
-                assert!((delta_z_wcs + 8.0).abs() < 1e-6);
-            }
-            other => panic!("expected ParallelPlanes, got {other:?}"),
-        }
     }
 
     #[test]
-    fn exact_45_deg_bevel_dihedral_angle_and_point_to_plane_measurements() {
-        // 45-degree bevel planar face against horizontal Z+ face
+    fn exact_point_to_plane_signed_distance_measurement() {
         let horiz = MeasureSnapTarget::BRepPlanarFace {
             face_id: FaceId(1),
             point_wcs: DVec3::new(10.0, 10.0, 20.0),
@@ -1047,28 +986,6 @@ mod tests {
             z_wcs: 20.0,
             area_mm2: 100.0,
         };
-        let bevel = MeasureSnapTarget::BRepPlanarFace {
-            face_id: FaceId(2),
-            point_wcs: DVec3::new(20.0, 10.0, 18.0),
-            normal_wcs: DVec3::new(1.0, 0.0, 1.0).normalize(),
-            z_wcs: 18.0,
-            area_mm2: 28.284,
-        };
-        match measure_pair(&horiz, &bevel) {
-            MeasurementResult::AngledPlanes {
-                acute_angle_deg,
-                supplementary_angle_deg,
-                intersection_dir_wcs,
-                ..
-            } => {
-                assert!((acute_angle_deg - 45.0).abs() < 1e-9);
-                assert!((supplementary_angle_deg - 135.0).abs() < 1e-9);
-                assert!(intersection_dir_wcs.y.abs() > 0.999999);
-            }
-            other => panic!("expected AngledPlanes, got {other:?}"),
-        }
-
-        // Point to plane signed perpendicular distance
         let vtx = MeasureSnapTarget::BRepVertex {
             pos_wcs: DVec3::new(10.0, 10.0, 12.5),
         };

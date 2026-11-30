@@ -8,9 +8,8 @@ use chip_math::{Aabb3, DVec3, Ray3, RigidFrame3};
 
 use super::*;
 use crate::app::ChipCutterApp;
-use crate::panels::{InspectorFocus, ViewportPickMode};
+use crate::panels::ViewportPickMode;
 use crate::viewport::{HighlightState, gizmos::emit_stock_visuals};
-use chip_cam::HeightReference;
 
 fn sample_x_rotary() -> ResolvedRotaryConfig {
     ResolvedRotaryConfig {
@@ -143,9 +142,9 @@ fn m88_select_xy_plane_x_edge_pick_mode_metadata() {
 }
 
 #[test]
-fn m95_measure_state_machine_set_bottom_z_undo_and_headless_cards() {
-    use chip_cad::{FaceId, MeasureSnapTarget, MeasurementResult};
-    use chip_cam::{OperationKind, ReachAnalysisResult, ReachIssueKind, ReachSeverity};
+fn m95_measure_and_reach_hud_cards_render_plain_ascii_across_themes() {
+    use chip_cad::{FaceId, MeasureSnapTarget};
+    use chip_cam::ReachAnalysisResult;
     use chip_math::DisplayUnit;
 
     use crate::{
@@ -156,163 +155,19 @@ fn m95_measure_state_machine_set_bottom_z_undo_and_headless_cards() {
 
     let ctx = egui::Context::default();
     let mut app = ChipCutterApp::new_headless_for_test(&ctx);
-    app.add_standard_operation(OperationKind::Pocket2D);
-    assert_eq!(
-        app.selection.inspector_focus,
-        InspectorFocus::Operation {
-            setup_idx: 0,
-            op_idx: 0
-        }
-    );
-
-    // 1. Toggle Measure mode via Command Palette
-    app.execute_palette_command(CommandId::ToggleMeasureTool, &ctx);
-    assert_eq!(app.selection.pick_mode, ViewportPickMode::Measure);
-    assert!(
-        app.selection
-            .pick_mode
-            .banner_text()
-            .unwrap()
-            .contains("Measure")
-    );
-
-    // 2. Single pick -> SingleEntity
-    let top_plane = MeasureSnapTarget::BRepPlanarFace {
-        face_id: FaceId(1),
-        point_wcs: DVec3::new(10.0, 10.0, 0.0),
-        normal_wcs: DVec3::Z,
-        z_wcs: 0.0,
-        area_mm2: 500.0,
-    };
-    let floor_plane = MeasureSnapTarget::BRepPlanarFace {
-        face_id: FaceId(2),
-        point_wcs: DVec3::new(10.0, 10.0, -12.5),
-        normal_wcs: DVec3::Z,
-        z_wcs: -12.5,
-        area_mm2: 200.0,
-    };
-    app.selection
-        .measure_state
-        .on_click_target(top_plane.clone());
-    assert!(matches!(
-        app.selection.measure_state.result,
-        Some(MeasurementResult::SingleEntity { .. })
-    ));
-    assert!(app.selection.measure_state.anchor2.is_none());
-
-    // 3. Two-point pick -> ParallelPlanes with exact 12.5 mm depth
-    app.selection
-        .measure_state
-        .on_click_target(floor_plane.clone());
-    match &app.selection.measure_state.result {
-        Some(MeasurementResult::ParallelPlanes {
-            perpendicular_gap_mm,
-            ..
-        }) => assert!((*perpendicular_gap_mm - 12.5).abs() < 1e-9),
-        other => panic!("expected ParallelPlanes, got {other:?}"),
-    }
-    assert_eq!(
-        app.selection.measure_state.suggested_bottom_z_wcs(),
-        Some(-12.5)
-    );
-
-    // 4. Contextual "Set Op Bottom Z" records atomic Undo & mutates focused Op Bottom Height
-    app.apply_measure_bottom_z_to_focused_op(-12.5);
-    assert_eq!(
-        app.project.setups[0].operations[0].heights.bottom.reference,
-        HeightReference::WcsOrigin
-    );
-    assert!(
-        (app.project.setups[0].operations[0]
-            .heights
-            .bottom
-            .offset
-            .value_mm
-            + 12.5)
-            .abs()
-            < 1e-9
-    );
-    app.perform_undo();
-    assert_eq!(
-        app.project.setups[0].operations[0].heights.bottom.reference,
-        HeightReference::FromSelection
-    );
-
-    // 5. Third click starts a fresh single-entity pick; clear resets anchors
-    app.selection.measure_state.on_click_target(top_plane);
-    assert!(matches!(
-        app.selection.measure_state.result,
-        Some(MeasurementResult::SingleEntity { .. })
-    ));
-    assert!(app.selection.measure_state.anchor2.is_none());
-    app.selection.measure_state.clear_measurement();
-    assert!(app.selection.measure_state.anchor1.is_none());
-    assert!(app.selection.measure_state.result.is_none());
-
-    // 6. Esc exits Measure mode cleanly; M hotkey toggles Measure mode on and off
-    let mut out = ctx.run_ui(
-        egui::RawInput {
-            events: vec![egui::Event::Key {
-                key: egui::Key::Escape,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-            ..Default::default()
-        },
-        |ui| {
-            let c = ui.ctx().clone();
-            app.handle_global_shortcuts(&c);
-        },
-    );
-    out.textures_delta.clear();
-    assert_eq!(app.selection.pick_mode, ViewportPickMode::InspectEntity);
-
-    let mut out_m = ctx.run_ui(
-        egui::RawInput {
-            events: vec![egui::Event::Key {
-                key: egui::Key::M,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-            ..Default::default()
-        },
-        |ui| {
-            let c = ui.ctx().clone();
-            app.handle_global_shortcuts(&c);
-        },
-    );
-    out_m.textures_delta.clear();
-    assert_eq!(app.selection.pick_mode, ViewportPickMode::Measure);
-
-    let mut out_m2 = ctx.run_ui(
-        egui::RawInput {
-            events: vec![egui::Event::Key {
-                key: egui::Key::M,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-            ..Default::default()
-        },
-        |ui| {
-            let c = ui.ctx().clone();
-            app.handle_global_shortcuts(&c);
-        },
-    );
-    out_m2.textures_delta.clear();
-    assert_eq!(app.selection.pick_mode, ViewportPickMode::InspectEntity);
-
-    // 7. Toggle Reach Heatmap via Command Palette + render floating cards in Dark & Light
     assert!(!app.highlight.show_reach_heatmap);
     app.execute_palette_command(CommandId::ToggleReachHeatmap, &ctx);
     assert!(app.highlight.show_reach_heatmap);
 
-    app.selection.measure_state.on_click_target(floor_plane);
+    app.selection
+        .measure_state
+        .on_click_target(MeasureSnapTarget::BRepPlanarFace {
+            face_id: FaceId(2),
+            point_wcs: DVec3::new(10.0, 10.0, -12.5),
+            normal_wcs: DVec3::Z,
+            z_wcs: -12.5,
+            area_mm2: 200.0,
+        });
     let sample_reach = ReachAnalysisResult {
         tool_name: "6mm Flat".to_string(),
         tool_diameter_mm: 6.0,
@@ -331,44 +186,40 @@ fn m95_measure_state_machine_set_bottom_z_undo_and_headless_cards() {
         highlight_faces: Vec::new(),
         highlight_edges: Vec::new(),
     };
-    let _ = (ReachIssueKind::TightCorner, ReachSeverity::Warning);
 
     for theme in [AppTheme::Dark, AppTheme::Light] {
         apply_theme(&ctx, theme);
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(960.0, 640.0));
-        for _frame in 0..3 {
-            let mut frame_out = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(rect),
-                    ..Default::default()
-                },
-                |ui| {
-                    let _ = draw_measure_readout_card(
-                        ui,
-                        rect,
-                        &app.selection.measure_state,
-                        DisplayUnit::Millimeter,
-                        Some("Pocket 1"),
-                    );
-                    draw_reach_legend_overlay(
-                        ui,
-                        rect,
-                        Some(&sample_reach),
-                        false,
-                        DisplayUnit::Millimeter,
-                    );
-                },
-            );
-            frame_out.textures_delta.clear();
-            // Verify zero exotic non-ASCII glyphs in rendered text shapes
-            for cs in &frame_out.shapes {
-                if let egui::Shape::Text(ts) = &cs.shape {
-                    assert!(
-                        ts.galley.text().is_ascii(),
-                        "measure/reach HUD text must be plain ASCII, found: {:?}",
-                        ts.galley.text()
-                    );
-                }
+        let mut frame_out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = draw_measure_readout_card(
+                    ui,
+                    rect,
+                    &app.selection.measure_state,
+                    DisplayUnit::Millimeter,
+                    Some("Pocket 1"),
+                );
+                draw_reach_legend_overlay(
+                    ui,
+                    rect,
+                    Some(&sample_reach),
+                    false,
+                    DisplayUnit::Millimeter,
+                );
+            },
+        );
+        frame_out.textures_delta.clear();
+        for cs in &frame_out.shapes {
+            if let egui::Shape::Text(ts) = &cs.shape {
+                assert!(
+                    ts.galley.text().is_ascii(),
+                    "measure/reach HUD text must be plain ASCII, found: {:?}",
+                    ts.galley.text()
+                );
             }
         }
     }

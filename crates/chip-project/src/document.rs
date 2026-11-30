@@ -1030,9 +1030,7 @@ mod tests {
 
     #[test]
     #[allow(clippy::unwrap_used)]
-    fn workpiece_material_toml_roundtrip_and_apply_matching_presets_preserves_overrides() {
-        use chip_cam::{Operation, OperationKind, OperationStatus};
-        use chip_machines::builtin_carvera_machine;
+    fn workpiece_material_toml_omission_and_roundtrip() {
         use chip_tools::{
             ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, CUSTOM_WORKPIECE_MATERIAL_ID,
             ProjectMaterialSelection,
@@ -1048,14 +1046,15 @@ mod tests {
             ALUMINUM_6061_T6_ID
         );
         let toml_default = doc_default.to_toml_string().unwrap();
-        assert!(
-            !toml_default.contains("workpiece_material"),
-            "unset workpiece_material must be omitted from TOML for zero legacy diff"
+        assert!(!toml_default.contains("workpiece_material"));
+        assert_eq!(
+            ProjectDocument::from_toml_str(&toml_default)
+                .unwrap()
+                .workpiece_material,
+            None
         );
-        let reloaded_default = ProjectDocument::from_toml_str(&toml_default).unwrap();
-        assert_eq!(reloaded_default.workpiece_material, None);
 
-        // 2. Built-in 6063-T5 selection roundtrips losslessly
+        // 2. Built-in & custom materials roundtrip losslessly through TOML
         let mut doc_6063 = ProjectDocument::new("6063 Extrusion Bracket");
         doc_6063.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID));
         let toml_6063 = doc_6063.to_toml_string().unwrap();
@@ -1066,12 +1065,7 @@ mod tests {
             reloaded_6063.workpiece_material,
             doc_6063.workpiece_material
         );
-        assert_eq!(
-            reloaded_6063.effective_workpiece_material().id,
-            ALUMINUM_6063_T5_ID
-        );
 
-        // 3. Custom material with physics overrides roundtrips losslessly
         let mut doc_custom = ProjectDocument::new("Custom Billet");
         doc_custom.workpiece_material = Some(ProjectMaterialSelection::custom(
             "Shop 6063-T52",
@@ -1079,67 +1073,13 @@ mod tests {
             880.0,
             0.011,
         ));
-        let toml_custom = doc_custom.to_toml_string().unwrap();
-        let reloaded_custom = ProjectDocument::from_toml_str(&toml_custom).unwrap();
-        assert_eq!(
-            reloaded_custom.workpiece_material,
-            doc_custom.workpiece_material
-        );
+        let reloaded_custom =
+            ProjectDocument::from_toml_str(&doc_custom.to_toml_string().unwrap()).unwrap();
         let eff_custom = reloaded_custom.effective_workpiece_material();
         assert_eq!(eff_custom.id, CUSTOM_WORKPIECE_MATERIAL_ID);
         assert_eq!(eff_custom.name, "Shop 6063-T52");
         assert!((eff_custom.specific_cutting_energy_w_s_mm3 - 0.88).abs() < 1e-9);
         assert!((eff_custom.specific_cutting_force_n_mm2 - 880.0).abs() < 1e-9);
         assert!((eff_custom.min_chip_thickness_mm - 0.011).abs() < 1e-9);
-
-        // 4. apply_matching_presets_for_material updates presets, preserves overrides, marks Dirty
-        let carvera = builtin_carvera_machine();
-        let t1 = carvera.tools.iter().find(|t| t.tool_number == 1).unwrap();
-        let t2 = carvera.tools.iter().find(|t| t.tool_number == 2).unwrap();
-        doc_6063.ensure_tool_embedded(t1);
-        doc_6063.ensure_tool_embedded(t2);
-
-        let mut op1 = Operation::new("op1", "Pocket 1", OperationKind::Pocket2D);
-        op1.tool_id = Some(t1.id.clone());
-        op1.preset_id = Some("carvera_atc_al6061".to_string());
-        op1.feed_overrides.spindle_rpm = Some(11_500.0);
-        op1.feed_overrides.cutting_feed_mm_min = Some(320.0);
-        op1.runtime_status = OperationStatus::Clean;
-
-        let mut op2 = Operation::new("op2", "Contour 1", OperationKind::Contour2D);
-        op2.tool_id = Some(t2.id.clone());
-        op2.preset_id = Some("carvera_atc_al6063_deep".to_string()); // already matched
-        op2.runtime_status = OperationStatus::Clean;
-
-        doc_6063.setups[0].operations = vec![op1, op2];
-        assert_eq!(doc_6063.count_operations_needing_preset_match(), (1, 2));
-
-        let updated = doc_6063.apply_matching_presets_for_material();
-        assert_eq!(updated, 1);
-        assert_eq!(
-            doc_6063.setups[0].operations[0].preset_id.as_deref(),
-            Some("carvera_atc_al6063")
-        );
-        // Explicit user overrides must remain untouched!
-        assert_eq!(
-            doc_6063.setups[0].operations[0].feed_overrides.spindle_rpm,
-            Some(11_500.0)
-        );
-        assert_eq!(
-            doc_6063.setups[0].operations[0]
-                .feed_overrides
-                .cutting_feed_mm_min,
-            Some(320.0)
-        );
-        assert_eq!(
-            doc_6063.setups[0].operations[0].runtime_status,
-            OperationStatus::Dirty
-        );
-        // Already-matched op2 stays Clean
-        assert_eq!(
-            doc_6063.setups[0].operations[1].runtime_status,
-            OperationStatus::Clean
-        );
-        assert_eq!(doc_6063.count_operations_needing_preset_match(), (0, 2));
     }
 }

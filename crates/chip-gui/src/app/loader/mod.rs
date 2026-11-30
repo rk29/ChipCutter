@@ -962,41 +962,6 @@ mod tests {
     }
 
     #[test]
-    fn unsaved_changes_guard_prompts_when_dirty_and_clears_after_save() {
-        let ctx = egui::Context::default();
-        let mut app = ChipCutterApp::new_headless_for_test(&ctx);
-        assert!(!app.is_project_dirty());
-        assert!(!app.should_intercept_close());
-
-        // Making an edit marks the project dirty and activates the close guard.
-        app.history
-            .record_before_edit("Rename Project", None, &app.project);
-        app.project.project_name = "Modified Part".to_string();
-        assert!(app.is_project_dirty());
-        assert!(app.should_intercept_close());
-
-        app.request_app_close(&ctx);
-        assert!(app.modals.show_unsaved_close);
-
-        // Saving to disk clears the dirty flag so closing proceeds without prompting.
-        let tmp = create_private_temp_extract_dir("chipcutter_test_unsaved_guard").unwrap();
-        let path = tmp.join("saved.chip.toml");
-        app.save_project_to_disk(&path);
-        assert!(!app.is_project_dirty());
-        assert!(!app.should_intercept_close());
-
-        // Subsequent edit makes it dirty again, and explicit discard bypasses the guard.
-        app.history
-            .record_before_edit("Second Edit", None, &app.project);
-        app.project.project_name = "Modified Again".to_string();
-        assert!(app.should_intercept_close());
-        app.session.allow_close_without_prompt = true;
-        assert!(!app.should_intercept_close());
-
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
-
-    #[test]
     fn flatpak_manifest_grants_host_filesystem_for_project_step_models() {
         let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../packaging/flatpak/io.github.rk29.ChipCutter.yml");
@@ -1030,62 +995,5 @@ mod tests {
             format_model_read_error(Path::new("/home/user/projects/part.step"), &enoent, false);
         assert!(!regular_msg.contains("Flatpak"));
         assert!(regular_msg.contains("failed to read /home/user/projects/part.step"));
-    }
-
-    #[test]
-    fn missing_project_model_can_be_recovered_via_associative_rebind() {
-        let ctx = egui::Context::default();
-        let mut app = ChipCutterApp::new_headless_for_test(&ctx);
-
-        let tmp = create_private_temp_extract_dir("chipcutter_test_missing_model_rebind").unwrap();
-        let toml_path = tmp.join("missing_step.chip.toml");
-        let mut proj = ProjectDocument::new("Project Missing STEP");
-        proj.models.push(ModelEntry {
-            id: "model_1".to_string(),
-            path: "missing_original.step".to_string(),
-            sha256: "0".repeat(64),
-            role: Default::default(),
-            unit_override: None,
-            transform: chip_cad::ModelTransform::IDENTITY,
-        });
-        proj.save_to_path(&toml_path).unwrap();
-
-        app.load_project_from_disk(&toml_path, ctx.clone());
-        wait_for_model_load(&mut app, &ctx);
-        assert!(app.assets.model.is_none());
-        assert!(
-            app.project.primary_part_model().is_some(),
-            "project should still retain its primary part model entry for Replace STEP Model recovery"
-        );
-
-        let recovered_step_path = tmp.join("recovered_part.step");
-        std::fs::write(
-            &recovered_step_path,
-            chip_fixtures::sample_machined_plate_step().unwrap(),
-        )
-        .unwrap();
-
-        app.spawn_step_file_load_with_purpose(
-            recovered_step_path.clone(),
-            LoadPurpose::ReloadRebind { update_path: true },
-            ctx.clone(),
-        );
-        wait_for_model_load(&mut app, &ctx);
-
-        assert_eq!(
-            app.assets
-                .model
-                .as_ref()
-                .expect("recovered STEP should load via Replace STEP Model re-bind")
-                .doc
-                .source_name,
-            "recovered_part.step"
-        );
-        assert_eq!(
-            app.project.primary_part_model().unwrap().path,
-            "recovered_part.step"
-        );
-
-        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

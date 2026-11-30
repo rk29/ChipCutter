@@ -73,24 +73,6 @@ fn roundtrips_sample_step_and_recognizes_planes_holes_and_arcs() {
 }
 
 #[test]
-fn normalizes_imperial_inch_step_to_canonical_millimeters() {
-    let step_in = sample_machined_plate_step_inches().unwrap();
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "inch_part.step",
-            step_in.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .unwrap();
-
-    assert_eq!(doc.detected_unit, StepUnitKind::Inch);
-    let size = doc.aabb_mm.size();
-    assert!(approx_eq(size.x, 80.0, 0.05));
-    assert!(approx_eq(size.y, 60.0, 0.05));
-    assert!(approx_eq(size.z, 16.0, 0.05));
-}
-
-#[test]
 fn spatial_picker_prioritizes_top_edges_and_picks_planar_and_hole_faces() {
     let step_mm = sample_machined_plate_step().unwrap();
     let doc = MonstertruckKernel
