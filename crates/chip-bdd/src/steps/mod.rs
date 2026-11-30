@@ -6,7 +6,9 @@ pub mod cam;
 pub mod gui;
 pub mod post;
 pub mod setups;
+pub mod setups_ext;
 pub mod sim;
+pub mod sim_ext;
 pub mod sketches;
 
 use crate::registry::StepRegistry;
@@ -19,8 +21,10 @@ pub fn build_default_registry() -> StepRegistry {
     cad_ext::register(&mut reg);
     sketches::register(&mut reg);
     setups::register(&mut reg);
+    setups_ext::register(&mut reg);
     cam::register(&mut reg);
     sim::register(&mut reg);
+    sim_ext::register(&mut reg);
     post::register(&mut reg);
     gui::register(&mut reg);
     reg

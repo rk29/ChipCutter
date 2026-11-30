@@ -10,7 +10,10 @@ use chip_sim::SetupSimulationResult;
 
 use crate::{
     gen_ctx::GenCtx,
-    steps::{cad_ext::CadExtState, sketches::SketchesState},
+    steps::{
+        cad_ext::CadExtState, setups_ext::SetupsExtState, sim_ext::SimExtState,
+        sketches::SketchesState,
+    },
 };
 
 /// Scenario 1 state: parametric STEP solid with generated through-holes and counterbores.
@@ -162,6 +165,8 @@ pub struct BddWorld {
     pub viewport_perf: Option<ViewportPerfState>,
     pub cad_ext: CadExtState,
     pub sketches: SketchesState,
+    pub setups_ext: SetupsExtState,
+    pub sim_ext: SimExtState,
 }
 
 impl BddWorld {
@@ -189,6 +194,8 @@ impl BddWorld {
             viewport_perf: None,
             cad_ext: CadExtState::default(),
             sketches: SketchesState::default(),
+            setups_ext: SetupsExtState::default(),
+            sim_ext: SimExtState::default(),
         }
     }
 }
