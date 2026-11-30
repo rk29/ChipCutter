@@ -7,6 +7,10 @@ description = "Compile-time Gherkin BDD runner and step library for ChipCutter"
 repository.workspace = true
 publish = false
 
+[[bin]]
+name = "bdd-report"
+path = "src/bin/bdd_report.rs"
+
 [lints]
 workspace = true
 

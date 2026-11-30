@@ -56,14 +56,26 @@ pub fn register(reg: &mut StepRegistry) {
         then_rapids_retract_above_fixture_clearance_height,
     );
 
-    // Scenario 5: Outer contour holding tabs
+    // Scenario 5: Outer contour holding tabs (Active + two @ignore edge-case scenarios)
     reg.given(
         "a setup with an outer perimeter contour operation configured with triangular holding tabs shorter than the part height",
         given_setup_with_outer_contour_triangular_tabs,
     );
+    reg.given(
+        "a setup with an outer perimeter contour operation configured with roughing passes, a finishing pass, and triangular holding tabs shorter than the part height",
+        given_setup_with_rough_and_finish_contour_triangular_tabs,
+    );
+    reg.given(
+        "a setup with an outer perimeter contour operation configured with automatic triangular holding tabs including a tab near the perimeter start point",
+        given_setup_with_automatic_tabs_near_perimeter_start,
+    );
     reg.then(
         "the toolpath ramps over every generated tab location on every pass below the generated tab top height",
         then_toolpath_ramps_over_all_tabs,
+    );
+    reg.then(
+        "every displayed holding tab marker aligns with the corresponding lifted tab ramp center in the toolpath",
+        then_tab_markers_align_with_ramp_centers,
     );
 
     // Scenario 6: 3D ball-nose finishing gouge accuracy
@@ -1058,6 +1070,296 @@ fn then_toolpath_ramps_over_all_tabs(world: &mut BddWorld) -> Result<(), StepErr
     let tool_r = 0.5 * tool.geometry.cutting_diameter_mm();
     let tab_top_z = st.part_bottom_z_wcs + st.tab_height_mm;
     verify_toolpath_ramps_over_tabs(&tp, st.tab_count, tab_top_z, tool_r)
+}
+
+fn given_setup_with_rough_and_finish_contour_triangular_tabs(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    given_setup_with_outer_contour_triangular_tabs(world)?;
+    let rough_passes = world.rng.u32_range("tabs_roughing_passes", 1, 2);
+    let finish_stepover = world.rng.f64_step("tabs_finish_stepover_mm", 0.2, 0.4, 0.1);
+
+    let project = world
+        .project
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let op = project
+        .setups
+        .get_mut(world.active_setup_idx)
+        .and_then(|s| s.operations.first_mut())
+        .ok_or_else(|| StepError::MissingState("contour operation".to_string()))?;
+    if let StrategyParams::Contour2D(p) = op.strategy_mut() {
+        p.roughing_passes = rough_passes;
+        p.finish_passes = 1;
+        p.finish_stepover = ParamLength::from_mm(finish_stepover);
+    }
+    Ok(())
+}
+
+fn given_setup_with_automatic_tabs_near_perimeter_start(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    // Aspect ratio `ly / lx ≈ 0.70` with 5 automatic tabs places one automatic tab within ~1 mm
+    // of the shifted longest-edge perimeter start point (`s = 0`).
+    let lx = world.rng.f64_step("auto_tabs_part_x_mm", 56.0, 68.0, 4.0);
+    let ly = ((lx * 0.7).round() / 2.0).round() * 2.0;
+    world
+        .rng
+        .record_param("auto_tabs_part_y_mm", format!("{ly:.4}"));
+    let lz = world.rng.f64_step("auto_tabs_part_z_mm", 8.0, 12.0, 2.0);
+    let tab_count = 5u32;
+    world.rng.record_param("auto_tabs_count", "5");
+    let tab_width = world.rng.f64_step("auto_tabs_width_mm", 5.5, 7.5, 0.5);
+    let tab_height = world.rng.f64_step("auto_tabs_height_mm", 1.5, 2.5, 0.5);
+    let ramp_angle = world
+        .rng
+        .f64_step("auto_tabs_ramp_angle_deg", 25.0, 40.0, 5.0);
+    let tool_d = world.rng.f64_step("auto_tabs_tool_dia_mm", 3.0, 5.0, 1.0);
+
+    let step = build_parametric_plate_step(
+        "bdd_auto_tabs_part.step",
+        [lx, ly, lz],
+        0.0,
+        &[],
+        &[],
+        false,
+    )?;
+    let doc = MonstertruckKernel
+        .load_step_bytes(
+            "bdd_auto_tabs_part.step",
+            step.as_bytes(),
+            DEFAULT_TESS_CHORD_TOL_MM,
+        )
+        .map_err(|e| StepError::Execution(format!("load auto-tabs part STEP: {e}")))?;
+    let sha = compute_sha256_hex(step.as_bytes());
+
+    let bottom_face = doc
+        .faces
+        .iter()
+        .find(|f| {
+            matches!(
+                f.surface,
+                SurfaceKind::Plane { origin_mm, normal }
+                if normal.z < -0.99 && origin_mm.z.abs() < 0.05
+            )
+        })
+        .ok_or_else(|| StepError::Execution("missing bottom planar face".to_string()))?;
+    let outer_loop_id = bottom_face
+        .outer_loop
+        .ok_or_else(|| StepError::Execution("bottom face missing outer_loop".to_string()))?;
+    let loop_binding = doc
+        .bind_loop(outer_loop_id)
+        .ok_or_else(|| StepError::Execution("failed to bind outer contour loop".to_string()))?;
+
+    let mut project = ProjectDocument::new("Automatic Tabs Seam Alignment Project");
+    project
+        .models
+        .push(ModelEntry::new("model_1", "bdd_auto_tabs_part.step", &sha));
+    let tool = make_flat_endmill("bdd_auto_tabs_flat", 1, tool_d);
+    project.ensure_tool_embedded(&tool);
+
+    let xy_margin = tool_d + 4.0;
+    let mut setup = Setup::new("setup_1", "Setup 1 — Auto Tabs", WorkOffsetSlot::G54);
+    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+        anchor: BoxAnchor27::TOP_CENTER,
+    };
+    setup.stock = StockConfig::RelativeBox {
+        side_pos_x: ParamLength::from_mm(xy_margin),
+        side_neg_x: ParamLength::from_mm(xy_margin),
+        side_pos_y: ParamLength::from_mm(xy_margin),
+        side_neg_y: ParamLength::from_mm(xy_margin),
+        symmetric_xy: true,
+        top_offset_z: ParamLength::from_mm(0.0),
+        bottom_offset_z: ParamLength::from_mm(0.0),
+        sheet_thickness_z: ParamLength::from_mm(lz),
+        round_increment_mm: None,
+    };
+
+    let mut op = Operation::new(
+        "op_auto_tabs",
+        "Outer Profile Auto Tabs",
+        OperationKind::Contour2D,
+    );
+    op.tool_id = Some(tool.id.clone());
+    op.preset_id = tool.presets.first().map(|p| p.id.clone());
+    op.selections.push(GeometrySelectionItem::ClosedLoop {
+        binding: loop_binding,
+        reverse: false,
+        side_flip: false,
+    });
+    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+    op.passes.multiple_depths = false;
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+    if let StrategyParams::Contour2D(p) = op.strategy_mut() {
+        p.compensation = ContourCompensation::LeftClimb;
+        p.roughing_passes = 1;
+        p.finish_passes = 0;
+        p.tabs.enabled = true;
+        p.tabs.placement = TabPlacementMode::Automatic {
+            count: tab_count,
+            by_spacing: false,
+            target_spacing: ParamLength::from_mm(50.0),
+        };
+        p.tabs.profile = TabProfileKind::Triangular {
+            ramp_angle_deg: ramp_angle,
+        };
+        p.tabs.width = ParamLength::from_mm(tab_width);
+        p.tabs.height = ParamLength::from_mm(tab_height);
+    }
+    setup.operations.push(op);
+
+    let resolved = setup
+        .resolve_immutable(&doc, DisplayUnit::Millimeter)
+        .map_err(|e| StepError::Execution(format!("resolve auto-tabs setup: {e}")))?;
+    let part_bottom_z_wcs = resolved.model_aabb_wcs.min.z;
+
+    let half_x = 0.5 * lx;
+    let half_y = 0.5 * ly;
+    let outer_contour_wcs = closed_polygon_polyline(&[
+        DVec2::new(-half_x, -half_y),
+        DVec2::new(half_x, -half_y),
+        DVec2::new(half_x, half_y),
+        DVec2::new(-half_x, half_y),
+    ]);
+    project.setups = vec![setup];
+
+    world.project = Some(project);
+    world.cad_doc = Some(doc);
+    world.cad_revision = 1;
+    world.active_setup_idx = 0;
+    world.holding_tabs = Some(HoldingTabsState {
+        part_height_mm: lz,
+        tab_count,
+        tab_width_mm: tab_width,
+        tab_height_mm: tab_height,
+        ramp_angle_deg: ramp_angle,
+        part_bottom_z_wcs,
+        outer_contour_wcs,
+    });
+    Ok(())
+}
+
+/// Verifies every displayed holding tab marker in `tp.tab_markers_wcs` aligns within
+/// `max_center_offset_mm` along the contour tangent with an actual lifted tab ramp apex center
+/// in `tp.segments_wcs`. Exposed publicly for negative unit testing.
+pub fn verify_tab_markers_align_with_ramp_centers(
+    tp: &GeneratedToolpath,
+    tab_top_z_wcs: f64,
+    tool_radius_mm: f64,
+    max_center_offset_mm: f64,
+) -> Result<(), StepError> {
+    if tp.tab_markers_wcs.is_empty() {
+        return Err(StepError::Assertion(
+            "toolpath has zero holding tab markers".to_string(),
+        ));
+    }
+
+    // Group contiguous `TabRamp` segments into discrete lifted tab bridge clusters and compute
+    // each bridge's actual apex center from its peak-Z points (`z >= tab_top_z_wcs - 0.08`).
+    let mut ramp_apex_centers: Vec<DVec2> = Vec::new();
+    let mut cur_peak_pts: Vec<DVec2> = Vec::new();
+    let flush_cluster = |pts: &mut Vec<DVec2>, out: &mut Vec<DVec2>| {
+        if !pts.is_empty() {
+            let sum = pts.iter().copied().fold(DVec2::ZERO, |acc, p| acc + p);
+            out.push(sum / (pts.len() as f64));
+            pts.clear();
+        }
+    };
+
+    for seg in &tp.segments_wcs {
+        let is_tab_ramp = matches!(
+            seg.motion,
+            SegmentMotion3D::Linear {
+                role: MotionRole::TabRamp,
+                ..
+            } | SegmentMotion3D::Arc {
+                role: MotionRole::TabRamp,
+                ..
+            }
+        );
+        if is_tab_ramp {
+            if (seg.start_wcs.z - tab_top_z_wcs).abs() <= 0.08 {
+                cur_peak_pts.push(DVec2::new(seg.start_wcs.x, seg.start_wcs.y));
+            }
+            if (seg.end_wcs.z - tab_top_z_wcs).abs() <= 0.08 {
+                cur_peak_pts.push(DVec2::new(seg.end_wcs.x, seg.end_wcs.y));
+            }
+        } else {
+            flush_cluster(&mut cur_peak_pts, &mut ramp_apex_centers);
+        }
+    }
+    flush_cluster(&mut cur_peak_pts, &mut ramp_apex_centers);
+
+    if ramp_apex_centers.is_empty() {
+        return Err(StepError::Assertion(
+            "toolpath emitted zero lifted tab ramp apexes".to_string(),
+        ));
+    }
+
+    for (idx, marker) in tp.tab_markers_wcs.iter().enumerate() {
+        let marker_xy = DVec2::new(marker.center_wcs.x, marker.center_wcs.y);
+        let tan = marker.tangent_xy.normalize_or_zero();
+
+        // Find the lifted ramp apex center closest to this marker (accounting for perpendicular
+        // radial cutter offset `tool_radius_mm` from the CAD contour edge!).
+        let best = ramp_apex_centers
+            .iter()
+            .filter_map(|&apex| {
+                let delta = apex - marker_xy;
+                let perp = delta.perp_dot(tan).abs();
+                let along = delta.dot(tan).abs();
+                // Must sit on the contour offset pass alongside this edge (`perp ≈ tool_radius_mm`)
+                if (perp - tool_radius_mm).abs() <= 1.0 {
+                    Some((along, apex))
+                } else {
+                    None
+                }
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+
+        match best {
+            Some((along_err, apex)) if along_err <= max_center_offset_mm => {
+                let _ = apex;
+            }
+            Some((along_err, apex)) => {
+                return Err(StepError::Assertion(format!(
+                    "tab marker #{idx} at ({:.2}, {:.2}) is misaligned with lifted tab ramp center ({:.2}, {:.2}) by {along_err:.2} mm along contour (max allowed {max_center_offset_mm:.2} mm)",
+                    marker_xy.x, marker_xy.y, apex.x, apex.y
+                )));
+            }
+            None => {
+                return Err(StepError::Assertion(format!(
+                    "tab marker #{idx} at ({:.2}, {:.2}) has no matching lifted tab ramp center on the offset pass",
+                    marker_xy.x, marker_xy.y
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn then_tab_markers_align_with_ramp_centers(world: &mut BddWorld) -> Result<(), StepError> {
+    let st = world
+        .holding_tabs
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("holding_tabs".to_string()))?;
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let tp = active_first_toolpath(world)?;
+    let tool_id = project.setups[world.active_setup_idx].operations[0]
+        .tool_id
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("contour op tool_id".to_string()))?;
+    let tool = project
+        .tool(tool_id)
+        .ok_or_else(|| StepError::MissingState("contour tool".to_string()))?;
+    let tool_r = 0.5 * tool.geometry.cutting_diameter_mm();
+    let tab_top_z = st.part_bottom_z_wcs + st.tab_height_mm;
+    verify_tab_markers_align_with_ramp_centers(&tp, tab_top_z, tool_r, 1.0)
 }
 
 // ── Scenario 6: 3D Ball-Nose Surface Finishing Gouge Accuracy ────────────────────────────────────

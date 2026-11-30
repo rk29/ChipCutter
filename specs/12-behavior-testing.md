@@ -117,11 +117,22 @@ When documenting desired behaviors before a bug is fixed — or temporarily quar
   2. `StepRegistry` binding completeness (`all_discovered_feature_steps_are_bound`), ambiguity detection, and `ExecutionMode` handling (`Ignored` runs without failing the build; `Disabled` is skipped; dual `@ignore` + `@disabled` is rejected).
   3. **Negative assertion unit tests** proving that key `Then` assertion steps genuinely fail when fed defective inputs (e.g., an out-of-bounds STEP Z-range, a fixture-colliding toolpath, a missing holding tab, an over-gouged 3D surface, a shifting browser eyeball, or missing ATC `M6` sequences).
 
-### 4. Execution Environments (Domain vs. Headless GUI vs. Hardware GPU)
+### 4. Build Report Statistics (`bdd-report`)
+`crates/chip-bdd` ships a companion report binary (`cargo run --release -p chip-bdd --bin bdd-report`) backed by `chip_bdd::SuiteReport` and the shared compile-time catalog (`chip_bdd::catalog::ALL_SCENARIOS`):
+- Executes every `Active` and `Ignored` (`@ignore`) scenario (honoring `CHIP_BDD_SEED` / `CHIP_BDD_SEEDS`) while skipping `Disabled` (`@disabled`) scenarios.
+- Prints a structured terminal summary table and (when `GITHUB_STEP_SUMMARY` or `--markdown <path>` is set) emits a GitHub-Flavored Markdown report showing:
+  - Total scenarios
+  - Active scenarios: **passed** and **failed** (with failure details and reproduction seeds)
+  - Ignored (`@ignore`) scenarios: **total**, **known-fail**, and **now-passing** (listing scenario names so newly passing scenarios can be un-ignored)
+  - Disabled (`@disabled`) scenarios: **skipped** count and scenario names
+  - Seed, iteration count, and elapsed time
+- Exits with status `0` iff `active_failed == 0`, and status `1` on any `Active` failure. CI invokes `bdd-report` on every push and pull request so build summaries always surface exact pass/fail/ignored/disabled counts.
+
+### 5. Execution Environments (Domain vs. Headless GUI vs. Hardware GPU)
 Without leaking any environment tags into `.feature` files:
 - **CAD / Setups / CAM / Simulation / Post scenarios:** Run purely in-process against ChipCutter's core crates (`chip-cad`, `chip-sketch`, `chip-cam`, `chip-stock`, `chip-sim`, `chip-post`, `chip-project`).
 - **Headless GUI scenarios (e.g., Project Browser hover safety):** Run in-process using headless `egui::Context` frames through `chip-gui`, requiring no display server.
-- **Hardware GPU viewport performance scenarios:** Run an offscreen `wgpu` + `egui` viewport loop via `chip-gui`. When a hardware GPU adapter (`DiscreteGpu` / `IntegratedGpu`) is available, the harness enforces the interactive 60 FPS (`< 16.6 ms/frame`) redraw bound; when running on a software rasterizer (`Cpu` / `llvmpipe`, such as headless CI containers), the harness enforces the strict CPU frame-budget (`< 8.0 ms/frame` CPU prep + zero stutter) while noting that hardware-GPU wall-clock timing was evaluated on CPU prep only.
+- **Hardware GPU viewport performance scenarios:** Run an offscreen `wgpu` + `egui` viewport loop via `chip-gui`. When a hardware GPU adapter (`DiscreteGpu` / `IntegratedGpu`) is available, the harness enforces the interactive 60 FPS (`< 16.6 ms/frame`) redraw bound; when running on a software rasterizer (`Cpu` / `llvmpipe`) or a headless CI VM without a `wgpu` adapter, the harness enforces the strict CPU frame-budget (`< 8.0 ms/frame` CPU prep + zero stutter) while logging the detected adapter mode.
 
 ---
 

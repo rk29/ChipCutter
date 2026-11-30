@@ -5,6 +5,7 @@
 //! backed by a deterministic seeded PRNG (`GenCtx`), typed `BddWorld`, lifecycle
 //! `ExecutionMode` (`Active` / `Ignored` / `Disabled`), and decoupled synchronous `StepRegistry`.
 
+pub mod catalog;
 #[path = "gen.rs"]
 pub mod gen_ctx;
 pub mod registry;
@@ -14,7 +15,7 @@ pub mod world;
 #[cfg(test)]
 mod tests;
 
-use std::fmt::Write as _;
+use std::{fmt::Write as _, time::Instant};
 
 pub use gen_ctx::{GenCtx, configured_base_seed, configured_seed_iterations};
 pub use registry::{
@@ -203,4 +204,326 @@ pub fn run_scenario_or_panic(spec: &ScenarioSpec) {
         let _ = write!(msg, "\n{failure}");
         panic!("{msg}");
     }
+}
+
+/// Summary record for a single failing Active or Ignored scenario in [`SuiteReport`].
+#[derive(Debug, Clone)]
+pub struct ScenarioFailureSummary {
+    pub file_path: String,
+    pub scenario_name: String,
+    pub failing_step: String,
+    pub error: String,
+    pub repro_seed: u64,
+    pub iteration: usize,
+}
+
+impl ScenarioFailureSummary {
+    fn from_failure(f: &ScenarioFailure) -> Self {
+        Self {
+            file_path: f.file_path.to_string(),
+            scenario_name: f.scenario_name.to_string(),
+            failing_step: format!("{} {}", f.failing_step.kind, f.failing_step.text),
+            error: f.error.to_string(),
+            repro_seed: f.base_seed,
+            iteration: f.iteration,
+        }
+    }
+}
+
+/// Aggregated statistics and listings produced by running the full BDD scenario catalog.
+#[derive(Debug, Clone)]
+pub struct SuiteReport {
+    pub total_scenarios: usize,
+    pub active_passed: usize,
+    pub active_failed: usize,
+    pub active_failures: Vec<ScenarioFailureSummary>,
+    pub ignored_total: usize,
+    pub ignored_known_fail: usize,
+    pub ignored_now_passing: usize,
+    pub ignored_known_failures: Vec<ScenarioFailureSummary>,
+    pub ignored_passing_names: Vec<String>,
+    pub disabled_total: usize,
+    pub disabled_names: Vec<String>,
+    pub base_seed: u64,
+    pub seed_iterations: usize,
+    pub elapsed_secs: f64,
+}
+
+impl SuiteReport {
+    /// Returns `true` iff every Active scenario passed (`active_failed == 0`).
+    #[must_use]
+    pub const fn is_ok(&self) -> bool {
+        self.active_failed == 0
+    }
+
+    /// Formats a clean ASCII/Unicode terminal summary table suitable for local runs and CI logs.
+    #[must_use]
+    pub fn format_terminal(&self) -> String {
+        let mut out = String::new();
+        let status = if self.is_ok() { "PASS" } else { "FAIL" };
+        let _ = writeln!(
+            out,
+            "\n========================================================================"
+        );
+        let _ = writeln!(out, "  ChipCutter BDD Behavior Report — {status}");
+        let _ = writeln!(
+            out,
+            "========================================================================"
+        );
+        let _ = writeln!(out, "  Total scenarios:        {:>4}", self.total_scenarios);
+        let _ = writeln!(
+            out,
+            "  Active:                 {:>4} passed, {} failed",
+            self.active_passed, self.active_failed
+        );
+        let _ = writeln!(
+            out,
+            "  Ignored (@ignore):      {:>4} total ({} known-fail, {} now-passing)",
+            self.ignored_total, self.ignored_known_fail, self.ignored_now_passing
+        );
+        let _ = writeln!(
+            out,
+            "  Disabled (@disabled):   {:>4} skipped",
+            self.disabled_total
+        );
+        let _ = writeln!(
+            out,
+            "  Seed / Iterations:      CHIP_BDD_SEED={} (x{}), elapsed {:.2}s",
+            self.base_seed, self.seed_iterations, self.elapsed_secs
+        );
+        let _ = writeln!(
+            out,
+            "========================================================================"
+        );
+
+        if !self.active_failures.is_empty() {
+            let _ = writeln!(out, "\nActive Failures ({}):", self.active_failures.len());
+            for f in &self.active_failures {
+                let _ = writeln!(
+                    out,
+                    "  [FAIL] {} :: {}\n         Step: {}\n         Err:  {}\n         Repro: CHIP_BDD_SEED={} (iter {})",
+                    f.file_path,
+                    f.scenario_name,
+                    f.failing_step,
+                    f.error,
+                    f.repro_seed,
+                    f.iteration
+                );
+            }
+        }
+        if !self.ignored_known_failures.is_empty() {
+            let _ = writeln!(
+                out,
+                "\nIgnored Known Failures (@ignore, {}):",
+                self.ignored_known_failures.len()
+            );
+            for f in &self.ignored_known_failures {
+                let _ = writeln!(
+                    out,
+                    "  [IGNORED] {} :: {}\n            Step: {}\n            Err:  {}",
+                    f.file_path, f.scenario_name, f.failing_step, f.error
+                );
+            }
+        }
+        if !self.ignored_passing_names.is_empty() {
+            let _ = writeln!(
+                out,
+                "\nIgnored Scenarios Now Passing (ready to un-ignore, {}):",
+                self.ignored_passing_names.len()
+            );
+            for name in &self.ignored_passing_names {
+                let _ = writeln!(out, "  [NOW PASSING] {name}");
+            }
+        }
+        if !self.disabled_names.is_empty() {
+            let _ = writeln!(
+                out,
+                "\nDisabled Scenarios (@disabled, skipped, {}):",
+                self.disabled_names.len()
+            );
+            for name in &self.disabled_names {
+                let _ = writeln!(out, "  [DISABLED] {name}");
+            }
+        }
+
+        out
+    }
+
+    /// Formats a GitHub-Flavored Markdown summary table (suitable for `GITHUB_STEP_SUMMARY`).
+    #[must_use]
+    pub fn format_markdown(&self) -> String {
+        let mut out = String::new();
+        let badge = if self.is_ok() { "PASS" } else { "FAIL" };
+        let _ = writeln!(out, "### ChipCutter BDD Behavior Report ({badge})\n");
+        let _ = writeln!(out, "| Metric | Count |");
+        let _ = writeln!(out, "| --- | ---: |");
+        let _ = writeln!(
+            out,
+            "| **Total scenarios** | **{}** |",
+            self.total_scenarios
+        );
+        let _ = writeln!(out, "| Active — Passed | {} |", self.active_passed);
+        let _ = writeln!(out, "| Active — Failed | {} |", self.active_failed);
+        let _ = writeln!(
+            out,
+            "| Ignored (`@ignore`) — Total | {} |",
+            self.ignored_total
+        );
+        let _ = writeln!(
+            out,
+            "| Ignored (`@ignore`) — Known Fail | {} |",
+            self.ignored_known_fail
+        );
+        let _ = writeln!(
+            out,
+            "| Ignored (`@ignore`) — Now Passing | {} |",
+            self.ignored_now_passing
+        );
+        let _ = writeln!(
+            out,
+            "| Disabled (`@disabled`) — Skipped | {} |",
+            self.disabled_total
+        );
+        let _ = writeln!(
+            out,
+            "\n_Seed:_ `CHIP_BDD_SEED={}` (`CHIP_BDD_SEEDS={}`) · _Elapsed:_ `{:.2}s`",
+            self.base_seed, self.seed_iterations, self.elapsed_secs
+        );
+
+        if !self.active_failures.is_empty() {
+            let _ = writeln!(out, "\n#### Active Failures");
+            for f in &self.active_failures {
+                let _ = writeln!(
+                    out,
+                    "- **{}** (`{}`) — `{}`: {}",
+                    f.scenario_name, f.file_path, f.failing_step, f.error
+                );
+            }
+        }
+        if !self.ignored_known_failures.is_empty() {
+            let _ = writeln!(out, "\n#### Ignored Known Failures (`@ignore`)");
+            for f in &self.ignored_known_failures {
+                let _ = writeln!(
+                    out,
+                    "- **{}** (`{}`) — `{}`: {}",
+                    f.scenario_name, f.file_path, f.failing_step, f.error
+                );
+            }
+        }
+        if !self.ignored_passing_names.is_empty() {
+            let _ = writeln!(
+                out,
+                "\n#### Ignored Scenarios Now Passing (Ready to Remove `@ignore`)"
+            );
+            for name in &self.ignored_passing_names {
+                let _ = writeln!(out, "- {name}");
+            }
+        }
+        if !self.disabled_names.is_empty() {
+            let _ = writeln!(out, "\n#### Disabled Scenarios (`@disabled`, Skipped)");
+            for name in &self.disabled_names {
+                let _ = writeln!(out, "- {name}");
+            }
+        }
+
+        out
+    }
+}
+
+/// Runs `scenarios` with `registry`, skipping `Disabled` scenarios, running `Ignored` scenarios
+/// without failing the suite, and aggregating full pass/fail/ignored/disabled statistics.
+#[must_use]
+pub fn run_suite_report(
+    scenarios: &[ScenarioSpec],
+    registry: &StepRegistry,
+    base_seed: u64,
+    iterations: usize,
+) -> SuiteReport {
+    let t_start = Instant::now();
+    let total_iters = iterations.max(1);
+
+    let mut report = SuiteReport {
+        total_scenarios: scenarios.len(),
+        active_passed: 0,
+        active_failed: 0,
+        active_failures: Vec::new(),
+        ignored_total: 0,
+        ignored_known_fail: 0,
+        ignored_now_passing: 0,
+        ignored_known_failures: Vec::new(),
+        ignored_passing_names: Vec::new(),
+        disabled_total: 0,
+        disabled_names: Vec::new(),
+        base_seed,
+        seed_iterations: total_iters,
+        elapsed_secs: 0.0,
+    };
+
+    for spec in scenarios {
+        let label = format!("{} :: {}", spec.file_path, spec.scenario_name);
+        match spec.execution_mode_from_tags() {
+            Ok(ExecutionMode::Disabled) => {
+                report.disabled_total += 1;
+                report.disabled_names.push(label);
+            }
+            Ok(ExecutionMode::Ignored) => {
+                report.ignored_total += 1;
+                match execute_scenario_with_registry(spec, registry, base_seed, total_iters) {
+                    Ok(ScenarioOutcome::IgnoredFailed(failure)) => {
+                        report.ignored_known_fail += 1;
+                        report
+                            .ignored_known_failures
+                            .push(ScenarioFailureSummary::from_failure(&failure));
+                    }
+                    Ok(ScenarioOutcome::IgnoredNowPassing | ScenarioOutcome::Passed) => {
+                        report.ignored_now_passing += 1;
+                        report.ignored_passing_names.push(label);
+                    }
+                    Err(failure) => {
+                        report.active_failed += 1;
+                        report
+                            .active_failures
+                            .push(ScenarioFailureSummary::from_failure(&failure));
+                    }
+                }
+            }
+            Ok(ExecutionMode::Active) => {
+                match execute_scenario_with_registry(spec, registry, base_seed, total_iters) {
+                    Ok(_) => {
+                        report.active_passed += 1;
+                    }
+                    Err(failure) => {
+                        report.active_failed += 1;
+                        report
+                            .active_failures
+                            .push(ScenarioFailureSummary::from_failure(&failure));
+                    }
+                }
+            }
+            Err(err) => {
+                report.active_failed += 1;
+                report.active_failures.push(ScenarioFailureSummary {
+                    file_path: spec.file_path.to_string(),
+                    scenario_name: spec.scenario_name.to_string(),
+                    failing_step: "<lifecycle tag validation>".to_string(),
+                    error: err,
+                    repro_seed: base_seed,
+                    iteration: 0,
+                });
+            }
+        }
+    }
+
+    report.elapsed_secs = t_start.elapsed().as_secs_f64();
+    report
+}
+
+/// Runs the complete compile-time discovered catalog [`catalog::ALL_SCENARIOS`] using the default
+/// [`StepRegistry`] and `CHIP_BDD_SEED` / `CHIP_BDD_SEEDS` environment configuration.
+#[must_use]
+pub fn run_default_suite_report() -> SuiteReport {
+    let registry = build_default_registry();
+    let base_seed = configured_base_seed();
+    let iterations = configured_seed_iterations();
+    run_suite_report(catalog::ALL_SCENARIOS, &registry, base_seed, iterations)
 }

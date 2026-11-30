@@ -601,7 +601,7 @@ fn when_continuously_orbit_pan_zoom_viewport(world: &mut BddWorld) -> Result<(),
 
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+    let adapter_opt = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         compatible_surface: None,
         force_fallback_adapter: false,
@@ -615,39 +615,49 @@ fn when_continuously_orbit_pan_zoom_viewport(world: &mut BddWorld) -> Result<(),
             apply_limit_buckets: false,
         }))
     })
-    .map_err(|e| StepError::Execution(format!("failed to acquire wgpu adapter: {e}")))?;
+    .ok();
 
-    let adapter_info = adapter.get_info();
-    let is_hardware_gpu = matches!(
-        adapter_info.device_type,
-        wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu
-    );
-    let adapter_label = format!(
-        "{} ({:?}, {:?})",
-        adapter_info.name, adapter_info.device_type, adapter_info.backend
-    );
+    let mut is_hardware_gpu = false;
+    let mut adapter_label = "CPU-only headless (no wgpu adapter)".to_string();
+    let mut gpu_sim_ctx: Option<Arc<GpuSimContext>> = None;
+    let mut gpu_render_bundle: Option<(Arc<wgpu::Device>, Arc<wgpu::Queue>, ViewportRenderer)> =
+        None;
 
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("chip_bdd_viewport"),
-        required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::default(),
-        experimental_features: wgpu::ExperimentalFeatures::disabled(),
-        memory_hints: wgpu::MemoryHints::Performance,
-        trace: wgpu::Trace::Off,
-    }))
-    .map_err(|e| StepError::Execution(format!("failed to create wgpu device: {e}")))?;
-    let device = Arc::new(device);
-    let queue = Arc::new(queue);
-
-    let gpu_sim_ctx = Arc::new(GpuSimContext::from_shared(
-        Arc::clone(&device),
-        Arc::clone(&queue),
-        ActiveSimBackendInfo {
-            is_gpu: true,
-            adapter_name: adapter_info.name.clone(),
-            backend_api: format!("{:?}", adapter_info.backend),
-        },
-    ));
+    if let Some(adapter) = adapter_opt {
+        let adapter_info = adapter.get_info();
+        if let Ok((device, queue)) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("chip_bdd_viewport"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+                memory_hints: wgpu::MemoryHints::Performance,
+                trace: wgpu::Trace::Off,
+            }))
+        {
+            is_hardware_gpu = matches!(
+                adapter_info.device_type,
+                wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu
+            );
+            adapter_label = format!(
+                "{} ({:?}, {:?})",
+                adapter_info.name, adapter_info.device_type, adapter_info.backend
+            );
+            let device = Arc::new(device);
+            let queue = Arc::new(queue);
+            gpu_sim_ctx = Some(Arc::new(GpuSimContext::from_shared(
+                Arc::clone(&device),
+                Arc::clone(&queue),
+                ActiveSimBackendInfo {
+                    is_gpu: true,
+                    adapter_name: adapter_info.name,
+                    backend_api: format!("{:?}", adapter_info.backend),
+                },
+            )));
+            let renderer = ViewportRenderer::new(&device);
+            gpu_render_bundle = Some((device, queue, renderer));
+        }
+    }
 
     let egui_ctx = egui::Context::default();
     let mut app = ChipCutterApp::new_headless(&egui_ctx);
@@ -666,28 +676,29 @@ fn when_continuously_orbit_pan_zoom_viewport(world: &mut BddWorld) -> Result<(),
         cache_clone,
         world.active_setup_idx,
     );
-    app.install_headless_simulation(world.active_setup_idx, sim_res, Some(gpu_sim_ctx));
+    app.install_headless_simulation(world.active_setup_idx, sim_res, gpu_sim_ctx);
 
-    let mut renderer = ViewportRenderer::new(&device);
     let viewport_size = [960u32, 600u32];
     let viewport_rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(960.0, 600.0));
 
     // Warmup frames (shader pipelines, initial GPU uploads, stock GPU handle upload)
     for _ in 0..3 {
         app.sync_viewport_scene_state();
-        let cam = app.camera_mut().clone();
-        let doc_pair = app.effective_cad_doc_and_rev();
-        let unit = app.display_unit();
-        let hl = app.highlight();
-        renderer.render_offscreen_on_device(
-            (&device, &queue),
-            viewport_size,
-            &cam,
-            doc_pair,
-            hl,
-            unit,
-        );
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        if let Some((device, queue, renderer)) = gpu_render_bundle.as_mut() {
+            let cam = app.camera_mut().clone();
+            let doc_pair = app.effective_cad_doc_and_rev();
+            let unit = app.display_unit();
+            let hl = app.highlight();
+            renderer.render_offscreen_on_device(
+                (device, queue),
+                viewport_size,
+                &cam,
+                doc_pair,
+                hl,
+                unit,
+            );
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        }
     }
 
     let frame_count = world.rng.usize_range("vp_nav_frame_count", 24, 32);
@@ -734,16 +745,18 @@ fn when_continuously_orbit_pan_zoom_viewport(world: &mut BddWorld) -> Result<(),
         let hl = app.highlight();
         let t_prep_done = Instant::now();
 
-        // 3. Real wgpu ViewportRenderer pass
-        renderer.render_offscreen_on_device(
-            (&device, &queue),
-            viewport_size,
-            &cam,
-            doc_pair,
-            hl,
-            unit,
-        );
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        // 3. Real wgpu ViewportRenderer pass (when a wgpu adapter is present)
+        if let Some((device, queue, renderer)) = gpu_render_bundle.as_mut() {
+            renderer.render_offscreen_on_device(
+                (device, queue),
+                viewport_size,
+                &cam,
+                doc_pair,
+                hl,
+                unit,
+            );
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        }
         let t_end = Instant::now();
 
         cpu_prep_ms.push((t_prep_done - t_start).as_secs_f64() * 1_000.0);

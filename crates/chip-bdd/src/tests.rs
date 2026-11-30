@@ -22,6 +22,7 @@ use crate::{
         ExecutionMode, ScenarioSpec, StepError, StepKind, StepRegistry, StepSpec,
         resolve_execution_mode,
     },
+    run_suite_report,
     steps::{
         cad::{
             STEP_STRAY_BOUND_TOL_MM, STEP_Z_BOUND_TOL_MM, build_parametric_plate_step,
@@ -29,7 +30,7 @@ use crate::{
         },
         cam::{
             verify_cutting_passes_clear_of_fixtures, verify_rapids_above_fixture_clearance_height,
-            verify_toolpath_ramps_over_tabs,
+            verify_tab_markers_align_with_ramp_centers, verify_toolpath_ramps_over_tabs,
         },
         gui::{
             verify_delete_control_no_overlap, verify_viewport_responsiveness,
@@ -677,4 +678,158 @@ fn ignored_scenario_executes_steps_without_failing_on_error_and_detects_now_pass
         execute_scenario_with_registry(&dual_tagged, &reg, DEFAULT_BASE_SEED, 1).is_err(),
         "Scenario carrying both @ignore and @disabled must return Err"
     );
+}
+
+#[test]
+fn negative_tab_marker_alignment_assertion_rejects_shifted_ramp_center() {
+    let tool_r = 2.0;
+    let tab_top_z = -6.0;
+    // Build a toolpath with a lifted triangular TabRamp centered at X = 5.0 along Y = -22.0
+    // (offset by tool_r = 2.0 outside edge Y = -20.0), while the displayed marker sits at X = 0.0!
+    let mut b = ToolpathBuilder::new("shifted_tab_marker");
+    b.rapid_to(DVec3::new(-10.0, -22.0, 5.0));
+    b.linear_to(DVec3::new(-10.0, -22.0, -8.0), 400.0, MotionRole::Plunge);
+    b.linear_to(DVec3::new(2.0, -22.0, -8.0), 800.0, MotionRole::Cut);
+    b.linear_to(
+        DVec3::new(4.0, -22.0, tab_top_z),
+        600.0,
+        MotionRole::TabRamp,
+    );
+    b.linear_to(
+        DVec3::new(6.0, -22.0, tab_top_z),
+        600.0,
+        MotionRole::TabRamp,
+    );
+    b.linear_to(DVec3::new(8.0, -22.0, -8.0), 600.0, MotionRole::TabRamp);
+    b.linear_to(DVec3::new(15.0, -22.0, -8.0), 800.0, MotionRole::Cut);
+    b.tab_markers_wcs.push(TabMarker3D {
+        center_wcs: DVec3::new(0.0, -20.0, -8.0),
+        tangent_xy: DVec2::new(1.0, 0.0),
+        width_mm: 6.0,
+        height_mm: 2.0,
+        is_triangular: true,
+        contour_index: 0,
+        s_norm: 0.5,
+    });
+    let tp = b.finish();
+
+    // 5.0 mm tangential shift MUST fail the 1.0 mm alignment bound!
+    let err = verify_tab_markers_align_with_ramp_centers(&tp, tab_top_z, tool_r, 1.0);
+    assert!(
+        matches!(err, Err(StepError::Assertion(_))),
+        "expected 5.0 mm misaligned tab marker to fail, got {err:?}"
+    );
+}
+
+#[test]
+fn suite_report_aggregates_active_ignored_and_disabled_counts_and_formats_tables() {
+    let mut reg = StepRegistry::new();
+    reg.given("ok step", dummy_handler_a);
+    reg.then("pass step", dummy_handler_a);
+    reg.then("fail step", step_always_fail_assertion);
+
+    let mk = |id: &'static str,
+              name: &'static str,
+              tags: &'static [&'static str],
+              mode: ExecutionMode,
+              then_step: &'static str| ScenarioSpec {
+        id,
+        file_path: "behavior/test/suite.feature",
+        feature_name: "Suite Report Test",
+        feature_description: "As a CNC Machinist",
+        tags,
+        execution_mode: mode,
+        scenario_name: name,
+        steps: match then_step {
+            "pass step" => &[
+                StepSpec {
+                    kind: StepKind::Given,
+                    text: "ok step",
+                },
+                StepSpec {
+                    kind: StepKind::Then,
+                    text: "pass step",
+                },
+            ],
+            _ => &[
+                StepSpec {
+                    kind: StepKind::Given,
+                    text: "ok step",
+                },
+                StepSpec {
+                    kind: StepKind::Then,
+                    text: "fail step",
+                },
+            ],
+        },
+    };
+
+    let passing_suite = [
+        mk(
+            "s1",
+            "Active Pass",
+            &["cad"],
+            ExecutionMode::Active,
+            "pass step",
+        ),
+        mk(
+            "s2",
+            "Ignored Known Fail",
+            &["cam", "ignore"],
+            ExecutionMode::Ignored,
+            "fail step",
+        ),
+        mk(
+            "s3",
+            "Ignored Now Passing",
+            &["cam", "ignore"],
+            ExecutionMode::Ignored,
+            "pass step",
+        ),
+        mk(
+            "s4",
+            "Disabled Skipped",
+            &["gui", "disabled"],
+            ExecutionMode::Disabled,
+            "fail step",
+        ),
+    ];
+
+    let rep = run_suite_report(&passing_suite, &reg, DEFAULT_BASE_SEED, 1);
+    assert!(rep.is_ok(), "suite with 0 active failures must be ok");
+    assert_eq!(rep.total_scenarios, 4);
+    assert_eq!(rep.active_passed, 1);
+    assert_eq!(rep.active_failed, 0);
+    assert_eq!(rep.ignored_total, 2);
+    assert_eq!(rep.ignored_known_fail, 1);
+    assert_eq!(rep.ignored_now_passing, 1);
+    assert_eq!(rep.disabled_total, 1);
+
+    let term = rep.format_terminal();
+    assert!(term.contains("Total scenarios:"));
+    assert!(term.contains("Ignored (@ignore):"));
+    assert!(term.contains("Disabled (@disabled):"));
+    assert!(term.contains("Ignored Known Fail"));
+    assert!(term.contains("Ignored Now Passing"));
+    assert!(term.contains("Disabled Skipped"));
+
+    let md = rep.format_markdown();
+    assert!(md.contains("| **Total scenarios** | **4** |"));
+    assert!(md.contains("| Ignored (`@ignore`) — Known Fail | 1 |"));
+    assert!(md.contains("| Ignored (`@ignore`) — Now Passing | 1 |"));
+    assert!(md.contains("| Disabled (`@disabled`) — Skipped | 1 |"));
+
+    // Adding an Active failure MUST flip `is_ok()` to `false`!
+    let failing_suite = [mk(
+        "s5",
+        "Active Fail",
+        &["cad"],
+        ExecutionMode::Active,
+        "fail step",
+    )];
+    let bad_rep = run_suite_report(&failing_suite, &reg, DEFAULT_BASE_SEED, 1);
+    assert!(!bad_rep.is_ok());
+    assert_eq!(bad_rep.active_failed, 1);
+    assert!(bad_rep.format_terminal().contains("FAIL"));
+    assert!(bad_rep.format_markdown().contains("Active Fail"));
 }
