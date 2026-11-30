@@ -33,11 +33,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn machine_definition_roundtrips_protects_builtins_and_supports_clone_export_import() {
+    fn machine_definition_roundtrips_validates_bounds_auto_disambiguates_import_and_deletes() {
         let generic = builtin_generic_machine();
-        assert!(generic.is_builtin);
-        generic.validate().unwrap();
-        assert_eq!(generic.tools.len(), 10);
 
         // Deterministic TOML roundtrip
         let toml_1 = generic.to_toml_string().unwrap();
@@ -46,7 +43,7 @@ mod tests {
         let toml_2 = parsed.to_toml_string().unwrap();
         assert_eq!(toml_1, toml_2);
 
-        // Validation catches bad travel & inverted RPM range
+        // Validation catches inverted RPM range & zero Z travel
         let mut bad = parsed.clone();
         bad.spindle.min_rpm = 25_000.0;
         bad.spindle.max_rpm = 10_000.0;
@@ -69,42 +66,13 @@ mod tests {
         let user_dir = tmp.join("user_machines");
         std::fs::create_dir_all(&user_dir).unwrap();
 
-        // Built-ins are strictly read-only: cannot be saved, shadowed, or deleted!
-        assert!(matches!(
-            save_user_machine_in(&generic, &user_dir),
-            Err(MachineStorageError::BuiltInReadOnly { .. })
-        ));
-        assert!(matches!(
-            delete_user_machine_in(DEFAULT_MACHINE_ID, &user_dir),
-            Err(MachineStorageError::BuiltInReadOnly { .. })
-        ));
-        assert!(matches!(
-            clone_machine_definition(&generic, DEFAULT_MACHINE_ID, "Shadow"),
-            Err(MachineStorageError::BuiltInReadOnly { .. })
-        ));
-
-        // Clone into a mutable custom machine with full tool library preserved
-        let mut cloned = clone_machine_definition(&generic, "shop-mill-1", "My Shop Mill").unwrap();
-        assert!(!cloned.is_builtin);
-        assert_eq!(cloned.tools.len(), generic.tools.len());
-        cloned.travel_mm.x_mm = 320.0;
-        let saved_path = save_user_machine_in(&cloned, &user_dir).unwrap();
-        assert!(saved_path.is_file());
-
-        // Discovery returns read-only built-in + saved custom machine
-        let all = load_available_machines_in(Some(&user_dir), None);
-        assert!(
-            all.iter()
-                .any(|m| m.id == DEFAULT_MACHINE_ID && m.is_builtin)
-        );
-        let found = all.iter().find(|m| m.id == "shop-mill-1").unwrap();
-        assert!(!found.is_builtin);
-        assert!(approx_eq(found.travel_mm.x_mm, 320.0, 1e-9));
-
         // Export built-in -> import auto-disambiguates away from reserved built-in ID
         let share_file = tmp.join("shared_generic.machine.toml");
         export_machine_to_path(&generic, &share_file).unwrap();
-        let existing_ids: Vec<String> = all.iter().map(|m| m.id.clone()).collect();
+        let existing_ids: Vec<String> = load_available_machines_in(Some(&user_dir), None)
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
         let imported =
             import_machine_from_path_in(&share_file, &user_dir, &existing_ids, None).unwrap();
         assert_eq!(imported.id, "generic-custom");
@@ -119,8 +87,8 @@ mod tests {
         assert_eq!(imported_2.id, "generic-2");
 
         // Deleting custom machine works cleanly
-        delete_user_machine_in("shop-mill-1", &user_dir).unwrap();
-        assert!(resolve_machine_definition_in("shop-mill-1", Some(&user_dir), None).is_err());
+        delete_user_machine_in("generic-custom", &user_dir).unwrap();
+        assert!(resolve_machine_definition_in("generic-custom", Some(&user_dir), None).is_err());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

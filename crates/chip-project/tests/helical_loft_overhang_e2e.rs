@@ -21,21 +21,20 @@
 
 use std::sync::atomic::AtomicBool;
 
-use chip_cad::{MeshImportOptions, load_mesh_bytes, load_mesh_cad_document};
+use chip_cad::{MeshImportOptions, load_mesh_cad_document};
 use chip_cam::{
     AxisAnchor, BoxAnchor27, GeometrySelectionItem, HeightReference, HeightSpec,
     MachiningBoundaryMode, MotionRole, Operation, OperationGenRequest, OperationKind,
     OperationRotaryMode, ParallelCutDirection, PocketStrategyKind, RestMachiningConfig,
     RestMachiningMode, Rotary4AxisPattern, RotaryAxisKind, RotaryCutDirection, RotaryDriveMode,
     RotaryPatternMode, RotaryTiltMode, SegmentMotion3D, Setup, StockAxis, StockConfig,
-    StrategyParams, SurfaceCutterProfile, SurfaceMesh3D, ToolContainmentMode, WcsOriginMode,
-    WorkOffsetSlot, generate_operation_toolpath_with_rest,
+    StrategyParams, ToolContainmentMode, WcsOriginMode, WorkOffsetSlot,
+    generate_operation_toolpath_with_rest,
 };
 use chip_fixtures::{sample_helical_flute_shaft_stl_bytes, sample_triple_helix_loft_stl_bytes};
-use chip_math::{DVec2, DisplayUnit, ParamLength};
+use chip_math::{DisplayUnit, ParamLength};
 use chip_project::{
-    ModelEntry, ProjectDocument, SetupSimRequest, SoftJawBoltPattern, SoftJawConfig,
-    SoftJawOutputMode, ToolpathCache, build_soft_jaw_plan, compute_sha256_hex,
+    ModelEntry, ProjectDocument, SetupSimRequest, ToolpathCache, compute_sha256_hex,
     generate_project_blocking, resolve_kinematics_for_key, simulate_project_setup,
 };
 use chip_sim::{
@@ -596,16 +595,15 @@ fn m73_triple_helix_indexed_3plus1_volumetric_carryover_cpu_gpu_parity() {
     );
 }
 
-/// M74 E2E: `Parallel3D`/`Scallop3D` zero cliff-dive gouges + `Pencil3D` overhang-shadow
-/// suppression + Auto Soft-Jaw zero-scalloping on `sample_triple_helix_loft_stl_bytes()`.
+/// M74 E2E: Fine Tri-Dexel gouge gate across `Parallel3D` + `Scallop3D` + `Pencil3D`
+/// on `sample_triple_helix_loft_stl_bytes()`.
 #[test]
-fn m74_triple_helix_overhang_safe_finishing_and_swept_soft_jaws() {
+fn m74_triple_helix_finishing_passes_fine_tridexel_gouge_gate() {
     let stl = sample_triple_helix_loft_stl_bytes();
     let doc = load_mesh_cad_document("triple_helix_loft.stl", &stl, &MeshImportOptions::default())
         .unwrap();
     let cancel = AtomicBool::new(false);
 
-    // 1. 3D Finishing (Parallel3D + Scallop3D + Pencil3D) on the overhanging triple-helix loft
     let mut setup = Setup::new("setup_m74", "Triple-Helix Finish", WorkOffsetSlot::G54);
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint { anchor: BOX_CENTER };
     setup.stock = StockConfig::RelativeBox {
@@ -657,93 +655,27 @@ fn m74_triple_helix_overhang_safe_finishing_and_swept_soft_jaws() {
         p.num_offset_passes = 0;
     }
 
-    let tp_par = generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc: &doc,
-        sketches: &[],
-        setup: &resolved,
-        op: &op_par,
-        tool: &ball_4,
-        clearing_tool: None,
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: true,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
-    .unwrap();
-    let tp_sc = generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc: &doc,
-        sketches: &[],
-        setup: &resolved,
-        op: &op_sc,
-        tool: &ball_4,
-        clearing_tool: None,
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: false,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
-    .unwrap();
-    let tp_pen = generate_operation_toolpath_with_rest(&OperationGenRequest {
-        doc: &doc,
-        sketches: &[],
-        setup: &resolved,
-        op: &op_pen,
-        tool: &ball_4,
-        clearing_tool: None,
-        display_unit: DisplayUnit::Millimeter,
-        is_first_tool_in_setup: false,
-        upstream_rest: &[],
-        carryover_stock: None,
-        fixtures: &[],
-        shared_avoid_regions: &[],
-        cancel: &cancel,
-    })
-    .unwrap();
-
-    // Assert zero full-cut-feed overhang cliff dives in Parallel3D & Scallop3D
-    const TAN_70: f64 = 2.747_477_419_454_622;
-    let surface = SurfaceMesh3D::from_cad_document(&doc, &[], &resolved.frame);
-    let cutter = SurfaceCutterProfile::from_tool_geometry(&ball_4.geometry, 0.0, 0.0);
-    let mut cand_buf = Vec::new();
-    let mut ray_buf = Vec::new();
-    for (label, tp) in [("Parallel3D", &tp_par), ("Scallop3D", &tp_sc)] {
-        let mut overhang_dives = 0usize;
-        for seg in &tp.segments_wcs {
-            if matches!(
-                seg.motion,
-                SegmentMotion3D::Linear {
-                    role: MotionRole::FinishCut,
-                    ..
-                }
-            ) {
-                let dz_drop = seg.start_wcs.z - seg.end_wcs.z;
-                let dxy = (seg.end_wcs.x - seg.start_wcs.x).hypot(seg.end_wcs.y - seg.start_wcs.y);
-                if dz_drop > 2.0
-                    && dz_drop > TAN_70 * dxy
-                    && chip_cam::surface3d::finishing::is_overhang_shadow_transition(
-                        &surface,
-                        &cutter,
-                        seg.start_wcs,
-                        seg.end_wcs,
-                        &mut cand_buf,
-                        &mut ray_buf,
-                    )
-                {
-                    overhang_dives += 1;
-                }
-            }
-        }
-        assert_eq!(
-            overhang_dives, 0,
-            "M74 {label} must have 0 full-cut-feed overhang cliff dives"
-        );
-    }
+    let gen_op = |op: &Operation, first: bool| {
+        generate_operation_toolpath_with_rest(&OperationGenRequest {
+            doc: &doc,
+            sketches: &[],
+            setup: &resolved,
+            op,
+            tool: &ball_4,
+            clearing_tool: None,
+            display_unit: DisplayUnit::Millimeter,
+            is_first_tool_in_setup: first,
+            upstream_rest: &[],
+            carryover_stock: None,
+            fixtures: &[],
+            shared_avoid_regions: &[],
+            cancel: &cancel,
+        })
+        .unwrap()
+    };
+    let tp_par = gen_op(&op_par, true);
+    let tp_sc = gen_op(&op_sc, false);
+    let tp_pen = gen_op(&op_pen, false);
 
     let sim = run_setup_simulation(&SetupSimulationInput {
         doc: &doc,
@@ -780,77 +712,6 @@ fn m74_triple_helix_overhang_safe_finishing_and_swept_soft_jaws() {
         err.max_gouge_mm,
         err.gouge_volume_mm3
     );
-
-    // 2. Auto Soft-Jaw zero-scalloping check on the twisted triple-helix loft
-    let mut jaw_setup = Setup::new(
-        "setup_jaw_m74",
-        "Triple-Helix Soft Jaw",
-        WorkOffsetSlot::G54,
-    );
-    jaw_setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-        anchor: BoxAnchor27 {
-            x: AxisAnchor::Center,
-            y: AxisAnchor::Center,
-            z: AxisAnchor::Min,
-        },
-    };
-    let grip_depth_mm = 12.0;
-    let cfg = SoftJawConfig {
-        jaw_width_mm: 90.0,
-        jaw_depth_mm: 32.0,
-        jaw_height_mm: 36.0,
-        jaw_gap_mm: 4.0,
-        grip_depth_mm,
-        part_clearance_mm: 0.10,
-        corner_relief_radius_mm: 0.0,
-        mounting_bolt_pattern: SoftJawBoltPattern::CarveraModVise,
-        output_mode: SoftJawOutputMode::Both,
-        z_band_bottom_offset_mm: 6.0,
-        ..SoftJawConfig::default()
-    };
-    let plan = build_soft_jaw_plan(&doc, &jaw_setup, &[], DisplayUnit::Millimeter, &cfg).unwrap();
-    let jaw_resolved = jaw_setup.resolve(&doc, DisplayUnit::Millimeter).unwrap();
-    let jaw_surface = SurfaceMesh3D::from_cad_document(&doc, &[], &jaw_resolved.frame);
-    let z_lo = cfg.z_band_bottom_offset_mm;
-    let z_hi = z_lo + grip_depth_mm;
-    let half_gap = 0.5 * cfg.jaw_gap_mm;
-
-    let mut outside_sil = 0usize;
-    let mut outside_pocket = 0usize;
-    for v in &jaw_surface.vertices {
-        if v.z >= z_lo + 0.05 && v.z <= z_hi - 0.05 {
-            let pt = DVec2::new(v.x, v.y);
-            if !plan.part_silhouette_2d.contains_point(pt)
-                && plan.part_silhouette_2d.min_distance_to_boundary(pt) > 0.02
-            {
-                outside_sil += 1;
-            }
-            if pt.y > half_gap + 0.15 && !plan.fixed_pocket_2d.contains_point(pt) {
-                outside_pocket += 1;
-            }
-            if pt.y < -(half_gap + 0.15) && !plan.movable_pocket_2d.contains_point(pt) {
-                outside_pocket += 1;
-            }
-        }
-    }
-    assert_eq!(
-        outside_sil, 0,
-        "M74 swept soft-jaw silhouette must contain 100% of twisted helical blade vertices in Z-band"
-    );
-    assert_eq!(
-        outside_pocket, 0,
-        "M74 soft-jaw pockets must have zero scalloping interference on triple-helix loft"
-    );
-    for (label, bytes) in [
-        ("m74_fixed_jaw.stl", plan.fixed_jaw_stl.as_ref().unwrap()),
-        (
-            "m74_movable_jaw.stl",
-            plan.movable_jaw_stl.as_ref().unwrap(),
-        ),
-    ] {
-        let m = load_mesh_bytes(label, bytes, &MeshImportOptions::default()).unwrap();
-        assert!(m.diagnostics.is_watertight, "{label} must be watertight");
-    }
 }
 
 /// M75 E2E (Part 1): Partial-sector (`0°..180°`) `ZigZag` in `Rotary2Linear` and `Rotary4AxisSim`

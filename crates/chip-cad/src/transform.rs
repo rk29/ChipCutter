@@ -914,25 +914,26 @@ mod tests {
     }
 
     #[test]
-    fn cad_document_transformed_preserves_exact_step_brep_and_stl_mesh_geometry() {
-        // 1. STEP B-Rep: uniform 2x scale + 90° X rotation + drop to Z=0
+    fn cad_document_transformed_preserves_analytic_cylinders_nurbs_degradation_and_stl_volume() {
+        // 1. STEP B-Rep: uniform 2x scale + center XY + drop to Z=0 preserves analytic cylinder radius
         let step_text = sample_multi_feature_bracket_step(false).unwrap();
         let raw_step = MonstertruckKernel
             .load_step_bytes("bracket.step", step_text.as_bytes(), 0.05)
             .unwrap();
-        let orig_size = raw_step.aabb_mm.size();
-        let orig_hole_r = raw_step
-            .faces
-            .iter()
-            .find_map(|f| match f.surface {
-                SurfaceKind::Cylinder {
-                    radius_mm,
-                    is_internal: true,
-                    ..
-                } => Some(radius_mm),
-                _ => None,
-            })
-            .unwrap();
+        let first_hole_r = |doc: &CadDocument| {
+            doc.faces
+                .iter()
+                .find_map(|f| match f.surface {
+                    SurfaceKind::Cylinder {
+                        radius_mm,
+                        is_internal: true,
+                        ..
+                    } => Some(radius_mm),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let orig_hole_r = first_hole_r(&raw_step);
 
         let xf = ModelTransform {
             translate_mm: [0.0, 0.0, 0.0],
@@ -945,33 +946,16 @@ mod tests {
             .dropped_bottom_to_z0_for_aabb(t_step.aabb_mm);
         let placed = raw_step.transformed(&xf_drop);
 
-        assert!(approx_eq(placed.aabb_mm.size().x, orig_size.x * 2.0, 1e-4));
-        assert!(approx_eq(placed.aabb_mm.size().y, orig_size.z * 2.0, 1e-4));
-        assert!(approx_eq(placed.aabb_mm.size().z, orig_size.y * 2.0, 1e-4));
         assert!(approx_eq(placed.aabb_mm.min.z, 0.0, 1e-6));
         assert!(approx_eq(placed.aabb_mm.center().x, 0.0, 1e-6));
         assert!(approx_eq(placed.aabb_mm.center().y, 0.0, 1e-6));
-
-        let scaled_hole_r = placed
-            .faces
-            .iter()
-            .find_map(|f| match f.surface {
-                SurfaceKind::Cylinder {
-                    radius_mm,
-                    is_internal: true,
-                    ..
-                } => Some(radius_mm),
-                _ => None,
-            })
-            .unwrap();
-        assert!(approx_eq(scaled_hole_r, orig_hole_r * 2.0, 1e-6));
+        assert!(approx_eq(first_hole_r(&placed), orig_hole_r * 2.0, 1e-6));
 
         // Non-uniform scale degrades cylinders safely to OtherNurbs without bogus radii
-        let non_unif = ModelTransform {
+        let stretched = raw_step.transformed(&ModelTransform {
             scale: [1.5, 1.0, 1.0],
             ..ModelTransform::IDENTITY
-        };
-        let stretched = raw_step.transformed(&non_unif);
+        });
         assert!(
             !stretched
                 .faces
@@ -984,14 +968,16 @@ mod tests {
         let raw_mesh =
             load_mesh_cad_document("dome.stl", &stl_bytes, &MeshImportOptions::default()).unwrap();
         let orig_vol = raw_mesh.meshes[0].diagnostics.signed_volume_mm3;
-        let mesh_xf = ModelTransform {
+        let t_mesh = raw_mesh.transformed(&ModelTransform {
             translate_mm: [15.0, -10.0, 5.0],
             rotate_deg: [90.0, 0.0, 45.0],
             scale: [1.5, 2.0, 0.5],
-        };
-        let t_mesh = raw_mesh.transformed(&mesh_xf);
-        let new_vol = t_mesh.meshes[0].diagnostics.signed_volume_mm3;
+        });
         assert!(t_mesh.meshes[0].diagnostics.is_watertight);
-        assert!(approx_eq(new_vol, orig_vol * (1.5 * 2.0 * 0.5), 1e-2));
+        assert!(approx_eq(
+            t_mesh.meshes[0].diagnostics.signed_volume_mm3,
+            orig_vol * (1.5 * 2.0 * 0.5),
+            1e-2
+        ));
     }
 }

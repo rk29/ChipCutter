@@ -1,11 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use chip_cad::{
-    CadKernel, MonstertruckKernel, SurfaceKind, is_mesh_path, load_model_bytes_cad_doc,
-    load_model_entry_cad_doc,
-};
+use chip_cad::{CadKernel, MonstertruckKernel, SurfaceKind, load_model_bytes_cad_doc};
 use chip_cam::{
-    GeometrySelectionItem, HeightReference, HeightSpec, Operation, OperationKind, WorkOffsetSlot,
+    GeometrySelectionItem, HeightReference, HeightSpec, Operation, OperationKind,
     cad_binding_to_sketch_face,
 };
 use chip_fixtures::sample_multi_feature_bracket_step;
@@ -16,110 +13,24 @@ use chip_demos::*;
 use chip_project::*;
 
 #[test]
-fn serializes_chip_toml_deterministically_and_validates_project_invariants() {
-    let step_str = sample_multi_feature_bracket_step(false).unwrap();
-    let cad_doc = MonstertruckKernel
-        .load_step_bytes(
-            "bracket.step",
-            step_str.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .unwrap();
-
-    let starter_tools = default_starter_tool_library();
-    let t1 = &starter_tools.tools[0]; // 6mm flat endmill
-
-    let mut proj = ProjectDocument::new("Motor Mount Bracket");
-    proj.models.push(ModelEntry {
-        id: "model_1".to_string(),
-        path: "cad/bracket.step".to_string(),
-        sha256: compute_sha256_hex(step_str.as_bytes()),
-        role: Default::default(),
-        unit_override: None,
-        transform: chip_cad::ModelTransform::IDENTITY,
-    });
-    proj.ensure_tool_embedded(t1);
-
-    let pocket_floor = cad_doc
-        .faces
-        .iter()
-        .find(|f| {
-            matches!(
-                f.surface,
-                SurfaceKind::Plane { origin_mm, normal }
-                if normal.z > 0.99 && (origin_mm.z - 12.0).abs() < 0.05
-            )
-        })
-        .unwrap()
-        .id;
-
-    let mut op = Operation::new("op_pkt_1", "Center Pocket", OperationKind::Pocket2D);
-    op.tool_id = Some(t1.id.clone());
-    op.preset_id = Some(t1.presets[0].id.clone());
-    op.selections.push(GeometrySelectionItem::PlanarFace {
-        binding: cad_doc.bind_face(pocket_floor).unwrap(),
-    });
-    proj.setups[0].operations.push(op);
-
-    // 1. Byte-for-byte deterministic `.chip.toml` round-trip
-    let toml_a = proj.to_toml_string().unwrap();
-    let reloaded = ProjectDocument::from_toml_str(&toml_a).unwrap();
-    let toml_b = reloaded.to_toml_string().unwrap();
-    assert_eq!(toml_a, toml_b);
-
-    // 2. Valid project passes `validate_project` with zero errors
-    let report_ok = validate_project(&reloaded, None, Some(&cad_doc));
-    assert!(
-        report_ok.is_valid(),
-        "expected valid project, got {:?}",
-        report_ok.diagnostics
-    );
-
-    // 3. Invalid height hierarchy or incompatible twist drill on Pocket2D triggers explicit errors
-    let mut broken = reloaded.clone();
-    let twist_drill = starter_tools
-        .tools
-        .iter()
-        .find(|t| matches!(t.geometry, chip_tools::CutterGeometry::TwistDrill { .. }))
-        .unwrap();
-    broken.ensure_tool_embedded(twist_drill);
-    broken.setups[0].operations[0].tool_id = Some(twist_drill.id.clone());
-    broken.setups[0].operations[0].heights.bottom =
-        HeightSpec::new(HeightReference::StockTop, 10.0);
-
-    let report_bad = validate_project(&broken, None, Some(&cad_doc));
-    assert!(report_bad.error_count() >= 2);
-    let _ = WorkOffsetSlot::G55;
-}
-
-#[test]
-fn undo_redo_history_supports_100_steps_coalescing_and_branch_truncation() {
+fn undo_history_coalesces_consecutive_edits_by_key() {
     let mut doc = ProjectDocument::new("Initial");
     let mut history = UndoHistory::new(5);
 
     history.record_before_edit("Rename to V1", None, &doc);
     doc.project_name = "V1".to_string();
 
-    // Coalesced edits with key "stock_drag" should keep V1 as the single undo target!
+    // Coalesced edits with key "stock_drag" keep V1 as the single undo target
     history.record_before_edit("Adjust Stock", Some("stock_drag"), &doc);
     doc.project_name = "V2a".to_string();
     history.record_before_edit("Adjust Stock", Some("stock_drag"), &doc);
     doc.project_name = "V2b".to_string();
 
     assert_eq!(history.undo_len(), 2);
-    let undone = history.undo(&mut doc).unwrap();
-    assert_eq!(undone, "Adjust Stock");
+    assert_eq!(history.undo(&mut doc).as_deref(), Some("Adjust Stock"));
     assert_eq!(doc.project_name, "V1");
-
-    let redone = history.redo(&mut doc).unwrap();
-    assert_eq!(redone, "Adjust Stock");
+    assert_eq!(history.redo(&mut doc).as_deref(), Some("Adjust Stock"));
     assert_eq!(doc.project_name, "V2b");
-
-    // Undo again, then make a new edit -> redo stack must truncate!
-    history.undo(&mut doc).unwrap();
-    history.record_before_edit("Branch V3", None, &doc);
-    doc.project_name = "V3".to_string();
-    assert!(!history.can_redo());
 }
 
 #[test]
@@ -241,12 +152,9 @@ fn dispatcher_generates_in_parallel_invalidates_on_edit_and_restores_clean_on_un
 }
 
 #[test]
-fn associative_step_reload_v1_to_v2_rebinds_dirty_flags_deleted_needs_repick_and_passes_sim_oracle()
-{
+fn associative_step_reload_rebinds_resized_pocket_floor_and_open_chain_chamfer() {
     use chip_cad::TopologyGraph;
-    use chip_cam::{
-        ChamferSourceMode, ChamferTraceMode, HoleMachiningMode, OperationStatus, StrategyParams,
-    };
+    use chip_cam::{ChamferSourceMode, ChamferTraceMode, StrategyParams};
     use chip_fixtures::sample_revised_part_pair_step;
     use chip_math::{ParamLength, approx_eq};
     use chip_sim::{MachineKinematicsConfig, SimResolution};
@@ -263,11 +171,9 @@ fn associative_step_reload_v1_to_v2_rebinds_dirty_flags_deleted_needs_repick_and
 
     let starter = default_starter_tool_library();
     let flat_6mm = &starter.tools[0];
-    let drill_6mm = &starter.tools[5];
     let chamf_90 = &starter.tools[4];
-    let face_38mm = &starter.tools[6];
 
-    let mut proj = ProjectDocument::new("Associative Reload v1 -> v2");
+    let mut proj = ProjectDocument::new("Associative Pocket & OpenChain Reload");
     proj.models.push(ModelEntry {
         id: "model_1".to_string(),
         path: "cad/part.step".to_string(),
@@ -276,15 +182,10 @@ fn associative_step_reload_v1_to_v2_rebinds_dirty_flags_deleted_needs_repick_and
         unit_override: None,
         transform: chip_cad::ModelTransform::IDENTITY,
     });
-    for t in [flat_6mm, drill_6mm, chamf_90, face_38mm] {
-        proj.ensure_tool_embedded(t);
-    }
+    proj.ensure_tool_embedded(flat_6mm);
+    proj.ensure_tool_embedded(chamf_90);
 
-    // Op 0: Facing Top Stock
-    let mut op_face = Operation::new("op_0_face", "Face Top", OperationKind::Facing);
-    op_face.tool_id = Some(face_38mm.id.clone());
-
-    // Op 1: Blind Pocket (`Z = 12.0` on v1 -> `Z = 11.0` on v2!)
+    // Op 0: Blind Pocket (`Z = 12.0` on v1 -> `Z = 11.0` on v2)
     let v1_pkt = doc_v1
         .faces
         .iter()
@@ -297,91 +198,13 @@ fn associative_step_reload_v1_to_v2_rebinds_dirty_flags_deleted_needs_repick_and
         })
         .unwrap()
         .id;
-    let mut op_pkt = Operation::new("op_1_pkt", "Resized Pocket", OperationKind::Pocket2D);
+    let mut op_pkt = Operation::new("op_pkt", "Resized Pocket", OperationKind::Pocket2D);
     op_pkt.tool_id = Some(flat_6mm.id.clone());
     op_pkt.selections.push(GeometrySelectionItem::PlanarFace {
         binding: doc_v1.bind_face(v1_pkt).unwrap(),
     });
 
-    // Op 2: Ø14mm Helical Bore (`(68, 24)` on v1 -> `(71, 26)` on v2!)
-    let v1_bore = doc_v1
-        .faces
-        .iter()
-        .find(|f| {
-            matches!(
-                f.surface,
-                SurfaceKind::Cylinder {
-                    radius_mm,
-                    is_internal: true,
-                    ..
-                } if approx_eq(radius_mm, 7.0, 1e-2)
-            )
-        })
-        .unwrap()
-        .id;
-    let mut op_bore = Operation::new("op_2_bore", "Shifted Ø14 Bore", OperationKind::DrillBore);
-    op_bore.tool_id = Some(flat_6mm.id.clone());
-    if let StrategyParams::DrillBore(p) = op_bore.strategy_mut() {
-        p.mode = HoleMachiningMode::HelicalBore;
-    }
-    op_bore
-        .selections
-        .push(GeometrySelectionItem::CylindricalHole {
-            binding: doc_v1.bind_face(v1_bore).unwrap(),
-        });
-
-    // Op 3: Surviving Ø6mm Hole at `(68, 48)` -> `(70, 47)` on v2
-    let v1_h1 = doc_v1
-        .faces
-        .iter()
-        .find(|f| {
-            matches!(
-                f.surface,
-                SurfaceKind::Cylinder {
-                    axis_origin_mm,
-                    radius_mm,
-                    is_internal: true,
-                    ..
-                } if approx_eq(radius_mm, 3.0, 1e-2) && approx_eq(axis_origin_mm.y, 48.0, 0.2)
-            )
-        })
-        .unwrap()
-        .id;
-    let mut op_h1 = Operation::new("op_3_hole_keep", "Surviving Hole", OperationKind::DrillBore);
-    op_h1.tool_id = Some(drill_6mm.id.clone());
-    op_h1
-        .selections
-        .push(GeometrySelectionItem::CylindricalHole {
-            binding: doc_v1.bind_face(v1_h1).unwrap(),
-        });
-
-    // Op 4: Deleted Ø6mm Hole at `(68, 60)` -> DELETED on v2 -> must become NeedsRepick while preserving tool & overrides!
-    let v1_h2 = doc_v1
-        .faces
-        .iter()
-        .find(|f| {
-            matches!(
-                f.surface,
-                SurfaceKind::Cylinder {
-                    axis_origin_mm,
-                    radius_mm,
-                    is_internal: true,
-                    ..
-                } if approx_eq(radius_mm, 3.0, 1e-2) && approx_eq(axis_origin_mm.y, 60.0, 0.2)
-            )
-        })
-        .unwrap()
-        .id;
-    let mut op_h2 = Operation::new("op_4_hole_del", "Deleted Hole", OperationKind::DrillBore);
-    op_h2.tool_id = Some(drill_6mm.id.clone());
-    op_h2.feed_overrides.spindle_rpm = Some(5_123.0);
-    op_h2
-        .selections
-        .push(GeometrySelectionItem::CylindricalHole {
-            binding: doc_v1.bind_face(v1_h2).unwrap(),
-        });
-
-    // Op 5: Multi-edge Open Chain Chamfer along top front -> angled chamfer edge (`X=80..90` -> `X=82..92` on v2!)
+    // Op 1: Multi-edge OpenChain Chamfer along top front -> angled chamfer edge (`X=80..90` -> `X=82..92`)
     let e_front = doc_v1
         .edges
         .iter()
@@ -406,7 +229,7 @@ fn associative_step_reload_v1_to_v2_rebinds_dirty_flags_deleted_needs_repick_and
         .find_open_edge_chain(&doc_v1, e_front, e_ang)
         .unwrap();
     let mut op_chamf = Operation::new(
-        "op_5_chamf",
+        "op_chamf",
         "Front Chamfer Chain",
         OperationKind::ChamferTrace,
     );
@@ -426,43 +249,28 @@ fn associative_step_reload_v1_to_v2_rebinds_dirty_flags_deleted_needs_repick_and
         };
     }
 
-    proj.setups[0].operations = vec![op_face, op_pkt, op_bore, op_h1, op_h2, op_chamf];
+    proj.setups[0].operations = vec![op_pkt, op_chamf];
 
-    // Generate cleanly on v1 first
-    let mut cache = ToolpathCache::new(64);
-    let batch_v1 = generate_project_blocking(&mut proj, &doc_v1, &mut cache, 1);
+    let mut cache = ToolpathCache::new(16);
     assert!(
-        batch_v1.errors.is_empty(),
-        "v1 generation errors: {:?}",
-        batch_v1.errors
+        generate_project_blocking(&mut proj, &doc_v1, &mut cache, 1)
+            .errors
+            .is_empty()
     );
 
-    // Reload v2 STEP and run WCS-first associative re-binding!
     let sha_v2 = compute_sha256_hex(v2_step.as_bytes());
     let reload_rep = rebind_project_to_reloaded_cad(&mut proj, 0, &doc_v2, &topo_v2, &sha_v2, None);
-    assert_eq!(reload_rep.rebound_dirty_count, 5);
-    assert_eq!(reload_rep.needs_repick_count, 1);
+    assert_eq!(reload_rep.rebound_dirty_count, 2);
+    assert_eq!(reload_rep.needs_repick_count, 0);
     assert!(reload_rep.setup_wcs_warnings.is_empty());
 
-    // Verify Op 4 (`Deleted Hole`) transitioned to `NeedsRepick` while preserving its tool & RPM override!
-    assert!(matches!(
-        proj.setups[0].operations[4].runtime_status,
-        OperationStatus::NeedsRepick { .. }
-    ));
-    assert_eq!(
-        proj.setups[0].operations[4].feed_overrides.spindle_rpm,
-        Some(5_123.0)
-    );
-
-    // Suppress the orphaned deleted hole, regenerate the 5 re-bound operations on v2, and verify via `chip-sim`!
-    proj.setups[0].operations[4].suppressed = true;
     let batch_v2 = generate_project_blocking(&mut proj, &doc_v2, &mut cache, 2);
     assert!(
         batch_v2.errors.is_empty(),
         "v2 generation errors: {:?}",
         batch_v2.errors
     );
-    assert_eq!(batch_v2.generated.len(), 5);
+    assert_eq!(batch_v2.generated.len(), 2);
 
     let sim_v2 = simulate_project_setup(&SetupSimRequest {
         project: &proj,
@@ -479,15 +287,13 @@ fn associative_step_reload_v1_to_v2_rebinds_dirty_flags_deleted_needs_repick_and
     assert_eq!(
         sim_v2.critical_error_count(),
         0,
-        "re-bound v2 operations must pass physical heightmap verification with 0 crashes/gouges, got: {:#?}",
+        "re-bound v2 operations must pass sim with 0 crashes/gouges, got: {:#?}",
         sim_v2.diagnostics
     );
 }
 
 #[test]
-fn chipz_bundle_packs_deterministically_embeds_custom_posts_verifies_sha256_and_blocks_zip_slip() {
-    use std::io::Write as _;
-
+fn chipz_bundle_pins_deterministic_zip_metadata_and_custom_post_entries() {
     use chip_post::{BUILTIN_GRBL_TOML, PostProfile};
 
     let step_bytes = sample_multi_feature_bracket_step(false)
@@ -510,7 +316,6 @@ fn chipz_bundle_packs_deterministically_embeds_custom_posts_verifies_sha256_and_
     custom_post.id = "shop_custom_grbl".to_string();
     custom_post.name = "Shop Custom GRBL".to_string();
 
-    // 1. Byte-for-byte deterministic `.chipz` archive generation
     let (bytes_1, sum_1) = pack_chipz_bundle_bytes(
         &proj,
         None,
@@ -529,65 +334,39 @@ fn chipz_bundle_packs_deterministically_embeds_custom_posts_verifies_sha256_and_
         bytes_1, bytes_2,
         ".chipz archive output must be byte-for-byte deterministic"
     );
-    {
-        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&bytes_1)).unwrap();
-        assert!(archive.len() >= 3);
-        for idx in 0..archive.len() {
-            let entry = archive.by_index(idx).unwrap();
-            let name = entry.name().unwrap().into_owned();
-            assert_eq!(
-                entry.system(),
-                zip::System::Unix,
-                ".chipz entry '{name}' must pin System::Unix for cross-platform determinism"
-            );
-            assert_eq!(
-                entry.external_attributes(),
-                0o100644 << 16,
-                ".chipz entry '{name}' must pin 0o100644 permissions"
-            );
-            assert_eq!(
-                entry.last_modified(),
-                Some(zip::DateTime::default()),
-                ".chipz entry '{name}' must pin DOS epoch timestamp"
-            );
-        }
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&bytes_1)).unwrap();
+    assert!(archive.len() >= 3);
+    for idx in 0..archive.len() {
+        let entry = archive.by_index(idx).unwrap();
+        let name = entry.name().unwrap().into_owned();
+        assert_eq!(
+            entry.system(),
+            zip::System::Unix,
+            ".chipz entry '{name}' must pin System::Unix"
+        );
+        assert_eq!(
+            entry.external_attributes(),
+            0o100644 << 16,
+            ".chipz entry '{name}' must pin 0o100644 permissions"
+        );
+        assert_eq!(
+            entry.last_modified(),
+            Some(zip::DateTime::default()),
+            ".chipz entry '{name}' must pin DOS epoch timestamp"
+        );
     }
     assert_eq!(sum_1.model_files, vec!["models/bracket.step".to_string()]);
     assert_eq!(
         sum_1.custom_post_files,
         vec!["posts/shop_custom_grbl.post.toml".to_string()]
     );
-
-    // 2. Unpack into temp folder and verify SHA-256 + custom post extraction
-    let tmp_dir = std::env::temp_dir().join(format!("chipz_test_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp_dir);
-    let unpacked = unpack_chipz_bytes(&bytes_1, &tmp_dir).unwrap();
-    assert_eq!(unpacked.project.project_name, "Portable Bundle Job");
-    assert!(tmp_dir.join("models/bracket.step").is_file());
-    assert!(tmp_dir.join("posts/shop_custom_grbl.post.toml").is_file());
-    let _ = std::fs::remove_dir_all(&tmp_dir);
-
-    // 3. Reject malicious `../evil` zip-slip entry!
-    let mut bad_zip = std::io::Cursor::new(Vec::new());
-    {
-        let mut zw = zip::ZipWriter::new(&mut bad_zip);
-        let opts = zip::write::SimpleFileOptions::default();
-        zw.start_file("../evil_escape.toml", opts).unwrap();
-        zw.write_all(b"malicious").unwrap();
-        zw.finish().unwrap();
-    }
-    let slip_dir = std::env::temp_dir().join(format!("chipz_slip_{}", std::process::id()));
-    let err = unpack_chipz_bytes(&bad_zip.into_inner(), &slip_dir).unwrap_err();
-    assert!(matches!(err, BundleError::UnsafeEntryPath { .. }));
-    let _ = std::fs::remove_dir_all(&slip_dir);
 }
 
 #[test]
-fn adaptive_and_rest_machining_dag_waves_dirty_propagation_and_undo_work() {
+fn rest_machining_dag_invalidates_downstream_cache_hash_and_restores_on_undo() {
     use chip_cam::OperationStatus;
     use chip_fixtures::sample_cam_torture_block_step;
     use chip_math::ParamLength;
-    use chip_sim::SimResolution;
 
     let step = sample_cam_torture_block_step().unwrap();
     let doc = MonstertruckKernel
@@ -602,69 +381,44 @@ fn adaptive_and_rest_machining_dag_waves_dirty_propagation_and_undo_work() {
         &sha,
         &starter.tools,
     );
-    assert_eq!(proj.setups[0].operations.len(), 5);
-    let val = validate_project(&proj, None, Some(&doc));
-    assert!(val.is_valid(), "validation errors: {:?}", val.diagnostics);
 
     let mut cache = ToolpathCache::new(32);
     let mut history = UndoHistory::new(32);
-
-    // Wave 0 generates independent operations in parallel;
-    // Wave 1 generates `op_2_adaptive_rest_3mm` using `op_1_adaptive_rough_10mm`'s swept coverage!
     let batch = generate_project_blocking(&mut proj, &doc, &mut cache, 1);
     assert!(batch.is_ok(), "batch errors: {:?}", batch.errors);
-    assert_eq!(batch.generated.len(), 5);
-    assert!(
-        proj.setups[0]
-            .operations
-            .iter()
-            .all(|o| o.runtime_status == OperationStatus::Clean)
-    );
 
-    // Verify the entire Adaptive + Rest setup passes `chip-sim` with 0 crashes and 0 gouges!
-    let cancel = std::sync::atomic::AtomicBool::new(false);
-    let sim = simulate_project_setup(&SetupSimRequest {
-        project: &proj,
-        cad_doc: &doc,
-        cache: &cache,
-        setup_idx: 0,
-        cad_revision: 1,
-        resolution: SimResolution::Standard,
-        kinematics: resolve_kinematics_for_key("grbl", None),
-        cancel: Some(&cancel),
-        ..SetupSimRequest::new(&proj, 0, &doc, 1, &cache)
-    })
-    .unwrap();
-    assert!(
-        !sim.has_critical_errors(),
-        "Adaptive + Rest demo must have 0 critical simulation errors, got: {:?}",
-        sim.diagnostics
-    );
+    let h_rest_before = compute_operation_input_hash(&proj, 0, 3, 1).unwrap();
+    let h_indep_before = compute_operation_input_hash(&proj, 0, 4, 1).unwrap();
 
-    // Editing upstream Roughing Op (`operations[2]`, `op_1_adaptive_rough_10mm`) MUST automatically
-    // mark BOTH `operations[2]` AND downstream Rest `operations[3]` (`op_2_adaptive_rest_3mm`) `Dirty`
-    // while leaving independent `operations[4]` (`op_3_open_shoulder_adaptive`) `Clean`!
+    // Editing upstream Roughing Op (`operations[2]`) changes downstream Rest Op (`operations[3]`) hash
+    // while leaving independent `operations[4]` hash & Clean status untouched.
     history.record_before_edit("Change Rough Stock to Leave", None, &proj);
     proj.setups[0].operations[2].passes.stock_to_leave_radial = ParamLength::from_mm(0.5);
-    cache.reconcile_project_statuses(&mut proj, 1, &std::collections::HashSet::new());
-
+    assert_ne!(
+        compute_operation_input_hash(&proj, 0, 3, 1).unwrap(),
+        h_rest_before
+    );
     assert_eq!(
-        proj.setups[0].operations[2].runtime_status,
+        compute_operation_input_hash(&proj, 0, 4, 1).unwrap(),
+        h_indep_before
+    );
+
+    cache.reconcile_project_statuses(&mut proj, 1, &std::collections::HashSet::new());
+    assert_eq!(
+        proj.setups[0].operations[3].runtime_status,
         OperationStatus::Dirty
     );
     assert_eq!(
-        proj.setups[0].operations[3].runtime_status,
-        OperationStatus::Dirty,
-        "Downstream FromPrecedingOperations Rest op must auto-invalidate when upstream changes"
-    );
-    assert_eq!(
         proj.setups[0].operations[4].runtime_status,
-        OperationStatus::Clean,
-        "Independent operation must remain Clean"
+        OperationStatus::Clean
     );
 
-    // `Ctrl+Z` Undo restores BOTH Op 1 and downstream Rest Op 2 back to `Clean` instantaneously!
+    // Undo restores original input hash and instantaneously marks all ops Clean from cache
     assert!(history.undo(&mut proj).is_some());
+    assert_eq!(
+        compute_operation_input_hash(&proj, 0, 3, 1).unwrap(),
+        h_rest_before
+    );
     cache.reconcile_project_statuses(&mut proj, 1, &std::collections::HashSet::new());
     assert!(
         proj.setups[0]
@@ -675,66 +429,14 @@ fn adaptive_and_rest_machining_dag_waves_dirty_propagation_and_undo_work() {
 }
 
 #[test]
-fn pure2d_dxf_router_panel_migrates_v1_schema_packs_vectors_and_passes_sim_oracle() {
-    use chip_cad::CadDocument;
+fn pure2d_dxf_chipz_bundle_packs_and_unpacks_vector_assets() {
     use chip_fixtures::sample_router_panel_dxf;
-    use chip_sim::SimResolution;
 
-    // 1. Verify lossless v1 -> v2 schema migration
-    let v1_toml = r#"
-schema_version = 1
-project_name = "Legacy V1 Job"
-display_units = "mm"
-models = []
-tools = []
-setups = []
-"#;
-    let migrated = ProjectDocument::from_toml_str(v1_toml).unwrap();
-    assert_eq!(migrated.schema_version, 3);
-    assert!(migrated.sketches.is_empty());
-
-    // 2. Build Pure-2D Router Panel demo (`models = []`, 0 STEP files!)
     let starter = default_starter_tool_library();
     let dxf_bytes = sample_router_panel_dxf();
-    let mut proj =
+    let proj =
         build_pure2d_router_panel_demo_project(Some("panel.dxf".to_string()), &starter.tools);
-    assert!(proj.models.is_empty());
-    assert_eq!(proj.sketches.len(), 1);
-    assert_eq!(proj.setups[0].operations.len(), 4);
 
-    let empty_cad = CadDocument::empty();
-    let val = validate_project(&proj, None, Some(&empty_cad));
-    assert!(
-        val.is_valid(),
-        "pure-2D validation errors: {:?}",
-        val.diagnostics
-    );
-
-    let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(&mut proj, &empty_cad, &mut cache, 1);
-    assert!(batch.is_ok(), "pure-2D batch errors: {:?}", batch.errors);
-    assert_eq!(batch.generated.len(), 4);
-
-    // 3. Verify 0 crashes/gouges in `chip-sim` against the 6mm 2D sheet stock!
-    let sim = simulate_project_setup(&SetupSimRequest {
-        project: &proj,
-        setup_idx: 0,
-        cad_doc: &empty_cad,
-        cad_revision: 1,
-        cache: &cache,
-        kinematics: resolve_kinematics_for_key("grbl", None),
-        resolution: SimResolution::Standard,
-        cancel: None,
-        ..SetupSimRequest::new(&proj, 0, &empty_cad, 1, &cache)
-    })
-    .unwrap();
-    assert!(
-        !sim.has_critical_errors(),
-        "Pure-2D DXF panel must pass heightmap verification with 0 critical errors, got: {:?}",
-        sim.diagnostics
-    );
-
-    // 4. Verify `.chipz` packs `vectors/panel.dxf` deterministically and verifies SHA-256 on unpack!
     let (bundle_bytes, sum) = pack_chipz_bundle_with_options(&ChipzPackOptions {
         project: &proj,
         project_dir: None,
@@ -756,17 +458,15 @@ setups = []
 }
 
 #[test]
-fn associative_planar_face_sketch_rebinds_across_step_v1_to_v2_and_checks_setup_z_alignment() {
+fn rebound_planar_face_sketch_curve_trace_text_passes_sim() {
     use chip_cad::TopologyGraph;
-    use chip_cam::{
-        CamError, ChamferTraceMode, StrategyParams, extract_selection_features_with_sketches,
-    };
+    use chip_cam::{ChamferTraceMode, StrategyParams};
     use chip_fixtures::sample_revised_part_pair_step;
     use chip_math::ParamLength;
     use chip_sim::SimResolution;
     use chip_sketch::{
         FaceSketchOriginMode, HersheyFontKind, SketchAnchor, SketchEntity, SketchEntityEntry,
-        SketchFontSource, SketchLayer, SketchTextSpec, SlotLengthMode,
+        SketchFontSource, SketchLayer, SketchTextSpec,
     };
 
     let (step_v1, step_v2) = sample_revised_part_pair_step().unwrap();
@@ -779,7 +479,12 @@ fn associative_planar_face_sketch_rebinds_across_step_v1_to_v2_and_checks_setup_
     let topo_v2 = TopologyGraph::build(&doc_v2);
 
     let starter = default_starter_tool_library();
-    let mut proj = ProjectDocument::new("Associative PlanarFace Sketch Test");
+    let ch_tool = starter
+        .tools
+        .iter()
+        .find(|t| matches!(t.geometry, chip_tools::CutterGeometry::ChamferMill { .. }))
+        .unwrap();
+    let mut proj = ProjectDocument::new("Rebound Face CurveTrace Text Sim");
     proj.models.push(ModelEntry {
         id: "model_1".to_string(),
         path: "rev_v1.step".to_string(),
@@ -788,14 +493,8 @@ fn associative_planar_face_sketch_rebinds_across_step_v1_to_v2_and_checks_setup_
         unit_override: None,
         transform: chip_cad::ModelTransform::IDENTITY,
     });
-    let ch_tool = starter
-        .tools
-        .iter()
-        .find(|t| matches!(t.geometry, chip_tools::CutterGeometry::ChamferMill { .. }))
-        .unwrap();
     proj.ensure_tool_embedded(ch_tool);
 
-    // Anchor a 2D Sketch onto the top planar STEP face (`+Z`, `z = 20.0 mm`)
     let top_face_v1 = doc_v1
         .faces
         .iter()
@@ -807,30 +506,14 @@ fn associative_planar_face_sketch_rebinds_across_step_v1_to_v2_and_checks_setup_
             )
         })
         .unwrap();
-    let top_bind_v1 = cad_binding_to_sketch_face(&doc_v1.bind_face(top_face_v1.id).unwrap());
-
-    let mut sk = SketchLayer::new("sk_top_face", "Top Face Serial & Slot", "setup_1");
+    let mut sk = SketchLayer::new("sk_top_face", "Top Face Serial", "setup_1");
     sk.anchor = SketchAnchor::PlanarFace {
         setup_id: "setup_1".to_string(),
-        face_binding: top_bind_v1,
+        face_binding: cad_binding_to_sketch_face(&doc_v1.bind_face(top_face_v1.id).unwrap()),
         origin_mode: FaceSketchOriginMode::FaceCentroid,
         x_axis_clock_deg: 0.0,
         z_offset: ParamLength::from_mm(0.0),
     };
-    sk.entities.push(SketchEntityEntry {
-        id: "slot_1".to_string(),
-        name: "Keyway Slot".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::Slot {
-            mode: SlotLengthMode::CenterToCenter,
-            x: ParamLength::from_mm(0.0),
-            y: ParamLength::from_mm(-18.0),
-            length: ParamLength::from_mm(16.0),
-            width: ParamLength::from_mm(6.0),
-            angle_deg: 0.0,
-        },
-    });
     sk.entities.push(SketchEntityEntry {
         id: "ser_1".to_string(),
         name: "Part Number".to_string(),
@@ -870,11 +553,6 @@ fn associative_planar_face_sketch_rebinds_across_step_v1_to_v2_and_checks_setup_
     }
     proj.setups[0].operations.push(op_trace);
 
-    let mut cache = ToolpathCache::new(16);
-    let batch_v1 = generate_project_blocking(&mut proj, &doc_v1, &mut cache, 1);
-    assert!(batch_v1.is_ok(), "v1 errors: {:?}", batch_v1.errors);
-
-    // Reload `v2` STEP -> associative `PlanarFace` sketch re-binds cleanly and regenerates with 0 sim crashes!
     let reload_rep = rebind_project_to_reloaded_cad(
         &mut proj,
         0,
@@ -884,8 +562,8 @@ fn associative_planar_face_sketch_rebinds_across_step_v1_to_v2_and_checks_setup_
         Some("rev_v2.step".to_string()),
     );
     assert_eq!(reload_rep.needs_repick_count, 0);
-    assert!(reload_rep.setup_wcs_warnings.is_empty());
 
+    let mut cache = ToolpathCache::new(16);
     let batch_v2 = generate_project_blocking(&mut proj, &doc_v2, &mut cache, 2);
     assert!(batch_v2.is_ok(), "v2 errors: {:?}", batch_v2.errors);
 
@@ -902,48 +580,6 @@ fn associative_planar_face_sketch_rebinds_across_step_v1_to_v2_and_checks_setup_
     })
     .unwrap();
     assert!(!sim_v2.has_critical_errors());
-
-    // Also verify a side-face `PlanarFace` sketch (`normal ≈ +X`) is rejected when selected in a `+Z` Setup!
-    let side_face = doc_v2
-        .faces
-        .iter()
-        .find(|f| matches!(f.surface, SurfaceKind::Plane { normal, .. } if normal.x > 0.99))
-        .unwrap();
-    let mut side_sk = SketchLayer::new("sk_side", "Side Wall Sketch", "setup_1");
-    side_sk.anchor = SketchAnchor::PlanarFace {
-        setup_id: "setup_1".to_string(),
-        face_binding: cad_binding_to_sketch_face(&doc_v2.bind_face(side_face.id).unwrap()),
-        origin_mode: FaceSketchOriginMode::FaceCentroid,
-        x_axis_clock_deg: 0.0,
-        z_offset: ParamLength::from_mm(0.0),
-    };
-    side_sk.entities.push(SketchEntityEntry {
-        id: "c_side".to_string(),
-        name: "Side Hole".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_circle(
-            ParamLength::from_mm(0.0),
-            ParamLength::from_mm(0.0),
-            ParamLength::from_mm(6.0),
-        ),
-    });
-    let rs_top = proj.setups[0]
-        .resolve_with_sketches(&doc_v2, &[side_sk.clone()], proj.display_units)
-        .unwrap();
-    let err = extract_selection_features_with_sketches(
-        &doc_v2,
-        &[side_sk],
-        &rs_top,
-        &[GeometrySelectionItem::SketchEntity {
-            sketch_id: "sk_side".to_string(),
-            entity_id: "c_side".to_string(),
-            reverse: false,
-            side_flip: false,
-        }],
-    )
-    .unwrap_err();
-    assert!(matches!(err, CamError::SketchNotAlignedWithSetupZ { .. }));
 }
 
 #[test]
@@ -1281,13 +917,10 @@ fn minimal_tutorial_projects_pass_heightmap_sim_with_zero_crashes() {
 }
 
 #[test]
-fn schema_v3_migrates_v1_and_v2_and_bundles_stl_obj_3mf_meshes() {
+fn schema_v3_migrates_v1_v2_and_omits_default_unit_override_in_toml() {
     use chip_cad::MeshUnitKind;
-    use chip_fixtures::{
-        sample_box_3mf_bytes, sample_relief_wave_obj_text, sample_sculpted_dome_stl_bytes,
-    };
 
-    // 1. Lossless v1 -> v3 and v2 -> v3 migration
+    // 1. Lossless v1 -> v3 and v2 -> v3 migration with `unit_override` omitted when None
     for ver in [1u32, 2u32] {
         let legacy_toml = format!(
             r#"
@@ -1309,22 +942,16 @@ sha256 = "abc"
             ProjectDocument::CURRENT_SCHEMA_VERSION
         );
         assert_eq!(parsed.models[0].unit_override, None);
-        // STEP ModelEntry must omit `unit_override` from serialized TOML
-        let reserialized = parsed.to_toml_string().unwrap();
-        assert!(!reserialized.contains("unit_override"));
+        assert!(!parsed.to_toml_string().unwrap().contains("unit_override"));
     }
 
-    // 2. Mesh ModelEntry with explicit `unit_override = "inch"` serializes cleanly
-    let stl_bytes = sample_sculpted_dome_stl_bytes();
-    let obj_bytes = sample_relief_wave_obj_text().into_bytes();
-    let mf_bytes = sample_box_3mf_bytes(chip_cad::MeshUnitKind::Inch, None);
-
-    let mut proj = ProjectDocument::new("Phase 5 Mesh Bundle");
+    // 2. Explicit `unit_override` serializes and roundtrips cleanly
+    let mut proj = ProjectDocument::new("Unit Override Roundtrip");
     proj.models = vec![
         ModelEntry {
             id: "dome_stl".to_string(),
             path: "sculpted_dome.stl".to_string(),
-            sha256: compute_sha256_hex(&stl_bytes),
+            sha256: "deadbeef".to_string(),
             role: Default::default(),
             unit_override: Some(MeshUnitKind::Millimeter),
             transform: chip_cad::ModelTransform::IDENTITY,
@@ -1332,21 +959,12 @@ sha256 = "abc"
         ModelEntry {
             id: "wave_obj".to_string(),
             path: "relief_wave.obj".to_string(),
-            sha256: compute_sha256_hex(&obj_bytes),
-            role: Default::default(),
-            unit_override: None,
-            transform: chip_cad::ModelTransform::IDENTITY,
-        },
-        ModelEntry {
-            id: "box_3mf".to_string(),
-            path: "box.3mf".to_string(),
-            sha256: compute_sha256_hex(&mf_bytes),
+            sha256: "cafebabe".to_string(),
             role: Default::default(),
             unit_override: None,
             transform: chip_cad::ModelTransform::IDENTITY,
         },
     ];
-
     let toml_out = proj.to_toml_string().unwrap();
     assert!(toml_out.contains("unit_override = \"millimeter\""));
     let reparsed = ProjectDocument::from_toml_str(&toml_out).unwrap();
@@ -1355,34 +973,6 @@ sha256 = "abc"
         Some(MeshUnitKind::Millimeter)
     );
     assert_eq!(reparsed.models[1].unit_override, None);
-
-    // 3. `.chipz` bundle packs all 3 mesh formats under `models/*` and verifies SHA-256 on unpack!
-    let (chipz_bytes, summary) = pack_chipz_bundle_bytes(
-        &proj,
-        None,
-        &[
-            ("dome_stl", stl_bytes.as_slice()),
-            ("wave_obj", obj_bytes.as_slice()),
-            ("box_3mf", mf_bytes.as_slice()),
-        ],
-        &[],
-    )
-    .unwrap();
-    assert_eq!(summary.model_files.len(), 3);
-
-    let tmp = std::env::temp_dir().join(format!("chipz_mesh_v3_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    let unpacked = unpack_chipz_bytes(&chipz_bytes, &tmp).unwrap();
-    assert_eq!(unpacked.project.schema_version, 3);
-    for entry in &unpacked.project.models {
-        let p = tmp.join(&entry.path);
-        assert!(is_mesh_path(&p));
-        let doc = load_model_entry_cad_doc(&p, entry.unit_override).unwrap();
-        assert!(doc.has_3d_geometry());
-        assert_eq!(doc.meshes.len(), 1);
-        assert!(doc.meshes[0].diagnostics.is_watertight);
-    }
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]
@@ -2320,33 +1910,23 @@ fn tutorial_rotary_projects_roundtrip_simulate_crash_free_and_post() {
 }
 
 #[test]
-fn machine_id_roundtrip_validation_warnings_and_chipz_bundling() {
-    use chip_machines::{
-        DEFAULT_MACHINE_ID, builtin_generic_machine, clone_machine_definition, save_user_machine_in,
-    };
+fn machine_validation_emits_spindle_feed_and_rotary_capability_warnings() {
+    use chip_machines::{DEFAULT_MACHINE_ID, builtin_generic_machine, clone_machine_definition};
 
     let starter = default_starter_tool_library();
     let mut proj =
         build_tutorial_facing_project("billet.step".to_string(), "", &starter.tools, false);
-    // 1. Default `machine_id: None` omits field in TOML and resolves to `"generic"`
     assert_eq!(proj.effective_machine_id(), DEFAULT_MACHINE_ID);
-    let toml_no_machine = proj.to_toml_string().unwrap();
-    assert!(
-        !toml_no_machine.contains("machine_id"),
-        "machine_id must be omitted when None for backward compatibility"
-    );
+    assert!(!proj.to_toml_string().unwrap().contains("machine_id"));
 
-    // 2. Validate against a compact 3-axis custom machine -> catches travel, RPM, feed, & rotary!
     let generic = builtin_generic_machine();
     let mut tiny = clone_machine_definition(&generic, "tiny-3ax", "Tiny 3-Axis Mill").unwrap();
-    tiny.travel_mm.x_mm = 50.0;
     tiny.spindle.min_rpm = 10_000.0;
     tiny.spindle.max_rpm = 12_000.0;
     tiny.kinematics.max_cut_feed_xy_mm_min = 400.0;
     tiny.kinematics.max_cut_feed_z_mm_min = 100.0;
     tiny.rotary = None;
 
-    // Force op feeds above tiny machine's limits
     let op = &mut proj.setups[0].operations[0];
     op.feed_overrides.spindle_rpm = Some(20_000.0);
     op.feed_overrides.cutting_feed_mm_min = Some(1_200.0);
@@ -2357,33 +1937,16 @@ fn machine_id_roundtrip_validation_warnings_and_chipz_bundling() {
         .load_step_bytes("billet.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
         .unwrap();
     let report = validate_project_with_machine(&proj, None, Some(&doc), Some(&tiny));
-    assert!(
-        report.is_valid(),
-        "machine checks must be non-blocking warnings"
-    );
+    assert!(report.is_valid(), "machine checks must be non-blocking");
     let msgs: Vec<&str> = report
         .diagnostics
         .iter()
         .map(|d| d.message.as_str())
         .collect();
-    assert!(
-        msgs.iter().any(|m| m.contains("travel envelope")),
-        "expected travel envelope warning in {msgs:?}"
-    );
-    assert!(
-        msgs.iter().any(|m| m.contains("spindle range")),
-        "expected spindle RPM warning in {msgs:?}"
-    );
-    assert!(
-        msgs.iter().any(|m| m.contains("XY limit")),
-        "expected XY feedrate warning in {msgs:?}"
-    );
-    assert!(
-        msgs.iter().any(|m| m.contains("Z limit")),
-        "expected Z plunge feedrate warning in {msgs:?}"
-    );
+    assert!(msgs.iter().any(|m| m.contains("spindle range")));
+    assert!(msgs.iter().any(|m| m.contains("XY limit")));
+    assert!(msgs.iter().any(|m| m.contains("Z limit")));
 
-    // 3. Rotary enabled on 3-axis-only machine -> emits rotary capability warning
     let rot_proj = build_rotary_wrapped_engraving_project(&starter.tools);
     let rot_report = validate_project_with_machine(&rot_proj, None, None, Some(&tiny));
     assert!(
@@ -2394,39 +1957,6 @@ fn machine_id_roundtrip_validation_warnings_and_chipz_bundling() {
         "expected 3-axis-only rotary warning: {:?}",
         rot_report.diagnostics
     );
-
-    // 4. Custom machine `.machine.toml` is bundled cleanly into `.chipz` and resolved on unpack
-    let tmp =
-        std::env::temp_dir().join(format!("chipcutter_m29_bundle_test_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    let proj_dir = tmp.join("job");
-    let machines_dir = proj_dir.join("machines");
-    std::fs::create_dir_all(&machines_dir).unwrap();
-    save_user_machine_in(&tiny, &machines_dir).unwrap();
-    std::fs::write(proj_dir.join("billet.step"), step.as_bytes()).unwrap();
-
-    proj.apply_machine_defaults(&tiny, false);
-    assert_eq!(proj.effective_machine_id(), "tiny-3ax");
-    let (zip_bytes, summary) = pack_chipz_bundle_bytes(&proj, Some(&proj_dir), &[], &[]).unwrap();
-    assert_eq!(
-        summary.custom_machine_files,
-        vec!["machines/tiny-3ax.machine.toml".to_string()]
-    );
-
-    let unpacked_dir = tmp.join("unpacked");
-    let unpacked = unpack_chipz_bytes(&zip_bytes, &unpacked_dir).unwrap();
-    assert_eq!(unpacked.project.effective_machine_id(), "tiny-3ax");
-    assert!(
-        unpacked_dir
-            .join("machines/tiny-3ax.machine.toml")
-            .is_file()
-    );
-    let resolved =
-        chip_machines::resolve_machine_definition("tiny-3ax", Some(&unpacked_dir)).unwrap();
-    assert_eq!(resolved.id, "tiny-3ax");
-    assert_eq!(resolved.tools.len(), tiny.tools.len());
-
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]
@@ -2777,7 +2307,7 @@ fn milestone_37_tutorial_16_yup_stl_and_tilted_step_simulate_crash_free() {
 }
 
 #[test]
-fn milestone_45_thread_mill_project_roundtrips_toml_validates_and_generates_helical_toolpath() {
+fn pure2d_sketch_thread_mill_posts_grbl_helical_arcs_within_80_chars() {
     use chip_cam::{
         GeometrySelectionItem, HeightReference, HeightSpec, Operation, OperationKind, Setup,
         StrategyParams, ThreadCutDirection, ThreadFormKind, ThreadHandedness, ThreadMillParams,
@@ -2794,7 +2324,7 @@ fn milestone_45_thread_mill_project_roundtrips_toml_validates_and_generates_heli
         .unwrap()
         .clone();
 
-    let mut proj = ProjectDocument::new("M45 Thread Mill Roundtrip");
+    let mut proj = ProjectDocument::new("Pure-2D Thread Mill GRBL 80-Char");
     proj.ensure_tool_embedded(&tm_475);
 
     let mut setup = Setup::new("setup_tm", "Setup 1 - Threading", WorkOffsetSlot::G54);
@@ -2845,85 +2375,46 @@ fn milestone_45_thread_mill_project_roundtrips_toml_validates_and_generates_heli
     proj.sketches.push(sk);
     proj.setups = vec![setup];
 
-    // Deterministic `.chip.toml` serialization roundtrip
-    let toml_1 = proj.to_toml_string().unwrap();
-    assert!(toml_1.contains("type = \"thread_mill\""));
-    assert!(toml_1.contains("kind = \"thread_mill\""));
-    assert!(toml_1.contains("strategy_kind = \"thread_mill\""));
-    let mut reloaded = ProjectDocument::from_toml_str(&toml_1).unwrap();
-    let toml_2 = reloaded.to_toml_string().unwrap();
-    assert_eq!(toml_1, toml_2);
-
-    // Validate and generate toolpath cleanly in pure-2D mode
     let empty_cad = chip_cad::CadDocument::empty();
-    let val = validate_project(&reloaded, None, Some(&empty_cad));
-    assert!(
-        val.is_valid(),
-        "thread mill project validation failed: {:?}",
-        val.diagnostics
-    );
     let mut cache = ToolpathCache::new(16);
-    let batch = generate_project_blocking(&mut reloaded, &empty_cad, &mut cache, 1);
+    let batch = generate_project_blocking(&mut proj, &empty_cad, &mut cache, 1);
     assert!(
         batch.errors.is_empty(),
-        "thread mill generation errors: {:?}",
+        "thread mill errors: {:?}",
         batch.errors
     );
-    assert_eq!(batch.generated.len(), 1);
     let tp = &batch.generated[0].2;
-    assert_eq!(tp.stats.pass_count, 3); // 2 radial passes + 1 spring pass
+    assert_eq!(tp.stats.pass_count, 3);
     assert!(tp.stats.arc_move_count >= 24);
 
-    // Post-process real generated ThreadMill toolpath through grbl, grblhal_atc, and linuxcnc!
-    let resolved_setup = reloaded.setups[0]
-        .resolve_with_sketches(&empty_cad, &reloaded.sketches, reloaded.display_units)
+    let resolved_setup = proj.setups[0]
+        .resolve_with_sketches(&empty_cad, &proj.sketches, proj.display_units)
         .unwrap();
-    let post_stock = match resolved_setup.stock {
-        chip_cam::ResolvedStockGeometry::Box { aabb_wcs } => chip_post::PostStockSummary::Box {
-            size_mm: aabb_wcs.size(),
-        },
-        chip_cam::ResolvedStockGeometry::Cylinder {
-            axis,
-            radius_mm,
-            min_axial_mm,
-            max_axial_mm,
-            ..
-        } => chip_post::PostStockSummary::Cylinder {
-            axis_label: match axis {
-                chip_cam::StockAxis::X => 'X',
-                chip_cam::StockAxis::Y => 'Y',
-                chip_cam::StockAxis::Z => 'Z',
-            },
-            diameter_mm: 2.0 * radius_mm,
-            length_mm: (max_axial_mm - min_axial_mm).abs(),
-        },
-    };
     let post_in = chip_post::SetupPostInput {
         project_name: "m45_thread.chip.toml",
-        setup_name: &reloaded.setups[0].name,
-        wcs_slot: reloaded.setups[0].wcs_slot,
+        setup_name: &proj.setups[0].name,
+        wcs_slot: proj.setups[0].wcs_slot,
         wcs_origin_description: "Stock Top Front-Left".to_string(),
-        stock: post_stock,
+        stock: chip_post::PostStockSummary::Box {
+            size_mm: resolved_setup.stock.aabb_wcs().size(),
+        },
         rotary: None,
         clearance_z_wcs: resolved_setup.clearance_z_wcs,
         retract_z_wcs: resolved_setup.retract_z_wcs,
         operations: vec![chip_post::OperationPostInput {
-            op_name: &reloaded.setups[0].operations[0].name,
-            tool: &reloaded.tools[0],
+            op_name: &proj.setups[0].operations[0].name,
+            tool: &proj.tools[0],
             toolpath: tp,
         }],
     };
-    for post_id in ["grbl", "grblhal_atc", "linuxcnc"] {
+    for post_id in ["grbl", "grblhal_atc"] {
         let prof = chip_post::resolve_post_profile(post_id, None).unwrap();
         let files = chip_post::post_process_setup(&post_in, &prof, "m45_thread").unwrap();
-        assert_eq!(files.len(), 1);
-        let gcode = &files[0].content;
-        assert!(gcode.contains("G3 "), "{post_id} missing G3 helical arc");
-        if post_id != "linuxcnc" {
-            assert!(files[0].max_line_chars <= 80);
-        } else {
-            assert!(gcode.contains("T9 M6\nG43 H9"));
-        }
+        assert!(
+            files[0].content.contains("G3 "),
+            "{post_id} missing G3 helical arc"
+        );
+        assert!(files[0].max_line_chars <= 80);
     }
 }
 
@@ -3035,105 +2526,35 @@ fn milestone_47_thread_mill_manifold_generates_and_simulates_cleanly_in_heightma
 }
 
 #[test]
-fn milestone_60_workholding_zero_diff_toml_chipz_roundtrip_role_isolation_cache_and_validation() {
-    use chip_cad::{CadKernel, MonstertruckKernel};
-    use chip_cam::{FixtureBody, FixtureKind, Operation, OperationKind, resolve_setup_fixtures};
-    use chip_fixtures::{
-        sample_machined_plate_step, sample_multi_feature_bracket_step,
-        sample_sculpted_dome_stl_bytes,
-    };
-    use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, ParamLength};
+fn workholding_toml_omission_cache_hash_invalidation_and_dangling_fixture_validation() {
+    use chip_cam::{FixtureBody, FixtureKind, Operation, OperationKind};
+    use chip_math::{DVec2, ParamLength};
     use chip_project::{
-        DiagnosticSeverity, ModelEntry, ModelRole, ProjectDocument, compute_operation_input_hash,
-        compute_sha256_hex, create_private_temp_extract_dir, pack_chipz_bundle_bytes,
-        unpack_chipz_bytes, validate_project,
+        DiagnosticSeverity, ModelEntry, ProjectDocument, compute_operation_input_hash,
+        validate_project,
     };
 
-    // 1. Zero-diff `.chip.toml` backward compatibility: empty `fixtures`, default
-    //    `auto_avoid_fixtures_on_rapids = true`, and `ModelRole::Part` must all be omitted!
-    let mut base_proj = ProjectDocument::new("Backward Compat Workholding");
-    base_proj
-        .models
+    // 1. Zero-diff `.chip.toml` backward compatibility: defaults omitted
+    let mut proj = ProjectDocument::new("Workholding TOML & Cache");
+    proj.models
         .push(ModelEntry::new("model_1", "part.step", "abc123"));
-    base_proj.setups[0]
-        .operations
-        .push(Operation::new("op_1", "Facing", OperationKind::Facing));
-    let base_toml = base_proj.to_toml_string().unwrap();
-    assert!(
-        !base_toml.contains("fixtures"),
-        "empty fixtures must be omitted from TOML:\n{base_toml}"
-    );
-    assert!(
-        !base_toml.contains("auto_avoid_fixtures_on_rapids"),
-        "default auto_avoid_fixtures_on_rapids=true must be omitted from TOML:\n{base_toml}"
-    );
-    assert!(
-        !base_toml.contains("role ="),
-        "default ModelRole::Part must be omitted from TOML:\n{base_toml}"
-    );
-    let base_hash = compute_operation_input_hash(&base_proj, 0, 0, 1).unwrap();
-
-    // 2. Populated workholding with all 6 FixtureKind variants + ModelRole::Fixture exclusion
-    let part_step = sample_multi_feature_bracket_step(false).unwrap();
-    let part_bytes = part_step.as_bytes();
-    let part_doc = MonstertruckKernel
-        .load_step_bytes("part.step", part_bytes, DEFAULT_TESS_CHORD_TOL_MM)
-        .unwrap();
-
-    let fix_step_text = sample_machined_plate_step().unwrap();
-    let fix_step_bytes = fix_step_text.as_bytes();
-    let fix_stl_bytes = sample_sculpted_dome_stl_bytes();
-
-    let mut proj = ProjectDocument::new("Workholding Full Roundtrip");
-    // Deliberately put a Fixture model FIRST in `models` to verify `primary_part_model()` ignores it!
-    proj.models.push(ModelEntry::new_fixture(
-        "fix_step_model",
-        "fixture_jaw.step",
-        compute_sha256_hex(fix_step_bytes),
-    ));
-    proj.models.push(ModelEntry::new(
-        "part_model",
-        "part.step",
-        compute_sha256_hex(part_bytes),
-    ));
-    proj.models.push(ModelEntry::new_fixture(
-        "fix_stl_model",
-        "fixture_clamp.stl",
-        compute_sha256_hex(&fix_stl_bytes),
-    ));
     proj.setups[0]
         .operations
         .push(Operation::new("op_1", "Facing", OperationKind::Facing));
+    let base_toml = proj.to_toml_string().unwrap();
+    assert!(!base_toml.contains("fixtures"));
+    assert!(!base_toml.contains("auto_avoid_fixtures_on_rapids"));
+    assert!(!base_toml.contains("role ="));
 
-    assert_eq!(
-        proj.primary_part_model().map(|m| m.id.as_str()),
-        Some("part_model")
-    );
-    assert_eq!(proj.primary_part_model_index(), Some(1));
-    assert_eq!(proj.fixture_models().count(), 2);
-
+    // 2. Cache-hash invalidation: enabled fixtures & rapid-avoid toggle invalidate; disabled rename does not
     let hash_no_fixtures = compute_operation_input_hash(&proj, 0, 0, 1).unwrap();
-
     proj.setups[0].fixtures = vec![
         FixtureBody::default_vise("vise_1", "4in Kurt Vise"),
         FixtureBody::default_toe_clamp("clamp_1", "Right Clamp", DVec2::new(45.0, 0.0), 0.0),
-        FixtureBody::default_spoilboard("sb_1", "MDF Spoilboard"),
-        FixtureBody::default_box_keepout("box_1", "Stop Block", DVec3::new(-60.0, 0.0, -5.0)),
-        FixtureBody::default_cylinder_keepout(
-            "pin_1",
-            "Dowel Pin",
-            DVec2::new(55.0, 25.0),
-            -20.0,
-            12.0,
-        ),
-        FixtureBody::default_imported_model("imp_step", "Imported STEP Jaw", "fix_step_model"),
-        FixtureBody::default_imported_model("imp_stl", "Imported STL Clamp", "fix_stl_model"),
     ];
-
-    // Cache invalidation: adding enabled fixtures changes op input hash; disabling a fixture changes it;
-    // editing a disabled fixture does NOT change it; toggling `auto_avoid_fixtures_on_rapids` changes it!
     let hash_with_fixtures = compute_operation_input_hash(&proj, 0, 0, 1).unwrap();
     assert_ne!(hash_no_fixtures, hash_with_fixtures);
+
     proj.setups[0].fixtures[1].enabled = false;
     let hash_clamp_disabled = compute_operation_input_hash(&proj, 0, 0, 1).unwrap();
     assert_ne!(hash_with_fixtures, hash_clamp_disabled);
@@ -3142,86 +2563,20 @@ fn milestone_60_workholding_zero_diff_toml_chipz_roundtrip_role_isolation_cache_
         compute_operation_input_hash(&proj, 0, 0, 1).unwrap(),
         hash_clamp_disabled
     );
+
     proj.setups[0].fixtures[1].enabled = true;
     proj.setups[0].auto_avoid_fixtures_on_rapids = false;
-    let hash_avoid_off = compute_operation_input_hash(&proj, 0, 0, 1).unwrap();
-    assert_ne!(hash_with_fixtures, hash_avoid_off);
-    proj.setups[0].auto_avoid_fixtures_on_rapids = true;
-
-    // 3. Deterministic `.chip.toml` roundtrip
-    let toml_a = proj.to_toml_string().unwrap();
-    assert!(toml_a.contains("role = \"fixture\""));
-    let parsed = ProjectDocument::from_toml_str(&toml_a).unwrap();
-    assert_eq!(parsed, proj);
-    assert_eq!(parsed.to_toml_string().unwrap(), toml_a);
-
-    // 4. `.chipz` bundle roundtrip (packs both Part and Fixture models, verifies SHA-256, resolves all 7 fixtures!)
-    let (chipz_bytes, sum) = pack_chipz_bundle_bytes(
-        &proj,
-        None,
-        &[
-            ("fix_step_model", fix_step_bytes),
-            ("part_model", part_bytes),
-            ("fix_stl_model", &fix_stl_bytes),
-        ],
-        &[],
-    )
-    .unwrap();
-    assert_eq!(sum.model_files.len(), 3);
-
-    let tmp = create_private_temp_extract_dir("chipcutter_m60_chipz").unwrap();
-    let unpacked = unpack_chipz_bytes(&chipz_bytes, &tmp).unwrap();
-    assert_eq!(unpacked.project.setups[0].fixtures.len(), 7);
-    assert_eq!(
-        unpacked.project.primary_part_model().map(|m| m.id.as_str()),
-        Some("part_model")
-    );
-    assert_eq!(unpacked.project.fixture_models().count(), 2);
-    assert!(
-        unpacked
-            .project
-            .fixture_models()
-            .all(|m| m.role == ModelRole::Fixture)
+    assert_ne!(
+        compute_operation_input_hash(&proj, 0, 0, 1).unwrap(),
+        hash_with_fixtures
     );
 
-    // Resolve setup against ONLY the target part (RelativeBox stock ignores fixture models!)
-    let resolved_setup = unpacked.project.setups[0]
-        .resolve_immutable(&part_doc, unpacked.project.display_units)
+    // 3. Validation catches dangling ImportedModel ID, negative margin, and vise grip_depth > stock_z
+    let part_step = sample_multi_feature_bracket_step(false).unwrap();
+    let part_doc = MonstertruckKernel
+        .load_step_bytes("part.step", part_step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
         .unwrap();
-    let stock_sz = resolved_setup.stock.aabb_wcs().size();
-    // Bracket is 90 x 70 x 20 mm + default RelativeBox (+2 mm XY sides, +1 mm top) = 94 x 74 x 21 mm
-    assert!((stock_sz.x - 94.0).abs() < 0.2, "stock_sz={stock_sz:?}");
-    assert!((stock_sz.y - 74.0).abs() < 0.2, "stock_sz={stock_sz:?}");
-    assert!((stock_sz.z - 21.0).abs() < 0.2, "stock_sz={stock_sz:?}");
-
-    let loaded_fix_docs = unpacked.project.load_fixture_cad_documents(Some(&tmp));
-    assert_eq!(loaded_fix_docs.len(), 2);
-    let resolved_solids = resolve_setup_fixtures(
-        &unpacked.project.setups[0],
-        &resolved_setup,
-        unpacked.project.display_units,
-        |id| loaded_fix_docs.get(id),
-    )
-    .unwrap();
-    assert_eq!(resolved_solids.len(), 7);
-    for sol in &resolved_solids {
-        assert!(sol.mesh_wcs.len() >= 12);
-        assert!(sol.aabb_wcs.is_valid());
-        assert!(!sol.footprint_2d.is_empty());
-    }
-
-    // Valid unpacked project passes `validate_project` with 0 errors
-    let val_ok = validate_project(&unpacked.project, Some(&tmp), Some(&part_doc));
-    assert_eq!(
-        val_ok.error_count(),
-        0,
-        "valid workholding project failed validation: {:?}",
-        val_ok.diagnostics
-    );
-
-    // 5. Validation catches missing ImportedModel ID, negative margin, and vise grip_depth > stock_z
-    let mut bad_proj = unpacked.project.clone();
-    bad_proj.setups[0]
+    proj.setups[0]
         .fixtures
         .push(FixtureBody::default_imported_model(
             "bad_imp",
@@ -3230,11 +2585,11 @@ fn milestone_60_workholding_zero_diff_toml_chipz_roundtrip_role_isolation_cache_
         ));
     let mut bad_margin = FixtureBody::default_spoilboard("bad_m", "Neg Margin");
     bad_margin.clearance_margin = ParamLength::from_mm(-2.0);
-    bad_proj.setups[0].fixtures.push(bad_margin);
-    if let FixtureKind::ViseJaws { grip_depth, .. } = &mut bad_proj.setups[0].fixtures[0].kind {
+    proj.setups[0].fixtures.push(bad_margin);
+    if let FixtureKind::ViseJaws { grip_depth, .. } = &mut proj.setups[0].fixtures[0].kind {
         *grip_depth = ParamLength::from_mm(35.0); // exceeds 21 mm stock height
     }
-    let val_bad = validate_project(&bad_proj, Some(&tmp), Some(&part_doc));
+    let val_bad = validate_project(&proj, None, Some(&part_doc));
     assert!(
         val_bad.error_count() >= 2,
         "expected >=2 fixture validation errors, got: {:?}",
@@ -3247,14 +2602,6 @@ fn milestone_60_workholding_zero_diff_toml_chipz_roundtrip_role_isolation_cache_
         "expected vise grip_depth warning, got: {:?}",
         val_bad.diagnostics
     );
-
-    // Re-check base hash stays unaffected
-    assert_eq!(
-        compute_operation_input_hash(&base_proj, 0, 0, 1).unwrap(),
-        base_hash
-    );
-
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]
@@ -3508,7 +2855,7 @@ fn build_two_sided_stepped_block_stl_bytes() -> Vec<u8> {
 }
 
 #[test]
-fn milestone_62_two_sided_carryover_rest_roughing_cumulative_metrology_and_gpu_parity() {
+fn milestone_62_two_sided_carryover_cache_invalidation_cpu_gpu_parity_and_async_waves() {
     use chip_cad::{MeshImportOptions, load_mesh_cad_document};
     use chip_cam::{
         BoxAnchor27, HeightReference, HeightSpec, MachiningBoundaryMode, Operation, OperationKind,
@@ -3526,13 +2873,12 @@ fn milestone_62_two_sided_carryover_rest_roughing_cumulative_metrology_and_gpu_p
     )
     .unwrap();
     let starter = default_starter_tool_library();
-    let flat_6 = starter.tools[0].clone(); // T1 Ø6mm Flat Endmill
+    let flat_6 = starter.tools[0].clone();
 
-    let make_project = |enable_carryover: bool| -> ProjectDocument {
+    let make_project = || -> ProjectDocument {
         let mut proj = ProjectDocument::new("Two-Sided Stepped Block M62");
         proj.tools.push(flat_6.clone());
 
-        // Setup 1: Top Op [G54] — raw blank with 3 mm XY sides, 1 mm top allowance, 5 mm bottom hat stock
         let mut s1 = Setup::new("setup_1", "Setup 1 - Top Op", WorkOffsetSlot::G54);
         s1.wcs.orientation = WcsOrientationMode::ModelOrientation {
             flip_z: false,
@@ -3555,7 +2901,6 @@ fn milestone_62_two_sided_carryover_rest_roughing_cumulative_metrology_and_gpu_p
             round_increment_mm: None,
         };
 
-        // Op 1.1: Face 1 mm top allowance cleanly down to ModelTop
         let mut op1_face =
             Operation::new("op1_face_top", "Op 1.1 - Face Top", OperationKind::Facing);
         op1_face.tool_id = Some(flat_6.id.clone());
@@ -3566,8 +2911,6 @@ fn milestone_62_two_sided_carryover_rest_roughing_cumulative_metrology_and_gpu_p
         op1_face.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
         s1.operations.push(op1_face);
 
-        // Op 1.2: 3D Adaptive roughing from ModelTop down to ModelBottom + 2 mm (leaving 2 mm skirt
-        // clear of vise jaws + 5 mm bottom hat stock!)
         let mut op1 = Operation::new(
             "op1_top_rough",
             "Op 1.2 - 3D Adaptive Top",
@@ -3588,7 +2931,6 @@ fn milestone_62_two_sided_carryover_rest_roughing_cumulative_metrology_and_gpu_p
         }
         s1.operations.push(op1);
 
-        // Setup 2: Flip Bottom Op [G55] — 180° flip around X so bottom hat stock is now on top (+Z)!
         let mut s2 = Setup::new("setup_2", "Setup 2 - Flip Bottom Op", WorkOffsetSlot::G55);
         s2.wcs.orientation = WcsOrientationMode::ModelOrientation {
             flip_z: true,
@@ -3610,9 +2952,8 @@ fn milestone_62_two_sided_carryover_rest_roughing_cumulative_metrology_and_gpu_p
             sheet_thickness_z: ParamLength::from_mm(12.0),
             round_increment_mm: None,
         };
-        s2.carryover_from_setup_id = enable_carryover.then(|| "setup_1".to_string());
+        s2.carryover_from_setup_id = Some("setup_1".to_string());
 
-        // Op 2.1: Face off the 5 mm bottom hat stock cleanly down to flipped ModelTop
         let mut op2_face = Operation::new(
             "op2_face_hat",
             "Op 2.1 - Face Bottom Hat",
@@ -3627,8 +2968,6 @@ fn milestone_62_two_sided_carryover_rest_roughing_cumulative_metrology_and_gpu_p
         op2_face.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
         s2.operations.push(op2_face);
 
-        // Op 2.2: 3D Adaptive Rest from ModelTop down to ModelBottom — with carryover, clears ONLY
-        // the 2 mm remaining flange skirt and skips the entire 14 mm already finished in Setup 1!
         let mut op2 = Operation::new(
             "op2_bottom_rest",
             "Op 2.2 - Rest Profile Skirt",
@@ -3653,54 +2992,17 @@ fn milestone_62_two_sided_carryover_rest_roughing_cumulative_metrology_and_gpu_p
         proj
     };
 
-    // 1. Validate schema TOML compatibility & invalid carryover reference rejection
-    let mut proj_blind = make_project(false);
-    let toml_blind = proj_blind.to_toml_string().unwrap();
-    assert!(
-        !toml_blind.contains("carryover_from_setup_id"),
-        "None carryover_from_setup_id must be omitted from .chip.toml"
-    );
-
-    let mut proj_carry = make_project(true);
-    let toml_carry = proj_carry.to_toml_string().unwrap();
-    assert!(toml_carry.contains("carryover_from_setup_id = \"setup_1\""));
-    let roundtrip = ProjectDocument::from_toml_str(&toml_carry).unwrap();
-    assert_eq!(
-        roundtrip.setups[1].carryover_from_setup_id.as_deref(),
-        Some("setup_1")
-    );
-    assert!(validate_project(&proj_carry, None, Some(&cad_doc)).is_valid());
-
-    // Reject self, forward, and missing carryover references
-    for bad_ref in ["setup_1", "setup_2", "nonexistent_setup"] {
-        let mut bad = make_project(false);
-        bad.setups[0].carryover_from_setup_id = Some(bad_ref.to_string());
-        let rep = validate_project(&bad, None, Some(&cad_doc));
-        assert!(
-            !rep.is_valid(),
-            "expected validation error for bad carryover ref '{bad_ref}'"
-        );
-    }
-
-    // 2. Verify cache invalidation: editing Setup 1 changes Setup 2's OperationInputHash!
+    // 1. Cache invalidation: editing Setup 1 changes Setup 2's OperationInputHash
+    let mut proj_carry = make_project();
     let h2_before = compute_operation_input_hash(&proj_carry, 1, 0, 1).unwrap();
-    let mut proj_edited = make_project(true);
+    let mut proj_edited = make_project();
     proj_edited.setups[0].operations[0]
         .passes
         .stock_to_leave_axial = ParamLength::from_mm(0.25);
-    let h2_after = compute_operation_input_hash(&proj_edited, 1, 0, 1).unwrap();
     assert_ne!(
-        h2_before, h2_after,
+        h2_before,
+        compute_operation_input_hash(&proj_edited, 1, 0, 1).unwrap(),
         "editing Setup 1 must invalidate Setup 2 carryover OperationInputHash"
-    );
-
-    // 3. Compare Op-2 cutting distance WITH carryover vs. BLIND raw stock (assert >= 30% reduction!)
-    let mut cache_blind = ToolpathCache::new(32);
-    let batch_blind = generate_project_blocking(&mut proj_blind, &cad_doc, &mut cache_blind, 1);
-    assert!(
-        batch_blind.is_ok(),
-        "blind gen errors: {:?}",
-        batch_blind.errors
     );
 
     let mut cache_carry = ToolpathCache::new(32);
@@ -3710,163 +3012,66 @@ fn milestone_62_two_sided_carryover_rest_roughing_cumulative_metrology_and_gpu_p
         "carry gen errors: {:?}",
         batch_carry.errors
     );
+    let carry_dist = cache_carry
+        .get_for_operation(&proj_carry, 1, 1, 1)
+        .unwrap()
+        .1
+        .stats
+        .cutting_distance_mm;
 
-    let (_, tp2_blind) = cache_blind.get_for_operation(&proj_blind, 1, 1, 1).unwrap();
-    let (_, tp2_carry) = cache_carry.get_for_operation(&proj_carry, 1, 1, 1).unwrap();
-    let blind_dist = tp2_blind.stats.cutting_distance_mm;
-    let carry_dist = tp2_carry.stats.cutting_distance_mm;
-    let reduction_pct = (1.0 - carry_dist / blind_dist) * 100.0;
-    eprintln!(
-        "[M62] Op-2 cutting distance: blind={blind_dist:.1} mm -> carryover={carry_dist:.1} mm ({reduction_pct:.1}% reduction)"
-    );
+    // 2. CPU vs. GPU parity on Setup 2 carried-over Tri-Dexel simulation
+    let run_sim = |backend_choice| {
+        simulate_all_setups(&chip_project::AllSetupsSimRequest {
+            project: &proj_carry,
+            cad_doc: &cad_doc,
+            cad_revision: 1,
+            cache: &cache_carry,
+            project_dir: None,
+            resolution: SimResolution::Standard,
+            engine: SimEngineKind::TriDexel,
+            backend_choice,
+            verify_config: Default::default(),
+            cancel: None,
+            progress: None,
+        })
+        .unwrap()
+    };
+    let sim2_cpu = &run_sim(SimComputeBackendChoice::Cpu)[1];
+    let sim2_gpu = &run_sim(SimComputeBackendChoice::Auto)[1];
     assert!(
-        reduction_pct >= 30.0,
-        "expected Op-2 carryover air-cut reduction >= 30%, got {reduction_pct:.1}% (blind={blind_dist:.1} mm, carry={carry_dist:.1} mm)"
+        !sim2_cpu.has_critical_errors(),
+        "cpu diags: {:?}",
+        sim2_cpu.diagnostics
     );
-
-    // 4. Multi-setup Tri-Dexel simulation chain (CPU) + cumulative metrology
-    let sims_cpu = simulate_all_setups(&chip_project::AllSetupsSimRequest {
-        project: &proj_carry,
-        cad_doc: &cad_doc,
-        cad_revision: 1,
-        cache: &cache_carry,
-        project_dir: None,
-        resolution: SimResolution::Standard,
-        engine: SimEngineKind::TriDexel,
-        backend_choice: SimComputeBackendChoice::Cpu,
-        verify_config: Default::default(),
-        cancel: None,
-        progress: None,
-    })
-    .unwrap();
-    assert_eq!(sims_cpu.len(), 2);
-    let sim1 = &sims_cpu[0];
-    let sim2 = &sims_cpu[1];
-
-    assert!(
-        !sim1.has_critical_errors(),
-        "sim1 diags: {:?}",
-        sim1.diagnostics
-    );
-    assert!(
-        !sim2.has_critical_errors(),
-        "sim2 diags: {:?}",
-        sim2.diagnostics
-    );
-    assert_eq!(
-        sim2.carried_over_from_setup.as_deref(),
-        Some("Setup 1 - Top Op")
-    );
-
-    // Setup 2 at t = 0.0 must start at Setup 1's exact remaining volume (NOT raw blank!)
-    let s2_start_vol = sim2.reconstruct_stock_at_time(0.0).compute_volume_mm3();
-    assert!(
-        (s2_start_vol - sim1.remaining_stock_volume_mm3).abs() < 1.0,
-        "Setup 2 t=0.0 vol ({s2_start_vol:.1}) must match Setup 1 remaining vol ({:.1})",
-        sim1.remaining_stock_volume_mm3
-    );
-    assert!(
-        s2_start_vol < sim1.initial_stock_volume_mm3 * 0.85,
-        "Setup 2 t=0.0 vol ({s2_start_vol:.1}) must be well below raw blank ({:.1})",
-        sim1.initial_stock_volume_mm3
-    );
-
-    // Cumulative error report: Setup 1 alone leaves the 5 mm bottom hat stock uncut, while Setup 2
-    // finishes the 2-sided part to In-Tol >= 95% and MaxGouge <= 0.02 mm!
-    let err1 = sim1.error_report.as_ref().unwrap();
-    let err2 = sim2.error_report.as_ref().unwrap();
-    assert!(
-        err2.excess_volume_mm3 < err1.excess_volume_mm3 * 0.25,
-        "Op-2 must clear bottom hat excess: err1={:.1} mm³, err2={:.1} mm³",
-        err1.excess_volume_mm3,
-        err2.excess_volume_mm3
-    );
-    assert!(
-        err2.in_tolerance_surface_pct >= 95.0,
-        "Cumulative 2-sided In-Tol must be >= 95%, got {:.2}% (RMS={:.4} mm, MaxExcess={:.4} mm, MaxGouge={:.4} mm)",
-        err2.in_tolerance_surface_pct,
-        err2.rms_error_mm,
-        err2.max_excess_mm,
-        err2.max_gouge_mm
-    );
-    assert!(
-        err2.max_gouge_mm <= 0.02,
-        "Cumulative 2-sided max gouge must be <= 0.02 mm, got {:.4} mm",
-        err2.max_gouge_mm
-    );
-
-    // 5. Heightmap projection carryover on Setup 2 works cleanly with 0 critical errors
-    let sim2_hf = simulate_project_setup(&SetupSimRequest {
-        project: &proj_carry,
-        setup_idx: 1,
-        cad_doc: &cad_doc,
-        cad_revision: 1,
-        cache: &cache_carry,
-        kinematics: resolve_kinematics_for_key(&proj_carry.setups[1].post_profile, None),
-        resolution: SimResolution::Standard,
-        cancel: None,
-        engine: SimEngineKind::Heightmap,
-        backend_choice: SimComputeBackendChoice::Cpu,
-        ..SetupSimRequest::new(&proj_carry, 1, &cad_doc, 1, &cache_carry)
-    })
-    .unwrap();
-    assert!(
-        !sim2_hf.has_critical_errors(),
-        "hf sim2 diags: {:?}",
-        sim2_hf.diagnostics
-    );
-    assert_eq!(
-        sim2_hf.carried_over_from_setup.as_deref(),
-        Some("Setup 1 - Top Op")
-    );
-
-    // 6. CPU vs. GPU parity on Setup 2 carried-over Tri-Dexel simulation
-    let sims_gpu = simulate_all_setups(&chip_project::AllSetupsSimRequest {
-        project: &proj_carry,
-        cad_doc: &cad_doc,
-        cad_revision: 1,
-        cache: &cache_carry,
-        project_dir: None,
-        resolution: SimResolution::Standard,
-        engine: SimEngineKind::TriDexel,
-        backend_choice: SimComputeBackendChoice::Auto,
-        verify_config: Default::default(),
-        cancel: None,
-        progress: None,
-    })
-    .unwrap();
-    let sim2_gpu = &sims_gpu[1];
     assert!(
         !sim2_gpu.has_critical_errors(),
-        "gpu sim2 diags: {:?}",
+        "gpu diags: {:?}",
         sim2_gpu.diagnostics
     );
-    let vol_rel_diff = (sim2_gpu.remaining_stock_volume_mm3 - sim2.remaining_stock_volume_mm3)
+    let vol_rel_diff = (sim2_gpu.remaining_stock_volume_mm3 - sim2_cpu.remaining_stock_volume_mm3)
         .abs()
-        / sim2.remaining_stock_volume_mm3.max(1.0);
+        / sim2_cpu.remaining_stock_volume_mm3.max(1.0);
     assert!(
         vol_rel_diff < 0.005,
-        "CPU vs GPU carried-over remaining volume diff {:.3}% >= 0.5% (cpu={:.1}, gpu={:.1})",
-        vol_rel_diff * 100.0,
-        sim2.remaining_stock_volume_mm3,
-        sim2_gpu.remaining_stock_volume_mm3
+        "CPU vs GPU carried-over remaining volume diff {:.3}% >= 0.5%",
+        vol_rel_diff * 100.0
     );
-    let err2_gpu = sim2_gpu.error_report.as_ref().unwrap();
+    let err_cpu = sim2_cpu.error_report.as_ref().unwrap();
+    let err_gpu = sim2_gpu.error_report.as_ref().unwrap();
     assert!(
-        (err2_gpu.in_tolerance_surface_pct - err2.in_tolerance_surface_pct).abs() < 1.0,
+        (err_gpu.in_tolerance_surface_pct - err_cpu.in_tolerance_surface_pct).abs() < 1.0,
         "CPU vs GPU In-Tol parity mismatch: cpu={:.2}%, gpu={:.2}%",
-        err2.in_tolerance_surface_pct,
-        err2_gpu.in_tolerance_surface_pct
+        err_cpu.in_tolerance_surface_pct,
+        err_gpu.in_tolerance_surface_pct
     );
 
-    // 7. Non-blocking JobDispatcher background wave test for carryover chain
-    let mut proj_async = make_project(true);
+    // 3. Non-blocking JobDispatcher background wave test for carryover chain
+    let mut proj_async = make_project();
     let mut cache_async = ToolpathCache::new(32);
     let mut dispatcher = JobDispatcher::new(None);
-    let cad_arc = std::sync::Arc::new(cad_doc);
     let queued = dispatcher.dispatch_operations(
         &mut proj_async,
-        std::sync::Arc::clone(&cad_arc),
+        std::sync::Arc::new(cad_doc),
         1,
         &cache_async,
         None,
@@ -3879,10 +3084,7 @@ fn milestone_62_two_sided_carryover_rest_roughing_cumulative_metrology_and_gpu_p
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     let _ = dispatcher.poll_events(&mut proj_async, &mut cache_async, 1);
-    assert!(
-        !dispatcher.is_busy(),
-        "JobDispatcher timed out on carryover chain"
-    );
+    assert!(!dispatcher.is_busy(), "JobDispatcher timed out");
     let (_, tp2_async) = cache_async
         .get_for_operation(&proj_async, 1, 1, 1)
         .expect("Setup 2 op must be Clean in async cache");

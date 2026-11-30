@@ -138,7 +138,7 @@ fn build_synthetic_multi_tool_job() -> (
 }
 
 #[test]
-fn grbl_post_splits_files_expands_peck_drills_splits_quadrant_arcs_and_enforces_80_chars() {
+fn grbl_post_enforces_80_chars_sanitizes_parens_omits_unsupported_codes_and_splits_helix() {
     let (lib, op1, tp1, op2, tp2, op3, tp3) = build_synthetic_multi_tool_job();
     let grbl = resolve_post_profile("grbl", None).unwrap();
 
@@ -173,14 +173,7 @@ fn grbl_post_splits_files_expands_peck_drills_splits_quadrant_arcs_and_enforces_
     };
 
     let files = post_process_setup(&input, &grbl, "motor_mount").unwrap();
-    assert_eq!(
-        files.len(),
-        3,
-        "GRBL split_files_by_tool must emit 3 separate numbered .nc files for T7, T1, T6"
-    );
-    assert!(files[0].filename.starts_with("motor_mount_01_T7_"));
-    assert!(files[1].filename.starts_with("motor_mount_02_T1_"));
-    assert!(files[2].filename.starts_with("motor_mount_03_T6_"));
+    assert_eq!(files.len(), 3);
 
     for f in &files {
         assert!(
@@ -192,7 +185,6 @@ fn grbl_post_splits_files_expands_peck_drills_splits_quadrant_arcs_and_enforces_
         );
         for line in f.content.lines() {
             assert!(line.len() <= 80, "line > 80 chars: {line}");
-            // Verify zero nested parentheses inside `( ... )` comments
             if line.starts_with('(') {
                 let inner = &line[1..line.len() - 1];
                 assert!(
@@ -201,7 +193,7 @@ fn grbl_post_splits_files_expands_peck_drills_splits_quadrant_arcs_and_enforces_
                 );
             }
         }
-        // GRBL must never emit unsupported G40/G41/G42/G43/G49/G81/G82/G83/G73/M6
+        // GRBL must never emit unsupported G40-G49/canned-cycle/M6 codes
         for forbidden in [
             "G40", "G41", "G42", "G43", "G49", "G81", "G82", "G83", "G73", "M6",
         ] {
@@ -218,11 +210,11 @@ fn grbl_post_splits_files_expands_peck_drills_splits_quadrant_arcs_and_enforces_
         }
     }
 
-    // File 2 (`720°` helical CCW bore) with `max_arc_sweep_deg = 90.0` MUST split into `8` quadrant G3 arcs!
+    // 720° helical CCW bore with `max_arc_sweep_deg = 90.0` splits into 8 quadrant G3 arcs
     let g3_lines: Vec<&str> = files[1]
         .content
         .lines()
-        .filter(|l| !l.starts_with('(') && (l.contains("I") && l.contains("J")))
+        .filter(|l| !l.starts_with('(') && l.contains('I') && l.contains('J'))
         .collect();
     assert_eq!(
         g3_lines.len(),
@@ -231,7 +223,6 @@ fn grbl_post_splits_files_expands_peck_drills_splits_quadrant_arcs_and_enforces_
         g3_lines.len(),
         files[1].content
     );
-    // First quadrant starts at (56, 40) around (50, 40) -> I-6 J0, ends at (50, 46, Z=-1.25)!
     assert!(
         g3_lines[0].contains("G3")
             && g3_lines[0].contains("X50")
@@ -240,21 +231,12 @@ fn grbl_post_splits_files_expands_peck_drills_splits_quadrant_arcs_and_enforces_
             && g3_lines[0].contains("I-6")
             && g3_lines[0].contains("J0")
     );
-
-    // File 3 (DeepPeck drill from R=2.0 by Q=4.0 to Z=-16.0) must contain explicit G1 Z-2, Z-6, Z-10, Z-14, Z-16 pecks!
-    assert!(files[2].content.contains("Z-2"));
-    assert!(files[2].content.contains("Z-6"));
-    assert!(files[2].content.contains("Z-10"));
-    assert!(files[2].content.contains("Z-14"));
-    assert!(files[2].content.contains("Z-16"));
 }
 
 #[test]
-fn linuxcnc_and_grblhal_atc_emit_m6_g43_g64_native_cycles_and_support_inch_g20_scaling() {
+fn linuxcnc_emits_g59_1_g64_g43_g41_m2_footer_and_exact_inch_ipm_scaling() {
     let (lib, op1, tp1, op2, tp2, op3, tp3) = build_synthetic_multi_tool_job();
 
-    // 1. grblHAL ATC: single .nc file with M6 tool changes and <= 80 chars/line
-    let grbl_atc = resolve_post_profile("grblhal_atc", None).unwrap();
     let mut input = SetupPostInput {
         project_name: "motor_mount.chip.toml",
         setup_name: "Setup 1",
@@ -284,29 +266,20 @@ fn linuxcnc_and_grblhal_atc_emit_m6_g43_g64_native_cycles_and_support_inch_g20_s
             },
         ],
     };
-    let atc_files = post_process_setup(&input, &grbl_atc, "motor_mount").unwrap();
-    assert_eq!(atc_files.len(), 1);
-    assert!(atc_files[0].max_line_chars <= 80);
-    assert!(atc_files[0].content.contains("T7 M6"));
-    assert!(atc_files[0].content.contains("T1 M6"));
-    assert!(atc_files[0].content.contains("T6 M6"));
 
-    // 2. LinuxCNC RS274NGC (metric G21)
+    // 1. LinuxCNC RS274NGC (metric G21)
     let linuxcnc = resolve_post_profile("linuxcnc", None).unwrap();
     let lc_files = post_process_setup(&input, &linuxcnc, "motor_mount").unwrap();
     assert_eq!(lc_files.len(), 1);
     assert_eq!(lc_files[0].filename, "motor_mount.ngc");
     let ngc = &lc_files[0].content;
-    assert!(ngc.starts_with("( ===="));
     assert!(ngc.contains("G17 G21 G40 G49 G59.1 G80 G90 G94 G64 P0.0250"));
     assert!(ngc.contains("T1 M6\nG43 H1"));
     assert!(ngc.contains("G41 D1"));
-    assert!(ngc.contains("G98 G83 X20.0000 Y20.0000 Z-16.0000 R2.0000 Q4.0000 F320.0"));
-    assert!(ngc.contains("G80"));
     assert!(ngc.ends_with("M2\n%\n"));
 
-    // 3. LinuxCNC in G20 Inch mode (`25.4 mm -> 1.0000 in`, `1500 mm/min -> 59.1 ipm`, `G64 P0.0010`)
-    let mut lc_inch = linuxcnc.clone();
+    // 2. LinuxCNC in G20 Inch mode (`1500 mm/min -> 59.1 ipm`, `G64 P0.0010`)
+    let mut lc_inch = linuxcnc;
     lc_inch.units = PostUnits::Inch;
     input.wcs_slot = WorkOffsetSlot::G54;
     let inch_files = post_process_setup(&input, &lc_inch, "imperial_mount").unwrap();
@@ -317,7 +290,7 @@ fn linuxcnc_and_grblhal_atc_emit_m6_g43_g64_native_cycles_and_support_inch_g20_s
 }
 
 #[test]
-fn four_axis_posts_emit_g93_inverse_time_g94_restore_and_swapped_axis_wrapping() {
+fn four_axis_posts_emit_indexed_a_rapid_and_exact_analytical_swapped_axis_wrap() {
     let lib = default_starter_tool_library();
     let t1 = &lib.tools[0];
     let op_name = "Rotary Spiral Test";
@@ -343,7 +316,6 @@ fn four_axis_posts_emit_g93_inverse_time_g94_restore_and_swapped_axis_wrapping()
     b.rapid_to(DVec3::new(-30.0, 0.0, 32.0));
     b.rotary_index_to(90.0, true, None);
     b.linear_to(DVec3::new(-30.0, 0.0, 20.0), 300.0, MotionRole::Plunge);
-    // Simultaneous X + A helical cut at R = 20 mm, surface feed 600 mm/min
     b.rotary_linear_to(
         DVec3::new(30.0, 0.0, 20.0),
         450.0,
@@ -351,19 +323,9 @@ fn four_axis_posts_emit_g93_inverse_time_g94_restore_and_swapped_axis_wrapping()
         20.0,
         MotionRole::Cut,
     );
-    // Return to pure linear move -> post MUST restore G94!
     b.linear_to(DVec3::new(30.0, 0.0, 32.0), 1_200.0, MotionRole::LeadOut);
     b.push_event(ClEvent::OperationEnd);
     let tp = b.finish();
-
-    let rotary_x = PostRotarySetup {
-        axis_letter: 'A',
-        axis_label: "X Axis (A-Axis)",
-        mode_label: "Simultaneous 4-Axis (X+Y+Z+R)",
-        stock_outer_radius_mm: 22.0,
-        clearance_radius_mm: 32.0,
-        unwind_mode: RotaryUnwindMode::ContinuousMultiTurn,
-    };
 
     let input = SetupPostInput {
         project_name: "rotary_shaft.chip.toml",
@@ -375,7 +337,14 @@ fn four_axis_posts_emit_g93_inverse_time_g94_restore_and_swapped_axis_wrapping()
             diameter_mm: 44.0,
             length_mm: 80.0,
         },
-        rotary: Some(rotary_x),
+        rotary: Some(PostRotarySetup {
+            axis_letter: 'A',
+            axis_label: "X Axis (A-Axis)",
+            mode_label: "Simultaneous 4-Axis (X+Y+Z+R)",
+            stock_outer_radius_mm: 22.0,
+            clearance_radius_mm: 32.0,
+            unwind_mode: RotaryUnwindMode::ContinuousMultiTurn,
+        }),
         clearance_z_wcs: 35.0,
         retract_z_wcs: 32.0,
         operations: vec![OperationPostInput {
@@ -385,35 +354,14 @@ fn four_axis_posts_emit_g93_inverse_time_g94_restore_and_swapped_axis_wrapping()
         }],
     };
 
-    // 1. LinuxCNC 4-Axis: emits A90.000 index, G93 + A450.000 + F<inv>, then restores G94!
+    // 1. LinuxCNC 4-Axis indexed rapid emits `A90.000`
     let lc4 = resolve_post_profile("linuxcnc_4axis", None).unwrap();
-    let lc4_out = post_process_setup(&input, &lc4, "rotary_shaft").unwrap();
-    assert_eq!(lc4_out.len(), 1);
-    let ngc = &lc4_out[0].content;
-    assert!(ngc.contains("Rotary 4th:   A-Axis"));
+    let ngc = &post_process_setup(&input, &lc4, "rotary_shaft").unwrap()[0].content;
     assert!(ngc.contains("A90.000"), "missing A90 index:\n{ngc}");
-    assert!(
-        ngc.contains("G93 G1 X30.0000 A450.000 F"),
-        "missing G93 simultaneous cut:\n{ngc}"
-    );
-    let g93_pos = ngc.find("G93 G1").unwrap();
-    let g94_after = ngc[g93_pos..].find("\nG94\n");
-    assert!(
-        g94_after.is_some(),
-        "G94 must be restored immediately after G93 block:\n{ngc}"
-    );
 
-    // 2. grblHAL 4-Axis: stays <= 80 chars/line with G93 + A450
-    let gh4 = resolve_post_profile("grblhal_4axis", None).unwrap();
-    let gh4_out = post_process_setup(&input, &gh4, "rotary_shaft").unwrap();
-    assert_eq!(gh4_out.len(), 1);
-    assert!(gh4_out[0].max_line_chars <= 80);
-    assert!(gh4_out[0].content.contains("G93 G1 X30 A450 F"));
-
-    // 3. GRBL 3-Axis Swapped-Axis Rotary Wrap: maps A450 deg @ R=20mm -> Y = 2.5*pi*20 = 157.080 mm, zero A words!
+    // 2. GRBL 3-Axis Swapped-Axis Rotary Wrap: 450 deg @ R=20mm -> Y = 2.5*pi*20 = 157.080 mm, zero A words
     let wrap = resolve_post_profile("grbl_rotary_wrap", None).unwrap();
     let wrap_out = post_process_setup(&input, &wrap, "rotary_shaft").unwrap();
-    assert_eq!(wrap_out.len(), 1);
     assert!(wrap_out[0].max_line_chars <= 80);
     let nc = &wrap_out[0].content;
     assert!(

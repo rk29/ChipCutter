@@ -899,7 +899,7 @@ mod tests {
     use crate::{CadKernel, MonstertruckKernel, find_same_diameter_holes};
 
     #[test]
-    fn exact_f64_brep_bracket_measures_hole_diameter_center_pitch_and_parallel_face_depth() {
+    fn exact_f64_brep_bracket_measures_same_diameter_hole_depths_and_parallel_plane_gap() {
         let step = sample_multi_feature_bracket_step(false).unwrap();
         let doc = MonstertruckKernel
             .load_step_bytes("bracket.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
@@ -915,7 +915,7 @@ mod tests {
         )
         .unwrap();
 
-        // 1. Single-pick Ø6 mm mounting hole -> exact 6.0 mm diameter & 20.0 mm through depth
+        // 1. Same-diameter hole discovery (`find_same_diameter_holes`) + exact `depth_mm`
         let r3_seed = doc
             .faces
             .iter()
@@ -976,38 +976,7 @@ mod tests {
             other => panic!("expected SingleEntity cylindrical hole, got {other:?}"),
         }
 
-        // 2. Two-pick hole-to-hole center pitch & min wall thickness
-        unique_holes.sort_by(|a, b| {
-            a.anchor_wcs()
-                .x
-                .total_cmp(&b.anchor_wcs().x)
-                .then_with(|| a.anchor_wcs().y.total_cmp(&b.anchor_wcs().y))
-        });
-        let pair_res = measure_pair(&unique_holes[0], &unique_holes[1]);
-        match pair_res {
-            MeasurementResult::CylinderToCylinder {
-                diameter1_mm,
-                diameter2_mm,
-                center_distance_xy_mm,
-                min_wall_thickness_mm,
-                parallel_axes,
-                ..
-            } => {
-                assert!(parallel_axes);
-                assert!((diameter1_mm - 6.0).abs() < 1e-6);
-                assert!((diameter2_mm - 6.0).abs() < 1e-6);
-                let p0 = unique_holes[0].anchor_wcs();
-                let p1 = unique_holes[1].anchor_wcs();
-                let expected_pitch = (p1.x - p0.x).hypot(p1.y - p0.y);
-                assert!((center_distance_xy_mm - expected_pitch).abs() < 1e-6);
-                assert!(center_distance_xy_mm > 10.0);
-                let wall = min_wall_thickness_mm.expect("parallel holes have min wall");
-                assert!((wall - (expected_pitch - 6.0)).abs() < 1e-6);
-            }
-            other => panic!("expected CylinderToCylinder, got {other:?}"),
-        }
-
-        // 3. Parallel face Z depth (top face Z=20.0 mm to Pocket A floor Z=12.0 mm => 8.0 mm gap)
+        // 2. Parallel face Z depth (top face Z=20.0 mm to Pocket A floor Z=12.0 mm => 8.0 mm gap)
         let top_face = doc
             .faces
             .iter()

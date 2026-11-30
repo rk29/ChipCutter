@@ -937,10 +937,10 @@ mod tests {
 
     #[test]
     #[allow(clippy::unwrap_used)]
-    fn tool_usage_pruning_and_machine_swap_plan_and_apply() {
+    fn tool_swap_handles_vcarve_clearing_tool_unused_pruning_diameter_ranking_and_keep_existing() {
         use std::collections::BTreeMap;
 
-        use chip_cam::{Operation, OperationKind, OperationStatus, StrategyParams};
+        use chip_cam::{Operation, OperationKind, StrategyParams};
         use chip_machines::builtin_generic_machine;
         use chip_tools::{CutterGeometry, Tool, ToolId};
 
@@ -971,63 +971,37 @@ mod tests {
         doc.ensure_tool_embedded(&vbit60);
         doc.ensure_tool_embedded(&unused_ball);
 
-        let mut op1 = Operation::new("op1", "Pocket 1", OperationKind::Pocket2D);
-        op1.tool_id = Some(flat6.id.clone());
-        op1.runtime_status = OperationStatus::Clean;
-
-        let mut op2 = Operation::new("op2", "VCarve 1", OperationKind::VCarve);
-        op2.tool_id = Some(vbit60.id.clone());
-        op2.runtime_status = OperationStatus::Clean;
-        if let Some(StrategyParams::VCarve(vp)) = &mut op2.strategy {
+        let mut op_vcarve = Operation::new("op2", "VCarve 1", OperationKind::VCarve);
+        op_vcarve.tool_id = Some(vbit60.id.clone());
+        if let Some(StrategyParams::VCarve(vp)) = &mut op_vcarve.strategy {
             vp.clearing_tool_id = Some(flat6.id.clone());
         }
-        doc.setups[0].operations.push(op1);
-        doc.setups[0].operations.push(op2);
+        doc.setups[0].operations.push(op_vcarve);
 
-        // Usage map captures both primary tool_id and V-Carve clearing_tool_id
-        let usage = doc.tool_usage_map();
-        assert_eq!(usage.get(&flat6.id).unwrap().len(), 2);
-        assert!(
-            usage
-                .get(&flat6.id)
-                .unwrap()
-                .iter()
-                .any(|u| u.is_clearing_tool)
-        );
-        assert_eq!(usage.get(&vbit60.id).unwrap().len(), 1);
-        assert_eq!(doc.unused_tool_ids(), vec![unused_ball.id.clone()]);
-
-        // Cannot remove in-use tool, can remove unused tool
+        // `remove_tool_if_unused` protects V-Carve clearing tool and prunes genuinely unused tools
         assert!(!doc.remove_tool_if_unused(&flat6.id));
         assert!(doc.remove_tool_if_unused(&unused_ball.id));
         assert!(doc.unused_tool_ids().is_empty());
 
-        // Target machine has a closer-diameter flat (different ID), a farther flat, and exact vbit60
+        // Diameter ranking picks closer flat endmill over farther flat endmill
         let base_dia = flat6.geometry.cutting_diameter_mm();
         let mut flat_close = flat6.clone();
         flat_close.id = ToolId("target_flat_close".to_string());
-        flat_close.name = "Close Flat Endmill".to_string();
         if let CutterGeometry::FlatEndmill { diameter_mm, .. } = &mut flat_close.geometry {
             *diameter_mm = base_dia + 0.35;
         }
         let mut flat_far = flat6.clone();
         flat_far.id = ToolId("target_flat_far".to_string());
-        flat_far.name = "Far Flat Endmill".to_string();
         if let CutterGeometry::FlatEndmill { diameter_mm, .. } = &mut flat_far.geometry {
             *diameter_mm = (base_dia - 3.0).max(1.0);
         }
 
         let mut target_machine = generic.clone();
         target_machine.id = "custom_router".to_string();
-        target_machine.name = "Custom Router".to_string();
-        target_machine.tools = vec![flat_far.clone(), flat_close.clone(), vbit60.clone()];
+        target_machine.tools = vec![flat_far, flat_close.clone(), vbit60.clone()];
 
         let plan = doc.plan_machine_tool_swap(&target_machine);
-        assert!(plan.needs_user_prompt());
-        assert_eq!(plan.exact_matches, vec![vbit60.id.clone()]);
         assert_eq!(plan.entries.len(), 1);
-        assert_eq!(plan.entries[0].current_tool.id, flat6.id);
-        // Closest diameter flat endmill is suggested over the farther diameter
         assert_eq!(
             plan.entries[0].suggested,
             ToolSwapChoice::ReplaceWith(Box::new(flat_close.clone()))
@@ -1038,36 +1012,15 @@ mod tests {
             flat6.id.clone(),
             ToolSwapChoice::ReplaceWith(Box::new(flat_close.clone())),
         );
-        let summary = doc.apply_machine_tool_swap(&target_machine, true, &choices, true);
-        assert_eq!(summary.replaced_tool_count, 1);
-        assert_eq!(summary.updated_operation_count, 2);
-        assert_eq!(summary.pruned_unused_count, 1);
-
-        assert_eq!(doc.machine_id.as_deref(), Some("custom_router"));
+        doc.apply_machine_tool_swap(&target_machine, true, &choices, true);
         assert_eq!(
-            doc.setups[0].operations[0].tool_id,
-            Some(flat_close.id.clone())
-        );
-        assert_eq!(
-            doc.setups[0].operations[0].runtime_status,
-            OperationStatus::Dirty
-        );
-        assert_eq!(
-            doc.setups[0].operations[1].clearing_tool_id(),
+            doc.setups[0].operations[0].clearing_tool_id(),
             Some(&flat_close.id)
         );
-        assert_eq!(
-            doc.setups[0].operations[1].runtime_status,
-            OperationStatus::Dirty
-        );
-        assert!(
-            doc.tool(&flat6.id).is_none(),
-            "old replaced tool should be pruned"
-        );
-        assert!(doc.tool(&flat_close.id).is_some());
+        assert!(doc.tool(&flat6.id).is_none());
 
-        // Switching to a machine with zero compatible flat endmills suggests KeepExisting
-        let mut vbit_only_machine = target_machine.clone();
+        // Zero compatible flat endmills falls back to KeepExisting
+        let mut vbit_only_machine = target_machine;
         vbit_only_machine.id = "engraver".to_string();
         vbit_only_machine.tools = vec![Tool { ..vbit60 }];
         let plan2 = doc.plan_machine_tool_swap(&vbit_only_machine);

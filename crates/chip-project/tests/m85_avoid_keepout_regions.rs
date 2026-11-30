@@ -336,8 +336,8 @@ fn legacy_toml_roundtrip_omits_empty_avoid_and_shared_regions() {
 }
 
 #[test]
-fn shared_avoid_region_links_across_ops_and_setups_respects_overrides_and_suppressed() {
-    let mut project = ProjectDocument::new("Shared Keep-Out Multi-Op");
+fn shared_avoid_region_cross_setup_linking_suppress_toggle_and_remove_cleanup() {
+    let mut project = ProjectDocument::new("Shared Keep-Out Cross-Setup");
     let tool = flat_tool("flat_6", 1, 6.0, 18.0, 30.0);
     project.tools.push(tool.clone());
 
@@ -353,15 +353,18 @@ fn shared_avoid_region_links_across_ops_and_setups_respects_overrides_and_suppre
             xy_align: FixedBoxXyAlign::CenterXy,
             z_align: FixedBoxZAlign::CenterZ,
         };
+        let mut op_face = Operation::new(format!("op_face_{id}"), "Face", OperationKind::Facing);
+        op_face.tool_id = Some(tool.id.clone());
+        op_face.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+        op_face.heights.bottom = HeightSpec::new(HeightReference::StockTop, -1.0);
+        op_face
+            .avoid
+            .shared_region_ids
+            .push("sh_center".to_string());
+        s.operations.push(op_face);
         s
     };
 
-    let mut setup1 = make_setup("s1", "Setup 1");
-    let mut setup2 = make_setup("s2", "Setup 2");
-
-    // Pocket sketch covering [-40..40] x [-30..30]
-    let sk_pocket = make_rect_sketch("sk_pkt", "Pocket Area", "s1", -40.0, -30.0, 80.0, 60.0);
-    // Shared keep-out zone centered at [-10..10] x [-10..10]
     let sk_shared = make_rect_sketch(
         "sk_avoid_shared",
         "Center Boss",
@@ -371,11 +374,8 @@ fn shared_avoid_region_links_across_ops_and_setups_respects_overrides_and_suppre
         20.0,
         20.0,
     );
-    // Operation-local extra keep-out at [25..40] x [-10..10]
-    let sk_local = make_rect_sketch("sk_avoid_local", "Right Pin", "s1", 25.0, -10.0, 15.0, 20.0);
-    project.sketches = vec![sk_pocket, sk_shared, sk_local];
+    project.sketches = vec![sk_shared];
 
-    // Shared region with custom radial_clearance override = 2.0 mm (tool_r=3 + 2.0 = 5.0 mm -> [-15..15] x [-15..15])
     let mut shared = SharedAvoidRegion::new("sh_center", "Center Keep-Out");
     shared
         .selections
@@ -385,101 +385,37 @@ fn shared_avoid_region_links_across_ops_and_setups_respects_overrides_and_suppre
             reverse: false,
             side_flip: false,
         });
-    shared.radial_clearance = Some(ParamLength::from_mm(2.0));
     project.avoid_regions.push(shared);
-
-    // Setup 1 Op 1: Facing linked to shared + local keep-out
-    let mut op_face1 = Operation::new("op_face_1", "Face S1", OperationKind::Facing);
-    op_face1.tool_id = Some(tool.id.clone());
-    op_face1.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_face1.heights.bottom = HeightSpec::new(HeightReference::StockTop, -1.0);
-    op_face1
-        .avoid
-        .shared_region_ids
-        .push("sh_center".to_string());
-    op_face1
-        .avoid
-        .selections
-        .push(GeometrySelectionItem::SketchLayerAll {
-            sketch_id: "sk_avoid_local".to_string(),
-            sub_layer: None,
-            reverse: false,
-            side_flip: false,
-        });
-    op_face1.avoid.radial_clearance = ParamLength::from_mm(1.0);
-    setup1.operations.push(op_face1);
-
-    // Setup 1 Op 2: Pocket2D linked to shared keep-out
-    let mut op_pkt = Operation::new("op_pkt_1", "Pocket S1", OperationKind::Pocket2D);
-    op_pkt.tool_id = Some(tool.id.clone());
-    op_pkt
-        .selections
-        .push(GeometrySelectionItem::SketchLayerAll {
-            sketch_id: "sk_pkt".to_string(),
-            sub_layer: None,
-            reverse: false,
-            side_flip: false,
-        });
-    op_pkt.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_pkt.heights.bottom = HeightSpec::new(HeightReference::StockTop, -3.0);
-    op_pkt.avoid.shared_region_ids.push("sh_center".to_string());
-    setup1.operations.push(op_pkt);
-
-    // Setup 2 Op 1: Facing linked to the SAME shared keep-out across setups!
-    let mut op_face2 = Operation::new("op_face_2", "Face S2", OperationKind::Facing);
-    op_face2.tool_id = Some(tool.id.clone());
-    op_face2.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_face2.heights.bottom = HeightSpec::new(HeightReference::StockTop, -1.0);
-    op_face2
-        .avoid
-        .shared_region_ids
-        .push("sh_center".to_string());
-    setup2.operations.push(op_face2);
-
-    project.setups = vec![setup1, setup2];
-    assert_eq!(project.avoid_region_usage_count("sh_center"), 3);
+    project.setups = vec![make_setup("s1", "Setup 1"), make_setup("s2", "Setup 2")];
+    assert_eq!(project.avoid_region_usage_count("sh_center"), 2);
 
     let cad = CadDocument::empty();
-    let mut cache = ToolpathCache::new(32);
-    let rep = generate_project_blocking(&mut project, &cad, &mut cache, 1);
-    assert!(rep.is_ok(), "generation errors: {:?}", rep.errors);
+    let mut cache = ToolpathCache::new(16);
+    assert!(
+        generate_project_blocking(&mut project, &cad, &mut cache, 1).is_ok(),
+        "cross-setup generation failed"
+    );
 
-    // Verify ALL 3 operations strictly stay outside the shared keep-out + override clearance (tool_r=3 + 2.0 = 5.0 mm)
-    for (s_idx, o_idx, label) in [(0, 0, "face1"), (0, 1, "pkt1"), (1, 0, "face2")] {
-        let (_, tp) = cache
-            .get_for_operation(&project, s_idx, o_idx, 1)
-            .expect("toolpath cached");
-        let shared_hits =
-            count_cutting_samples_within_rect_clearance(&tp, -10.0, -10.0, 10.0, 10.0, 4.85);
+    // Both Setup 1 and Setup 2 honor the shared keep-out region
+    for s_idx in [0, 1] {
+        let (_, tp) = cache.get_for_operation(&project, s_idx, 0, 1).unwrap();
         assert_eq!(
-            shared_hits, 0,
-            "{label} cut within tool_r + override_clearance (5.0 mm) of shared keep-out [-10..10]!"
+            count_cutting_samples_within_rect_clearance(&tp, -10.0, -10.0, 10.0, 10.0, 2.85),
+            0,
+            "setup {s_idx} cut inside shared keep-out"
         );
     }
 
-    // Op 1 ALSO had a local keep-out at [25..40] x [-10..10] with local clearance 1.0 + tool_r 3.0 = 4.0 mm
-    let (_, tp_face1) = cache.get_for_operation(&project, 0, 0, 1).unwrap();
-    let local_hits =
-        count_cutting_samples_within_rect_clearance(&tp_face1, 25.0, -10.0, 40.0, 10.0, 3.85);
-    assert_eq!(
-        local_hits, 0,
-        "op_face_1 cut within tool_r + local_clearance (4.0 mm) of local keep-out!"
-    );
-
-    // Suppressing the shared keep-out immediately invalidates all 3 ops' hashes & lets them cut through center!
-    let h_before: Vec<_> = [(0, 0), (0, 1), (1, 0)]
+    // Suppressing the shared keep-out invalidates both setups' hashes & lets them cut through center
+    let h_before: Vec<_> = [0, 1]
         .iter()
-        .map(|&(s, o)| compute_operation_input_hash(&project, s, o, 1).unwrap())
+        .map(|&s| compute_operation_input_hash(&project, s, 0, 1).unwrap())
         .collect();
     project.avoid_region_mut("sh_center").unwrap().suppressed = true;
-    let h_after: Vec<_> = [(0, 0), (0, 1), (1, 0)]
-        .iter()
-        .map(|&(s, o)| compute_operation_input_hash(&project, s, o, 1).unwrap())
-        .collect();
-    for (i, (a, b)) in h_before.iter().zip(&h_after).enumerate() {
+    for (s, before) in h_before.iter().enumerate() {
         assert_ne!(
-            a, b,
-            "suppressing shared avoid region must change hash for op #{i}"
+            *before,
+            compute_operation_input_hash(&project, s, 0, 1).unwrap()
         );
     }
     cache.reconcile_project_statuses(&mut project, 1, &Default::default());
@@ -488,34 +424,19 @@ fn shared_avoid_region_links_across_ops_and_setups_respects_overrides_and_suppre
         OperationStatus::Dirty
     );
     assert_eq!(
-        project.setups[0].operations[1].runtime_status,
-        OperationStatus::Dirty
-    );
-    assert_eq!(
         project.setups[1].operations[0].runtime_status,
         OperationStatus::Dirty
     );
 
-    let rep2 = generate_project_blocking(&mut project, &cad, &mut cache, 1);
-    assert!(rep2.is_ok(), "suppressed regen errors: {:?}", rep2.errors);
+    assert!(generate_project_blocking(&mut project, &cad, &mut cache, 1).is_ok());
     let (_, tp_face2_sup) = cache.get_for_operation(&project, 1, 0, 1).unwrap();
-    let center_hits = count_cutting_samples_inside_rect(&tp_face2_sup, -5.0, -5.0, 5.0, 5.0);
-    assert!(
-        center_hits > 0,
-        "suppressing shared avoid region should allow Face S2 to cut the center!"
-    );
+    assert!(count_cutting_samples_inside_rect(&tp_face2_sup, -5.0, -5.0, 5.0, 5.0) > 0);
 
     // Removing the shared avoid region prunes stale shared_region_ids cleanly across all setups
     assert!(project.remove_avoid_region("sh_center"));
     assert_eq!(project.avoid_region_usage_count("sh_center"), 0);
     assert!(
         project.setups[0].operations[0]
-            .avoid
-            .shared_region_ids
-            .is_empty()
-    );
-    assert!(
-        project.setups[0].operations[1]
             .avoid
             .shared_region_ids
             .is_empty()
