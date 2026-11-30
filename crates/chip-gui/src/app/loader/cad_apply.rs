@@ -15,7 +15,7 @@ use crate::{
 use super::{LoadPurpose, LoadedPayload};
 
 impl ChipCutterApp {
-    pub(super) fn apply_loaded_cad_payload(&mut self, payload: LoadedPayload, elapsed_ms: u128) {
+    pub(crate) fn apply_loaded_cad_payload(&mut self, payload: LoadedPayload, elapsed_ms: u128) {
         let LoadedPayload {
             doc,
             picker,
@@ -382,5 +382,6 @@ impl ChipCutterApp {
         self.gcode_panel.invalidate_preview();
         self.overlay_prefs.auto_sim_after_gen = false;
         self.session.last_reload_banner = Some((summary, has_warn));
+        self.session.last_reload_report = Some(report);
     }
 }

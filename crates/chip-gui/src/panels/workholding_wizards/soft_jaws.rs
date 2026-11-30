@@ -704,4 +704,54 @@ impl SoftJawWizardModalState {
         );
         self.dirty_preview = false;
     }
+
+    /// Dialog-free headless execution of the Auto Soft-Jaw Wizard: builds the [`SoftJawPlan`],
+    /// applies any generated CNC machining setup to `project` with atomic Undo, and returns the
+    /// full plan (including optional watertight STL bytes).
+    pub(crate) fn run_headless(
+        &mut self,
+        project: &mut ProjectDocument,
+        cad_doc: &CadDocument,
+        setup_idx: usize,
+        mut cfg: SoftJawConfig,
+        history: &mut UndoHistory,
+    ) -> Result<SoftJawPlan, String> {
+        if setup_idx >= project.setups.len() {
+            return Err(format!("invalid setup index {setup_idx}"));
+        }
+        let auto_tool_id = pick_flat_endmill_id(&project.tools);
+        if cfg.roughing_tool_id.is_none() {
+            cfg.roughing_tool_id = auto_tool_id.clone();
+        }
+        if cfg.finishing_tool_id.is_none() {
+            cfg.finishing_tool_id = auto_tool_id;
+        }
+        if cfg.setup_id.is_none() {
+            cfg.setup_id = Some(next_unique_setup_id_with_base(project, "setup_soft_jaws"));
+        }
+
+        self.setup_idx = setup_idx;
+        self.config = cfg.clone();
+        self.dirty_preview = false;
+
+        let plan = build_soft_jaw_plan(
+            cad_doc,
+            &project.setups[setup_idx],
+            &project.sketches,
+            project.display_units,
+            &cfg,
+        )
+        .map_err(|e| {
+            let msg = e.to_string();
+            self.cached_preview = Some(Err(msg.clone()));
+            msg
+        })?;
+
+        self.cached_preview = Some(Ok(plan.clone()));
+        if plan.machining_setup.is_some() {
+            history.record_before_edit("Apply Auto Soft-Jaw Wizard", None, project);
+            let _ = apply_soft_jaw_plan(project, plan.clone());
+        }
+        Ok(plan)
+    }
 }

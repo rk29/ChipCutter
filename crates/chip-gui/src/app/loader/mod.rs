@@ -57,6 +57,7 @@ impl ChipCutterApp {
     pub(crate) fn begin_model_load_generation(&mut self) -> u64 {
         self.workers.load_generation = self.workers.load_generation.wrapping_add(1);
         self.workers.loading_in_flight = true;
+        self.workers.last_load_error = None;
         self.workers.load_generation
     }
 
@@ -89,6 +90,8 @@ impl ChipCutterApp {
         self.session.allow_close_without_prompt = false;
         self.session.external_step_modified = false;
         self.session.last_reload_banner = None;
+        self.session.last_reload_report = None;
+        self.workers.last_load_error = None;
         self.assets.model = None;
         self.assets.fixture_models.clear();
         self.assets.fixture_models_revision = self.assets.fixture_models_revision.wrapping_add(1);
@@ -516,9 +519,11 @@ impl ChipCutterApp {
                     elapsed_ms,
                     ..
                 } => {
+                    self.workers.last_load_error = None;
                     self.apply_loaded_cad_payload(*payload, elapsed_ms);
                 }
                 LoadJobResult::Failed { error, .. } => {
+                    self.workers.last_load_error = Some(error.clone());
                     self.logs.push(format!("ERROR loading 3D model: {error}"));
                 }
             }

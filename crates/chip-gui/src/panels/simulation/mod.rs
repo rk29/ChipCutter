@@ -183,6 +183,7 @@ pub struct SimulationPanelState {
     active_signature: u64,
     pub active_result: Option<Arc<SetupSimulationResult>>,
     pub multi_setup_summary: Option<MultiSetupSimSummary>,
+    pub(crate) last_error: Option<String>,
 
     remesh_worker: StockRemeshWorker,
     next_remesh_request_id: u64,
@@ -279,6 +280,7 @@ impl Default for SimulationPanelState {
             active_signature: 0,
             active_result: None,
             multi_setup_summary: None,
+            last_error: None,
             remesh_worker: StockRemeshWorker::new(),
             next_remesh_request_id: 1,
             min_accept_remesh_request_id: 1,
@@ -385,6 +387,7 @@ impl SimulationPanelState {
         self.active_run_id = self.next_run_id;
         self.active_setup_idx = setup_idx;
         self.active_result = Some(result);
+        self.last_error = None;
         self.show_machined_stock = true;
         self.clear_stock_display_cache();
     }
@@ -440,6 +443,7 @@ impl SimulationPanelState {
         self.active_signature = 0;
         self.active_result = None;
         self.multi_setup_summary = None;
+        self.last_error = None;
         self.clear_stock_display_cache();
         self.cached_tool_key = None;
         self.cached_tool_mesh = None;
@@ -569,6 +573,19 @@ impl SimulationPanelState {
         } else {
             SimStockColorMode::Metallic
         }
+    }
+
+    /// Extracts the preview stock mesh from the active [`SetupSimulationResult`] using this
+    /// panel's active color mode and the requested `smooth_skinning` setting.
+    pub fn extract_preview_mesh(&self, smooth_skinning: bool) -> Result<SimStockMesh, String> {
+        let Some(res) = self.active_result.as_ref() else {
+            return Err("No active simulation result available for mesh extraction.".to_string());
+        };
+        let color_mode = self.active_stock_color_mode();
+        Ok(res.extract_stock_mesh_with_options(
+            &res.final_stock,
+            chip_sim::SimMeshOptions::new(color_mode, smooth_skinning),
+        ))
     }
 
     /// Serializes the active single-setup simulation or completed multi-setup batch summary

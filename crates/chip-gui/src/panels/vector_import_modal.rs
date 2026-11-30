@@ -4,8 +4,9 @@ use chip_fixtures::{sample_badge_logo_svg, sample_router_panel_dxf};
 use chip_math::{DisplayUnit, MM_PER_INCH, ParamLength};
 use chip_project::{ProjectDocument, UndoHistory, portable_model_path};
 use chip_sketch::{
-    DxfImportOptions, SketchAnchor, SketchDiagnosticKind, SketchLayer, SketchPlaneRef,
-    SvgImportOptions, VectorAssetFormat, VectorImportUnits, import_dxf_bytes, import_svg_bytes,
+    DxfImportOptions, DxfImportReport, SketchAnchor, SketchDiagnosticKind, SketchLayer,
+    SketchPlaneRef, SvgImportOptions, SvgImportReport, VectorAssetFormat, VectorImportUnits,
+    import_dxf_bytes, import_svg_bytes,
 };
 use chip_tools::ToolLibrary;
 
@@ -660,6 +661,105 @@ impl VectorImportModalState {
         }
         self.open = keep_open;
         committed
+    }
+
+    /// Dialog-free headless DXF import routing through [`VectorImportModalState`] and appending
+    /// the resulting [`SketchLayer`] onto `project.sketches` with atomic Undo.
+    pub(crate) fn import_dxf_headless(
+        &mut self,
+        bytes: &[u8],
+        opts: DxfImportOptions,
+        project: &mut ProjectDocument,
+        history: &mut UndoHistory,
+        logs: &mut Vec<String>,
+    ) -> Result<DxfImportReport, String> {
+        let mut rep = import_dxf_bytes(bytes, &opts).map_err(|e| {
+            let msg = e.to_string();
+            self.preview_error = Some(msg.clone());
+            self.preview_sketch = None;
+            msg
+        })?;
+        self.format = VectorAssetFormat::Dxf;
+        self.source_path = opts.source_path.as_ref().map(PathBuf::from);
+        self.source_label = opts
+            .source_path
+            .clone()
+            .unwrap_or_else(|| format!("{} (headless DXF)", opts.sketch_name));
+        self.raw_bytes = bytes.to_vec();
+        self.sketch_name = rep.sketch.name.clone();
+        self.join_tolerance_mm = opts.join_tolerance_mm;
+        self.arc_fit_tolerance_mm = opts.arc_fit_tolerance_mm;
+        self.available_layers = rep.available_layers.clone();
+        self.enabled_layers = rep.available_layers.iter().cloned().collect();
+        self.preview_scale_info = rep.detected_dxf_units.clone();
+        self.preview_error = None;
+        self.dirty_preview = false;
+
+        self.commit_sketch_headless(&mut rep.sketch, project, history, logs);
+        self.preview_sketch = Some(rep.sketch.clone());
+        Ok(rep)
+    }
+
+    /// Dialog-free headless SVG import routing through [`VectorImportModalState`] and appending
+    /// the resulting [`SketchLayer`] onto `project.sketches` with atomic Undo.
+    pub(crate) fn import_svg_headless(
+        &mut self,
+        bytes: &[u8],
+        opts: SvgImportOptions,
+        project: &mut ProjectDocument,
+        history: &mut UndoHistory,
+        logs: &mut Vec<String>,
+    ) -> Result<SvgImportReport, String> {
+        let mut rep = import_svg_bytes(bytes, &opts).map_err(|e| {
+            let msg = e.to_string();
+            self.preview_error = Some(msg.clone());
+            self.preview_sketch = None;
+            msg
+        })?;
+        self.format = VectorAssetFormat::Svg;
+        self.source_path = opts.source_path.as_ref().map(PathBuf::from);
+        self.source_label = opts
+            .source_path
+            .clone()
+            .unwrap_or_else(|| format!("{} (headless SVG)", opts.sketch_name));
+        self.raw_bytes = bytes.to_vec();
+        self.sketch_name = rep.sketch.name.clone();
+        self.svg_dpi = opts.svg_dpi;
+        self.join_tolerance_mm = opts.join_tolerance_mm;
+        self.arc_fit_tolerance_mm = opts.arc_fit_tolerance_mm;
+        self.available_layers.clear();
+        self.enabled_layers.clear();
+        self.preview_scale_info = rep.scale_description.clone();
+        self.preview_error = None;
+        self.dirty_preview = false;
+
+        self.commit_sketch_headless(&mut rep.sketch, project, history, logs);
+        self.preview_sketch = Some(rep.sketch.clone());
+        Ok(rep)
+    }
+
+    fn commit_sketch_headless(
+        &self,
+        sketch: &mut SketchLayer,
+        project: &mut ProjectDocument,
+        history: &mut UndoHistory,
+        logs: &mut Vec<String>,
+    ) {
+        history.record_before_edit("Import 2D Sketch Layer", None, project);
+        if sketch.id.trim().is_empty() || project.sketches.iter().any(|s| s.id == sketch.id) {
+            let mut n = project.sketches.len() + 1;
+            let unique_id = loop {
+                let cand = format!("sketch_{n}");
+                if !project.sketches.iter().any(|s| s.id == cand) {
+                    break cand;
+                }
+                n += 1;
+            };
+            sketch.id = unique_id;
+        }
+        let sk_name = sketch.name.clone();
+        project.sketches.push(sketch.clone());
+        logs.push(format!("Imported 2D Sketch Layer '{sk_name}'."));
     }
 }
 

@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod headless_api;
 pub mod loader;
 pub mod menus;
 pub mod modals;
@@ -128,6 +129,7 @@ pub(crate) struct WorkspaceSession {
     pub last_disk_check: Instant,
     pub external_step_modified: bool,
     pub last_reload_banner: Option<(String, bool)>,
+    pub last_reload_report: Option<chip_project::CadReloadReport>,
     pub prefs: UserPreferences,
     pub last_saved_prefs: UserPreferences,
 }
@@ -199,6 +201,7 @@ pub(crate) struct BackgroundWorkers {
     pub dispatcher: JobDispatcher,
     pub loading_in_flight: bool,
     pub load_generation: u64,
+    pub last_load_error: Option<String>,
     pub job_tx: Sender<LoadJobResult>,
     pub job_rx: Receiver<LoadJobResult>,
     pub cached_frame_geo: Option<Arc<CachedFrameGeo>>,
@@ -393,6 +396,7 @@ impl ChipCutterApp {
                 last_disk_check: Instant::now(),
                 external_step_modified: false,
                 last_reload_banner: None,
+                last_reload_report: None,
                 last_saved_prefs: prefs.clone(),
                 prefs,
             },
@@ -402,6 +406,7 @@ impl ChipCutterApp {
                 dispatcher,
                 loading_in_flight: false,
                 load_generation: 0,
+                last_load_error: None,
                 job_tx,
                 job_rx,
                 cached_frame_geo: None,
@@ -554,6 +559,7 @@ impl ChipCutterApp {
                 last_disk_check: Instant::now(),
                 external_step_modified: false,
                 last_reload_banner: None,
+                last_reload_report: None,
                 last_saved_prefs: prefs.clone(),
                 prefs,
             },
@@ -563,6 +569,7 @@ impl ChipCutterApp {
                 dispatcher,
                 loading_in_flight: false,
                 load_generation: 0,
+                last_load_error: None,
                 job_tx,
                 job_rx,
                 cached_frame_geo: None,
@@ -925,7 +932,11 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn sync_and_save_prefs_if_changed(&mut self, pointer_down: bool) {
-        if self.self_test.is_some() || pointer_down || cfg!(test) {
+        if self.self_test.is_some()
+            || self.session.suppress_prefs_save
+            || pointer_down
+            || cfg!(test)
+        {
             return;
         }
         self.session.prefs.theme = self.theme;

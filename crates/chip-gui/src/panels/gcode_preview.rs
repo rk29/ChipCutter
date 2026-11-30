@@ -5,13 +5,16 @@ use std::{
 };
 
 use chip_cad::CadDocument;
+use chip_cam::{ResolvedStockGeometry, StockAxis, describe_wcs_origin};
 use chip_post::{
-    PostOutputFile, PostProfile, PostProfileSource, load_available_post_profiles,
+    OperationPostInput, PostError, PostOutputFile, PostProfile, PostProfileSource, PostRotarySetup,
+    PostStockSummary, SetupPostInput, load_available_post_profiles, post_process_setup,
     validate_safe_output_filename,
 };
 pub use chip_project::{BatchExportSummary, BatchSetupExportItem, export_all_setups_to_dir};
 use chip_project::{
-    ProjectDocument, SetupPostRequest, ToolpathCache, UndoHistory, post_process_project_setup,
+    ProjectDocument, SetupPostRequest, ToolpathCache, UndoHistory, collect_ready_setup_operations,
+    post_process_project_setup,
 };
 use chip_sim::{SimDiagnostic, SimSeverity};
 
@@ -203,6 +206,151 @@ impl GCodePreviewPanelState {
             }
             Err(e) => {
                 self.last_error = Some(e);
+            }
+        }
+    }
+
+    /// Dialog-free headless G-code post-processing for `setup_idx`, returning typed
+    /// [`PostError`] diagnostics while synchronizing this panel's cached preview files.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn post_setup_headless(
+        &mut self,
+        project: &ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        cad_revision: u64,
+        cache: &ToolpathCache,
+        project_file_path: Option<&Path>,
+        profile_override: Option<&PostProfile>,
+        file_stem: &str,
+    ) -> Result<Vec<PostOutputFile>, PostError> {
+        let setup = project
+            .setups
+            .get(setup_idx)
+            .ok_or_else(|| PostError::NoOperations {
+                setup_name: format!("setup #{setup_idx}"),
+            })?;
+
+        let owned_profile: PostProfile;
+        let post_profile: &PostProfile = if let Some(prof) = profile_override {
+            prof
+        } else {
+            let proj_dir = project_file_path.and_then(Path::parent);
+            self.ensure_profiles_loaded(proj_dir);
+            owned_profile = self
+                .available_profiles
+                .iter()
+                .find(|p| p.id.eq_ignore_ascii_case(&setup.post_profile))
+                .cloned()
+                .ok_or_else(|| PostError::UnknownProfile {
+                    id_or_path: setup.post_profile.clone(),
+                })?;
+            &owned_profile
+        };
+
+        let resolved = setup
+            .resolve_with_sketches(cad_doc, &project.sketches, project.display_units)
+            .map_err(|e| PostError::Parse {
+                source_name: setup.name.clone(),
+                message: format!("Setup WCS error: {e}"),
+            })?;
+
+        let ready = collect_ready_setup_operations(project, setup_idx, cache, cad_revision);
+        if ready.is_empty() {
+            let err = PostError::NoOperations {
+                setup_name: setup.name.clone(),
+            };
+            self.last_error = Some(err.to_string());
+            self.cached_files.clear();
+            self.cached_lines_per_file.clear();
+            return Err(err);
+        }
+
+        let post_ops: Vec<OperationPostInput<'_>> = ready
+            .iter()
+            .map(|item| OperationPostInput {
+                op_name: &item.op.name,
+                tool: item.tool,
+                toolpath: item.toolpath.as_ref(),
+            })
+            .collect();
+
+        let post_stock = match resolved.stock {
+            ResolvedStockGeometry::Box { aabb_wcs } => PostStockSummary::Box {
+                size_mm: aabb_wcs.size(),
+            },
+            ResolvedStockGeometry::Cylinder {
+                axis,
+                radius_mm,
+                min_axial_mm,
+                max_axial_mm,
+                ..
+            } => PostStockSummary::Cylinder {
+                axis_label: match axis {
+                    StockAxis::X => 'X',
+                    StockAxis::Y => 'Y',
+                    StockAxis::Z => 'Z',
+                },
+                diameter_mm: 2.0 * radius_mm,
+                length_mm: (max_axial_mm - min_axial_mm).abs(),
+            },
+        };
+        let post_rotary = resolved.rotary.map(|rot| PostRotarySetup {
+            axis_letter: rot.axis_letter,
+            axis_label: rot.axis.label(),
+            mode_label: rot.mode.label(),
+            stock_outer_radius_mm: rot.stock_outer_radius_mm,
+            clearance_radius_mm: rot.clearance_radius_mm,
+            unwind_mode: rot.unwind_mode,
+        });
+
+        let proj_label = project_file_path
+            .and_then(|p| p.file_name())
+            .and_then(|s| s.to_str())
+            .unwrap_or(&project.project_name);
+
+        let post_input = SetupPostInput {
+            project_name: proj_label,
+            setup_name: &setup.name,
+            wcs_slot: setup.wcs_slot,
+            wcs_origin_description: describe_wcs_origin(&setup.wcs),
+            stock: post_stock,
+            rotary: post_rotary,
+            clearance_z_wcs: resolved.clearance_z_wcs,
+            retract_z_wcs: resolved.retract_z_wcs,
+            operations: post_ops,
+        };
+
+        let stem = if file_stem.trim().is_empty() {
+            project_file_path
+                .and_then(|p| p.file_stem())
+                .and_then(|s| s.to_str())
+                .map(|s| s.trim_end_matches(".chip"))
+                .unwrap_or(&project.project_name)
+        } else {
+            file_stem
+        };
+
+        match post_process_setup(&post_input, post_profile, stem) {
+            Ok(files) => {
+                self.cached_sig = None;
+                self.last_error = None;
+                self.cached_lines_per_file = files
+                    .iter()
+                    .map(|f| f.content.lines().map(ToOwned::to_owned).collect())
+                    .collect();
+                self.cached_files = files.clone();
+                if self.selected_file_tab >= self.cached_files.len() {
+                    self.selected_file_tab = 0;
+                }
+                Ok(files)
+            }
+            Err(err) => {
+                self.cached_sig = None;
+                self.cached_files.clear();
+                self.cached_lines_per_file.clear();
+                self.last_error = Some(err.to_string());
+                Err(err)
             }
         }
     }

@@ -552,14 +552,18 @@ impl SimulationPanelState {
             logs,
         } = args;
         self.repaint_ctx = Some(egui_ctx.clone());
+        self.last_error = None;
         let Some(setup) = project.setups.get(setup_idx) else {
+            self.last_error = Some(format!("Invalid setup index {setup_idx}."));
             return;
         };
         let resolved =
             match setup.resolve_with_sketches(&cad_doc, &project.sketches, project.display_units) {
                 Ok(r) => r,
                 Err(e) => {
-                    logs.push(format!("Cannot simulate Setup '{}': {e}", setup.name));
+                    let msg = format!("Cannot simulate Setup '{}': {e}", setup.name);
+                    self.last_error = Some(msg.clone());
+                    logs.push(msg);
                     return;
                 }
             };
@@ -575,10 +579,12 @@ impl SimulationPanelState {
             .collect();
 
         if owned_ops.is_empty() {
-            logs.push(format!(
+            let msg = format!(
                 "Cannot simulate Setup '{}': generate clean toolpaths first (Ctrl+G).",
                 setup.name
-            ));
+            );
+            self.last_error = Some(msg.clone());
+            logs.push(msg);
             return;
         }
 
@@ -750,15 +756,18 @@ impl SimulationPanelState {
             logs,
         } = args;
         self.repaint_ctx = Some(egui_ctx.clone());
+        self.last_error = None;
         if project.setups.is_empty() {
+            self.last_error = Some("Project has no setups to simulate.".to_string());
             return;
         }
         let any_ready = (0..project.setups.len())
             .any(|si| !collect_ready_setup_operations(project, si, cache, cad_revision).is_empty());
         if !any_ready {
-            logs.push(
-                "Cannot simulate all Setups: generate clean toolpaths first (Ctrl+G).".to_string(),
-            );
+            let msg =
+                "Cannot simulate all Setups: generate clean toolpaths first (Ctrl+G).".to_string();
+            self.last_error = Some(msg.clone());
+            logs.push(msg);
             return;
         }
 
@@ -887,10 +896,12 @@ impl SimulationPanelState {
                             self.active_setup_idx = setup_idx;
                             self.active_signature = signature;
                             self.active_result = Some(sim);
+                            self.last_error = None;
                             self.clear_stock_display_cache();
                             completed_new = true;
                         }
                         Err(err) => {
+                            self.last_error = Some(err.clone());
                             logs.push(format!(
                                 "ERROR during {} simulation after {wall}: {err}",
                                 engine.label()
@@ -966,9 +977,11 @@ impl SimulationPanelState {
                                 setups: entries,
                                 cumulative_error_report,
                             });
+                            self.last_error = None;
                             completed_new = true;
                         }
                         Err(err) => {
+                            self.last_error = Some(err.clone());
                             logs.push(format!(
                                 "ERROR during multi-setup {} simulation after {wall}: {err}",
                                 engine.label()

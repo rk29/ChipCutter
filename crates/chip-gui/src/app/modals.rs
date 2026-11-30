@@ -537,13 +537,15 @@ impl ChipCutterApp {
                 }
                 WelcomeGalleryAction::ClearRecentFiles => {
                     self.session.prefs.clear_recent_files();
-                    if self.self_test.is_none() {
+                    if self.self_test.is_none() && !self.session.suppress_prefs_save && !cfg!(test)
+                    {
                         let _ = save_prefs(&self.session.prefs);
                         self.session.last_saved_prefs = self.session.prefs.clone();
                     }
                 }
                 WelcomeGalleryAction::PrefsChanged => {
-                    if self.self_test.is_none() {
+                    if self.self_test.is_none() && !self.session.suppress_prefs_save && !cfg!(test)
+                    {
                         let _ = save_prefs(&self.session.prefs);
                         self.session.last_saved_prefs = self.session.prefs.clone();
                     }

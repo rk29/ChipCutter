@@ -552,4 +552,61 @@ impl FlipJigWizardModalState {
         );
         self.dirty_preview = false;
     }
+
+    /// Dialog-free headless execution of the Flip-Jig Wizard: builds and applies the plan to
+    /// `project.setups[setup_idx]` with atomic Undo and returns the generated [`FlipJigPlan`].
+    pub(crate) fn run_headless(
+        &mut self,
+        project: &mut ProjectDocument,
+        cad_doc: &CadDocument,
+        setup_idx: usize,
+        mut cfg: FlipJigConfig,
+        history: &mut UndoHistory,
+    ) -> Result<FlipJigPlan, String> {
+        if setup_idx >= project.setups.len() {
+            return Err(format!("invalid setup index {setup_idx}"));
+        }
+        let hole_dia = cfg.pin_diameter_mm + cfg.pin_fit_clearance_mm;
+        if let Some(tid) = &cfg.pin_tool_id {
+            if cfg.pin_tool_diameter_mm.is_none() {
+                cfg.pin_tool_diameter_mm =
+                    project.tool(tid).map(|t| t.geometry.cutting_diameter_mm());
+            }
+        } else {
+            let (tid, dia) = pick_pin_tool(&project.tools, hole_dia);
+            cfg.pin_tool_id = tid;
+            cfg.pin_tool_diameter_mm = dia;
+        }
+        if cfg.setup2_id.is_none() {
+            cfg.setup2_id = Some(next_unique_setup_id_with_base(project, "setup_2_flip"));
+        }
+        if cfg.spoilboard_setup_id.is_none() {
+            cfg.spoilboard_setup_id = Some(next_unique_setup_id_with_base(
+                project,
+                "setup_spoilboard_pins",
+            ));
+        }
+
+        self.setup_idx = setup_idx;
+        self.config = cfg.clone();
+        self.dirty_preview = false;
+
+        let plan = build_two_sided_flip_jig(
+            cad_doc,
+            &project.setups[setup_idx],
+            &project.sketches,
+            project.display_units,
+            &cfg,
+        )
+        .map_err(|e| {
+            let msg = e.to_string();
+            self.cached_preview = Some(Err(msg.clone()));
+            msg
+        })?;
+
+        self.cached_preview = Some(Ok(plan.clone()));
+        history.record_before_edit("Apply Flip-Jig Dowel-Pin Wizard", None, project);
+        let _ = apply_flip_jig_plan(project, setup_idx, plan.clone());
+        Ok(plan)
+    }
 }

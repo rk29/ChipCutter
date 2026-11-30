@@ -5,8 +5,9 @@ use chip_machines::MachineDefinition;
 use chip_math::DisplayUnit;
 use chip_project::{ProjectDocument, UndoHistory};
 use chip_tools::{
-    CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
-    ToolId, ToolLibrary, default_global_tool_library_path, import_fusion_library_path,
+    CoolantMode, CutterGeometry, CuttingPreset, FusionImportError, FusionImportReport,
+    SpindleDirection, SurfaceSpeedPresetSpec, Tool, ToolId, ToolLibrary,
+    default_global_tool_library_path, import_fusion_library_bytes, import_fusion_library_path,
     starter_dovetail_60deg_12mm, starter_lollipop_6mm, starter_tslot_12mm,
 };
 
@@ -80,6 +81,37 @@ impl ToolLibraryModalState {
         logs: &mut Vec<String>,
     ) {
         let _ = self.show_with_machine(ctx, global_lib, project, history, logs, None);
+    }
+
+    /// Dialog-free headless Fusion 360 `.json` / `.tools` tool library import, merging imported
+    /// tools into `global_lib` without opening an OS file picker or writing user config files.
+    pub(crate) fn import_fusion_bytes_headless(
+        &mut self,
+        bytes: &[u8],
+        lib_name: &str,
+        global_lib: &mut ToolLibrary,
+        logs: &mut Vec<String>,
+    ) -> Result<FusionImportReport, FusionImportError> {
+        let rep = import_fusion_library_bytes(bytes, lib_name).inspect_err(|err| {
+            self.status_banner = Some(format!("Import error: {err}"));
+        })?;
+        for t in &rep.library.tools {
+            if let Some(existing) = global_lib.tool_mut(&t.id) {
+                *existing = t.clone();
+            } else {
+                global_lib.tools.push(t.clone());
+            }
+        }
+        global_lib.sort_deterministically();
+        let msg = format!(
+            "Imported {} tool(s) & {} preset(s) from '{lib_name}' ({} warning(s)).",
+            rep.imported_tool_count,
+            rep.imported_preset_count,
+            rep.warnings.len()
+        );
+        logs.push(msg.clone());
+        self.status_banner = Some(msg);
+        Ok(rep)
     }
 
     /// Shows the floating **Tool Library Manager** scoped to the active [`MachineDefinition`].
