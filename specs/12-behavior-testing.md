@@ -123,11 +123,12 @@ To verify the **exact same `behavior/**/*.feature` scenarios** across multiple u
 
 - **`InProcessDriver` (`in-process`, default):** Executes every scenario directly against ChipCutter's Rust workspace crates (`chip-cad`, `chip-sketch`, `chip-cam`, `chip-stock`, `chip-sim`, `chip-post`, `chip-project`, `chip-gui`). Runs all scenarios at full speed.
 - **`CliDriver` (`cli`):** Drives the real `chipcutter` CLI parser and command dispatcher (`chip_cli::run_from_args(...)`) against scoped temporary project workspaces on disk — asserting real exit codes, stdout/stderr, JSON reports, `.chip.toml` migrations/updates, `.nc`/`.ngc` G-code outputs, `.stl` exports, and `.chipz` bundles across CLI-supported domain behaviors (`inspect`, `reload-step`, `import-mesh`, `transform-model`, `import-2d`, `workholding`, `validate`, `simulate`, `build`, `bundle`, `tools import-fusion`, `machines`).
-- **`GuiDriver` (`gui`):** Executes the `@gui` interaction and viewport-responsiveness scenarios through headless `egui::Context` and offscreen `wgpu` viewport harnesses in `chip-gui`, returning `UnsupportedByDriver` on non-GUI scenarios.
+- **`GuiDriver` (`gui`):** Executes the `@gui` interaction and viewport-responsiveness scenarios through headless `egui::Context` and offscreen `wgpu` viewport harnesses in `chip-gui`, returning `NotApplicableToDriver` on CLI-only actions and `UnsupportedByDriver` on domain actions not yet wired through the GUI driver.
 
-#### `UnsupportedByDriver` & Zero-Fake-Pass Guarantee
-- When a step invokes an action a given driver does not yet expose (or declares `world.require_in_process_only(...)` / `world.require_gui(...)`), it returns `StepError::UnsupportedByDriver { driver, action }`, recorded as `ScenarioOutcome::UnsupportedByDriver` (**Not Yet Supported**).
-- `UnsupportedByDriver` is strictly distinct from test failures, `@ignore`, and `@disabled`: it does **not** fail the build and requires **zero** tags in `.feature` files.
+#### `UnsupportedByDriver` vs. `NotApplicableToDriver` & Zero-Fake-Pass Guarantee
+- **`NotApplicableToDriver` (`Not Applicable`):** Returned when a scenario requires an interface surface permanently outside the driver (for example, pointer hover, drag-and-drop tree reordering, or 3D viewport frame-rate interactions under `cli`, or CLI-only `build` command behavior under `gui`). These scenarios are excluded from the driver's **Applicable** denominator.
+- **`UnsupportedByDriver` (`Not Yet Supported`):** Returned when an applicable scenario invokes a user action that the driver does not yet expose or wire up (for example, CLI subcommands not yet implemented for setup/operation authoring, or domain workflows not yet wired into `GuiDriver`). Together, `Supported / Applicable` measures real **CLI ↔ GUI feature parity**.
+- Both `NotApplicableToDriver` and `UnsupportedByDriver` are strictly distinct from test failures, `@ignore`, and `@disabled`: neither fails the build and neither requires tags in `.feature` files.
 - **Fake-pass prevention:** `BddWorld` tracks a `driver_invoked` flag; for any non-`InProcess` driver (`cli` or `gui`), a scenario that completes its steps without invoking a real driver action is automatically reclassified as `UnsupportedByDriver` rather than falsely reporting `Passed`.
 - Driver selection is configured strictly out-of-band via `CHIP_BDD_DRIVER=<in-process|cli|gui|all>` or `bdd-report --driver <in-process|cli|gui|all>`.
 
@@ -135,7 +136,7 @@ To verify the **exact same `behavior/**/*.feature` scenarios** across multiple u
 `crates/chip-bdd` ships a companion report binary (`cargo run --release -p chip-bdd --bin bdd-report -- --driver <in-process|cli|gui|all>`) backed by `chip_bdd::SuiteReport`, `chip_bdd::MultiDriverReport`, and the shared compile-time catalog (`chip_bdd::catalog::ALL_SCENARIOS`):
 - Executes every `Active` and `Ignored` (`@ignore`) scenario across the selected driver(s) (honoring `CHIP_BDD_SEED`, `CHIP_BDD_SEEDS`, and `CHIP_BDD_DRIVER`) while skipping `Disabled` (`@disabled`) scenarios.
 - Prints a structured multi-driver parity scoreboard table to stdout and (when `GITHUB_STEP_SUMMARY` or `--markdown <path>` is set) emits a GitHub-Flavored Markdown parity table plus per-driver failure/ignored/disabled details:
-  - Per-driver **Total**, **Supported**, **Passed**, **Failed**, **Ignored**, **Disabled**, and **Not Yet Supported** counts
+  - Per-driver **Total**, **Applicable**, **Supported**, **Passed**, **Failed**, **Ignored**, **Disabled**, **Not Yet Supported**, and **Not Applicable** counts
   - Active failure diagnostics with exact `CHIP_BDD_DRIVER` + `CHIP_BDD_SEED` reproduction commands
   - Ignored (`@ignore`) known-fail and now-passing lists, plus Disabled (`@disabled`) lists
   - Seed, iteration count, and total elapsed time

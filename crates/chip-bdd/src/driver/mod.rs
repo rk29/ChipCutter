@@ -153,6 +153,17 @@ pub fn unsupported(driver: DriverKind, action: impl Into<String>) -> StepError {
     }
 }
 
+/// Helper for returning a uniform [`StepError::NotApplicableToDriver`] for behaviors that
+/// permanently belong to a different interface surface (e.g., pointer/viewport GUI interactions
+/// under [`DriverKind::Cli`], or CLI-only build flags under [`DriverKind::Gui`]).
+#[must_use]
+pub fn not_applicable(driver: DriverKind, action: impl Into<String>) -> StepError {
+    StepError::NotApplicableToDriver {
+        driver,
+        action: action.into(),
+    }
+}
+
 /// Driver-neutral simulation summary returned by both [`InProcessDriver`] and [`CliDriver`].
 #[derive(Debug)]
 pub struct DriverSimResult {

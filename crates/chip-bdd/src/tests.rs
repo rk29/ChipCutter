@@ -884,7 +884,7 @@ fn multi_driver_suite_report_tracks_unsupported_and_prevents_fake_passes() {
 
     fn cli_exercised_step(w: &mut BddWorld) -> Result<(), StepError> {
         if w.driver_kind == DriverKind::Gui {
-            return Err(StepError::UnsupportedByDriver {
+            return Err(StepError::NotApplicableToDriver {
                 driver: DriverKind::Gui,
                 action: "cli-only action".to_string(),
             });
@@ -945,43 +945,51 @@ fn multi_driver_suite_report_tracks_unsupported_and_prevents_fake_passes() {
     );
     assert_eq!(multi.reports.len(), 3);
 
-    // in-process: all 3 supported & passed
+    // in-process: all 3 applicable, supported & passed
     let ip = &multi.reports[0];
     assert_eq!(ip.driver, DriverKind::InProcess);
+    assert_eq!(ip.applicable_count(), 3);
     assert_eq!(ip.supported_count(), 3);
     assert_eq!(ip.active_passed, 3);
     assert_eq!(ip.unsupported_by_driver, 0);
+    assert_eq!(ip.not_applicable_to_driver, 0);
 
-    // cli: 1 passed (`cli exercised`), 2 unsupported (`gui only` + `passive unwired` fake-pass guard!)
+    // cli: 1 passed (`cli exercised`), 1 not applicable (`gui only`), 1 unsupported (`passive unwired` fake-pass guard!)
     let cli = &multi.reports[1];
     assert_eq!(cli.driver, DriverKind::Cli);
+    assert_eq!(cli.applicable_count(), 2);
     assert_eq!(cli.supported_count(), 1);
     assert_eq!(cli.active_passed, 1);
     assert_eq!(cli.active_failed, 0);
-    assert_eq!(cli.unsupported_by_driver, 2);
+    assert_eq!(cli.unsupported_by_driver, 1);
+    assert_eq!(cli.not_applicable_to_driver, 1);
 
-    // gui: 1 passed (`gui only`), 2 unsupported (`cli exercised` + `passive unwired` fake-pass guard!)
+    // gui: 1 passed (`gui only`), 1 not applicable (`cli exercised`), 1 unsupported (`passive unwired` fake-pass guard!)
     let gui = &multi.reports[2];
     assert_eq!(gui.driver, DriverKind::Gui);
+    assert_eq!(gui.applicable_count(), 2);
     assert_eq!(gui.supported_count(), 1);
     assert_eq!(gui.active_passed, 1);
     assert_eq!(gui.active_failed, 0);
-    assert_eq!(gui.unsupported_by_driver, 2);
+    assert_eq!(gui.unsupported_by_driver, 1);
+    assert_eq!(gui.not_applicable_to_driver, 1);
 
     let term = multi.format_terminal();
     assert!(term.contains("Multi-Driver Behavior Report — PASS"));
+    assert!(term.contains("Applicable"));
     assert!(term.contains("Not Yet Supported"));
+    assert!(term.contains("Not Applicable"));
     assert!(term.contains("in-process"));
     assert!(term.contains("cli"));
     assert!(term.contains("gui"));
 
     let md = multi.format_markdown();
     assert!(md.contains(
-        "| Driver | Total | Supported | Passed | Failed | Ignored | Disabled | Not Yet Supported |"
+        "| Driver | Total | Applicable | Supported | Passed | Failed | Ignored | Disabled | Not Yet Supported | Not Applicable |"
     ));
-    assert!(md.contains("| `in-process` | 3 | 3 | 3 | 0 | 0 | 0 | 0 |"));
-    assert!(md.contains("| `cli` | 3 | 1 | 1 | 0 | 0 | 0 | 2 |"));
-    assert!(md.contains("| `gui` | 3 | 1 | 1 | 0 | 0 | 0 | 2 |"));
+    assert!(md.contains("| `in-process` | 3 | 3 | 3 | 3 | 0 | 0 | 0 | 0 | 0 |"));
+    assert!(md.contains("| `cli` | 3 | 2 | 1 | 1 | 0 | 0 | 0 | 1 | 1 |"));
+    assert!(md.contains("| `gui` | 3 | 2 | 1 | 1 | 0 | 0 | 0 | 1 | 1 |"));
 }
 
 #[test]
@@ -1045,10 +1053,10 @@ fn cli_driver_handles_real_cli_errors_and_exit_codes() {
         "expected ParseError from CliDriver, got: {bad_open:?}"
     );
 
-    // 4. GUI requirement cleanly returns UnsupportedByDriver on CliDriver
+    // 4. GUI requirement cleanly returns NotApplicableToDriver on CliDriver
     assert!(matches!(
         drv.require_gui("browser hover"),
-        Err(StepError::UnsupportedByDriver {
+        Err(StepError::NotApplicableToDriver {
             driver: DriverKind::Cli,
             ..
         })

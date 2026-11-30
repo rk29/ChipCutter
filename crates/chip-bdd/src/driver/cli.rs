@@ -34,7 +34,8 @@ use crate::{
     driver::{
         BddDriver, DriverBundleRoundtripOutcome, DriverFlipJigOutcome, DriverKind,
         DriverPostRequest, DriverProjectOpenOutcome, DriverReloadOutcome, DriverSimResult,
-        DriverSimSetupRequest, DriverSoftJawOutcome, DriverUnsafeBundleError, unsupported,
+        DriverSimSetupRequest, DriverSoftJawOutcome, DriverUnsafeBundleError, not_applicable,
+        unsupported,
     },
     registry::StepError,
 };
@@ -264,7 +265,7 @@ impl BddDriver for CliDriver {
     }
 
     fn require_gui(&mut self, action: &str) -> Result<(), StepError> {
-        Err(unsupported(DriverKind::Cli, action))
+        Err(not_applicable(DriverKind::Cli, action))
     }
 
     fn require_in_process_only(&mut self, action: &str) -> Result<(), StepError> {

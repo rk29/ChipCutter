@@ -24,7 +24,8 @@ use crate::{
     driver::{
         BddDriver, DriverBundleRoundtripOutcome, DriverFlipJigOutcome, DriverKind,
         DriverPostRequest, DriverProjectOpenOutcome, DriverReloadOutcome, DriverSimResult,
-        DriverSimSetupRequest, DriverSoftJawOutcome, DriverUnsafeBundleError, unsupported,
+        DriverSimSetupRequest, DriverSoftJawOutcome, DriverUnsafeBundleError, not_applicable,
+        unsupported,
     },
     registry::StepError,
 };
@@ -192,7 +193,7 @@ impl BddDriver for GuiDriver {
         _project_path: &Path,
         _output_dir: &Path,
     ) -> Result<CliRunOutput, StepError> {
-        Err(unsupported(DriverKind::Gui, "run_cli_build_on_disk"))
+        Err(not_applicable(DriverKind::Gui, "run_cli_build_on_disk"))
     }
 
     fn pack_and_unpack_bundle(

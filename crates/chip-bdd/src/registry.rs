@@ -118,6 +118,9 @@ pub enum StepError {
 
     #[error("action `{action}` is not yet supported by driver `{driver}`")]
     UnsupportedByDriver { driver: DriverKind, action: String },
+
+    #[error("action `{action}` is not applicable to driver `{driver}`")]
+    NotApplicableToDriver { driver: DriverKind, action: String },
 }
 
 /// Pure synchronous BDD step handler function pointer.

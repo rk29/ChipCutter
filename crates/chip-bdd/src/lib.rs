@@ -40,8 +40,11 @@ pub enum ScenarioOutcome {
     IgnoredFailed(Box<ScenarioFailure>),
     /// `@ignore` scenario passed all iterations; logged `[BDD IGNORED -> NOW PASSING]` to stderr.
     IgnoredNowPassing,
-    /// Scenario hit an action not yet supported by `driver` (recorded cleanly, never a failure).
+    /// Scenario hit an action not yet supported by `driver` (parity backlog, never a failure).
     UnsupportedByDriver { driver: DriverKind, action: String },
+    /// Scenario requires an interface surface permanently outside `driver` (e.g., pointer/viewport
+    /// GUI interaction under `cli`, or CLI-only build invocation under `gui`).
+    NotApplicableToDriver { driver: DriverKind, action: String },
 }
 
 /// Detailed failure diagnostic for a single scenario execution.
@@ -221,6 +224,9 @@ pub fn execute_scenario_with_driver(
             if let StepError::UnsupportedByDriver { driver, action } = failure.error {
                 return Ok(ScenarioOutcome::UnsupportedByDriver { driver, action });
             }
+            if let StepError::NotApplicableToDriver { driver, action } = failure.error {
+                return Ok(ScenarioOutcome::NotApplicableToDriver { driver, action });
+            }
             if mode == ExecutionMode::Ignored {
                 if first_ignored_failure.is_none() {
                     first_ignored_failure = Some(failure);
@@ -356,6 +362,7 @@ pub struct SuiteReport {
     pub disabled_total: usize,
     pub disabled_names: Vec<String>,
     pub unsupported_by_driver: usize,
+    pub not_applicable_to_driver: usize,
     pub base_seed: u64,
     pub seed_iterations: usize,
     pub elapsed_secs: f64,
@@ -368,10 +375,18 @@ impl SuiteReport {
         self.active_failed == 0
     }
 
-    /// Number of non-disabled scenarios supported by this driver (`total - unsupported - disabled`).
+    /// Number of scenarios applicable to this driver (`total - not_applicable`).
+    #[must_use]
+    pub const fn applicable_count(&self) -> usize {
+        self.total_scenarios
+            .saturating_sub(self.not_applicable_to_driver)
+    }
+
+    /// Number of non-disabled applicable scenarios supported by this driver
+    /// (`applicable - unsupported - disabled`).
     #[must_use]
     pub const fn supported_count(&self) -> usize {
-        self.total_scenarios
+        self.applicable_count()
             .saturating_sub(self.unsupported_by_driver)
             .saturating_sub(self.disabled_total)
     }
@@ -397,6 +412,11 @@ impl SuiteReport {
         let _ = writeln!(out, "  Total scenarios:        {:>4}", self.total_scenarios);
         let _ = writeln!(
             out,
+            "  Applicable:             {:>4}",
+            self.applicable_count()
+        );
+        let _ = writeln!(
+            out,
             "  Supported:              {:>4}",
             self.supported_count()
         );
@@ -419,6 +439,11 @@ impl SuiteReport {
             out,
             "  Not Yet Supported:      {:>4}",
             self.unsupported_by_driver
+        );
+        let _ = writeln!(
+            out,
+            "  Not Applicable:         {:>4}",
+            self.not_applicable_to_driver
         );
         let _ = writeln!(
             out,
@@ -512,6 +537,7 @@ impl SuiteReport {
             "| **Total scenarios** | **{}** |",
             self.total_scenarios
         );
+        let _ = writeln!(out, "| Applicable | {} |", self.applicable_count());
         let _ = writeln!(out, "| Supported | {} |", self.supported_count());
         let _ = writeln!(out, "| Active — Passed | {} |", self.active_passed);
         let _ = writeln!(out, "| Active — Failed | {} |", self.active_failed);
@@ -539,6 +565,11 @@ impl SuiteReport {
             out,
             "| Not Yet Supported | {} |",
             self.unsupported_by_driver
+        );
+        let _ = writeln!(
+            out,
+            "| Not Applicable | {} |",
+            self.not_applicable_to_driver
         );
         let _ = writeln!(
             out,
@@ -621,7 +652,7 @@ impl MultiDriverReport {
         let status = if self.is_ok() { "PASS" } else { "FAIL" };
         let _ = writeln!(
             out,
-            "\n======================================================================================"
+            "\n==============================================================================================================="
         );
         let _ = writeln!(
             out,
@@ -629,37 +660,41 @@ impl MultiDriverReport {
         );
         let _ = writeln!(
             out,
-            "======================================================================================"
+            "==============================================================================================================="
         );
         let _ = writeln!(
             out,
-            "  {:<11} {:>6} {:>10} {:>7} {:>7} {:>8} {:>9} {:>18}",
+            "  {:<11} {:>6} {:>10} {:>10} {:>7} {:>7} {:>8} {:>9} {:>18} {:>15}",
             "Driver",
             "Total",
+            "Applicable",
             "Supported",
             "Passed",
             "Failed",
             "Ignored",
             "Disabled",
-            "Not Yet Supported"
+            "Not Yet Supported",
+            "Not Applicable"
         );
         for r in &self.reports {
             let _ = writeln!(
                 out,
-                "  {:<11} {:>6} {:>10} {:>7} {:>7} {:>8} {:>9} {:>18}",
+                "  {:<11} {:>6} {:>10} {:>10} {:>7} {:>7} {:>8} {:>9} {:>18} {:>15}",
                 r.driver.as_str(),
                 r.total_scenarios,
+                r.applicable_count(),
                 r.supported_count(),
                 r.active_passed,
                 r.active_failed,
                 r.ignored_total,
                 r.disabled_total,
                 r.unsupported_by_driver,
+                r.not_applicable_to_driver,
             );
         }
         let _ = writeln!(
             out,
-            "--------------------------------------------------------------------------------------"
+            "---------------------------------------------------------------------------------------------------------------"
         );
         let _ = writeln!(
             out,
@@ -668,7 +703,7 @@ impl MultiDriverReport {
         );
         let _ = writeln!(
             out,
-            "======================================================================================"
+            "==============================================================================================================="
         );
 
         for r in &self.reports {
@@ -688,24 +723,26 @@ impl MultiDriverReport {
         );
         let _ = writeln!(
             out,
-            "| Driver | Total | Supported | Passed | Failed | Ignored | Disabled | Not Yet Supported | Elapsed |"
+            "| Driver | Total | Applicable | Supported | Passed | Failed | Ignored | Disabled | Not Yet Supported | Not Applicable | Elapsed |"
         );
         let _ = writeln!(
             out,
-            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
         );
         for r in &self.reports {
             let _ = writeln!(
                 out,
-                "| `{}` | {} | {} | {} | {} | {} | {} | {} | {:.2}s |",
+                "| `{}` | {} | {} | {} | {} | {} | {} | {} | {} | {} | {:.2}s |",
                 r.driver.as_str(),
                 r.total_scenarios,
+                r.applicable_count(),
                 r.supported_count(),
                 r.active_passed,
                 r.active_failed,
                 r.ignored_total,
                 r.disabled_total,
                 r.unsupported_by_driver,
+                r.not_applicable_to_driver,
                 r.elapsed_secs
             );
         }
@@ -750,6 +787,7 @@ pub fn run_suite_report_for_driver(
         disabled_total: 0,
         disabled_names: Vec::new(),
         unsupported_by_driver: 0,
+        not_applicable_to_driver: 0,
         base_seed,
         seed_iterations: total_iters,
         elapsed_secs: 0.0,
@@ -772,6 +810,9 @@ pub fn run_suite_report_for_driver(
                 ) {
                     Ok(ScenarioOutcome::UnsupportedByDriver { .. }) => {
                         report.unsupported_by_driver += 1;
+                    }
+                    Ok(ScenarioOutcome::NotApplicableToDriver { .. }) => {
+                        report.not_applicable_to_driver += 1;
                     }
                     Ok(ScenarioOutcome::IgnoredFailed(failure)) => {
                         report.ignored_total += 1;
@@ -803,6 +844,9 @@ pub fn run_suite_report_for_driver(
                 ) {
                     Ok(ScenarioOutcome::UnsupportedByDriver { .. }) => {
                         report.unsupported_by_driver += 1;
+                    }
+                    Ok(ScenarioOutcome::NotApplicableToDriver { .. }) => {
+                        report.not_applicable_to_driver += 1;
                     }
                     Ok(_) => {
                         report.active_passed += 1;
