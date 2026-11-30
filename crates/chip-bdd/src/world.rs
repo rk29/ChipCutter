@@ -11,9 +11,10 @@ use chip_sim::SetupSimulationResult;
 use crate::{
     gen_ctx::GenCtx,
     steps::{
-        cad_ext::CadExtState, cam_2d::Cam2dState, cam_3d::Cam3dState, gui_ext::GuiExtState,
-        post_ext::PostExtState, project::ProjectExtState, setups_ext::SetupsExtState,
-        sim_ext::SimExtState, sketches::SketchesState,
+        cad_ext::CadExtState, cam_2d::Cam2dState, cam_3d::Cam3dState,
+        cam_bounds_mig::CamBoundsMigState, gui_ext::GuiExtState, post_ext::PostExtState,
+        project::ProjectExtState, setups_ext::SetupsExtState, sim_ext::SimExtState,
+        sketches::SketchesState,
     },
 };
 
@@ -173,6 +174,7 @@ pub struct BddWorld {
     pub project_ext: ProjectExtState,
     pub gui_ext: GuiExtState,
     pub cam_3d: Cam3dState,
+    pub cam_bounds_mig: CamBoundsMigState,
 }
 
 impl BddWorld {
@@ -207,6 +209,7 @@ impl BddWorld {
             project_ext: ProjectExtState::default(),
             gui_ext: GuiExtState::default(),
             cam_3d: Cam3dState::default(),
+            cam_bounds_mig: CamBoundsMigState::default(),
         }
     }
 }

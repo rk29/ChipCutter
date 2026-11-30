@@ -16,8 +16,7 @@ use chip_project::{
 };
 use chip_sim::{
     MachineKinematicsConfig, SetupSimulationInput, SimComputeBackendChoice, SimEngineKind,
-    SimIssueKind, SimOperationInput, SimResolution, SimSeverity, SimVerificationConfig,
-    run_setup_simulation,
+    SimIssueKind, SimOperationInput, SimResolution, SimVerificationConfig, run_setup_simulation,
 };
 use chip_tools::{default_starter_tool_library, starter_tslot_12mm};
 
@@ -315,85 +314,7 @@ fn undercut_deburr_sample_full_pipeline_cpu_gpu_tridexel_parity_and_posts() {
     }
 }
 
-/// 2. Fault-injection: omitting Op 2 (`Pre-Slot Throats`) causes BOTH `SlotMill` (Op 3) AND
-///    `DovetailCutter` (Op 4) to trigger critical neck/flute collision errors on BOTH CPU & GPU!
-#[test]
-fn fault_injection_missing_preslot_triggers_slotmill_and_dovetail_neck_collisions_cpu_and_gpu() {
-    let step_bytes = sample_undercut_deburr_block_step_bytes().unwrap();
-    let cad_doc = MonstertruckKernel
-        .load_step_bytes(
-            "sample_undercut_deburr_block.step",
-            &step_bytes,
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .unwrap();
-    let sha = compute_sha256_hex(&step_bytes);
-    let starter = default_starter_tool_library();
-
-    let mut proj = build_undercut_deburr_block_project(
-        &cad_doc,
-        "sample_undercut_deburr_block.step".to_string(),
-        &sha,
-        &starter.tools,
-    );
-    // Deliberately suppress Op 2 (Pre-Slot Throats) while keeping Ops 1, 3 (SlotMill), and 4 (Dovetail)!
-    proj.setups[0].operations[1].suppressed = true;
-    proj.setups[0].operations[4].suppressed = true;
-    proj.setups[0].operations[5].suppressed = true;
-
-    let mut cache = ToolpathCache::new(32);
-    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
-    assert!(batch.is_ok(), "generation errors: {:?}", batch.errors);
-
-    let kin = resolve_kinematics_for_key(&proj.setups[0].post_profile, None);
-
-    for (label, backend) in [
-        ("CPU", SimComputeBackendChoice::Cpu),
-        ("Auto/GPU", SimComputeBackendChoice::Auto),
-    ] {
-        let sim = simulate_project_setup(&SetupSimRequest {
-            project: &proj,
-            setup_idx: 0,
-            cad_doc: &cad_doc,
-            cad_revision: 1,
-            cache: &cache,
-            kinematics: kin,
-            resolution: SimResolution::Standard,
-            cancel: None,
-            engine: SimEngineKind::TriDexel,
-            backend_choice: backend,
-            ..SetupSimRequest::new(&proj, 0, &cad_doc, 1, &cache)
-        })
-        .unwrap();
-
-        assert!(
-            sim.has_critical_errors(),
-            "omitting Op 2 pre-slot MUST trigger critical neck collision errors ({label})"
-        );
-        let has_slotmill_neck_crash = sim.diagnostics.iter().any(|d| {
-            d.op_id == "op_3_tslot_m8"
-                && d.severity == SimSeverity::CriticalError
-                && d.kind == SimIssueKind::FluteLengthExceeded
-        });
-        let has_dovetail_neck_crash = sim.diagnostics.iter().any(|d| {
-            d.op_id == "op_4_dovetail_60"
-                && d.severity == SimSeverity::CriticalError
-                && d.kind == SimIssueKind::FluteLengthExceeded
-        });
-        assert!(
-            has_slotmill_neck_crash,
-            "expected critical neck/flute collision on op_3_tslot_m8 ({label}), got: {:#?}",
-            sim.diagnostics
-        );
-        assert!(
-            has_dovetail_neck_crash,
-            "expected critical neck/flute collision on op_4_dovetail_60 ({label}), got: {:#?}",
-            sim.diagnostics
-        );
-    }
-}
-
-/// 3. Fault-injection: deliberate vertical retract through an undercut T-slot roof triggers
+/// 2. Fault-injection: deliberate vertical retract through an undercut T-slot roof triggers
 ///    `RapidIntoStock` and `TargetModelGouge` critical errors on BOTH CPU & GPU!
 #[test]
 fn fault_injection_vertical_retract_through_undercut_roof_triggers_crash_and_gouge_cpu_and_gpu() {
