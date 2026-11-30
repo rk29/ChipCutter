@@ -1,0 +1,870 @@
+//! `chipcutter project` — Project lifecycle, metadata, machine swap, and model management
+//! (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `remove-model`, `save`).
+
+use std::{collections::BTreeMap, path::PathBuf};
+
+use chip_cad::load_model_bytes_cad_doc;
+use chip_cam::{BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, StockConfig, WcsOriginMode};
+use chip_machines::resolve_machine_definition_cli_override_in;
+use chip_math::ParamLength;
+use chip_project::{
+    ModelEntry, ModelRole, ProjectDocument, ToolSwapChoice, compute_sha256_hex, portable_model_path,
+};
+use chip_tools::{ToolId, default_starter_tool_library};
+use clap::{Args, Subcommand};
+use serde::Serialize;
+
+use crate::{
+    commands::{
+        author_util::{
+            parse_display_unit, parse_material_selection, print_json, save_project_to_dest,
+        },
+        import_mesh::parse_mesh_unit_override,
+        load_project_or_chipz,
+    },
+    io::CliExitCode,
+};
+
+#[derive(Debug, Subcommand)]
+pub enum ProjectCommands {
+    /// Create a new `.chip.toml` project (3D or Pure-2D sheet) with optional machine & material defaults.
+    New(Box<ProjectNewArgs>),
+    /// Inspect normalized project metadata (schema version, models, sketches, keep-outs, tools, setups, machine, material).
+    Info(Box<ProjectInfoArgs>),
+    /// Edit project-level properties (name, units, machine, workpiece material) and optionally auto-match presets.
+    #[command(name = "set-properties")]
+    SetProperties(Box<ProjectSetPropertiesArgs>),
+    /// Preview or atomically apply a machine switch with compatible tool replacement & optional unused-tool pruning.
+    #[command(name = "swap-machine")]
+    SwapMachine(Box<ProjectSwapMachineArgs>),
+    /// Attach a 3D STEP/STL/OBJ/3MF model (`part` or `fixture` role) to an existing project.
+    #[command(name = "add-model")]
+    AddModel(Box<ProjectAddModelArgs>),
+    /// Remove a 3D model entry by ID from a project.
+    #[command(name = "remove-model")]
+    RemoveModel(Box<ProjectRemoveModelArgs>),
+    /// Re-serialize a project deterministically and migrate v1/v2 schemas losslessly to schema v3.
+    Save(Box<ProjectSaveArgs>),
+}
+
+#[derive(Debug, Args)]
+pub struct ProjectNewArgs {
+    /// Destination `.chip.toml` file path.
+    pub output: PathBuf,
+    /// Project display name (defaults to output file stem).
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Display units (`mm` or `in`).
+    #[arg(long, default_value = "mm")]
+    pub units: String,
+    /// Optional target CNC machine ID or `.machine.toml` path (embeds machine tools & applies post defaults).
+    #[arg(long)]
+    pub machine: Option<String>,
+    /// Optional user configuration root directory for custom machine lookup.
+    #[arg(long)]
+    pub config_dir: Option<PathBuf>,
+    /// Optional workpiece material ID (e.g. `aluminum-6061-t6`, `brass-c360`, `mild-steel-1018`).
+    #[arg(long)]
+    pub material: Option<String>,
+    /// Initialize a Pure-2D sheet job (`models = []`).
+    #[arg(long)]
+    pub pure_2d: bool,
+    /// Explicit stock width along X (`mm`, creates FixedBox stock when combined with `--stock-y`).
+    #[arg(long)]
+    pub stock_x: Option<f64>,
+    /// Explicit stock depth along Y (`mm`, creates FixedBox stock when combined with `--stock-x`).
+    #[arg(long)]
+    pub stock_y: Option<f64>,
+    /// Explicit stock/sheet thickness along Z (`mm`, default `12.0` for `--pure-2d`).
+    #[arg(long)]
+    pub stock_z: Option<f64>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ProjectInfoArgs {
+    /// Path to `.chip.toml` project file or `.chipz` bundle.
+    pub project: PathBuf,
+    /// Emit structured JSON summary to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ProjectSetPropertiesArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Update project display name.
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Update display units (`mm` or `in`).
+    #[arg(long)]
+    pub units: Option<String>,
+    /// Associate project with a CNC machine ID or `.machine.toml` path.
+    #[arg(long)]
+    pub machine: Option<String>,
+    /// Also sync setup post-processor profiles & rotary chuck defaults when `--machine` is provided.
+    #[arg(long)]
+    pub sync_setups: bool,
+    /// Optional user configuration root directory for custom machine lookup.
+    #[arg(long)]
+    pub config_dir: Option<PathBuf>,
+    /// Set project workpiece material ID (or custom material name).
+    #[arg(long)]
+    pub material: Option<String>,
+    /// Auto-match cutting presets across existing operations for the project material (preserving manual overrides).
+    #[arg(long)]
+    pub apply_presets: bool,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ProjectSwapMachineArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target CNC machine ID or `.machine.toml` path.
+    #[arg(long)]
+    pub machine: String,
+    /// Optional user configuration root directory for custom machine lookup.
+    #[arg(long)]
+    pub config_dir: Option<PathBuf>,
+    /// Skip syncing setup post-processor profiles and rotary chuck defaults.
+    #[arg(long)]
+    pub no_sync_setups: bool,
+    /// Prune embedded project tools that are no longer referenced by any operation.
+    #[arg(long)]
+    pub prune_unused: bool,
+    /// Preview the tool swap plan without modifying or saving the project.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ProjectAddModelArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Path to 3D CAD (`.step`/`.stp`) or mesh (`.stl`/`.obj`/`.3mf`) model file.
+    pub model: PathBuf,
+    /// Optional explicit model ID (defaults to `model_<n>` or `fixture_model_<n>`).
+    #[arg(long)]
+    pub id: Option<String>,
+    /// Semantic model role (`part` or `fixture`).
+    #[arg(long, default_value = "part")]
+    pub role: String,
+    /// Optional explicit unit override for mesh imports (`auto`, `mm`, `in`, `cm`, `m`, `ft`, `um`).
+    #[arg(long, default_value = "auto")]
+    pub mesh_units: String,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ProjectRemoveModelArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Model ID to remove.
+    #[arg(long)]
+    pub id: String,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ProjectSaveArgs {
+    /// Input `.chip.toml` project file or `.chipz` bundle.
+    pub project: PathBuf,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct ModelSummaryJson {
+    id: String,
+    path: String,
+    role: ModelRole,
+    sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unit_override: Option<chip_cad::MeshUnitKind>,
+    has_transform: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct SketchSummaryJson {
+    id: String,
+    name: String,
+    setup_id: String,
+    visible: bool,
+    entity_count: usize,
+    region_count: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct AvoidSummaryJson {
+    id: String,
+    name: String,
+    suppressed: bool,
+    selection_count: usize,
+    fixture_count: usize,
+    usage_count: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct ToolSummaryJson {
+    id: String,
+    tool_number: u32,
+    name: String,
+    kind: String,
+    diameter_mm: f64,
+    preset_count: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct SetupSummaryJson {
+    id: String,
+    name: String,
+    wcs_slot: String,
+    post_profile: String,
+    stock_kind: String,
+    operation_count: usize,
+    fixture_count: usize,
+    rotary_enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    carryover_from_setup_id: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct ProjectInfoJson {
+    schema_version: u32,
+    project_name: String,
+    display_units: chip_math::DisplayUnit,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    machine_id: Option<String>,
+    effective_machine_id: String,
+    workpiece_material_id: String,
+    workpiece_material_name: String,
+    pure_2d: bool,
+    models: Vec<ModelSummaryJson>,
+    sketches: Vec<SketchSummaryJson>,
+    avoid_regions: Vec<AvoidSummaryJson>,
+    tools: Vec<ToolSummaryJson>,
+    setups: Vec<SetupSummaryJson>,
+}
+
+#[derive(Debug, Serialize)]
+struct SwapEntryJson {
+    current_tool_id: String,
+    current_tool_name: String,
+    usage_count: usize,
+    suggested_action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    suggested_replacement_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    suggested_replacement_name: Option<String>,
+    candidate_ids: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct SwapMachineJson {
+    dry_run: bool,
+    target_machine_id: String,
+    target_machine_name: String,
+    exact_matches: Vec<String>,
+    entries: Vec<SwapEntryJson>,
+    unused_project_tools: Vec<String>,
+    replaced_tool_count: usize,
+    updated_operation_count: usize,
+    pruned_unused_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_path: Option<String>,
+}
+
+#[inline(never)]
+pub fn dispatch_project(cmd: ProjectCommands) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    match cmd {
+        ProjectCommands::New(args) => run_project_new(*args),
+        ProjectCommands::Info(args) => run_project_info(*args),
+        ProjectCommands::SetProperties(args) => run_project_set_properties(*args),
+        ProjectCommands::SwapMachine(args) => run_project_swap_machine(*args),
+        ProjectCommands::AddModel(args) => run_project_add_model(*args),
+        ProjectCommands::RemoveModel(args) => run_project_remove_model(*args),
+        ProjectCommands::Save(args) => run_project_save(*args),
+    }
+}
+
+fn build_project_info(proj: &ProjectDocument) -> ProjectInfoJson {
+    let mat = proj.effective_workpiece_material();
+    ProjectInfoJson {
+        schema_version: proj.schema_version,
+        project_name: proj.project_name.clone(),
+        display_units: proj.display_units,
+        machine_id: proj.machine_id.clone(),
+        effective_machine_id: proj.effective_machine_id().to_string(),
+        workpiece_material_id: mat.id,
+        workpiece_material_name: mat.name,
+        pure_2d: proj.primary_part_model().is_none(),
+        models: proj
+            .models
+            .iter()
+            .map(|m| ModelSummaryJson {
+                id: m.id.clone(),
+                path: m.path.clone(),
+                role: m.role,
+                sha256: m.sha256.clone(),
+                unit_override: m.unit_override,
+                has_transform: !m.transform.is_identity(),
+            })
+            .collect(),
+        sketches: proj
+            .sketches
+            .iter()
+            .map(|s| SketchSummaryJson {
+                id: s.id.clone(),
+                name: s.name.clone(),
+                setup_id: s.anchor.setup_id().to_string(),
+                visible: s.visible,
+                entity_count: s.entities.len(),
+                region_count: s.regions.len(),
+            })
+            .collect(),
+        avoid_regions: proj
+            .avoid_regions
+            .iter()
+            .map(|r| AvoidSummaryJson {
+                id: r.id.clone(),
+                name: r.name.clone(),
+                suppressed: r.suppressed,
+                selection_count: r.selections.len(),
+                fixture_count: r.fixture_ids.len(),
+                usage_count: proj.avoid_region_usage_count(&r.id),
+            })
+            .collect(),
+        tools: proj
+            .tools
+            .iter()
+            .map(|t| ToolSummaryJson {
+                id: t.id.0.clone(),
+                tool_number: t.tool_number,
+                name: t.name.clone(),
+                kind: t.geometry.kind_label().to_string(),
+                diameter_mm: t.geometry.cutting_diameter_mm(),
+                preset_count: t.presets.len(),
+            })
+            .collect(),
+        setups: proj
+            .setups
+            .iter()
+            .map(|s| SetupSummaryJson {
+                id: s.id.clone(),
+                name: s.name.clone(),
+                wcs_slot: s.wcs_slot.short_code().to_string(),
+                post_profile: s.post_profile.clone(),
+                stock_kind: s.stock.kind_label().to_string(),
+                operation_count: s.operations.len(),
+                fixture_count: s.fixtures.len(),
+                rotary_enabled: s.rotary.is_enabled(),
+                carryover_from_setup_id: s.carryover_from_setup_id.clone(),
+            })
+            .collect(),
+    }
+}
+
+#[inline(never)]
+pub fn run_project_new(args: ProjectNewArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let units = parse_display_unit(&args.units)?;
+    let name = args.name.unwrap_or_else(|| {
+        args.output
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(|s| s.trim_end_matches(".chip"))
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Untitled Job")
+            .to_string()
+    });
+
+    let machine_def = if let Some(ref m_id) = args.machine {
+        Some(resolve_machine_definition_cli_override_in(
+            m_id,
+            None,
+            args.config_dir.as_deref(),
+        )?)
+    } else {
+        None
+    };
+
+    let starter_tools = match &machine_def {
+        Some(m) if !m.tools.is_empty() => m.tools.clone(),
+        _ => default_starter_tool_library().tools,
+    };
+
+    let mut proj = if args.pure_2d {
+        let sz = args.stock_z.unwrap_or(12.0);
+        if !sz.is_finite() || sz <= 0.0 {
+            return Err("invalid --stock-z: must be finite and > 0 mm".into());
+        }
+        let mut p = ProjectDocument::new_pure_2d_sheet(&name, sz, units, &starter_tools);
+        if let (Some(sx), Some(sy)) = (args.stock_x, args.stock_y) {
+            if !sx.is_finite() || sx <= 0.0 || !sy.is_finite() || sy <= 0.0 {
+                return Err("invalid --stock-x / --stock-y: must be finite and > 0 mm".into());
+            }
+            p.setups[0].stock = StockConfig::FixedBox {
+                width_x: ParamLength::from_mm(sx),
+                depth_y: ParamLength::from_mm(sy),
+                height_z: ParamLength::from_mm(sz),
+                xy_align: FixedBoxXyAlign::CenterXy,
+                z_align: FixedBoxZAlign::OffsetFromTop {
+                    top_allowance: ParamLength::from_mm(0.0),
+                },
+            };
+            p.setups[0].wcs.origin = WcsOriginMode::StockBoxPoint {
+                anchor: BoxAnchor27::TOP_FRONT_LEFT,
+            };
+        }
+        p
+    } else {
+        let mut p = ProjectDocument::new(&name);
+        p.display_units = units;
+        for t in &starter_tools {
+            p.ensure_tool_embedded(t);
+        }
+        if let (Some(sx), Some(sy), Some(sz)) = (args.stock_x, args.stock_y, args.stock_z) {
+            if !sx.is_finite()
+                || sx <= 0.0
+                || !sy.is_finite()
+                || sy <= 0.0
+                || !sz.is_finite()
+                || sz <= 0.0
+            {
+                return Err("invalid stock dimensions: must be finite and > 0 mm".into());
+            }
+            p.setups[0].stock = StockConfig::FixedBox {
+                width_x: ParamLength::from_mm(sx),
+                depth_y: ParamLength::from_mm(sy),
+                height_z: ParamLength::from_mm(sz),
+                xy_align: FixedBoxXyAlign::CenterXy,
+                z_align: FixedBoxZAlign::default(),
+            };
+        }
+        p
+    };
+
+    if let Some(ref m) = machine_def {
+        proj.apply_machine_defaults(m, true);
+    }
+    if let Some(ref mat_id) = args.material {
+        proj.workpiece_material = Some(parse_material_selection(mat_id));
+    }
+
+    proj.save_to_path(&args.output)?;
+
+    if args.json {
+        #[derive(Serialize)]
+        struct NewResp {
+            output_path: String,
+            info: ProjectInfoJson,
+        }
+        print_json(&NewResp {
+            output_path: args.output.display().to_string(),
+            info: build_project_info(&proj),
+        })?;
+    } else {
+        crate::cli_println!(
+            "Created {} project '{}' at {} (schema v{}, {} tool(s), machine='{}', material='{}').",
+            if args.pure_2d { "Pure-2D" } else { "3D" },
+            proj.project_name,
+            args.output.display(),
+            proj.schema_version,
+            proj.tools.len(),
+            proj.effective_machine_id(),
+            proj.effective_workpiece_material().id
+        );
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
+pub fn run_project_info(args: ProjectInfoArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let loaded = load_project_or_chipz(&args.project)?;
+    let info = build_project_info(&loaded.proj);
+    if args.json {
+        print_json(&info)?;
+    } else {
+        crate::cli_println!(
+            "=== ChipCutter Project: {} (schema v{}) ===",
+            info.project_name,
+            info.schema_version
+        );
+        crate::cli_println!(
+            "Units: {:?} | Machine: {} | Material: {} ({}) | Mode: {}",
+            info.display_units,
+            info.effective_machine_id,
+            info.workpiece_material_name,
+            info.workpiece_material_id,
+            if info.pure_2d {
+                "Pure-2D"
+            } else {
+                "3D CAD/Mesh"
+            }
+        );
+        crate::cli_println!(
+            "Counts: {} model(s), {} sketch(es), {} keep-out(s), {} tool(s), {} setup(s)",
+            info.models.len(),
+            info.sketches.len(),
+            info.avoid_regions.len(),
+            info.tools.len(),
+            info.setups.len()
+        );
+        for m in &info.models {
+            crate::cli_println!("  Model [{}] ({:?}): {}", m.id, m.role, m.path);
+        }
+        for s in &info.setups {
+            crate::cli_println!(
+                "  Setup [{}] {} ({}, post={}, {} op(s), {} fixture(s))",
+                s.id,
+                s.name,
+                s.wcs_slot,
+                s.post_profile,
+                s.operation_count,
+                s.fixture_count
+            );
+        }
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
+pub fn run_project_set_properties(
+    args: ProjectSetPropertiesArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    if let Some(name) = args.name {
+        if name.trim().is_empty() {
+            return Err("--name must not be empty".into());
+        }
+        proj.project_name = name;
+    }
+    if let Some(ref u) = args.units {
+        proj.display_units = parse_display_unit(u)?;
+    }
+    if let Some(ref m_id) = args.machine {
+        let machine =
+            resolve_machine_definition_cli_override_in(m_id, None, args.config_dir.as_deref())?;
+        proj.apply_machine_defaults(&machine, args.sync_setups);
+    }
+    if let Some(ref mat) = args.material {
+        proj.workpiece_material = Some(parse_material_selection(mat));
+    }
+    let updated_presets = if args.apply_presets {
+        proj.apply_matching_presets_for_material()
+    } else {
+        0
+    };
+
+    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+
+    if args.json {
+        #[derive(Serialize)]
+        struct SetPropsJson {
+            output_path: String,
+            presets_updated: usize,
+            info: ProjectInfoJson,
+        }
+        print_json(&SetPropsJson {
+            output_path: dest.display().to_string(),
+            presets_updated: updated_presets,
+            info: build_project_info(&proj),
+        })?;
+    } else {
+        crate::cli_println!(
+            "Updated project properties for '{}' -> {} (presets updated: {}).",
+            proj.project_name,
+            dest.display(),
+            updated_presets
+        );
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
+pub fn run_project_swap_machine(
+    args: ProjectSwapMachineArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let target_machine = resolve_machine_definition_cli_override_in(
+        &args.machine,
+        None,
+        args.config_dir.as_deref(),
+    )?;
+    let plan = proj.plan_machine_tool_swap(&target_machine);
+
+    let entries_json: Vec<SwapEntryJson> = plan
+        .entries
+        .iter()
+        .map(|e| {
+            let (action, rep_id, rep_name) = match &e.suggested {
+                ToolSwapChoice::ReplaceWith(t) => (
+                    "replace".to_string(),
+                    Some(t.id.0.clone()),
+                    Some(t.name.clone()),
+                ),
+                ToolSwapChoice::KeepExisting => ("keep_existing".to_string(), None, None),
+            };
+            SwapEntryJson {
+                current_tool_id: e.current_tool.id.0.clone(),
+                current_tool_name: e.current_tool.name.clone(),
+                usage_count: e.usages.len(),
+                suggested_action: action,
+                suggested_replacement_id: rep_id,
+                suggested_replacement_name: rep_name,
+                candidate_ids: e.candidates.iter().map(|c| c.id.0.clone()).collect(),
+            }
+        })
+        .collect();
+
+    let (summary, output_path) = if args.dry_run {
+        (chip_project::MachineToolSwapSummary::default(), None)
+    } else {
+        let mut choices: BTreeMap<ToolId, ToolSwapChoice> = BTreeMap::new();
+        for entry in &plan.entries {
+            choices.insert(entry.current_tool.id.clone(), entry.suggested.clone());
+        }
+        let s = proj.apply_machine_tool_swap(
+            &target_machine,
+            !args.no_sync_setups,
+            &choices,
+            args.prune_unused,
+        );
+        let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+        (s, Some(dest.display().to_string()))
+    };
+
+    let payload = SwapMachineJson {
+        dry_run: args.dry_run,
+        target_machine_id: plan.target_machine_id,
+        target_machine_name: plan.target_machine_name,
+        exact_matches: plan.exact_matches.into_iter().map(|t| t.0).collect(),
+        entries: entries_json,
+        unused_project_tools: plan.unused_project_tools.into_iter().map(|t| t.0).collect(),
+        replaced_tool_count: summary.replaced_tool_count,
+        updated_operation_count: summary.updated_operation_count,
+        pruned_unused_count: summary.pruned_unused_count,
+        output_path,
+    };
+
+    if args.json {
+        print_json(&payload)?;
+    } else {
+        crate::cli_println!(
+            "=== Machine Swap ({}) -> {} ({}) ===",
+            if payload.dry_run {
+                "DRY-RUN"
+            } else {
+                "APPLIED"
+            },
+            payload.target_machine_name,
+            payload.target_machine_id
+        );
+        crate::cli_println!(
+            "Exact matches: {} | Planned swaps: {} | Replaced: {} | Updated ops: {} | Pruned unused: {}",
+            payload.exact_matches.len(),
+            payload.entries.len(),
+            payload.replaced_tool_count,
+            payload.updated_operation_count,
+            payload.pruned_unused_count
+        );
+        if let Some(ref p) = payload.output_path {
+            crate::cli_println!("Saved updated project to {p}");
+        }
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
+pub fn run_project_add_model(
+    args: ProjectAddModelArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let role = match args.role.trim().to_ascii_lowercase().as_str() {
+        "part" | "target" => ModelRole::Part,
+        "fixture" | "workholding" => ModelRole::Fixture,
+        other => {
+            return Err(format!("invalid --role '{other}'; expected 'part' or 'fixture'").into());
+        }
+    };
+    let unit_override = parse_mesh_unit_override(&args.mesh_units)?;
+    let bytes = std::fs::read(&args.model)?;
+    let file_name = args
+        .model
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("model.step");
+    // Validate model parses cleanly before attaching to project
+    let cad_doc = load_model_bytes_cad_doc(file_name, &bytes, unit_override)?;
+
+    let model_id = if let Some(explicit) = args.id {
+        if explicit.trim().is_empty() {
+            return Err("--id must not be empty".into());
+        }
+        if proj.model_by_id(&explicit).is_some() {
+            return Err(format!("model ID '{explicit}' already exists in project").into());
+        }
+        explicit
+    } else {
+        let prefix = if role.is_fixture() {
+            "fixture_model"
+        } else {
+            "model"
+        };
+        let mut n = proj.models.len() + 1;
+        loop {
+            let cand = format!("{prefix}_{n}");
+            if proj.model_by_id(&cand).is_none() {
+                break cand;
+            }
+            n += 1;
+        }
+    };
+
+    let dest = args.output.unwrap_or_else(|| args.project.clone());
+    let rel_path = portable_model_path(Some(&dest), &args.model);
+    let sha = compute_sha256_hex(&bytes);
+    let mut entry = if role.is_fixture() {
+        ModelEntry::new_fixture(model_id.clone(), rel_path.clone(), sha.clone())
+    } else {
+        ModelEntry::new(model_id.clone(), rel_path.clone(), sha.clone())
+    };
+    entry.unit_override = unit_override;
+    proj.models.push(entry);
+
+    if role.is_part() {
+        for setup in &mut proj.setups {
+            for op in &mut setup.operations {
+                op.mark_dirty();
+            }
+        }
+    }
+    proj.save_to_path(&dest)?;
+
+    if args.json {
+        #[derive(Serialize)]
+        struct AddModelJson {
+            id: String,
+            role: ModelRole,
+            path: String,
+            sha256: String,
+            bodies: usize,
+            faces: usize,
+            output_path: String,
+        }
+        print_json(&AddModelJson {
+            id: model_id,
+            role,
+            path: rel_path,
+            sha256: sha,
+            bodies: cad_doc.bodies.len(),
+            faces: cad_doc.faces.len(),
+            output_path: dest.display().to_string(),
+        })?;
+    } else {
+        crate::cli_println!(
+            "Added {:?} model '{}' ({}) to {}",
+            role,
+            model_id,
+            rel_path,
+            dest.display()
+        );
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
+pub fn run_project_remove_model(
+    args: ProjectRemoveModelArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let before = proj.models.len();
+    proj.models.retain(|m| m.id != args.id);
+    if proj.models.len() == before {
+        return Err(format!("model '{}' not found in project", args.id).into());
+    }
+    for setup in &mut proj.setups {
+        for op in &mut setup.operations {
+            op.mark_dirty();
+        }
+    }
+    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+
+    if args.json {
+        #[derive(Serialize)]
+        struct RemoveModelJson {
+            removed_id: String,
+            remaining_models: usize,
+            output_path: String,
+        }
+        print_json(&RemoveModelJson {
+            removed_id: args.id,
+            remaining_models: proj.models.len(),
+            output_path: dest.display().to_string(),
+        })?;
+    } else {
+        crate::cli_println!("Removed model '{}' from {}", args.id, dest.display());
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
+pub fn run_project_save(args: ProjectSaveArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let loaded = load_project_or_chipz(&args.project)?;
+    let prev_schema = loaded.proj.schema_version;
+    let mut proj = loaded.proj;
+    proj.schema_version = ProjectDocument::CURRENT_SCHEMA_VERSION;
+    proj.sort_tools_deterministically();
+    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+
+    if args.json {
+        #[derive(Serialize)]
+        struct SaveJson {
+            previous_schema_version: u32,
+            schema_version: u32,
+            output_path: String,
+        }
+        print_json(&SaveJson {
+            previous_schema_version: prev_schema,
+            schema_version: proj.schema_version,
+            output_path: dest.display().to_string(),
+        })?;
+    } else {
+        crate::cli_println!(
+            "Saved canonical project '{}' (schema v{} -> v{}) to {}",
+            proj.project_name,
+            prev_schema,
+            proj.schema_version,
+            dest.display()
+        );
+    }
+    Ok(CliExitCode::SUCCESS)
+}

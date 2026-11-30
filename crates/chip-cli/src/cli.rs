@@ -6,8 +6,18 @@ use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 use clap::{Args, Parser, Subcommand};
 
 pub use crate::commands::{
-    advisor::AdvisorCommands, generate::GenerateArgs, machines::MachineCommands,
-    measure::MeasureArgs, posts::PostCommands, reach::ReachArgs, tools::ToolCommands,
+    advisor::AdvisorCommands,
+    generate::GenerateArgs,
+    keepout::KeepoutCommands,
+    machines::MachineCommands,
+    measure::MeasureArgs,
+    op::OpCommands,
+    posts::PostCommands,
+    project::ProjectCommands,
+    reach::ReachArgs,
+    setup::SetupCommands,
+    sketch::SketchCommands,
+    tools::{ToolCommands, ToolPresetCommands},
 };
 use crate::{
     commands::{
@@ -18,27 +28,31 @@ use crate::{
         import_2d::{Import2dArgs, run_import_2d},
         import_mesh::{ImportMeshArgs, run_import_mesh},
         inspect::{InspectArgs, run_inspect},
+        keepout::dispatch_keepout,
         machines::{
             run_machines_clone, run_machines_delete, run_machines_edit, run_machines_export,
             run_machines_import, run_machines_inspect, run_machines_list,
         },
         measure::run_measure,
+        op::dispatch_op,
         posts::{
             run_list_posts_alias, run_posts_clone, run_posts_delete, run_posts_edit,
             run_posts_export, run_posts_import, run_posts_inspect, run_posts_list,
         },
+        project::dispatch_project,
         reach::run_reach,
-        tools::{
-            run_tools_calc, run_tools_import_fusion, run_tools_match_preset, run_tools_materials,
-        },
+        setup::dispatch_setup,
+        sketch::dispatch_sketch,
+        tools::dispatch_tools,
         transform_model::{TransformModelArgs, run_transform_model},
         validate_sim_build::{
             BuildArgs, SimulateArgs, ValidateOptions, run_build, run_simulate, run_validate,
         },
         workholding::{
-            AddClampArgs, AddSpoilboardArgs, AddViseArgs, FlipJigArgs, SoftJawsArgs,
-            run_workholding_add_clamp, run_workholding_add_spoilboard, run_workholding_add_vise,
-            run_workholding_flip_jig, run_workholding_list, run_workholding_soft_jaws,
+            AddClampArgs, AddFixtureModelArgs, AddSpoilboardArgs, AddViseArgs, FlipJigArgs,
+            RemoveFixtureArgs, SoftJawsArgs, run_workholding_add_clamp, run_workholding_add_model,
+            run_workholding_add_spoilboard, run_workholding_add_vise, run_workholding_flip_jig,
+            run_workholding_list, run_workholding_remove, run_workholding_soft_jaws,
         },
     },
     io::{CaptureGuard, CliExitCode, CliRunOutput},
@@ -48,7 +62,7 @@ use crate::{
 #[command(
     name = "chipcutter",
     version,
-    about = "ChipCutter headless CAM CLI (STEP inspection, measurement, reach, advisor, generation, validation, simulation, G-code build, & profile libraries)"
+    about = "ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP inspection, measurement, reach, advisor, generation, validation, simulation, G-code build, & profile libraries)"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -101,6 +115,9 @@ pub struct WorkholdingListArgs {
     /// Optional Setup filter (0-based index, Setup ID, or Setup name).
     #[arg(long)]
     pub setup: Option<String>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -126,6 +143,31 @@ pub struct BundleUnpackArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
+    /// Project lifecycle, metadata, machine swap, and model authoring (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `remove-model`, `save`).
+    Project {
+        #[command(subcommand)]
+        action: Box<ProjectCommands>,
+    },
+    /// Clamping Setup authoring (`list`, `inspect`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-rotary`, `set-post`, `set-target-bodies`).
+    Setup {
+        #[command(subcommand)]
+        action: Box<SetupCommands>,
+    },
+    /// 2D Sketch Layer authoring & feature extraction (`list`, `inspect`, `create`, `add-rect`, `add-circle`, `add-slot`, `add-polygon`, `add-polyline`, `add-bolt-circle`, `add-text`, `move-entity`, `set-construction`, `remove-entity`, `rebuild`, `extract-features`).
+    Sketch {
+        #[command(subcommand)]
+        action: Box<SketchCommands>,
+    },
+    /// CAM operation authoring (`list`, `inspect`, `add`, `edit`, `select`, `suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`).
+    Op {
+        #[command(subcommand)]
+        action: Box<OpCommands>,
+    },
+    /// Shared Avoid / Keep-Out region authoring (`list`, `add`, `edit`, `remove`, `link`, `unlink`, `apply-to-setup`).
+    Keepout {
+        #[command(subcommand)]
+        action: Box<KeepoutCommands>,
+    },
     /// Inspect a 3D STEP (`.step`/`.stp`), Triangle Mesh (`.stl`/`.obj`/`.3mf`), or 2D Vector (`.dxf`/`.svg`) file.
     Inspect(Box<InspectArgs>),
     /// Exact `f64` B-Rep and Setup WCS geometric measurement (`--bore`, `--bores`, `--faces`, `--entities`).
@@ -163,7 +205,7 @@ pub enum Commands {
         #[command(subcommand)]
         action: Box<BundleCommands>,
     },
-    /// Tool library & cutting calculator utilities (`import-fusion`, `calc`, `match-preset`, `materials`).
+    /// Tool library CRUD, cutting presets, calculator & Fusion 360 import (`list`, `inspect`, `add`, `edit`, `duplicate`, `remove`, `prune-unused`, `sync-from-machine`, `preset`, `import-fusion`, `calc`, `match-preset`, `materials`).
     Tools {
         #[command(subcommand)]
         action: Box<ToolCommands>,
@@ -178,7 +220,7 @@ pub enum Commands {
         #[command(subcommand)]
         action: Box<PostCommands>,
     },
-    /// 3D workholding fixture & wizard utilities (`list`, `add-vise`, `add-clamp`, `add-spoilboard`, `flip-jig`, `soft-jaws`).
+    /// 3D workholding fixture & wizard utilities (`list`, `add-vise`, `add-clamp`, `add-spoilboard`, `add-model`, `remove`, `flip-jig`, `soft-jaws`).
     Workholding {
         #[command(subcommand)]
         action: Box<WorkholdingCommands>,
@@ -200,6 +242,11 @@ pub enum WorkholdingCommands {
     /// Add a sacrificial MDF / tooling-plate spoilboard beneath a Setup's stock.
     #[command(name = "add-spoilboard")]
     AddSpoilboard(Box<AddSpoilboardArgs>),
+    /// Attach an imported 3D fixture model (STEP/STL/OBJ/3MF) to a Setup as an `ImportedModel` fixture.
+    #[command(name = "add-model")]
+    AddModel(Box<AddFixtureModelArgs>),
+    /// Remove a configured fixture from a Setup.
+    Remove(Box<RemoveFixtureArgs>),
     /// Generate symmetric two-sided dowel-pin registration holes, Op-1 pin drilling, spoilboard setup, and paired 180° Op-2 flip setup.
     #[command(name = "flip-jig")]
     FlipJig(Box<FlipJigArgs>),
@@ -216,10 +263,59 @@ pub enum BundleCommands {
     Unpack(Box<BundleUnpackArgs>),
 }
 
+#[inline(never)]
+fn dispatch_workholding(
+    cmd: WorkholdingCommands,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    match cmd {
+        WorkholdingCommands::List(args) => {
+            run_workholding_list(args.project, args.setup, args.json)
+        }
+        WorkholdingCommands::AddVise(args) => run_workholding_add_vise(*args),
+        WorkholdingCommands::AddClamp(args) => run_workholding_add_clamp(*args),
+        WorkholdingCommands::AddSpoilboard(args) => run_workholding_add_spoilboard(*args),
+        WorkholdingCommands::AddModel(args) => run_workholding_add_model(*args),
+        WorkholdingCommands::Remove(args) => run_workholding_remove(*args),
+        WorkholdingCommands::FlipJig(args) => run_workholding_flip_jig(*args),
+        WorkholdingCommands::SoftJaws(args) => run_workholding_soft_jaws(*args),
+    }
+}
+
+#[inline(never)]
+fn dispatch_machines(cmd: MachineCommands) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    match cmd {
+        MachineCommands::List(args) => run_machines_list(*args),
+        MachineCommands::Inspect(args) => run_machines_inspect(*args),
+        MachineCommands::Clone(args) => run_machines_clone(*args),
+        MachineCommands::Edit(args) => run_machines_edit(*args),
+        MachineCommands::Delete(args) => run_machines_delete(*args),
+        MachineCommands::Export(args) => run_machines_export(*args),
+        MachineCommands::Import(args) => run_machines_import(*args),
+    }
+}
+
+#[inline(never)]
+fn dispatch_posts(cmd: PostCommands) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    match cmd {
+        PostCommands::List(args) => run_posts_list(*args),
+        PostCommands::Inspect(args) => run_posts_inspect(*args),
+        PostCommands::Clone(args) => run_posts_clone(*args),
+        PostCommands::Edit(args) => run_posts_edit(*args),
+        PostCommands::Delete(args) => run_posts_delete(*args),
+        PostCommands::Export(args) => run_posts_export(*args),
+        PostCommands::Import(args) => run_posts_import(*args),
+    }
+}
+
 /// Dispatches a parsed [`Cli`] command to its concrete handler.
 #[inline(never)]
 pub fn dispatch_cli(cli: Cli) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     match cli.command {
+        Commands::Project { action } => dispatch_project(*action),
+        Commands::Setup { action } => dispatch_setup(*action),
+        Commands::Sketch { action } => dispatch_sketch(*action),
+        Commands::Op { action } => dispatch_op(*action),
+        Commands::Keepout { action } => dispatch_keepout(*action),
         Commands::Inspect(args) => run_inspect(*args),
         Commands::Measure(args) => run_measure(*args),
         Commands::Reach(args) => run_reach(*args),
@@ -255,38 +351,10 @@ pub fn dispatch_cli(cli: Cli) -> Result<CliExitCode, Box<dyn std::error::Error>>
             }
             BundleCommands::Unpack(args) => run_bundle_unpack(args.archive, args.output_dir),
         },
-        Commands::Tools { action } => match *action {
-            ToolCommands::ImportFusion(args) => run_tools_import_fusion(*args),
-            ToolCommands::Calc(args) => run_tools_calc(*args),
-            ToolCommands::MatchPreset(args) => run_tools_match_preset(*args),
-            ToolCommands::Materials(args) => run_tools_materials(*args),
-        },
-        Commands::Machines { action } => match *action {
-            MachineCommands::List(args) => run_machines_list(*args),
-            MachineCommands::Inspect(args) => run_machines_inspect(*args),
-            MachineCommands::Clone(args) => run_machines_clone(*args),
-            MachineCommands::Edit(args) => run_machines_edit(*args),
-            MachineCommands::Delete(args) => run_machines_delete(*args),
-            MachineCommands::Export(args) => run_machines_export(*args),
-            MachineCommands::Import(args) => run_machines_import(*args),
-        },
-        Commands::Posts { action } => match *action {
-            PostCommands::List(args) => run_posts_list(*args),
-            PostCommands::Inspect(args) => run_posts_inspect(*args),
-            PostCommands::Clone(args) => run_posts_clone(*args),
-            PostCommands::Edit(args) => run_posts_edit(*args),
-            PostCommands::Delete(args) => run_posts_delete(*args),
-            PostCommands::Export(args) => run_posts_export(*args),
-            PostCommands::Import(args) => run_posts_import(*args),
-        },
-        Commands::Workholding { action } => match *action {
-            WorkholdingCommands::List(args) => run_workholding_list(args.project, args.setup),
-            WorkholdingCommands::AddVise(args) => run_workholding_add_vise(*args),
-            WorkholdingCommands::AddClamp(args) => run_workholding_add_clamp(*args),
-            WorkholdingCommands::AddSpoilboard(args) => run_workholding_add_spoilboard(*args),
-            WorkholdingCommands::FlipJig(args) => run_workholding_flip_jig(*args),
-            WorkholdingCommands::SoftJaws(args) => run_workholding_soft_jaws(*args),
-        },
+        Commands::Tools { action } => dispatch_tools(*action),
+        Commands::Machines { action } => dispatch_machines(*action),
+        Commands::Posts { action } => dispatch_posts(*action),
+        Commands::Workholding { action } => dispatch_workholding(*action),
         Commands::ListPosts => run_list_posts_alias(),
     }
 }

@@ -2,20 +2,29 @@ use std::path::{Path, PathBuf};
 
 use crate::io::CliExitCode;
 
+use chip_cad::load_model_bytes_cad_doc;
 use chip_cam::{
     FixtureBody, FixtureKind, FixtureZRef, Setup, ViseClampAxis, ViseFixedSide, WorkOffsetSlot,
     resolve_fixture_body, resolve_setup_fixtures,
 };
-use chip_math::{DVec2, ParamLength};
+use chip_math::{DVec2, EvalContext, ParamLength};
 use chip_project::{
-    FlipAxis, FlipJigConfig, FlipJigPinCount, ProjectDocument, SoftJawBoltPattern, SoftJawConfig,
-    SoftJawOutputMode, apply_flip_jig_plan, apply_soft_jaw_plan, build_soft_jaw_plan,
-    build_two_sided_flip_jig, next_unique_setup_id_with_base, next_work_offset_slot,
-    pick_flat_endmill_id, pick_pin_tool,
+    FlipAxis, FlipJigConfig, FlipJigPinCount, ModelEntry, ProjectDocument, SoftJawBoltPattern,
+    SoftJawConfig, SoftJawOutputMode, apply_flip_jig_plan, apply_soft_jaw_plan,
+    build_soft_jaw_plan, build_two_sided_flip_jig, compute_sha256_hex,
+    next_unique_setup_id_with_base, next_work_offset_slot, pick_flat_endmill_id, pick_pin_tool,
+    portable_model_path,
 };
 use clap::Args;
+use serde::Serialize;
 
-use super::{load_primary_cad_for_project, load_project_or_chipz};
+use super::{
+    author_util::{
+        find_setup_index, parse_f64_vec3, parse_param_vec3, print_json, save_project_to_dest,
+    },
+    import_mesh::parse_mesh_unit_override,
+    load_primary_cad_for_project, load_project_or_chipz,
+};
 
 #[derive(Debug, Args)]
 pub struct AddViseArgs {
@@ -63,6 +72,9 @@ pub struct AddViseArgs {
     /// Safety clearance margin halo (`mm`).
     #[arg(long, default_value_t = 1.0)]
     pub clearance: f64,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -114,6 +126,9 @@ pub struct AddClampArgs {
     /// Safety clearance margin halo (`mm`).
     #[arg(long, default_value_t = 1.0)]
     pub clearance: f64,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -147,24 +162,62 @@ pub struct AddSpoilboardArgs {
     /// Safety clearance margin halo (`mm`).
     #[arg(long, default_value_t = 0.5)]
     pub clearance: f64,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
 }
 
-fn find_setup_index(proj: &ProjectDocument, filter: Option<&str>) -> Result<usize, String> {
-    if proj.setups.is_empty() {
-        return Err("project contains no setups".to_string());
-    }
-    let Some(raw) = filter.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Ok(0);
-    };
-    if let Ok(idx) = raw.parse::<usize>()
-        && idx < proj.setups.len()
-    {
-        return Ok(idx);
-    }
-    proj.setups
-        .iter()
-        .position(|s| s.id.eq_ignore_ascii_case(raw) || s.name.eq_ignore_ascii_case(raw))
-        .ok_or_else(|| format!("setup '{raw}' not found in project"))
+#[derive(Debug, Args)]
+pub struct AddFixtureModelArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Path to fixture 3D CAD (`.step`/`.stp`) or mesh (`.stl`/`.obj`/`.3mf`) model file.
+    pub model: PathBuf,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Optional display name for the fixture body.
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Optional explicit `ModelEntry` ID for the imported fixture CAD model.
+    #[arg(long)]
+    pub model_id: Option<String>,
+    /// Mesh unit override (`auto`, `mm`, `in`, `cm`, `m`, `ft`, `um`).
+    #[arg(long, default_value = "auto")]
+    pub mesh_units: String,
+    /// Setup WCS translation offset `x,y,z` (`mm` or expressions).
+    #[arg(long, allow_hyphen_values = true)]
+    pub offset: Option<String>,
+    /// Euler XYZ rotation `rx,ry,rz` (`deg`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub rotate: Option<String>,
+    /// Safety clearance margin halo (`mm`).
+    #[arg(long, default_value_t = 1.0)]
+    pub clearance: f64,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct RemoveFixtureArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Fixture ID, name, or 0-based index to remove.
+    #[arg(long)]
+    pub id: String,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
 }
 
 fn next_fixture_id(setup: &Setup, prefix: &str) -> String {
@@ -207,18 +260,51 @@ fn parse_z_ref(raw: &str) -> Result<FixtureZRef, String> {
     }
 }
 
+#[derive(Debug, Serialize)]
+struct FixtureResolvedSummaryJson {
+    id: String,
+    name: String,
+    kind: String,
+    enabled: bool,
+    clearance_margin_mm: f64,
+    allowed_overcut_mm: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    triangle_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    aabb_min_wcs: Option<[f64; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    aabb_max_wcs: Option<[f64; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
 #[inline(never)]
 pub fn run_workholding_list(
     project: PathBuf,
     setup_filter: Option<String>,
+    json: bool,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let loaded = load_project_or_chipz(&project)?;
     let proj = &loaded.proj;
     let cad_doc = load_primary_cad_for_project(proj, loaded.dir.as_deref())?;
     let fixture_docs = proj.load_fixture_cad_documents(loaded.dir.as_deref());
 
-    crate::cli_println!("=== ChipCutter Workholding: {} ===", proj.project_name);
+    #[derive(Serialize)]
+    struct SetupFixturesJson {
+        setup_index: usize,
+        setup_id: String,
+        setup_name: String,
+        wcs_slot: String,
+        auto_avoid_fixtures_on_rapids: bool,
+        fixtures: Vec<FixtureResolvedSummaryJson>,
+    }
+
+    let mut setups_json = Vec::new();
     let mut matched_any = false;
+
+    if !json {
+        crate::cli_println!("=== ChipCutter Workholding: {} ===", proj.project_name);
+    }
 
     for (s_idx, setup) in proj.setups.iter().enumerate() {
         if let Some(ref f) = setup_filter {
@@ -235,50 +321,88 @@ pub fn run_workholding_list(
         let stock_aabb = resolved.stock.aabb_wcs();
         let eval_ctx = resolved.eval_context(proj.display_units);
 
-        crate::cli_println!(
-            "\nSetup #{s_idx}: {} [{}] (auto_avoid_rapids = {}, {} fixture(s))",
-            setup.name,
-            setup.wcs_slot.short_code(),
-            setup.auto_avoid_fixtures_on_rapids,
-            setup.fixtures.len()
-        );
-        if setup.fixtures.is_empty() {
-            crate::cli_println!("  (no workholding fixtures configured)");
-            continue;
+        if !json {
+            crate::cli_println!(
+                "\nSetup #{s_idx}: {} [{}] (auto_avoid_rapids = {}, {} fixture(s))",
+                setup.name,
+                setup.wcs_slot.short_code(),
+                setup.auto_avoid_fixtures_on_rapids,
+                setup.fixtures.len()
+            );
+            if setup.fixtures.is_empty() {
+                crate::cli_println!("  (no workholding fixtures configured)");
+            }
         }
 
+        let mut fix_rows = Vec::with_capacity(setup.fixtures.len());
         for fix in &setup.fixtures {
             let status = if fix.enabled { "ENABLED " } else { "DISABLED" };
             match resolve_fixture_body(fix, &stock_aabb, &eval_ctx, &mut |id| fixture_docs.get(id))
             {
                 Ok(sol) => {
                     let b = sol.aabb_wcs;
-                    crate::cli_println!(
-                        "  [{status}] {} ({}) — {} | margin={:.2} mm, overcut={:.2} mm | {} tris | WCS AABB X:[{:.2}..{:.2}] Y:[{:.2}..{:.2}] Z:[{:.2}..{:.2}] mm",
-                        fix.id,
-                        fix.kind.short_badge(),
-                        fix.name,
-                        sol.clearance_margin_mm,
-                        sol.allowed_overcut_mm,
-                        sol.mesh_wcs.len(),
-                        b.min.x,
-                        b.max.x,
-                        b.min.y,
-                        b.max.y,
-                        b.min.z,
-                        b.max.z,
-                    );
+                    if !json {
+                        crate::cli_println!(
+                            "  [{status}] {} ({}) — {} | margin={:.2} mm, overcut={:.2} mm | {} tris | WCS AABB X:[{:.2}..{:.2}] Y:[{:.2}..{:.2}] Z:[{:.2}..{:.2}] mm",
+                            fix.id,
+                            fix.kind.short_badge(),
+                            fix.name,
+                            sol.clearance_margin_mm,
+                            sol.allowed_overcut_mm,
+                            sol.mesh_wcs.len(),
+                            b.min.x,
+                            b.max.x,
+                            b.min.y,
+                            b.max.y,
+                            b.min.z,
+                            b.max.z,
+                        );
+                    }
+                    fix_rows.push(FixtureResolvedSummaryJson {
+                        id: fix.id.clone(),
+                        name: fix.name.clone(),
+                        kind: fix.kind.short_badge().to_string(),
+                        enabled: fix.enabled,
+                        clearance_margin_mm: sol.clearance_margin_mm,
+                        allowed_overcut_mm: sol.allowed_overcut_mm,
+                        triangle_count: Some(sol.mesh_wcs.len()),
+                        aabb_min_wcs: Some([b.min.x, b.min.y, b.min.z]),
+                        aabb_max_wcs: Some([b.max.x, b.max.y, b.max.z]),
+                        error: None,
+                    });
                 }
                 Err(err) => {
-                    crate::cli_println!(
-                        "  [{status}] {} ({}) — {} | ERROR: {err}",
-                        fix.id,
-                        fix.kind.short_badge(),
-                        fix.name
-                    );
+                    if !json {
+                        crate::cli_println!(
+                            "  [{status}] {} ({}) — {} | ERROR: {err}",
+                            fix.id,
+                            fix.kind.short_badge(),
+                            fix.name
+                        );
+                    }
+                    fix_rows.push(FixtureResolvedSummaryJson {
+                        id: fix.id.clone(),
+                        name: fix.name.clone(),
+                        kind: fix.kind.short_badge().to_string(),
+                        enabled: fix.enabled,
+                        clearance_margin_mm: fix.clearance_margin.value_mm,
+                        allowed_overcut_mm: fix.allowed_overcut.value_mm,
+                        triangle_count: None,
+                        aabb_min_wcs: None,
+                        aabb_max_wcs: None,
+                        error: Some(err.to_string()),
+                    });
                 }
             }
         }
+        setups_json.push(SetupFixturesJson {
+            setup_index: s_idx,
+            setup_id: setup.id.clone(),
+            setup_name: setup.name.clone(),
+            wcs_slot: setup.wcs_slot.short_code().to_string(),
+            auto_avoid_fixtures_on_rapids: setup.auto_avoid_fixtures_on_rapids,
+            fixtures: fix_rows,
+        });
     }
 
     if !matched_any {
@@ -288,7 +412,33 @@ pub fn run_workholding_list(
         )
         .into());
     }
+    if json {
+        #[derive(Serialize)]
+        struct ListResp {
+            project_name: String,
+            setups: Vec<SetupFixturesJson>,
+        }
+        print_json(&ListResp {
+            project_name: proj.project_name.clone(),
+            setups: setups_json,
+        })?;
+    }
     Ok(CliExitCode::SUCCESS)
+}
+
+#[derive(Debug, Serialize)]
+struct AddedFixtureJson {
+    setup_index: usize,
+    setup_id: String,
+    fixture_id: String,
+    fixture_name: String,
+    kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_id: Option<String>,
+    triangle_count: usize,
+    aabb_min_wcs: [f64; 3],
+    aabb_max_wcs: [f64; 3],
+    output_path: String,
 }
 
 #[inline(never)]
@@ -324,8 +474,20 @@ pub fn run_workholding_add_vise(
         color_rgba: None,
     };
 
-    validate_and_save_fixture(&mut proj, &args.project, args.output, s_idx, fixture)?;
-    crate::cli_println!("Added ViseJaws fixture '{id}' ({name}) to setup #{s_idx}.");
+    let added = validate_and_save_fixture(
+        &mut proj,
+        &args.project,
+        args.output,
+        s_idx,
+        fixture,
+        None,
+        args.json,
+    )?;
+    if args.json {
+        print_json(&added)?;
+    } else {
+        crate::cli_println!("Added ViseJaws fixture '{id}' ({name}) to setup #{s_idx}.");
+    }
     Ok(CliExitCode::SUCCESS)
 }
 
@@ -378,8 +540,20 @@ pub fn run_workholding_add_clamp(
         *stud_height_above_strap = ParamLength::from_mm(args.stud_height);
     }
 
-    validate_and_save_fixture(&mut proj, &args.project, args.output, s_idx, fixture)?;
-    crate::cli_println!("Added ToeClamp fixture '{id}' ({name}) to setup #{s_idx}.");
+    let added = validate_and_save_fixture(
+        &mut proj,
+        &args.project,
+        args.output,
+        s_idx,
+        fixture,
+        None,
+        args.json,
+    )?;
+    if args.json {
+        print_json(&added)?;
+    } else {
+        crate::cli_println!("Added ToeClamp fixture '{id}' ({name}) to setup #{s_idx}.");
+    }
     Ok(CliExitCode::SUCCESS)
 }
 
@@ -408,8 +582,173 @@ pub fn run_workholding_add_spoilboard(
         color_rgba: None,
     };
 
-    validate_and_save_fixture(&mut proj, &args.project, args.output, s_idx, fixture)?;
-    crate::cli_println!("Added Spoilboard fixture '{id}' ({name}) to setup #{s_idx}.");
+    let added = validate_and_save_fixture(
+        &mut proj,
+        &args.project,
+        args.output,
+        s_idx,
+        fixture,
+        None,
+        args.json,
+    )?;
+    if args.json {
+        print_json(&added)?;
+    } else {
+        crate::cli_println!("Added Spoilboard fixture '{id}' ({name}) to setup #{s_idx}.");
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
+pub fn run_workholding_add_model(
+    args: AddFixtureModelArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let s_idx = find_setup_index(&proj, args.setup.as_deref())?;
+    let unit_override = parse_mesh_unit_override(&args.mesh_units)?;
+    let ctx = EvalContext::new(proj.display_units);
+
+    let bytes = std::fs::read(&args.model)?;
+    let file_name = args
+        .model
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("fixture.stl");
+    let _loaded_doc = load_model_bytes_cad_doc(file_name, &bytes, unit_override)?;
+
+    let model_id = if let Some(explicit) = args.model_id {
+        if explicit.trim().is_empty() {
+            return Err("--model-id must not be empty".into());
+        }
+        if proj.model_by_id(&explicit).is_some() {
+            return Err(format!("model ID '{explicit}' already exists in project").into());
+        }
+        explicit
+    } else {
+        let mut n = proj.models.len() + 1;
+        loop {
+            let cand = format!("fixture_model_{n}");
+            if proj.model_by_id(&cand).is_none() {
+                break cand;
+            }
+            n += 1;
+        }
+    };
+
+    let dest_preview = args.output.as_deref().unwrap_or(args.project.as_path());
+    let rel_path = portable_model_path(Some(dest_preview), &args.model);
+    let mut entry = ModelEntry::new_fixture(model_id.clone(), rel_path, compute_sha256_hex(&bytes));
+    entry.unit_override = unit_override;
+    proj.models.push(entry);
+
+    let offset_wcs = match &args.offset {
+        Some(raw) => parse_param_vec3(raw, &ctx)?,
+        None => [
+            ParamLength::from_mm(0.0),
+            ParamLength::from_mm(0.0),
+            ParamLength::from_mm(0.0),
+        ],
+    };
+    let rotate_deg = match &args.rotate {
+        Some(raw) => parse_f64_vec3(raw)?,
+        None => [0.0, 0.0, 0.0],
+    };
+
+    let id = next_fixture_id(&proj.setups[s_idx], "model_fixture");
+    let name = args.name.unwrap_or_else(|| {
+        args.model
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Fixture Model")
+            .to_string()
+    });
+    let fixture = FixtureBody {
+        id: id.clone(),
+        name: name.clone(),
+        enabled: true,
+        clearance_margin: ParamLength::from_mm(args.clearance),
+        allowed_overcut: ParamLength::from_mm(0.0),
+        kind: FixtureKind::ImportedModel {
+            model_id: model_id.clone(),
+            offset_wcs,
+            rotate_deg,
+        },
+        color_rgba: None,
+    };
+
+    let added = validate_and_save_fixture(
+        &mut proj,
+        &args.project,
+        args.output,
+        s_idx,
+        fixture,
+        Some(model_id),
+        args.json,
+    )?;
+    if args.json {
+        print_json(&added)?;
+    } else {
+        crate::cli_println!("Added ImportedModel fixture '{id}' ({name}) to setup #{s_idx}.");
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
+pub fn run_workholding_remove(
+    args: RemoveFixtureArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let s_idx = find_setup_index(&proj, args.setup.as_deref())?;
+    let raw = args.id.trim();
+    let f_idx = proj.setups[s_idx]
+        .fixtures
+        .iter()
+        .position(|f| f.id.eq_ignore_ascii_case(raw) || f.name.eq_ignore_ascii_case(raw))
+        .or_else(|| {
+            raw.parse::<usize>()
+                .ok()
+                .filter(|&i| i < proj.setups[s_idx].fixtures.len())
+        })
+        .ok_or_else(|| format!("fixture '{raw}' not found in setup #{s_idx}"))?;
+
+    let removed = proj.setups[s_idx].fixtures.remove(f_idx);
+    for op in &mut proj.setups[s_idx].operations {
+        op.avoid.fixture_ids.retain(|id| id != &removed.id);
+        op.mark_dirty();
+    }
+    for ar in &mut proj.avoid_regions {
+        ar.fixture_ids.retain(|id| id != &removed.id);
+    }
+
+    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+    let setup_id = proj.setups[s_idx].id.clone();
+    let remaining = proj.setups[s_idx].fixtures.len();
+
+    if args.json {
+        #[derive(Serialize)]
+        struct Resp {
+            setup_id: String,
+            removed_id: String,
+            removed_name: String,
+            remaining_fixtures: usize,
+            output_path: String,
+        }
+        print_json(&Resp {
+            setup_id,
+            removed_id: removed.id,
+            removed_name: removed.name,
+            remaining_fixtures: remaining,
+            output_path: dest.display().to_string(),
+        })?;
+    } else {
+        crate::cli_println!(
+            "Removed fixture '{}' ({}) from setup '{}' -> {}",
+            removed.id,
+            removed.name,
+            setup_id,
+            dest.display()
+        );
+    }
     Ok(CliExitCode::SUCCESS)
 }
 
@@ -419,15 +758,23 @@ fn validate_and_save_fixture(
     output_path: Option<PathBuf>,
     setup_idx: usize,
     fixture: FixtureBody,
-) -> Result<(), Box<dyn std::error::Error>> {
+    model_id: Option<String>,
+    quiet: bool,
+) -> Result<AddedFixtureJson, Box<dyn std::error::Error>> {
+    let fix_id = fixture.id.clone();
+    let fix_name = fixture.name.clone();
+    let fix_kind = fixture.kind.short_badge().to_string();
     proj.setups[setup_idx].fixtures.push(fixture);
     for op in &mut proj.setups[setup_idx].operations {
         op.mark_dirty();
     }
 
+    let dest = output_path.unwrap_or_else(|| source_path.to_path_buf());
+    let resolve_dir = dest.parent().or_else(|| source_path.parent());
+
     // Verify the added fixture resolves cleanly against the project's CAD/stock geometry
     let cad_doc = load_primary_cad_for_project(proj, source_path.parent())?;
-    let fixture_docs = proj.load_fixture_cad_documents(source_path.parent());
+    let fixture_docs = proj.load_fixture_cad_documents(resolve_dir);
     let resolved = proj.setups[setup_idx].resolve_with_sketches(
         &cad_doc,
         &proj.sketches,
@@ -439,24 +786,45 @@ fn validate_and_save_fixture(
         proj.display_units,
         |id| fixture_docs.get(id),
     )?;
-    if let Some(last) = solids.last() {
+    let (triangle_count, aabb_min_wcs, aabb_max_wcs) = if let Some(last) = solids.last() {
         let b = last.aabb_wcs;
-        crate::cli_println!(
-            "  Resolved {} tris | WCS AABB X:[{:.2}..{:.2}] Y:[{:.2}..{:.2}] Z:[{:.2}..{:.2}] mm",
+        if !quiet {
+            crate::cli_println!(
+                "  Resolved {} tris | WCS AABB X:[{:.2}..{:.2}] Y:[{:.2}..{:.2}] Z:[{:.2}..{:.2}] mm",
+                last.mesh_wcs.len(),
+                b.min.x,
+                b.max.x,
+                b.min.y,
+                b.max.y,
+                b.min.z,
+                b.max.z
+            );
+        }
+        (
             last.mesh_wcs.len(),
-            b.min.x,
-            b.max.x,
-            b.min.y,
-            b.max.y,
-            b.min.z,
-            b.max.z
-        );
-    }
+            [b.min.x, b.min.y, b.min.z],
+            [b.max.x, b.max.y, b.max.z],
+        )
+    } else {
+        (0, [0.0; 3], [0.0; 3])
+    };
 
-    let dest = output_path.unwrap_or_else(|| source_path.to_path_buf());
     proj.save_to_path(&dest)?;
-    crate::cli_println!("Saved updated project to {}", dest.display());
-    Ok(())
+    if !quiet {
+        crate::cli_println!("Saved updated project to {}", dest.display());
+    }
+    Ok(AddedFixtureJson {
+        setup_index: setup_idx,
+        setup_id: proj.setups[setup_idx].id.clone(),
+        fixture_id: fix_id,
+        fixture_name: fix_name,
+        kind: fix_kind,
+        model_id,
+        triangle_count,
+        aabb_min_wcs,
+        aabb_max_wcs,
+        output_path: dest.display().to_string(),
+    })
 }
 
 #[derive(Debug, Args)]
@@ -493,9 +861,15 @@ pub struct FlipJigArgs {
     /// Mating spoilboard dowel hole depth (`mm`).
     #[arg(long, default_value_t = 10.0)]
     pub spoilboard_depth: f64,
+    /// Dowel pin Z protrusion above spoilboard for Op-2 fixture collision guard (`mm`).
+    #[arg(long, default_value_t = 6.0)]
+    pub pin_protrusion: f64,
     /// Omit the companion Spoilboard Dowel Holes setup.
     #[arg(long)]
     pub no_spoilboard: bool,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -535,12 +909,18 @@ pub struct SoftJawsArgs {
     /// Mounting bolt counterbore pattern (`none`, `kurt6`, `milo4`, `carvera`).
     #[arg(long, default_value = "milo4")]
     pub bolt_pattern: String,
+    /// Vertical Z-band bottom offset from model bottom when extracting part silhouette (`mm`).
+    #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+    pub z_band_bottom: f64,
     /// Append a ready-to-generate CNC soft-jaw machining Setup + Sketch to the project.
     #[arg(long)]
     pub add_setup: bool,
     /// Export watertight 3D-printable `fixed_jaw.stl` and `movable_jaw.stl` to this directory.
     #[arg(long)]
     pub export_stl_dir: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
 }
 
 fn parse_flip_axis(raw: &str) -> Result<FlipAxis, String> {
@@ -595,7 +975,7 @@ pub fn run_workholding_flip_jig(
         edge_margin_mm: args.edge_margin,
         expand_stock_if_needed: true,
         include_spoilboard_setup: !args.no_spoilboard,
-        pin_protrusion_z_mm: 6.0,
+        pin_protrusion_z_mm: args.pin_protrusion,
         pin_tool_id,
         pin_tool_diameter_mm: pin_tool_dia,
         setup2_id: Some(next_unique_setup_id_with_base(&proj, "setup_2_flip")),
@@ -615,36 +995,69 @@ pub fn run_workholding_flip_jig(
         &cfg,
     )?;
 
-    let summary_axis = plan.flip_axis.label();
+    let summary_axis = plan.flip_axis.label().to_string();
     let pin_centers = plan.pin_centers_setup1_wcs.clone();
     let hole_dia_out = plan.hole_diameter_mm;
     let max_sym_err = plan.max_symmetry_error_mm;
     let min_clear = plan.min_part_clearance_mm;
+    let s2_id = plan.setup2_flip.id.clone();
     let s2_name = plan.setup2_flip.name.clone();
+    let spoilboard_setup_id = plan.spoilboard_setup.as_ref().map(|s| s.id.clone());
     apply_flip_jig_plan(&mut proj, s_idx, plan);
 
     let dest = args.output.unwrap_or_else(|| args.project.clone());
     proj.save_to_path(&dest)?;
 
-    crate::cli_println!(
-        "=== Flip-Jig Wizard Applied ({} · {} pins · Ø{:.2} mm holes) ===",
-        summary_axis,
-        pin_centers.len(),
-        hole_dia_out
-    );
-    crate::cli_println!(
-        "  Symmetry error: {max_sym_err:.2e} mm | Min part clearance: {min_clear:.2} mm"
-    );
-    for (i, pt) in pin_centers.iter().enumerate() {
+    if args.json {
+        #[derive(Serialize)]
+        struct FlipJigJson {
+            flip_axis: String,
+            pin_count: usize,
+            hole_diameter_mm: f64,
+            pin_protrusion_mm: f64,
+            max_symmetry_error_mm: f64,
+            min_part_clearance_mm: f64,
+            pin_centers_setup1_wcs: Vec<[f64; 2]>,
+            setup2_id: String,
+            setup2_name: String,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            spoilboard_setup_id: Option<String>,
+            output_path: String,
+        }
+        print_json(&FlipJigJson {
+            flip_axis: summary_axis,
+            pin_count: pin_centers.len(),
+            hole_diameter_mm: hole_dia_out,
+            pin_protrusion_mm: args.pin_protrusion,
+            max_symmetry_error_mm: max_sym_err,
+            min_part_clearance_mm: min_clear,
+            pin_centers_setup1_wcs: pin_centers.iter().map(|p| [p.x, p.y]).collect(),
+            setup2_id: s2_id,
+            setup2_name: s2_name,
+            spoilboard_setup_id,
+            output_path: dest.display().to_string(),
+        })?;
+    } else {
         crate::cli_println!(
-            "  Pin #{}: X={:.3} mm, Y={:.3} mm (Setup 1 WCS)",
-            i + 1,
-            pt.x,
-            pt.y
+            "=== Flip-Jig Wizard Applied ({} · {} pins · Ø{:.2} mm holes) ===",
+            summary_axis,
+            pin_centers.len(),
+            hole_dia_out
         );
+        crate::cli_println!(
+            "  Symmetry error: {max_sym_err:.2e} mm | Min part clearance: {min_clear:.2} mm"
+        );
+        for (i, pt) in pin_centers.iter().enumerate() {
+            crate::cli_println!(
+                "  Pin #{}: X={:.3} mm, Y={:.3} mm (Setup 1 WCS)",
+                i + 1,
+                pt.x,
+                pt.y
+            );
+        }
+        crate::cli_println!("  Created paired flip setup: '{s2_name}'");
+        crate::cli_println!("Saved updated project to {}", dest.display());
     }
-    crate::cli_println!("  Created paired flip setup: '{s2_name}'");
-    crate::cli_println!("Saved updated project to {}", dest.display());
     Ok(CliExitCode::SUCCESS)
 }
 
@@ -685,7 +1098,7 @@ pub fn run_workholding_soft_jaws(
         corner_relief_radius_mm: args.corner_relief,
         mounting_bolt_pattern,
         output_mode,
-        z_band_bottom_offset_mm: 0.0,
+        z_band_bottom_offset_mm: args.z_band_bottom,
         roughing_tool_id: tool_id.clone(),
         finishing_tool_id: tool_id,
         setup_id: Some(next_unique_setup_id_with_base(&proj, "setup_soft_jaws")),
@@ -700,50 +1113,112 @@ pub fn run_workholding_soft_jaws(
         &cfg,
     )?;
 
-    crate::cli_println!(
-        "=== Auto Soft-Jaw Wizard ({:.1}×{:.1}×{:.1} mm · grip={:.2} mm · clearance={:.2} mm · {} corner relief(s)) ===",
-        plan.jaw_width_mm,
-        plan.jaw_depth_mm,
-        plan.jaw_height_mm,
-        plan.grip_depth_mm,
-        plan.part_clearance_mm,
-        plan.corner_relief_count
-    );
+    let jaw_width_mm = plan.jaw_width_mm;
+    let jaw_depth_mm = plan.jaw_depth_mm;
+    let jaw_height_mm = plan.jaw_height_mm;
+    let grip_depth_mm = plan.grip_depth_mm;
+    let part_clearance_mm = plan.part_clearance_mm;
+    let corner_relief_count = plan.corner_relief_count;
+    let fixed_tri = plan.fixed_jaw_triangle_count;
+    let movable_tri = plan.movable_jaw_triangle_count;
 
+    if !args.json {
+        crate::cli_println!(
+            "=== Auto Soft-Jaw Wizard ({jaw_width_mm:.1}×{jaw_depth_mm:.1}×{jaw_height_mm:.1} mm · grip={grip_depth_mm:.2} mm · clearance={part_clearance_mm:.2} mm · {corner_relief_count} corner relief(s)) ==="
+        );
+    }
+
+    let mut fixed_stl_path: Option<String> = None;
+    let mut movable_stl_path: Option<String> = None;
     if let Some(dir) = &args.export_stl_dir {
         std::fs::create_dir_all(dir)?;
         if let Some(fixed_bytes) = &plan.fixed_jaw_stl {
             let p = dir.join("fixed_jaw.stl");
             std::fs::write(&p, fixed_bytes)?;
-            crate::cli_println!(
-                "  Exported {} ({} triangles, {} bytes)",
-                p.display(),
-                plan.fixed_jaw_triangle_count,
-                fixed_bytes.len()
-            );
+            fixed_stl_path = Some(p.display().to_string());
+            if !args.json {
+                crate::cli_println!(
+                    "  Exported {} ({fixed_tri} triangles, {} bytes)",
+                    p.display(),
+                    fixed_bytes.len()
+                );
+            }
         }
         if let Some(movable_bytes) = &plan.movable_jaw_stl {
             let p = dir.join("movable_jaw.stl");
             std::fs::write(&p, movable_bytes)?;
-            crate::cli_println!(
-                "  Exported {} ({} triangles, {} bytes)",
-                p.display(),
-                plan.movable_jaw_triangle_count,
-                movable_bytes.len()
-            );
+            movable_stl_path = Some(p.display().to_string());
+            if !args.json {
+                crate::cli_println!(
+                    "  Exported {} ({movable_tri} triangles, {} bytes)",
+                    p.display(),
+                    movable_bytes.len()
+                );
+            }
         }
     }
 
+    let mut added_setup_id: Option<String> = None;
+    let mut added_setup_name: Option<String> = None;
+    let mut output_path: Option<String> = None;
     if args.add_setup {
         if let Some(new_idx) = apply_soft_jaw_plan(&mut proj, plan) {
-            crate::cli_println!(
-                "  Added CNC machining setup: '{}'",
-                proj.setups[new_idx].name
-            );
+            added_setup_id = Some(proj.setups[new_idx].id.clone());
+            added_setup_name = Some(proj.setups[new_idx].name.clone());
+            if !args.json {
+                crate::cli_println!(
+                    "  Added CNC machining setup: '{}'",
+                    proj.setups[new_idx].name
+                );
+            }
         }
         let dest = args.output.unwrap_or_else(|| args.project.clone());
         proj.save_to_path(&dest)?;
-        crate::cli_println!("Saved updated project to {}", dest.display());
+        output_path = Some(dest.display().to_string());
+        if !args.json {
+            crate::cli_println!("Saved updated project to {}", dest.display());
+        }
+    }
+
+    if args.json {
+        #[derive(Serialize)]
+        struct SoftJawsJson {
+            jaw_width_mm: f64,
+            jaw_depth_mm: f64,
+            jaw_height_mm: f64,
+            grip_depth_mm: f64,
+            part_clearance_mm: f64,
+            corner_relief_count: usize,
+            z_band_bottom_mm: f64,
+            fixed_jaw_triangles: usize,
+            movable_jaw_triangles: usize,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            fixed_jaw_stl: Option<String>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            movable_jaw_stl: Option<String>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            added_setup_id: Option<String>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            added_setup_name: Option<String>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            output_path: Option<String>,
+        }
+        print_json(&SoftJawsJson {
+            jaw_width_mm,
+            jaw_depth_mm,
+            jaw_height_mm,
+            grip_depth_mm,
+            part_clearance_mm,
+            corner_relief_count,
+            z_band_bottom_mm: args.z_band_bottom,
+            fixed_jaw_triangles: fixed_tri,
+            movable_jaw_triangles: movable_tri,
+            fixed_jaw_stl: fixed_stl_path,
+            movable_jaw_stl: movable_stl_path,
+            added_setup_id,
+            added_setup_name,
+            output_path,
+        })?;
     }
 
     Ok(CliExitCode::SUCCESS)
