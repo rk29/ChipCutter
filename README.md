@@ -6,7 +6,7 @@ It turns 3D **STEP** B-Rep CAD solids (`AP203` / `AP214` / `AP242`), 3D triangle
 
 ![ChipCutter Desktop CAM Interface — Simultaneous 4-Axis Helical Flute](docs/images/chipcutter-gui.png)
 
-> **Project Website & Illustrated Docs:** [**https://rk29.github.io/ChipCutter/**](https://rk29.github.io/ChipCutter/) · [**Sample Projects Gallery (26 Samples)**](docs/samples/README.md) · [**Tutorials (00–26)**](docs/tutorials/README.md)
+> **Project Website & Illustrated Docs:** [**https://rk29.github.io/ChipCutter/**](https://rk29.github.io/ChipCutter/) · [**Sample Projects Gallery (27 Samples)**](docs/samples/README.md) · [**Tutorials (00–27)**](docs/tutorials/README.md)
 
 ---
 
@@ -100,7 +100,7 @@ Get-FileHash .\ChipCutter-<version>-windows-x86_64.msi -Algorithm SHA256
   7. **3-Axis Surface Milling over `STL` / `OBJ` / `3MF` Meshes & STEP Solids** — Pure-Rust `MeshBvh` exact `f64` Drop-Cutter & Push-Cutter kernel powering **3D Adaptive Roughing**, **3D Waterline / Z-Level**, **3D Parallel Raster Finishing**, **3D Constant-Scallop Finishing** (Sethian Fast-Marching Eikonal), and **3D Pencil Cleanup** (morphological ball-in-ball Minkowski rest residual)—all governed by the unified **`[Geometry]` → `Cutting Area / Machining Boundary`** card with true projected 2D **`Model Silhouette`** and live 3D viewport boundary previews.
   8. **4th-Axis Rotary Milling (`A` / `B` / `C`)** — Configurable rotary setups with chuck/clearance visualization and polar `CylindricalStock` verification supporting **2-Linear + Rotary Cylindrical Wrapping (`Z+X+A` / `Z+Y+B`)**, **Continuous Rotary Spiral & Axial Surfacing**, **Indexed `3+1` Multi-Face Milling** (with B-Rep face-normal alignment), and **Simultaneous 4-Axis (`X+Y+Z+A/B`)** off-centerline auto-tilted helical milling with `G93` inverse-time feedrates (`linuxcnc_4axis`, `grblhal_4axis`, and swapped-axis `grbl_rotary_wrap`), plus **`[Geometry]` → `4th-Axis Rotary Cutting Area (-U / +U)`** axial boundaries (`Stock Bounds`, `Model Bounds`, `Selected Geometry (-U..+U)`, `Explicit Range`), angular sector presets, automatic chuck-guard clamping, and live 3D cylindrical sector + chuck keep-out previews.
   9. **3D Edge Deburring & Undercut Milling (`Deburr3D`, `SlotUndercut`, `Dovetail`, `Undercut3D`)** — Relieved-neck `SlotMill`, `DovetailCutter`, and `LollipopEndmill` cutters powering non-planar 3D edge deburring with automatic `FlatBvh` inside-corner wall collision trimming and Lollipop underside back-chamfering, DIN 650 / ASME T-Slots & blind entry-bore keyways, internal & external `60°` dovetails, and Lollipop 3D overhang finishing—with `[Geometry]` XY cutting-area clipping and CPU & GPU Tri-Dexel verification.
-  10. **Engagement-Aware Feedrate Optimization & 3D Workholding / Stock Carryover** — Curvature- and engagement-aware feed modulation (sharp-corner lookahead deceleration, internal-arc perimeter-to-centerline scaling, radial chip-thinning boost) with timeline telemetry, plus 3D fixtures (`ViseJaws`, `ToeClamp`, `Spoilboard`, keep-outs, imported fixtures), **Auto-Avoid Rapids**, Rule 6 `FixtureCollision`, multi-setup `G54 → G55` Tri-Dexel stock carryover, **Flip-Jig Dowel-Pin Wizard**, and **Auto Soft-Jaw Generator**.
+  10. **Engagement-Aware Feedrate Optimization & 3D Workholding / Modular Fixture Plates** — Curvature- and engagement-aware feed modulation (sharp-corner lookahead deceleration, internal-arc perimeter-to-centerline scaling, radial chip-thinning boost) with timeline telemetry, plus 3D fixtures (`ViseJaws`, `ToeClamp`, `Spoilboard`, SMW metric/imperial **`FixturePlate`** with grid-snapped dowel pins & low-profile bolt-down clamps, keep-outs, imported fixtures), **Probed Dowel-Pin WCS** (`Stock Top` / `Plate Top` + `DX / DY` reference-pin offset callouts & opt-in GRBL/LinuxCNC probe macros), **Auto-Avoid Rapids**, Rule 6 `FixtureCollision`, multi-setup `G54 → G55` Tri-Dexel stock carryover, **Flip-Jig Dowel-Pin Wizard**, **Vise-to-Fixture-Plate Dowel Flip Wizard**, and **Auto Soft-Jaw Generator**.
 
 - **Machine Definitions & Per-Machine Tool Libraries (`machines/`):**
   - Ships with 7 read-only built-in profiles: **`Generic 3/4-Axis CNC Mill`**, **`Millennium Machines Milo v1.5 (LDO Kit)`**, **`Millennium Machines Milo v2.0`**, **`Voron Cascade`**, **`Makera Carvera`** (6-tool ATC + 4th-axis rotary), **`Makera Carvera Air`**, and **`Makera Carvera Z1`**—each paired with a tailored starter cutter library validated against its spindle, collet, and feed limits.
@@ -146,6 +146,7 @@ cargo run --release -p chip-gui
 # Launch directly into built-in 3D STEP, Workholding, Undercut/Deburr, Thread Mill, Mesh, 4th-Axis Rotary, Pure-2D, or V-Carve samples:
 cargo run --release -p chip-gui -- --sample cam-torture
 cargo run --release -p chip-gui -- --sample two-sided-vise
+cargo run --release -p chip-gui -- --sample fixture-plate-dowel-flip
 cargo run --release -p chip-gui -- --sample undercut-deburr
 cargo run --release -p chip-gui -- --sample feed-opt-pocket
 cargo run --release -p chip-gui -- --sample thread-mill
@@ -189,6 +190,11 @@ cargo run -p chip-cli -- sketch add-rect /tmp/plate.chip.toml --sketch sk_panel 
 cargo run -p chip-cli -- op add /tmp/plate.chip.toml --strategy contour-2d --name "Outer Profile" --tool T1
 cargo run -p chip-cli -- keepout add /tmp/plate.chip.toml --name "Clamp Zone" --box 40,0,5,20,20,10 --radial-clearance 2.0
 cargo run -p chip-cli -- workholding add-vise /tmp/plate.chip.toml --jaw-width 100 --jaw-height 30
+cargo run -p chip-cli -- workholding add-plate /tmp/plate.chip.toml --preset smw-20mm --json
+cargo run -p chip-cli -- workholding add-pin /tmp/plate.chip.toml --fixture plate_1 --grid -3,0 --reference-datum --json
+cargo run -p chip-cli -- workholding add-plate-clamp /tmp/plate.chip.toml --fixture plate_1 --grid -4,-2 --yaw 180 --json
+cargo run -p chip-cli -- setup set-wcs /tmp/plate.chip.toml --origin fixture-pin --fixture plate_1 --pin pin_1 --z-datum plate-top --emit-probe-macro true --json
+cargo run -p chip-cli -- workholding plate-flip-wizard /tmp/torture.chip.toml --preset smw-20mm --flip-axis x --pin-count 2 --clamp-count 2 --probed-pin-wcs true --json
 
 # 2. Generate a sample machined STEP solid + seeded 8-operation .chip.toml project, then inspect & measure
 cargo run -p chip-cli -- generate-sample-step /tmp/torture.step --cam-torture --project-out /tmp/torture.chip.toml
@@ -229,8 +235,8 @@ cargo run -p chip-cli -- posts clone grbl my_grbl --name "Shop GRBL"
 
 ## Documentation
 
-- [**`docs/samples/`**](docs/samples/README.md) — **Illustrated Sample Projects Gallery** with thumbnails of all 26 documented built-in STEP, Workholding, Undercut & 3D Deburr, Thread Mill, Mesh (`STL`/`OBJ`/`3MF`), 4th-Axis Rotary, Pure-2D (`DXF`/`SVG`), and V-Carve samples plus per-Setup and per-Operation completion simulation screenshots
-- [**`docs/tutorials/`**](docs/tutorials/README.md) — Illustrated step-by-step Getting Started, 2.5D, Helical Thread Milling, Two-Sided Flip Workholding & Soft Jaws, GPU Simulation & Feedrate Optimization, 3D Edge Deburring, Undercut/T-Slot/Dovetail/Lollipop Milling, 3-Axis Surface, 4th-Axis Rotary, Machine Definitions, Model Orientation/Scaling, Tri-Dexel Simulation & Error Metrics, & Production Workflow tutorials (`00`–`22`)
+- [**`docs/samples/`**](docs/samples/README.md) — **Illustrated Sample Projects Gallery** with thumbnails of all 27 documented built-in STEP, Workholding, Modular Fixture Plate, Undercut & 3D Deburr, Thread Mill, Mesh (`STL`/`OBJ`/`3MF`), 4th-Axis Rotary, Pure-2D (`DXF`/`SVG`), and V-Carve samples plus per-Setup and per-Operation completion simulation screenshots
+- [**`docs/tutorials/`**](docs/tutorials/README.md) — Illustrated step-by-step Getting Started, 2.5D, Helical Thread Milling, Two-Sided Flip Workholding & Soft Jaws, Modular Fixture Plates & Probed-Pin WCS, GPU Simulation & Feedrate Optimization, 3D Edge Deburring, Undercut/T-Slot/Dovetail/Lollipop Milling, 3-Axis Surface, 4th-Axis Rotary, Machine Definitions, Model Orientation/Scaling, Tri-Dexel Simulation & Error Metrics, & Production Workflow tutorials (`00`–`27`)
 - [**`ARCHITECTURE.md`**](ARCHITECTURE.md) — Architecture entry point & index into [`specs/01-architecture.md`](specs/01-architecture.md) and the full [`specs/`](specs/) design documentation
 - [**`DEVELOPMENT.md`**](DEVELOPMENT.md) — Workspace layout, platform build prerequisites, native Linux/macOS/Windows setup, and headless CI instructions
 - [**`specs/00-overview.md`**](specs/00-overview.md) — Product scope, non-goals, and full specification index (`00` through `12`)

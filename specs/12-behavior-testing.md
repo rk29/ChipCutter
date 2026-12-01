@@ -16,7 +16,7 @@ The system is governed by seven formal authoring rules in [behavior/RULES.md](..
 
 ## Directory Layout
 
-The behavioral catalog comprises **161 scenarios** organized across 8 stable domain directories (plus formal personas and authoring rules):
+The behavioral catalog comprises **165 scenarios** organized across 8 stable domain directories (plus formal personas and authoring rules):
 
 ```text
 behavior/
@@ -116,27 +116,27 @@ When documenting desired behaviors before a bug is fixed — or temporarily quar
 ### 4. Multi-Driver Architecture (`driver/`, `BddDriver`, Rule 5 & Rule 7)
 To verify the **exact same `behavior/**/*.feature` scenarios** across every user-interface boundary without duplicating or adding runner/driver tags to `.feature` files (Rule 5), `BddWorld` delegates user actions through the polymorphic `BddDriver` trait (`crates/chip-bdd/src/driver/mod.rs`):
 
-- **`InProcessDriver` (`in-process`, default):** Executes all 161 scenarios directly against ChipCutter's Rust workspace crates (`chip-cad`, `chip-sketch`, `chip-cam`, `chip-stock`, `chip-sim`, `chip-post`, `chip-project`, `chip-machines`, `chip-gui`).
-- **`CliDriver` (`cli`):** Drives the real `chipcutter` CLI parser and command dispatcher (`chip_cli::run_from_args(...)`) against scoped temporary project workspaces and isolated `--config-dir` roots on disk — asserting real exit codes, stdout/stderr, `--json` reports, `.chip.toml` authoring/migrations, CL-data exports, `.nc`/`.ngc` G-code outputs, `.stl` exports, and `.chipz` bundles across all 146 applicable domain behaviors (`project`, `setup`, `sketch`, `op`, `keepout`, `inspect`, `measure`, `reach`, `advisor`, `generate`, `validate`, `simulate`, `build`, `reload-step`, `import-mesh`, `transform-model`, `import-2d`, `workholding`, `bundle`, `tools`, `machines`, `posts`). Returns `NotApplicableToDriver` solely for the 15 GUI-surface pointer/viewport/history scenarios.
-- **`GuiDriver` (`gui`):** Drives a real headless **`ChipCutterApp::new_headless()`** instance via dialog-free programmatic action hooks in `crates/chip-gui/src/app/headless_api.rs` (bypassing OS `rfd` dialogs, deterministically settling background `rayon` generation/simulation workers, and enforcing `suppress_prefs_save == true` + scoped config directories so `$HOME/.config/chipcutter` is never mutated), alongside headless `egui::Context` and offscreen `wgpu` viewport harnesses for `@gui` interaction and responsiveness checks. Executes all 160 applicable scenarios and returns `NotApplicableToDriver` solely for the 1 CLI-only `chipcutter build` on-disk scenario.
+- **`InProcessDriver` (`in-process`, default):** Executes all 165 scenarios directly against ChipCutter's Rust workspace crates (`chip-cad`, `chip-sketch`, `chip-cam`, `chip-stock`, `chip-sim`, `chip-post`, `chip-project`, `chip-machines`, `chip-gui`).
+- **`CliDriver` (`cli`):** Drives the real `chipcutter` CLI parser and command dispatcher (`chip_cli::run_from_args(...)`) against scoped temporary project workspaces and isolated `--config-dir` roots on disk — asserting real exit codes, stdout/stderr, `--json` reports, `.chip.toml` authoring/migrations, CL-data exports, `.nc`/`.ngc` G-code outputs, `.stl` exports, and `.chipz` bundles across all 150 applicable domain behaviors (`project`, `setup`, `sketch`, `op`, `keepout`, `inspect`, `measure`, `reach`, `advisor`, `generate`, `validate`, `simulate`, `build`, `reload-step`, `import-mesh`, `transform-model`, `import-2d`, `workholding`, `bundle`, `tools`, `machines`, `posts`). Returns `NotApplicableToDriver` solely for the 15 GUI-surface pointer/viewport/history scenarios.
+- **`GuiDriver` (`gui`):** Drives a real headless **`ChipCutterApp::new_headless()`** instance via dialog-free programmatic action hooks in `crates/chip-gui/src/app/headless_api.rs` and `headless_fixture_plate.rs` (bypassing OS `rfd` dialogs, deterministically settling background `rayon` generation/simulation workers, and enforcing `suppress_prefs_save == true` + scoped config directories so `$HOME/.config/chipcutter` is never mutated), alongside headless `egui::Context` and offscreen `wgpu` viewport harnesses for `@gui` interaction and responsiveness checks. Executes all 164 applicable scenarios and returns `NotApplicableToDriver` solely for the 1 CLI-only `chipcutter build` on-disk scenario.
 
 #### Finalized `BddDriver` Trait Surface
-`BddDriver` (`crates/chip-bdd/src/driver/mod.rs`) exposes **39 domain action methods** plus **1 CLI-only `build` action** (`run_cli_build_on_disk`), alongside `kind()` and `require_in_process_only()`:
+`BddDriver` (`crates/chip-bdd/src/driver/mod.rs`) exposes **42 domain action methods** plus **1 CLI-only `build` action** (`run_cli_build_on_disk`), alongside `kind()` and `require_in_process_only()`:
 - **GUI surface gate (1):** `require_gui`.
 - **CAD, Mesh, Vector, & Measurement (10):** `import_step`, `attempt_import_step_file`, `reload_step`, `import_mesh`, `transform_model`, `import_dxf`, `import_svg`, `measure_single_bore`, `measure_bore_pair`, `measure_face_pair`.
-- **Workholding, Setups, Sketches, & Keep-Outs (10):** `resolve_setup`, `add_workholding_fixtures`, `run_flip_jig_wizard`, `run_soft_jaw_wizard`, `author_parametric_sketch`, `set_sketch_entity_construction`, `extract_sketch_features`, `add_typography_sketch`, `link_shared_keepout`, `open_project_file`.
+- **Workholding, Setups, Sketches, & Keep-Outs (13):** `resolve_setup`, `add_workholding_fixtures`, `add_fixture_plate_with_hardware`, `set_probed_pin_wcs`, `run_flip_jig_wizard`, `run_fixture_plate_flip_wizard`, `run_soft_jaw_wizard`, `author_parametric_sketch`, `set_sketch_entity_construction`, `extract_sketch_features`, `add_typography_sketch`, `link_shared_keepout`, `open_project_file`.
 - **CAM Generation, Lifecycle, Reach, Advisor, & Tools/Profiles (12):** `generate_project`, `suppress_operation`, `edit_operation_stepdown`, `analyze_tool_reach`, `analyze_machinability`, `apply_machinability_fixes`, `calculate_feeds_and_speeds`, `match_material_preset`, `exercise_material_preset_workflow`, `import_fusion_tools`, `exercise_post_profile_guards_and_clone`, `exercise_machine_profile_guards_and_clone`.
 - **Validation, Simulation, Posting, & Bundles (6):** `validate_project`, `simulate_setup`, `simulate_all_setups`, `post_project_setup`, `pack_and_unpack_bundle`, `attempt_unpack_bundle`.
 - **CLI-only Disk Build (1):** `run_cli_build_on_disk` (`InProcess` & `Cli`; `NotApplicableToDriver` on `Gui`).
 
-#### Multi-Driver Parity Scoreboard (Phase 28)
-Every applicable scenario across the full 161-scenario catalog runs and passes across all three drivers with **0 `Not Yet Supported`**:
+#### Multi-Driver Parity Scoreboard (Phase 29)
+Every applicable scenario across the full 165-scenario catalog runs and passes across all three drivers with **0 `Not Yet Supported`**:
 
 | Driver | Total | Applicable | Supported | Passed | Failed | Ignored | Disabled | Not Yet Supported | Not Applicable |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `in-process` | 161 | 161 | 161 | 161 | 0 | 0 | 0 | **0** | 0 |
-| `cli` | 161 | 146 | 146 | 146 | 0 | 0 | 0 | **0** | 15 |
-| `gui` | 161 | 160 | 160 | 160 | 0 | 0 | 0 | **0** | 1 |
+| `in-process` | 165 | 165 | 165 | 165 | 0 | 0 | 0 | **0** | 0 |
+| `cli` | 165 | 150 | 150 | 150 | 0 | 0 | 0 | **0** | 15 |
+| `gui` | 165 | 164 | 164 | 164 | 0 | 0 | 0 | **0** | 1 |
 
 #### `UnsupportedByDriver` vs. `NotApplicableToDriver` & Zero-Fake-Pass Guarantee
 - **`NotApplicableToDriver` (`Not Applicable`):** Returned when a scenario requires an interface surface permanently outside the driver (for example, pointer hover, drag-and-drop tree reordering, or 3D viewport frame-rate interactions under `cli`, or CLI-only `build` command behavior under `gui`). These scenarios are excluded from the driver's **Applicable** denominator and remain permitted under `--fail-on-unsupported`.

@@ -209,6 +209,10 @@ impl ChipCutterApp {
         self.spawn_catalog_sample_load(SampleId::IndexedModelBounds, true, egui_ctx);
     }
 
+    pub(crate) fn spawn_fixture_plate_dowel_flip_load(&mut self, egui_ctx: egui::Context) {
+        self.spawn_catalog_sample_load(SampleId::FixturePlateDowelFlip, true, egui_ctx);
+    }
+
     pub fn load_svg_badge_sign_demo(&mut self, egui_ctx: &egui::Context) {
         self.load_catalog_pure2d_demo(SampleId::SvgBadgeSign, egui_ctx);
     }

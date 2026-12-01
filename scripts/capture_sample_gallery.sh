@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deterministic headless screenshot capture for the ChipCutter Sample Projects Gallery (`docs/samples/`).
 # Builds `chip-gui` in release mode and captures hero images, 480px Lanczos3 thumbnails, and
-# per-Setup / per-Operation completion simulation frames for all 26 documented sample projects.
+# per-Setup / per-Operation completion simulation frames for all 27 documented sample projects.
 
 set -euo pipefail
 
@@ -631,6 +631,31 @@ for op_pair in \
         --capture-view iso \
         --capture-focus "op:0:${op_idx}:geometry"
 done
+fi
+
+if should_capture "fixture-plate-dowel-flip"; then
+echo "==> 27/27: fixture-plate-dowel-flip (3 setups, SMW 20mm Modular Fixture Plate + Probed Pin WCS)"
+run_capture "fixture-plate-dowel-flip" "hero.png" \
+    --capture-thumb "$OUT_ROOT/fixture-plate-dowel-flip/thumb.png" \
+    --capture-generate \
+    --capture-setup 1 \
+    --capture-sim-progress 1.0 \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-fixtures true \
+    --capture-pane sim \
+    --capture-view iso \
+    --capture-focus "setup:1:fixtures"
+run_capture "fixture-plate-dowel-flip" "setup_02_flipped_plate.png" \
+    --capture-generate \
+    --capture-setup 2 \
+    --capture-sim-progress 1.0 \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-fixtures true \
+    --capture-pane sim \
+    --capture-view iso \
+    --capture-focus "setup:2:wcs"
 fi
 
 echo "==> Done! Captured $(find "$OUT_ROOT" -name '*.png' | wc -l) PNG images under $OUT_ROOT"

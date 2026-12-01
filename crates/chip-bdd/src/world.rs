@@ -14,10 +14,10 @@ use crate::{
     registry::StepError,
     steps::{
         cad_ext::CadExtState, cam_2d::Cam2dState, cam_3d::Cam3dState,
-        cam_bounds_mig::CamBoundsMigState, gui_domain_mig::GuiDomainMigState, gui_ext::GuiExtState,
-        post_ext::PostExtState, project::ProjectExtState,
-        rotary_keepout_mig::RotaryKeepoutMigState, setups_ext::SetupsExtState,
-        sim_ext::SimExtState, sketches::SketchesState,
+        cam_bounds_mig::CamBoundsMigState, fixture_plate::FixturePlateBddState,
+        gui_domain_mig::GuiDomainMigState, gui_ext::GuiExtState, post_ext::PostExtState,
+        project::ProjectExtState, rotary_keepout_mig::RotaryKeepoutMigState,
+        setups_ext::SetupsExtState, sim_ext::SimExtState, sketches::SketchesState,
     },
 };
 
@@ -177,6 +177,7 @@ pub struct BddWorld {
     pub cam_2d: Cam2dState,
     pub sketches: SketchesState,
     pub setups_ext: SetupsExtState,
+    pub fixture_plate: FixturePlateBddState,
     pub sim_ext: SimExtState,
     pub post_ext: PostExtState,
     pub project_ext: ProjectExtState,
@@ -225,6 +226,7 @@ impl BddWorld {
             cam_2d: Cam2dState::default(),
             sketches: SketchesState::default(),
             setups_ext: SetupsExtState::default(),
+            fixture_plate: FixturePlateBddState::default(),
             sim_ext: SimExtState::default(),
             post_ext: PostExtState::default(),
             project_ext: ProjectExtState::default(),

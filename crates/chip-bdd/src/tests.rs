@@ -1616,3 +1616,120 @@ fn multi_driver_report_has_unsupported_distinguishes_unsupported_from_not_applic
     assert!(backlog_report.reports[1].has_unsupported());
     assert!(backlog_report.reports[2].has_unsupported());
 }
+
+#[test]
+fn negative_fixture_plate_verifiers_catch_grid_drift_header_and_collision_defects() {
+    use chip_cam::{
+        FixtureBody, FixtureKind, FixturePlatePin, FixturePlatePreset, GeneratedToolpath,
+        GridCoord, MotionRole, PinWcsZDatum, ProbedPinDatumSummary, SegmentMotion3D, Setup,
+        StockConfig, ToolpathSegment3D, ToolpathStats, WorkOffsetSlot,
+        resolve_setup_fixtures_parametric,
+    };
+    use chip_math::{DVec3, DisplayUnit, ParamLength};
+    use chip_post::PostOutputFile;
+    use chip_tools::default_starter_tool_library;
+
+    use crate::steps::fixture_plate::{
+        verify_datum_header_contract, verify_plate_grid_parity, verify_probed_pin_at_wcs_zero,
+        verify_toolpath_avoids_resolved_fixtures,
+    };
+
+    // 1. Grid-parity violations (pin on even threaded hole; clamp on odd reamed hole)
+    assert!(verify_plate_grid_parity(&[GridCoord::new(2, 0)], &[GridCoord::new(0, 0)]).is_err());
+    assert!(verify_plate_grid_parity(&[GridCoord::new(1, 0)], &[GridCoord::new(1, 0)]).is_err());
+    assert!(verify_plate_grid_parity(&[GridCoord::new(-3, 0)], &[GridCoord::new(-4, -2)]).is_ok());
+
+    // 2. Non-zero pin WCS drift
+    let mut datum = ProbedPinDatumSummary {
+        fixture_id: "plate_1".to_string(),
+        fixture_name: "SMW 20mm".to_string(),
+        pin_id: "pin_1".to_string(),
+        pin_name: "Datum Pin A".to_string(),
+        grid_coord: GridCoord::new(-3, 0),
+        grid_pitch_mm: 20.0,
+        pin_diameter_mm: 6.0,
+        z_datum: PinWcsZDatum::StockTop,
+        wcs_anchored_to_pin: true,
+        pin_xy_wcs_mm: [0.05, 0.0],
+        wcs_origin_from_pin_xy_mm: [0.0, 0.0],
+        part_center_from_pin_xy_mm: [60.0, 0.0],
+        stock_center_from_pin_xy_mm: [60.0, 0.0],
+        secondary_pins: Vec::new(),
+    };
+    assert!(verify_probed_pin_at_wcs_zero(&datum).is_err());
+    datum.pin_xy_wcs_mm = [0.0, 0.0];
+    assert!(verify_probed_pin_at_wcs_zero(&datum).is_ok());
+
+    // 3. Missing datum callouts & > 80 char GRBL line violation
+    let mk = |content: &str, max_line_chars: usize| PostOutputFile {
+        filename: "test.nc".to_string(),
+        content: content.to_string(),
+        line_count: 3,
+        max_line_chars,
+        tool_numbers: Vec::new(),
+        operation_names: Vec::new(),
+        est_time_sec: 0.0,
+        warnings: Vec::new(),
+    };
+    assert!(
+        verify_datum_header_contract(&mk("(Header)\nG0 X0 Y0\n", 13), true, false, true).is_err()
+    );
+    let ok_hdr =
+        "(Datum Pin: Pin A)\n(WCS Zero:     At Datum Pin)\n(Part Center from Pin: X60 Y0)\n";
+    assert!(verify_datum_header_contract(&mk(ok_hdr, 85), true, false, true).is_err());
+    assert!(verify_datum_header_contract(&mk(ok_hdr, 70), true, false, true).is_ok());
+
+    // 4. Fixture-plate dowel pin strike caught by collision verifier
+    let mut setup = Setup::new("s1", "Setup 1", WorkOffsetSlot::G54);
+    setup.stock = StockConfig::FixedBox {
+        width_x: ParamLength::from_mm(80.0),
+        depth_y: ParamLength::from_mm(60.0),
+        height_z: ParamLength::from_mm(12.0),
+        xy_align: Default::default(),
+        z_align: Default::default(),
+    };
+    let mut plate = FixtureBody::default_fixture_plate(
+        "plate_1",
+        "SMW 20mm",
+        FixturePlatePreset::SmwMetric20mm,
+    );
+    if let FixtureKind::FixturePlate { pins, .. } = &mut plate.kind {
+        pins.push(FixturePlatePin::new(
+            "pin_1",
+            "Pin 1",
+            GridCoord::new(-3, 0),
+            6.0,
+            10.0,
+            true,
+        ));
+    }
+    setup.fixtures.push(plate);
+    let cad = chip_cad::CadDocument::empty();
+    let resolved = setup
+        .resolve_with_sketches(&cad, &[], DisplayUnit::Millimeter)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let fixtures = resolve_setup_fixtures_parametric(&setup, &resolved, DisplayUnit::Millimeter)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let tool = default_starter_tool_library().tools.remove(0);
+    let crashing_tp = GeneratedToolpath {
+        op_id: "op_crash".to_string(),
+        events: Vec::new(),
+        segments_wcs: vec![ToolpathSegment3D {
+            start_wcs: DVec3::new(-70.0, 0.0, -8.0),
+            end_wcs: DVec3::new(-50.0, 0.0, -8.0),
+            motion: SegmentMotion3D::Linear {
+                feed_mm_min: 600.0,
+                role: MotionRole::Cut,
+            },
+            start_rotary_deg: 0.0,
+            end_rotary_deg: 0.0,
+        }],
+        stats: ToolpathStats::default(),
+        tab_markers_wcs: Vec::new(),
+        warnings: Vec::new(),
+        clearing_stage: None,
+        rapid_lifts_inserted: 0,
+        max_lifted_z_wcs: 0.0,
+    };
+    assert!(verify_toolpath_avoids_resolved_fixtures(&crashing_tp, &tool, &fixtures).is_err());
+}

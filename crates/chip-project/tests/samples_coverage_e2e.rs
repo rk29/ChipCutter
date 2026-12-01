@@ -920,6 +920,98 @@ fn sample_indexed_model_bounds_e2e_center_z_offsets_and_zero_errors() {
     );
 }
 
+/// `fixture-plate-dowel-flip`: 3-setup Vise Dowel-Prep -> SMW 20mm Fixture Plate Op 1 (probed
+/// Pin 1 WCS @ Plate Top, localized facing, perimeter tabs) -> 180° Flipped Plate Op 2 carryover.
+#[test]
+fn sample_fixture_plate_dowel_flip_validates_generates_simulates_and_posts_cleanly() {
+    let step_text = chip_fixtures::sample_machined_plate_step().unwrap();
+    let step_bytes = step_text.as_bytes();
+    let sha = compute_sha256_hex(step_bytes);
+    let cad_doc = MonstertruckKernel
+        .load_step_bytes("sample_machined_plate.step", step_bytes, 0.05)
+        .unwrap();
+    let tools = default_starter_tool_library().tools;
+
+    let mut proj = chip_demos::build_fixture_plate_dowel_flip_project(
+        &cad_doc,
+        "sample_machined_plate.step".to_string(),
+        &sha,
+        &tools,
+    );
+    assert_eq!(
+        proj.setups.len(),
+        3,
+        "expected Vise Prep + Plate Op 1 + Flipped Plate Op 2"
+    );
+
+    let val = validate_project(&proj, None, Some(&cad_doc));
+    assert_eq!(
+        val.error_count(),
+        0,
+        "fixture-plate-dowel-flip validation errors: {:?}",
+        val.diagnostics
+    );
+
+    let mut cache = ToolpathCache::new(64);
+    let gen_rep = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    assert!(
+        gen_rep.errors.is_empty(),
+        "fixture-plate-dowel-flip generation errors: {:?}",
+        gen_rep.errors
+    );
+
+    let sims = chip_project::simulate_all_setups(&chip_project::AllSetupsSimRequest {
+        project: &mut proj,
+        project_dir: None,
+        cad_doc: &cad_doc,
+        cad_revision: 1,
+        cache: &mut cache,
+        resolution: SimResolution::Standard,
+        engine: SimEngineKind::TriDexel,
+        verify_config: chip_sim::SimVerificationConfig::default(),
+        backend_choice: SimComputeBackendChoice::Cpu,
+        cancel: None,
+        progress: None,
+    })
+    .unwrap();
+    assert_eq!(sims.len(), 3);
+    for (idx, sim) in sims.iter().enumerate() {
+        assert_eq!(
+            sim.critical_error_count(),
+            0,
+            "fixture-plate-dowel-flip Setup #{idx} critical errors: {:#?}",
+            sim.diagnostics
+        );
+    }
+
+    let profiles = builtin_post_profiles();
+    let grbl = profiles.iter().find(|p| p.id == "grbl").unwrap();
+    let files = post_process_project_setup(&SetupPostRequest {
+        project: &proj,
+        setup_idx: 1,
+        cad_doc: &cad_doc,
+        cad_revision: 1,
+        cache: &cache,
+        post_profile: grbl,
+        project_label: &proj.project_name,
+        program_stem: "fixture_plate_op1",
+    })
+    .unwrap();
+    assert!(!files.is_empty());
+    for f in &files {
+        assert!(
+            f.max_line_chars <= 80,
+            "GRBL line > 80 chars in {}",
+            f.filename
+        );
+        assert!(f.content.contains("Datum Pin:"), "missing Datum Pin header");
+        assert!(
+            f.content.contains("PROBE DATUM SETUP"),
+            "missing opt-in probe macro"
+        );
+    }
+}
+
 /// Verify all 6 minimal tutorial starter assets checked in under `docs/tutorials/assets/`
 /// match their programmatic generators byte-for-byte.
 #[test]

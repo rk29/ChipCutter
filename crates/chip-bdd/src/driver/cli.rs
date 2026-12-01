@@ -16,10 +16,10 @@ use chip_cad::{
     MeshUnitKind, ModelTransform, load_mesh_bytes, load_model_entry_cad_doc,
 };
 use chip_cam::{
-    CamError, GeneratedToolpath, Operation, OperationKind, OperationStatus, ReachAnalysisResult,
-    ReachHighlightFace, ReachIssueKind, ReachSeverity, ResolvedRotaryConfig, ResolvedSetup,
-    ResolvedStockGeometry, RotaryAxisKind, RotaryDirection, RotaryDriveMode, RotaryUnwindMode,
-    StockAxis,
+    CamError, FixturePlatePreset, GeneratedToolpath, GridCoord, Operation, OperationKind,
+    OperationStatus, PinWcsZDatum, ProbedPinDatumSummary, ReachAnalysisResult, ReachHighlightFace,
+    ReachIssueKind, ReachSeverity, ResolvedRotaryConfig, ResolvedSetup, ResolvedStockGeometry,
+    RotaryAxisKind, RotaryDirection, RotaryDriveMode, RotaryUnwindMode, StockAxis,
 };
 use chip_cli::CliRunOutput;
 use chip_machines::{
@@ -28,11 +28,11 @@ use chip_machines::{
 use chip_math::{Aabb3, ArcPolyline2D, DVec2, DVec3, MM_PER_INCH, RigidFrame3};
 use chip_post::{PostError, PostOutputFile, PostProfile};
 use chip_project::{
-    CadReloadReport, FlipAxis, FlipJigConfig, FlipJigPinCount, ModelEntry, OperationReloadOutcome,
-    ProjectDocument, ProjectMachinabilityReport, ProjectValidationReport, SoftJawBoltPattern,
-    SoftJawConfig, TempExtractGuard, ToolpathCache, ValidationDiagnostic,
-    compute_operation_input_hash, compute_sha256_hex, create_private_temp_extract_dir,
-    load_primary_cad_for_project,
+    CadReloadReport, FixturePlateWorkflowConfig, FlipAxis, FlipJigConfig, FlipJigPinCount,
+    ModelEntry, OperationReloadOutcome, ProjectDocument, ProjectMachinabilityReport,
+    ProjectValidationReport, SoftJawBoltPattern, SoftJawConfig, TempExtractGuard, ToolpathCache,
+    ValidationDiagnostic, compute_operation_input_hash, compute_sha256_hex,
+    create_private_temp_extract_dir, load_primary_cad_for_project,
 };
 use chip_sim::{SimDiagnostic, SimEngineKind, SimResolution};
 use chip_sketch::{
@@ -49,13 +49,14 @@ use serde::{Deserialize, Serialize};
 use crate::{
     driver::{
         BddDriver, DriverAdvisorFixOutcome, DriverBundleRoundtripOutcome, DriverFeedsCalcRequest,
-        DriverFeedsCalcResult, DriverFlipJigOutcome, DriverGenerateOutcome, DriverGenerateRequest,
-        DriverKind, DriverMachineGuardOutcome, DriverMaterialWorkflowOutcome,
-        DriverParametricSketchSpec, DriverPostGuardOutcome, DriverPostRequest,
+        DriverFeedsCalcResult, DriverFixturePlateRequest, DriverFixturePlateSummary,
+        DriverFlipJigOutcome, DriverGenerateOutcome, DriverGenerateRequest, DriverKind,
+        DriverMachineGuardOutcome, DriverMaterialWorkflowOutcome, DriverParametricSketchSpec,
+        DriverPlateFlipOutcome, DriverPostGuardOutcome, DriverPostRequest, DriverProbedPinDatum,
         DriverProjectOpenOutcome, DriverRayProbeResult, DriverRaySpan, DriverReloadOutcome,
         DriverSimResult, DriverSimSetupRequest, DriverSmoothPreviewSummary, DriverSoftJawOutcome,
-        DriverTabCheck, DriverTabVerification, DriverUnsafeBundleError, not_applicable,
-        unsupported,
+        DriverTabCheck, DriverTabVerification, DriverUnsafeBundleError,
+        in_process::build_fixture_plate_summary, not_applicable, unsupported,
     },
     registry::StepError,
 };
@@ -471,6 +472,30 @@ struct SetupInspectCliJson {
     retract_z_wcs: f64,
     #[serde(default)]
     rotary_envelope: Option<RotaryEnvelopeCliJson>,
+    #[serde(default)]
+    probed_pin_datum: Option<ProbedPinDatumSummary>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AddPlateCliJson {
+    fixture_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct PlateFlipWizardCliJson {
+    preset: FixturePlatePreset,
+    grid_pitch_mm: f64,
+    pin_spacing_mm: f64,
+    pin_grid_coords: Vec<[i32; 2]>,
+    setup2_pin_grid_coords: Vec<[i32; 2]>,
+    clamp_grid_coords: Vec<[i32; 2]>,
+    max_flip_alignment_error_mm: f64,
+    probed_pin_wcs: bool,
+    emit_probe_macro: bool,
+    #[serde(default)]
+    vise_prep_setup_idx: Option<usize>,
+    setup1_idx: usize,
+    setup2_idx: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3762,6 +3787,14 @@ impl BddDriver for CliDriver {
             }
         };
 
+        let fixture_plate_wcs_shift_xy_mm = if let Some(ref datum) = parsed.probed_pin_datum
+            && datum.wcs_anchored_to_pin
+        {
+            DVec2::new(stock_aabb.center().x, stock_aabb.center().y)
+        } else {
+            DVec2::ZERO
+        };
+
         Ok(ResolvedSetup {
             frame: RigidFrame3 {
                 origin_mm: v3(parsed.wcs_frame.origin_world_mm),
@@ -3774,8 +3807,8 @@ impl BddDriver for CliDriver {
             rotary,
             clearance_z_wcs: parsed.clearance_z_wcs,
             retract_z_wcs: parsed.retract_z_wcs,
-            fixture_plate_wcs_shift_xy_mm: chip_math::DVec2::ZERO,
-            probed_pin_datum: None,
+            fixture_plate_wcs_shift_xy_mm,
+            probed_pin_datum: parsed.probed_pin_datum,
         })
     }
 
@@ -4078,6 +4111,386 @@ impl BddDriver for CliDriver {
             .map_err(|e| StepError::Execution(format!("reload project after keepout link: {e}")))?;
         *project = reloaded;
         Ok(())
+    }
+
+    fn add_fixture_plate_with_hardware(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        _cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        req: &DriverFixturePlateRequest,
+    ) -> Result<DriverFixturePlateSummary, StepError> {
+        let (_dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_fixture_plate", project, model_bytes)?;
+        let setup_id = project
+            .setups
+            .get(setup_idx)
+            .map(|s| s.id.clone())
+            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+        let preset_arg = plate_preset_cli_arg(req.preset);
+
+        let add_out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "workholding".to_string(),
+            "add-plate".to_string(),
+            proj_path.to_string_lossy().into_owned(),
+            "--preset".to_string(),
+            preset_arg.to_string(),
+            "--setup".to_string(),
+            setup_id.clone(),
+            "--json".to_string(),
+        ]);
+        if !add_out.success() {
+            return Err(StepError::Execution(format!(
+                "`workholding add-plate` failed (exit {}):\nstdout: {}\nstderr: {}",
+                add_out.exit_code, add_out.stdout, add_out.stderr
+            )));
+        }
+        let added: AddPlateCliJson = serde_json::from_str(&add_out.stdout).map_err(|e| {
+            StepError::Execution(format!(
+                "parse `workholding add-plate --json`: {e}\nstdout: {}",
+                add_out.stdout
+            ))
+        })?;
+        let plate_id = added.fixture_id;
+
+        let invalid_pin_rejected = if let Some(bad_grid) = req.invalid_pin_grid {
+            let bad_out = Self::run_cli(&[
+                "chipcutter".to_string(),
+                "workholding".to_string(),
+                "add-pin".to_string(),
+                proj_path.to_string_lossy().into_owned(),
+                "--fixture".to_string(),
+                plate_id.clone(),
+                "--grid".to_string(),
+                format!("{},{}", bad_grid.col, bad_grid.row),
+                "--setup".to_string(),
+                setup_id.clone(),
+                "--json".to_string(),
+            ]);
+            !bad_out.success()
+        } else {
+            false
+        };
+
+        let invalid_clamp_rejected = if let Some(bad_grid) = req.invalid_clamp_grid {
+            let bad_out = Self::run_cli(&[
+                "chipcutter".to_string(),
+                "workholding".to_string(),
+                "add-plate-clamp".to_string(),
+                proj_path.to_string_lossy().into_owned(),
+                "--fixture".to_string(),
+                plate_id.clone(),
+                "--grid".to_string(),
+                format!("{},{}", bad_grid.col, bad_grid.row),
+                "--setup".to_string(),
+                setup_id.clone(),
+                "--json".to_string(),
+            ]);
+            !bad_out.success()
+        } else {
+            false
+        };
+
+        for pin in &req.pins {
+            let mut args = vec![
+                "chipcutter".to_string(),
+                "workholding".to_string(),
+                "add-pin".to_string(),
+                proj_path.to_string_lossy().into_owned(),
+                "--fixture".to_string(),
+                plate_id.clone(),
+                "--grid".to_string(),
+                format!("{},{}", pin.grid.col, pin.grid.row),
+                "--diameter".to_string(),
+                format!("{}", pin.diameter.value_mm),
+                "--protrusion".to_string(),
+                format!("{}", pin.protrusion.value_mm),
+                "--name".to_string(),
+                pin.name.clone(),
+                "--setup".to_string(),
+                setup_id.clone(),
+                "--json".to_string(),
+            ];
+            if pin.is_reference_datum {
+                args.push("--reference-datum".to_string());
+            }
+            if req.snap_to_nearest_valid {
+                args.push("--snap".to_string());
+            }
+            let out = Self::run_cli(&args);
+            if !out.success() {
+                return Err(StepError::Execution(format!(
+                    "`workholding add-pin` failed for '{}' (exit {}):\nstdout: {}\nstderr: {}",
+                    pin.name, out.exit_code, out.stdout, out.stderr
+                )));
+            }
+        }
+
+        for clamp in &req.clamps {
+            let mut args = vec![
+                "chipcutter".to_string(),
+                "workholding".to_string(),
+                "add-plate-clamp".to_string(),
+                proj_path.to_string_lossy().into_owned(),
+                "--fixture".to_string(),
+                plate_id.clone(),
+                "--grid".to_string(),
+                format!("{},{}", clamp.bolt_grid.col, clamp.bolt_grid.row),
+                "--yaw".to_string(),
+                format!("{}", clamp.yaw_deg),
+                "--strap".to_string(),
+                format!(
+                    "{}x{}x{}",
+                    clamp.strap_length.value_mm,
+                    clamp.strap_width.value_mm,
+                    clamp.strap_height.value_mm
+                ),
+                "--nose".to_string(),
+                format!("{}", clamp.nose_overhang.value_mm),
+                "--name".to_string(),
+                clamp.name.clone(),
+                "--setup".to_string(),
+                setup_id.clone(),
+                "--json".to_string(),
+            ];
+            if req.snap_to_nearest_valid {
+                args.push("--snap".to_string());
+            }
+            let out = Self::run_cli(&args);
+            if !out.success() {
+                return Err(StepError::Execution(format!(
+                    "`workholding add-plate-clamp` failed for '{}' (exit {}):\nstdout: {}\nstderr: {}",
+                    clamp.name, out.exit_code, out.stdout, out.stderr
+                )));
+            }
+        }
+
+        let val_out = Self::run_cli(&[
+            "chipcutter".to_string(),
+            "validate".to_string(),
+            proj_path.to_string_lossy().into_owned(),
+            "--json".to_string(),
+        ]);
+        let val_json: ValidateReportCliJson =
+            serde_json::from_str(&val_out.stdout).map_err(|e| {
+                StepError::Execution(format!(
+                    "parse `validate --json` after fixture plate: {e}\nstdout: {}\nstderr: {}",
+                    val_out.stdout, val_out.stderr
+                ))
+            })?;
+
+        let reloaded = ProjectDocument::load_from_path(&proj_path).map_err(|e| {
+            StepError::Execution(format!("reload project after fixture plate: {e}"))
+        })?;
+        let f_idx = reloaded.setups[setup_idx]
+            .fixtures
+            .iter()
+            .position(|f| f.id == plate_id)
+            .ok_or_else(|| {
+                StepError::Assertion(format!(
+                    "fixture plate '{plate_id}' missing from reloaded project"
+                ))
+            })?;
+        *project = reloaded;
+        build_fixture_plate_summary(
+            project,
+            setup_idx,
+            f_idx,
+            invalid_pin_rejected,
+            invalid_clamp_rejected,
+            ProjectValidationReport {
+                diagnostics: val_json.diagnostics,
+            },
+        )
+    }
+
+    fn set_probed_pin_wcs(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        anchor_to_pin: Option<(&str, &str, PinWcsZDatum)>,
+        emit_probe_datum_macro: bool,
+    ) -> Result<DriverProbedPinDatum, StepError> {
+        let (_dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_probed_wcs", project, model_bytes)?;
+        let setup_id = project
+            .setups
+            .get(setup_idx)
+            .map(|s| s.id.clone())
+            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+
+        let mut args = vec![
+            "chipcutter".to_string(),
+            "setup".to_string(),
+            "set-wcs".to_string(),
+            proj_path.to_string_lossy().into_owned(),
+            "--setup".to_string(),
+            setup_id.clone(),
+            "--emit-probe-macro".to_string(),
+            if emit_probe_datum_macro {
+                "true".to_string()
+            } else {
+                "false".to_string()
+            },
+            "--json".to_string(),
+        ];
+        if let Some((fixture_id, pin_id, z_datum)) = anchor_to_pin {
+            args.extend([
+                "--origin".to_string(),
+                "fixture-pin".to_string(),
+                "--fixture".to_string(),
+                fixture_id.to_string(),
+                "--pin".to_string(),
+                pin_id.to_string(),
+                "--z-datum".to_string(),
+                pin_z_datum_cli_arg(z_datum).to_string(),
+            ]);
+        }
+        let set_out = Self::run_cli(&args);
+        if !set_out.success() {
+            return Err(StepError::Execution(format!(
+                "`setup set-wcs` failed (exit {}):\nstdout: {}\nstderr: {}",
+                set_out.exit_code, set_out.stdout, set_out.stderr
+            )));
+        }
+
+        let reloaded = ProjectDocument::load_from_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("reload project after set-wcs: {e}")))?;
+        *project = reloaded;
+
+        let resolved = self.resolve_setup(project, setup_idx, cad_doc, model_bytes)?;
+        let datum = resolved.probed_pin_datum.clone().ok_or_else(|| {
+            StepError::Assertion(
+                "`setup inspect --json` missing probed_pin_datum summary".to_string(),
+            )
+        })?;
+        Ok(DriverProbedPinDatum {
+            resolved_setup: resolved,
+            datum,
+            emit_probe_datum_macro: project.setups[setup_idx].emit_probe_datum_macro,
+        })
+    }
+
+    fn run_fixture_plate_flip_wizard(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        _cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        config: &FixturePlateWorkflowConfig,
+    ) -> Result<DriverPlateFlipOutcome, StepError> {
+        let (_dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_plate_flip", project, model_bytes)?;
+        let setup_id = project
+            .setups
+            .get(setup_idx)
+            .map(|s| s.id.clone())
+            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+
+        let axis_str = match config.flip_axis {
+            FlipAxis::XAxis => "x",
+            FlipAxis::YAxis => "y",
+        };
+        let pin_count_str = match config.pin_count {
+            FlipJigPinCount::TwoOnAxis => "2",
+            FlipJigPinCount::FourSymmetric => "4",
+        };
+        let bool_str = |b: bool| if b { "true" } else { "false" }.to_string();
+
+        let args = vec![
+            "chipcutter".to_string(),
+            "workholding".to_string(),
+            "plate-flip-wizard".to_string(),
+            proj_path.to_string_lossy().into_owned(),
+            "--setup".to_string(),
+            setup_id,
+            "--preset".to_string(),
+            plate_preset_cli_arg(config.plate_preset).to_string(),
+            "--flip-axis".to_string(),
+            axis_str.to_string(),
+            "--pin-count".to_string(),
+            pin_count_str.to_string(),
+            "--pin-dia".to_string(),
+            format!("{}", config.pin_diameter_mm),
+            "--pin-protrusion".to_string(),
+            format!("{}", config.pin_protrusion_mm),
+            "--pin-depth".to_string(),
+            format!("{}", config.pin_bore_depth_mm),
+            "--clamp-count".to_string(),
+            format!("{}", config.clamp_count),
+            "--include-vise-prep".to_string(),
+            bool_str(config.include_vise_prep_setup),
+            "--probed-pin-wcs".to_string(),
+            bool_str(config.anchor_wcs_to_reference_pin),
+            "--z-datum".to_string(),
+            pin_z_datum_cli_arg(config.z_datum).to_string(),
+            "--localized-facing".to_string(),
+            bool_str(config.include_localized_facing),
+            "--perimeter-tabs".to_string(),
+            bool_str(config.include_perimeter_tabs),
+            "--emit-probe-macro".to_string(),
+            bool_str(config.emit_probe_datum_macro),
+            "--json".to_string(),
+        ];
+        let out = Self::run_cli(&args);
+        if !out.success() {
+            return Err(StepError::Execution(format!(
+                "`workholding plate-flip-wizard` failed (exit {}):\nstdout: {}\nstderr: {}",
+                out.exit_code, out.stdout, out.stderr
+            )));
+        }
+        let parsed: PlateFlipWizardCliJson = serde_json::from_str(&out.stdout).map_err(|e| {
+            StepError::Execution(format!(
+                "parse `workholding plate-flip-wizard --json`: {e}\nstdout: {}",
+                out.stdout
+            ))
+        })?;
+        let reloaded = ProjectDocument::load_from_path(&proj_path).map_err(|e| {
+            StepError::Execution(format!("reload project after plate-flip-wizard: {e}"))
+        })?;
+        *project = reloaded;
+
+        let to_coords = |v: Vec<[i32; 2]>| -> Vec<GridCoord> {
+            v.into_iter().map(|[c, r]| GridCoord::new(c, r)).collect()
+        };
+
+        Ok(DriverPlateFlipOutcome {
+            preset: parsed.preset,
+            grid_pitch_mm: parsed.grid_pitch_mm,
+            pin_spacing_mm: parsed.pin_spacing_mm,
+            max_flip_alignment_error_mm: parsed.max_flip_alignment_error_mm,
+            pin_grid_coords: to_coords(parsed.pin_grid_coords),
+            setup2_pin_grid_coords: to_coords(parsed.setup2_pin_grid_coords),
+            clamp_grid_coords: to_coords(parsed.clamp_grid_coords),
+            vise_prep_setup_idx: parsed.vise_prep_setup_idx,
+            setup1_idx: parsed.setup1_idx,
+            setup2_idx: parsed.setup2_idx,
+            probed_pin_wcs: parsed.probed_pin_wcs,
+            emit_probe_macro: parsed.emit_probe_macro,
+        })
+    }
+}
+
+fn plate_preset_cli_arg(preset: FixturePlatePreset) -> &'static str {
+    match preset {
+        FixturePlatePreset::SmwMetric20mm => "smw-20mm",
+        FixturePlatePreset::SmwImperialHalfInch => "smw-half-inch",
+        FixturePlatePreset::SmwImperialOneInch => "smw-1in",
+        FixturePlatePreset::SmwMicro10mm => "smw-10mm",
+        FixturePlatePreset::Custom => "custom",
+    }
+}
+
+fn pin_z_datum_cli_arg(z: PinWcsZDatum) -> &'static str {
+    match z {
+        PinWcsZDatum::StockTop => "stock-top",
+        PinWcsZDatum::PlateTop => "plate-top",
+        PinWcsZDatum::PinTop => "pin-top",
+        PinWcsZDatum::StockBottom => "stock-bottom",
     }
 }
 

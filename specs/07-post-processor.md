@@ -111,6 +111,11 @@ Every exported `.nc`/`.ngc` file begins with a machine-safe comment block genera
 ```
 *(The `Rotary 4th:` line is emitted only when `setup_in.rotary` is `Some(...)`; `Stock:` prints `X=.. Y=.. Z=..` for box stock or `Cyl(Axis) D=.. L=..` for cylindrical stock.)*
 
+### Probed Fixture-Pin Datum Callouts & Opt-In Probe Macro Headers *(Phase 29 — M107)*
+When `setup_in.fixture_datum: Option<PostFixtureDatumSummary>` is populated (from `ResolvedSetup.probed_pin_datum`, omitted on all non-plate setups to preserve 100% byte-for-byte golden G-code parity):
+- **Setup-Sheet Datum Callouts (Always Emitted When Present):** Appends controller-safe (`<= 80` char on GRBL) comment lines reporting the probed reference pin name, grid coordinates, diameter, WCS zero relationship (`WCS Zero: At Datum Pin | Z0: <datum>` when anchored to the pin, or `WCS from Pin: X<dx> Y<dy> | Z0: <datum>` when preserving Stock/Part Center WCS), and `Part Center from Pin: X<px> Y<py>`.
+- **Opt-In Dialect-Aware Probe Macro Block (`Setup.emit_probe_datum_macro == true`, default `false`):** Emits a commented operator setup/probing sequence tailored to **GRBL / grblHAL** vs. **LinuxCNC (RS274NGC)** (`G38.2` / `G10 L20 P<slot>`) respecting profile coordinate decimals, output units, and `max_line_length` without altering active cutting motion unless explicitly enabled.
+
 ---
 
 ## Built-In Post-Processor Profiles (6 Compiled-In Profiles)

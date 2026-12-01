@@ -930,6 +930,9 @@ impl ChipCutterApp {
             SampleProjectId::IndexedModelBounds => {
                 self.spawn_indexed_model_bounds_load(ctx.clone());
             }
+            SampleProjectId::FixturePlateDowelFlip => {
+                self.spawn_fixture_plate_dowel_flip_load(ctx.clone());
+            }
         }
     }
 

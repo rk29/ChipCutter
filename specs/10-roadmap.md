@@ -672,7 +672,7 @@ Brought the `chipcutter` CLI to 100% non-visual feature parity with the desktop 
 
 ---
 
-## Phase 29 — Modular Fixture Plates, Dowel-Pin Registration, & Probed-Pin WCS Workflows (Planned — M106–M110)
+## Phase 29 — Modular Fixture Plates, Dowel-Pin Registration, & Probed-Pin WCS Workflows (Completed — M106–M110)
 
 Bring first-class modular fixture plates (SMW-style metric & imperial threaded/reamed grids), grid-snapped dowel pins and low-profile bolt-down clamps, guided vise-to-fixture-plate dowel-flip workflows for rough stock, and probed dowel-pin WCS origins/offset callouts across the core CAM/post engine, CLI, desktop GUI, 3D viewport, and all three BDD test drivers (`in-process`, `cli`, `gui`).
 

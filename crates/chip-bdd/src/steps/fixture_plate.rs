@@ -1,0 +1,994 @@
+//! Modular Fixture Plates, Vise-to-Fixture-Plate Dowel Flip Wizard, and Probed-Pin WCS BDD
+//! step definitions (`behavior/setups/modular_fixture_plates.feature`, Milestone 110).
+
+use std::{collections::HashSet, sync::Arc};
+
+use chip_cad::{CadDocument, CadKernel, MonstertruckKernel};
+use chip_cam::{
+    BoxAnchor27, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, GeneratedToolpath,
+    GridCoord, Operation, OperationKind, PinWcsZDatum, ProbedPinDatumSummary, ResolvedFixtureSolid,
+    ResolvedSetup, Setup, StockConfig, StrategyParams, WcsOriginMode, WorkOffsetSlot,
+    check_segment_fixture_collision, resolve_setup_fixtures_parametric,
+};
+use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, DisplayUnit, ParamLength};
+use chip_post::{PostOutputFile, PostProfile, resolve_post_profile};
+use chip_project::{
+    FixturePlateWorkflowConfig, FlipAxis, FlipJigPinCount, ModelEntry, ProjectDocument,
+    compute_sha256_hex,
+};
+use chip_sim::{SimEngineKind, SimIssueKind, SimResolution, SimVerificationConfig};
+use chip_tools::{CutterGeometry, Tool, ToolId, default_starter_tool_library};
+
+use crate::{
+    driver::{
+        DriverFixturePlateRequest, DriverFixturePlateSummary, DriverGenerateRequest,
+        DriverPlateFlipOutcome, DriverPostRequest, DriverProbedPinDatum, DriverSimSetupRequest,
+    },
+    gen_ctx::GenCtx,
+    registry::{StepError, StepRegistry},
+    steps::cad::build_parametric_plate_step,
+    world::BddWorld,
+};
+
+/// Scenario state for `behavior/setups/modular_fixture_plates.feature`.
+#[derive(Debug, Default)]
+pub struct FixturePlateBddState {
+    pub plate_summary: Option<DriverFixturePlateSummary>,
+    pub last_generated_toolpath: Option<Arc<GeneratedToolpath>>,
+    pub flip_outcome: Option<DriverPlateFlipOutcome>,
+    pub baseline_resolved: Option<ResolvedSetup>,
+    pub ref_pin_grid: Option<GridCoord>,
+    pub stock_top_datum: Option<DriverProbedPinDatum>,
+    pub plate_top_datum: Option<DriverProbedPinDatum>,
+    pub stock_top_gcode: Vec<PostOutputFile>,
+    pub plate_top_gcode: Vec<PostOutputFile>,
+    pub center_wcs_datum: Option<DriverProbedPinDatum>,
+    pub grbl_macro_gcode: Vec<PostOutputFile>,
+    pub linuxcnc_macro_gcode: Vec<PostOutputFile>,
+}
+
+pub fn register(reg: &mut StepRegistry) {
+    reg.given(
+        "a setup with a 3D part model mounted on raw stock for fixture-plate workholding",
+        given_setup_for_fixture_plate_workholding,
+    );
+    reg.given(
+        "a setup with a rough-stock 3D part model ready for a two-sided fixture-plate flip",
+        given_rough_stock_part_for_plate_flip,
+    );
+    reg.given(
+        "a setup with a 3D part model mounted on a modular fixture plate with a named reference dowel pin",
+        given_setup_with_plate_and_named_ref_pin,
+    );
+    reg.when(
+        "I add a modular fixture plate with grid-snapped dowel pins and low-profile bolt-down clamps and test incompatible hole placement",
+        when_add_plate_hardware_and_test_invalid_slots,
+    );
+    reg.when(
+        "I run the vise-to-fixture-plate dowel flip wizard with generated plate preset, flip axis, pin count, and clamp count",
+        when_run_plate_flip_wizard,
+    );
+    reg.when(
+        "I anchor the setup work coordinate system to the reference dowel pin across stock top and plate top Z datums and post G-code",
+        when_anchor_wcs_to_pin_across_z_datums_and_post,
+    );
+    reg.when(
+        "I keep the setup work coordinate system at stock center while enabling the opt-in probe macro header and post G-code for GRBL and LinuxCNC",
+        when_keep_center_wcs_with_probe_macro_and_post,
+    );
+    reg.then(
+        "misplaced dowel pins on threaded holes and clamps on reamed holes are rejected",
+        then_misplaced_plate_hardware_rejected,
+    );
+    reg.then(
+        "valid grid-snapped pins and clamps pass slot validation and stay protected by toolpath collision checking and rapid lifting",
+        then_valid_plate_hardware_protected_by_cam_and_sim,
+    );
+    reg.then(
+        "the wizard prepares vise dowel pre-boring spaced by an exact integer multiple of the plate pitch alongside localized Setup 1 facing and perimeter holding tabs",
+        then_wizard_prepares_grid_spaced_vise_prep_facing_and_tabs,
+    );
+    reg.then(
+        "simulating all three setups with 180-degree stock carryover completes with zero fixture collisions and zero rapid-into-stock crashes",
+        then_simulating_three_setups_has_zero_collisions,
+    );
+    reg.then(
+        "the resolved work coordinate system places the reference dowel pin at XY zero with shifted part coordinates matching each Z datum",
+        then_probed_pin_wcs_places_pin_at_zero_and_shifts_part,
+    );
+    reg.then(
+        "the posted G-code includes GRBL-safe setup-sheet datum callouts and shifted toolpath coordinates",
+        then_posted_gcode_has_grbl_safe_datum_callouts_and_shifted_coords,
+    );
+    reg.then(
+        "setup inspection reports the exact XY offset from the probed reference pin to the work coordinate system origin and part center",
+        then_setup_inspect_reports_exact_pin_to_origin_offset,
+    );
+    reg.then(
+        "posted GRBL and LinuxCNC G-code headers report the pin-to-origin XY offset and opt-in probe macro within controller line-length limits",
+        then_grbl_and_linuxcnc_headers_report_offset_and_probe_macro,
+    );
+}
+
+// ── Shared Setup / Driver Helpers ────────────────────────────────────────────────────────────
+
+fn ensure(ok: bool, msg: impl Into<String>) -> Result<(), StepError> {
+    if ok {
+        Ok(())
+    } else {
+        Err(StepError::Assertion(msg.into()))
+    }
+}
+
+fn need<T>(opt: Option<T>, name: &str) -> Result<T, StepError> {
+    opt.ok_or_else(|| StepError::MissingState(name.to_string()))
+}
+
+fn pick_one<T: Copy + std::fmt::Debug>(
+    rng: &mut GenCtx,
+    name: &str,
+    items: &[T],
+) -> Result<T, StepError> {
+    rng.pick(name, items)
+        .copied()
+        .ok_or_else(|| StepError::Execution(format!("empty choice list '{name}'")))
+}
+
+fn starter_milling_tools() -> Vec<Tool> {
+    default_starter_tool_library()
+        .tools
+        .into_iter()
+        .filter(|t| {
+            matches!(
+                t.geometry,
+                CutterGeometry::FlatEndmill { .. } | CutterGeometry::TwistDrill { .. }
+            )
+        })
+        .collect()
+}
+
+fn pick_flat_endmill_id(tools: &[Tool]) -> Result<ToolId, StepError> {
+    need(
+        tools
+            .iter()
+            .find(|t| matches!(t.geometry, CutterGeometry::FlatEndmill { .. }))
+            .map(|t| t.id.clone()),
+        "flat endmill in starter tools",
+    )
+}
+
+fn take_project_and_cad(world: &mut BddWorld) -> Result<(ProjectDocument, CadDocument), StepError> {
+    Ok((
+        need(world.project.take(), "project")?,
+        need(world.cad_doc.clone(), "cad_doc")?,
+    ))
+}
+
+fn model_ref(mb: &Option<(String, Vec<u8>)>) -> Option<(&str, &[u8])> {
+    mb.as_ref().map(|(n, b)| (n.as_str(), b.as_slice()))
+}
+
+fn generate_all(
+    world: &mut BddWorld,
+    project: &mut ProjectDocument,
+    cad_doc: &CadDocument,
+    label: &str,
+) -> Result<Option<Arc<GeneratedToolpath>>, StepError> {
+    let mb = world
+        .primary_model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let out = world.driver.generate_project(DriverGenerateRequest {
+        project,
+        cad_doc,
+        cad_revision: world.cad_revision,
+        cache: &mut world.toolpath_cache,
+        model_bytes: mb,
+        setup_filter: None,
+        op_filter: None,
+    })?;
+    if !out.is_ok() {
+        return Err(StepError::Execution(format!(
+            "generate failed for {label}: {:?}",
+            out.errors
+        )));
+    }
+    Ok(out.generated.first().map(|(_, _, tp)| Arc::clone(tp)))
+}
+
+fn post_setup0(
+    world: &mut BddWorld,
+    project: &ProjectDocument,
+    cad_doc: &CadDocument,
+    profile: &PostProfile,
+    stem: &str,
+) -> Result<Vec<PostOutputFile>, StepError> {
+    let mb = world
+        .primary_model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    world
+        .driver
+        .post_project_setup(DriverPostRequest {
+            project,
+            setup_idx: 0,
+            cad_doc,
+            cad_revision: world.cad_revision,
+            cache: &world.toolpath_cache,
+            model_bytes: mb,
+            post_profile: profile,
+            program_stem: stem,
+        })?
+        .map_err(StepError::Execution)
+}
+
+fn build_plate_part_project(
+    world: &mut BddWorld,
+    file: &str,
+    part_xyz: [f64; 3],
+    side_xy: f64,
+    top_z: f64,
+    bot_z: f64,
+    with_facing: bool,
+) -> Result<(), StepError> {
+    let step_bytes =
+        build_parametric_plate_step(file, part_xyz, 0.0, &[], &[], false)?.into_bytes();
+    let cad_doc = MonstertruckKernel
+        .load_step_bytes(file, &step_bytes, DEFAULT_TESS_CHORD_TOL_MM)
+        .map_err(|e| StepError::Execution(format!("load STEP: {e}")))?;
+
+    let mut project = ProjectDocument::new("Fixture Plate BDD Job");
+    project.display_units = DisplayUnit::Millimeter;
+    project.models.push(ModelEntry::new(
+        "model_part",
+        file,
+        compute_sha256_hex(&step_bytes),
+    ));
+    project.tools = starter_milling_tools();
+
+    let mut setup = Setup::new("setup_1", "Setup 1 — Fixture Plate", WorkOffsetSlot::G54);
+    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+        anchor: BoxAnchor27::TOP_CENTER,
+    };
+    setup.stock = StockConfig::RelativeBox {
+        side_pos_x: ParamLength::from_mm(side_xy),
+        side_neg_x: ParamLength::from_mm(side_xy),
+        side_pos_y: ParamLength::from_mm(side_xy),
+        side_neg_y: ParamLength::from_mm(side_xy),
+        symmetric_xy: true,
+        top_offset_z: ParamLength::from_mm(top_z),
+        bottom_offset_z: ParamLength::from_mm(bot_z),
+        sheet_thickness_z: ParamLength::from_mm(part_xyz[2]),
+        round_increment_mm: None,
+    };
+    if with_facing {
+        let mut face = Operation::new("op_face_top", "Face Stock Top", OperationKind::Facing);
+        face.tool_id = Some(pick_flat_endmill_id(&project.tools)?);
+        face.avoid.avoid_all_fixtures = true;
+        face.avoid.radial_clearance = ParamLength::from_mm(2.0);
+        setup.operations.push(face);
+    }
+    project.setups = vec![setup];
+    world.project = Some(project);
+    world.cad_doc = Some(cad_doc);
+    world.primary_model_bytes = Some((file.to_string(), step_bytes));
+    world.active_setup_idx = 0;
+    Ok(())
+}
+
+// ── Given Steps ──────────────────────────────────────────────────────────────────────────────
+
+fn given_setup_for_fixture_plate_workholding(world: &mut BddWorld) -> Result<(), StepError> {
+    let lx = world.rng.f64_step("fp_s1_lx_mm", 48.0, 64.0, 2.0);
+    let ly = world.rng.f64_step("fp_s1_ly_mm", 36.0, 48.0, 2.0);
+    let lz = world.rng.f64_step("fp_s1_lz_mm", 10.0, 14.0, 1.0);
+    let top = world.rng.f64_step("fp_s1_top_mm", 1.0, 2.0, 0.5);
+    build_plate_part_project(
+        world,
+        "bdd_fixture_plate_part.step",
+        [lx, ly, lz],
+        3.0,
+        top,
+        2.0,
+        true,
+    )
+}
+
+fn given_rough_stock_part_for_plate_flip(world: &mut BddWorld) -> Result<(), StepError> {
+    let lx = world.rng.f64_step("fp_s2_lx_mm", 46.0, 60.0, 2.0);
+    let ly = world.rng.f64_step("fp_s2_ly_mm", 34.0, 44.0, 2.0);
+    let lz = world.rng.f64_step("fp_s2_lz_mm", 10.0, 12.0, 1.0);
+    let top = world.rng.f64_step("fp_s2_top_mm", 1.0, 2.0, 0.5);
+    let bot = world.rng.f64_step("fp_s2_bot_mm", 2.0, 3.0, 0.5);
+    build_plate_part_project(
+        world,
+        "bdd_plate_flip_part.step",
+        [lx, ly, lz],
+        4.0,
+        top,
+        bot,
+        false,
+    )
+}
+
+fn given_setup_with_plate_and_named_ref_pin(world: &mut BddWorld) -> Result<(), StepError> {
+    let lx = world.rng.f64_step("fp_wcs_lx_mm", 48.0, 62.0, 2.0);
+    let ly = world.rng.f64_step("fp_wcs_ly_mm", 36.0, 48.0, 2.0);
+    let lz = world.rng.f64_step("fp_wcs_lz_mm", 10.0, 14.0, 1.0);
+    let top = world.rng.f64_step("fp_wcs_top_mm", 1.0, 2.0, 0.5);
+    build_plate_part_project(
+        world,
+        "bdd_probed_pin_part.step",
+        [lx, ly, lz],
+        3.0,
+        top,
+        2.0,
+        true,
+    )?;
+
+    let preset = pick_one(
+        &mut world.rng,
+        "fp_wcs_preset",
+        &[
+            FixturePlatePreset::SmwMetric20mm,
+            FixturePlatePreset::SmwImperialHalfInch,
+        ],
+    )?;
+    let (_, dowel_d) = preset.default_hole_diameters_mm();
+    let pin_grid = pick_one(
+        &mut world.rng,
+        "fp_wcs_ref_pin_grid",
+        &[
+            GridCoord::new(-3, -2),
+            GridCoord::new(-3, 2),
+            GridCoord::new(-5, 0),
+        ],
+    )?;
+
+    let (mut project, cad_doc) = take_project_and_cad(world)?;
+    let mb = model_ref(&world.primary_model_bytes);
+    let baseline = world.driver.resolve_setup(&project, 0, &cad_doc, mb)?;
+    let req = DriverFixturePlateRequest {
+        preset,
+        pins: vec![
+            FixturePlatePin::new("", "Datum Pin A", pin_grid, dowel_d, 6.0, true),
+            FixturePlatePin::new(
+                "",
+                "Locating Pin B",
+                GridCoord::new(5, 0),
+                dowel_d,
+                6.0,
+                false,
+            ),
+        ],
+        clamps: Vec::new(),
+        snap_to_nearest_valid: false,
+        invalid_pin_grid: None,
+        invalid_clamp_grid: None,
+    };
+    let summary =
+        world
+            .driver
+            .add_fixture_plate_with_hardware(&mut project, 0, &cad_doc, mb, &req)?;
+    world.mark_driver_exercised();
+    world.fixture_plate.baseline_resolved = Some(baseline);
+    world.fixture_plate.ref_pin_grid = Some(pin_grid);
+    world.fixture_plate.plate_summary = Some(summary);
+    world.project = Some(project);
+    Ok(())
+}
+
+// ── When Steps ───────────────────────────────────────────────────────────────────────────────
+
+fn when_add_plate_hardware_and_test_invalid_slots(world: &mut BddWorld) -> Result<(), StepError> {
+    let preset = pick_one(
+        &mut world.rng,
+        "fp_s1_preset",
+        &[
+            FixturePlatePreset::SmwMetric20mm,
+            FixturePlatePreset::SmwImperialHalfInch,
+        ],
+    )?;
+    let (_, dowel_d) = preset.default_hole_diameters_mm();
+    let prot = world.rng.f64_step("fp_s1_pin_protrusion_mm", 5.0, 8.0, 1.0);
+    let bad_pin = pick_one(
+        &mut world.rng,
+        "fp_s1_bad_pin_grid",
+        &[GridCoord::new(0, 0), GridCoord::new(2, 0)],
+    )?;
+    let bad_clamp = pick_one(
+        &mut world.rng,
+        "fp_s1_bad_clamp_grid",
+        &[GridCoord::new(1, 0), GridCoord::new(-1, 0)],
+    )?;
+
+    let req = DriverFixturePlateRequest {
+        preset,
+        pins: vec![
+            FixturePlatePin::new(
+                "",
+                "Datum Pin 1",
+                GridCoord::new(-5, 0),
+                dowel_d,
+                prot,
+                true,
+            ),
+            FixturePlatePin::new(
+                "",
+                "Snapped Pin 2",
+                GridCoord::new(4, 0),
+                dowel_d,
+                prot,
+                false,
+            ),
+        ],
+        clamps: vec![
+            FixturePlateClamp::default_at("", "Left Clamp", GridCoord::new(-4, -2), 180.0, 6.0),
+            FixturePlateClamp::default_at("", "Right Clamp", GridCoord::new(4, 2), 0.0, 6.0),
+        ],
+        snap_to_nearest_valid: true,
+        invalid_pin_grid: Some(bad_pin),
+        invalid_clamp_grid: Some(bad_clamp),
+    };
+
+    let (mut project, cad_doc) = take_project_and_cad(world)?;
+    let mb = model_ref(&world.primary_model_bytes);
+    let summary =
+        world
+            .driver
+            .add_fixture_plate_with_hardware(&mut project, 0, &cad_doc, mb, &req)?;
+    let last_tp = generate_all(world, &mut project, &cad_doc, "fixture-plate setup")?;
+    let sim_res = world.driver.simulate_setup(DriverSimSetupRequest::new(
+        &project,
+        0,
+        &cad_doc,
+        world.cad_revision,
+        &world.toolpath_cache,
+        model_ref(&world.primary_model_bytes),
+        SimResolution::Standard,
+        SimEngineKind::Heightmap,
+        SimVerificationConfig::default(),
+    ))?;
+
+    world.mark_driver_exercised();
+    world.fixture_plate.plate_summary = Some(summary);
+    world.fixture_plate.last_generated_toolpath = last_tp;
+    world.driver_sim_results = vec![sim_res];
+    world.project = Some(project);
+    Ok(())
+}
+
+fn when_run_plate_flip_wizard(world: &mut BddWorld) -> Result<(), StepError> {
+    let preset = pick_one(
+        &mut world.rng,
+        "fp_s2_preset",
+        &[
+            FixturePlatePreset::SmwMetric20mm,
+            FixturePlatePreset::SmwImperialHalfInch,
+        ],
+    )?;
+    let mut cfg = FixturePlateWorkflowConfig::for_preset(preset);
+    cfg.flip_axis = pick_one(&mut world.rng, "fp_s2_flip_axis", &FlipAxis::ALL)?;
+    cfg.pin_count = pick_one(&mut world.rng, "fp_s2_pin_count", &FlipJigPinCount::ALL)?;
+    cfg.clamp_count = pick_one(&mut world.rng, "fp_s2_clamp_count", &[2u8, 4u8])?;
+    cfg.include_vise_prep_setup = true;
+    cfg.anchor_wcs_to_reference_pin = true;
+    cfg.z_datum = PinWcsZDatum::PlateTop;
+    cfg.include_localized_facing = true;
+    cfg.include_perimeter_tabs = true;
+    cfg.include_setup2_hat_facing = true;
+    cfg.emit_probe_datum_macro = false;
+
+    let (mut project, cad_doc) = take_project_and_cad(world)?;
+    let mb = model_ref(&world.primary_model_bytes);
+    let outcome =
+        world
+            .driver
+            .run_fixture_plate_flip_wizard(&mut project, 0, &cad_doc, mb, &cfg)?;
+    let val = world
+        .driver
+        .validate_project(&project, None, Some(&cad_doc), mb, None)?;
+    ensure(
+        val.error_count() == 0,
+        format!("wizard validation failed: {:?}", val.diagnostics),
+    )?;
+    let _ = generate_all(world, &mut project, &cad_doc, "plate-flip wizard")?;
+    let sim_all = world.driver.simulate_all_setups(
+        &mut project,
+        &cad_doc,
+        world.cad_revision,
+        &mut world.toolpath_cache,
+        model_ref(&world.primary_model_bytes),
+    )?;
+
+    world.mark_driver_exercised();
+    world.fixture_plate.flip_outcome = Some(outcome);
+    world.driver_sim_results = sim_all;
+    world.project = Some(project);
+    Ok(())
+}
+
+fn when_anchor_wcs_to_pin_across_z_datums_and_post(world: &mut BddWorld) -> Result<(), StepError> {
+    let summary = need(world.fixture_plate.plate_summary.clone(), "plate_summary")?;
+    let plate_id = summary.fixture_id;
+    let pin_id = need(summary.pin_ids.into_iter().next(), "reference pin_id")?;
+    let grbl = resolve_post_profile("grbl", None)
+        .map_err(|e| StepError::Execution(format!("grbl: {e}")))?;
+
+    let (mut project, cad_doc) = take_project_and_cad(world)?;
+    let mut run = |z_datum: PinWcsZDatum, stem: &str| -> Result<_, StepError> {
+        let mb = world
+            .primary_model_bytes
+            .as_ref()
+            .map(|(n, b)| (n.as_str(), b.as_slice()));
+        let datum = world.driver.set_probed_pin_wcs(
+            &mut project,
+            0,
+            &cad_doc,
+            mb,
+            Some((&plate_id, &pin_id, z_datum)),
+            false,
+        )?;
+        let _ = generate_all(world, &mut project, &cad_doc, stem)?;
+        let files = post_setup0(world, &project, &cad_doc, &grbl, stem)?;
+        Ok((datum, files))
+    };
+    let (stock_top, files_st) = run(PinWcsZDatum::StockTop, "pin_wcs_stock_top")?;
+    let (plate_top, files_pt) = run(PinWcsZDatum::PlateTop, "pin_wcs_plate_top")?;
+
+    world.mark_driver_exercised();
+    world.fixture_plate.stock_top_datum = Some(stock_top);
+    world.fixture_plate.plate_top_datum = Some(plate_top);
+    world.fixture_plate.stock_top_gcode = files_st;
+    world.fixture_plate.plate_top_gcode = files_pt;
+    world.project = Some(project);
+    Ok(())
+}
+
+fn when_keep_center_wcs_with_probe_macro_and_post(world: &mut BddWorld) -> Result<(), StepError> {
+    let (mut project, cad_doc) = take_project_and_cad(world)?;
+    let mb = model_ref(&world.primary_model_bytes);
+    let center = world
+        .driver
+        .set_probed_pin_wcs(&mut project, 0, &cad_doc, mb, None, true)?;
+    let _ = generate_all(world, &mut project, &cad_doc, "stock-center reference pin")?;
+    let grbl = resolve_post_profile("grbl", None)
+        .map_err(|e| StepError::Execution(format!("grbl: {e}")))?;
+    let linuxcnc = resolve_post_profile("linuxcnc", None)
+        .map_err(|e| StepError::Execution(format!("linuxcnc: {e}")))?;
+
+    world.fixture_plate.grbl_macro_gcode =
+        post_setup0(world, &project, &cad_doc, &grbl, "center_wcs_grbl")?;
+    world.fixture_plate.linuxcnc_macro_gcode =
+        post_setup0(world, &project, &cad_doc, &linuxcnc, "center_wcs_linuxcnc")?;
+    world.fixture_plate.center_wcs_datum = Some(center);
+    world.mark_driver_exercised();
+    world.project = Some(project);
+    Ok(())
+}
+
+// ── Assertion Helpers (unit-tested with negative assertions below) ───────────────────────────
+
+fn assert_xy_near(
+    label: &str,
+    actual: [f64; 2],
+    expected: [f64; 2],
+    tol: f64,
+) -> Result<(), StepError> {
+    ensure(
+        (actual[0] - expected[0]).abs() <= tol && (actual[1] - expected[1]).abs() <= tol,
+        format!(
+            "{label}: ({:.3}, {:.3}) != ({:.3}, {:.3})",
+            actual[0], actual[1], expected[0], expected[1]
+        ),
+    )
+}
+
+pub(crate) fn verify_plate_grid_parity(
+    pins: &[GridCoord],
+    clamps: &[GridCoord],
+) -> Result<(), String> {
+    if pins.is_empty() || clamps.is_empty() {
+        return Err("expected at least one pin and one clamp".to_string());
+    }
+    for &g in pins {
+        if (g.col + g.row).rem_euclid(2) != 1 {
+            return Err(format!(
+                "pin ({}, {}) violates odd reamed-hole parity",
+                g.col, g.row
+            ));
+        }
+    }
+    for &g in clamps {
+        if (g.col + g.row).rem_euclid(2) != 0 {
+            return Err(format!(
+                "clamp ({}, {}) violates even threaded-hole parity",
+                g.col, g.row
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn verify_probed_pin_at_wcs_zero(datum: &ProbedPinDatumSummary) -> Result<(), String> {
+    if !datum.wcs_anchored_to_pin {
+        return Err("expected wcs_anchored_to_pin == true".to_string());
+    }
+    if datum.pin_xy_wcs_mm[0].abs() > 1e-6 || datum.pin_xy_wcs_mm[1].abs() > 1e-6 {
+        return Err(format!(
+            "pin drifted from WCS XY zero: {:?}",
+            datum.pin_xy_wcs_mm
+        ));
+    }
+    if datum.wcs_origin_from_pin_xy_mm[0].abs() > 1e-6
+        || datum.wcs_origin_from_pin_xy_mm[1].abs() > 1e-6
+    {
+        return Err(format!(
+            "non-zero pin-to-WCS offset: {:?}",
+            datum.wcs_origin_from_pin_xy_mm
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn verify_datum_header_contract(
+    file: &PostOutputFile,
+    expect_anchored: bool,
+    expect_probe_macro: bool,
+    enforce_grbl_80: bool,
+) -> Result<(), String> {
+    if enforce_grbl_80 && file.max_line_chars > 80 {
+        return Err(format!(
+            "GRBL line {} > 80 chars in '{}'",
+            file.max_line_chars, file.filename
+        ));
+    }
+    if !file.content.contains("Datum Pin:") || !file.content.contains("Part Center from Pin:") {
+        return Err(format!("missing datum callouts in '{}'", file.filename));
+    }
+    let anchor_ok = if expect_anchored {
+        file.content.contains("WCS Zero:     At Datum Pin")
+    } else {
+        file.content.contains("WCS from Pin:")
+    };
+    if !anchor_ok {
+        return Err(format!(
+            "WCS anchor callout mismatch in '{}'",
+            file.filename
+        ));
+    }
+    let has_macro = file.content.contains("PROBE DATUM SETUP") && file.content.contains("G10 L20");
+    if expect_probe_macro && !has_macro {
+        return Err(format!("missing probe datum macro in '{}'", file.filename));
+    }
+    if !expect_probe_macro && file.content.contains("PROBE DATUM SETUP") {
+        return Err(format!(
+            "unexpected probe datum macro in '{}'",
+            file.filename
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn verify_toolpath_avoids_resolved_fixtures(
+    toolpath: &GeneratedToolpath,
+    tool: &Tool,
+    fixtures: &[ResolvedFixtureSolid],
+) -> Result<(), String> {
+    for (idx, seg) in toolpath.segments_wcs.iter().enumerate() {
+        if let Some(hit) = check_segment_fixture_collision(seg, tool, fixtures, true) {
+            return Err(format!(
+                "segment #{idx} hits '{}' ({:.3} mm)",
+                hit.fixture_name, hit.penetration_mm
+            ));
+        }
+    }
+    Ok(())
+}
+
+// ── Then Steps ───────────────────────────────────────────────────────────────────────────────
+
+fn then_misplaced_plate_hardware_rejected(world: &mut BddWorld) -> Result<(), StepError> {
+    let s = need(world.fixture_plate.plate_summary.as_ref(), "plate_summary")?;
+    ensure(
+        s.invalid_pin_rejected,
+        "dowel pin on threaded hole was not rejected",
+    )?;
+    ensure(
+        s.invalid_clamp_rejected,
+        "bolt-down clamp on reamed hole was not rejected",
+    )
+}
+
+fn then_valid_plate_hardware_protected_by_cam_and_sim(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let s = need(world.fixture_plate.plate_summary.as_ref(), "plate_summary")?;
+    ensure(
+        s.slot_issues.is_empty() && s.validation_report.error_count() == 0,
+        format!(
+            "slot issues {:?} / validation {:?}",
+            s.slot_issues, s.validation_report.diagnostics
+        ),
+    )?;
+    verify_plate_grid_parity(&s.pin_grids, &s.clamp_grids).map_err(StepError::Assertion)?;
+
+    let sim = need(world.driver_sim_results.first(), "simulation result")?;
+    ensure(
+        !sim.diagnostics
+            .iter()
+            .any(|d| d.kind == SimIssueKind::FixtureCollision),
+        format!("unexpected FixtureCollision: {:?}", sim.diagnostics),
+    )?;
+
+    let project = need(world.project.as_ref(), "project")?;
+    let cad_doc = need(world.cad_doc.as_ref(), "cad_doc")?;
+    let setup = &project.setups[0];
+    let resolved = setup
+        .resolve_with_sketches(cad_doc, &project.sketches, project.display_units)
+        .map_err(|e| StepError::Execution(format!("resolve setup: {e}")))?;
+    let fixtures = resolve_setup_fixtures_parametric(setup, &resolved, project.display_units)
+        .map_err(|e| StepError::Execution(format!("resolve fixtures: {e}")))?;
+    ensure(
+        !fixtures.is_empty(),
+        "expected non-empty resolved fixture plate solid",
+    )?;
+    let op = &setup.operations[0];
+    let tool = need(
+        project
+            .tools
+            .iter()
+            .find(|t| op.tool_id.as_ref() == Some(&t.id)),
+        "facing tool",
+    )?;
+    if let Some(tp) = world.fixture_plate.last_generated_toolpath.as_ref() {
+        verify_toolpath_avoids_resolved_fixtures(tp.as_ref(), tool, &fixtures)
+            .map_err(StepError::Assertion)?;
+    }
+    Ok(())
+}
+
+fn then_wizard_prepares_grid_spaced_vise_prep_facing_and_tabs(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let out = need(world.fixture_plate.flip_outcome.as_ref(), "flip_outcome")?;
+    let project = need(world.project.as_ref(), "project")?;
+    ensure(
+        out.vise_prep_setup_idx == Some(0)
+            && out.setup1_idx == 1
+            && out.setup2_idx == 2
+            && project.setups.len() == 3,
+        format!(
+            "expected 3 setups Vise(0)->Plate1(1)->Plate2(2), got len={}",
+            project.setups.len()
+        ),
+    )?;
+    let ratio = out.pin_spacing_mm / out.grid_pitch_mm;
+    ensure(
+        ratio.round() >= 2.0 && (ratio - ratio.round()).abs() <= 1e-6,
+        format!(
+            "pin spacing {:.4} not integer multiple of pitch {:.4}",
+            out.pin_spacing_mm, out.grid_pitch_mm
+        ),
+    )?;
+    ensure(
+        out.max_flip_alignment_error_mm <= 1e-6,
+        format!(
+            "flip alignment error {:.3e}",
+            out.max_flip_alignment_error_mm
+        ),
+    )?;
+    let s1_set: HashSet<_> = out.pin_grid_coords.iter().copied().collect();
+    let s2_set: HashSet<_> = out.setup2_pin_grid_coords.iter().copied().collect();
+    ensure(
+        s1_set == s2_set,
+        format!("Setup 2 pins {s2_set:?} != Setup 1 pins {s1_set:?}"),
+    )?;
+    verify_plate_grid_parity(&out.pin_grid_coords, &out.clamp_grid_coords)
+        .map_err(StepError::Assertion)?;
+
+    let has_dowel = project.setups[0]
+        .operations
+        .iter()
+        .any(|o| o.kind == OperationKind::DrillBore);
+    let has_face = project.setups[1]
+        .operations
+        .iter()
+        .any(|o| o.kind == OperationKind::Facing);
+    let has_tabs = project.setups[1]
+        .operations
+        .iter()
+        .any(|o| matches!(&o.strategy, Some(StrategyParams::Contour2D(c)) if c.tabs.enabled));
+    ensure(
+        has_dowel && has_face && has_tabs,
+        format!("missing wizard ops: dowel={has_dowel} face={has_face} tabs={has_tabs}"),
+    )
+}
+
+fn then_simulating_three_setups_has_zero_collisions(world: &mut BddWorld) -> Result<(), StepError> {
+    ensure(
+        world.driver_sim_results.len() == 3,
+        format!(
+            "expected 3 simulated setups, got {}",
+            world.driver_sim_results.len()
+        ),
+    )?;
+    let s1 = &need(world.project.as_ref(), "project")?.setups[1];
+    let sim2 = &world.driver_sim_results[2];
+    ensure(
+        sim2.carried_over_from_setup.as_deref() == Some(s1.name.as_str())
+            || sim2.carried_over_from_setup.as_deref() == Some(s1.id.as_str()),
+        format!(
+            "Setup 2 carryover {:?} != Setup 1",
+            sim2.carried_over_from_setup
+        ),
+    )?;
+    for (idx, sim) in world.driver_sim_results.iter().enumerate() {
+        for d in &sim.diagnostics {
+            ensure(
+                !matches!(
+                    d.kind,
+                    SimIssueKind::FixtureCollision | SimIssueKind::RapidIntoStock
+                ),
+                format!("Setup #{idx} reported {:?}: {}", d.kind, d.message),
+            )?;
+        }
+        ensure(
+            !sim.has_critical_errors(),
+            format!("Setup #{idx} critical errors: {:?}", sim.diagnostics),
+        )?;
+    }
+    Ok(())
+}
+
+fn then_probed_pin_wcs_places_pin_at_zero_and_shifts_part(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let base = need(
+        world.fixture_plate.baseline_resolved.as_ref(),
+        "baseline_resolved",
+    )?;
+    let st = need(
+        world.fixture_plate.stock_top_datum.as_ref(),
+        "stock_top_datum",
+    )?;
+    let pt = need(
+        world.fixture_plate.plate_top_datum.as_ref(),
+        "plate_top_datum",
+    )?;
+    let grid = need(world.fixture_plate.ref_pin_grid, "ref_pin_grid")?;
+
+    verify_probed_pin_at_wcs_zero(&st.datum).map_err(StepError::Assertion)?;
+    verify_probed_pin_at_wcs_zero(&pt.datum).map_err(StepError::Assertion)?;
+
+    let pitch = st.datum.grid_pitch_mm;
+    let shift = DVec2::new(-(grid.col as f64) * pitch, -(grid.row as f64) * pitch);
+    let base_c = base.model_aabb_wcs.center();
+    let exp_xy = [base_c.x + shift.x, base_c.y + shift.y];
+    for (label, d) in [("StockTop", st), ("PlateTop", pt)] {
+        let c = d.resolved_setup.model_aabb_wcs.center();
+        assert_xy_near(&format!("{label} model center"), [c.x, c.y], exp_xy, 1e-3)?;
+        assert_xy_near(
+            &format!("{label} part_center_from_pin"),
+            d.datum.part_center_from_pin_xy_mm,
+            exp_xy,
+            1e-3,
+        )?;
+    }
+    ensure(
+        st.resolved_setup.stock.aabb_wcs().max.z.abs() <= 1e-3,
+        "StockTop must place stock max Z at 0",
+    )?;
+    ensure(
+        pt.resolved_setup.stock.aabb_wcs().min.z.abs() <= 1e-3,
+        "PlateTop must place stock min Z at 0",
+    )
+}
+
+fn then_posted_gcode_has_grbl_safe_datum_callouts_and_shifted_coords(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let st_file = need(
+        world.fixture_plate.stock_top_gcode.first(),
+        "stock_top_gcode",
+    )?;
+    let pt_file = need(
+        world.fixture_plate.plate_top_gcode.first(),
+        "plate_top_gcode",
+    )?;
+    verify_datum_header_contract(st_file, true, false, true).map_err(StepError::Assertion)?;
+    verify_datum_header_contract(pt_file, true, false, true).map_err(StepError::Assertion)?;
+    ensure(
+        st_file.content.contains("Stock Top") && pt_file.content.contains("Plate Top"),
+        "missing Stock Top / Plate Top Z callouts",
+    )?;
+
+    let expected_cx = need(
+        world.fixture_plate.stock_top_datum.as_ref(),
+        "stock_top_datum",
+    )?
+    .resolved_setup
+    .stock
+    .aabb_wcs()
+    .center()
+    .x;
+    let xs = extract_gcode_axis_coords(&st_file.content, 'X');
+    ensure(!xs.is_empty(), "no X coordinates in posted G-code")?;
+    let avg_x = xs.iter().sum::<f64>() / (xs.len() as f64);
+    ensure(
+        (avg_x - expected_cx).abs() <= 15.0,
+        format!("average X ({avg_x:.2}) did not shift toward {expected_cx:.2}"),
+    )
+}
+
+fn then_setup_inspect_reports_exact_pin_to_origin_offset(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let center = need(
+        world.fixture_plate.center_wcs_datum.as_ref(),
+        "center_wcs_datum",
+    )?;
+    let grid = need(world.fixture_plate.ref_pin_grid, "ref_pin_grid")?;
+    ensure(
+        !center.datum.wcs_anchored_to_pin && center.emit_probe_datum_macro,
+        "expected unanchored WCS with probe macro",
+    )?;
+
+    let pitch = center.datum.grid_pitch_mm;
+    let exp_pin = [(grid.col as f64) * pitch, (grid.row as f64) * pitch];
+    let part_c = center.resolved_setup.model_aabb_wcs.center();
+    assert_xy_near("pin_xy_wcs_mm", center.datum.pin_xy_wcs_mm, exp_pin, 1e-3)?;
+    assert_xy_near(
+        "wcs_origin_from_pin_xy_mm",
+        center.datum.wcs_origin_from_pin_xy_mm,
+        [-exp_pin[0], -exp_pin[1]],
+        1e-3,
+    )?;
+    assert_xy_near(
+        "part_center_from_pin_xy_mm",
+        center.datum.part_center_from_pin_xy_mm,
+        [part_c.x - exp_pin[0], part_c.y - exp_pin[1]],
+        1e-3,
+    )
+}
+
+fn then_grbl_and_linuxcnc_headers_report_offset_and_probe_macro(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let grbl = need(
+        world.fixture_plate.grbl_macro_gcode.first(),
+        "grbl_macro_gcode",
+    )?;
+    let lcnc = need(
+        world.fixture_plate.linuxcnc_macro_gcode.first(),
+        "linuxcnc_macro_gcode",
+    )?;
+    verify_datum_header_contract(grbl, false, true, true).map_err(StepError::Assertion)?;
+    verify_datum_header_contract(lcnc, false, true, false).map_err(StepError::Assertion)?;
+    ensure(
+        grbl.content.contains("GRBL") && lcnc.content.contains("LinuxCNC"),
+        "missing dialect markers",
+    )
+}
+
+fn extract_gcode_axis_coords(gcode: &str, axis: char) -> Vec<f64> {
+    let mut vals = Vec::new();
+    for line in gcode.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('(') || trimmed.starts_with(';') {
+            continue;
+        }
+        let code = trimmed.split('(').next().unwrap_or(trimmed);
+        if !(code.contains("G0") || code.contains("G1")) {
+            continue;
+        }
+        for tok in code.split_whitespace() {
+            if let Some(rest) = tok.strip_prefix(axis)
+                && let Ok(v) = rest.parse::<f64>()
+            {
+                vals.push(v);
+            }
+        }
+    }
+    vals
+}

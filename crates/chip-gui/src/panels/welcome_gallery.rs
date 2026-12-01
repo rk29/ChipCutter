@@ -39,6 +39,7 @@ pub enum SampleProjectId {
     Mesh3mfBracket,
     KeepOutClamps,
     IndexedModelBounds,
+    FixturePlateDowelFlip,
 }
 
 impl SampleProjectId {
@@ -71,6 +72,7 @@ impl SampleProjectId {
             Self::Mesh3mfBracket => "mesh-3mf-bracket",
             Self::KeepOutClamps => "keepout-clamps",
             Self::IndexedModelBounds => "indexed-model-bounds",
+            Self::FixturePlateDowelFlip => "fixture-plate-dowel-flip",
         }
     }
 
@@ -109,8 +111,11 @@ impl SampleProjectId {
             "mesh-3mf-bracket" | "mesh-3mf" | "3mf-bracket" => Ok(Self::Mesh3mfBracket),
             "keepout-clamps" | "keepout" | "avoid-clamps" => Ok(Self::KeepOutClamps),
             "indexed-model-bounds" | "model-bounds" | "indexed-bar" => Ok(Self::IndexedModelBounds),
+            "fixture-plate-dowel-flip" | "fixture-plate" | "plate-flip" => {
+                Ok(Self::FixturePlateDowelFlip)
+            }
             other => Err(format!(
-                "invalid --sample '{other}'; expected one of: cam-torture, adaptive-rest, pure-2d, nameplate, vcarve, multi-feature, tilted-bracket, revision-v1, revision-v2, sample-plate, mesh-dome, mesh-wave, rotary-shaft, rotary-wrap, rotary-4axis, thread-mill, two-sided-vise, undercut-deburr, feed-opt-pocket, flip-jig-softjaws, curved-deburr-3d, dovetail-rail-keyway, svg-badge, mesh-3mf-bracket, keepout-clamps, indexed-model-bounds"
+                "invalid --sample '{other}'; expected one of: cam-torture, adaptive-rest, pure-2d, nameplate, vcarve, multi-feature, tilted-bracket, revision-v1, revision-v2, sample-plate, mesh-dome, mesh-wave, rotary-shaft, rotary-wrap, rotary-4axis, thread-mill, two-sided-vise, undercut-deburr, feed-opt-pocket, flip-jig-softjaws, curved-deburr-3d, dovetail-rail-keyway, svg-badge, mesh-3mf-bracket, keepout-clamps, indexed-model-bounds, fixture-plate-dowel-flip"
             )),
         }
     }
@@ -357,6 +362,14 @@ pub const SAMPLE_CATALOG: &[SampleCardSpec] = &[
         title: "Indexed 4-Sided Bar (Model Bounds & Auto-Rotate 3+1)",
         badge: "3+1 Indexed · Center-Z",
         summary: "70×30×30mm 4-sided sculpted STEP bar in Fixed-Box Center-Z stock on the A-axis, showcasing Model Bounds signed per-side offsets and automatic viewport rotation across 0°/90°/180°/270°.",
+    },
+    SampleCardSpec {
+        id: SampleProjectId::FixturePlateDowelFlip,
+        category: SampleCategory::Step3D,
+        icon: IconKind::OrthoCube,
+        title: "Modular Fixture Plate & Dowel-Pin Flip (SMW 20mm)",
+        badge: "3 Setups · Probed WCS",
+        summary: "Rough-stock 3-setup dowel flip workflow: Vise Dowel-Prep at exact N×20mm pitch -> SMW 20mm Modular Plate Op 1 (probed Pin 1 WCS @ Plate Top, localized facing, perimeter tabs) -> 180° Flipped Plate Op 2 carryover.",
     },
 ];
 
@@ -866,7 +879,11 @@ mod tests {
             SampleProjectId::from_cli_slug("indexed-model-bounds"),
             Ok(SampleProjectId::IndexedModelBounds)
         );
-        assert_eq!(SAMPLE_CATALOG.len(), 25);
+        assert_eq!(
+            SampleProjectId::from_cli_slug("fixture-plate-dowel-flip"),
+            Ok(SampleProjectId::FixturePlateDowelFlip)
+        );
+        assert_eq!(SAMPLE_CATALOG.len(), 26);
         assert!(SampleProjectId::from_cli_slug("nonexistent").is_err());
     }
 }

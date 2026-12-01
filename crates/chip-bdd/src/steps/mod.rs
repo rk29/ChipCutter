@@ -6,6 +6,7 @@ pub mod cam;
 pub mod cam_2d;
 pub mod cam_3d;
 pub mod cam_bounds_mig;
+pub mod fixture_plate;
 pub mod gui;
 pub mod gui_domain_mig;
 pub mod gui_ext;
@@ -30,6 +31,7 @@ pub fn build_default_registry() -> StepRegistry {
     sketches::register(&mut reg);
     setups::register(&mut reg);
     setups_ext::register(&mut reg);
+    fixture_plate::register(&mut reg);
     cam::register(&mut reg);
     cam_2d::register(&mut reg);
     cam_3d::register(&mut reg);

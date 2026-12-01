@@ -169,6 +169,37 @@ impl ChipCutterApp {
         Ok(())
     }
 
+    /// Toggles `emit_probe_datum_macro` on `self.project.setups[setup_idx]` with atomic Undo
+    /// while preserving the Setup's current WCS origin mode (e.g. Stock/Part Center WCS with a
+    /// reference dowel pin).
+    pub fn set_emit_probe_datum_macro_headless(
+        &mut self,
+        setup_idx: usize,
+        emit_probe_datum_macro: bool,
+    ) -> Result<(), String> {
+        if setup_idx >= self.project.setups.len() {
+            return Err(format!("invalid setup index {setup_idx}"));
+        }
+        self.history
+            .record_before_edit("Toggle Emit Probe Datum Macro", None, &self.project);
+        let setup_mut = &mut self.project.setups[setup_idx];
+        setup_mut.emit_probe_datum_macro = emit_probe_datum_macro;
+        self.gcode_panel.invalidate_preview();
+        Ok(())
+    }
+
+    /// Reverts the most recent recorded Undo snapshot headlessly and invalidates viewport caches.
+    pub fn undo_headless(&mut self) -> bool {
+        if self.history.undo(&mut self.project).is_some() {
+            self.workers.cached_frame_geo = None;
+            self.workers.boundary_preview_cache.clear();
+            self.gcode_panel.invalidate_preview();
+            true
+        } else {
+            false
+        }
+    }
+
     /// Runs the Vise-to-Fixture-Plate Dowel Flip Wizard headlessly through
     /// [`crate::panels::workholding_wizards::FixturePlateWizardModalState`], applying the multi-setup
     /// plan to the active project with atomic Undo and returning [`FixturePlateApplyReport`].

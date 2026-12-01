@@ -19,14 +19,18 @@ use std::{
 };
 
 use chip_cad::{CadDocument, CadError, FaceId, MeasurementResult, MeshUnitKind, ModelTransform};
-use chip_cam::{CamError, GeneratedToolpath, OperationStatus, ReachAnalysisResult, ResolvedSetup};
+use chip_cam::{
+    CamError, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, FixturePlateSlotIssue,
+    GeneratedToolpath, GridCoord, OperationStatus, PinWcsZDatum, ProbedPinDatumSummary,
+    ReachAnalysisResult, ResolvedSetup,
+};
 use chip_cli::CliRunOutput;
 use chip_machines::MachineDefinition;
 use chip_math::{ArcPolyline2D, DVec2, DVec3};
 use chip_post::{PostError, PostOutputFile, PostProfile};
 use chip_project::{
-    CadReloadReport, FlipJigConfig, FlipJigPlan, ProjectDocument, ProjectMachinabilityReport,
-    ProjectValidationReport, SoftJawConfig, SoftJawPlan, ToolpathCache,
+    CadReloadReport, FixturePlateWorkflowConfig, FlipJigConfig, FlipJigPlan, ProjectDocument,
+    ProjectMachinabilityReport, ProjectValidationReport, SoftJawConfig, SoftJawPlan, ToolpathCache,
 };
 use chip_sim::{
     SetupSimulationResult, SimDiagnostic, SimEngineKind, SimResolution, SimVerificationConfig,
@@ -540,6 +544,61 @@ pub struct DriverSoftJawOutcome {
     pub movable_jaw_triangle_count: usize,
 }
 
+/// Request to add a modular fixture plate with dowel pins and bolt-down clamps via a [`BddDriver`].
+#[derive(Debug, Clone)]
+pub struct DriverFixturePlateRequest {
+    pub preset: FixturePlatePreset,
+    pub pins: Vec<FixturePlatePin>,
+    pub clamps: Vec<FixturePlateClamp>,
+    pub snap_to_nearest_valid: bool,
+    /// Optional incompatible pin grid coord (on a threaded hole) used to verify slot rejection.
+    pub invalid_pin_grid: Option<GridCoord>,
+    /// Optional incompatible clamp grid coord (on a reamed dowel hole) used to verify slot rejection.
+    pub invalid_clamp_grid: Option<GridCoord>,
+}
+
+/// Driver-neutral summary of a modular fixture plate and its grid-snapped hardware (`M110`).
+#[derive(Debug, Clone)]
+pub struct DriverFixturePlateSummary {
+    pub fixture_id: String,
+    pub fixture_idx: usize,
+    pub preset: FixturePlatePreset,
+    pub grid_pitch_mm: f64,
+    pub pin_ids: Vec<String>,
+    pub pin_grids: Vec<GridCoord>,
+    pub clamp_ids: Vec<String>,
+    pub clamp_grids: Vec<GridCoord>,
+    pub invalid_pin_rejected: bool,
+    pub invalid_clamp_rejected: bool,
+    pub slot_issues: Vec<FixturePlateSlotIssue>,
+    pub validation_report: ProjectValidationReport,
+}
+
+/// Driver-neutral resolved probed dowel-pin datum summary (`M110`).
+#[derive(Debug, Clone)]
+pub struct DriverProbedPinDatum {
+    pub resolved_setup: ResolvedSetup,
+    pub datum: ProbedPinDatumSummary,
+    pub emit_probe_datum_macro: bool,
+}
+
+/// Driver-neutral outcome of running the Vise-to-Fixture-Plate Dowel Flip Wizard (`M110`).
+#[derive(Debug, Clone)]
+pub struct DriverPlateFlipOutcome {
+    pub preset: FixturePlatePreset,
+    pub grid_pitch_mm: f64,
+    pub pin_spacing_mm: f64,
+    pub max_flip_alignment_error_mm: f64,
+    pub pin_grid_coords: Vec<GridCoord>,
+    pub setup2_pin_grid_coords: Vec<GridCoord>,
+    pub clamp_grid_coords: Vec<GridCoord>,
+    pub vise_prep_setup_idx: Option<usize>,
+    pub setup1_idx: usize,
+    pub setup2_idx: usize,
+    pub probed_pin_wcs: bool,
+    pub emit_probe_macro: bool,
+}
+
 /// Outcome of validating/opening a project file on disk (legacy migration vs corrupted/future).
 #[derive(Debug)]
 pub enum DriverProjectOpenOutcome {
@@ -878,4 +937,39 @@ pub trait BddDriver {
         op_ids: &[String],
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<(), StepError>;
+
+    /// Adds a modular fixture plate with grid-snapped dowel pins and low-profile bolt-down clamps
+    /// to `project.setups[setup_idx]`, optionally verifying rejection of incompatible hole slots.
+    fn add_fixture_plate_with_hardware(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        req: &DriverFixturePlateRequest,
+    ) -> Result<DriverFixturePlateSummary, StepError>;
+
+    /// Configures probed dowel-pin WCS (either anchoring WCS to `(fixture_id, pin_id, z_datum)` or
+    /// preserving Part/Stock Center WCS with an active reference pin) and `emit_probe_datum_macro`,
+    /// returning the resolved [`DriverProbedPinDatum`].
+    fn set_probed_pin_wcs(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        anchor_to_pin: Option<(&str, &str, PinWcsZDatum)>,
+        emit_probe_datum_macro: bool,
+    ) -> Result<DriverProbedPinDatum, StepError>;
+
+    /// Runs the Vise-to-Fixture-Plate Dowel Flip Wizard on `project.setups[setup_idx]` and applies
+    /// the resulting multi-setup plan to `project`.
+    fn run_fixture_plate_flip_wizard(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        config: &FixturePlateWorkflowConfig,
+    ) -> Result<DriverPlateFlipOutcome, StepError>;
 }

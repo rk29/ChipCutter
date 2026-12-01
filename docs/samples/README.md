@@ -33,6 +33,7 @@ Browse every built-in sample project included in **ChipCutter**. Click any thumb
 |---|---|---|---|
 | [![Two-Sided Vise & Soft-Jaw Bracket](../images/samples/two-sided-vise/thumb.png)](two-sided-vise.md) | [**Two-Sided Vise & Soft-Jaw Bracket (`G54` -> `G55`)**](two-sided-vise.md)<br>Two-sided aluminum bracket showcasing Setup 1 vise + parallels + toe clamps with automatic rapid-lift avoidance and Setup 2 `180°` flip Tri-Dexel stock carryover in stepped soft jaws. | 2 Setups · 4 Ops | `--sample two-sided-vise` |
 | [![Flip-Jig Dowel Pins & Auto Soft-Jaw Setup](../images/samples/flip-jig-softjaws/thumb.png)](flip-jig-softjaws.md) | [**Flip-Jig Dowel Pins & Auto Soft-Jaw Setup (`G54`–`G56`)**](flip-jig-softjaws.md)<br>Contour plate on an MDF Spoilboard with `TwoOnAxis` Flip-Jig registration pins (+5 mm poka-yoke), `180°` flipped Setup 2 carryover with `CylinderKeepOut` pins, and Setup 3 generated Auto Soft-Jaw machining. | 3 Setups · 8 Ops | `--sample flip-jig-softjaws` |
+| [![Modular Fixture Plate & Dowel-Pin Flip](../images/samples/fixture-plate-dowel-flip/thumb.png)](fixture-plate-dowel-flip.md) | [**Modular Fixture Plate & Dowel-Pin Flip (`G54`–`G55`)**](fixture-plate-dowel-flip.md)<br>Rough-stock 3-setup SMW `20 mm` fixture-plate workflow: Vise Dowel-Prep at exact `N × 20 mm` pitch, Op-1 Plate with probed `Pin 1 @ Plate Top` WCS + localized facing + perimeter tabs, and `180°` flipped Op-2 Tri-Dexel carryover. | 3 Setups · 4 Ops | `--sample fixture-plate-dowel-flip` |
 | [![Clamp & Boss Keep-Out Plate](../images/samples/keepout-clamps/thumb.png)](keepout-clamps.md) | [**Clamp & Boss Keep-Out Plate (Avoid / Keep-Out Regions)**](keepout-clamps.md)<br>`100 × 70 × 18 mm` filleted plate on an MDF Spoilboard with two overhanging `ToeClamp`s and a sketched central boss bundled into a reusable `SharedAvoidRegion` across Facing, 3D Adaptive (`Model Bounds`), and 3D Parallel, plus `Avoid All Fixtures` outer Contour. | 1 Setup · 4 Ops | `--sample keepout-clamps` |
 
 ---
@@ -94,4 +95,4 @@ Every full-resolution screenshot, `480 px` thumbnail, and per-operation completi
 ./scripts/capture_sample_gallery.sh
 ```
 
-See also the step-by-step [**ChipCutter Tutorials (`00`–`22`)**](../tutorials/README.md) if you want to build each strategy from scratch.
+See also the step-by-step [**ChipCutter Tutorials (`00`–`27`)**](../tutorials/README.md) if you want to build each strategy from scratch.
