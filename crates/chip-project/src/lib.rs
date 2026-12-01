@@ -55,10 +55,10 @@ pub use mutations::{
 };
 pub use pipeline::{
     AllSetupsSimRequest, BatchExportSummary, BatchSetupExportItem, CarryoverStockResult,
-    ReadySetupOperation, SetupPostRequest, SetupSimRequest, collect_ready_setup_operations,
-    compute_setup_carryover_stock, export_all_setups_to_dir, kinematics_for_post_profile,
-    post_process_project_setup, resolve_kinematics_for_key, resolve_setup_kinematics,
-    sanitize_program_stem, simulate_all_setups, simulate_project_setup,
+    ReadySetupOperation, SetupPostRequest, SetupSimRequest, build_post_fixture_datum,
+    collect_ready_setup_operations, compute_setup_carryover_stock, export_all_setups_to_dir,
+    kinematics_for_post_profile, post_process_project_setup, resolve_kinematics_for_key,
+    resolve_setup_kinematics, sanitize_program_stem, simulate_all_setups, simulate_project_setup,
 };
 pub use reload::{CadReloadReport, OperationReloadOutcome, rebind_project_to_reloaded_cad};
 pub use toml_io::ProjectIoError;

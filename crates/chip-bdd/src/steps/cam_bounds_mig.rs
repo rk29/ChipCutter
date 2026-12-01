@@ -4621,6 +4621,8 @@ mod tests {
             rotary: None,
             clearance_z_wcs: 10.0,
             retract_z_wcs: 5.0,
+            fixture_plate_wcs_shift_xy_mm: chip_math::DVec2::ZERO,
+            probed_pin_datum: None,
         };
         let doc = CadDocument::empty();
         let mut sim = match run_setup_simulation(&SetupSimulationInput::new(&doc, &resolved, &[])) {

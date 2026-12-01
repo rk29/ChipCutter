@@ -113,6 +113,12 @@ pub enum CamError {
         fixture_name: String,
         reason: String,
     },
+    #[error("invalid WCS fixture datum pin '{pin_id}' on fixture '{fixture_id}': {reason}")]
+    InvalidFixtureDatumPin {
+        fixture_id: String,
+        pin_id: String,
+        reason: String,
+    },
 }
 
 pub use chip_cl::WorkOffsetSlot;
@@ -547,13 +553,58 @@ impl WcsFeaturePointRef {
     }
 }
 
+/// Z-zero elevation datum when anchoring Setup WCS to a probed modular fixture plate dowel pin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PinWcsZDatum {
+    /// Probe XY on the reference dowel pin, touch off Z = 0 on stock top (default).
+    #[default]
+    StockTop,
+    /// Probe XY on the reference dowel pin, touch off Z = 0 on the precision fixture plate surface.
+    PlateTop,
+    /// Probe both XY and Z = 0 directly on the precision-ground top face of the reference dowel pin.
+    PinTop,
+    /// Probe XY on the reference dowel pin, touch off Z = 0 on stock bottom.
+    StockBottom,
+}
+
+impl PinWcsZDatum {
+    pub const ALL: [Self; 4] = [
+        Self::StockTop,
+        Self::PlateTop,
+        Self::PinTop,
+        Self::StockBottom,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::StockTop => "Stock Top",
+            Self::PlateTop => "Plate Top",
+            Self::PinTop => "Pin Top",
+            Self::StockBottom => "Stock Bottom",
+        }
+    }
+}
+
 /// WCS origin (`X0 Y0 Z0`) anchor mode.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum WcsOriginMode {
-    StockBoxPoint { anchor: BoxAnchor27 },
-    ModelBoxPoint { anchor: BoxAnchor27 },
-    SelectedCadFeature { feature: WcsFeaturePointRef },
+    StockBoxPoint {
+        anchor: BoxAnchor27,
+    },
+    ModelBoxPoint {
+        anchor: BoxAnchor27,
+    },
+    SelectedCadFeature {
+        feature: WcsFeaturePointRef,
+    },
+    FixtureDatumPin {
+        fixture_id: String,
+        pin_id: String,
+        #[serde(default)]
+        z_datum: PinWcsZDatum,
+    },
 }
 
 impl Default for WcsOriginMode {
@@ -602,10 +653,50 @@ impl WcsConfig {
 
     /// Formats a concise human-readable WCS Zero summary for operator headers (`07-post-processor.md`).
     pub fn describe_origin(&self) -> String {
+        self.describe_origin_with_fixtures(&[])
+    }
+
+    /// Formats a concise human-readable WCS Zero summary for operator headers, enriching
+    /// [`WcsOriginMode::FixtureDatumPin`] with the pin name and `(col, row)` grid coordinate
+    /// when `fixtures` contains the referenced modular fixture plate.
+    pub fn describe_origin_with_fixtures(
+        &self,
+        fixtures: &[crate::workholding::FixtureBody],
+    ) -> String {
         let base = match &self.origin {
             WcsOriginMode::StockBoxPoint { anchor } => format!("Stock {}", anchor.label()),
             WcsOriginMode::ModelBoxPoint { anchor } => format!("Model {}", anchor.label()),
             WcsOriginMode::SelectedCadFeature { .. } => "Selected CAD Feature".to_string(),
+            WcsOriginMode::FixtureDatumPin {
+                fixture_id,
+                pin_id,
+                z_datum,
+            } => {
+                let resolved_pin = fixtures.iter().find_map(|f| {
+                    if f.id != *fixture_id {
+                        return None;
+                    }
+                    if let crate::workholding::FixtureKind::FixturePlate { pins, .. } = &f.kind {
+                        pins.iter().find(|p| p.id == *pin_id)
+                    } else {
+                        None
+                    }
+                });
+                if let Some(pin) = resolved_pin {
+                    format!(
+                        "Fixture Pin '{}' (col={}, row={}) @ {}",
+                        pin.name,
+                        pin.grid.col,
+                        pin.grid.row,
+                        z_datum.label()
+                    )
+                } else {
+                    format!(
+                        "Fixture Pin '{pin_id}' ({fixture_id}) @ {}",
+                        z_datum.label()
+                    )
+                }
+            }
         };
         let dx = self.additional_offset_wcs[0].value_mm;
         let dy = self.additional_offset_wcs[1].value_mm;
@@ -621,6 +712,14 @@ impl WcsConfig {
 /// Formats a concise human-readable WCS Zero summary for operator headers (`07-post-processor.md`).
 pub fn describe_wcs_origin(wcs: &WcsConfig) -> String {
     wcs.describe_origin()
+}
+
+/// Formats a concise human-readable WCS Zero summary with fixture context for [`WcsOriginMode::FixtureDatumPin`].
+pub fn describe_wcs_origin_with_fixtures(
+    wcs: &WcsConfig,
+    fixtures: &[crate::workholding::FixtureBody],
+) -> String {
+    wcs.describe_origin_with_fixtures(fixtures)
 }
 
 #[cfg(test)]

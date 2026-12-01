@@ -1,5 +1,5 @@
 use chip_cl::{ClEvent, CutterCompMode, RotaryUnwindMode, WorkOffsetSlot};
-use chip_math::DVec3;
+use chip_math::{DVec3, DisplayUnit};
 use chip_tools::{CoolantMode, SpindleDirection, Tool};
 
 use crate::{
@@ -12,8 +12,8 @@ use crate::{
         format_finite_decimal, sanitize_comment_ascii, validate_no_control_chars,
     },
     partition::{
-        PostOutputFile, PostPartition, PostRotarySetup, PostStockSummary, SetupPostInput,
-        partition_operations,
+        PostFixtureDatumSummary, PostOutputFile, PostPartition, PostRotarySetup, PostStockSummary,
+        SetupPostInput, partition_operations,
     },
     profile::{PostError, PostProfile, SwapAxisTarget},
     rotary::{
@@ -105,6 +105,13 @@ fn emit_partition(
 
     // Resolve WCS work-offset code (`G54`..`G59.3`)
     let wcs_code = resolve_wcs_code(setup_in.wcs_slot, profile, &mut warnings);
+
+    // 1b. Optional opt-in controller-dialect-aware probing setup instructions (before spindle start!)
+    if let Some(ref datum) = setup_in.fixture_datum
+        && datum.emit_probe_macro
+    {
+        emit_probe_datum_macro_block(&mut writer, setup_in, datum, profile, &wcs_code)?;
+    }
     let blend_code = match profile.path_blend_tol_mm {
         Some(tol_mm) if tol_mm > 0.0 => {
             let scaled = profile.units.scale_from_mm(tol_mm);
@@ -610,6 +617,9 @@ fn emit_structured_header(
             rot.axis_letter, rot.axis_label, rot.mode_label
         ))?;
     }
+    if let Some(ref datum) = setup_in.fixture_datum {
+        emit_fixture_datum_header(writer, datum)?;
+    }
     writer.push_comment_text(&format!("Safe Z:       {safe_z_desc}"))?;
     writer.push_comment_text("Tools Used:")?;
     for tool in tools_used {
@@ -628,6 +638,198 @@ fn emit_structured_header(
     }
     writer.push_comment_text(&format!("Est. Cycle:   {hms}"))?;
     writer.push_comment_text(sep)?;
+    Ok(())
+}
+
+fn validate_fixture_datum_strings(datum: &PostFixtureDatumSummary) -> Result<(), PostError> {
+    validate_no_control_chars(&datum.fixture_name)?;
+    validate_no_control_chars(&datum.pin_name)?;
+    validate_no_control_chars(&datum.z_datum_label)?;
+    Ok(())
+}
+
+fn emit_fixture_datum_header(
+    writer: &mut LineWriter<'_>,
+    datum: &PostFixtureDatumSummary,
+) -> Result<(), PostError> {
+    validate_fixture_datum_strings(datum)?;
+
+    let du = datum.display_units;
+    let du_lbl = du.suffix();
+    let du_dec = match du {
+        DisplayUnit::Millimeter => 3,
+        DisplayUnit::Inch => 4,
+    };
+
+    let dia_str = format_finite_decimal(
+        "pin_diameter",
+        du.from_mm(datum.pin_diameter_mm),
+        du_dec,
+        true,
+    )?;
+    let dx_str = format_finite_decimal(
+        "wcs_offset_x",
+        du.from_mm(datum.wcs_offset_from_pin_xy_mm[0]),
+        du_dec,
+        false,
+    )?;
+    let dy_str = format_finite_decimal(
+        "wcs_offset_y",
+        du.from_mm(datum.wcs_offset_from_pin_xy_mm[1]),
+        du_dec,
+        false,
+    )?;
+    let px_str = format_finite_decimal(
+        "part_center_x",
+        du.from_mm(datum.part_center_from_pin_xy_mm[0]),
+        du_dec,
+        false,
+    )?;
+    let py_str = format_finite_decimal(
+        "part_center_y",
+        du.from_mm(datum.part_center_from_pin_xy_mm[1]),
+        du_dec,
+        false,
+    )?;
+
+    writer.push_comment_text(&format!(
+        "Datum Pin:    {} grid ({},{}) dia {dia_str}{du_lbl}",
+        datum.pin_name, datum.grid_col, datum.grid_row
+    ))?;
+    if datum.wcs_anchored_to_pin
+        && datum.wcs_offset_from_pin_xy_mm[0].abs() <= 1e-6
+        && datum.wcs_offset_from_pin_xy_mm[1].abs() <= 1e-6
+    {
+        writer.push_comment_text(&format!(
+            "WCS Zero:     At Datum Pin | Z0: {}",
+            datum.z_datum_label
+        ))?;
+    } else {
+        writer.push_comment_text(&format!(
+            "WCS from Pin: X{dx_str} Y{dy_str} {du_lbl} | Z0: {}",
+            datum.z_datum_label
+        ))?;
+    }
+    writer.push_comment_text(&format!(
+        "Part Center from Pin: X{px_str} Y{py_str} {du_lbl}"
+    ))?;
+    Ok(())
+}
+
+fn is_linuxcnc_dialect(profile: &PostProfile) -> bool {
+    let id = profile.id.to_ascii_lowercase();
+    let name = profile.name.to_ascii_lowercase();
+    id.contains("linuxcnc")
+        || name.contains("linuxcnc")
+        || name.contains("rs274ngc")
+        || profile.extension.eq_ignore_ascii_case("ngc")
+}
+
+fn g10_p_number(slot: WorkOffsetSlot, profile: &PostProfile) -> u32 {
+    match slot {
+        WorkOffsetSlot::Default => 0,
+        WorkOffsetSlot::G54 => 1,
+        WorkOffsetSlot::G55 => 2,
+        WorkOffsetSlot::G56 => 3,
+        WorkOffsetSlot::G57 => 4,
+        WorkOffsetSlot::G58 => 5,
+        WorkOffsetSlot::G59 => 6,
+        WorkOffsetSlot::G59_1 => {
+            if profile.allow_extended_wcs {
+                7
+            } else {
+                6
+            }
+        }
+        WorkOffsetSlot::G59_2 => {
+            if profile.allow_extended_wcs {
+                8
+            } else {
+                6
+            }
+        }
+        WorkOffsetSlot::G59_3 => {
+            if profile.allow_extended_wcs {
+                9
+            } else {
+                6
+            }
+        }
+    }
+}
+
+fn emit_probe_datum_macro_block(
+    writer: &mut LineWriter<'_>,
+    setup_in: &SetupPostInput<'_>,
+    datum: &PostFixtureDatumSummary,
+    profile: &PostProfile,
+    wcs_code: &str,
+) -> Result<(), PostError> {
+    validate_fixture_datum_strings(datum)?;
+
+    let c_dec = profile.coord_decimals;
+    let strip = profile.suppress_trailing_zeros;
+    let u_lbl = profile.units.unit_suffix();
+    let pin_x = format_finite_decimal(
+        "probe_pin_x",
+        profile
+            .units
+            .scale_from_mm(-datum.wcs_offset_from_pin_xy_mm[0]),
+        c_dec,
+        strip,
+    )?;
+    let pin_y = format_finite_decimal(
+        "probe_pin_y",
+        profile
+            .units
+            .scale_from_mm(-datum.wcs_offset_from_pin_xy_mm[1]),
+        c_dec,
+        strip,
+    )?;
+    let dia = format_finite_decimal(
+        "probe_pin_dia",
+        profile.units.scale_from_mm(datum.pin_diameter_mm),
+        c_dec,
+        true,
+    )?;
+    let p_num = g10_p_number(setup_in.wcs_slot, profile);
+    let wcs_lbl = if wcs_code.is_empty() {
+        setup_in.wcs_slot.short_code()
+    } else {
+        wcs_code
+    };
+
+    if is_linuxcnc_dialect(profile) {
+        writer.push_comment_text("--- PROBE DATUM SETUP [LinuxCNC RS274NGC] ---")?;
+        writer.push_comment_text(&format!(
+            "Target Pin: {} grid [{},{}] D={dia}{u_lbl}",
+            datum.pin_name, datum.grid_col, datum.grid_row
+        ))?;
+        writer.push_comment_text("1. Load 3D probe; probe pin boss X/Y with G38.2 F100")?;
+        writer.push_comment_text(&format!(
+            "2. Center on pin & set {wcs_lbl}: G10 L20 P{p_num} X{pin_x} Y{pin_y}"
+        ))?;
+        writer.push_comment_text(&format!(
+            "3. Set Z0 at {} [G10 L20 P{p_num} Z0]",
+            datum.z_datum_label
+        ))?;
+        writer.push_comment_text("4. Remove probe before cycle start [M0 optional]")?;
+    } else {
+        writer.push_comment_text("--- PROBE DATUM SETUP [GRBL/grblHAL] ---")?;
+        writer.push_comment_text(&format!(
+            "Target Pin: {} grid [{},{}] D={dia}{u_lbl}",
+            datum.pin_name, datum.grid_col, datum.grid_row
+        ))?;
+        writer.push_comment_text("1. Probe pin boss +/-X +/-Y via G38.2 F100")?;
+        writer.push_comment_text(&format!(
+            "2. At pin center run: G10 L20 P{p_num} X{pin_x} Y{pin_y}"
+        ))?;
+        writer.push_comment_text(&format!(
+            "3. Set Z0 at {} [G10 L20 P{p_num} Z0]",
+            datum.z_datum_label
+        ))?;
+        writer.push_comment_text("4. Remove probe & confirm before spindle start")?;
+    }
     Ok(())
 }
 

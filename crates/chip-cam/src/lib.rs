@@ -106,8 +106,9 @@ pub use selection::{
     highest_adjacent_wall_top,
 };
 pub use setup::{
-    ResolvedSetup, Setup, cad_binding_to_sketch_face, resolve_sketch_world_frame,
-    resolve_sketch_world_frame_with_doc, sketch_face_to_cad_binding,
+    ProbedPinDatumSummary, ProbedSecondaryPinSummary, ResolvedSetup, Setup,
+    cad_binding_to_sketch_face, resolve_sketch_world_frame, resolve_sketch_world_frame_with_doc,
+    sketch_face_to_cad_binding,
 };
 pub use stock::{
     FixedBoxXyAlign, FixedBoxZAlign, ResolvedStockGeometry, StockAxis, StockConfig,
@@ -149,16 +150,18 @@ pub use validation::{
     validate_operation_strategy_and_rotary, validate_operation_undercut_depth,
 };
 pub use wcs::{
-    AxisAnchor, BoxAnchor27, CamError, WcsAxisRef, WcsConfig, WcsFeaturePointRef,
+    AxisAnchor, BoxAnchor27, CamError, PinWcsZDatum, WcsAxisRef, WcsConfig, WcsFeaturePointRef,
     WcsOrientationMode, WcsOriginMode, WorkOffsetSlot, describe_wcs_origin,
+    describe_wcs_origin_with_fixtures,
 };
 pub use workholding::{
     FixtureBody, FixtureGridHoleKind, FixtureGridPattern, FixtureKind, FixturePlateClamp,
     FixturePlateGridHole, FixturePlateGridOverlay, FixturePlatePin, FixturePlatePreset,
     FixturePlateSlotIssue, FixturePlateSlotIssueKind, FixtureZRef, GridCoord, ResolvedFixtureSolid,
     ViseClampAxis, ViseFixedSide, enumerate_plate_grid_holes, grid_coord_to_xy_mm, hole_kind_at,
-    nearest_grid_coord_of_kind, resolve_fixture_body, resolve_setup_fixtures,
-    resolve_setup_fixtures_parametric, snap_xy_to_grid, validate_fixture_plate_slots,
+    nearest_grid_coord_of_kind, resolve_fixture_body, resolve_fixture_body_with_plate_shift,
+    resolve_setup_fixtures, resolve_setup_fixtures_parametric, snap_xy_to_grid,
+    validate_fixture_plate_slots,
 };
 
 #[cfg(test)]

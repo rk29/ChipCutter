@@ -10,7 +10,8 @@ mod model;
 mod plate_grid;
 
 pub use mesh_gen::{
-    resolve_fixture_body, resolve_setup_fixtures, resolve_setup_fixtures_parametric,
+    resolve_fixture_body, resolve_fixture_body_with_plate_shift, resolve_setup_fixtures,
+    resolve_setup_fixtures_parametric,
 };
 pub use model::{
     FixtureBody, FixtureGridHoleKind, FixtureGridPattern, FixtureKind, FixturePlateClamp,
@@ -907,5 +908,310 @@ mod tests {
                 .contains_point(DVec2::new(0.0, 0.0)),
             "cutting below plate z_top must avoid the plate slab itself"
         );
+    }
+
+    #[test]
+    fn fixture_datum_pin_wcs_resolves_all_four_z_datums_and_aligns_3d_pin_at_origin() {
+        use crate::wcs::{PinWcsZDatum, describe_wcs_origin, describe_wcs_origin_with_fixtures};
+
+        let step_txt = sample_machined_plate_step().unwrap();
+        let step_doc = MonstertruckKernel
+            .load_step_bytes(
+                "machined_plate.step",
+                step_txt.as_bytes(),
+                DEFAULT_TESS_CHORD_TOL_MM,
+            )
+            .unwrap();
+
+        let make_plate = |z_offset_mm: f64| -> FixtureBody {
+            let mut plate = FixtureBody::default_fixture_plate(
+                "plate_1",
+                "SMW 20mm Plate",
+                FixturePlatePreset::SmwMetric20mm,
+            );
+            if let FixtureKind::FixturePlate {
+                origin_xy_wcs,
+                z_offset,
+                pins,
+                ..
+            } = &mut plate.kind
+            {
+                // Non-zero plate offset relative to stock center to exercise full offset math
+                *origin_xy_wcs = [ParamLength::from_mm(5.0), ParamLength::from_mm(-3.0)];
+                *z_offset = ParamLength::from_mm(z_offset_mm);
+                pins.push(FixturePlatePin::new(
+                    "pin_ref",
+                    "Pin A",
+                    GridCoord::new(-3, 2),
+                    6.0,
+                    12.0,
+                    true,
+                ));
+                pins.push(FixturePlatePin::new(
+                    "pin_sec",
+                    "Pin B",
+                    GridCoord::new(1, 2),
+                    6.0,
+                    12.0,
+                    false,
+                ));
+            }
+            plate
+        };
+
+        // Test both 3D STEP model and Pure-2D FixedBox across all 4 PinWcsZDatum modes!
+        for (mode_label, doc_ref, use_fixed_box) in [
+            ("3D STEP", &step_doc, false),
+            ("Pure-2D FixedBox", &CadDocument::empty(), true),
+        ] {
+            for z_datum in PinWcsZDatum::ALL {
+                let z_offset_mm = -2.0; // Distinct PlateTop vs StockBottom!
+                let mut setup = Setup::new("s_pin", "Probed Pin Setup", WorkOffsetSlot::G54);
+                if use_fixed_box {
+                    setup.stock = StockConfig::FixedBox {
+                        width_x: ParamLength::from_mm(100.0),
+                        depth_y: ParamLength::from_mm(80.0),
+                        height_z: ParamLength::from_mm(20.0),
+                        xy_align: FixedBoxXyAlign::CenterXy,
+                        z_align: FixedBoxZAlign::CenterZ,
+                    };
+                }
+                setup.fixtures = vec![make_plate(z_offset_mm)];
+                setup.wcs.origin = WcsOriginMode::FixtureDatumPin {
+                    fixture_id: "plate_1".to_string(),
+                    pin_id: "pin_ref".to_string(),
+                    z_datum,
+                };
+
+                let resolved = setup
+                    .resolve_immutable(doc_ref, DisplayUnit::Millimeter)
+                    .unwrap();
+                let stock_aabb = resolved.stock.aabb_wcs();
+                let datum = resolved
+                    .probed_pin_datum
+                    .as_ref()
+                    .expect("probed_pin_datum must be populated");
+
+                assert!(datum.wcs_anchored_to_pin);
+                assert_eq!(datum.fixture_id, "plate_1");
+                assert_eq!(datum.pin_id, "pin_ref");
+                assert_eq!(datum.pin_name, "Pin A");
+                assert_eq!(datum.grid_coord, GridCoord::new(-3, 2));
+                assert_eq!(datum.z_datum, z_datum);
+                assert!(approx_eq(datum.pin_xy_wcs_mm[0], 0.0, 1e-9));
+                assert!(approx_eq(datum.pin_xy_wcs_mm[1], 0.0, 1e-9));
+                assert!(approx_eq(datum.wcs_origin_from_pin_xy_mm[0], 0.0, 1e-9));
+                assert!(approx_eq(datum.wcs_origin_from_pin_xy_mm[1], 0.0, 1e-9));
+
+                // Plate origin offset is (5, -3) from stock center; pin_ref is at (-3*20, 2*20) = (-60, 40) from plate origin.
+                // So pin is at (-55, +37) from stock center -> stock center is at (+55, -37) from pin!
+                assert!(approx_eq(datum.stock_center_from_pin_xy_mm[0], 55.0, 1e-6));
+                assert!(approx_eq(datum.stock_center_from_pin_xy_mm[1], -37.0, 1e-6));
+                assert!(approx_eq(stock_aabb.center().x, 55.0, 1e-6));
+                assert!(approx_eq(stock_aabb.center().y, -37.0, 1e-6));
+
+                // Secondary pin B is at (+1, +2) -> delta = (+4*20, 0) = (+80, 0), dist=80, angle=0 deg
+                assert_eq!(datum.secondary_pins.len(), 1);
+                let sec = &datum.secondary_pins[0];
+                assert_eq!(sec.pin_id, "pin_sec");
+                assert!(approx_eq(sec.delta_from_primary_xy_mm[0], 80.0, 1e-6));
+                assert!(approx_eq(sec.delta_from_primary_xy_mm[1], 0.0, 1e-6));
+                assert!(approx_eq(sec.distance_from_primary_mm, 80.0, 1e-6));
+                assert!(approx_eq(sec.angle_from_primary_deg, 0.0, 1e-6));
+
+                // Resolve 3D fixture plate and assert the actual 3D pin cylinder sits at EXACT (0.0, 0.0)!
+                let solids =
+                    resolve_setup_fixtures_parametric(&setup, &resolved, DisplayUnit::Millimeter)
+                        .unwrap();
+                assert_eq!(solids.len(), 1);
+                let sol = &solids[0];
+                let overlay = sol.plate_grid_overlay.as_ref().unwrap();
+
+                let expected_plate_top = stock_aabb.min.z + z_offset_mm;
+                let expected_pin_top = expected_plate_top + 12.0;
+                match z_datum {
+                    PinWcsZDatum::StockTop => {
+                        assert!(
+                            approx_eq(stock_aabb.max.z, 0.0, 1e-6),
+                            "{mode_label}/{z_datum:?}: expected stock_max_z=0, got {}",
+                            stock_aabb.max.z
+                        );
+                    }
+                    PinWcsZDatum::PlateTop => {
+                        assert!(
+                            approx_eq(overlay.z_top_wcs, 0.0, 1e-6),
+                            "{mode_label}/{z_datum:?}: expected plate_top=0, got {}",
+                            overlay.z_top_wcs
+                        );
+                        assert!(approx_eq(stock_aabb.min.z, -z_offset_mm, 1e-6));
+                    }
+                    PinWcsZDatum::PinTop => {
+                        assert!(
+                            approx_eq(expected_pin_top, 0.0, 1e-6),
+                            "{mode_label}/{z_datum:?}: expected pin_top=0, got {expected_pin_top}"
+                        );
+                        assert!(approx_eq(overlay.z_top_wcs, -12.0, 1e-6));
+                    }
+                    PinWcsZDatum::StockBottom => {
+                        assert!(
+                            approx_eq(stock_aabb.min.z, 0.0, 1e-6),
+                            "{mode_label}/{z_datum:?}: expected stock_min_z=0, got {}",
+                            stock_aabb.min.z
+                        );
+                        assert!(approx_eq(overlay.z_top_wcs, z_offset_mm, 1e-6));
+                    }
+                }
+
+                // Downward ray at exact (0.0, 0.0) hits the top cap of the reference dowel pin!
+                let hit_origin = sol
+                    .mesh_wcs
+                    .raycast(DVec3::new(0.0, 0.0, 50.0), DVec3::NEG_Z, f64::INFINITY)
+                    .expect("ray at (0,0) must strike reference pin top");
+                assert!(
+                    approx_eq(hit_origin.point.z, expected_pin_top, 1e-6),
+                    "{mode_label}/{z_datum:?}: ray at (0,0) hit z={}, expected pin top {expected_pin_top}",
+                    hit_origin.point.z
+                );
+                // Just outside pin radius (r = 3.0 mm) at (4.5, 0.0) hits plate slab top, confirming pin is centered at (0, 0)!
+                let hit_outside = sol
+                    .mesh_wcs
+                    .raycast(DVec3::new(4.5, 0.0, 50.0), DVec3::NEG_Z, f64::INFINITY)
+                    .expect("ray beside pin must strike plate surface");
+                assert!(approx_eq(hit_outside.point.z, expected_plate_top, 1e-6));
+                assert!(sol.footprint_2d.contains_point(DVec2::ZERO));
+                assert!(!sol.footprint_2d.contains_point(DVec2::new(4.5, 0.0)));
+
+                // Overlay grid hole for (-3, 2) must sit at exact (0.0, 0.0)!
+                let ref_hole = overlay
+                    .holes
+                    .iter()
+                    .find(|h| h.coord == GridCoord::new(-3, 2))
+                    .expect("reference grid hole present in overlay");
+                assert!(approx_eq(ref_hole.xy_wcs.x, 0.0, 1e-9));
+                assert!(approx_eq(ref_hole.xy_wcs.y, 0.0, 1e-9));
+
+                // Description helpers include pin name + grid coord when fixtures are passed, clean fallback otherwise
+                let rich_desc = describe_wcs_origin_with_fixtures(&setup.wcs, &setup.fixtures);
+                assert!(rich_desc.contains("Pin A"));
+                assert!(rich_desc.contains("col=-3, row=2"));
+                assert!(rich_desc.contains(z_datum.label()));
+                let fallback_desc = describe_wcs_origin(&setup.wcs);
+                assert!(fallback_desc.contains("pin_ref"));
+                assert!(fallback_desc.contains(z_datum.label()));
+            }
+        }
+    }
+
+    #[test]
+    fn non_anchored_reference_datum_pin_computes_offsets_and_additional_offset_stays_coherent() {
+        use crate::wcs::PinWcsZDatum;
+
+        // 1. Non-anchored StockBoxPoint setup with an enabled FixturePlate marking `is_reference_datum = true`
+        let mut setup = Setup::new("s_off", "Offset Readout Setup", WorkOffsetSlot::G54);
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(100.0),
+            depth_y: ParamLength::from_mm(80.0),
+            height_z: ParamLength::from_mm(20.0),
+            xy_align: FixedBoxXyAlign::CenterXy,
+            z_align: FixedBoxZAlign::CenterZ,
+        };
+        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        };
+        let mut plate = FixtureBody::default_fixture_plate(
+            "plate_off",
+            "SMW 20mm Plate",
+            FixturePlatePreset::SmwMetric20mm,
+        );
+        if let FixtureKind::FixturePlate { pins, .. } = &mut plate.kind {
+            pins.push(FixturePlatePin::new(
+                "pin_a",
+                "Left Ref Pin",
+                GridCoord::new(-3, 0), // (-60, 0) in WCS
+                6.0,
+                10.0,
+                true,
+            ));
+            pins.push(FixturePlatePin::new(
+                "pin_b",
+                "Upper Pin",
+                GridCoord::new(-3, 3), // (-60, 60) -> +60 mm in +Y (90 deg) from pin_a
+                6.0,
+                10.0,
+                false,
+            ));
+        }
+        setup.fixtures = vec![plate];
+
+        let resolved = setup
+            .resolve_immutable(&CadDocument::empty(), DisplayUnit::Millimeter)
+            .unwrap();
+        let datum = resolved
+            .probed_pin_datum
+            .as_ref()
+            .expect("non-anchored reference pin populates probed_pin_datum");
+        assert!(!datum.wcs_anchored_to_pin);
+        assert!(approx_eq(datum.pin_xy_wcs_mm[0], -60.0, 1e-9));
+        assert!(approx_eq(datum.pin_xy_wcs_mm[1], 0.0, 1e-9));
+        assert!(approx_eq(datum.wcs_origin_from_pin_xy_mm[0], 60.0, 1e-9));
+        assert!(approx_eq(datum.wcs_origin_from_pin_xy_mm[1], 0.0, 1e-9));
+        assert!(approx_eq(datum.part_center_from_pin_xy_mm[0], 60.0, 1e-9));
+        assert!(approx_eq(datum.stock_center_from_pin_xy_mm[0], 60.0, 1e-9));
+        assert_eq!(datum.secondary_pins.len(), 1);
+        assert!(approx_eq(
+            datum.secondary_pins[0].distance_from_primary_mm,
+            60.0,
+            1e-9
+        ));
+        assert!(approx_eq(
+            datum.secondary_pins[0].angle_from_primary_deg,
+            90.0,
+            1e-9
+        ));
+
+        // 2. FixtureDatumPin with non-zero additional_offset_wcs shifts both summary and 3D pin coherently
+        setup.wcs.origin = WcsOriginMode::FixtureDatumPin {
+            fixture_id: "plate_off".to_string(),
+            pin_id: "pin_a".to_string(),
+            z_datum: PinWcsZDatum::StockTop,
+        };
+        setup.wcs.additional_offset_wcs = [
+            ParamLength::from_mm(10.0),
+            ParamLength::from_mm(-5.0),
+            ParamLength::from_mm(0.0),
+        ];
+        let shifted = setup
+            .resolve_immutable(&CadDocument::empty(), DisplayUnit::Millimeter)
+            .unwrap();
+        let s_datum = shifted.probed_pin_datum.as_ref().unwrap();
+        assert!(s_datum.wcs_anchored_to_pin);
+        assert!(approx_eq(s_datum.pin_xy_wcs_mm[0], -10.0, 1e-9));
+        assert!(approx_eq(s_datum.pin_xy_wcs_mm[1], 5.0, 1e-9));
+        assert!(approx_eq(s_datum.wcs_origin_from_pin_xy_mm[0], 10.0, 1e-9));
+        assert!(approx_eq(s_datum.wcs_origin_from_pin_xy_mm[1], -5.0, 1e-9));
+        let solids =
+            resolve_setup_fixtures_parametric(&setup, &shifted, DisplayUnit::Millimeter).unwrap();
+        let hit_shifted = solids[0]
+            .mesh_wcs
+            .raycast(DVec3::new(-10.0, 5.0, 20.0), DVec3::NEG_Z, f64::INFINITY)
+            .unwrap();
+        assert!(approx_eq(hit_shifted.point.z, -10.0, 1e-6));
+
+        // 3. Invalid/missing/disabled references fail explicitly instead of falling back to (0,0,0)
+        setup.fixtures[0].enabled = false;
+        assert!(matches!(
+            setup.resolve_immutable(&CadDocument::empty(), DisplayUnit::Millimeter),
+            Err(CamError::InvalidFixtureDatumPin { .. })
+        ));
+        setup.fixtures[0].enabled = true;
+        setup.wcs.origin = WcsOriginMode::FixtureDatumPin {
+            fixture_id: "plate_off".to_string(),
+            pin_id: "no_such_pin".to_string(),
+            z_datum: PinWcsZDatum::StockTop,
+        };
+        assert!(matches!(
+            setup.resolve_immutable(&CadDocument::empty(), DisplayUnit::Millimeter),
+            Err(CamError::InvalidFixtureDatumPin { .. })
+        ));
     }
 }

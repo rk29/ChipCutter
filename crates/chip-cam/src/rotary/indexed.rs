@@ -135,5 +135,7 @@ pub fn build_indexed_virtual_setup(
         rotary: Some(*rotary),
         clearance_z_wcs: setup.clearance_z_wcs.max(safe_r_z + 2.0),
         retract_z_wcs: setup.retract_z_wcs.max(safe_r_z),
+        fixture_plate_wcs_shift_xy_mm: chip_math::DVec2::ZERO,
+        probed_pin_datum: None,
     }
 }

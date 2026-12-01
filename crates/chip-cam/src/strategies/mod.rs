@@ -416,6 +416,8 @@ pub fn generate_operation_toolpath_with_rest(
                 rotary: None,
                 clearance_z_wcs: flat_clearance,
                 retract_z_wcs: flat_retract,
+                fixture_plate_wcs_shift_xy_mm: chip_math::DVec2::ZERO,
+                probed_pin_datum: None,
             };
             let mut inner_op = req.op.clone();
             inner_op.rotary = OperationRotaryMode::None;

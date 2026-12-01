@@ -6,14 +6,14 @@ use std::{
 
 use chip_cad::CadDocument;
 use chip_cam::{
-    FixtureKind, GeneratedToolpath, Operation, ResolvedStockGeometry, StockAxis,
-    describe_wcs_origin, resolve_setup_fixtures,
+    FixtureKind, GeneratedToolpath, Operation, ResolvedSetup, ResolvedStockGeometry, Setup,
+    StockAxis, describe_wcs_origin_with_fixtures, resolve_setup_fixtures,
 };
-use chip_math::RigidFrame3;
+use chip_math::{DisplayUnit, RigidFrame3};
 use chip_post::{
-    OperationPostInput, PostOutputFile, PostProfile, PostProfileSource, PostRotarySetup,
-    PostStockSummary, SetupPostInput, load_available_post_profiles, post_process_setup,
-    resolve_post_profile, validate_safe_output_filename,
+    OperationPostInput, PostFixtureDatumSummary, PostOutputFile, PostProfile, PostProfileSource,
+    PostRotarySetup, PostStockSummary, SetupPostInput, load_available_post_profiles,
+    post_process_setup, resolve_post_profile, validate_safe_output_filename,
 };
 use chip_sim::{
     MachineKinematicsConfig, SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice,
@@ -644,6 +644,29 @@ pub struct SetupPostRequest<'a> {
     pub program_stem: &'a str,
 }
 
+/// Converts a [`ResolvedSetup`]'s optional probed dowel-pin datum summary into the lightweight
+/// [`PostFixtureDatumSummary`] payload consumed by `chip-post` (`M107`).
+pub fn build_post_fixture_datum(
+    setup: &Setup,
+    resolved: &ResolvedSetup,
+    display_units: DisplayUnit,
+) -> Option<PostFixtureDatumSummary> {
+    let datum = resolved.probed_pin_datum.as_ref()?;
+    Some(PostFixtureDatumSummary {
+        fixture_name: datum.fixture_name.clone(),
+        pin_name: datum.pin_name.clone(),
+        grid_col: datum.grid_coord.col,
+        grid_row: datum.grid_coord.row,
+        pin_diameter_mm: datum.pin_diameter_mm,
+        z_datum_label: datum.z_datum.label().to_string(),
+        wcs_anchored_to_pin: datum.wcs_anchored_to_pin,
+        wcs_offset_from_pin_xy_mm: datum.wcs_origin_from_pin_xy_mm,
+        part_center_from_pin_xy_mm: datum.part_center_from_pin_xy_mm,
+        display_units,
+        emit_probe_macro: setup.emit_probe_datum_macro,
+    })
+}
+
 /// Emits G-code (`PostOutputFile`s) for all cached non-suppressed operations in `setup_idx`.
 pub fn post_process_project_setup(
     req: &SetupPostRequest<'_>,
@@ -704,13 +727,16 @@ pub fn post_process_project_setup(
         unwind_mode: rot.unwind_mode,
     });
 
+    let post_fixture_datum = build_post_fixture_datum(setup, &resolved, req.project.display_units);
+
     let post_input = SetupPostInput {
         project_name: req.project_label,
         setup_name: &setup.name,
         wcs_slot: setup.wcs_slot,
-        wcs_origin_description: describe_wcs_origin(&setup.wcs),
+        wcs_origin_description: describe_wcs_origin_with_fixtures(&setup.wcs, &setup.fixtures),
         stock: post_stock,
         rotary: post_rotary,
+        fixture_datum: post_fixture_datum,
         clearance_z_wcs: resolved.clearance_z_wcs,
         retract_z_wcs: resolved.retract_z_wcs,
         operations: post_ops,

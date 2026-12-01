@@ -5,7 +5,7 @@ use std::{
 };
 
 use chip_cad::CadDocument;
-use chip_cam::{ResolvedStockGeometry, StockAxis, describe_wcs_origin};
+use chip_cam::{ResolvedStockGeometry, StockAxis, describe_wcs_origin_with_fixtures};
 use chip_post::{
     OperationPostInput, PostError, PostOutputFile, PostProfile, PostProfileSource, PostRotarySetup,
     PostStockSummary, SetupPostInput, load_available_post_profiles, post_process_setup,
@@ -13,8 +13,8 @@ use chip_post::{
 };
 pub use chip_project::{BatchExportSummary, BatchSetupExportItem, export_all_setups_to_dir};
 use chip_project::{
-    ProjectDocument, SetupPostRequest, ToolpathCache, UndoHistory, collect_ready_setup_operations,
-    post_process_project_setup,
+    ProjectDocument, SetupPostRequest, ToolpathCache, UndoHistory, build_post_fixture_datum,
+    collect_ready_setup_operations, post_process_project_setup,
 };
 use chip_sim::{SimDiagnostic, SimSeverity};
 
@@ -309,13 +309,16 @@ impl GCodePreviewPanelState {
             .and_then(|s| s.to_str())
             .unwrap_or(&project.project_name);
 
+        let post_fixture_datum = build_post_fixture_datum(setup, &resolved, project.display_units);
+
         let post_input = SetupPostInput {
             project_name: proj_label,
             setup_name: &setup.name,
             wcs_slot: setup.wcs_slot,
-            wcs_origin_description: describe_wcs_origin(&setup.wcs),
+            wcs_origin_description: describe_wcs_origin_with_fixtures(&setup.wcs, &setup.fixtures),
             stock: post_stock,
             rotary: post_rotary,
+            fixture_datum: post_fixture_datum,
             clearance_z_wcs: resolved.clearance_z_wcs,
             retract_z_wcs: resolved.retract_z_wcs,
             operations: post_ops,

@@ -39,15 +39,17 @@ where
     }
     let eval_ctx = resolved.eval_context(display_unit);
     let stock_aabb = resolved.stock.aabb_wcs();
+    let plate_shift_xy = resolved.fixture_plate_wcs_shift_xy_mm;
     let mut out = Vec::with_capacity(setup.fixtures.len());
     for fixture in &setup.fixtures {
         if !fixture.enabled {
             continue;
         }
-        out.push(resolve_fixture_body(
+        out.push(resolve_fixture_body_with_plate_shift(
             fixture,
             &stock_aabb,
             &eval_ctx,
+            plate_shift_xy,
             &mut lookup_model,
         )?);
     }
@@ -68,6 +70,22 @@ pub fn resolve_fixture_body<'a, F>(
     fixture: &FixtureBody,
     stock_aabb: &Aabb3,
     eval_ctx: &EvalContext,
+    lookup_model: &mut F,
+) -> Result<ResolvedFixtureSolid, CamError>
+where
+    F: FnMut(&str) -> Option<&'a CadDocument>,
+{
+    resolve_fixture_body_with_plate_shift(fixture, stock_aabb, eval_ctx, DVec2::ZERO, lookup_model)
+}
+
+/// Resolves a single [`FixtureBody`] into an exact `f64` Setup-WCS [`ResolvedFixtureSolid`],
+/// applying `plate_wcs_shift_xy` (`ResolvedSetup::fixture_plate_wcs_shift_xy_mm`) to
+/// [`FixtureKind::FixturePlate`] grid origins so probed datum pins align coherently in WCS.
+pub fn resolve_fixture_body_with_plate_shift<'a, F>(
+    fixture: &FixtureBody,
+    stock_aabb: &Aabb3,
+    eval_ctx: &EvalContext,
+    plate_wcs_shift_xy: DVec2,
     lookup_model: &mut F,
 ) -> Result<ResolvedFixtureSolid, CamError>
 where
@@ -277,8 +295,10 @@ where
                     preset: *preset,
                     grid_pitch: validate_positive(fname, "grid_pitch", grid_pitch.value_mm)?,
                     origin_xy: DVec2::new(
-                        validate_finite(fname, "origin_xy_wcs[0]", origin_xy_wcs[0].value_mm)?,
-                        validate_finite(fname, "origin_xy_wcs[1]", origin_xy_wcs[1].value_mm)?,
+                        validate_finite(fname, "origin_xy_wcs[0]", origin_xy_wcs[0].value_mm)?
+                            + plate_wcs_shift_xy.x,
+                        validate_finite(fname, "origin_xy_wcs[1]", origin_xy_wcs[1].value_mm)?
+                            + plate_wcs_shift_xy.y,
                     ),
                     z_top,
                     plate_width_x: validate_positive(

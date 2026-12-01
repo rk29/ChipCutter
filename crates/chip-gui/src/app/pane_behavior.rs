@@ -372,7 +372,8 @@ impl PaneBehavior<'_> {
                     Some((rs.stock.aabb_wcs(), anchor, true))
                 }
                 WcsOriginMode::ModelBoxPoint { anchor } => Some((rs.model_aabb_wcs, anchor, false)),
-                WcsOriginMode::SelectedCadFeature { .. } => None,
+                WcsOriginMode::SelectedCadFeature { .. }
+                | WcsOriginMode::FixtureDatumPin { .. } => None,
             };
             if let Some((box_wcs, active_anc, is_stock)) = target_box_and_anchor
                 && let Some(new_anchor) = draw_wcs_origin_27pt_overlay(

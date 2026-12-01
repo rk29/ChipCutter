@@ -151,6 +151,7 @@ fn grbl_post_enforces_80_chars_sanitizes_parens_omits_unsupported_codes_and_spli
             size_mm: DVec3::new(104.0, 84.0, 15.0),
         },
         rotary: None,
+        fixture_datum: None,
         clearance_z_wcs: 25.0,
         retract_z_wcs: 15.0,
         operations: vec![
@@ -246,6 +247,7 @@ fn linuxcnc_emits_g59_1_g64_g43_g41_m2_footer_and_exact_inch_ipm_scaling() {
             size_mm: DVec3::new(50.8, 25.4, 25.4),
         },
         rotary: None,
+        fixture_datum: None,
         clearance_z_wcs: 25.4,
         retract_z_wcs: 12.7,
         operations: vec![
@@ -345,6 +347,7 @@ fn four_axis_posts_emit_indexed_a_rapid_and_exact_analytical_swapped_axis_wrap()
             clearance_radius_mm: 32.0,
             unwind_mode: RotaryUnwindMode::ContinuousMultiTurn,
         }),
+        fixture_datum: None,
         clearance_z_wcs: 35.0,
         retract_z_wcs: 32.0,
         operations: vec![OperationPostInput {
@@ -461,6 +464,7 @@ fn quadrant_arc_with_one_ulp_overshoot_does_not_spuriously_split() {
                 size_mm: DVec3::new(40.0, 40.0, 10.0),
             },
             rotary: None,
+            fixture_datum: None,
             clearance_z_wcs: 10.0,
             retract_z_wcs: 5.0,
             operations: vec![OperationPostInput {
@@ -576,6 +580,7 @@ fn milestone_32_security_sanitizes_extensions_protects_builtins_and_blocks_gcode
             size_mm: DVec3::new(50.0, 50.0, 10.0),
         },
         rotary: None,
+        fixture_datum: None,
         clearance_z_wcs: 10.0,
         retract_z_wcs: 5.0,
         operations: vec![OperationPostInput {
@@ -654,6 +659,7 @@ fn injected_control_chars_in_any_profile_block_are_rejected_with_unsafe_gcode_li
             size_mm: DVec3::new(50.0, 50.0, 10.0),
         },
         rotary: None,
+        fixture_datum: None,
         clearance_z_wcs: 10.0,
         retract_z_wcs: 5.0,
         operations: vec![OperationPostInput {
@@ -760,4 +766,171 @@ fn injected_control_chars_in_any_profile_block_are_rejected_with_unsafe_gcode_li
             );
         }
     }
+}
+
+#[test]
+fn milestone_107_fixture_datum_header_probe_macro_line_limits_and_control_char_rejection() {
+    use chip_math::DisplayUnit;
+
+    let lib = default_starter_tool_library();
+    let t1 = &lib.tools[0];
+    let mut b = ToolpathBuilder::new("op_datum");
+    b.push_event(ClEvent::OperationStart {
+        op_id: "op_datum".to_string(),
+        op_name: "Pocket Center".to_string(),
+        strategy_name: "2D Pocket".to_string(),
+        est_time_sec: 15.0,
+    });
+    b.push_event(ClEvent::ToolChange {
+        tool_number: t1.tool_number,
+        length_offset: t1.length_offset_number,
+        diameter_offset: t1.diameter_offset_number,
+        tool_desc: t1.name.clone(),
+        is_first_tool: true,
+    });
+    b.push_event(ClEvent::SpindleStart {
+        rpm: 12_000.0,
+        direction: SpindleDirection::Cw,
+    });
+    b.rapid_to(DVec3::new(0.0, 0.0, 15.0));
+    b.linear_to(DVec3::new(20.0, 0.0, -2.0), 800.0, MotionRole::Cut);
+    b.rapid_to(DVec3::new(20.0, 0.0, 15.0));
+    b.push_event(ClEvent::OperationEnd);
+    let tp = b.finish();
+
+    let grbl = resolve_post_profile("grbl", None).unwrap();
+    let grblhal = resolve_post_profile("grblhal_atc", None).unwrap();
+    let linuxcnc = resolve_post_profile("linuxcnc", None).unwrap();
+
+    let base_input = SetupPostInput {
+        project_name: "fixture_job.chip.toml",
+        setup_name: "Setup 1",
+        wcs_slot: WorkOffsetSlot::G54,
+        wcs_origin_description: "Stock Top Center".to_string(),
+        stock: PostStockSummary::Box {
+            size_mm: DVec3::new(100.0, 80.0, 20.0),
+        },
+        rotary: None,
+        fixture_datum: None,
+        clearance_z_wcs: 15.0,
+        retract_z_wcs: 5.0,
+        operations: vec![OperationPostInput {
+            op_name: "Pocket Center",
+            tool: t1,
+            toolpath: &tp,
+        }],
+    };
+
+    // 1. fixture_datum = None emits zero datum or probe lines across GRBL, grblHAL, and LinuxCNC
+    for prof in [&grbl, &grblhal, &linuxcnc] {
+        let out = post_process_setup(&base_input, prof, "no_datum").unwrap();
+        let nc = &out[0].content;
+        assert!(!nc.contains("Datum Pin:"));
+        assert!(!nc.contains("PROBE DATUM SETUP"));
+    }
+
+    // 2. Non-anchored datum pin in mm + ultra-long name with nested parens respects GRBL <= 80 chars!
+    let mut with_datum_mm = base_input.clone();
+    with_datum_mm.fixture_datum = Some(PostFixtureDatumSummary {
+        fixture_name: "SMW 20mm Modular Plate".to_string(),
+        pin_name: "Reference Dowel Pin (Alpha; Extra Long Name For 80-Char Limit Verification)"
+            .to_string(),
+        grid_col: -3,
+        grid_row: 1,
+        pin_diameter_mm: 6.0,
+        z_datum_label: "Stock Top".to_string(),
+        wcs_anchored_to_pin: false,
+        wcs_offset_from_pin_xy_mm: [60.0, -20.0],
+        part_center_from_pin_xy_mm: [60.0, -20.0],
+        display_units: DisplayUnit::Millimeter,
+        emit_probe_macro: false,
+    });
+    let grbl_out = post_process_setup(&with_datum_mm, &grbl, "datum_mm").unwrap();
+    assert!(grbl_out[0].max_line_chars <= 80);
+    let grbl_nc = &grbl_out[0].content;
+    for line in grbl_nc.lines() {
+        assert!(line.len() <= 80, "GRBL line > 80 chars: {line}");
+        if line.starts_with('(') {
+            let inner = &line[1..line.len() - 1];
+            assert!(!inner.contains('(') && !inner.contains(')'));
+        }
+    }
+    assert!(grbl_nc.contains("Datum Pin:"));
+    assert!(grbl_nc.contains("WCS from Pin: X60.000 Y-20.000 mm | Z0: Stock Top"));
+    assert!(grbl_nc.contains("Part Center from Pin: X60.000 Y-20.000 mm"));
+    assert!(!grbl_nc.contains("PROBE DATUM SETUP"));
+
+    // 3. Anchored datum pin in Inch units + emit_probe_macro = true on GRBL and LinuxCNC!
+    let mut with_probe = base_input.clone();
+    with_probe.wcs_slot = WorkOffsetSlot::G55;
+    with_probe.fixture_datum = Some(PostFixtureDatumSummary {
+        fixture_name: "SMW Half-Inch Plate".to_string(),
+        pin_name: "Pin A".to_string(),
+        grid_col: 2,
+        grid_row: -1,
+        pin_diameter_mm: 6.35, // 0.25 in
+        z_datum_label: "Plate Top".to_string(),
+        wcs_anchored_to_pin: true,
+        wcs_offset_from_pin_xy_mm: [0.0, 0.0],
+        part_center_from_pin_xy_mm: [25.4, -12.7], // (1.0000, -0.5000) in
+        display_units: DisplayUnit::Inch,
+        emit_probe_macro: true,
+    });
+
+    let grbl_probe = post_process_setup(&with_probe, &grbl, "probe_grbl").unwrap();
+    assert!(grbl_probe[0].max_line_chars <= 80);
+    let g_txt = &grbl_probe[0].content;
+    assert!(g_txt.contains("Datum Pin:    Pin A grid [2,-1] dia 0.25in"));
+    assert!(g_txt.contains("WCS Zero:     At Datum Pin | Z0: Plate Top"));
+    assert!(g_txt.contains("Part Center from Pin: X1.0000 Y-0.5000 in"));
+    assert!(g_txt.contains("PROBE DATUM SETUP [GRBL/grblHAL]"));
+    assert!(g_txt.contains("G38.2"));
+    assert!(g_txt.contains("G10 L20 P2 X0 Y0"));
+    // Probe setup block must appear strictly before spindle start!
+    let probe_pos = g_txt.find("PROBE DATUM SETUP").unwrap();
+    let spindle_pos = g_txt.find("S12000 M3").unwrap();
+    assert!(probe_pos < spindle_pos);
+
+    let lc_probe = post_process_setup(&with_probe, &linuxcnc, "probe_lc").unwrap();
+    let l_txt = &lc_probe[0].content;
+    assert!(l_txt.contains("PROBE DATUM SETUP [LinuxCNC RS274NGC]"));
+    assert!(l_txt.contains("G38.2"));
+    assert!(l_txt.contains("G10 L20 P2 X0.0000 Y0.0000"));
+    assert!(l_txt.find("PROBE DATUM SETUP").unwrap() < l_txt.find("S12000 M3").unwrap());
+
+    // 4. Control-character injection in pin_name, fixture_name, or z_datum_label MUST fail closed!
+    for bad in ["Pin\nG0 Z-50", "Pin\rM30", "Pin\0X0", "Pin\tY0", "Pin\x1b"] {
+        let mut inj_pin = with_probe.clone();
+        inj_pin.fixture_datum.as_mut().unwrap().pin_name = bad.to_string();
+        assert!(matches!(
+            post_process_setup(&inj_pin, &grbl, "inj_pin"),
+            Err(PostError::UnsafeGCodeLine { .. })
+        ));
+
+        let mut inj_fix = with_probe.clone();
+        inj_fix.fixture_datum.as_mut().unwrap().fixture_name = bad.to_string();
+        assert!(matches!(
+            post_process_setup(&inj_fix, &linuxcnc, "inj_fix"),
+            Err(PostError::UnsafeGCodeLine { .. })
+        ));
+
+        let mut inj_z = with_probe.clone();
+        inj_z.fixture_datum.as_mut().unwrap().z_datum_label = bad.to_string();
+        assert!(matches!(
+            post_process_setup(&inj_z, &grbl, "inj_z"),
+            Err(PostError::UnsafeGCodeLine { .. })
+        ));
+    }
+
+    // 5. Non-finite datum metrics fail closed with NonFiniteValue!
+    let mut nan_datum = with_probe.clone();
+    nan_datum
+        .fixture_datum
+        .as_mut()
+        .unwrap()
+        .wcs_offset_from_pin_xy_mm[0] = f64::NAN;
+    assert!(matches!(
+        post_process_setup(&nan_datum, &grbl, "nan_datum"),
+        Err(PostError::NonFiniteValue { .. })
+    ));
 }

@@ -655,6 +655,8 @@ fn tridexel_internal_m8_helical_thread_mill_carves_real_undercut_grooves_with_ze
         rotary: None,
         clearance_z_wcs: 12.0,
         retract_z_wcs: 5.0,
+        fixture_plate_wcs_shift_xy_mm: DVec2::ZERO,
+        probed_pin_datum: None,
     };
     let doc = CadDocument::empty();
 
@@ -840,6 +842,8 @@ fn tridexel_external_m12_boss_thread_mill_carves_helical_grooves_with_zero_crash
         rotary: None,
         clearance_z_wcs: 12.0,
         retract_z_wcs: 5.0,
+        fixture_plate_wcs_shift_xy_mm: DVec2::ZERO,
+        probed_pin_datum: None,
     };
 
     let pitch = 1.75;

@@ -136,7 +136,9 @@ impl ChipCutterApp {
         }
 
         let resolved_opt = self.active_resolved_setup().and_then(Result::ok);
-        let setup_frame = resolved_opt.map_or(RigidFrame3::IDENTITY, |rs| rs.frame);
+        let setup_frame = resolved_opt
+            .as_ref()
+            .map_or(RigidFrame3::IDENTITY, |rs| rs.frame);
         let snap_radius_mm = (mm_per_px * 10.0).clamp(0.3, 6.0);
 
         let mut best_t = f64::INFINITY;

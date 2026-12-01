@@ -568,9 +568,11 @@ fn mirror_wcs_origin(origin: &WcsOriginMode, _axis: FlipAxis) -> WcsOriginMode {
         WcsOriginMode::ModelBoxPoint { .. } => WcsOriginMode::ModelBoxPoint {
             anchor: BoxAnchor27::TOP_CENTER,
         },
-        WcsOriginMode::SelectedCadFeature { .. } => WcsOriginMode::StockBoxPoint {
-            anchor: BoxAnchor27::TOP_CENTER,
-        },
+        WcsOriginMode::SelectedCadFeature { .. } | WcsOriginMode::FixtureDatumPin { .. } => {
+            WcsOriginMode::StockBoxPoint {
+                anchor: BoxAnchor27::TOP_CENTER,
+            }
+        }
     }
 }
 

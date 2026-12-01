@@ -1,7 +1,7 @@
 use std::path::{Component, Path};
 
 use chip_cl::{GeneratedToolpath, RotaryUnwindMode, WorkOffsetSlot};
-use chip_math::DVec3;
+use chip_math::{DVec3, DisplayUnit};
 use chip_tools::Tool;
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +31,22 @@ pub struct PostRotarySetup {
     pub unwind_mode: RotaryUnwindMode,
 }
 
+/// Lightweight probed dowel-pin datum and machinist offset summary needed by `chip-post` (`M107`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PostFixtureDatumSummary {
+    pub fixture_name: String,
+    pub pin_name: String,
+    pub grid_col: i32,
+    pub grid_row: i32,
+    pub pin_diameter_mm: f64,
+    pub z_datum_label: String,
+    pub wcs_anchored_to_pin: bool,
+    pub wcs_offset_from_pin_xy_mm: [f64; 2],
+    pub part_center_from_pin_xy_mm: [f64; 2],
+    pub display_units: DisplayUnit,
+    pub emit_probe_macro: bool,
+}
+
 /// Single enabled operation + tool + clean toolpath passed to `chip-post`.
 #[derive(Debug, Clone, Copy)]
 pub struct OperationPostInput<'a> {
@@ -48,6 +64,7 @@ pub struct SetupPostInput<'a> {
     pub wcs_origin_description: String,
     pub stock: PostStockSummary,
     pub rotary: Option<PostRotarySetup>,
+    pub fixture_datum: Option<PostFixtureDatumSummary>,
     pub clearance_z_wcs: f64,
     pub retract_z_wcs: f64,
     pub operations: Vec<OperationPostInput<'a>>,

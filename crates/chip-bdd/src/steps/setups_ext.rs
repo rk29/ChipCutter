@@ -2461,7 +2461,7 @@ mod tests {
             Ok(r) => r,
             Err(e) => panic!("resolve before failed: {e}"),
         };
-        let mut after = before;
+        let mut after = before.clone();
         after.model_aabb_wcs.max.x += 10.0;
         assert!(matches!(
             verify_part_bounds_unpolluted(&before, &after),

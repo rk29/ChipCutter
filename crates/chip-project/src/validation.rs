@@ -2,12 +2,13 @@ use std::{borrow::Cow, path::Path};
 
 use chip_cad::CadDocument;
 use chip_cam::{
-    CamValidationIssue, CamValidationSeverity, FixtureKind, MachinabilitySeverity,
+    CamError, CamValidationIssue, CamValidationSeverity, FixtureKind, MachinabilitySeverity,
     OperationMachinabilityContext, OperationMachinabilityReport, OperationRotaryMode,
     ResolvedHeights, ResolvedSetup, RestMachiningMode, Setup, SetupMachinabilityReport,
-    analyze_operation_machinability, analyze_setup_machinability, build_indexed_virtual_setup,
-    extract_rotary_selection_features, extract_selection_features_with_sketches,
-    resolve_fixture_body, validate_fixture_plate_slots, validate_operation_extracted_geometry,
+    WcsOriginMode, analyze_operation_machinability, analyze_setup_machinability,
+    build_indexed_virtual_setup, extract_rotary_selection_features,
+    extract_selection_features_with_sketches, resolve_fixture_body_with_plate_shift,
+    validate_fixture_plate_slots, validate_operation_extracted_geometry,
     validate_operation_strategy_and_rotary, validate_operation_undercut_depth,
 };
 use chip_machines::{MachineDefinition, builtin_generic_machine, resolve_machine_definition};
@@ -252,6 +253,57 @@ pub fn validate_project_with_machine(
         }
     }
 
+    // 2c. Validate `WcsOriginMode::FixtureDatumPin` references (missing, disabled, non-plate, or missing pin)
+    for setup in &project.setups {
+        if let WcsOriginMode::FixtureDatumPin {
+            fixture_id, pin_id, ..
+        } = &setup.wcs.origin
+        {
+            let setup_scope = format!("Setup '{}'", setup.name);
+            match setup.fixtures.iter().find(|f| f.id == *fixture_id) {
+                None => {
+                    report.push_error(
+                        &setup_scope,
+                        format!(
+                            "WCS FixtureDatumPin references missing fixture_id '{fixture_id}'."
+                        ),
+                    );
+                }
+                Some(fix) if !fix.enabled => {
+                    report.push_error(
+                        &setup_scope,
+                        format!(
+                            "WCS FixtureDatumPin references disabled fixture '{}' ('{fixture_id}').",
+                            fix.name
+                        ),
+                    );
+                }
+                Some(fix) => match &fix.kind {
+                    FixtureKind::FixturePlate { pins, .. } => {
+                        if !pins.iter().any(|p| p.id == *pin_id) {
+                            report.push_error(
+                                &setup_scope,
+                                format!(
+                                    "WCS FixtureDatumPin references missing pin_id '{pin_id}' on fixture plate '{}' ('{fixture_id}').",
+                                    fix.name
+                                ),
+                            );
+                        }
+                    }
+                    _ => {
+                        report.push_error(
+                            &setup_scope,
+                            format!(
+                                "WCS FixtureDatumPin references fixture '{}' ('{fixture_id}') which is not a FixturePlate.",
+                                fix.name
+                            ),
+                        );
+                    }
+                },
+            }
+        }
+    }
+
     // 3. Validate Setups & Operations against loaded CAD geometry (or Pure-2D empty CAD when no Part models exist)
     let empty_cad = CadDocument::empty();
     let has_part_models = project.primary_part_model().is_some();
@@ -279,6 +331,10 @@ pub fn validate_project_with_machine(
                 project.display_units,
             ) {
                 Ok(rs) => rs,
+                Err(CamError::InvalidFixtureDatumPin { .. }) => {
+                    // Already reported explicitly in step 2c without duplicating diagnostics.
+                    continue;
+                }
                 Err(err) => {
                     report.push_error(setup_scope, err.to_string());
                     continue;
@@ -473,9 +529,13 @@ pub fn validate_project_with_machine(
                     }
 
                     if eval_fix.enabled {
-                        match resolve_fixture_body(&eval_fix, &stock_aabb, &fix_ctx, &mut |id| {
-                            loaded_fixture_docs.get(id)
-                        }) {
+                        match resolve_fixture_body_with_plate_shift(
+                            &eval_fix,
+                            &stock_aabb,
+                            &fix_ctx,
+                            resolved_setup.fixture_plate_wcs_shift_xy_mm,
+                            &mut |id| loaded_fixture_docs.get(id),
+                        ) {
                             Ok(sol) => {
                                 if setup.auto_avoid_fixtures_on_rapids && !sol.is_spoilboard {
                                     let req_z = sol.aabb_wcs.max.z + sol.clearance_margin_mm + 2.0;

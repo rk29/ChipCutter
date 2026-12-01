@@ -3774,6 +3774,8 @@ impl BddDriver for CliDriver {
             rotary,
             clearance_z_wcs: parsed.clearance_z_wcs,
             retract_z_wcs: parsed.retract_z_wcs,
+            fixture_plate_wcs_shift_xy_mm: chip_math::DVec2::ZERO,
+            probed_pin_datum: None,
         })
     }
 

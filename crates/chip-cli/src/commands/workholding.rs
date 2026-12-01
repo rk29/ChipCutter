@@ -5,7 +5,7 @@ use crate::io::CliExitCode;
 use chip_cad::load_model_bytes_cad_doc;
 use chip_cam::{
     FixtureBody, FixtureKind, FixtureZRef, Setup, ViseClampAxis, ViseFixedSide, WorkOffsetSlot,
-    resolve_fixture_body, resolve_setup_fixtures,
+    resolve_fixture_body_with_plate_shift, resolve_setup_fixtures,
 };
 use chip_math::{DVec2, EvalContext, ParamLength};
 use chip_project::{
@@ -337,8 +337,13 @@ pub fn run_workholding_list(
         let mut fix_rows = Vec::with_capacity(setup.fixtures.len());
         for fix in &setup.fixtures {
             let status = if fix.enabled { "ENABLED " } else { "DISABLED" };
-            match resolve_fixture_body(fix, &stock_aabb, &eval_ctx, &mut |id| fixture_docs.get(id))
-            {
+            match resolve_fixture_body_with_plate_shift(
+                fix,
+                &stock_aabb,
+                &eval_ctx,
+                resolved.fixture_plate_wcs_shift_xy_mm,
+                &mut |id| fixture_docs.get(id),
+            ) {
                 Ok(sol) => {
                     let b = sol.aabb_wcs;
                     if !json {

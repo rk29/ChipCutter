@@ -12,8 +12,8 @@ pub mod rotary;
 
 pub use emitter::post_process_setup;
 pub use partition::{
-    OperationPostInput, PostOutputFile, PostRotarySetup, PostStockSummary, SetupPostInput,
-    sanitize_file_extension, validate_safe_output_filename,
+    OperationPostInput, PostFixtureDatumSummary, PostOutputFile, PostRotarySetup, PostStockSummary,
+    SetupPostInput, sanitize_file_extension, validate_safe_output_filename,
 };
 pub use profile::{
     ArcCenterMode, BUILTIN_GRBL_ROTARY_WRAP_TOML, BUILTIN_GRBL_TOML, BUILTIN_GRBLHAL_4AXIS_TOML,

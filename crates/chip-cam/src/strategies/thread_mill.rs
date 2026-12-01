@@ -934,6 +934,8 @@ mod tests {
             rotary: None,
             clearance_z_wcs: 15.0,
             retract_z_wcs: 5.0,
+            fixture_plate_wcs_shift_xy_mm: chip_math::DVec2::ZERO,
+            probed_pin_datum: None,
         }
     }
 

@@ -2399,6 +2399,7 @@ fn pure2d_sketch_thread_mill_posts_grbl_helical_arcs_within_80_chars() {
             size_mm: resolved_setup.stock.aabb_wcs().size(),
         },
         rotary: None,
+        fixture_datum: None,
         clearance_z_wcs: resolved_setup.clearance_z_wcs,
         retract_z_wcs: resolved_setup.retract_z_wcs,
         operations: vec![chip_post::OperationPostInput {

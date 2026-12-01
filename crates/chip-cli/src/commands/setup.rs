@@ -509,7 +509,7 @@ fn build_setup_inspect_json(
         wcs_slot: s.wcs_slot.short_code().to_string(),
         post_profile: s.post_profile.clone(),
         target_bodies: s.target_bodies.iter().map(|b| b.0).collect(),
-        wcs_description: s.wcs.describe_origin(),
+        wcs_description: s.wcs.describe_origin_with_fixtures(&s.fixtures),
         wcs_frame: FrameJson {
             origin_world_mm: [f.origin_mm.x, f.origin_mm.y, f.origin_mm.z],
             x_axis: [f.x_axis.x, f.x_axis.y, f.x_axis.z],
@@ -1246,7 +1246,8 @@ pub fn run_setup_set_wcs(args: SetupSetWcsArgs) -> Result<CliExitCode, Box<dyn s
             None => match proj.setups[idx].wcs.origin {
                 WcsOriginMode::StockBoxPoint { anchor }
                 | WcsOriginMode::ModelBoxPoint { anchor } => anchor,
-                WcsOriginMode::SelectedCadFeature { .. } => BoxAnchor27::TOP_FRONT_LEFT,
+                WcsOriginMode::SelectedCadFeature { .. }
+                | WcsOriginMode::FixtureDatumPin { .. } => BoxAnchor27::TOP_FRONT_LEFT,
             },
         };
         match origin_raw
@@ -1281,7 +1282,7 @@ pub fn run_setup_set_wcs(args: SetupSetWcsArgs) -> Result<CliExitCode, Box<dyn s
         match &mut proj.setups[idx].wcs.origin {
             WcsOriginMode::StockBoxPoint { anchor: a }
             | WcsOriginMode::ModelBoxPoint { anchor: a } => *a = anchor,
-            WcsOriginMode::SelectedCadFeature { .. } => {
+            WcsOriginMode::SelectedCadFeature { .. } | WcsOriginMode::FixtureDatumPin { .. } => {
                 proj.setups[idx].wcs.origin = WcsOriginMode::StockBoxPoint { anchor };
             }
         }

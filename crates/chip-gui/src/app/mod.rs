@@ -24,7 +24,7 @@ use chip_cad::{
 use chip_cam::{
     BoundaryPreviewCache, ExtractedSelectionSummary, FixtureBody, OperationStatus,
     ReachAnalysisResult, ResolvedFixtureSolid, ResolvedSetup, TriMesh3D,
-    extract_selection_features_with_sketches, resolve_fixture_body,
+    extract_selection_features_with_sketches, resolve_fixture_body_with_plate_shift,
 };
 use chip_math::{Aabb3, DVec3, EvalContext};
 use chip_project::{
@@ -1160,9 +1160,13 @@ impl ChipCutterApp {
                     if !fix.enabled {
                         continue;
                     }
-                    if let Ok(sol) = resolve_fixture_body(fix, &stock_aabb, &eval_ctx, &mut |id| {
-                        self.assets.fixture_models.get(id).map(Arc::as_ref)
-                    }) {
+                    if let Ok(sol) = resolve_fixture_body_with_plate_shift(
+                        fix,
+                        &stock_aabb,
+                        &eval_ctx,
+                        rs.fixture_plate_wcs_shift_xy_mm,
+                        &mut |id| self.assets.fixture_models.get(id).map(Arc::as_ref),
+                    ) {
                         let mesh_arc = Arc::new(sol.mesh_wcs.clone());
                         fixture_mesh_arcs.push(mesh_arc);
                         resolved_fixtures.push(sol);

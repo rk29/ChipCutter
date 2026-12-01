@@ -617,6 +617,7 @@ fn render_wcs_origin_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
         ctx.setup.wcs.origin,
         WcsOriginMode::SelectedCadFeature { .. }
     );
+    let is_fixture_pin = matches!(ctx.setup.wcs.origin, WcsOriginMode::FixtureDatumPin { .. });
 
     inspector_grid(ui, ("wcs_origin_top_grid", setup_idx), |ui| {
         grid_row(
@@ -628,6 +629,8 @@ fn render_wcs_origin_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
                     "Stock Box (27-Pt)"
                 } else if is_model_pt {
                     "Model Box (27-Pt)"
+                } else if is_fixture_pin {
+                    "Fixture Datum Pin"
                 } else {
                     "CAD Feature"
                 };
@@ -831,6 +834,21 @@ fn render_wcs_origin_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
                         },
                     );
                 }
+            }
+            WcsOriginMode::FixtureDatumPin {
+                fixture_id,
+                pin_id,
+                z_datum,
+            } => {
+                let desc = format!("Pin '{pin_id}' on '{fixture_id}' @ {}", z_datum.label());
+                grid_row(
+                    ui,
+                    "Fixture Pin",
+                    Some("Probed modular fixture plate dowel pin datum"),
+                    |ui| {
+                        ui.label(desc);
+                    },
+                );
             }
         }
     });
