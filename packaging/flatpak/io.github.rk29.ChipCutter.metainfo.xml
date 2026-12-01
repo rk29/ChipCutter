@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.28.0" date="2026-12-01">
+      <description>
+        <p>Feature release completing Phase 28 full CLI and GUI feature parity with multi-driver behavioral verification:</p>
+        <ul>
+          <li>Added full composable CLI authoring nouns (project, setup, sketch, op across all 18 strategies, keepout, tools CRUD, and workholding extensions) plus core pipeline, analysis, and profile parity commands (generate with CL-data JSON, measure, reach, advisor check/fix, posts management, machines edit/delete, and isolated --config-dir / CHIPCUTTER_CONFIG_DIR support).</li>
+          <li>Added dialog-free headless action hooks on ChipCutterApp for programmatic GUI verification without OS file pickers or user-config side effects.</li>
+          <li>Expanded the Gherkin BDD suite to 161 scenarios with multi-driver verification across in-process (161/161), CLI (146/146 applicable), and headless GUI (160/160 applicable) drivers with zero unsupported scenarios and strict CI enforcement via bdd-report --driver all --fail-on-unsupported.</li>
+          <li>Fixed multi-pass convergence in advisor fix and multi-setup carryover simulation in CLI batch builds, and streamlined the Rust unit-test suite into focused single-reason tests.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.27.5" date="2026-11-30">
       <description>
         <p>Patch release adding a persona-grounded 102-scenario Gherkin BDD verification suite and fixing five CAM, security, and post-processor bugs:</p>
