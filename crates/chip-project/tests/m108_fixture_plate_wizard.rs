@@ -6,9 +6,10 @@ use std::collections::HashSet;
 
 use chip_cad::{MeshImportOptions, load_mesh_cad_document};
 use chip_cam::{
-    CamError, FixtureGridHoleKind, FixtureKind, FixturePlatePreset, PinWcsZDatum, SegmentMotion3D,
-    Setup, StockConfig, WcsOriginMode, WorkOffsetSlot, grid_coord_to_xy_mm, hole_kind_at,
-    resolve_setup_fixtures_parametric, validate_fixture_plate_slots,
+    CamError, FixtureGridHoleKind, FixtureGridPattern, FixtureKind, FixturePlatePreset,
+    PinWcsZDatum, SegmentMotion3D, Setup, StockConfig, WcsOriginMode, WorkOffsetSlot,
+    grid_coord_to_xy_mm, hole_kind_at, resolve_setup_fixtures_parametric,
+    validate_fixture_plate_slots,
 };
 use chip_fixtures::sample_two_sided_vise_part_stl_bytes;
 use chip_math::{DVec2, DisplayUnit, ParamLength, approx_eq};
@@ -78,6 +79,7 @@ fn flip_invariance_matrix_across_all_four_presets_axes_and_pin_counts() {
 
     let presets = [
         FixturePlatePreset::SmwMetric20mm,
+        FixturePlatePreset::SmwCarveraAir20mm,
         FixturePlatePreset::SmwImperialHalfInch,
         FixturePlatePreset::SmwImperialOneInch,
         FixturePlatePreset::SmwMicro10mm,
@@ -110,9 +112,17 @@ fn flip_invariance_matrix_across_all_four_presets_axes_and_pin_counts() {
                 assert_eq!(plan.pin_grid_coords.len(), pin_count.count());
                 assert_eq!(plan.setup2_pin_grid_coords.len(), pin_count.count());
 
-                // Exact N × grid_pitch spacing
+                // Exact N × grid_pitch spacing (rectangular >= 2 pitches; staggered odd rows >= 1 pitch)
                 let n_pitches = (plan.pin_spacing_mm / plan.grid_pitch_mm).round();
-                assert!(n_pitches >= 2.0);
+                let min_n_pitches = if plan.hole_pattern.is_staggered() {
+                    1.0
+                } else {
+                    2.0
+                };
+                assert!(
+                    n_pitches >= min_n_pitches,
+                    "preset={preset:?} axis={axis:?} pin_count={pin_count:?}: expected n_pitches >= {min_n_pitches}, got {n_pitches}"
+                );
                 assert!(
                     approx_eq(plan.pin_spacing_mm, n_pitches * plan.grid_pitch_mm, 1e-9),
                     "preset={preset:?}: pin_spacing={} is not integer multiple of pitch {}",
@@ -135,7 +145,7 @@ fn flip_invariance_matrix_across_all_four_presets_axes_and_pin_counts() {
                     .iter()
                     .zip(plan.setup2_pin_grid_coords.iter())
                 {
-                    assert_eq!(c2, mirror_grid_coord(c1, axis));
+                    assert_eq!(c2, mirror_grid_coord(plan.hole_pattern, axis, c1));
                     assert!(
                         is_valid_dowel_hole(plan.hole_pattern, c1),
                         "Setup 1 pin {c1:?} invalid on {preset:?}"
@@ -146,7 +156,8 @@ fn flip_invariance_matrix_across_all_four_presets_axes_and_pin_counts() {
                     );
 
                     // Zero silhouette intrusion with required clearance
-                    let pt = grid_coord_to_xy_mm(center_ref, plan.grid_pitch_mm, c1);
+                    let pt =
+                        grid_coord_to_xy_mm(center_ref, plan.grid_pitch_mm, plan.hole_pattern, c1);
                     assert!(!part_sil.contains_point(pt));
                     assert!(
                         part_sil.min_distance_to_boundary(pt) - pin_r
@@ -201,6 +212,57 @@ fn flip_invariance_matrix_across_all_four_presets_axes_and_pin_counts() {
             }
         }
     }
+
+    // Also verify StaggeredRowsAlternating (even rows threaded, odd rows reamed dowel) with
+    // FourSymmetric across both X and Y flip axes!
+    for axis in FlipAxis::ALL {
+        let mut cfg = FixturePlateWorkflowConfig::for_preset(FixturePlatePreset::SmwCarveraAir20mm);
+        cfg.hole_pattern = Some(FixtureGridPattern::StaggeredRowsAlternating);
+        cfg.flip_axis = axis;
+        cfg.pin_count = FlipJigPinCount::FourSymmetric;
+        cfg.clamp_count = 2;
+
+        let plan = build_fixture_plate_workflow(
+            &cad_doc,
+            &setup1,
+            &[],
+            &tools,
+            DisplayUnit::Millimeter,
+            &cfg,
+        )
+        .unwrap_or_else(|e| panic!("StaggeredRowsAlternating axis={axis:?} failed: {e}"));
+
+        assert_eq!(
+            plan.hole_pattern,
+            FixtureGridPattern::StaggeredRowsAlternating
+        );
+        assert_eq!(plan.pin_grid_coords.len(), 4);
+        assert!(plan.max_flip_alignment_error_mm < 1e-9);
+        let s1_set: HashSet<_> = plan.pin_grid_coords.iter().copied().collect();
+        let s2_set: HashSet<_> = plan.setup2_pin_grid_coords.iter().copied().collect();
+        assert_eq!(s1_set, s2_set);
+        for (&c1, &c2) in plan
+            .pin_grid_coords
+            .iter()
+            .zip(plan.setup2_pin_grid_coords.iter())
+        {
+            assert_eq!(c2, mirror_grid_coord(plan.hole_pattern, axis, c1));
+            assert_eq!(
+                hole_kind_at(plan.hole_pattern, c1),
+                FixtureGridHoleKind::ReamedDowel
+            );
+            assert_eq!(
+                hole_kind_at(plan.hole_pattern, c2),
+                FixtureGridHoleKind::ReamedDowel
+            );
+        }
+        for &cl in &plan.clamp_grid_coords {
+            assert_eq!(
+                hole_kind_at(plan.hole_pattern, cl),
+                FixtureGridHoleKind::Threaded
+            );
+        }
+    }
 }
 
 /// 2. Clamp placement test: valid threaded/combined holes, zero pin collision, clear of silhouette,
@@ -213,6 +275,7 @@ fn clamp_placement_uses_valid_threaded_holes_avoids_pins_and_clears_part_silhoue
 
     for preset in [
         FixturePlatePreset::SmwMetric20mm,
+        FixturePlatePreset::SmwCarveraAir20mm,
         FixturePlatePreset::SmwImperialHalfInch,
         FixturePlatePreset::SmwImperialOneInch,
     ] {
@@ -261,7 +324,7 @@ fn clamp_placement_uses_valid_threaded_holes_avoids_pins_and_clears_part_silhoue
                             !pin_set.contains(&c1),
                             "clamp {c1:?} collides with pin slot"
                         );
-                        assert_eq!(c2, mirror_grid_coord(c1, axis));
+                        assert_eq!(c2, mirror_grid_coord(plan.hole_pattern, axis, c1));
                         assert!(matches!(
                             hole_kind_at(plan.hole_pattern, c1),
                             FixtureGridHoleKind::Threaded
@@ -279,9 +342,11 @@ fn clamp_placement_uses_valid_threaded_holes_avoids_pins_and_clears_part_silhoue
                         &plan.setup1_plate_fixture.kind
                     {
                         for cl in clamps {
-                            let bolt_dir = DVec2::new(
-                                f64::from(cl.bolt_grid.col) * plan.grid_pitch_mm,
-                                f64::from(cl.bolt_grid.row) * plan.grid_pitch_mm,
+                            let bolt_dir = grid_coord_to_xy_mm(
+                                DVec2::ZERO,
+                                plan.grid_pitch_mm,
+                                plan.hole_pattern,
+                                cl.bolt_grid,
                             );
                             let yaw_rad = cl.yaw_deg.to_radians();
                             let nose_dir = DVec2::new(yaw_rad.cos(), yaw_rad.sin());
@@ -701,6 +766,132 @@ fn two_setup_non_pinned_wcs_four_pin_four_clamp_workflow_e2e() {
         assert!(
             !sim.has_critical_errors(),
             "2-setup non-pinned WCS Setup {idx} had critical errors: {:#?}",
+            sim.diagnostics
+        );
+    }
+}
+
+/// 6. SMW Carvera Air 20 mm (`306 × 222 × 17.8 mm`, `StaggeredCombined`) 3-setup vise-to-plate
+///    flip E2E test verifying zero fixture/clamp/pin collisions across Setup 0, Setup 1, and Setup 2.
+#[test]
+fn smw_carvera_air_staggered_three_setup_vise_to_plate_flip_e2e_zero_collisions() {
+    let cad_doc = load_two_sided_part_cad();
+    let tools = starter_plate_tools();
+
+    let mut proj = ProjectDocument::new("SMW Carvera Air 20mm Staggered 3-Setup Flip");
+    proj.tools = tools;
+    proj.setups = vec![make_rough_stock_setup1()];
+
+    let mut cfg = FixturePlateWorkflowConfig::for_preset(FixturePlatePreset::SmwCarveraAir20mm);
+    cfg.flip_axis = FlipAxis::XAxis;
+    cfg.pin_count = FlipJigPinCount::FourSymmetric;
+    cfg.clamp_count = 2;
+    cfg.include_vise_prep_setup = true;
+    cfg.anchor_wcs_to_reference_pin = true;
+    cfg.z_datum = PinWcsZDatum::PlateTop;
+    cfg.include_localized_facing = true;
+    cfg.include_perimeter_tabs = true;
+    cfg.include_setup2_hat_facing = true;
+
+    let plan = build_fixture_plate_workflow(
+        &cad_doc,
+        &proj.setups[0],
+        &proj.sketches,
+        &proj.tools,
+        DisplayUnit::Millimeter,
+        &cfg,
+    )
+    .expect("SMW Carvera Air staggered 3-setup workflow must plan cleanly");
+
+    assert_eq!(plan.hole_pattern, FixtureGridPattern::StaggeredCombined);
+    assert!(approx_eq(plan.grid_pitch_mm, 20.0, 1e-9));
+    assert!(plan.max_flip_alignment_error_mm < 1e-9);
+    assert!(plan.vise_prep_setup.is_some());
+    assert_eq!(plan.pin_grid_coords.len(), 4);
+    assert_eq!(plan.clamp_grid_coords.len(), 2);
+
+    let report = apply_fixture_plate_workflow_plan(&mut proj, 0, plan).unwrap();
+    assert_eq!(report.vise_prep_setup_idx, Some(0));
+    assert_eq!(report.setup1_idx, 1);
+    assert_eq!(report.setup2_idx, 2);
+    assert_eq!(proj.setups.len(), 3);
+
+    // Verify Carvera Air slab dimensions and staggered pattern persisted on both plate setups
+    for setup_idx in [1usize, 2usize] {
+        let FixtureKind::FixturePlate {
+            preset,
+            hole_pattern,
+            plate_width_x,
+            plate_depth_y,
+            plate_thickness,
+            ..
+        } = &proj.setups[setup_idx].fixtures[0].kind
+        else {
+            panic!("expected FixturePlate on setup {setup_idx}");
+        };
+        assert_eq!(*preset, FixturePlatePreset::SmwCarveraAir20mm);
+        assert_eq!(*hole_pattern, FixtureGridPattern::StaggeredCombined);
+        assert!(approx_eq(plate_width_x.value_mm, 306.0, 1e-9));
+        assert!(approx_eq(plate_depth_y.value_mm, 222.0, 1e-9));
+        assert!(approx_eq(plate_thickness.value_mm, 17.8, 1e-9));
+    }
+
+    let val = validate_project(&proj, None, Some(&cad_doc));
+    assert_eq!(
+        val.error_count(),
+        0,
+        "Carvera Air 3-setup validation errors: {:#?}",
+        val.diagnostics
+    );
+
+    let mut cache = ToolpathCache::new(32);
+    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    assert!(
+        batch.is_ok(),
+        "Carvera Air 3-setup generation errors: {:#?}",
+        batch.errors
+    );
+
+    let sims = simulate_all_setups(&AllSetupsSimRequest {
+        project: &proj,
+        cad_doc: &cad_doc,
+        cad_revision: 1,
+        cache: &cache,
+        project_dir: None,
+        resolution: SimResolution::Standard,
+        engine: SimEngineKind::TriDexel,
+        backend_choice: SimComputeBackendChoice::Cpu,
+        verify_config: Default::default(),
+        cancel: None,
+        progress: None,
+    })
+    .unwrap();
+    assert_eq!(sims.len(), 3);
+    for (idx, sim) in sims.iter().enumerate() {
+        let fix_collisions = sim
+            .diagnostics
+            .iter()
+            .filter(|d| d.kind == SimIssueKind::FixtureCollision)
+            .count();
+        let rapid_crashes = sim
+            .diagnostics
+            .iter()
+            .filter(|d| d.kind == SimIssueKind::RapidIntoStock)
+            .count();
+        assert_eq!(
+            fix_collisions, 0,
+            "Carvera Air Setup {idx} had FixtureCollision(s): {:#?}",
+            sim.diagnostics
+        );
+        assert_eq!(
+            rapid_crashes, 0,
+            "Carvera Air Setup {idx} had RapidIntoStock crash(es): {:#?}",
+            sim.diagnostics
+        );
+        assert!(
+            !sim.has_critical_errors(),
+            "Carvera Air Setup {idx} ({}) had critical errors: {:#?}",
+            proj.setups[idx].name,
             sim.diagnostics
         );
     }

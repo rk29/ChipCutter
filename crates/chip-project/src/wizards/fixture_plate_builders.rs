@@ -179,7 +179,7 @@ pub(super) fn build_vise_prep_and_pin_sketch(
         };
         let sk_frame = resolve_sketch_world_frame_with_doc(doc, &pin_sketch, resolved1_final);
         for (idx, &coord) in pin_grid_coords.iter().enumerate() {
-            let p_raw = grid_coord_to_xy_mm(center_ref, plate.pitch_mm, coord);
+            let p_raw = grid_coord_to_xy_mm(center_ref, plate.pitch_mm, plate.pattern, coord);
             let pt_sk = map_raw_xy_to_sketch(p_raw, &resolved1_raw.frame, &sk_frame);
             pin_sketch.entities.push(SketchEntityEntry {
                 id: format!("plate_pin_{}", idx + 1),
@@ -266,7 +266,7 @@ pub(super) fn build_vise_prep_and_pin_sketch(
 
     let mut pin_selections = Vec::with_capacity(pin_grid_coords.len());
     for (idx, &coord) in pin_grid_coords.iter().enumerate() {
-        let p_raw = grid_coord_to_xy_mm(center_ref, plate.pitch_mm, coord);
+        let p_raw = grid_coord_to_xy_mm(center_ref, plate.pitch_mm, plate.pattern, coord);
         let pt_sk = map_raw_xy_to_sketch(p_raw, &resolved1_raw.frame, &sk_frame0);
         let ent_id = format!("plate_pin_{}", idx + 1);
         pin_sketch.entities.push(SketchEntityEntry {
@@ -435,7 +435,7 @@ pub(super) fn build_setup2_flipped(
     let clamps2: Vec<PlacedClampCandidate> = setup1_clamps
         .iter()
         .map(|c| PlacedClampCandidate {
-            grid: mirror_grid_coord(c.grid, config.flip_axis),
+            grid: mirror_grid_coord(plate.pattern, config.flip_axis, c.grid),
             bolt_xy_centered: match config.flip_axis {
                 FlipAxis::XAxis => DVec2::new(c.bolt_xy_centered.x, -c.bolt_xy_centered.y),
                 FlipAxis::YAxis => DVec2::new(-c.bolt_xy_centered.x, c.bolt_xy_centered.y),
@@ -479,8 +479,8 @@ pub(super) fn build_setup2_flipped(
     let plate2_origin_eff = DVec2::new(stock2_aabb.center().x, stock2_aabb.center().y);
     let mut max_align_err = 0.0_f64;
     for (&c1, &c2) in setup1_pin_coords.iter().zip(setup2_pin_coords.iter()) {
-        let p1_xy = grid_coord_to_xy_mm(plate1_origin_eff, plate.pitch_mm, c1);
-        let p2_xy = grid_coord_to_xy_mm(plate2_origin_eff, plate.pitch_mm, c2);
+        let p1_xy = grid_coord_to_xy_mm(plate1_origin_eff, plate.pitch_mm, plate.pattern, c1);
+        let p2_xy = grid_coord_to_xy_mm(plate2_origin_eff, plate.pitch_mm, plate.pattern, c2);
         let p1_world = resolved1_final.frame.local_to_world_point(DVec3::new(
             p1_xy.x,
             p1_xy.y,

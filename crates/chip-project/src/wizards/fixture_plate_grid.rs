@@ -20,6 +20,7 @@ pub(super) struct PlateSpec {
     pub(super) thickness_mm: f64,
     pub(super) threaded_hole_dia_mm: f64,
     pub(super) dowel_hole_dia_mm: f64,
+    pub(super) pin_edge_r: f64,
     pub(super) max_pin_col: i32,
     pub(super) max_pin_row: i32,
     pub(super) max_clamp_col: i32,
@@ -46,13 +47,31 @@ pub(super) struct PlacedClampCandidate {
     pub(super) dist_to_stock_edge_mm: f64,
 }
 
-/// Reflects an integer fixture-plate [`GridCoord`] across `axis` under a `180°` workpiece flip.
+/// Reflects an integer fixture-plate [`GridCoord`] across `flip_axis` under a `180°` workpiece
+/// flip, accounting for `+½ pitch` X offset on odd rows of staggered grid patterns.
 #[inline]
-pub const fn mirror_grid_coord(coord: GridCoord, axis: FlipAxis) -> GridCoord {
-    match axis {
+pub const fn mirror_grid_coord(
+    pattern: FixtureGridPattern,
+    flip_axis: FlipAxis,
+    coord: GridCoord,
+) -> GridCoord {
+    match flip_axis {
         FlipAxis::XAxis => GridCoord::new(coord.col, -coord.row),
-        FlipAxis::YAxis => GridCoord::new(-coord.col, coord.row),
+        FlipAxis::YAxis => {
+            if pattern.is_staggered() && coord.row.rem_euclid(2) != 0 {
+                GridCoord::new(-coord.col - 1, coord.row)
+            } else {
+                GridCoord::new(-coord.col, coord.row)
+            }
+        }
     }
+}
+
+#[inline]
+fn coord_in_plate_bounds(plate: &PlateSpec, coord: GridCoord, edge_r: f64) -> bool {
+    let local = grid_coord_to_xy_mm(DVec2::ZERO, plate.pitch_mm, plate.pattern, coord);
+    local.x.abs() + edge_r <= 0.5 * plate.width_x_mm + 1e-6
+        && local.y.abs() + edge_r <= 0.5 * plate.depth_y_mm + 1e-6
 }
 
 /// Mirrors a clamp yaw angle (`deg`, `0° = +X`, `90° = +Y`) across `axis`.
@@ -111,11 +130,11 @@ pub(super) fn search_flip_invariant_pin_layouts(
     pin_count: FlipJigPinCount,
 ) -> Vec<(Vec<GridCoord>, f64)> {
     let valid_dowel_slot = |coord: GridCoord| -> bool {
-        if coord.col.abs() > plate.max_pin_col || coord.row.abs() > plate.max_pin_row {
+        if !coord_in_plate_bounds(plate, coord, plate.pin_edge_r) {
             return false;
         }
-        let mirrored = mirror_grid_coord(coord, flip_axis);
-        if mirrored.col.abs() > plate.max_pin_col || mirrored.row.abs() > plate.max_pin_row {
+        let mirrored = mirror_grid_coord(plate.pattern, flip_axis, coord);
+        if !coord_in_plate_bounds(plate, mirrored, plate.pin_edge_r) {
             return false;
         }
         if !hole_kind_at(plate.pattern, coord).accepts_dowel_pin()
@@ -123,8 +142,15 @@ pub(super) fn search_flip_invariant_pin_layouts(
         {
             return false;
         }
-        let pt = grid_coord_to_xy_mm(center_ref, plate.pitch_mm, coord);
+        let pt = grid_coord_to_xy_mm(center_ref, plate.pitch_mm, plate.pattern, coord);
         !part_sil.contains_point(pt) && part_sil.min_distance_to_boundary(pt) >= req_pin_dist - 1e-6
+    };
+
+    let staggered = plate.pattern.is_staggered();
+    let row_step = if staggered {
+        0.5 * plate.pitch_mm
+    } else {
+        plate.pitch_mm
     };
 
     match pin_count {
@@ -142,13 +168,19 @@ pub(super) fn search_flip_invariant_pin_layouts(
                     }
                 }
                 FlipAxis::YAxis => {
-                    for r in 1..=plate.max_pin_row {
+                    // On staggered grids, only even rows have `x = 0.0` at `col = 0` (odd rows
+                    // are shifted to `x = +pitch/2`), so on-axis Y pins must sit on even rows.
+                    let row_start = if staggered { 2 } else { 1 };
+                    let row_stride = if staggered { 2 } else { 1 };
+                    let mut r = row_start;
+                    while r <= plate.max_pin_row {
                         let p_neg = GridCoord::new(0, -r);
                         let p_pos = GridCoord::new(0, r);
                         if valid_dowel_slot(p_neg) && valid_dowel_slot(p_pos) {
-                            let spacing = f64::from(2 * r) * plate.pitch_mm;
+                            let spacing = f64::from(2 * r) * row_step;
                             out.push((vec![p_neg, p_pos], spacing));
                         }
+                        r += row_stride;
                     }
                 }
             }
@@ -156,23 +188,47 @@ pub(super) fn search_flip_invariant_pin_layouts(
         }
         FlipJigPinCount::FourSymmetric => {
             let mut scored: Vec<(f64, i32, i32, Vec<GridCoord>, f64)> = Vec::new();
-            for c in 1..=plate.max_pin_col {
-                for r in 1..=plate.max_pin_row {
-                    let coords = [
-                        GridCoord::new(-c, -r),
-                        GridCoord::new(-c, r),
-                        GridCoord::new(c, -r),
-                        GridCoord::new(c, r),
-                    ];
-                    if coords.iter().all(|&coord| valid_dowel_slot(coord)) {
-                        let half_x = f64::from(c) * plate.pitch_mm;
-                        let half_y = f64::from(r) * plate.pitch_mm;
-                        let area_score = (half_x + 10.0) * (half_y + 10.0);
-                        let spacing = match flip_axis {
-                            FlipAxis::XAxis => 2.0 * half_x,
-                            FlipAxis::YAxis => 2.0 * half_y,
-                        };
-                        scored.push((area_score, c + r, c, coords.to_vec(), spacing));
+            for r in 1..=plate.max_pin_row {
+                if staggered && r.rem_euclid(2) != 0 {
+                    // Odd staggered rows: `c_pos = c >= 0` sits at `+(c + 0.5) * pitch` and its
+                    // Y-axis mirror `c_neg = -c - 1` sits at `-(c + 0.5) * pitch`.
+                    for c in 0..=plate.max_pin_col {
+                        let c_neg = -c - 1;
+                        let coords = [
+                            GridCoord::new(c_neg, -r),
+                            GridCoord::new(c_neg, r),
+                            GridCoord::new(c, -r),
+                            GridCoord::new(c, r),
+                        ];
+                        if coords.iter().all(|&coord| valid_dowel_slot(coord)) {
+                            let half_x = (f64::from(c) + 0.5) * plate.pitch_mm;
+                            let half_y = f64::from(r) * row_step;
+                            let area_score = (half_x + 10.0) * (half_y + 10.0);
+                            let spacing = match flip_axis {
+                                FlipAxis::XAxis => 2.0 * half_x,
+                                FlipAxis::YAxis => 2.0 * half_y,
+                            };
+                            scored.push((area_score, c + r, c, coords.to_vec(), spacing));
+                        }
+                    }
+                } else {
+                    for c in 1..=plate.max_pin_col {
+                        let coords = [
+                            GridCoord::new(-c, -r),
+                            GridCoord::new(-c, r),
+                            GridCoord::new(c, -r),
+                            GridCoord::new(c, r),
+                        ];
+                        if coords.iter().all(|&coord| valid_dowel_slot(coord)) {
+                            let half_x = f64::from(c) * plate.pitch_mm;
+                            let half_y = f64::from(r) * row_step;
+                            let area_score = (half_x + 10.0) * (half_y + 10.0);
+                            let spacing = match flip_axis {
+                                FlipAxis::XAxis => 2.0 * half_x,
+                                FlipAxis::YAxis => 2.0 * half_y,
+                            };
+                            scored.push((area_score, c + r, c, coords.to_vec(), spacing));
+                        }
                     }
                 }
             }
@@ -189,6 +245,7 @@ pub(super) fn search_flip_invariant_pin_layouts(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn compute_stock_coverage_raw(
     stock: &StockConfig,
     model_aabb: &Aabb3,
@@ -196,11 +253,12 @@ pub(super) fn compute_stock_coverage_raw(
     center_ref: DVec2,
     pin_coords: &[GridCoord],
     pitch_mm: f64,
+    pattern: FixtureGridPattern,
     pin_wall_margin: f64,
 ) -> (Option<StockConfig>, Aabb2) {
     let mut pins_aabb = Aabb2::EMPTY;
     for &coord in pin_coords {
-        let p = grid_coord_to_xy_mm(center_ref, pitch_mm, coord);
+        let p = grid_coord_to_xy_mm(center_ref, pitch_mm, pattern, coord);
         pins_aabb.extend_point(p - DVec2::splat(pin_wall_margin));
         pins_aabb.extend_point(p + DVec2::splat(pin_wall_margin));
     }
@@ -281,21 +339,28 @@ pub(super) fn place_plate_clamps(
 
     let pin_xys: Vec<DVec2> = pin_coords
         .iter()
-        .map(|&c| grid_coord_to_xy_mm(center_ref, plate.pitch_mm, c))
+        .map(|&c| grid_coord_to_xy_mm(center_ref, plate.pitch_mm, plate.pattern, c))
         .collect();
     let stock_half = 0.5 * stock_aabb_raw.size();
     let bolt_edge_margin = 0.5 * plate.threaded_hole_dia_mm;
+    let min_clamp_col = if plate.pattern.is_staggered() {
+        -plate.max_clamp_col - 1
+    } else {
+        -plate.max_clamp_col
+    };
 
     let mut pool: Vec<PlacedClampCandidate> = Vec::new();
     for row in -plate.max_clamp_row..=plate.max_clamp_row {
-        for col in -plate.max_clamp_col..=plate.max_clamp_col {
+        for col in min_clamp_col..=plate.max_clamp_col {
             let coord = GridCoord::new(col, row);
             if pin_coords.contains(&coord) {
                 continue;
             }
-            let mirrored = mirror_grid_coord(coord, flip_axis);
-            if mirrored.col.abs() > plate.max_clamp_col || mirrored.row.abs() > plate.max_clamp_row
-            {
+            if !coord_in_plate_bounds(plate, coord, bolt_edge_margin) {
+                continue;
+            }
+            let mirrored = mirror_grid_coord(plate.pattern, flip_axis, coord);
+            if !coord_in_plate_bounds(plate, mirrored, bolt_edge_margin) {
                 continue;
             }
             if !hole_kind_at(plate.pattern, coord).accepts_clamp_bolt()
@@ -304,10 +369,8 @@ pub(super) fn place_plate_clamps(
                 continue;
             }
 
-            let bolt_centered = DVec2::new(
-                f64::from(col) * plate.pitch_mm,
-                f64::from(row) * plate.pitch_mm,
-            );
+            let bolt_centered =
+                grid_coord_to_xy_mm(DVec2::ZERO, plate.pitch_mm, plate.pattern, coord);
             if bolt_centered.length_squared() <= 1e-6 {
                 continue;
             }
@@ -350,8 +413,8 @@ pub(super) fn place_plate_clamps(
     let outside_pool: Vec<PlacedClampCandidate> =
         pool.iter().copied().filter(|c| c.outside_stock).collect();
 
-    select_balanced_clamps(&outside_pool, clamp_count, flip_axis, dims)
-        .or_else(|| select_balanced_clamps(&pool, clamp_count, flip_axis, dims))
+    select_balanced_clamps(&outside_pool, plate.pattern, clamp_count, flip_axis, dims)
+        .or_else(|| select_balanced_clamps(&pool, plate.pattern, clamp_count, flip_axis, dims))
 }
 
 fn compute_inward_clamp_yaw_deg(bolt_centered: DVec2, stock_half: DVec2) -> f64 {
@@ -457,6 +520,7 @@ fn clamps_are_mutually_clear(
 
 fn select_balanced_clamps(
     pool: &[PlacedClampCandidate],
+    pattern: FixtureGridPattern,
     clamp_count: u8,
     flip_axis: FlipAxis,
     dims: &ClampDims,
@@ -471,10 +535,7 @@ fn select_balanced_clamps(
     if clamp_count == 2 {
         let mut best_pair: Option<(f64, Vec<PlacedClampCandidate>)> = None;
         for &a in pool {
-            let b_coord = match flip_axis {
-                FlipAxis::XAxis => GridCoord::new(a.grid.col, -a.grid.row),
-                FlipAxis::YAxis => GridCoord::new(-a.grid.col, a.grid.row),
-            };
+            let b_coord = mirror_grid_coord(pattern, flip_axis, a.grid);
             if b_coord == a.grid {
                 continue;
             }
@@ -501,7 +562,11 @@ fn select_balanced_clamps(
         }
 
         for &a in pool {
-            let b_coord = GridCoord::new(-a.grid.col, -a.grid.row);
+            let b_coord = mirror_grid_coord(
+                pattern,
+                FlipAxis::YAxis,
+                mirror_grid_coord(pattern, FlipAxis::XAxis, a.grid),
+            );
             if b_coord != a.grid
                 && let Some(b) = lookup(b_coord)
                 && clamps_are_mutually_clear(&a, &b, dims)
@@ -525,16 +590,17 @@ fn select_balanced_clamps(
     if clamp_count == 4 {
         let mut best_quad: Option<(f64, Vec<PlacedClampCandidate>)> = None;
         for &a in pool {
-            if a.grid.col <= 0 || a.grid.row <= 0 {
+            if a.bolt_xy_centered.x <= 1e-6 || a.bolt_xy_centered.y <= 1e-6 {
                 continue;
             }
-            let c = a.grid.col;
-            let r = a.grid.row;
+            let c_pos_neg = mirror_grid_coord(pattern, FlipAxis::XAxis, a.grid);
+            let c_neg_pos = mirror_grid_coord(pattern, FlipAxis::YAxis, a.grid);
+            let c_neg_neg = mirror_grid_coord(pattern, FlipAxis::YAxis, c_pos_neg);
             if let (Some(q0), Some(q1), Some(q2), Some(q3)) = (
-                lookup(GridCoord::new(-c, -r)),
-                lookup(GridCoord::new(-c, r)),
-                lookup(GridCoord::new(c, -r)),
-                lookup(GridCoord::new(c, r)),
+                lookup(c_neg_neg),
+                lookup(c_neg_pos),
+                lookup(c_pos_neg),
+                lookup(a.grid),
             ) {
                 let quad = [q0, q1, q2, q3];
                 let all_clear = (0..4).all(|i| {
@@ -552,16 +618,16 @@ fn select_balanced_clamps(
         let mut x_pairs: Vec<(f64, PlacedClampCandidate, PlacedClampCandidate)> = Vec::new();
         let mut y_pairs: Vec<(f64, PlacedClampCandidate, PlacedClampCandidate)> = Vec::new();
         for &a in pool {
-            if a.grid.col > 0
-                && a.grid.row == 0
-                && let Some(b) = lookup(GridCoord::new(-a.grid.col, 0))
+            if a.bolt_xy_centered.x > 1e-6
+                && a.bolt_xy_centered.y.abs() <= 1e-6
+                && let Some(b) = lookup(mirror_grid_coord(pattern, FlipAxis::YAxis, a.grid))
                 && clamps_are_mutually_clear(&a, &b, dims)
             {
                 x_pairs.push((a.dist_to_stock_edge_mm + b.dist_to_stock_edge_mm, b, a));
             }
-            if a.grid.row > 0
-                && a.grid.col == 0
-                && let Some(b) = lookup(GridCoord::new(0, -a.grid.row))
+            if a.bolt_xy_centered.y > 1e-6
+                && a.bolt_xy_centered.x.abs() <= 1e-6
+                && let Some(b) = lookup(mirror_grid_coord(pattern, FlipAxis::XAxis, a.grid))
                 && clamps_are_mutually_clear(&a, &b, dims)
             {
                 y_pairs.push((a.dist_to_stock_edge_mm + b.dist_to_stock_edge_mm, b, a));
@@ -628,6 +694,7 @@ pub(super) fn compute_facing_window_raw(
     stock_aabb: Aabb2,
     center_ref: DVec2,
     pitch_mm: f64,
+    pattern: FixtureGridPattern,
     pin_coords: &[GridCoord],
     pin_r: f64,
     clamps: &[PlacedClampCandidate],
@@ -643,7 +710,7 @@ pub(super) fn compute_facing_window_raw(
     let pad = milling_tool_r + 2.0;
     let mut obstacles: Vec<Aabb2> = Vec::with_capacity(pin_coords.len() + clamps.len());
     for &coord in pin_coords {
-        let p = grid_coord_to_xy_mm(center_ref, pitch_mm, coord);
+        let p = grid_coord_to_xy_mm(center_ref, pitch_mm, pattern, coord);
         let r = pin_r + pad;
         obstacles.push(Aabb2 {
             min: p - DVec2::splat(r),

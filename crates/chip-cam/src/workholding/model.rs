@@ -134,13 +134,15 @@ impl FixtureZRef {
 
 use super::plate_grid::FixturePlateGridHole;
 
-/// Standard modular fixture plate catalog presets (SMW metric, imperial, micro, and custom).
+/// Standard modular fixture plate catalog presets (SMW metric, Carvera Air, imperial, micro, and custom).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FixturePlatePreset {
     /// SMW metric `20.0 mm` pitch alternating M6 threaded + `Ø6.0 mm` reamed dowel grid (`300 × 200 × 12.7 mm`).
     #[default]
     SmwMetric20mm,
+    /// SMW Makera Carvera Air `20.0 mm` pitch staggered-row (`+½ pitch X & Y`) M6 threaded grid (`306 × 222 × 17.8 mm`).
+    SmwCarveraAir20mm,
     /// SMW imperial `0.500"` (`12.7 mm`) pitch alternating `1/4-20` threaded + `Ø1/4"` (`6.35 mm`) reamed dowel grid.
     SmwImperialHalfInch,
     /// SMW imperial `1.000"` (`25.4 mm`) pitch alternating `1/4-20` / `3/8-16` threaded + `Ø1/4"` (`6.35 mm`) reamed dowel grid.
@@ -152,8 +154,9 @@ pub enum FixturePlatePreset {
 }
 
 impl FixturePlatePreset {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::SmwMetric20mm,
+        Self::SmwCarveraAir20mm,
         Self::SmwImperialHalfInch,
         Self::SmwImperialOneInch,
         Self::SmwMicro10mm,
@@ -163,6 +166,7 @@ impl FixturePlatePreset {
     pub const fn label(self) -> &'static str {
         match self {
             Self::SmwMetric20mm => "SMW Metric 20 mm (M6 / Ø6 Dowel)",
+            Self::SmwCarveraAir20mm => "SMW Carvera Air 20 mm (Staggered M6)",
             Self::SmwImperialHalfInch => "SMW Imperial 1/2\" (1/4-20 / Ø1/4\" Dowel)",
             Self::SmwImperialOneInch => "SMW Imperial 1\" (1/4-20 / Ø1/4\" Dowel)",
             Self::SmwMicro10mm => "SMW Micro 10 mm (M4 / Ø3 Dowel)",
@@ -173,6 +177,7 @@ impl FixturePlatePreset {
     pub const fn short_name(self) -> &'static str {
         match self {
             Self::SmwMetric20mm => "SMW 20mm Fixture Plate",
+            Self::SmwCarveraAir20mm => "SMW Carvera Air 20mm Plate",
             Self::SmwImperialHalfInch => "SMW 1/2\" Fixture Plate",
             Self::SmwImperialOneInch => "SMW 1\" Fixture Plate",
             Self::SmwMicro10mm => "SMW Micro 10mm Plate",
@@ -182,7 +187,7 @@ impl FixturePlatePreset {
 
     pub const fn default_pitch_mm(self) -> f64 {
         match self {
-            Self::SmwMetric20mm | Self::Custom => 20.0,
+            Self::SmwMetric20mm | Self::SmwCarveraAir20mm | Self::Custom => 20.0,
             Self::SmwImperialHalfInch => 12.7,
             Self::SmwImperialOneInch => 25.4,
             Self::SmwMicro10mm => 10.0,
@@ -192,6 +197,7 @@ impl FixturePlatePreset {
     pub const fn default_slab_dims_mm(self) -> (f64, f64, f64) {
         match self {
             Self::SmwMetric20mm => (300.0, 200.0, 12.7),
+            Self::SmwCarveraAir20mm => (306.0, 222.0, 17.8),
             Self::SmwImperialHalfInch => (304.8, 203.2, 12.7),
             Self::SmwImperialOneInch => (304.8, 203.2, 19.05),
             Self::SmwMicro10mm => (150.0, 100.0, 10.0),
@@ -201,31 +207,51 @@ impl FixturePlatePreset {
 
     pub const fn default_hole_diameters_mm(self) -> (f64, f64) {
         match self {
-            Self::SmwMetric20mm | Self::Custom => (6.0, 6.0),
+            Self::SmwMetric20mm | Self::SmwCarveraAir20mm | Self::Custom => (6.0, 6.0),
             Self::SmwImperialHalfInch | Self::SmwImperialOneInch => (6.35, 6.35),
             Self::SmwMicro10mm => (4.0, 3.0),
         }
     }
+
+    pub const fn default_pattern(self) -> FixtureGridPattern {
+        match self {
+            Self::SmwCarveraAir20mm => FixtureGridPattern::StaggeredCombined,
+            Self::SmwMetric20mm
+            | Self::SmwImperialHalfInch
+            | Self::SmwImperialOneInch
+            | Self::SmwMicro10mm
+            | Self::Custom => FixtureGridPattern::AlternatingCheckerboard,
+        }
+    }
 }
 
-/// Hole layout rule mapping integer [`GridCoord`]s to threaded vs. reamed-dowel holes.
+/// Hole layout rule mapping integer [`GridCoord`]s to threaded vs. reamed-dowel holes
+/// (rectangular or `+½ pitch X & Y` staggered rows).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FixtureGridPattern {
-    /// Even `(col + row)` = threaded, odd `(col + row)` = reamed dowel.
+    /// Rectangular grid: even `(col + row)` = threaded, odd `(col + row)` = reamed dowel.
     #[default]
     AlternatingCheckerboard,
-    /// Every grid coordinate accepts both threaded clamp bolts and reamed locating pins.
+    /// Rectangular grid: every coordinate accepts both threaded clamp bolts and reamed locating pins.
     AllCombinedThreadedAndDowel,
-    /// Even `row` = threaded, odd `row` = reamed dowel.
+    /// Rectangular grid: even `row` = threaded, odd `row` = reamed dowel.
     RowsAlternating,
+    /// Staggered rows (`+½ pitch` in both X and Y on odd rows): every slot accepts both M6 clamp
+    /// bolts and threaded locating pin adapters (default for `SmwCarveraAir20mm`).
+    StaggeredCombined,
+    /// Staggered rows (`+½ pitch` in both X and Y on odd rows): even `row` = threaded, odd `row` =
+    /// reamed dowel.
+    StaggeredRowsAlternating,
 }
 
 impl FixtureGridPattern {
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 5] = [
         Self::AlternatingCheckerboard,
         Self::AllCombinedThreadedAndDowel,
         Self::RowsAlternating,
+        Self::StaggeredCombined,
+        Self::StaggeredRowsAlternating,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -233,7 +259,19 @@ impl FixtureGridPattern {
             Self::AlternatingCheckerboard => "Alternating Checkerboard",
             Self::AllCombinedThreadedAndDowel => "All Combined (Threaded + Dowel)",
             Self::RowsAlternating => "Alternating Rows",
+            Self::StaggeredCombined => "Staggered Combined (+½ Pitch X & Y)",
+            Self::StaggeredRowsAlternating => "Staggered Alternating Rows (+½ Pitch X & Y)",
         }
+    }
+
+    /// Returns `true` for staggered-row patterns where odd rows are offset by `+½ pitch` in X and
+    /// neighboring rows are spaced by `½ pitch` in Y.
+    #[inline]
+    pub const fn is_staggered(self) -> bool {
+        matches!(
+            self,
+            Self::StaggeredCombined | Self::StaggeredRowsAlternating
+        )
     }
 }
 
@@ -878,7 +916,7 @@ impl FixtureBody {
             kind: FixtureKind::FixturePlate {
                 preset,
                 z_top_ref: FixtureZRef::StockBottom,
-                hole_pattern: FixtureGridPattern::AlternatingCheckerboard,
+                hole_pattern: preset.default_pattern(),
                 grid_pitch: ParamLength::from_mm(preset.default_pitch_mm()),
                 origin_xy_wcs: default_zero_xy(),
                 z_offset: default_zero_length(),

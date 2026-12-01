@@ -61,7 +61,7 @@ pub(super) fn show_add_fixture_plate_menu(
     })
     .response
     .on_hover_text(
-        "Add a parametric modular fixture plate (SMW 20 mm, SMW 1/2\", SMW 1\", SMW Micro 10 mm, or Custom)",
+        "Add a parametric modular fixture plate (SMW 20 mm, SMW Carvera Air 20 mm, SMW 1/2\", SMW 1\", SMW Micro 10 mm, or Custom)",
     );
 }
 
@@ -90,10 +90,16 @@ fn find_free_slot(
     start_hint: GridCoord,
 ) -> GridCoord {
     let r = 0.5 * hole_dia_mm.max(0.0);
-    let max_col =
-        (((0.5 * plate_size_xy.x - r).max(0.0) + 1e-6) / pitch_mm.max(1e-3)).floor() as i32;
-    let max_row =
-        (((0.5 * plate_size_xy.y - r).max(0.0) + 1e-6) / pitch_mm.max(1e-3)).floor() as i32;
+    let safe_pitch = pitch_mm.max(1e-3);
+    let row_step = if pattern.is_staggered() {
+        0.5 * safe_pitch
+    } else {
+        safe_pitch
+    };
+    let half_x = (0.5 * plate_size_xy.x - r).max(0.0);
+    let half_y = (0.5 * plate_size_xy.y - r).max(0.0);
+    let max_col = ((half_x + 1e-6) / safe_pitch).floor() as i32;
+    let max_row = ((half_y + 1e-6) / row_step).floor() as i32;
     for radius in 0..=(max_col.max(max_row).max(4)) {
         for dr in -radius..=radius {
             for dc in -radius..=radius {
@@ -101,7 +107,8 @@ fn find_free_slot(
                     continue;
                 }
                 let c = GridCoord::new(start_hint.col + dc, start_hint.row + dr);
-                if c.col.abs() > max_col || c.row.abs() > max_row {
+                let local = grid_coord_to_xy_mm(DVec2::ZERO, safe_pitch, pattern, c);
+                if local.x.abs() > half_x + 1e-6 || local.y.abs() > half_y + 1e-6 {
                     continue;
                 }
                 if hole_kind_at(pattern, c).satisfies(required) && !occupied.contains(&c) {
@@ -110,15 +117,12 @@ fn find_free_slot(
             }
         }
     }
-    let bounds_half = DVec2::new(
-        (0.5 * plate_size_xy.x - r).max(0.0),
-        (0.5 * plate_size_xy.y - r).max(0.0),
-    );
+    let bounds_half = DVec2::new(half_x, half_y);
     nearest_grid_coord_of_kind(
         DVec2::ZERO,
-        pitch_mm,
+        safe_pitch,
         pattern,
-        grid_coord_to_xy_mm(DVec2::ZERO, pitch_mm, start_hint),
+        grid_coord_to_xy_mm(DVec2::ZERO, safe_pitch, pattern, start_hint),
         required,
         bounds_half,
     )
@@ -139,7 +143,7 @@ fn snap_coord_in_plate(
         (0.5 * width_x_mm - r).max(0.0),
         (0.5 * depth_y_mm - r).max(0.0),
     );
-    let xy = grid_coord_to_xy_mm(DVec2::ZERO, pitch_mm, coord);
+    let xy = grid_coord_to_xy_mm(DVec2::ZERO, pitch_mm, pattern, coord);
     nearest_grid_coord_of_kind(DVec2::ZERO, pitch_mm, pattern, xy, required, bounds_half)
         .unwrap_or(coord)
 }
@@ -205,6 +209,7 @@ pub(super) fn show_fixture_plate_inspector_cards(
                             if *preset != FixturePlatePreset::Custom {
                                 let (w, d, t) = preset.default_slab_dims_mm();
                                 let (td, dd) = preset.default_hole_diameters_mm();
+                                *hole_pattern = preset.default_pattern();
                                 *grid_pitch = ParamLength::from_mm(preset.default_pitch_mm());
                                 *plate_width_x = ParamLength::from_mm(w);
                                 *plate_depth_y = ParamLength::from_mm(d);

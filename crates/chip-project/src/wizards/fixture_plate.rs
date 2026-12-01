@@ -137,7 +137,7 @@ impl FixturePlateWorkflowConfig {
         Self {
             plate_preset: preset,
             grid_pitch_mm: None,
-            hole_pattern: None,
+            hole_pattern: Some(preset.default_pattern()),
             plate_width_x_mm: None,
             plate_depth_y_mm: None,
             plate_thickness_mm: None,
@@ -330,6 +330,7 @@ pub fn build_fixture_plate_workflow(
             center_ref,
             &pin_coords,
             plate.pitch_mm,
+            plate.pattern,
             pin_wall_margin,
         );
 
@@ -379,7 +380,7 @@ pub fn build_fixture_plate_workflow(
     let min_pin_part_clearance_mm = pin_grid_coords
         .iter()
         .map(|&coord| {
-            let pt = grid_coord_to_xy_mm(center_ref, plate.pitch_mm, coord);
+            let pt = grid_coord_to_xy_mm(center_ref, plate.pitch_mm, plate.pattern, coord);
             part_sil_raw.min_distance_to_boundary(pt) - pin_r
         })
         .fold(f64::INFINITY, f64::min);
@@ -481,6 +482,7 @@ pub fn build_fixture_plate_workflow(
             eff_stock_aabb_raw,
             center_ref,
             plate.pitch_mm,
+            plate.pattern,
             &pin_grid_coords,
             pin_r,
             &placed_clamps,
@@ -567,11 +569,11 @@ pub fn build_fixture_plate_workflow(
     // 6. Build 180°-flipped Setup 2 with mirrored pins/clamps and verify world-space alignment
     let setup2_pin_grid_coords: Vec<GridCoord> = pin_grid_coords
         .iter()
-        .map(|&c| mirror_grid_coord(c, config.flip_axis))
+        .map(|&c| mirror_grid_coord(plate.pattern, config.flip_axis, c))
         .collect();
     let setup2_clamp_grid_coords: Vec<GridCoord> = placed_clamps
         .iter()
-        .map(|c| mirror_grid_coord(c.grid, config.flip_axis))
+        .map(|c| mirror_grid_coord(plate.pattern, config.flip_axis, c.grid))
         .collect();
 
     let (setup2_flip_setup, max_flip_alignment_error_mm) = build_setup2_flipped(
@@ -702,16 +704,22 @@ fn resolve_and_validate_config(config: &FixturePlateWorkflowConfig) -> Result<Pl
     let (threaded_hole_dia_mm, dowel_hole_dia_mm) = config.plate_preset.default_hole_diameters_mm();
     let pattern = config
         .hole_pattern
-        .unwrap_or(FixtureGridPattern::AlternatingCheckerboard);
+        .unwrap_or_else(|| config.plate_preset.default_pattern());
 
+    let row_pitch = if pattern.is_staggered() {
+        0.5 * pitch_mm
+    } else {
+        pitch_mm
+    };
     let pin_edge_r = 0.5 * dowel_hole_dia_mm.max(config.pin_diameter_mm);
     let clamp_edge_r = 0.5 * threaded_hole_dia_mm;
     let max_pin_col = (((0.5 * width_x_mm - pin_edge_r).max(0.0) + 1e-6) / pitch_mm).floor() as i32;
-    let max_pin_row = (((0.5 * depth_y_mm - pin_edge_r).max(0.0) + 1e-6) / pitch_mm).floor() as i32;
+    let max_pin_row =
+        (((0.5 * depth_y_mm - pin_edge_r).max(0.0) + 1e-6) / row_pitch).floor() as i32;
     let max_clamp_col =
         (((0.5 * width_x_mm - clamp_edge_r).max(0.0) + 1e-6) / pitch_mm).floor() as i32;
     let max_clamp_row =
-        (((0.5 * depth_y_mm - clamp_edge_r).max(0.0) + 1e-6) / pitch_mm).floor() as i32;
+        (((0.5 * depth_y_mm - clamp_edge_r).max(0.0) + 1e-6) / row_pitch).floor() as i32;
 
     if max_pin_col < 1 && max_pin_row < 1 {
         return Err(CamError::InvalidFixture {
@@ -731,6 +739,7 @@ fn resolve_and_validate_config(config: &FixturePlateWorkflowConfig) -> Result<Pl
         thickness_mm,
         threaded_hole_dia_mm,
         dowel_hole_dia_mm,
+        pin_edge_r,
         max_pin_col,
         max_pin_row,
         max_clamp_col,

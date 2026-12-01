@@ -4478,6 +4478,7 @@ impl BddDriver for CliDriver {
 fn plate_preset_cli_arg(preset: FixturePlatePreset) -> &'static str {
     match preset {
         FixturePlatePreset::SmwMetric20mm => "smw-20mm",
+        FixturePlatePreset::SmwCarveraAir20mm => "smw-carvera-air-20mm",
         FixturePlatePreset::SmwImperialHalfInch => "smw-half-inch",
         FixturePlatePreset::SmwImperialOneInch => "smw-1in",
         FixturePlatePreset::SmwMicro10mm => "smw-10mm",

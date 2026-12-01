@@ -61,28 +61,83 @@ impl FixturePlateSlotIssue {
     }
 }
 
-/// Converts an integer grid coordinate `(col, row)` to exact Setup-WCS XY coordinates (`mm`).
+/// Converts an integer grid coordinate `(col, row)` to exact Setup-WCS XY coordinates (`mm`)
+/// under `pattern` (rectangular or `+½ pitch X & Y` staggered rows).
 #[inline]
-pub fn grid_coord_to_xy_mm(origin_xy_mm: DVec2, pitch_mm: f64, coord: GridCoord) -> DVec2 {
-    DVec2::new(
-        origin_xy_mm.x + f64::from(coord.col) * pitch_mm,
-        origin_xy_mm.y + f64::from(coord.row) * pitch_mm,
-    )
+pub fn grid_coord_to_xy_mm(
+    origin_xy_mm: DVec2,
+    pitch_mm: f64,
+    pattern: FixtureGridPattern,
+    coord: GridCoord,
+) -> DVec2 {
+    if pattern.is_staggered() {
+        let x_offset = if coord.row.rem_euclid(2) != 0 {
+            0.5
+        } else {
+            0.0
+        };
+        DVec2::new(
+            origin_xy_mm.x + (f64::from(coord.col) + x_offset) * pitch_mm,
+            origin_xy_mm.y + f64::from(coord.row) * (0.5 * pitch_mm),
+        )
+    } else {
+        DVec2::new(
+            origin_xy_mm.x + f64::from(coord.col) * pitch_mm,
+            origin_xy_mm.y + f64::from(coord.row) * pitch_mm,
+        )
+    }
 }
 
-/// Snaps an arbitrary Setup-WCS XY point (`mm`) to the nearest integer [`GridCoord`].
+/// Snaps an arbitrary Setup-WCS XY point (`mm`) to the nearest integer [`GridCoord`] under
+/// `pattern` (exact Euclidean Voronoi snapping with lexicographic tie-breaking for staggered rows).
 #[inline]
-pub fn snap_xy_to_grid(origin_xy_mm: DVec2, pitch_mm: f64, xy_mm: DVec2) -> GridCoord {
+pub fn snap_xy_to_grid(
+    origin_xy_mm: DVec2,
+    pitch_mm: f64,
+    pattern: FixtureGridPattern,
+    xy_mm: DVec2,
+) -> GridCoord {
     if !pitch_mm.is_finite() || pitch_mm <= 1e-9 || !xy_mm.is_finite() || !origin_xy_mm.is_finite()
     {
         return GridCoord::new(0, 0);
     }
-    let col = ((xy_mm.x - origin_xy_mm.x) / pitch_mm).round();
-    let row = ((xy_mm.y - origin_xy_mm.y) / pitch_mm).round();
-    GridCoord::new(
-        col.clamp(f64::from(i32::MIN + 1), f64::from(i32::MAX - 1)) as i32,
-        row.clamp(f64::from(i32::MIN + 1), f64::from(i32::MAX - 1)) as i32,
-    )
+    let rel_x = (xy_mm.x - origin_xy_mm.x) / pitch_mm;
+    let rel_y = (xy_mm.y - origin_xy_mm.y) / pitch_mm;
+    if !pattern.is_staggered() {
+        let col = rel_x.round();
+        let row = rel_y.round();
+        return GridCoord::new(
+            col.clamp(f64::from(i32::MIN + 1), f64::from(i32::MAX - 1)) as i32,
+            row.clamp(f64::from(i32::MIN + 1), f64::from(i32::MAX - 1)) as i32,
+        );
+    }
+
+    // Staggered lattice = union of two pitch×pitch orthogonal sublattices:
+    // - even rows (row = 2k):     x = ox + c * p,         y = oy + k * p
+    // - odd rows  (row = 2k + 1): x = ox + (c + 0.5) * p, y = oy + (k + 0.5) * p
+    // Comparing the nearest hole in each sublattice gives the exact Voronoi cell.
+    let col_min = f64::from(i32::MIN + 2);
+    let col_max = f64::from(i32::MAX - 2);
+    let k_min = f64::from(i32::MIN / 2 + 2);
+    let k_max = f64::from(i32::MAX / 2 - 2);
+
+    let even_col = rel_x.round().clamp(col_min, col_max) as i32;
+    let even_k = rel_y.round().clamp(k_min, k_max) as i32;
+    let even_coord = GridCoord::new(even_col, even_k * 2);
+
+    let odd_col = (rel_x - 0.5).round().clamp(col_min, col_max) as i32;
+    let odd_k = (rel_y - 0.5).round().clamp(k_min, k_max) as i32;
+    let odd_coord = GridCoord::new(odd_col, odd_k * 2 + 1);
+
+    let d2_even =
+        grid_coord_to_xy_mm(origin_xy_mm, pitch_mm, pattern, even_coord).distance_squared(xy_mm);
+    let d2_odd =
+        grid_coord_to_xy_mm(origin_xy_mm, pitch_mm, pattern, odd_coord).distance_squared(xy_mm);
+    if d2_odd < d2_even - 1e-9 || ((d2_odd - d2_even).abs() <= 1e-9 && odd_coord < even_coord) {
+        odd_coord
+    } else {
+        even_coord
+    }
 }
 
 /// Returns the deterministic [`FixtureGridHoleKind`] at `coord` under `pattern`.
@@ -96,10 +151,10 @@ pub const fn hole_kind_at(pattern: FixtureGridPattern, coord: GridCoord) -> Fixt
                 FixtureGridHoleKind::ReamedDowel
             }
         }
-        FixtureGridPattern::AllCombinedThreadedAndDowel => {
+        FixtureGridPattern::AllCombinedThreadedAndDowel | FixtureGridPattern::StaggeredCombined => {
             FixtureGridHoleKind::CombinedThreadedAndDowel
         }
-        FixtureGridPattern::RowsAlternating => {
+        FixtureGridPattern::RowsAlternating | FixtureGridPattern::StaggeredRowsAlternating => {
             if coord.row.rem_euclid(2) == 0 {
                 FixtureGridHoleKind::Threaded
             } else {
@@ -133,11 +188,14 @@ pub fn nearest_grid_coord_of_kind(
         return None;
     }
 
+    let staggered = pattern.is_staggered();
+    let row_step = if staggered { 0.5 * pitch_mm } else { pitch_mm };
     let max_col = ((bounds_half_xy.x.max(0.0) + 1e-6) / pitch_mm).floor() as i32;
-    let max_row = ((bounds_half_xy.y.max(0.0) + 1e-6) / pitch_mm).floor() as i32;
+    let min_col = if staggered { -max_col - 1 } else { -max_col };
+    let max_row = ((bounds_half_xy.y.max(0.0) + 1e-6) / row_step).floor() as i32;
 
-    let raw = snap_xy_to_grid(origin_xy_mm, pitch_mm, xy_mm);
-    let base_col = raw.col.clamp(-max_col, max_col);
+    let raw = snap_xy_to_grid(origin_xy_mm, pitch_mm, pattern, xy_mm);
+    let base_col = raw.col.clamp(min_col, max_col);
     let base_row = raw.row.clamp(-max_row, max_row);
 
     let mut best: Option<(f64, GridCoord)> = None;
@@ -145,7 +203,11 @@ pub fn nearest_grid_coord_of_kind(
         if !hole_kind_at(pattern, coord).satisfies(required_kind) {
             return;
         }
-        let pos = grid_coord_to_xy_mm(origin_xy_mm, pitch_mm, coord);
+        let local = grid_coord_to_xy_mm(DVec2::ZERO, pitch_mm, pattern, coord);
+        if local.x.abs() > bounds_half_xy.x + 1e-6 || local.y.abs() > bounds_half_xy.y + 1e-6 {
+            return;
+        }
+        let pos = origin_xy_mm + local;
         let d2 = pos.distance_squared(xy_mm);
         let is_better = match best {
             None => true,
@@ -158,9 +220,9 @@ pub fn nearest_grid_coord_of_kind(
         }
     };
 
-    // Every supported pattern has a matching hole within Manhattan distance <= 1 of any cell,
+    // Every supported pattern has a matching hole within 1-2 grid steps of any cell,
     // so searching a 5x5 neighborhood around the clamped snapped cell finds the global optimum.
-    let col_lo = (base_col - 2).max(-max_col);
+    let col_lo = (base_col - 2).max(min_col);
     let col_hi = (base_col + 2).min(max_col);
     let row_lo = (base_row - 2).max(-max_row);
     let row_hi = (base_row + 2).min(max_row);
@@ -197,10 +259,13 @@ pub fn enumerate_plate_grid_holes(
 
     let half_x = 0.5 * plate_width_x_mm;
     let half_y = 0.5 * plate_depth_y_mm;
+    let staggered = pattern.is_staggered();
+    let row_step = if staggered { 0.5 * pitch_mm } else { pitch_mm };
     let max_col = ((half_x + 1e-6) / pitch_mm).floor() as i32;
-    let max_row = ((half_y + 1e-6) / pitch_mm).floor() as i32;
+    let min_col = if staggered { -max_col - 1 } else { -max_col };
+    let max_row = ((half_y + 1e-6) / row_step).floor() as i32;
 
-    let est_cols = (2 * i64::from(max_col) + 1).max(0) as usize;
+    let est_cols = (i64::from(max_col) - i64::from(min_col) + 1).max(0) as usize;
     let est_rows = (2 * i64::from(max_row) + 1).max(0) as usize;
     let est_cap = est_cols
         .saturating_mul(est_rows)
@@ -219,13 +284,12 @@ pub fn enumerate_plate_grid_holes(
     };
 
     for row in -max_row..=max_row {
-        let local_y = f64::from(row) * pitch_mm;
-        for col in -max_col..=max_col {
+        for col in min_col..=max_col {
             if holes.len() >= MAX_ENUMERATED_PLATE_HOLES {
                 return holes;
             }
-            let local_x = f64::from(col) * pitch_mm;
             let coord = GridCoord::new(col, row);
+            let local = grid_coord_to_xy_mm(DVec2::ZERO, pitch_mm, pattern, coord);
             let kind = hole_kind_at(pattern, coord);
             let dia = match kind {
                 FixtureGridHoleKind::Threaded => t_dia,
@@ -233,10 +297,10 @@ pub fn enumerate_plate_grid_holes(
                 FixtureGridHoleKind::CombinedThreadedAndDowel => t_dia.max(d_dia),
             };
             let radius = 0.5 * dia;
-            if local_x.abs() + radius <= half_x + 1e-6 && local_y.abs() + radius <= half_y + 1e-6 {
+            if local.x.abs() + radius <= half_x + 1e-6 && local.y.abs() + radius <= half_y + 1e-6 {
                 holes.push(FixturePlateGridHole {
                     coord,
-                    xy_wcs: DVec2::new(origin_xy_mm.x + local_x, origin_xy_mm.y + local_y),
+                    xy_wcs: origin_xy_mm + local,
                     kind,
                     diameter_mm: dia,
                 });
@@ -297,8 +361,9 @@ pub fn validate_fixture_plate_slots(
         }
 
         if valid_plate {
-            let lx = (f64::from(pin.grid.col) * pitch_mm).abs();
-            let ly = (f64::from(pin.grid.row) * pitch_mm).abs();
+            let local = grid_coord_to_xy_mm(DVec2::ZERO, pitch_mm, pattern, pin.grid);
+            let lx = local.x.abs();
+            let ly = local.y.abs();
             let hole_r = 0.5 * dowel_hole_dia_mm.max(pin.diameter.value_mm).max(0.0);
             if lx + hole_r > half_x + 1e-6 || ly + hole_r > half_y + 1e-6 {
                 issues.push(FixturePlateSlotIssue {
@@ -349,8 +414,9 @@ pub fn validate_fixture_plate_slots(
         }
 
         if valid_plate {
-            let lx = (f64::from(clamp.bolt_grid.col) * pitch_mm).abs();
-            let ly = (f64::from(clamp.bolt_grid.row) * pitch_mm).abs();
+            let local = grid_coord_to_xy_mm(DVec2::ZERO, pitch_mm, pattern, clamp.bolt_grid);
+            let lx = local.x.abs();
+            let ly = local.y.abs();
             let hole_r = 0.5 * threaded_hole_dia_mm.max(0.0);
             if lx + hole_r > half_x + 1e-6 || ly + hole_r > half_y + 1e-6 {
                 issues.push(FixturePlateSlotIssue {

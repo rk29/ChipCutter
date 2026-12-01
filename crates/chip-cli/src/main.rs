@@ -1108,6 +1108,17 @@ mod tests {
                     vec![
                         "chipcutter",
                         "workholding",
+                        "add-plate",
+                        "job.chip.toml",
+                        "--preset",
+                        "smw-carvera-air-20mm",
+                        "--pattern",
+                        "staggered-combined",
+                        "--json",
+                    ],
+                    vec![
+                        "chipcutter",
+                        "workholding",
                         "add-pin",
                         "job.chip.toml",
                         "--fixture",

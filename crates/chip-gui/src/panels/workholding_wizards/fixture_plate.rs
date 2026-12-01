@@ -226,6 +226,7 @@ impl FixturePlateWizardModalState {
                                 let defaults = FixturePlateWorkflowConfig::for_preset(
                                     self.config.plate_preset,
                                 );
+                                self.config.hole_pattern = defaults.hole_pattern;
                                 self.config.pin_diameter_mm = defaults.pin_diameter_mm;
                                 self.config.pin_protrusion_mm = defaults.pin_protrusion_mm;
                                 self.config.pin_bore_depth_mm = defaults.pin_bore_depth_mm;
@@ -243,12 +244,14 @@ impl FixturePlateWizardModalState {
                     grid_row(
                         ui,
                         "Hole Pattern",
-                        Some("Alternating checkerboard, all combined, or alternating rows"),
+                        Some(
+                            "Rectangular (checkerboard, combined, rows) or staggered (+½ pitch X & Y) hole pattern",
+                        ),
                         |ui| {
                             let mut pat = self
                                 .config
                                 .hole_pattern
-                                .unwrap_or(FixtureGridPattern::AlternatingCheckerboard);
+                                .unwrap_or_else(|| self.config.plate_preset.default_pattern());
                             let prev = pat;
                             egui::ComboBox::from_id_salt("fpw_pattern_cb")
                                 .width(INPUT_COL_WIDTH + 90.0)

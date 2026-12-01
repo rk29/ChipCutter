@@ -33,7 +33,7 @@ use super::{
 pub struct AddPlateArgs {
     /// Path to `.chip.toml` project file.
     pub project: PathBuf,
-    /// Catalog preset (`smw-20mm`, `smw-half-inch`, `smw-1in`, `smw-10mm`, `custom`).
+    /// Catalog preset (`smw-20mm`, `smw-carvera-air-20mm`, `smw-half-inch`, `smw-1in`, `smw-10mm`, `custom`).
     #[arg(long, default_value = "smw-20mm")]
     pub preset: String,
     /// Optional grid pitch override (`mm`).
@@ -45,7 +45,7 @@ pub struct AddPlateArgs {
     /// Optional slab thickness override (`mm`).
     #[arg(long)]
     pub thickness: Option<f64>,
-    /// Optional grid hole pattern (`checkerboard`, `combined`, `rows`).
+    /// Optional grid hole pattern (`checkerboard`, `combined`, `rows`, `staggered-combined`, `staggered-rows`).
     #[arg(long)]
     pub pattern: Option<String>,
     /// Optional plate grid `(0, 0)` origin offset `X,Y` in Setup WCS (`mm`).
@@ -150,7 +150,7 @@ pub struct AddPlateClampArgs {
 pub struct PlateFlipWizardArgs {
     /// Path to `.chip.toml` project file.
     pub project: PathBuf,
-    /// Catalog preset (`smw-20mm`, `smw-half-inch`, `smw-1in`, `smw-10mm`, `custom`).
+    /// Catalog preset (`smw-20mm`, `smw-carvera-air-20mm`, `smw-half-inch`, `smw-1in`, `smw-10mm`, `custom`).
     #[arg(long, default_value = "smw-20mm")]
     pub preset: String,
     /// Optional grid pitch override (`mm`).
@@ -162,7 +162,7 @@ pub struct PlateFlipWizardArgs {
     /// Optional slab thickness override (`mm`).
     #[arg(long)]
     pub thickness: Option<f64>,
-    /// Optional grid hole pattern (`checkerboard`, `combined`, `rows`).
+    /// Optional grid hole pattern (`checkerboard`, `combined`, `rows`, `staggered-combined`, `staggered-rows`).
     #[arg(long)]
     pub pattern: Option<String>,
     /// Flip axis (`x` = front-to-back, `y` = left-to-right).
@@ -217,6 +217,9 @@ pub(crate) fn parse_plate_preset(raw: &str) -> Result<FixturePlatePreset, String
         "smw-20mm" | "smw-metric-20mm" | "20mm" | "metric-20mm" => {
             Ok(FixturePlatePreset::SmwMetric20mm)
         }
+        "smw-carvera-air-20mm" | "smw-carvera-air" | "carvera-air" | "carvera-air-20mm" => {
+            Ok(FixturePlatePreset::SmwCarveraAir20mm)
+        }
         "smw-half-inch" | "smw-imperial-half-inch" | "half-inch" | "0.5in" | "smw-0.5in" => {
             Ok(FixturePlatePreset::SmwImperialHalfInch)
         }
@@ -228,7 +231,7 @@ pub(crate) fn parse_plate_preset(raw: &str) -> Result<FixturePlatePreset, String
         }
         "custom" => Ok(FixturePlatePreset::Custom),
         other => Err(format!(
-            "invalid --preset '{other}'; expected 'smw-20mm', 'smw-half-inch', 'smw-1in', 'smw-10mm', or 'custom'"
+            "invalid --preset '{other}'; expected 'smw-20mm', 'smw-carvera-air-20mm', 'smw-half-inch', 'smw-1in', 'smw-10mm', or 'custom'"
         )),
     }
 }
@@ -242,8 +245,14 @@ pub(crate) fn parse_grid_pattern(raw: &str) -> Result<FixtureGridPattern, String
             Ok(FixtureGridPattern::AllCombinedThreadedAndDowel)
         }
         "rows" | "rows-alternating" | "alternating-rows" => Ok(FixtureGridPattern::RowsAlternating),
+        "staggered-combined" | "staggered" | "carvera-staggered" => {
+            Ok(FixtureGridPattern::StaggeredCombined)
+        }
+        "staggered-rows" | "staggered-rows-alternating" | "staggered-alternating-rows" => {
+            Ok(FixtureGridPattern::StaggeredRowsAlternating)
+        }
         other => Err(format!(
-            "invalid --pattern '{other}'; expected 'checkerboard', 'combined', or 'rows'"
+            "invalid --pattern '{other}'; expected 'checkerboard', 'combined', 'rows', 'staggered-combined', or 'staggered-rows'"
         )),
     }
 }

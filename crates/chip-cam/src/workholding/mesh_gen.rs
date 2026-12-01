@@ -714,7 +714,7 @@ fn build_fixture_plate_geometry(
         let dia = validate_positive(fixture_name, "pin.diameter", pin.diameter.value_mm)?;
         let protrusion =
             validate_positive(fixture_name, "pin.protrusion", pin.protrusion.value_mm)?;
-        let pin_xy = grid_coord_to_xy_mm(p.origin_xy, p.grid_pitch, pin.grid);
+        let pin_xy = grid_coord_to_xy_mm(p.origin_xy, p.grid_pitch, p.hole_pattern, pin.grid);
         let radius = 0.5 * dia;
         mb.push_cylinder_z(pin_xy, p.z_top, p.z_top + protrusion, radius, 24, 2);
         raised_fp_sets.push(RegionSet2D::from_circle(pin_xy, radius));
@@ -762,7 +762,8 @@ fn build_fixture_plate_geometry(
             clamp.bolt_head_height.value_mm,
         )?;
 
-        let bolt_xy = grid_coord_to_xy_mm(p.origin_xy, p.grid_pitch, clamp.bolt_grid);
+        let bolt_xy =
+            grid_coord_to_xy_mm(p.origin_xy, p.grid_pitch, p.hole_pattern, clamp.bolt_grid);
         let (sin_y, cos_y) = yaw_rad.sin_cos();
         let u_dir = DVec2::new(cos_y, sin_y);
 

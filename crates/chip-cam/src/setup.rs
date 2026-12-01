@@ -427,6 +427,7 @@ fn resolve_fixture_datum_pin_in_rot_frame(
 
     let FixtureKind::FixturePlate {
         z_top_ref,
+        hole_pattern,
         grid_pitch,
         origin_xy_wcs,
         z_offset,
@@ -483,7 +484,7 @@ fn resolve_fixture_datum_pin_in_rot_frame(
 
     let stock_rot_c = stock_rot_aabb.center();
     let plate_origin_rot = DVec2::new(stock_rot_c.x + ox, stock_rot_c.y + oy);
-    let pin_xy_rot = grid_coord_to_xy_mm(plate_origin_rot, pitch, pin.grid);
+    let pin_xy_rot = grid_coord_to_xy_mm(plate_origin_rot, pitch, *hole_pattern, pin.grid);
     let plate_top_rot = z_top_ref.resolve_z_wcs(stock_rot_aabb) + z_off;
     let z_rot = match z_datum {
         PinWcsZDatum::StockTop => stock_rot_aabb.max.z,
@@ -543,6 +544,7 @@ fn compute_probed_pin_datum_summary(
     eval_fix.reevaluate(setup_eval);
 
     let FixtureKind::FixturePlate {
+        hole_pattern,
         grid_pitch,
         origin_xy_wcs,
         pins,
@@ -561,7 +563,7 @@ fn compute_probed_pin_datum_summary(
 
     let primary = pins.iter().find(|p| p.id == pin_id)?;
     let plate_origin_xy_wcs = DVec2::new(ox, oy) + fixture_plate_wcs_shift_xy_mm;
-    let pin_xy_wcs = grid_coord_to_xy_mm(plate_origin_xy_wcs, pitch, primary.grid);
+    let pin_xy_wcs = grid_coord_to_xy_mm(plate_origin_xy_wcs, pitch, *hole_pattern, primary.grid);
 
     let model_ctr = model_aabb_wcs.center();
     let stock_ctr = stock_aabb_wcs.center();
@@ -570,7 +572,8 @@ fn compute_probed_pin_datum_summary(
         .iter()
         .filter(|p| p.id != primary.id)
         .map(|other| {
-            let other_xy = grid_coord_to_xy_mm(plate_origin_xy_wcs, pitch, other.grid);
+            let other_xy =
+                grid_coord_to_xy_mm(plate_origin_xy_wcs, pitch, *hole_pattern, other.grid);
             let delta = other_xy - pin_xy_wcs;
             ProbedSecondaryPinSummary {
                 pin_id: other.id.clone(),

@@ -380,7 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn fixture_plate_grid_math_and_snapping_across_all_five_presets() {
+    fn fixture_plate_grid_math_and_snapping_across_all_six_presets() {
         for preset in FixturePlatePreset::ALL {
             let body = FixtureBody::default_fixture_plate(
                 format!("plate_{preset:?}"),
@@ -401,6 +401,7 @@ mod tests {
             };
             let pitch = grid_pitch.value_mm;
             assert!(approx_eq(pitch, preset.default_pitch_mm(), 1e-9));
+            assert_eq!(*hole_pattern, preset.default_pattern());
             assert_eq!(body.kind.short_badge(), "Plate");
             assert!(approx_eq(body.allowed_overcut.value_mm, 0.0, 1e-9));
 
@@ -411,20 +412,35 @@ mod tests {
                 GridCoord::new(-2, 3),
                 GridCoord::new(3, -1),
             ] {
-                let xy = grid_coord_to_xy_mm(origin, pitch, coord);
-                assert!(approx_eq(
-                    xy.x,
-                    origin.x + f64::from(coord.col) * pitch,
-                    1e-9
-                ));
-                assert!(approx_eq(
-                    xy.y,
-                    origin.y + f64::from(coord.row) * pitch,
-                    1e-9
-                ));
-                // Snapping near the grid point (within 40% pitch) rounds back to the exact slot
-                let perturbed = xy + DVec2::new(0.35 * pitch, -0.30 * pitch);
-                assert_eq!(snap_xy_to_grid(origin, pitch, perturbed), coord);
+                let xy = grid_coord_to_xy_mm(origin, pitch, *hole_pattern, coord);
+                let expected_x = if hole_pattern.is_staggered() {
+                    let x_off = if coord.row.rem_euclid(2) != 0 {
+                        0.5
+                    } else {
+                        0.0
+                    };
+                    origin.x + (f64::from(coord.col) + x_off) * pitch
+                } else {
+                    origin.x + f64::from(coord.col) * pitch
+                };
+                let expected_y = if hole_pattern.is_staggered() {
+                    origin.y + f64::from(coord.row) * (0.5 * pitch)
+                } else {
+                    origin.y + f64::from(coord.row) * pitch
+                };
+                assert!(approx_eq(xy.x, expected_x, 1e-9));
+                assert!(approx_eq(xy.y, expected_y, 1e-9));
+                // Snapping near the grid point rounds back to the exact slot
+                let perturb = if hole_pattern.is_staggered() {
+                    DVec2::new(0.20 * pitch, -0.15 * pitch)
+                } else {
+                    DVec2::new(0.35 * pitch, -0.30 * pitch)
+                };
+                let perturbed = xy + perturb;
+                assert_eq!(
+                    snap_xy_to_grid(origin, pitch, *hole_pattern, perturbed),
+                    coord
+                );
             }
 
             let holes = enumerate_plate_grid_holes(
@@ -437,18 +453,10 @@ mod tests {
                 dowel_hole_dia.value_mm,
             );
             assert!(!holes.is_empty());
-            assert!(
-                holes
-                    .iter()
-                    .any(|h| h.kind == FixtureGridHoleKind::Threaded)
-            );
-            assert!(
-                holes
-                    .iter()
-                    .any(|h| h.kind == FixtureGridHoleKind::ReamedDowel)
-            );
+            assert!(holes.iter().any(|h| h.kind.accepts_clamp_bolt()));
+            assert!(holes.iter().any(|h| h.kind.accepts_dowel_pin()));
 
-            // Nearest dowel near origin `(0, 0)` (which is Threaded in AlternatingCheckerboard)
+            // Nearest dowel near origin `(0, 0)`
             let bounds_half = DVec2::new(
                 0.5 * plate_width_x.value_mm - 0.5 * dowel_hole_dia.value_mm,
                 0.5 * plate_depth_y.value_mm - 0.5 * dowel_hole_dia.value_mm,
@@ -462,7 +470,12 @@ mod tests {
                 bounds_half,
             )
             .unwrap();
-            assert_eq!(near_dowel, GridCoord::new(1, 0));
+            let expected_dowel = if *hole_pattern == FixtureGridPattern::StaggeredCombined {
+                GridCoord::new(0, 0)
+            } else {
+                GridCoord::new(1, 0)
+            };
+            assert_eq!(near_dowel, expected_dowel);
             assert!(hole_kind_at(*hole_pattern, near_dowel).accepts_dowel_pin());
 
             let near_thread = nearest_grid_coord_of_kind(
@@ -478,7 +491,7 @@ mod tests {
             assert!(hole_kind_at(*hole_pattern, near_thread).accepts_clamp_bolt());
         }
 
-        // Verify AlternatingCheckerboard, AllCombinedThreadedAndDowel, and RowsAlternating parity
+        // Verify parity across all five patterns
         assert_eq!(
             hole_kind_at(
                 FixtureGridPattern::AlternatingCheckerboard,
@@ -506,6 +519,24 @@ mod tests {
         );
         assert_eq!(
             hole_kind_at(FixtureGridPattern::RowsAlternating, GridCoord::new(5, -1)),
+            FixtureGridHoleKind::ReamedDowel
+        );
+        assert_eq!(
+            hole_kind_at(FixtureGridPattern::StaggeredCombined, GridCoord::new(0, 1)),
+            FixtureGridHoleKind::CombinedThreadedAndDowel
+        );
+        assert_eq!(
+            hole_kind_at(
+                FixtureGridPattern::StaggeredRowsAlternating,
+                GridCoord::new(5, 0)
+            ),
+            FixtureGridHoleKind::Threaded
+        );
+        assert_eq!(
+            hole_kind_at(
+                FixtureGridPattern::StaggeredRowsAlternating,
+                GridCoord::new(5, -1)
+            ),
             FixtureGridHoleKind::ReamedDowel
         );
     }
@@ -1213,5 +1244,252 @@ mod tests {
             setup.resolve_immutable(&CadDocument::empty(), DisplayUnit::Millimeter),
             Err(CamError::InvalidFixtureDatumPin { .. })
         ));
+    }
+
+    #[test]
+    fn staggered_row_carvera_air_grid_voronoi_snapping_validation_and_odd_row_wcs() {
+        let origin = DVec2::ZERO;
+        let pitch = 20.0;
+        let pat = FixtureGridPattern::StaggeredCombined;
+
+        // 1. Exact staggered coordinates:
+        //    Row 0: (0, 0), (20, 0)
+        //    Row 1: (10, 10), (30, 10)
+        //    Row 2: (0, 20), (20, 20)
+        //    Row -1: (-10, -10) at (-1, -1) and (+10, -10) at (0, -1)
+        let expected_coords = [
+            (GridCoord::new(0, 0), DVec2::new(0.0, 0.0)),
+            (GridCoord::new(1, 0), DVec2::new(20.0, 0.0)),
+            (GridCoord::new(0, 1), DVec2::new(10.0, 10.0)),
+            (GridCoord::new(1, 1), DVec2::new(30.0, 10.0)),
+            (GridCoord::new(0, 2), DVec2::new(0.0, 20.0)),
+            (GridCoord::new(1, 2), DVec2::new(20.0, 20.0)),
+            (GridCoord::new(-1, 1), DVec2::new(-10.0, 10.0)),
+            (GridCoord::new(-1, -1), DVec2::new(-10.0, -10.0)),
+            (GridCoord::new(0, -1), DVec2::new(10.0, -10.0)),
+        ];
+        for (coord, expected_xy) in expected_coords {
+            let xy = grid_coord_to_xy_mm(origin, pitch, pat, coord);
+            assert!(
+                approx_eq(xy.x, expected_xy.x, 1e-9) && approx_eq(xy.y, expected_xy.y, 1e-9),
+                "coord {coord:?}: expected {expected_xy:?}, got {xy:?}"
+            );
+            assert_eq!(snap_xy_to_grid(origin, pitch, pat, expected_xy), coord);
+        }
+
+        // 2. Exact Voronoi snapping between even (0, 0) = (0, 0) and odd (0, 1) = (10, 10):
+        //    Midpoint is (5, 5); points closer to (10, 10) snap to (0, 1), closer to (0, 0) snap to (0, 0).
+        assert_eq!(
+            snap_xy_to_grid(origin, pitch, pat, DVec2::new(4.0, 4.0)),
+            GridCoord::new(0, 0)
+        );
+        assert_eq!(
+            snap_xy_to_grid(origin, pitch, pat, DVec2::new(6.0, 6.0)),
+            GridCoord::new(0, 1)
+        );
+        assert_eq!(
+            snap_xy_to_grid(origin, pitch, pat, DVec2::new(10.0, 6.0)),
+            GridCoord::new(0, 1)
+        );
+        assert_eq!(
+            snap_xy_to_grid(origin, pitch, pat, DVec2::new(-9.0, 9.0)),
+            GridCoord::new(-1, 1)
+        );
+        // Exact Voronoi tie at (5, 5): distance to (0, 0) == distance to (0, 1), lexicographic picks (0, 0)
+        assert_eq!(
+            snap_xy_to_grid(origin, pitch, pat, DVec2::new(5.0, 5.0)),
+            GridCoord::new(0, 0)
+        );
+
+        // 3. SMW Carvera Air 20mm preset dimensions (306 x 222 x 17.8 mm), hole enumeration & slot validation
+        let mut plate = FixtureBody::default_fixture_plate(
+            "plate_carvera",
+            FixturePlatePreset::SmwCarveraAir20mm.short_name(),
+            FixturePlatePreset::SmwCarveraAir20mm,
+        );
+        let FixtureKind::FixturePlate {
+            preset,
+            hole_pattern,
+            grid_pitch,
+            plate_width_x,
+            plate_depth_y,
+            plate_thickness,
+            threaded_hole_dia,
+            dowel_hole_dia,
+            pins,
+            ..
+        } = &mut plate.kind
+        else {
+            panic!("expected FixturePlate");
+        };
+        assert_eq!(*preset, FixturePlatePreset::SmwCarveraAir20mm);
+        assert_eq!(*hole_pattern, FixtureGridPattern::StaggeredCombined);
+        assert!(approx_eq(grid_pitch.value_mm, 20.0, 1e-9));
+        assert!(approx_eq(plate_width_x.value_mm, 306.0, 1e-9));
+        assert!(approx_eq(plate_depth_y.value_mm, 222.0, 1e-9));
+        assert!(approx_eq(plate_thickness.value_mm, 17.8, 1e-9));
+
+        let holes = enumerate_plate_grid_holes(
+            DVec2::ZERO,
+            grid_pitch.value_mm,
+            *hole_pattern,
+            plate_width_x.value_mm,
+            plate_depth_y.value_mm,
+            threaded_hole_dia.value_mm,
+            dowel_hole_dia.value_mm,
+        );
+        // Even rows: 11 rows (-10..=10 step 2) x 15 cols (-7..=7) = 165
+        // Odd rows:  10 rows (-9..=9 step 2)  x 16 cols (-8..=7) = 160 -> total 325 holes
+        assert_eq!(holes.len(), 325);
+        assert!(
+            holes
+                .iter()
+                .all(|h| h.kind == FixtureGridHoleKind::CombinedThreadedAndDowel)
+        );
+        // Verify symmetric edge holes on odd row 1: (-8, 1) -> (-150, 10) and (7, 1) -> (+150, 10)
+        assert!(holes.iter().any(|h| {
+            h.coord == GridCoord::new(-8, 1)
+                && approx_eq(h.xy_wcs.x, -150.0, 1e-9)
+                && approx_eq(h.xy_wcs.y, 10.0, 1e-9)
+        }));
+        assert!(holes.iter().any(|h| {
+            h.coord == GridCoord::new(7, 1)
+                && approx_eq(h.xy_wcs.x, 150.0, 1e-9)
+                && approx_eq(h.xy_wcs.y, 10.0, 1e-9)
+        }));
+
+        // Slot validation on StaggeredCombined: both even and odd rows accept pins & clamps cleanly
+        let combined_pins = vec![
+            FixturePlatePin::new("p_odd", "Odd Row Pin", GridCoord::new(0, 1), 6.0, 8.0, true),
+            FixturePlatePin::new(
+                "p_edge",
+                "Neg Edge Odd Pin",
+                GridCoord::new(-8, 1),
+                6.0,
+                8.0,
+                false,
+            ),
+        ];
+        let combined_clamps = vec![FixturePlateClamp::default_at(
+            "c_even",
+            "Even Clamp",
+            GridCoord::new(2, 0),
+            180.0,
+            6.0,
+        )];
+        assert!(
+            validate_fixture_plate_slots(
+                20.0,
+                FixtureGridPattern::StaggeredCombined,
+                306.0,
+                222.0,
+                6.0,
+                6.0,
+                &combined_pins,
+                &combined_clamps,
+            )
+            .is_empty()
+        );
+
+        // Slot validation on StaggeredRowsAlternating: even row = Threaded, odd row = ReamedDowel
+        let bad_alt_pins = vec![FixturePlatePin::new(
+            "p_even_bad",
+            "Pin On Even Row",
+            GridCoord::new(0, 0),
+            6.0,
+            8.0,
+            true,
+        )];
+        let bad_alt_clamps = vec![FixturePlateClamp::default_at(
+            "c_odd_bad",
+            "Clamp On Odd Row",
+            GridCoord::new(0, 1),
+            180.0,
+            6.0,
+        )];
+        let alt_issues = validate_fixture_plate_slots(
+            20.0,
+            FixtureGridPattern::StaggeredRowsAlternating,
+            306.0,
+            222.0,
+            6.0,
+            6.0,
+            &bad_alt_pins,
+            &bad_alt_clamps,
+        );
+        assert!(alt_issues.iter().any(|i| {
+            i.hardware_id == "p_even_bad" && i.kind == FixturePlateSlotIssueKind::PinOnNonReamedHole
+        }));
+        assert!(alt_issues.iter().any(|i| {
+            i.hardware_id == "c_odd_bad"
+                && i.kind == FixturePlateSlotIssueKind::ClampOnNonThreadedHole
+        }));
+
+        // 4. Probed-pin WCS anchored on an odd staggered row (0, 1) = (10, 10) mm shifts to (0, 0)!
+        pins.push(FixturePlatePin::new(
+            "pin_odd_datum",
+            "Odd Row Datum Pin",
+            GridCoord::new(0, 1), // (+10, +10) relative to plate origin
+            6.0,
+            10.0,
+            true,
+        ));
+        pins.push(FixturePlatePin::new(
+            "pin_even_ref",
+            "Even Row Pin",
+            GridCoord::new(1, 0), // (+20, 0) relative to plate origin -> (+10, -10) from primary
+            6.0,
+            10.0,
+            false,
+        ));
+
+        let mut setup = Setup::new("s_staggered", "Carvera Air Setup", WorkOffsetSlot::G54);
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(100.0),
+            depth_y: ParamLength::from_mm(80.0),
+            height_z: ParamLength::from_mm(20.0),
+            xy_align: FixedBoxXyAlign::CenterXy,
+            z_align: FixedBoxZAlign::CenterZ,
+        };
+        setup.fixtures = vec![plate];
+        setup.wcs.origin = WcsOriginMode::FixtureDatumPin {
+            fixture_id: "plate_carvera".to_string(),
+            pin_id: "pin_odd_datum".to_string(),
+            z_datum: crate::PinWcsZDatum::PlateTop,
+        };
+
+        let resolved = setup
+            .resolve_immutable(&CadDocument::empty(), DisplayUnit::Millimeter)
+            .unwrap();
+        let datum = resolved
+            .probed_pin_datum
+            .as_ref()
+            .expect("probed pin datum populated for staggered plate");
+        assert!(datum.wcs_anchored_to_pin);
+        assert!(approx_eq(datum.pin_xy_wcs_mm[0], 0.0, 1e-9));
+        assert!(approx_eq(datum.pin_xy_wcs_mm[1], 0.0, 1e-9));
+        // Stock center was (0, 0), pin was at (+10, +10), so stock center is now (-10, -10) in WCS
+        assert!(approx_eq(datum.stock_center_from_pin_xy_mm[0], -10.0, 1e-9));
+        assert!(approx_eq(datum.stock_center_from_pin_xy_mm[1], -10.0, 1e-9));
+        // Secondary pin at (1, 0) = (+20, 0) sits at (+10, -10) from primary pin (0, 1) = (+10, +10)
+        assert_eq!(datum.secondary_pins.len(), 1);
+        assert!(approx_eq(
+            datum.secondary_pins[0].delta_from_primary_xy_mm[0],
+            10.0,
+            1e-9
+        ));
+        assert!(approx_eq(
+            datum.secondary_pins[0].delta_from_primary_xy_mm[1],
+            -10.0,
+            1e-9
+        ));
+        // 3D resolved pin solid sits right at (0, 0) with top at Z = +10.0 (PlateTop = 0, protrusion = 10)
+        let solids =
+            resolve_setup_fixtures_parametric(&setup, &resolved, DisplayUnit::Millimeter).unwrap();
+        let hit = solids[0]
+            .mesh_wcs
+            .raycast(DVec3::new(0.0, 0.0, 20.0), DVec3::NEG_Z, f64::INFINITY)
+            .expect("raycast hits odd-row datum pin shifted to WCS origin (0, 0)");
+        assert!(approx_eq(hit.point.z, 10.0, 1e-6));
     }
 }

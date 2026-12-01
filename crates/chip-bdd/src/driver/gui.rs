@@ -1551,33 +1551,36 @@ fn compute_setup_pair_pin_alignment_error_mm(
         .resolve_with_sketches(cad_doc, &project.sketches, project.display_units)
         .map_err(|e| StepError::Execution(format!("resolve setup2 for alignment check: {e}")))?;
 
-    let plate_pins_world =
-        |setup: &chip_cam::Setup, resolved: &ResolvedSetup| -> Vec<chip_math::DVec3> {
-            let mut pts = Vec::new();
-            for f in &setup.fixtures {
-                if let FixtureKind::FixturePlate {
-                    grid_pitch,
-                    origin_xy_wcs,
-                    pins,
-                    ..
-                } = &f.kind
-                {
-                    let origin = DVec2::new(
-                        origin_xy_wcs[0].value_mm + resolved.fixture_plate_wcs_shift_xy_mm.x,
-                        origin_xy_wcs[1].value_mm + resolved.fixture_plate_wcs_shift_xy_mm.y,
+    let plate_pins_world = |setup: &chip_cam::Setup,
+                            resolved: &ResolvedSetup|
+     -> Vec<chip_math::DVec3> {
+        let mut pts = Vec::new();
+        for f in &setup.fixtures {
+            if let FixtureKind::FixturePlate {
+                hole_pattern,
+                grid_pitch,
+                origin_xy_wcs,
+                pins,
+                ..
+            } = &f.kind
+            {
+                let origin = DVec2::new(
+                    origin_xy_wcs[0].value_mm + resolved.fixture_plate_wcs_shift_xy_mm.x,
+                    origin_xy_wcs[1].value_mm + resolved.fixture_plate_wcs_shift_xy_mm.y,
+                );
+                for pin in pins {
+                    let xy =
+                        grid_coord_to_xy_mm(origin, grid_pitch.value_mm, *hole_pattern, pin.grid);
+                    pts.push(
+                        resolved
+                            .frame
+                            .local_to_world_point(chip_math::DVec3::new(xy.x, xy.y, 0.0)),
                     );
-                    for pin in pins {
-                        let xy = grid_coord_to_xy_mm(origin, grid_pitch.value_mm, pin.grid);
-                        pts.push(
-                            resolved
-                                .frame
-                                .local_to_world_point(chip_math::DVec3::new(xy.x, xy.y, 0.0)),
-                        );
-                    }
                 }
             }
-            pts
-        };
+        }
+        pts
+    };
 
     let w1 = plate_pins_world(s1, &r1);
     let w2 = plate_pins_world(s2, &r2);

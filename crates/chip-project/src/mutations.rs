@@ -48,6 +48,9 @@ impl QuickFixturePreset {
             Self::BoxKeepOut => "Box Keep-Out",
             Self::CylinderKeepOut => "Cylinder Keep-Out",
             Self::FixturePlate(FixturePlatePreset::SmwMetric20mm) => "Fixture Plate (SMW 20 mm)",
+            Self::FixturePlate(FixturePlatePreset::SmwCarveraAir20mm) => {
+                "Fixture Plate (SMW Carvera Air 20 mm)"
+            }
             Self::FixturePlate(FixturePlatePreset::SmwImperialHalfInch) => {
                 "Fixture Plate (SMW 1/2\")"
             }
@@ -713,12 +716,13 @@ fn snap_plate_coord_if_needed(
         (0.5 * plate_size_xy.x - r).max(0.0),
         (0.5 * plate_size_xy.y - r).max(0.0),
     );
-    let in_bounds = (f64::from(coord.col) * pitch_mm).abs() <= bounds_half.x + 1e-6
-        && (f64::from(coord.row) * pitch_mm).abs() <= bounds_half.y + 1e-6;
+    let local_xy = grid_coord_to_xy_mm(DVec2::ZERO, pitch_mm, pattern, coord);
+    let in_bounds =
+        local_xy.x.abs() <= bounds_half.x + 1e-6 && local_xy.y.abs() <= bounds_half.y + 1e-6;
     if in_bounds && hole_kind_at(pattern, coord).satisfies(required) {
         return coord;
     }
-    let xy = grid_coord_to_xy_mm(origin_xy, pitch_mm, coord);
+    let xy = origin_xy + local_xy;
     nearest_grid_coord_of_kind(origin_xy, pitch_mm, pattern, xy, required, bounds_half)
         .unwrap_or(coord)
 }
