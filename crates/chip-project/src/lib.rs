@@ -39,10 +39,11 @@ pub use history::UndoHistory;
 pub use mutations::{
     QuickFixturePreset, add_fixture_plate_in_setup, add_fixture_preset_in_setup, add_plate_clamp,
     add_plate_dowel_pin, add_setup_in_project, add_sketch_entity_preset_in_project,
-    apply_flip_jig_plan, apply_soft_jaw_plan, create_adaptive_2d_operation_in_setup,
-    create_and_link_shared_avoid, create_default_operation_in_setup, delete_operation_in_setup,
-    detach_shared_avoid_to_local, duplicate_fixture_in_setup, duplicate_operation_in_setup,
-    duplicate_setup_in_project, duplicate_sketch_entity_in_sketch, duplicate_sketch_in_project,
+    apply_fixture_plate_workflow_plan, apply_flip_jig_plan, apply_soft_jaw_plan,
+    create_adaptive_2d_operation_in_setup, create_and_link_shared_avoid,
+    create_default_operation_in_setup, delete_operation_in_setup, detach_shared_avoid_to_local,
+    duplicate_fixture_in_setup, duplicate_operation_in_setup, duplicate_setup_in_project,
+    duplicate_sketch_entity_in_sketch, duplicate_sketch_in_project,
     invalidate_changed_rest_dependents, mark_ops_dirty_with_rest,
     mark_shared_avoid_dependents_dirty, mark_sketch_dependent_ops_dirty,
     move_avoid_region_to_slot_in_project, move_fixture_to_slot_in_project, move_operation_to_slot,
@@ -68,7 +69,9 @@ pub use validation::{
     validate_project, validate_project_with_machine, validate_setup_machine_limits,
 };
 pub use wizards::{
-    FlipAxis, FlipJigConfig, FlipJigPinCount, FlipJigPlan, STANDARD_PIN_DIAMETERS_MM,
-    SoftJawBoltPattern, SoftJawConfig, SoftJawOutputMode, SoftJawPlan, build_soft_jaw_plan,
-    build_two_sided_flip_jig, extract_part_silhouette_2d,
+    FixturePlateApplyReport, FixturePlateWorkflowConfig, FixturePlateWorkflowPlan, FlipAxis,
+    FlipJigConfig, FlipJigPinCount, FlipJigPlan, STANDARD_PIN_DIAMETERS_MM, SoftJawBoltPattern,
+    SoftJawConfig, SoftJawOutputMode, SoftJawPlan, build_fixture_plate_workflow,
+    build_soft_jaw_plan, build_two_sided_flip_jig, extract_part_silhouette_2d, is_valid_dowel_hole,
+    mirror_grid_coord,
 };

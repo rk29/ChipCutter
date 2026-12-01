@@ -302,6 +302,7 @@ pub fn generate_facing(
             let mut ru_max = f64::NEG_INFINITY;
             let mut rv_min = f64::INFINITY;
             let mut rv_max = f64::NEG_INFINITY;
+            let mut clipped_outside = false;
             for poly in &rem_polys {
                 for seg in &poly.segments {
                     let p = seg.start();
@@ -316,7 +317,26 @@ pub fn generate_facing(
                         ru_max = ru_max.max(pu);
                         rv_min = rv_min.min(pv);
                         rv_max = rv_max.max(pv);
+                    } else {
+                        clipped_outside = true;
                     }
+                }
+            }
+            if clipped_outside {
+                let rem_reg = chip_geom2d::contours_to_region_set(&rem_polys);
+                let fp_reg = crate::surface3d::rect_region_2d(
+                    footprint.min.x,
+                    footprint.min.y,
+                    footprint.max.x,
+                    footprint.max.y,
+                );
+                let overlap = rem_reg.intersect(&fp_reg);
+                if !overlap.is_empty() {
+                    let (ou0, ou1, ov0, ov1) = project_region_uv_bounds(&overlap, u_axis, v_axis);
+                    ru_min = ru_min.min(ou0);
+                    ru_max = ru_max.max(ou1);
+                    rv_min = rv_min.min(ov0);
+                    rv_max = rv_max.max(ov1);
                 }
             }
             if !(ru_min < ru_max && rv_min < rv_max) {

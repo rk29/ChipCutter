@@ -409,7 +409,11 @@ pub fn build_two_sided_flip_jig(
     })
 }
 
-fn configure_pin_drill_params(op: &mut Operation, hole_dia_mm: f64, tool_dia_mm: Option<f64>) {
+pub(super) fn configure_pin_drill_params(
+    op: &mut Operation,
+    hole_dia_mm: f64,
+    tool_dia_mm: Option<f64>,
+) {
     if let StrategyParams::DrillBore(p) = op.strategy_mut() {
         p.mode = match tool_dia_mm {
             Some(td) if td < hole_dia_mm - 0.15 => HoleMachiningMode::HelicalBore,
@@ -497,7 +501,10 @@ fn expand_stock_for_pins(
     }
 }
 
-fn flip_wcs_orientation(orig: &WcsOrientationMode, axis: FlipAxis) -> WcsOrientationMode {
+pub(super) fn flip_wcs_orientation(
+    orig: &WcsOrientationMode,
+    axis: FlipAxis,
+) -> WcsOrientationMode {
     match orig {
         WcsOrientationMode::ModelOrientation {
             flip_z,
@@ -576,7 +583,7 @@ fn mirror_wcs_origin(origin: &WcsOriginMode, _axis: FlipAxis) -> WcsOriginMode {
     }
 }
 
-fn mirror_stock_for_flip(stock: &StockConfig, axis: FlipAxis) -> StockConfig {
+pub(super) fn mirror_stock_for_flip(stock: &StockConfig, axis: FlipAxis) -> StockConfig {
     match stock {
         StockConfig::RelativeBox {
             side_pos_x,

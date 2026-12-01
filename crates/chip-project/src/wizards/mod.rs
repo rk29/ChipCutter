@@ -12,6 +12,9 @@
 //!    jaws—generating both a ready-to-machine `"Soft Jaws — Fixed & Movable"` Setup + sketch +
 //!    Facing/Pocket2D/Contour2D ops AND watertight 3D-printable binary `.stl` buffers.
 
+mod fixture_plate;
+mod fixture_plate_builders;
+mod fixture_plate_grid;
 mod flip_jig;
 mod silhouette;
 mod soft_jaw;
@@ -25,7 +28,12 @@ use chip_tools::ToolId;
 use serde::{Deserialize, Serialize};
 
 pub use self::{
-    flip_jig::build_two_sided_flip_jig, silhouette::extract_part_silhouette_2d,
+    fixture_plate::{
+        FixturePlateApplyReport, FixturePlateWorkflowConfig, FixturePlateWorkflowPlan,
+        build_fixture_plate_workflow, is_valid_dowel_hole, mirror_grid_coord,
+    },
+    flip_jig::build_two_sided_flip_jig,
+    silhouette::extract_part_silhouette_2d,
     soft_jaw::build_soft_jaw_plan,
 };
 

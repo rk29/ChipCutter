@@ -3,10 +3,10 @@
 //! (`chip-project`).
 
 use chip_cam::{
-    FixtureBody, FixtureGridHoleKind, FixtureKind, FixturePlateClamp, FixturePlatePin,
+    CamError, FixtureBody, FixtureGridHoleKind, FixtureKind, FixturePlateClamp, FixturePlatePin,
     FixturePlatePreset, GeometrySelectionItem, GridCoord, Operation, OperationKind,
-    RestMachiningMode, Setup, SharedAvoidRegion, WorkOffsetSlot, grid_coord_to_xy_mm, hole_kind_at,
-    nearest_grid_coord_of_kind,
+    RestMachiningMode, Setup, SharedAvoidRegion, WcsOriginMode, WorkOffsetSlot,
+    grid_coord_to_xy_mm, hole_kind_at, nearest_grid_coord_of_kind,
 };
 use chip_math::{DVec2, DVec3, ParamLength};
 use chip_sketch::create_default_sketch_entity;
@@ -16,7 +16,7 @@ use crate::{
     cache::resolve_upstream_rest_op_indices,
     document::ProjectDocument,
     history::UndoHistory,
-    wizards::{FlipJigPlan, SoftJawPlan},
+    wizards::{FixturePlateApplyReport, FixturePlateWorkflowPlan, FlipJigPlan, SoftJawPlan},
 };
 
 /// Valid workholding fixture presets insertable into a Setup.
@@ -1287,4 +1287,294 @@ pub fn apply_soft_jaw_plan(project: &mut ProjectDocument, mut plan: SoftJawPlan)
     let new_setup_idx = project.setups.len();
     project.setups.push(sj_setup);
     Some(new_setup_idx)
+}
+
+fn next_unique_sketch_id(project: &ProjectDocument, base: &str) -> String {
+    if !project.sketches.iter().any(|s| s.id == base) {
+        return base.to_string();
+    }
+    let mut n = 2usize;
+    loop {
+        let cand = format!("{base}_{n}");
+        if !project.sketches.iter().any(|s| s.id == cand) {
+            return cand;
+        }
+        n += 1;
+    }
+}
+
+fn next_unique_shared_avoid_id(project: &ProjectDocument, base: &str) -> String {
+    if !project.avoid_regions.iter().any(|r| r.id == base) {
+        return base.to_string();
+    }
+    let mut n = 2usize;
+    loop {
+        let cand = format!("{base}_{n}");
+        if !project.avoid_regions.iter().any(|r| r.id == cand) {
+            return cand;
+        }
+        n += 1;
+    }
+}
+
+fn next_unique_op_id_with_base(setup: &Setup, base: &str) -> String {
+    if !setup.operations.iter().any(|o| o.id == base) {
+        return base.to_string();
+    }
+    let mut n = 2usize;
+    loop {
+        let cand = format!("{base}_{n}");
+        if !setup.operations.iter().any(|o| o.id == cand) {
+            return cand;
+        }
+        n += 1;
+    }
+}
+
+fn remap_sketch_id_in_op(op: &mut Operation, old_id: &str, new_id: &str) {
+    if old_id == new_id {
+        return;
+    }
+    for sel in &mut op.selections {
+        match sel {
+            GeometrySelectionItem::SketchEntity { sketch_id, .. }
+            | GeometrySelectionItem::SketchRegion { sketch_id, .. }
+            | GeometrySelectionItem::SketchLayerAll { sketch_id, .. }
+                if sketch_id == old_id =>
+            {
+                *sketch_id = new_id.to_string();
+            }
+            _ => {}
+        }
+    }
+}
+
+fn assign_material_preset_if_missing(project: &ProjectDocument, op: &mut Operation) {
+    if op.preset_id.is_some() {
+        return;
+    }
+    let Some(ref tid) = op.tool_id else {
+        return;
+    };
+    let Some(tool) = project.tools.iter().find(|t| &t.id == tid) else {
+        return;
+    };
+    let material = project.effective_workpiece_material();
+    op.preset_id = match_best_preset_for_material(tool, &material).map(|p| p.id.clone());
+}
+
+/// Atomically applies a computed [`FixturePlateWorkflowPlan`] onto `project` against
+/// `project.setups[target_setup_idx]`:
+/// - Inserts optional Setup 0 (`vise_prep_setup`) immediately before Setup 1 and wires
+///   `Setup 0 -> Setup 1 -> Setup 2` volumetric carryover (`carryover_from_setup_id`).
+/// - Appends `pin_sketch`, optional `facing_window_sketch`, optional `perimeter_sketch`, and
+///   `setup1_shared_avoid`.
+/// - Updates Setup 1 stock, fixture plate, WCS override, rapid fixture avoidance, probe macro flag,
+///   and generated localized facing / tabbed perimeter operations.
+/// - Inserts `setup2_flip_setup` immediately after Setup 1 and marks all affected operations and
+///   downstream carryover dependents `Dirty`.
+pub fn apply_fixture_plate_workflow_plan(
+    project: &mut ProjectDocument,
+    target_setup_idx: usize,
+    mut plan: FixturePlateWorkflowPlan,
+) -> Result<FixturePlateApplyReport, CamError> {
+    if target_setup_idx >= project.setups.len() {
+        return Err(CamError::InvalidFixture {
+            fixture_name: "Fixture-Plate Dowel Flip Wizard".to_string(),
+            reason: format!(
+                "target_setup_idx {target_setup_idx} out of range (project has {} setups)",
+                project.setups.len()
+            ),
+        });
+    }
+
+    let setup1_id = project.setups[target_setup_idx].id.clone();
+
+    // 1. Ensure unique shared avoid region ID & remap links in extra ops if needed
+    let old_avoid_id = plan.setup1_shared_avoid.id.clone();
+    let new_avoid_id = next_unique_shared_avoid_id(project, &old_avoid_id);
+    plan.setup1_shared_avoid.id = new_avoid_id.clone();
+    if old_avoid_id != new_avoid_id {
+        for op in &mut plan.setup1_extra_ops {
+            for sid in &mut op.avoid.shared_region_ids {
+                if sid == &old_avoid_id {
+                    *sid = new_avoid_id.clone();
+                }
+            }
+        }
+    }
+
+    // 2. Ensure unique Setup 1 fixture plate ID & remap WCS + shared avoid references if needed
+    let old_plate1_id = plan.setup1_plate_fixture.id.clone();
+    let new_plate1_id = if project.setups[target_setup_idx]
+        .fixtures
+        .iter()
+        .any(|f| f.id == old_plate1_id)
+    {
+        next_unique_fixture_id(&project.setups[target_setup_idx], &old_plate1_id)
+    } else {
+        old_plate1_id.clone()
+    };
+    plan.setup1_plate_fixture.id = new_plate1_id.clone();
+    if old_plate1_id != new_plate1_id {
+        for fid in &mut plan.setup1_shared_avoid.fixture_ids {
+            if fid == &old_plate1_id {
+                *fid = new_plate1_id.clone();
+            }
+        }
+        if let WcsOriginMode::FixtureDatumPin { fixture_id, .. } =
+            &mut plan.setup1_wcs_override.origin
+            && fixture_id == &old_plate1_id
+        {
+            *fixture_id = new_plate1_id.clone();
+        }
+    }
+
+    // 3. Ensure unique Setup 0 ID (when present) and wire `pin_sketch`
+    let mut vise_prep_setup = plan.vise_prep_setup.take();
+    if let Some(ref mut vise) = vise_prep_setup {
+        let old_vise_id = vise.id.clone();
+        let new_vise_id = next_unique_setup_id_with_base(project, &old_vise_id);
+        if new_vise_id != old_vise_id {
+            vise.id = new_vise_id.clone();
+            plan.pin_sketch.anchor.set_setup_id(new_vise_id);
+        }
+    }
+
+    let old_pin_sk_id = plan.pin_sketch.id.clone();
+    let new_pin_sk_id = next_unique_sketch_id(project, &old_pin_sk_id);
+    plan.pin_sketch.id = new_pin_sk_id.clone();
+    if let Some(ref mut vise) = vise_prep_setup {
+        for op in &mut vise.operations {
+            remap_sketch_id_in_op(op, &old_pin_sk_id, &new_pin_sk_id);
+            assign_material_preset_if_missing(project, op);
+            op.mark_dirty();
+        }
+    }
+
+    // 4. Ensure unique Setup 1 sketch IDs and remap op selections
+    let facing_window_sketch_id = if let Some(ref mut fsk) = plan.facing_window_sketch {
+        let old_id = fsk.id.clone();
+        let new_id = next_unique_sketch_id(project, &old_id);
+        fsk.id = new_id.clone();
+        for op in &mut plan.setup1_extra_ops {
+            remap_sketch_id_in_op(op, &old_id, &new_id);
+        }
+        Some(new_id)
+    } else {
+        None
+    };
+
+    let perimeter_sketch_id = if let Some(ref mut psk) = plan.perimeter_sketch {
+        let old_id = psk.id.clone();
+        let new_id = next_unique_sketch_id(project, &old_id);
+        psk.id = new_id.clone();
+        for op in &mut plan.setup1_extra_ops {
+            remap_sketch_id_in_op(op, &old_id, &new_id);
+        }
+        Some(new_id)
+    } else {
+        None
+    };
+
+    // 5. Ensure unique Setup 2 ID and match presets on Setup 2 ops
+    let mut setup2 = plan.setup2_flip_setup;
+    let new_setup2_id = {
+        let base = setup2.id.clone();
+        let reserved_vise = vise_prep_setup.as_ref().map(|v| v.id.as_str());
+        if !project.setups.iter().any(|s| s.id == base) && reserved_vise != Some(base.as_str()) {
+            base
+        } else {
+            let mut n = 2usize;
+            loop {
+                let cand = format!("{base}_{n}");
+                if !project.setups.iter().any(|s| s.id == cand)
+                    && reserved_vise != Some(cand.as_str())
+                {
+                    break cand;
+                }
+                n += 1;
+            }
+        }
+    };
+    setup2.id = new_setup2_id;
+    setup2.carryover_from_setup_id = Some(setup1_id.clone());
+    for op in &mut setup2.operations {
+        assign_material_preset_if_missing(project, op);
+        op.mark_dirty();
+    }
+
+    // 6. Assign presets on Setup 1 extra ops before taking mutable borrow on setup1
+    for op in &mut plan.setup1_extra_ops {
+        assign_material_preset_if_missing(project, op);
+        op.mark_dirty();
+    }
+
+    // 7. Update Setup 1 in place
+    let mut setup1_extra_op_ids = Vec::with_capacity(plan.setup1_extra_ops.len());
+    {
+        let setup1 = &mut project.setups[target_setup_idx];
+        if let Some(expanded) = plan.expanded_stock {
+            setup1.stock = expanded;
+        }
+        setup1.fixtures.push(plan.setup1_plate_fixture);
+        setup1.wcs = plan.setup1_wcs_override;
+        setup1.auto_avoid_fixtures_on_rapids = true;
+        setup1.emit_probe_datum_macro = plan.setup1_emit_probe_datum_macro;
+        if let Some(ref vise) = vise_prep_setup {
+            setup1.carryover_from_setup_id = Some(vise.id.clone());
+        }
+        for mut op in plan.setup1_extra_ops {
+            let unique_id = next_unique_op_id_with_base(setup1, &op.id);
+            op.id = unique_id.clone();
+            op.mark_dirty();
+            setup1_extra_op_ids.push(unique_id);
+            setup1.operations.push(op);
+        }
+        for op in &mut setup1.operations {
+            op.mark_dirty();
+        }
+    }
+
+    // 8. Push sketches & shared avoid region
+    project.sketches.push(plan.pin_sketch);
+    if let Some(fsk) = plan.facing_window_sketch {
+        project.sketches.push(fsk);
+    }
+    if let Some(psk) = plan.perimeter_sketch {
+        project.sketches.push(psk);
+    }
+    project.avoid_regions.push(plan.setup1_shared_avoid);
+
+    // 9. Insert Setup 0 (before Setup 1) and Setup 2 (after Setup 1)
+    let (vise_prep_setup_idx, setup1_idx) = if let Some(vise) = vise_prep_setup {
+        project.setups.insert(target_setup_idx, vise);
+        (Some(target_setup_idx), target_setup_idx + 1)
+    } else {
+        (None, target_setup_idx)
+    };
+    let setup2_idx = setup1_idx + 1;
+    project.setups.insert(setup2_idx, setup2);
+
+    // 10. Dirty any downstream setups carrying over from Setup 1
+    for setup in project.setups.iter_mut().skip(setup2_idx + 1) {
+        if setup.carryover_from_setup_id.is_some() {
+            for op in &mut setup.operations {
+                op.mark_dirty();
+            }
+        }
+    }
+
+    Ok(FixturePlateApplyReport {
+        vise_prep_setup_idx,
+        setup1_idx,
+        setup2_idx,
+        pin_sketch_id: new_pin_sk_id,
+        facing_window_sketch_id,
+        perimeter_sketch_id,
+        shared_avoid_id: new_avoid_id,
+        setup1_plate_fixture_id: new_plate1_id,
+        setup1_extra_op_ids,
+        warnings: plan.warnings,
+    })
 }
