@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.28.1" date="2026-12-01">
+      <description>
+        <p>Patch release fixing STEP B-Rep import defects reported in GitHub Issue #1:</p>
+        <ul>
+          <li>Sanitized STEP AXIS2_PLACEMENT_3D entries whose axis is anti-parallel to +X with an omitted ref_direction, preventing NaN normals that dropped -X planar faces.</li>
+          <li>Fixed closed B-spline and NURBS edge seam trimming in chip-cad to preserve forward edge orientation and concatenate seam-wrapping arcs instead of cutting the complement arc on fillets.</li>
+          <li>Added single-chart UV unwrapping for periodic cylinders and surfaces with non-planar 360-degree end loops and interior cutout holes, eliminating overshooting bore cylinders and corrupted multi-hole bores.</li>
+          <li>Added an analytic CylindricalSurface fallback in STEP surface classification so partially occluded cylindrical fillets classify consistently.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.28.0" date="2026-12-01">
       <description>
         <p>Feature release completing Phase 28 full CLI and GUI feature parity with multi-driver behavioral verification:</p>
