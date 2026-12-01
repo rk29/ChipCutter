@@ -4,7 +4,7 @@
 
 use chip_cam::{
     FixtureBody, FixtureGridHoleKind, FixtureGridPattern, FixtureKind, FixturePlateClamp,
-    FixturePlatePin, FixturePlatePreset, FixturePlateSlotIssue, GridCoord, Setup,
+    FixturePlatePin, FixturePlatePreset, FixturePlateSlotIssue, FixtureZRef, GridCoord, Setup,
     grid_coord_to_xy_mm, hole_kind_at, nearest_grid_coord_of_kind, validate_fixture_plate_slots,
 };
 use chip_math::{DVec2, EvalContext, ParamLength};
@@ -736,6 +736,40 @@ pub(super) fn show_fixture_plate_inspector_cards(
                             {
                                 clamp.yaw_deg = (clamp.yaw_deg + 90.0) % 360.0;
                                 *mutated_label = Some("Rotate Plate Clamp +90°");
+                            }
+                        });
+
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("Z Ref:");
+                            let prev_z_ref = clamp.z_reference;
+                            egui::ComboBox::from_id_salt(("fp_cl_zref", setup_idx, sel_idx, c_idx))
+                                .width(116.0)
+                                .selected_text(clamp.z_reference.label())
+                                .show_ui(ui, |ui| {
+                                    for r in FixtureZRef::ALL {
+                                        ui.selectable_value(&mut clamp.z_reference, r, r.label())
+                                            .on_hover_text(format!(
+                                                "Seat clamp strap underside at {}",
+                                                r.label()
+                                            ));
+                                    }
+                                })
+                                .response
+                                .on_hover_text(
+                                    "Vertical Z datum plane where the clamp strap underside seats",
+                                );
+                            if clamp.z_reference != prev_z_ref {
+                                *mutated_label = Some("Change Plate Clamp Z Reference");
+                            }
+                            ui.label("Z Off:");
+                            if edit_param_length(
+                                ui,
+                                ("fp_cl_zoff", setup_idx, sel_idx, c_idx),
+                                &mut clamp.z_offset,
+                                eval_ctx,
+                                56.0,
+                            ) {
+                                *mutated_label = Some("Edit Plate Clamp Z Offset");
                             }
                         });
 

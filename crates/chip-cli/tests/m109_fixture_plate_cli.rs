@@ -172,7 +172,7 @@ fn m109_cli_composable_fixture_plate_pins_clamps_and_probed_pin_wcs() {
         "placing bolt-down clamp on reamed dowel hole (1,0) without --snap must fail"
     );
 
-    // 6. Add valid bolt-down clamp on threaded hole (-4, -2)
+    // 6. Add valid bolt-down clamp on threaded hole (-4, -2) (default stock-top + explicit z-offset)
     let clamp1 = run_json(&[
         "workholding",
         "add-plate-clamp",
@@ -183,6 +183,10 @@ fn m109_cli_composable_fixture_plate_pins_clamps_and_probed_pin_wcs() {
         "-4,-2",
         "--yaw",
         "0",
+        "--z-ref",
+        "stock-top",
+        "--z-offset",
+        "1.5",
         "--strap",
         "32x16x10",
         "--nose",
@@ -192,9 +196,11 @@ fn m109_cli_composable_fixture_plate_pins_clamps_and_probed_pin_wcs() {
         "--json",
     ]);
     assert_eq!(clamp1["bolt_grid"], serde_json::json!([-4, -2]));
+    assert_eq!(clamp1["z_reference"], "stock_top");
+    assert!((clamp1["z_offset_mm"].as_f64().unwrap() - 1.5).abs() < 1e-6);
     assert!(clamp1["slot_issues"].as_array().unwrap().is_empty());
 
-    // 7. workholding list --json exposes full fixture plate details
+    // 7. workholding list --json exposes full fixture plate details including clamp Z reference & offset
     let listed = run_json(&["workholding", "list", p, "--json"]);
     let fix_entry = &listed["setups"][0]["fixtures"][0];
     assert_eq!(fix_entry["id"], plate_id);
@@ -202,6 +208,15 @@ fn m109_cli_composable_fixture_plate_pins_clamps_and_probed_pin_wcs() {
     assert!((fix_entry["plate"]["grid_pitch_mm"].as_f64().unwrap() - 20.0).abs() < 1e-6);
     assert_eq!(fix_entry["plate"]["pins"].as_array().unwrap().len(), 2);
     assert_eq!(fix_entry["plate"]["clamps"].as_array().unwrap().len(), 1);
+    assert_eq!(fix_entry["plate"]["clamps"][0]["z_reference"], "stock_top");
+    assert!(
+        (fix_entry["plate"]["clamps"][0]["z_offset_mm"]
+            .as_f64()
+            .unwrap()
+            - 1.5)
+            .abs()
+            < 1e-6
+    );
     assert!(
         fix_entry["plate"]["slot_issues"]
             .as_array()

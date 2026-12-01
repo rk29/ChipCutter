@@ -627,7 +627,8 @@ mod tests {
                 12.0,
                 false,
             ));
-            // Two bolt-down clamps: strap height 10 mm + bolt head 6 mm -> Z = -20 .. -4
+            // Two bolt-down clamps (default StockTop = 0):
+            // stud shaft Z = -20 .. 0, strap Z = 0 .. 10, bolt head Z = 10 .. 16
             clamps.push(FixturePlateClamp::default_at(
                 "clamp_1",
                 "Front Clamp",
@@ -654,13 +655,14 @@ mod tests {
         assert!(!sol.is_spoilboard);
         assert!(approx_eq(sol.allowed_overcut_mm, 0.0, 1e-9));
 
-        // Plate slab: X [-150, 150], Y [-100, 100], Z [-32.7, -20.0]; clamp bolt tops reach Z = -4.0
+        // Plate slab: X [-150, 150], Y [-100, 100], Z [-32.7, -20.0];
+        // default StockTop clamps reach Z = 0 + 10 (strap) + 6 (bolt head) = +16.0
         assert!(approx_eq(sol.aabb_wcs.min.x, -150.0, 1e-6));
         assert!(approx_eq(sol.aabb_wcs.max.x, 150.0, 1e-6));
         assert!(approx_eq(sol.aabb_wcs.min.y, -100.0, 1e-6));
         assert!(approx_eq(sol.aabb_wcs.max.y, 100.0, 1e-6));
         assert!(approx_eq(sol.aabb_wcs.min.z, -32.7, 1e-6));
-        assert!(approx_eq(sol.aabb_wcs.max.z, -4.0, 1e-6));
+        assert!(approx_eq(sol.aabb_wcs.max.z, 16.0, 1e-6));
 
         // Overlay carries full grid holes while collision TriMesh3D stays lean (no hole cylinders!)
         let overlay = sol
@@ -669,9 +671,9 @@ mod tests {
             .expect("plate_grid_overlay populated");
         assert!(approx_eq(overlay.z_top_wcs, -20.0, 1e-9));
         assert!(overlay.holes.len() > 100);
-        // 1 box (12 tris) + 2 pins (2 * 96) + 2 straps (2 * 12) + 2 bolt heads (2 * 96) = 420 tris
+        // 1 box (12 tris) + 2 pins (2 * 96) + 2 straps (2 * 12) + 2 stud shafts (2 * 96) + 2 bolt heads (2 * 96) = 612 tris
         assert!(
-            sol.mesh_wcs.len() < 600,
+            sol.mesh_wcs.len() < 800,
             "BVH mesh should remain lean without grid hole cylinders (got {} tris)",
             sol.mesh_wcs.len()
         );
@@ -679,21 +681,28 @@ mod tests {
         // Downward ray onto pin_1 at (-60, 0) hits Z = -8.0
         let hit_pin = sol
             .mesh_wcs
-            .raycast(DVec3::new(-60.0, 0.0, 10.0), DVec3::NEG_Z, f64::INFINITY)
+            .raycast(DVec3::new(-60.0, 0.0, 30.0), DVec3::NEG_Z, f64::INFINITY)
             .unwrap();
         assert!(approx_eq(hit_pin.point.z, -8.0, 1e-6));
 
-        // Downward ray onto clamp_1 bolt head at (0, -60) hits Z = -4.0
+        // Downward ray onto clamp_1 bolt head at (0, -60) hits Z = +16.0
         let hit_bolt = sol
             .mesh_wcs
-            .raycast(DVec3::new(0.0, -60.0, 10.0), DVec3::NEG_Z, f64::INFINITY)
+            .raycast(DVec3::new(0.0, -60.0, 30.0), DVec3::NEG_Z, f64::INFINITY)
             .unwrap();
-        assert!(approx_eq(hit_bolt.point.z, -4.0, 1e-6));
+        assert!(approx_eq(hit_bolt.point.z, 16.0, 1e-6));
+
+        // Downward ray onto clamp_1 strap nose at (0, -48) hits Z = +10.0
+        let hit_strap = sol
+            .mesh_wcs
+            .raycast(DVec3::new(0.0, -48.0, 30.0), DVec3::NEG_Z, f64::INFINITY)
+            .unwrap();
+        assert!(approx_eq(hit_strap.point.z, 10.0, 1e-6));
 
         // Downward ray onto open plate surface at (0, 0) hits Z = -20.0
         let hit_slab = sol
             .mesh_wcs
-            .raycast(DVec3::new(0.0, 0.0, 10.0), DVec3::NEG_Z, f64::INFINITY)
+            .raycast(DVec3::new(0.0, 0.0, 30.0), DVec3::NEG_Z, f64::INFINITY)
             .unwrap();
         assert!(approx_eq(hit_slab.point.z, -20.0, 1e-6));
 
@@ -729,7 +738,8 @@ mod tests {
                 10.0,
                 true,
             ));
-            // Clamp at (0, -60) pointing +Y: strap Z = -20 .. -10, bolt head Z = -10 .. -2 (top = -2 mm)
+            // Flush plate-mounted clamp (`StockBottom`) at (0, -60) pointing +Y:
+            // strap Z = -20 .. -10, bolt head Z = -10 .. -2 (top = -2 mm)
             let mut clamp = FixturePlateClamp::default_at(
                 "clamp_1",
                 "Front Clamp",
@@ -737,6 +747,7 @@ mod tests {
                 90.0,
                 6.0,
             );
+            clamp.z_reference = FixtureZRef::StockBottom;
             clamp.bolt_head_height = ParamLength::from_mm(8.0);
             clamps.push(clamp);
         }
@@ -938,6 +949,237 @@ mod tests {
                 .nominal_region
                 .contains_point(DVec2::new(0.0, 0.0)),
             "cutting below plate z_top must avoid the plate slab itself"
+        );
+    }
+
+    #[test]
+    fn tall_stock_plate_clamp_z_elevation_avoid_collision_and_rapid_lifting() {
+        use crate::{
+            AvoidRegionConfig, AvoidRegionInput, MotionRole, SegmentMotion3D, ToolAssemblyProfile,
+            ToolpathBuilder, ToolpathSegment3D, check_segments_fixture_collisions_par,
+            resolve_avoid_region_2d, route_toolpath_around_fixtures,
+        };
+        use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId};
+
+        // Tall 25 mm billet: Z in [-25, 0], plate_top = -25.0 mm
+        let (mut setup, resolved) = make_box_setup(100.0, 80.0, 25.0);
+        let mut plate = FixtureBody::default_fixture_plate(
+            "plate_tall",
+            "SMW 20mm Plate",
+            FixturePlatePreset::SmwMetric20mm,
+        );
+        if let FixtureKind::FixturePlate { clamps, .. } = &mut plate.kind {
+            let mut clamp = FixturePlateClamp::default_at(
+                "clamp_top",
+                "Stock-Top Clamp",
+                GridCoord::new(0, -3), // bolt at (0, -60), strap nose extends toward +Y (-42)
+                90.0,
+                6.0, // bolt_diameter = 9.0 mm (radius 4.5 mm)
+            );
+            assert_eq!(clamp.z_reference, FixtureZRef::StockTop);
+            clamp.strap_height = ParamLength::from_mm(10.0);
+            clamp.bolt_head_height = ParamLength::from_mm(5.0);
+            clamps.push(clamp);
+        }
+        setup.fixtures = vec![plate.clone()];
+
+        let fixtures =
+            resolve_setup_fixtures_parametric(&setup, &resolved, DisplayUnit::Millimeter).unwrap();
+        assert_eq!(fixtures.len(), 1);
+        let sol = &fixtures[0];
+
+        // 1. Default StockTop clamp builds a watertight manifold mesh:
+        //    strap Z in [0, 10], stud shaft Z in [-25, 0], bolt head Z in [10, 15], max.z == 15.0
+        assert_watertight_outward_solid(&sol.mesh_wcs, "tall stock default StockTop plate clamp");
+        assert!(approx_eq(sol.aabb_wcs.max.z, 15.0, 1e-6));
+        assert!(approx_eq(sol.aabb_wcs.min.z, -37.7, 1e-6));
+
+        let hit_bolt_head = sol
+            .mesh_wcs
+            .raycast(DVec3::new(0.0, -60.0, 30.0), DVec3::NEG_Z, f64::INFINITY)
+            .expect("ray onto bolt head must hit");
+        assert!(approx_eq(hit_bolt_head.point.z, 15.0, 1e-6));
+
+        let hit_strap = sol
+            .mesh_wcs
+            .raycast(DVec3::new(0.0, -48.0, 30.0), DVec3::NEG_Z, f64::INFINITY)
+            .expect("ray onto clamp strap must hit");
+        assert!(approx_eq(hit_strap.point.z, 10.0, 1e-6));
+
+        // Horizontal ray at Z = -12.5 mm strikes the stud shaft grounding the strap to the plate
+        let hit_stud_shaft = sol
+            .mesh_wcs
+            .raycast(DVec3::new(-20.0, -60.0, -12.5), DVec3::X, f64::INFINITY)
+            .expect("horizontal ray at mid-stock Z must strike vertical bolt/stud shaft");
+        assert!(approx_eq(hit_stud_shaft.point.x, -4.5, 0.1));
+
+        let tool = Tool {
+            id: ToolId("t_6mm".to_string()),
+            tool_number: 1,
+            length_offset_number: 1,
+            diameter_offset_number: 1,
+            name: "6mm Flat Endmill".to_string(),
+            vendor: None,
+            product_id: None,
+            native_unit: DisplayUnit::Millimeter,
+            spindle_direction: SpindleDirection::Cw,
+            default_coolant: CoolantMode::Flood,
+            stickout_length_mm: 24.0,
+            geometry: CutterGeometry::FlatEndmill {
+                diameter_mm: 6.0,
+                flute_length_mm: 18.0,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: 6.0,
+                flutes: 3,
+            },
+            presets: Vec::new(),
+        };
+        let profile = ToolAssemblyProfile::from_tool(&tool);
+
+        // 2. Upper facing pass at Z = -1.0 mm projects the stock-top clamp into its 2D keep-out region!
+        let avoid_cfg = AvoidRegionConfig {
+            avoid_all_fixtures: true,
+            axial_clearance: ParamLength::from_mm(0.5),
+            radial_clearance: ParamLength::from_mm(0.5),
+            ..Default::default()
+        };
+        let empty_doc = CadDocument::empty();
+        let upper_facing = resolve_avoid_region_2d(&AvoidRegionInput {
+            doc: &empty_doc,
+            sketches: &[],
+            setup: &resolved,
+            avoid: &avoid_cfg,
+            shared_regions: &[],
+            fixtures: &fixtures,
+            tool: Some(&tool),
+            tool_radius_mm: 3.0,
+            z_bottom_wcs: -1.0,
+            z_top_wcs: 0.0,
+            display_unit: DisplayUnit::Millimeter,
+        });
+        assert!(
+            !upper_facing.is_empty(),
+            "upper facing pass at Z = -1 mm must avoid StockTop plate clamp"
+        );
+        assert!(
+            upper_facing
+                .nominal_region
+                .contains_point(DVec2::new(0.0, -60.0)),
+            "upper facing avoid region must cover clamp bolt XY"
+        );
+        assert!(
+            upper_facing
+                .nominal_region
+                .contains_point(DVec2::new(0.0, -48.0)),
+            "upper facing avoid region must cover clamp strap nose XY"
+        );
+        assert!(
+            !upper_facing
+                .nominal_region
+                .contains_point(DVec2::new(0.0, 0.0)),
+            "open stock center must remain clear"
+        );
+
+        // 3. Parallel collision check flags FixtureCollision crossing the strap above stock top at Z = +4 mm
+        let make_cut = |start: DVec3, end: DVec3| ToolpathSegment3D {
+            start_wcs: start,
+            end_wcs: end,
+            motion: SegmentMotion3D::Linear {
+                feed_mm_min: 800.0,
+                role: MotionRole::Cut,
+            },
+            start_rotary_deg: 0.0,
+            end_rotary_deg: 0.0,
+        };
+        let segs = vec![
+            (
+                0usize,
+                0usize,
+                make_cut(DVec3::new(-20.0, -48.0, 4.0), DVec3::new(20.0, -48.0, 4.0)),
+            ),
+            (
+                1,
+                0,
+                make_cut(
+                    DVec3::new(-20.0, -60.0, -12.0),
+                    DVec3::new(20.0, -60.0, -12.0),
+                ),
+            ),
+            (
+                2,
+                0,
+                make_cut(DVec3::new(10.0, 20.0, -1.0), DVec3::new(30.0, 20.0, -1.0)),
+            ),
+        ];
+        let hits = check_segments_fixture_collisions_par(&segs, &[profile], &fixtures, false);
+        let hit_indices: Vec<usize> = hits.iter().map(|(idx, _)| *idx).collect();
+        assert_eq!(hit_indices, vec![0, 1]);
+
+        // 4. Rapid routing lifts a G0 rapid crossing the clamp cleanly above 15.0 + clearance_margin_mm
+        let mut tb = ToolpathBuilder::new("op_tall_rapid");
+        tb.rapid_to(DVec3::new(-25.0, -60.0, 5.0));
+        tb.rapid_to(DVec3::new(25.0, -60.0, 5.0));
+        let mut tp = tb.finish();
+        let summary =
+            route_toolpath_around_fixtures(&mut tp, &tool, &resolved, &fixtures, true, None);
+        assert!(summary.rapid_lifts_inserted >= 1);
+        assert!(
+            summary.max_lifted_z_wcs > 15.0 + sol.clearance_margin_mm - 1e-6,
+            "expected rapid lift > {}, got {}",
+            15.0 + sol.clearance_margin_mm,
+            summary.max_lifted_z_wcs
+        );
+        let routed_items: Vec<(usize, usize, ToolpathSegment3D)> = tp
+            .segments_wcs
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(i, s)| (i, 0, s))
+            .collect();
+        let post_hits =
+            check_segments_fixture_collisions_par(&routed_items, &[profile], &fixtures, false);
+        assert!(
+            post_hits.is_empty(),
+            "expected zero post-routing collisions, got {post_hits:?}"
+        );
+
+        // 5. StockBottom mode places a flush plate-mounted clamp at Z in [-25, -10] cleanly
+        if let FixtureKind::FixturePlate { clamps, .. } = &mut plate.kind {
+            clamps[0].z_reference = FixtureZRef::StockBottom;
+        }
+        setup.fixtures = vec![plate];
+        let flush_fixtures =
+            resolve_setup_fixtures_parametric(&setup, &resolved, DisplayUnit::Millimeter).unwrap();
+        let flush_sol = &flush_fixtures[0];
+        assert_watertight_outward_solid(&flush_sol.mesh_wcs, "tall stock StockBottom flush clamp");
+        assert!(approx_eq(flush_sol.aabb_wcs.max.z, -10.0, 1e-6));
+        let hit_flush_bolt = flush_sol
+            .mesh_wcs
+            .raycast(DVec3::new(0.0, -60.0, 10.0), DVec3::NEG_Z, f64::INFINITY)
+            .expect("ray onto flush clamp bolt head must hit");
+        assert!(approx_eq(hit_flush_bolt.point.z, -10.0, 1e-6));
+        let hit_flush_strap = flush_sol
+            .mesh_wcs
+            .raycast(DVec3::new(0.0, -48.0, 10.0), DVec3::NEG_Z, f64::INFINITY)
+            .expect("ray onto flush clamp strap must hit");
+        assert!(approx_eq(hit_flush_strap.point.z, -15.0, 1e-6));
+        // Upper facing pass at Z = -1 mm is completely clear of a flush clamp topping out at Z = -10 mm
+        let upper_flush = resolve_avoid_region_2d(&AvoidRegionInput {
+            doc: &empty_doc,
+            sketches: &[],
+            setup: &resolved,
+            avoid: &avoid_cfg,
+            shared_regions: &[],
+            fixtures: &flush_fixtures,
+            tool: Some(&tool),
+            tool_radius_mm: 3.0,
+            z_bottom_wcs: -1.0,
+            z_top_wcs: 0.0,
+            display_unit: DisplayUnit::Millimeter,
+        });
+        assert!(
+            upper_flush.is_empty(),
+            "upper facing pass at Z = -1 mm should be clear of StockBottom flush clamp at Z = -10 mm"
         );
     }
 

@@ -9,8 +9,8 @@ use std::path::PathBuf;
 
 use chip_cam::{
     FixtureBody, FixtureGridPattern, FixtureKind, FixturePlateClamp, FixturePlatePin,
-    FixturePlatePreset, FixturePlateSlotIssue, GridCoord, PinWcsZDatum, Setup, WorkOffsetSlot,
-    hole_kind_at, validate_fixture_plate_slots,
+    FixturePlatePreset, FixturePlateSlotIssue, FixtureZRef, GridCoord, PinWcsZDatum, Setup,
+    WorkOffsetSlot, hole_kind_at, validate_fixture_plate_slots,
 };
 use chip_math::{EvalContext, ParamLength};
 use chip_project::{
@@ -123,6 +123,12 @@ pub struct AddPlateClampArgs {
     /// Orientation yaw angle (`deg` in Setup XY; `0` = nose extends toward `+X`).
     #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
     pub yaw: f64,
+    /// Vertical Z datum reference for the clamp strap underside (`stock-top`, `stock-bottom`, `wcs-origin`).
+    #[arg(long, default_value = "stock-top")]
+    pub z_ref: String,
+    /// Signed Z offset from `z_ref` (`mm`).
+    #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+    pub z_offset: f64,
     /// Optional strap dimensions `LxWxH` (or `L,W,H`) in `mm`.
     #[arg(long)]
     pub strap: Option<String>,
@@ -376,6 +382,8 @@ pub(crate) struct PlateClampSummaryJson {
     pub name: String,
     pub bolt_grid: [i32; 2],
     pub yaw_deg: f64,
+    pub z_reference: FixtureZRef,
+    pub z_offset_mm: f64,
     pub strap_mm: [f64; 3],
     pub nose_overhang_mm: f64,
     pub hole_kind: String,
@@ -461,6 +469,8 @@ pub(crate) fn build_fixture_plate_details_json(
                 name: c.name.clone(),
                 bolt_grid: [c.bolt_grid.col, c.bolt_grid.row],
                 yaw_deg: c.yaw_deg,
+                z_reference: c.z_reference,
+                z_offset_mm: c.z_offset.value_mm,
                 strap_mm: [
                     c.strap_length.value_mm,
                     c.strap_width.value_mm,
@@ -695,6 +705,10 @@ pub fn run_workholding_add_plate_clamp(
     if !args.yaw.is_finite() {
         return Err("--yaw must be finite".into());
     }
+    let z_ref = parse_z_ref(&args.z_ref)?;
+    if !args.z_offset.is_finite() {
+        return Err("--z-offset must be finite".into());
+    }
 
     let (threaded_dia, existing_clamp_count) = match &proj.setups[s_idx].fixtures[f_idx].kind {
         FixtureKind::FixturePlate {
@@ -710,6 +724,8 @@ pub fn run_workholding_add_plate_clamp(
         .unwrap_or_else(|| format!("Plate Clamp {}", existing_clamp_count + 1));
     let mut clamp =
         FixturePlateClamp::default_at(String::new(), clamp_name, grid, args.yaw, threaded_dia);
+    clamp.z_reference = z_ref;
+    clamp.z_offset = ParamLength::from_mm(args.z_offset);
     if let Some(ref strap_raw) = args.strap {
         let (l, w, h) = parse_f64_triple(strap_raw, "--strap")?;
         clamp.strap_length = ParamLength::from_mm(l);
@@ -749,6 +765,8 @@ pub fn run_workholding_add_plate_clamp(
             clamp_name: String,
             bolt_grid: [i32; 2],
             yaw_deg: f64,
+            z_reference: FixtureZRef,
+            z_offset_mm: f64,
             strap_mm: [f64; 3],
             nose_overhang_mm: f64,
             slot_issues: Vec<FixturePlateSlotIssue>,
@@ -762,6 +780,8 @@ pub fn run_workholding_add_plate_clamp(
             clamp_name: added_clamp.name,
             bolt_grid: [added_clamp.bolt_grid.col, added_clamp.bolt_grid.row],
             yaw_deg: added_clamp.yaw_deg,
+            z_reference: added_clamp.z_reference,
+            z_offset_mm: added_clamp.z_offset.value_mm,
             strap_mm: [
                 added_clamp.strap_length.value_mm,
                 added_clamp.strap_width.value_mm,

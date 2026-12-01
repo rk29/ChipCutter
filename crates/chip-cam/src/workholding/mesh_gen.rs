@@ -281,7 +281,12 @@ where
             pins,
             clamps,
         } => {
-            if *z_top_ref != FixtureZRef::WcsOrigin && !stock_aabb.is_valid() {
+            if (*z_top_ref != FixtureZRef::WcsOrigin
+                || clamps
+                    .iter()
+                    .any(|c| c.z_reference != FixtureZRef::WcsOrigin))
+                && !stock_aabb.is_valid()
+            {
                 return Err(CamError::InvalidFixture {
                     fixture_name: fname.to_string(),
                     reason: "cannot resolve FixturePlate without valid stock bounds".to_string(),
@@ -301,6 +306,7 @@ where
                             + plate_wcs_shift_xy.y,
                     ),
                     z_top,
+                    stock_aabb: *stock_aabb,
                     plate_width_x: validate_positive(
                         fname,
                         "plate_width_x",
@@ -682,6 +688,7 @@ struct FixturePlateBuildParams {
     grid_pitch: f64,
     origin_xy: DVec2,
     z_top: f64,
+    stock_aabb: Aabb3,
     plate_width_x: f64,
     plate_depth_y: f64,
     plate_thickness: f64,
@@ -761,6 +768,8 @@ fn build_fixture_plate_geometry(
             "clamp.bolt_head_height",
             clamp.bolt_head_height.value_mm,
         )?;
+        let z_offset = validate_finite(fixture_name, "clamp.z_offset", clamp.z_offset.value_mm)?;
+        let z_contact = clamp.z_reference.resolve_z_wcs(&p.stock_aabb) + z_offset;
 
         let bolt_xy =
             grid_coord_to_xy_mm(p.origin_xy, p.grid_pitch, p.hole_pattern, clamp.bolt_grid);
@@ -768,14 +777,14 @@ fn build_fixture_plate_geometry(
         let u_dir = DVec2::new(cos_y, sin_y);
 
         // Strap spans `u in [-(strap_length - nose_overhang), +nose_overhang]` so bolt at `u = 0`
-        // is always contained within the strap body.
+        // is always contained within the strap body, seated flush on `z_contact`.
         let strap_center_u = nose_overhang - 0.5 * strap_length;
         let strap_center_xy = bolt_xy + u_dir * strap_center_u;
         mb.push_oriented_box(
             DVec3::new(
                 strap_center_xy.x,
                 strap_center_xy.y,
-                p.z_top + 0.5 * strap_height,
+                z_contact + 0.5 * strap_height,
             ),
             DVec3::new(strap_length, strap_width, strap_height),
             yaw_rad,
@@ -788,12 +797,24 @@ fn build_fixture_plate_geometry(
             yaw_rad,
         ));
 
-        if bolt_diameter > 1e-4 && bolt_head_height > 1e-4 {
+        if bolt_diameter > 1e-4 {
             let bolt_r = 0.5 * bolt_diameter;
-            let z0 = p.z_top + strap_height;
-            let z1 = z0 + bolt_head_height;
-            mb.push_cylinder_z(bolt_xy, z0, z1, bolt_r, 24, 4);
-            raised_fp_sets.push(RegionSet2D::from_circle(bolt_xy, bolt_r));
+            let mut pushed_bolt = false;
+            // Vertical bolt / stud shaft grounding elevated clamps to the fixture plate surface.
+            if z_contact > p.z_top + 1e-4 {
+                mb.push_cylinder_z(bolt_xy, p.z_top, z_contact, bolt_r, 24, 4);
+                pushed_bolt = true;
+            }
+            // Bolt head / nut cap seated cleanly on top of the clamp strap (non-overlapping manifold).
+            if bolt_head_height > 1e-4 {
+                let z0 = z_contact + strap_height;
+                let z1 = z0 + bolt_head_height;
+                mb.push_cylinder_z(bolt_xy, z0, z1, bolt_r, 24, 4);
+                pushed_bolt = true;
+            }
+            if pushed_bolt {
+                raised_fp_sets.push(RegionSet2D::from_circle(bolt_xy, bolt_r));
+            }
         }
     }
 

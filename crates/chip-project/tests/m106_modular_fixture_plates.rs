@@ -63,24 +63,33 @@ fn fixture_plate_toml_roundtrip_preserves_schema_v3_and_zero_diff_on_plain_proje
         false,
     )
     .unwrap();
-    add_plate_clamp(
-        &mut proj,
-        0,
-        fix_idx,
-        FixturePlateClamp::default_at("clamp_r", "Rear Clamp", GridCoord::new(0, 2), 270.0, 6.0),
-        false,
-    )
-    .unwrap();
+    let mut rear_clamp =
+        FixturePlateClamp::default_at("clamp_r", "Rear Clamp", GridCoord::new(0, 2), 270.0, 6.0);
+    rear_clamp.z_reference = FixtureZRef::StockBottom;
+    rear_clamp.z_offset = ParamLength::from_mm(2.5);
+    add_plate_clamp(&mut proj, 0, fix_idx, rear_clamp, false).unwrap();
 
     let toml_text = proj.to_toml_string().unwrap();
     assert!(toml_text.contains("schema_version = 3"));
     assert!(toml_text.contains("type = \"fixture_plate\""));
     assert!(toml_text.contains("preset = \"smw_metric20mm\""));
+    assert!(toml_text.contains("z_reference = \"stock_top\""));
+    assert!(toml_text.contains("z_reference = \"stock_bottom\""));
 
     let reparsed = ProjectDocument::from_toml_str(&toml_text).unwrap();
     assert_eq!(reparsed.schema_version, 3);
     assert_eq!(reparsed.setups[0].fixtures, proj.setups[0].fixtures);
     assert_eq!(reparsed.to_toml_string().unwrap(), toml_text);
+
+    // 3. Backward compatibility: legacy v3 TOML omitting `z_reference` and `z_offset` defaults to StockTop + 0.0 mm
+    let legacy_toml = toml_text.replace("z_reference = \"stock_top\"\n", "");
+    let legacy_reparsed = ProjectDocument::from_toml_str(&legacy_toml).unwrap();
+    if let FixtureKind::FixturePlate { clamps, .. } = &legacy_reparsed.setups[0].fixtures[0].kind {
+        assert_eq!(clamps[0].z_reference, FixtureZRef::StockTop);
+        assert!((clamps[0].z_offset.value_mm).abs() < 1e-9);
+    } else {
+        panic!("expected FixturePlate");
+    }
 }
 
 #[test]

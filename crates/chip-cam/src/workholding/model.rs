@@ -371,7 +371,16 @@ pub struct FixturePlateClamp {
     /// Orientation yaw angle (`deg` in Setup XY; `0°` = clamp nose extends toward `+X`).
     #[serde(default, skip_serializing_if = "is_zero_angle")]
     pub yaw_deg: f64,
+    /// Vertical Z datum plane where the underside of the clamp strap seats (defaults to `StockTop`).
+    #[serde(default)]
+    pub z_reference: FixtureZRef,
     pub bolt_grid: GridCoord,
+    /// Signed Z offset from `z_reference` (`mm`, default `0.0`).
+    #[serde(
+        default = "default_zero_length",
+        skip_serializing_if = "is_zero_param_length"
+    )]
+    pub z_offset: ParamLength,
     pub strap_length: ParamLength,
     pub strap_width: ParamLength,
     pub strap_height: ParamLength,
@@ -394,7 +403,9 @@ impl FixturePlateClamp {
             id: id.into(),
             name: name.into(),
             yaw_deg,
+            z_reference: FixtureZRef::StockTop,
             bolt_grid,
+            z_offset: ParamLength::from_mm(0.0),
             strap_length: ParamLength::from_mm(32.0),
             strap_width: ParamLength::from_mm(16.0),
             strap_height: ParamLength::from_mm(10.0),
@@ -405,6 +416,7 @@ impl FixturePlateClamp {
     }
 
     pub fn reevaluate(&mut self, ctx: &EvalContext) {
+        let _ = self.z_offset.reevaluate(ctx);
         let _ = self.strap_length.reevaluate(ctx);
         let _ = self.strap_width.reevaluate(ctx);
         let _ = self.strap_height.reevaluate(ctx);

@@ -4,10 +4,10 @@
 use chip_cad::CadDocument;
 use chip_cam::{
     BoxAnchor27, CamError, FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin,
-    GeometrySelectionItem, GridCoord, HeightReference, HeightSpec, MachiningBoundaryMode,
-    Operation, OperationKind, ResolvedSetup, Setup, StrategyParams, ToolContainmentMode,
-    ViseClampAxis, WcsOriginMode, grid_coord_to_xy_mm, resolve_sketch_world_frame_with_doc,
-    validate_fixture_plate_slots,
+    FixtureZRef, GeometrySelectionItem, GridCoord, HeightReference, HeightSpec,
+    MachiningBoundaryMode, Operation, OperationKind, ResolvedSetup, Setup, StrategyParams,
+    ToolContainmentMode, ViseClampAxis, WcsOriginMode, grid_coord_to_xy_mm,
+    resolve_sketch_world_frame_with_doc, validate_fixture_plate_slots,
 };
 use chip_geom2d::RegionSet2D;
 use chip_math::{
@@ -67,7 +67,9 @@ pub(super) fn build_plate_clamps(
             id: format!("clamp_{}", idx + 1),
             name: format!("Plate Clamp {}", idx + 1),
             yaw_deg: c.yaw_deg,
+            z_reference: FixtureZRef::StockTop,
             bolt_grid: c.grid,
+            z_offset: ParamLength::from_mm(0.0),
             strap_length: ParamLength::from_mm(dims.strap_length),
             strap_width: ParamLength::from_mm(dims.strap_width),
             strap_height: ParamLength::from_mm(dims.strap_height),
