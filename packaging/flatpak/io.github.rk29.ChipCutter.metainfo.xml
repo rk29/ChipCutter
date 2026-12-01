@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.29.0" date="2026-12-01">
+      <description>
+        <p>Feature release completing Phase 29 modular fixture plates, dowel-pin registration, and probed-pin WCS workflows:</p>
+        <ul>
+          <li>Added parametric modular fixture plates (SMW Metric 20 mm, SMW Carvera Air 20 mm Staggered M6, SMW Imperial 1/2", SMW Imperial 1", SMW Micro 10 mm, and Custom) with rectangular and staggered (+1/2 pitch X and Y) grid patterns, grid-snapped dowel pins and low-profile bolt-down clamps, watertight 3D collision solids, and Z-slab 2D keep-out avoidance.</li>
+          <li>Added non-circular Probed Dowel-Pin WCS origin support (Stock Top, Plate Top, Pin Top, Stock Bottom), live XY offset callouts from any reference pin to WCS and part center, GRBL-safe Setup Sheet datum headers, and opt-in dialect-aware probe macro headers.</li>
+          <li>Added the guided 3-setup Vise-to-Fixture-Plate Dowel Flip Wizard (vise dowel pre-boring, fixture-plate transfer with localized facing windows and perimeter holding tabs, and 180-degree flip-invariant Setup 2 with Tri-Dexel carryover stock) across CLI, desktop GUI, 3D viewport gizmos, sample gallery, and Tutorial 27.</li>
+          <li>Expanded the 3-driver BDD suite to 165 active scenarios with 0 unsupported scenarios across in-process (165/165), CLI (150/150), and headless GUI (164/164) drivers, and fixed a Fixtures tab ScrollArea snap-back bug on scroll release.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.28.1" date="2026-12-01">
       <description>
         <p>Patch release fixing STEP B-Rep import defects reported in GitHub Issue #1:</p>
