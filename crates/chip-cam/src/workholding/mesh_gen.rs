@@ -12,7 +12,14 @@ use crate::{
     wcs::CamError,
 };
 
-use super::model::{FixtureBody, FixtureKind, ResolvedFixtureSolid, ViseClampAxis, ViseFixedSide};
+use super::{
+    model::{
+        FixtureBody, FixtureGridPattern, FixtureKind, FixturePlateClamp, FixturePlateGridOverlay,
+        FixturePlatePin, FixturePlatePreset, FixtureZRef, ResolvedFixtureSolid, ViseClampAxis,
+        ViseFixedSide,
+    },
+    plate_grid::{enumerate_plate_grid_holes, grid_coord_to_xy_mm},
+};
 
 /// Resolves all enabled fixtures on `setup` into exact `f64` Setup-WCS [`ResolvedFixtureSolid`]s.
 ///
@@ -78,6 +85,7 @@ where
     let allowed_overcut_mm =
         validate_non_negative(fname, "allowed_overcut", eval_fix.allowed_overcut.value_mm)?;
 
+    let mut plate_grid_overlay: Option<FixturePlateGridOverlay> = None;
     let (mesh_wcs, footprint_2d) = match &eval_fix.kind {
         FixtureKind::ViseJaws {
             clamp_axis,
@@ -240,6 +248,72 @@ where
             };
             build_imported_model_geometry(fname, cad_doc, off, rot)?
         }
+        FixtureKind::FixturePlate {
+            preset,
+            z_top_ref,
+            hole_pattern,
+            grid_pitch,
+            origin_xy_wcs,
+            z_offset,
+            plate_width_x,
+            plate_depth_y,
+            plate_thickness,
+            threaded_hole_dia,
+            dowel_hole_dia,
+            pins,
+            clamps,
+        } => {
+            if *z_top_ref != FixtureZRef::WcsOrigin && !stock_aabb.is_valid() {
+                return Err(CamError::InvalidFixture {
+                    fixture_name: fname.to_string(),
+                    reason: "cannot resolve FixturePlate without valid stock bounds".to_string(),
+                });
+            }
+            let z_top = z_top_ref.resolve_z_wcs(stock_aabb)
+                + validate_finite(fname, "z_offset", z_offset.value_mm)?;
+            let (mesh, fp, overlay) = build_fixture_plate_geometry(
+                fname,
+                FixturePlateBuildParams {
+                    preset: *preset,
+                    grid_pitch: validate_positive(fname, "grid_pitch", grid_pitch.value_mm)?,
+                    origin_xy: DVec2::new(
+                        validate_finite(fname, "origin_xy_wcs[0]", origin_xy_wcs[0].value_mm)?,
+                        validate_finite(fname, "origin_xy_wcs[1]", origin_xy_wcs[1].value_mm)?,
+                    ),
+                    z_top,
+                    plate_width_x: validate_positive(
+                        fname,
+                        "plate_width_x",
+                        plate_width_x.value_mm,
+                    )?,
+                    plate_depth_y: validate_positive(
+                        fname,
+                        "plate_depth_y",
+                        plate_depth_y.value_mm,
+                    )?,
+                    plate_thickness: validate_positive(
+                        fname,
+                        "plate_thickness",
+                        plate_thickness.value_mm,
+                    )?,
+                    hole_pattern: *hole_pattern,
+                    threaded_hole_dia: validate_positive(
+                        fname,
+                        "threaded_hole_dia",
+                        threaded_hole_dia.value_mm,
+                    )?,
+                    dowel_hole_dia: validate_positive(
+                        fname,
+                        "dowel_hole_dia",
+                        dowel_hole_dia.value_mm,
+                    )?,
+                },
+                pins,
+                clamps,
+            )?;
+            plate_grid_overlay = Some(overlay);
+            (mesh, fp)
+        }
     };
 
     if mesh_wcs.is_empty() || !mesh_wcs.bounds().is_valid() {
@@ -262,6 +336,7 @@ where
         allowed_overcut_mm,
         is_spoilboard,
         color_rgba,
+        plate_grid_overlay,
     })
 }
 
@@ -580,6 +655,156 @@ fn build_spoilboard_geometry(
     mb.push_aabb_box(min, max, 1);
     let fp = region_from_rect(min.x, min.y, max.x, max.y);
     Ok((mb.finish(), fp))
+}
+
+struct FixturePlateBuildParams {
+    preset: FixturePlatePreset,
+    grid_pitch: f64,
+    origin_xy: DVec2,
+    z_top: f64,
+    plate_width_x: f64,
+    plate_depth_y: f64,
+    plate_thickness: f64,
+    hole_pattern: FixtureGridPattern,
+    threaded_hole_dia: f64,
+    dowel_hole_dia: f64,
+}
+
+fn build_fixture_plate_geometry(
+    fixture_name: &str,
+    p: FixturePlateBuildParams,
+    pins: &[FixturePlatePin],
+    clamps: &[FixturePlateClamp],
+) -> Result<(TriMesh3D, RegionSet2D, FixturePlateGridOverlay), CamError> {
+    let half_x = 0.5 * p.plate_width_x;
+    let half_y = 0.5 * p.plate_depth_y;
+    let slab_min = DVec3::new(
+        p.origin_xy.x - half_x,
+        p.origin_xy.y - half_y,
+        p.z_top - p.plate_thickness,
+    );
+    let slab_max = DVec3::new(p.origin_xy.x + half_x, p.origin_xy.y + half_y, p.z_top);
+
+    let mut mb = MeshBuilder::new();
+    mb.push_aabb_box(slab_min, slab_max, 1);
+
+    let mut raised_fp_sets: Vec<RegionSet2D> = Vec::with_capacity(pins.len() + clamps.len() * 2);
+
+    for pin in pins {
+        let dia = validate_positive(fixture_name, "pin.diameter", pin.diameter.value_mm)?;
+        let protrusion =
+            validate_positive(fixture_name, "pin.protrusion", pin.protrusion.value_mm)?;
+        let pin_xy = grid_coord_to_xy_mm(p.origin_xy, p.grid_pitch, pin.grid);
+        let radius = 0.5 * dia;
+        mb.push_cylinder_z(pin_xy, p.z_top, p.z_top + protrusion, radius, 24, 2);
+        raised_fp_sets.push(RegionSet2D::from_circle(pin_xy, radius));
+    }
+
+    for clamp in clamps {
+        let yaw_rad = validate_finite(fixture_name, "clamp.yaw_deg", clamp.yaw_deg)?.to_radians();
+        let strap_length = validate_positive(
+            fixture_name,
+            "clamp.strap_length",
+            clamp.strap_length.value_mm,
+        )?;
+        let strap_width = validate_positive(
+            fixture_name,
+            "clamp.strap_width",
+            clamp.strap_width.value_mm,
+        )?;
+        let strap_height = validate_positive(
+            fixture_name,
+            "clamp.strap_height",
+            clamp.strap_height.value_mm,
+        )?;
+        let nose_overhang = validate_non_negative(
+            fixture_name,
+            "clamp.nose_overhang",
+            clamp.nose_overhang.value_mm,
+        )?;
+        if nose_overhang > strap_length + 1e-4 {
+            return Err(CamError::InvalidFixture {
+                fixture_name: fixture_name.to_string(),
+                reason: format!(
+                    "clamp '{}' nose_overhang ({nose_overhang:.2} mm) cannot exceed strap_length ({strap_length:.2} mm)",
+                    clamp.name
+                ),
+            });
+        }
+        let bolt_diameter = validate_non_negative(
+            fixture_name,
+            "clamp.bolt_diameter",
+            clamp.bolt_diameter.value_mm,
+        )?;
+        let bolt_head_height = validate_non_negative(
+            fixture_name,
+            "clamp.bolt_head_height",
+            clamp.bolt_head_height.value_mm,
+        )?;
+
+        let bolt_xy = grid_coord_to_xy_mm(p.origin_xy, p.grid_pitch, clamp.bolt_grid);
+        let (sin_y, cos_y) = yaw_rad.sin_cos();
+        let u_dir = DVec2::new(cos_y, sin_y);
+
+        // Strap spans `u in [-(strap_length - nose_overhang), +nose_overhang]` so bolt at `u = 0`
+        // is always contained within the strap body.
+        let strap_center_u = nose_overhang - 0.5 * strap_length;
+        let strap_center_xy = bolt_xy + u_dir * strap_center_u;
+        mb.push_oriented_box(
+            DVec3::new(
+                strap_center_xy.x,
+                strap_center_xy.y,
+                p.z_top + 0.5 * strap_height,
+            ),
+            DVec3::new(strap_length, strap_width, strap_height),
+            yaw_rad,
+            3,
+        );
+        raised_fp_sets.push(region_from_oriented_rect(
+            strap_center_xy,
+            strap_length,
+            strap_width,
+            yaw_rad,
+        ));
+
+        if bolt_diameter > 1e-4 && bolt_head_height > 1e-4 {
+            let bolt_r = 0.5 * bolt_diameter;
+            let z0 = p.z_top + strap_height;
+            let z1 = z0 + bolt_head_height;
+            mb.push_cylinder_z(bolt_xy, z0, z1, bolt_r, 24, 4);
+            raised_fp_sets.push(RegionSet2D::from_circle(bolt_xy, bolt_r));
+        }
+    }
+
+    let footprint = if raised_fp_sets.is_empty() {
+        region_from_rect(slab_min.x, slab_min.y, slab_max.x, slab_max.y)
+    } else {
+        RegionSet2D::union_many(&mut raised_fp_sets)
+    };
+
+    let holes = enumerate_plate_grid_holes(
+        p.origin_xy,
+        p.grid_pitch,
+        p.hole_pattern,
+        p.plate_width_x,
+        p.plate_depth_y,
+        p.threaded_hole_dia,
+        p.dowel_hole_dia,
+    );
+    let overlay = FixturePlateGridOverlay {
+        preset: p.preset,
+        origin_xy_wcs: p.origin_xy,
+        z_top_wcs: p.z_top,
+        plate_width_x_mm: p.plate_width_x,
+        plate_depth_y_mm: p.plate_depth_y,
+        grid_pitch_mm: p.grid_pitch,
+        hole_pattern: p.hole_pattern,
+        threaded_hole_dia_mm: p.threaded_hole_dia,
+        dowel_hole_dia_mm: p.dowel_hole_dia,
+        holes,
+    };
+
+    Ok((mb.finish(), footprint, overlay))
 }
 
 fn build_box_keepout_geometry(

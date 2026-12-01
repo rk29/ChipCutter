@@ -153,8 +153,12 @@ pub use wcs::{
     WcsOrientationMode, WcsOriginMode, WorkOffsetSlot, describe_wcs_origin,
 };
 pub use workholding::{
-    FixtureBody, FixtureKind, FixtureZRef, ResolvedFixtureSolid, ViseClampAxis, ViseFixedSide,
-    resolve_fixture_body, resolve_setup_fixtures, resolve_setup_fixtures_parametric,
+    FixtureBody, FixtureGridHoleKind, FixtureGridPattern, FixtureKind, FixturePlateClamp,
+    FixturePlateGridHole, FixturePlateGridOverlay, FixturePlatePin, FixturePlatePreset,
+    FixturePlateSlotIssue, FixturePlateSlotIssueKind, FixtureZRef, GridCoord, ResolvedFixtureSolid,
+    ViseClampAxis, ViseFixedSide, enumerate_plate_grid_holes, grid_coord_to_xy_mm, hole_kind_at,
+    nearest_grid_coord_of_kind, resolve_fixture_body, resolve_setup_fixtures,
+    resolve_setup_fixtures_parametric, snap_xy_to_grid, validate_fixture_plate_slots,
 };
 
 #[cfg(test)]

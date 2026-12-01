@@ -7,7 +7,7 @@ use chip_cam::{
     ResolvedHeights, ResolvedSetup, RestMachiningMode, Setup, SetupMachinabilityReport,
     analyze_operation_machinability, analyze_setup_machinability, build_indexed_virtual_setup,
     extract_rotary_selection_features, extract_selection_features_with_sketches,
-    resolve_fixture_body, validate_operation_extracted_geometry,
+    resolve_fixture_body, validate_fixture_plate_slots, validate_operation_extracted_geometry,
     validate_operation_strategy_and_rotary, validate_operation_undercut_depth,
 };
 use chip_machines::{MachineDefinition, builtin_generic_machine, resolve_machine_definition};
@@ -429,6 +429,44 @@ pub fn validate_project_with_machine(
                             if project_dir.is_none() {
                                 // Skip disk mesh read when validating purely in-memory project without project_dir
                                 continue;
+                            }
+                        }
+                        FixtureKind::FixturePlate {
+                            hole_pattern,
+                            grid_pitch,
+                            plate_width_x,
+                            plate_depth_y,
+                            threaded_hole_dia,
+                            dowel_hole_dia,
+                            pins,
+                            clamps,
+                            ..
+                        } => {
+                            let issues = validate_fixture_plate_slots(
+                                grid_pitch.value_mm,
+                                *hole_pattern,
+                                plate_width_x.value_mm,
+                                plate_depth_y.value_mm,
+                                threaded_hole_dia.value_mm,
+                                dowel_hole_dia.value_mm,
+                                pins,
+                                clamps,
+                            );
+                            for issue in issues {
+                                if issue.is_error() {
+                                    report.push_error(&fix_scope, issue.message);
+                                } else {
+                                    report.push_warning(&fix_scope, issue.message);
+                                }
+                            }
+                            let datum_count = pins.iter().filter(|p| p.is_reference_datum).count();
+                            if datum_count > 1 {
+                                report.push_warning(
+                                    &fix_scope,
+                                    format!(
+                                        "fixture plate marks {datum_count} dowel pins as reference datum (at most 1 should be marked)."
+                                    ),
+                                );
                             }
                         }
                         _ => {}

@@ -7,12 +7,20 @@
 
 mod mesh_gen;
 mod model;
+mod plate_grid;
 
 pub use mesh_gen::{
     resolve_fixture_body, resolve_setup_fixtures, resolve_setup_fixtures_parametric,
 };
 pub use model::{
-    FixtureBody, FixtureKind, FixtureZRef, ResolvedFixtureSolid, ViseClampAxis, ViseFixedSide,
+    FixtureBody, FixtureGridHoleKind, FixtureGridPattern, FixtureKind, FixturePlateClamp,
+    FixturePlateGridOverlay, FixturePlatePin, FixturePlatePreset, FixtureZRef, GridCoord,
+    ResolvedFixtureSolid, ViseClampAxis, ViseFixedSide,
+};
+pub use plate_grid::{
+    FixturePlateGridHole, FixturePlateSlotIssue, FixturePlateSlotIssueKind,
+    enumerate_plate_grid_holes, grid_coord_to_xy_mm, hole_kind_at, nearest_grid_coord_of_kind,
+    snap_xy_to_grid, validate_fixture_plate_slots,
 };
 
 #[cfg(test)]
@@ -368,5 +376,536 @@ mod tests {
         let skipped =
             resolve_setup_fixtures_parametric(&setup, &resolved, DisplayUnit::Millimeter).unwrap();
         assert!(skipped.is_empty());
+    }
+
+    #[test]
+    fn fixture_plate_grid_math_and_snapping_across_all_five_presets() {
+        for preset in FixturePlatePreset::ALL {
+            let body = FixtureBody::default_fixture_plate(
+                format!("plate_{preset:?}"),
+                preset.short_name(),
+                preset,
+            );
+            let FixtureKind::FixturePlate {
+                grid_pitch,
+                plate_width_x,
+                plate_depth_y,
+                hole_pattern,
+                threaded_hole_dia,
+                dowel_hole_dia,
+                ..
+            } = &body.kind
+            else {
+                panic!("expected FixturePlate");
+            };
+            let pitch = grid_pitch.value_mm;
+            assert!(approx_eq(pitch, preset.default_pitch_mm(), 1e-9));
+            assert_eq!(body.kind.short_badge(), "Plate");
+            assert!(approx_eq(body.allowed_overcut.value_mm, 0.0, 1e-9));
+
+            let origin = DVec2::new(10.0, -5.0);
+            for coord in [
+                GridCoord::new(0, 0),
+                GridCoord::new(1, 0),
+                GridCoord::new(-2, 3),
+                GridCoord::new(3, -1),
+            ] {
+                let xy = grid_coord_to_xy_mm(origin, pitch, coord);
+                assert!(approx_eq(
+                    xy.x,
+                    origin.x + f64::from(coord.col) * pitch,
+                    1e-9
+                ));
+                assert!(approx_eq(
+                    xy.y,
+                    origin.y + f64::from(coord.row) * pitch,
+                    1e-9
+                ));
+                // Snapping near the grid point (within 40% pitch) rounds back to the exact slot
+                let perturbed = xy + DVec2::new(0.35 * pitch, -0.30 * pitch);
+                assert_eq!(snap_xy_to_grid(origin, pitch, perturbed), coord);
+            }
+
+            let holes = enumerate_plate_grid_holes(
+                origin,
+                pitch,
+                *hole_pattern,
+                plate_width_x.value_mm,
+                plate_depth_y.value_mm,
+                threaded_hole_dia.value_mm,
+                dowel_hole_dia.value_mm,
+            );
+            assert!(!holes.is_empty());
+            assert!(
+                holes
+                    .iter()
+                    .any(|h| h.kind == FixtureGridHoleKind::Threaded)
+            );
+            assert!(
+                holes
+                    .iter()
+                    .any(|h| h.kind == FixtureGridHoleKind::ReamedDowel)
+            );
+
+            // Nearest dowel near origin `(0, 0)` (which is Threaded in AlternatingCheckerboard)
+            let bounds_half = DVec2::new(
+                0.5 * plate_width_x.value_mm - 0.5 * dowel_hole_dia.value_mm,
+                0.5 * plate_depth_y.value_mm - 0.5 * dowel_hole_dia.value_mm,
+            );
+            let near_dowel = nearest_grid_coord_of_kind(
+                origin,
+                pitch,
+                *hole_pattern,
+                origin + DVec2::new(0.2 * pitch, 0.0),
+                FixtureGridHoleKind::ReamedDowel,
+                bounds_half,
+            )
+            .unwrap();
+            assert_eq!(near_dowel, GridCoord::new(1, 0));
+            assert!(hole_kind_at(*hole_pattern, near_dowel).accepts_dowel_pin());
+
+            let near_thread = nearest_grid_coord_of_kind(
+                origin,
+                pitch,
+                *hole_pattern,
+                origin + DVec2::new(0.2 * pitch, 0.0),
+                FixtureGridHoleKind::Threaded,
+                bounds_half,
+            )
+            .unwrap();
+            assert_eq!(near_thread, GridCoord::new(0, 0));
+            assert!(hole_kind_at(*hole_pattern, near_thread).accepts_clamp_bolt());
+        }
+
+        // Verify AlternatingCheckerboard, AllCombinedThreadedAndDowel, and RowsAlternating parity
+        assert_eq!(
+            hole_kind_at(
+                FixtureGridPattern::AlternatingCheckerboard,
+                GridCoord::new(-1, -1)
+            ),
+            FixtureGridHoleKind::Threaded
+        );
+        assert_eq!(
+            hole_kind_at(
+                FixtureGridPattern::AlternatingCheckerboard,
+                GridCoord::new(-1, 0)
+            ),
+            FixtureGridHoleKind::ReamedDowel
+        );
+        assert_eq!(
+            hole_kind_at(
+                FixtureGridPattern::AllCombinedThreadedAndDowel,
+                GridCoord::new(3, -2)
+            ),
+            FixtureGridHoleKind::CombinedThreadedAndDowel
+        );
+        assert_eq!(
+            hole_kind_at(FixtureGridPattern::RowsAlternating, GridCoord::new(5, 0)),
+            FixtureGridHoleKind::Threaded
+        );
+        assert_eq!(
+            hole_kind_at(FixtureGridPattern::RowsAlternating, GridCoord::new(5, -1)),
+            FixtureGridHoleKind::ReamedDowel
+        );
+    }
+
+    #[test]
+    fn fixture_plate_slot_validation_flags_incompatible_duplicate_and_oob_slots() {
+        let pins = vec![
+            // Valid reamed dowel slot (1, 0)
+            FixturePlatePin::new("p1", "Datum Pin", GridCoord::new(1, 0), 6.0, 10.0, true),
+            // Error: pin on threaded-only slot (0, 0)
+            FixturePlatePin::new("p2", "Bad Hole Pin", GridCoord::new(0, 0), 6.0, 10.0, false),
+            // Error: duplicate slot (1, 0)
+            FixturePlatePin::new("p3", "Dup Pin", GridCoord::new(1, 0), 6.0, 10.0, false),
+            // Warning: out-of-plate slot (25, 0) on a 300 mm plate (half_x = 150 mm, 25*20 = 500 mm)
+            FixturePlatePin::new("p4", "OOB Pin", GridCoord::new(25, 0), 6.0, 10.0, false),
+        ];
+        let clamps = vec![
+            // Valid threaded slot (2, 0)
+            FixturePlateClamp::default_at("c1", "Valid Clamp", GridCoord::new(2, 0), 180.0, 6.0),
+            // Error: clamp on reamed-only slot (3, 0)
+            FixturePlateClamp::default_at("c2", "Bad Hole Clamp", GridCoord::new(3, 0), 0.0, 6.0),
+            // Error: duplicate slot (2, 0)
+            FixturePlateClamp::default_at("c3", "Dup Clamp", GridCoord::new(2, 0), 90.0, 6.0),
+        ];
+
+        let issues = validate_fixture_plate_slots(
+            20.0,
+            FixtureGridPattern::AlternatingCheckerboard,
+            300.0,
+            200.0,
+            6.0,
+            6.0,
+            &pins,
+            &clamps,
+        );
+
+        assert!(issues.iter().any(|i| {
+            i.hardware_id == "p2"
+                && i.kind == FixturePlateSlotIssueKind::PinOnNonReamedHole
+                && i.is_error()
+        }));
+        assert!(issues.iter().any(|i| {
+            i.hardware_id == "p3"
+                && i.kind == FixturePlateSlotIssueKind::DuplicateSlotOccupancy
+                && i.is_error()
+        }));
+        assert!(issues.iter().any(|i| {
+            i.hardware_id == "p4"
+                && i.kind == FixturePlateSlotIssueKind::OutOfPlateBounds
+                && !i.is_error()
+        }));
+        assert!(issues.iter().any(|i| {
+            i.hardware_id == "c2"
+                && i.kind == FixturePlateSlotIssueKind::ClampOnNonThreadedHole
+                && i.is_error()
+        }));
+        assert!(issues.iter().any(|i| {
+            i.hardware_id == "c3"
+                && i.kind == FixturePlateSlotIssueKind::DuplicateSlotOccupancy
+                && i.is_error()
+        }));
+    }
+
+    #[test]
+    fn fixture_plate_with_pins_and_clamps_is_watertight_with_lean_bvh_and_overlay() {
+        let (mut setup, resolved) = make_box_setup(100.0, 80.0, 20.0);
+        // Stock spans X: [-50, 50], Y: [-40, 40], Z: [-20, 0]
+        let mut plate = FixtureBody::default_fixture_plate(
+            "plate_smw",
+            "SMW 20mm Plate",
+            FixturePlatePreset::SmwMetric20mm,
+        );
+        if let FixtureKind::FixturePlate { pins, clamps, .. } = &mut plate.kind {
+            // Two reamed dowel pins protruding 12 mm above plate top (Z = -20 .. -8)
+            pins.push(FixturePlatePin::new(
+                "pin_1",
+                "Datum Pin",
+                GridCoord::new(-3, 0),
+                6.0,
+                12.0,
+                true,
+            ));
+            pins.push(FixturePlatePin::new(
+                "pin_2",
+                "Align Pin",
+                GridCoord::new(3, 0),
+                6.0,
+                12.0,
+                false,
+            ));
+            // Two bolt-down clamps: strap height 10 mm + bolt head 6 mm -> Z = -20 .. -4
+            clamps.push(FixturePlateClamp::default_at(
+                "clamp_1",
+                "Front Clamp",
+                GridCoord::new(0, -3),
+                90.0,
+                6.0,
+            ));
+            clamps.push(FixturePlateClamp::default_at(
+                "clamp_2",
+                "Rear Clamp",
+                GridCoord::new(0, 3),
+                270.0,
+                6.0,
+            ));
+        }
+        setup.fixtures = vec![plate];
+
+        let solids =
+            resolve_setup_fixtures_parametric(&setup, &resolved, DisplayUnit::Millimeter).unwrap();
+        assert_eq!(solids.len(), 1);
+        let sol = &solids[0];
+
+        assert_watertight_outward_solid(&sol.mesh_wcs, "SMW plate + 2 pins + 2 clamps");
+        assert!(!sol.is_spoilboard);
+        assert!(approx_eq(sol.allowed_overcut_mm, 0.0, 1e-9));
+
+        // Plate slab: X [-150, 150], Y [-100, 100], Z [-32.7, -20.0]; clamp bolt tops reach Z = -4.0
+        assert!(approx_eq(sol.aabb_wcs.min.x, -150.0, 1e-6));
+        assert!(approx_eq(sol.aabb_wcs.max.x, 150.0, 1e-6));
+        assert!(approx_eq(sol.aabb_wcs.min.y, -100.0, 1e-6));
+        assert!(approx_eq(sol.aabb_wcs.max.y, 100.0, 1e-6));
+        assert!(approx_eq(sol.aabb_wcs.min.z, -32.7, 1e-6));
+        assert!(approx_eq(sol.aabb_wcs.max.z, -4.0, 1e-6));
+
+        // Overlay carries full grid holes while collision TriMesh3D stays lean (no hole cylinders!)
+        let overlay = sol
+            .plate_grid_overlay
+            .as_ref()
+            .expect("plate_grid_overlay populated");
+        assert!(approx_eq(overlay.z_top_wcs, -20.0, 1e-9));
+        assert!(overlay.holes.len() > 100);
+        // 1 box (12 tris) + 2 pins (2 * 96) + 2 straps (2 * 12) + 2 bolt heads (2 * 96) = 420 tris
+        assert!(
+            sol.mesh_wcs.len() < 600,
+            "BVH mesh should remain lean without grid hole cylinders (got {} tris)",
+            sol.mesh_wcs.len()
+        );
+
+        // Downward ray onto pin_1 at (-60, 0) hits Z = -8.0
+        let hit_pin = sol
+            .mesh_wcs
+            .raycast(DVec3::new(-60.0, 0.0, 10.0), DVec3::NEG_Z, f64::INFINITY)
+            .unwrap();
+        assert!(approx_eq(hit_pin.point.z, -8.0, 1e-6));
+
+        // Downward ray onto clamp_1 bolt head at (0, -60) hits Z = -4.0
+        let hit_bolt = sol
+            .mesh_wcs
+            .raycast(DVec3::new(0.0, -60.0, 10.0), DVec3::NEG_Z, f64::INFINITY)
+            .unwrap();
+        assert!(approx_eq(hit_bolt.point.z, -4.0, 1e-6));
+
+        // Downward ray onto open plate surface at (0, 0) hits Z = -20.0
+        let hit_slab = sol
+            .mesh_wcs
+            .raycast(DVec3::new(0.0, 0.0, 10.0), DVec3::NEG_Z, f64::INFINITY)
+            .unwrap();
+        assert!(approx_eq(hit_slab.point.z, -20.0, 1e-6));
+
+        // Footprint_2d covers raised pins & clamps without blocking open center of plate
+        assert!(sol.footprint_2d.contains_point(DVec2::new(-60.0, 0.0)));
+        assert!(sol.footprint_2d.contains_point(DVec2::new(0.0, -60.0)));
+        assert!(!sol.footprint_2d.contains_point(DVec2::new(0.0, 0.0)));
+    }
+
+    #[test]
+    fn fixture_plate_collision_checking_rapid_lifting_and_z_slab_2d_avoid_projection() {
+        use crate::{
+            AvoidRegionConfig, AvoidRegionInput, MotionRole, SegmentMotion3D, ToolAssemblyProfile,
+            ToolpathBuilder, ToolpathSegment3D, check_segments_fixture_collisions_par,
+            resolve_avoid_region_2d, route_toolpath_around_fixtures,
+        };
+        use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId};
+
+        let (mut setup, resolved) = make_box_setup(100.0, 80.0, 20.0);
+        // Stock Z: [-20, 0]; plate top at Z = -20.0
+        let mut plate = FixtureBody::default_fixture_plate(
+            "plate_1",
+            "SMW 20mm Plate",
+            FixturePlatePreset::SmwMetric20mm,
+        );
+        if let FixtureKind::FixturePlate { pins, clamps, .. } = &mut plate.kind {
+            // Pin at (-60, 0): Z = -20 .. -10 (protrusion 10 mm)
+            pins.push(FixturePlatePin::new(
+                "pin_1",
+                "Left Pin",
+                GridCoord::new(-3, 0),
+                6.0,
+                10.0,
+                true,
+            ));
+            // Clamp at (0, -60) pointing +Y: strap Z = -20 .. -10, bolt head Z = -10 .. -2 (top = -2 mm)
+            let mut clamp = FixturePlateClamp::default_at(
+                "clamp_1",
+                "Front Clamp",
+                GridCoord::new(0, -3),
+                90.0,
+                6.0,
+            );
+            clamp.bolt_head_height = ParamLength::from_mm(8.0);
+            clamps.push(clamp);
+        }
+        setup.fixtures = vec![plate];
+        let fixtures =
+            resolve_setup_fixtures_parametric(&setup, &resolved, DisplayUnit::Millimeter).unwrap();
+
+        let tool = Tool {
+            id: ToolId("t_6mm".to_string()),
+            tool_number: 1,
+            length_offset_number: 1,
+            diameter_offset_number: 1,
+            name: "6mm Flat Endmill".to_string(),
+            vendor: None,
+            product_id: None,
+            native_unit: DisplayUnit::Millimeter,
+            spindle_direction: SpindleDirection::Cw,
+            default_coolant: CoolantMode::Flood,
+            stickout_length_mm: 24.0,
+            geometry: CutterGeometry::FlatEndmill {
+                diameter_mm: 6.0,
+                flute_length_mm: 18.0,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: 6.0,
+                flutes: 3,
+            },
+            presets: Vec::new(),
+        };
+        let profile = ToolAssemblyProfile::from_tool(&tool);
+
+        // 1. Parallel collision check catches:
+        //    (a) Flute contact against raised dowel pin at (-60, 0, -14)
+        //    (b) Flute contact against clamp bolt head at (0, -60, -5)
+        //    (c) Cutting plunge below plate top into aluminum plate slab at (0, 0, -21)
+        //    (d) Safe cut above plate & away from pins/clamps at (20, 20, -15) -> NO collision!
+        let make_cut = |start: DVec3, end: DVec3| ToolpathSegment3D {
+            start_wcs: start,
+            end_wcs: end,
+            motion: SegmentMotion3D::Linear {
+                feed_mm_min: 800.0,
+                role: MotionRole::Cut,
+            },
+            start_rotary_deg: 0.0,
+            end_rotary_deg: 0.0,
+        };
+        let segs = vec![
+            (
+                0usize,
+                0usize,
+                make_cut(DVec3::new(-80.0, 0.0, -14.0), DVec3::new(-40.0, 0.0, -14.0)),
+            ),
+            (
+                1,
+                0,
+                make_cut(
+                    DVec3::new(-20.0, -60.0, -5.0),
+                    DVec3::new(20.0, -60.0, -5.0),
+                ),
+            ),
+            (
+                2,
+                0,
+                make_cut(DVec3::new(-10.0, 0.0, -21.0), DVec3::new(10.0, 0.0, -21.0)),
+            ),
+            (
+                3,
+                0,
+                make_cut(DVec3::new(15.0, 20.0, -15.0), DVec3::new(35.0, 20.0, -15.0)),
+            ),
+        ];
+        let hits = check_segments_fixture_collisions_par(&segs, &[profile], &fixtures, false);
+        let hit_spans: Vec<usize> = hits.iter().map(|(idx, _)| *idx).collect();
+        assert_eq!(hit_spans, vec![0, 1, 2]);
+
+        // 2. Automatic rapid routing lifts G0 rapid cleanly over clamp bolt head (top Z = -2.0)
+        let mut tb = ToolpathBuilder::new("op_plate");
+        tb.rapid_to(DVec3::new(-20.0, -60.0, -6.0));
+        tb.rapid_to(DVec3::new(20.0, -60.0, -6.0));
+        let mut tp = tb.finish();
+        let summary =
+            route_toolpath_around_fixtures(&mut tp, &tool, &resolved, &fixtures, true, None);
+        assert!(summary.rapid_lifts_inserted >= 1);
+        assert!(summary.max_lifted_z_wcs > -2.0 + 1.0);
+        // After routing, zero rapid segments collide with the fixture plate!
+        let routed_items: Vec<(usize, usize, ToolpathSegment3D)> = tp
+            .segments_wcs
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(i, s)| (i, 0, s))
+            .collect();
+        let post_hits =
+            check_segments_fixture_collisions_par(&routed_items, &[profile], &fixtures, false);
+        assert!(
+            post_hits.is_empty(),
+            "expected zero post-routing hits, got {post_hits:?}"
+        );
+
+        // 3. Z-slab 2D avoid projection (`resolve_avoid_region_2d`):
+        let avoid_cfg = AvoidRegionConfig {
+            avoid_all_fixtures: true,
+            axial_clearance: ParamLength::from_mm(0.5),
+            radial_clearance: ParamLength::from_mm(0.5),
+            ..Default::default()
+        };
+        let empty_doc = CadDocument::empty();
+
+        // 3a. Upper pass above both pin (-10) and clamp (-2): Z in [-0.5, 0.0] -> empty!
+        let upper = resolve_avoid_region_2d(&AvoidRegionInput {
+            doc: &empty_doc,
+            sketches: &[],
+            setup: &resolved,
+            avoid: &avoid_cfg,
+            shared_regions: &[],
+            fixtures: &fixtures,
+            tool: Some(&tool),
+            tool_radius_mm: 3.0,
+            z_bottom_wcs: -0.5,
+            z_top_wcs: 0.0,
+            display_unit: DisplayUnit::Millimeter,
+        });
+        assert!(
+            upper.is_empty(),
+            "upper cutting band above pins/clamps should have empty avoid region"
+        );
+
+        // 3b. Mid pass overlapping clamp bolt head (-10..-2) but above pin top (-10): Z in [-6.0, 0.0]
+        let mid = resolve_avoid_region_2d(&AvoidRegionInput {
+            doc: &empty_doc,
+            sketches: &[],
+            setup: &resolved,
+            avoid: &avoid_cfg,
+            shared_regions: &[],
+            fixtures: &fixtures,
+            tool: Some(&tool),
+            tool_radius_mm: 3.0,
+            z_bottom_wcs: -6.0,
+            z_top_wcs: 0.0,
+            display_unit: DisplayUnit::Millimeter,
+        });
+        assert!(mid.nominal_region.contains_point(DVec2::new(0.0, -60.0)));
+        assert!(!mid.nominal_region.contains_point(DVec2::new(-60.0, 0.0)));
+        assert!(!mid.nominal_region.contains_point(DVec2::new(0.0, 0.0)));
+
+        // 3c. Full-depth pass down to stock bottom == plate top (Z = -20.0):
+        //     BOTH pin and clamp MUST be avoided, while open plate area (0, 0) MUST NOT be blocked!
+        let full_depth = resolve_avoid_region_2d(&AvoidRegionInput {
+            doc: &empty_doc,
+            sketches: &[],
+            setup: &resolved,
+            avoid: &avoid_cfg,
+            shared_regions: &[],
+            fixtures: &fixtures,
+            tool: Some(&tool),
+            tool_radius_mm: 3.0,
+            z_bottom_wcs: -20.0,
+            z_top_wcs: 0.0,
+            display_unit: DisplayUnit::Millimeter,
+        });
+        assert!(
+            full_depth
+                .nominal_region
+                .contains_point(DVec2::new(-60.0, 0.0))
+        );
+        assert!(
+            full_depth
+                .nominal_region
+                .contains_point(DVec2::new(0.0, -60.0))
+        );
+        assert!(
+            !full_depth
+                .nominal_region
+                .contains_point(DVec2::new(0.0, 0.0)),
+            "plate slab beneath stock_z_min must NOT block open XY cuts at or above z_top!"
+        );
+        assert!(
+            !full_depth
+                .effective_region
+                .contains_point(DVec2::new(0.0, 0.0)),
+            "effective avoid region must stay open away from raised pins and clamps!"
+        );
+
+        // 3d. Overcut pass plunging below plate top (Z = -22.0): plate slab IS projected!
+        let plunge_into_plate = resolve_avoid_region_2d(&AvoidRegionInput {
+            doc: &empty_doc,
+            sketches: &[],
+            setup: &resolved,
+            avoid: &avoid_cfg,
+            shared_regions: &[],
+            fixtures: &fixtures,
+            tool: Some(&tool),
+            tool_radius_mm: 3.0,
+            z_bottom_wcs: -22.0,
+            z_top_wcs: -18.0,
+            display_unit: DisplayUnit::Millimeter,
+        });
+        assert!(
+            plunge_into_plate
+                .nominal_region
+                .contains_point(DVec2::new(0.0, 0.0)),
+            "cutting below plate z_top must avoid the plate slab itself"
+        );
     }
 }

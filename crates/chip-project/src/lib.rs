@@ -37,20 +37,21 @@ pub use document::{
 };
 pub use history::UndoHistory;
 pub use mutations::{
-    QuickFixturePreset, add_fixture_preset_in_setup, add_setup_in_project,
-    add_sketch_entity_preset_in_project, apply_flip_jig_plan, apply_soft_jaw_plan,
-    create_adaptive_2d_operation_in_setup, create_and_link_shared_avoid,
-    create_default_operation_in_setup, delete_operation_in_setup, detach_shared_avoid_to_local,
-    duplicate_fixture_in_setup, duplicate_operation_in_setup, duplicate_setup_in_project,
-    duplicate_sketch_entity_in_sketch, duplicate_sketch_in_project,
+    QuickFixturePreset, add_fixture_plate_in_setup, add_fixture_preset_in_setup, add_plate_clamp,
+    add_plate_dowel_pin, add_setup_in_project, add_sketch_entity_preset_in_project,
+    apply_flip_jig_plan, apply_soft_jaw_plan, create_adaptive_2d_operation_in_setup,
+    create_and_link_shared_avoid, create_default_operation_in_setup, delete_operation_in_setup,
+    detach_shared_avoid_to_local, duplicate_fixture_in_setup, duplicate_operation_in_setup,
+    duplicate_setup_in_project, duplicate_sketch_entity_in_sketch, duplicate_sketch_in_project,
     invalidate_changed_rest_dependents, mark_ops_dirty_with_rest,
     mark_shared_avoid_dependents_dirty, mark_sketch_dependent_ops_dirty,
     move_avoid_region_to_slot_in_project, move_fixture_to_slot_in_project, move_operation_to_slot,
     move_setup_to_slot_in_project, move_sketch_entity_to_slot_in_project,
     move_sketch_to_slot_in_project, next_shared_avoid_id_and_name, next_unique_setup_id,
     next_unique_setup_id_with_base, next_work_offset_slot, pick_flat_endmill_id, pick_pin_tool,
-    promote_local_avoid_to_shared, remap_index_after_slot_move, set_shared_avoid_for_all_setup_ops,
-    snapshot_rest_upstream_ids, toggle_shared_avoid_link,
+    promote_local_avoid_to_shared, remap_index_after_slot_move, remove_plate_hardware,
+    set_shared_avoid_for_all_setup_ops, snapshot_rest_upstream_ids, toggle_shared_avoid_link,
+    update_plate_clamp, update_plate_dowel_pin,
 };
 pub use pipeline::{
     AllSetupsSimRequest, BatchExportSummary, BatchSetupExportItem, CarryoverStockResult,

@@ -251,28 +251,54 @@ pub fn resolve_avoid_region_2d(input: &AvoidRegionInput<'_>) -> ResolvedAvoidReg
             if !fix.aabb_wcs.is_valid() {
                 continue;
             }
-            if fix.is_spoilboard {
+            let plate_above_slab = if let Some(ref overlay) = fix.plate_grid_overlay {
+                let plate_eff_top = overlay.z_top_wcs - fix.allowed_overcut_mm.max(0.0);
+                if z_bottom >= plate_eff_top - 1e-4 {
+                    if fix.aabb_wcs.max.z <= overlay.z_top_wcs + 1e-4
+                        || fix.aabb_wcs.max.z < slab_z_lo - 1e-4
+                        || overlay.z_top_wcs > slab_z_hi + 1e-4
+                    {
+                        continue;
+                    }
+                    Some(overlay.z_top_wcs)
+                } else {
+                    if fix.aabb_wcs.max.z < slab_z_lo - 1e-4
+                        || fix.aabb_wcs.min.z > slab_z_hi + 1e-4
+                    {
+                        continue;
+                    }
+                    None
+                }
+            } else if fix.is_spoilboard {
                 let eff_top = fix.aabb_wcs.max.z - fix.allowed_overcut_mm.max(0.0);
                 if eff_top <= z_bottom + 1e-4 {
                     continue;
                 }
-            } else if fix.aabb_wcs.max.z < slab_z_lo - 1e-4 || fix.aabb_wcs.min.z > slab_z_hi + 1e-4
-            {
-                continue;
-            }
+                None
+            } else {
+                if fix.aabb_wcs.max.z < slab_z_lo - 1e-4 || fix.aabb_wcs.min.z > slab_z_hi + 1e-4 {
+                    continue;
+                }
+                None
+            };
 
             let span_xy = fix.aabb_wcs.size().x.max(fix.aabb_wcs.size().y).max(1.0);
             let cell_mm = (span_xy / 240.0).clamp(0.08, 0.25);
 
             // Project the fixture slab overlapping the operation's vertical Z band onto XY.
-            let proj_z_lo = if fix.is_spoilboard {
+            let proj_z_lo = if let Some(plate_z_top) = plate_above_slab {
+                slab_z_lo.max(plate_z_top + 1e-3)
+            } else if fix.is_spoilboard {
                 z_bottom - group.axial_clearance_mm
             } else {
                 slab_z_lo
             };
-            let proj_z_hi = slab_z_hi.max(fix.aabb_wcs.min.z + 0.1);
+            let proj_z_hi = slab_z_hi.max(proj_z_lo + 0.05);
             let projected = project_surface_z_slab_xy(&fix.mesh_wcs, proj_z_lo, proj_z_hi, cell_mm);
             let nominal_fix = if projected.is_empty() {
+                if plate_above_slab.is_some() {
+                    continue;
+                }
                 fix.footprint_2d.clone()
             } else {
                 projected
@@ -572,6 +598,7 @@ pub fn transform_fixtures_to_frame(
                 allowed_overcut_mm: fix.allowed_overcut_mm,
                 is_spoilboard: fix.is_spoilboard,
                 color_rgba: fix.color_rgba,
+                plate_grid_overlay: None,
             }
         })
         .collect()

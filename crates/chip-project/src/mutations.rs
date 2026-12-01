@@ -3,8 +3,10 @@
 //! (`chip-project`).
 
 use chip_cam::{
-    FixtureBody, FixtureKind, GeometrySelectionItem, Operation, OperationKind, RestMachiningMode,
-    Setup, SharedAvoidRegion, WorkOffsetSlot,
+    FixtureBody, FixtureGridHoleKind, FixtureKind, FixturePlateClamp, FixturePlatePin,
+    FixturePlatePreset, GeometrySelectionItem, GridCoord, Operation, OperationKind,
+    RestMachiningMode, Setup, SharedAvoidRegion, WorkOffsetSlot, grid_coord_to_xy_mm, hole_kind_at,
+    nearest_grid_coord_of_kind,
 };
 use chip_math::{DVec2, DVec3, ParamLength};
 use chip_sketch::create_default_sketch_entity;
@@ -25,13 +27,15 @@ pub enum QuickFixturePreset {
     Spoilboard,
     BoxKeepOut,
     CylinderKeepOut,
+    FixturePlate(FixturePlatePreset),
 }
 
 impl QuickFixturePreset {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::ViseJaws,
         Self::ToeClamp,
         Self::Spoilboard,
+        Self::FixturePlate(FixturePlatePreset::SmwMetric20mm),
         Self::BoxKeepOut,
         Self::CylinderKeepOut,
     ];
@@ -43,6 +47,13 @@ impl QuickFixturePreset {
             Self::Spoilboard => "Spoilboard",
             Self::BoxKeepOut => "Box Keep-Out",
             Self::CylinderKeepOut => "Cylinder Keep-Out",
+            Self::FixturePlate(FixturePlatePreset::SmwMetric20mm) => "Fixture Plate (SMW 20 mm)",
+            Self::FixturePlate(FixturePlatePreset::SmwImperialHalfInch) => {
+                "Fixture Plate (SMW 1/2\")"
+            }
+            Self::FixturePlate(FixturePlatePreset::SmwImperialOneInch) => "Fixture Plate (SMW 1\")",
+            Self::FixturePlate(FixturePlatePreset::SmwMicro10mm) => "Fixture Plate (Micro 10 mm)",
+            Self::FixturePlate(FixturePlatePreset::Custom) => "Fixture Plate (Custom)",
         }
     }
 }
@@ -640,12 +651,332 @@ pub fn add_fixture_preset_in_setup(
                 10.0,
             )
         }
+        QuickFixturePreset::FixturePlate(plate_preset) => {
+            let id = next_unique_fixture_id(setup, "plate");
+            let n = setup
+                .fixtures
+                .iter()
+                .filter(|f| matches!(f.kind, FixtureKind::FixturePlate { .. }))
+                .count()
+                + 1;
+            let name = if n == 1 {
+                plate_preset.short_name().to_string()
+            } else {
+                format!("{} {n}", plate_preset.short_name())
+            };
+            FixtureBody::default_fixture_plate(id, name, plate_preset)
+        }
     };
     setup.fixtures.push(body);
     for op in &mut setup.operations {
         op.mark_dirty();
     }
     Some(setup.fixtures.len() - 1)
+}
+
+/// Inserts a modular [`FixtureKind::FixturePlate`] from `preset` into `project.setups[setup_idx]`,
+/// marking setup operations Dirty and returning the new fixture index.
+pub fn add_fixture_plate_in_setup(
+    project: &mut ProjectDocument,
+    setup_idx: usize,
+    preset: FixturePlatePreset,
+) -> Option<usize> {
+    add_fixture_preset_in_setup(project, setup_idx, QuickFixturePreset::FixturePlate(preset))
+}
+
+fn next_unique_plate_hw_id(
+    pins: &[FixturePlatePin],
+    clamps: &[FixturePlateClamp],
+    prefix: &str,
+) -> String {
+    let mut n = pins.len() + clamps.len() + 1;
+    loop {
+        let cand = format!("{prefix}_{n}");
+        if !pins.iter().any(|p| p.id == cand) && !clamps.iter().any(|c| c.id == cand) {
+            return cand;
+        }
+        n += 1;
+    }
+}
+
+fn snap_plate_coord_if_needed(
+    origin_xy: DVec2,
+    pitch_mm: f64,
+    pattern: chip_cam::FixtureGridPattern,
+    plate_size_xy: DVec2,
+    hole_dia_mm: f64,
+    coord: GridCoord,
+    required: FixtureGridHoleKind,
+) -> GridCoord {
+    let r = 0.5 * hole_dia_mm.max(0.0);
+    let bounds_half = DVec2::new(
+        (0.5 * plate_size_xy.x - r).max(0.0),
+        (0.5 * plate_size_xy.y - r).max(0.0),
+    );
+    let in_bounds = (f64::from(coord.col) * pitch_mm).abs() <= bounds_half.x + 1e-6
+        && (f64::from(coord.row) * pitch_mm).abs() <= bounds_half.y + 1e-6;
+    if in_bounds && hole_kind_at(pattern, coord).satisfies(required) {
+        return coord;
+    }
+    let xy = grid_coord_to_xy_mm(origin_xy, pitch_mm, coord);
+    nearest_grid_coord_of_kind(origin_xy, pitch_mm, pattern, xy, required, bounds_half)
+        .unwrap_or(coord)
+}
+
+/// Adds a grid-snapped [`FixturePlatePin`] to `project.setups[setup_idx].fixtures[fixture_idx]`.
+///
+/// When `snap_to_nearest_valid` is `true`, snaps `pin.grid` to the nearest in-bounds reamed-dowel
+/// (or combined) hole if needed. Enforces single `is_reference_datum` uniqueness per fixture plate
+/// and marks setup operations Dirty.
+pub fn add_plate_dowel_pin(
+    project: &mut ProjectDocument,
+    setup_idx: usize,
+    fixture_idx: usize,
+    mut pin: FixturePlatePin,
+    snap_to_nearest_valid: bool,
+) -> Option<usize> {
+    let setup = project.setups.get_mut(setup_idx)?;
+    let fixture = setup.fixtures.get_mut(fixture_idx)?;
+    let FixtureKind::FixturePlate {
+        hole_pattern,
+        grid_pitch,
+        origin_xy_wcs,
+        plate_width_x,
+        plate_depth_y,
+        dowel_hole_dia,
+        pins,
+        clamps,
+        ..
+    } = &mut fixture.kind
+    else {
+        return None;
+    };
+
+    if pin.id.trim().is_empty()
+        || pins.iter().any(|p| p.id == pin.id)
+        || clamps.iter().any(|c| c.id == pin.id)
+    {
+        pin.id = next_unique_plate_hw_id(pins, clamps, "pin");
+    }
+    if snap_to_nearest_valid {
+        let origin = DVec2::new(origin_xy_wcs[0].value_mm, origin_xy_wcs[1].value_mm);
+        pin.grid = snap_plate_coord_if_needed(
+            origin,
+            grid_pitch.value_mm,
+            *hole_pattern,
+            DVec2::new(plate_width_x.value_mm, plate_depth_y.value_mm),
+            dowel_hole_dia.value_mm.max(pin.diameter.value_mm),
+            pin.grid,
+            FixtureGridHoleKind::ReamedDowel,
+        );
+    }
+    if pin.is_reference_datum {
+        for existing in pins.iter_mut() {
+            existing.is_reference_datum = false;
+        }
+    }
+    pins.push(pin);
+    let new_idx = pins.len() - 1;
+    for op in &mut setup.operations {
+        op.mark_dirty();
+    }
+    Some(new_idx)
+}
+
+/// Updates an existing [`FixturePlatePin`] at `pin_idx`, optionally snapping its grid coordinate
+/// to the nearest valid reamed dowel hole and preserving single `is_reference_datum` uniqueness.
+pub fn update_plate_dowel_pin(
+    project: &mut ProjectDocument,
+    setup_idx: usize,
+    fixture_idx: usize,
+    pin_idx: usize,
+    mut updated: FixturePlatePin,
+    snap_to_nearest_valid: bool,
+) -> bool {
+    let Some(setup) = project.setups.get_mut(setup_idx) else {
+        return false;
+    };
+    let Some(fixture) = setup.fixtures.get_mut(fixture_idx) else {
+        return false;
+    };
+    let FixtureKind::FixturePlate {
+        hole_pattern,
+        grid_pitch,
+        origin_xy_wcs,
+        plate_width_x,
+        plate_depth_y,
+        dowel_hole_dia,
+        pins,
+        ..
+    } = &mut fixture.kind
+    else {
+        return false;
+    };
+    if pin_idx >= pins.len() {
+        return false;
+    }
+
+    if snap_to_nearest_valid {
+        let origin = DVec2::new(origin_xy_wcs[0].value_mm, origin_xy_wcs[1].value_mm);
+        updated.grid = snap_plate_coord_if_needed(
+            origin,
+            grid_pitch.value_mm,
+            *hole_pattern,
+            DVec2::new(plate_width_x.value_mm, plate_depth_y.value_mm),
+            dowel_hole_dia.value_mm.max(updated.diameter.value_mm),
+            updated.grid,
+            FixtureGridHoleKind::ReamedDowel,
+        );
+    }
+    if updated.is_reference_datum {
+        for (i, existing) in pins.iter_mut().enumerate() {
+            if i != pin_idx {
+                existing.is_reference_datum = false;
+            }
+        }
+    }
+    pins[pin_idx] = updated;
+    for op in &mut setup.operations {
+        op.mark_dirty();
+    }
+    true
+}
+
+/// Adds a grid-snapped [`FixturePlateClamp`] to `project.setups[setup_idx].fixtures[fixture_idx]`.
+///
+/// When `snap_to_nearest_valid` is `true`, snaps `clamp.bolt_grid` to the nearest in-bounds
+/// threaded (or combined) hole if needed, and marks setup operations Dirty.
+pub fn add_plate_clamp(
+    project: &mut ProjectDocument,
+    setup_idx: usize,
+    fixture_idx: usize,
+    mut clamp: FixturePlateClamp,
+    snap_to_nearest_valid: bool,
+) -> Option<usize> {
+    let setup = project.setups.get_mut(setup_idx)?;
+    let fixture = setup.fixtures.get_mut(fixture_idx)?;
+    let FixtureKind::FixturePlate {
+        hole_pattern,
+        grid_pitch,
+        origin_xy_wcs,
+        plate_width_x,
+        plate_depth_y,
+        threaded_hole_dia,
+        pins,
+        clamps,
+        ..
+    } = &mut fixture.kind
+    else {
+        return None;
+    };
+
+    if clamp.id.trim().is_empty()
+        || pins.iter().any(|p| p.id == clamp.id)
+        || clamps.iter().any(|c| c.id == clamp.id)
+    {
+        clamp.id = next_unique_plate_hw_id(pins, clamps, "clamp");
+    }
+    if snap_to_nearest_valid {
+        let origin = DVec2::new(origin_xy_wcs[0].value_mm, origin_xy_wcs[1].value_mm);
+        clamp.bolt_grid = snap_plate_coord_if_needed(
+            origin,
+            grid_pitch.value_mm,
+            *hole_pattern,
+            DVec2::new(plate_width_x.value_mm, plate_depth_y.value_mm),
+            threaded_hole_dia.value_mm,
+            clamp.bolt_grid,
+            FixtureGridHoleKind::Threaded,
+        );
+    }
+    clamps.push(clamp);
+    let new_idx = clamps.len() - 1;
+    for op in &mut setup.operations {
+        op.mark_dirty();
+    }
+    Some(new_idx)
+}
+
+/// Updates an existing [`FixturePlateClamp`] at `clamp_idx`, optionally snapping `bolt_grid` to the
+/// nearest valid threaded hole, and marks setup operations Dirty.
+pub fn update_plate_clamp(
+    project: &mut ProjectDocument,
+    setup_idx: usize,
+    fixture_idx: usize,
+    clamp_idx: usize,
+    mut updated: FixturePlateClamp,
+    snap_to_nearest_valid: bool,
+) -> bool {
+    let Some(setup) = project.setups.get_mut(setup_idx) else {
+        return false;
+    };
+    let Some(fixture) = setup.fixtures.get_mut(fixture_idx) else {
+        return false;
+    };
+    let FixtureKind::FixturePlate {
+        hole_pattern,
+        grid_pitch,
+        origin_xy_wcs,
+        plate_width_x,
+        plate_depth_y,
+        threaded_hole_dia,
+        clamps,
+        ..
+    } = &mut fixture.kind
+    else {
+        return false;
+    };
+    if clamp_idx >= clamps.len() {
+        return false;
+    }
+
+    if snap_to_nearest_valid {
+        let origin = DVec2::new(origin_xy_wcs[0].value_mm, origin_xy_wcs[1].value_mm);
+        updated.bolt_grid = snap_plate_coord_if_needed(
+            origin,
+            grid_pitch.value_mm,
+            *hole_pattern,
+            DVec2::new(plate_width_x.value_mm, plate_depth_y.value_mm),
+            threaded_hole_dia.value_mm,
+            updated.bolt_grid,
+            FixtureGridHoleKind::Threaded,
+        );
+    }
+    clamps[clamp_idx] = updated;
+    for op in &mut setup.operations {
+        op.mark_dirty();
+    }
+    true
+}
+
+/// Removes a dowel pin or bolt-down clamp with `hardware_id` from a modular fixture plate,
+/// marking setup operations Dirty when an item was removed.
+pub fn remove_plate_hardware(
+    project: &mut ProjectDocument,
+    setup_idx: usize,
+    fixture_idx: usize,
+    hardware_id: &str,
+) -> bool {
+    let Some(setup) = project.setups.get_mut(setup_idx) else {
+        return false;
+    };
+    let Some(fixture) = setup.fixtures.get_mut(fixture_idx) else {
+        return false;
+    };
+    let FixtureKind::FixturePlate { pins, clamps, .. } = &mut fixture.kind else {
+        return false;
+    };
+
+    let before_pins = pins.len();
+    let before_clamps = clamps.len();
+    pins.retain(|p| p.id != hardware_id);
+    clamps.retain(|c| c.id != hardware_id);
+    let removed = pins.len() != before_pins || clamps.len() != before_clamps;
+    if removed {
+        for op in &mut setup.operations {
+            op.mark_dirty();
+        }
+    }
+    removed
 }
 
 /// Duplicates `project.setups[setup_idx].fixtures[fixture_idx]` directly beneath it and marks ops Dirty.

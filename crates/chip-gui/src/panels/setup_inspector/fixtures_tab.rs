@@ -1203,6 +1203,106 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                             );
                         }
                     }
+                    FixtureKind::FixturePlate {
+                        preset,
+                        z_top_ref,
+                        hole_pattern,
+                        grid_pitch,
+                        z_offset,
+                        plate_width_x,
+                        plate_depth_y,
+                        plate_thickness,
+                        pins,
+                        clamps,
+                        ..
+                    } => {
+                        grid_row(
+                            ui,
+                            "Preset",
+                            Some("Modular fixture plate grid standard"),
+                            |ui| {
+                                ui.label(preset.label());
+                            },
+                        );
+                        grid_row(
+                            ui,
+                            "Pattern",
+                            Some("Threaded vs. reamed dowel grid pattern"),
+                            |ui| {
+                                ui.label(hole_pattern.label());
+                            },
+                        );
+                        len_row(
+                            ui,
+                            "Grid Pitch",
+                            "Center-to-center hole spacing on the modular plate",
+                            ("fp_pitch", setup_idx, sel_idx),
+                            grid_pitch,
+                            eval_ctx,
+                            "Edit Fixture Plate Pitch",
+                            mutated_label,
+                        );
+                        z_ref_row(
+                            ui,
+                            "Top Z Ref",
+                            ("fp_zref", setup_idx, sel_idx),
+                            z_top_ref,
+                            "Change Fixture Plate Z Datum",
+                            mutated_label,
+                        );
+                        len_row(
+                            ui,
+                            "Top Z Offset",
+                            "Vertical offset applied to plate top face",
+                            ("fp_zoff", setup_idx, sel_idx),
+                            z_offset,
+                            eval_ctx,
+                            "Edit Fixture Plate Z Offset",
+                            mutated_label,
+                        );
+                        len_row(
+                            ui,
+                            "Width X",
+                            "Plate slab X dimension",
+                            ("fp_wx", setup_idx, sel_idx),
+                            plate_width_x,
+                            eval_ctx,
+                            "Edit Fixture Plate Width",
+                            mutated_label,
+                        );
+                        len_row(
+                            ui,
+                            "Depth Y",
+                            "Plate slab Y dimension",
+                            ("fp_dy", setup_idx, sel_idx),
+                            plate_depth_y,
+                            eval_ctx,
+                            "Edit Fixture Plate Depth",
+                            mutated_label,
+                        );
+                        len_row(
+                            ui,
+                            "Thickness",
+                            "Plate slab thickness below Top Z",
+                            ("fp_thk", setup_idx, sel_idx),
+                            plate_thickness,
+                            eval_ctx,
+                            "Edit Fixture Plate Thickness",
+                            mutated_label,
+                        );
+                        grid_row(
+                            ui,
+                            "Hardware",
+                            Some("Mounted grid-snapped dowel pins and clamps"),
+                            |ui| {
+                                ui.monospace(format!(
+                                    "{} pins · {} clamps",
+                                    pins.len(),
+                                    clamps.len()
+                                ));
+                            },
+                        );
+                    }
                 },
             );
         },

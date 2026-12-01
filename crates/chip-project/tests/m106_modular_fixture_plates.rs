@@ -1,0 +1,308 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use chip_cam::{
+    FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, FixtureZRef, GridCoord,
+    Operation, OperationKind, OperationStatus,
+};
+use chip_math::ParamLength;
+use chip_project::{
+    DiagnosticSeverity, ProjectDocument, QuickFixturePreset, add_fixture_plate_in_setup,
+    add_fixture_preset_in_setup, add_plate_clamp, add_plate_dowel_pin,
+    compute_operation_input_hash, remove_plate_hardware, update_plate_clamp,
+    update_plate_dowel_pin, validate_project,
+};
+
+#[test]
+fn fixture_plate_toml_roundtrip_preserves_schema_v3_and_zero_diff_on_plain_projects() {
+    // 1. Plain project without fixture plates keeps schema_version = 3 and omits fixtures completely
+    let plain = ProjectDocument::new("Plain v3 Project");
+    assert_eq!(plain.schema_version, 3);
+    let plain_toml = plain.to_toml_string().unwrap();
+    assert!(plain_toml.contains("schema_version = 3"));
+    assert!(!plain_toml.contains("fixtures"));
+
+    // 2. Project with SMW 20mm fixture plate + 2 pins + 2 clamps round-trips losslessly
+    let mut proj = ProjectDocument::new("Modular Plate Project");
+    let fix_idx =
+        add_fixture_plate_in_setup(&mut proj, 0, FixturePlatePreset::SmwMetric20mm).unwrap();
+    add_plate_dowel_pin(
+        &mut proj,
+        0,
+        fix_idx,
+        FixturePlatePin::new(
+            "pin_datum",
+            "Datum Pin",
+            GridCoord::new(-3, 0),
+            6.0,
+            12.0,
+            true,
+        ),
+        false,
+    )
+    .unwrap();
+    add_plate_dowel_pin(
+        &mut proj,
+        0,
+        fix_idx,
+        FixturePlatePin::new(
+            "pin_align",
+            "Align Pin",
+            GridCoord::new(3, 0),
+            6.0,
+            12.0,
+            false,
+        ),
+        false,
+    )
+    .unwrap();
+    add_plate_clamp(
+        &mut proj,
+        0,
+        fix_idx,
+        FixturePlateClamp::default_at("clamp_f", "Front Clamp", GridCoord::new(0, -2), 90.0, 6.0),
+        false,
+    )
+    .unwrap();
+    add_plate_clamp(
+        &mut proj,
+        0,
+        fix_idx,
+        FixturePlateClamp::default_at("clamp_r", "Rear Clamp", GridCoord::new(0, 2), 270.0, 6.0),
+        false,
+    )
+    .unwrap();
+
+    let toml_text = proj.to_toml_string().unwrap();
+    assert!(toml_text.contains("schema_version = 3"));
+    assert!(toml_text.contains("type = \"fixture_plate\""));
+    assert!(toml_text.contains("preset = \"smw_metric20mm\""));
+
+    let reparsed = ProjectDocument::from_toml_str(&toml_text).unwrap();
+    assert_eq!(reparsed.schema_version, 3);
+    assert_eq!(reparsed.setups[0].fixtures, proj.setups[0].fixtures);
+    assert_eq!(reparsed.to_toml_string().unwrap(), toml_text);
+}
+
+#[test]
+fn plate_mutations_snap_slots_enforce_single_datum_and_invalidate_cache_hashes() {
+    let mut proj = ProjectDocument::new("Plate Mutations & Cache");
+    proj.setups[0]
+        .operations
+        .push(Operation::new("op_1", "Pocket 1", OperationKind::Pocket2D));
+
+    let hash_initial = compute_operation_input_hash(&proj, 0, 0, 1).unwrap();
+
+    // Insert SMW 1/2" plate via QuickFixturePreset
+    let fix_idx = add_fixture_preset_in_setup(
+        &mut proj,
+        0,
+        QuickFixturePreset::FixturePlate(FixturePlatePreset::SmwImperialHalfInch),
+    )
+    .unwrap();
+    let hash_with_plate = compute_operation_input_hash(&proj, 0, 0, 1).unwrap();
+    assert_ne!(hash_initial, hash_with_plate);
+
+    // Request a pin on threaded slot (0, 0) with snap_to_nearest_valid = true -> snaps to valid reamed slot!
+    let p0_idx = add_plate_dowel_pin(
+        &mut proj,
+        0,
+        fix_idx,
+        FixturePlatePin::new("p1", "Pin 1", GridCoord::new(0, 0), 6.35, 10.0, true),
+        true,
+    )
+    .unwrap();
+    assert_eq!(p0_idx, 0);
+    let hash_with_pin1 = compute_operation_input_hash(&proj, 0, 0, 1).unwrap();
+    assert_ne!(hash_with_plate, hash_with_pin1);
+
+    // Add a second datum pin -> clears is_reference_datum on Pin 1 automatically!
+    let p1_idx = add_plate_dowel_pin(
+        &mut proj,
+        0,
+        fix_idx,
+        FixturePlatePin::new("p2", "Pin 2", GridCoord::new(3, 0), 6.35, 10.0, true),
+        true,
+    )
+    .unwrap();
+    assert_eq!(p1_idx, 1);
+
+    if let FixtureKind::FixturePlate { pins, .. } = &proj.setups[0].fixtures[fix_idx].kind {
+        assert_eq!(pins.len(), 2);
+        // Pin 1 was snapped off (0, 0) onto a reamed dowel slot (col + row is odd)
+        assert_eq!((pins[0].grid.col + pins[0].grid.row).rem_euclid(2), 1);
+        // Single reference datum uniqueness enforced
+        assert!(!pins[0].is_reference_datum);
+        assert!(pins[1].is_reference_datum);
+    } else {
+        panic!("expected FixturePlate");
+    }
+
+    // Update Pin 1 back to reference datum -> clears Pin 2
+    proj.setups[0].operations[0].runtime_status = OperationStatus::Clean;
+    assert!(update_plate_dowel_pin(
+        &mut proj,
+        0,
+        fix_idx,
+        0,
+        FixturePlatePin::new(
+            "p1",
+            "Pin 1 Updated",
+            GridCoord::new(-3, 0),
+            6.35,
+            14.0,
+            true
+        ),
+        true,
+    ));
+    assert_eq!(
+        proj.setups[0].operations[0].runtime_status,
+        OperationStatus::Dirty
+    );
+    if let FixtureKind::FixturePlate { pins, .. } = &proj.setups[0].fixtures[fix_idx].kind {
+        assert!(pins[0].is_reference_datum);
+        assert!(!pins[1].is_reference_datum);
+    }
+
+    // Add clamp on reamed slot (1, 0) with snap_to_nearest_valid = true -> snaps to threaded slot!
+    let c0_idx = add_plate_clamp(
+        &mut proj,
+        0,
+        fix_idx,
+        FixturePlateClamp::default_at("c1", "Clamp 1", GridCoord::new(1, 0), 0.0, 6.35),
+        true,
+    )
+    .unwrap();
+    let hash_with_clamp = compute_operation_input_hash(&proj, 0, 0, 1).unwrap();
+    assert_ne!(hash_with_pin1, hash_with_clamp);
+
+    assert!(update_plate_clamp(
+        &mut proj,
+        0,
+        fix_idx,
+        c0_idx,
+        FixturePlateClamp::default_at("c1", "Clamp 1 Moved", GridCoord::new(2, 2), 180.0, 6.35),
+        true,
+    ));
+    let hash_after_clamp_move = compute_operation_input_hash(&proj, 0, 0, 1).unwrap();
+    assert_ne!(hash_with_clamp, hash_after_clamp_move);
+
+    // Changing plate Z elevation invalidates cache hash
+    if let FixtureKind::FixturePlate {
+        z_top_ref,
+        z_offset,
+        ..
+    } = &mut proj.setups[0].fixtures[fix_idx].kind
+    {
+        *z_top_ref = FixtureZRef::WcsOrigin;
+        *z_offset = ParamLength::from_mm(-18.0);
+    }
+    let hash_after_z_change = compute_operation_input_hash(&proj, 0, 0, 1).unwrap();
+    assert_ne!(hash_after_clamp_move, hash_after_z_change);
+
+    // Remove hardware by ID
+    assert!(remove_plate_hardware(&mut proj, 0, fix_idx, "c1"));
+    assert!(!remove_plate_hardware(&mut proj, 0, fix_idx, "nonexistent"));
+    if let FixtureKind::FixturePlate { clamps, .. } = &proj.setups[0].fixtures[fix_idx].kind {
+        assert!(clamps.is_empty());
+    }
+}
+
+#[test]
+fn validate_project_reports_errors_and_warnings_for_invalid_fixture_plate_slots() {
+    let mut proj = ProjectDocument::new("Plate Validation");
+    let fix_idx =
+        add_fixture_plate_in_setup(&mut proj, 0, FixturePlatePreset::SmwMetric20mm).unwrap();
+
+    // Insert intentionally invalid placements (snap_to_nearest_valid = false):
+    // 1. Valid pin at (-1, 0)
+    add_plate_dowel_pin(
+        &mut proj,
+        0,
+        fix_idx,
+        FixturePlatePin::new("p_ok", "OK Pin", GridCoord::new(-1, 0), 6.0, 10.0, true),
+        false,
+    )
+    .unwrap();
+    // 2. Error: pin on threaded-only hole (0, 0)
+    add_plate_dowel_pin(
+        &mut proj,
+        0,
+        fix_idx,
+        FixturePlatePin::new(
+            "p_bad",
+            "Wrong Hole Pin",
+            GridCoord::new(0, 0),
+            6.0,
+            10.0,
+            false,
+        ),
+        false,
+    )
+    .unwrap();
+    // 3. Error: duplicate pin on (-1, 0)
+    add_plate_dowel_pin(
+        &mut proj,
+        0,
+        fix_idx,
+        FixturePlatePin::new("p_dup", "Dup Pin", GridCoord::new(-1, 0), 6.0, 10.0, false),
+        false,
+    )
+    .unwrap();
+    // 4. Error: clamp on reamed-only hole (1, 0)
+    add_plate_clamp(
+        &mut proj,
+        0,
+        fix_idx,
+        FixturePlateClamp::default_at("c_bad", "Wrong Hole Clamp", GridCoord::new(1, 0), 0.0, 6.0),
+        false,
+    )
+    .unwrap();
+    // 5. Warning: clamp at valid threaded parity (20, 0) but outside 300 mm plate (20*20 = 400 mm > 150 mm)
+    add_plate_clamp(
+        &mut proj,
+        0,
+        fix_idx,
+        FixturePlateClamp::default_at("c_oob", "OOB Clamp", GridCoord::new(20, 0), 0.0, 6.0),
+        false,
+    )
+    .unwrap();
+
+    let report = validate_project(&proj, None, None);
+    assert!(!report.is_valid());
+    assert!(
+        report.diagnostics.iter().any(|d| {
+            d.severity == DiagnosticSeverity::Error
+                && d.message.contains("Wrong Hole Pin")
+                && d.message.contains("Reamed Dowel")
+        }),
+        "expected pin hole-kind error, got {:?}",
+        report.diagnostics
+    );
+    assert!(
+        report.diagnostics.iter().any(|d| {
+            d.severity == DiagnosticSeverity::Error
+                && d.message.contains("Dup Pin")
+                && d.message.contains("duplicates grid slot")
+        }),
+        "expected duplicate slot error, got {:?}",
+        report.diagnostics
+    );
+    assert!(
+        report.diagnostics.iter().any(|d| {
+            d.severity == DiagnosticSeverity::Error
+                && d.message.contains("Wrong Hole Clamp")
+                && d.message.contains("Threaded")
+        }),
+        "expected clamp hole-kind error, got {:?}",
+        report.diagnostics
+    );
+    assert!(
+        report.diagnostics.iter().any(|d| {
+            d.severity == DiagnosticSeverity::Warning
+                && d.message.contains("OOB Clamp")
+                && d.message.contains("outside")
+        }),
+        "expected out-of-plate warning, got {:?}",
+        report.diagnostics
+    );
+}
