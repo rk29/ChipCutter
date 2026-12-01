@@ -6,7 +6,7 @@ use crate::{
     camera::{CadCamera, StandardView},
     panels::ViewportPickMode,
     theme::ThemeTokens,
-    viewport::{HighlightState, MeasureToolState},
+    viewport::{HighlightState, MeasureToolState, ProbedPinDatumVisual},
     widgets::{IconKind, hud_toggle_pill, icon_button, inline_icon, primary_icon_button},
 };
 
@@ -1019,4 +1019,72 @@ fn draw_legend_swatch_row(
             .rect_filled(rect, egui::CornerRadius::same(2), swatch);
         ui.label(egui::RichText::new(label).size(10.5).color(fg));
     });
+}
+
+/// Draws a crisp floating screen-space callout pill anchored above the active probed reference
+/// dowel pin in the 3D viewport, showing `(col, row)` and either `[X0 Y0]` or the XY offset
+/// from the probed pin to WCS origin.
+pub fn draw_probed_pin_callout_overlay(
+    ui: &mut egui::Ui,
+    viewport_rect: egui::Rect,
+    camera: &CadCamera,
+    wcs_frame: &RigidFrame3,
+    datum: &ProbedPinDatumVisual,
+    unit: DisplayUnit,
+) {
+    let summary = &datum.summary;
+    let pin_world = wcs_frame.local_to_world_point(chip_math::DVec3::new(
+        summary.pin_xy_wcs_mm[0],
+        summary.pin_xy_wcs_mm[1],
+        datum.pin_top_z_wcs + 1.0,
+    ));
+    let Some(screen_pt) = camera.project_world_to_screen(pin_world, viewport_rect) else {
+        return;
+    };
+    if !viewport_rect.contains(screen_pt) {
+        return;
+    }
+
+    let tok = ThemeTokens::from_ui(ui);
+    let label = if summary.wcs_anchored_to_pin {
+        format!(
+            "{} ({},{}) [X0 Y0 · {}]",
+            summary.pin_name,
+            summary.grid_coord.col,
+            summary.grid_coord.row,
+            summary.z_datum.label(),
+        )
+    } else {
+        let dx = summary.wcs_origin_from_pin_xy_mm[0];
+        let dy = summary.wcs_origin_from_pin_xy_mm[1];
+        let fmt_s = |v: f64| {
+            let c = if v.abs() <= 1e-9 { 0.0 } else { v };
+            if c >= 0.0 {
+                format!("+{}", unit.format_length(c))
+            } else {
+                unit.format_length(c)
+            }
+        };
+        format!(
+            "{} ({},{}) -> WCS DX {}, DY {}",
+            summary.pin_name,
+            summary.grid_coord.col,
+            summary.grid_coord.row,
+            fmt_s(dx),
+            fmt_s(dy),
+        )
+    };
+
+    let painter = ui.painter_at(viewport_rect);
+    let galley = painter.layout_no_wrap(label, egui::FontId::monospace(11.0), tok.text_primary);
+    let pos = egui::pos2(screen_pt.x + 12.0, screen_pt.y - 24.0);
+    let bg_rect = egui::Rect::from_min_size(pos, galley.size() + egui::vec2(10.0, 5.0));
+    painter.rect(
+        bg_rect,
+        egui::CornerRadius::same(4),
+        tok.hud_bg,
+        egui::Stroke::new(1.1, egui::Color32::from_rgb(236, 78, 198)),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(pos + egui::vec2(5.0, 2.5), galley, tok.text_primary);
 }

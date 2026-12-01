@@ -5,7 +5,8 @@ use std::{
     hash::{Hash as _, Hasher as _},
 };
 
-use chip_math::DVec3;
+use chip_cam::{FixtureGridHoleKind, FixturePlateGridOverlay};
+use chip_math::{DVec3, RigidFrame3};
 use chip_sim::SimColoredVertex;
 
 use super::{
@@ -25,8 +26,37 @@ pub(crate) fn compute_fixture_gpu_signature(highlight: &HighlightState) -> u64 {
         f.fixture_id.hash(&mut h);
         f.colliding.hash(&mut h);
         f.selected.hash(&mut h);
+        f.mesh.len().hash(&mut h);
+        f.mesh.vertices.len().hash(&mut h);
+        // Hash mesh AABB / sample vertex coordinates so pin/clamp moves always invalidate
+        // even when triangle count stays constant!
+        if let Some(first_v) = f.mesh.vertices.first() {
+            first_v.x.to_bits().hash(&mut h);
+            first_v.y.to_bits().hash(&mut h);
+            first_v.z.to_bits().hash(&mut h);
+        }
+        if let Some(last_v) = f.mesh.vertices.last() {
+            last_v.x.to_bits().hash(&mut h);
+            last_v.y.to_bits().hash(&mut h);
+            last_v.z.to_bits().hash(&mut h);
+        }
         for c in f.base_rgba {
             c.to_bits().hash(&mut h);
+        }
+        match &f.plate_grid_overlay {
+            None => 0_u8.hash(&mut h),
+            Some(ov) => {
+                1_u8.hash(&mut h);
+                ov.preset.hash(&mut h);
+                ov.hole_pattern.hash(&mut h);
+                ov.origin_xy_wcs.x.to_bits().hash(&mut h);
+                ov.origin_xy_wcs.y.to_bits().hash(&mut h);
+                ov.z_top_wcs.to_bits().hash(&mut h);
+                ov.plate_width_x_mm.to_bits().hash(&mut h);
+                ov.plate_depth_y_mm.to_bits().hash(&mut h);
+                ov.grid_pitch_mm.to_bits().hash(&mut h);
+                ov.holes.len().hash(&mut h);
+            }
         }
     }
     h.finish()
@@ -167,7 +197,143 @@ pub(crate) fn emit_fixture_wireframe_edges(
                 width_px,
             });
         }
+
+        if let Some(overlay) = &fix.plate_grid_overlay {
+            emit_plate_grid_hole_markers(overlay, frame, is_light, out);
+        }
     }
+}
+
+fn emit_plate_grid_hole_markers(
+    overlay: &FixturePlateGridOverlay,
+    frame: &RigidFrame3,
+    is_light: bool,
+    out: &mut Vec<EdgeInstanceGpu>,
+) {
+    if overlay.holes.is_empty() {
+        return;
+    }
+    let z = overlay.z_top_wcs + 0.05;
+    let reamed_col = if is_light {
+        [0.06, 0.46, 0.84, 0.90]
+    } else {
+        [0.24, 0.82, 1.0, 0.92]
+    };
+    let threaded_col = if is_light {
+        [0.44, 0.34, 0.16, 0.72]
+    } else {
+        [0.86, 0.68, 0.36, 0.76]
+    };
+    let combined_col = if is_light {
+        [0.05, 0.54, 0.46, 0.86]
+    } else {
+        [0.22, 0.92, 0.78, 0.88]
+    };
+
+    let stride = (overlay.holes.len() / 2_048).max(1);
+    for (idx, hole) in overlay.holes.iter().enumerate() {
+        if idx % stride != 0 {
+            continue;
+        }
+        let r = (0.5 * hole.diameter_mm).max(0.75);
+        let cx = hole.xy_wcs.x;
+        let cy = hole.xy_wcs.y;
+        match hole.kind {
+            FixtureGridHoleKind::ReamedDowel => {
+                // Crisp 12-gon circle + orthogonal center crosshair for reamed dowel holes
+                emit_wcs_xy_ring(frame, cx, cy, z, r, 12, reamed_col, 1.45, out);
+                let tick = r * 0.55;
+                push_wcs_edge(
+                    frame,
+                    DVec3::new(cx - tick, cy, z),
+                    DVec3::new(cx + tick, cy, z),
+                    reamed_col,
+                    1.15,
+                    out,
+                );
+                push_wcs_edge(
+                    frame,
+                    DVec3::new(cx, cy - tick, z),
+                    DVec3::new(cx, cy + tick, z),
+                    reamed_col,
+                    1.15,
+                    out,
+                );
+            }
+            FixtureGridHoleKind::Threaded => {
+                // Warm octagonal ring + diagonal 'x' tick for threaded clamping bolt holes
+                emit_wcs_xy_ring(frame, cx, cy, z, r, 8, threaded_col, 1.25, out);
+                let tick = r * 0.48;
+                push_wcs_edge(
+                    frame,
+                    DVec3::new(cx - tick, cy - tick, z),
+                    DVec3::new(cx + tick, cy + tick, z),
+                    threaded_col,
+                    1.05,
+                    out,
+                );
+                push_wcs_edge(
+                    frame,
+                    DVec3::new(cx - tick, cy + tick, z),
+                    DVec3::new(cx + tick, cy - tick, z),
+                    threaded_col,
+                    1.05,
+                    out,
+                );
+            }
+            FixtureGridHoleKind::CombinedThreadedAndDowel => {
+                // Teal outer ring + inner ring for dual threaded+dowel sockets
+                emit_wcs_xy_ring(frame, cx, cy, z, r, 12, combined_col, 1.4, out);
+                emit_wcs_xy_ring(frame, cx, cy, z, r * 0.55, 8, threaded_col, 1.1, out);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_wcs_xy_ring(
+    frame: &RigidFrame3,
+    cx: f64,
+    cy: f64,
+    z: f64,
+    radius_mm: f64,
+    steps: usize,
+    color: [f32; 4],
+    width_px: f32,
+    out: &mut Vec<EdgeInstanceGpu>,
+) {
+    let mut prev = frame.local_to_world_point(DVec3::new(cx + radius_mm, cy, z));
+    for i in 1..=steps {
+        let a = (i as f64 / steps as f64) * std::f64::consts::TAU;
+        let cur = frame.local_to_world_point(DVec3::new(
+            cx + radius_mm * a.cos(),
+            cy + radius_mm * a.sin(),
+            z,
+        ));
+        out.push(EdgeInstanceGpu {
+            p0_mm: dvec3_f32(prev),
+            p1_mm: dvec3_f32(cur),
+            color,
+            width_px,
+        });
+        prev = cur;
+    }
+}
+
+fn push_wcs_edge(
+    frame: &RigidFrame3,
+    a_wcs: DVec3,
+    b_wcs: DVec3,
+    color: [f32; 4],
+    width_px: f32,
+    out: &mut Vec<EdgeInstanceGpu>,
+) {
+    out.push(EdgeInstanceGpu {
+        p0_mm: dvec3_f32(frame.local_to_world_point(a_wcs)),
+        p1_mm: dvec3_f32(frame.local_to_world_point(b_wcs)),
+        color,
+        width_px,
+    });
 }
 
 fn resolve_fixture_fill_rgba(fix: &FixtureVisualMesh, is_light: bool) -> [f32; 4] {

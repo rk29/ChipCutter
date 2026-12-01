@@ -28,6 +28,7 @@ pub enum CommandId {
     // Authoring & Operations
     NewSetup,
     OpenFlipJigWizard,
+    OpenFixturePlateWizard,
     OpenSoftJawWizard,
     NewSketchSetupXy,
     NewSketchOn3dFace,
@@ -230,6 +231,13 @@ pub const PALETTE_COMMANDS: &[PaletteEntry] = &[
         category: "Workholding",
         label: "Two-Sided Flip-Jig Dowel-Pin Wizard…",
         keywords: "workholding flip jig dowel pins op2 symmetric g55",
+        shortcut: None,
+    },
+    PaletteEntry {
+        id: CommandId::OpenFixturePlateWizard,
+        category: "Workholding",
+        label: "Vise-to-Fixture-Plate Dowel Flip Wizard…",
+        keywords: "workholding fixture plate smw dowel pins clamps probed wcs flip op2",
         shortcut: None,
     },
     PaletteEntry {

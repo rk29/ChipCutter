@@ -1377,6 +1377,7 @@ fn renders_translucent_workholding_fixtures_and_toggles_cleanly() {
             base_rgba: sol.color_rgba,
             colliding: false,
             selected: idx == 1,
+            plate_grid_overlay: sol.plate_grid_overlay.map(Arc::new),
         })
         .collect();
 
@@ -2160,5 +2161,174 @@ fn scene_edge_and_face_state_signatures_stay_cached_across_camera_motion() {
     assert_ne!(
         compute_scene_edges_signature(Some(2), &hl, &cam, fix_sig),
         Some(sig_edge_0)
+    );
+}
+
+#[test]
+fn m109_fixture_plate_pin_clamp_changes_invalidate_gpu_signature_and_emit_gizmos() {
+    use chip_cad::{CadKernel as _, MonstertruckKernel};
+    use chip_cam::{
+        FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset,
+        GridCoord, Setup, WorkOffsetSlot, resolve_setup_fixtures_parametric,
+    };
+    use chip_fixtures::sample_machined_plate_step;
+    use chip_math::DEFAULT_TESS_CHORD_TOL_MM;
+
+    use crate::viewport::{FixtureVisualMesh, ProbedPinDatumVisual, gizmos, scene_builders};
+
+    let step = sample_machined_plate_step().unwrap();
+    let doc = MonstertruckKernel
+        .load_step_bytes("plate.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+        .unwrap();
+    let mut setup = Setup::new("s_plate", "Plate Setup", WorkOffsetSlot::G54);
+    setup.fixtures.push(FixtureBody::default_fixture_plate(
+        "plate_1",
+        "SMW 20mm Plate",
+        FixturePlatePreset::SmwMetric20mm,
+    ));
+
+    let build_hl = |setup: &Setup| -> HighlightState {
+        let rs = setup
+            .resolve_immutable(&doc, DisplayUnit::Millimeter)
+            .unwrap();
+        let solids =
+            resolve_setup_fixtures_parametric(setup, &rs, DisplayUnit::Millimeter).unwrap();
+        let fixture_meshes: Vec<FixtureVisualMesh> = solids
+            .into_iter()
+            .map(|sol| FixtureVisualMesh {
+                revision: 1,
+                fixture_id: sol.fixture_id,
+                mesh: Arc::new(sol.mesh_wcs),
+                base_rgba: sol.color_rgba,
+                colliding: false,
+                selected: false,
+                plate_grid_overlay: sol.plate_grid_overlay.map(Arc::new),
+            })
+            .collect();
+        let probed_pin_datum = rs.probed_pin_datum.clone().map(|summary| {
+            let plate_top_z_wcs = fixture_meshes
+                .first()
+                .and_then(|f| f.plate_grid_overlay.as_ref().map(|ov| ov.z_top_wcs))
+                .unwrap_or(0.0);
+            ProbedPinDatumVisual {
+                summary,
+                plate_top_z_wcs,
+                pin_top_z_wcs: plate_top_z_wcs + 6.0,
+            }
+        });
+        HighlightState {
+            wcs_frame: rs.frame,
+            stock: Some(rs.stock),
+            show_stock: true,
+            show_fixtures: true,
+            fixture_meshes,
+            probed_pin_datum,
+            ..HighlightState::default()
+        }
+    };
+
+    // 1. Bare plate signature & grid-hole edge count
+    let hl_base = build_hl(&setup);
+    let sig_base = compute_fixture_gpu_signature(&hl_base);
+    assert!(
+        hl_base.fixture_meshes[0].plate_grid_overlay.is_some(),
+        "FixturePlate must populate plate_grid_overlay"
+    );
+
+    let mut base_edges = Vec::new();
+    scene_builders::emit_fixture_wireframe_edges(&hl_base, &mut base_edges);
+    assert!(
+        base_edges.len() > 200,
+        "expected crisp plate grid-hole wireframe markers (got {} edges)",
+        base_edges.len()
+    );
+
+    // 2. Adding a reference dowel pin must invalidate fixture GPU signature & emit datum gizmo
+    if let FixtureKind::FixturePlate { pins, .. } = &mut setup.fixtures[0].kind {
+        pins.push(FixturePlatePin::new(
+            "pin_1",
+            "Datum Pin 1",
+            GridCoord::new(-3, 0),
+            6.0,
+            6.0,
+            true,
+        ));
+    }
+    let hl_pin1 = build_hl(&setup);
+    let sig_pin1 = compute_fixture_gpu_signature(&hl_pin1);
+    assert_ne!(
+        sig_pin1, sig_base,
+        "adding a plate dowel pin must invalidate compute_fixture_gpu_signature"
+    );
+    assert!(
+        hl_pin1.probed_pin_datum.is_some(),
+        "marking a plate pin as reference datum must populate probed_pin_datum visual"
+    );
+
+    // 3. Moving the dowel pin to a different grid slot must invalidate compute_fixture_gpu_signature
+    if let FixtureKind::FixturePlate { pins, .. } = &mut setup.fixtures[0].kind {
+        pins[0].grid = GridCoord::new(3, 0);
+    }
+    let hl_pin1_moved = build_hl(&setup);
+    let sig_pin1_moved = compute_fixture_gpu_signature(&hl_pin1_moved);
+    assert_ne!(
+        sig_pin1_moved, sig_pin1,
+        "moving a plate dowel pin to a new grid slot must invalidate compute_fixture_gpu_signature"
+    );
+
+    // 4. Adding a bolt-down clamp must invalidate compute_fixture_gpu_signature
+    if let FixtureKind::FixturePlate { clamps, .. } = &mut setup.fixtures[0].kind {
+        clamps.push(FixturePlateClamp::default_at(
+            "clamp_1",
+            "Left Clamp",
+            GridCoord::new(-4, -2),
+            0.0,
+            6.0,
+        ));
+    }
+    let hl_clamp = build_hl(&setup);
+    let sig_clamp = compute_fixture_gpu_signature(&hl_clamp);
+    assert_ne!(
+        sig_clamp, sig_pin1_moved,
+        "adding a plate bolt-down clamp must invalidate compute_fixture_gpu_signature"
+    );
+
+    // 5. Moving the clamp must also invalidate compute_fixture_gpu_signature
+    if let FixtureKind::FixturePlate { clamps, .. } = &mut setup.fixtures[0].kind {
+        clamps[0].bolt_grid = GridCoord::new(4, 2);
+    }
+    let hl_clamp_moved = build_hl(&setup);
+    let sig_clamp_moved = compute_fixture_gpu_signature(&hl_clamp_moved);
+    assert_ne!(
+        sig_clamp_moved, sig_clamp,
+        "moving a plate bolt-down clamp must invalidate compute_fixture_gpu_signature"
+    );
+
+    // 6. Probed-pin datum gizmo edges & scene edge signature invalidation
+    let cam = CadCamera::default();
+    let mut overlay_tris = Vec::new();
+    let edges_with_datum = gizmos::build_edge_and_scene_instances(
+        Some(&doc),
+        &hl_clamp_moved,
+        &cam,
+        &mut overlay_tris,
+    );
+    let hl_no_datum = HighlightState {
+        probed_pin_datum: None,
+        ..hl_clamp_moved.clone()
+    };
+    let mut overlay_tris2 = Vec::new();
+    let edges_without_datum =
+        gizmos::build_edge_and_scene_instances(Some(&doc), &hl_no_datum, &cam, &mut overlay_tris2);
+    assert!(
+        edges_with_datum.len() > edges_without_datum.len() + 40,
+        "probed-pin datum ring + offset leader must emit additional gizmo edges ({} vs {})",
+        edges_with_datum.len(),
+        edges_without_datum.len()
+    );
+    assert_ne!(
+        compute_scene_edges_signature(Some(1), &hl_clamp_moved, &cam, sig_clamp_moved),
+        compute_scene_edges_signature(Some(1), &hl_no_datum, &cam, sig_clamp_moved),
+        "toggling probed_pin_datum must invalidate compute_scene_edges_signature"
     );
 }

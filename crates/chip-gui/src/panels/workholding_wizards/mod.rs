@@ -4,13 +4,16 @@
 //! Strict two-column layout with universal hover tooltips, live exact-geometry preview summary,
 //! single-step `< 1 ms` Undo on Apply, and native / XDG-portal STL folder export.
 
+mod fixture_plate;
 mod flip_jig;
 mod soft_jaws;
 
 use chip_cam::WorkOffsetSlot;
 use chip_math::DisplayUnit;
+use chip_project::FixturePlateApplyReport;
 use chip_tools::{Tool, ToolId};
 
+pub use fixture_plate::FixturePlateWizardModalState;
 pub use flip_jig::FlipJigWizardModalState;
 pub use soft_jaws::SoftJawWizardModalState;
 
@@ -19,6 +22,13 @@ use crate::widgets::INPUT_COL_WIDTH;
 /// Outcome returned when the user applies the Flip-Jig Wizard.
 pub struct FlipJigApplyResult {
     pub new_setup_idx: usize,
+    pub log_message: String,
+}
+
+/// Outcome returned when the user applies the Vise-to-Fixture-Plate Dowel Flip Wizard.
+pub struct FixturePlateApplyResult {
+    pub focus_setup_idx: usize,
+    pub report: FixturePlateApplyReport,
     pub log_message: String,
 }
 

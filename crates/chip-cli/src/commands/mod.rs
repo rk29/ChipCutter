@@ -19,6 +19,7 @@ pub mod tools;
 pub mod transform_model;
 pub mod validate_sim_build;
 pub mod workholding;
+pub mod workholding_plate;
 
 pub use chip_project::{load_primary_cad_for_project, load_project_or_chipz};
 use chip_sim::{

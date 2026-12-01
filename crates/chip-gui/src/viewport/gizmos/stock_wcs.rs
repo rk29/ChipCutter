@@ -1,12 +1,12 @@
 use chip_cam::{ResolvedStockGeometry, StockAxis, TabMarker3D};
 use chip_math::{Aabb3, DMat4, DVec2, DVec3, RigidFrame3};
 
-use super::push_quad_tris;
+use super::{emit_circle_ring_edges, push_quad_tris};
 use crate::{
     camera::CadCamera,
     viewport::{
         gpu_types::{EdgeInstanceGpu, OverlayVertexGpu},
-        highlight::{HighlightState, dvec3_f32},
+        highlight::{HighlightState, ProbedPinDatumVisual, dvec3_f32},
     },
 };
 
@@ -386,5 +386,131 @@ pub(super) fn emit_chain_arrows_visuals(
             color: [1.0, 0.45, 0.78, 1.0],
             width_px: 2.6,
         });
+    }
+}
+
+/// Emits a high-visibility **Probed-Pin Datum Ring + Offset Callout** gizmo around the active
+/// reference locating pin on a modular fixture plate, plus a dashed XY leader line to WCS origin
+/// `(0, 0)` whenever WCS is offset from the pin.
+pub(super) fn emit_probed_pin_datum_visuals(
+    datum: &ProbedPinDatumVisual,
+    wcs_frame: &RigidFrame3,
+    is_light: bool,
+    out: &mut Vec<EdgeInstanceGpu>,
+) {
+    let summary = &datum.summary;
+    let pin_xy = DVec2::new(summary.pin_xy_wcs_mm[0], summary.pin_xy_wcs_mm[1]);
+    let pin_r = (0.5 * summary.pin_diameter_mm).max(1.5);
+    let top_z = datum.pin_top_z_wcs + 0.08;
+    let base_z = datum.plate_top_z_wcs + 0.08;
+
+    let ring_col = if is_light {
+        [0.84, 0.10, 0.62, 1.0]
+    } else {
+        [1.0, 0.34, 0.84, 1.0]
+    };
+    let leader_col = if is_light {
+        [0.88, 0.44, 0.04, 0.96]
+    } else {
+        [1.0, 0.78, 0.22, 0.96]
+    };
+    let sec_col = if is_light {
+        [0.10, 0.56, 0.86, 0.85]
+    } else {
+        [0.32, 0.86, 1.0, 0.88]
+    };
+
+    let top_world = wcs_frame.local_to_world_point(DVec3::new(pin_xy.x, pin_xy.y, top_z));
+    let base_world = wcs_frame.local_to_world_point(DVec3::new(pin_xy.x, pin_xy.y, base_z));
+
+    // Concentric probed-datum target rings at pin top + base collar ring on plate surface
+    emit_circle_ring_edges(
+        top_world,
+        wcs_frame.z_axis,
+        pin_r + 1.2,
+        28,
+        ring_col,
+        2.8,
+        out,
+    );
+    emit_circle_ring_edges(
+        top_world,
+        wcs_frame.z_axis,
+        pin_r + 3.0,
+        28,
+        ring_col,
+        1.9,
+        out,
+    );
+    emit_circle_ring_edges(
+        base_world,
+        wcs_frame.z_axis,
+        pin_r + 1.4,
+        24,
+        [ring_col[0], ring_col[1], ring_col[2], 0.65],
+        1.6,
+        out,
+    );
+
+    // Precision crosshair ticks extending outside the outer datum ring
+    let tick_in = pin_r + 0.6;
+    let tick_out = pin_r + 4.8;
+    for dir in [DVec3::X, -DVec3::X, DVec3::Y, -DVec3::Y] {
+        let p0 =
+            wcs_frame.local_to_world_point(DVec3::new(pin_xy.x, pin_xy.y, top_z) + dir * tick_in);
+        let p1 =
+            wcs_frame.local_to_world_point(DVec3::new(pin_xy.x, pin_xy.y, top_z) + dir * tick_out);
+        out.push(EdgeInstanceGpu {
+            p0_mm: dvec3_f32(p0),
+            p1_mm: dvec3_f32(p1),
+            color: ring_col,
+            width_px: 2.3,
+        });
+    }
+
+    // Secondary pin verification rings on the same plate
+    for sec in &summary.secondary_pins {
+        let s_r = (0.5 * sec.pin_diameter_mm).max(1.5);
+        let s_world = wcs_frame.local_to_world_point(DVec3::new(
+            sec.pin_xy_wcs_mm[0],
+            sec.pin_xy_wcs_mm[1],
+            top_z,
+        ));
+        emit_circle_ring_edges(s_world, wcs_frame.z_axis, s_r + 1.0, 20, sec_col, 2.0, out);
+    }
+
+    // Dashed offset callout leader from reference pin XY to WCS origin (0, 0) when offset
+    let offset_len = pin_xy.length();
+    if offset_len > 1e-3 {
+        let p_start = DVec3::new(pin_xy.x, pin_xy.y, top_z);
+        let p_end = DVec3::new(0.0, 0.0, top_z);
+        let dir = (p_end - p_start) / offset_len;
+        let dash_len = 3.0_f64;
+        let gap_len = 2.0_f64;
+        let step = dash_len + gap_len;
+        let mut s = 0.0_f64;
+        while s < offset_len {
+            let e = (s + dash_len).min(offset_len);
+            let wa = wcs_frame.local_to_world_point(p_start + dir * s);
+            let wb = wcs_frame.local_to_world_point(p_start + dir * e);
+            out.push(EdgeInstanceGpu {
+                p0_mm: dvec3_f32(wa),
+                p1_mm: dvec3_f32(wb),
+                color: leader_col,
+                width_px: 2.4,
+            });
+            s += step;
+        }
+        // Small target diamond/ring at WCS XY projection on the same Z plane
+        let wcs_proj_world = wcs_frame.local_to_world_point(p_end);
+        emit_circle_ring_edges(
+            wcs_proj_world,
+            wcs_frame.z_axis,
+            2.2,
+            16,
+            leader_col,
+            2.0,
+            out,
+        );
     }
 }

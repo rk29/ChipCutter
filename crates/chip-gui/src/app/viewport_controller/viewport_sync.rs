@@ -1,9 +1,9 @@
 use std::borrow::Cow;
 
 use chip_cam::{
-    BoundaryPreviewInput, GeometrySelectionItem, Operation, ResolvedHeights, ResolvedSetup,
-    SharedAvoidPreviewInput, extract_selection_features_with_sketches, resolve_sketch_world_frame,
-    resolve_sketch_world_frame_with_doc,
+    BoundaryPreviewInput, FixtureKind, GeometrySelectionItem, Operation, ResolvedHeights,
+    ResolvedSetup, SharedAvoidPreviewInput, extract_selection_features_with_sketches,
+    resolve_sketch_world_frame, resolve_sketch_world_frame_with_doc,
 };
 use chip_math::{DMat4, RigidFrame3};
 use chip_sketch::SketchAnchor;
@@ -12,7 +12,10 @@ use super::{effective_setup_for_indexed_preview, resolve_effective_viewport_rota
 use crate::{
     app::ChipCutterApp,
     panels::{InspectorFocus, OperationTab, SetupTab, ViewportPickMode},
-    viewport::{FixtureVisualMesh, SketchLayerVisual, ToolpathRenderEntry, ZPlaneVisual},
+    viewport::{
+        FixtureVisualMesh, ProbedPinDatumVisual, SketchLayerVisual, ToolpathRenderEntry,
+        ZPlaneVisual,
+    },
 };
 
 impl ChipCutterApp {
@@ -24,6 +27,7 @@ impl ChipCutterApp {
         self.highlight.extra_selected_sketch_entities.clear();
         self.highlight.sketch_visuals.clear();
         self.highlight.fixture_meshes.clear();
+        self.highlight.probed_pin_datum = None;
         self.highlight.chain_arrows.clear();
         self.highlight.z_planes_wcs.clear();
         self.highlight.boundary_preview = None;
@@ -128,13 +132,18 @@ impl ChipCutterApp {
                     .map_or(&[], |sr| sr.fixture_ids.as_slice()),
                 _ => &[],
             };
-            for (sol, mesh_arc) in cached_geo
+            for (idx, (sol, mesh_arc)) in cached_geo
                 .resolved_fixtures
                 .iter()
                 .zip(cached_geo.fixture_mesh_arcs.iter())
+                .enumerate()
             {
                 let is_selected_fixture = selected_fix_id == Some(sol.fixture_id.as_str())
                     || keepout_fixture_ids.iter().any(|id| id == &sol.fixture_id);
+                let plate_grid_overlay = cached_geo
+                    .fixture_plate_overlays
+                    .get(idx)
+                    .and_then(|o| o.as_ref().map(std::sync::Arc::clone));
                 self.highlight.fixture_meshes.push(FixtureVisualMesh {
                     revision: cached_geo.sig,
                     fixture_id: sol.fixture_id.clone(),
@@ -142,6 +151,32 @@ impl ChipCutterApp {
                     base_rgba: sol.color_rgba,
                     colliding: colliding_fixture_ids.contains(sol.fixture_id.as_str()),
                     selected: is_selected_fixture,
+                    plate_grid_overlay,
+                });
+            }
+            if let Some(ref datum) = rs.probed_pin_datum {
+                let plate_top_z_wcs = cached_geo
+                    .resolved_fixtures
+                    .iter()
+                    .find(|f| f.fixture_id == datum.fixture_id)
+                    .and_then(|f| f.plate_grid_overlay.as_ref().map(|ov| ov.z_top_wcs))
+                    .unwrap_or_else(|| rs.stock.aabb_wcs().min.z);
+                let pin_protrusion_mm = self
+                    .project
+                    .setups
+                    .get(self.selection.active_setup_idx)
+                    .and_then(|s| s.fixtures.iter().find(|f| f.id == datum.fixture_id))
+                    .and_then(|f| match &f.kind {
+                        FixtureKind::FixturePlate { pins, .. } => {
+                            pins.iter().find(|p| p.id == datum.pin_id)
+                        }
+                        _ => None,
+                    })
+                    .map_or(6.0, |p| p.protrusion.value_mm);
+                self.highlight.probed_pin_datum = Some(ProbedPinDatumVisual {
+                    summary: datum.clone(),
+                    plate_top_z_wcs,
+                    pin_top_z_wcs: plate_top_z_wcs + pin_protrusion_mm.max(0.0),
                 });
             }
             let has_cad_rot = self.highlight.has_active_cad_rotary_transform();

@@ -1103,6 +1103,27 @@ fn compute_scene_edges_signature(
 
     highlight.show_fixtures.hash(&mut h);
     fix_sig.hash(&mut h);
+    match &highlight.probed_pin_datum {
+        None => 0_u8.hash(&mut h),
+        Some(pd) => {
+            1_u8.hash(&mut h);
+            pd.summary.fixture_id.hash(&mut h);
+            pd.summary.pin_id.hash(&mut h);
+            pd.summary.grid_coord.hash(&mut h);
+            pd.summary.wcs_anchored_to_pin.hash(&mut h);
+            pd.summary.pin_diameter_mm.to_bits().hash(&mut h);
+            pd.summary.pin_xy_wcs_mm[0].to_bits().hash(&mut h);
+            pd.summary.pin_xy_wcs_mm[1].to_bits().hash(&mut h);
+            pd.plate_top_z_wcs.to_bits().hash(&mut h);
+            pd.pin_top_z_wcs.to_bits().hash(&mut h);
+            pd.summary.secondary_pins.len().hash(&mut h);
+            for sec in &pd.summary.secondary_pins {
+                sec.pin_id.hash(&mut h);
+                sec.pin_xy_wcs_mm[0].to_bits().hash(&mut h);
+                sec.pin_xy_wcs_mm[1].to_bits().hash(&mut h);
+            }
+        }
+    }
     hash_rigid_frame(&mut h, &highlight.wcs_frame);
 
     highlight.z_planes_wcs.len().hash(&mut h);

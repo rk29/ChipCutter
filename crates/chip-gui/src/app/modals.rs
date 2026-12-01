@@ -21,7 +21,9 @@ use crate::{
             SampleGalleryModalState, WelcomeGalleryAction, WelcomeModalState,
             show_sample_gallery_modal, show_welcome_modal,
         },
-        workholding_wizards::{FlipJigWizardModalState, SoftJawWizardModalState},
+        workholding_wizards::{
+            FixturePlateWizardModalState, FlipJigWizardModalState, SoftJawWizardModalState,
+        },
     },
     prefs::save_prefs,
     theme::ThemeTokens,
@@ -43,6 +45,7 @@ pub struct ModalStates {
     pub(crate) shortcut_cheatsheet: ShortcutCheatsheetState,
     pub(crate) about: AboutModalState,
     pub(crate) flip_jig_wizard: FlipJigWizardModalState,
+    pub(crate) fixture_plate_wizard: FixturePlateWizardModalState,
     pub(crate) soft_jaw_wizard: SoftJawWizardModalState,
     pub(crate) show_unsaved_close: bool,
 }
@@ -70,6 +73,7 @@ impl ModalStates {
             shortcut_cheatsheet: ShortcutCheatsheetState::default(),
             about: AboutModalState::default(),
             flip_jig_wizard: FlipJigWizardModalState::default(),
+            fixture_plate_wizard: FixturePlateWizardModalState::default(),
             soft_jaw_wizard: SoftJawWizardModalState::default(),
             show_unsaved_close: false,
         }
@@ -492,6 +496,22 @@ impl ChipCutterApp {
             };
             self.highlight.show_fixtures = true;
             self.workers.cached_frame_geo = None;
+            self.logs.push(res.log_message);
+        }
+        if let Some(res) = self.modals.fixture_plate_wizard.show(
+            ctx,
+            &mut self.project,
+            wizard_cad.as_ref(),
+            &mut self.history,
+        ) {
+            self.selection.active_setup_idx = res.focus_setup_idx;
+            self.selection.inspector_focus = InspectorFocus::Setup {
+                setup_idx: res.focus_setup_idx,
+            };
+            self.highlight.show_fixtures = true;
+            self.workers.cached_frame_geo = None;
+            self.workers.boundary_preview_cache.clear();
+            self.gcode_panel.invalidate_preview();
             self.logs.push(res.log_message);
         }
         if let Some(res) = self.modals.soft_jaw_wizard.show(

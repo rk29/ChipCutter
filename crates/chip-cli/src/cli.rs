@@ -54,6 +54,11 @@ use crate::{
             run_workholding_add_spoilboard, run_workholding_add_vise, run_workholding_flip_jig,
             run_workholding_list, run_workholding_remove, run_workholding_soft_jaws,
         },
+        workholding_plate::{
+            AddPinArgs, AddPlateArgs, AddPlateClampArgs, PlateFlipWizardArgs,
+            run_workholding_add_pin, run_workholding_add_plate, run_workholding_add_plate_clamp,
+            run_workholding_plate_flip_wizard,
+        },
     },
     io::{CaptureGuard, CliExitCode, CliRunOutput},
 };
@@ -220,7 +225,7 @@ pub enum Commands {
         #[command(subcommand)]
         action: Box<PostCommands>,
     },
-    /// 3D workholding fixture & wizard utilities (`list`, `add-vise`, `add-clamp`, `add-spoilboard`, `add-model`, `remove`, `flip-jig`, `soft-jaws`).
+    /// 3D workholding fixture & wizard utilities (`list`, `add-vise`, `add-clamp`, `add-spoilboard`, `add-plate`, `add-pin`, `add-plate-clamp`, `add-model`, `remove`, `flip-jig`, `plate-flip-wizard`, `soft-jaws`).
     Workholding {
         #[command(subcommand)]
         action: Box<WorkholdingCommands>,
@@ -242,6 +247,15 @@ pub enum WorkholdingCommands {
     /// Add a sacrificial MDF / tooling-plate spoilboard beneath a Setup's stock.
     #[command(name = "add-spoilboard")]
     AddSpoilboard(Box<AddSpoilboardArgs>),
+    /// Add a parametric modular fixture plate (SMW metric/imperial/micro or custom grid) to a Setup.
+    #[command(name = "add-plate")]
+    AddPlate(Box<AddPlateArgs>),
+    /// Add a grid-snapped locating dowel pin to an existing modular fixture plate.
+    #[command(name = "add-pin")]
+    AddPin(Box<AddPinArgs>),
+    /// Add a grid-snapped low-profile bolt-down clamp to an existing modular fixture plate.
+    #[command(name = "add-plate-clamp")]
+    AddPlateClamp(Box<AddPlateClampArgs>),
     /// Attach an imported 3D fixture model (STEP/STL/OBJ/3MF) to a Setup as an `ImportedModel` fixture.
     #[command(name = "add-model")]
     AddModel(Box<AddFixtureModelArgs>),
@@ -250,6 +264,9 @@ pub enum WorkholdingCommands {
     /// Generate symmetric two-sided dowel-pin registration holes, Op-1 pin drilling, spoilboard setup, and paired 180° Op-2 flip setup.
     #[command(name = "flip-jig")]
     FlipJig(Box<FlipJigArgs>),
+    /// Run the Vise-to-Fixture-Plate Dowel Flip Wizard (Setup 0 vise dowel prep, Setup 1 plate + pins/clamps/probed WCS, and 180°-flipped Setup 2).
+    #[command(name = "plate-flip-wizard")]
+    PlateFlipWizard(Box<PlateFlipWizardArgs>),
     /// Generate contoured CNC-machinable soft-jaw Setup and/or watertight 3D-printable `.stl` soft jaws.
     #[command(name = "soft-jaws")]
     SoftJaws(Box<SoftJawsArgs>),
@@ -274,9 +291,13 @@ fn dispatch_workholding(
         WorkholdingCommands::AddVise(args) => run_workholding_add_vise(*args),
         WorkholdingCommands::AddClamp(args) => run_workholding_add_clamp(*args),
         WorkholdingCommands::AddSpoilboard(args) => run_workholding_add_spoilboard(*args),
+        WorkholdingCommands::AddPlate(args) => run_workholding_add_plate(*args),
+        WorkholdingCommands::AddPin(args) => run_workholding_add_pin(*args),
+        WorkholdingCommands::AddPlateClamp(args) => run_workholding_add_plate_clamp(*args),
         WorkholdingCommands::AddModel(args) => run_workholding_add_model(*args),
         WorkholdingCommands::Remove(args) => run_workholding_remove(*args),
         WorkholdingCommands::FlipJig(args) => run_workholding_flip_jig(*args),
+        WorkholdingCommands::PlateFlipWizard(args) => run_workholding_plate_flip_wizard(*args),
         WorkholdingCommands::SoftJaws(args) => run_workholding_soft_jaws(*args),
     }
 }

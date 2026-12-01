@@ -10,13 +10,14 @@ pub mod tool_mesh;
 pub mod toolpath_instances;
 
 pub use highlight::{
-    FixtureVisualMesh, HighlightState, MeasureToolState, SimStockRenderSource, SketchLayerVisual,
-    ToolpathRenderEntry, ZPlaneVisual,
+    FixtureVisualMesh, HighlightState, MeasureToolState, ProbedPinDatumVisual,
+    SimStockRenderSource, SketchLayerVisual, ToolpathRenderEntry, ZPlaneVisual,
 };
 pub use overlays::{
     GuidanceHudAction, MeasureCardAction, ViewportHudAction, draw_measure_hover_label,
-    draw_measure_readout_card, draw_reach_legend_overlay, draw_view_cube_overlay,
-    draw_viewport_bottom_hud, draw_viewport_guidance_hud, draw_wcs_origin_27pt_overlay,
+    draw_measure_readout_card, draw_probed_pin_callout_overlay, draw_reach_legend_overlay,
+    draw_view_cube_overlay, draw_viewport_bottom_hud, draw_viewport_guidance_hud,
+    draw_wcs_origin_27pt_overlay,
 };
 pub use pipeline::ViewportRenderer;
 #[cfg(test)]

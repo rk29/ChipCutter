@@ -494,6 +494,7 @@ impl HeadlessBrowserHarness {
                                 switch_machine_id: &mut sw_m,
                                 import_fixture_requested: &mut imp_f,
                                 open_flip_jig_wizard: &mut fj,
+                                open_fixture_plate_wizard: &mut false,
                                 open_soft_jaw_wizard: &mut sj,
                             },
                         );

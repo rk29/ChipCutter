@@ -2,15 +2,15 @@ use std::path::Path;
 
 use chip_cad::CadDocument;
 use chip_cam::{
-    AxisAnchor, BoxAnchor27, Setup, WcsAxisRef, WcsFeaturePointRef, WcsOrientationMode,
-    WcsOriginMode,
+    AxisAnchor, BoxAnchor27, FixtureKind, PinWcsZDatum, ProbedPinDatumSummary, ResolvedSetup,
+    Setup, WcsAxisRef, WcsFeaturePointRef, WcsOrientationMode, WcsOriginMode,
 };
-use chip_math::EvalContext;
+use chip_math::{DisplayUnit, EvalContext};
 
 use crate::{
     panels::ViewportPickMode,
     theme::ThemeTokens,
-    widgets::{INPUT_COL_WIDTH, grid_row, inspector_grid, section_card},
+    widgets::{INPUT_COL_WIDTH, grid_row, inspector_grid, section_card, static_card},
 };
 
 use super::{SetupGrid, render_post_body, render_work_offset_row, show_27pt_xy_matrix};
@@ -21,6 +21,8 @@ pub(super) struct WcsTabCtx<'a> {
     pub(super) project_dir: Option<&'a Path>,
     pub(super) cad_doc: Option<&'a CadDocument>,
     pub(super) eval_ctx: &'a EvalContext,
+    pub(super) display_unit: DisplayUnit,
+    pub(super) resolved: Option<Result<&'a ResolvedSetup, &'a str>>,
     pub(super) pick_mode: &'a mut ViewportPickMode,
     pub(super) show_27pt_dots: &'a mut bool,
     pub(super) open_post_inspector: &'a mut Option<String>,
@@ -619,6 +621,55 @@ fn render_wcs_origin_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
     );
     let is_fixture_pin = matches!(ctx.setup.wcs.origin, WcsOriginMode::FixtureDatumPin { .. });
 
+    // Collect available modular fixture plates & their dowel pins so the origin selector
+    // can offer Fixture Datum Pin without borrow conflicts against `ctx.setup.wcs`.
+    struct PlateChoice {
+        fixture_id: String,
+        fixture_name: String,
+        enabled: bool,
+        pins: Vec<(String, String, i32, i32, bool)>,
+    }
+    let plate_choices: Vec<PlateChoice> = ctx
+        .setup
+        .fixtures
+        .iter()
+        .filter_map(|f| {
+            let FixtureKind::FixturePlate { pins, .. } = &f.kind else {
+                return None;
+            };
+            Some(PlateChoice {
+                fixture_id: f.id.clone(),
+                fixture_name: f.name.clone(),
+                enabled: f.enabled,
+                pins: pins
+                    .iter()
+                    .map(|p| {
+                        (
+                            p.id.clone(),
+                            p.name.clone(),
+                            p.grid.col,
+                            p.grid.row,
+                            p.is_reference_datum,
+                        )
+                    })
+                    .collect(),
+            })
+        })
+        .collect();
+    let default_pin_target: Option<(String, String)> = plate_choices
+        .iter()
+        .filter(|p| p.enabled)
+        .chain(plate_choices.iter().filter(|p| !p.enabled))
+        .find_map(|plate| {
+            plate
+                .pins
+                .iter()
+                .find(|(_, _, _, _, is_ref)| *is_ref)
+                .or_else(|| plate.pins.first())
+                .map(|(pid, _, _, _, _)| (plate.fixture_id.clone(), pid.clone()))
+        });
+    let has_plate_pin = default_pin_target.is_some();
+
     inspector_grid(ui, ("wcs_origin_top_grid", setup_idx), |ui| {
         grid_row(
             ui,
@@ -676,9 +727,32 @@ fn render_wcs_origin_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
                             *ctx.pick_mode = ViewportPickMode::SetupWcsOriginFeature { setup_idx };
                             *ctx.mutated_label = Some("Set WCS Origin to CAD Feature");
                         }
+                        if ui
+                            .add_enabled_ui(has_plate_pin || is_fixture_pin, |ui| {
+                                ui.selectable_label(is_fixture_pin, "Fixture Datum Pin")
+                                    .on_hover_text(
+                                        "Anchor X0 Y0 directly to a probed dowel pin on a modular fixture plate (with selectable Z datum)",
+                                    )
+                                    .on_disabled_hover_text(
+                                        "Add a Fixture Plate with at least one Dowel Pin in the Fixtures tab first",
+                                    )
+                            })
+                            .inner
+                            .clicked()
+                            && !is_fixture_pin
+                            && let Some((fid, pid)) = default_pin_target.clone()
+                        {
+                            ctx.setup.wcs.origin = WcsOriginMode::FixtureDatumPin {
+                                fixture_id: fid,
+                                pin_id: pid,
+                                z_datum: PinWcsZDatum::StockTop,
+                            };
+                            *ctx.pick_mode = ViewportPickMode::InspectEntity;
+                            *ctx.mutated_label = Some("Set WCS Origin to Fixture Datum Pin");
+                        }
                     })
                     .response
-                    .on_hover_text("Choose whether WCS zero (X0 Y0 Z0) is anchored to Stock bounds, Model bounds, or a CAD feature");
+                    .on_hover_text("Choose whether WCS zero (X0 Y0 Z0) is anchored to Stock bounds, Model bounds, a CAD feature, or a Fixture Datum Pin");
             },
         );
 
@@ -840,13 +914,143 @@ fn render_wcs_origin_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
                 pin_id,
                 z_datum,
             } => {
-                let desc = format!("Pin '{pin_id}' on '{fixture_id}' @ {}", z_datum.label());
                 grid_row(
                     ui,
-                    "Fixture Pin",
-                    Some("Probed modular fixture plate dowel pin datum"),
+                    "Fixture Plate",
+                    Some("Modular fixture plate holding the probed locating dowel pin"),
                     |ui| {
-                        ui.label(desc);
+                        let sel_plate_lbl = plate_choices
+                            .iter()
+                            .find(|p| p.fixture_id == *fixture_id)
+                            .map_or(fixture_id.as_str(), |p| p.fixture_name.as_str());
+                        let prev_fid = fixture_id.clone();
+                        egui::ComboBox::from_id_salt(("wcs_pin_plate_cb", setup_idx))
+                            .width(INPUT_COL_WIDTH + 54.0)
+                            .truncate()
+                            .selected_text(sel_plate_lbl)
+                            .show_ui(ui, |ui| {
+                                for plate in &plate_choices {
+                                    let lbl = if plate.enabled {
+                                        plate.fixture_name.clone()
+                                    } else {
+                                        format!("{} [Disabled]", plate.fixture_name)
+                                    };
+                                    ui.selectable_value(fixture_id, plate.fixture_id.clone(), lbl)
+                                        .on_hover_text(format!(
+                                            "Use dowel pins from fixture plate '{}'",
+                                            plate.fixture_name
+                                        ));
+                                }
+                            })
+                            .response
+                            .on_hover_text("Select modular fixture plate");
+                        if *fixture_id != prev_fid {
+                            if let Some(plate) =
+                                plate_choices.iter().find(|p| p.fixture_id == *fixture_id)
+                                && !plate.pins.iter().any(|(pid, _, _, _, _)| pid == pin_id)
+                                && let Some((first_pid, _, _, _, _)) = plate
+                                    .pins
+                                    .iter()
+                                    .find(|(_, _, _, _, is_ref)| *is_ref)
+                                    .or_else(|| plate.pins.first())
+                            {
+                                *pin_id = first_pid.clone();
+                            }
+                            *ctx.mutated_label = Some("Change WCS Fixture Plate");
+                        }
+                    },
+                );
+
+                grid_row(
+                    ui,
+                    "Datum Pin",
+                    Some("Probed locating dowel pin defining WCS X0 Y0"),
+                    |ui| {
+                        let active_pins = plate_choices
+                            .iter()
+                            .find(|p| p.fixture_id == *fixture_id)
+                            .map_or(&[][..], |p| p.pins.as_slice());
+                        let sel_pin_lbl = active_pins
+                            .iter()
+                            .find(|(pid, _, _, _, _)| pid == pin_id)
+                            .map(|(_, pname, c, r, is_ref)| {
+                                if *is_ref {
+                                    format!("{pname} ({c}, {r}) [Ref]")
+                                } else {
+                                    format!("{pname} ({c}, {r})")
+                                }
+                            })
+                            .unwrap_or_else(|| pin_id.clone());
+                        let prev_pid = pin_id.clone();
+                        egui::ComboBox::from_id_salt(("wcs_pin_id_cb", setup_idx))
+                            .width(INPUT_COL_WIDTH + 54.0)
+                            .truncate()
+                            .selected_text(sel_pin_lbl)
+                            .show_ui(ui, |ui| {
+                                for (pid, pname, c, r, is_ref) in active_pins {
+                                    let lbl = if *is_ref {
+                                        format!("{pname} ({c}, {r}) [Ref]")
+                                    } else {
+                                        format!("{pname} ({c}, {r})")
+                                    };
+                                    ui.selectable_value(pin_id, pid.clone(), lbl)
+                                        .on_hover_text(format!(
+                                            "Anchor WCS X0 Y0 to dowel pin '{pname}' at grid ({c}, {r})"
+                                        ));
+                                }
+                            })
+                            .response
+                            .on_hover_text("Select probed dowel pin");
+                        if *pin_id != prev_pid {
+                            *ctx.mutated_label = Some("Change WCS Datum Pin");
+                        }
+                    },
+                );
+
+                grid_row(
+                    ui,
+                    "Z Datum",
+                    Some("Z = 0 reference surface paired with the probed dowel pin XY center"),
+                    |ui| {
+                        let prev_z = *z_datum;
+                        egui::ComboBox::from_id_salt(("wcs_pin_zdatum_cb", setup_idx))
+                            .width(INPUT_COL_WIDTH + 54.0)
+                            .truncate()
+                            .selected_text(z_datum.label())
+                            .show_ui(ui, |ui| {
+                                for zd in PinWcsZDatum::ALL {
+                                    ui.selectable_value(z_datum, zd, zd.label()).on_hover_text(
+                                        format!("Set WCS Z0 plane to {}", zd.label()),
+                                    );
+                                }
+                            })
+                            .response
+                            .on_hover_text("Select Z0 touch-off surface");
+                        if *z_datum != prev_z {
+                            *ctx.mutated_label = Some("Change WCS Pin Z Datum");
+                        }
+                    },
+                );
+
+                grid_row(
+                    ui,
+                    "Probe Header",
+                    Some(
+                        "Emit opt-in controller probing macro instructions in post-processed G-code header",
+                    ),
+                    |ui| {
+                        if ui
+                            .checkbox(
+                                &mut ctx.setup.emit_probe_datum_macro,
+                                "Emit Probe Macro Header",
+                            )
+                            .on_hover_text(
+                                "Emit optional probing macro comments/header for this reference datum pin in G-code output",
+                            )
+                            .changed()
+                        {
+                            *ctx.mutated_label = Some("Toggle Emit Probe Macro Header");
+                        }
                     },
                 );
             }
@@ -882,6 +1086,106 @@ fn render_wcs_origin_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
             &mut ctx.setup.wcs.additional_offset_wcs[2],
             "Edit WCS Origin Offset",
         );
+    });
+
+    if let Some(datum) = ctx
+        .resolved
+        .and_then(Result::ok)
+        .and_then(|rs| rs.probed_pin_datum.as_ref())
+    {
+        ui.add_space(6.0);
+        render_probed_pin_datum_callout(
+            ui,
+            datum,
+            ctx.display_unit,
+            !is_fixture_pin,
+            &mut ctx.setup.emit_probe_datum_macro,
+            ctx.mutated_label,
+        );
+    }
+}
+
+fn format_signed_length(unit: DisplayUnit, val_mm: f64) -> String {
+    let cleaned = if val_mm.abs() <= 1e-9 { 0.0 } else { val_mm };
+    if cleaned >= 0.0 {
+        format!("+{}", unit.format_length(cleaned))
+    } else {
+        unit.format_length(cleaned)
+    }
+}
+
+fn render_probed_pin_datum_callout(
+    ui: &mut egui::Ui,
+    datum: &ProbedPinDatumSummary,
+    unit: DisplayUnit,
+    show_probe_macro_toggle: bool,
+    emit_probe_datum_macro: &mut bool,
+    mutated_label: &mut Option<&'static str>,
+) {
+    let tok = ThemeTokens::from_ui(ui);
+    let badge = if datum.wcs_anchored_to_pin {
+        "WCS Anchored to Pin"
+    } else {
+        "Reference Pin Callout"
+    };
+    static_card(ui, Some("Probed-Pin Datum Callout"), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(format!(
+                "{} · Grid ({}, {}) · Ø{}",
+                datum.pin_name,
+                datum.grid_coord.col,
+                datum.grid_coord.row,
+                unit.format_length(datum.pin_diameter_mm),
+            ));
+            ui.colored_label(tok.info_fg, format!("[{badge}]"));
+        });
+        ui.small(format!(
+            "Plate: {} · Pitch {} · Z Datum: {}",
+            datum.fixture_name,
+            unit.format_length(datum.grid_pitch_mm),
+            datum.z_datum.label(),
+        ));
+        ui.add_space(3.0);
+        ui.monospace(format!(
+            "WCS Offset from Pin:  DX {},  DY {}",
+            format_signed_length(unit, datum.wcs_origin_from_pin_xy_mm[0]),
+            format_signed_length(unit, datum.wcs_origin_from_pin_xy_mm[1]),
+        ));
+        ui.monospace(format!(
+            "Part Center from Pin: DX {},  DY {}",
+            format_signed_length(unit, datum.part_center_from_pin_xy_mm[0]),
+            format_signed_length(unit, datum.part_center_from_pin_xy_mm[1]),
+        ));
+        ui.monospace(format!(
+            "Stock Center from Pin:DX {},  DY {}",
+            format_signed_length(unit, datum.stock_center_from_pin_xy_mm[0]),
+            format_signed_length(unit, datum.stock_center_from_pin_xy_mm[1]),
+        ));
+        if !datum.secondary_pins.is_empty() {
+            ui.add_space(2.0);
+            for sec in &datum.secondary_pins {
+                ui.small(format!(
+                    "Secondary '{}': ({}, {}) · dist {} @ {:.1}°",
+                    sec.pin_name,
+                    sec.grid_coord.col,
+                    sec.grid_coord.row,
+                    unit.format_length(sec.distance_from_primary_mm),
+                    sec.angle_from_primary_deg,
+                ));
+            }
+        }
+        if show_probe_macro_toggle {
+            ui.add_space(3.0);
+            if ui
+                .checkbox(emit_probe_datum_macro, "Emit Probe Macro Header")
+                .on_hover_text(
+                    "Emit optional probing macro comments/header for this reference datum pin in G-code output",
+                )
+                .changed()
+            {
+                *mutated_label = Some("Toggle Emit Probe Macro Header");
+            }
+        }
     });
 }
 

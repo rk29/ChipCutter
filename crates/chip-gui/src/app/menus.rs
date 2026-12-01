@@ -422,26 +422,40 @@ impl ChipCutterApp {
                 ui.close();
             }
             ui.separator();
-            if ui
-                .button("Flip-Jig Wizard…")
-                .on_hover_text("Generate symmetric two-sided dowel-pin registration holes, Op-1 pin drilling, and a paired 180° Op-2 flip Setup")
-                .clicked()
-            {
-                self.modals
-                    .flip_jig_wizard
-                    .open_for_setup(self.selection.active_setup_idx);
-                ui.close();
-            }
-            if ui
-                .button("Auto Soft-Jaw Wizard…")
-                .on_hover_text("Generate contoured CNC aluminum soft-jaw machining ops and/or watertight 3D-printable .stl soft jaws")
-                .clicked()
-            {
-                self.modals
-                    .soft_jaw_wizard
-                    .open_for_setup(self.selection.active_setup_idx);
-                ui.close();
-            }
+            ui.menu_button("Workholding", |ui| {
+                if ui
+                    .button("Vise-to-Fixture-Plate Dowel Flip Wizard…")
+                    .on_hover_text(
+                        "Automate rough-stock vise dowel prep (Setup 0), SMW/custom modular fixture plate + pins/clamps + probed-pin WCS (Setup 1), and 180°-flipped Setup 2",
+                    )
+                    .clicked()
+                {
+                    self.modals
+                        .fixture_plate_wizard
+                        .open_for_setup(self.selection.active_setup_idx);
+                    ui.close();
+                }
+                if ui
+                    .button("Flip-Jig Wizard…")
+                    .on_hover_text("Generate symmetric two-sided dowel-pin registration holes, Op-1 pin drilling, and a paired 180° Op-2 flip Setup")
+                    .clicked()
+                {
+                    self.modals
+                        .flip_jig_wizard
+                        .open_for_setup(self.selection.active_setup_idx);
+                    ui.close();
+                }
+                if ui
+                    .button("Auto Soft-Jaw Wizard…")
+                    .on_hover_text("Generate contoured CNC aluminum soft-jaw machining ops and/or watertight 3D-printable .stl soft jaws")
+                    .clicked()
+                {
+                    self.modals
+                        .soft_jaw_wizard
+                        .open_for_setup(self.selection.active_setup_idx);
+                    ui.close();
+                }
+            });
             ui.separator();
             if ui
                 .button("Machine Manager…")

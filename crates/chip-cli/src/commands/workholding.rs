@@ -24,6 +24,7 @@ use super::{
     },
     import_mesh::parse_mesh_unit_override,
     load_primary_cad_for_project, load_project_or_chipz,
+    workholding_plate::{FixturePlateDetailsJson, build_fixture_plate_details_json},
 };
 
 #[derive(Debug, Args)]
@@ -220,7 +221,7 @@ pub struct RemoveFixtureArgs {
     pub json: bool,
 }
 
-fn next_fixture_id(setup: &Setup, prefix: &str) -> String {
+pub(crate) fn next_fixture_id(setup: &Setup, prefix: &str) -> String {
     let mut n = setup.fixtures.len() + 1;
     loop {
         let cand = format!("{prefix}_{n}");
@@ -249,7 +250,7 @@ fn parse_fixed_side(raw: &str) -> Result<ViseFixedSide, String> {
     }
 }
 
-fn parse_z_ref(raw: &str) -> Result<FixtureZRef, String> {
+pub(crate) fn parse_z_ref(raw: &str) -> Result<FixtureZRef, String> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "stock_top" | "stock-top" | "top" => Ok(FixtureZRef::StockTop),
         "stock_bottom" | "stock-bottom" | "bottom" => Ok(FixtureZRef::StockBottom),
@@ -274,6 +275,8 @@ struct FixtureResolvedSummaryJson {
     aabb_min_wcs: Option<[f64; 3]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     aabb_max_wcs: Option<[f64; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plate: Option<FixturePlateDetailsJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
 }
@@ -337,6 +340,7 @@ pub fn run_workholding_list(
         let mut fix_rows = Vec::with_capacity(setup.fixtures.len());
         for fix in &setup.fixtures {
             let status = if fix.enabled { "ENABLED " } else { "DISABLED" };
+            let plate_details = build_fixture_plate_details_json(fix, &eval_ctx);
             match resolve_fixture_body_with_plate_shift(
                 fix,
                 &stock_aabb,
@@ -362,6 +366,16 @@ pub fn run_workholding_list(
                             b.min.z,
                             b.max.z,
                         );
+                        if let Some(ref pd) = plate_details {
+                            crate::cli_println!(
+                                "      Plate: {} | pitch={:.2} mm | {} pin(s), {} clamp(s) | {} slot issue(s)",
+                                pd.preset.short_name(),
+                                pd.grid_pitch_mm,
+                                pd.pins.len(),
+                                pd.clamps.len(),
+                                pd.slot_issues.len()
+                            );
+                        }
                     }
                     fix_rows.push(FixtureResolvedSummaryJson {
                         id: fix.id.clone(),
@@ -373,6 +387,7 @@ pub fn run_workholding_list(
                         triangle_count: Some(sol.mesh_wcs.len()),
                         aabb_min_wcs: Some([b.min.x, b.min.y, b.min.z]),
                         aabb_max_wcs: Some([b.max.x, b.max.y, b.max.z]),
+                        plate: plate_details,
                         error: None,
                     });
                 }
@@ -395,6 +410,7 @@ pub fn run_workholding_list(
                         triangle_count: None,
                         aabb_min_wcs: None,
                         aabb_max_wcs: None,
+                        plate: plate_details,
                         error: Some(err.to_string()),
                     });
                 }
@@ -432,7 +448,7 @@ pub fn run_workholding_list(
 }
 
 #[derive(Debug, Serialize)]
-struct AddedFixtureJson {
+pub(crate) struct AddedFixtureJson {
     setup_index: usize,
     setup_id: String,
     fixture_id: String,
@@ -757,7 +773,7 @@ pub fn run_workholding_remove(
     Ok(CliExitCode::SUCCESS)
 }
 
-fn validate_and_save_fixture(
+pub(crate) fn validate_and_save_fixture(
     proj: &mut ProjectDocument,
     source_path: &Path,
     output_path: Option<PathBuf>,

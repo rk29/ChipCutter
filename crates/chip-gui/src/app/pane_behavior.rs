@@ -27,8 +27,9 @@ use crate::{
     },
     viewport::{
         GuidanceHudAction, MeasureCardAction, ViewportHudAction, draw_measure_hover_label,
-        draw_measure_readout_card, draw_reach_legend_overlay, draw_view_cube_overlay,
-        draw_viewport_bottom_hud, draw_viewport_guidance_hud, draw_wcs_origin_27pt_overlay,
+        draw_measure_readout_card, draw_probed_pin_callout_overlay, draw_reach_legend_overlay,
+        draw_view_cube_overlay, draw_viewport_bottom_hud, draw_viewport_guidance_hud,
+        draw_wcs_origin_27pt_overlay,
     },
 };
 
@@ -148,6 +149,9 @@ impl PaneBehavior<'_> {
                     }
                     BrowserAction::OpenFlipJigWizard(s_idx) => {
                         self.app.modals.flip_jig_wizard.open_for_setup(s_idx);
+                    }
+                    BrowserAction::OpenFixturePlateWizard(s_idx) => {
+                        self.app.modals.fixture_plate_wizard.open_for_setup(s_idx);
                     }
                     BrowserAction::OpenSoftJawWizard(s_idx) => {
                         self.app.modals.soft_jaw_wizard.open_for_setup(s_idx);
@@ -399,6 +403,19 @@ impl PaneBehavior<'_> {
         }
 
         draw_view_cube_overlay(ui, avail, &mut self.app.camera);
+
+        if self.app.highlight.show_fixtures
+            && let Some(ref datum) = self.app.highlight.probed_pin_datum
+        {
+            draw_probed_pin_callout_overlay(
+                ui,
+                avail,
+                &self.app.camera,
+                &self.app.highlight.wcs_frame,
+                datum,
+                self.app.project.display_units,
+            );
+        }
 
         let tok = crate::theme::ThemeTokens::from_ui(ui);
         if let Some((snap_world, badge, xy_mm)) = self.app.highlight.sketch_snap_marker
@@ -746,6 +763,7 @@ impl PaneBehavior<'_> {
                     let mut switch_machine_id: Option<String> = None;
                     let mut import_fixture_requested = false;
                     let mut open_flip_jig_wizard = false;
+                    let mut open_fixture_plate_wizard = false;
                     let mut open_soft_jaw_wizard = false;
                     let project_dir = self
                         .app
@@ -777,6 +795,7 @@ impl PaneBehavior<'_> {
                             switch_machine_id: &mut switch_machine_id,
                             import_fixture_requested: &mut import_fixture_requested,
                             open_flip_jig_wizard: &mut open_flip_jig_wizard,
+                            open_fixture_plate_wizard: &mut open_fixture_plate_wizard,
                             open_soft_jaw_wizard: &mut open_soft_jaw_wizard,
                         },
                     );
@@ -786,6 +805,12 @@ impl PaneBehavior<'_> {
                     }
                     if open_flip_jig_wizard {
                         self.app.modals.flip_jig_wizard.open_for_setup(setup_idx);
+                    }
+                    if open_fixture_plate_wizard {
+                        self.app
+                            .modals
+                            .fixture_plate_wizard
+                            .open_for_setup(setup_idx);
                     }
                     if open_soft_jaw_wizard {
                         self.app.modals.soft_jaw_wizard.open_for_setup(setup_idx);

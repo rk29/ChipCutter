@@ -8,7 +8,7 @@ use chip_project::SoftJawBoltPattern;
 use chip_project::{ProjectDocument, UndoHistory};
 use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId};
 
-use super::{FlipJigWizardModalState, SoftJawWizardModalState};
+use super::{FixturePlateWizardModalState, FlipJigWizardModalState, SoftJawWizardModalState};
 
 fn find_text_center(shape: &egui::Shape, needle: &str) -> Option<egui::Pos2> {
     match shape {
@@ -598,4 +598,85 @@ fn m88_soft_jaw_wizard_cbore_depth_z_band_and_advanced_overrides() {
         "0.5 in Grip Band Bottom Offset must convert to 12.7 mm; got {}",
         wiz_in.config.z_band_bottom_offset_mm
     );
+}
+
+fn run_fixture_plate_frame(
+    ctx: &egui::Context,
+    state: &mut FixturePlateWizardModalState,
+    project: &mut ProjectDocument,
+    doc: &chip_cad::CadDocument,
+    history: &mut UndoHistory,
+    events: Vec<egui::Event>,
+) -> (
+    Vec<egui::epaint::ClippedShape>,
+    Option<super::FixturePlateApplyResult>,
+) {
+    let mut applied = None;
+    let mut out = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 1200.0),
+            )),
+            events,
+            ..Default::default()
+        },
+        |ui| {
+            applied = state.show(ui.ctx(), project, doc, history);
+        },
+    );
+    out.textures_delta.clear();
+    (out.shapes, applied)
+}
+
+#[test]
+fn m109_fixture_plate_wizard_modal_live_preview_apply_and_undo() {
+    let (doc, mut proj) = sample_doc_and_project();
+    proj.display_units = DisplayUnit::Millimeter;
+    let mut hist = UndoHistory::default();
+    let ctx = egui::Context::default();
+    let mut wiz = FixturePlateWizardModalState::default();
+    wiz.open_for_setup(0);
+
+    let _ = run_fixture_plate_frame(&ctx, &mut wiz, &mut proj, &doc, &mut hist, Vec::new());
+    let (s1, _) = run_fixture_plate_frame(&ctx, &mut wiz, &mut proj, &doc, &mut hist, Vec::new());
+
+    assert!(
+        s1.iter()
+            .any(|cs| find_text_containing(&cs.shape, "Flip-invariant grid verified").is_some()),
+        "Fixture-Plate Wizard must display live flip-invariance verification banner"
+    );
+    assert!(
+        s1.iter()
+            .any(|cs| find_text_containing(&cs.shape, "Setup 1 Pins:").is_some()),
+        "Fixture-Plate Wizard must display Setup 1 pin grid coordinates in live preview"
+    );
+
+    let apply_pt = s1
+        .iter()
+        .find_map(|cs| find_text_center(&cs.shape, "Apply to Project"))
+        .expect("Apply to Project button must be rendered");
+    let (_, res) = run_fixture_plate_frame(
+        &ctx,
+        &mut wiz,
+        &mut proj,
+        &doc,
+        &mut hist,
+        click_at(apply_pt),
+    );
+    let res = res.expect("Fixture-Plate Wizard must apply cleanly");
+    assert!(!wiz.open, "modal must close after Apply");
+    assert_eq!(proj.setups.len(), 3, "expected Setup 0 + Setup 1 + Setup 2");
+    assert_eq!(res.focus_setup_idx, 1);
+    assert!(
+        proj.setups[1]
+            .fixtures
+            .iter()
+            .any(|f| matches!(f.kind, FixtureKind::FixturePlate { .. })),
+        "Setup 1 must have a FixturePlate attached"
+    );
+
+    // Atomic Undo restores original single-setup project
+    assert!(hist.undo(&mut proj).is_some());
+    assert_eq!(proj.setups.len(), 1);
 }

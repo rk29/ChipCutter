@@ -235,6 +235,11 @@ impl ChipCutterApp {
                     .flip_jig_wizard
                     .open_for_setup(self.selection.active_setup_idx);
             }
+            CommandId::OpenFixturePlateWizard => {
+                self.modals
+                    .fixture_plate_wizard
+                    .open_for_setup(self.selection.active_setup_idx);
+            }
             CommandId::OpenSoftJawWizard => {
                 self.modals
                     .soft_jaw_wizard

@@ -369,6 +369,7 @@ pub(super) fn show_setups_section(
                     });
                     let f_enabled = fix.enabled;
                     let f_name = fix.name.clone();
+                    let f_badge = fix.kind.short_badge();
 
                     if rename_state.as_ref().is_some_and(|r| r.key == f_key) {
                         let r_rect = ui.available_rect_before_wrap();
@@ -438,6 +439,14 @@ pub(super) fn show_setups_section(
                             {
                                 pending.fixture_toggle_enabled = Some((s_idx, f_idx));
                             }
+                            tree_badge_pill(
+                                ui,
+                                f_badge,
+                                tok.elevated_bg,
+                                Some(tok.border),
+                                tok.text_muted,
+                                Some("Workholding fixture type"),
+                            );
                         },
                     );
                     fix_row_rects.push(f_out.row_rect);

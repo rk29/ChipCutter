@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod headless_api;
+pub mod headless_fixture_plate;
 pub mod loader;
 pub mod menus;
 pub mod modals;
@@ -22,8 +23,8 @@ use chip_cad::{
     load_model_entry_cad_doc_transformed,
 };
 use chip_cam::{
-    BoundaryPreviewCache, ExtractedSelectionSummary, FixtureBody, OperationStatus,
-    ReachAnalysisResult, ResolvedFixtureSolid, ResolvedSetup, TriMesh3D,
+    BoundaryPreviewCache, ExtractedSelectionSummary, FixtureBody, FixturePlateGridOverlay,
+    OperationStatus, ReachAnalysisResult, ResolvedFixtureSolid, ResolvedSetup, TriMesh3D,
     extract_selection_features_with_sketches, resolve_fixture_body_with_plate_shift,
 };
 use chip_math::{Aabb3, DVec3, EvalContext};
@@ -76,6 +77,7 @@ pub(crate) struct CachedFrameGeo {
     pub resolved_setup: Option<Result<ResolvedSetup, String>>,
     pub resolved_fixtures: Vec<ResolvedFixtureSolid>,
     pub fixture_mesh_arcs: Vec<Arc<TriMesh3D>>,
+    pub fixture_plate_overlays: Vec<Option<Arc<FixturePlateGridOverlay>>>,
     pub sketch_arcs: Vec<Arc<chip_sketch::SketchLayer>>,
     pub focused_extracted: Option<Result<ExtractedSelectionSummary, String>>,
 }
@@ -1106,6 +1108,7 @@ impl ChipCutterApp {
             hash_serde(&setup.rotary, &mut h);
             hash_serde(&setup.fixtures, &mut h);
             setup.auto_avoid_fixtures_on_rapids.hash(&mut h);
+            setup.emit_probe_datum_macro.hash(&mut h);
         }
         self.session.prefs.auto_rotate_indexed_op.hash(&mut h);
         let sim_active =
@@ -1149,6 +1152,7 @@ impl ChipCutterApp {
 
             let mut resolved_fixtures = Vec::new();
             let mut fixture_mesh_arcs = Vec::new();
+            let mut fixture_plate_overlays = Vec::new();
             if let (Some(Ok(rs)), Some(setup)) = (
                 &resolved_setup,
                 self.project.setups.get(self.selection.active_setup_idx),
@@ -1168,7 +1172,9 @@ impl ChipCutterApp {
                         &mut |id| self.assets.fixture_models.get(id).map(Arc::as_ref),
                     ) {
                         let mesh_arc = Arc::new(sol.mesh_wcs.clone());
+                        let plate_ov = sol.plate_grid_overlay.clone().map(Arc::new);
                         fixture_mesh_arcs.push(mesh_arc);
+                        fixture_plate_overlays.push(plate_ov);
                         resolved_fixtures.push(sol);
                     }
                 }
@@ -1224,6 +1230,7 @@ impl ChipCutterApp {
                 resolved_setup,
                 resolved_fixtures,
                 fixture_mesh_arcs,
+                fixture_plate_overlays,
                 sketch_arcs,
                 focused_extracted,
             }));

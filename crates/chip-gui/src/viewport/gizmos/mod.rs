@@ -15,8 +15,8 @@ use self::{
     rotary::emit_rotary_gizmo_visuals,
     sketch::emit_sketch_layer_visuals,
     stock_wcs::{
-        emit_chain_arrows_visuals, emit_tab_marker_visual, emit_wcs_triad_visuals,
-        emit_z_planes_visuals,
+        emit_chain_arrows_visuals, emit_probed_pin_datum_visuals, emit_tab_marker_visual,
+        emit_wcs_triad_visuals, emit_z_planes_visuals,
     },
 };
 use super::{
@@ -104,6 +104,18 @@ pub(crate) fn build_edge_and_scene_instances(
     // 2c. Crisp Silhouette / Feature-Crease Wireframe for 3D Workholding Fixtures
     if highlight.show_fixtures && !highlight.fixture_meshes.is_empty() {
         super::scene_builders::emit_fixture_wireframe_edges(highlight, &mut out);
+    }
+
+    // 2d. Probed-Pin Datum Ring & WCS Offset Callout Gizmo on Modular Fixture Plates
+    if highlight.show_fixtures
+        && let Some(datum) = &highlight.probed_pin_datum
+    {
+        emit_probed_pin_datum_visuals(
+            datum,
+            &highlight.wcs_frame,
+            highlight.theme.is_light(),
+            &mut out,
+        );
     }
 
     // 3. Translucent Z-Height reference planes across Stock XY footprint (honoring rotary rotation)

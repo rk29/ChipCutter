@@ -33,6 +33,7 @@ pub enum BrowserAction {
     LookAtSketch(usize),
     AlignCameraToActiveSetup,
     OpenFlipJigWizard(usize),
+    OpenFixturePlateWizard(usize),
     OpenSoftJawWizard(usize),
     GenerateSetup(usize),
     GenerateSingleOp { setup_idx: usize, op_id: String },

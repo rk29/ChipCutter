@@ -1,3 +1,4 @@
+mod fixture_plate_editor;
 mod fixtures_tab;
 mod heights_tab;
 mod rotary_tab;
@@ -65,6 +66,7 @@ pub struct SetupInspectorCtx<'a> {
     pub switch_machine_id: &'a mut Option<String>,
     pub import_fixture_requested: &'a mut bool,
     pub open_flip_jig_wizard: &'a mut bool,
+    pub open_fixture_plate_wizard: &'a mut bool,
     pub open_soft_jaw_wizard: &'a mut bool,
 }
 
@@ -82,6 +84,7 @@ struct SetupParamsSnapshot {
     heights: SetupHeights,
     fixtures: Vec<FixtureBody>,
     auto_avoid_fixtures_on_rapids: bool,
+    emit_probe_datum_macro: bool,
 }
 
 impl SetupParamsSnapshot {
@@ -98,6 +101,7 @@ impl SetupParamsSnapshot {
             heights: setup.heights.clone(),
             fixtures: setup.fixtures.clone(),
             auto_avoid_fixtures_on_rapids: setup.auto_avoid_fixtures_on_rapids,
+            emit_probe_datum_macro: setup.emit_probe_datum_macro,
         }
     }
 
@@ -113,6 +117,7 @@ impl SetupParamsSnapshot {
         setup.heights = self.heights;
         setup.fixtures = self.fixtures;
         setup.auto_avoid_fixtures_on_rapids = self.auto_avoid_fixtures_on_rapids;
+        setup.emit_probe_datum_macro = self.emit_probe_datum_macro;
     }
 }
 
@@ -186,6 +191,7 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> bo
         switch_machine_id,
         import_fixture_requested,
         open_flip_jig_wizard,
+        open_fixture_plate_wizard,
         open_soft_jaw_wizard,
     } = ctx;
 
@@ -402,6 +408,8 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> bo
                         project_dir,
                         cad_doc,
                         eval_ctx: &eval_ctx,
+                        display_unit,
+                        resolved,
                         pick_mode,
                         show_27pt_dots,
                         open_post_inspector,
@@ -437,6 +445,7 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> bo
                         pick_mode,
                         import_fixture_requested,
                         open_flip_jig_wizard,
+                        open_fixture_plate_wizard,
                         open_soft_jaw_wizard,
                         mutated_label: &mut mutated_label,
                     },
@@ -868,6 +877,7 @@ mod tests {
                             switch_machine_id: &mut sw_mid,
                             import_fixture_requested: &mut imp_fix,
                             open_flip_jig_wizard: &mut open_fj,
+                            open_fixture_plate_wizard: &mut false,
                             open_soft_jaw_wizard: &mut open_sj,
                         },
                     );
@@ -1453,5 +1463,182 @@ mod tests {
             proj.setups[0].fixtures[0].color_rgba,
             Some([0.2, 0.75, 0.35, 0.5])
         );
+    }
+
+    #[test]
+    fn m109_setup_inspector_fixture_plate_editor_and_probed_pin_wcs_callout() {
+        use chip_cad::{CadKernel as _, MonstertruckKernel};
+        use chip_cam::{
+            FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, GridCoord,
+            PinWcsZDatum,
+        };
+        use chip_fixtures::sample_machined_plate_step;
+        use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DisplayUnit};
+
+        let step = sample_machined_plate_step().unwrap();
+        let doc = MonstertruckKernel
+            .load_step_bytes("plate.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+            .unwrap();
+        let mut proj = ProjectDocument::new("m109_inspector");
+        let mut plate = FixtureBody::default_fixture_plate(
+            "plate_1",
+            "SMW 20mm Plate",
+            FixturePlatePreset::SmwMetric20mm,
+        );
+        if let FixtureKind::FixturePlate { pins, clamps, .. } = &mut plate.kind {
+            pins.push(FixturePlatePin::new(
+                "pin_1",
+                "Datum Pin 1",
+                GridCoord::new(-3, 0),
+                6.0,
+                6.0,
+                true,
+            ));
+            clamps.push(FixturePlateClamp::default_at(
+                "clamp_1",
+                "Clamp 1",
+                GridCoord::new(-4, -2),
+                0.0,
+                6.0,
+            ));
+        }
+        proj.setups[0].fixtures.push(plate);
+
+        let mut hist = UndoHistory::default();
+        let ctx = egui::Context::default();
+        let mut pick_mode = ViewportPickMode::InspectEntity;
+
+        // 1. Fixtures tab renders + Fixture Plate, Dowel Pins table, Bolt-Down Clamps table, and + Pin / + Clamp
+        let mut tab = SetupTab::Fixtures;
+        let _ = run_setup_frame(
+            &ctx,
+            &mut proj,
+            &mut hist,
+            &mut tab,
+            &mut pick_mode,
+            None,
+            Some(&doc),
+            Vec::new(),
+        );
+        let s_fix = run_setup_frame(
+            &ctx,
+            &mut proj,
+            &mut hist,
+            &mut tab,
+            &mut pick_mode,
+            None,
+            Some(&doc),
+            Vec::new(),
+        );
+        let mut fix_texts = Vec::new();
+        collect_texts(&s_fix, &mut fix_texts);
+        assert!(
+            fix_texts.iter().any(|t| t.contains("+ Fixture Plate")),
+            "Fixtures tab must render '+ Fixture Plate' menu button"
+        );
+        assert!(
+            fix_texts.iter().any(|t| t.contains("Dowel Pins (1)")),
+            "Fixtures tab must render Dowel Pins table for FixturePlate"
+        );
+        assert!(
+            fix_texts.iter().any(|t| t.contains("Bolt-Down Clamps (1)")),
+            "Fixtures tab must render Bolt-Down Clamps table for FixturePlate"
+        );
+
+        // 2. WCS tab renders live Probed-Pin Datum Callout card in mm & in, and Fixture Datum Pin origin mode
+        proj.setups[0].wcs.origin = WcsOriginMode::FixtureDatumPin {
+            fixture_id: "plate_1".to_string(),
+            pin_id: "pin_1".to_string(),
+            z_datum: PinWcsZDatum::PlateTop,
+        };
+        proj.setups[0].emit_probe_datum_macro = true;
+
+        for (unit, expected_suffix) in [(DisplayUnit::Millimeter, "mm"), (DisplayUnit::Inch, "in")]
+        {
+            proj.display_units = unit;
+            let resolved = proj.setups[0]
+                .resolve_with_sketches(&doc, &proj.sketches, unit)
+                .unwrap();
+            let mut wcs_tab = SetupTab::Wcs;
+            let mut sel_fix = Some(0usize);
+            let mut show_fix = true;
+            let mut show_27 = true;
+            let mut show_z = true;
+            let mut open_mm = false;
+            let mut open_post: Option<String> = None;
+            let mut m_ch = false;
+            let mut sw_mid: Option<String> = None;
+            let mut imp_fix = false;
+            let mut open_fj = false;
+            let mut open_fp = false;
+            let mut open_sj = false;
+            let out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(460.0, 1400.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let _ = show_setup_inspector(
+                            ui,
+                            SetupInspectorCtx {
+                                project: &mut proj,
+                                setup_idx: 0,
+                                history: &mut hist,
+                                project_dir: None,
+                                cad_doc: Some(&doc),
+                                resolved: Some(Ok(&resolved)),
+                                resolved_fixtures: &[],
+                                fixture_safety: FixtureSafetySummary::default(),
+                                tab: &mut wcs_tab,
+                                pick_mode: &mut pick_mode,
+                                selected_fixture_idx: &mut sel_fix,
+                                show_fixtures: &mut show_fix,
+                                show_27pt_dots: &mut show_27,
+                                show_z_planes: &mut show_z,
+                                machines: &[],
+                                open_machine_manager: &mut open_mm,
+                                open_post_inspector: &mut open_post,
+                                machine_changed: &mut m_ch,
+                                switch_machine_id: &mut sw_mid,
+                                import_fixture_requested: &mut imp_fix,
+                                open_flip_jig_wizard: &mut open_fj,
+                                open_fixture_plate_wizard: &mut open_fp,
+                                open_soft_jaw_wizard: &mut open_sj,
+                            },
+                        );
+                    });
+                },
+            );
+            let mut wcs_texts = Vec::new();
+            collect_texts(&out.shapes, &mut wcs_texts);
+            assert!(
+                wcs_texts.iter().any(|t| t == "Fixture Datum Pin"),
+                "WCS tab must show 'Fixture Datum Pin' origin source"
+            );
+            assert!(
+                wcs_texts.iter().any(|t| t == "Emit Probe Macro Header"),
+                "WCS tab must render 'Emit Probe Macro Header' checkbox"
+            );
+            assert!(
+                wcs_texts.iter().any(|t| t == "Probed-Pin Datum Callout"),
+                "WCS tab must render live 'Probed-Pin Datum Callout' card"
+            );
+            assert!(
+                wcs_texts
+                    .iter()
+                    .any(|t| { t.contains("WCS Offset from Pin:") && t.contains(expected_suffix) }),
+                "Probed-Pin Datum Callout must display WCS Offset in active display unit '{expected_suffix}'"
+            );
+            assert!(
+                wcs_texts.iter().any(|t| {
+                    t.contains("Part Center from Pin:") && t.contains(expected_suffix)
+                }),
+                "Probed-Pin Datum Callout must display Part Center offset in active display unit '{expected_suffix}'"
+            );
+        }
     }
 }

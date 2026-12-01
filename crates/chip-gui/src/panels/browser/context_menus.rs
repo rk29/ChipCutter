@@ -1,7 +1,7 @@
 //! Consistent right-click context menus (`response.context_menu`) and inline node rename for every
 //! node in the Project Tree (`browser/mod.rs`).
 
-use chip_cam::OperationKind;
+use chip_cam::{FixturePlatePreset, OperationKind};
 use chip_project::ProjectDocument;
 use chip_tools::ToolId;
 use egui::{Color32, Pos2, Rect, Stroke, Ui, Vec2};
@@ -773,13 +773,29 @@ fn show_add_fixture_submenu(
 ) {
     ui.menu_button("Add Fixture", |ui| {
         for preset in QuickFixturePreset::ALL {
+            if matches!(preset, QuickFixturePreset::FixturePlate(_)) {
+                continue;
+            }
             if ui.button(preset.menu_label()).clicked() {
                 pending.setup_add_fixture = Some((setup_idx, preset));
                 ui.close();
             }
         }
+        ui.menu_button("Add Fixture Plate", |ui| {
+            for plate_preset in FixturePlatePreset::ALL {
+                if ui.button(plate_preset.label()).clicked() {
+                    pending.setup_add_fixture =
+                        Some((setup_idx, QuickFixturePreset::FixturePlate(plate_preset)));
+                    ui.close();
+                }
+            }
+        });
         if include_wizards {
             ui.separator();
+            if ui.button("Vise-to-Fixture-Plate Wizard...").clicked() {
+                *emitted_action = Some(BrowserAction::OpenFixturePlateWizard(setup_idx));
+                ui.close();
+            }
             if ui.button("Flip-Jig Wizard...").clicked() {
                 *emitted_action = Some(BrowserAction::OpenFlipJigWizard(setup_idx));
                 ui.close();
@@ -870,7 +886,20 @@ pub(super) fn show_fixtures_folder_context_menu(
     emitted_action: &mut Option<BrowserAction>,
 ) {
     show_add_fixture_submenu(ui, setup_idx, false, pending, emitted_action);
+    ui.menu_button("Add Fixture Plate", |ui| {
+        for plate_preset in FixturePlatePreset::ALL {
+            if ui.button(plate_preset.label()).clicked() {
+                pending.setup_add_fixture =
+                    Some((setup_idx, QuickFixturePreset::FixturePlate(plate_preset)));
+                ui.close();
+            }
+        }
+    });
     ui.separator();
+    if ui.button("Vise-to-Fixture-Plate Wizard...").clicked() {
+        *emitted_action = Some(BrowserAction::OpenFixturePlateWizard(setup_idx));
+        ui.close();
+    }
     if ui.button("Flip-Jig Wizard...").clicked() {
         *emitted_action = Some(BrowserAction::OpenFlipJigWizard(setup_idx));
         ui.close();

@@ -5,8 +5,9 @@ use chip_cad::{
     expand_coaxial_hole_faces, measure_pair, measure_single,
 };
 use chip_cam::{
-    BoundaryPreviewOverlay, ChainDirectionArrow3D, GeneratedToolpath, ReachAnalysisResult,
-    ResolvedRotaryConfig, ResolvedStockGeometry, TabMarker3D, TriMesh3D,
+    BoundaryPreviewOverlay, ChainDirectionArrow3D, FixturePlateGridOverlay, GeneratedToolpath,
+    ProbedPinDatumSummary, ReachAnalysisResult, ResolvedRotaryConfig, ResolvedStockGeometry,
+    TabMarker3D, TriMesh3D,
 };
 use chip_math::{ArcPolyline2D, DMat4, DVec2, DVec3, DisplayUnit, MM_PER_INCH, Ray3, RigidFrame3};
 #[cfg(feature = "gpu-compute")]
@@ -116,6 +117,16 @@ pub struct FixtureVisualMesh {
     pub base_rgba: [f32; 4],
     pub colliding: bool,
     pub selected: bool,
+    /// Optional lightweight modular fixture plate hole grid metadata for 3D hole-marker overlay.
+    pub plate_grid_overlay: Option<Arc<FixturePlateGridOverlay>>,
+}
+
+/// Active probed reference dowel-pin datum visual state for 3D datum ring & offset callout rendering.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProbedPinDatumVisual {
+    pub summary: ProbedPinDatumSummary,
+    pub plate_top_z_wcs: f64,
+    pub pin_top_z_wcs: f64,
 }
 
 /// Interactive click-to-measure state machine for [`crate::panels::ViewportPickMode::Measure`].
@@ -193,6 +204,8 @@ pub struct HighlightState {
     pub show_stock: bool,
     pub show_fixtures: bool,
     pub fixture_meshes: Vec<FixtureVisualMesh>,
+    /// Active probed reference dowel-pin datum ring + WCS offset callout overlay (when present).
+    pub probed_pin_datum: Option<ProbedPinDatumVisual>,
     pub z_planes_wcs: Vec<ZPlaneVisual>,
     /// Live cutting-area / machining-boundary 3D preview shown when `OperationTab::Geometry` is active.
     pub boundary_preview: Option<Arc<BoundaryPreviewOverlay>>,
@@ -241,6 +254,7 @@ impl Default for HighlightState {
             show_stock: true,
             show_fixtures: true,
             fixture_meshes: Vec::new(),
+            probed_pin_datum: None,
             z_planes_wcs: Vec::new(),
             boundary_preview: None,
             ghost_part: false,
@@ -280,6 +294,7 @@ impl HighlightState {
         self.stock = None;
         self.rotary = None;
         self.fixture_meshes.clear();
+        self.probed_pin_datum = None;
         self.z_planes_wcs.clear();
         self.boundary_preview = None;
         self.toolpaths.clear();

@@ -6,9 +6,10 @@ use std::path::PathBuf;
 
 use chip_cad::{BodyId, EdgeId, FaceId};
 use chip_cam::{
-    BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, ResolvedRotaryConfig, ResolvedSetup,
-    ResolvedStockGeometry, RotaryAxisKind, RotaryDirection, RotaryDriveMode, RotaryUnwindMode,
-    StockAxis, StockConfig, WcsAxisRef, WcsFeaturePointRef, WcsOrientationMode, WcsOriginMode,
+    BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, FixtureKind, PinWcsZDatum, ProbedPinDatumSummary,
+    ResolvedRotaryConfig, ResolvedSetup, ResolvedStockGeometry, RotaryAxisKind, RotaryDirection,
+    RotaryDriveMode, RotaryUnwindMode, StockAxis, StockConfig, WcsAxisRef, WcsFeaturePointRef,
+    WcsOrientationMode, WcsOriginMode,
 };
 use chip_math::{EvalContext, ParamLength};
 use chip_project::{
@@ -26,6 +27,10 @@ use crate::{
             save_project_to_dest,
         },
         load_primary_cad_for_project, load_project_or_chipz,
+        workholding_plate::{
+            FixturePlateDetailsJson, build_fixture_plate_details_json, find_fixture_plate_index,
+            parse_pin_z_datum,
+        },
     },
     io::CliExitCode,
 };
@@ -248,7 +253,7 @@ pub struct SetupSetWcsArgs {
     /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
     #[arg(long)]
     pub setup: Option<String>,
-    /// WCS origin mode (`stock-box-point`, `model-box-point`, `selected-feature`).
+    /// WCS origin mode (`stock-box-point`, `model-box-point`, `selected-feature`, `fixture-pin`).
     #[arg(long)]
     pub origin: Option<String>,
     /// 27-point box anchor (e.g. `top-front-left`, `top-center`, `bottom-front-left`, `volumetric-center`, or `min,min,max`).
@@ -257,6 +262,18 @@ pub struct SetupSetWcsArgs {
     /// Selected CAD feature origin (`edge-start:N`, `edge-mid:N`, `edge-end:N`, `circle-center:N`, `hole-top:N`, `hole-bottom:N`).
     #[arg(long)]
     pub feature: Option<String>,
+    /// Fixture plate ID, name, or 0-based index (used with `--origin fixture-pin`).
+    #[arg(long)]
+    pub fixture: Option<String>,
+    /// Dowel pin ID, name, or 0-based index on `--fixture` (used with `--origin fixture-pin`).
+    #[arg(long)]
+    pub pin: Option<String>,
+    /// Z zero elevation datum for `--origin fixture-pin` (`stock-top`, `plate-top`, `pin-top`, `stock-bottom`).
+    #[arg(long)]
+    pub z_datum: Option<String>,
+    /// Emit opt-in G-code probing macro header for the active reference datum pin (`true`/`false`).
+    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    pub emit_probe_macro: Option<bool>,
     /// WCS orientation alignment mode (`model`, `selected-face-edge`, `select-z-x`, `select-xy-plane`).
     #[arg(long)]
     pub align: Option<String>,
@@ -454,6 +471,15 @@ struct StockCylinderJson {
 }
 
 #[derive(Debug, Serialize)]
+struct SetupPlateSummaryJson {
+    fixture_id: String,
+    fixture_name: String,
+    enabled: bool,
+    #[serde(flatten)]
+    details: FixturePlateDetailsJson,
+}
+
+#[derive(Debug, Serialize)]
 struct SetupInspectJson {
     index: usize,
     id: String,
@@ -472,10 +498,15 @@ struct SetupInspectJson {
     retract_z_wcs: f64,
     fixture_count: usize,
     operation_count: usize,
+    emit_probe_datum_macro: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     carryover_from_setup_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     rotary_envelope: Option<RotaryEnvelopeJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    probed_pin_datum: Option<ProbedPinDatumSummary>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    fixture_plates: Vec<SetupPlateSummaryJson>,
 }
 
 fn build_setup_inspect_json(
@@ -485,6 +516,20 @@ fn build_setup_inspect_json(
 ) -> SetupInspectJson {
     let s = &proj.setups[idx];
     let f = resolved.frame;
+    let eval_ctx = resolved.eval_context(proj.display_units);
+    let fixture_plates: Vec<SetupPlateSummaryJson> = s
+        .fixtures
+        .iter()
+        .filter_map(|fix| {
+            let details = build_fixture_plate_details_json(fix, &eval_ctx)?;
+            Some(SetupPlateSummaryJson {
+                fixture_id: fix.id.clone(),
+                fixture_name: fix.name.clone(),
+                enabled: fix.enabled,
+                details,
+            })
+        })
+        .collect();
     let stock_cylinder = match resolved.stock {
         ResolvedStockGeometry::Cylinder {
             axis,
@@ -524,8 +569,11 @@ fn build_setup_inspect_json(
         retract_z_wcs: resolved.retract_z_wcs,
         fixture_count: s.fixtures.len(),
         operation_count: s.operations.len(),
+        emit_probe_datum_macro: s.emit_probe_datum_macro,
         carryover_from_setup_id: s.carryover_from_setup_id.clone(),
         rotary_envelope: resolved.rotary.map(Into::into),
+        probed_pin_datum: resolved.probed_pin_datum.clone(),
+        fixture_plates,
     }
 }
 
@@ -689,6 +737,26 @@ pub fn run_setup_inspect(
                 rot.stock_u_max_mm,
                 rot.chuck_u_min_mm,
                 rot.chuck_u_max_mm
+            );
+        }
+        if let Some(pin) = &info.probed_pin_datum {
+            crate::cli_println!(
+                "Datum Pin:    '{}' ({}) @ grid ({}, {}) Ø{:.2} mm | Z={} | WCS anchored={} | Probe macro={}",
+                pin.pin_name,
+                pin.fixture_name,
+                pin.grid_coord.col,
+                pin.grid_coord.row,
+                pin.pin_diameter_mm,
+                pin.z_datum.label(),
+                pin.wcs_anchored_to_pin,
+                info.emit_probe_datum_macro
+            );
+            crate::cli_println!(
+                "  Offsets:    WCS from Pin=({:+.3}, {:+.3}) mm | Part Ctr from Pin=({:+.3}, {:+.3}) mm",
+                pin.wcs_origin_from_pin_xy_mm[0],
+                pin.wcs_origin_from_pin_xy_mm[1],
+                pin.part_center_from_pin_xy_mm[0],
+                pin.part_center_from_pin_xy_mm[1]
             );
         }
     }
@@ -1178,6 +1246,31 @@ pub fn run_setup_set_stock(
     Ok(CliExitCode::SUCCESS)
 }
 
+fn resolve_plate_pin_id(fixture: &chip_cam::FixtureBody, filter: &str) -> Result<String, String> {
+    let raw = filter.trim();
+    if raw.is_empty() {
+        return Err("--pin must not be empty".to_string());
+    }
+    let FixtureKind::FixturePlate { pins, .. } = &fixture.kind else {
+        return Err(format!("fixture '{}' is not a FixturePlate", fixture.id));
+    };
+    if let Some(pin) = pins
+        .iter()
+        .find(|p| p.id.eq_ignore_ascii_case(raw) || p.name.eq_ignore_ascii_case(raw))
+    {
+        return Ok(pin.id.clone());
+    }
+    if let Ok(idx) = raw.parse::<usize>()
+        && let Some(pin) = pins.get(idx)
+    {
+        return Ok(pin.id.clone());
+    }
+    Err(format!(
+        "dowel pin '{raw}' not found on fixture plate '{}'",
+        fixture.id
+    ))
+}
+
 fn parse_feature_point_ref(
     raw: &str,
     cad_doc: &chip_cad::CadDocument,
@@ -1270,9 +1363,31 @@ pub fn run_setup_set_wcs(args: SetupSetWcsArgs) -> Result<CliExitCode, Box<dyn s
                 let feature = parse_feature_point_ref(feat_raw, &cad_doc)?;
                 proj.setups[idx].wcs.origin = WcsOriginMode::SelectedCadFeature { feature };
             }
+            "fixture-pin" | "fixture-datum-pin" | "pin" => {
+                let fix_raw = args
+                    .fixture
+                    .as_deref()
+                    .ok_or("--origin fixture-pin requires --fixture <id>")?;
+                let pin_raw = args
+                    .pin
+                    .as_deref()
+                    .ok_or("--origin fixture-pin requires --pin <id>")?;
+                let f_idx = find_fixture_plate_index(&proj.setups[idx], fix_raw)?;
+                let fixture_id = proj.setups[idx].fixtures[f_idx].id.clone();
+                let pin_id = resolve_plate_pin_id(&proj.setups[idx].fixtures[f_idx], pin_raw)?;
+                let z_datum = match &args.z_datum {
+                    Some(raw) => parse_pin_z_datum(raw)?,
+                    None => PinWcsZDatum::StockTop,
+                };
+                proj.setups[idx].wcs.origin = WcsOriginMode::FixtureDatumPin {
+                    fixture_id,
+                    pin_id,
+                    z_datum,
+                };
+            }
             other => {
                 return Err(format!(
-                    "invalid --origin '{other}'; expected stock-box-point, model-box-point, or selected-feature"
+                    "invalid --origin '{other}'; expected stock-box-point, model-box-point, selected-feature, or fixture-pin"
                 )
                 .into());
             }
@@ -1289,6 +1404,39 @@ pub fn run_setup_set_wcs(args: SetupSetWcsArgs) -> Result<CliExitCode, Box<dyn s
     } else if let Some(ref feat_raw) = args.feature {
         let feature = parse_feature_point_ref(feat_raw, &cad_doc)?;
         proj.setups[idx].wcs.origin = WcsOriginMode::SelectedCadFeature { feature };
+    } else if args.fixture.is_some() || args.pin.is_some() || args.z_datum.is_some() {
+        if let Some(ref zd_raw) = args.z_datum
+            && args.fixture.is_none()
+            && args.pin.is_none()
+            && let WcsOriginMode::FixtureDatumPin { z_datum, .. } = &mut proj.setups[idx].wcs.origin
+        {
+            *z_datum = parse_pin_z_datum(zd_raw)?;
+        } else {
+            let fix_raw = args
+                .fixture
+                .as_deref()
+                .ok_or("specifying --pin or --z-datum without an existing fixture-pin origin requires --fixture <id>")?;
+            let pin_raw = args
+                .pin
+                .as_deref()
+                .ok_or("specifying --fixture requires --pin <id>")?;
+            let f_idx = find_fixture_plate_index(&proj.setups[idx], fix_raw)?;
+            let fixture_id = proj.setups[idx].fixtures[f_idx].id.clone();
+            let pin_id = resolve_plate_pin_id(&proj.setups[idx].fixtures[f_idx], pin_raw)?;
+            let z_datum = match &args.z_datum {
+                Some(raw) => parse_pin_z_datum(raw)?,
+                None => PinWcsZDatum::StockTop,
+            };
+            proj.setups[idx].wcs.origin = WcsOriginMode::FixtureDatumPin {
+                fixture_id,
+                pin_id,
+                z_datum,
+            };
+        }
+    }
+
+    if let Some(emit_macro) = args.emit_probe_macro {
+        proj.setups[idx].emit_probe_datum_macro = emit_macro;
     }
 
     // 2. Orientation mode
