@@ -6,6 +6,7 @@ Generates:
   - packaging/icons/chipcutter-256.png
   - packaging/icons/hicolor/{64x64,128x128,256x256,512x512}/apps/chipcutter.png
   - packaging/windows/chipcutter.ico (16, 32, 48, 64, 128, 256 px)
+  - docs/images/chipcutter-icon.png (256x256 docs & favicon icon)
 
 Uses only the Python 3 standard library so it runs reproducibly on Linux,
 Windows, and macOS with zero external dependencies.
@@ -14,62 +15,91 @@ Windows, and macOS with zero external dependencies.
 from __future__ import annotations
 
 import math
-import os
 import struct
 import zlib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+# Canonical 512x512 layout:
+# The inner endmill glyph matches the 24x24 vector mark from the ChipCutter
+# progression dashboard, scaled by 15.5x and centered at (256, 256) (offset 70).
+GLYPH_SCALE = 15.5
+GLYPH_OFFSET = 256.0 - 12.0 * GLYPH_SCALE  # 70.0
+
+OUTLINE_PTS_24: tuple[tuple[float, float], ...] = (
+    (5.0, 4.0),
+    (19.0, 4.0),
+    (19.0, 7.0),
+    (16.5, 9.5),
+    (19.0, 12.0),
+    (19.0, 15.0),
+    (12.0, 20.0),
+    (5.0, 15.0),
+    (5.0, 12.0),
+    (7.5, 9.5),
+    (5.0, 7.0),
+)
+
+OUTLINE_SEGMENTS: tuple[tuple[float, float, float, float], ...] = tuple(
+    (
+        GLYPH_OFFSET + OUTLINE_PTS_24[i][0] * GLYPH_SCALE,
+        GLYPH_OFFSET + OUTLINE_PTS_24[i][1] * GLYPH_SCALE,
+        GLYPH_OFFSET + OUTLINE_PTS_24[(i + 1) % len(OUTLINE_PTS_24)][0] * GLYPH_SCALE,
+        GLYPH_OFFSET + OUTLINE_PTS_24[(i + 1) % len(OUTLINE_PTS_24)][1] * GLYPH_SCALE,
+    )
+    for i in range(len(OUTLINE_PTS_24))
+)
+
+FLUTE_SEGMENTS: tuple[tuple[float, float, float, float], ...] = (
+    (
+        GLYPH_OFFSET + 8.5 * GLYPH_SCALE,
+        GLYPH_OFFSET + 7.5 * GLYPH_SCALE,
+        GLYPH_OFFSET + 15.5 * GLYPH_SCALE,
+        GLYPH_OFFSET + 11.5 * GLYPH_SCALE,
+    ),
+    (
+        GLYPH_OFFSET + 8.5 * GLYPH_SCALE,
+        GLYPH_OFFSET + 12.5 * GLYPH_SCALE,
+        GLYPH_OFFSET + 15.5 * GLYPH_SCALE,
+        GLYPH_OFFSET + 16.0 * GLYPH_SCALE,
+    ),
+)
+
+TIP_DOT_CX = GLYPH_OFFSET + 12.0 * GLYPH_SCALE  # 256.0
+TIP_DOT_CY = GLYPH_OFFSET + 18.5 * GLYPH_SCALE  # 360.0
+TIP_DOT_R = 1.4 * GLYPH_SCALE                   # 22.4
+
+OUTLINE_HALF_W = 0.5 * 1.7 * GLYPH_SCALE        # 13.6
+FLUTE_HALF_W = 0.5 * 1.6 * GLYPH_SCALE          # 12.8
+
 SVG_SOURCE = """\
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#1E2738"/>
-      <stop offset="100%" stop-color="#111722"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#122F42"/>
+      <stop offset="55%" stop-color="#0E2634"/>
+      <stop offset="100%" stop-color="#0F2C2B"/>
     </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="46%" r="48%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.16"/>
+      <stop offset="65%" stop-color="#34D399" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#080C13" stop-opacity="0"/>
+    </radialGradient>
     <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#4A5D7A"/>
-      <stop offset="100%" stop-color="#222C3D"/>
-    </linearGradient>
-    <linearGradient id="steel" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#94A3B8"/>
-      <stop offset="35%" stop-color="#F1F5F9"/>
-      <stop offset="70%" stop-color="#CBD5E1"/>
-      <stop offset="100%" stop-color="#64748B"/>
-    </linearGradient>
-    <linearGradient id="amber" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#FFB84D"/>
-      <stop offset="55%" stop-color="#F97316"/>
-      <stop offset="100%" stop-color="#EA580C"/>
-    </linearGradient>
-    <linearGradient id="cyan" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#0EA5E9"/>
-      <stop offset="50%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#0284C7"/>
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.58"/>
+      <stop offset="100%" stop-color="#34D399" stop-opacity="0.42"/>
     </linearGradient>
   </defs>
-  <!-- Rounded badge background -->
-  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bg)" stroke="url(#rim)" stroke-width="10"/>
-  <!-- Machined cyan stock contour arc at base -->
-  <path d="M 116 372 A 164 62 0 0 0 396 372" fill="none" stroke="url(#cyan)" stroke-width="20" stroke-linecap="round" opacity="0.92"/>
-  <path d="M 156 396 A 120 42 0 0 0 356 396" fill="none" stroke="#38BDF8" stroke-width="10" stroke-linecap="round" opacity="0.45"/>
-  <!-- Dynamic amber-orange cutting chip & toolpath sweep -->
-  <path d="M 134 268 A 126 126 0 1 0 368 220" fill="none" stroke="url(#amber)" stroke-width="26" stroke-linecap="round"/>
-  <!-- Flying chip sparks -->
-  <circle cx="386" cy="186" r="14" fill="#FFB84D"/>
-  <circle cx="412" cy="150" r="8" fill="#FDE68A"/>
-  <!-- CNC Endmill body -->
-  <g>
-    <!-- Shank & collar -->
-    <rect x="216" y="76" width="80" height="72" rx="12" fill="url(#steel)"/>
-    <rect x="206" y="138" width="100" height="22" rx="8" fill="#475569"/>
-    <!-- Fluted body -->
-    <path d="M 218 160 L 294 160 L 294 316 L 256 356 L 218 316 Z" fill="url(#steel)"/>
-    <!-- Helical flute cutouts -->
-    <path d="M 218 192 L 294 168 L 294 196 L 218 220 Z" fill="#1E293B"/>
-    <path d="M 218 248 L 294 224 L 294 252 L 218 276 Z" fill="#1E293B"/>
-    <path d="M 218 304 L 294 280 L 294 308 L 256 322 L 218 316 Z" fill="#1E293B"/>
+  <!-- Rounded square badge with inset cyan-to-emerald rim -->
+  <rect x="24" y="24" width="464" height="464" rx="110" fill="url(#bg)"/>
+  <rect x="24" y="24" width="464" height="464" rx="110" fill="url(#glow)"/>
+  <rect x="30" y="30" width="452" height="452" rx="104" fill="none" stroke="url(#rim)" stroke-width="12"/>
+  <!-- Fluted CNC endmill mark (24x24 canonical glyph scaled 15.5x and centered) -->
+  <g transform="translate(70 70) scale(15.5)" fill="none">
+    <path d="M5 4h14v3l-2.5 2.5L19 12v3l-7 5-7-5v-3l2.5-2.5L5 7V4z" stroke="#38bdf8" stroke-width="1.7" stroke-linejoin="round"/>
+    <path d="M8.5 7.5l7 4M8.5 12.5l7 3.5" stroke="#34d399" stroke-width="1.6" stroke-linecap="round"/>
+    <circle cx="12" cy="18.5" r="1.4" fill="#38bdf8"/>
   </g>
 </svg>
 """
@@ -117,148 +147,95 @@ def sdf_segment(px: float, py: float, ax: float, ay: float, bx: float, by: float
     return math.hypot(pax - bax * h, pay - bay * h)
 
 
-def sdf_ellipse_arc(
-    px: float,
-    py: float,
-    cx: float,
-    cy: float,
-    rx: float,
-    ry: float,
-    a0: float,
-    a1: float,
-    samples: int = 48,
-) -> float:
-    best = 1e9
-    prev_x = cx + rx * math.cos(a0)
-    prev_y = cy + ry * math.sin(a0)
-    for i in range(1, samples + 1):
-        t = a0 + (a1 - a0) * (i / samples)
-        nx = cx + rx * math.cos(t)
-        ny = cy + ry * math.sin(t)
-        d = sdf_segment(px, py, prev_x, prev_y, nx, ny)
-        if d < best:
-            best = d
-        prev_x, prev_y = nx, ny
-    return best
-
-
-def sdf_circle_arc(
-    px: float, py: float, cx: float, cy: float, radius: float, a0: float, a1: float
-) -> float:
-    dx, dy = px - cx, py - cy
-    ang = math.atan2(dy, dx)
-    # Normalize angle into [a0, a0 + 2*pi)
-    while ang < a0:
-        ang += 2.0 * math.pi
-    while ang >= a0 + 2.0 * math.pi:
-        ang -= 2.0 * math.pi
-    if ang <= a1:
-        return abs(math.hypot(dx, dy) - radius)
-    x0, y0 = cx + radius * math.cos(a0), cy + radius * math.sin(a0)
-    x1, y1 = cx + radius * math.cos(a1), cy + radius * math.sin(a1)
-    return min(math.hypot(px - x0, py - y0), math.hypot(px - x1, py - y1))
-
-
-def steel_gradient(px: float) -> tuple[float, float, float, float]:
-    t = clamp((px - 216.0) / 80.0)
-    if t < 0.35:
-        u = t / 0.35
-        return (lerp(0.58, 0.95, u), lerp(0.64, 0.96, u), lerp(0.72, 0.98, u), 1.0)
-    if t < 0.70:
-        u = (t - 0.35) / 0.35
-        return (lerp(0.95, 0.80, u), lerp(0.96, 0.84, u), lerp(0.98, 0.88, u), 1.0)
-    u = (t - 0.70) / 0.30
-    return (lerp(0.80, 0.39, u), lerp(0.84, 0.45, u), lerp(0.88, 0.55, u), 1.0)
-
-
 def sample_icon(x: float, y: float, aa: float) -> tuple[float, float, float, float]:
     """Evaluate icon RGBA at canonical 512x512 coordinates (x, y)."""
     col = (0.0, 0.0, 0.0, 0.0)
 
-    # 1. Rounded square badge background + rim
-    d_badge = sdf_rounded_box(x, y, 256.0, 256.0, 232.0, 232.0, 108.0)
+    # 1. Rounded square badge background + subtle diagonal cyan->emerald tint
+    d_badge = sdf_rounded_box(x, y, 256.0, 256.0, 232.0, 232.0, 110.0)
     if d_badge < aa * 1.5:
-        t_y = clamp((y - 24.0) / 464.0)
-        bg = (lerp(0.12, 0.067, t_y), lerp(0.153, 0.090, t_y), lerp(0.220, 0.133, t_y), 1.0)
-        col = mix_rgba(col, bg, clamp(0.5 - d_badge / aa))
+        t_diag = clamp((x + y - 48.0) / 928.0)
+        if t_diag < 0.55:
+            u = t_diag / 0.55
+            bg = (
+                lerp(0x12 / 255.0, 0x0E / 255.0, u),
+                lerp(0x2F / 255.0, 0x26 / 255.0, u),
+                lerp(0x42 / 255.0, 0x34 / 255.0, u),
+                1.0,
+            )
+        else:
+            u = (t_diag - 0.55) / 0.45
+            bg = (
+                lerp(0x0E / 255.0, 0x0F / 255.0, u),
+                lerp(0x26 / 255.0, 0x2C / 255.0, u),
+                lerp(0x34 / 255.0, 0x2B / 255.0, u),
+                1.0,
+            )
+        badge_cov = clamp(0.5 - d_badge / aa)
+        col = mix_rgba(col, bg, badge_cov)
 
-        d_rim = abs(d_badge) - 5.0
+        # Subtle centered cyan/emerald radial glow inside badge
+        r_glow = math.hypot(x - 256.0, y - 236.0) / 224.0
+        if r_glow < 1.0:
+            if r_glow < 0.65:
+                u = r_glow / 0.65
+                glow_col = (
+                    lerp(0x38 / 255.0, 0x34 / 255.0, u),
+                    lerp(0xBD / 255.0, 0xD3 / 255.0, u),
+                    lerp(0xF8 / 255.0, 0x99 / 255.0, u),
+                    lerp(0.16, 0.05, u),
+                )
+            else:
+                u = (r_glow - 0.65) / 0.35
+                glow_col = (
+                    0x34 / 255.0,
+                    0xD3 / 255.0,
+                    0x99 / 255.0,
+                    lerp(0.05, 0.0, u),
+                )
+            col = mix_rgba(col, glow_col, badge_cov)
+
+        # Inset glowing cyan-to-emerald rim border (12px stroke inside badge edge)
+        d_rim = max(d_badge, -12.0 - d_badge)
         if d_rim < aa:
-            t_d = clamp((x + y - 48.0) / 928.0)
-            rim = (lerp(0.29, 0.13, t_d), lerp(0.36, 0.17, t_d), lerp(0.48, 0.24, t_d), 1.0)
+            rim = (
+                lerp(0x38 / 255.0, 0x34 / 255.0, t_diag),
+                lerp(0xBD / 255.0, 0xD3 / 255.0, t_diag),
+                lerp(0xF8 / 255.0, 0x99 / 255.0, t_diag),
+                lerp(0.58, 0.42, t_diag),
+            )
             col = mix_rgba(col, rim, clamp(0.5 - d_rim / aa))
 
     if d_badge > aa:
         return col
 
-    # 2. Machined cyan contour arcs at base
-    d_cyan1 = sdf_ellipse_arc(x, y, 256.0, 366.0, 146.0, 56.0, 0.12, math.pi - 0.12) - 10.0
-    if d_cyan1 < aa:
-        t_x = clamp((x - 110.0) / 292.0)
-        cyan = (lerp(0.055, 0.22, 1.0 - abs(2.0 * t_x - 1.0)), lerp(0.65, 0.74, 1.0 - abs(2.0 * t_x - 1.0)), 0.96, 0.92)
-        col = mix_rgba(col, cyan, clamp(0.5 - d_cyan1 / aa))
+    # 2. Sky-cyan (#38bdf8) notched fluted endmill silhouette with round joins
+    d_outline = 1e9
+    for ax, ay, bx, by in OUTLINE_SEGMENTS:
+        d = sdf_segment(x, y, ax, ay, bx, by)
+        if d < d_outline:
+            d_outline = d
+    d_outline -= OUTLINE_HALF_W
+    if d_outline < aa:
+        cyan = (0x38 / 255.0, 0xBD / 255.0, 0xF8 / 255.0, 1.0)
+        col = mix_rgba(col, cyan, clamp(0.5 - d_outline / aa))
 
-    d_cyan2 = sdf_ellipse_arc(x, y, 256.0, 392.0, 106.0, 36.0, 0.18, math.pi - 0.18) - 5.0
-    if d_cyan2 < aa:
-        col = mix_rgba(col, (0.22, 0.74, 0.97, 0.45), clamp(0.5 - d_cyan2 / aa))
+    # 3. Emerald (#34d399) diagonal helical flute strokes with round caps
+    d_flute = 1e9
+    for ax, ay, bx, by in FLUTE_SEGMENTS:
+        d = sdf_segment(x, y, ax, ay, bx, by)
+        if d < d_flute:
+            d_flute = d
+    d_flute -= FLUTE_HALF_W
+    if d_flute < aa:
+        emerald = (0x34 / 255.0, 0xD3 / 255.0, 0x99 / 255.0, 1.0)
+        col = mix_rgba(col, emerald, clamp(0.5 - d_flute / aa))
 
-    # 3. Dynamic amber-orange toolpath / chip curl sweep (from ~165 deg around bottom to ~-18 deg)
-    # In screen coords (+Y down), 0 is right (+X), pi/2 is down (+Y), pi is left (-X)
-    a_start = math.radians(-18.0)
-    a_end = math.radians(176.0)
-    d_amber = sdf_circle_arc(x, y, 256.0, 268.0, 126.0, a_start, a_end) - 13.5
-    if d_amber < aa:
-        t_am = clamp((x - 120.0) / 260.0)
-        amber = (lerp(0.92, 1.0, t_am), lerp(0.36, 0.72, t_am), lerp(0.05, 0.30, t_am), 1.0)
-        col = mix_rgba(col, amber, clamp(0.5 - d_amber / aa))
-
-    # Flying chip sparks
-    d_sp1 = math.hypot(x - 386.0, y - 186.0) - 14.0
-    if d_sp1 < aa:
-        col = mix_rgba(col, (1.0, 0.72, 0.30, 1.0), clamp(0.5 - d_sp1 / aa))
-    d_sp2 = math.hypot(x - 412.0, y - 150.0) - 8.5
-    if d_sp2 < aa:
-        col = mix_rgba(col, (0.99, 0.90, 0.54, 1.0), clamp(0.5 - d_sp2 / aa))
-
-    # 4. CNC Endmill Cutter (centered at x = 256)
-    # 4a. Shank
-    d_shank = sdf_rounded_box(x, y, 256.0, 112.0, 40.0, 36.0, 12.0)
-    if d_shank < aa:
-        col = mix_rgba(col, steel_gradient(x), clamp(0.5 - d_shank / aa))
-
-    # 4b. Fluted cutter body (x in [218, 294], y in [160, 316], tapered V-tip to (256, 356))
-    dx_body = abs(x - 256.0) - 38.0
-    d_top = 160.0 - y
-    # Two diagonal tip planes from (218,316)->(256,356) and (294,316)->(256,356)
-    # Unit normal pointing outward down-left/down-right: (40, 38) / hypot(40,38)
-    inv_tip = 1.0 / math.hypot(40.0, 38.0)
-    d_tip = ((abs(x - 256.0) * 40.0 + (y - 316.0) * 38.0) - 38.0 * 40.0) * inv_tip
-    d_body = max(dx_body, d_top, d_tip)
-    if d_body < aa:
-        body_col = steel_gradient(x)
-        # Helical flute bands: slanted stripes y + 0.315*(x - 256) in specific intervals
-        s = y + 0.315 * (x - 256.0)
-        flute_hit = 0.0
-        for lo, hi in ((180.0, 206.0), (236.0, 262.0), (292.0, 318.0)):
-            d_band = max(lo - s, s - hi)
-            if d_band < aa:
-                flute_hit = max(flute_hit, clamp(0.5 - d_band / aa))
-        if flute_hit > 0.0:
-            flute_col = (0.11, 0.16, 0.23, 1.0)
-            body_col = (
-                lerp(body_col[0], flute_col[0], flute_hit),
-                lerp(body_col[1], flute_col[1], flute_hit),
-                lerp(body_col[2], flute_col[2], flute_hit),
-                1.0,
-            )
-        col = mix_rgba(col, body_col, clamp(0.5 - d_body / aa))
-
-    # 4c. Tool holder collar
-    d_collar = sdf_rounded_box(x, y, 256.0, 149.0, 50.0, 11.0, 7.0)
-    if d_collar < aa:
-        t_c = clamp((x - 206.0) / 100.0)
-        collar = (lerp(0.28, 0.42, 1.0 - abs(2.0 * t_c - 1.0)), lerp(0.34, 0.48, 1.0 - abs(2.0 * t_c - 1.0)), lerp(0.43, 0.58, 1.0 - abs(2.0 * t_c - 1.0)), 1.0)
-        col = mix_rgba(col, collar, clamp(0.5 - d_collar / aa))
+    # 4. Sky-cyan (#38bdf8) tip dot
+    d_dot = math.hypot(x - TIP_DOT_CX, y - TIP_DOT_CY) - TIP_DOT_R
+    if d_dot < aa:
+        cyan = (0x38 / 255.0, 0xBD / 255.0, 0xF8 / 255.0, 1.0)
+        col = mix_rgba(col, cyan, clamp(0.5 - d_dot / aa))
 
     return col
 
@@ -390,8 +367,10 @@ def encode_ico(frames: list[tuple[int, bytes]]) -> bytes:
 def main() -> None:
     icons_dir = REPO_ROOT / "packaging" / "icons"
     win_dir = REPO_ROOT / "packaging" / "windows"
+    docs_img_dir = REPO_ROOT / "docs" / "images"
     icons_dir.mkdir(parents=True, exist_ok=True)
     win_dir.mkdir(parents=True, exist_ok=True)
+    docs_img_dir.mkdir(parents=True, exist_ok=True)
 
     svg_path = icons_dir / "chipcutter.svg"
     svg_path.write_text(SVG_SOURCE, encoding="utf-8")
@@ -408,9 +387,15 @@ def main() -> None:
         out_path.write_bytes(encode_png(size, rendered[size]))
         print(f"Wrote {out_path.relative_to(REPO_ROOT)} ({out_path.stat().st_size} bytes)")
 
+    png_256 = encode_png(256, rendered[256])
+
     embedded_256 = icons_dir / "chipcutter-256.png"
-    embedded_256.write_bytes(encode_png(256, rendered[256]))
+    embedded_256.write_bytes(png_256)
     print(f"Wrote {embedded_256.relative_to(REPO_ROOT)} ({embedded_256.stat().st_size} bytes)")
+
+    docs_icon = docs_img_dir / "chipcutter-icon.png"
+    docs_icon.write_bytes(png_256)
+    print(f"Wrote {docs_icon.relative_to(REPO_ROOT)} ({docs_icon.stat().st_size} bytes)")
 
     ico_frames = [(s, rendered[s]) for s in (16, 32, 48, 64, 128, 256)]
     ico_path = win_dir / "chipcutter.ico"
