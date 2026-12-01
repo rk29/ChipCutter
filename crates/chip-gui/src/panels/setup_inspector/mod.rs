@@ -262,6 +262,7 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> bo
     };
 
     egui::ScrollArea::vertical()
+        .id_salt(("setup_inspector_scroll", setup_idx, *tab as u8))
         .auto_shrink([false, false])
         .show(ui, |ui| {
             if let Some(Err(err_msg)) = &resolved {
@@ -1640,5 +1641,157 @@ mod tests {
                 "Probed-Pin Datum Callout must display Part Center offset in active display unit '{expected_suffix}'"
             );
         }
+    }
+
+    #[test]
+    fn fixtures_tab_scroll_position_persists_after_releasing_scroll() {
+        use chip_cad::{CadKernel as _, MonstertruckKernel};
+        use chip_cam::{
+            FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, GridCoord,
+        };
+        use chip_fixtures::sample_machined_plate_step;
+        use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DisplayUnit};
+
+        let step = sample_machined_plate_step().unwrap();
+        let doc = MonstertruckKernel
+            .load_step_bytes("plate.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+            .unwrap();
+        let mut proj = ProjectDocument::new("scroll_regression");
+        let mut plate = FixtureBody::default_fixture_plate(
+            "plate_1",
+            "SMW 20mm Plate",
+            FixturePlatePreset::SmwMetric20mm,
+        );
+        if let FixtureKind::FixturePlate { pins, clamps, .. } = &mut plate.kind {
+            pins.push(FixturePlatePin::new(
+                "pin_1",
+                "Datum Pin 1",
+                GridCoord::new(-3, 0),
+                6.0,
+                6.0,
+                true,
+            ));
+            clamps.push(FixturePlateClamp::default_at(
+                "clamp_1",
+                "Clamp 1",
+                GridCoord::new(-4, -2),
+                0.0,
+                6.0,
+            ));
+        }
+        proj.setups[0].fixtures.push(plate);
+        let resolved = proj.setups[0]
+            .resolve_with_sketches(&doc, &proj.sketches, DisplayUnit::Millimeter)
+            .unwrap();
+
+        let ctx = egui::Context::default();
+        let mut hist = UndoHistory::default();
+        let mut pick_mode = ViewportPickMode::InspectEntity;
+        let mut tab = SetupTab::Fixtures;
+        let mut sel_fix = Some(0usize);
+        let mut show_fix = true;
+        let mut show_27 = true;
+        let mut show_z = true;
+        let mut open_mm = false;
+        let mut open_post: Option<String> = None;
+        let mut m_ch = false;
+        let mut sw_mid: Option<String> = None;
+        let mut imp_fix = false;
+        let mut open_fj = false;
+        let mut open_fp = false;
+        let mut open_sj = false;
+
+        let mut run_frame = |events: Vec<egui::Event>, time: f64| -> f32 {
+            let mut scroll_id = egui::Id::NULL;
+            let _ = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(460.0, 420.0),
+                    )),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        scroll_id = ui.make_persistent_id(egui::IdSalt::new((
+                            "setup_inspector_scroll",
+                            0usize,
+                            tab as u8,
+                        )));
+                        let _ = show_setup_inspector(
+                            ui,
+                            SetupInspectorCtx {
+                                project: &mut proj,
+                                setup_idx: 0,
+                                history: &mut hist,
+                                project_dir: None,
+                                cad_doc: Some(&doc),
+                                resolved: Some(Ok(&resolved)),
+                                resolved_fixtures: &[],
+                                fixture_safety: FixtureSafetySummary::default(),
+                                tab: &mut tab,
+                                pick_mode: &mut pick_mode,
+                                selected_fixture_idx: &mut sel_fix,
+                                show_fixtures: &mut show_fix,
+                                show_27pt_dots: &mut show_27,
+                                show_z_planes: &mut show_z,
+                                machines: &[],
+                                open_machine_manager: &mut open_mm,
+                                open_post_inspector: &mut open_post,
+                                machine_changed: &mut m_ch,
+                                switch_machine_id: &mut sw_mid,
+                                import_fixture_requested: &mut imp_fix,
+                                open_flip_jig_wizard: &mut open_fj,
+                                open_fixture_plate_wizard: &mut open_fp,
+                                open_soft_jaw_wizard: &mut open_sj,
+                            },
+                        );
+                    });
+                },
+            );
+            egui::scroll_area::State::load(&ctx, scroll_id)
+                .map(|s| s.clamped_offset().y)
+                .unwrap_or(0.0)
+        };
+
+        // Prime initial layout frames so the one-shot initial selection scroll completes
+        let _ = run_frame(
+            vec![egui::Event::PointerMoved(egui::pos2(200.0, 260.0))],
+            0.0,
+        );
+        let _ = run_frame(
+            vec![egui::Event::PointerMoved(egui::pos2(200.0, 260.0))],
+            0.05,
+        );
+
+        // Scroll down with mouse wheel inside the Fixtures tab ScrollArea
+        let scrolled_y = run_frame(
+            vec![
+                egui::Event::PointerMoved(egui::pos2(200.0, 260.0)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -240.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            0.10,
+        );
+
+        // Run several idle frames after releasing scroll — offset must stay down (not snap back to top)
+        let mut settled_y = scrolled_y;
+        for step in 1..=6 {
+            settled_y = run_frame(
+                vec![egui::Event::PointerMoved(egui::pos2(200.0, 260.0))],
+                0.10 + step as f64 * 0.1,
+            );
+        }
+        assert!(
+            settled_y >= 100.0,
+            "Fixtures tab ScrollArea snapped back to top after release (scrolled={scrolled_y:.1}, settled={settled_y:.1}); expected >= 100.0"
+        );
     }
 }

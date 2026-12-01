@@ -424,11 +424,13 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
 
     // 2. Compact Fixture Bodies List
     let last_scrolled_id = ui.make_persistent_id(("setup_fixture_last_scrolled", setup_idx));
-    let last_scrolled: Option<usize> = ui.ctx().data_mut(|d| d.get_temp(last_scrolled_id));
-    let should_scroll_selected = last_scrolled != *selected_fixture_idx;
+    let last_scrolled: Option<Option<usize>> = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<Option<usize>>(last_scrolled_id));
+    let should_scroll_selected = last_scrolled != Some(*selected_fixture_idx);
     if should_scroll_selected {
         ui.ctx()
-            .data_mut(|d| d.insert_temp(last_scrolled_id, *selected_fixture_idx));
+            .data_mut(|d| d.insert_temp::<Option<usize>>(last_scrolled_id, *selected_fixture_idx));
     }
     let mut dup_idx: Option<usize> = None;
     let mut del_idx: Option<usize> = None;
@@ -456,6 +458,9 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                         .on_hover_text("Click to edit this fixture's geometry and safety margins");
                     if lbl_resp.clicked() {
                         *selected_fixture_idx = Some(f_idx);
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp::<Option<usize>>(last_scrolled_id, Some(f_idx));
+                        });
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if small_icon_button(ui, IconKind::Trash, "Delete this workholding fixture")
