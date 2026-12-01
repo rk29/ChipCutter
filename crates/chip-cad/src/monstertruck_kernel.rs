@@ -2,7 +2,8 @@ use chip_math::{ANALYTIC_CLASSIFY_TOL_MM, Aabb3, COINCIDENCE_TOL_MM, DVec3};
 use monstertruck_io::step::load::{
     Table,
     step_geometry::{
-        BoundedCurve, Curve3D, ElementarySurface, ParametricCurve, Point3, Surface, Vector3,
+        BoundedCurve, Curve3D, ElementarySurface, ParametricCurve, ParametricSurface,
+        ParametricSurface3D, Point3, Surface, Transform, Vector3,
     },
 };
 use monstertruck_meshing::prelude::*;
@@ -14,7 +15,9 @@ use crate::{
         EntitySignatureKind, FaceId, FaceTriangle, GeometricSignature, LoopId, OrientedEdgeUse,
         RenderMesh, RenderVertex, SolidBody, StepUnitKind, SurfaceKind,
     },
-    step_periodic::{tessellate_step_shell, trim_bounded_step_edges},
+    step_periodic::{
+        sanitize_step_axis2_placements, tessellate_step_shell, trim_bounded_step_edges,
+    },
 };
 
 /// Pure-Rust ISO 10303-21 STEP kernel powered by `monstertruck`.
@@ -37,8 +40,9 @@ impl CadKernel for MonstertruckKernel {
         let tol_mm = chord_tol_mm.max(1e-3);
         let tol_file_units = (tol_mm / unit_scale).max(1e-5);
 
-        let table =
+        let mut table =
             Table::from_step_bytes(step_bytes).map_err(|e| CadError::StepParse(e.to_string()))?;
+        sanitize_step_axis2_placements(&mut table);
 
         if table.shell.is_empty() {
             return Err(CadError::NoGeometry);
@@ -491,8 +495,35 @@ fn classify_surface(
         }
     }
 
-    // 3. Explicit STEP Conical / Toroidal elementary tags
+    // 3. Explicit STEP Cylindrical / Conical / Toroidal elementary tags
     match surface {
+        Surface::ElementarySurface(ElementarySurface::CylindricalSurface(cyl)) => {
+            let rev = cyl.entity();
+            let mat = cyl.transform();
+            let axis_pt_mm = pt_to_dvec3(mat.transform_point(rev.origin())) * unit_scale;
+            if let Some(raw_axis) = vec_to_dvec3(mat.transform_vector(rev.axis())).try_normalize() {
+                let axis_dir = canonicalize_axis_dir(raw_axis);
+                let p_surf_mm = pt_to_dvec3(cyl.evaluate(0.0, 0.0)) * unit_scale;
+                let rel = p_surf_mm - axis_pt_mm;
+                let radial = rel - axis_dir * rel.dot(axis_dir);
+                let radius_mm = radial.length();
+                if (COINCIDENCE_TOL_MM..=1e7).contains(&radius_mm) {
+                    let n_surf = vec_to_dvec3(cyl.normal(0.0, 0.0)) * orient_sign;
+                    let is_internal = n_surf.dot(radial) < 0.0;
+                    let axis_origin_mm = if centroid_mm.is_finite() {
+                        axis_pt_mm + axis_dir * (centroid_mm - axis_pt_mm).dot(axis_dir)
+                    } else {
+                        axis_pt_mm
+                    };
+                    return SurfaceKind::Cylinder {
+                        axis_origin_mm,
+                        axis_dir,
+                        radius_mm,
+                        is_internal,
+                    };
+                }
+            }
+        }
         Surface::ElementarySurface(ElementarySurface::ConicalSurface(cone)) => {
             let mat = cone.transform();
             let axis_dir = DVec3::new(mat[2][0], mat[2][1], mat[2][2])
@@ -550,14 +581,7 @@ fn try_fit_cylinder(samples: &[(DVec3, DVec3)]) -> Option<SurfaceKind> {
     if best_len_sq < 1e-6 {
         return None;
     }
-    let mut axis_dir = best_cross / best_len_sq.sqrt();
-    // Canonicalize axis sign (+Z preferred, then +X, then +Y) for deterministic signatures!
-    if axis_dir.z < -1e-6
-        || (axis_dir.z.abs() <= 1e-6 && axis_dir.x < -1e-6)
-        || (axis_dir.z.abs() <= 1e-6 && axis_dir.x.abs() <= 1e-6 && axis_dir.y < 0.0)
-    {
-        axis_dir = -axis_dir;
-    }
+    let axis_dir = canonicalize_axis_dir(best_cross / best_len_sq.sqrt());
 
     // All normals must be orthogonal to `axis_dir`
     if samples.iter().any(|&(_, n)| n.dot(axis_dir).abs() > 1e-4) {
@@ -621,6 +645,18 @@ fn try_fit_cylinder(samples: &[(DVec3, DVec3)]) -> Option<SurfaceKind> {
         radius_mm,
         is_internal,
     })
+}
+
+/// Canonicalizes an unsigned axis direction (+Z preferred, then +X, then +Y) for deterministic signatures.
+fn canonicalize_axis_dir(axis_dir: DVec3) -> DVec3 {
+    if axis_dir.z < -1e-6
+        || (axis_dir.z.abs() <= 1e-6 && axis_dir.x < -1e-6)
+        || (axis_dir.z.abs() <= 1e-6 && axis_dir.x.abs() <= 1e-6 && axis_dir.y < 0.0)
+    {
+        -axis_dir
+    } else {
+        axis_dir
+    }
 }
 
 fn build_face_signature(
