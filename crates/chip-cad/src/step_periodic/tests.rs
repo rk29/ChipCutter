@@ -708,3 +708,76 @@ fn periodic_cylinder_with_non_planar_end_and_interior_hole_unwraps_cleanly() {
         "expected > 100 checked triangles, got {checked}"
     );
 }
+
+#[test]
+fn periodic_surface_early_out_rejects_pinched_open_patch_and_accepts_closed_nurbs() {
+    use monstertruck_io::step::load::step_geometry::{NurbsSurface, Vector4};
+
+    // 1. Pinched open B-spline patch: closed at v = 0 (seam gap == 0), open at v = 0.5 & v = 1.0.
+    //    Early-out probes s = 0.0, 0.5, 1.0 so it must still reject cleanly!
+    let ku = KnotVector::bezier_knot(1);
+    let kv = KnotVector::bezier_knot(1);
+    let pinched = BsplineSurface::new(
+        (ku.clone(), kv.clone()),
+        vec![
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 10.0, 0.0)],
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 10.0, 0.0)],
+        ],
+    );
+    assert!(
+        PeriodicStepSurface::try_from_surface(&Surface::BsplineSurface(pinched)).is_none(),
+        "pinched open surface must not be classified as periodic"
+    );
+
+    // 2. Degenerate zero-size patch must be rejected without panic.
+    let degen = BsplineSurface::new(
+        (ku, kv),
+        vec![
+            vec![Point3::new(1.0, 2.0, 3.0), Point3::new(1.0, 2.0, 3.0)],
+            vec![Point3::new(1.0, 2.0, 3.0), Point3::new(1.0, 2.0, 3.0)],
+        ],
+    );
+    assert!(PeriodicStepSurface::try_from_surface(&Surface::BsplineSurface(degen)).is_none());
+
+    // 3. Closed rational quadratic NURBS cylinder (9 control points in U with standard circle weights,
+    //    linear in V): must NOT be falsely rejected by the convex-hull early-out!
+    let r = 6.0_f64;
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let ring = [
+        (r, 0.0, 1.0),
+        (r, r, w),
+        (0.0, r, 1.0),
+        (-r, r, w),
+        (-r, 0.0, 1.0),
+        (-r, -r, w),
+        (0.0, -r, 1.0),
+        (r, -r, w),
+        (r, 0.0, 1.0),
+    ];
+    let ku_circ = KnotVector::from(vec![
+        0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+    ]);
+    let kv_lin = KnotVector::bezier_knot(1);
+    let ctrl_nurbs: Vec<Vec<Vector4>> = ring
+        .iter()
+        .map(|&(x, y, wt)| {
+            vec![
+                Vector4::new(x * wt, y * wt, 0.0, wt),
+                Vector4::new(x * wt, y * wt, 20.0 * wt, wt),
+            ]
+        })
+        .collect();
+    let nurbs = NurbsSurface::new(BsplineSurface::new((ku_circ, kv_lin), ctrl_nurbs));
+    let periodic = PeriodicStepSurface::try_from_surface(&Surface::NurbsSurface(nurbs))
+        .expect("closed rational NURBS cylinder must be recognized as periodic");
+    assert!(
+        monstertruck_io::step::load::step_geometry::ParametricSurface::period_u(&periodic)
+            .is_some(),
+        "NURBS cylinder must be periodic in U"
+    );
+    assert!(
+        monstertruck_io::step::load::step_geometry::ParametricSurface::period_v(&periodic)
+            .is_none(),
+        "NURBS cylinder must be open in V"
+    );
+}

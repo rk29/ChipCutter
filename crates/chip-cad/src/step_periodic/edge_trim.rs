@@ -15,6 +15,7 @@ pub(crate) fn trim_bounded_step_edges<T>(
     // distance (~0.05 mm) to confirm a vertex actually lies on the curve.
     let match_tol = (1e-4 / unit_scale).max(1e-6);
     let max_snap_tol = (0.05 / unit_scale).max(1e-3);
+    let early_accept_d2 = (match_tol * 0.25).powi(2);
 
     for edge in &mut trimmed.edges {
         let (v0_idx, v1_idx) = edge.vertices;
@@ -62,7 +63,8 @@ pub(crate) fn trim_bounded_step_edges<T>(
             let (t_start, d_start) = if front_dist <= match_tol {
                 (t0, front_dist)
             } else {
-                let Some(found) = find_closest_curve_param(&edge.curve, v_start) else {
+                let Some(found) = find_closest_curve_param(&edge.curve, v_start, early_accept_d2)
+                else {
                     continue;
                 };
                 found
@@ -70,7 +72,8 @@ pub(crate) fn trim_bounded_step_edges<T>(
             let (t_end, d_end) = if back_dist <= match_tol {
                 (t1, back_dist)
             } else {
-                let Some(found) = find_closest_curve_param(&edge.curve, v_end) else {
+                let Some(found) = find_closest_curve_param(&edge.curve, v_end, early_accept_d2)
+                else {
                     continue;
                 };
                 found
@@ -125,10 +128,13 @@ pub(crate) fn trim_bounded_step_edges<T>(
             continue;
         }
 
-        let Some((t_start, d_start)) = find_closest_curve_param(&edge.curve, v_start) else {
+        let Some((t_start, d_start)) =
+            find_closest_curve_param(&edge.curve, v_start, early_accept_d2)
+        else {
             continue;
         };
-        let Some((t_end, d_end)) = find_closest_curve_param(&edge.curve, v_end) else {
+        let Some((t_end, d_end)) = find_closest_curve_param(&edge.curve, v_end, early_accept_d2)
+        else {
             continue;
         };
 
@@ -161,7 +167,11 @@ pub(crate) fn trim_bounded_step_edges<T>(
 /// Finds the parameter `t` on `curve` minimizing `||curve(t) - target||` using
 /// dense multi-start sampling followed by damped 1D Gauss-Newton + golden-section
 /// fallback so high-degree curves never fail or fall into local minima.
-fn find_closest_curve_param(curve: &Curve3D, target: Point3) -> Option<(f64, f64)> {
+fn find_closest_curve_param(
+    curve: &Curve3D,
+    target: Point3,
+    early_accept_d2: f64,
+) -> Option<(f64, f64)> {
     let (t0, t1) = curve.range_tuple();
     if !t0.is_finite() || !t1.is_finite() || t1 <= t0 {
         return None;
@@ -193,10 +203,14 @@ fn find_closest_curve_param(curve: &Curve3D, target: Point3) -> Option<(f64, f64
     let mut best_d2 = f64::INFINITY;
 
     for (seed_t, _) in seeds {
-        let (t_gn, d2_gn) = refine_curve_param(curve, target, seed_t, t0, t1, step);
+        let (t_gn, d2_gn) =
+            refine_curve_param(curve, target, seed_t, t0, t1, step, early_accept_d2);
         if d2_gn < best_d2 {
             best_d2 = d2_gn;
             best_t = t_gn;
+            if best_d2 <= early_accept_d2 {
+                break;
+            }
         }
     }
 
@@ -210,11 +224,15 @@ fn refine_curve_param(
     t0: f64,
     t1: f64,
     bracket_half: f64,
+    early_accept_d2: f64,
 ) -> (f64, f64) {
     let mut t = seed_t.clamp(t0, t1);
     let mut d2 = curve.subs(t).distance2(target);
 
     for _ in 0..24 {
+        if d2 <= 1e-24 {
+            break;
+        }
         let diff = curve.subs(t) - target;
         let d1 = curve.der(t);
         let d2_vec = curve.der2(t);
@@ -246,6 +264,10 @@ fn refine_curve_param(
         if !accepted {
             break;
         }
+    }
+
+    if d2 <= early_accept_d2 {
+        return (t, d2);
     }
 
     // Golden-section polish inside a tight bracket around `t` in case derivatives were flat.

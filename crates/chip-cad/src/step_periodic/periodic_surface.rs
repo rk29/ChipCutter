@@ -45,8 +45,13 @@ impl PeriodicStepSurface {
             return None;
         }
 
-        let u_closed = is_axis_closed(surface, (u0, u1), (v0, v1), true);
-        let v_closed = is_axis_closed(surface, (u0, u1), (v0, v1), false);
+        let diam_upper_bound = control_net_diameter_bound(surface);
+        if diam_upper_bound.is_some_and(|bound| bound <= 1e-5) {
+            return None;
+        }
+
+        let u_closed = is_axis_closed(surface, (u0, u1), (v0, v1), true, diam_upper_bound);
+        let v_closed = is_axis_closed(surface, (u0, u1), (v0, v1), false, diam_upper_bound);
         if !u_closed && !v_closed {
             return None;
         }
@@ -228,23 +233,117 @@ impl PeriodicStepSurface {
     }
 }
 
+/// Computes a mathematically sound upper bound on the surface diameter over its valid
+/// evaluation domain using the convex-hull property of B-spline and positive-weight NURBS
+/// control nets. Returns `None` if any control point is non-finite or any NURBS weight is `<= 0`.
+fn control_net_diameter_bound(surface: &Surface) -> Option<f64> {
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut min_z = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let mut max_z = f64::NEG_INFINITY;
+    let mut count = 0usize;
+
+    let mut extend = |x: f64, y: f64, z: f64| -> bool {
+        if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+            return false;
+        }
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        min_z = min_z.min(z);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+        max_z = max_z.max(z);
+        count += 1;
+        true
+    };
+
+    match surface {
+        Surface::BsplineSurface(bsp) => {
+            for row in bsp.control_points() {
+                for pt in row {
+                    if !extend(pt.x, pt.y, pt.z) {
+                        return None;
+                    }
+                }
+            }
+        }
+        Surface::NurbsSurface(nurbs) => {
+            for row in nurbs.control_points() {
+                for v in row {
+                    if !v.w.is_finite() || v.w <= 0.0 {
+                        return None;
+                    }
+                    let inv_w = 1.0 / v.w;
+                    if !extend(v.x * inv_w, v.y * inv_w, v.z * inv_w) {
+                        return None;
+                    }
+                }
+            }
+        }
+        _ => return None,
+    }
+
+    if count == 0 {
+        return None;
+    }
+    let dx = max_x - min_x;
+    let dy = max_y - min_y;
+    let dz = max_z - min_z;
+    let diag = (dx * dx + dy * dy + dz * dz).sqrt();
+    // Slight cushion absorbs floating-point rounding during De Boor evaluation.
+    diag.is_finite().then_some(diag * (1.0 + 1e-9))
+}
+
 fn is_axis_closed(
     surface: &Surface,
     (u0, u1): (f64, f64),
     (v0, v1): (f64, f64),
     check_u: bool,
+    diam_upper_bound: Option<f64>,
 ) -> bool {
+    let max_allowed_gap = diam_upper_bound.map(|bound| (1e-4 * bound).max(1e-5));
+
+    // Sound O(1) fast-reject for open faces using the convex-hull diameter bound:
+    // if the seam gap at any anchor (s = 0.0, 0.5, 1.0) already exceeds the largest
+    // tolerance the full 17-sample check could ever allow, the axis cannot be closed.
+    if let Some(limit) = max_allowed_gap {
+        for s in [0.0_f64, 0.5_f64, 1.0_f64] {
+            let (p0, p1) = if check_u {
+                let v = v0 + (v1 - v0) * s;
+                (surface.evaluate(u0, v), surface.evaluate(u1, v))
+            } else {
+                let u = u0 + (u1 - u0) * s;
+                (surface.evaluate(u, v0), surface.evaluate(u, v1))
+            };
+            let gap = p0.distance(p1);
+            if !gap.is_finite() || gap > limit {
+                return false;
+            }
+        }
+    }
+
     const SAMPLES: usize = 16;
     let mut max_seam_gap = 0.0_f64;
     let mut max_diameter = 0.0_f64;
 
     for i in 0..=SAMPLES {
         let s = i as f64 / SAMPLES as f64;
-        let (p0, p1, p_q1, p_mid, p_q3) = if check_u {
+        let (p0, p1) = if check_u {
+            let v = v0 + (v1 - v0) * s;
+            (surface.evaluate(u0, v), surface.evaluate(u1, v))
+        } else {
+            let u = u0 + (u1 - u0) * s;
+            (surface.evaluate(u, v0), surface.evaluate(u, v1))
+        };
+        let gap = p0.distance(p1);
+        if !gap.is_finite() || max_allowed_gap.is_some_and(|limit| gap > limit) {
+            return false;
+        }
+        let (p_q1, p_mid, p_q3) = if check_u {
             let v = v0 + (v1 - v0) * s;
             (
-                surface.evaluate(u0, v),
-                surface.evaluate(u1, v),
                 surface.evaluate(u0 + 0.25 * (u1 - u0), v),
                 surface.evaluate(u0 + 0.50 * (u1 - u0), v),
                 surface.evaluate(u0 + 0.75 * (u1 - u0), v),
@@ -252,19 +351,16 @@ fn is_axis_closed(
         } else {
             let u = u0 + (u1 - u0) * s;
             (
-                surface.evaluate(u, v0),
-                surface.evaluate(u, v1),
                 surface.evaluate(u, v0 + 0.25 * (v1 - v0)),
                 surface.evaluate(u, v0 + 0.50 * (v1 - v0)),
                 surface.evaluate(u, v0 + 0.75 * (v1 - v0)),
             )
         };
-        let gap = p0.distance(p1);
         let diam = p0
             .distance(p_q1)
             .max(p0.distance(p_mid))
             .max(p0.distance(p_q3));
-        if !gap.is_finite() || !diam.is_finite() {
+        if !diam.is_finite() {
             return false;
         }
         max_seam_gap = max_seam_gap.max(gap);

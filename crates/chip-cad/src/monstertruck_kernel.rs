@@ -2,8 +2,8 @@ use chip_math::{ANALYTIC_CLASSIFY_TOL_MM, Aabb3, COINCIDENCE_TOL_MM, DVec3};
 use monstertruck_io::step::load::{
     Table,
     step_geometry::{
-        BoundedCurve, Curve3D, ElementarySurface, ParametricCurve, ParametricSurface,
-        ParametricSurface3D, Point3, Surface, Transform, Vector3,
+        BoundedCurve, Conic3D, Curve3D, ElementarySurface, ParametricCurve, ParametricSurface,
+        ParametricSurface3D, Point3, SquareMatrix, Surface, Transform, Vector3,
     },
 };
 use monstertruck_meshing::prelude::*;
@@ -74,6 +74,8 @@ impl CadKernel for MonstertruckKernel {
             let base_edge_offset = edges.len();
             let base_face_offset = faces.len();
 
+            edges.reserve(trimmed.edges.len());
+            render_mesh.edge_polylines.reserve(trimmed.edges.len());
             let mut body_edge_ids = Vec::with_capacity(trimmed.edges.len());
             for (local_e_idx, comp_edge) in trimmed.edges.iter().enumerate() {
                 let edge_id = EdgeId((base_edge_offset + local_e_idx) as u32);
@@ -93,15 +95,15 @@ impl CadKernel for MonstertruckKernel {
                 let curve_kind = classify_curve_3d(&comp_edge.curve, unit_scale);
                 let length_mm = polyline_length(&poly_pts);
                 let edge_aabb = Aabb3::from_points(poly_pts.iter().copied());
+                let sig = build_edge_signature(&curve_kind, &poly_pts, length_mm, edge_aabb);
 
                 if !poly_pts.is_empty() {
                     render_mesh.edge_polylines.push(EdgePolyline {
                         edge_id,
-                        points_mm: poly_pts.clone(),
+                        points_mm: poly_pts,
                     });
                 }
 
-                let sig = build_edge_signature(&curve_kind, &poly_pts, length_mm, edge_aabb);
                 edges.push(BRepEdge {
                     id: edge_id,
                     body_id,
@@ -114,29 +116,44 @@ impl CadKernel for MonstertruckKernel {
                 });
             }
 
+            let mut shell_est_verts = 0usize;
+            let mut shell_est_tris = 0usize;
+            for mf in &meshed.faces {
+                if let Some(poly) = mf.surface.as_ref() {
+                    shell_est_verts += poly.positions().len();
+                    shell_est_tris += poly.faces().triangle_iter().len();
+                }
+            }
+            faces.reserve(trimmed.faces.len());
+            render_mesh.vertices.reserve(shell_est_verts);
+            render_mesh.indices.reserve(shell_est_tris * 3);
+            render_mesh.pick_triangles.reserve(shell_est_tris);
+
+            let mut meshed_faces = meshed.faces.into_iter();
+            let mut face_vert_map: std::collections::HashMap<(usize, usize), u32> =
+                std::collections::HashMap::new();
             let mut body_face_ids = Vec::with_capacity(trimmed.faces.len());
             let mut body_aabb = Aabb3::EMPTY;
 
             for (local_f_idx, comp_face) in trimmed.faces.iter().enumerate() {
                 let face_id = FaceId((base_face_offset + local_f_idx) as u32);
                 body_face_ids.push(face_id);
+                let meshed_surface = meshed_faces.next().and_then(|f| f.surface);
 
-                // Extract tessellated polygon mesh for this specific face
+                // Extract tessellated polygon mesh for this specific face without cloning.
                 let mut face_aabb = Aabb3::EMPTY;
                 let mut face_area_mm2 = 0.0_f64;
                 let mut weighted_centroid = DVec3::ZERO;
                 let mut exact_samples: Vec<(DVec3, DVec3)> = Vec::new();
 
-                if let Some(Some(mut poly)) =
-                    meshed.faces.get(local_f_idx).map(|f| f.surface.clone())
-                {
+                if let Some(mut poly) = meshed_surface {
                     if !comp_face.orientation {
                         poly.invert();
                     }
                     let positions = poly.positions();
                     let normals = poly.normals();
-                    let mut face_vert_map: std::collections::HashMap<(usize, usize), u32> =
-                        std::collections::HashMap::with_capacity(positions.len());
+                    face_vert_map.clear();
+                    face_vert_map.reserve(positions.len());
 
                     for tri in poly.faces().triangle_iter() {
                         let p0 = pt_to_dvec3(positions[tri[0].pos]) * unit_scale;
@@ -389,6 +406,83 @@ fn polyline_length(pts: &[DVec3]) -> f64 {
 /// Recognizes analytic `Line` and `CircleArc` curves within `ANALYTIC_CLASSIFY_TOL_MM`,
 /// even when represented as `SurfaceCurve`s or rational degree-2 B-splines/NURBS.
 fn classify_curve_3d(curve: &Curve3D, unit_scale: f64) -> CurveKind {
+    // Fast path 1: explicit STEP `LINE` (0 parametric evaluations)
+    if let Curve3D::Line(line) = curve {
+        let start_mm = pt_to_dvec3(line.0) * unit_scale;
+        let end_mm = pt_to_dvec3(line.1) * unit_scale;
+        if start_mm.is_finite()
+            && end_mm.is_finite()
+            && (end_mm - start_mm).length() > COINCIDENCE_TOL_MM
+        {
+            return CurveKind::Line { start_mm, end_mm };
+        }
+        return CurveKind::OtherNurbs;
+    }
+
+    // Fast path 2: explicit STEP `CIRCLE` (represented as equal-radius orthogonal `Conic3D::Ellipse`)
+    if let Curve3D::Conic(Conic3D::Ellipse(ellipse)) = curve {
+        let (t0, t1) = ellipse.range_tuple();
+        let sweep = (t1 - t0).abs();
+        if !t0.is_finite() || !t1.is_finite() || sweep < 1e-12 {
+            return CurveKind::OtherNurbs;
+        }
+        let mat = ellipse.transform();
+        let is_affine = (mat[0][3].abs() + mat[1][3].abs() + mat[2][3].abs()) < 1e-12
+            && (mat[3][3] - 1.0).abs() < 1e-12;
+        if is_affine && sweep <= std::f64::consts::TAU + 1e-6 {
+            let center_mm =
+                pt_to_dvec3(mat.transform_point(Point3::new(0.0, 0.0, 0.0))) * unit_scale;
+            let axis_x_mm =
+                vec_to_dvec3(mat.transform_vector(Vector3::new(1.0, 0.0, 0.0))) * unit_scale;
+            let axis_y_mm =
+                vec_to_dvec3(mat.transform_vector(Vector3::new(0.0, 1.0, 0.0))) * unit_scale;
+            let rx = axis_x_mm.length();
+            let ry = axis_y_mm.length();
+            let radius_mm = 0.5 * (rx + ry);
+            let axis_dot = axis_x_mm.dot(axis_y_mm).abs();
+            let is_circular = center_mm.is_finite()
+                && rx.is_finite()
+                && ry.is_finite()
+                && radius_mm > COINCIDENCE_TOL_MM
+                && radius_mm < 1e7
+                && (rx - ry).abs() <= ANALYTIC_CLASSIFY_TOL_MM
+                && axis_dot <= ANALYTIC_CLASSIFY_TOL_MM * radius_mm
+                && axis_dot <= 1e-6 * rx * ry;
+            if is_circular {
+                // Keep exact line-first parity for microscopic slivers whose sagitta is within tolerance.
+                let sagitta_large_enough = sweep >= std::f64::consts::PI
+                    || radius_mm * (1.0 - (0.5 * sweep).cos()) > ANALYTIC_CLASSIFY_TOL_MM * 2.0;
+                let orient_sign = if ellipse.orientation() {
+                    (t1 - t0).signum()
+                } else {
+                    -(t1 - t0).signum()
+                };
+                if sagitta_large_enough
+                    && let Some(oriented_normal) =
+                        (axis_x_mm.cross(axis_y_mm) * orient_sign).try_normalize()
+                {
+                    let (u_start, u_end) = if ellipse.orientation() {
+                        (t0, t1)
+                    } else {
+                        (t1, t0)
+                    };
+                    let start_mm =
+                        center_mm + axis_x_mm * u_start.cos() + axis_y_mm * u_start.sin();
+                    let end_mm = center_mm + axis_x_mm * u_end.cos() + axis_y_mm * u_end.sin();
+                    let is_full_circle = start_mm.distance(end_mm) <= COINCIDENCE_TOL_MM;
+                    return CurveKind::CircleArc {
+                        center_mm,
+                        normal: oriented_normal,
+                        radius_mm,
+                        start_mm,
+                        end_mm,
+                        is_full_circle,
+                    };
+                }
+            }
+        }
+    }
+
     let (t0, t1) = curve.range_tuple();
     if !t0.is_finite() || !t1.is_finite() || (t1 - t0).abs() < 1e-12 {
         return CurveKind::OtherNurbs;
@@ -465,43 +559,28 @@ fn classify_surface(
 ) -> SurfaceKind {
     let orient_sign = if face_orientation { 1.0 } else { -1.0 };
 
-    // Fast path for explicit STEP elementary Plane
-    if let Surface::ElementarySurface(ElementarySurface::Plane(plane)) = surface {
-        let n = vec_to_dvec3(plane.normal()) * orient_sign;
-        if let Some(normal) = n.try_normalize() {
-            return SurfaceKind::Plane {
-                origin_mm: centroid_mm,
-                normal,
-            };
-        }
-    }
-
-    if samples.len() >= 3 {
-        // 1. Analytic Plane test over exact surface-evaluated trimmed vertices & normals
-        let (p0, n0) = samples[0];
-        let is_planar = samples.iter().all(|&(p, n)| {
-            n.dot(n0) >= 1.0 - 1e-6 && (p - p0).dot(n0).abs() <= ANALYTIC_CLASSIFY_TOL_MM * 10.0
-        });
-        if is_planar {
-            return SurfaceKind::Plane {
-                origin_mm: centroid_mm,
-                normal: n0,
-            };
-        }
-
-        // 2. Analytic Cylinder test (handles CylindricalSurface, ExtrusionSurface of arcs, and NURBS cylinders)
-        if let Some(cyl) = try_fit_cylinder(samples) {
-            return cyl;
-        }
-    }
-
-    // 3. Explicit STEP Cylindrical / Conical / Toroidal elementary tags
+    // 1. Fast paths for explicit STEP elementary surfaces (O(1), avoiding O(N²) sample fitting)
     match surface {
+        Surface::ElementarySurface(ElementarySurface::Plane(plane)) => {
+            let n = vec_to_dvec3(plane.normal()) * orient_sign;
+            if let Some(normal) = n.try_normalize() {
+                return SurfaceKind::Plane {
+                    origin_mm: centroid_mm,
+                    normal,
+                };
+            }
+        }
         Surface::ElementarySurface(ElementarySurface::CylindricalSurface(cyl)) => {
             let rev = cyl.entity();
             let mat = cyl.transform();
+            let det = mat.determinant();
             let axis_pt_mm = pt_to_dvec3(mat.transform_point(rev.origin())) * unit_scale;
-            if let Some(raw_axis) = vec_to_dvec3(mat.transform_vector(rev.axis())).try_normalize() {
+            if det.is_finite()
+                && det.abs() > 1e-12
+                && axis_pt_mm.is_finite()
+                && let Some(raw_axis) =
+                    vec_to_dvec3(mat.transform_vector(rev.axis())).try_normalize()
+            {
                 let axis_dir = canonicalize_axis_dir(raw_axis);
                 let p_surf_mm = pt_to_dvec3(cyl.evaluate(0.0, 0.0)) * unit_scale;
                 let rel = p_surf_mm - axis_pt_mm;
@@ -509,18 +588,20 @@ fn classify_surface(
                 let radius_mm = radial.length();
                 if (COINCIDENCE_TOL_MM..=1e7).contains(&radius_mm) {
                     let n_surf = vec_to_dvec3(cyl.normal(0.0, 0.0)) * orient_sign;
-                    let is_internal = n_surf.dot(radial) < 0.0;
-                    let axis_origin_mm = if centroid_mm.is_finite() {
-                        axis_pt_mm + axis_dir * (centroid_mm - axis_pt_mm).dot(axis_dir)
-                    } else {
-                        axis_pt_mm
-                    };
-                    return SurfaceKind::Cylinder {
-                        axis_origin_mm,
-                        axis_dir,
-                        radius_mm,
-                        is_internal,
-                    };
+                    if n_surf.is_finite() {
+                        let is_internal = n_surf.dot(radial) < 0.0;
+                        let axis_origin_mm = if centroid_mm.is_finite() {
+                            axis_pt_mm + axis_dir * (centroid_mm - axis_pt_mm).dot(axis_dir)
+                        } else {
+                            axis_pt_mm
+                        };
+                        return SurfaceKind::Cylinder {
+                            axis_origin_mm,
+                            axis_dir,
+                            radius_mm,
+                            is_internal,
+                        };
+                    }
                 }
             }
         }
@@ -551,6 +632,27 @@ fn classify_surface(
             };
         }
         _ => {}
+    }
+
+    // 2. Sample-based fallback for non-elementary surfaces (B-spline, NURBS, Extruded, Revolved)
+    //    or degenerate elementary placements.
+    if samples.len() >= 3 {
+        // Analytic Plane test over exact surface-evaluated trimmed vertices & normals
+        let (p0, n0) = samples[0];
+        let is_planar = samples.iter().all(|&(p, n)| {
+            n.dot(n0) >= 1.0 - 1e-6 && (p - p0).dot(n0).abs() <= ANALYTIC_CLASSIFY_TOL_MM * 10.0
+        });
+        if is_planar {
+            return SurfaceKind::Plane {
+                origin_mm: centroid_mm,
+                normal: n0,
+            };
+        }
+
+        // Analytic Cylinder test (handles ExtrusionSurface of arcs and NURBS cylinders)
+        if let Some(cyl) = try_fit_cylinder(samples) {
+            return cyl;
+        }
     }
 
     SurfaceKind::OtherNurbs
@@ -760,5 +862,158 @@ fn build_edge_signature(
             characteristic_measure: length_mm,
             aabb_mm,
         },
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+    use monstertruck_io::step::load::step_geometry::{
+        Invertible, Line, Matrix4, Processor, RevolutionSurface, TrimmedCurve, UnitCircle,
+    };
+
+    use super::*;
+
+    #[test]
+    fn classify_curve_3d_fast_paths_handle_lines_circles_inverted_arcs_and_ellipses() {
+        // 1. Explicit Line fast path with unit scaling (inches -> mm)
+        let line = Curve3D::Line(Line(Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)));
+        match classify_curve_3d(&line, 25.4) {
+            CurveKind::Line { start_mm, end_mm } => {
+                assert!((start_mm - DVec3::ZERO).length() < 1e-12);
+                assert!((end_mm - DVec3::new(25.4, 0.0, 0.0)).length() < 1e-12);
+            }
+            other => panic!("expected Line, got {other:?}"),
+        }
+
+        // 2. Degenerate zero-length Line -> OtherNurbs
+        let degen_line =
+            Curve3D::Line(Line(Point3::new(1.0, 2.0, 3.0), Point3::new(1.0, 2.0, 3.0)));
+        assert!(matches!(
+            classify_curve_3d(&degen_line, 1.0),
+            CurveKind::OtherNurbs
+        ));
+
+        // 3. Explicit circular Conic3D::Ellipse (forward & inverted orientation)
+        let mat =
+            Matrix4::from_translation(Vector3::new(10.0, 20.0, 5.0)) * Matrix4::from_scale(8.0);
+        let mut fwd_arc = Processor::new(TrimmedCurve::new(UnitCircle::<Point3>::new(), (0.0, PI)));
+        fwd_arc.transform_by(mat);
+        let mut rev_arc = fwd_arc;
+        rev_arc.invert();
+
+        match classify_curve_3d(&Curve3D::Conic(Conic3D::Ellipse(fwd_arc)), 1.0) {
+            CurveKind::CircleArc {
+                center_mm,
+                normal,
+                radius_mm,
+                start_mm,
+                end_mm,
+                is_full_circle,
+            } => {
+                assert!((center_mm - DVec3::new(10.0, 20.0, 5.0)).length() < 1e-9);
+                assert!((normal - DVec3::Z).length() < 1e-9);
+                assert!((radius_mm - 8.0).abs() < 1e-9);
+                assert!((start_mm - DVec3::new(18.0, 20.0, 5.0)).length() < 1e-9);
+                assert!((end_mm - DVec3::new(2.0, 20.0, 5.0)).length() < 1e-9);
+                assert!(!is_full_circle);
+            }
+            other => panic!("expected CircleArc, got {other:?}"),
+        }
+
+        match classify_curve_3d(&Curve3D::Conic(Conic3D::Ellipse(rev_arc)), 1.0) {
+            CurveKind::CircleArc {
+                normal,
+                start_mm,
+                end_mm,
+                is_full_circle,
+                ..
+            } => {
+                assert!(
+                    (normal - DVec3::NEG_Z).length() < 1e-9,
+                    "inverted arc normal should flip to -Z, got {normal:?}"
+                );
+                assert!((start_mm - DVec3::new(2.0, 20.0, 5.0)).length() < 1e-9);
+                assert!((end_mm - DVec3::new(18.0, 20.0, 5.0)).length() < 1e-9);
+                assert!(!is_full_circle);
+            }
+            other => panic!("expected inverted CircleArc, got {other:?}"),
+        }
+
+        // 4. Full 360° circle
+        let mut full_circle =
+            Processor::new(TrimmedCurve::new(UnitCircle::<Point3>::new(), (0.0, TAU)));
+        full_circle.transform_by(mat);
+        match classify_curve_3d(&Curve3D::Conic(Conic3D::Ellipse(full_circle)), 1.0) {
+            CurveKind::CircleArc {
+                radius_mm,
+                is_full_circle,
+                ..
+            } => {
+                assert!((radius_mm - 8.0).abs() < 1e-9);
+                assert!(is_full_circle);
+            }
+            other => panic!("expected full CircleArc, got {other:?}"),
+        }
+
+        // 5. True non-circular ellipse falls through and stays OtherNurbs
+        let ell_mat = Matrix4::from_nonuniform_scale(10.0, 4.0, 4.0);
+        let mut true_ellipse = Processor::new(TrimmedCurve::new(
+            UnitCircle::<Point3>::new(),
+            (0.0, FRAC_PI_2),
+        ));
+        true_ellipse.transform_by(ell_mat);
+        assert!(matches!(
+            classify_curve_3d(&Curve3D::Conic(Conic3D::Ellipse(true_ellipse)), 1.0),
+            CurveKind::OtherNurbs
+        ));
+    }
+
+    #[test]
+    fn classify_surface_fast_paths_cylindrical_internal_and_external_without_samples() {
+        let center = Point3::new(5.0, -3.0, 0.0);
+        let z = Vector3::new(0.0, 0.0, 1.0);
+        let p = Point3::new(5.0 + 4.0, -3.0, 0.0);
+        // Same construction as STEP CylindricalSurface in monstertruck-io (inverted RevolutionSurface -> outward radial normal)
+        let mut cyl = Processor::new(RevolutionSurface::by_revolution(Line(p, p + z), center, z));
+        cyl.invert();
+        let surface = Surface::ElementarySurface(ElementarySurface::CylindricalSurface(cyl));
+
+        // With empty samples slice, explicit CylindricalSurface fast path still resolves exact cylinder!
+        let centroid = DVec3::new(5.0, -3.0, 10.0);
+        match classify_surface(&surface, true, 1.0, centroid, &[]) {
+            SurfaceKind::Cylinder {
+                axis_origin_mm,
+                axis_dir,
+                radius_mm,
+                is_internal,
+            } => {
+                assert!((axis_origin_mm - centroid).length() < 1e-9);
+                assert!((axis_dir - DVec3::Z).length() < 1e-9);
+                assert!((radius_mm - 4.0).abs() < 1e-9);
+                assert!(
+                    !is_internal,
+                    "face_orientation=true should be external boss"
+                );
+            }
+            other => panic!("expected external Cylinder, got {other:?}"),
+        }
+
+        match classify_surface(&surface, false, 1.0, centroid, &[]) {
+            SurfaceKind::Cylinder {
+                radius_mm,
+                is_internal,
+                ..
+            } => {
+                assert!((radius_mm - 4.0).abs() < 1e-9);
+                assert!(
+                    is_internal,
+                    "face_orientation=false should be internal hole"
+                );
+            }
+            other => panic!("expected internal Cylinder, got {other:?}"),
+        }
     }
 }

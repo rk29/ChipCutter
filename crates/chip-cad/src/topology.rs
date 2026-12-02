@@ -1,4 +1,7 @@
-use std::{cmp::Ordering, collections::BinaryHeap};
+use std::{
+    cmp::Ordering,
+    collections::{BinaryHeap, HashMap},
+};
 
 use chip_math::{COINCIDENCE_TOL_MM, DVec3};
 
@@ -85,8 +88,10 @@ impl PartialOrd for ChainState {
 impl TopologyGraph {
     /// Builds a welded vertex-edge topology graph across all edges in `doc`.
     pub fn build(doc: &CadDocument) -> Self {
-        let mut vertices_mm: Vec<DVec3> = Vec::new();
-        let mut vertex_edges: Vec<Vec<EdgeId>> = Vec::new();
+        let est_vertices = doc.edges.len();
+        let mut vertices_mm: Vec<DVec3> = Vec::with_capacity(est_vertices);
+        let mut vertex_edges: Vec<Vec<EdgeId>> = Vec::with_capacity(est_vertices);
+        let mut grid = VertexSpatialGrid::with_capacity(est_vertices);
         let mut edge_endpoints = vec![None; doc.edges.len()];
 
         let mut poly_by_edge: Vec<Option<&[DVec3]>> = vec![None; doc.edges.len()];
@@ -103,11 +108,11 @@ impl TopologyGraph {
             else {
                 continue;
             };
-            let v0 = weld_vertex(&mut vertices_mm, &mut vertex_edges, p0);
+            let v0 = grid.weld(&mut vertices_mm, &mut vertex_edges, p0);
             let v1 = if is_closed {
                 v0
             } else {
-                weld_vertex(&mut vertices_mm, &mut vertex_edges, p1)
+                grid.weld(&mut vertices_mm, &mut vertex_edges, p1)
             };
 
             if let Some(list) = vertex_edges.get_mut(v0.0 as usize)
@@ -299,20 +304,114 @@ impl TopologyGraph {
     }
 }
 
-fn weld_vertex(
-    vertices_mm: &mut Vec<DVec3>,
-    vertex_edges: &mut Vec<Vec<EdgeId>>,
-    pt: DVec3,
-) -> VertexId {
-    for (idx, existing) in vertices_mm.iter().enumerate() {
-        if existing.distance(pt) <= COINCIDENCE_TOL_MM * 2.5 {
-            return VertexId(idx as u32);
+const WELD_TOL_MM: f64 = COINCIDENCE_TOL_MM * 2.5;
+/// Cell size matches `WELD_TOL_MM` with a tiny relative cushion (`1 + 1e-6`) so floating-point
+/// rounding at exact cell boundaries can never separate two points within `WELD_TOL_MM` by 2 cells.
+const WELD_GRID_CELL_MM: f64 = WELD_TOL_MM * (1.0 + 1e-6);
+const MAX_GRID_COORD_MM: f64 = 1e12;
+
+/// Deterministic 3D spatial hash grid for `O(1)` amortized vertex welding with exact
+/// lowest-`VertexId` tie-breaking matching first-match linear scan semantics.
+struct VertexSpatialGrid {
+    cells: HashMap<(i64, i64, i64), Vec<u32>>,
+    overflow: Vec<u32>,
+    inv_cell: f64,
+    weld_tol_sq: f64,
+}
+
+impl VertexSpatialGrid {
+    fn with_capacity(est_vertices: usize) -> Self {
+        Self {
+            cells: HashMap::with_capacity(est_vertices),
+            overflow: Vec::new(),
+            inv_cell: 1.0 / WELD_GRID_CELL_MM,
+            weld_tol_sq: WELD_TOL_MM * WELD_TOL_MM,
         }
     }
-    let id = VertexId(vertices_mm.len() as u32);
-    vertices_mm.push(pt);
-    vertex_edges.push(Vec::new());
-    id
+
+    #[inline]
+    fn quantize_axis(coord: f64, inv_cell: f64) -> Option<i64> {
+        if !coord.is_finite() || coord.abs() > MAX_GRID_COORD_MM {
+            return None;
+        }
+        Some((coord * inv_cell).floor() as i64)
+    }
+
+    #[inline]
+    fn cell_of(&self, pt: DVec3) -> Option<(i64, i64, i64)> {
+        Some((
+            Self::quantize_axis(pt.x, self.inv_cell)?,
+            Self::quantize_axis(pt.y, self.inv_cell)?,
+            Self::quantize_axis(pt.z, self.inv_cell)?,
+        ))
+    }
+
+    fn weld(
+        &mut self,
+        vertices_mm: &mut Vec<DVec3>,
+        vertex_edges: &mut Vec<Vec<EdgeId>>,
+        pt: DVec3,
+    ) -> VertexId {
+        if let Some((cx, cy, cz)) = self.cell_of(pt) {
+            let mut best: Option<u32> = None;
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    for dz in -1..=1 {
+                        if let Some(bucket) = self.cells.get(&(cx + dx, cy + dy, cz + dz)) {
+                            for &vid in bucket {
+                                // Buckets append strictly increasing vertex IDs, so once we reach
+                                // `vid >= best` no earlier ID can appear in this cell.
+                                if best.is_some_and(|b| vid >= b) {
+                                    break;
+                                }
+                                if let Some(&existing) = vertices_mm.get(vid as usize)
+                                    && existing.distance_squared(pt) <= self.weld_tol_sq
+                                {
+                                    best = Some(vid);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !self.overflow.is_empty() {
+                for &vid in &self.overflow {
+                    if best.is_some_and(|b| vid >= b) {
+                        break;
+                    }
+                    if let Some(&existing) = vertices_mm.get(vid as usize)
+                        && existing.distance_squared(pt) <= self.weld_tol_sq
+                    {
+                        best = Some(vid);
+                        break;
+                    }
+                }
+            }
+            if let Some(vid) = best {
+                return VertexId(vid);
+            }
+            let id = VertexId(vertices_mm.len() as u32);
+            vertices_mm.push(pt);
+            vertex_edges.push(Vec::new());
+            self.cells.entry((cx, cy, cz)).or_default().push(id.0);
+            id
+        } else {
+            // Guard against non-finite or astronomical coordinates without panicking.
+            if pt.is_finite() {
+                for (idx, existing) in vertices_mm.iter().enumerate() {
+                    if existing.distance_squared(pt) <= self.weld_tol_sq {
+                        return VertexId(idx as u32);
+                    }
+                }
+            }
+            let id = VertexId(vertices_mm.len() as u32);
+            vertices_mm.push(pt);
+            vertex_edges.push(Vec::new());
+            self.overflow.push(id.0);
+            id
+        }
+    }
 }
 
 fn shares_common_plane(
@@ -745,4 +844,180 @@ pub fn group_coaxial_holes(
     }
 
     holes
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use chip_math::Aabb3;
+
+    use super::*;
+    use crate::model::{BRepEdge, BodyId, EntitySignatureKind, GeometricSignature};
+
+    fn brute_force_weld(vertices_mm: &mut Vec<DVec3>, pt: DVec3) -> VertexId {
+        let weld_tol_sq = WELD_TOL_MM * WELD_TOL_MM;
+        for (idx, existing) in vertices_mm.iter().enumerate() {
+            if existing.distance_squared(pt) <= weld_tol_sq {
+                return VertexId(idx as u32);
+            }
+        }
+        let id = VertexId(vertices_mm.len() as u32);
+        vertices_mm.push(pt);
+        id
+    }
+
+    struct SplitMix64(u64);
+
+    impl SplitMix64 {
+        fn next_u64(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+
+        fn next_unit(&mut self) -> f64 {
+            // Uniform in [-1.0, 1.0)
+            let bits = (self.next_u64() >> 11) as f64 / ((1u64 << 53) as f64);
+            bits * 2.0 - 1.0
+        }
+    }
+
+    #[test]
+    fn spatial_grid_welding_matches_brute_force_oracle_including_cell_boundaries() {
+        let mut rng = SplitMix64(0xC116_50A7_1A16_B1D5);
+        let mut pts = Vec::with_capacity(2000);
+
+        // 1. Adversarial exact cell-boundary pairs & multi-candidate lowest-ID tie-breakers
+        pts.push(DVec3::new(-1e-20, 0.0, 0.0));
+        pts.push(DVec3::new(WELD_TOL_MM, 0.0, 0.0)); // exactly at WELD_TOL_MM across 0
+        pts.push(DVec3::new(WELD_GRID_CELL_MM - 1e-12, 0.0, 0.0));
+        pts.push(DVec3::new(WELD_GRID_CELL_MM + 1e-12, 0.0, 0.0));
+        // Two distinct vertices 1.5 * WELD_TOL_MM apart, followed by midpoint within WELD_TOL_MM of both:
+        // lowest VertexId must win deterministically!
+        let base = DVec3::new(10.0 * WELD_GRID_CELL_MM, -4.0 * WELD_GRID_CELL_MM, 7.0);
+        pts.push(base + DVec3::new(0.8 * WELD_TOL_MM, 0.0, 0.0));
+        pts.push(base - DVec3::new(0.8 * WELD_TOL_MM, 0.0, 0.0));
+        pts.push(base); // equidistant to both -> must weld to the earlier one!
+
+        // 2. Dense clusters positioned directly on negative and positive grid cell boundaries
+        for c in 0..80 {
+            let cx = (c as f64 - 40.0) * WELD_GRID_CELL_MM;
+            let cy = ((c * 7) % 31) as f64 * WELD_GRID_CELL_MM - 15.0 * WELD_GRID_CELL_MM;
+            let cz = ((c * 13) % 19) as f64 * WELD_GRID_CELL_MM;
+            let center = DVec3::new(cx, cy, cz);
+            for _ in 0..16 {
+                let jitter = DVec3::new(rng.next_unit(), rng.next_unit(), rng.next_unit())
+                    * (WELD_TOL_MM * 1.6);
+                pts.push(center + jitter);
+            }
+        }
+
+        // 3. Scattered points across a wider macro region with occasional near-duplicates
+        let mut anchors = Vec::new();
+        for _ in 0..120 {
+            let p = DVec3::new(rng.next_unit(), rng.next_unit(), rng.next_unit()) * 250.0;
+            anchors.push(p);
+            pts.push(p);
+        }
+        for &a in &anchors {
+            let offset =
+                DVec3::new(rng.next_unit(), rng.next_unit(), rng.next_unit()) * (WELD_TOL_MM * 0.9);
+            pts.push(a + offset);
+        }
+
+        // 4. Out-of-range huge finite coordinates and non-finite coordinates (must never panic)
+        pts.push(DVec3::new(1e15, -1e15, 0.0));
+        pts.push(DVec3::new(1e15 + WELD_TOL_MM * 0.25, -1e15, 0.0));
+        pts.push(DVec3::new(f64::NAN, 0.0, 0.0));
+        pts.push(DVec3::new(f64::INFINITY, 0.0, 0.0));
+
+        let mut grid_verts = Vec::new();
+        let mut grid_edges = Vec::new();
+        let mut grid = VertexSpatialGrid::with_capacity(pts.len());
+        let mut oracle_verts = Vec::new();
+
+        for (i, &pt) in pts.iter().enumerate() {
+            let got = grid.weld(&mut grid_verts, &mut grid_edges, pt);
+            let expected = brute_force_weld(&mut oracle_verts, pt);
+            assert_eq!(
+                got, expected,
+                "mismatch at point #{i} ({pt:?}): spatial grid returned {got:?}, brute-force returned {expected:?}"
+            );
+        }
+
+        assert_eq!(grid_verts.len(), oracle_verts.len());
+        for (i, (&g, &o)) in grid_verts.iter().zip(oracle_verts.iter()).enumerate() {
+            assert_eq!(
+                (g.x.to_bits(), g.y.to_bits(), g.z.to_bits()),
+                (o.x.to_bits(), o.y.to_bits(), o.z.to_bits()),
+                "welded vertex #{i} differed"
+            );
+        }
+    }
+
+    #[test]
+    fn topology_graph_build_scales_linearly_to_50k_edges() {
+        const LOOPS: usize = 500;
+        const EDGES_PER_LOOP: usize = 100;
+        const TOTAL_EDGES: usize = LOOPS * EDGES_PER_LOOP;
+
+        let mut doc = CadDocument::empty();
+        doc.edges.reserve(TOTAL_EDGES);
+
+        let dummy_sig = GeometricSignature {
+            kind: EntitySignatureKind::LineEdge,
+            normal_or_axis: DVec3::X,
+            centroid_mm: DVec3::ZERO,
+            characteristic_measure: 1.0,
+            aabb_mm: Aabb3::EMPTY,
+        };
+
+        let mut edge_idx = 0u32;
+        for l in 0..LOOPS {
+            let z = l as f64 * 2.0;
+            let radius = 50.0;
+            for k in 0..EDGES_PER_LOOP {
+                let a0 = std::f64::consts::TAU * (k as f64 / EDGES_PER_LOOP as f64);
+                let a1 = std::f64::consts::TAU
+                    * (((k + 1) % EDGES_PER_LOOP) as f64 / EDGES_PER_LOOP as f64);
+                let p0 = DVec3::new(radius * a0.cos(), radius * a0.sin(), z);
+                // Add sub-tolerance endpoint jitter on p1 to exercise spatial neighbor welding
+                let p1 = DVec3::new(
+                    radius * a1.cos() + WELD_TOL_MM * 0.2,
+                    radius * a1.sin() - WELD_TOL_MM * 0.2,
+                    z,
+                );
+                doc.edges.push(BRepEdge {
+                    id: EdgeId(edge_idx),
+                    body_id: BodyId(0),
+                    curve: CurveKind::Line {
+                        start_mm: p0,
+                        end_mm: p1,
+                    },
+                    length_mm: p0.distance(p1),
+                    aabb_mm: Aabb3::from_points([p0, p1]),
+                    adjacent_faces: Vec::new(),
+                    loops: Vec::new(),
+                    signature: dummy_sig.clone(),
+                });
+                edge_idx += 1;
+            }
+        }
+
+        let t0 = Instant::now();
+        let graph = TopologyGraph::build(&doc);
+        let elapsed = t0.elapsed();
+
+        assert_eq!(graph.vertices_mm.len(), TOTAL_EDGES);
+        assert_eq!(graph.edge_endpoints.len(), TOTAL_EDGES);
+        assert!(graph.edge_endpoints.iter().all(|ep| ep.is_some()));
+        assert!(graph.vertex_edges.iter().all(|inc| inc.len() == 2));
+        assert!(
+            elapsed.as_secs_f64() < 5.0,
+            "50k-edge TopologyGraph::build should complete in linear time, took {elapsed:?}"
+        );
+    }
 }
