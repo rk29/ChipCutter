@@ -6,6 +6,7 @@ pub mod cam;
 pub mod cam_2d;
 pub mod cam_3d;
 pub mod cam_bounds_mig;
+pub(crate) mod common;
 pub mod fixture_plate;
 pub mod gui;
 pub mod gui_domain_mig;
