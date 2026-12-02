@@ -12,7 +12,7 @@ pub mod gui;
 pub mod in_process;
 
 use std::{
-    env, fmt,
+    env, fmt, fs,
     path::{Path, PathBuf},
     str::FromStr,
     sync::Arc,
@@ -30,7 +30,8 @@ use chip_math::{ArcPolyline2D, DVec2, DVec3};
 use chip_post::{PostError, PostOutputFile, PostProfile};
 use chip_project::{
     CadReloadReport, FixturePlateWorkflowConfig, FlipJigConfig, FlipJigPlan, ProjectDocument,
-    ProjectMachinabilityReport, ProjectValidationReport, SoftJawConfig, SoftJawPlan, ToolpathCache,
+    ProjectMachinabilityReport, ProjectValidationReport, SoftJawConfig, SoftJawPlan,
+    TempExtractGuard, ToolpathCache, create_private_temp_extract_dir,
 };
 use chip_sim::{
     SetupSimulationResult, SimDiagnostic, SimEngineKind, SimResolution, SimVerificationConfig,
@@ -167,6 +168,47 @@ pub fn not_applicable(driver: DriverKind, action: impl Into<String>) -> StepErro
     StepError::NotApplicableToDriver {
         driver,
         action: action.into(),
+    }
+}
+
+/// Scoped temporary workspace pool shared by filesystem-backed BDD drivers ([`CliDriver`],
+/// [`GuiDriver`]). Every directory allocated through [`Self::alloc_dir`] is tracked by a
+/// [`TempExtractGuard`] and automatically cleaned up when the owning driver is dropped.
+#[derive(Debug, Default)]
+pub(crate) struct TempWorkspacePool {
+    guards: Vec<TempExtractGuard>,
+}
+
+impl TempWorkspacePool {
+    /// Allocates a fresh private temporary directory with `prefix` and registers it for cleanup.
+    pub(crate) fn alloc_dir(&mut self, prefix: &str) -> Result<PathBuf, StepError> {
+        let dir = create_private_temp_extract_dir(prefix).map_err(|e| {
+            StepError::Execution(format!("create private temp dir '{prefix}': {e}"))
+        })?;
+        self.guards.push(TempExtractGuard::new(dir.clone()));
+        Ok(dir)
+    }
+
+    /// Writes `bytes` to `dir.join(rel)`, creating parent directories as needed, and returns the
+    /// resulting file path.
+    pub(crate) fn write_file(dir: &Path, rel: &str, bytes: &[u8]) -> Result<PathBuf, StepError> {
+        let path = dir.join(rel);
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|e| {
+                StepError::Execution(format!("create dir '{}': {e}", parent.display()))
+            })?;
+        }
+        fs::write(&path, bytes)
+            .map_err(|e| StepError::Execution(format!("write file '{}': {e}", path.display())))?;
+        Ok(path)
+    }
+
+    /// Number of tracked temporary workspaces currently owned by this pool.
+    #[must_use]
+    pub(crate) fn len(&self) -> usize {
+        self.guards.len()
     }
 }
 

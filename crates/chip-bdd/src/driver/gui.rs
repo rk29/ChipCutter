@@ -8,8 +8,8 @@
 //! while strictly isolating temporary files/config directories from `$HOME/.config/chipcutter`.
 
 use std::{
-    fmt, fs,
-    path::{Path, PathBuf},
+    fmt,
+    path::Path,
     sync::{Arc, Condvar, Mutex, OnceLock},
     time::Duration,
 };
@@ -38,7 +38,7 @@ use chip_post::{PostOutputFile, PostProfile};
 use chip_project::{
     BundleError, FixturePlateWorkflowConfig, FlipJigConfig, ModelEntry, ProjectDocument,
     ProjectIoError, ProjectMachinabilityReport, ProjectValidationReport, SoftJawConfig,
-    TempExtractGuard, ToolpathCache, compute_sha256_hex, create_private_temp_extract_dir,
+    ToolpathCache, compute_sha256_hex,
 };
 use chip_sim::{SimComputeBackendChoice, SimResolution};
 use chip_sketch::{
@@ -60,7 +60,7 @@ use crate::{
         DriverPlateFlipOutcome, DriverPostGuardOutcome, DriverPostRequest, DriverProbedPinDatum,
         DriverProjectOpenOutcome, DriverRayProbeResult, DriverReloadOutcome, DriverSimResult,
         DriverSimSetupRequest, DriverSmoothPreviewSummary, DriverSoftJawOutcome,
-        DriverUnsafeBundleError,
+        DriverUnsafeBundleError, TempWorkspacePool,
         in_process::{
             build_fixture_plate_summary, extract_plate_pin_and_clamp_grids,
             extract_plate_slot_issues, in_process_count_non_flat_quads, in_process_probe_ray,
@@ -116,13 +116,13 @@ fn release_gui_worker_permit() {
 pub struct GuiDriver {
     ctx: egui::Context,
     app: ChipCutterApp,
-    temp_dirs: Vec<TempExtractGuard>,
+    workspaces: TempWorkspacePool,
 }
 
 impl fmt::Debug for GuiDriver {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("GuiDriver")
-            .field("temp_dir_count", &self.temp_dirs.len())
+            .field("temp_dir_count", &self.workspaces.len())
             .finish_non_exhaustive()
     }
 }
@@ -144,26 +144,8 @@ impl GuiDriver {
         Self {
             ctx,
             app,
-            temp_dirs: Vec::new(),
+            workspaces: TempWorkspacePool::default(),
         }
-    }
-
-    fn make_temp_dir(&mut self, prefix: &str) -> Result<PathBuf, StepError> {
-        let dir = create_private_temp_extract_dir(prefix).map_err(|e| {
-            StepError::Execution(format!("create private temp dir '{prefix}': {e}"))
-        })?;
-        self.temp_dirs.push(TempExtractGuard::new(dir.clone()));
-        Ok(dir)
-    }
-
-    fn write_temp_file(&self, path: &Path, bytes: &[u8]) -> Result<(), StepError> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| {
-                StepError::Execution(format!("create parent dir '{}': {e}", parent.display()))
-            })?;
-        }
-        fs::write(path, bytes)
-            .map_err(|e| StepError::Execution(format!("write file '{}': {e}", path.display())))
     }
 
     fn install_scene_for_driver(
@@ -192,9 +174,8 @@ impl GuiDriver {
         if cad_doc.faces.is_empty()
             && let Some((name, bytes)) = model_bytes
         {
-            let dir = self.make_temp_dir("bdd_gui_measure")?;
-            let path = dir.join(name);
-            self.write_temp_file(&path, bytes)?;
+            let dir = self.workspaces.alloc_dir("bdd_gui_measure")?;
+            let path = TempWorkspacePool::write_file(&dir, name, bytes)?;
             if is_mesh_path(&path) {
                 self.app
                     .import_mesh_headless(&path, None)
@@ -242,9 +223,8 @@ impl BddDriver for GuiDriver {
         file_name: &str,
         step_bytes: &[u8],
     ) -> Result<CadDocument, StepError> {
-        let dir = self.make_temp_dir("bdd_gui_step")?;
-        let path = dir.join(file_name);
-        self.write_temp_file(&path, step_bytes)?;
+        let dir = self.workspaces.alloc_dir("bdd_gui_step")?;
+        let path = TempWorkspacePool::write_file(&dir, file_name, step_bytes)?;
         self.app
             .import_step_headless(&path)
             .map_err(|e| StepError::Execution(format!("GUI STEP import failed: {e}")))
@@ -266,11 +246,9 @@ impl BddDriver for GuiDriver {
         v2_step_bytes: &[u8],
         _expect_needs_repick: bool,
     ) -> Result<DriverReloadOutcome, StepError> {
-        let dir = self.make_temp_dir("bdd_gui_reload")?;
-        let v1_path = dir.join(v1_file_name);
-        let v2_path = dir.join(v2_file_name);
-        self.write_temp_file(&v1_path, v1_step_bytes)?;
-        self.write_temp_file(&v2_path, v2_step_bytes)?;
+        let dir = self.workspaces.alloc_dir("bdd_gui_reload")?;
+        let v1_path = TempWorkspacePool::write_file(&dir, v1_file_name, v1_step_bytes)?;
+        let v2_path = TempWorkspacePool::write_file(&dir, v2_file_name, v2_step_bytes)?;
 
         self.app.import_step_headless(&v1_path).map_err(|e| {
             StepError::Execution(format!("GUI load Rev 1 STEP '{v1_file_name}': {e}"))
@@ -302,9 +280,8 @@ impl BddDriver for GuiDriver {
         bytes: &[u8],
         unit_override: Option<MeshUnitKind>,
     ) -> Result<Result<CadDocument, CadError>, StepError> {
-        let dir = self.make_temp_dir("bdd_gui_mesh")?;
-        let path = dir.join(file_name);
-        self.write_temp_file(&path, bytes)?;
+        let dir = self.workspaces.alloc_dir("bdd_gui_mesh")?;
+        let path = TempWorkspacePool::write_file(&dir, file_name, bytes)?;
         Ok(self.app.import_mesh_headless(&path, unit_override))
     }
 
@@ -1079,7 +1056,7 @@ impl BddDriver for GuiDriver {
         custom_name: &str,
         custom_decimals: usize,
     ) -> Result<DriverPostGuardOutcome, StepError> {
-        let temp_dir = self.make_temp_dir("bdd_gui_post_guard")?;
+        let temp_dir = self.workspaces.alloc_dir("bdd_gui_post_guard")?;
 
         let save_builtin_err = self
             .app
@@ -1128,7 +1105,7 @@ impl BddDriver for GuiDriver {
         custom_name: &str,
         new_x_travel_mm: f64,
     ) -> Result<DriverMachineGuardOutcome, StepError> {
-        let temp_dir = self.make_temp_dir("bdd_gui_machine_guard")?;
+        let temp_dir = self.workspaces.alloc_dir("bdd_gui_machine_guard")?;
 
         let fmt_err = |err: Option<MachineStorageError>| match err {
             Some(MachineStorageError::BuiltInReadOnly { id }) => {
