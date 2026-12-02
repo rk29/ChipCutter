@@ -1,14 +1,10 @@
-use std::fmt::Debug;
-use std::hash::Hash;
-
 use chip_cam::{FixedBoxXyAlign, FixedBoxZAlign, ResolvedSetup, Setup, StockAxis, StockConfig};
 use chip_math::{DisplayUnit, EvalContext, ParamLength};
 
 use crate::widgets::{
-    BannerKind, INPUT_COL_WIDTH, grid_row, inline_banner, inspector_grid, section_card,
+    BannerKind, COMBO_COL_WIDTH, INPUT_COL_WIDTH, InspectorForm, drag_length_mm, grid_row,
+    inline_banner, inspector_grid, section_card,
 };
-
-use super::SetupGrid;
 
 #[derive(Clone, Copy)]
 pub(super) struct StockTabView<'a> {
@@ -85,7 +81,7 @@ fn render_stock_carryover_body(
             ),
             |ui| {
                 egui::ComboBox::from_id_salt(("stock_carryover_cb", view.setup_idx))
-                    .width(INPUT_COL_WIDTH + 54.0)
+                    .width(COMBO_COL_WIDTH)
                     .truncate()
                     .selected_text(selected_label)
                     .show_ui(ui, |ui| {
@@ -175,11 +171,9 @@ fn render_stock_geom_body(
 
     let is_rotary_enabled = !setup.rotary.is_disabled();
     inspector_grid(ui, ("stock_geom_grid", setup_idx), |ui| {
-        grid_row(
-            ui,
-            "Stock Mode",
-            Some("Raw stock blank shape and sizing mode"),
-            |ui| {
+        let mut f = InspectorForm::new(ui, ("stock_geom_form", setup_idx), eval_ctx);
+        f.set_tip("Raw stock blank shape and sizing mode")
+            .row("Stock Mode", |ui| {
                 render_stock_mode_combo(
                     ui,
                     setup_idx,
@@ -187,15 +181,8 @@ fn render_stock_geom_body(
                     &mut setup.stock,
                     mutated_label,
                 );
-            },
-        );
+            });
 
-        let mut g = SetupGrid {
-            ui,
-            setup_idx,
-            eval_ctx,
-            mutated: mutated_label,
-        };
         match &mut setup.stock {
             StockConfig::RelativeBox {
                 sheet_thickness_z,
@@ -203,64 +190,43 @@ fn render_stock_geom_body(
                 ..
             } => {
                 if is_pure_2d {
-                    g.len(
-                        "Sheet Thickness (Z)",
-                        "stk_sheet_z",
-                        sheet_thickness_z,
-                        "Edit Pure-2D Sheet Thickness",
-                    );
+                    f.set_tip("Nominal flat stock Z thickness for Pure-2D sketch jobs")
+                        .len(
+                            "Sheet Thickness (Z)",
+                            sheet_thickness_z,
+                            "Edit Pure-2D Sheet Thickness",
+                        );
                 }
                 let mut round_on = round_increment_mm.is_some();
-                grid_row(
-                    g.ui,
-                    "Round Saw Blank",
-                    Some(
-                        "Round computed stock blank dimensions up to a standard saw-cut increment",
-                    ),
-                    |ui| {
-                        ui.horizontal(|ui| {
-                            if ui
-                                .checkbox(&mut round_on, "Round up")
-                                .on_hover_text(
-                                    "Round computed stock blank dimensions up to the nearest saw-cut step",
-                                )
-                                .changed()
-                            {
-                                *round_increment_mm = round_on.then_some(5.0);
-                                *g.mutated = Some("Toggle Stock Rounding");
-                            }
-                            if let Some(inc_mm) = round_increment_mm {
-                                let mut disp_val = display_unit.from_mm(*inc_mm);
-                                let min_disp = display_unit.from_mm(0.1);
-                                let max_disp = display_unit.from_mm(250.0);
-                                let speed = if display_unit == DisplayUnit::Inch {
-                                    0.05
-                                } else {
-                                    0.5
-                                };
-                                let max_dec = if display_unit == DisplayUnit::Inch { 4 } else { 2 };
-                                let resp = ui
-                                    .add(
-                                        egui::DragValue::new(&mut disp_val)
-                                            .speed(speed)
-                                            .range(min_disp..=max_disp)
-                                            .max_decimals(max_dec)
-                                            .suffix(format!(" {}", display_unit.suffix())),
-                                    )
-                                    .on_hover_text(
-                                        "Stock blank rounding increment (e.g. 5 mm, 10 mm, 0.25 in / 6.35 mm, 0.5 in / 12.7 mm)",
-                                    );
-                                if resp.changed() {
-                                    let new_mm = display_unit.to_mm(disp_val).clamp(0.1, 250.0);
-                                    if new_mm.is_finite() {
-                                        *inc_mm = new_mm;
-                                        *g.mutated = Some("Edit Stock Rounding Increment");
-                                    }
-                                }
-                            }
-                        });
-                    },
-                );
+                f.set_tip(
+                    "Round computed stock blank dimensions up to a standard saw-cut increment",
+                )
+                .row("Round Saw Blank", |ui| {
+                    if ui
+                        .checkbox(&mut round_on, "Round up")
+                        .on_hover_text(
+                            "Round computed stock blank dimensions up to the nearest saw-cut step",
+                        )
+                        .changed()
+                    {
+                        *round_increment_mm = round_on.then_some(5.0);
+                        *mutated_label = Some("Toggle Stock Rounding");
+                    }
+                    if let Some(inc_mm) = round_increment_mm
+                        && drag_length_mm(
+                            ui,
+                            ("stk_round_inc", setup_idx),
+                            inc_mm,
+                            display_unit,
+                            0.1,
+                            250.0,
+                            0.5,
+                            INPUT_COL_WIDTH,
+                        )
+                    {
+                        *mutated_label = Some("Edit Stock Rounding Increment");
+                    }
+                });
             }
             StockConfig::FixedBox {
                 width_x,
@@ -268,17 +234,21 @@ fn render_stock_geom_body(
                 height_z,
                 ..
             } => {
-                g.len("Width (WCS X)", "fbox_x", width_x, "Edit Fixed Stock Width");
-                g.len("Depth (WCS Y)", "fbox_y", depth_y, "Edit Fixed Stock Depth");
-                g.len(
-                    "Height (WCS Z)",
-                    "fbox_z",
-                    height_z,
-                    "Edit Fixed Stock Height",
-                );
+                f.set_tip("Total fixed-size stock blank dimension in Setup WCS")
+                    .len("Width (WCS X)", width_x, "Edit Fixed Stock Width");
+                f.set_tip("Total fixed-size stock blank dimension in Setup WCS")
+                    .len("Depth (WCS Y)", depth_y, "Edit Fixed Stock Depth");
+                f.set_tip("Total fixed-size stock blank dimension in Setup WCS")
+                    .len("Height (WCS Z)", height_z, "Edit Fixed Stock Height");
             }
             StockConfig::RelativeCylinder { axis, .. } => {
-                render_cyl_axis_row(g.ui, ("rcyl_axis", setup_idx), axis, g.mutated);
+                f.set_tip("Principal WCS axis of round bar stock").combo(
+                    "Bar Axis",
+                    axis,
+                    &StockAxis::ALL,
+                    StockAxis::label,
+                    "Change Cylinder Stock Axis",
+                );
             }
             StockConfig::FixedCylinder {
                 axis,
@@ -286,10 +256,24 @@ fn render_stock_geom_body(
                 length,
                 ..
             } => {
-                render_cyl_axis_row(g.ui, ("fcyl_axis", setup_idx), axis, g.mutated);
-                g.len("Bar Diameter", "fcyl_d", diameter, "Edit Cylinder Diameter");
-                g.len("Bar Length", "fcyl_l", length, "Edit Cylinder Length");
+                f.set_tip("Principal WCS axis of round bar stock").combo(
+                    "Bar Axis",
+                    axis,
+                    &StockAxis::ALL,
+                    StockAxis::label,
+                    "Change Cylinder Stock Axis",
+                );
+                f.set_tip("Outer diameter of cylindrical bar stock").len(
+                    "Bar Diameter",
+                    diameter,
+                    "Edit Cylinder Diameter",
+                );
+                f.set_tip("Total axial length of cylindrical bar stock")
+                    .len("Bar Length", length, "Edit Cylinder Length");
             }
+        }
+        if let Some(lbl) = f.take_undo_label() {
+            *mutated_label = Some(lbl);
         }
     });
 
@@ -323,7 +307,7 @@ fn render_stock_mode_combo(
 ) {
     let mm = ParamLength::from_mm;
     egui::ComboBox::from_id_salt(("stock_mode_cb", setup_idx))
-        .width(INPUT_COL_WIDTH + 44.0)
+        .width(COMBO_COL_WIDTH)
         .truncate()
         .selected_text(stock.kind_label())
         .show_ui(ui, |ui| {
@@ -393,40 +377,6 @@ fn render_stock_mode_combo(
         .on_hover_text("Choose raw stock blank shape and sizing mode (relative or fixed box/cylinder)");
 }
 
-fn render_cyl_axis_row(
-    ui: &mut egui::Ui,
-    id_salt: impl Hash + Debug,
-    axis: &mut StockAxis,
-    mutated_label: &mut Option<&'static str>,
-) {
-    grid_row(
-        ui,
-        "Bar Axis",
-        Some("Principal WCS axis of round bar stock"),
-        |ui| {
-            egui::ComboBox::from_id_salt(id_salt)
-                .width(INPUT_COL_WIDTH + 44.0)
-                .selected_text(axis.label())
-                .show_ui(ui, |ui| {
-                    for a in StockAxis::ALL {
-                        if ui
-                            .selectable_value(axis, a, a.label())
-                            .on_hover_text(format!(
-                                "Orient cylindrical bar stock along {}",
-                                a.label()
-                            ))
-                            .changed()
-                        {
-                            *mutated_label = Some("Change Cylinder Stock Axis");
-                        }
-                    }
-                })
-                .response
-                .on_hover_text("Select principal WCS axis along which the round bar stock runs");
-        },
-    );
-}
-
 fn render_stock_offsets_body(
     ui: &mut egui::Ui,
     setup: &mut Setup,
@@ -435,12 +385,7 @@ fn render_stock_offsets_body(
 ) {
     let setup_idx = view.setup_idx;
     inspector_grid(ui, ("stock_offsets_grid", setup_idx), |ui| {
-        let mut g = SetupGrid {
-            ui,
-            setup_idx,
-            eval_ctx: view.eval_ctx,
-            mutated: mutated_label,
-        };
+        let mut f = InspectorForm::new(ui, ("stock_offsets_form", setup_idx), view.eval_ctx);
         match &mut setup.stock {
             StockConfig::RelativeBox {
                 side_pos_x,
@@ -452,73 +397,61 @@ fn render_stock_offsets_body(
                 bottom_offset_z,
                 ..
             } => {
-                if grid_row(
-                    g.ui,
+                if f.set_tip("Apply identical side stock on ±X and ±Y").check(
                     "Symmetric XY",
-                    Some("Apply identical side stock on ±X and ±Y"),
-                    |ui| {
-                        ui.checkbox(symmetric_xy, "Mirror ±X / ±Y")
-                            .on_hover_text("Keep +X/-X and +Y/-Y stock side allowances symmetric")
-                            .changed()
-                    },
-                ) {
-                    if *symmetric_xy {
-                        *side_neg_x = side_pos_x.clone();
-                        *side_neg_y = side_pos_y.clone();
-                    }
-                    *g.mutated = Some("Toggle Symmetric Stock Margins");
+                    symmetric_xy,
+                    "Mirror ±X / ±Y",
+                    "Toggle Symmetric Stock Margins",
+                ) && *symmetric_xy
+                {
+                    *side_neg_x = side_pos_x.clone();
+                    *side_neg_y = side_pos_y.clone();
                 }
                 let px_lbl = if *symmetric_xy {
                     "Side X Margin (±X)"
                 } else {
                     "Side +X Margin"
                 };
-                if g.len(px_lbl, "stk_px", side_pos_x, "Edit Stock Side Margin") && *symmetric_xy {
+                if f.set_tip("Extra raw side stock outside model XY bounds")
+                    .len(px_lbl, side_pos_x, "Edit Stock Side Margin")
+                    && *symmetric_xy
+                {
                     *side_neg_x = side_pos_x.clone();
                 }
                 if !*symmetric_xy {
-                    g.len(
-                        "Side -X Margin",
-                        "stk_nx",
-                        side_neg_x,
-                        "Edit Stock -X Margin",
-                    );
+                    f.set_tip("Extra raw side stock outside model XY bounds")
+                        .len("Side -X Margin", side_neg_x, "Edit Stock -X Margin");
                 }
                 let py_lbl = if *symmetric_xy {
                     "Side Y Margin (±Y)"
                 } else {
                     "Side +Y Margin"
                 };
-                if g.len(py_lbl, "stk_py", side_pos_y, "Edit Stock Y Margin") && *symmetric_xy {
+                if f.set_tip("Extra raw side stock outside model XY bounds")
+                    .len(py_lbl, side_pos_y, "Edit Stock Y Margin")
+                    && *symmetric_xy
+                {
                     *side_neg_y = side_pos_y.clone();
                 }
                 if !*symmetric_xy {
-                    g.len(
-                        "Side -Y Margin",
-                        "stk_ny",
-                        side_neg_y,
-                        "Edit Stock -Y Margin",
-                    );
+                    f.set_tip("Extra raw side stock outside model XY bounds")
+                        .len("Side -Y Margin", side_neg_y, "Edit Stock -Y Margin");
                 }
-                g.len(
-                    "Top Allowance (+Z)",
-                    "stk_tz",
-                    top_offset_z,
-                    "Edit Stock Top Offset",
-                );
-                g.len(
-                    "Bottom Holding (-Z)",
-                    "stk_bz",
-                    bottom_offset_z,
-                    "Edit Stock Bottom Offset",
-                );
+                f.set_tip("Facing stock allowance above model top (+Z)")
+                    .len("Top Allowance (+Z)", top_offset_z, "Edit Stock Top Offset");
+                f.set_tip("Vise, chuck, or sacrificial tab stock below model bottom (-Z)")
+                    .len(
+                        "Bottom Holding (-Z)",
+                        bottom_offset_z,
+                        "Edit Stock Bottom Offset",
+                    );
             }
             StockConfig::FixedBox {
                 xy_align, z_align, ..
             } => {
                 if view.is_pure_2d {
-                    let muted = crate::theme::ThemeTokens::from_ui(g.ui).text_muted;
-                    grid_row(g.ui, "Pure-2D Anchor", None, |ui| {
+                    let muted = crate::theme::ThemeTokens::from_ui(f.ui()).text_muted;
+                    f.row("Pure-2D Anchor", |ui| {
                         ui.label(
                             egui::RichText::new(
                                 "Anchored to Setup WCS Origin (sketch (0, 0) = WCS (0, 0); stock stays fixed when editing sketches).",
@@ -534,55 +467,55 @@ fn render_stock_offsets_body(
                     FixedBoxXyAlign::OffsetFromFrontLeft { .. } => "Offset from Front-Left",
                 };
                 let mut xy_changed = false;
-                grid_row(
-                    g.ui,
-                    "XY Alignment",
-                    Some("Control how the model is placed in XY inside the fixed-size box stock"),
-                    |ui| {
-                        egui::ComboBox::from_id_salt(("fbox_xy_align_cb", setup_idx))
-                            .width(INPUT_COL_WIDTH + 44.0)
-                            .truncate()
-                            .selected_text(xy_label)
-                            .show_ui(ui, |ui| {
-                                let is_center = matches!(xy_align, FixedBoxXyAlign::CenterXy);
-                                if ui
-                                    .selectable_label(is_center, "Centered in XY")
-                                    .on_hover_text(
-                                        "Center the model symmetrically along both X and Y inside the fixed stock blank",
-                                    )
-                                    .clicked()
-                                    && !is_center
-                                {
-                                    *xy_align = FixedBoxXyAlign::CenterXy;
-                                    xy_changed = true;
-                                }
-                                let is_fl =
-                                    matches!(xy_align, FixedBoxXyAlign::OffsetFromFrontLeft { .. });
-                                if ui
-                                    .selectable_label(is_fl, "Offset from Front-Left")
-                                    .on_hover_text(
-                                        "Position the model at explicit ΔX / ΔY offsets from the stock front-left (-X, -Y) corner",
-                                    )
-                                    .clicked()
-                                    && !is_fl
-                                {
-                                    *xy_align = FixedBoxXyAlign::OffsetFromFrontLeft {
-                                        dx: mm(5.0),
-                                        dy: mm(5.0),
-                                    };
-                                    xy_changed = true;
-                                }
-                            })
-                            .response
-                            .on_hover_text("Select XY alignment of model inside fixed-size box stock");
-                    },
-                );
+                f.set_tip(
+                    "Control how the model is placed in XY inside the fixed-size box stock",
+                )
+                .row("XY Alignment", |ui| {
+                    egui::ComboBox::from_id_salt(("fbox_xy_align_cb", setup_idx))
+                        .width(COMBO_COL_WIDTH)
+                        .truncate()
+                        .selected_text(xy_label)
+                        .show_ui(ui, |ui| {
+                            let is_center = matches!(xy_align, FixedBoxXyAlign::CenterXy);
+                            if ui
+                                .selectable_label(is_center, "Centered in XY")
+                                .on_hover_text(
+                                    "Center the model symmetrically along both X and Y inside the fixed stock blank",
+                                )
+                                .clicked()
+                                && !is_center
+                            {
+                                *xy_align = FixedBoxXyAlign::CenterXy;
+                                xy_changed = true;
+                            }
+                            let is_fl =
+                                matches!(xy_align, FixedBoxXyAlign::OffsetFromFrontLeft { .. });
+                            if ui
+                                .selectable_label(is_fl, "Offset from Front-Left")
+                                .on_hover_text(
+                                    "Position the model at explicit ΔX / ΔY offsets from the stock front-left (-X, -Y) corner",
+                                )
+                                .clicked()
+                                && !is_fl
+                            {
+                                *xy_align = FixedBoxXyAlign::OffsetFromFrontLeft {
+                                    dx: mm(5.0),
+                                    dy: mm(5.0),
+                                };
+                                xy_changed = true;
+                            }
+                        })
+                        .response
+                        .on_hover_text("Select XY alignment of model inside fixed-size box stock");
+                });
                 if xy_changed {
-                    *g.mutated = Some("Change Fixed Stock XY Alignment");
+                    f.mark_changed("Change Fixed Stock XY Alignment");
                 }
                 if let FixedBoxXyAlign::OffsetFromFrontLeft { dx, dy } = xy_align {
-                    g.len("Front-Left ΔX", "fbox_dx", dx, "Edit Fixed Stock XY Offset");
-                    g.len("Front-Left ΔY", "fbox_dy", dy, "Edit Fixed Stock XY Offset");
+                    f.set_tip("Model XY offset from fixed stock front-left (-X, -Y) corner")
+                        .len("Front-Left ΔX", dx, "Edit Fixed Stock XY Offset");
+                    f.set_tip("Model XY offset from fixed stock front-left (-X, -Y) corner")
+                        .len("Front-Left ΔY", dy, "Edit Fixed Stock XY Offset");
                 }
 
                 let z_label = match z_align {
@@ -591,84 +524,80 @@ fn render_stock_offsets_body(
                     FixedBoxZAlign::CenterZ => "Centered in Z",
                 };
                 let mut z_changed = false;
-                grid_row(
-                    g.ui,
-                    "Z Alignment",
-                    Some(
-                        "Control how the model is placed vertically in Z inside the fixed-size box stock (use Centered in Z for rectangular rotary bar stock)",
-                    ),
-                    |ui| {
-                        egui::ComboBox::from_id_salt(("fbox_z_align_cb", setup_idx))
-                            .width(INPUT_COL_WIDTH + 44.0)
-                            .truncate()
-                            .selected_text(z_label)
-                            .show_ui(ui, |ui| {
-                                let is_top =
-                                    matches!(z_align, FixedBoxZAlign::OffsetFromTop { .. });
-                                if ui
-                                    .selectable_label(is_top, "Offset from Top (+Z)")
-                                    .on_hover_text(
-                                        "Place stock top above model top by the specified Top Allowance",
-                                    )
-                                    .clicked()
-                                    && !is_top
-                                {
-                                    *z_align = FixedBoxZAlign::OffsetFromTop {
-                                        top_allowance: mm(1.0),
-                                    };
-                                    z_changed = true;
-                                }
-                                let is_bot =
-                                    matches!(z_align, FixedBoxZAlign::OffsetFromBottom { .. });
-                                if ui
-                                    .selectable_label(is_bot, "Offset from Bottom (-Z)")
-                                    .on_hover_text(
-                                        "Place stock bottom below model bottom by the specified Bottom Allowance",
-                                    )
-                                    .clicked()
-                                    && !is_bot
-                                {
-                                    *z_align = FixedBoxZAlign::OffsetFromBottom {
-                                        bottom_allowance: mm(1.0),
-                                    };
-                                    z_changed = true;
-                                }
-                                let is_center = matches!(z_align, FixedBoxZAlign::CenterZ);
-                                if ui
-                                    .selectable_label(is_center, "Centered in Z")
-                                    .on_hover_text(
-                                        "Center the model symmetrically along Z inside the fixed box stock (recommended for 4th-axis rectangular bar stock)",
-                                    )
-                                    .clicked()
-                                    && !is_center
-                                {
-                                    *z_align = FixedBoxZAlign::CenterZ;
-                                    z_changed = true;
-                                }
-                            })
-                            .response
-                            .on_hover_text("Select Z alignment of model inside fixed-size box stock");
-                    },
-                );
+                f.set_tip(
+                    "Control how the model is placed vertically in Z inside the fixed-size box stock (use Centered in Z for rectangular rotary bar stock)",
+                )
+                .row("Z Alignment", |ui| {
+                    egui::ComboBox::from_id_salt(("fbox_z_align_cb", setup_idx))
+                        .width(COMBO_COL_WIDTH)
+                        .truncate()
+                        .selected_text(z_label)
+                        .show_ui(ui, |ui| {
+                            let is_top =
+                                matches!(z_align, FixedBoxZAlign::OffsetFromTop { .. });
+                            if ui
+                                .selectable_label(is_top, "Offset from Top (+Z)")
+                                .on_hover_text(
+                                    "Place stock top above model top by the specified Top Allowance",
+                                )
+                                .clicked()
+                                && !is_top
+                            {
+                                *z_align = FixedBoxZAlign::OffsetFromTop {
+                                    top_allowance: mm(1.0),
+                                };
+                                z_changed = true;
+                            }
+                            let is_bot =
+                                matches!(z_align, FixedBoxZAlign::OffsetFromBottom { .. });
+                            if ui
+                                .selectable_label(is_bot, "Offset from Bottom (-Z)")
+                                .on_hover_text(
+                                    "Place stock bottom below model bottom by the specified Bottom Allowance",
+                                )
+                                .clicked()
+                                && !is_bot
+                            {
+                                *z_align = FixedBoxZAlign::OffsetFromBottom {
+                                    bottom_allowance: mm(1.0),
+                                };
+                                z_changed = true;
+                            }
+                            let is_center = matches!(z_align, FixedBoxZAlign::CenterZ);
+                            if ui
+                                .selectable_label(is_center, "Centered in Z")
+                                .on_hover_text(
+                                    "Center the model symmetrically along Z inside the fixed box stock (recommended for 4th-axis rectangular bar stock)",
+                                )
+                                .clicked()
+                                && !is_center
+                            {
+                                *z_align = FixedBoxZAlign::CenterZ;
+                                z_changed = true;
+                            }
+                        })
+                        .response
+                        .on_hover_text("Select Z alignment of model inside fixed-size box stock");
+                });
                 if z_changed {
-                    *g.mutated = Some("Change Fixed Stock Z Alignment");
+                    f.mark_changed("Change Fixed Stock Z Alignment");
                 }
                 match z_align {
                     FixedBoxZAlign::OffsetFromTop { top_allowance } => {
-                        g.len(
-                            "Top Allowance (+Z)",
-                            "fbox_ta",
-                            top_allowance,
-                            "Edit Fixed Stock Top Allowance",
-                        );
+                        f.set_tip("Distance from fixed stock top down to model top")
+                            .len(
+                                "Top Allowance (+Z)",
+                                top_allowance,
+                                "Edit Fixed Stock Top Allowance",
+                            );
                     }
                     FixedBoxZAlign::OffsetFromBottom { bottom_allowance } => {
-                        g.len(
-                            "Bottom Allowance (-Z)",
-                            "fbox_ba",
-                            bottom_allowance,
-                            "Edit Fixed Stock Bottom Allowance",
-                        );
+                        f.set_tip("Distance from fixed stock bottom up to model bottom")
+                            .len(
+                                "Bottom Allowance (-Z)",
+                                bottom_allowance,
+                                "Edit Fixed Stock Bottom Allowance",
+                            );
                     }
                     FixedBoxZAlign::CenterZ => {}
                 }
@@ -679,35 +608,34 @@ fn render_stock_offsets_body(
                 bottom_offset,
                 ..
             } => {
-                g.len(
-                    "Radial Margin",
-                    "rcyl_r",
-                    radial_offset,
-                    "Edit Cylinder Radial Offset",
-                );
-                g.len(
-                    "Top Margin (+Z)",
-                    "rcyl_t",
-                    top_offset,
-                    "Edit Cylinder Top Offset",
-                );
-                g.len(
-                    "Bottom Chuck (-Z)",
-                    "rcyl_b",
-                    bottom_offset,
-                    "Edit Cylinder Bottom Offset",
-                );
+                f.set_tip("Extra radial stock outside part bounding radius")
+                    .len(
+                        "Radial Margin",
+                        radial_offset,
+                        "Edit Cylinder Radial Offset",
+                    );
+                f.set_tip("Facing stock allowance above model top (+Z)")
+                    .len("Top Margin (+Z)", top_offset, "Edit Cylinder Top Offset");
+                f.set_tip("Vise, chuck, or sacrificial tab stock below model bottom (-Z)")
+                    .len(
+                        "Bottom Chuck (-Z)",
+                        bottom_offset,
+                        "Edit Cylinder Bottom Offset",
+                    );
             }
             StockConfig::FixedCylinder {
                 axial_top_offset, ..
             } => {
-                g.len(
-                    "Top Facing Offset",
-                    "fcyl_to",
-                    axial_top_offset,
-                    "Edit Cylinder Top Offset",
-                );
+                f.set_tip("Facing stock allowance above model top (+Z)")
+                    .len(
+                        "Top Facing Offset",
+                        axial_top_offset,
+                        "Edit Cylinder Top Offset",
+                    );
             }
+        }
+        if let Some(lbl) = f.take_undo_label() {
+            *mutated_label = Some(lbl);
         }
     });
 }

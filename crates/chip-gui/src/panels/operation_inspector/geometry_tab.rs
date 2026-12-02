@@ -13,10 +13,9 @@ use super::avoid_card::{
 };
 use crate::{
     panels::{GeometryPickTarget, ViewportPickMode},
-    theme::ThemeTokens,
     widgets::{
-        BannerKind, IconKind, grid_row, inline_banner, inspector_grid, section_card,
-        small_icon_button, static_card,
+        BadgeTone, BannerKind, grid_row, inline_banner, inspector_grid, removable_list_row,
+        section_card, static_card, toggle_chip,
     },
 };
 
@@ -223,15 +222,18 @@ pub fn show_geometry_tab(ui: &mut egui::Ui, ctx: GeometryTabCtx<'_>) {
         "Interactive 3D Pick Mode",
         pick_default_open,
         |ui| {
-            let tok = ThemeTokens::from_ui(ui);
             let is_avoid_target = *pick_target == GeometryPickTarget::AvoidKeepOut
                 || editing_shared_avoid_id.is_some();
             ui.horizontal_wrapped(|ui| {
                 ui.strong("Pick Target:");
-                if ui
-                    .selectable_label(!is_avoid_target, "Cutting Area")
-                    .on_hover_text("Route 3D viewport picks into this operation's cutting geometry")
-                    .clicked()
+                if toggle_chip(
+                    ui,
+                    !is_avoid_target,
+                    "Cutting Area",
+                    BadgeTone::Accent,
+                    Some("Route 3D viewport picks into this operation's cutting geometry"),
+                )
+                .clicked()
                 {
                     *pick_target = GeometryPickTarget::CuttingArea;
                     *editing_shared_avoid_id = None;
@@ -243,19 +245,16 @@ pub fn show_geometry_tab(ui: &mut egui::Ui, ctx: GeometryTabCtx<'_>) {
                 } else {
                     "Avoid / Keep-Out".to_string()
                 };
-                if ui
-                    .selectable_label(
-                        is_avoid_target,
-                        egui::RichText::new(avoid_lbl).color(if is_avoid_target {
-                            tok.error_fg
-                        } else {
-                            tok.text_primary
-                        }),
-                    )
-                    .on_hover_text(
+                if toggle_chip(
+                    ui,
+                    is_avoid_target,
+                    &avoid_lbl,
+                    BadgeTone::Error,
+                    Some(
                         "Route 3D viewport picks into Avoid / Keep-Out regions (excludes faces, loops, holes, or sketches from toolpath)",
-                    )
-                    .clicked()
+                    ),
+                )
+                .clicked()
                 {
                     *pick_target = GeometryPickTarget::AvoidKeepOut;
                     if *pick_mode == ViewportPickMode::InspectEntity {
@@ -464,20 +463,26 @@ pub fn show_geometry_tab(ui: &mut egui::Ui, ctx: GeometryTabCtx<'_>) {
                                                         } if sketch_id == &sk.id && entity_id == &ent.id
                                                     )
                                                 });
-                                                let chip_label = if already_pos.is_some() {
-                                                    format!("✓ {short_name}")
+                                                let active = already_pos.is_some();
+                                                let chip_label = if active {
+                                                    short_name.clone()
                                                 } else {
                                                     format!("+ {short_name}")
                                                 };
-                                                if ui
-                                                    .small_button(chip_label)
-                                                    .on_hover_text(format!(
-                                                        "Toggle {} '{}' in sketch '{}'",
-                                                        ent.entity.kind_label(),
-                                                        short_name,
-                                                        sk.name
-                                                    ))
-                                                    .clicked()
+                                                let tip = format!(
+                                                    "Toggle {} '{}' in sketch '{}'",
+                                                    ent.entity.kind_label(),
+                                                    short_name,
+                                                    sk.name
+                                                );
+                                                if toggle_chip(
+                                                    ui,
+                                                    active,
+                                                    &chip_label,
+                                                    BadgeTone::Accent,
+                                                    Some(&tip),
+                                                )
+                                                .clicked()
                                                 {
                                                     if let Some(pos) = already_pos {
                                                         op.selections.remove(pos);
@@ -515,18 +520,24 @@ pub fn show_geometry_tab(ui: &mut egui::Ui, ctx: GeometryTabCtx<'_>) {
                                                         } if sketch_id == &sk.id && region_id == &reg.id
                                                     )
                                                 });
-                                                let chip_label = if already_pos.is_some() {
-                                                    format!("✓ Region {}", r_idx + 1)
+                                                let active = already_pos.is_some();
+                                                let chip_label = if active {
+                                                    format!("Region {}", r_idx + 1)
                                                 } else {
                                                     format!("+ Region {}", r_idx + 1)
                                                 };
-                                                if ui
-                                                    .small_button(chip_label)
-                                                    .on_hover_text(format!(
-                                                        "Toggle closed region '{}' in sketch '{}'",
-                                                        reg.id, sk.name
-                                                    ))
-                                                    .clicked()
+                                                let tip = format!(
+                                                    "Toggle closed region '{}' in sketch '{}'",
+                                                    reg.id, sk.name
+                                                );
+                                                if toggle_chip(
+                                                    ui,
+                                                    active,
+                                                    &chip_label,
+                                                    BadgeTone::Accent,
+                                                    Some(&tip),
+                                                )
+                                                .clicked()
                                                 {
                                                     if let Some(pos) = already_pos {
                                                         op.selections.remove(pos);
@@ -675,65 +686,41 @@ fn show_selected_entity_list(
 ) {
     let mut remove_idx: Option<usize> = None;
     for (idx, item) in op.selections.iter_mut().enumerate() {
-        ui.horizontal(|ui| {
-            let has_chain_btns = matches!(
-                item,
-                GeometrySelectionItem::ClosedLoop { .. }
-                    | GeometrySelectionItem::OpenChain { .. }
-                    | GeometrySelectionItem::SketchEntity { .. }
-                    | GeometrySelectionItem::SketchLayerAll { .. }
-            );
-            let reserve_w = if has_chain_btns { 116.0 } else { 28.0 };
-            let lbl_w = (ui.available_width() - reserve_w).max(56.0);
-            ui.add_sized(
-                [lbl_w, 18.0],
-                egui::Label::new(format!("• {}", item.short_label())).truncate(),
-            )
-            .on_hover_text(item.short_label());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if small_icon_button(
-                    ui,
-                    IconKind::Trash,
-                    "Remove this geometry item from the operation",
-                )
-                .clicked()
+        let lbl = item.short_label();
+        if removable_list_row(ui, &lbl, Some(&lbl), |ui| match item {
+            GeometrySelectionItem::ClosedLoop {
+                reverse, side_flip, ..
+            }
+            | GeometrySelectionItem::OpenChain {
+                reverse, side_flip, ..
+            }
+            | GeometrySelectionItem::SketchEntity {
+                reverse, side_flip, ..
+            }
+            | GeometrySelectionItem::SketchLayerAll {
+                reverse, side_flip, ..
+            } => {
+                if ui
+                    .small_button("Flip Side")
+                    .on_hover_text("Flip cutter compensation side (Left <-> Right)")
+                    .clicked()
                 {
-                    remove_idx = Some(idx);
+                    *side_flip = !*side_flip;
+                    *mutated_label = Some("Flip Chain Offset Side");
                 }
-                match item {
-                    GeometrySelectionItem::ClosedLoop {
-                        reverse, side_flip, ..
-                    }
-                    | GeometrySelectionItem::OpenChain {
-                        reverse, side_flip, ..
-                    }
-                    | GeometrySelectionItem::SketchEntity {
-                        reverse, side_flip, ..
-                    }
-                    | GeometrySelectionItem::SketchLayerAll {
-                        reverse, side_flip, ..
-                    } => {
-                        if ui
-                            .small_button("Flip Side")
-                            .on_hover_text("Flip cutter compensation side (Left <-> Right)")
-                            .clicked()
-                        {
-                            *side_flip = !*side_flip;
-                            *mutated_label = Some("Flip Chain Offset Side");
-                        }
-                        if ui
-                            .small_button("Rev")
-                            .on_hover_text("Reverse chain travel direction")
-                            .clicked()
-                        {
-                            *reverse = !*reverse;
-                            *mutated_label = Some("Reverse Chain Direction");
-                        }
-                    }
-                    _ => {}
+                if ui
+                    .small_button("Rev")
+                    .on_hover_text("Reverse chain travel direction")
+                    .clicked()
+                {
+                    *reverse = !*reverse;
+                    *mutated_label = Some("Reverse Chain Direction");
                 }
-            });
-        });
+            }
+            _ => {}
+        }) {
+            remove_idx = Some(idx);
+        }
     }
     if let Some(ri) = remove_idx {
         op.selections.remove(ri);

@@ -10,13 +10,8 @@ use chip_tools::Tool;
 
 use crate::{
     theme::ThemeTokens,
-    widgets::{
-        BannerKind, INPUT_COL_WIDTH, edit_param_length, grid_row, inline_banner, inspector_grid,
-        section_card,
-    },
+    widgets::{BannerKind, InspectorForm, inline_banner, inspector_grid, section_card},
 };
-
-const COMBO_COL_WIDTH: f32 = INPUT_COL_WIDTH + 54.0;
 
 const CONTAINMENT_ORDER: [ToolContainmentMode; 3] = [
     ToolContainmentMode::ToolInsideBoundary,
@@ -82,185 +77,88 @@ pub(super) fn show_machining_boundary_card(
         true,
         |ui| {
             inspector_grid(ui, ("geom_cutting_area_grid", setup_idx, op_idx), |ui| {
-                grid_row(
-                    ui,
+                let mut f =
+                    InspectorForm::new(ui, ("geom_cutting_area_form", setup_idx, op_idx), eval_ctx);
+                f.set_tip(
+                    "2D XY region constraining this operation (Stock Bounds, Model Bounds rectangle, projected Model Silhouette, or Selected 2D Contours)",
+                )
+                .combo(
                     "Boundary Source",
-                    Some(
-                        "2D XY region constraining this operation (Stock Bounds, Model Bounds rectangle, projected Model Silhouette, or Selected 2D Contours)",
-                    ),
-                    |ui| {
-                        let prev = boundary.boundary_mode;
-                        egui::ComboBox::from_id_salt(("geom_bmode", setup_idx, op_idx))
-                            .width(COMBO_COL_WIDTH)
-                            .truncate()
-                            .selected_text(boundary_source_ui_label(boundary.boundary_mode))
-                            .show_ui(ui, |ui| {
-                                for m in MachiningBoundaryMode::ALL {
-                                    ui.selectable_value(
-                                        &mut boundary.boundary_mode,
-                                        m,
-                                        boundary_source_ui_label(m),
-                                    )
-                                    .on_hover_text(format!(
-                                        "Constrain XY cutting area using {}",
-                                        boundary_source_ui_label(m)
-                                    ));
-                                }
-                            })
-                            .response
-                            .on_hover_text("Select 2D XY machining boundary source");
-                        if boundary.boundary_mode != prev {
-                            *mutated_label = Some("Change Machining Boundary Source");
-                        }
-                    },
+                    &mut boundary.boundary_mode,
+                    &MachiningBoundaryMode::ALL,
+                    boundary_source_ui_label,
+                    "Change Machining Boundary Source",
                 );
 
                 if boundary.boundary_mode == MachiningBoundaryMode::ModelBoundingBox {
-                    grid_row(
-                        ui,
+                    f.set_tip(
+                        "Signed offset on the -X side of Model Bounds (+ expands outward toward -X, - insets inward toward +X)",
+                    )
+                    .len(
                         "-X Offset",
-                        Some(
-                            "Signed offset on the -X side of Model Bounds (+ expands outward toward -X, - insets inward toward +X)",
-                        ),
-                        |ui| {
-                            if edit_param_length(
-                                ui,
-                                ("geom_mb_xneg", setup_idx, op_idx),
-                                &mut boundary.model_bounds_offset_x_neg,
-                                eval_ctx,
-                                INPUT_COL_WIDTH,
-                            ) {
-                                *mutated_label = Some("Edit Model Bounds -X Offset");
-                            }
-                        },
+                        &mut boundary.model_bounds_offset_x_neg,
+                        "Edit Model Bounds -X Offset",
                     );
-                    grid_row(
-                        ui,
+                    f.set_tip(
+                        "Signed offset on the +X side of Model Bounds (+ expands outward toward +X, - insets inward toward -X)",
+                    )
+                    .len(
                         "+X Offset",
-                        Some(
-                            "Signed offset on the +X side of Model Bounds (+ expands outward toward +X, - insets inward toward -X)",
-                        ),
-                        |ui| {
-                            if edit_param_length(
-                                ui,
-                                ("geom_mb_xpos", setup_idx, op_idx),
-                                &mut boundary.model_bounds_offset_x_pos,
-                                eval_ctx,
-                                INPUT_COL_WIDTH,
-                            ) {
-                                *mutated_label = Some("Edit Model Bounds +X Offset");
-                            }
-                        },
+                        &mut boundary.model_bounds_offset_x_pos,
+                        "Edit Model Bounds +X Offset",
                     );
-                    grid_row(
-                        ui,
+                    f.set_tip(
+                        "Signed offset on the -Y side of Model Bounds (+ expands outward toward -Y, - insets inward toward +Y)",
+                    )
+                    .len(
                         "-Y Offset",
-                        Some(
-                            "Signed offset on the -Y side of Model Bounds (+ expands outward toward -Y, - insets inward toward +Y)",
-                        ),
-                        |ui| {
-                            if edit_param_length(
-                                ui,
-                                ("geom_mb_yneg", setup_idx, op_idx),
-                                &mut boundary.model_bounds_offset_y_neg,
-                                eval_ctx,
-                                INPUT_COL_WIDTH,
-                            ) {
-                                *mutated_label = Some("Edit Model Bounds -Y Offset");
-                            }
-                        },
+                        &mut boundary.model_bounds_offset_y_neg,
+                        "Edit Model Bounds -Y Offset",
                     );
-                    grid_row(
-                        ui,
+                    f.set_tip(
+                        "Signed offset on the +Y side of Model Bounds (+ expands outward toward +Y, - insets inward toward -Y)",
+                    )
+                    .len(
                         "+Y Offset",
-                        Some(
-                            "Signed offset on the +Y side of Model Bounds (+ expands outward toward +Y, - insets inward toward -Y)",
-                        ),
-                        |ui| {
-                            if edit_param_length(
-                                ui,
-                                ("geom_mb_ypos", setup_idx, op_idx),
-                                &mut boundary.model_bounds_offset_y_pos,
-                                eval_ctx,
-                                INPUT_COL_WIDTH,
-                            ) {
-                                *mutated_label = Some("Edit Model Bounds +Y Offset");
-                            }
-                        },
+                        &mut boundary.model_bounds_offset_y_pos,
+                        "Edit Model Bounds +Y Offset",
                     );
                 }
 
                 if boundary.boundary_mode == MachiningBoundaryMode::ModelSilhouette {
-                    grid_row(
-                        ui,
+                    f.set_tip(
+                        "Fill interior through-holes in the projected Model Silhouette so 3D passes machine through voids instead of leaving uncut stock pillars",
+                    )
+                    .check(
                         "Interior Holes",
-                        Some(
-                            "Fill interior through-holes in the projected Model Silhouette so 3D passes machine through voids instead of leaving uncut stock pillars",
-                        ),
-                        |ui| {
-                            if ui
-                                .checkbox(&mut boundary.silhouette_fill_holes, "Fill through-holes")
-                                .on_hover_text(
-                                    "Checked: machine across interior through-holes inside the outer silhouette. Unchecked: keep interior through-hole voids outside the cutting boundary.",
-                                )
-                                .changed()
-                            {
-                                *mutated_label = Some("Toggle Silhouette Fill Through-Holes");
-                            }
-                        },
+                        &mut boundary.silhouette_fill_holes,
+                        "Fill through-holes",
+                        "Toggle Silhouette Fill Through-Holes",
                     );
                 }
 
-                grid_row(
-                    ui,
+                f.set_tip(
+                    "Controls whether tool edge stays inside, center rides on, or edge extends outside the nominal boundary",
+                )
+                .combo(
                     "Tool Containment",
-                    Some(
-                        "Controls whether tool edge stays inside, center rides on, or edge extends outside the nominal boundary",
-                    ),
-                    |ui| {
-                        let prev = boundary.tool_containment;
-                        egui::ComboBox::from_id_salt(("geom_tcont", setup_idx, op_idx))
-                            .width(COMBO_COL_WIDTH)
-                            .truncate()
-                            .selected_text(boundary.tool_containment.label())
-                            .show_ui(ui, |ui| {
-                                for c in CONTAINMENT_ORDER {
-                                    ui.selectable_value(
-                                        &mut boundary.tool_containment,
-                                        c,
-                                        c.label(),
-                                    )
-                                    .on_hover_text(format!("Position cutter {}", c.label()));
-                                }
-                            })
-                            .response
-                            .on_hover_text(
-                                "Control cutter position relative to the machining boundary",
-                            );
-                        if boundary.tool_containment != prev {
-                            *mutated_label = Some("Change Tool Containment Mode");
-                        }
-                    },
+                    &mut boundary.tool_containment,
+                    &CONTAINMENT_ORDER,
+                    ToolContainmentMode::label,
+                    "Change Tool Containment Mode",
                 );
 
-                grid_row(
-                    ui,
+                f.set_tip(
+                    "Signed XY offset applied to the machining boundary (+ expands outward, - insets inward)",
+                )
+                .len(
                     "Boundary Offset",
-                    Some(
-                        "Signed XY offset applied to the machining boundary (+ expands outward, - insets inward)",
-                    ),
-                    |ui| {
-                        if edit_param_length(
-                            ui,
-                            ("geom_boff", setup_idx, op_idx),
-                            &mut boundary.boundary_offset,
-                            eval_ctx,
-                            INPUT_COL_WIDTH,
-                        ) {
-                            *mutated_label = Some("Edit Boundary Offset");
-                        }
-                    },
+                    &mut boundary.boundary_offset,
+                    "Edit Boundary Offset",
                 );
+                if let Some(lbl) = f.take_undo_label() {
+                    *mutated_label = Some(lbl);
+                }
             });
 
             // Live resolved shift / XY span readout
@@ -369,208 +267,97 @@ pub(super) fn show_rotary_cutting_area_card(
         |ui| {
             if let Some(rb) = op.rotary_axial_boundary_mut() {
                 inspector_grid(ui, ("geom_rotary_area_grid", setup_idx, op_idx), |ui| {
-                    grid_row(
+                    let mut f = InspectorForm::new(
                         ui,
+                        ("geom_rotary_area_form", setup_idx, op_idx),
+                        eval_ctx,
+                    );
+                    f.set_tip(
+                        "Source determining the nominal -U..+U axial span along the rotary centerline",
+                    )
+                    .combo(
                         "Axial Source",
-                        Some(
-                            "Source determining the nominal -U..+U axial span along the rotary centerline",
-                        ),
-                        |ui| {
-                            let prev = rb.axial_boundary_mode;
-                            egui::ComboBox::from_id_salt(("geom_rot_bmode", setup_idx, op_idx))
-                                .width(COMBO_COL_WIDTH)
-                                .truncate()
-                                .selected_text(rotary_source_ui_label(rb.axial_boundary_mode))
-                                .show_ui(ui, |ui| {
-                                    for m in RotaryAxialBoundaryMode::ALL {
-                                        ui.selectable_value(
-                                            &mut rb.axial_boundary_mode,
-                                            m,
-                                            rotary_source_ui_label(m),
-                                        )
-                                        .on_hover_text(
-                                            format!(
-                                                "Bound rotary cut along -U/+U using {}",
-                                                rotary_source_ui_label(m)
-                                            ),
-                                        );
-                                    }
-                                })
-                                .response
-                                .on_hover_text(
-                                    "Select how -U..+U axial cutting limits are derived",
-                                );
-                            if rb.axial_boundary_mode != prev {
-                                *mutated_label = Some("Change Rotary Axial Boundary Source");
-                                changed_any = true;
-                            }
-                        },
+                        &mut rb.axial_boundary_mode,
+                        &RotaryAxialBoundaryMode::ALL,
+                        rotary_source_ui_label,
+                        "Change Rotary Axial Boundary Source",
                     );
 
-                    grid_row(
-                        ui,
+                    f.set_tip(
+                        "Tool Inside keeps full cutter diameter inside -U/+U; Tool Center rides on -U/+U; Tool Outside extends by tool radius for shoulder relief (chuck-safe)",
+                    )
+                    .combo(
                         "Axial Containment",
-                        Some(
-                            "Tool Inside keeps full cutter diameter inside -U/+U; Tool Center rides on -U/+U; Tool Outside extends by tool radius for shoulder relief (chuck-safe)",
-                        ),
-                        |ui| {
-                            let prev = rb.axial_containment;
-                            egui::ComboBox::from_id_salt(("geom_rot_tcont", setup_idx, op_idx))
-                                .width(COMBO_COL_WIDTH)
-                                .truncate()
-                                .selected_text(rotary_containment_ui_label(rb.axial_containment))
-                                .show_ui(ui, |ui| {
-                                    for c in CONTAINMENT_ORDER {
-                                        ui.selectable_value(
-                                            &mut rb.axial_containment,
-                                            c,
-                                            rotary_containment_ui_label(c),
-                                        )
-                                        .on_hover_text(c.label());
-                                    }
-                                })
-                                .response
-                                .on_hover_text(
-                                    "Position tool perimeter relative to -U / +U axial limits",
-                                );
-                            if rb.axial_containment != prev {
-                                *mutated_label = Some("Change Rotary Axial Containment");
-                                changed_any = true;
-                            }
-                        },
+                        &mut rb.axial_containment,
+                        &CONTAINMENT_ORDER,
+                        rotary_containment_ui_label,
+                        "Change Rotary Axial Containment",
                     );
 
                     if rb.axial_boundary_mode == RotaryAxialBoundaryMode::ExplicitRange {
-                        grid_row(
-                            ui,
-                            "Start U (-U)",
-                            Some("Explicit starting coordinate along the rotary axis (-U end)"),
-                            |ui| {
-                                if edit_param_length(
-                                    ui,
-                                    ("geom_rot_u_start", setup_idx, op_idx),
-                                    &mut rb.explicit_u_start,
-                                    eval_ctx,
-                                    INPUT_COL_WIDTH,
-                                ) {
-                                    *mutated_label = Some("Edit Rotary Explicit Start U");
-                                    changed_any = true;
-                                }
-                            },
-                        );
-                        grid_row(
-                            ui,
-                            "End U (+U)",
-                            Some("Explicit ending coordinate along the rotary axis (+U end)"),
-                            |ui| {
-                                if edit_param_length(
-                                    ui,
-                                    ("geom_rot_u_end", setup_idx, op_idx),
-                                    &mut rb.explicit_u_end,
-                                    eval_ctx,
-                                    INPUT_COL_WIDTH,
-                                ) {
-                                    *mutated_label = Some("Edit Rotary Explicit End U");
-                                    changed_any = true;
-                                }
-                            },
-                        );
+                        f.set_tip("Explicit starting coordinate along the rotary axis (-U end)")
+                            .len(
+                                "Start U (-U)",
+                                &mut rb.explicit_u_start,
+                                "Edit Rotary Explicit Start U",
+                            );
+                        f.set_tip("Explicit ending coordinate along the rotary axis (+U end)")
+                            .len(
+                                "End U (+U)",
+                                &mut rb.explicit_u_end,
+                                "Edit Rotary Explicit End U",
+                            );
                     }
 
-                    grid_row(
-                        ui,
+                    f.set_tip(
+                        "Signed axial margin at the -U end: positive (> 0) trims inward, negative (< 0) extends outward for shoulder relief while strictly respecting the rotary chuck keep-out guard",
+                    )
+                    .len(
                         "Start Margin (-U)",
-                        Some(
-                            "Signed axial margin at the -U end: positive (> 0) trims inward, negative (< 0) extends outward for shoulder relief while strictly respecting the rotary chuck keep-out guard",
-                        ),
-                        |ui| {
-                            if edit_param_length(
-                                ui,
-                                ("geom_rot_m_start", setup_idx, op_idx),
-                                &mut rb.axial_margin_start,
-                                eval_ctx,
-                                INPUT_COL_WIDTH,
-                            ) {
-                                *mutated_label = Some("Edit Rotary Start Margin (-U)");
-                                changed_any = true;
-                            }
-                        },
+                        &mut rb.axial_margin_start,
+                        "Edit Rotary Start Margin (-U)",
                     );
 
-                    grid_row(
-                        ui,
+                    f.set_tip(
+                        "Signed axial margin at the +U end: positive (> 0) trims inward, negative (< 0) extends outward for shoulder relief while strictly respecting the rotary chuck keep-out guard",
+                    )
+                    .len(
                         "End Margin (+U)",
-                        Some(
-                            "Signed axial margin at the +U end: positive (> 0) trims inward, negative (< 0) extends outward for shoulder relief while strictly respecting the rotary chuck keep-out guard",
-                        ),
-                        |ui| {
-                            if edit_param_length(
-                                ui,
-                                ("geom_rot_m_end", setup_idx, op_idx),
-                                &mut rb.axial_margin_end,
-                                eval_ctx,
-                                INPUT_COL_WIDTH,
-                            ) {
-                                *mutated_label = Some("Edit Rotary End Margin (+U)");
-                                changed_any = true;
-                            }
-                        },
+                        &mut rb.axial_margin_end,
+                        "Edit Rotary End Margin (+U)",
                     );
 
-                    grid_row(
-                        ui,
+                    if f.set_tip(
+                        "Starting angular boundary around the 4th rotary axis (0° to 360° = full circumference)",
+                    )
+                    .angle_deg(
                         "Start Angle (°)",
-                        Some(
-                            "Starting angular boundary around the 4th rotary axis (0° to 360° = full circumference)",
-                        ),
-                        |ui| {
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut rb.start_angle_deg)
-                                        .speed(2.0)
-                                        .range(-360.0..=360.0)
-                                        .suffix("°"),
-                                )
-                                .on_hover_text("Start angle around the 4th rotary axis")
-                                .changed()
-                            {
-                                if rb.end_angle_deg <= rb.start_angle_deg + 1.0 {
-                                    rb.end_angle_deg = rb.start_angle_deg + 1.0;
-                                }
-                                *mutated_label = Some("Edit Rotary Start Angle");
-                                changed_any = true;
-                            }
-                        },
-                    );
+                        &mut rb.start_angle_deg,
+                        -360.0,
+                        360.0,
+                        2.0,
+                        "Edit Rotary Start Angle",
+                    ) && rb.end_angle_deg <= rb.start_angle_deg + 1.0
+                    {
+                        rb.end_angle_deg = rb.start_angle_deg + 1.0;
+                    }
 
-                    grid_row(
-                        ui,
+                    let min_end = rb.start_angle_deg + 1.0;
+                    f.set_tip(
+                        "Ending angular boundary around the 4th rotary axis (0° to 360° = full circumference)",
+                    )
+                    .angle_deg(
                         "End Angle (°)",
-                        Some(
-                            "Ending angular boundary around the 4th rotary axis (0° to 360° = full circumference)",
-                        ),
-                        |ui| {
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut rb.end_angle_deg)
-                                        .speed(2.0)
-                                        .range((rb.start_angle_deg + 1.0)..=720.0)
-                                        .suffix("°"),
-                                )
-                                .on_hover_text("End angle around the 4th rotary axis")
-                                .changed()
-                            {
-                                *mutated_label = Some("Edit Rotary End Angle");
-                                changed_any = true;
-                            }
-                        },
+                        &mut rb.end_angle_deg,
+                        min_end,
+                        720.0,
+                        2.0,
+                        "Edit Rotary End Angle",
                     );
 
-                    grid_row(
-                        ui,
-                        "Angular Presets",
-                        Some("Quick angular sector presets around the 4th rotary axis"),
-                        |ui| {
+                    if f.set_tip("Quick angular sector presets around the 4th rotary axis")
+                        .row("Angular Presets", |ui| {
+                            let mut picked = false;
                             for (lbl, s_deg, e_deg) in [
                                 ("Full 360°", 0.0_f64, 360.0_f64),
                                 ("0–180°", 0.0_f64, 180.0_f64),
@@ -587,12 +374,19 @@ pub(super) fn show_rotary_cutting_area_card(
                                 {
                                     rb.start_angle_deg = s_deg;
                                     rb.end_angle_deg = e_deg;
-                                    *mutated_label = Some("Apply Rotary Angular Preset");
-                                    changed_any = true;
+                                    picked = true;
                                 }
                             }
-                        },
-                    );
+                            picked
+                        })
+                    {
+                        f.mark_changed("Apply Rotary Angular Preset");
+                    }
+
+                    if let Some(lbl) = f.take_undo_label() {
+                        *mutated_label = Some(lbl);
+                        changed_any = true;
+                    }
                 });
                 mode_after = rb.axial_boundary_mode;
             }
@@ -698,58 +492,33 @@ pub(super) fn show_pocket_cutting_area_card(
         true,
         |ui| {
             inspector_grid(ui, ("geom_pocket_area_grid", setup_idx, op_idx), |ui| {
-                grid_row(
-                    ui,
+                let eval_ctx = EvalContext::new(DisplayUnit::Millimeter);
+                let mut f =
+                    InspectorForm::new(ui, ("geom_pocket_area_form", setup_idx, op_idx), &eval_ctx);
+                f.set_tip(
+                    "Clear inside selected pockets, or treat selected contours/faces as raised bosses and clear outside them to Setup Stock XY bounds",
+                )
+                .combo(
                     "Pocket Area Mode",
-                    Some(
-                        "Clear inside selected pockets, or treat selected contours/faces as raised bosses and clear outside them to Setup Stock XY bounds",
-                    ),
-                    |ui| {
-                        let prev = p.boundary_mode;
-                        egui::ComboBox::from_id_salt(("geom_pkt_bmode", setup_idx, op_idx))
-                            .width(COMBO_COL_WIDTH)
-                            .truncate()
-                            .selected_text(pocket_area_ui_label(p.boundary_mode))
-                            .show_ui(ui, |ui| {
-                                for m in PocketBoundaryMode::ALL {
-                                    ui.selectable_value(
-                                        &mut p.boundary_mode,
-                                        m,
-                                        pocket_area_ui_label(m),
-                                    )
-                                    .on_hover_text(pocket_area_ui_label(m));
-                                }
-                            })
-                            .response
-                            .on_hover_text("Choose whether to clear inside selected pockets or outside selected bosses to stock");
-                        if p.boundary_mode != prev {
-                            *mutated_label = Some("Change Pocket Area Mode");
-                        }
-                    },
+                    &mut p.boundary_mode,
+                    &PocketBoundaryMode::ALL,
+                    pocket_area_ui_label,
+                    "Change Pocket Area Mode",
                 );
 
                 if p.boundary_mode == PocketBoundaryMode::SelectedPockets {
-                    grid_row(
-                        ui,
+                    f.set_tip(
+                        "Treat the outer boundary of selected 2D sketches or closed loops as open air so the cutter enters smoothly from outside",
+                    )
+                    .check(
                         "Open Outer Boundary",
-                        Some(
-                            "Treat the outer boundary of selected 2D sketches or closed loops as open air so the cutter enters smoothly from outside",
-                        ),
-                        |ui| {
-                            if ui
-                                .checkbox(
-                                    &mut p.treat_outer_boundary_as_open,
-                                    "Treat Outer Loop as Open Air",
-                                )
-                                .on_hover_text(
-                                    "Allow horizontal open-air entry across the outer boundary of 2D sketch or closed-loop selections",
-                                )
-                                .changed()
-                            {
-                                *mutated_label = Some("Toggle Open Outer Boundary");
-                            }
-                        },
+                        &mut p.treat_outer_boundary_as_open,
+                        "Treat Outer Loop as Open Air",
+                        "Toggle Open Outer Boundary",
                     );
+                }
+                if let Some(lbl) = f.take_undo_label() {
+                    *mutated_label = Some(lbl);
                 }
             });
 
@@ -792,38 +561,26 @@ pub(super) fn show_contour_cutting_area_card(
         true,
         |ui| {
             inspector_grid(ui, ("geom_contour_area_grid", setup_idx, op_idx), |ui| {
-                grid_row(
-                    ui,
+                let mut f =
+                    InspectorForm::new(ui, ("geom_contour_area_form", setup_idx, op_idx), eval_ctx);
+                f.set_tip(
+                    "Trim generated 2D contour passes to remain inside Setup Stock XY bounds",
+                )
+                .check(
                     "Stock Clip",
-                    Some("Trim generated 2D contour passes to remain inside Setup Stock XY bounds"),
-                    |ui| {
-                        if ui
-                            .checkbox(&mut p.clip_to_stock_bounds, "Clip to Stock Bounds")
-                            .on_hover_text(
-                                "Keep 2D contour toolpaths clipped inside Setup Stock XY bounds",
-                            )
-                            .changed()
-                        {
-                            *mutated_label = Some("Toggle Contour Stock Clipping");
-                        }
-                    },
+                    &mut p.clip_to_stock_bounds,
+                    "Clip to Stock Bounds",
+                    "Toggle Contour Stock Clipping",
                 );
-                grid_row(
-                    ui,
-                    "Open Chain Extension",
-                    Some("Extend open 2D profile start and end tangentially past stock edges"),
-                    |ui| {
-                        if edit_param_length(
-                            ui,
-                            ("geom_contour_open_ext", setup_idx, op_idx),
-                            &mut p.open_chain_extension,
-                            eval_ctx,
-                            INPUT_COL_WIDTH,
-                        ) {
-                            *mutated_label = Some("Edit Open Chain Extension");
-                        }
-                    },
-                );
+                f.set_tip("Extend open 2D profile start and end tangentially past stock edges")
+                    .len(
+                        "Open Chain Extension",
+                        &mut p.open_chain_extension,
+                        "Edit Open Chain Extension",
+                    );
+                if let Some(lbl) = f.take_undo_label() {
+                    *mutated_label = Some(lbl);
+                }
             });
         },
     );

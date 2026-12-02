@@ -959,17 +959,17 @@ fn m86_avoid_keepout_ui_shared_regions_fixtures_pick_target_and_undo() {
         joined1.contains("Avoid / Keep-Out Regions")
             && joined1.contains("Save Local as Shared…")
             && joined1.contains("Avoid All Setup Fixtures")
-            && joined1.contains("[ ] Toe Clamp 1")
+            && joined1.contains("Toe Clamp 1")
             && joined1.contains("Radial Clearance")
             && joined1.contains("Axial Clearance"),
         "expected Avoid / Keep-Out controls to be visible; got:\n{joined1}"
     );
 
-    // 2. Toggle individual fixture chip `[ ] Toe Clamp 1` -> adds `clamp_1`, records Undo, marks Dirty
+    // 2. Toggle individual fixture chip `Toe Clamp 1` -> adds `clamp_1`, records Undo, marks Dirty
     let clamp_pt = shapes1
         .iter()
-        .find_map(|cs| find_text_center(&cs.shape, "[ ] Toe Clamp 1"))
-        .expect("[ ] Toe Clamp 1 chip must be painted");
+        .find_map(|cs| find_text_center(&cs.shape, "Toe Clamp 1"))
+        .expect("Toe Clamp 1 chip must be painted");
     let _ = run_op(
         &ctx,
         &mut proj,
@@ -1493,23 +1493,23 @@ fn m87_tool_tab_feed_overrides_and_reset_with_undo() {
         &mut time,
     );
 
-    // Mutate Lead Feed, Ramp Feed, Plunge Feed (in Inch / ipm), and Axial Stepdown (in).
+    // Mutate Lead Feed, Ramp Feed, Plunge Feed (in Inch / in/min), and Axial Stepdown (in).
     for (row, suffix, expected_undo, expected_reset) in [
         (
             "Lead Feed",
-            " ipm",
+            " in/min",
             "Adjust Lead Feedrate",
             "Reset Lead Feedrate",
         ),
         (
             "Ramp Feed",
-            " ipm",
+            " in/min",
             "Adjust Ramp Feedrate",
             "Reset Ramp Feedrate",
         ),
         (
             "Plunge Feed",
-            " ipm",
+            " in/min",
             "Adjust Plunge Feedrate",
             "Reset Plunge Feedrate",
         ),
@@ -2020,7 +2020,7 @@ fn m87_passes_tab_missing_strategy_params_and_undo() {
             history.peek_undo_label(),
             Some("Toggle Contour Finish Feed")
         );
-        let ff_pt = find_widget_on_row(&after_ovr, "Finish Pass Feed", |t| t.ends_with(" ipm"));
+        let ff_pt = find_widget_on_row(&after_ovr, "Finish Pass Feed", |t| t.ends_with(" in/min"));
         let _ = drag_inspector_widget(
             &ctx,
             &mut proj,
@@ -2092,7 +2092,7 @@ fn m87_passes_tab_missing_strategy_params_and_undo() {
                 "3D Adaptive must render '{expected}'"
             );
         }
-        let flat_pt = find_widget_on_row(&rects, "Min Flat Area", |t| t.ends_with(" mm2"));
+        let flat_pt = find_widget_on_row(&rects, "Min Flat Area", |t| t.ends_with(" mm²"));
         let _ = drag_inspector_widget(
             &ctx,
             &mut proj,

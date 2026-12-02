@@ -15,14 +15,15 @@ use chip_cam::{
     SetupHeights, StockConfig, WcsConfig, WorkOffsetSlot,
 };
 use chip_machines::MachineDefinition;
-use chip_math::{EvalContext, ParamLength};
+use chip_math::EvalContext;
 use chip_post::{PostProfileSource, load_available_post_profiles};
 use chip_project::{ModelEntry, ProjectDocument, UndoHistory};
 
 use crate::{
     panels::{SetupTab, ViewportPickMode},
     widgets::{
-        BannerKind, INPUT_COL_WIDTH, edit_param_length, grid_row, inline_banner, inspector_grid,
+        BannerKind, COMBO_COL_WIDTH, INPUT_COL_WIDTH, active_pick_banner, empty_inspector_notice,
+        grid_row, inline_banner, inspector_grid, inspector_scroll_area, inspector_tab_bar,
         section_card, static_card,
     },
 };
@@ -121,52 +122,6 @@ impl SetupParamsSnapshot {
     }
 }
 
-pub(super) fn setup_field_tip(key: &str) -> &'static str {
-    match key {
-        "stk_sheet_z" => "Nominal flat stock Z thickness for Pure-2D sketch jobs",
-        "fbox_x" | "fbox_y" | "fbox_z" => "Total fixed-size stock blank dimension in Setup WCS",
-        "fcyl_d" => "Outer diameter of cylindrical bar stock",
-        "fcyl_l" => "Total axial length of cylindrical bar stock",
-        "stk_px" | "stk_nx" | "stk_py" | "stk_ny" => "Extra raw side stock outside model XY bounds",
-        "stk_tz" | "rcyl_t" | "fcyl_to" => "Facing stock allowance above model top (+Z)",
-        "stk_bz" | "rcyl_b" => "Vise, chuck, or sacrificial tab stock below model bottom (-Z)",
-        "fbox_dx" | "fbox_dy" => "Model XY offset from fixed stock front-left (-X, -Y) corner",
-        "fbox_ta" => "Distance from fixed stock top down to model top",
-        "fbox_ba" => "Distance from fixed stock bottom up to model bottom",
-        "rcyl_r" => "Extra radial stock outside part bounding radius",
-        "setup_clr_off" => "Signed Z offset added to Clearance datum plane",
-        "setup_ret_off" => "Signed Z offset added to Retract datum plane",
-        _ => "Additional WCS shift from anchor datum",
-    }
-}
-
-pub(super) struct SetupGrid<'a> {
-    ui: &'a mut egui::Ui,
-    setup_idx: usize,
-    eval_ctx: &'a EvalContext,
-    mutated: &'a mut Option<&'static str>,
-}
-
-impl SetupGrid<'_> {
-    pub(super) fn len(
-        &mut self,
-        label: &str,
-        key: &'static str,
-        p: &mut ParamLength,
-        undo: &'static str,
-    ) -> bool {
-        let salt = (key, self.setup_idx);
-        let ctx = self.eval_ctx;
-        let changed = grid_row(self.ui, label, Some(setup_field_tip(key)), |ui| {
-            edit_param_length(ui, salt, p, ctx, INPUT_COL_WIDTH)
-        });
-        if changed {
-            *self.mutated = Some(undo);
-        }
-        changed
-    }
-}
-
 /// Renders the tabbed **Setup Inspector** (`[WCS & Post]`, `[Stock]`, `[Fixtures]`, `[4th Axis]`, `[Heights]`).
 pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> bool {
     let SetupInspectorCtx {
@@ -196,7 +151,7 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> bo
     } = ctx;
 
     if setup_idx >= project.setups.len() {
-        ui.weak("No Setup selected.");
+        empty_inspector_notice(ui, "No Setup selected.");
         return false;
     }
 
@@ -236,24 +191,23 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> bo
         ui.add_space(4.0);
         ui.separator();
         ui.add_space(2.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(tab, SetupTab::Wcs, "WCS & Post")
-                .on_hover_text("Configure Work Coordinate System orientation, origin datum, target CNC machine, and post-processor");
-            ui.selectable_value(tab, SetupTab::Stock, "Stock")
-                .on_hover_text("Configure raw stock blank shape, fixed or relative dimensions, and side/Z margins");
-            let fix_count = setup.fixtures.len();
-            let fix_lbl = if fix_count > 0 {
-                format!("Fixtures ({fix_count})")
-            } else {
-                "Fixtures".to_string()
-            };
-            ui.selectable_value(tab, SetupTab::Fixtures, fix_lbl)
-                .on_hover_text("Configure 3D workholding hardware (vises, toe clamps, spoilboards, keep-outs, and imported fixtures)");
-            ui.selectable_value(tab, SetupTab::Rotary, "4th Axis")
-                .on_hover_text("Configure 4th-axis rotary kinematics, axis letter, chuck geometry, and cylindrical stock alignment");
-            ui.selectable_value(tab, SetupTab::Heights, "Heights")
-                .on_hover_text("Configure Setup-level safe Clearance and Retract Z heights");
-        });
+        let fix_count = setup.fixtures.len();
+        let fix_lbl = if fix_count > 0 {
+            format!("Fixtures ({fix_count})")
+        } else {
+            "Fixtures".to_string()
+        };
+        inspector_tab_bar(
+            ui,
+            tab,
+            &[
+                (SetupTab::Wcs, "WCS & Post"),
+                (SetupTab::Stock, "Stock"),
+                (SetupTab::Fixtures, fix_lbl.as_str()),
+                (SetupTab::Rotary, "4th Axis"),
+                (SetupTab::Heights, "Heights"),
+            ],
+        );
     });
 
     let eval_ctx = match resolved {
@@ -261,20 +215,15 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> bo
         _ => EvalContext::new(display_unit),
     };
 
-    egui::ScrollArea::vertical()
-        .id_salt(("setup_inspector_scroll", setup_idx, *tab as u8))
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
+    inspector_scroll_area(
+        ui,
+        ("setup_inspector_scroll", setup_idx, *tab as u8),
+        |ui| {
             if let Some(Err(err_msg)) = &resolved {
                 inline_banner(ui, BannerKind::Error, *err_msg);
                 ui.add_space(5.0);
             }
-            if is_setup_wcs_pick_mode(*pick_mode, setup_idx)
-                && let Some(msg) = pick_mode.banner_text()
-            {
-                inline_banner(ui, BannerKind::Info, msg);
-                ui.add_space(5.0);
-            }
+            active_pick_banner(ui, pick_mode, |m| is_setup_wcs_pick_mode(*m, setup_idx));
 
             if *tab == SetupTab::Wcs && !machines.is_empty() {
                 let current_mid = project.effective_machine_id().to_string();
@@ -301,31 +250,31 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> bo
                                     let label = current_machine
                                         .map_or(current_mid.as_str(), |m| m.name.as_str());
                                     egui::ComboBox::from_id_salt(("setup_machine_cb", setup_idx))
-                                        .width(INPUT_COL_WIDTH + 54.0)
-                                        .truncate()
-                                        .selected_text(label)
-                                        .show_ui(ui, |ui| {
-                                            for m in machines {
-                                                let tag = if m.is_builtin {
-                                                    "[Built-In]"
-                                                } else {
-                                                    "[Custom]"
-                                                };
-                                                if ui
-                                                    .selectable_label(
-                                                        m.id.eq_ignore_ascii_case(&current_mid),
-                                                        format!("{} {}", m.name, tag),
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    picked_machine = Some(m.id.clone());
-                                                }
+                                    .width(COMBO_COL_WIDTH)
+                                    .truncate()
+                                    .selected_text(label)
+                                    .show_ui(ui, |ui| {
+                                        for m in machines {
+                                            let tag = if m.is_builtin {
+                                                "[Built-In]"
+                                            } else {
+                                                "[Custom]"
+                                            };
+                                            if ui
+                                                .selectable_label(
+                                                    m.id.eq_ignore_ascii_case(&current_mid),
+                                                    format!("{} {}", m.name, tag),
+                                                )
+                                                .clicked()
+                                            {
+                                                picked_machine = Some(m.id.clone());
                                             }
-                                        })
-                                        .response
-                                        .on_hover_text(
-                                            "Select target CNC machine profile (travel limits, RPM range, kinematics, and machine tool set)",
-                                        );
+                                        }
+                                    })
+                                    .response
+                                    .on_hover_text(
+                                        "Select target CNC machine profile (travel limits, RPM range, kinematics, and machine tool set)",
+                                    );
                                 },
                             );
                         });
@@ -369,29 +318,25 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> bo
                     if !new_mid.eq_ignore_ascii_case(&current_mid) {
                         *switch_machine_id = Some(new_mid);
                     }
-                } else if apply_defaults_clicked
-                    && let Some(m) = current_machine
-                {
+                } else if apply_defaults_clicked && let Some(m) = current_machine {
                     history.record_before_edit("Apply Machine Defaults", None, project);
                     project.apply_machine_defaults(m, true);
                     *machine_changed = true;
                 }
             }
 
-            let fixture_models: Vec<ModelEntry> =
-                if *tab == SetupTab::Fixtures {
-                    project.fixture_models().cloned().collect()
-                } else {
-                    Vec::new()
-                };
+            let fixture_models: Vec<ModelEntry> = if *tab == SetupTab::Fixtures {
+                project.fixture_models().cloned().collect()
+            } else {
+                Vec::new()
+            };
             let preceding_setups: Vec<(String, String, bool)> =
                 if *tab == SetupTab::Stock && setup_idx > 0 {
                     project.setups[..setup_idx]
                         .iter()
                         .map(|s| {
                             let all_clean = s.operations.iter().all(|o| {
-                                o.suppressed
-                                    || o.runtime_status == chip_cam::OperationStatus::Clean
+                                o.suppressed || o.runtime_status == chip_cam::OperationStatus::Clean
                             });
                             (s.id.clone(), s.name.clone(), all_clean)
                         })
@@ -473,7 +418,8 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> bo
                     },
                 ),
             }
-        });
+        },
+    );
 
     if let Some(action) = mutated_label {
         let post_only = action == "Change Post Profile" || action == "Rename Setup";
@@ -502,7 +448,8 @@ pub(super) fn render_work_offset_row(
         Some("Controller work coordinate slot (G54..G59.3)"),
         |ui| {
             egui::ComboBox::from_id_salt(id_salt)
-                .width(INPUT_COL_WIDTH)
+                .width(COMBO_COL_WIDTH)
+                .truncate()
                 .selected_text(wcs_slot.label())
                 .show_ui(ui, |ui| {
                     for slot in WorkOffsetSlot::ALL {
@@ -558,7 +505,7 @@ pub(super) fn render_post_body(
             Some("Target CNC controller dialect (.post.toml)"),
             |ui| {
                 egui::ComboBox::from_id_salt(("setup_post_cb", setup_idx))
-                    .width(INPUT_COL_WIDTH + 54.0)
+                    .width(COMBO_COL_WIDTH)
                     .truncate()
                     .selected_text(selected_lbl)
                     .show_ui(ui, |ui| {

@@ -9,15 +9,13 @@ use chip_cam::{
 };
 use chip_math::{DVec2, EvalContext, ParamLength};
 
-use crate::{
-    theme::ThemeTokens,
-    widgets::{
-        BannerKind, INPUT_COL_WIDTH, IconKind, edit_param_length, grid_row, inline_banner,
-        inspector_grid, section_card, small_icon_button,
-    },
+use crate::widgets::{
+    BadgeTone, BannerKind, COMBO_COL_WIDTH, IconKind, InspectorForm, badge_pill,
+    drag_angle_deg_with_step90, edit_param_length, inline_banner, inspector_grid, section_card,
+    small_icon_button,
 };
 
-use super::fixtures_tab::{len_row, next_fixture_id, z_ref_row};
+use super::fixtures_tab::next_fixture_id;
 
 /// Renders the `+ Fixture Plate` quick-add dropdown menu offering all standard SMW & custom presets.
 pub(super) fn show_add_fixture_plate_menu(
@@ -177,8 +175,6 @@ pub(super) fn show_fixture_plate_inspector_cards(
         return;
     };
 
-    let tok = ThemeTokens::from_ui(ui);
-
     // 4a. Plate Grid & Slab Geometry Card
     section_card(
         ui,
@@ -187,165 +183,103 @@ pub(super) fn show_fixture_plate_inspector_cards(
         true,
         |ui| {
             inspector_grid(ui, ("setup_fix_plate_grid", setup_idx, sel_idx), |ui| {
-                grid_row(
-                    ui,
-                    "Preset",
-                    Some("Standard SMW metric/imperial/micro modular fixture plate catalog preset"),
-                    |ui| {
-                        let prev = *preset;
-                        egui::ComboBox::from_id_salt(("fp_preset_cb", setup_idx, sel_idx))
-                            .width(INPUT_COL_WIDTH + 60.0)
-                            .truncate()
-                            .selected_text(preset.short_name())
-                            .show_ui(ui, |ui| {
-                                for p in FixturePlatePreset::ALL {
-                                    ui.selectable_value(preset, p, p.label())
-                                        .on_hover_text(p.label());
-                                }
-                            })
-                            .response
-                            .on_hover_text("Select a modular fixture plate catalog standard");
-                        if *preset != prev {
-                            if *preset != FixturePlatePreset::Custom {
-                                let (w, d, t) = preset.default_slab_dims_mm();
-                                let (td, dd) = preset.default_hole_diameters_mm();
-                                *hole_pattern = preset.default_pattern();
-                                *grid_pitch = ParamLength::from_mm(preset.default_pitch_mm());
-                                *plate_width_x = ParamLength::from_mm(w);
-                                *plate_depth_y = ParamLength::from_mm(d);
-                                *plate_thickness = ParamLength::from_mm(t);
-                                *threaded_hole_dia = ParamLength::from_mm(td);
-                                *dowel_hole_dia = ParamLength::from_mm(dd);
+                let mut f =
+                    InspectorForm::new(ui, ("setup_fix_plate_form", setup_idx, sel_idx), eval_ctx);
+                let prev_preset = *preset;
+                f.set_tip(
+                    "Standard SMW metric/imperial/micro modular fixture plate catalog preset",
+                )
+                .row("Preset", |ui| {
+                    egui::ComboBox::from_id_salt(("fp_preset_cb", setup_idx, sel_idx))
+                        .width(COMBO_COL_WIDTH)
+                        .truncate()
+                        .selected_text(preset.short_name())
+                        .show_ui(ui, |ui| {
+                            for p in FixturePlatePreset::ALL {
+                                ui.selectable_value(preset, p, p.label())
+                                    .on_hover_text(p.label());
                             }
-                            *mutated_label = Some("Change Fixture Plate Preset");
-                        }
-                    },
-                );
+                        })
+                        .response
+                        .on_hover_text("Select a modular fixture plate catalog standard");
+                });
+                if *preset != prev_preset {
+                    if *preset != FixturePlatePreset::Custom {
+                        let (w, d, t) = preset.default_slab_dims_mm();
+                        let (td, dd) = preset.default_hole_diameters_mm();
+                        *hole_pattern = preset.default_pattern();
+                        *grid_pitch = ParamLength::from_mm(preset.default_pitch_mm());
+                        *plate_width_x = ParamLength::from_mm(w);
+                        *plate_depth_y = ParamLength::from_mm(d);
+                        *plate_thickness = ParamLength::from_mm(t);
+                        *threaded_hole_dia = ParamLength::from_mm(td);
+                        *dowel_hole_dia = ParamLength::from_mm(dd);
+                    }
+                    f.mark_changed("Change Fixture Plate Preset");
+                }
 
-                grid_row(
-                    ui,
+                f.set_tip(
+                    "Mapping of integer (col, row) coordinates to threaded vs. reamed dowel holes",
+                )
+                .combo(
                     "Hole Pattern",
-                    Some(
-                        "Mapping of integer (col, row) coordinates to threaded vs. reamed dowel holes",
-                    ),
-                    |ui| {
-                        let prev = *hole_pattern;
-                        egui::ComboBox::from_id_salt(("fp_pat_cb", setup_idx, sel_idx))
-                            .width(INPUT_COL_WIDTH + 60.0)
-                            .truncate()
-                            .selected_text(hole_pattern.label())
-                            .show_ui(ui, |ui| {
-                                for pat in FixtureGridPattern::ALL {
-                                    ui.selectable_value(hole_pattern, pat, pat.label())
-                                        .on_hover_text(pat.label());
-                                }
-                            })
-                            .response
-                            .on_hover_text("Select threaded/dowel hole layout rule");
-                        if *hole_pattern != prev {
-                            *mutated_label = Some("Change Fixture Plate Hole Pattern");
-                        }
-                    },
+                    hole_pattern,
+                    &FixtureGridPattern::ALL,
+                    FixtureGridPattern::label,
+                    "Change Fixture Plate Hole Pattern",
                 );
-
-                len_row(
-                    ui,
-                    "Grid Pitch",
-                    "Center-to-center hole spacing on the modular plate",
-                    ("fp_pitch", setup_idx, sel_idx),
-                    grid_pitch,
-                    eval_ctx,
-                    "Edit Fixture Plate Pitch",
-                    mutated_label,
-                );
-                z_ref_row(
-                    ui,
-                    "Top Z Ref",
-                    ("fp_zref", setup_idx, sel_idx),
-                    z_top_ref,
-                    "Change Fixture Plate Z Datum",
-                    mutated_label,
-                );
-                len_row(
-                    ui,
-                    "Top Z Offset",
-                    "Signed vertical offset applied to plate top face",
-                    ("fp_zoff", setup_idx, sel_idx),
-                    z_offset,
-                    eval_ctx,
-                    "Edit Fixture Plate Z Offset",
-                    mutated_label,
-                );
-                len_row(
-                    ui,
+                f.set_tip("Center-to-center hole spacing on the modular plate")
+                    .len("Grid Pitch", grid_pitch, "Edit Fixture Plate Pitch");
+                f.set_tip("Setup Z plane datum anchoring this fixture vertically")
+                    .combo(
+                        "Top Z Ref",
+                        z_top_ref,
+                        &FixtureZRef::ALL,
+                        FixtureZRef::label,
+                        "Change Fixture Plate Z Datum",
+                    );
+                f.set_tip("Signed vertical offset applied to plate top face")
+                    .len("Top Z Offset", z_offset, "Edit Fixture Plate Z Offset");
+                f.set_tip("Plate grid (0, 0) X offset in Setup WCS").len(
                     "Origin X",
-                    "Plate grid (0, 0) X offset in Setup WCS",
-                    ("fp_ox", setup_idx, sel_idx),
                     &mut origin_xy_wcs[0],
-                    eval_ctx,
                     "Edit Fixture Plate Origin X",
-                    mutated_label,
                 );
-                len_row(
-                    ui,
+                f.set_tip("Plate grid (0, 0) Y offset in Setup WCS").len(
                     "Origin Y",
-                    "Plate grid (0, 0) Y offset in Setup WCS",
-                    ("fp_oy", setup_idx, sel_idx),
                     &mut origin_xy_wcs[1],
-                    eval_ctx,
                     "Edit Fixture Plate Origin Y",
-                    mutated_label,
                 );
-                len_row(
-                    ui,
+                f.set_tip("Plate slab X dimension").len(
                     "Width X",
-                    "Plate slab X dimension",
-                    ("fp_wx", setup_idx, sel_idx),
                     plate_width_x,
-                    eval_ctx,
                     "Edit Fixture Plate Width",
-                    mutated_label,
                 );
-                len_row(
-                    ui,
+                f.set_tip("Plate slab Y dimension").len(
                     "Depth Y",
-                    "Plate slab Y dimension",
-                    ("fp_dy", setup_idx, sel_idx),
                     plate_depth_y,
-                    eval_ctx,
                     "Edit Fixture Plate Depth",
-                    mutated_label,
                 );
-                len_row(
-                    ui,
+                f.set_tip("Plate slab thickness below Top Z").len(
                     "Thickness",
-                    "Plate slab thickness below Top Z",
-                    ("fp_thk", setup_idx, sel_idx),
                     plate_thickness,
-                    eval_ctx,
                     "Edit Fixture Plate Thickness",
-                    mutated_label,
                 );
-                len_row(
-                    ui,
-                    "Threaded Hole Ø",
-                    "Nominal diameter of threaded clamping bolt holes",
-                    ("fp_tdia", setup_idx, sel_idx),
-                    threaded_hole_dia,
-                    eval_ctx,
-                    "Edit Plate Threaded Hole Diameter",
-                    mutated_label,
-                );
-                len_row(
-                    ui,
-                    "Dowel Hole Ø",
-                    "Nominal diameter of precision reamed dowel pin holes",
-                    ("fp_ddia", setup_idx, sel_idx),
-                    dowel_hole_dia,
-                    eval_ctx,
-                    "Edit Plate Dowel Hole Diameter",
-                    mutated_label,
-                );
+                f.set_tip("Nominal diameter of threaded clamping bolt holes")
+                    .len(
+                        "Threaded Hole Ø",
+                        threaded_hole_dia,
+                        "Edit Plate Threaded Hole Diameter",
+                    );
+                f.set_tip("Nominal diameter of precision reamed dowel pin holes")
+                    .len(
+                        "Dowel Hole Ø",
+                        dowel_hole_dia,
+                        "Edit Plate Dowel Hole Diameter",
+                    );
+                if let Some(lbl) = f.take_undo_label() {
+                    *mutated_label = Some(lbl);
+                }
             });
         },
     );
@@ -473,7 +407,7 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                 set_ref_idx = Some(p_idx);
                             }
 
-                            render_slot_status_badge(ui, pin_issue, tok);
+                            render_slot_status_badge(ui, pin_issue);
 
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -648,7 +582,7 @@ pub(super) fn show_fixture_plate_inspector_cards(
                                 *mutated_label = Some("Rename Plate Clamp");
                             }
 
-                            render_slot_status_badge(ui, clamp_issue, tok);
+                            render_slot_status_badge(ui, clamp_issue);
 
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -715,27 +649,15 @@ pub(super) fn show_fixture_plate_inspector_cards(
 
                         ui.horizontal_wrapped(|ui| {
                             ui.label("Yaw:");
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut clamp.yaw_deg)
-                                        .speed(1.0)
-                                        .suffix("°")
-                                        .range(-360.0..=360.0),
-                                )
-                                .on_hover_text(
-                                    "Clamp nose direction in Setup XY (0°=+X, 90°=+Y, 180°=-X, 270°=-Y)",
-                                )
-                                .changed()
-                            {
+                            if drag_angle_deg_with_step90(
+                                ui,
+                                ("fp_cl_yaw", setup_idx, sel_idx, c_idx),
+                                &mut clamp.yaw_deg,
+                                -360.0,
+                                360.0,
+                                60.0,
+                            ) {
                                 *mutated_label = Some("Rotate Plate Clamp");
-                            }
-                            if ui
-                                .small_button("+90°")
-                                .on_hover_text("Rotate clamp orientation by +90°")
-                                .clicked()
-                            {
-                                clamp.yaw_deg = (clamp.yaw_deg + 90.0) % 360.0;
-                                *mutated_label = Some("Rotate Plate Clamp +90°");
                             }
                         });
 
@@ -744,6 +666,7 @@ pub(super) fn show_fixture_plate_inspector_cards(
                             let prev_z_ref = clamp.z_reference;
                             egui::ComboBox::from_id_salt(("fp_cl_zref", setup_idx, sel_idx, c_idx))
                                 .width(116.0)
+                                .truncate()
                                 .selected_text(clamp.z_reference.label())
                                 .show_ui(ui, |ui| {
                                     for r in FixtureZRef::ALL {
@@ -832,23 +755,17 @@ pub(super) fn show_fixture_plate_inspector_cards(
     );
 }
 
-fn render_slot_status_badge(
-    ui: &mut egui::Ui,
-    issue: Option<&FixturePlateSlotIssue>,
-    tok: ThemeTokens,
-) {
+fn render_slot_status_badge(ui: &mut egui::Ui, issue: Option<&FixturePlateSlotIssue>) {
     match issue {
         None => {
-            ui.colored_label(tok.clean_fg, "[OK]")
+            badge_pill(ui, "OK", BadgeTone::Clean)
                 .on_hover_text("Valid grid hole type, unique occupancy, and inside plate bounds");
         }
         Some(iss) if iss.is_error() => {
-            ui.colored_label(tok.error_fg, "[ERR]")
-                .on_hover_text(&iss.message);
+            badge_pill(ui, "ERR", BadgeTone::Error).on_hover_text(&iss.message);
         }
         Some(iss) => {
-            ui.colored_label(tok.dirty_fg, "[WARN]")
-                .on_hover_text(&iss.message);
+            badge_pill(ui, "WARN", BadgeTone::Dirty).on_hover_text(&iss.message);
         }
     }
 }

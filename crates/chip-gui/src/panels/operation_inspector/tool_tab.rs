@@ -10,10 +10,11 @@ use chip_tools::{
 use super::machinability_card::{MachinabilityCardCtx, show_machinability_card};
 use crate::{
     theme::ThemeTokens,
-    widgets::{BannerKind, INPUT_COL_WIDTH, grid_row, inline_banner, inspector_grid, section_card},
+    widgets::{
+        BannerKind, COMBO_COL_WIDTH, INPUT_COL_WIDTH, drag_feed_mm_min, drag_length_mm, grid_row,
+        inline_banner, inspector_grid, preset_reset_controls, section_card,
+    },
 };
-
-const COMBO_COL_WIDTH: f32 = INPUT_COL_WIDTH + 54.0;
 
 pub struct ToolTabCtx<'a> {
     pub project: &'a mut ProjectDocument,
@@ -391,6 +392,11 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
 
     let op = &mut project.setups[setup_idx].operations[op_idx];
     let eff = op.effective_cutting_params(&active_tool);
+    let preset_baseline = {
+        let mut base_op = op.clone();
+        base_op.feed_overrides.clear_all();
+        base_op.effective_cutting_params(&active_tool)
+    };
     let dia_mm = active_tool.geometry.cutting_diameter_mm();
     let flutes = active_tool.geometry.flutes();
 
@@ -402,6 +408,7 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
         |ui| {
             inspector_grid(ui, ("tool_spindle_grid", setup_idx, op_idx), |ui| {
                 let mut rpm_val = eff.spindle_rpm;
+                let preset_rpm_summary = format!("{:.0} RPM", preset_baseline.spindle_rpm);
                 grid_row(
                     ui,
                     "Spindle Speed",
@@ -414,11 +421,9 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                                     .range(100.0..=60_000.0)
                                     .suffix(" RPM"),
                             )
-                            .on_hover_text("Spindle rotation speed (RPM); coupled to Surface Speed and Chipload");
-                        if op.feed_overrides.spindle_rpm.is_some() {
-                            ui.colored_label(tok.dirty_fg, "*")
-                                .on_hover_text("Overridden from material preset");
-                        }
+                            .on_hover_text(format!(
+                                "Spindle rotation speed (RPM); coupled to Surface Speed and Chipload (preset: {preset_rpm_summary})"
+                            ));
                         if r.changed() {
                             op.feed_overrides.spindle_rpm = Some(rpm_val);
                             if let (true, Some(fz)) = (
@@ -433,6 +438,14 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                                     Some(feed_from_chipload(rpm_val, flutes, fz));
                             }
                             *mutated_label = Some("Adjust Spindle RPM");
+                        }
+                        if preset_reset_controls(
+                            ui,
+                            op.feed_overrides.spindle_rpm.is_some(),
+                            &preset_rpm_summary,
+                        ) {
+                            op.feed_overrides.spindle_rpm = None;
+                            *mutated_label = Some("Reset Spindle RPM");
                         }
                     },
                 );
@@ -477,21 +490,8 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
     );
 
     let eff2 = op.effective_cutting_params(&active_tool);
-    let preset_baseline = {
-        let mut base_op = op.clone();
-        base_op.feed_overrides.clear_all();
-        base_op.effective_cutting_params(&active_tool)
-    };
     let cur_fz_mm =
         chipload_from_feed(eff2.spindle_rpm, flutes, eff2.cutting_feed_mm_min).unwrap_or(0.0);
-    let feed_min_disp = display_unit.feed_from_mm_min(1.0);
-    let feed_max_disp = display_unit.feed_from_mm_min(25_000.0);
-    let feed_speed_disp = display_unit.feed_from_mm_min(5.0);
-    let feed_decimals = if display_unit == DisplayUnit::Inch {
-        2
-    } else {
-        1
-    };
 
     section_card(
         ui,
@@ -500,50 +500,36 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
         true,
         |ui| {
             inspector_grid(ui, ("tool_feed_grid", setup_idx, op_idx), |ui| {
-                let mut vf_disp = display_unit.feed_from_mm_min(eff2.cutting_feed_mm_min);
-                let preset_vf_disp =
-                    display_unit.feed_from_mm_min(preset_baseline.cutting_feed_mm_min);
+                let mut vf_mm = eff2.cutting_feed_mm_min;
+                let preset_vf_summary = format!(
+                    "{:.1} {}",
+                    display_unit.feed_from_mm_min(preset_baseline.cutting_feed_mm_min),
+                    display_unit.feed_suffix()
+                );
                 grid_row(
                     ui,
                     "Cutting Feed",
                     Some("Linear XY cutting feedrate Vf = RPM * flutes * fz"),
                     |ui| {
-                        let r = ui
-                            .add(
-                                egui::DragValue::new(&mut vf_disp)
-                                    .speed(feed_speed_disp)
-                                    .max_decimals(feed_decimals)
-                                    .range(feed_min_disp..=feed_max_disp)
-                                    .suffix(format!(" {}", display_unit.feed_suffix())),
-                            )
-                            .on_hover_text(format!(
-                                "Linear XY cutting feedrate; automatically updates Chipload (preset: {:.1} {})",
-                                preset_vf_disp,
-                                display_unit.feed_suffix()
-                            ));
-                        if op.feed_overrides.cutting_feed_mm_min.is_some() {
-                            ui.colored_label(tok.dirty_fg, "*").on_hover_text(format!(
-                                "Overridden from material preset ({:.1} {})",
-                                preset_vf_disp,
-                                display_unit.feed_suffix()
-                            ));
-                            if ui
-                                .small_button("Reset")
-                                .on_hover_text(format!(
-                                    "Revert Cutting Feed to preset ({:.1} {})",
-                                    preset_vf_disp,
-                                    display_unit.feed_suffix()
-                                ))
-                                .clicked()
-                            {
-                                op.feed_overrides.cutting_feed_mm_min = None;
-                                *mutated_label = Some("Reset Cutting Feedrate");
-                            }
-                        }
-                        if r.changed() {
-                            op.feed_overrides.cutting_feed_mm_min =
-                                Some(display_unit.feed_to_mm_min(vf_disp));
+                        if drag_feed_mm_min(
+                            ui,
+                            ("op_cut_feed", setup_idx, op_idx),
+                            &mut vf_mm,
+                            display_unit,
+                            1.0,
+                            25_000.0,
+                            INPUT_COL_WIDTH + 16.0,
+                        ) {
+                            op.feed_overrides.cutting_feed_mm_min = Some(vf_mm);
                             *mutated_label = Some("Adjust Cutting Feedrate");
+                        }
+                        if preset_reset_controls(
+                            ui,
+                            op.feed_overrides.cutting_feed_mm_min.is_some(),
+                            &preset_vf_summary,
+                        ) {
+                            op.feed_overrides.cutting_feed_mm_min = None;
+                            *mutated_label = Some("Reset Cutting Feedrate");
                         }
                     },
                 );
@@ -577,12 +563,12 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                 show_feed_override_row(
                     ui,
                     FeedOverrideRowSpec {
+                        id_salt: ("op_lead_feed", setup_idx, op_idx),
                         label: "Lead Feed",
                         tooltip: "Feedrate for tangent lead-in and lead-out arc/linear moves",
                         effective_mm_min: eff2.lead_feed_mm_min,
                         preset_mm_min: preset_baseline.lead_feed_mm_min,
                         display_unit,
-                        tok: &tok,
                         edit_undo_label: "Adjust Lead Feedrate",
                         reset_undo_label: "Reset Lead Feedrate",
                     },
@@ -594,12 +580,12 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                 show_feed_override_row(
                     ui,
                     FeedOverrideRowSpec {
+                        id_salt: ("op_ramp_feed", setup_idx, op_idx),
                         label: "Ramp Feed",
                         tooltip: "Feedrate during helical and linear cavity entry ramps",
                         effective_mm_min: eff2.ramp_feed_mm_min,
                         preset_mm_min: preset_baseline.ramp_feed_mm_min,
                         display_unit,
-                        tok: &tok,
                         edit_undo_label: "Adjust Ramp Feedrate",
                         reset_undo_label: "Reset Ramp Feedrate",
                     },
@@ -611,12 +597,12 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                 show_feed_override_row(
                     ui,
                     FeedOverrideRowSpec {
+                        id_salt: ("op_plunge_feed", setup_idx, op_idx),
                         label: "Plunge Feed",
                         tooltip: "Vertical Z plunge and drilling feedrate",
                         effective_mm_min: eff2.plunge_feed_mm_min,
                         preset_mm_min: preset_baseline.plunge_feed_mm_min,
                         display_unit,
-                        tok: &tok,
                         edit_undo_label: "Adjust Plunge Feedrate",
                         reset_undo_label: "Reset Plunge Feedrate",
                     },
@@ -625,16 +611,8 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                 );
 
                 // Axial Stepdown override
-                let mut ap_disp = display_unit.from_mm(eff2.stepdown_mm);
+                let mut ap_mm = eff2.stepdown_mm;
                 let preset_ap_str = display_unit.format_length(preset_baseline.stepdown_mm);
-                let len_min = display_unit.from_mm(0.01);
-                let len_max = display_unit.from_mm(500.0);
-                let len_speed = display_unit.from_mm(0.05);
-                let len_decimals = if display_unit == DisplayUnit::Inch {
-                    4
-                } else {
-                    3
-                };
                 grid_row(
                     ui,
                     "Axial Stepdown",
@@ -642,44 +620,31 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                         "Per-operation axial depth of cut (ap) override (defaults to material preset)",
                     ),
                     |ui| {
-                        let r = ui
-                            .add(
-                                egui::DragValue::new(&mut ap_disp)
-                                    .speed(len_speed)
-                                    .max_decimals(len_decimals)
-                                    .range(len_min..=len_max)
-                                    .suffix(format!(" {}", display_unit.suffix())),
-                            )
-                            .on_hover_text(format!(
-                                "Per-operation axial stepdown override (preset: {preset_ap_str})"
-                            ));
-                        if r.changed() {
-                            op.feed_overrides.stepdown_mm = Some(display_unit.to_mm(ap_disp));
+                        if drag_length_mm(
+                            ui,
+                            ("op_stepdown_ov", setup_idx, op_idx),
+                            &mut ap_mm,
+                            display_unit,
+                            0.01,
+                            500.0,
+                            0.05,
+                            INPUT_COL_WIDTH,
+                        ) {
+                            op.feed_overrides.stepdown_mm = Some(ap_mm);
                             *mutated_label = Some("Adjust Stepdown Override");
                         }
-                        if op.feed_overrides.stepdown_mm.is_some() {
-                            ui.colored_label(tok.dirty_fg, "*").on_hover_text(format!(
-                                "Overridden from material preset ({preset_ap_str})"
-                            ));
-                            if ui
-                                .small_button("Reset")
-                                .on_hover_text(format!(
-                                    "Revert Axial Stepdown to preset ({preset_ap_str})"
-                                ))
-                                .clicked()
-                            {
-                                op.feed_overrides.stepdown_mm = None;
-                                *mutated_label = Some("Reset Stepdown Override");
-                            }
-                        } else {
-                            ui.weak("(preset)").on_hover_text(format!(
-                                "Inherited from material preset ({preset_ap_str})"
-                            ));
+                        if preset_reset_controls(
+                            ui,
+                            op.feed_overrides.stepdown_mm.is_some(),
+                            &preset_ap_str,
+                        ) {
+                            op.feed_overrides.stepdown_mm = None;
+                            *mutated_label = Some("Reset Stepdown Override");
                         }
                     },
                 );
 
-                let mut ae_disp = display_unit.from_mm(eff2.stepover_mm);
+                let mut ae_mm = eff2.stepover_mm;
                 let preset_ae_str = display_unit.format_length(preset_baseline.stepover_mm);
                 grid_row(
                     ui,
@@ -688,36 +653,26 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                         "Preset radial width of cut (ae) used for radial chip-thinning diagnostics",
                     ),
                     |ui| {
-                        if ui
-                            .add(
-                                egui::DragValue::new(&mut ae_disp)
-                                    .speed(len_speed)
-                                    .max_decimals(len_decimals)
-                                    .range(len_min..=len_max)
-                                    .suffix(format!(" {}", display_unit.suffix())),
-                            )
-                            .on_hover_text(format!(
-                                "Radial stepover override (preset: {preset_ae_str})"
-                            ))
-                            .changed()
-                        {
-                            op.feed_overrides.stepover_mm = Some(display_unit.to_mm(ae_disp));
+                        if drag_length_mm(
+                            ui,
+                            ("op_stepover_ov", setup_idx, op_idx),
+                            &mut ae_mm,
+                            display_unit,
+                            0.01,
+                            500.0,
+                            0.05,
+                            INPUT_COL_WIDTH,
+                        ) {
+                            op.feed_overrides.stepover_mm = Some(ae_mm);
                             *mutated_label = Some("Adjust Stepover");
                         }
-                        if op.feed_overrides.stepover_mm.is_some() {
-                            ui.colored_label(tok.dirty_fg, "*").on_hover_text(format!(
-                                "Overridden from material preset ({preset_ae_str})"
-                            ));
-                            if ui
-                                .small_button("Reset")
-                                .on_hover_text(format!(
-                                    "Revert Radial Stepover to preset ({preset_ae_str})"
-                                ))
-                                .clicked()
-                            {
-                                op.feed_overrides.stepover_mm = None;
-                                *mutated_label = Some("Reset Stepover");
-                            }
+                        if preset_reset_controls(
+                            ui,
+                            op.feed_overrides.stepover_mm.is_some(),
+                            &preset_ae_str,
+                        ) {
+                            op.feed_overrides.stepover_mm = None;
+                            *mutated_label = Some("Reset Stepover");
                         }
                     },
                 );
@@ -730,6 +685,7 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                     |ui| {
                         egui::ComboBox::from_id_salt(("op_cool_cb", setup_idx, op_idx))
                             .width(COMBO_COL_WIDTH)
+                            .truncate()
                             .selected_text(cool.label())
                             .show_ui(ui, |ui| {
                                 for c in CoolantMode::ALL {
@@ -739,22 +695,13 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                                     }
                                 }
                             });
-                        if op.feed_overrides.coolant.is_some() {
-                            ui.colored_label(tok.dirty_fg, "*").on_hover_text(format!(
-                                "Overridden from material preset ({})",
-                                preset_baseline.coolant.label()
-                            ));
-                            if ui
-                                .small_button("Reset")
-                                .on_hover_text(format!(
-                                    "Revert Coolant to preset/tool default ({})",
-                                    preset_baseline.coolant.label()
-                                ))
-                                .clicked()
-                            {
-                                op.feed_overrides.coolant = None;
-                                *mutated_label = Some("Reset Operation Coolant");
-                            }
+                        if preset_reset_controls(
+                            ui,
+                            op.feed_overrides.coolant.is_some(),
+                            preset_baseline.coolant.label(),
+                        ) {
+                            op.feed_overrides.coolant = None;
+                            *mutated_label = Some("Reset Operation Coolant");
                         }
                     },
                 );
@@ -802,69 +749,47 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
     }
 }
 
-struct FeedOverrideRowSpec<'a> {
+struct FeedOverrideRowSpec {
+    id_salt: (&'static str, usize, usize),
     label: &'static str,
     tooltip: &'static str,
     effective_mm_min: f64,
     preset_mm_min: f64,
     display_unit: DisplayUnit,
-    tok: &'a ThemeTokens,
     edit_undo_label: &'static str,
     reset_undo_label: &'static str,
 }
 
 fn show_feed_override_row(
     ui: &mut egui::Ui,
-    spec: FeedOverrideRowSpec<'_>,
+    spec: FeedOverrideRowSpec,
     override_slot: &mut Option<f64>,
     mutated_label: &mut Option<&'static str>,
 ) {
     let u = spec.display_unit;
-    let mut disp = u.feed_from_mm_min(spec.effective_mm_min);
-    let preset_disp = u.feed_from_mm_min(spec.preset_mm_min);
-    let min_disp = u.feed_from_mm_min(1.0);
-    let max_disp = u.feed_from_mm_min(25_000.0);
-    let speed_disp = u.feed_from_mm_min(5.0);
-    let decimals = if u == DisplayUnit::Inch { 2 } else { 1 };
-    let suffix = u.feed_suffix();
+    let mut val_mm = spec.effective_mm_min;
+    let preset_summary = format!(
+        "{:.1} {}",
+        u.feed_from_mm_min(spec.preset_mm_min),
+        u.feed_suffix()
+    );
 
     grid_row(ui, spec.label, Some(spec.tooltip), |ui| {
-        let r = ui
-            .add(
-                egui::DragValue::new(&mut disp)
-                    .speed(speed_disp)
-                    .max_decimals(decimals)
-                    .range(min_disp..=max_disp)
-                    .suffix(format!(" {suffix}")),
-            )
-            .on_hover_text(format!(
-                "{} (preset: {:.1} {suffix})",
-                spec.tooltip, preset_disp
-            ));
-        if r.changed() {
-            *override_slot = Some(u.feed_to_mm_min(disp));
+        if drag_feed_mm_min(
+            ui,
+            spec.id_salt,
+            &mut val_mm,
+            u,
+            1.0,
+            25_000.0,
+            INPUT_COL_WIDTH + 16.0,
+        ) {
+            *override_slot = Some(val_mm);
             *mutated_label = Some(spec.edit_undo_label);
         }
-        if override_slot.is_some() {
-            ui.colored_label(spec.tok.dirty_fg, "*")
-                .on_hover_text(format!(
-                    "Overridden from material preset ({preset_disp:.1} {suffix})"
-                ));
-            if ui
-                .small_button("Reset")
-                .on_hover_text(format!(
-                    "Revert {} to material preset ({preset_disp:.1} {suffix})",
-                    spec.label
-                ))
-                .clicked()
-            {
-                *override_slot = None;
-                *mutated_label = Some(spec.reset_undo_label);
-            }
-        } else {
-            ui.weak("(preset)").on_hover_text(format!(
-                "Inherited from material preset ({preset_disp:.1} {suffix})"
-            ));
+        if preset_reset_controls(ui, override_slot.is_some(), &preset_summary) {
+            *override_slot = None;
+            *mutated_label = Some(spec.reset_undo_label);
         }
     });
 }

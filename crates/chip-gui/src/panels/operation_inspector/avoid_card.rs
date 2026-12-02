@@ -1,5 +1,5 @@
 use chip_cam::{DEFAULT_AVOID_CLEARANCE_MM, GeometrySelectionItem, Operation, SharedAvoidRegion};
-use chip_math::{EvalContext, ParamLength};
+use chip_math::EvalContext;
 use chip_project::ProjectDocument;
 pub use chip_project::{
     create_and_link_shared_avoid, detach_shared_avoid_to_local, mark_ops_dirty_with_rest,
@@ -12,8 +12,8 @@ use crate::{
     panels::{GeometryPickTarget, ViewportPickMode},
     theme::ThemeTokens,
     widgets::{
-        BannerKind, INPUT_COL_WIDTH, IconKind, edit_param_length, grid_row, inline_banner,
-        inspector_grid, section_card, small_icon_button,
+        BadgeTone, BannerKind, COMBO_COL_WIDTH, InspectorForm, callout_banner, inline_banner,
+        inspector_grid, removable_list_row, section_card, toggle_chip, viewport_pick_toggle,
     },
 };
 
@@ -87,6 +87,259 @@ impl AvoidCardSetupView {
     }
 }
 
+/// Read-only fixture group slice passed to [`edit_shared_avoid_region_body`].
+pub(crate) struct SharedAvoidFixtureGroup<'a> {
+    pub setup_label: Option<&'a str>,
+    pub fixtures: &'a [(String, String, bool)],
+}
+
+/// Configuration for [`edit_shared_avoid_region_body`], shared between the standalone
+/// Keep-Out Region Inspector and the inline shared-region editor inside Operation -> Geometry.
+pub(crate) struct SharedAvoidEditorCfg<'a> {
+    pub id_salt: egui::Id,
+    pub eval_ctx: &'a EvalContext,
+    pub sketches: &'a [SketchLayer],
+    pub fixture_groups: &'a [SharedAvoidFixtureGroup<'a>],
+    pub show_suppressed_toggle: bool,
+    pub pick_3d_region: Option<(usize, &'a mut ViewportPickMode)>,
+    pub use_section_cards: bool,
+}
+
+/// Renders the shared editing UI for a [`SharedAvoidRegion`] (General & Clearance Overrides,
+/// Keep-Out Geometry + 2D Sketch chips + removable selections list, and Setup Fixture chips).
+///
+/// Returns an undo action label whenever any field of `sr` was mutated.
+pub(crate) fn edit_shared_avoid_region_body(
+    ui: &mut egui::Ui,
+    sr: &mut SharedAvoidRegion,
+    pre_name: &str,
+    mut cfg: SharedAvoidEditorCfg<'_>,
+) -> Option<&'static str> {
+    let tok = ThemeTokens::from_ui(ui);
+    let mut mutated: Option<&'static str> = None;
+
+    let render_general = |ui: &mut egui::Ui,
+                          sr: &mut SharedAvoidRegion,
+                          mutated: &mut Option<&'static str>| {
+        inspector_grid(ui, cfg.id_salt.with("general_grid"), |ui| {
+            let mut f = InspectorForm::new(ui, cfg.id_salt.with("general_form"), cfg.eval_ctx);
+            f.set_tip("Display name for this reusable shared keep-out region")
+                .row(
+                    if cfg.use_section_cards {
+                        "Name"
+                    } else {
+                        "Region Name"
+                    },
+                    |ui| {
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut sr.name).desired_width(COMBO_COL_WIDTH),
+                        );
+                        let enter = (resp.has_focus() || resp.lost_focus())
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if (resp.lost_focus() || enter) && sr.name != pre_name {
+                            let trimmed = sr.name.trim().to_string();
+                            if trimmed.is_empty() {
+                                sr.name = pre_name.to_string();
+                            } else {
+                                sr.name = trimmed;
+                                *mutated = Some("Rename Shared Keep-Out Region");
+                            }
+                        }
+                    },
+                );
+
+            if cfg.show_suppressed_toggle {
+                f.set_tip(
+                    "Temporarily disable this keep-out region across all linked operations without unlinking it",
+                )
+                .check(
+                    "Suppressed",
+                    &mut sr.suppressed,
+                    "Suppress region",
+                    "Toggle Shared Keep-Out Suppress",
+                );
+            }
+
+            f.set_tip(
+                "Optional radial clearance override (unchecked inherits each operation's Radial Clearance)",
+            )
+            .override_length_row(
+                if cfg.use_section_cards {
+                    "Radial Clearance"
+                } else {
+                    "Radial Override"
+                },
+                &mut sr.radial_clearance,
+                DEFAULT_AVOID_CLEARANCE_MM,
+                "Inherit from op",
+                "Edit Shared Keep-Out Radial Clearance",
+            );
+
+            f.set_tip(
+                "Optional axial clearance override (unchecked inherits each operation's Axial Clearance)",
+            )
+            .override_length_row(
+                if cfg.use_section_cards {
+                    "Axial Clearance"
+                } else {
+                    "Axial Override"
+                },
+                &mut sr.axial_clearance,
+                DEFAULT_AVOID_CLEARANCE_MM,
+                "Inherit from op",
+                "Edit Shared Keep-Out Axial Clearance",
+            );
+
+            if let Some(lbl) = f.take_undo_label() {
+                *mutated = Some(lbl);
+            }
+        });
+    };
+
+    let render_fixtures = |ui: &mut egui::Ui,
+                           sr: &mut SharedAvoidRegion,
+                           mutated: &mut Option<&'static str>| {
+        if cfg.fixture_groups.is_empty() || cfg.fixture_groups.iter().all(|g| g.fixtures.is_empty())
+        {
+            if cfg.use_section_cards {
+                ui.weak(
+                    "No workholding fixtures configured on any Setup yet. Add fixtures in a Setup's Fixtures tab.",
+                );
+            }
+            return;
+        }
+        if !cfg.use_section_cards {
+            ui.add_space(4.0);
+            ui.weak("Shared Fixtures:");
+        }
+        let show_group_headers = cfg.fixture_groups.len() > 1;
+        for grp in cfg.fixture_groups {
+            if show_group_headers && let Some(lbl) = grp.setup_label {
+                ui.colored_label(tok.text_secondary, lbl);
+            }
+            ui.horizontal_wrapped(|ui| {
+                for (fid, fname, enabled) in grp.fixtures {
+                    let linked = sr.fixture_ids.contains(fid);
+                    let tip = format!(
+                        "Include or exclude fixture '{fname}' in this shared keep-out region"
+                    );
+                    let tone = if *enabled {
+                        BadgeTone::Error
+                    } else {
+                        BadgeTone::Neutral
+                    };
+                    if toggle_chip(ui, linked, fname, tone, Some(&tip)).clicked() {
+                        if linked {
+                            sr.fixture_ids.retain(|x| x != fid);
+                        } else {
+                            sr.fixture_ids.push(fid.clone());
+                        }
+                        *mutated = Some("Toggle Shared Keep-Out Fixture");
+                    }
+                }
+            });
+        }
+    };
+
+    let render_geometry = |ui: &mut egui::Ui,
+                           sr: &mut SharedAvoidRegion,
+                           pick_3d: &mut Option<(usize, &mut ViewportPickMode)>,
+                           mutated: &mut Option<&'static str>| {
+        if let Some((region_idx, pick_mode)) = pick_3d.as_mut() {
+            ui.horizontal_wrapped(|ui| {
+                    viewport_pick_toggle(
+                        ui,
+                        pick_mode,
+                        ViewportPickMode::PickKeepOutGeometry {
+                            region_idx: *region_idx,
+                        },
+                        "Pick 3D Avoid Geometry…",
+                        "Picking 3D Avoid Geometry…",
+                        "Click planar faces, closed loops, holes, or 2D sketches in the 3D viewport to add/remove keep-out geometry",
+                    );
+                    if !sr.selections.is_empty()
+                        && ui
+                            .small_button("Clear")
+                            .on_hover_text(
+                                "Remove all 3D and 2D sketch selections from this keep-out region",
+                            )
+                            .clicked()
+                    {
+                        sr.selections.clear();
+                        *mutated = Some("Clear Shared Keep-Out Selections");
+                    }
+                });
+        }
+
+        if !cfg.sketches.is_empty() {
+            ui.add_space(4.0);
+            show_sketch_avoid_quick_add(ui, cfg.sketches, &mut sr.selections, &mut || {
+                *mutated = Some("Update Shared Keep-Out Sketch");
+            });
+        }
+
+        if sr.selections.is_empty() {
+            ui.add_space(4.0);
+            if cfg.use_section_cards {
+                inline_banner(
+                    ui,
+                    BannerKind::Info,
+                    "No 3D or 2D sketch keep-out selections yet. Click 'Pick 3D Avoid Geometry…' or a 2D Sketch chip above.",
+                );
+            } else {
+                ui.weak(
+                        "Click 3D faces, closed loops, holes, or sketch buttons above to add keep-out geometry to this shared region.",
+                    );
+            }
+        } else {
+            ui.add_space(4.0);
+            let mut rm_idx: Option<usize> = None;
+            for (i, item) in sr.selections.iter().enumerate() {
+                let lbl = item.short_label();
+                if removable_list_row(ui, &lbl, Some(&lbl), |_| {}) {
+                    rm_idx = Some(i);
+                }
+            }
+            if let Some(ri) = rm_idx {
+                sr.selections.remove(ri);
+                *mutated = Some("Remove Shared Keep-Out Selection");
+            }
+        }
+    };
+
+    if cfg.use_section_cards {
+        section_card(
+            ui,
+            cfg.id_salt.with("general_card"),
+            "General & Clearances",
+            true,
+            |ui| render_general(ui, sr, &mut mutated),
+        );
+        let sel_count = sr.selections.len();
+        section_card(
+            ui,
+            cfg.id_salt.with("geom_card"),
+            &format!("Keep-Out Geometry ({sel_count})"),
+            true,
+            |ui| render_geometry(ui, sr, &mut cfg.pick_3d_region, &mut mutated),
+        );
+        let fix_count = sr.fixture_ids.len();
+        section_card(
+            ui,
+            cfg.id_salt.with("fixtures_card"),
+            &format!("Setup Fixtures ({fix_count})"),
+            true,
+            |ui| render_fixtures(ui, sr, &mut mutated),
+        );
+    } else {
+        render_general(ui, sr, &mut mutated);
+        render_fixtures(ui, sr, &mut mutated);
+        render_geometry(ui, sr, &mut cfg.pick_3d_region, &mut mutated);
+    }
+
+    mutated
+}
+
 pub struct AvoidCardCtx<'a> {
     pub op: &'a mut Operation,
     pub shared_regions: &'a mut [SharedAvoidRegion],
@@ -156,236 +409,56 @@ pub fn show_avoid_regions_card(ui: &mut egui::Ui, ctx: AvoidCardCtx<'_>) {
                 let usage = setup_view.usage_count(&s_id);
                 let mut exit_edit = false;
 
-                egui::Frame::NONE
-                    .fill(tok.error_bg)
-                    .stroke(egui::Stroke::new(1.2, tok.error_border))
-                    .corner_radius(egui::CornerRadius::same(5))
-                    .inner_margin(egui::Margin::symmetric(8, 6))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.colored_label(
-                                tok.error_fg,
-                                egui::RichText::new(format!(
-                                    "Editing Shared Region: {} — linked to {} operation(s)",
-                                    s_name_snapshot, usage
-                                ))
-                                .strong()
-                                .small(),
-                            );
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui
-                                        .small_button("Done")
-                                        .on_hover_text("Finish editing this shared keep-out region")
-                                        .clicked()
-                                    {
-                                        exit_edit = true;
-                                    }
-                                },
-                            );
-                        });
-
-                        ui.add_space(4.0);
-                        let sr = &mut shared_regions[s_idx];
-
-                        inspector_grid(ui, ("geom_shared_edit_grid", setup_idx, op_idx, &s_id), |ui| {
-                            grid_row(
-                                ui,
-                                "Region Name",
-                                Some("Display name for this reusable shared keep-out region"),
-                                |ui| {
-                                    let prev_name = sr.name.clone();
-                                    let resp = ui.add(
-                                        egui::TextEdit::singleline(&mut sr.name)
-                                            .desired_width(INPUT_COL_WIDTH + 30.0),
-                                    );
-                                    if resp.lost_focus() && sr.name != prev_name {
-                                        *shared_mutated_label =
-                                            Some(("Rename Shared Keep-Out Region", s_id.clone()));
-                                    }
-                                },
-                            );
-
-                            // Optional Radial Clearance Override
-                            grid_row(
-                                ui,
-                                "Radial Override",
-                                Some(
-                                    "Optional radial clearance override for this shared region (unchecked inherits the operation's Radial Clearance)",
-                                ),
-                                |ui| {
-                                    ui.horizontal(|ui| {
-                                        let mut has_rad = sr.radial_clearance.is_some();
-                                        if ui
-                                            .checkbox(&mut has_rad, "")
-                                            .on_hover_text("Override operation radial clearance")
-                                            .changed()
-                                        {
-                                            sr.radial_clearance = has_rad.then(|| {
-                                                ParamLength::from_mm(DEFAULT_AVOID_CLEARANCE_MM)
-                                            });
-                                            *shared_mutated_label = Some((
-                                                "Toggle Shared Radial Clearance Override",
-                                                s_id.clone(),
-                                            ));
-                                        }
-                                        if let Some(rad) = &mut sr.radial_clearance {
-                                            if edit_param_length(
-                                                ui,
-                                                ("geom_shared_rad", setup_idx, op_idx, &s_id),
-                                                rad,
-                                                eval_ctx,
-                                                INPUT_COL_WIDTH - 24.0,
-                                            ) {
-                                                *shared_mutated_label = Some((
-                                                    "Edit Shared Keep-Out Radial Clearance",
-                                                    s_id.clone(),
-                                                ));
-                                            }
-                                        } else {
-                                            ui.weak("Inherit from op");
-                                        }
-                                    });
-                                },
-                            );
-
-                            // Optional Axial Clearance Override
-                            grid_row(
-                                ui,
-                                "Axial Override",
-                                Some(
-                                    "Optional axial clearance override for this shared region (unchecked inherits the operation's Axial Clearance)",
-                                ),
-                                |ui| {
-                                    ui.horizontal(|ui| {
-                                        let mut has_ax = sr.axial_clearance.is_some();
-                                        if ui
-                                            .checkbox(&mut has_ax, "")
-                                            .on_hover_text("Override operation axial clearance")
-                                            .changed()
-                                        {
-                                            sr.axial_clearance = has_ax.then(|| {
-                                                ParamLength::from_mm(DEFAULT_AVOID_CLEARANCE_MM)
-                                            });
-                                            *shared_mutated_label = Some((
-                                                "Toggle Shared Axial Clearance Override",
-                                                s_id.clone(),
-                                            ));
-                                        }
-                                        if let Some(ax) = &mut sr.axial_clearance {
-                                            if edit_param_length(
-                                                ui,
-                                                ("geom_shared_ax", setup_idx, op_idx, &s_id),
-                                                ax,
-                                                eval_ctx,
-                                                INPUT_COL_WIDTH - 24.0,
-                                            ) {
-                                                *shared_mutated_label = Some((
-                                                    "Edit Shared Keep-Out Axial Clearance",
-                                                    s_id.clone(),
-                                                ));
-                                            }
-                                        } else {
-                                            ui.weak("Inherit from op");
-                                        }
-                                    });
-                                },
-                            );
-                        });
-
-                        // Fixture chips inside shared region edit
-                        if !setup_view.setup_fixtures.is_empty() {
-                            ui.add_space(4.0);
-                            ui.weak("Shared Fixtures:");
-                            ui.horizontal_wrapped(|ui| {
-                                for (fid, fname, enabled) in &setup_view.setup_fixtures {
-                                    let linked = sr.fixture_ids.contains(fid);
-                                    let lbl = if linked {
-                                        format!("[x] {fname}")
-                                    } else {
-                                        format!("[ ] {fname}")
-                                    };
-                                    let rich = if *enabled {
-                                        egui::RichText::new(lbl)
-                                    } else {
-                                        egui::RichText::new(lbl).weak()
-                                    };
-                                    if ui
-                                        .selectable_label(linked, rich)
-                                        .on_hover_text(format!(
-                                            "Include/exclude fixture '{fname}' in shared keep-out region"
-                                        ))
-                                        .clicked()
-                                    {
-                                        if linked {
-                                            sr.fixture_ids.retain(|x| x != fid);
-                                        } else {
-                                            sr.fixture_ids.push(fid.clone());
-                                        }
-                                        *shared_mutated_label = Some((
-                                            "Toggle Shared Keep-Out Fixture",
-                                            s_id.clone(),
-                                        ));
-                                    }
-                                }
-                            });
-                        }
-
-                        // Sketch + Avoid quick-add directly into this shared region
-                        if !sketches.is_empty() {
-                            ui.add_space(4.0);
-                            show_sketch_avoid_quick_add(
-                                ui,
-                                sketches,
-                                &mut sr.selections,
-                                &mut || {
-                                    *shared_mutated_label = Some((
-                                        "Update Shared Keep-Out Sketch",
-                                        s_id.clone(),
-                                    ));
-                                },
-                            );
-                        }
-
-                        // Removable list of shared region selections
-                        if !sr.selections.is_empty() {
-                            ui.add_space(4.0);
-                            let mut rm_idx: Option<usize> = None;
-                            for (i, item) in sr.selections.iter().enumerate() {
-                                ui.horizontal(|ui| {
-                                    let w = (ui.available_width() - 28.0).max(56.0);
-                                    ui.add_sized(
-                                        [w, 18.0],
-                                        egui::Label::new(format!("• {}", item.short_label()))
-                                            .truncate(),
-                                    )
-                                    .on_hover_text(item.short_label());
-                                    if small_icon_button(
-                                        ui,
-                                        IconKind::Trash,
-                                        "Remove from shared keep-out region",
-                                    )
-                                    .clicked()
-                                    {
-                                        rm_idx = Some(i);
-                                    }
-                                });
+                callout_banner(ui, BannerKind::Error, None, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.colored_label(
+                            tok.error_fg,
+                            egui::RichText::new(format!(
+                                "Editing Shared Region: {} — linked to {} operation(s)",
+                                s_name_snapshot, usage
+                            ))
+                            .strong()
+                            .small(),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .small_button("Done")
+                                .on_hover_text("Finish editing this shared keep-out region")
+                                .clicked()
+                            {
+                                exit_edit = true;
                             }
-                            if let Some(ri) = rm_idx {
-                                sr.selections.remove(ri);
-                                *shared_mutated_label = Some((
-                                    "Remove Shared Keep-Out Selection",
-                                    s_id.clone(),
-                                ));
-                            }
-                        } else {
-                            ui.add_space(2.0);
-                            ui.weak(
-                                "Click 3D faces, closed loops, holes, or sketch buttons above to add keep-out geometry to this shared region.",
-                            );
-                        }
+                        });
                     });
+
+                    ui.add_space(4.0);
+                    let sr = &mut shared_regions[s_idx];
+                    let fix_groups = [SharedAvoidFixtureGroup {
+                        setup_label: None,
+                        fixtures: &setup_view.setup_fixtures,
+                    }];
+                    if let Some(lbl) = edit_shared_avoid_region_body(
+                        ui,
+                        sr,
+                        &s_name_snapshot,
+                        SharedAvoidEditorCfg {
+                            id_salt: ui.make_persistent_id((
+                                "geom_shared_edit",
+                                setup_idx,
+                                op_idx,
+                                &s_id,
+                            )),
+                            eval_ctx,
+                            sketches,
+                            fixture_groups: &fix_groups,
+                            show_suppressed_toggle: false,
+                            pick_3d_region: None,
+                            use_section_cards: false,
+                        },
+                    ) {
+                        *shared_mutated_label = Some((lbl, s_id.clone()));
+                    }
+                });
                 ui.add_space(5.0);
 
                 if exit_edit {
@@ -469,17 +542,15 @@ pub fn show_avoid_regions_card(ui: &mut egui::Ui, ctx: AvoidCardCtx<'_>) {
                     for sr in shared_regions.iter() {
                         let linked = op.avoid.shared_region_ids.contains(&sr.id);
                         let item_count = sr.selections.len() + sr.fixture_ids.len();
-                        let chip_txt = if linked {
-                            format!("[x] {} ({item_count})", sr.name)
+                        let chip_txt = if sr.suppressed {
+                            format!("{} ({item_count}) [off]", sr.name)
                         } else {
-                            format!("[ ] {} ({item_count})", sr.name)
+                            format!("{} ({item_count})", sr.name)
                         };
-                        let rich = if sr.suppressed {
-                            egui::RichText::new(chip_txt).weak().strikethrough()
-                        } else if linked {
-                            egui::RichText::new(chip_txt).color(tok.error_fg)
+                        let tone = if sr.suppressed {
+                            BadgeTone::Neutral
                         } else {
-                            egui::RichText::new(chip_txt)
+                            BadgeTone::Error
                         };
                         let tip = if sr.suppressed {
                             format!(
@@ -491,11 +562,7 @@ pub fn show_avoid_regions_card(ui: &mut egui::Ui, ctx: AvoidCardCtx<'_>) {
                         } else {
                             format!("Click to link shared keep-out '{}' to this operation", sr.name)
                         };
-                        if ui
-                            .selectable_label(linked, rich)
-                            .on_hover_text(tip)
-                            .clicked()
-                        {
+                        if toggle_chip(ui, linked, &chip_txt, tone, Some(&tip)).clicked() {
                             *deferred_action = Some(AvoidCardAction::ToggleLinkOnOp {
                                 target_op_idx: op_idx,
                                 shared_id: sr.id.clone(),
@@ -514,12 +581,16 @@ pub fn show_avoid_regions_card(ui: &mut egui::Ui, ctx: AvoidCardCtx<'_>) {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
                             ui.colored_label(tok.text_secondary, format!("• {sr_name}:"));
-                            if ui
-                                .selectable_label(is_editing, "Edit")
-                                .on_hover_text(
+                            if toggle_chip(
+                                ui,
+                                is_editing,
+                                "Edit",
+                                BadgeTone::Accent,
+                                Some(
                                     "Edit this shared keep-out region directly (routes viewport picking & sketch + Avoid into it)",
-                                )
-                                .clicked()
+                                ),
+                            )
+                            .clicked()
                             {
                                 if is_editing {
                                     *editing_shared_avoid_id = None;
@@ -626,25 +697,15 @@ pub fn show_avoid_regions_card(ui: &mut egui::Ui, ctx: AvoidCardCtx<'_>) {
                 ui.horizontal_wrapped(|ui| {
                     for (fid, fname, enabled) in &setup_view.setup_fixtures {
                         let selected = op.avoid.fixture_ids.contains(fid);
-                        let lbl = if selected {
-                            format!("[x] {fname}")
+                        let tone = if *enabled {
+                            BadgeTone::Error
                         } else {
-                            format!("[ ] {fname}")
+                            BadgeTone::Neutral
                         };
-                        let rich = if !*enabled {
-                            egui::RichText::new(lbl).weak()
-                        } else if selected {
-                            egui::RichText::new(lbl).color(tok.error_fg)
-                        } else {
-                            egui::RichText::new(lbl)
-                        };
-                        if ui
-                            .selectable_label(selected, rich)
-                            .on_hover_text(format!(
-                                "Exclude fixture '{fname}' from this operation's cutting toolpath"
-                            ))
-                            .clicked()
-                        {
+                        let tip = format!(
+                            "Exclude fixture '{fname}' from this operation's cutting toolpath"
+                        );
+                        if toggle_chip(ui, selected, fname, tone, Some(&tip)).clicked() {
                             if selected {
                                 op.avoid.fixture_ids.retain(|x| x != fid);
                             } else {
@@ -669,23 +730,20 @@ pub fn show_avoid_regions_card(ui: &mut egui::Ui, ctx: AvoidCardCtx<'_>) {
                 let is_avoid_picking = *pick_target == GeometryPickTarget::AvoidKeepOut
                     && editing_shared_avoid_id.is_none();
                 let pick_btn_lbl = if is_avoid_picking {
-                    "[x] Picking 3D Avoid"
+                    "Picking 3D Avoid…"
                 } else {
                     "Pick 3D Avoid"
                 };
-                if ui
-                    .selectable_label(
-                        is_avoid_picking,
-                        egui::RichText::new(pick_btn_lbl).color(if is_avoid_picking {
-                            tok.error_fg
-                        } else {
-                            tok.text_primary
-                        }),
-                    )
-                    .on_hover_text(
+                if toggle_chip(
+                    ui,
+                    is_avoid_picking,
+                    pick_btn_lbl,
+                    BadgeTone::Error,
+                    Some(
                         "Switch 3D viewport picking to add/remove local Avoid / Keep-Out geometry",
-                    )
-                    .clicked()
+                    ),
+                )
+                .clicked()
                 {
                     *editing_shared_avoid_id = None;
                     if is_avoid_picking {
@@ -710,7 +768,7 @@ pub fn show_avoid_regions_card(ui: &mut egui::Ui, ctx: AvoidCardCtx<'_>) {
                 }
             });
 
-            // Compact + Avoid quick-add buttons for 2D Sketch layers/entities (routed to local when not editing shared)
+            // Compact + Avoid quick-add chips for 2D Sketch layers/entities (routed to local when not editing shared)
             if !sketches.is_empty() && editing_shared_avoid_id.is_none() {
                 ui.add_space(2.0);
                 show_sketch_avoid_quick_add(ui, sketches, &mut op.avoid.selections, &mut || {
@@ -722,25 +780,10 @@ pub fn show_avoid_regions_card(ui: &mut egui::Ui, ctx: AvoidCardCtx<'_>) {
                 ui.add_space(3.0);
                 let mut remove_idx: Option<usize> = None;
                 for (idx, item) in op.avoid.selections.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        let lbl_w = (ui.available_width() - 28.0).max(56.0);
-                        ui.add_sized(
-                            [lbl_w, 18.0],
-                            egui::Label::new(format!("• {}", item.short_label())).truncate(),
-                        )
-                        .on_hover_text(item.short_label());
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if small_icon_button(
-                                ui,
-                                IconKind::Trash,
-                                "Remove this local keep-out selection",
-                            )
-                            .clicked()
-                            {
-                                remove_idx = Some(idx);
-                            }
-                        });
-                    });
+                    let lbl = item.short_label();
+                    if removable_list_row(ui, &lbl, Some(&lbl), |_| {}) {
+                        remove_idx = Some(idx);
+                    }
                 }
                 if let Some(ri) = remove_idx {
                     op.avoid.selections.remove(ri);
@@ -766,43 +809,28 @@ pub fn show_avoid_regions_card(ui: &mut egui::Ui, ctx: AvoidCardCtx<'_>) {
                 || (op.avoid.axial_clearance.value_mm - DEFAULT_AVOID_CLEARANCE_MM).abs() > 1e-6;
 
             inspector_grid(ui, ("geom_avoid_clr_grid", setup_idx, op_idx), |ui| {
-                grid_row(
-                    ui,
+                let mut f =
+                    InspectorForm::new(ui, ("geom_avoid_clr_form", setup_idx, op_idx), eval_ctx);
+                f.set_tip(
+                    "Extra XY radial safety buffer added around Avoid / Keep-Out boundaries (tool_r + Radial Clearance)",
+                )
+                .len(
                     "Radial Clearance",
-                    Some(
-                        "Extra XY radial safety buffer added around Avoid / Keep-Out boundaries (tool_r + Radial Clearance)",
-                    ),
-                    |ui| {
-                        if edit_param_length(
-                            ui,
-                            ("geom_avoid_rad_clr", setup_idx, op_idx),
-                            &mut op.avoid.radial_clearance,
-                            eval_ctx,
-                            INPUT_COL_WIDTH,
-                        ) {
-                            *mutated_label = Some("Edit Avoid Radial Clearance");
-                        }
-                    },
+                    &mut op.avoid.radial_clearance,
+                    "Edit Avoid Radial Clearance",
                 );
                 if show_axial {
-                    grid_row(
-                        ui,
+                    f.set_tip(
+                        "Extra Z / axial safety buffer for Z-band fixture overlap and 4th-axis rotary axial keep-out bands",
+                    )
+                    .len(
                         "Axial Clearance",
-                        Some(
-                            "Extra Z / axial safety buffer for Z-band fixture overlap and 4th-axis rotary axial keep-out bands",
-                        ),
-                        |ui| {
-                            if edit_param_length(
-                                ui,
-                                ("geom_avoid_ax_clr", setup_idx, op_idx),
-                                &mut op.avoid.axial_clearance,
-                                eval_ctx,
-                                INPUT_COL_WIDTH,
-                            ) {
-                                *mutated_label = Some("Edit Avoid Axial Clearance");
-                            }
-                        },
+                        &mut op.avoid.axial_clearance,
+                        "Edit Avoid Axial Clearance",
                     );
+                }
+                if let Some(lbl) = f.take_undo_label() {
+                    *mutated_label = Some(lbl);
                 }
             });
         },
@@ -827,18 +855,15 @@ pub(crate) fn show_sketch_avoid_quick_add(
             };
             let has_all = target_selections.contains(&all_item);
             let layer_lbl = if has_all {
-                format!("[x] {}", sk.name)
+                sk.name.clone()
             } else {
-                format!("+ Avoid {}", sk.name)
+                format!("+ {}", sk.name)
             };
-            if ui
-                .small_button(layer_lbl)
-                .on_hover_text(format!(
-                    "Toggle entire 2D sketch layer '{}' as a keep-out region",
-                    sk.name
-                ))
-                .clicked()
-            {
+            let layer_tip = format!(
+                "Toggle entire 2D sketch layer '{}' as a keep-out region",
+                sk.name
+            );
+            if toggle_chip(ui, has_all, &layer_lbl, BadgeTone::Error, Some(&layer_tip)).clicked() {
                 if has_all {
                     target_selections.retain(|s| s != &all_item);
                 } else {
@@ -869,19 +894,17 @@ pub(crate) fn show_sketch_avoid_quick_add(
                         } if sketch_id == &sk.id && entity_id == &ent.id
                     )
                 });
-                let chip = if existing_pos.is_some() {
-                    format!("[x] {short_name}")
+                let active = existing_pos.is_some();
+                let chip = if active {
+                    short_name.clone()
                 } else {
-                    format!("+ Avoid: {short_name}")
+                    format!("+ {short_name}")
                 };
-                if ui
-                    .small_button(chip)
-                    .on_hover_text(format!(
-                        "Toggle sketch entity '{short_name}' from '{}' as a keep-out region",
-                        sk.name
-                    ))
-                    .clicked()
-                {
+                let ent_tip = format!(
+                    "Toggle sketch entity '{short_name}' from '{}' as a keep-out region",
+                    sk.name
+                );
+                if toggle_chip(ui, active, &chip, BadgeTone::Error, Some(&ent_tip)).clicked() {
                     if let Some(pos) = existing_pos {
                         target_selections.remove(pos);
                     } else {

@@ -5,11 +5,14 @@ use chip_cam::{
     MachinabilityFinding, MachinabilityFix, MachinabilitySeverity, OperationMachinabilityReport,
 };
 pub use chip_project::{evaluate_operation_machinability, evaluate_setup_machinability};
-use egui::{CornerRadius, Margin, RichText, Stroke, Ui};
+use egui::{RichText, Ui};
 
 use crate::{
     theme::ThemeTokens,
-    widgets::{grid_row, inspector_grid, section_card},
+    widgets::{
+        BadgeTone, BannerKind, badge_pill, callout_banner, grid_row, inspector_grid,
+        primary_small_button, section_card,
+    },
 };
 
 /// Sanitizes physics advisory strings to plain ASCII so bundled `egui` fonts never render tofu
@@ -67,17 +70,20 @@ pub fn compact_browser_warning_summary(report: &OperationMachinabilityReport) ->
     Some(format!("Machinability [{tag}]: {top_title}{extra}"))
 }
 
-fn severity_palette(
+fn severity_style(
     tok: &ThemeTokens,
     severity: MachinabilitySeverity,
-) -> (egui::Color32, egui::Color32, egui::Color32, &'static str) {
+) -> (BannerKind, BadgeTone, egui::Color32, &'static str) {
     match severity {
-        MachinabilitySeverity::Ok => (tok.clean_bg, tok.clean_border, tok.clean_fg, "OK"),
-        MachinabilitySeverity::Info => (tok.info_bg, tok.info_border, tok.info_fg, "INFO"),
-        MachinabilitySeverity::Warning => (tok.warn_bg, tok.warn_border, tok.warn_fg, "WARN"),
-        MachinabilitySeverity::Critical => {
-            (tok.error_bg, tok.error_border, tok.error_fg, "CRITICAL")
-        }
+        MachinabilitySeverity::Ok => (BannerKind::Clean, BadgeTone::Clean, tok.clean_fg, "OK"),
+        MachinabilitySeverity::Info => (BannerKind::Info, BadgeTone::Info, tok.info_fg, "INFO"),
+        MachinabilitySeverity::Warning => (BannerKind::Warn, BadgeTone::Warn, tok.warn_fg, "WARN"),
+        MachinabilitySeverity::Critical => (
+            BannerKind::Error,
+            BadgeTone::Error,
+            tok.error_fg,
+            "CRITICAL",
+        ),
     }
 }
 
@@ -124,7 +130,7 @@ pub fn show_machinability_card(
     }
     ui.data_mut(|d| d.insert_temp(prev_sev_id, report.severity));
 
-    let (_, _, _, sev_badge) = severity_palette(&tok, report.severity);
+    let (banner_kind, badge_tone, fg, sev_badge) = severity_style(&tok, report.severity);
     let card_title = format!("Machinability & Safety [{sev_badge}]");
 
     section_card(
@@ -133,9 +139,6 @@ pub fn show_machinability_card(
         &card_title,
         is_hazardous || force_open,
         |ui| {
-            let visible_w =
-                (ui.clip_rect().width() - 28.0).clamp(210.0, ui.available_width().max(210.0));
-            let (bg, border, fg, tag) = severity_palette(&tok, report.severity);
             let status_summary = match report.severity {
                 MachinabilitySeverity::Ok => {
                     "Within safe spindle, deflection, and chipload limits."
@@ -149,27 +152,21 @@ pub fn show_machinability_card(
                 }
             };
 
-            egui::Frame::NONE
-                .fill(bg)
-                .stroke(Stroke::new(1.0, border))
-                .corner_radius(CornerRadius::same(5))
-                .inner_margin(Margin::symmetric(8, 5))
-                .show(ui, |ui| {
-                    ui.set_width((visible_w - 16.0).max(180.0));
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(format!("[{tag}]")).strong().color(fg));
-                        ui.colored_label(fg, status_summary);
-                    });
-                    ui.label(
-                        RichText::new(format!(
-                            "{} | {}",
-                            sanitize_physics_text(material_name),
-                            sanitize_physics_text(machine_name)
-                        ))
-                        .small()
-                        .color(tok.text_secondary),
-                    );
+            callout_banner(ui, banner_kind, None, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    badge_pill(ui, sev_badge, badge_tone);
+                    ui.colored_label(fg, status_summary);
                 });
+                ui.label(
+                    RichText::new(format!(
+                        "{} | {}",
+                        sanitize_physics_text(material_name),
+                        sanitize_physics_text(machine_name)
+                    ))
+                    .small()
+                    .color(tok.text_secondary),
+                );
+            });
 
             ui.add_space(5.0);
 
@@ -321,63 +318,41 @@ pub fn show_machinability_card(
             if !report.findings.is_empty() {
                 ui.add_space(6.0);
                 for (idx, finding) in report.findings.iter().enumerate() {
-                    let (f_bg, f_border, f_fg, f_tag) = severity_palette(&tok, finding.severity);
-                    egui::Frame::NONE
-                        .fill(f_bg)
-                        .stroke(Stroke::new(1.0, f_border))
-                        .corner_radius(CornerRadius::same(5))
-                        .inner_margin(Margin::symmetric(8, 6))
-                        .show(ui, |ui| {
-                            ui.set_width((visible_w - 16.0).max(180.0));
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(
-                                    RichText::new(format!("[{f_tag}]"))
-                                        .small()
-                                        .strong()
-                                        .color(f_fg),
-                                );
-                                ui.label(
-                                    RichText::new(sanitize_physics_text(&finding.title))
-                                        .strong()
-                                        .color(f_fg),
-                                );
-                            });
+                    let (f_banner, f_tone, f_fg, f_tag) = severity_style(&tok, finding.severity);
+                    callout_banner(ui, f_banner, None, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            badge_pill(ui, f_tag, f_tone);
                             ui.label(
-                                RichText::new(sanitize_physics_text(&finding.detail))
-                                    .small()
-                                    .color(tok.text_primary),
+                                RichText::new(sanitize_physics_text(&finding.title))
+                                    .strong()
+                                    .color(f_fg),
                             );
-                            if let Some(fix) = &finding.suggested_fix {
-                                let fix_lbl = sanitize_physics_text(&fix.label());
-                                ui.add_space(4.0);
-                                ui.horizontal_wrapped(|ui| {
-                                    let btn = egui::Button::new(
-                                        RichText::new("Apply Safe Fix")
-                                            .small()
-                                            .strong()
-                                            .color(tok.accent_on_fg),
-                                    )
-                                    .fill(tok.accent)
-                                    .stroke(Stroke::new(1.0, tok.accent_hover))
-                                    .corner_radius(CornerRadius::same(4));
-                                    if ui
-                                        .push_id(("mach_fix_btn", setup_idx, op_idx, idx), |ui| {
-                                            ui.add(btn)
-                                                .on_hover_text(format!(
-                                                    "1-click safe fix (Undoable): {fix_lbl}"
-                                                ))
-                                                .clicked()
-                                        })
-                                        .inner
-                                    {
-                                        requested_fix = Some(fix.clone());
-                                    }
-                                    ui.label(
-                                        RichText::new(fix_lbl).small().color(tok.text_secondary),
-                                    );
-                                });
-                            }
                         });
+                        ui.label(
+                            RichText::new(sanitize_physics_text(&finding.detail))
+                                .small()
+                                .color(tok.text_primary),
+                        );
+                        if let Some(fix) = &finding.suggested_fix {
+                            let fix_lbl = sanitize_physics_text(&fix.label());
+                            ui.add_space(4.0);
+                            ui.horizontal_wrapped(|ui| {
+                                if ui
+                                    .push_id(("mach_fix_btn", setup_idx, op_idx, idx), |ui| {
+                                        primary_small_button(ui, "Apply Safe Fix")
+                                            .on_hover_text(format!(
+                                                "1-click safe fix (Undoable): {fix_lbl}"
+                                            ))
+                                            .clicked()
+                                    })
+                                    .inner
+                                {
+                                    requested_fix = Some(fix.clone());
+                                }
+                                ui.label(RichText::new(fix_lbl).small().color(tok.text_secondary));
+                            });
+                        }
+                    });
                     ui.add_space(4.0);
                 }
             }
@@ -418,7 +393,7 @@ pub fn show_passes_machinability_banner(
     }
 
     let tok = ThemeTokens::from_ui(ui);
-    let (bg, border, fg, tag) = severity_palette(&tok, report.severity);
+    let (banner_kind, badge_tone, fg, tag) = severity_style(&tok, report.severity);
     let severe_count = report
         .findings
         .iter()
@@ -433,66 +408,50 @@ pub fn show_passes_machinability_banner(
 
     let mut action = PassesMachinabilityBannerAction::None;
 
-    let visible_w = (ui.clip_rect().width() - 28.0).clamp(210.0, ui.available_width().max(210.0));
-    egui::Frame::NONE
-        .fill(bg)
-        .stroke(Stroke::new(1.0, border))
-        .corner_radius(CornerRadius::same(5))
-        .inner_margin(Margin::symmetric(8, 6))
-        .show(ui, |ui| {
-            ui.set_width((visible_w - 16.0).max(180.0));
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(format!("[{tag}]")).small().strong().color(fg));
-                let title = top_finding
-                    .map(|f| sanitize_physics_text(&f.title))
-                    .unwrap_or_else(|| "Machinability hazard detected".to_string());
-                let suffix = if severe_count > 1 {
-                    format!(" (+{} more)", severe_count - 1)
-                } else {
-                    String::new()
-                };
-                ui.label(
-                    RichText::new(format!("{title}{suffix}"))
-                        .small()
-                        .strong()
-                        .color(fg),
-                );
-            });
-            ui.add_space(3.0);
-            ui.horizontal_wrapped(|ui| {
-                if let Some(finding) = fix_candidate
-                    && let Some(fix) = &finding.suggested_fix
-                {
-                    let fix_lbl = sanitize_physics_text(&fix.label());
-                    let btn = egui::Button::new(
-                        RichText::new("Apply Safe Fix")
-                            .small()
-                            .strong()
-                            .color(tok.accent_on_fg),
-                    )
-                    .fill(tok.accent)
-                    .stroke(Stroke::new(1.0, tok.accent_hover))
-                    .corner_radius(CornerRadius::same(4));
-                    if ui
-                        .push_id(("passes_mach_fix_btn", setup_idx, op_idx), |ui| {
-                            ui.add(btn)
-                                .on_hover_text(format!("1-click safe fix (Undoable): {fix_lbl}"))
-                                .clicked()
-                        })
-                        .inner
-                    {
-                        action = PassesMachinabilityBannerAction::ApplyFix(fix.clone());
-                    }
-                }
-                if ui
-                    .small_button("Inspect in [Tool]")
-                    .on_hover_text("Open the full Machinability & Safety telemetry card in [Tool]")
-                    .clicked()
-                {
-                    action = PassesMachinabilityBannerAction::InspectToolTab;
-                }
-            });
+    callout_banner(ui, banner_kind, None, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            badge_pill(ui, tag, badge_tone);
+            let title = top_finding
+                .map(|f| sanitize_physics_text(&f.title))
+                .unwrap_or_else(|| "Machinability hazard detected".to_string());
+            let suffix = if severe_count > 1 {
+                format!(" (+{} more)", severe_count - 1)
+            } else {
+                String::new()
+            };
+            ui.label(
+                RichText::new(format!("{title}{suffix}"))
+                    .small()
+                    .strong()
+                    .color(fg),
+            );
         });
+        ui.add_space(3.0);
+        ui.horizontal_wrapped(|ui| {
+            if let Some(finding) = fix_candidate
+                && let Some(fix) = &finding.suggested_fix
+            {
+                let fix_lbl = sanitize_physics_text(&fix.label());
+                if ui
+                    .push_id(("passes_mach_fix_btn", setup_idx, op_idx), |ui| {
+                        primary_small_button(ui, "Apply Safe Fix")
+                            .on_hover_text(format!("1-click safe fix (Undoable): {fix_lbl}"))
+                            .clicked()
+                    })
+                    .inner
+                {
+                    action = PassesMachinabilityBannerAction::ApplyFix(fix.clone());
+                }
+            }
+            if ui
+                .small_button("Inspect in [Tool]")
+                .on_hover_text("Open the full Machinability & Safety telemetry card in [Tool]")
+                .clicked()
+            {
+                action = PassesMachinabilityBannerAction::InspectToolTab;
+            }
+        });
+    });
     ui.add_space(5.0);
 
     action

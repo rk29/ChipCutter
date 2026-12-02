@@ -2,13 +2,17 @@
 //! cutter's 2D schematic, key dimensions & offsets, active referencing operations, and library sync
 //! / removal actions.
 
+use chip_math::EvalContext;
 use chip_project::ProjectDocument;
 use chip_tools::{ToolId, ToolLibrary};
 
 use crate::{
     panels::tool_library::draw_cutter_schematic,
     theme::ThemeTokens,
-    widgets::{BannerKind, grid_row, inline_banner, inspector_grid, section_card, static_card},
+    widgets::{
+        BannerKind, InspectorForm, empty_inspector_notice, inline_banner, inspector_grid,
+        inspector_scroll_area, section_card, static_card,
+    },
 };
 
 /// Borrowed context passed to [`show_project_tool_inspector`].
@@ -39,7 +43,7 @@ pub fn show_project_tool_inspector(
     } = ctx;
 
     let Some(tool) = project.tools.get(tool_idx) else {
-        ui.weak("No Project Tool selected.");
+        empty_inspector_notice(ui, "No Project Tool selected.");
         return None;
     };
 
@@ -116,166 +120,115 @@ pub fn show_project_tool_inspector(
         });
     });
 
-    egui::ScrollArea::vertical()
-        .id_salt(("project_tool_inspector_scroll", tool_idx))
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            // 1. 2D Cutter Schematic Preview
-            section_card(
-                ui,
-                ("project_tool_schematic_card", tool_idx),
-                "Cutter Profile",
-                true,
-                |ui| {
-                    ui.vertical_centered(|ui| {
-                        draw_cutter_schematic(ui, tool);
-                    });
-                },
-            );
+    inspector_scroll_area(ui, ("project_tool_inspector_scroll", tool_idx), |ui| {
+        // 1. 2D Cutter Schematic Preview
+        section_card(
+            ui,
+            ("project_tool_schematic_card", tool_idx),
+            "Cutter Profile",
+            true,
+            |ui| {
+                ui.vertical_centered(|ui| {
+                    draw_cutter_schematic(ui, tool);
+                });
+            },
+        );
 
-            // 2. Dimensions & Offsets Summary
-            section_card(
-                ui,
-                ("project_tool_dims_card", tool_idx),
-                "Dimensions & Offsets",
-                true,
-                |ui| {
-                    let g = &tool.geometry;
-                    inspector_grid(ui, ("project_tool_dims_grid", tool_idx), |ui| {
-                        info_row(
-                            ui,
-                            &tok,
-                            "Cutter Type",
-                            g.kind_label(),
-                            "Cutting tool geometry category",
-                        );
-                        info_row(
-                            ui,
-                            &tok,
-                            "Cutting Diameter",
-                            &u.format_length(g.cutting_diameter_mm()),
-                            "Nominal cutting diameter",
-                        );
-                        info_row(
-                            ui,
-                            &tok,
-                            "Flute Length",
-                            &u.format_length(g.flute_length_mm()),
-                            "Effective axial cutting flute length (LOC)",
-                        );
-                        info_row(
-                            ui,
-                            &tok,
-                            "Overall Length",
-                            &u.format_length(g.overall_length_mm()),
-                            "Total physical tool length (OAL)",
-                        );
-                        info_row(
-                            ui,
-                            &tok,
-                            "Stickout Length",
-                            &u.format_length(tool.stickout_length_mm),
-                            "Protrusion length below collet / holder face",
-                        );
-                        info_row(
-                            ui,
-                            &tok,
-                            "Shank Diameter",
-                            &u.format_length(g.shank_diameter_mm()),
-                            "Collet / holder clamping shank diameter",
-                        );
-                        info_row(
-                            ui,
-                            &tok,
-                            "Flutes",
-                            &g.flutes().to_string(),
-                            "Number of cutting flutes",
-                        );
-                        info_row(
-                            ui,
-                            &tok,
-                            "Offsets (T / H / D)",
-                            &format!(
-                                "T{} / H{} / D{}",
-                                tool.tool_number,
-                                tool.length_offset_number,
-                                tool.diameter_offset_number
-                            ),
-                            "Tool number (T), length offset register (H), and diameter wear register (D)",
-                        );
-                        info_row(
-                            ui,
-                            &tok,
+        // 2. Dimensions & Offsets Summary
+        section_card(
+            ui,
+            ("project_tool_dims_card", tool_idx),
+            "Dimensions & Offsets",
+            true,
+            |ui| {
+                let g = &tool.geometry;
+                let eval_ctx = EvalContext::new(u);
+                inspector_grid(ui, ("project_tool_dims_grid", tool_idx), |ui| {
+                    let mut f =
+                        InspectorForm::new(ui, ("project_tool_dims_form", tool_idx), &eval_ctx);
+                    f.set_tip("Cutting tool geometry category")
+                        .value_row("Cutter Type", g.kind_label());
+                    f.set_tip("Nominal cutting diameter")
+                        .mono_row("Cutting Diameter", u.format_length(g.cutting_diameter_mm()));
+                    f.set_tip("Effective axial cutting flute length (LOC)")
+                        .mono_row("Flute Length", u.format_length(g.flute_length_mm()));
+                    f.set_tip("Total physical tool length (OAL)")
+                        .mono_row("Overall Length", u.format_length(g.overall_length_mm()));
+                    f.set_tip("Protrusion length below collet / holder face")
+                        .mono_row("Stickout Length", u.format_length(tool.stickout_length_mm));
+                    f.set_tip("Collet / holder clamping shank diameter")
+                        .mono_row("Shank Diameter", u.format_length(g.shank_diameter_mm()));
+                    f.set_tip("Number of cutting flutes")
+                        .mono_row("Flutes", g.flutes().to_string());
+                    f.set_tip(
+                        "Tool number (T), length offset register (H), and diameter wear register (D)",
+                    )
+                    .mono_row(
+                        "Offsets (T / H / D)",
+                        format!(
+                            "T{} / H{} / D{}",
+                            tool.tool_number,
+                            tool.length_offset_number,
+                            tool.diameter_offset_number
+                        ),
+                    );
+                    f.set_tip("Default spindle rotation direction and coolant mode")
+                        .value_row(
                             "Spindle / Coolant",
-                            &format!(
+                            format!(
                                 "{} / {}",
                                 tool.spindle_direction.label(),
                                 tool.default_coolant.label()
                             ),
-                            "Default spindle rotation direction and coolant mode",
                         );
-                        if let Some(vendor) = tool.vendor.as_deref().filter(|s| !s.trim().is_empty())
-                        {
-                            info_row(ui, &tok, "Vendor", vendor, "Tool manufacturer / supplier");
-                        }
-                        if let Some(pid) =
-                            tool.product_id.as_deref().filter(|s| !s.trim().is_empty())
-                        {
-                            info_row(
-                                ui,
-                                &tok,
-                                "Product ID",
-                                pid,
-                                "Manufacturer part / catalog number",
-                            );
-                        }
-                    });
-                },
-            );
+                    if let Some(vendor) = tool.vendor.as_deref().filter(|s| !s.trim().is_empty()) {
+                        f.set_tip("Tool manufacturer / supplier")
+                            .value_row("Vendor", vendor);
+                    }
+                    if let Some(pid) = tool.product_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                        f.set_tip("Manufacturer part / catalog number")
+                            .value_row("Product ID", pid);
+                    }
+                });
+            },
+        );
 
-            // 3. Referencing Operations List
-            section_card(
-                ui,
-                ("project_tool_usage_card", tool_idx),
-                &format!("Referencing Operations ({})", usages.len()),
-                true,
-                |ui| {
-                    if usages.is_empty() {
-                        inline_banner(
-                            ui,
-                            BannerKind::Info,
-                            "Not referenced by any active operation. You can safely remove this tool from the project.",
-                        );
-                    } else {
-                        for uref in usages {
-                            let role = if uref.is_clearing_tool {
-                                " [Clearing]"
-                            } else {
-                                ""
-                            };
-                            let lbl = format!("{} / {}{}", uref.setup_name, uref.op_name, role);
-                            if ui
-                                .selectable_label(false, lbl)
-                                .on_hover_text("Click to inspect this operation")
-                                .clicked()
-                            {
-                                action = Some(ProjectToolInspectorAction::FocusOperation {
-                                    setup_idx: uref.setup_idx,
-                                    op_idx: uref.op_idx,
-                                });
-                            }
+        // 3. Referencing Operations List
+        section_card(
+            ui,
+            ("project_tool_usage_card", tool_idx),
+            &format!("Referencing Operations ({})", usages.len()),
+            true,
+            |ui| {
+                if usages.is_empty() {
+                    inline_banner(
+                        ui,
+                        BannerKind::Info,
+                        "Not referenced by any active operation. You can safely remove this tool from the project.",
+                    );
+                } else {
+                    for uref in usages {
+                        let role = if uref.is_clearing_tool {
+                            " [Clearing]"
+                        } else {
+                            ""
+                        };
+                        let lbl = format!("{} / {}{}", uref.setup_name, uref.op_name, role);
+                        if ui
+                            .selectable_label(false, lbl)
+                            .on_hover_text("Click to inspect this operation")
+                            .clicked()
+                        {
+                            action = Some(ProjectToolInspectorAction::FocusOperation {
+                                setup_idx: uref.setup_idx,
+                                op_idx: uref.op_idx,
+                            });
                         }
                     }
-                },
-            );
-        });
+                }
+            },
+        );
+    });
 
     action
-}
-
-fn info_row(ui: &mut egui::Ui, tok: &ThemeTokens, label: &str, value: &str, tip: &str) {
-    grid_row(ui, label, Some(tip), |ui| {
-        ui.add(egui::Label::new(egui::RichText::new(value).color(tok.text_primary)).truncate())
-            .on_hover_text(tip);
-    });
 }

@@ -3,9 +3,8 @@ use chip_cam::{
     Rotary2LinearParams, Rotary4AxisPattern, Rotary4AxisSimParams, RotaryCutDirection,
     RotaryPatternMode, RotaryTiltMode, Scallop3DParams, Waterline3DParams, WaterlineOrderMode,
 };
-use chip_math::DisplayUnit;
 
-use super::{COMBO_COL_WIDTH, PassItemCtx};
+use super::PassItemCtx;
 use crate::widgets::section_card;
 
 pub(super) fn show_waterline3d_params(
@@ -51,57 +50,34 @@ pub(super) fn show_waterline3d_params(
                     "Toggle Waterline Detect Flats",
                 );
                 f.set_tip("Minimum surface slope angle included (0° = flat horizontal, 90° = vertical wall)");
-                f.row("Min Slope (°)", |ui, mutated| {
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut p.min_slope_deg)
-                                .speed(1.0)
-                                .range(0.0..=89.0)
-                                .suffix("°"),
-                        )
-                        .on_hover_text("Minimum surface slope angle machined by this operation")
-                        .changed()
-                    {
-                        if p.max_slope_deg < p.min_slope_deg {
-                            p.max_slope_deg = p.min_slope_deg;
-                        }
-                        *mutated = Some("Edit Waterline Min Slope");
-                    }
-                });
+                if f.angle_deg(
+                    "Min Slope (°)",
+                    &mut p.min_slope_deg,
+                    0.0,
+                    89.0,
+                    1.0,
+                    "Edit Waterline Min Slope",
+                ) && p.max_slope_deg < p.min_slope_deg
+                {
+                    p.max_slope_deg = p.min_slope_deg;
+                }
                 f.set_tip("Maximum surface slope angle included (0° = flat horizontal, 90° = vertical wall)");
-                f.row("Max Slope (°)", |ui, mutated| {
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut p.max_slope_deg)
-                                .speed(1.0)
-                                .range(p.min_slope_deg.max(1.0)..=90.0)
-                                .suffix("°"),
-                        )
-                        .on_hover_text("Maximum surface slope angle machined by this operation")
-                        .changed()
-                    {
-                        *mutated = Some("Edit Waterline Max Slope");
-                    }
-                });
+                f.angle_deg(
+                    "Max Slope (°)",
+                    &mut p.max_slope_deg,
+                    p.min_slope_deg.max(1.0),
+                    90.0,
+                    1.0,
+                    "Edit Waterline Max Slope",
+                );
                 f.set_tip("Order waterline contours top-down by Z level or finish each island/boss before retracting");
-                f.row("Pass Ordering", |ui, mutated| {
-                    let prev = p.order_mode;
-                    egui::ComboBox::from_id_salt(("wl3d_order_cb", setup_idx, op_idx))
-                        .width(COMBO_COL_WIDTH)
-                        .truncate()
-                        .selected_text(p.order_mode.label())
-                        .show_ui(ui, |ui| {
-                            for m in WaterlineOrderMode::ALL {
-                                ui.selectable_value(&mut p.order_mode, m, m.label())
-                                    .on_hover_text(format!("Order 3D waterline contours {}", m.label()));
-                            }
-                        })
-                        .response
-                        .on_hover_text("Order waterline passes by Z level top-down or finish each island/boss first");
-                    if p.order_mode != prev {
-                        *mutated = Some("Change Waterline Ordering");
-                    }
-                });
+                f.combo(
+                    "Pass Ordering",
+                    &mut p.order_mode,
+                    &WaterlineOrderMode::ALL,
+                    |m| m.label(),
+                    "Change Waterline Ordering",
+                );
                 f.set_tip("Climb milling keeps workpiece material to the right of tool travel");
                 f.check(
                     "Cut Direction",
@@ -110,20 +86,14 @@ pub(super) fn show_waterline3d_params(
                     "Toggle Waterline Climb Milling",
                 );
                 f.set_tip("Helical / contour-following ramp angle when descending to each Z level");
-                f.row("Ramp Angle", |ui, mutated| {
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut p.ramp_angle_deg)
-                                .speed(0.25)
-                                .range(0.5..=20.0)
-                                .suffix("°"),
-                        )
-                        .on_hover_text("Contour ramp angle in degrees when stepping down between waterline Z levels")
-                        .changed()
-                    {
-                        *mutated = Some("Edit Waterline Ramp Angle");
-                    }
-                });
+                f.angle_deg(
+                    "Ramp Angle",
+                    &mut p.ramp_angle_deg,
+                    0.5,
+                    20.0,
+                    0.25,
+                    "Edit Waterline Ramp Angle",
+                );
             });
         },
     );
@@ -135,7 +105,6 @@ pub(super) fn show_adaptive3d_params(
     mut item: PassItemCtx<'_>,
 ) {
     let (setup_idx, op_idx) = item.ids();
-    let unit = item.eval_ctx.default_unit;
 
     section_card(
         ui,
@@ -176,36 +145,16 @@ pub(super) fn show_adaptive3d_params(
                     "Toggle 3D Adaptive Detect Flats",
                 );
                 if p.detect_flats {
-                    let area_suffix = match unit {
-                        DisplayUnit::Millimeter => " mm2",
-                        DisplayUnit::Inch => " in2",
-                    };
-                    let area_decimals = if unit == DisplayUnit::Inch { 4 } else { 2 };
-                    let mut area_disp = unit.area_from_mm2(p.flat_area_min_mm2);
-                    let area_min = unit.area_from_mm2(0.1);
-                    let area_max = unit.area_from_mm2(100_000.0);
-                    let area_speed = unit.area_from_mm2(0.5);
                     f.set_tip(
                         "Minimum horizontal plateau area required to inject an exact flat-landing Z level",
                     );
-                    f.row("Min Flat Area", |ui, mutated| {
-                        if ui
-                            .add(
-                                egui::DragValue::new(&mut area_disp)
-                                    .speed(area_speed)
-                                    .max_decimals(area_decimals)
-                                    .range(area_min..=area_max)
-                                    .suffix(area_suffix),
-                            )
-                            .on_hover_text(
-                                "Minimum horizontal plateau surface area considered for flat-level detection",
-                            )
-                            .changed()
-                        {
-                            p.flat_area_min_mm2 = unit.area_to_mm2(area_disp).max(0.01);
-                            *mutated = Some("Edit 3D Adaptive Min Flat Area");
-                        }
-                    });
+                    f.area_mm2(
+                        "Min Flat Area",
+                        &mut p.flat_area_min_mm2,
+                        0.1,
+                        100_000.0,
+                        "Edit 3D Adaptive Min Flat Area",
+                    );
                 }
                 f.set_tip("Small Z micro-lift during high-speed non-cutting stay-down links");
                 f.len(
@@ -218,7 +167,8 @@ pub(super) fn show_adaptive3d_params(
                     "Stay-Down Feed",
                     &mut p.adaptive.no_engagement_feed_multiplier,
                     1.0..=5.0,
-                    (0.1, "x"),
+                    0.1,
+                    "x",
                     "Edit 3D Adaptive Stay-Down Feed Multiplier",
                 );
                 f.set_tip("Boost feedrate automatically to maintain constant chip thickness at light radial loads");
@@ -234,29 +184,19 @@ pub(super) fn show_adaptive3d_params(
                         "Max RCT Boost",
                         &mut p.adaptive.max_thinning_feed_multiplier,
                         1.0..=3.5,
-                        (0.05, "x"),
+                        0.05,
+                        "x",
                         "Edit 3D Adaptive Max Chip-Thinning Multiplier",
                     );
                 }
                 f.set_tip("Preferred milling direction along trochoidal peels");
-                f.row("Cut Direction", |ui, mutated| {
-                    let prev = p.adaptive.cut_direction;
-                    egui::ComboBox::from_id_salt(("a3d_dir_cb", setup_idx, op_idx))
-                        .width(COMBO_COL_WIDTH)
-                        .truncate()
-                        .selected_text(p.adaptive.cut_direction.label())
-                        .show_ui(ui, |ui| {
-                            for d in AdaptiveCutDirection::ALL {
-                                ui.selectable_value(&mut p.adaptive.cut_direction, d, d.label())
-                                    .on_hover_text(format!("Use {} cutting engagement on 3D Adaptive peels", d.label()));
-                            }
-                        })
-                        .response
-                        .on_hover_text("Preferred cutting direction for 3D Adaptive trochoidal clearing passes");
-                    if p.adaptive.cut_direction != prev {
-                        *mutated = Some("Change 3D Adaptive Cut Direction");
-                    }
-                });
+                f.combo(
+                    "Cut Direction",
+                    &mut p.adaptive.cut_direction,
+                    &AdaptiveCutDirection::ALL,
+                    |d| d.label(),
+                    "Change 3D Adaptive Cut Direction",
+                );
             });
         },
     );
@@ -295,20 +235,14 @@ pub(super) fn show_parallel3d_params(
                     f.len("Stepover", &mut p.stepover, "Edit Parallel Stepover");
                 }
                 f.set_tip("Scanline orientation angle in degrees (0° = along +X, 90° = along +Y)");
-                f.row("Pass Angle", |ui, mutated| {
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut p.pass_angle_deg)
-                                .speed(1.0)
-                                .range(-180.0..=180.0)
-                                .suffix("°"),
-                        )
-                        .on_hover_text("Raster scanline angle in degrees (0 deg = along +X, 90 deg = along +Y)")
-                        .changed()
-                    {
-                        *mutated = Some("Edit Parallel Pass Angle");
-                    }
-                });
+                f.angle_deg(
+                    "Pass Angle",
+                    &mut p.pass_angle_deg,
+                    -180.0,
+                    180.0,
+                    1.0,
+                    "Edit Parallel Pass Angle",
+                );
                 f.set_tip("Add a second perpendicular raster pass at Pass Angle + 90°");
                 f.check(
                     "Cross-Pass (+90°)",
@@ -317,57 +251,34 @@ pub(super) fn show_parallel3d_params(
                     "Toggle Parallel Cross-Pass",
                 );
                 f.set_tip("Traversal direction along consecutive raster scanlines");
-                f.row("Cut Direction", |ui, mutated| {
-                    let prev = p.cut_direction;
-                    egui::ComboBox::from_id_salt(("par3d_dir_cb", setup_idx, op_idx))
-                        .width(COMBO_COL_WIDTH)
-                        .truncate()
-                        .selected_text(p.cut_direction.label())
-                        .show_ui(ui, |ui| {
-                            for d in ParallelCutDirection::ALL {
-                                ui.selectable_value(&mut p.cut_direction, d, d.label())
-                                    .on_hover_text(format!("Traverse raster passes using {}", d.label()));
-                            }
-                        })
-                        .response
-                        .on_hover_text("Select one-way or zig-zag traversal along 3D parallel raster passes");
-                    if p.cut_direction != prev {
-                        *mutated = Some("Change Parallel Cut Direction");
-                    }
-                });
+                f.combo(
+                    "Cut Direction",
+                    &mut p.cut_direction,
+                    &ParallelCutDirection::ALL,
+                    |d| d.label(),
+                    "Change Parallel Cut Direction",
+                );
                 f.set_tip("Minimum surface slope angle included (0° = flat horizontal, 90° = vertical wall)");
-                f.row("Min Slope (°)", |ui, mutated| {
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut p.min_slope_deg)
-                                .speed(1.0)
-                                .range(0.0..=89.0)
-                                .suffix("°"),
-                        )
-                        .on_hover_text("Minimum surface slope angle machined by Parallel 3D")
-                        .changed()
-                    {
-                        if p.max_slope_deg < p.min_slope_deg {
-                            p.max_slope_deg = p.min_slope_deg;
-                        }
-                        *mutated = Some("Edit Parallel Min Slope");
-                    }
-                });
+                if f.angle_deg(
+                    "Min Slope (°)",
+                    &mut p.min_slope_deg,
+                    0.0,
+                    89.0,
+                    1.0,
+                    "Edit Parallel Min Slope",
+                ) && p.max_slope_deg < p.min_slope_deg
+                {
+                    p.max_slope_deg = p.min_slope_deg;
+                }
                 f.set_tip("Maximum surface slope angle included (0° = flat horizontal, 90° = vertical wall)");
-                f.row("Max Slope (°)", |ui, mutated| {
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut p.max_slope_deg)
-                                .speed(1.0)
-                                .range(p.min_slope_deg.max(1.0)..=90.0)
-                                .suffix("°"),
-                        )
-                        .on_hover_text("Maximum surface slope angle machined by Parallel 3D")
-                        .changed()
-                    {
-                        *mutated = Some("Edit Parallel Max Slope");
-                    }
-                });
+                f.angle_deg(
+                    "Max Slope (°)",
+                    &mut p.max_slope_deg,
+                    p.min_slope_deg.max(1.0),
+                    90.0,
+                    1.0,
+                    "Edit Parallel Max Slope",
+                );
                 f.set_tip("Along-pass Drop-Cutter sampling pitch");
                 f.len("Sample Pitch", &mut p.sample_step, "Edit Parallel Sample Pitch");
                 f.set_tip("3D chord decimation tolerance keeping G-code compact while preserving smooth curves");
@@ -428,38 +339,26 @@ pub(super) fn show_scallop3d_params(
                     "Toggle Scallop Climb Milling",
                 );
                 f.set_tip("Minimum surface slope angle included (0° = flat horizontal, 90° = vertical wall)");
-                f.row("Min Slope (°)", |ui, mutated| {
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut p.min_slope_deg)
-                                .speed(1.0)
-                                .range(0.0..=89.0)
-                                .suffix("°"),
-                        )
-                        .on_hover_text("Minimum surface slope angle machined by Constant-Scallop 3D")
-                        .changed()
-                    {
-                        if p.max_slope_deg < p.min_slope_deg {
-                            p.max_slope_deg = p.min_slope_deg;
-                        }
-                        *mutated = Some("Edit Scallop Min Slope");
-                    }
-                });
+                if f.angle_deg(
+                    "Min Slope (°)",
+                    &mut p.min_slope_deg,
+                    0.0,
+                    89.0,
+                    1.0,
+                    "Edit Scallop Min Slope",
+                ) && p.max_slope_deg < p.min_slope_deg
+                {
+                    p.max_slope_deg = p.min_slope_deg;
+                }
                 f.set_tip("Maximum surface slope angle included (0° = flat horizontal, 90° = vertical wall)");
-                f.row("Max Slope (°)", |ui, mutated| {
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut p.max_slope_deg)
-                                .speed(1.0)
-                                .range(p.min_slope_deg.max(1.0)..=90.0)
-                                .suffix("°"),
-                        )
-                        .on_hover_text("Maximum surface slope angle machined by Constant-Scallop 3D")
-                        .changed()
-                    {
-                        *mutated = Some("Edit Scallop Max Slope");
-                    }
-                });
+                f.angle_deg(
+                    "Max Slope (°)",
+                    &mut p.max_slope_deg,
+                    p.min_slope_deg.max(1.0),
+                    90.0,
+                    1.0,
+                    "Edit Scallop Max Slope",
+                );
                 f.set_tip("3D chord decimation tolerance keeping G-code compact");
                 f.len(
                     "Smoothing Tol",
@@ -498,15 +397,14 @@ pub(super) fn show_pencil3d_params(
                     "Edit Pencil Valley Threshold",
                 );
                 f.set_tip("Optional extra lateral cleanup passes offset on each side of detected valley centerlines (0 = centerline only)");
-                f.row("Offset Passes", |ui, mutated| {
-                    if ui
-                        .add(egui::DragValue::new(&mut p.num_offset_passes).range(0..=4))
-                        .on_hover_text("Number of extra cleanup passes offset on each side of detected concave fillet creases")
-                        .changed()
-                    {
-                        *mutated = Some("Edit Pencil Offset Pass Count");
-                    }
-                });
+                f.drag(
+                    "Offset Passes",
+                    &mut p.num_offset_passes,
+                    0..=4,
+                    0.25,
+                    "",
+                    "Edit Pencil Offset Pass Count",
+                );
                 if p.num_offset_passes > 0 {
                     f.set_tip("Lateral stepover distance between multi-pass pencil offsets");
                     f.len(
@@ -544,14 +442,16 @@ pub(super) fn show_rotary2linear_params(
                 f.combo(
                     "Pattern",
                     &mut p.pattern,
-                    (&RotaryPatternMode::ALL, RotaryPatternMode::label),
+                    &RotaryPatternMode::ALL,
+                    RotaryPatternMode::label,
                     "Change Rotary Surfacing Pattern",
                 );
                 f.set_tip("Pass traversal ordering (Zig-Zag minimizes retracts; Climb/Conventional are unidirectional)");
                 f.combo(
                     "Cut Direction",
                     &mut p.cut_direction,
-                    (&RotaryCutDirection::ALL, RotaryCutDirection::label),
+                    &RotaryCutDirection::ALL,
+                    RotaryCutDirection::label,
                     "Change Rotary Cut Direction",
                 );
                 f.set_tip("Derive helical/angular stepover automatically from target ball/bull-nose cusp height");
@@ -569,11 +469,12 @@ pub(super) fn show_rotary2linear_params(
                     f.len("Stepover", &mut p.stepover, "Edit Rotary Stepover");
                 }
                 f.set_tip("Angular Drop-Cutter sampling resolution around the rotary axis");
-                f.drag(
+                f.angle_deg(
                     "Angular Sample",
                     &mut p.angular_sample_deg,
-                    0.5..=15.0,
-                    (0.25, "°"),
+                    0.5,
+                    15.0,
+                    0.25,
                     "Edit Rotary Angular Sample",
                 );
                 f.set_tip("Axial Drop-Cutter sampling pitch along the rotary axis");
@@ -611,24 +512,27 @@ pub(super) fn show_rotary4axis_sim_params(
                 f.combo(
                     "Pattern",
                     &mut p.pattern,
-                    (&Rotary4AxisPattern::ALL, Rotary4AxisPattern::label),
+                    &Rotary4AxisPattern::ALL,
+                    Rotary4AxisPattern::label,
                     "Change Simultaneous 4-Axis Pattern",
                 );
                 f.set_tip("How off-centerline lateral cross-axis shift is computed during 4-axis motion");
                 f.combo(
                     "Tilt / Offset",
                     &mut p.tilt_mode,
-                    (&RotaryTiltMode::ALL, RotaryTiltMode::label),
+                    &RotaryTiltMode::ALL,
+                    RotaryTiltMode::label,
                     "Change Simultaneous 4-Axis Tilt Mode",
                 );
                 match p.tilt_mode {
                     RotaryTiltMode::SurfaceNormalAutoTilt => {
                         f.set_tip("Maximum effective off-centerline tilt angle aligned with local helical flank normals");
-                        f.drag(
+                        f.angle_deg(
                             "Max Auto Tilt",
                             &mut p.max_tilt_deg,
-                            0.0..=40.0,
-                            (0.5, "°"),
+                            0.0,
+                            40.0,
+                            0.5,
                             "Edit 4-Axis Max Auto Tilt",
                         );
                         f.set_tip("Multi-pass smoothing radius keeping simultaneous cross-axis Y/X and rotary motion chatter-free");
@@ -636,7 +540,8 @@ pub(super) fn show_rotary4axis_sim_params(
                             "Tilt Smoothing",
                             &mut p.tilt_smoothing_window,
                             0..=12,
-                            (0.2, " cells"),
+                            0.2,
+                            " cells",
                             "Edit 4-Axis Tilt Smoothing",
                         );
                     }
@@ -653,7 +558,8 @@ pub(super) fn show_rotary4axis_sim_params(
                 f.combo(
                     "Cut Direction",
                     &mut p.cut_direction,
-                    (&RotaryCutDirection::ALL, RotaryCutDirection::label),
+                    &RotaryCutDirection::ALL,
+                    RotaryCutDirection::label,
                     "Change 4-Axis Cut Direction",
                 );
                 f.set_tip("Derive stepover automatically from target ball/bull-nose cusp height");
@@ -671,11 +577,12 @@ pub(super) fn show_rotary4axis_sim_params(
                     f.len("Stepover", &mut p.stepover, "Edit 4-Axis Stepover");
                 }
                 f.set_tip("Angular Drop-Cutter sampling resolution around the rotary axis");
-                f.drag(
+                f.angle_deg(
                     "Angular Sample",
                     &mut p.angular_sample_deg,
-                    0.5..=15.0,
-                    (0.25, "°"),
+                    0.5,
+                    15.0,
+                    0.25,
                     "Edit 4-Axis Angular Sample",
                 );
                 f.set_tip("Axial Drop-Cutter sampling pitch along the rotary axis");

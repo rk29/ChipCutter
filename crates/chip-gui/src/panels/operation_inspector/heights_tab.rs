@@ -5,11 +5,9 @@ use chip_cam::{
 use chip_math::{DisplayUnit, EvalContext};
 
 use crate::widgets::{
-    BannerKind, INPUT_COL_WIDTH, edit_param_length, grid_row, inline_banner, inspector_grid,
+    BannerKind, INPUT_COL_WIDTH, InspectorForm, edit_param_length, inline_banner, inspector_grid,
     section_card, static_card,
 };
-
-const COMBO_COL_WIDTH: f32 = INPUT_COL_WIDTH + 54.0;
 
 pub struct HeightsTabCtx<'a> {
     pub op: &'a mut Operation,
@@ -141,15 +139,13 @@ pub fn show_heights_tab(ui: &mut egui::Ui, ctx: HeightsTabCtx<'_>) {
         true,
         |ui| {
             inspector_grid(ui, ("heights_planes_grid", setup_idx, op_idx), |ui| {
-                grid_row(
-                    ui,
-                    "3D Preview",
-                    Some("Render translucent Z-height reference planes in the 3D viewport"),
-                    |ui| {
+                let mut f =
+                    InspectorForm::new(ui, ("heights_planes_form", setup_idx, op_idx), eval_ctx);
+                f.set_tip("Render translucent Z-height reference planes in the 3D viewport")
+                    .row("3D Preview", |ui| {
                         ui.checkbox(show_z_planes, "Show Z-Planes")
                             .on_hover_text("Render translucent color-coded Clearance, Retract, Feed, Top, and Bottom Z planes in the 3D viewport");
-                    },
-                );
+                    });
 
                 for (name, tip, which) in planes {
                     let spec = match which {
@@ -161,59 +157,43 @@ pub fn show_heights_tab(ui: &mut egui::Ui, ctx: HeightsTabCtx<'_>) {
                     };
                     let ref_lbl = format!("{name} Ref");
                     let off_lbl = format!("{name} Offset");
-                    grid_row(ui, &ref_lbl, Some(tip), |ui| {
-                        egui::ComboBox::from_id_salt(("op_h_ref", setup_idx, op_idx, which))
-                            .width(COMBO_COL_WIDTH)
-                            .truncate()
-                            .selected_text(spec.reference.label())
-                            .show_ui(ui, |ui| {
-                                for r in HeightReference::OPERATION_REFS {
-                                    if ui
-                                        .selectable_value(&mut spec.reference, r, r.label())
-                                        .on_hover_text(format!(
-                                            "Measure {name} height relative to {}",
-                                            r.label()
-                                        ))
-                                        .changed()
-                                    {
-                                        *mutated_label = Some("Change Operation Height Reference");
-                                    }
-                                }
-                            })
-                            .response
-                            .on_hover_text(tip);
-                    });
-                    grid_row(
-                        ui,
-                        &off_lbl,
-                        Some("Signed Z offset added to the selected height reference datum"),
-                        |ui| {
-                            ui.horizontal(|ui| {
-                                if edit_param_length(
-                                    ui,
-                                    ("op_h_off", setup_idx, op_idx, which),
-                                    &mut spec.offset,
-                                    eval_ctx,
-                                    INPUT_COL_WIDTH,
-                                ) {
-                                    *mutated_label = Some("Edit Operation Height Offset");
-                                }
-                                if let Some((r_max, r_min)) = rotary_radii {
-                                    if which == 3 {
-                                        ui.weak(format!(
-                                            "R_max = {}",
-                                            display_unit.format_length(r_max)
-                                        ));
-                                    } else if which == 4 {
-                                        ui.weak(format!(
-                                            "R_min = {}",
-                                            display_unit.format_length(r_min)
-                                        ));
-                                    }
-                                }
-                            });
-                        },
+                    f.set_tip(tip).combo(
+                        &ref_lbl,
+                        &mut spec.reference,
+                        &HeightReference::OPERATION_REFS,
+                        HeightReference::label,
+                        "Change Operation Height Reference",
                     );
+                    if f.set_tip("Signed Z offset added to the selected height reference datum")
+                        .row(&off_lbl, |ui| {
+                            let changed = edit_param_length(
+                                ui,
+                                ("op_h_off", setup_idx, op_idx, which),
+                                &mut spec.offset,
+                                eval_ctx,
+                                INPUT_COL_WIDTH,
+                            );
+                            if let Some((r_max, r_min)) = rotary_radii {
+                                if which == 3 {
+                                    ui.weak(format!(
+                                        "R_max = {}",
+                                        display_unit.format_length(r_max)
+                                    ));
+                                } else if which == 4 {
+                                    ui.weak(format!(
+                                        "R_min = {}",
+                                        display_unit.format_length(r_min)
+                                    ));
+                                }
+                            }
+                            changed
+                        })
+                    {
+                        f.mark_changed("Edit Operation Height Offset");
+                    }
+                }
+                if let Some(lbl) = f.take_undo_label() {
+                    *mutated_label = Some(lbl);
                 }
             });
         },
@@ -229,6 +209,11 @@ pub fn show_heights_tab(ui: &mut egui::Ui, ctx: HeightsTabCtx<'_>) {
                 );
                 ui.add_space(4.0);
                 inspector_grid(ui, ("heights_resolved_grid", setup_idx, op_idx), |ui| {
+                    let mut f = InspectorForm::new(
+                        ui,
+                        ("heights_resolved_form", setup_idx, op_idx),
+                        eval_ctx,
+                    );
                     for (idx, (lbl, val)) in [
                         ("Clearance Z", rh.clearance_z_wcs),
                         ("Retract Z", rh.retract_z_wcs),
@@ -239,23 +224,21 @@ pub fn show_heights_tab(ui: &mut egui::Ui, ctx: HeightsTabCtx<'_>) {
                     .into_iter()
                     .enumerate()
                     {
-                        grid_row(ui, lbl, None, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.strong(display_unit.format_length(val));
-                                if let Some((r_max, r_min)) = rotary_radii {
-                                    if idx == 3 {
-                                        ui.weak(format!(
-                                            "  (Outer Radius R_max = {})",
-                                            display_unit.format_length(r_max)
-                                        ));
-                                    } else if idx == 4 {
-                                        ui.weak(format!(
-                                            "  (Core Floor Radius R_min = {})",
-                                            display_unit.format_length(r_min)
-                                        ));
-                                    }
+                        f.row(lbl, |ui| {
+                            ui.strong(display_unit.format_length(val));
+                            if let Some((r_max, r_min)) = rotary_radii {
+                                if idx == 3 {
+                                    ui.weak(format!(
+                                        "  (Outer Radius R_max = {})",
+                                        display_unit.format_length(r_max)
+                                    ));
+                                } else if idx == 4 {
+                                    ui.weak(format!(
+                                        "  (Core Floor Radius R_min = {})",
+                                        display_unit.format_length(r_min)
+                                    ));
                                 }
-                            });
+                            }
                         });
                     }
                 });

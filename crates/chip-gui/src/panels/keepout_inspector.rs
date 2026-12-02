@@ -1,22 +1,23 @@
 //! Dedicated right-panel **Keep-Out Region Inspector** (`InspectorFocus::KeepOutRegion`) for
 //! editing reusable project-level [`SharedAvoidRegion`]s directly from the Project Tree.
 
-use chip_cam::{DEFAULT_AVOID_CLEARANCE_MM, SharedAvoidRegion};
-use chip_math::{EvalContext, ParamLength};
+use chip_cam::SharedAvoidRegion;
+use chip_math::EvalContext;
 use chip_project::{ProjectDocument, UndoHistory};
 
 use crate::{
     panels::{
         InspectorFocus, ViewportPickMode,
         operation_inspector::avoid_card::{
+            SharedAvoidEditorCfg, SharedAvoidFixtureGroup, edit_shared_avoid_region_body,
             mark_shared_avoid_dependents_dirty, set_shared_avoid_for_all_setup_ops,
-            show_sketch_avoid_quick_add, toggle_shared_avoid_link,
+            toggle_shared_avoid_link,
         },
     },
     theme::ThemeTokens,
     widgets::{
-        BannerKind, INPUT_COL_WIDTH, IconKind, edit_param_length, grid_row, inline_banner,
-        inspector_grid, section_card, small_icon_button, static_card,
+        active_pick_banner, empty_inspector_notice, inspector_scroll_area, section_card,
+        static_card,
     },
 };
 
@@ -73,7 +74,7 @@ pub fn show_keepout_inspector(
     } = ctx;
 
     if region_idx >= project.avoid_regions.len() {
-        ui.weak("No Keep-Out Region selected.");
+        empty_inspector_notice(ui, "No Keep-Out Region selected.");
         return None;
     }
 
@@ -160,375 +161,112 @@ pub fn show_keepout_inspector(
         });
     });
 
-    egui::ScrollArea::vertical()
-        .id_salt(("keepout_inspector_scroll", region_idx))
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let is_picking_this = matches!(
-                *pick_mode,
-                ViewportPickMode::PickKeepOutGeometry { region_idx: r } if r == region_idx
-            );
-            if is_picking_this && let Some(msg) = pick_mode.banner_text() {
-                inline_banner(ui, BannerKind::Info, msg);
-                ui.add_space(5.0);
-            }
+    inspector_scroll_area(ui, ("keepout_inspector_scroll", region_idx), |ui| {
+        active_pick_banner(ui, pick_mode, |m| {
+            matches!(
+                m,
+                ViewportPickMode::PickKeepOutGeometry { region_idx: r } if *r == region_idx
+            )
+        });
 
-            // 1. General & Clearance Overrides
-            section_card(
-                ui,
-                ("keepout_general_card", region_idx),
-                "General & Clearances",
-                true,
-                |ui| {
-                    let sr = &mut project.avoid_regions[region_idx];
-                    inspector_grid(ui, ("keepout_general_grid", region_idx), |ui| {
-                        grid_row(
-                            ui,
-                            "Name",
-                            Some("Display name for this reusable shared keep-out region"),
-                            |ui| {
-                                let resp = ui.add(
-                                    egui::TextEdit::singleline(&mut sr.name)
-                                        .desired_width(INPUT_COL_WIDTH + 48.0),
-                                );
-                                let enter = (resp.has_focus() || resp.lost_focus())
-                                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                if (resp.lost_focus() || enter) && sr.name != pre_region.name {
-                                    let trimmed = sr.name.trim().to_string();
-                                    if trimmed.is_empty() {
-                                        sr.name = pre_region.name.clone();
-                                    } else {
-                                        sr.name = trimmed;
-                                        mutated_label = Some("Rename Shared Keep-Out Region");
-                                    }
-                                }
-                            },
-                        );
+        let fixture_groups: Vec<SharedAvoidFixtureGroup<'_>> = setup_fixtures
+            .iter()
+            .map(|sf| SharedAvoidFixtureGroup {
+                setup_label: Some(sf.setup_label.as_str()),
+                fixtures: &sf.fixtures,
+            })
+            .collect();
+        let sketches = &project.sketches;
+        let sr = &mut project.avoid_regions[region_idx];
+        if let Some(lbl) = edit_shared_avoid_region_body(
+            ui,
+            sr,
+            &pre_region.name,
+            SharedAvoidEditorCfg {
+                id_salt: ui.make_persistent_id(("keepout_shared_edit", region_idx)),
+                eval_ctx,
+                sketches,
+                fixture_groups: &fixture_groups,
+                show_suppressed_toggle: true,
+                pick_3d_region: Some((region_idx, pick_mode)),
+                use_section_cards: true,
+            },
+        ) {
+            mutated_label = Some(lbl);
+        }
 
-                        grid_row(
-                            ui,
-                            "Suppressed",
-                            Some(
-                                "Temporarily disable this keep-out region across all linked operations without unlinking it",
-                            ),
-                            |ui| {
-                                if ui
-                                    .checkbox(&mut sr.suppressed, "Suppress region")
-                                    .on_hover_text(
-                                        "Check to suppress this keep-out region from toolpath avoidance",
-                                    )
-                                    .changed()
-                                {
-                                    mutated_label = Some("Toggle Shared Keep-Out Suppress");
-                                }
-                            },
-                        );
-
-                        grid_row(
-                            ui,
-                            "Radial Clearance",
-                            Some(
-                                "Optional radial clearance override (unchecked inherits each operation's Radial Clearance)",
-                            ),
-                            |ui| {
-                                ui.horizontal(|ui| {
-                                    let mut has_rad = sr.radial_clearance.is_some();
-                                    if ui
-                                        .checkbox(&mut has_rad, "")
-                                        .on_hover_text("Override operation radial clearance")
-                                        .changed()
-                                    {
-                                        sr.radial_clearance = has_rad.then(|| {
-                                            ParamLength::from_mm(DEFAULT_AVOID_CLEARANCE_MM)
-                                        });
-                                        mutated_label =
-                                            Some("Toggle Shared Radial Clearance Override");
-                                    }
-                                    if let Some(rad) = &mut sr.radial_clearance {
-                                        if edit_param_length(
-                                            ui,
-                                            ("keepout_rad_clr", region_idx),
-                                            rad,
-                                            eval_ctx,
-                                            INPUT_COL_WIDTH - 16.0,
-                                        ) {
-                                            mutated_label =
-                                                Some("Edit Shared Keep-Out Radial Clearance");
-                                        }
-                                    } else {
-                                        ui.weak("Inherit from op");
-                                    }
-                                });
-                            },
-                        );
-
-                        grid_row(
-                            ui,
-                            "Axial Clearance",
-                            Some(
-                                "Optional axial clearance override (unchecked inherits each operation's Axial Clearance)",
-                            ),
-                            |ui| {
-                                ui.horizontal(|ui| {
-                                    let mut has_ax = sr.axial_clearance.is_some();
-                                    if ui
-                                        .checkbox(&mut has_ax, "")
-                                        .on_hover_text("Override operation axial clearance")
-                                        .changed()
-                                    {
-                                        sr.axial_clearance = has_ax.then(|| {
-                                            ParamLength::from_mm(DEFAULT_AVOID_CLEARANCE_MM)
-                                        });
-                                        mutated_label =
-                                            Some("Toggle Shared Axial Clearance Override");
-                                    }
-                                    if let Some(ax) = &mut sr.axial_clearance {
-                                        if edit_param_length(
-                                            ui,
-                                            ("keepout_ax_clr", region_idx),
-                                            ax,
-                                            eval_ctx,
-                                            INPUT_COL_WIDTH - 16.0,
-                                        ) {
-                                            mutated_label =
-                                                Some("Edit Shared Keep-Out Axial Clearance");
-                                        }
-                                    } else {
-                                        ui.weak("Inherit from op");
-                                    }
-                                });
-                            },
-                        );
-                    });
-                },
-            );
-
-            // 2. Keep-Out Geometry (3D Picking + 2D Sketch quick-add + selections list)
-            let sel_count = project.avoid_regions[region_idx].selections.len();
-            section_card(
-                ui,
-                ("keepout_geom_card", region_idx),
-                &format!("Keep-Out Geometry ({sel_count})"),
-                true,
-                |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        let btn_lbl = if is_picking_this {
-                            "[x] Picking 3D Avoid Geometry..."
-                        } else {
-                            "Pick 3D Avoid Geometry..."
-                        };
-                        if ui
-                            .selectable_label(
-                                is_picking_this,
-                                egui::RichText::new(btn_lbl).color(if is_picking_this {
-                                    tok.error_fg
-                                } else {
-                                    tok.text_primary
-                                }),
-                            )
-                            .on_hover_text(
-                                "Click planar faces, closed loops, holes, or 2D sketches in the 3D viewport to add/remove keep-out geometry",
-                            )
-                            .clicked()
-                        {
-                            *pick_mode = if is_picking_this {
-                                ViewportPickMode::InspectEntity
-                            } else {
-                                ViewportPickMode::PickKeepOutGeometry { region_idx }
-                            };
+        // 4. Linked Operations across all Setups
+        section_card(
+            ui,
+            ("keepout_linked_ops_card", region_idx),
+            &format!("Linked Operations ({usage_count})"),
+            true,
+            |ui| {
+                let total_ops: usize = setups_ops.iter().map(|s| s.ops.len()).sum();
+                if total_ops == 0 {
+                    ui.weak(
+                        "No operations in this project yet. Add an operation to a Setup to link this keep-out region.",
+                    );
+                } else {
+                    for so in &setups_ops {
+                        if so.ops.is_empty() {
+                            continue;
                         }
-                        if sel_count > 0
-                            && ui
-                                .small_button("Clear")
-                                .on_hover_text(
-                                    "Remove all 3D and 2D sketch selections from this keep-out region",
-                                )
-                                .clicked()
-                        {
-                            project.avoid_regions[region_idx].selections.clear();
-                            mutated_label = Some("Clear Shared Keep-Out Selections");
-                        }
-                    });
-
-                    if !project.sketches.is_empty() {
-                        ui.add_space(4.0);
-                        let sketches = &project.sketches;
-                        let sr = &mut project.avoid_regions[region_idx];
-                        show_sketch_avoid_quick_add(ui, sketches, &mut sr.selections, &mut || {
-                            mutated_label = Some("Update Shared Keep-Out Sketch");
-                        });
-                    }
-
-                    let sr = &mut project.avoid_regions[region_idx];
-                    if sr.selections.is_empty() {
-                        ui.add_space(4.0);
-                        inline_banner(
-                            ui,
-                            BannerKind::Info,
-                            "No 3D or 2D sketch keep-out selections yet. Click 'Pick 3D Avoid Geometry...' or a 2D Sketch '+ Avoid' chip above.",
-                        );
-                    } else {
-                        ui.add_space(4.0);
-                        let mut remove_idx: Option<usize> = None;
-                        for (i, item) in sr.selections.iter().enumerate() {
-                            ui.horizontal(|ui| {
-                                let w = (ui.available_width() - 28.0).max(56.0);
-                                ui.add_sized(
-                                    [w, 18.0],
-                                    egui::Label::new(format!("- {}", item.short_label()))
-                                        .truncate(),
-                                )
-                                .on_hover_text(item.short_label());
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if small_icon_button(
-                                            ui,
-                                            IconKind::Trash,
-                                            "Remove selection from keep-out region",
+                        ui.horizontal(|ui| {
+                            ui.strong(&so.setup_name);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui
+                                        .small_button("Unlink All")
+                                        .on_hover_text(
+                                            "Unlink this keep-out region from every operation in this Setup",
                                         )
                                         .clicked()
-                                        {
-                                            remove_idx = Some(i);
-                                        }
-                                    },
-                                );
-                            });
-                        }
-                        if let Some(ri) = remove_idx {
-                            sr.selections.remove(ri);
-                            mutated_label = Some("Remove Shared Keep-Out Selection");
-                        }
-                    }
-                },
-            );
-
-            // 3. Setup Fixtures chips
-            let fix_sel_count = project.avoid_regions[region_idx].fixture_ids.len();
-            section_card(
-                ui,
-                ("keepout_fixtures_card", region_idx),
-                &format!("Setup Fixtures ({fix_sel_count})"),
-                true,
-                |ui| {
-                    if setup_fixtures.is_empty() {
-                        ui.weak(
-                            "No workholding fixtures configured on any Setup yet. Add fixtures in a Setup's Fixtures tab.",
-                        );
-                    } else {
-                        let sr = &mut project.avoid_regions[region_idx];
-                        for sf in &setup_fixtures {
-                            if setup_fixtures.len() > 1 {
-                                ui.colored_label(tok.text_secondary, &sf.setup_label);
-                            }
-                            ui.horizontal_wrapped(|ui| {
-                                for (fid, fname, enabled) in &sf.fixtures {
-                                    let linked = sr.fixture_ids.contains(fid);
-                                    let lbl = if linked {
-                                        format!("[x] {fname}")
-                                    } else {
-                                        format!("[ ] {fname}")
-                                    };
-                                    let rich = if !*enabled {
-                                        egui::RichText::new(lbl).weak()
-                                    } else if linked {
-                                        egui::RichText::new(lbl).color(tok.error_fg)
-                                    } else {
-                                        egui::RichText::new(lbl)
-                                    };
+                                    {
+                                        deferred =
+                                            Some(DeferredKeepOutAction::SetAllSetupOps {
+                                                setup_idx: so.setup_idx,
+                                                link: false,
+                                            });
+                                    }
                                     if ui
-                                        .selectable_label(linked, rich)
-                                        .on_hover_text(format!(
-                                            "Include or exclude fixture '{fname}' in this keep-out region"
-                                        ))
+                                        .small_button("Link All")
+                                        .on_hover_text(
+                                            "Link this keep-out region to every operation in this Setup",
+                                        )
                                         .clicked()
                                     {
-                                        if linked {
-                                            sr.fixture_ids.retain(|x| x != fid);
-                                        } else {
-                                            sr.fixture_ids.push(fid.clone());
-                                        }
-                                        mutated_label = Some("Toggle Shared Keep-Out Fixture");
+                                        deferred =
+                                            Some(DeferredKeepOutAction::SetAllSetupOps {
+                                                setup_idx: so.setup_idx,
+                                                link: true,
+                                            });
                                     }
-                                }
-                            });
-                        }
-                    }
-                },
-            );
-
-            // 4. Linked Operations across all Setups
-            section_card(
-                ui,
-                ("keepout_linked_ops_card", region_idx),
-                &format!("Linked Operations ({usage_count})"),
-                true,
-                |ui| {
-                    let total_ops: usize = setups_ops.iter().map(|s| s.ops.len()).sum();
-                    if total_ops == 0 {
-                        ui.weak(
-                            "No operations in this project yet. Add an operation to a Setup to link this keep-out region.",
-                        );
-                    } else {
-                        for so in &setups_ops {
-                            if so.ops.is_empty() {
-                                continue;
+                                },
+                            );
+                        });
+                        for (oi, op_name, linked) in &so.ops {
+                            let mut is_linked = *linked;
+                            if ui
+                                .checkbox(&mut is_linked, format!("{}. {op_name}", oi + 1))
+                                .on_hover_text(format!(
+                                    "Link or unlink keep-out region on '{op_name}'"
+                                ))
+                                .changed()
+                            {
+                                deferred = Some(DeferredKeepOutAction::ToggleOpLink {
+                                    setup_idx: so.setup_idx,
+                                    op_idx: *oi,
+                                });
                             }
-                            ui.horizontal(|ui| {
-                                ui.strong(&so.setup_name);
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui
-                                            .small_button("Unlink All")
-                                            .on_hover_text(
-                                                "Unlink this keep-out region from every operation in this Setup",
-                                            )
-                                            .clicked()
-                                        {
-                                            deferred =
-                                                Some(DeferredKeepOutAction::SetAllSetupOps {
-                                                    setup_idx: so.setup_idx,
-                                                    link: false,
-                                                });
-                                        }
-                                        if ui
-                                            .small_button("Link All")
-                                            .on_hover_text(
-                                                "Link this keep-out region to every operation in this Setup",
-                                            )
-                                            .clicked()
-                                        {
-                                            deferred =
-                                                Some(DeferredKeepOutAction::SetAllSetupOps {
-                                                    setup_idx: so.setup_idx,
-                                                    link: true,
-                                                });
-                                        }
-                                    },
-                                );
-                            });
-                            for (oi, op_name, linked) in &so.ops {
-                                let mut is_linked = *linked;
-                                if ui
-                                    .checkbox(&mut is_linked, format!("{}. {op_name}", oi + 1))
-                                    .on_hover_text(format!(
-                                        "Link or unlink keep-out region on '{op_name}'"
-                                    ))
-                                    .changed()
-                                {
-                                    deferred = Some(DeferredKeepOutAction::ToggleOpLink {
-                                        setup_idx: so.setup_idx,
-                                        op_idx: *oi,
-                                    });
-                                }
-                            }
-                            ui.add_space(4.0);
                         }
+                        ui.add_space(4.0);
                     }
-                },
-            );
-        });
+                }
+            },
+        );
+    });
 
     // Commit atomic Undo + dependent dirty propagation for direct region edits
     if let Some(undo_lbl) = mutated_label {

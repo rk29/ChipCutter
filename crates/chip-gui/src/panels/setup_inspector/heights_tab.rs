@@ -1,11 +1,7 @@
 use chip_cam::{HeightReference, ResolvedSetup, Setup};
 use chip_math::{DisplayUnit, EvalContext};
 
-use crate::widgets::{
-    BannerKind, INPUT_COL_WIDTH, grid_row, inline_banner, inspector_grid, section_card,
-};
-
-use super::SetupGrid;
+use crate::widgets::{BannerKind, InspectorForm, inline_banner, inspector_grid, section_card};
 
 const SETUP_RETRACT_REFS: [HeightReference; 6] = [
     HeightReference::StockTop,
@@ -44,52 +40,44 @@ pub(super) fn show_heights_tab(ui: &mut egui::Ui, ctx: HeightsTabCtx<'_>) {
         true,
         |ui| {
             inspector_grid(ui, ("setup_heights_grid", setup_idx), |ui| {
-                grid_row(
-                    ui,
-                    "3D Z Planes",
-                    Some("Render translucent Z planes in 3D viewport"),
-                    |ui| {
+                let mut f = InspectorForm::new(ui, ("setup_heights_form", setup_idx), eval_ctx);
+                f.set_tip("Overlay translucent Clearance and Retract Z planes inside the 3D viewport")
+                    .row("3D Z Planes", |ui| {
                         ui.checkbox(show_z_planes, "Preview in viewport")
                             .on_hover_text("Overlay translucent Clearance and Retract Z planes inside the 3D viewport");
-                    },
-                );
+                    });
 
-                render_setup_height_ref_row(
-                    ui,
-                    "Clearance Datum",
-                    ("setup_clr_ref", setup_idx),
-                    &mut setup.heights.clearance.reference,
-                    &HeightReference::SETUP_REFS,
-                    "Change Setup Clearance Reference",
-                    mutated_label,
-                );
-                let mut g = SetupGrid {
-                    ui,
-                    setup_idx,
-                    eval_ctx,
-                    mutated: mutated_label,
-                };
-                g.len(
-                    "Clearance Offset",
-                    "setup_clr_off",
-                    &mut setup.heights.clearance.offset,
-                    "Edit Setup Clearance Offset",
-                );
-                render_setup_height_ref_row(
-                    g.ui,
-                    "Retract Datum",
-                    ("setup_ret_ref", setup_idx),
-                    &mut setup.heights.retract.reference,
-                    &SETUP_RETRACT_REFS,
-                    "Change Setup Retract Reference",
-                    g.mutated,
-                );
-                g.len(
-                    "Retract Offset",
-                    "setup_ret_off",
-                    &mut setup.heights.retract.offset,
-                    "Edit Setup Retract Offset",
-                );
+                f.set_tip("Reference datum plane for Setup Z clearance rapid moves")
+                    .combo(
+                        "Clearance Datum",
+                        &mut setup.heights.clearance.reference,
+                        &HeightReference::SETUP_REFS,
+                        HeightReference::label,
+                        "Change Setup Clearance Reference",
+                    );
+                f.set_tip("Signed Z offset added to Clearance datum plane")
+                    .len(
+                        "Clearance Offset",
+                        &mut setup.heights.clearance.offset,
+                        "Edit Setup Clearance Offset",
+                    );
+                f.set_tip("Reference datum plane for Setup Z retract moves")
+                    .combo(
+                        "Retract Datum",
+                        &mut setup.heights.retract.reference,
+                        &SETUP_RETRACT_REFS,
+                        HeightReference::label,
+                        "Change Setup Retract Reference",
+                    );
+                f.set_tip("Signed Z offset added to Retract datum plane")
+                    .len(
+                        "Retract Offset",
+                        &mut setup.heights.retract.offset,
+                        "Edit Setup Retract Offset",
+                    );
+                if let Some(lbl) = f.take_undo_label() {
+                    *mutated_label = Some(lbl);
+                }
             });
 
             if let Some(Ok(rs)) = resolved {
@@ -108,40 +96,6 @@ pub(super) fn show_heights_tab(ui: &mut egui::Ui, ctx: HeightsTabCtx<'_>) {
                     ),
                 );
             }
-        },
-    );
-}
-
-fn render_setup_height_ref_row(
-    ui: &mut egui::Ui,
-    label: &str,
-    salt: (&str, usize),
-    val: &mut HeightReference,
-    allowed_refs: &[HeightReference],
-    undo: &'static str,
-    mutated: &mut Option<&'static str>,
-) {
-    grid_row(
-        ui,
-        label,
-        Some("Reference datum plane for Setup Z rapid moves"),
-        |ui| {
-            egui::ComboBox::from_id_salt(salt)
-                .width(INPUT_COL_WIDTH + 30.0)
-                .selected_text(val.label())
-                .show_ui(ui, |ui| {
-                    for &r in allowed_refs {
-                        if ui
-                            .selectable_value(val, r, r.label())
-                            .on_hover_text(format!("Measure height offset from {}", r.label()))
-                            .changed()
-                        {
-                            *mutated = Some(undo);
-                        }
-                    }
-                })
-                .response
-                .on_hover_text("Select reference datum plane for this Setup Z height");
         },
     );
 }

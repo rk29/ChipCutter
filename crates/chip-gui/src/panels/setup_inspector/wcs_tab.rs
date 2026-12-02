@@ -10,10 +10,13 @@ use chip_math::{DisplayUnit, EvalContext};
 use crate::{
     panels::ViewportPickMode,
     theme::ThemeTokens,
-    widgets::{INPUT_COL_WIDTH, grid_row, inspector_grid, section_card, static_card},
+    widgets::{
+        BadgeTone, COMBO_COL_WIDTH, INPUT_COL_WIDTH, InspectorForm, badge_pill, drag_angle_deg,
+        grid_row, inspector_grid, section_card, static_card, viewport_pick_toggle,
+    },
 };
 
-use super::{SetupGrid, render_post_body, render_work_offset_row, show_27pt_xy_matrix};
+use super::{render_post_body, render_work_offset_row, show_27pt_xy_matrix};
 
 pub(super) struct WcsTabCtx<'a> {
     pub(super) setup: &'a mut Setup,
@@ -211,7 +214,7 @@ fn render_wcs_orient_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
                 };
                 let has_cad = ctx.cad_doc.is_some();
                 egui::ComboBox::from_id_salt(("wcs_orient_mode_cb", setup_idx))
-                    .width(INPUT_COL_WIDTH + 54.0)
+                    .width(COMBO_COL_WIDTH)
                     .truncate()
                     .selected_text(orient_lbl)
                     .show_ui(ui, |ui| {
@@ -421,18 +424,14 @@ fn render_wcs_orient_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
                     Some("Planar B-Rep face defining Setup XY"),
                     |ui| {
                         ui.label(format!("Face #{}", face_ref.last_index));
-                        let on = *ctx.pick_mode == target;
-                        if ui
-                            .selectable_label(on, "Pick Face")
-                            .on_hover_text("Click a planar 3D CAD face in the viewport to define the Setup XY plane")
-                            .clicked()
-                        {
-                            *ctx.pick_mode = if on {
-                                ViewportPickMode::InspectEntity
-                            } else {
-                                target
-                            };
-                        }
+                        viewport_pick_toggle(
+                            ui,
+                            ctx.pick_mode,
+                            target,
+                            "Pick Face",
+                            "Picking Face…",
+                            "Click a planar 3D CAD face in the viewport to define the Setup XY plane",
+                        );
                     },
                 );
                 let x_edge_target = ViewportPickMode::SetupWcsXyPlaneXEdge { setup_idx };
@@ -446,20 +445,14 @@ fn render_wcs_orient_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
                             None => "Auto".to_string(),
                         };
                         ui.label(desc);
-                        let on = *ctx.pick_mode == x_edge_target;
-                        if ui
-                            .selectable_label(on, "Pick X Edge")
-                            .on_hover_text(
-                                "Click a straight 3D CAD edge in the viewport to align Setup +X",
-                            )
-                            .clicked()
-                        {
-                            *ctx.pick_mode = if on {
-                                ViewportPickMode::InspectEntity
-                            } else {
-                                x_edge_target
-                            };
-                        }
+                        viewport_pick_toggle(
+                            ui,
+                            ctx.pick_mode,
+                            x_edge_target,
+                            "Pick X Edge",
+                            "Picking X Edge…",
+                            "Click a straight 3D CAD edge in the viewport to align Setup +X",
+                        );
                         if x_edge_ref.is_some()
                             && ui
                                 .small_button("Clear (Auto)")
@@ -515,19 +508,15 @@ fn render_wcs_orient_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
             "Fine Z Rot (°)",
             Some("Additional arbitrary rotation around Setup +Z (e.g., 15° or 45° vise clocking)"),
             |ui| {
-                let resp = ui
-                    .add(
-                        egui::DragValue::new(extra_z_rot)
-                            .speed(0.5)
-                            .range(-360.0..=360.0)
-                            .suffix("°")
-                            .max_decimals(2),
-                    )
-                    .on_hover_text("Fine rotation angle around Setup +Z in degrees");
-                if resp.changed() {
-                    if !extra_z_rot.is_finite() {
-                        *extra_z_rot = 0.0;
-                    }
+                if drag_angle_deg(
+                    ui,
+                    ("wcs_fine_z", setup_idx),
+                    extra_z_rot,
+                    -360.0,
+                    360.0,
+                    0.5,
+                    INPUT_COL_WIDTH,
+                ) {
                     *ctx.mutated_label = Some("Adjust WCS Fine Z Rotation");
                 }
                 if extra_z_rot.abs() > 1e-6
@@ -568,20 +557,15 @@ fn render_axis_pick_spec_row(
         Some("Reference B-Rep face normal or straight edge"),
         |ui| {
             ui.label(spec.desc);
-            let on = *pick_mode == spec.target_mode;
-            if ui
-                .selectable_label(on, spec.pick_btn)
-                .on_hover_text(
-                    "Click a 3D face or straight edge in the viewport to align this WCS axis",
-                )
-                .clicked()
-            {
-                *pick_mode = if on {
-                    ViewportPickMode::InspectEntity
-                } else {
-                    spec.target_mode
-                };
-            }
+            let active_lbl = format!("{}…", spec.pick_btn);
+            viewport_pick_toggle(
+                ui,
+                pick_mode,
+                spec.target_mode,
+                spec.pick_btn,
+                &active_lbl,
+                "Click a 3D face or straight edge in the viewport to align this WCS axis",
+            );
             if ui
                 .checkbox(flip, spec.flip_lbl)
                 .on_hover_text("Invert the direction of this WCS axis 180 degrees")
@@ -687,7 +671,7 @@ fn render_wcs_origin_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
                 };
                 let has_cad = ctx.cad_doc.is_some();
                 egui::ComboBox::from_id_salt(("wcs_origin_mode_cb", setup_idx))
-                    .width(INPUT_COL_WIDTH + 54.0)
+                    .width(COMBO_COL_WIDTH)
                     .truncate()
                     .selected_text(origin_lbl)
                     .show_ui(ui, |ui| {
@@ -826,18 +810,14 @@ fn render_wcs_origin_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
                     "Feature Pick",
                     Some("Click a hole wall or edge in 3D viewport"),
                     |ui| {
-                        let on = *ctx.pick_mode == target;
-                        if ui
-                            .selectable_label(on, "Pick CAD Feature")
-                            .on_hover_text("Click a cylindrical hole or edge in the 3D viewport to anchor WCS zero")
-                            .clicked()
-                        {
-                            *ctx.pick_mode = if on {
-                                ViewportPickMode::InspectEntity
-                            } else {
-                                target
-                            };
-                        }
+                        viewport_pick_toggle(
+                            ui,
+                            ctx.pick_mode,
+                            target,
+                            "Pick CAD Feature",
+                            "Picking CAD Feature…",
+                            "Click a cylindrical hole or edge in the 3D viewport to anchor WCS zero",
+                        );
                     },
                 );
                 if let WcsFeaturePointRef::HoleAxisCenter { top_rim, .. } = feature {
@@ -925,7 +905,7 @@ fn render_wcs_origin_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
                             .map_or(fixture_id.as_str(), |p| p.fixture_name.as_str());
                         let prev_fid = fixture_id.clone();
                         egui::ComboBox::from_id_salt(("wcs_pin_plate_cb", setup_idx))
-                            .width(INPUT_COL_WIDTH + 54.0)
+                            .width(COMBO_COL_WIDTH)
                             .truncate()
                             .selected_text(sel_plate_lbl)
                             .show_ui(ui, |ui| {
@@ -983,7 +963,7 @@ fn render_wcs_origin_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
                             .unwrap_or_else(|| pin_id.clone());
                         let prev_pid = pin_id.clone();
                         egui::ComboBox::from_id_salt(("wcs_pin_id_cb", setup_idx))
-                            .width(INPUT_COL_WIDTH + 54.0)
+                            .width(COMBO_COL_WIDTH)
                             .truncate()
                             .selected_text(sel_pin_lbl)
                             .show_ui(ui, |ui| {
@@ -1014,7 +994,7 @@ fn render_wcs_origin_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
                     |ui| {
                         let prev_z = *z_datum;
                         egui::ComboBox::from_id_salt(("wcs_pin_zdatum_cb", setup_idx))
-                            .width(INPUT_COL_WIDTH + 54.0)
+                            .width(COMBO_COL_WIDTH)
                             .truncate()
                             .selected_text(z_datum.label())
                             .show_ui(ui, |ui| {
@@ -1062,30 +1042,25 @@ fn render_wcs_origin_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
     ui.add_space(3.0);
 
     inspector_grid(ui, ("wcs_origin_offset_grid", setup_idx), |ui| {
-        let mut g = SetupGrid {
-            ui,
-            setup_idx,
-            eval_ctx: ctx.eval_ctx,
-            mutated: ctx.mutated_label,
-        };
-        g.len(
+        let mut f = InspectorForm::new(ui, ("wcs_origin_offset_form", setup_idx), ctx.eval_ctx);
+        f.set_tip("Additional WCS shift from anchor datum").len(
             "ΔX Offset",
-            "wcs_off_x",
             &mut ctx.setup.wcs.additional_offset_wcs[0],
             "Edit WCS Origin Offset",
         );
-        g.len(
+        f.set_tip("Additional WCS shift from anchor datum").len(
             "ΔY Offset",
-            "wcs_off_y",
             &mut ctx.setup.wcs.additional_offset_wcs[1],
             "Edit WCS Origin Offset",
         );
-        g.len(
+        f.set_tip("Additional WCS shift from anchor datum").len(
             "ΔZ Offset",
-            "wcs_off_z",
             &mut ctx.setup.wcs.additional_offset_wcs[2],
             "Edit WCS Origin Offset",
         );
+        if let Some(lbl) = f.take_undo_label() {
+            *ctx.mutated_label = Some(lbl);
+        }
     });
 
     if let Some(datum) = ctx
@@ -1122,7 +1097,6 @@ fn render_probed_pin_datum_callout(
     emit_probe_datum_macro: &mut bool,
     mutated_label: &mut Option<&'static str>,
 ) {
-    let tok = ThemeTokens::from_ui(ui);
     let badge = if datum.wcs_anchored_to_pin {
         "WCS Anchored to Pin"
     } else {
@@ -1137,7 +1111,7 @@ fn render_probed_pin_datum_callout(
                 datum.grid_coord.row,
                 unit.format_length(datum.pin_diameter_mm),
             ));
-            ui.colored_label(tok.info_fg, format!("[{badge}]"));
+            badge_pill(ui, badge, BadgeTone::Info);
         });
         ui.small(format!(
             "Plate: {} · Pitch {} · Z Datum: {}",

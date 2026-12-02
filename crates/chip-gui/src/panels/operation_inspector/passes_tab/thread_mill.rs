@@ -9,10 +9,10 @@ use chip_tools::{
     thread_specs_for_standard,
 };
 
-use super::{COMBO_COL_WIDTH, PassItemCtx};
+use super::PassItemCtx;
 use crate::{
     theme::ThemeTokens,
-    widgets::{BannerKind, inline_banner, section_card},
+    widgets::{BadgeTone, BannerKind, COMBO_COL_WIDTH, badge_pill, inline_banner, section_card},
 };
 
 pub(super) struct ThreadMillParamsUiCtx<'a> {
@@ -193,41 +193,47 @@ pub(super) fn show_thread_mill_params(ui: &mut egui::Ui, ctx: ThreadMillParamsUi
                 .unwrap_or(ThreadStandardKind::Custom);
 
             item.grid(ui, "passes_thread_spec_grid", |f| {
-                f.set_tip("Cut internal threads inside a pre-drilled bore or external threads around a cylindrical boss");
-                f.combo(
-                    "Thread Form",
-                    &mut p.form,
-                    (&ThreadFormKind::ALL, |fk| fk.label()),
-                    "Change Thread Form",
-                );
+                f.set_tip("Cut internal threads inside a pre-drilled bore or external threads around a cylindrical boss")
+                    .combo(
+                        "Thread Form",
+                        &mut p.form,
+                        &ThreadFormKind::ALL,
+                        ThreadFormKind::label,
+                        "Change Thread Form",
+                    );
 
-                f.set_tip("Select a built-in ISO Metric or Unified UNC/UNF thread table, or Custom for arbitrary pitch/diameter");
-                f.row("Standard", |ui, mutated| {
-                    let prev_std = active_standard;
-                    egui::ComboBox::from_id_salt(("tm_std_cb", setup_idx, op_idx))
-                        .width(COMBO_COL_WIDTH)
-                        .truncate()
-                        .selected_text(active_standard.label())
-                        .show_ui(ui, |ui| {
-                            for cand in ThreadStandardKind::ALL {
-                                if ui
-                                    .selectable_value(&mut active_standard, cand, cand.label())
-                                    .on_hover_text(format!("Use {} thread specifications", cand.label()))
-                                    .clicked()
-                                    && cand != prev_std
-                                {
-                                    if cand == ThreadStandardKind::Custom {
-                                        p.standard_preset = None;
-                                    } else if let Some(spec) = default_spec_for_standard(cand) {
-                                        apply_thread_spec(p, spec);
+                if f.set_tip("Select a built-in ISO Metric or Unified UNC/UNF thread table, or Custom for arbitrary pitch/diameter")
+                    .row("Standard", |ui| {
+                        let prev_std = active_standard;
+                        let mut changed = false;
+                        egui::ComboBox::from_id_salt(("tm_std_cb", setup_idx, op_idx))
+                            .width(COMBO_COL_WIDTH)
+                            .truncate()
+                            .selected_text(active_standard.label())
+                            .show_ui(ui, |ui| {
+                                for cand in ThreadStandardKind::ALL {
+                                    if ui
+                                        .selectable_value(&mut active_standard, cand, cand.label())
+                                        .on_hover_text(format!("Use {} thread specifications", cand.label()))
+                                        .clicked()
+                                        && cand != prev_std
+                                    {
+                                        if cand == ThreadStandardKind::Custom {
+                                            p.standard_preset = None;
+                                        } else if let Some(spec) = default_spec_for_standard(cand) {
+                                            apply_thread_spec(p, spec);
+                                        }
+                                        changed = true;
                                     }
-                                    *mutated = Some("Change Thread Standard");
                                 }
-                            }
-                        })
-                        .response
-                        .on_hover_text("Choose standard thread family (ISO Metric Coarse/Fine, UNC, UNF, or Custom)");
-                });
+                            })
+                            .response
+                            .on_hover_text("Choose standard thread family (ISO Metric Coarse/Fine, UNC, UNF, or Custom)");
+                        changed
+                    })
+                {
+                    f.mark_changed("Change Thread Standard");
+                }
 
                 if active_standard != ThreadStandardKind::Custom {
                     let specs = thread_specs_for_standard(active_standard);
@@ -235,39 +241,44 @@ pub(super) fn show_thread_mill_params(ui: &mut egui::Ui, ctx: ThreadMillParamsUi
                         .standard_preset
                         .clone()
                         .unwrap_or_else(|| "Select Thread Size...".to_string());
-                    f.set_tip("Pick a standard thread size to auto-populate Major Diameter and Pitch");
-                    f.row("Thread Size", |ui, mutated| {
-                        egui::ComboBox::from_id_salt(("tm_size_cb", setup_idx, op_idx))
-                            .width(COMBO_COL_WIDTH)
-                            .truncate()
-                            .selected_text(cur_size_lbl)
-                            .show_ui(ui, |ui| {
-                                for spec in &specs {
-                                    let is_sel = p
-                                        .standard_preset
-                                        .as_deref()
-                                        .is_some_and(|s| s.eq_ignore_ascii_case(spec.designation));
-                                    let tip = format!(
-                                        "{}: Major {}, Pitch {}, Tap Drill {}",
-                                        spec.designation,
-                                        display_unit.format_length(spec.major_diameter_mm),
-                                        display_unit.format_length(spec.pitch_mm),
-                                        display_unit.format_length(spec.recommended_tap_drill_mm),
-                                    );
-                                    if ui
-                                        .selectable_label(is_sel, spec.designation)
-                                        .on_hover_text(tip)
-                                        .clicked()
-                                        && !is_sel
-                                    {
-                                        apply_thread_spec(p, spec);
-                                        *mutated = Some("Select Standard Thread Size");
+                    if f.set_tip("Pick a standard thread size to auto-populate Major Diameter and Pitch")
+                        .row("Thread Size", |ui| {
+                            let mut changed = false;
+                            egui::ComboBox::from_id_salt(("tm_size_cb", setup_idx, op_idx))
+                                .width(COMBO_COL_WIDTH)
+                                .truncate()
+                                .selected_text(cur_size_lbl)
+                                .show_ui(ui, |ui| {
+                                    for spec in &specs {
+                                        let is_sel = p
+                                            .standard_preset
+                                            .as_deref()
+                                            .is_some_and(|s| s.eq_ignore_ascii_case(spec.designation));
+                                        let tip = format!(
+                                            "{}: Major {}, Pitch {}, Tap Drill {}",
+                                            spec.designation,
+                                            display_unit.format_length(spec.major_diameter_mm),
+                                            display_unit.format_length(spec.pitch_mm),
+                                            display_unit.format_length(spec.recommended_tap_drill_mm),
+                                        );
+                                        if ui
+                                            .selectable_label(is_sel, spec.designation)
+                                            .on_hover_text(tip)
+                                            .clicked()
+                                            && !is_sel
+                                        {
+                                            apply_thread_spec(p, spec);
+                                            changed = true;
+                                        }
                                     }
-                                }
-                            })
-                            .response
-                            .on_hover_text("Standard thread designation (auto-fills Major Dia and Pitch)");
-                    });
+                                })
+                                .response
+                                .on_hover_text("Standard thread designation (auto-fills Major Dia and Pitch)");
+                            changed
+                        })
+                    {
+                        f.mark_changed("Select Standard Thread Size");
+                    }
                 }
 
                 // Crisp minor diameter & recommended tap-drill readout
@@ -297,11 +308,11 @@ pub(super) fn show_thread_mill_params(ui: &mut egui::Ui, ctx: ThreadMillParamsUi
                         display_unit.format_length(pitch_dia_mm),
                     ),
                 };
-                f.set_tip("Computed thread minor diameter and recommended pre-drill (tap drill) diameter");
-                f.row("Thread Info", |ui, _| {
-                    ui.colored_label(tok.info_fg, &spec_readout)
-                        .on_hover_text("Verify your pilot hole matches the recommended tap drill before threading");
-                });
+                f.set_tip("Computed thread minor diameter and recommended pre-drill (tap drill) diameter")
+                    .row("Thread Info", |ui| {
+                        ui.colored_label(tok.info_fg, &spec_readout)
+                            .on_hover_text("Verify your pilot hole matches the recommended tap drill before threading");
+                    });
 
                 let prev_major = p.major_diameter.value_mm;
                 let prev_pitch = p.pitch.value_mm;
@@ -322,21 +333,23 @@ pub(super) fn show_thread_mill_params(ui: &mut egui::Ui, ctx: ThreadMillParamsUi
                     p.standard_preset = None;
                 }
 
-                f.set_tip("Right-hand (standard clockwise-tightening) or left-hand reverse thread helix");
-                f.combo(
-                    "Handedness",
-                    &mut p.handedness,
-                    (&ThreadHandedness::ALL, |h| h.label()),
-                    "Change Thread Handedness",
-                );
+                f.set_tip("Right-hand (standard clockwise-tightening) or left-hand reverse thread helix")
+                    .combo(
+                        "Handedness",
+                        &mut p.handedness,
+                        &ThreadHandedness::ALL,
+                        ThreadHandedness::label,
+                        "Change Thread Handedness",
+                    );
 
-                f.set_tip("Climb milling (recommended for finish and chip evacuation) vs. Conventional cutting");
-                f.combo(
-                    "Cut Direction",
-                    &mut p.cut_direction,
-                    (&ThreadCutDirection::ALL, |d| d.label()),
-                    "Change Thread Cut Direction",
-                );
+                f.set_tip("Climb milling (recommended for finish and chip evacuation) vs. Conventional cutting")
+                    .combo(
+                        "Cut Direction",
+                        &mut p.cut_direction,
+                        &ThreadCutDirection::ALL,
+                        ThreadCutDirection::label,
+                        "Change Thread Cut Direction",
+                    );
 
                 let badge_txt = format_thread_kinematics_badge(p.form, p.handedness, p.cut_direction);
                 let kin = resolve_thread_helix_kinematics(p.form, p.handedness, p.cut_direction);
@@ -347,18 +360,10 @@ pub(super) fn show_thread_mill_params(ui: &mut egui::Ui, ctx: ThreadMillParamsUi
                     if kin.ccw { "G3" } else { "G2" },
                     if kin.ccw { "CCW" } else { "CW" },
                 );
-                f.set_tip("Resolved helical Z travel direction and G2/G3 arc sense for a CW (M3) spindle");
-                f.row("Kinematics", |ui, _| {
-                    egui::Frame::NONE
-                        .fill(tok.info_bg)
-                        .stroke(egui::Stroke::new(1.0, tok.info_border))
-                        .corner_radius(egui::CornerRadius::same(4))
-                        .inner_margin(egui::Margin::symmetric(6, 2))
-                        .show(ui, |ui| {
-                            ui.colored_label(tok.info_fg, &badge_txt)
-                                .on_hover_text(&kin_tip);
-                        });
-                });
+                f.set_tip("Resolved helical Z travel direction and G2/G3 arc sense for a CW (M3) spindle")
+                    .row("Kinematics", |ui| {
+                        badge_pill(ui, &badge_txt, BadgeTone::Info).on_hover_text(&kin_tip);
+                    });
             });
         },
     );
@@ -371,23 +376,25 @@ pub(super) fn show_thread_mill_params(ui: &mut egui::Ui, ctx: ThreadMillParamsUi
         true,
         |ui| {
             item.grid(ui, "passes_thread_passes_grid", |f| {
-                f.set_tip("Number of progressive radial depth passes (equal-area sqrt progression) to reach full thread depth");
-                f.drag(
-                    "Radial Passes",
-                    &mut p.radial_passes,
-                    1..=8,
-                    (0.15, ""),
-                    "Edit Thread Radial Passes",
-                );
+                f.set_tip("Number of progressive radial depth passes (equal-area sqrt progression) to reach full thread depth")
+                    .drag(
+                        "Radial Passes",
+                        &mut p.radial_passes,
+                        1..=8,
+                        0.15,
+                        "",
+                        "Edit Thread Radial Passes",
+                    );
 
-                f.set_tip("Repeat zero-offset finishing passes at full thread depth to eliminate tool deflection");
-                f.drag(
-                    "Spring Passes",
-                    &mut p.spring_passes,
-                    0..=3,
-                    (0.15, ""),
-                    "Edit Thread Spring Passes",
-                );
+                f.set_tip("Repeat zero-offset finishing passes at full thread depth to eliminate tool deflection")
+                    .drag(
+                        "Spring Passes",
+                        &mut p.spring_passes,
+                        0..=3,
+                        0.15,
+                        "",
+                        "Edit Thread Spring Passes",
+                    );
 
                 f.set_tip("Signed thread gauge-fit offset (+ increases cut diameter: looser internal / tighter external; - decreases cut diameter)");
                 f.len(

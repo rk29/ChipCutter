@@ -5,8 +5,6 @@ pub mod thread_mill;
 pub mod undercut_cards;
 pub mod vcarve;
 
-use std::ops::RangeInclusive;
-
 use chip_cam::{
     FeedOptimizationConfig, MachinabilityFix, MachiningBoundaryMode, Operation, OperationKind,
     OperationMachinabilityReport, OperationRotaryMode, ResolvedRotaryConfig, RestMachiningConfig,
@@ -22,14 +20,8 @@ use super::machinability_card::{
 };
 use crate::{
     panels::ViewportPickMode,
-    widgets::{
-        BannerKind, INPUT_COL_WIDTH, edit_param_length, grid_row, inline_banner, inspector_grid,
-        section_card,
-    },
+    widgets::{BannerKind, InspectorForm, inline_banner, inspector_grid, section_card},
 };
-
-/// Standard ComboBox width inside two-column Inspector grids (aligns with `edit_param_length` + pills).
-pub(super) const COMBO_COL_WIDTH: f32 = INPUT_COL_WIDTH + 54.0;
 
 /// Shared per-operation UI state threaded into strategy section cards.
 pub(super) struct PassItemCtx<'a> {
@@ -49,20 +41,15 @@ impl PassItemCtx<'_> {
         &mut self,
         ui: &mut egui::Ui,
         id_tag: &'static str,
-        f: impl FnOnce(&mut GridForm<'_, '_>),
+        f: impl FnOnce(&mut InspectorForm<'_>),
     ) {
         let id = (id_tag, self.setup_idx, self.op_idx);
         inspector_grid(ui, id, |ui| {
-            let mut form = GridForm {
-                ui,
-                id_tag,
-                setup_idx: self.setup_idx,
-                op_idx: self.op_idx,
-                eval_ctx: self.eval_ctx,
-                mutated_label: self.mutated_label,
-                next_tip: None,
-            };
+            let mut form = InspectorForm::new(ui, id, self.eval_ctx);
             f(&mut form);
+            if let Some(lbl) = form.take_undo_label() {
+                *self.mutated_label = Some(lbl);
+            }
         });
     }
 
@@ -71,134 +58,11 @@ impl PassItemCtx<'_> {
         ui: &mut egui::Ui,
         id_tag: &'static str,
         title: &str,
-        f: impl FnOnce(&mut GridForm<'_, '_>),
+        f: impl FnOnce(&mut InspectorForm<'_>),
     ) {
         let card_id = (id_tag, self.setup_idx, self.op_idx);
         section_card(ui, card_id, title, true, |ui| {
             self.grid(ui, id_tag, f);
-        });
-    }
-}
-
-/// Ergonomic two-column row helper inside an [`inspector_grid`].
-pub(super) struct GridForm<'a, 'u> {
-    pub ui: &'u mut egui::Ui,
-    pub id_tag: &'static str,
-    pub setup_idx: usize,
-    pub op_idx: usize,
-    pub eval_ctx: &'a EvalContext,
-    pub mutated_label: &'a mut Option<&'static str>,
-    next_tip: Option<&'static str>,
-}
-
-impl GridForm<'_, '_> {
-    #[inline]
-    pub(super) fn set_tip(&mut self, tooltip: &'static str) {
-        self.next_tip = Some(tooltip);
-    }
-
-    pub(super) fn len(&mut self, label: &str, param: &mut ParamLength, undo_label: &'static str) {
-        let tip = self.next_tip.take();
-        let id = (self.id_tag, label, self.setup_idx, self.op_idx);
-        let ctx = self.eval_ctx;
-        let mutated: &mut Option<&'static str> = self.mutated_label;
-        grid_row(self.ui, label, tip, |ui| {
-            if edit_param_length(ui, id, param, ctx, INPUT_COL_WIDTH) {
-                *mutated = Some(undo_label);
-            }
-        });
-    }
-
-    pub(super) fn check(
-        &mut self,
-        label: &str,
-        flag: &mut bool,
-        checkbox_text: &str,
-        undo_label: &'static str,
-    ) {
-        let tip = self.next_tip.take();
-        let mutated: &mut Option<&'static str> = self.mutated_label;
-        grid_row(self.ui, label, tip, |ui| {
-            let mut resp = ui.checkbox(flag, checkbox_text);
-            if let Some(t) = tip {
-                resp = resp.on_hover_text(t);
-            }
-            if resp.changed() {
-                *mutated = Some(undo_label);
-            }
-        });
-    }
-
-    pub(super) fn toggle(&mut self, label: &str, flag: &mut bool, undo_label: &'static str) {
-        self.check(label, flag, "Enabled", undo_label);
-    }
-
-    pub(super) fn drag<N: egui::emath::Numeric>(
-        &mut self,
-        label: &str,
-        value: &mut N,
-        range: RangeInclusive<N>,
-        speed_suffix: (f64, &'static str),
-        undo_label: &'static str,
-    ) {
-        let tip = self.next_tip.take();
-        let mutated: &mut Option<&'static str> = self.mutated_label;
-        grid_row(self.ui, label, tip, |ui| {
-            let mut dv = egui::DragValue::new(value)
-                .range(range)
-                .speed(speed_suffix.0);
-            if !speed_suffix.1.is_empty() {
-                dv = dv.suffix(speed_suffix.1);
-            }
-            let mut resp = ui.add(dv);
-            if let Some(t) = tip {
-                resp = resp.on_hover_text(t);
-            }
-            if resp.changed() {
-                *mutated = Some(undo_label);
-            }
-        });
-    }
-
-    pub(super) fn combo<T: Copy + PartialEq>(
-        &mut self,
-        label: &str,
-        value: &mut T,
-        options: (&[T], impl Fn(T) -> &'static str),
-        undo_label: &'static str,
-    ) {
-        let tip = self.next_tip.take();
-        let id = (self.id_tag, label, self.setup_idx, self.op_idx);
-        let mutated: &mut Option<&'static str> = self.mutated_label;
-        let (items, fmt_fn) = options;
-        grid_row(self.ui, label, tip, |ui| {
-            let resp = egui::ComboBox::from_id_salt(id)
-                .width(COMBO_COL_WIDTH)
-                .truncate()
-                .selected_text(fmt_fn(*value))
-                .show_ui(ui, |ui| {
-                    for &cand in items {
-                        if ui.selectable_value(value, cand, fmt_fn(cand)).changed() {
-                            *mutated = Some(undo_label);
-                        }
-                    }
-                })
-                .response;
-            if let Some(t) = tip {
-                resp.on_hover_text(t);
-            }
-        });
-    }
-
-    pub(super) fn row(
-        &mut self,
-        label: &str,
-        add_control: impl FnOnce(&mut egui::Ui, &mut Option<&'static str>),
-    ) {
-        let tip = self.next_tip.take();
-        let mutated: &mut Option<&'static str> = self.mutated_label;
-        grid_row(self.ui, label, tip, |ui| {
-            add_control(ui, mutated);
         });
     }
 }
@@ -588,10 +452,11 @@ fn show_operation_rotary_card(
 
             item.grid(ui, "passes_rotary_grid", |f| {
                 f.set_tip("Position the rotary chuck at a fixed 3+1 index angle or wrap a 2D sketch onto a cylinder");
-                f.row("Rotary Mode", |ui, mutated| {
+                if let Some(undo) = f.row("Rotary Mode", |ui| {
+                    let mut changed = None;
                     if ui.selectable_value(&mut sel_mode, 0, "None").clicked() && cur_mode != 0 {
                         *rotary_mode = OperationRotaryMode::None;
-                        *mutated = Some("Set Operation Rotary Mode: None");
+                        changed = Some("Set Operation Rotary Mode: None");
                     }
                     if ui
                         .selectable_value(&mut sel_mode, 1, "Indexed 3+1")
@@ -602,7 +467,7 @@ fn show_operation_rotary_card(
                         && cur_mode != 1
                     {
                         *rotary_mode = OperationRotaryMode::Indexed3Plus1 { angle_deg: 0.0 };
-                        *mutated = Some("Set Operation Rotary Mode: Indexed 3+1");
+                        changed = Some("Set Operation Rotary Mode: Indexed 3+1");
                     }
                     if supports_wrap
                         && ui
@@ -623,33 +488,30 @@ fn show_operation_rotary_card(
                         };
                         m.reevaluate(eval_ctx);
                         *rotary_mode = m;
-                        *mutated = Some("Set Operation Rotary Mode: Wrap 2D on Cylinder");
+                        changed = Some("Set Operation Rotary Mode: Wrap 2D on Cylinder");
                     }
-                });
+                    changed
+                }) {
+                    f.mark_changed(undo);
+                }
 
                 match rotary_mode {
                     OperationRotaryMode::None => {}
                     OperationRotaryMode::Indexed3Plus1 { angle_deg } => {
                         let axis_lbl = format!("{}-Axis Index", rot.axis_letter);
-                        f.set_tip("Target rotary index angle rotated at safe clearance radius before cutting");
-                        f.row(&axis_lbl, |ui, mutated| {
-                            if ui
-                                .add(
-                                    egui::DragValue::new(angle_deg)
-                                        .speed(1.0)
-                                        .range(-360.0..=360.0)
-                                        .suffix("°"),
-                                )
-                                .on_hover_text("Target rotary index angle in degrees before executing this 3+1 operation")
-                                .changed()
-                            {
-                                *mutated = Some("Edit Indexed 3+1 Angle");
-                            }
-                        });
+                        f.set_tip("Target rotary index angle rotated at safe clearance radius before cutting")
+                            .angle_deg(
+                                &axis_lbl,
+                                angle_deg,
+                                -360.0,
+                                360.0,
+                                1.0,
+                                "Edit Indexed 3+1 Angle",
+                            );
                         f.set_tip(
                             "Automatically rotate the 3D model, raw setup stock, chuck jaws, Z-height planes, and cutting boundary preview in the viewport to match this Indexed 3+1 angle",
-                        );
-                        f.row("Viewport Sync", |ui, _mutated| {
+                        )
+                        .row("Viewport Sync", |ui| {
                             ui.checkbox(
                                 auto_rotate_indexed_op,
                                 "Auto-rotate view to index angle",
@@ -658,62 +520,72 @@ fn show_operation_rotary_card(
                                 "Rotate displayed workpiece, raw stock, and preview to this 3+1 index angle (persisted in Settings → Viewport & Navigation)",
                             );
                         });
-                        f.set_tip("Snap rotary index angle to standard 90° cardinal faces");
-                        f.row("Quick Index", |ui, mutated| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 4.0;
+                        if f.set_tip("Snap rotary index angle to standard 90° cardinal faces")
+                            .row("Quick Index", |ui| {
+                                let mut picked = false;
                                 for quick in [0.0_f64, 90.0, 180.0, 270.0] {
                                     let active = (*angle_deg - quick).abs() < 0.05;
                                     if ui
                                         .selectable_label(active, format!("{quick:.0}°"))
-                                        .on_hover_text(format!("Index rotary axis to {quick:.0} degrees"))
+                                        .on_hover_text(format!(
+                                            "Index rotary axis to {quick:.0} degrees"
+                                        ))
                                         .clicked()
                                     {
                                         *angle_deg = quick;
-                                        *mutated = Some("Set Cardinal 3+1 Index Angle");
+                                        picked = true;
                                     }
                                 }
-                            });
-                        });
+                                picked
+                            })
+                        {
+                            f.mark_changed("Set Cardinal 3+1 Index Angle");
+                        }
                         let face_angle = selected_face_normal_wcs
                             .and_then(|n| compute_index_angle_for_normal(n, &rot));
-                        f.set_tip("Automatically compute the index angle that aims the selected 3D planar face straight up at the +Z spindle");
-                        f.row("3D Face Align", |ui, mutated| {
-                            let label = if let Some(a) = face_angle {
-                                format!("Align to Face ({a:.1}°)")
-                            } else {
-                                "Align to Selected 3D Face".to_string()
-                            };
-                            let btn = ui
-                                .add_enabled(face_angle.is_some(), egui::Button::new(label))
-                                .on_disabled_hover_text(
-                                    "Click any planar 3D face in the viewport first to align the 4th axis to its normal.",
-                                );
-                            if btn.clicked()
-                                && let Some(a) = face_angle
-                            {
-                                *angle_deg = a;
-                                *mutated = Some("Align 3+1 Index to Selected 3D Face");
-                            }
-                        });
+                        if f.set_tip("Automatically compute the index angle that aims the selected 3D planar face straight up at the +Z spindle")
+                            .row("3D Face Align", |ui| {
+                                let label = if let Some(a) = face_angle {
+                                    format!("Align to Face ({a:.1}°)")
+                                } else {
+                                    "Align to Selected 3D Face".to_string()
+                                };
+                                let btn = ui
+                                    .add_enabled(face_angle.is_some(), egui::Button::new(label))
+                                    .on_disabled_hover_text(
+                                        "Click any planar 3D face in the viewport first to align the 4th axis to its normal.",
+                                    );
+                                if btn.clicked()
+                                    && let Some(a) = face_angle
+                                {
+                                    *angle_deg = a;
+                                    true
+                                } else {
+                                    false
+                                }
+                            })
+                        {
+                            f.mark_changed("Align 3+1 Index to Selected 3D Face");
+                        }
                     }
                     OperationRotaryMode::WrapCylinder {
                         wrap_radius,
                         axial_offset,
                         angle_offset_deg,
                     } => {
-                        f.set_tip("Target cylinder outer radius onto which the 2D sketch (Z=0) is wrapped");
-                        f.len("Wrap Radius", wrap_radius, "Edit Cylinder Wrap Radius");
-                        f.set_tip("Axial shift along the rotary axis applied to the wrapped 2D sketch");
-                        f.len("Axial Offset", axial_offset, "Edit Cylinder Axial Offset");
-                        f.set_tip("Starting angular orientation around the cylinder");
-                        f.drag(
-                            "Angle Offset",
-                            angle_offset_deg,
-                            -360.0..=360.0,
-                            (1.0, "°"),
-                            "Edit Cylinder Angle Offset",
-                        );
+                        f.set_tip("Target cylinder outer radius onto which the 2D sketch (Z=0) is wrapped")
+                            .len("Wrap Radius", wrap_radius, "Edit Cylinder Wrap Radius");
+                        f.set_tip("Axial shift along the rotary axis applied to the wrapped 2D sketch")
+                            .len("Axial Offset", axial_offset, "Edit Cylinder Axial Offset");
+                        f.set_tip("Starting angular orientation around the cylinder")
+                            .angle_deg(
+                                "Angle Offset",
+                                angle_offset_deg,
+                                -360.0,
+                                360.0,
+                                1.0,
+                                "Edit Cylinder Angle Offset",
+                            );
                     }
                 }
             });
@@ -762,44 +634,43 @@ fn show_feed_optimization_card(
 
                     if feed_opt.corner_slowdown || feed_opt.internal_arc_scaling {
                         let mut min_pct = (feed_opt.min_feed_fraction.clamp(0.15, 1.0)) * 100.0;
-                        f.set_tip(
+                        if f.set_tip(
                             "Minimum allowed feedrate percentage in tight corners and concave arcs (prevents tool rubbing and melting)",
-                        );
-                        f.row("Min Feed %", |ui, mutated| {
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut min_pct)
-                                        .range(15.0..=100.0)
-                                        .speed(1.0)
-                                        .fixed_decimals(0)
-                                        .suffix("%"),
-                                )
-                                .on_hover_text(
-                                    "Minimum feedrate floor as a percentage of nominal cutting feed (15%–100%)",
-                                )
-                                .changed()
-                            {
-                                feed_opt.min_feed_fraction = (min_pct / 100.0).clamp(0.15, 1.0);
-                                *mutated = Some("Edit Min Feed Fraction");
-                            }
-                        });
+                        )
+                        .row("Min Feed %", |ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut min_pct)
+                                    .range(15.0..=100.0)
+                                    .speed(1.0)
+                                    .fixed_decimals(0)
+                                    .suffix("%"),
+                            )
+                            .on_hover_text(
+                                "Minimum feedrate floor as a percentage of nominal cutting feed (15%–100%)",
+                            )
+                            .changed()
+                        }) {
+                            feed_opt.min_feed_fraction = (min_pct / 100.0).clamp(0.15, 1.0);
+                            f.mark_changed("Edit Min Feed Fraction");
+                        }
                     }
 
                     if feed_opt.corner_slowdown {
                         f.set_tip(
                             "Minimum linear direction deflection angle triggering corner lookahead slowdown",
-                        );
-                        f.drag(
+                        )
+                        .angle_deg(
                             "Corner Threshold",
                             &mut feed_opt.corner_angle_threshold_deg,
-                            5.0..=120.0,
-                            (1.0, "°"),
+                            5.0,
+                            120.0,
+                            1.0,
                             "Edit Corner Angle Threshold",
                         );
                         f.set_tip(
                             "Lookahead deceleration and exit recovery ramp distance around sharp corners (supports formulas like tool_d * 0.5)",
-                        );
-                        f.len(
+                        )
+                        .len(
                             "Slowdown Distance",
                             &mut feed_opt.slowdown_distance,
                             "Edit Corner Slowdown Distance",
@@ -808,8 +679,8 @@ fn show_feed_optimization_card(
 
                     f.set_tip(
                         "Scale centerline feedrate by (R_arc - R_tool) / R_arc on concave internal arcs so cutting-edge chipload stays constant",
-                    );
-                    f.check(
+                    )
+                    .check(
                         "Internal Arcs",
                         &mut feed_opt.internal_arc_scaling,
                         "Perimeter-to-Center Scaling",
@@ -818,8 +689,8 @@ fn show_feed_optimization_card(
 
                     f.set_tip(
                         "Boost straight/low-curvature light-engagement passes to maintain constant chipload while still throttling inside corners and arcs",
-                    );
-                    f.check(
+                    )
+                    .check(
                         "Chip-Thinning Boost",
                         &mut feed_opt.chip_thinning_boost,
                         "Boost Straight Passes",
@@ -828,12 +699,13 @@ fn show_feed_optimization_card(
                     if feed_opt.chip_thinning_boost {
                         f.set_tip(
                             "Upper cap on chip-thinning feedrate multiplier relative to nominal cutting feed (1.0x–2.5x)",
-                        );
-                        f.drag(
+                        )
+                        .drag(
                             "Max Multiplier",
                             &mut feed_opt.max_thinning_multiplier,
                             1.0..=2.5,
-                            (0.05, "x"),
+                            0.05,
+                            "x",
                             "Edit Max Chip-Thinning Multiplier",
                         );
                     }
@@ -866,45 +738,51 @@ fn show_rest_machining_card(
             let mut sel_mode = cur_mode;
 
             item.grid(ui, "passes_rest_mode_grid", |f| {
-                f.set_tip("Machine only uncut corners/regions left behind by larger cutters or earlier operations");
-                f.row("Rest Mode", |ui, mutated| {
-                    if ui
-                        .selectable_value(&mut sel_mode, 0, "Off")
-                        .on_hover_text("Disable rest machining and clear the entire selected region")
-                        .clicked()
-                        && cur_mode != 0
-                    {
-                        rest.mode = RestMachiningMode::Disabled;
-                        *mutated = Some("Disable Rest Machining");
-                    }
-                    if ui
-                        .selectable_value(&mut sel_mode, 1, "Prev Tool")
-                        .on_hover_text("Compute uncut corners analytically from a larger reference cutter diameter")
-                        .clicked()
-                        && cur_mode != 1
-                    {
-                        rest.mode = RestMachiningMode::FromPreviousTool {
-                            prev_tool_diameter: ParamLength {
-                                expr: Some("tool_d * 2.0".to_string()),
-                                value_mm: 12.0,
-                            },
-                            prev_stock_to_leave: ParamLength::from_mm(0.0),
-                        };
-                        rest.reevaluate(eval_ctx);
-                        *mutated = Some("Set Rest Mode: Previous Tool");
-                    }
-                    if ui
-                        .selectable_value(&mut sel_mode, 2, "Preceding")
-                        .on_hover_text("Subtract exact 2D swept footprints of earlier operations in this Setup")
-                        .clicked()
-                        && cur_mode != 2
-                    {
-                        rest.mode = RestMachiningMode::FromPrecedingOperations {
-                            source_op_ids: Vec::new(),
-                        };
-                        *mutated = Some("Set Rest Mode: Preceding Operations");
-                    }
-                });
+                if let Some(undo) = f
+                    .set_tip("Machine only uncut corners/regions left behind by larger cutters or earlier operations")
+                    .row("Rest Mode", |ui| {
+                        let mut changed = None;
+                        if ui
+                            .selectable_value(&mut sel_mode, 0, "Off")
+                            .on_hover_text("Disable rest machining and clear the entire selected region")
+                            .clicked()
+                            && cur_mode != 0
+                        {
+                            rest.mode = RestMachiningMode::Disabled;
+                            changed = Some("Disable Rest Machining");
+                        }
+                        if ui
+                            .selectable_value(&mut sel_mode, 1, "Prev Tool")
+                            .on_hover_text("Compute uncut corners analytically from a larger reference cutter diameter")
+                            .clicked()
+                            && cur_mode != 1
+                        {
+                            rest.mode = RestMachiningMode::FromPreviousTool {
+                                prev_tool_diameter: ParamLength {
+                                    expr: Some("tool_d * 2.0".to_string()),
+                                    value_mm: 12.0,
+                                },
+                                prev_stock_to_leave: ParamLength::from_mm(0.0),
+                            };
+                            rest.reevaluate(eval_ctx);
+                            changed = Some("Set Rest Mode: Previous Tool");
+                        }
+                        if ui
+                            .selectable_value(&mut sel_mode, 2, "Preceding")
+                            .on_hover_text("Subtract exact 2D swept footprints of earlier operations in this Setup")
+                            .clicked()
+                            && cur_mode != 2
+                        {
+                            rest.mode = RestMachiningMode::FromPrecedingOperations {
+                                source_op_ids: Vec::new(),
+                            };
+                            changed = Some("Set Rest Mode: Preceding Operations");
+                        }
+                        changed
+                    })
+                {
+                    f.mark_changed(undo);
+                }
 
                 if let RestMachiningMode::FromPreviousTool {
                     prev_tool_diameter,

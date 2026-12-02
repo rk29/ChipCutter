@@ -205,12 +205,13 @@ pub(super) fn show_deburr3d_params(ui: &mut egui::Ui, ctx: Deburr3DParamsUiCtx<'
                 if p.auto_detect_edges || !has_explicit_selections {
                     f.set_tip(
                         "Minimum dihedral normal-change angle between adjacent faces to classify an edge as sharp (ignores smooth tangent fillet seams)",
-                    );
-                    f.drag(
+                    )
+                    .angle_deg(
                         "Min Edge Angle",
                         &mut p.min_dihedral_angle_deg,
-                        1.0..=90.0,
-                        (0.5, "°"),
+                        1.0,
+                        90.0,
+                        0.5,
                         "Edit Min Dihedral Edge Angle",
                     );
 
@@ -247,23 +248,25 @@ pub(super) fn show_deburr3d_params(ui: &mut egui::Ui, ctx: Deburr3DParamsUiCtx<'
 
                 f.set_tip(
                     "Maximum 3D chord-sagitta deviation when subdividing curved non-planar B-Rep edges",
-                );
-                f.drag(
+                )
+                .length_mm(
                     "Chord Tolerance",
                     &mut p.chord_tolerance_mm,
-                    0.001..=0.05,
-                    (0.001, " mm"),
+                    0.001,
+                    0.05,
+                    0.001,
                     "Edit 3D Deburr Chord Tolerance",
                 );
 
                 f.set_tip(
                     "Number of progressive chamfer passes stepping smoothly up to the full Chamfer Width",
-                );
-                f.drag(
+                )
+                .drag(
                     "Passes",
                     &mut p.multiple_passes,
                     1..=10,
-                    (0.1, ""),
+                    0.1,
+                    "",
                     "Edit 3D Deburr Pass Count",
                 );
 

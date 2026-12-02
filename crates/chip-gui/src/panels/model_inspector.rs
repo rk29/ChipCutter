@@ -3,15 +3,16 @@ use std::path::Path;
 use chip_cad::{
     CadDocument, MAX_MODEL_SCALE, MIN_MODEL_SCALE, MeshUnitKind, ModelTransform, is_mesh_extension,
 };
-use chip_math::{DVec3, DisplayUnit};
+use chip_math::{DVec3, DisplayUnit, EvalContext};
 use chip_project::{ModelRole, ProjectDocument, UndoHistory};
 
 use crate::{
     panels::{InspectorFocus, ViewportPickMode},
     theme::ThemeTokens,
     widgets::{
-        BannerKind, INPUT_COL_WIDTH, grid_row, inline_banner, inspector_grid, section_card,
-        static_card,
+        BannerKind, COMBO_COL_WIDTH, INPUT_COL_WIDTH, InspectorForm, active_pick_banner,
+        drag_length_mm, empty_inspector_notice, grid_row, inline_banner, inspector_grid,
+        inspector_scroll_area, section_card, static_card, viewport_pick_toggle,
     },
 };
 
@@ -50,15 +51,16 @@ pub fn show_model_inspector(ui: &mut egui::Ui, ctx: ModelInspectorCtx<'_>) -> Mo
 
     let mut result = ModelInspectorResult::default();
     let Some(doc) = cad_doc else {
-        ui.weak("No 3D STEP or mesh model loaded.");
+        empty_inspector_notice(ui, "No 3D STEP or mesh model loaded.");
         return result;
     };
     if model_idx >= project.models.len() {
-        ui.weak("Model entry not found in project.");
+        empty_inspector_notice(ui, "Model entry not found in project.");
         return result;
     }
 
     let unit = project.display_units;
+    let eval_ctx = EvalContext::new(unit);
     let tok = ThemeTokens::from_ui(ui);
     let is_mesh_only = !doc.meshes.is_empty() && doc.bodies.is_empty();
     let is_mesh_entry = Path::new(&project.models[model_idx].path)
@@ -114,222 +116,220 @@ pub fn show_model_inspector(ui: &mut egui::Ui, ctx: ModelInspectorCtx<'_>) -> Mo
             }
         });
         ui.add_space(4.0);
-        let (u_scale, u_sfx, prec) = match unit {
-            DisplayUnit::Millimeter => (1.0, "mm", 1usize),
-            DisplayUnit::Inch => (1.0 / 25.4, "in", 3usize),
+        let prec = match unit {
+            DisplayUnit::Millimeter => 1usize,
+            DisplayUnit::Inch => 3usize,
         };
+        let u_sfx = unit.suffix();
         inspector_grid(ui, ("model_bbox_grid", model_idx), |ui| {
-            grid_row(
-                ui,
-                "Size (X × Y × Z)",
-                Some("Live transformed bounding box in active display units"),
-                |ui| {
-                    ui.monospace(format!(
+            let mut f = InspectorForm::new(ui, ("model_bbox_form", model_idx), &eval_ctx);
+            f.set_tip("Live transformed bounding box in active display units")
+                .mono_row(
+                    "Size (X × Y × Z)",
+                    format!(
                         "{:.prec$}×{:.prec$}×{:.prec$} {u_sfx}",
-                        cur_size.x * u_scale,
-                        cur_size.y * u_scale,
-                        cur_size.z * u_scale,
-                    ));
-                },
-            );
-            grid_row(
-                ui,
-                "Z Range",
-                Some("Lowest to highest Z coordinates of the transformed model"),
-                |ui| {
-                    ui.monospace(format!(
+                        unit.from_mm(cur_size.x),
+                        unit.from_mm(cur_size.y),
+                        unit.from_mm(cur_size.z),
+                    ),
+                );
+            f.set_tip("Lowest to highest Z coordinates of the transformed model")
+                .mono_row(
+                    "Z Range",
+                    format!(
                         "[{:.prec$} .. {:.prec$}] {u_sfx}",
-                        cur_aabb.min.z * u_scale,
-                        cur_aabb.max.z * u_scale,
-                    ));
-                },
-            );
+                        unit.from_mm(cur_aabb.min.z),
+                        unit.from_mm(cur_aabb.max.z),
+                    ),
+                );
         });
     });
 
     ui.add_space(5.0);
 
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let is_picking_lay_flat =
-                *pick_mode == ViewportPickMode::PickModelLayFlatFace { model_idx };
-            if is_picking_lay_flat && let Some(msg) = pick_mode.banner_text() {
-                inline_banner(ui, BannerKind::Info, msg);
-                ui.add_space(5.0);
-            }
+    inspector_scroll_area(ui, ("model_inspector_scroll", model_idx), |ui| {
+        active_pick_banner(ui, pick_mode, |m| {
+            *m == ViewportPickMode::PickModelLayFlatFace { model_idx }
+        });
 
-            // 1b. Model Role & Mesh Import Units card (M89)
-            section_card(
-                ui,
-                ("model_role_units_card", model_idx),
-                "Model Role & Import Units",
-                true,
-                |ui| {
-                    inspector_grid(ui, ("model_role_units_grid", model_idx), |ui| {
+        // 1b. Model Role & Mesh Import Units card (M89)
+        section_card(
+            ui,
+            ("model_role_units_card", model_idx),
+            "Model Role & Import Units",
+            true,
+            |ui| {
+                inspector_grid(ui, ("model_role_units_grid", model_idx), |ui| {
+                    grid_row(
+                        ui,
+                        "Model Role",
+                        Some(
+                            "Target Part drives stock bounds & gouge checks; Fixture / Workholding represents vises & clamps",
+                        ),
+                        |ui| {
+                            egui::ComboBox::from_id_salt(("model_role_cb", model_idx))
+                                .width(COMBO_COL_WIDTH)
+                                .truncate()
+                                .selected_text(new_role.label())
+                                .show_ui(ui, |ui| {
+                                    for role in [ModelRole::Part, ModelRole::Fixture] {
+                                        ui.selectable_value(&mut new_role, role, role.label())
+                                            .on_hover_text(match role {
+                                                ModelRole::Part => "Treat this model as a machined target part solid",
+                                                ModelRole::Fixture => "Treat this model as imported workholding hardware (excluded from stock bounds & target gouge checks)",
+                                            });
+                                    }
+                                })
+                                .response
+                                .on_hover_text("Select whether this 3D model is a Target Part or Fixture / Workholding");
+                        },
+                    );
+
+                    if is_mesh_entry {
                         grid_row(
                             ui,
-                            "Model Role",
-                            Some("Target Part drives stock bounds & gouge checks; Fixture / Workholding represents vises & clamps"),
+                            "Import Units",
+                            Some(
+                                "Physical unit override applied when loading unitless triangle meshes (.stl / .obj / .3mf)",
+                            ),
                             |ui| {
-                                egui::ComboBox::from_id_salt(("model_role_cb", model_idx))
-                                    .width(INPUT_COL_WIDTH + 48.0)
-                                    .selected_text(new_role.label())
+                                let cur_lbl = match new_unit_override {
+                                    None => match doc.meshes.first() {
+                                        Some(m) => {
+                                            format!(
+                                                "Auto-Detect ({})",
+                                                m.applied_unit.short_label()
+                                            )
+                                        }
+                                        None => "Auto-Detect".to_string(),
+                                    },
+                                    Some(u) => u.label().to_string(),
+                                };
+                                egui::ComboBox::from_id_salt(("model_unit_override_cb", model_idx))
+                                    .width(COMBO_COL_WIDTH)
+                                    .truncate()
+                                    .selected_text(cur_lbl)
                                     .show_ui(ui, |ui| {
-                                        for role in [ModelRole::Part, ModelRole::Fixture] {
-                                            ui.selectable_value(&mut new_role, role, role.label())
-                                                .on_hover_text(match role {
-                                                    ModelRole::Part => "Treat this model as a machined target part solid",
-                                                    ModelRole::Fixture => "Treat this model as imported workholding hardware (excluded from stock bounds & target gouge checks)",
-                                                });
+                                        ui.selectable_value(
+                                            &mut new_unit_override,
+                                            None,
+                                            "Auto-Detect",
+                                        )
+                                        .on_hover_text("Use file header units (3MF) or heuristic mm/in detection");
+                                        for u in MeshUnitKind::ALL {
+                                            ui.selectable_value(
+                                                &mut new_unit_override,
+                                                Some(u),
+                                                u.label(),
+                                            )
+                                            .on_hover_text(format!(
+                                                "Reload triangle mesh interpreting raw coordinates in {}",
+                                                u.label()
+                                            ));
                                         }
                                     })
                                     .response
-                                    .on_hover_text("Select whether this 3D model is a Target Part or Fixture / Workholding");
+                                    .on_hover_text("Override physical coordinates unit and cleanly reload this triangle mesh");
                             },
                         );
+                    }
+                });
+            },
+        );
 
-                        if is_mesh_entry {
-                            grid_row(
-                                ui,
-                                "Import Units",
-                                Some("Physical unit override applied when loading unitless triangle meshes (.stl / .obj / .3mf)"),
-                                |ui| {
-                                    let cur_lbl = match new_unit_override {
-                                        None => match doc.meshes.first() {
-                                            Some(m) => {
-                                                format!("Auto-Detect ({})", m.applied_unit.short_label())
-                                            }
-                                            None => "Auto-Detect".to_string(),
-                                        },
-                                        Some(u) => u.label().to_string(),
-                                    };
-                                    egui::ComboBox::from_id_salt(("model_unit_override_cb", model_idx))
-                                        .width(INPUT_COL_WIDTH + 48.0)
-                                        .selected_text(cur_lbl)
-                                        .show_ui(ui, |ui| {
-                                            ui.selectable_value(
-                                                &mut new_unit_override,
-                                                None,
-                                                "Auto-Detect",
-                                            )
-                                            .on_hover_text("Use file header units (3MF) or heuristic mm/in detection");
-                                            for u in MeshUnitKind::ALL {
-                                                ui.selectable_value(
-                                                    &mut new_unit_override,
-                                                    Some(u),
-                                                    u.label(),
-                                                )
-                                                .on_hover_text(format!(
-                                                    "Reload triangle mesh interpreting raw coordinates in {}",
-                                                    u.label()
-                                                ));
-                                            }
-                                        })
-                                        .response
-                                        .on_hover_text("Override physical coordinates unit and cleanly reload this triangle mesh");
-                                },
-                            );
+        // 2. Quick Orientation card
+        section_card(
+            ui,
+            ("model_orient_card", model_idx),
+            "Quick Orientation",
+            true,
+            |ui| {
+                let pivot = if cur_aabb.is_valid() {
+                    cur_aabb.center()
+                } else {
+                    DVec3::ZERO
+                };
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button("Y-Up -> Z-Up (+90° X)")
+                        .on_hover_text(
+                            "Convert Y-up exports (Blender, 3D print STLs) to CNC Z-up (+90° around X)",
+                        )
+                        .clicked()
+                    {
+                        if pre_transform.is_identity() {
+                            new_transform = ModelTransform::y_up_to_z_up();
+                        } else {
+                            new_transform =
+                                pre_transform.rotated_world_axis_deg(DVec3::X, 90.0, pivot);
                         }
-                    });
-                },
-            );
+                        undo_label = Some("Convert Model Y-Up to Z-Up");
+                        result.fit_camera_requested = true;
+                    }
 
-            // 2. Quick Orientation card
-            section_card(
-                ui,
-                ("model_orient_card", model_idx),
-                "Quick Orientation",
-                true,
-                |ui| {
-                    let pivot = if cur_aabb.is_valid() {
-                        cur_aabb.center()
-                    } else {
-                        DVec3::ZERO
-                    };
-                    ui.horizontal_wrapped(|ui| {
-                        if ui
-                            .button("Y-Up -> Z-Up (+90° X)")
-                            .on_hover_text(
-                                "Convert Y-up exports (Blender, 3D print STLs) to CNC Z-up (+90° around X)",
-                            )
-                            .clicked()
-                        {
-                            if pre_transform.is_identity() {
-                                new_transform = ModelTransform::y_up_to_z_up();
-                            } else {
-                                new_transform =
-                                    pre_transform.rotated_world_axis_deg(DVec3::X, 90.0, pivot);
-                            }
-                            undo_label = Some("Convert Model Y-Up to Z-Up");
-                            result.fit_camera_requested = true;
-                        }
+                    viewport_pick_toggle(
+                        ui,
+                        pick_mode,
+                        ViewportPickMode::PickModelLayFlatFace { model_idx },
+                        "Lay Flat on Clicked Face…",
+                        "Picking Lay-Flat Face…",
+                        "Click any planar STEP face or STL triangle in the 3D viewport to lay it flat (-Z) on Z=0",
+                    );
+                });
 
-                        let lay_flat_btn = ui
-                            .selectable_label(is_picking_lay_flat, "Lay Flat on Clicked Face…")
-                            .on_hover_text(
-                                "Click any planar STEP face or STL triangle in the 3D viewport to lay it flat (-Z) on Z=0",
-                            );
-                        if lay_flat_btn.clicked() {
-                            *pick_mode = if is_picking_lay_flat {
-                                ViewportPickMode::InspectEntity
-                            } else {
-                                ViewportPickMode::PickModelLayFlatFace { model_idx }
-                            };
-                        }
-                    });
+                ui.add_space(4.0);
+                inspector_grid(ui, ("model_rot90_grid", model_idx), |ui| {
+                    for (axis_idx, axis_vec, axis_lbl) in [
+                        (0, DVec3::X, "Rotate X"),
+                        (1, DVec3::Y, "Rotate Y"),
+                        (2, DVec3::Z, "Rotate Z"),
+                    ] {
+                        grid_row(
+                            ui,
+                            axis_lbl,
+                            Some("Increment world-axis rotation by ±90° around model center"),
+                            |ui| {
+                                if ui
+                                    .small_button("-90°")
+                                    .on_hover_text(format!(
+                                        "Rotate model -90 degrees around the {axis_lbl} axis"
+                                    ))
+                                    .clicked()
+                                {
+                                    new_transform = pre_transform
+                                        .rotated_world_axis_deg(axis_vec, -90.0, pivot);
+                                    undo_label = Some("Rotate Model -90°");
+                                }
+                                if ui
+                                    .small_button("+90°")
+                                    .on_hover_text(format!(
+                                        "Rotate model +90 degrees around the {axis_lbl} axis"
+                                    ))
+                                    .clicked()
+                                {
+                                    new_transform =
+                                        pre_transform.rotated_world_axis_deg(axis_vec, 90.0, pivot);
+                                    undo_label = Some("Rotate Model +90°");
+                                }
+                                ui.colored_label(
+                                    tok.text_muted,
+                                    format!("{:.1}°", new_transform.rotate_deg[axis_idx]),
+                                );
+                            },
+                        );
+                    }
+                });
+            },
+        );
 
-                    ui.add_space(4.0);
-                    inspector_grid(ui, ("model_rot90_grid", model_idx), |ui| {
-                        for (axis_idx, axis_vec, axis_lbl) in [
-                            (0, DVec3::X, "Rotate X"),
-                            (1, DVec3::Y, "Rotate Y"),
-                            (2, DVec3::Z, "Rotate Z"),
-                        ] {
-                            grid_row(
-                                ui,
-                                axis_lbl,
-                                Some("Increment world-axis rotation by ±90° around model center"),
-                                |ui| {
-                                    if ui
-                                        .small_button("-90°")
-                                        .on_hover_text(format!("Rotate model -90 degrees around the {axis_lbl} axis"))
-                                        .clicked()
-                                    {
-                                        new_transform = pre_transform.rotated_world_axis_deg(
-                                            axis_vec, -90.0, pivot,
-                                        );
-                                        undo_label = Some("Rotate Model -90°");
-                                    }
-                                    if ui
-                                        .small_button("+90°")
-                                        .on_hover_text(format!("Rotate model +90 degrees around the {axis_lbl} axis"))
-                                        .clicked()
-                                    {
-                                        new_transform = pre_transform.rotated_world_axis_deg(
-                                            axis_vec, 90.0, pivot,
-                                        );
-                                        undo_label = Some("Rotate Model +90°");
-                                    }
-                                    ui.colored_label(
-                                        tok.text_muted,
-                                        format!("{:.1}°", new_transform.rotate_deg[axis_idx]),
-                                    );
-                                },
-                            );
-                        }
-                    });
-                },
-            );
-
-            // 3. Scale & Target Dimensions card
-            section_card(
-                ui,
-                ("model_scale_card", model_idx),
-                "Scale & Target Dimensions",
-                true,
-                |ui| {
-                    ui.horizontal(|ui| {
+        // 3. Scale & Target Dimensions card
+        section_card(
+            ui,
+            ("model_scale_card", model_idx),
+            "Scale & Target Dimensions",
+            true,
+            |ui| {
+                ui.horizontal(|ui| {
                         if ui
                             .checkbox(lock_uniform_scale, "Lock Uniform Scale")
                             .on_hover_text(
@@ -345,16 +345,16 @@ pub fn show_model_inspector(ui: &mut egui::Ui, ctx: ModelInspectorCtx<'_>) -> Mo
                         }
                     });
 
-                    ui.add_space(3.0);
-                    inspector_grid(ui, ("model_scale_grid", model_idx), |ui| {
-                        if *lock_uniform_scale {
-                            grid_row(
-                                ui,
-                                "Uniform Scale",
-                                Some("Proportional scale multiplier (1.0 = 100%)"),
-                                |ui| {
-                                    let mut s = new_transform.scale[0];
-                                    let resp = ui
+                ui.add_space(3.0);
+                inspector_grid(ui, ("model_scale_grid", model_idx), |ui| {
+                    if *lock_uniform_scale {
+                        grid_row(
+                            ui,
+                            "Uniform Scale",
+                            Some("Proportional scale multiplier (1.0 = 100%)"),
+                            |ui| {
+                                let mut s = new_transform.scale[0];
+                                let resp = ui
                                         .add(
                                             egui::DragValue::new(&mut s)
                                                 .speed(0.01)
@@ -363,257 +363,238 @@ pub fn show_model_inspector(ui: &mut egui::Ui, ctx: ModelInspectorCtx<'_>) -> Mo
                                                 .max_decimals(4),
                                         )
                                         .on_hover_text("Proportional scale multiplier across X, Y, and Z (1.0x = original size)");
-                                    if resp.changed() && s.is_finite() {
-                                        new_transform = new_transform.with_uniform_scale(s);
-                                        undo_label = Some("Scale Model Uniformly");
-                                    }
-                                    ui.colored_label(tok.text_muted, format!("{:.1}%", s * 100.0));
-                                },
-                            );
-                        } else {
-                            for (axis_idx, lbl) in [(0, "Scale X"), (1, "Scale Y"), (2, "Scale Z")] {
-                                grid_row(
-                                    ui,
-                                    lbl,
-                                    Some("Independent scale factor along this local model axis"),
-                                    |ui| {
-                                        let mut s = new_transform.scale[axis_idx];
-                                        let resp = ui
-                                            .add(
-                                                egui::DragValue::new(&mut s)
-                                                    .speed(0.01)
-                                                    .range(MIN_MODEL_SCALE..=MAX_MODEL_SCALE)
-                                                    .suffix("×")
-                                                    .max_decimals(4),
-                                            )
-                                            .on_hover_text(format!("Independent scale factor along {lbl}"));
-                                        if resp.changed() && s.is_finite() {
-                                            new_transform.scale[axis_idx] =
-                                                s.clamp(MIN_MODEL_SCALE, MAX_MODEL_SCALE);
-                                            undo_label = Some("Scale Model Non-Uniformly");
-                                        }
-                                    },
-                                );
-                            }
-                        }
-
-                        grid_row(
-                            ui,
-                            "Presets",
-                            Some("Quick uniform scale multipliers & inch/mm unit rescue"),
-                            |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 4.0;
-                                    for (lbl, tip, factor, is_abs) in [
-                                        ("0.5×", "Half size (×0.5)", 0.5, false),
-                                        ("2×", "Double size (×2.0)", 2.0, false),
-                                        ("×25.4", "Convert inches to millimeters (×25.4)", 25.4, false),
-                                        ("/25.4", "Convert millimeters to inches (÷25.4)", 1.0 / 25.4, false),
-                                        ("1×", "Reset scale to 1.0× (100%)", 1.0, true),
-                                    ] {
-                                        if ui.small_button(lbl).on_hover_text(tip).clicked() {
-                                            if is_abs {
-                                                new_transform =
-                                                    new_transform.with_uniform_scale(1.0);
-                                            } else {
-                                                new_transform.scale = [
-                                                    (new_transform.scale[0] * factor)
-                                                        .clamp(MIN_MODEL_SCALE, MAX_MODEL_SCALE),
-                                                    (new_transform.scale[1] * factor)
-                                                        .clamp(MIN_MODEL_SCALE, MAX_MODEL_SCALE),
-                                                    (new_transform.scale[2] * factor)
-                                                        .clamp(MIN_MODEL_SCALE, MAX_MODEL_SCALE),
-                                                ];
-                                            }
-                                            undo_label = Some("Apply Model Scale Preset");
-                                            result.fit_camera_requested = true;
-                                        }
-                                    }
-                                });
+                                if resp.changed() && s.is_finite() {
+                                    new_transform = new_transform.with_uniform_scale(s);
+                                    undo_label = Some("Scale Model Uniformly");
+                                }
+                                ui.colored_label(tok.text_muted, format!("{:.1}%", s * 100.0));
                             },
                         );
-
-                        // Target Size X / Y / Z (auto-computes exact uniform scale to fit stock)
-                        let (unit_scale, suffix, max_dec) = match unit {
-                            DisplayUnit::Millimeter => (1.0, " mm", 2),
-                            DisplayUnit::Inch => (1.0 / 25.4, " in", 3),
-                        };
-                        for (axis_idx, lbl, cur_mm) in [
-                            (0, "Target Size X", cur_size.x),
-                            (1, "Target Size Y", cur_size.y),
-                            (2, "Target Size Z", cur_size.z),
-                        ] {
+                    } else {
+                        for (axis_idx, lbl) in [(0, "Scale X"), (1, "Scale Y"), (2, "Scale Z")] {
                             grid_row(
                                 ui,
                                 lbl,
-                                Some(
-                                    "Type a desired finished dimension to automatically scale the model to fit",
-                                ),
+                                Some("Independent scale factor along this local model axis"),
                                 |ui| {
-                                    let mut disp_val = (cur_mm * unit_scale).max(0.001);
+                                    let mut s = new_transform.scale[axis_idx];
                                     let resp = ui
                                         .add(
-                                            egui::DragValue::new(&mut disp_val)
-                                                .speed(if unit == DisplayUnit::Inch {
-                                                    0.05
-                                                } else {
-                                                    0.5
-                                                })
-                                                .range(0.01..=100_000.0)
-                                                .suffix(suffix)
-                                                .max_decimals(max_dec),
+                                            egui::DragValue::new(&mut s)
+                                                .speed(0.01)
+                                                .range(MIN_MODEL_SCALE..=MAX_MODEL_SCALE)
+                                                .suffix("×")
+                                                .max_decimals(4),
                                         )
-                                        .on_hover_text(format!("Enter desired {lbl} to uniformly scale the model to match"));
-                                    if resp.changed() && disp_val.is_finite() && disp_val > 1e-4 {
-                                        let target_mm = disp_val / unit_scale;
-                                        let fitted = pre_transform.scaled_uniformly_to_fit_axis(
-                                            cur_aabb, axis_idx, target_mm,
-                                        );
-                                        if fitted != pre_transform {
-                                            new_transform = fitted;
-                                            undo_label = Some("Scale Model to Target Size");
-                                        }
+                                        .on_hover_text(format!(
+                                            "Independent scale factor along {lbl}"
+                                        ));
+                                    if resp.changed() && s.is_finite() {
+                                        new_transform.scale[axis_idx] =
+                                            s.clamp(MIN_MODEL_SCALE, MAX_MODEL_SCALE);
+                                        undo_label = Some("Scale Model Non-Uniformly");
                                     }
                                 },
                             );
                         }
-                    });
+                    }
 
-                    if !is_mesh_only && new_transform.uniform_scale().is_none() {
-                        ui.add_space(4.0);
-                        inline_banner(
+                    grid_row(
+                        ui,
+                        "Presets",
+                        Some("Quick uniform scale multipliers & inch/mm unit rescue"),
+                        |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                for (lbl, tip, factor, is_abs) in [
+                                    ("0.5×", "Half size (×0.5)", 0.5, false),
+                                    ("2×", "Double size (×2.0)", 2.0, false),
+                                    (
+                                        "×25.4",
+                                        "Convert inches to millimeters (×25.4)",
+                                        25.4,
+                                        false,
+                                    ),
+                                    (
+                                        "/25.4",
+                                        "Convert millimeters to inches (÷25.4)",
+                                        1.0 / 25.4,
+                                        false,
+                                    ),
+                                    ("1×", "Reset scale to 1.0× (100%)", 1.0, true),
+                                ] {
+                                    if ui.small_button(lbl).on_hover_text(tip).clicked() {
+                                        if is_abs {
+                                            new_transform = new_transform.with_uniform_scale(1.0);
+                                        } else {
+                                            new_transform.scale = [
+                                                (new_transform.scale[0] * factor)
+                                                    .clamp(MIN_MODEL_SCALE, MAX_MODEL_SCALE),
+                                                (new_transform.scale[1] * factor)
+                                                    .clamp(MIN_MODEL_SCALE, MAX_MODEL_SCALE),
+                                                (new_transform.scale[2] * factor)
+                                                    .clamp(MIN_MODEL_SCALE, MAX_MODEL_SCALE),
+                                            ];
+                                        }
+                                        undo_label = Some("Apply Model Scale Preset");
+                                        result.fit_camera_requested = true;
+                                    }
+                                }
+                            });
+                        },
+                    );
+
+                    // Target Size X / Y / Z (auto-computes exact uniform scale to fit stock)
+                    for (axis_idx, lbl, cur_mm) in [
+                        (0, "Target Size X", cur_size.x),
+                        (1, "Target Size Y", cur_size.y),
+                        (2, "Target Size Z", cur_size.z),
+                    ] {
+                        grid_row(
                             ui,
-                            BannerKind::Warn,
-                            "Non-uniform scaling on a STEP solid stretches circular holes & arcs into general NURBS surfaces. Keep 'Lock Uniform Scale' enabled if you plan to drill or bore circular features.",
+                            lbl,
+                            Some(
+                                "Type a desired finished dimension to automatically scale the model to fit",
+                            ),
+                            |ui| {
+                                let mut target_mm = cur_mm.max(0.01);
+                                if drag_length_mm(
+                                    ui,
+                                    ("model_target_sz", model_idx, axis_idx),
+                                    &mut target_mm,
+                                    unit,
+                                    0.01,
+                                    100_000.0,
+                                    0.5,
+                                    INPUT_COL_WIDTH,
+                                ) && target_mm > 1e-4
+                                {
+                                    let fitted = pre_transform.scaled_uniformly_to_fit_axis(
+                                        cur_aabb, axis_idx, target_mm,
+                                    );
+                                    if fitted != pre_transform {
+                                        new_transform = fitted;
+                                        undo_label = Some("Scale Model to Target Size");
+                                    }
+                                }
+                            },
                         );
                     }
-                },
-            );
+                });
 
-            // 4. Quick Placement card
-            section_card(
-                ui,
-                ("model_place_card", model_idx),
-                "Quick Placement",
-                true,
-                |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        if ui
-                            .button("Center XY on Origin")
-                            .on_hover_text("Center model bounding box at X=0, Y=0")
-                            .clicked()
-                        {
-                            new_transform = pre_transform.centered_xy_for_aabb(cur_aabb);
-                            undo_label = Some("Center Model XY");
-                            result.fit_camera_requested = true;
-                        }
-                        if ui
-                            .button("Drop Bottom to Z = 0")
-                            .on_hover_text("Shift model vertically so its lowest point rests at Z = 0")
-                            .clicked()
-                        {
-                            new_transform = pre_transform.dropped_bottom_to_z0_for_aabb(cur_aabb);
-                            undo_label = Some("Drop Model Bottom to Z=0");
-                            result.fit_camera_requested = true;
-                        }
-                        if ui
-                            .button("Align Top to Z = 0")
-                            .on_hover_text("Shift model vertically so its top face sits at Z = 0")
-                            .clicked()
-                        {
-                            new_transform = pre_transform.aligned_top_to_z0_for_aabb(cur_aabb);
-                            undo_label = Some("Align Model Top to Z=0");
-                            result.fit_camera_requested = true;
-                        }
-                        if ui
-                            .add_enabled(
-                                !pre_transform.is_identity(),
-                                egui::Button::new("Reset Transform"),
-                            )
-                            .on_hover_text("Restore raw untransformed CAD / STL coordinates")
-                            .clicked()
-                        {
-                            new_transform = ModelTransform::IDENTITY;
-                            undo_label = Some("Reset Model Transform");
-                            result.fit_camera_requested = true;
-                        }
-                    });
-                },
-            );
+                if !is_mesh_only && new_transform.uniform_scale().is_none() {
+                    ui.add_space(4.0);
+                    inline_banner(
+                        ui,
+                        BannerKind::Warn,
+                        "Non-uniform scaling on a STEP solid stretches circular holes & arcs into general NURBS surfaces. Keep 'Lock Uniform Scale' enabled if you plan to drill or bore circular features.",
+                    );
+                }
+            },
+        );
 
-            // 5. Exact Rotation & Translation card
-            section_card(
-                ui,
-                ("model_exact_card", model_idx),
-                "Exact Rotation & Translation",
-                true,
-                |ui| {
-                    let (unit_scale, suffix, max_dec, drag_speed) = match unit {
-                        DisplayUnit::Millimeter => (1.0, " mm", 3, 0.5),
-                        DisplayUnit::Inch => (1.0 / 25.4, " in", 4, 0.02),
-                    };
-                    inspector_grid(ui, ("model_exact_grid", model_idx), |ui| {
-                        for (axis_idx, lbl) in [
-                            (0, "Rotate X (°)"),
-                            (1, "Rotate Y (°)"),
-                            (2, "Rotate Z (°)"),
-                        ] {
-                            grid_row(
-                                ui,
+        // 4. Quick Placement card
+        section_card(
+            ui,
+            ("model_place_card", model_idx),
+            "Quick Placement",
+            true,
+            |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button("Center XY on Origin")
+                        .on_hover_text("Center model bounding box at X=0, Y=0")
+                        .clicked()
+                    {
+                        new_transform = pre_transform.centered_xy_for_aabb(cur_aabb);
+                        undo_label = Some("Center Model XY");
+                        result.fit_camera_requested = true;
+                    }
+                    if ui
+                        .button("Drop Bottom to Z = 0")
+                        .on_hover_text("Shift model vertically so its lowest point rests at Z = 0")
+                        .clicked()
+                    {
+                        new_transform = pre_transform.dropped_bottom_to_z0_for_aabb(cur_aabb);
+                        undo_label = Some("Drop Model Bottom to Z=0");
+                        result.fit_camera_requested = true;
+                    }
+                    if ui
+                        .button("Align Top to Z = 0")
+                        .on_hover_text("Shift model vertically so its top face sits at Z = 0")
+                        .clicked()
+                    {
+                        new_transform = pre_transform.aligned_top_to_z0_for_aabb(cur_aabb);
+                        undo_label = Some("Align Model Top to Z=0");
+                        result.fit_camera_requested = true;
+                    }
+                    if ui
+                        .add_enabled(
+                            !pre_transform.is_identity(),
+                            egui::Button::new("Reset Transform"),
+                        )
+                        .on_hover_text("Restore raw untransformed CAD / STL coordinates")
+                        .clicked()
+                    {
+                        new_transform = ModelTransform::IDENTITY;
+                        undo_label = Some("Reset Model Transform");
+                        result.fit_camera_requested = true;
+                    }
+                });
+            },
+        );
+
+        // 5. Exact Rotation & Translation card
+        section_card(
+            ui,
+            ("model_exact_card", model_idx),
+            "Exact Rotation & Translation",
+            true,
+            |ui| {
+                inspector_grid(ui, ("model_exact_grid", model_idx), |ui| {
+                    let mut f = InspectorForm::new(ui, ("model_exact_form", model_idx), &eval_ctx);
+                    for (axis_idx, lbl) in [
+                        (0, "Rotate X (°)"),
+                        (1, "Rotate Y (°)"),
+                        (2, "Rotate Z (°)"),
+                    ] {
+                        f.set_tip(
+                            "Intrinsic XYZ Euler rotation angle in degrees (applied after Scale)",
+                        )
+                        .angle_deg(
+                            lbl,
+                            &mut new_transform.rotate_deg[axis_idx],
+                            -360.0,
+                            360.0,
+                            0.5,
+                            "Edit Model Rotation",
+                        );
+                    }
+                    for (axis_idx, lbl) in [(0, "Move X"), (1, "Move Y"), (2, "Move Z")] {
+                        f.set_tip("World translation offset applied after Scale and Rotation")
+                            .length_mm(
                                 lbl,
-                                Some("Intrinsic XYZ Euler rotation angle in degrees (applied after Scale)"),
-                                |ui| {
-                                    let mut deg = new_transform.rotate_deg[axis_idx];
-                                    let resp = ui
-                                        .add(
-                                            egui::DragValue::new(&mut deg)
-                                                .speed(0.5)
-                                                .range(-360.0..=360.0)
-                                                .suffix("°")
-                                                .max_decimals(2),
-                                        )
-                                        .on_hover_text(format!("Exact {lbl} Euler rotation angle in degrees"));
-                                    if resp.changed() && deg.is_finite() {
-                                        new_transform.rotate_deg[axis_idx] = deg;
-                                        undo_label = Some("Edit Model Rotation");
-                                    }
-                                },
+                                &mut new_transform.translate_mm[axis_idx],
+                                -100_000.0,
+                                100_000.0,
+                                0.5,
+                                "Edit Model Translation",
                             );
-                        }
-                        for (axis_idx, lbl) in [(0, "Move X"), (1, "Move Y"), (2, "Move Z")] {
-                            grid_row(
-                                ui,
-                                lbl,
-                                Some("World translation offset applied after Scale and Rotation"),
-                                |ui| {
-                                    let mut disp = new_transform.translate_mm[axis_idx] * unit_scale;
-                                    let resp = ui
-                                        .add(
-                                            egui::DragValue::new(&mut disp)
-                                                .speed(drag_speed)
-                                                .range(-100_000.0..=100_000.0)
-                                                .suffix(suffix)
-                                                .max_decimals(max_dec),
-                                        )
-                                        .on_hover_text(format!("Exact world {lbl} translation offset"));
-                                    if resp.changed() && disp.is_finite() {
-                                        new_transform.translate_mm[axis_idx] = disp / unit_scale;
-                                        undo_label = Some("Edit Model Translation");
-                                    }
-                                },
-                            );
-                        }
-                    });
-                },
-            );
+                    }
+                    if let Some(lbl) = f.take_undo_label() {
+                        undo_label = Some(lbl);
+                    }
+                });
+            },
+        );
 
-            ui.add_space(4.0);
-            inline_banner(
-                ui,
-                BannerKind::Info,
-                "Model Transform fixes raw STEP/STL export orientation, size, and base position non-destructively across the whole project (preserved on Ctrl+R reload). Use Setup -> WCS & Post for per-operation fixture datums (G54 Op-1 / G55 Op-2 flip).",
-            );
-        });
+        ui.add_space(4.0);
+        inline_banner(
+            ui,
+            BannerKind::Info,
+            "Model Transform fixes raw STEP/STL export orientation, size, and base position non-destructively across the whole project (preserved on Ctrl+R reload). Use Setup -> WCS & Post for per-operation fixture datums (G54 Op-1 / G55 Op-2 flip).",
+        );
+    });
 
     if new_role != pre_role {
         history.record_before_edit("Change Model Role", None, project);

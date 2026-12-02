@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use chip_math::{DisplayUnit, EvalContext, MM_PER_INCH, ParamLength};
+use chip_math::{EvalContext, ParamLength};
 use chip_project::portable_model_path;
 use chip_sketch::{
     HersheyFontKind, PointPatternSpec, PolygonSizingMode, RectAnchorMode, SketchEntity,
@@ -14,8 +14,8 @@ use chip_sketch::{
 use crate::{
     theme::ThemeTokens,
     widgets::{
-        BannerKind, INPUT_COL_WIDTH, edit_param_length, grid_row, inline_banner, inspector_grid,
-        section_card,
+        BannerKind, COMBO_COL_WIDTH, INPUT_COL_WIDTH, InspectorForm, drag_angle_deg, inline_banner,
+        inspector_grid, section_card,
     },
 };
 
@@ -29,144 +29,43 @@ pub(super) struct EntityEditorCtx<'a> {
 
 type EditOutcome = Option<(&'static str, Option<String>)>;
 
-pub(super) trait EnumChoice: Copy + PartialEq + 'static {
-    const ALL: &'static [Self];
-    fn label(self) -> &'static str;
+fn coal(sk_idx: usize, ei: usize, key: &str) -> Option<String> {
+    Some(format!("sk_{sk_idx}_e_{ei}_{key}"))
 }
 
-impl EnumChoice for RectAnchorMode {
-    const ALL: &'static [Self] = &Self::ALL;
-    fn label(self) -> &'static str {
-        self.label()
-    }
-}
-impl EnumChoice for SlotLengthMode {
-    const ALL: &'static [Self] = &Self::ALL;
-    fn label(self) -> &'static str {
-        self.label()
-    }
-}
-impl EnumChoice for PolygonSizingMode {
-    const ALL: &'static [Self] = &Self::ALL;
-    fn label(self) -> &'static str {
-        self.label()
-    }
-}
-impl EnumChoice for TextHAlign {
-    const ALL: &'static [Self] = &Self::ALL;
-    fn label(self) -> &'static str {
-        self.label()
-    }
-}
-impl EnumChoice for TextVAlign {
-    const ALL: &'static [Self] = &Self::ALL;
-    fn label(self) -> &'static str {
-        self.label()
-    }
-}
-
-fn field_tip(key: &str) -> &'static str {
-    match key {
-        "ranc" => "Reference point controlled by X and Y coordinates",
-        "rx" | "ry" | "tx" | "ty" => "Origin/anchor coordinate on the 2D Sketch plane",
-        "rw" | "rh" => "Rectangle dimension along local Sketch axes",
-        "rr" | "pr" => "Exact circular corner fillet radius (0 = sharp corners)",
-        "rrot" | "prot" | "plrot" | "sang" | "pga" => "Rotation angle in degrees",
-        "cx" | "cy" | "px" | "py" | "sx" | "sy" | "bcx" | "bcy" => {
-            "Center coordinate on Sketch plane"
-        }
-        "cd" => "Exact circle diameter",
-        "slot_m" => "Center-to-center arc distance vs. overall stadium length",
-        "sl" | "sw" => "Parametric stadium slot dimension",
-        "psides" => "Number of equal polygon edges (3..=64)",
-        "poly_sz" => "Across Flats (inscribed) vs. Circumscribed corner circle",
-        "pd" => "Across-flats wrench size or circumscribed diameter",
-        "plx" | "ply" => "2D translation offset applied to imported polyline",
-        "plsc" => "Uniform 2D scale multiplier",
-        "psx" | "psy" | "pgx" | "pgy" => "Hole reference coordinate on the 2D Sketch plane",
-        "psd" | "pgd" | "bchd" => "Nominal hole diameter (populates hole_d)",
-        "pgsx" | "pgsy" => "Center-to-center hole pitch along grid axis",
-        "bcd" => "Bolt circle pitch diameter (BCD / PCD)",
-        "tcap" => "Uppercase letter cap height",
-        "tlsp" => "Extra tracking spacing between adjacent glyphs",
-        "tls" => "Multi-line baseline step multiplier (0.8..=4.0)",
-        _ => "Parametric 2D Sketch dimension",
-    }
-}
-
-struct EntityGrid<'a> {
-    ui: &'a mut egui::Ui,
+#[allow(clippy::too_many_arguments)]
+fn len_field(
+    f: &mut InspectorForm<'_>,
+    changed: &mut EditOutcome,
     sk_idx: usize,
     ei: usize,
-    eval_ctx: &'a EvalContext,
-    changed: EditOutcome,
-}
-
-impl EntityGrid<'_> {
-    fn coal(&self, key: &str) -> Option<String> {
-        Some(format!("sk_{}_e_{}_{key}", self.sk_idx, self.ei))
-    }
-
-    fn len(&mut self, label: &str, key: &'static str, p: &mut ParamLength, undo: &'static str) {
-        let salt = (key, self.sk_idx, self.ei);
-        let ctx = self.eval_ctx;
-        if grid_row(self.ui, label, Some(field_tip(key)), |ui| {
-            edit_param_length(ui, salt, p, ctx, INPUT_COL_WIDTH)
-        }) {
-            self.changed = Some((undo, self.coal(key)));
-        }
-    }
-
-    fn deg(&mut self, label: &str, key: &'static str, deg: &mut f64, undo: &'static str) {
-        let tip = field_tip(key);
-        if grid_row(self.ui, label, Some(tip), |ui| {
-            ui.add(egui::DragValue::new(deg).speed(1.0).suffix("°"))
-                .on_hover_text(tip)
-                .changed()
-        }) {
-            self.changed = Some((undo, self.coal(key)));
-        }
-    }
-
-    fn choice<T: EnumChoice>(
-        &mut self,
-        label: &str,
-        key: &'static str,
-        val: &mut T,
-        undo: &'static str,
-    ) {
-        let salt = (key, self.sk_idx, self.ei);
-        let tip = field_tip(key);
-        if grid_row(self.ui, label, Some(tip), |ui| {
-            mini_choice_combo(ui, salt, INPUT_COL_WIDTH + 30.0, val, tip)
-        }) {
-            self.changed = Some((undo, None));
-        }
+    label: &str,
+    key: &'static str,
+    tip: &'static str,
+    p: &mut ParamLength,
+    undo: &'static str,
+) {
+    if f.set_tip(tip).len(label, p, undo) {
+        *changed = Some((undo, coal(sk_idx, ei, key)));
     }
 }
 
-pub(super) fn mini_choice_combo<T: EnumChoice>(
-    ui: &mut egui::Ui,
-    salt: impl std::hash::Hash + std::fmt::Debug,
-    width: f32,
-    val: &mut T,
-    tooltip: &str,
-) -> bool {
-    let mut c = false;
-    egui::ComboBox::from_id_salt(salt)
-        .width(width)
-        .selected_text(val.label())
-        .show_ui(ui, |ui| {
-            for &item in T::ALL {
-                c |= ui
-                    .selectable_value(val, item, item.label())
-                    .on_hover_text(tooltip)
-                    .changed();
-            }
-        })
-        .response
-        .on_hover_text(tooltip);
-    c
+#[allow(clippy::too_many_arguments)]
+fn deg_field(
+    f: &mut InspectorForm<'_>,
+    changed: &mut EditOutcome,
+    sk_idx: usize,
+    ei: usize,
+    label: &str,
+    key: &'static str,
+    deg: &mut f64,
+    undo: &'static str,
+) {
+    if f.set_tip("Rotation angle in degrees")
+        .angle_deg(label, deg, -3600.0, 3600.0, 1.0, undo)
+    {
+        *changed = Some((undo, coal(sk_idx, ei, key)));
+    }
 }
 
 pub(super) fn show_selected_entity_card(
@@ -200,7 +99,7 @@ fn render_entity_body(
     eval_ctx: &EvalContext,
     project_file: Option<&Path>,
 ) -> EditOutcome {
-    let meta = render_meta_grid(ui, sk_idx, ei, entry);
+    let meta = render_meta_grid(ui, sk_idx, ei, entry, eval_ctx);
     ui.add_space(3.0);
     ui.separator();
     ui.add_space(3.0);
@@ -220,53 +119,39 @@ fn render_meta_grid(
     sk_idx: usize,
     ei: usize,
     entry: &mut SketchEntityEntry,
+    eval_ctx: &EvalContext,
 ) -> EditOutcome {
     let mut changed: EditOutcome = None;
     let ckey = |f: &str| Some(format!("sk_{sk_idx}_ent_{ei}_{f}"));
     inspector_grid(ui, ("sk_ent_meta_grid", sk_idx, ei), |ui| {
-        if grid_row(
-            ui,
-            "Entity Name",
-            Some("Label in the Sketch Entities list"),
-            |ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut entry.name)
-                        .desired_width(INPUT_COL_WIDTH + 36.0),
-                )
-                .on_hover_text("Display label for this 2D sketch entity")
-                .changed()
-            },
-        ) {
+        let mut f = InspectorForm::new(ui, ("sk_ent_meta_form", sk_idx, ei), eval_ctx);
+        if f.set_tip("Label in the Sketch Entities list")
+            .row("Entity Name", |ui| {
+                ui.add(egui::TextEdit::singleline(&mut entry.name).desired_width(COMBO_COL_WIDTH))
+                    .on_hover_text("Display label for this 2D sketch entity")
+                    .changed()
+            })
+        {
             changed = Some(("Rename Sketch Entity", ckey("name")));
         }
-        grid_row(
-            ui,
-            "Sub-Layer",
-            Some("Optional DXF/SVG sub-layer tag"),
-            |ui| {
-                let mut buf = entry.sub_layer.clone().unwrap_or_default();
-                if ui
-                    .add(egui::TextEdit::singleline(&mut buf).desired_width(INPUT_COL_WIDTH))
-                    .on_hover_text(
-                        "Optional DXF/SVG sub-layer tag used for batch CAM region selection",
-                    )
-                    .changed()
-                {
-                    let t = buf.trim();
-                    entry.sub_layer = (!t.is_empty()).then(|| t.to_string());
-                    changed = Some(("Edit Entity Sub-Layer", ckey("layer")));
-                }
-            },
-        );
-        if grid_row(
-            ui,
+        if f.set_tip("Optional DXF/SVG sub-layer tag used for batch CAM region selection")
+            .optional_text(
+                "Sub-Layer",
+                &mut entry.sub_layer,
+                "Optional sub-layer",
+                "Edit Entity Sub-Layer",
+            )
+        {
+            changed = Some(("Edit Entity Sub-Layer", ckey("layer")));
+        }
+        if f.set_tip(
+            "Mark as reference/construction geometry (snappable in viewport, excluded from CAM machining regions)",
+        )
+        .check(
             "Geometry Role",
-            Some("Snaps in viewport; excluded from CAM regions"),
-            |ui| {
-                ui.checkbox(&mut entry.is_construction, "Construction")
-                    .on_hover_text("Mark as reference/construction geometry (snappable in viewport, excluded from CAM machining regions)")
-                    .changed()
-            },
+            &mut entry.is_construction,
+            "Construction",
+            "Toggle Construction Entity",
         ) {
             changed = Some(("Toggle Construction Entity", None));
         }
@@ -282,13 +167,9 @@ fn render_primitive_grid(
     eval_ctx: &EvalContext,
 ) -> EditOutcome {
     inspector_grid(ui, ("sk_ent_prim_grid", sk_idx, ei), |ui| {
-        let mut g = EntityGrid {
-            ui,
-            sk_idx,
-            ei,
-            eval_ctx,
-            changed: None,
-        };
+        let mut f = InspectorForm::new(ui, ("sk_ent_prim_form", sk_idx, ei), eval_ctx);
+        let mut changed: EditOutcome = None;
+
         match entity {
             SketchEntity::Rectangle {
                 anchor,
@@ -299,13 +180,82 @@ fn render_primitive_grid(
                 corner_radius,
                 rotation_deg,
             } => {
-                g.choice("Anchor Mode", "ranc", anchor, "Change Rect Anchor");
-                g.len("Position X", "rx", x, "Edit Rect X");
-                g.len("Position Y", "ry", y, "Edit Rect Y");
-                g.len("Width", "rw", width, "Edit Rect Width");
-                g.len("Height", "rh", height, "Edit Rect Height");
-                g.len("Fillet R", "rr", corner_radius, "Edit Rect Fillet");
-                g.deg("Rotation", "rrot", rotation_deg, "Rotate Rect");
+                if f.set_tip("Reference point controlled by X and Y coordinates")
+                    .combo(
+                        "Anchor Mode",
+                        anchor,
+                        &RectAnchorMode::ALL,
+                        RectAnchorMode::label,
+                        "Change Rect Anchor",
+                    )
+                {
+                    changed = Some(("Change Rect Anchor", None));
+                }
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Position X",
+                    "rx",
+                    "Origin/anchor coordinate on the 2D Sketch plane",
+                    x,
+                    "Edit Rect X",
+                );
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Position Y",
+                    "ry",
+                    "Origin/anchor coordinate on the 2D Sketch plane",
+                    y,
+                    "Edit Rect Y",
+                );
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Width",
+                    "rw",
+                    "Rectangle dimension along local Sketch axes",
+                    width,
+                    "Edit Rect Width",
+                );
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Height",
+                    "rh",
+                    "Rectangle dimension along local Sketch axes",
+                    height,
+                    "Edit Rect Height",
+                );
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Fillet R",
+                    "rr",
+                    "Exact circular corner fillet radius (0 = sharp corners)",
+                    corner_radius,
+                    "Edit Rect Fillet",
+                );
+                deg_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Rotation",
+                    "rrot",
+                    rotation_deg,
+                    "Rotate Rect",
+                );
             }
             SketchEntity::Circle {
                 center_x,
@@ -317,9 +267,39 @@ fn render_primitive_grid(
                     *center_x = ParamLength::from_mm(legacy.x);
                     *center_y = ParamLength::from_mm(legacy.y);
                 }
-                g.len("Center X", "cx", center_x, "Edit Circle X");
-                g.len("Center Y", "cy", center_y, "Edit Circle Y");
-                g.len("Diameter Ø", "cd", diameter, "Edit Circle Diameter");
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Center X",
+                    "cx",
+                    "Center coordinate on Sketch plane",
+                    center_x,
+                    "Edit Circle X",
+                );
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Center Y",
+                    "cy",
+                    "Center coordinate on Sketch plane",
+                    center_y,
+                    "Edit Circle Y",
+                );
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Diameter Ø",
+                    "cd",
+                    "Exact circle diameter",
+                    diameter,
+                    "Edit Circle Diameter",
+                );
             }
             SketchEntity::Slot {
                 mode,
@@ -329,12 +309,71 @@ fn render_primitive_grid(
                 width,
                 angle_deg,
             } => {
-                g.choice("Length Mode", "slot_m", mode, "Change Slot Mode");
-                g.len("Center X", "sx", x, "Edit Slot X");
-                g.len("Center Y", "sy", y, "Edit Slot Y");
-                g.len("Slot Length", "sl", length, "Edit Slot Length");
-                g.len("Slot Width", "sw", width, "Edit Slot Width");
-                g.deg("Angle", "sang", angle_deg, "Rotate Slot");
+                if f.set_tip("Center-to-center arc distance vs. overall stadium length")
+                    .combo(
+                        "Length Mode",
+                        mode,
+                        &SlotLengthMode::ALL,
+                        SlotLengthMode::label,
+                        "Change Slot Mode",
+                    )
+                {
+                    changed = Some(("Change Slot Mode", None));
+                }
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Center X",
+                    "sx",
+                    "Center coordinate on Sketch plane",
+                    x,
+                    "Edit Slot X",
+                );
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Center Y",
+                    "sy",
+                    "Center coordinate on Sketch plane",
+                    y,
+                    "Edit Slot Y",
+                );
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Slot Length",
+                    "sl",
+                    "Parametric stadium slot dimension",
+                    length,
+                    "Edit Slot Length",
+                );
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Slot Width",
+                    "sw",
+                    "Parametric stadium slot dimension",
+                    width,
+                    "Edit Slot Width",
+                );
+                deg_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Angle",
+                    "sang",
+                    angle_deg,
+                    "Rotate Slot",
+                );
             }
             SketchEntity::RegularPolygon {
                 center_x,
@@ -345,19 +384,81 @@ fn render_primitive_grid(
                 corner_radius,
                 rotation_deg,
             } => {
-                if grid_row(g.ui, "Polygon Sides", Some(field_tip("psides")), |ui| {
-                    ui.add(egui::DragValue::new(sides).range(3..=64))
-                        .on_hover_text(field_tip("psides"))
-                        .changed()
-                }) {
-                    g.changed = Some(("Edit Polygon Sides", g.coal("psides")));
+                if f.set_tip("Number of equal polygon edges (3..=64)").drag(
+                    "Polygon Sides",
+                    sides,
+                    3..=64,
+                    0.2,
+                    "",
+                    "Edit Polygon Sides",
+                ) {
+                    changed = Some(("Edit Polygon Sides", coal(sk_idx, ei, "psides")));
                 }
-                g.choice("Sizing Mode", "poly_sz", sizing, "Change Polygon Sizing");
-                g.len("Center X", "px", center_x, "Edit Polygon X");
-                g.len("Center Y", "py", center_y, "Edit Polygon Y");
-                g.len("Size / AF Ø", "pd", diameter, "Edit Polygon Diameter");
-                g.len("Fillet R", "pr", corner_radius, "Edit Polygon Fillet");
-                g.deg("Rotation", "prot", rotation_deg, "Rotate Polygon");
+                if f.set_tip("Across Flats (inscribed) vs. Circumscribed corner circle")
+                    .combo(
+                        "Sizing Mode",
+                        sizing,
+                        &PolygonSizingMode::ALL,
+                        PolygonSizingMode::label,
+                        "Change Polygon Sizing",
+                    )
+                {
+                    changed = Some(("Change Polygon Sizing", None));
+                }
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Center X",
+                    "px",
+                    "Center coordinate on Sketch plane",
+                    center_x,
+                    "Edit Polygon X",
+                );
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Center Y",
+                    "py",
+                    "Center coordinate on Sketch plane",
+                    center_y,
+                    "Edit Polygon Y",
+                );
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Size / AF Ø",
+                    "pd",
+                    "Across-flats wrench size or circumscribed diameter",
+                    diameter,
+                    "Edit Polygon Diameter",
+                );
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Fillet R",
+                    "pr",
+                    "Exact circular corner fillet radius (0 = sharp corners)",
+                    corner_radius,
+                    "Edit Polygon Fillet",
+                );
+                deg_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Rotation",
+                    "prot",
+                    rotation_deg,
+                    "Rotate Polygon",
+                );
             }
             SketchEntity::Polyline {
                 polyline,
@@ -366,30 +467,60 @@ fn render_primitive_grid(
                 scale,
                 rotation_deg,
             } => {
-                let tok = ThemeTokens::from_ui(g.ui);
                 let kind = if polyline.closed {
                     "Closed Loop"
                 } else {
                     "Open Chain"
                 };
                 let desc = format!("{} segment(s) · {kind}", polyline.segments.len());
-                grid_row(g.ui, "Topology", Some("Imported DXF/SVG topology"), |ui| {
-                    ui.colored_label(tok.text_muted, desc);
-                });
-                g.len("Translate X", "plx", translate_x, "Translate Polyline X");
-                g.len("Translate Y", "ply", translate_y, "Translate Polyline Y");
-                if grid_row(g.ui, "Scale Factor", Some(field_tip("plsc")), |ui| {
-                    ui.add(egui::DragValue::new(scale).speed(0.02).range(0.01..=100.0))
-                        .on_hover_text(field_tip("plsc"))
-                        .changed()
-                }) {
-                    g.changed = Some(("Scale Polyline", g.coal("plsc")));
+                f.set_tip("Imported DXF/SVG topology")
+                    .value_row("Topology", desc);
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Translate X",
+                    "plx",
+                    "2D translation offset applied to imported polyline",
+                    translate_x,
+                    "Translate Polyline X",
+                );
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Translate Y",
+                    "ply",
+                    "2D translation offset applied to imported polyline",
+                    translate_y,
+                    "Translate Polyline Y",
+                );
+                if f.set_tip("Uniform 2D scale multiplier").drag(
+                    "Scale Factor",
+                    scale,
+                    0.01..=100.0,
+                    0.02,
+                    "",
+                    "Scale Polyline",
+                ) {
+                    changed = Some(("Scale Polyline", coal(sk_idx, ei, "plsc")));
                 }
-                g.deg("Rotation", "plrot", rotation_deg, "Rotate Polyline");
+                deg_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Rotation",
+                    "plrot",
+                    rotation_deg,
+                    "Rotate Polyline",
+                );
             }
             SketchEntity::PointPattern(_) | SketchEntity::Text(_) => {}
         }
-        g.changed
+        changed
     })
 }
 
@@ -407,43 +538,65 @@ fn render_point_pattern_editor(
     };
 
     inspector_grid(ui, ("sk_ent_pat_grid", sk_idx, ei), |ui| {
+        let mut f = InspectorForm::new(ui, ("sk_ent_pat_form", sk_idx, ei), eval_ctx);
         let mut changed = None;
-        if let Some(idx) = grid_row(
-            ui,
-            "Pattern Type",
-            Some("Single hole, grid, or bolt circle"),
-            |ui| {
-                [(0, "Single"), (1, "Grid"), (2, "Bolt Circle")]
-                    .into_iter()
-                    .find(|&(i, lbl)| {
-                        ui.selectable_label(kind_idx == i, lbl)
-                            .on_hover_text(format!("Switch hole pattern type to {lbl}"))
-                            .clicked()
-                            && kind_idx != i
-                    })
-                    .map(|(i, _)| i)
-            },
-        ) {
+        if let Some(idx) =
+            f.set_tip("Single hole, grid, or bolt circle")
+                .row("Pattern Type", |ui| {
+                    [(0, "Single"), (1, "Grid"), (2, "Bolt Circle")]
+                        .into_iter()
+                        .find(|&(i, lbl)| {
+                            ui.selectable_label(kind_idx == i, lbl)
+                                .on_hover_text(format!("Switch hole pattern type to {lbl}"))
+                                .clicked()
+                                && kind_idx != i
+                        })
+                        .map(|(i, _)| i)
+                })
+        {
             *pat = default_point_pattern_for_idx(idx);
             changed = Some(("Switch Point Pattern Kind", None));
         }
 
-        let mut g = EntityGrid {
-            ui,
-            sk_idx,
-            ei,
-            eval_ctx,
-            changed,
-        };
         match pat {
             PointPatternSpec::Single {
                 x,
                 y,
                 hole_diameter,
             } => {
-                g.len("Hole X", "psx", x, "Edit Hole X");
-                g.len("Hole Y", "psy", y, "Edit Hole Y");
-                g.len("Hole Ø", "psd", hole_diameter, "Edit Hole Diameter");
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Hole X",
+                    "psx",
+                    "Hole reference coordinate on the 2D Sketch plane",
+                    x,
+                    "Edit Hole X",
+                );
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Hole Y",
+                    "psy",
+                    "Hole reference coordinate on the 2D Sketch plane",
+                    y,
+                    "Edit Hole Y",
+                );
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Hole Ø",
+                    "psd",
+                    "Nominal hole diameter (populates hole_d)",
+                    hole_diameter,
+                    "Edit Hole Diameter",
+                );
             }
             PointPatternSpec::LinearGrid {
                 origin_x,
@@ -455,9 +608,29 @@ fn render_point_pattern_editor(
                 angle_deg,
                 hole_diameter,
             } => {
-                g.len("Origin X", "pgx", origin_x, "Edit Grid X");
-                g.len("Origin Y", "pgy", origin_y, "Edit Grid Y");
-                let (cx, cy) = grid_row(g.ui, "Count (X × Y)", Some("Columns × rows"), |ui| {
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Origin X",
+                    "pgx",
+                    "Hole reference coordinate on the 2D Sketch plane",
+                    origin_x,
+                    "Edit Grid X",
+                );
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Origin Y",
+                    "pgy",
+                    "Hole reference coordinate on the 2D Sketch plane",
+                    origin_y,
+                    "Edit Grid Y",
+                );
+                let (cx, cy) = f.set_tip("Columns × rows").row("Count (X × Y)", |ui| {
                     let a = ui
                         .add(egui::DragValue::new(count_x).range(1..=128))
                         .on_hover_text("Number of hole columns along X")
@@ -471,14 +644,53 @@ fn render_point_pattern_editor(
                     )
                 });
                 if cx {
-                    g.changed = Some(("Edit Grid Count X", g.coal("pgnx")));
+                    changed = Some(("Edit Grid Count X", coal(sk_idx, ei, "pgnx")));
                 } else if cy {
-                    g.changed = Some(("Edit Grid Count Y", g.coal("pgny")));
+                    changed = Some(("Edit Grid Count Y", coal(sk_idx, ei, "pgny")));
                 }
-                g.len("Pitch X", "pgsx", spacing_x, "Edit Grid Pitch X");
-                g.len("Pitch Y", "pgsy", spacing_y, "Edit Grid Pitch Y");
-                g.len("Hole Ø", "pgd", hole_diameter, "Edit Grid Hole Ø");
-                g.deg("Grid Angle", "pga", angle_deg, "Rotate Hole Grid");
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Pitch X",
+                    "pgsx",
+                    "Center-to-center hole pitch along grid axis",
+                    spacing_x,
+                    "Edit Grid Pitch X",
+                );
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Pitch Y",
+                    "pgsy",
+                    "Center-to-center hole pitch along grid axis",
+                    spacing_y,
+                    "Edit Grid Pitch Y",
+                );
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Hole Ø",
+                    "pgd",
+                    "Nominal hole diameter (populates hole_d)",
+                    hole_diameter,
+                    "Edit Grid Hole Ø",
+                );
+                deg_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Grid Angle",
+                    "pga",
+                    angle_deg,
+                    "Rotate Hole Grid",
+                );
             }
             PointPatternSpec::BoltCircle {
                 center_x,
@@ -488,37 +700,78 @@ fn render_point_pattern_editor(
                 count,
                 start_angle_deg,
             } => {
-                g.len("Center X", "bcx", center_x, "Edit Bolt Circle X");
-                g.len("Center Y", "bcy", center_y, "Edit Bolt Circle Y");
-                g.len("BCD Ø", "bcd", bolt_circle_diameter, "Edit Bolt Circle Ø");
-                g.len("Hole Ø", "bchd", hole_diameter, "Edit Bolt Hole Ø");
-                let (cnt, sa) = grid_row(
-                    g.ui,
-                    "Count & Start °",
-                    Some("Hole count and start angle"),
-                    |ui| {
-                        let a = ui
-                            .add(egui::DragValue::new(count).range(1..=180))
-                            .on_hover_text("Number of equally spaced holes around the bolt circle")
-                            .changed();
-                        (
-                            a,
-                            ui.add(egui::DragValue::new(start_angle_deg).speed(1.0).suffix("°"))
-                                .on_hover_text(
-                                    "Angular offset of the first bolt hole from +X (degrees)",
-                                )
-                                .changed(),
-                        )
-                    },
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Center X",
+                    "bcx",
+                    "Center coordinate on Sketch plane",
+                    center_x,
+                    "Edit Bolt Circle X",
                 );
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Center Y",
+                    "bcy",
+                    "Center coordinate on Sketch plane",
+                    center_y,
+                    "Edit Bolt Circle Y",
+                );
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "BCD Ø",
+                    "bcd",
+                    "Bolt circle pitch diameter (BCD / PCD)",
+                    bolt_circle_diameter,
+                    "Edit Bolt Circle Ø",
+                );
+                len_field(
+                    &mut f,
+                    &mut changed,
+                    sk_idx,
+                    ei,
+                    "Hole Ø",
+                    "bchd",
+                    "Nominal hole diameter (populates hole_d)",
+                    hole_diameter,
+                    "Edit Bolt Hole Ø",
+                );
+                let (cnt, sa) =
+                    f.set_tip("Hole count and start angle")
+                        .row("Count & Start °", |ui| {
+                            let a = ui
+                                .add(egui::DragValue::new(count).range(1..=180))
+                                .on_hover_text(
+                                    "Number of equally spaced holes around the bolt circle",
+                                )
+                                .changed();
+                            let b = drag_angle_deg(
+                                ui,
+                                ("bcsa", sk_idx, ei),
+                                start_angle_deg,
+                                -3600.0,
+                                3600.0,
+                                1.0,
+                                64.0,
+                            );
+                            (a, b)
+                        });
                 if cnt {
-                    g.changed = Some(("Edit Bolt Count", g.coal("bcn")));
+                    changed = Some(("Edit Bolt Count", coal(sk_idx, ei, "bcn")));
                 } else if sa {
-                    g.changed = Some(("Edit Bolt Start Angle", g.coal("bcsa")));
+                    changed = Some(("Edit Bolt Start Angle", coal(sk_idx, ei, "bcsa")));
                 }
             }
         }
-        g.changed
+        changed
     })
 }
 
@@ -579,133 +832,125 @@ fn render_text_editor(
     ui.add_space(4.0);
 
     let grid_changed = inspector_grid(ui, ("sk_ent_txt_grid", sk_idx, ei), |ui| {
-        let mut font_changed = grid_row(
-            ui,
-            "Font Family",
-            Some("TrueType/OpenType or Hershey font"),
-            |ui| render_font_picker_controls(ui, sk_idx, ei, &mut txt.font, project_file),
-        )
-        .map(|lbl| (lbl, None));
+        let mut f = InspectorForm::new(ui, ("sk_ent_txt_form", sk_idx, ei), eval_ctx);
+        let mut out: EditOutcome = f
+            .set_tip("TrueType/OpenType or Hershey font")
+            .row("Font Family", |ui| {
+                render_font_picker_controls(ui, sk_idx, ei, &mut txt.font, project_file)
+            })
+            .map(|lbl| (lbl, None));
 
         if let SketchFontSource::CustomFile { face_index, .. } = &mut txt.font
-            && grid_row(
-                ui,
+            && f.set_tip(
+                "Face index inside multi-face .ttc / OpenType font collections (0 = first face)",
+            )
+            .drag(
                 "Font Face Index",
-                Some(
-                    "Face index inside multi-face .ttc / OpenType font collections (0 = first face)",
-                ),
-                |ui| {
-                    ui.add(egui::DragValue::new(face_index).range(0..=64))
-                        .on_hover_text(
-                            "Select which font face index to load from a multi-face .ttc font collection",
-                        )
-                        .changed()
-                },
+                face_index,
+                0..=64,
+                0.2,
+                "",
+                "Edit Custom Font Face Index",
             )
         {
-            font_changed = Some((
-                "Edit Custom Font Face Index",
-                Some(format!("sk_{sk_idx}_e_{ei}_tface")),
-            ));
+            out = Some(("Edit Custom Font Face Index", coal(sk_idx, ei, "tface")));
         }
 
-        let mut g = EntityGrid {
-            ui,
-            sk_idx,
-            ei,
-            eval_ctx,
-            changed: font_changed,
-        };
-        g.len(
+        if f.set_tip("Uppercase letter cap height").len(
             "Cap Height",
-            "tcap",
             &mut txt.cap_height,
             "Edit Text Cap Height",
-        );
-        g.len(
-            "Spacing",
-            "tlsp",
-            &mut txt.letter_spacing,
-            "Edit Letter Spacing",
-        );
-        g.len("Origin X", "tx", &mut txt.x, "Edit Text X");
-        g.len("Origin Y", "ty", &mut txt.y, "Edit Text Y");
-        let (ha, va) = grid_row(
-            g.ui,
-            "Alignment",
-            Some("Horizontal & vertical alignment"),
-            |ui| {
-                let a = mini_choice_combo(
-                    ui,
-                    ("txt_ha", sk_idx, ei),
-                    72.0,
-                    &mut txt.h_align,
-                    "Horizontal text alignment relative to Origin X",
-                );
-                (
-                    a,
-                    mini_choice_combo(
-                        ui,
-                        ("txt_va", sk_idx, ei),
-                        78.0,
-                        &mut txt.v_align,
-                        "Vertical text alignment relative to Origin Y",
-                    ),
-                )
-            },
-        );
-        if ha {
-            g.changed = Some(("Change Text H-Align", None));
-        } else if va {
-            g.changed = Some(("Change Text V-Align", None));
+        ) {
+            out = Some(("Edit Text Cap Height", coal(sk_idx, ei, "tcap")));
         }
-        if grid_row(g.ui, "Line Spacing ×", Some(field_tip("tls")), |ui| {
-            ui.add(
-                egui::DragValue::new(&mut txt.line_spacing_factor)
-                    .speed(0.05)
-                    .range(0.8..=4.0),
+        if f.set_tip("Extra tracking spacing between adjacent glyphs")
+            .len("Spacing", &mut txt.letter_spacing, "Edit Letter Spacing")
+        {
+            out = Some(("Edit Letter Spacing", coal(sk_idx, ei, "tlsp")));
+        }
+        if f.set_tip("Origin/anchor coordinate on the 2D Sketch plane")
+            .len("Origin X", &mut txt.x, "Edit Text X")
+        {
+            out = Some(("Edit Text X", coal(sk_idx, ei, "tx")));
+        }
+        if f.set_tip("Origin/anchor coordinate on the 2D Sketch plane")
+            .len("Origin Y", &mut txt.y, "Edit Text Y")
+        {
+            out = Some(("Edit Text Y", coal(sk_idx, ei, "ty")));
+        }
+        if f.set_tip("Horizontal text alignment relative to Origin X")
+            .combo(
+                "H-Align",
+                &mut txt.h_align,
+                &TextHAlign::ALL,
+                TextHAlign::label,
+                "Change Text H-Align",
             )
-            .on_hover_text(field_tip("tls"))
-            .changed()
-        }) {
-            g.changed = Some(("Edit Text Line Spacing", g.coal("tls")));
+        {
+            out = Some(("Change Text H-Align", None));
         }
-        if !txt.font.is_single_line() {
-            let (u_scale, u_sfx, dec, spd) = match eval_ctx.default_unit {
-                DisplayUnit::Millimeter => (1.0, " mm", 3usize, 0.002),
-                DisplayUnit::Inch => (1.0 / MM_PER_INCH, " in", 4usize, 0.0001),
-            };
-            let mut tol_disp =
-                (txt.arc_fit_tolerance_mm * u_scale).clamp(0.002 * u_scale, 0.5 * u_scale);
-            if grid_row(
-                g.ui,
+        if f.set_tip("Vertical text alignment relative to Origin Y")
+            .combo(
+                "V-Align",
+                &mut txt.v_align,
+                &TextVAlign::ALL,
+                TextVAlign::label,
+                "Change Text V-Align",
+            )
+        {
+            out = Some(("Change Text V-Align", None));
+        }
+        if f.set_tip("Multi-line baseline step multiplier (0.8..=4.0)")
+            .drag(
+                "Line Spacing ×",
+                &mut txt.line_spacing_factor,
+                0.8..=4.0,
+                0.05,
+                "",
+                "Edit Text Line Spacing",
+            )
+        {
+            out = Some(("Edit Text Line Spacing", coal(sk_idx, ei, "tls")));
+        }
+        if !txt.font.is_single_line()
+            && f.set_tip(
+                "Maximum biarc chord error when fitting TrueType/OpenType glyph curves to G2/G3 arcs",
+            )
+            .length_mm(
                 "Arc-Fit Tolerance",
-                Some(
-                    "Maximum biarc chord error when fitting TrueType/OpenType glyph curves to G2/G3 arcs",
-                ),
-                |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut tol_disp)
-                            .speed(spd)
-                            .range((0.002 * u_scale)..=(0.5 * u_scale))
-                            .fixed_decimals(dec)
-                            .suffix(u_sfx),
-                    )
-                    .on_hover_text(
-                        "Curve-to-arc fitting tolerance for outline glyph contours (smaller = smoother curves, more arcs)",
-                    )
+                &mut txt.arc_fit_tolerance_mm,
+                0.002,
+                0.5,
+                0.002,
+                "Edit Text Arc-Fit Tolerance",
+            )
+        {
+            out = Some(("Edit Text Arc-Fit Tolerance", coal(sk_idx, ei, "tafit")));
+        }
+        let orient_change = f
+            .set_tip("Rotation angle and reverse-engraving Mirror X")
+            .row("Orientation", |ui| {
+                if drag_angle_deg(
+                    ui,
+                    ("trot", sk_idx, ei),
+                    &mut txt.rotation_deg,
+                    -3600.0,
+                    3600.0,
+                    1.0,
+                    INPUT_COL_WIDTH - 12.0,
+                ) {
+                    return Some(("Rotate Text", coal(sk_idx, ei, "trot")));
+                }
+                let tip = "Mirror horizontally for reverse-side acrylic engraving or V-inlays";
+                ui.checkbox(&mut txt.mirror_x, "Mirror X")
+                    .on_hover_text(tip)
                     .changed()
-                },
-            ) && tol_disp.is_finite()
-            {
-                txt.arc_fit_tolerance_mm = (tol_disp / u_scale).clamp(0.002, 0.5);
-                g.changed = Some(("Edit Text Arc-Fit Tolerance", g.coal("tafit")));
-            }
+                    .then_some(("Toggle Text Mirror X", None))
+            });
+        if orient_change.is_some() {
+            out = orient_change;
         }
-        if let Some((lbl, k)) = render_text_orient_row(g.ui, txt) {
-            g.changed = Some((lbl, k.and_then(|key| g.coal(key))));
-        }
-        g.changed
+        out
     });
 
     if matches!(txt.font, SketchFontSource::Hershey { .. }) {
@@ -719,35 +964,6 @@ fn render_text_editor(
     grid_changed.or(changed)
 }
 
-fn render_text_orient_row(
-    ui: &mut egui::Ui,
-    txt: &mut SketchTextSpec,
-) -> Option<(&'static str, Option<&'static str>)> {
-    grid_row(
-        ui,
-        "Orientation",
-        Some("Rotation angle and reverse-engraving Mirror X"),
-        |ui| {
-            if ui
-                .add(
-                    egui::DragValue::new(&mut txt.rotation_deg)
-                        .speed(1.0)
-                        .suffix("°"),
-                )
-                .on_hover_text("Rotate text baseline angle in degrees")
-                .changed()
-            {
-                return Some(("Rotate Text", Some("trot")));
-            }
-            let tip = "Mirror horizontally for reverse-side acrylic engraving or V-inlays";
-            ui.checkbox(&mut txt.mirror_x, "Mirror X")
-                .on_hover_text(tip)
-                .changed()
-                .then_some(("Toggle Text Mirror X", None))
-        },
-    )
-}
-
 fn render_font_picker_controls(
     ui: &mut egui::Ui,
     sk_idx: usize,
@@ -756,50 +972,54 @@ fn render_font_picker_controls(
     project_file: Option<&Path>,
 ) -> Option<&'static str> {
     let mut out = None;
-    egui::ComboBox::from_id_salt(("txt_font", sk_idx, ei))
-        .width(INPUT_COL_WIDTH + 16.0)
-        .selected_text(font.label())
-        .show_ui(ui, |ui| {
-            if ui
-                .selectable_value(
-                    font,
-                    SketchFontSource::BuiltinSansBold,
-                    "DejaVu Sans Bold (Outline)",
-                )
-                .on_hover_text(
-                    "Built-in TrueType outline font suitable for V-Carve and 2D Pocket lettering",
-                )
-                .changed()
-            {
-                out = Some("Switch CAM Font");
-            }
-            for hf in HersheyFontKind::ALL {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        egui::ComboBox::from_id_salt(("txt_font", sk_idx, ei))
+            .width(COMBO_COL_WIDTH)
+            .truncate()
+            .selected_text(font.label())
+            .show_ui(ui, |ui| {
                 if ui
-                    .selectable_value(font, SketchFontSource::Hershey { font: hf }, hf.label())
+                    .selectable_value(
+                        font,
+                        SketchFontSource::BuiltinSansBold,
+                        "DejaVu Sans Bold (Outline)",
+                    )
                     .on_hover_text(
-                        "Single-stroke Hershey engraving font for fast 1-pass trace engraving",
+                        "Built-in TrueType outline font suitable for V-Carve and 2D Pocket lettering",
                     )
                     .changed()
                 {
-                    out = Some("Switch Hershey Engraving Font");
+                    out = Some("Switch CAM Font");
                 }
-            }
-        })
-        .response
-        .on_hover_text("Select built-in outline font or single-stroke Hershey engraving font");
-    let tip = "Load a custom TrueType or OpenType font file (.ttf, .otf, .ttc; packed into .chipz under fonts/)";
-    if ui.small_button(".ttf/.otf…").on_hover_text(tip).clicked()
-        && let Some(picked) = rfd::FileDialog::new()
-            .add_filter("TrueType / OpenType Font", &["ttf", "otf", "ttc"])
-            .pick_file()
-        && let Ok(bytes) = std::fs::read(&picked)
-    {
-        *font = SketchFontSource::CustomFile {
-            path: portable_model_path(project_file, &picked),
-            sha256: compute_sketch_sha256_hex(&bytes),
-            face_index: 0,
-        };
-        out = Some("Load Custom TTF/OTF Font");
-    }
+                for hf in HersheyFontKind::ALL {
+                    if ui
+                        .selectable_value(font, SketchFontSource::Hershey { font: hf }, hf.label())
+                        .on_hover_text(
+                            "Single-stroke Hershey engraving font for fast 1-pass trace engraving",
+                        )
+                        .changed()
+                    {
+                        out = Some("Switch Hershey Engraving Font");
+                    }
+                }
+            })
+            .response
+            .on_hover_text("Select built-in outline font or single-stroke Hershey engraving font");
+        let tip = "Load a custom TrueType or OpenType font file (.ttf, .otf, .ttc; packed into .chipz under fonts/)";
+        if ui.small_button(".ttf/.otf…").on_hover_text(tip).clicked()
+            && let Some(picked) = rfd::FileDialog::new()
+                .add_filter("TrueType / OpenType Font", &["ttf", "otf", "ttc"])
+                .pick_file()
+            && let Ok(bytes) = std::fs::read(&picked)
+        {
+            *font = SketchFontSource::CustomFile {
+                path: portable_model_path(project_file, &picked),
+                sha256: compute_sketch_sha256_hex(&bytes),
+                face_index: 0,
+            };
+            out = Some("Load Custom TTF/OTF Font");
+        }
+    });
     out
 }

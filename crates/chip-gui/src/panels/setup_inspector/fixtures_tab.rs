@@ -8,8 +8,9 @@ use chip_project::ModelEntry;
 use crate::{
     panels::{FixturePlaceKind, ViewportPickMode, setup_inspector::FixtureSafetySummary},
     widgets::{
-        BannerKind, INPUT_COL_WIDTH, IconKind, edit_param_length, grid_row, inline_banner,
-        inspector_grid, section_card, small_icon_button, static_card,
+        BannerKind, COMBO_COL_WIDTH, CrudRowAction, INPUT_COL_WIDTH, InspectorForm,
+        drag_angle_deg_with_step90, inline_banner, inspector_grid, section_card,
+        selectable_crud_row, static_card, viewport_pick_toggle,
     },
 };
 
@@ -87,39 +88,28 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
         true,
         |ui| {
             inspector_grid(ui, ("setup_fixtures_hdr_grid", setup_idx), |ui| {
-                grid_row(
-                    ui,
-                    "3D Fixtures",
-                    Some(
-                        "Show translucent 3D vises, clamps, spoilboards, and keep-outs in viewport",
-                    ),
-                    |ui| {
-                        ui.checkbox(show_fixtures, "Show in viewport").on_hover_text(
-                            "Toggle translucent 3D workholding hardware shading and silhouette edges in the viewport",
-                        );
-                    },
-                );
-                grid_row(
-                    ui,
+                let mut f =
+                    InspectorForm::new(ui, ("setup_fixtures_hdr_form", setup_idx), eval_ctx);
+                f.set_tip(
+                    "Show translucent 3D vises, clamps, spoilboards, and keep-outs in viewport",
+                )
+                .row("3D Fixtures", |ui| {
+                    ui.checkbox(show_fixtures, "Show in viewport").on_hover_text(
+                        "Toggle translucent 3D workholding hardware shading and silhouette edges in the viewport",
+                    );
+                });
+                f.set_tip(
+                    "Automatically route G0 rapid links safely over enabled fixtures + clearance margin",
+                )
+                .check(
                     "Rapid Safety",
-                    Some(
-                        "Automatically route G0 rapid links safely over enabled fixtures + clearance margin",
-                    ),
-                    |ui| {
-                        if ui
-                            .checkbox(
-                                &mut setup.auto_avoid_fixtures_on_rapids,
-                                "Auto-avoid on rapids",
-                            )
-                            .on_hover_text(
-                                "Lift rapid traverse moves above enabled fixtures plus clearance margin when linking between cuts",
-                            )
-                            .changed()
-                        {
-                            *mutated_label = Some("Toggle Fixture Rapid Avoidance");
-                        }
-                    },
+                    &mut setup.auto_avoid_fixtures_on_rapids,
+                    "Auto-avoid on rapids",
+                    "Toggle Fixture Rapid Avoidance",
                 );
+                if let Some(lbl) = f.take_undo_label() {
+                    *mutated_label = Some(lbl);
+                }
             });
 
             ui.add_space(5.0);
@@ -288,53 +278,33 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
 
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                let placing_clamp = matches!(
-                    *pick_mode,
-                    ViewportPickMode::PlaceFixtureClamp {
-                        setup_idx: s,
-                        kind: FixturePlaceKind::ToeClamp
-                    } if s == setup_idx
-                );
-                let placing_cyl = matches!(
-                    *pick_mode,
-                    ViewportPickMode::PlaceFixtureClamp {
-                        setup_idx: s,
-                        kind: FixturePlaceKind::CylinderKeepOut
-                    } if s == setup_idx
-                );
-                if ui
-                    .selectable_label(placing_clamp, "Place Clamp in Viewport…")
-                    .on_hover_text(
-                        "Click directly on a stock edge, corner, or spoilboard in the 3D viewport to drop & auto-orient a Toe Clamp",
-                    )
-                    .clicked()
-                {
+                let clamp_target = ViewportPickMode::PlaceFixtureClamp {
+                    setup_idx,
+                    kind: FixturePlaceKind::ToeClamp,
+                };
+                if viewport_pick_toggle(
+                    ui,
+                    pick_mode,
+                    clamp_target,
+                    "Place Clamp in Viewport…",
+                    "Placing Clamp…",
+                    "Click directly on a stock edge, corner, or spoilboard in the 3D viewport to drop & auto-orient a Toe Clamp",
+                ) {
                     *show_fixtures = true;
-                    *pick_mode = if placing_clamp {
-                        ViewportPickMode::InspectEntity
-                    } else {
-                        ViewportPickMode::PlaceFixtureClamp {
-                            setup_idx,
-                            kind: FixturePlaceKind::ToeClamp,
-                        }
-                    };
                 }
-                if ui
-                    .selectable_label(placing_cyl, "Place Pin in Viewport…")
-                    .on_hover_text(
-                        "Click directly in the 3D viewport to drop a vertical Cylinder Keep-Out pin or bolt head",
-                    )
-                    .clicked()
-                {
+                let cyl_target = ViewportPickMode::PlaceFixtureClamp {
+                    setup_idx,
+                    kind: FixturePlaceKind::CylinderKeepOut,
+                };
+                if viewport_pick_toggle(
+                    ui,
+                    pick_mode,
+                    cyl_target,
+                    "Place Pin in Viewport…",
+                    "Placing Pin…",
+                    "Click directly in the 3D viewport to drop a vertical Cylinder Keep-Out pin or bolt head",
+                ) {
                     *show_fixtures = true;
-                    *pick_mode = if placing_cyl {
-                        ViewportPickMode::InspectEntity
-                    } else {
-                        ViewportPickMode::PlaceFixtureClamp {
-                            setup_idx,
-                            kind: FixturePlaceKind::CylinderKeepOut,
-                        }
-                    };
                 }
                 if ui
                     .small_button("Flip-Jig Wizard…")
@@ -441,41 +411,23 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
         true,
         |ui| {
             for (f_idx, fix) in setup.fixtures.iter_mut().enumerate() {
-                let row_out = ui.horizontal(|ui| {
-                    if ui
-                        .checkbox(&mut fix.enabled, "")
-                        .on_hover_text(
-                            "Enable or disable this fixture in viewport and rapid safety",
-                        )
-                        .changed()
-                    {
-                        *mutated_label = Some("Toggle Fixture Enabled");
-                    }
-                    let is_sel = *selected_fixture_idx == Some(f_idx);
-                    let row_lbl = format!("{} [{}]", fix.name, fix.kind.short_badge());
-                    let lbl_resp = ui
-                        .selectable_label(is_sel, row_lbl)
-                        .on_hover_text("Click to edit this fixture's geometry and safety margins");
-                    if lbl_resp.clicked() {
-                        *selected_fixture_idx = Some(f_idx);
-                        ui.ctx().data_mut(|d| {
-                            d.insert_temp::<Option<usize>>(last_scrolled_id, Some(f_idx));
-                        });
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if small_icon_button(ui, IconKind::Trash, "Delete this workholding fixture")
-                            .clicked()
-                        {
-                            del_idx = Some(f_idx);
+                let is_sel = *selected_fixture_idx == Some(f_idx);
+                let row_lbl = format!("{} [{}]", fix.name, fix.kind.short_badge());
+                let row_out = ui.scope(|ui| {
+                    match selectable_crud_row(ui, is_sel, &row_lbl, Some(&mut fix.enabled), true) {
+                        CrudRowAction::ToggledEnabled => {
+                            *mutated_label = Some("Toggle Fixture Enabled");
                         }
-                        if ui
-                            .small_button("Dup")
-                            .on_hover_text("Duplicate this workholding fixture")
-                            .clicked()
-                        {
-                            dup_idx = Some(f_idx);
+                        CrudRowAction::Select => {
+                            *selected_fixture_idx = Some(f_idx);
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp::<Option<usize>>(last_scrolled_id, Some(f_idx));
+                            });
                         }
-                    });
+                        CrudRowAction::Duplicate => dup_idx = Some(f_idx),
+                        CrudRowAction::Delete => del_idx = Some(f_idx),
+                        CrudRowAction::None => {}
+                    }
                 });
                 if should_scroll_selected && *selected_fixture_idx == Some(f_idx) {
                     row_out.response.scroll_to_me(Some(egui::Align::Center));
@@ -531,100 +483,67 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
         true,
         |ui| {
             inspector_grid(ui, ("setup_fix_gen_grid", setup_idx, sel_idx), |ui| {
-                grid_row(
-                    ui,
-                    "Name",
-                    Some("Human-readable workholding fixture name"),
-                    |ui| {
+                let mut f =
+                    InspectorForm::new(ui, ("setup_fix_gen_form", setup_idx, sel_idx), eval_ctx);
+                f.set_tip("Human-readable workholding fixture name")
+                    .row("Name", |ui| {
                         let resp = ui.add(
                             egui::TextEdit::singleline(&mut fix.name)
-                                .desired_width(INPUT_COL_WIDTH + 40.0),
+                                .desired_width(COMBO_COL_WIDTH),
                         );
                         if resp.lost_focus() {
                             *mutated_label = Some("Rename Workholding Fixture");
                         }
-                    },
-                );
-                grid_row(
-                    ui,
-                    "Type",
-                    Some("Workholding fixture primitive or imported solid category"),
-                    |ui| {
-                        ui.monospace(fix.kind.label());
-                    },
-                );
-                grid_row(
-                    ui,
+                    });
+                f.set_tip("Workholding fixture primitive or imported solid category")
+                    .mono_row("Type", fix.kind.label());
+                f.set_tip(
+                    "Safety halo (mm/in) added around fixture for rapid avoidance & crash checks",
+                )
+                .len(
                     "Clearance Margin",
-                    Some(
-                        "Safety halo (mm/in) added around fixture for rapid avoidance & crash checks",
-                    ),
-                    |ui| {
-                        if edit_param_length(
-                            ui,
-                            ("fix_margin", setup_idx, sel_idx),
-                            &mut fix.clearance_margin,
-                            eval_ctx,
-                            INPUT_COL_WIDTH,
-                        ) {
-                            *mutated_label = Some("Edit Fixture Clearance Margin");
-                        }
-                    },
+                    &mut fix.clearance_margin,
+                    "Edit Fixture Clearance Margin",
                 );
-                grid_row(
-                    ui,
+                f.set_tip(
+                    "Permitted sacrificial cut depth (e.g. 0.5 mm on an MDF spoilboard; 0.0 for vises/clamps)",
+                )
+                .len(
                     "Allowed Overcut",
-                    Some(
-                        "Permitted sacrificial cut depth (e.g. 0.5 mm on an MDF spoilboard; 0.0 for vises/clamps)",
-                    ),
-                    |ui| {
-                        if edit_param_length(
-                            ui,
-                            ("fix_overcut", setup_idx, sel_idx),
-                            &mut fix.allowed_overcut,
-                            eval_ctx,
-                            INPUT_COL_WIDTH,
-                        ) {
-                            *mutated_label = Some("Edit Fixture Allowed Overcut");
+                    &mut fix.allowed_overcut,
+                    "Edit Fixture Allowed Overcut",
+                );
+                f.set_tip(
+                    "Optional RGBA viewport color override (uses fixture type default when unset)",
+                )
+                .row("Color", |ui| {
+                    let mut rgba = fix.effective_color_rgba();
+                    if ui
+                        .color_edit_button_rgba_unmultiplied(&mut rgba)
+                        .on_hover_text(
+                            "Customize translucent 3D viewport RGBA color for this fixture",
+                        )
+                        .changed()
+                    {
+                        fix.color_rgba = Some(rgba);
+                        *mutated_label = Some("Edit Fixture Color");
+                    }
+                    if fix.color_rgba.is_some() {
+                        if ui
+                            .small_button("Reset")
+                            .on_hover_text("Reset fixture color back to its default type color")
+                            .clicked()
+                        {
+                            fix.color_rgba = None;
+                            *mutated_label = Some("Reset Fixture Color");
                         }
-                    },
-                );
-                grid_row(
-                    ui,
-                    "Color",
-                    Some(
-                        "Optional RGBA viewport color override (uses fixture type default when unset)",
-                    ),
-                    |ui| {
-                        ui.horizontal(|ui| {
-                            let mut rgba = fix.effective_color_rgba();
-                            if ui
-                                .color_edit_button_rgba_unmultiplied(&mut rgba)
-                                .on_hover_text(
-                                    "Customize translucent 3D viewport RGBA color for this fixture",
-                                )
-                                .changed()
-                            {
-                                fix.color_rgba = Some(rgba);
-                                *mutated_label = Some("Edit Fixture Color");
-                            }
-                            if fix.color_rgba.is_some() {
-                                if ui
-                                    .small_button("Reset")
-                                    .on_hover_text(
-                                        "Reset fixture color back to its default type color",
-                                    )
-                                    .clicked()
-                                {
-                                    fix.color_rgba = None;
-                                    *mutated_label = Some("Reset Fixture Color");
-                                }
-                            } else {
-                                ui.weak("Default");
-                            }
-                        });
-                    },
-                );
+                    } else {
+                        ui.weak("Default");
+                    }
+                });
+                if let Some(lbl) = f.take_undo_label() {
+                    *mutated_label = Some(lbl);
+                }
             });
         },
     );
@@ -642,10 +561,13 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
             kind_title,
             true,
             |ui| {
-                inspector_grid(
-                    ui,
-                    ("setup_fix_geom_grid", setup_idx, sel_idx),
-                    |ui| match &mut fix.kind {
+                inspector_grid(ui, ("setup_fix_geom_grid", setup_idx, sel_idx), |ui| {
+                    let mut f = InspectorForm::new(
+                        ui,
+                        ("setup_fix_geom_form", setup_idx, sel_idx),
+                        eval_ctx,
+                    );
+                    match &mut fix.kind {
                         FixtureKind::ViseJaws {
                             clamp_axis,
                             jaw_width,
@@ -659,160 +581,78 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                             center_offset_along_jaw,
                             fixed_jaw_side,
                         } => {
-                            grid_row(
-                                ui,
-                                "Clamp Axis",
-                                Some("WCS axis along which the vise jaws close on the stock"),
-                                |ui| {
-                                    let prev = *clamp_axis;
-                                    egui::ComboBox::from_id_salt(("vise_axis", setup_idx, sel_idx))
-                                        .width(INPUT_COL_WIDTH + 54.0)
-                                        .truncate()
-                                        .selected_text(clamp_axis.label())
-                                        .show_ui(ui, |ui| {
-                                            for a in ViseClampAxis::ALL {
-                                                ui.selectable_value(clamp_axis, a, a.label())
-                                                    .on_hover_text(format!(
-                                                        "Clamp stock along {}",
-                                                        a.label()
-                                                    ));
-                                            }
-                                        })
-                                        .response
-                                        .on_hover_text("Select vise jaw clamping axis (Y or X)");
-                                    if *clamp_axis != prev {
-                                        *mutated_label = Some("Change Vise Clamp Axis");
-                                    }
-                                },
-                            );
-                            grid_row(
-                                ui,
-                                "Fixed Jaw",
-                                Some("Which side of the vise holds the stationary fixed jaw"),
-                                |ui| {
-                                    let prev = *fixed_jaw_side;
-                                    let axis = *clamp_axis;
-                                    egui::ComboBox::from_id_salt((
-                                        "vise_fixed",
-                                        setup_idx,
-                                        sel_idx,
-                                    ))
-                                    .width(INPUT_COL_WIDTH + 54.0)
-                                    .truncate()
-                                    .selected_text(fixed_jaw_side.label(axis))
-                                    .show_ui(ui, |ui| {
-                                        for s in ViseFixedSide::ALL {
-                                            ui.selectable_value(fixed_jaw_side, s, s.label(axis))
-                                                .on_hover_text(format!(
-                                                    "Place fixed jaw on {}",
-                                                    s.label(axis)
-                                                ));
-                                        }
-                                    })
-                                    .response
-                                    .on_hover_text("Select stationary fixed vise jaw side");
-                                    if *fixed_jaw_side != prev {
-                                        *mutated_label = Some("Change Vise Fixed Jaw Side");
-                                    }
-                                },
-                            );
-                            len_row(
-                                ui,
-                                "Jaw Width",
+                            f.set_tip("WCS axis along which the vise jaws close on the stock")
+                                .combo(
+                                    "Clamp Axis",
+                                    clamp_axis,
+                                    &ViseClampAxis::ALL,
+                                    ViseClampAxis::label,
+                                    "Change Vise Clamp Axis",
+                                );
+                            let axis = *clamp_axis;
+                            f.set_tip("Which side of the vise holds the stationary fixed jaw")
+                                .combo(
+                                    "Fixed Jaw",
+                                    fixed_jaw_side,
+                                    &ViseFixedSide::ALL,
+                                    |s| s.label(axis),
+                                    "Change Vise Fixed Jaw Side",
+                                );
+                            f.set_tip(
                                 "Width of vise jaw plates (expressions like stock_x + 20 mm supported)",
-                                ("vj_w", setup_idx, sel_idx),
-                                jaw_width,
-                                eval_ctx,
-                                "Edit Vise Jaw Width",
-                                mutated_label,
-                            );
-                            len_row(
-                                ui,
+                            )
+                            .len("Jaw Width", jaw_width, "Edit Vise Jaw Width");
+                            f.set_tip("Front-to-back thickness of each jaw plate").len(
                                 "Jaw Thickness",
-                                "Front-to-back thickness of each jaw plate",
-                                ("vj_t", setup_idx, sel_idx),
                                 jaw_thickness,
-                                eval_ctx,
                                 "Edit Vise Jaw Thickness",
-                                mutated_label,
                             );
-                            len_row(
-                                ui,
+                            f.set_tip("Total vertical height of vise jaw plates").len(
                                 "Jaw Height",
-                                "Total vertical height of vise jaw plates",
-                                ("vj_h", setup_idx, sel_idx),
                                 jaw_height,
-                                eval_ctx,
                                 "Edit Vise Jaw Height",
-                                mutated_label,
                             );
-                            len_row(
-                                ui,
-                                "Grip Depth",
-                                "Height of stock bottom held upward inside the jaws",
-                                ("vj_grip", setup_idx, sel_idx),
-                                grip_depth,
-                                eval_ctx,
-                                "Edit Vise Grip Depth",
-                                mutated_label,
-                            );
-                            len_row(
-                                ui,
-                                "Step Shelf Depth",
+                            f.set_tip("Height of stock bottom held upward inside the jaws")
+                                .len("Grip Depth", grip_depth, "Edit Vise Grip Depth");
+                            f.set_tip(
                                 "Optional inward stepped soft-jaw shelf depth beneath stock (0 = flat jaw)",
-                                ("vj_sd", setup_idx, sel_idx),
+                            )
+                            .len(
+                                "Step Shelf Depth",
                                 step_shelf_depth,
-                                eval_ctx,
                                 "Edit Vise Step Shelf Depth",
-                                mutated_label,
                             );
-                            len_row(
-                                ui,
-                                "Step Shelf Height",
+                            f.set_tip(
                                 "Vertical thickness of stepped soft-jaw shelf below stock bottom",
-                                ("vj_sh", setup_idx, sel_idx),
+                            )
+                            .len(
+                                "Step Shelf Height",
                                 step_shelf_height,
-                                eval_ctx,
                                 "Edit Vise Step Shelf Height",
-                                mutated_label,
                             );
-                            grid_row(
-                                ui,
+                            f.set_tip(
+                                "Include a pair of machinist parallels supporting the stock bottom inside the jaws",
+                            )
+                            .check(
                                 "Parallels",
-                                Some(
-                                    "Include a pair of machinist parallels supporting the stock bottom inside the jaws",
-                                ),
-                                |ui| {
-                                    if ui
-                                    .checkbox(include_parallels, "Include under-stock parallels")
-                                    .on_hover_text("Model parallel bars beneath the workpiece against the inner jaw faces")
-                                    .changed()
-                                {
-                                    *mutated_label = Some("Toggle Vise Parallels");
-                                }
-                                },
+                                include_parallels,
+                                "Include under-stock parallels",
+                                "Toggle Vise Parallels",
                             );
                             if *include_parallels {
-                                len_row(
-                                    ui,
+                                f.set_tip("Thickness of each machinist parallel bar").len(
                                     "Parallel Thick.",
-                                    "Thickness of each machinist parallel bar",
-                                    ("vj_pt", setup_idx, sel_idx),
                                     parallel_thickness,
-                                    eval_ctx,
                                     "Edit Vise Parallel Thickness",
-                                    mutated_label,
                                 );
                             }
-                            len_row(
-                                ui,
-                                "Jaw Slide Offset",
+                            f.set_tip(
                                 "Shift vise jaws left/right along jaw length relative to stock center",
-                                ("vj_off", setup_idx, sel_idx),
+                            )
+                            .len(
+                                "Jaw Slide Offset",
                                 center_offset_along_jaw,
-                                eval_ctx,
                                 "Edit Vise Slide Offset",
-                                mutated_label,
                             );
                         }
                         FixtureKind::ToeClamp {
@@ -827,135 +667,72 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                             stud_diameter,
                             stud_height_above_strap,
                         } => {
-                            len_row(
-                                ui,
-                                "Anchor X",
-                                "Clamp nose contact X coordinate in Setup WCS",
-                                ("tc_ax", setup_idx, sel_idx),
-                                &mut anchor_xy[0],
-                                eval_ctx,
-                                "Edit Clamp Anchor X",
-                                mutated_label,
-                            );
-                            len_row(
-                                ui,
-                                "Anchor Y",
-                                "Clamp nose contact Y coordinate in Setup WCS",
-                                ("tc_ay", setup_idx, sel_idx),
-                                &mut anchor_xy[1],
-                                eval_ctx,
-                                "Edit Clamp Anchor Y",
-                                mutated_label,
-                            );
-                            z_ref_row(
-                                ui,
-                                "Z Datum",
-                                ("tc_zref", setup_idx, sel_idx),
-                                z_reference,
-                                "Change Clamp Z Datum",
-                                mutated_label,
-                            );
-                            len_row(
-                                ui,
+                            f.set_tip("Clamp nose contact X coordinate in Setup WCS")
+                                .len("Anchor X", &mut anchor_xy[0], "Edit Clamp Anchor X");
+                            f.set_tip("Clamp nose contact Y coordinate in Setup WCS")
+                                .len("Anchor Y", &mut anchor_xy[1], "Edit Clamp Anchor Y");
+                            f.set_tip("Setup Z plane datum anchoring this fixture vertically")
+                                .combo(
+                                    "Z Datum",
+                                    z_reference,
+                                    &FixtureZRef::ALL,
+                                    FixtureZRef::label,
+                                    "Change Clamp Z Datum",
+                                );
+                            f.set_tip("Signed Z offset from clamp contact datum").len(
                                 "Z Offset",
-                                "Signed Z offset from clamp contact datum",
-                                ("tc_zoff", setup_idx, sel_idx),
                                 z_offset,
-                                eval_ctx,
                                 "Edit Clamp Z Offset",
-                                mutated_label,
                             );
-                            grid_row(
-                                ui,
-                                "Outward Yaw",
-                                Some(
-                                    "Approach direction (deg) along which the clamp body extends outward away from the part",
-                                ),
-                                |ui| {
-                                    ui.horizontal(|ui| {
-                                    if ui
-                                        .add(
-                                            egui::DragValue::new(yaw_deg)
-                                                .speed(1.0)
-                                                .suffix("°")
-                                                .range(-360.0..=360.0),
-                                        )
-                                        .on_hover_text("Drag or type outward clamp direction in degrees (0°=+X, 90°=+Y, 180°=-X, 270°=-Y)")
-                                        .changed()
-                                    {
-                                        *mutated_label = Some("Edit Clamp Yaw Angle");
-                                    }
-                                    if ui
-                                        .small_button("+90°")
-                                        .on_hover_text("Rotate clamp orientation by +90° around WCS Z")
-                                        .clicked()
-                                    {
-                                        *yaw_deg = (*yaw_deg + 90.0) % 360.0;
-                                        *mutated_label = Some("Rotate Clamp +90°");
-                                    }
-                                });
-                                },
-                            );
-                            len_row(
-                                ui,
+                            if f.set_tip(
+                                "Approach direction (deg) along which the clamp body extends outward away from the part",
+                            )
+                            .row("Outward Yaw", |ui| {
+                                drag_angle_deg_with_step90(
+                                    ui,
+                                    ("tc_yaw", setup_idx, sel_idx),
+                                    yaw_deg,
+                                    -360.0,
+                                    360.0,
+                                    INPUT_COL_WIDTH - 12.0,
+                                )
+                            }) {
+                                f.mark_changed("Edit Clamp Yaw Angle");
+                            }
+                            f.set_tip("Total length of the clamping strap bar").len(
                                 "Strap Length",
-                                "Total length of the clamping strap bar",
-                                ("tc_sl", setup_idx, sel_idx),
                                 strap_length,
-                                eval_ctx,
                                 "Edit Clamp Strap Length",
-                                mutated_label,
                             );
-                            len_row(
-                                ui,
+                            f.set_tip("Width of the clamping strap bar").len(
                                 "Strap Width",
-                                "Width of the clamping strap bar",
-                                ("tc_sw", setup_idx, sel_idx),
                                 strap_width,
-                                eval_ctx,
                                 "Edit Clamp Strap Width",
-                                mutated_label,
                             );
-                            len_row(
-                                ui,
-                                "Strap Height",
-                                "Thickness of the clamping strap bar above contact Z",
-                                ("tc_sh", setup_idx, sel_idx),
-                                strap_height,
-                                eval_ctx,
-                                "Edit Clamp Strap Height",
-                                mutated_label,
-                            );
-                            len_row(
-                                ui,
-                                "Nose Overhang",
+                            f.set_tip("Thickness of the clamping strap bar above contact Z")
+                                .len("Strap Height", strap_height, "Edit Clamp Strap Height");
+                            f.set_tip(
                                 "Distance the clamp nose overlaps inward onto the stock edge",
-                                ("tc_no", setup_idx, sel_idx),
+                            )
+                            .len(
+                                "Nose Overhang",
                                 nose_overhang,
-                                eval_ctx,
                                 "Edit Clamp Nose Overhang",
-                                mutated_label,
                             );
-                            len_row(
-                                ui,
-                                "Stud Diameter",
+                            f.set_tip(
                                 "Diameter of the T-slot clamping bolt/stud (0 disables stud tower)",
-                                ("tc_sd", setup_idx, sel_idx),
+                            )
+                            .len(
+                                "Stud Diameter",
                                 stud_diameter,
-                                eval_ctx,
                                 "Edit Clamp Stud Diameter",
-                                mutated_label,
                             );
-                            len_row(
-                                ui,
-                                "Stud Height",
-                                "Protrusion height of clamping stud + nut above strap top",
-                                ("tc_sth", setup_idx, sel_idx),
-                                stud_height_above_strap,
-                                eval_ctx,
-                                "Edit Clamp Stud Height",
-                                mutated_label,
-                            );
+                            f.set_tip("Protrusion height of clamping stud + nut above strap top")
+                                .len(
+                                    "Stud Height",
+                                    stud_height_above_strap,
+                                    "Edit Clamp Stud Height",
+                                );
                         }
                         FixtureKind::Spoilboard {
                             z_top_ref,
@@ -963,129 +740,65 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                             thickness,
                             margin_xy,
                         } => {
-                            z_ref_row(
-                                ui,
-                                "Top Z Datum",
-                                ("sb_zref", setup_idx, sel_idx),
-                                z_top_ref,
-                                "Change Spoilboard Z Datum",
-                                mutated_label,
-                            );
-                            len_row(
-                                ui,
-                                "Z Offset",
-                                "Signed Z offset applied to spoilboard top face",
-                                ("sb_zoff", setup_idx, sel_idx),
-                                z_offset,
-                                eval_ctx,
-                                "Edit Spoilboard Z Offset",
-                                mutated_label,
-                            );
-                            len_row(
-                                ui,
-                                "Thickness",
-                                "Vertical slab thickness of MDF / tooling plate",
-                                ("sb_thk", setup_idx, sel_idx),
-                                thickness,
-                                eval_ctx,
-                                "Edit Spoilboard Thickness",
-                                mutated_label,
-                            );
-                            len_row(
-                                ui,
-                                "XY Margin",
-                                "Overhang distance extending outward past stock XY bounds",
-                                ("sb_mxy", setup_idx, sel_idx),
-                                margin_xy,
-                                eval_ctx,
-                                "Edit Spoilboard XY Margin",
-                                mutated_label,
-                            );
+                            f.set_tip("Setup Z plane datum anchoring this fixture vertically")
+                                .combo(
+                                    "Top Z Datum",
+                                    z_top_ref,
+                                    &FixtureZRef::ALL,
+                                    FixtureZRef::label,
+                                    "Change Spoilboard Z Datum",
+                                );
+                            f.set_tip("Signed Z offset applied to spoilboard top face")
+                                .len("Z Offset", z_offset, "Edit Spoilboard Z Offset");
+                            f.set_tip("Vertical slab thickness of MDF / tooling plate")
+                                .len("Thickness", thickness, "Edit Spoilboard Thickness");
+                            f.set_tip("Overhang distance extending outward past stock XY bounds")
+                                .len("XY Margin", margin_xy, "Edit Spoilboard XY Margin");
                         }
                         FixtureKind::BoxKeepOut {
                             center_wcs,
                             size_wcs,
                             yaw_deg,
                         } => {
-                            len_row(
-                                ui,
+                            f.set_tip("Keep-out box center X in Setup WCS").len(
                                 "Center X",
-                                "Keep-out box center X in Setup WCS",
-                                ("bk_cx", setup_idx, sel_idx),
                                 &mut center_wcs[0],
-                                eval_ctx,
                                 "Edit Keep-Out Center X",
-                                mutated_label,
                             );
-                            len_row(
-                                ui,
+                            f.set_tip("Keep-out box center Y in Setup WCS").len(
                                 "Center Y",
-                                "Keep-out box center Y in Setup WCS",
-                                ("bk_cy", setup_idx, sel_idx),
                                 &mut center_wcs[1],
-                                eval_ctx,
                                 "Edit Keep-Out Center Y",
-                                mutated_label,
                             );
-                            len_row(
-                                ui,
+                            f.set_tip("Keep-out box center Z in Setup WCS").len(
                                 "Center Z",
-                                "Keep-out box center Z in Setup WCS",
-                                ("bk_cz", setup_idx, sel_idx),
                                 &mut center_wcs[2],
-                                eval_ctx,
                                 "Edit Keep-Out Center Z",
-                                mutated_label,
                             );
-                            len_row(
-                                ui,
+                            f.set_tip("Keep-out box X width").len(
                                 "Size X",
-                                "Keep-out box X width",
-                                ("bk_sx", setup_idx, sel_idx),
                                 &mut size_wcs[0],
-                                eval_ctx,
                                 "Edit Keep-Out Size X",
-                                mutated_label,
                             );
-                            len_row(
-                                ui,
+                            f.set_tip("Keep-out box Y depth").len(
                                 "Size Y",
-                                "Keep-out box Y depth",
-                                ("bk_sy", setup_idx, sel_idx),
                                 &mut size_wcs[1],
-                                eval_ctx,
                                 "Edit Keep-Out Size Y",
-                                mutated_label,
                             );
-                            len_row(
-                                ui,
+                            f.set_tip("Keep-out box Z height").len(
                                 "Size Z",
-                                "Keep-out box Z height",
-                                ("bk_sz", setup_idx, sel_idx),
                                 &mut size_wcs[2],
-                                eval_ctx,
                                 "Edit Keep-Out Size Z",
-                                mutated_label,
                             );
-                            grid_row(
-                                ui,
-                                "Yaw Rotation",
-                                Some("Rotation of keep-out box around Setup WCS Z axis (deg)"),
-                                |ui| {
-                                    if ui
-                                        .add(
-                                            egui::DragValue::new(yaw_deg)
-                                                .speed(1.0)
-                                                .suffix("°")
-                                                .range(-360.0..=360.0),
-                                        )
-                                        .on_hover_text("Rotate keep-out box around WCS Z")
-                                        .changed()
-                                    {
-                                        *mutated_label = Some("Edit Keep-Out Yaw");
-                                    }
-                                },
-                            );
+                            f.set_tip("Rotation of keep-out box around Setup WCS Z axis (deg)")
+                                .angle_deg(
+                                    "Yaw Rotation",
+                                    yaw_deg,
+                                    -360.0,
+                                    360.0,
+                                    1.0,
+                                    "Edit Keep-Out Yaw",
+                                );
                         }
                         FixtureKind::CylinderKeepOut {
                             center_xy_wcs,
@@ -1093,68 +806,37 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                             z_top,
                             diameter,
                         } => {
-                            len_row(
-                                ui,
+                            f.set_tip("Cylinder center X in Setup WCS").len(
                                 "Center X",
-                                "Cylinder center X in Setup WCS",
-                                ("ck_cx", setup_idx, sel_idx),
                                 &mut center_xy_wcs[0],
-                                eval_ctx,
                                 "Edit Cylinder Center X",
-                                mutated_label,
                             );
-                            len_row(
-                                ui,
+                            f.set_tip("Cylinder center Y in Setup WCS").len(
                                 "Center Y",
-                                "Cylinder center Y in Setup WCS",
-                                ("ck_cy", setup_idx, sel_idx),
                                 &mut center_xy_wcs[1],
-                                eval_ctx,
                                 "Edit Cylinder Center Y",
-                                mutated_label,
                             );
-                            len_row(
-                                ui,
+                            f.set_tip("Cylinder base Z height in Setup WCS").len(
                                 "Bottom Z",
-                                "Cylinder base Z height in Setup WCS",
-                                ("ck_zb", setup_idx, sel_idx),
                                 z_bottom,
-                                eval_ctx,
                                 "Edit Cylinder Bottom Z",
-                                mutated_label,
                             );
-                            len_row(
-                                ui,
+                            f.set_tip("Cylinder top Z height in Setup WCS").len(
                                 "Top Z",
-                                "Cylinder top Z height in Setup WCS",
-                                ("ck_zt", setup_idx, sel_idx),
                                 z_top,
-                                eval_ctx,
                                 "Edit Cylinder Top Z",
-                                mutated_label,
                             );
-                            len_row(
-                                ui,
-                                "Diameter",
-                                "Outer diameter of cylindrical keep-out pillar",
-                                ("ck_d", setup_idx, sel_idx),
-                                diameter,
-                                eval_ctx,
-                                "Edit Cylinder Diameter",
-                                mutated_label,
-                            );
+                            f.set_tip("Outer diameter of cylindrical keep-out pillar")
+                                .len("Diameter", diameter, "Edit Cylinder Diameter");
                         }
                         FixtureKind::ImportedModel {
                             model_id,
                             offset_wcs,
                             rotate_deg,
                         } => {
-                            grid_row(
-                                ui,
-                                "Fixture Model",
-                                Some("Imported STEP/STL/OBJ/3MF model with role = fixture"),
-                                |ui| {
-                                    let prev = model_id.clone();
+                            let prev = model_id.clone();
+                            f.set_tip("Imported STEP/STL/OBJ/3MF model with role = fixture")
+                                .row("Fixture Model", |ui| {
                                     let sel_txt = fixture_models
                                         .iter()
                                         .find(|m| &m.id == model_id)
@@ -1164,7 +846,7 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                                         setup_idx,
                                         sel_idx,
                                     ))
-                                    .width(INPUT_COL_WIDTH + 54.0)
+                                    .width(COMBO_COL_WIDTH)
                                     .truncate()
                                     .selected_text(sel_txt)
                                     .show_ui(ui, |ui| {
@@ -1182,70 +864,50 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                                     })
                                     .response
                                     .on_hover_text("Select imported 3D fixture model asset");
-                                    if *model_id != prev {
-                                        *mutated_label = Some("Change Imported Fixture Model");
-                                    }
-                                },
-                            );
-                            len_row(
-                                ui,
-                                "Offset X",
-                                "WCS X translation applied to imported fixture solid",
-                                ("im_ox", setup_idx, sel_idx),
-                                &mut offset_wcs[0],
-                                eval_ctx,
-                                "Edit Imported Fixture Offset X",
-                                mutated_label,
-                            );
-                            len_row(
-                                ui,
-                                "Offset Y",
-                                "WCS Y translation applied to imported fixture solid",
-                                ("im_oy", setup_idx, sel_idx),
-                                &mut offset_wcs[1],
-                                eval_ctx,
-                                "Edit Imported Fixture Offset Y",
-                                mutated_label,
-                            );
-                            len_row(
-                                ui,
-                                "Offset Z",
-                                "WCS Z translation applied to imported fixture solid",
-                                ("im_oz", setup_idx, sel_idx),
-                                &mut offset_wcs[2],
-                                eval_ctx,
-                                "Edit Imported Fixture Offset Z",
-                                mutated_label,
-                            );
+                                });
+                            if *model_id != prev {
+                                f.mark_changed("Change Imported Fixture Model");
+                            }
+                            f.set_tip("WCS X translation applied to imported fixture solid")
+                                .len(
+                                    "Offset X",
+                                    &mut offset_wcs[0],
+                                    "Edit Imported Fixture Offset X",
+                                );
+                            f.set_tip("WCS Y translation applied to imported fixture solid")
+                                .len(
+                                    "Offset Y",
+                                    &mut offset_wcs[1],
+                                    "Edit Imported Fixture Offset Y",
+                                );
+                            f.set_tip("WCS Z translation applied to imported fixture solid")
+                                .len(
+                                    "Offset Z",
+                                    &mut offset_wcs[2],
+                                    "Edit Imported Fixture Offset Z",
+                                );
                             for (ax_idx, ax_lbl) in
                                 [(0, "Rotate X"), (1, "Rotate Y"), (2, "Rotate Z")]
                             {
-                                grid_row(
-                                    ui,
+                                f.set_tip(
+                                    "Euler rotation (deg) applied to imported fixture solid in Setup WCS",
+                                )
+                                .angle_deg(
                                     ax_lbl,
-                                    Some(
-                                        "Euler rotation (deg) applied to imported fixture solid in Setup WCS",
-                                    ),
-                                    |ui| {
-                                        if ui
-                                            .add(
-                                                egui::DragValue::new(&mut rotate_deg[ax_idx])
-                                                    .speed(1.0)
-                                                    .suffix("°")
-                                                    .range(-360.0..=360.0),
-                                            )
-                                            .on_hover_text(format!("Adjust {ax_lbl} in degrees"))
-                                            .changed()
-                                        {
-                                            *mutated_label = Some("Rotate Imported Fixture");
-                                        }
-                                    },
+                                    &mut rotate_deg[ax_idx],
+                                    -360.0,
+                                    360.0,
+                                    1.0,
+                                    "Rotate Imported Fixture",
                                 );
                             }
                         }
                         FixtureKind::FixturePlate { .. } => {}
-                    },
-                );
+                    }
+                    if let Some(lbl) = f.take_undo_label() {
+                        *mutated_label = Some(lbl);
+                    }
+                });
             },
         );
     }
@@ -1267,55 +929,4 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
             ));
         });
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn len_row(
-    ui: &mut egui::Ui,
-    label: &str,
-    tip: &'static str,
-    salt: (&'static str, usize, usize),
-    param: &mut ParamLength,
-    eval_ctx: &EvalContext,
-    undo: &'static str,
-    mutated: &mut Option<&'static str>,
-) {
-    let changed = grid_row(ui, label, Some(tip), |ui| {
-        edit_param_length(ui, salt, param, eval_ctx, INPUT_COL_WIDTH)
-    });
-    if changed {
-        *mutated = Some(undo);
-    }
-}
-
-pub(super) fn z_ref_row(
-    ui: &mut egui::Ui,
-    label: &str,
-    salt: (&'static str, usize, usize),
-    val: &mut FixtureZRef,
-    undo: &'static str,
-    mutated: &mut Option<&'static str>,
-) {
-    grid_row(
-        ui,
-        label,
-        Some("Setup Z plane datum anchoring this fixture vertically"),
-        |ui| {
-            let prev = *val;
-            egui::ComboBox::from_id_salt(salt)
-                .width(INPUT_COL_WIDTH + 30.0)
-                .selected_text(val.label())
-                .show_ui(ui, |ui| {
-                    for r in FixtureZRef::ALL {
-                        ui.selectable_value(val, r, r.label())
-                            .on_hover_text(format!("Anchor fixture Z relative to {}", r.label()));
-                    }
-                })
-                .response
-                .on_hover_text("Select Setup Z datum plane for this fixture");
-            if *val != prev {
-                *mutated = Some(undo);
-            }
-        },
-    );
 }

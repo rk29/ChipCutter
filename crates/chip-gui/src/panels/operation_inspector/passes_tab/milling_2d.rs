@@ -10,7 +10,10 @@ use chip_tools::compute_adaptive_thinning_feed;
 use super::PassItemCtx;
 use crate::{
     panels::ViewportPickMode,
-    widgets::{BannerKind, IconKind, inline_banner, section_card, small_icon_button},
+    widgets::{
+        BannerKind, INPUT_COL_WIDTH, active_pick_banner, drag_feed_mm_min, inline_banner,
+        removable_list_row, section_card, viewport_pick_toggle,
+    },
 };
 
 pub(super) fn show_facing_params(
@@ -23,7 +26,8 @@ pub(super) fn show_facing_params(
         f.combo(
             "Cut Mode",
             &mut p.cut_mode,
-            (&FacingCutMode::ALL, |m| m.label()),
+            &FacingCutMode::ALL,
+            |m| m.label(),
             "Change Facing Cut Mode",
         );
         f.set_tip("Radial width of cut (ae) between parallel facing passes");
@@ -38,31 +42,23 @@ pub(super) fn show_facing_params(
         );
         if !p.auto_longest_axis {
             f.set_tip("Custom XY facing raster pass angle in degrees");
-            f.drag(
+            f.angle_deg(
                 "Pass Angle",
                 &mut p.pass_direction_deg,
-                -360.0..=360.0,
-                (1.0, "°"),
+                -360.0,
+                360.0,
+                1.0,
                 "Edit Facing Angle",
             );
         }
-        let mut has_finish = p.finishing_stepdown.is_some();
         f.set_tip("Reserve a dedicated light final axial skim pass at target Bottom Z");
-        f.check(
-            "Finish Pass",
-            &mut has_finish,
-            "Dedicated Finishing Stepdown",
-            "Toggle Facing Finishing Stepdown",
+        f.override_length_row(
+            "Finish Stepdown",
+            &mut p.finishing_stepdown,
+            0.25,
+            "(none)",
+            "Edit Facing Finishing Stepdown",
         );
-        if has_finish && p.finishing_stepdown.is_none() {
-            p.finishing_stepdown = Some(ParamLength::from_mm(0.25));
-        } else if !has_finish {
-            p.finishing_stepdown = None;
-        }
-        if let Some(fs) = &mut p.finishing_stepdown {
-            f.set_tip("Axial depth of cut reserved for the final facing finishing pass");
-            f.len("Finish Stepdown", fs, "Edit Facing Finishing Stepdown");
-        }
     });
 }
 
@@ -80,7 +76,8 @@ pub(super) fn show_contour2d_params(
         f.combo(
             "Compensation",
             &mut p.compensation,
-            (&ContourCompensation::ALL, |c| c.label()),
+            &ContourCompensation::ALL,
+            |c| c.label(),
             "Change Contour Compensation",
         );
         f.set_tip("Emit controller G41/G42 cutter wear compensation metadata");
@@ -100,7 +97,8 @@ pub(super) fn show_contour2d_params(
             "Rough Passes",
             &mut p.roughing_passes,
             0..=16,
-            (0.25, ""),
+            0.25,
+            "",
             "Edit Roughing Passes",
         );
         if p.roughing_passes > 1 {
@@ -116,7 +114,8 @@ pub(super) fn show_contour2d_params(
             "Finish Passes",
             &mut p.finish_passes,
             0..=8,
-            (0.25, ""),
+            0.25,
+            "",
             "Edit Finish Passes",
         );
         if p.finish_passes > 0 {
@@ -130,18 +129,11 @@ pub(super) fn show_contour2d_params(
             let default_finish_feed_mm = tool_feed_preview
                 .map(|(_, nom_feed)| (0.75 * nom_feed).max(10.0))
                 .unwrap_or(600.0);
-            let feed_min = display_unit.feed_from_mm_min(1.0);
-            let feed_max = display_unit.feed_from_mm_min(25_000.0);
-            let feed_speed = display_unit.feed_from_mm_min(5.0);
-            let feed_decimals = if display_unit == DisplayUnit::Inch {
-                2
-            } else {
-                1
-            };
             f.set_tip(
                 "Optional dedicated XY feedrate for contour finishing passes (defaults to nominal cutting feed)",
             );
-            f.row("Finish Pass Feed", |ui, mutated| {
+            let mut feed_undo: Option<&'static str> = None;
+            f.row("Finish Pass Feed", |ui| {
                 if ui
                     .checkbox(&mut has_finish_feed, "Override")
                     .on_hover_text(
@@ -154,28 +146,27 @@ pub(super) fn show_contour2d_params(
                     } else {
                         None
                     };
-                    *mutated = Some("Toggle Contour Finish Feed");
+                    feed_undo = Some("Toggle Contour Finish Feed");
                 }
                 if let Some(ff_mm) = &mut p.finish_feed_mm_min {
-                    let mut disp = display_unit.feed_from_mm_min(*ff_mm);
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut disp)
-                                .speed(feed_speed)
-                                .max_decimals(feed_decimals)
-                                .range(feed_min..=feed_max)
-                                .suffix(format!(" {}", display_unit.feed_suffix())),
-                        )
-                        .on_hover_text("Dedicated linear XY feedrate for contour finishing passes")
-                        .changed()
-                    {
-                        *ff_mm = display_unit.feed_to_mm_min(disp);
-                        *mutated = Some("Edit Contour Finish Feed");
+                    if drag_feed_mm_min(
+                        ui,
+                        ("cnt_fin_feed", ids.0, ids.1),
+                        ff_mm,
+                        display_unit,
+                        1.0,
+                        25_000.0,
+                        INPUT_COL_WIDTH + 16.0,
+                    ) {
+                        feed_undo = Some("Edit Contour Finish Feed");
                     }
                 } else {
                     ui.weak("(cutting feed)");
                 }
             });
+            if let Some(undo) = feed_undo {
+                f.mark_changed(undo);
+            }
             f.set_tip("Repeat final contour pass at zero extra offset to eliminate deflection");
             f.toggle(
                 "Spring Pass",
@@ -197,7 +188,8 @@ pub(super) fn show_contour2d_params(
                 if p.tabs.enabled {
                     let mut is_tri = matches!(p.tabs.profile, TabProfileKind::Triangular { .. });
                     f.set_tip("Ramped 3D triangular tabs maintain smooth XY feed motion");
-                    f.row("Tab Profile", |ui, mutated| {
+                    let mut profile_changed = false;
+                    f.row("Tab Profile", |ui| {
                         if ui
                             .selectable_value(&mut is_tri, true, "Triangular")
                             .clicked()
@@ -205,23 +197,27 @@ pub(super) fn show_contour2d_params(
                             p.tabs.profile = TabProfileKind::Triangular {
                                 ramp_angle_deg: 25.0,
                             };
-                            *mutated = Some("Change Tab Profile");
+                            profile_changed = true;
                         }
                         if ui
                             .selectable_value(&mut is_tri, false, "Rectangular")
                             .clicked()
                         {
                             p.tabs.profile = TabProfileKind::Rectangular;
-                            *mutated = Some("Change Tab Profile");
+                            profile_changed = true;
                         }
                     });
+                    if profile_changed {
+                        f.mark_changed("Change Tab Profile");
+                    }
                     if let TabProfileKind::Triangular { ramp_angle_deg } = &mut p.tabs.profile {
                         f.set_tip("Ramp slope angle for 3D triangular holding tabs");
-                        f.drag(
+                        f.angle_deg(
                             "Ramp Angle",
                             ramp_angle_deg,
-                            5.0..=75.0,
-                            (0.5, "°"),
+                            5.0,
+                            75.0,
+                            0.5,
                             "Edit Tab Ramp Angle",
                         );
                     }
@@ -232,7 +228,8 @@ pub(super) fn show_contour2d_params(
 
                     let mut is_manual = matches!(p.tabs.placement, TabPlacementMode::Manual);
                     f.set_tip("Distribute tabs evenly or click anchor points directly in 3D");
-                    f.row("Placement", |ui, mutated| {
+                    let mut place_undo: Option<&'static str> = None;
+                    f.row("Placement", |ui| {
                         if ui
                             .selectable_value(&mut is_manual, false, "Automatic")
                             .clicked()
@@ -241,7 +238,7 @@ pub(super) fn show_contour2d_params(
                             if matches!(pick_mode, ViewportPickMode::PlaceContourTab { .. }) {
                                 *pick_mode = ViewportPickMode::InspectEntity;
                             }
-                            *mutated = Some("Set Automatic Tabs");
+                            place_undo = Some("Set Automatic Tabs");
                         }
                         if ui
                             .selectable_value(&mut is_manual, true, "Manual")
@@ -252,9 +249,12 @@ pub(super) fn show_contour2d_params(
                                 setup_idx: ids.0,
                                 op_idx: ids.1,
                             };
-                            *mutated = Some("Set Manual Tabs");
+                            place_undo = Some("Set Manual Tabs");
                         }
                     });
+                    if let Some(undo) = place_undo {
+                        f.mark_changed(undo);
+                    }
 
                     if let TabPlacementMode::Automatic {
                         count,
@@ -269,7 +269,7 @@ pub(super) fn show_contour2d_params(
                             f.len("Tab Spacing", target_spacing, "Edit Tab Spacing");
                         } else {
                             f.set_tip("Number of evenly spaced holding tabs per closed contour");
-                            f.drag("Tab Count", count, 1..=32, (0.25, ""), "Edit Tab Count");
+                            f.drag("Tab Count", count, 1..=32, 0.25, "", "Edit Tab Count");
                         }
                     }
                 }
@@ -294,52 +294,31 @@ fn show_manual_tabs_footer(
         setup_idx: ids.0,
         op_idx: ids.1,
     };
-    let picking_tabs = *pick_mode == target_mode;
-    let btn_txt = if picking_tabs {
-        "Stop 3D Tab Picking"
-    } else {
-        "Pick Tab Points in 3D Viewport"
-    };
-    if ui
-        .button(btn_txt)
-        .on_hover_text(if picking_tabs {
-            "Exit interactive 3D holding-tab placement mode"
-        } else {
-            "Click along the selected contour in the 3D viewport to place manual holding tabs"
-        })
-        .clicked()
-    {
-        *pick_mode = if picking_tabs {
-            ViewportPickMode::InspectEntity
-        } else {
-            target_mode
-        };
-    }
+    viewport_pick_toggle(
+        ui,
+        pick_mode,
+        target_mode,
+        "Pick Tab Points in 3D Viewport",
+        "Stop 3D Tab Picking",
+        "Click along the selected contour in the 3D viewport to place manual holding tabs",
+    );
     ui.add_space(3.0);
-    if picking_tabs {
-        inline_banner(
-            ui,
-            BannerKind::Info,
-            "Click along the selected contour in the 3D viewport to place holding tabs.",
-        );
+    if *pick_mode == target_mode {
+        active_pick_banner(ui, pick_mode, |m| *m == target_mode);
     } else if p.tabs.manual_anchors.is_empty() {
         inline_banner(ui, BannerKind::Warn, "No manual tab anchors placed yet.");
     }
     let mut del_anchor = None;
     for (a_idx, anchor) in p.tabs.manual_anchors.iter().enumerate() {
-        ui.horizontal(|ui| {
-            ui.weak(format!(
-                "Tab #{} (Loop {}, s={:.1}%)",
-                a_idx + 1,
-                anchor.contour_index + 1,
-                anchor.s_norm * 100.0
-            ));
-            if small_icon_button(ui, IconKind::Trash, "Remove this manual holding tab anchor")
-                .clicked()
-            {
-                del_anchor = Some(a_idx);
-            }
-        });
+        let lbl = format!(
+            "Tab #{} (Loop {}, s={:.1}%)",
+            a_idx + 1,
+            anchor.contour_index + 1,
+            anchor.s_norm * 100.0
+        );
+        if removable_list_row(ui, &lbl, Some("Manual holding tab anchor"), |_| {}) {
+            del_anchor = Some(a_idx);
+        }
     }
     if let Some(rm) = del_anchor {
         p.tabs.manual_anchors.remove(rm);
@@ -371,7 +350,8 @@ pub(super) fn show_pocket2d_params(ui: &mut egui::Ui, ctx: PocketParamsUiCtx<'_>
         };
         let mut sel_strat = cur_strat;
         f.set_tip("Offset rings, parallel raster, or constant-engagement 2D Adaptive");
-        f.row("Clearing Mode", |ui, mutated| {
+        let mut strat_undo: Option<&'static str> = None;
+        f.row("Clearing Mode", |ui| {
             if ui
                 .selectable_value(&mut sel_strat, 0, "Offset")
                 .on_hover_text(
@@ -381,7 +361,7 @@ pub(super) fn show_pocket2d_params(ui: &mut egui::Ui, ctx: PocketParamsUiCtx<'_>
                 && cur_strat != 0
             {
                 p.strategy = PocketStrategyKind::ContourParallel;
-                *mutated = Some("Select Contour-Parallel Pocket");
+                strat_undo = Some("Select Contour-Parallel Pocket");
             }
             if ui
                 .selectable_value(&mut sel_strat, 1, "Zig-Zag")
@@ -392,7 +372,7 @@ pub(super) fn show_pocket2d_params(ui: &mut egui::Ui, ctx: PocketParamsUiCtx<'_>
                 p.strategy = PocketStrategyKind::ZigZag {
                     pass_angle_deg: 0.0,
                 };
-                *mutated = Some("Select Zig-Zag Pocket");
+                strat_undo = Some("Select Zig-Zag Pocket");
             }
             if ui
                 .selectable_value(&mut sel_strat, 2, "Adaptive")
@@ -405,17 +385,21 @@ pub(super) fn show_pocket2d_params(ui: &mut egui::Ui, ctx: PocketParamsUiCtx<'_>
                 let mut adaptive = AdaptiveClearingParams::default();
                 adaptive.reevaluate(eval_ctx);
                 p.strategy = PocketStrategyKind::Adaptive(adaptive);
-                *mutated = Some("Select 2D Adaptive Clearing");
+                strat_undo = Some("Select 2D Adaptive Clearing");
             }
         });
+        if let Some(undo) = strat_undo {
+            f.mark_changed(undo);
+        }
 
         if let PocketStrategyKind::ZigZag { pass_angle_deg } = &mut p.strategy {
             f.set_tip("XY orientation angle for Zig-Zag pocket clearing passes");
-            f.drag(
+            f.angle_deg(
                 "Raster Angle",
                 pass_angle_deg,
-                -360.0..=360.0,
-                (1.0, "°"),
+                -360.0,
+                360.0,
+                1.0,
                 "Edit Pocket Raster Angle",
             );
         }
@@ -427,7 +411,8 @@ pub(super) fn show_pocket2d_params(ui: &mut egui::Ui, ctx: PocketParamsUiCtx<'_>
             f.combo(
                 "Pass Order",
                 &mut p.pass_order,
-                (&PocketPassOrder::ALL, |o| o.label()),
+                &PocketPassOrder::ALL,
+                |o| o.label(),
                 "Change Pocket Pass Order",
             );
         }
@@ -482,7 +467,8 @@ fn show_adaptive_card(
                 f.combo(
                     "Cut Direction",
                     &mut adp.cut_direction,
-                    (&AdaptiveCutDirection::ALL, |d| d.label()),
+                    &AdaptiveCutDirection::ALL,
+                    |d| d.label(),
                     "Change Adaptive Cut Direction",
                 );
                 f.set_tip("Small axial Z lift above floor during stay-down back-linking moves");
@@ -492,7 +478,8 @@ fn show_adaptive_card(
                     "Stay-Down",
                     &mut adp.no_engagement_feed_multiplier,
                     1.0..=5.0,
-                    (0.1, "x"),
+                    0.1,
+                    "x",
                     "Edit Stay-Down Feed Multiplier",
                 );
                 f.set_tip("Boost cutting feedrate automatically to maintain target hex chipload");
@@ -503,7 +490,8 @@ fn show_adaptive_card(
                         "Max Boost",
                         &mut adp.max_thinning_feed_multiplier,
                         1.0..=3.5,
-                        (0.05, "x"),
+                        0.05,
+                        "x",
                         "Edit Max Chip-Thinning Multiplier",
                     );
                 }
@@ -553,7 +541,8 @@ pub(super) fn show_drill_bore_params(ui: &mut egui::Ui, ctx: DrillBoreUiCtx<'_>)
         f.combo(
             "Hole Mode",
             &mut p.mode,
-            (&HoleMachiningMode::ALL, |m| m.label()),
+            &HoleMachiningMode::ALL,
+            |m| m.label(),
             "Change Hole Machining Mode",
         );
         f.set_tip("Sort holes via Nearest-Neighbor + 2-Opt to minimize rapid travel");
@@ -566,19 +555,23 @@ pub(super) fn show_drill_bore_params(ui: &mut egui::Ui, ctx: DrillBoreUiCtx<'_>)
         f.combo(
             "Drill Cycle",
             &mut p.cycle_kind,
-            (&DrillCycleKind::ALL, |ck| ck.label()),
+            &DrillCycleKind::ALL,
+            |ck| ck.label(),
             "Change Drill Cycle Kind",
         );
         if matches!(
             p.cycle_kind,
             DrillCycleKind::Spot | DrillCycleKind::ChipBreak | DrillCycleKind::DeepPeck
         ) {
-            f.set_tip("Bottom-of-hole dwell duration in seconds (G82 P dwell or chip-clearing pause)");
+            f.set_tip(
+                "Bottom-of-hole dwell duration in seconds (G82 P dwell or chip-clearing pause)",
+            );
             f.drag(
                 "Dwell (s)",
                 &mut p.dwell_seconds,
                 0.0..=30.0,
-                (0.1, " s"),
+                0.1,
+                " s",
                 "Edit Drill Dwell",
             );
         }
@@ -589,7 +582,9 @@ pub(super) fn show_drill_bore_params(ui: &mut egui::Ui, ctx: DrillBoreUiCtx<'_>)
             f.set_tip("Incremental axial peck step (Q) before chip-break or full retract");
             f.len("Peck Depth", &mut p.peck_depth, "Edit Peck Depth");
             if p.cycle_kind == DrillCycleKind::ChipBreak {
-                f.set_tip("Partial Z retract distance between G73 chip-breaking pecks to snap stringy chips");
+                f.set_tip(
+                    "Partial Z retract distance between G73 chip-breaking pecks to snap stringy chips",
+                );
                 f.len(
                     "Chip-Break Retract",
                     &mut p.chip_break_retract,
@@ -597,27 +592,30 @@ pub(super) fn show_drill_bore_params(ui: &mut egui::Ui, ctx: DrillBoreUiCtx<'_>)
                 );
             }
             let mut use_dec = p.decreasing_peck_factor.is_some();
-            f.set_tip("Progressively reduce peck depth with each step to improve chip evacuation in deep holes");
-            f.row("Decreasing Peck", |ui, mutated| {
-                if ui
-                    .checkbox(&mut use_dec, "Enable")
-                    .on_hover_text("Multiply each subsequent peck depth by a decay factor down to Min Peck Depth")
-                    .changed()
-                {
-                    p.decreasing_peck_factor = if use_dec { Some(0.8) } else { None };
-                    *mutated = Some("Toggle Decreasing Peck");
-                }
-            });
+            f.set_tip(
+                "Progressively reduce peck depth with each step to improve chip evacuation in deep holes",
+            );
+            if f.check(
+                "Decreasing Peck",
+                &mut use_dec,
+                "Enable",
+                "Toggle Decreasing Peck",
+            ) {
+                p.decreasing_peck_factor = if use_dec { Some(0.8) } else { None };
+            }
             if let Some(factor) = &mut p.decreasing_peck_factor {
                 f.set_tip("Per-peck depth multiplier (0.25x to 1.0x) applied after each peck");
                 f.drag(
                     "Peck Decay Factor",
                     factor,
                     0.25..=1.0,
-                    (0.02, "x"),
+                    0.02,
+                    "x",
                     "Edit Decreasing Peck Factor",
                 );
-                f.set_tip("Minimum axial peck depth floor when decreasing peck reduction is enabled");
+                f.set_tip(
+                    "Minimum axial peck depth floor when decreasing peck reduction is enabled",
+                );
                 f.len("Min Peck Depth", &mut p.min_peck_depth, "Edit Min Peck Depth");
             }
         }
@@ -636,38 +634,43 @@ pub(super) fn show_drill_bore_params(ui: &mut egui::Ui, ctx: DrillBoreUiCtx<'_>)
             );
         }
         let mut use_fixed_pitch = p.bore_pitch_per_rev.is_some();
-        f.set_tip("Override helical ramp angle with an explicit axial Z drop per full 360-degree revolution");
-        f.row("Fixed Bore Pitch", |ui, mutated| {
-            if ui
-                .checkbox(&mut use_fixed_pitch, "Override Pitch/Rev")
-                .on_hover_text("Specify an exact Z drop per helical revolution instead of computing from ramp angle")
-                .changed()
-            {
-                p.bore_pitch_per_rev = if use_fixed_pitch {
-                    Some(ParamLength::from_mm(1.0))
-                } else {
-                    None
-                };
-                *mutated = Some("Toggle Bore Pitch Override");
-            }
-        });
+        f.set_tip(
+            "Override helical ramp angle with an explicit axial Z drop per full 360-degree revolution",
+        );
+        if f.check(
+            "Fixed Bore Pitch",
+            &mut use_fixed_pitch,
+            "Override Pitch/Rev",
+            "Toggle Bore Pitch Override",
+        ) {
+            p.bore_pitch_per_rev = if use_fixed_pitch {
+                Some(ParamLength::from_mm(1.0))
+            } else {
+                None
+            };
+        }
         if let Some(pitch) = &mut p.bore_pitch_per_rev {
-            f.set_tip("Axial Z descent per full 360-degree helical revolution (overrides Helical Pitch angle)");
+            f.set_tip(
+                "Axial Z descent per full 360-degree helical revolution (overrides Helical Pitch angle)",
+            );
             f.len("Pitch / Rev", pitch, "Edit Bore Pitch Per Rev");
         } else {
             f.set_tip("Helical ramp angle (°) when interpolating holes larger than cutter diameter");
-            f.drag(
+            f.angle_deg(
                 "Helical Pitch",
                 &mut p.bore_ramp_angle_deg,
-                0.5..=15.0,
-                (0.2, "°"),
+                0.5,
+                15.0,
+                0.2,
                 "Edit Bore Ramp Angle",
             );
         }
         f.set_tip("Add a full-circle radial finishing pass at hole bottom");
         f.toggle("Bore Finish", &mut p.bore_finish_pass, "Toggle Bore Finish");
         if p.bore_finish_pass {
-            f.set_tip("Radial stock allowance left for the final full-circle helical bore finishing pass");
+            f.set_tip(
+                "Radial stock allowance left for the final full-circle helical bore finishing pass",
+            );
             f.len(
                 "Bore Finish Step",
                 &mut p.bore_finish_stepover,
@@ -691,7 +694,8 @@ pub(super) fn show_drill_bore_params(ui: &mut egui::Ui, ctx: DrillBoreUiCtx<'_>)
             f.set_tip(
                 "Scale helical bore tool-center feedrate by (r_orbit / R_hole) so cutting-edge wall chipload matches programmed feed",
             );
-            f.row("Inner-Arc Feed Comp", |ui, mutated| {
+            let mut comp_changed = false;
+            f.row("Inner-Arc Feed Comp", |ui| {
                 if ui
                     .checkbox(&mut p.bore_inner_arc_feed_comp, "Enabled")
                     .on_hover_text(
@@ -699,7 +703,7 @@ pub(super) fn show_drill_bore_params(ui: &mut egui::Ui, ctx: DrillBoreUiCtx<'_>)
                     )
                     .changed()
                 {
-                    *mutated = Some("Toggle Helical Inner-Arc Feed Comp");
+                    comp_changed = true;
                 }
                 if let Some((amp, scale)) = amp_opt {
                     let (txt, col) = if p.bore_inner_arc_feed_comp {
@@ -715,30 +719,29 @@ pub(super) fn show_drill_bore_params(ui: &mut egui::Ui, ctx: DrillBoreUiCtx<'_>)
                     ui.label(egui::RichText::new(txt).small().monospace().color(col));
                 }
             });
+            if comp_changed {
+                f.mark_changed("Toggle Helical Inner-Arc Feed Comp");
+            }
 
             let mut use_chip_clear = p.bore_chip_clear_depth.is_some();
             f.set_tip(
                 "Periodically retract helical bore out to R-plane to evacuate chips in deep holes",
             );
-            f.row("Chip-Clear Retract", |ui, mutated| {
-                if ui
-                    .checkbox(&mut use_chip_clear, "Enable")
-                    .on_hover_text(
-                        "Insert full Z retracts to R-plane every Clear Depth interval during deep helical boring",
-                    )
-                    .changed()
-                {
-                    p.bore_chip_clear_depth = if use_chip_clear {
-                        let def_mm = primary_hole_diameter_mm
-                            .map(|hd| (2.0 * hd).clamp(3.0, 10.0))
-                            .unwrap_or(6.0);
-                        Some(ParamLength::from_mm(def_mm))
-                    } else {
-                        None
-                    };
-                    *mutated = Some("Toggle Bore Chip-Clear Retract");
-                }
-            });
+            if f.check(
+                "Chip-Clear Retract",
+                &mut use_chip_clear,
+                "Enable",
+                "Toggle Bore Chip-Clear Retract",
+            ) {
+                p.bore_chip_clear_depth = if use_chip_clear {
+                    let def_mm = primary_hole_diameter_mm
+                        .map(|hd| (2.0 * hd).clamp(3.0, 10.0))
+                        .unwrap_or(6.0);
+                    Some(ParamLength::from_mm(def_mm))
+                } else {
+                    None
+                };
+            }
             if let Some(clear_depth) = &mut p.bore_chip_clear_depth {
                 f.set_tip("Axial depth interval between full chip-evacuation retracts to R-plane");
                 f.len(
@@ -758,46 +761,80 @@ pub(super) fn show_chamfer_trace_params(
 ) {
     item.card_grid(ui, "passes_chamfer_card", "Chamfer & 2D Curve Trace", |f| {
         f.set_tip("Deburr/bevel 2.5D edges with a tapered cutter or trace 2D curves axially");
-        f.combo("Mode", &mut p.mode, (&ChamferTraceMode::ALL, |m| m.label()), "Change Chamfer/Trace Mode");
+        f.combo(
+            "Mode",
+            &mut p.mode,
+            &ChamferTraceMode::ALL,
+            |m| m.label(),
+            "Change Chamfer/Trace Mode",
+        );
 
         match p.mode {
             ChamferTraceMode::EdgeChamfer => {
                 let mut is_modeled = matches!(p.chamfer_source, ChamferSourceMode::ModeledFace);
                 f.set_tip("Cut bevel on a sharp 90° CAD edge or follow a modeled chamfer face");
-                f.row("CAD Source", |ui, mutated| {
+                let mut src_undo: Option<&'static str> = None;
+                f.row("CAD Source", |ui| {
                     if ui
                         .selectable_value(&mut is_modeled, false, "Sharp Edge")
-                        .on_hover_text("Cut a specified chamfer width into an un-beveled 90-degree CAD edge")
+                        .on_hover_text(
+                            "Cut a specified chamfer width into an un-beveled 90-degree CAD edge",
+                        )
                         .clicked()
                     {
                         p.chamfer_source = ChamferSourceMode::SharpEdge {
                             width: ParamLength::from_mm(0.5),
                         };
-                        *mutated = Some("Select Sharp Edge Chamfer");
+                        src_undo = Some("Select Sharp Edge Chamfer");
                     }
                     if ui
                         .selectable_value(&mut is_modeled, true, "Modeled Bevel")
-                        .on_hover_text("Follow the bevel width already modeled on the 3D CAD chamfer face")
+                        .on_hover_text(
+                            "Follow the bevel width already modeled on the 3D CAD chamfer face",
+                        )
                         .clicked()
                     {
                         p.chamfer_source = ChamferSourceMode::ModeledFace;
-                        *mutated = Some("Select Modeled Chamfer Face");
+                        src_undo = Some("Select Modeled Chamfer Face");
                     }
                 });
+                if let Some(undo) = src_undo {
+                    f.mark_changed(undo);
+                }
                 if let ChamferSourceMode::SharpEdge { width } = &mut p.chamfer_source {
                     f.set_tip("Horizontal bevel width (w) cut into a sharp 90° edge");
                     f.len("Chamfer Width", width, "Edit Chamfer Width");
                 }
-                f.set_tip("Distance cutter tip extends past lower chamfer edge so angled flutes cut cleanly");
+                f.set_tip(
+                    "Distance cutter tip extends past lower chamfer edge so angled flutes cut cleanly",
+                );
                 f.len("Tip Offset", &mut p.tip_offset, "Edit Chamfer Tip Offset");
-                f.set_tip("Automatically check and prevent chamfer tip from gouging adjacent lower floors");
-                f.toggle("Floor Guard", &mut p.check_adjacent_walls, "Toggle Floor Guard");
+                f.set_tip(
+                    "Automatically check and prevent chamfer tip from gouging adjacent lower floors",
+                );
+                f.toggle(
+                    "Floor Guard",
+                    &mut p.check_adjacent_walls,
+                    "Toggle Floor Guard",
+                );
             }
             ChamferTraceMode::CurveTrace => {
-                f.set_tip("Cutter compensation relative to traced 2D curve (Center for engraving)");
-                f.combo("Compensation", &mut p.trace_compensation, (&ContourCompensation::ALL, |c| c.label()), "Change Trace Compensation");
+                f.set_tip(
+                    "Cutter compensation relative to traced 2D curve (Center for engraving)",
+                );
+                f.combo(
+                    "Compensation",
+                    &mut p.trace_compensation,
+                    &ContourCompensation::ALL,
+                    |c| c.label(),
+                    "Change Trace Compensation",
+                );
                 f.set_tip("Engraving or slotting depth below the traced curve");
-                f.len("Axial Depth", &mut p.trace_axial_offset, "Edit Trace Axial Depth");
+                f.len(
+                    "Axial Depth",
+                    &mut p.trace_axial_offset,
+                    "Edit Trace Axial Depth",
+                );
             }
         }
     });

@@ -28,7 +28,10 @@ use crate::{
         GeometryPickTarget, OperationTab, ViewportPickMode, browser::default_pick_mode_for_op,
     },
     theme::ThemeTokens,
-    widgets::{BannerKind, IconKind, inline_banner, inline_icon, static_card},
+    widgets::{
+        BannerKind, IconKind, callout_banner, empty_inspector_notice, inline_icon,
+        inspector_scroll_area, inspector_tab_bar, static_card,
+    },
 };
 
 /// Side-effect actions emitted by [`show_operation_inspector`] back to the host shell.
@@ -100,7 +103,7 @@ pub fn show_operation_inspector(
     } = ctx;
 
     if setup_idx >= project.setups.len() || op_idx >= project.setups[setup_idx].operations.len() {
-        inline_banner(ui, BannerKind::Info, "No Operation selected.");
+        empty_inspector_notice(ui, "No Operation selected.");
         return None;
     }
 
@@ -150,62 +153,39 @@ pub fn show_operation_inspector(
         ui.add_space(4.0);
         ui.separator();
         ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            if ui
-                .selectable_value(tab, OperationTab::Tool, "Tool")
-                .on_hover_text("Select cutter, material preset, spindle RPM, surface speed, feedrate, and coolant")
-                .clicked()
-            {
-                *pick_mode = ViewportPickMode::InspectEntity;
-                *pick_target = GeometryPickTarget::CuttingArea;
-                *editing_shared_avoid_id = None;
-            }
-            if ui
-                .selectable_value(tab, OperationTab::Geometry, "Geometry")
-                .on_hover_text("Pick 3D CAD faces, edges, holes, or 2D sketch regions machined by this operation")
-                .clicked()
-            {
+        if inspector_tab_bar(
+            ui,
+            tab,
+            &[
+                (OperationTab::Tool, "Tool"),
+                (OperationTab::Geometry, "Geometry"),
+                (OperationTab::Heights, "Heights"),
+                (OperationTab::Passes, "Passes"),
+                (OperationTab::Linking, "Linking"),
+            ],
+        ) {
+            if *tab == OperationTab::Geometry {
                 *pick_mode = default_pick_mode_for_op(setup_idx, op_idx, op_kind, *tab);
-            }
-            if ui
-                .selectable_value(tab, OperationTab::Heights, "Heights")
-                .on_hover_text("Configure Clearance, Retract, Feed, Top, and Bottom Z planes for this operation")
-                .clicked()
-            {
+            } else {
                 *pick_mode = ViewportPickMode::InspectEntity;
                 *pick_target = GeometryPickTarget::CuttingArea;
                 *editing_shared_avoid_id = None;
             }
-            if ui
-                .selectable_value(tab, OperationTab::Passes, "Passes")
-                .on_hover_text("Configure cutting strategy parameters, stepover, stepdown, stock-to-leave, and tabs")
-                .clicked()
-            {
-                *pick_mode = ViewportPickMode::InspectEntity;
-                *pick_target = GeometryPickTarget::CuttingArea;
-                *editing_shared_avoid_id = None;
-            }
-            if ui
-                .selectable_value(tab, OperationTab::Linking, "Linking")
-                .on_hover_text("Configure retract policy, stay-down distance, helical/linear ramps, and tangent lead-in/out")
-                .clicked()
-            {
-                *pick_mode = ViewportPickMode::InspectEntity;
-                *pick_target = GeometryPickTarget::CuttingArea;
-                *editing_shared_avoid_id = None;
-            }
-        });
+        }
     });
 
     if let OperationStatus::NeedsRepick { message } = project.setups[setup_idx].operations[op_idx]
         .runtime_status
         .clone()
     {
-        static_card(ui, Some("CAD Feature Needs Re-Pick"), |ui| {
-            inline_banner(ui, BannerKind::Warn, &message);
-            ui.add_space(4.0);
-            if ui
+        callout_banner(
+            ui,
+            BannerKind::Warn,
+            Some("CAD Feature Needs Re-Pick"),
+            |ui| {
+                ui.label(&message);
+                ui.add_space(4.0);
+                if ui
                 .button("Clear Orphaned & Re-Pick in 3D")
                 .on_hover_text(
                     "Clears orphaned selections and activates 3D picking while preserving tool, speeds/feeds, heights, passes, and tabs.",
@@ -224,7 +204,9 @@ pub fn show_operation_inspector(
                 );
                 mutated_label = Some("Clear Orphaned Feature for Re-Pick");
             }
-        });
+            },
+        );
+        ui.add_space(5.0);
     }
 
     let mut eval_ctx = resolved_setup
@@ -290,9 +272,10 @@ pub fn show_operation_inspector(
         .and_then(|res| res.ok())
         .and_then(|sum| sum.primary_hole_diameter_mm);
 
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
+    inspector_scroll_area(
+        ui,
+        ("operation_inspector_scroll", setup_idx, op_idx, *tab as u8),
+        |ui| {
             match *tab {
                 OperationTab::Tool => tool_tab::show_tool_tab(
                     ui,
@@ -477,7 +460,8 @@ pub fn show_operation_inspector(
                     egui::style::ScrollAnimation::none(),
                 );
             }
-        });
+        },
+    );
 
     if let Some(fix) = applied_machinability_fix
         && apply_machinability_fix(&mut project.setups[setup_idx].operations[op_idx], &fix)

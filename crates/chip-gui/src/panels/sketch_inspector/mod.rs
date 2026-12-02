@@ -20,27 +20,13 @@ use crate::{
     panels::{SketchAuthorTool, ViewportPickMode},
     theme::ThemeTokens,
     widgets::{
-        BannerKind, INPUT_COL_WIDTH, IconKind, edit_param_length, grid_row, inline_banner,
-        inspector_grid, section_card, small_icon_button, static_card,
+        BannerKind, COMBO_COL_WIDTH, CrudRowAction, InspectorForm, active_pick_banner,
+        empty_inspector_notice, inline_banner, inspector_grid, inspector_scroll_area, section_card,
+        selectable_crud_row, static_card, viewport_pick_toggle,
     },
 };
 
-use self::entity_editors::{
-    EntityEditorCtx, EnumChoice, mini_choice_combo, show_selected_entity_card,
-};
-
-impl EnumChoice for SketchPlaneRef {
-    const ALL: &'static [Self] = &Self::ALL;
-    fn label(self) -> &'static str {
-        self.label()
-    }
-}
-impl EnumChoice for FaceSketchOriginMode {
-    const ALL: &'static [Self] = &Self::ALL;
-    fn label(self) -> &'static str {
-        self.label()
-    }
-}
+use self::entity_editors::{EntityEditorCtx, show_selected_entity_card};
 
 const SNAP_STEPS: [(&str, Option<f64>); 4] = [
     ("Off", None),
@@ -110,7 +96,7 @@ pub fn show_sketch_inspector(
     ctx: SketchInspectorCtx<'_>,
 ) -> Option<SketchInspectorAction> {
     if ctx.sketch_idx >= ctx.project.sketches.len() {
-        ui.weak("No Sketch Layer selected.");
+        empty_inspector_notice(ui, "No Sketch Layer selected.");
         return None;
     }
 
@@ -143,21 +129,16 @@ pub fn show_sketch_inspector(
         });
     });
 
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| render_sketch_scroll_body(ui, &mut st));
+    inspector_scroll_area(ui, ("sketch_inspector_scroll", idx), |ui| {
+        render_sketch_scroll_body(ui, &mut st);
+    });
 
     commit_sketch_mutations(st, &pre_project)
 }
 
 fn render_sketch_scroll_body(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
     let idx = st.ctx.sketch_idx;
-    if is_sketch_pick_mode(*st.ctx.pick_mode, idx)
-        && let Some(msg) = st.ctx.pick_mode.banner_text()
-    {
-        inline_banner(ui, BannerKind::Info, msg);
-        ui.add_space(5.0);
-    }
+    active_pick_banner(ui, st.ctx.pick_mode, |m| is_sketch_pick_mode(*m, idx));
 
     let c1 = ("sk_anc", idx);
     let t1 = "Sketch Anchor & Snap Grid";
@@ -222,30 +203,24 @@ fn render_anchor_card(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
     let mut switch_to_setup_xy: Option<String> = None;
 
     inspector_grid(ui, ("sk_anchor_grid", idx), |ui| {
-        if grid_row(
-            ui,
-            "Sketch Name",
-            Some("Display label in the CAM Browser"),
-            |ui| {
+        let mut f = InspectorForm::new(ui, ("sk_anchor_form", idx), st.ctx.eval_ctx);
+        if f.set_tip("Display label in the CAM Browser")
+            .row("Sketch Name", |ui| {
                 let name = &mut st.ctx.project.sketches[idx].name;
                 let prev = name.clone();
-                let w = INPUT_COL_WIDTH + 36.0;
-                ui.add(egui::TextEdit::singleline(name).desired_width(w))
+                ui.add(egui::TextEdit::singleline(name).desired_width(COMBO_COL_WIDTH))
                     .on_hover_text("Display label for this 2D sketch layer in the CAM Browser")
                     .changed()
                     && *name != prev
-            },
-        ) {
+            })
+        {
             st.undo_info = Some(("Rename Sketch", Some(format!("sk_name_{idx}"))));
         }
 
-        render_anchor_variant_rows(ui, st, &mut switch_to_setup_xy);
+        render_anchor_variant_rows(&mut f, st, &mut switch_to_setup_xy);
 
-        grid_row(
-            ui,
-            "2D Snap Grid",
-            Some("Cursor grid step during viewport drawing"),
-            |ui| {
+        f.set_tip("Cursor grid step during viewport drawing")
+            .row("2D Snap Grid", |ui| {
                 let snap = &mut *st.ctx.snap_grid_mm;
                 for (lbl, val) in SNAP_STEPS {
                     if ui
@@ -256,8 +231,7 @@ fn render_anchor_card(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
                         *snap = val;
                     }
                 }
-            },
-        );
+            });
     });
 
     if let Some(sid) = switch_to_setup_xy {
@@ -270,30 +244,14 @@ fn render_anchor_card(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
     }
 }
 
-fn z_offset_row(
-    ui: &mut egui::Ui,
-    salt: (&str, usize),
-    p: &mut ParamLength,
-    ctx: &EvalContext,
-) -> bool {
-    grid_row(
-        ui,
-        "Z Offset",
-        Some("Signed normal offset from host plane"),
-        |ui| edit_param_length(ui, salt, p, ctx, INPUT_COL_WIDTH),
-    )
-}
-
 fn render_anchor_variant_rows(
-    ui: &mut egui::Ui,
+    f: &mut InspectorForm<'_>,
     st: &mut SketchUiState<'_>,
     switch_to_setup_xy: &mut Option<String>,
 ) {
     let sketch_idx = st.ctx.sketch_idx;
-    let eval_ctx = st.ctx.eval_ctx;
     let has_cad = st.ctx.has_cad_model;
     let rebind = ViewportPickMode::RebindSketchHostFace { sketch_idx };
-    let cb_w = INPUT_COL_WIDTH + 36.0;
     let z_undo = || {
         Some((
             "Edit Sketch Z Offset",
@@ -323,27 +281,23 @@ fn render_anchor_variant_rows(
             .find(|(id, _)| id == &cur_setup_id)
             .map_or(cur_setup_id.as_str(), |(_, lbl)| lbl.as_str());
         let mut chosen_setup_id = cur_setup_id.clone();
-        grid_row(
-            ui,
-            "Setup",
-            Some(
-                "Reassign this 2D Sketch layer to another clamping Setup's WCS frame & variable scope",
-            ),
-            |ui| {
-                egui::ComboBox::from_id_salt(("sk_setup_reassign", sketch_idx))
-                    .width(cb_w)
-                    .truncate()
-                    .selected_text(cur_label)
-                    .show_ui(ui, |ui| {
-                        for (sid, slbl) in &setups_list {
-                            ui.selectable_value(&mut chosen_setup_id, sid.clone(), slbl)
-                                .on_hover_text(format!("Anchor this 2D Sketch to {slbl}"));
-                        }
-                    })
-                    .response
-                    .on_hover_text("Choose which Setup WCS frame hosts this 2D Sketch");
-            },
-        );
+        f.set_tip(
+            "Reassign this 2D Sketch layer to another clamping Setup's WCS frame & variable scope",
+        )
+        .row("Setup", |ui| {
+            egui::ComboBox::from_id_salt(("sk_setup_reassign", sketch_idx))
+                .width(COMBO_COL_WIDTH)
+                .truncate()
+                .selected_text(cur_label)
+                .show_ui(ui, |ui| {
+                    for (sid, slbl) in &setups_list {
+                        ui.selectable_value(&mut chosen_setup_id, sid.clone(), slbl)
+                            .on_hover_text(format!("Anchor this 2D Sketch to {slbl}"));
+                    }
+                })
+                .response
+                .on_hover_text("Choose which Setup WCS frame hosts this 2D Sketch");
+        });
         if chosen_setup_id != cur_setup_id {
             st.ctx.project.sketches[sketch_idx]
                 .anchor
@@ -359,40 +313,36 @@ fn render_anchor_variant_rows(
             z_offset,
             ..
         } => {
-            if grid_row(ui, "Anchor Plane", Some("Setup XY reference plane"), |ui| {
-                mini_choice_combo(
-                    ui,
-                    ("sk_pr", sketch_idx),
-                    cb_w,
+            if f.set_tip("Reference Z plane within the Setup for this 2D sketch")
+                .combo(
+                    "Anchor Plane",
                     plane_ref,
-                    "Reference Z plane within the Setup for this 2D sketch",
+                    &SketchPlaneRef::ALL,
+                    SketchPlaneRef::label,
+                    "Change Sketch Plane",
                 )
-            }) {
+            {
                 st.undo_info = Some(("Change Sketch Plane", None));
             }
-            if z_offset_row(ui, ("sk_z_off_xy", sketch_idx), z_offset, eval_ctx) {
+            if f.set_tip("Signed normal offset from host plane").len(
+                "Z Offset",
+                z_offset,
+                "Edit Sketch Z Offset",
+            ) {
                 st.undo_info = z_undo();
             }
             if has_cad {
-                grid_row(
-                    ui,
-                    "3D Host Face",
-                    Some("Click a planar STEP face to anchor"),
-                    |ui| {
-                        let on = *st.ctx.pick_mode == rebind;
-                        if ui
-                            .selectable_label(on, "Attach to 3D Face…")
-                            .on_hover_text("Click a planar 3D CAD face in the viewport to anchor this sketch onto it")
-                            .clicked()
-                        {
-                            *st.ctx.pick_mode = if on {
-                                ViewportPickMode::InspectEntity
-                            } else {
-                                rebind
-                            };
-                        }
-                    },
-                );
+                f.set_tip("Click a planar STEP face to anchor")
+                    .row("3D Host Face", |ui| {
+                        viewport_pick_toggle(
+                            ui,
+                            st.ctx.pick_mode,
+                            rebind,
+                            "Attach to 3D Face…",
+                            "Picking Host Face…",
+                            "Click a planar 3D CAD face in the viewport to anchor this sketch onto it",
+                        );
+                    });
             }
         }
         SketchAnchor::PlanarFace {
@@ -402,19 +352,18 @@ fn render_anchor_variant_rows(
             x_axis_clock_deg,
             z_offset,
         } => {
-            grid_row(
-                ui,
-                "Host 3D Face",
-                Some("Associative planar B-Rep face"),
-                |ui| {
+            f.set_tip("Associative planar B-Rep face")
+                .row("Host 3D Face", |ui| {
                     ui.strong(format!("Face #{}", face_binding.last_face_index));
-                    if has_cad
-                        && ui
-                            .small_button("Re-Pick…")
-                            .on_hover_text("Select a different planar 3D face to host this sketch")
-                            .clicked()
-                    {
-                        *st.ctx.pick_mode = rebind;
+                    if has_cad {
+                        viewport_pick_toggle(
+                            ui,
+                            st.ctx.pick_mode,
+                            rebind,
+                            "Re-Pick…",
+                            "Picking Face…",
+                            "Select a different planar 3D face to host this sketch",
+                        );
                     }
                     if ui
                         .small_button("Use Setup XY")
@@ -425,44 +374,35 @@ fn render_anchor_variant_rows(
                     {
                         *switch_to_setup_xy = Some(setup_id.clone());
                     }
-                },
-            );
-            if grid_row(
-                ui,
-                "Face Origin",
-                Some("2D (0, 0) datum on host face"),
-                |ui| {
-                    mini_choice_combo(
-                        ui,
-                        ("sk_fo", sketch_idx),
-                        cb_w,
-                        origin_mode,
-                        "2D (0, 0) coordinate datum on the host 3D face",
-                    )
-                },
-            ) {
+                });
+            if f.set_tip("2D (0, 0) coordinate datum on the host 3D face")
+                .combo(
+                    "Face Origin",
+                    origin_mode,
+                    &FaceSketchOriginMode::ALL,
+                    FaceSketchOriginMode::label,
+                    "Change Face Sketch Origin",
+                )
+            {
                 st.undo_info = Some(("Change Face Sketch Origin", None));
             }
-            if grid_row(
-                ui,
-                "+X Clocking",
-                Some("In-plane +X rotation around face normal"),
-                |ui| {
-                    ui.add(
-                        egui::DragValue::new(x_axis_clock_deg)
-                            .speed(1.0)
-                            .suffix("°")
-                            .range(-180.0..=180.0),
-                    )
-                    .on_hover_text(
-                        "Rotate the sketch +X axis in-plane around the host face normal (degrees)",
-                    )
-                    .changed()
-                },
-            ) {
+            if f.set_tip("Rotate the sketch +X axis in-plane around the host face normal (degrees)")
+                .angle_deg(
+                    "+X Clocking",
+                    x_axis_clock_deg,
+                    -180.0,
+                    180.0,
+                    1.0,
+                    "Clock Face Sketch +X",
+                )
+            {
                 st.undo_info = Some(("Clock Face Sketch +X", Some(format!("sk_clk_{sketch_idx}"))));
             }
-            if z_offset_row(ui, ("sk_z_off_face", sketch_idx), z_offset, eval_ctx) {
+            if f.set_tip("Signed normal offset from host plane").len(
+                "Z Offset",
+                z_offset,
+                "Edit Sketch Z Offset",
+            ) {
                 st.undo_info = z_undo();
             }
         }
@@ -477,19 +417,9 @@ fn render_authoring_card(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
     ui.horizontal_wrapped(|ui| {
         for tool in SketchAuthorTool::ALL {
             let target = ViewportPickMode::SketchAuthor { sketch_idx, tool };
-            let on = *st.ctx.pick_mode == target;
             let lbl = format!("+ {}", tool.short_label());
-            if ui
-                .selectable_label(on, lbl)
-                .on_hover_text(tool.tooltip())
-                .clicked()
-            {
+            if viewport_pick_toggle(ui, st.ctx.pick_mode, target, &lbl, &lbl, tool.tooltip()) {
                 *st.ctx.author_start_xy = None;
-                *st.ctx.pick_mode = if on {
-                    ViewportPickMode::InspectEntity
-                } else {
-                    target
-                };
             }
         }
     });
@@ -582,16 +512,19 @@ fn render_entity_scroll_list(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
         .max_height(155.0)
         .show(ui, |ui| {
             for (ei, entry) in st.ctx.project.sketches[idx].entities.iter().enumerate() {
-                let (sel, dup, del) =
-                    render_entity_row(ui, entry, *st.ctx.selected_entity_idx == Some(ei));
-                if sel {
-                    *st.ctx.selected_entity_idx = Some(ei);
-                }
-                if dup {
-                    dup_idx = Some(ei);
-                }
-                if del {
-                    remove_idx = Some(ei);
+                let tag = if entry.is_construction { "[C] " } else { "" };
+                let lbl = format!("{tag}[{}] {}", entry.entity.kind_label(), entry.name);
+                match selectable_crud_row(
+                    ui,
+                    *st.ctx.selected_entity_idx == Some(ei),
+                    &lbl,
+                    None,
+                    true,
+                ) {
+                    CrudRowAction::Select => *st.ctx.selected_entity_idx = Some(ei),
+                    CrudRowAction::Duplicate => dup_idx = Some(ei),
+                    CrudRowAction::Delete => remove_idx = Some(ei),
+                    CrudRowAction::None | CrudRowAction::ToggledEnabled => {}
                 }
             }
         });
@@ -613,33 +546,6 @@ fn render_entity_scroll_list(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
         st.undo_info = Some(("Delete Sketch Entity", None));
         st.rebuild_needed = true;
     }
-}
-
-fn render_entity_row(
-    ui: &mut egui::Ui,
-    entry: &SketchEntityEntry,
-    is_sel: bool,
-) -> (bool, bool, bool) {
-    let (mut sel, mut dup, mut del) = (false, false, false);
-    ui.horizontal(|ui| {
-        let tag = if entry.is_construction { "[C] " } else { "" };
-        let btn = egui::Button::selectable(
-            is_sel,
-            format!("{tag}[{}] {}", entry.entity.kind_label(), entry.name),
-        )
-        .truncate();
-        sel = ui
-            .add_sized([(ui.available_width() - 58.0).max(60.0), 19.0], btn)
-            .clicked();
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            del = small_icon_button(ui, IconKind::Trash, "Delete entity").clicked();
-            dup = ui
-                .small_button("Dup")
-                .on_hover_text("Duplicate entity")
-                .clicked();
-        });
-    });
-    (sel, dup, del)
 }
 
 fn is_sketch_pick_mode(mode: ViewportPickMode, sketch_idx: usize) -> bool {

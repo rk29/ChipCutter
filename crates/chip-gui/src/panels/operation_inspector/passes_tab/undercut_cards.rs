@@ -449,7 +449,8 @@ pub(super) fn show_slot_undercut_params(ui: &mut egui::Ui, ctx: SlotUndercutUiCt
                 f.combo(
                     "Standard Preset",
                     &mut p.preset,
-                    (&SlotUndercutPreset::ALL, SlotUndercutPreset::label),
+                    &SlotUndercutPreset::ALL,
+                    SlotUndercutPreset::label,
                     "Apply Slot/T-Slot Standard Preset",
                 );
                 if p.preset != prev_preset && p.preset != SlotUndercutPreset::Custom {
@@ -462,7 +463,8 @@ pub(super) fn show_slot_undercut_params(ui: &mut egui::Ui, ctx: SlotUndercutUiCt
                 f.combo(
                     "Slot Mode",
                     &mut p.mode,
-                    (&SlotUndercutMode::ALL, SlotUndercutMode::label),
+                    &SlotUndercutMode::ALL,
+                    SlotUndercutMode::label,
                     "Edit Slot Undercut Mode",
                 );
 
@@ -526,7 +528,8 @@ pub(super) fn show_slot_undercut_params(ui: &mut egui::Ui, ctx: SlotUndercutUiCt
                 f.combo(
                     "Entry / Exit Mode",
                     &mut p.entry_mode,
-                    (&UndercutEntryMode::ALL, UndercutEntryMode::label),
+                    &UndercutEntryMode::ALL,
+                    UndercutEntryMode::label,
                     "Edit Slot Entry Mode",
                 );
 
@@ -588,7 +591,8 @@ pub(super) fn show_dovetail_params(ui: &mut egui::Ui, ctx: DovetailUiCtx<'_>) {
                 f.combo(
                     "Dovetail Mode",
                     &mut p.mode,
-                    (&DovetailMode::ALL, DovetailMode::label),
+                    &DovetailMode::ALL,
+                    DovetailMode::label,
                     "Edit Dovetail Mode",
                 );
 
@@ -615,11 +619,12 @@ pub(super) fn show_dovetail_params(ui: &mut egui::Ui, ctx: DovetailUiCtx<'_>) {
                 f.set_tip(
                     "Target dovetail flank angle measured from the horizontal floor (validated within ±0.5° of the assigned Dovetail Cutter)",
                 );
-                f.drag(
+                f.angle_deg(
                     "Side Angle",
                     &mut p.side_angle_deg,
-                    20.0..=80.0,
-                    (0.5, "°"),
+                    20.0,
+                    80.0,
+                    0.5,
                     "Edit Dovetail Side Angle",
                 );
 
@@ -654,7 +659,8 @@ pub(super) fn show_dovetail_params(ui: &mut egui::Ui, ctx: DovetailUiCtx<'_>) {
                     f.combo(
                         "Entry / Exit Mode",
                         &mut p.entry_mode,
-                        (&UndercutEntryMode::ALL, UndercutEntryMode::label),
+                        &UndercutEntryMode::ALL,
+                        UndercutEntryMode::label,
                         "Edit Dovetail Entry Mode",
                     );
                 }
@@ -735,11 +741,12 @@ pub(super) fn show_undercut3d_params(ui: &mut egui::Ui, ctx: Undercut3DUiCtx<'_>
                 f.set_tip(
                     "Minimum downward overhang slope below the horizontal equator (targets surfaces with n_z <= -sin(angle))",
                 );
-                f.drag(
+                f.angle_deg(
                     "Min Overhang",
                     &mut p.min_overhang_angle_deg,
-                    1.0..=80.0,
-                    (0.5, "°"),
+                    1.0,
+                    80.0,
+                    0.5,
                     "Edit Undercut3D Min Overhang Angle",
                 );
 

@@ -5,10 +5,9 @@ use chip_cam::{
 use chip_math::{DisplayUnit, EvalContext, ParamLength};
 
 use crate::widgets::{
-    BannerKind, INPUT_COL_WIDTH, grid_row, inline_banner, inspector_grid, section_card, static_card,
+    BannerKind, COMBO_COL_WIDTH, InspectorForm, inline_banner, inspector_grid, section_card,
+    static_card,
 };
-
-use super::SetupGrid;
 
 pub(super) fn show_rotary_tab(
     ui: &mut egui::Ui,
@@ -26,98 +25,44 @@ pub(super) fn show_rotary_tab(
         true,
         |ui| {
             inspector_grid(ui, ("setup_rotary_grid", setup_idx), |ui| {
-                grid_row(
-                    ui,
+                let mut f = InspectorForm::new(ui, ("setup_rotary_form", setup_idx), eval_ctx);
+                f.set_tip(
+                    "Select 3-axis (disabled), 2-linear + rotary (Z+X/Z+Y), indexed 3+1, or full simultaneous 4-axis",
+                )
+                .combo(
                     "Rotary Mode",
-                    Some(
-                        "Select 3-axis (disabled), 2-linear + rotary (Z+X/Z+Y), indexed 3+1, or full simultaneous 4-axis",
-                    ),
-                    |ui| {
-                        let prev = setup.rotary.mode;
-                        egui::ComboBox::from_id_salt(("rot_mode_cb", setup_idx))
-                            .width(INPUT_COL_WIDTH + 54.0)
-                            .truncate()
-                            .selected_text(setup.rotary.mode.label())
-                            .show_ui(ui, |ui| {
-                                for m in RotaryDriveMode::ALL {
-                                    ui.selectable_value(&mut setup.rotary.mode, m, m.label())
-                                        .on_hover_text(format!("Set 4th-axis rotary mode to {}", m.label()));
-                                }
-                            })
-                            .response
-                            .on_hover_text("Select 3-axis (disabled), 2-linear + rotary, indexed 3+1, or simultaneous 4-axis mode");
-                        if setup.rotary.mode != prev {
-                            *mutated_label = Some("Change Rotary Drive Mode");
-                        }
-                    },
+                    &mut setup.rotary.mode,
+                    &RotaryDriveMode::ALL,
+                    RotaryDriveMode::label,
+                    "Change Rotary Drive Mode",
                 );
 
                 if setup.rotary.is_enabled() {
-                    grid_row(
-                        ui,
-                        "Rotary Axis",
-                        Some("Principal Setup WCS axis aligned with the rotary chuck centerline"),
-                        |ui| {
-                            let prev = setup.rotary.axis;
-                            egui::ComboBox::from_id_salt(("rot_axis_cb", setup_idx))
-                                .width(INPUT_COL_WIDTH + 54.0)
-                                .truncate()
-                                .selected_text(setup.rotary.axis.label())
-                                .show_ui(ui, |ui| {
-                                    for a in RotaryAxisKind::ALL {
-                                        ui.selectable_value(&mut setup.rotary.axis, a, a.label())
-                                            .on_hover_text(format!("Align rotary centerline with {}", a.label()));
-                                    }
-                                })
-                                .response
-                                .on_hover_text("Choose which Setup WCS axis aligns with the 4th-axis rotary chuck");
-                            if setup.rotary.axis != prev {
-                                *mutated_label = Some("Change Rotary Axis");
-                            }
-                        },
-                    );
+                    f.set_tip("Principal Setup WCS axis aligned with the rotary chuck centerline")
+                        .combo(
+                            "Rotary Axis",
+                            &mut setup.rotary.axis,
+                            &RotaryAxisKind::ALL,
+                            RotaryAxisKind::label,
+                            "Change Rotary Axis",
+                        );
 
-                    grid_row(
-                        ui,
-                        "Direction",
-                        Some("Positive rotation polarity around the rotary axis"),
-                        |ui| {
-                            let prev = setup.rotary.direction;
-                            egui::ComboBox::from_id_salt(("rot_dir_cb", setup_idx))
-                                .width(INPUT_COL_WIDTH + 54.0)
-                                .truncate()
-                                .selected_text(setup.rotary.direction.label())
-                                .show_ui(ui, |ui| {
-                                    for d in RotaryDirection::ALL {
-                                        ui.selectable_value(
-                                            &mut setup.rotary.direction,
-                                            d,
-                                            d.label(),
-                                        )
-                                        .on_hover_text(
-                                            format!("Use {} rotation polarity", d.label()),
-                                        );
-                                    }
-                                })
-                                .response
-                                .on_hover_text(
-                                    "Choose positive rotation polarity (right-hand or inverted)",
-                                );
-                            if setup.rotary.direction != prev {
-                                *mutated_label = Some("Change Rotary Polarity");
-                            }
-                        },
-                    );
+                    f.set_tip("Positive rotation polarity around the rotary axis")
+                        .combo(
+                            "Direction",
+                            &mut setup.rotary.direction,
+                            &RotaryDirection::ALL,
+                            RotaryDirection::label,
+                            "Change Rotary Polarity",
+                        );
 
-                    grid_row(
-                        ui,
-                        "G-Code Letter",
-                        Some("Rotary axis address word emitted by 4-axis post-processors"),
-                        |ui| {
+                    f.set_tip("Rotary axis address word emitted by 4-axis post-processors")
+                        .row("G-Code Letter", |ui| {
                             let cur_letter = setup.rotary.effective_axis_letter();
                             let prev = setup.rotary.axis_letter_override;
                             egui::ComboBox::from_id_salt(("rot_letter_cb", setup_idx))
-                                .width(92.0)
+                                .width(COMBO_COL_WIDTH)
+                                .truncate()
                                 .selected_text(format!("{cur_letter}-Axis"))
                                 .show_ui(ui, |ui| {
                                     let def = setup.rotary.axis.default_letter();
@@ -126,53 +71,43 @@ pub(super) fn show_rotary_tab(
                                         None,
                                         format!("Auto ({def})"),
                                     )
-                                    .on_hover_text("Use the standard ISO axis letter for the chosen rotary axis");
+                                    .on_hover_text(
+                                        "Use the standard ISO axis letter for the chosen rotary axis",
+                                    );
                                     for c in ['A', 'B', 'C'] {
                                         ui.selectable_value(
                                             &mut setup.rotary.axis_letter_override,
                                             Some(c),
                                             format!("{c}-Axis"),
                                         )
-                                        .on_hover_text(format!("Always emit {c} rotary coordinates in G-code"));
+                                        .on_hover_text(format!(
+                                            "Always emit {c} rotary coordinates in G-code"
+                                        ));
                                     }
                                 })
                                 .response
-                                .on_hover_text("Select rotary axis word (A, B, or C) emitted in posted G-code");
+                                .on_hover_text(
+                                    "Select rotary axis word (A, B, or C) emitted in posted G-code",
+                                );
                             if setup.rotary.axis_letter_override != prev {
                                 *mutated_label = Some("Change Rotary Axis Letter");
                             }
-                        },
-                    );
+                        });
 
-                    grid_row(
-                        ui,
+                    f.set_tip(
+                        "Angular rollover policy for multi-turn spirals vs. shortest-path indexing",
+                    )
+                    .combo(
                         "Unwind Mode",
-                        Some(
-                            "Angular rollover policy for multi-turn spirals vs. shortest-path indexing",
-                        ),
-                        |ui| {
-                            let prev = setup.rotary.unwind_mode;
-                            egui::ComboBox::from_id_salt(("rot_unwind_cb", setup_idx))
-                                .width(INPUT_COL_WIDTH + 54.0)
-                                .truncate()
-                                .selected_text(setup.rotary.unwind_mode.label())
-                                .show_ui(ui, |ui| {
-                                    for u in RotaryUnwindMode::ALL {
-                                        ui.selectable_value(
-                                            &mut setup.rotary.unwind_mode,
-                                            u,
-                                            u.label(),
-                                        )
-                                        .on_hover_text(format!("Use {} angular rollover policy", u.label()));
-                                    }
-                                })
-                                .response
-                                .on_hover_text("Choose continuous multi-turn angles vs. 0..360 shortest-path indexing");
-                            if setup.rotary.unwind_mode != prev {
-                                *mutated_label = Some("Change Rotary Unwind Mode");
-                            }
-                        },
+                        &mut setup.rotary.unwind_mode,
+                        &RotaryUnwindMode::ALL,
+                        RotaryUnwindMode::label,
+                        "Change Rotary Unwind Mode",
                     );
+                }
+
+                if let Some(lbl) = f.take_undo_label() {
+                    *mutated_label = Some(lbl);
                 }
             });
         },
@@ -197,67 +132,53 @@ pub(super) fn show_rotary_tab(
         true,
         |ui| {
             inspector_grid(ui, ("setup_rotary_chuck_grid", setup_idx), |ui| {
-                let mut sg = SetupGrid {
-                    ui,
-                    setup_idx,
-                    eval_ctx,
-                    mutated: mutated_label,
-                };
-                sg.len(
+                let mut f =
+                    InspectorForm::new(ui, ("setup_rotary_chuck_form", setup_idx), eval_ctx);
+                f.set_tip("Rotary centerline offset in Setup WCS").len(
                     off0_lbl,
-                    "rot_off0",
                     &mut setup.rotary.center_offset_wcs[0],
                     "Edit Rotary Center Offset",
                 );
-                sg.len(
+                f.set_tip("Rotary centerline offset in Setup WCS").len(
                     off1_lbl,
-                    "rot_off1",
                     &mut setup.rotary.center_offset_wcs[1],
                     "Edit Rotary Center Offset",
                 );
-                sg.len(
-                    "Clearance Margin",
-                    "rot_clr_off",
-                    &mut setup.rotary.clearance_radial_offset,
-                    "Edit Rotary Clearance Offset",
-                );
-                sg.len(
+                f.set_tip("Radial clearance margin outside cylindrical stock outer radius")
+                    .len(
+                        "Clearance Margin",
+                        &mut setup.rotary.clearance_radial_offset,
+                        "Edit Rotary Clearance Offset",
+                    );
+                f.set_tip("Outer diameter of rotary chuck body / jaws").len(
                     "Chuck Diameter",
-                    "rot_chuck_d",
                     &mut setup.rotary.chuck_diameter,
                     "Edit Rotary Chuck Diameter",
                 );
-                sg.len(
-                    "Chuck Length",
-                    "rot_chuck_l",
-                    &mut setup.rotary.chuck_length,
-                    "Edit Rotary Chuck Length",
-                );
-                grid_row(
-                    sg.ui,
-                    "Chuck Side",
-                    Some("Place rotary chuck at the negative or positive end of the stock axis"),
-                    |ui| {
-                        let prev = setup.rotary.chuck_end_positive;
-                        ui.horizontal(|ui| {
-                            ui.selectable_value(
-                                &mut setup.rotary.chuck_end_positive,
-                                false,
-                                "-End",
-                            )
+                f.set_tip("Axial length of rotary chuck body extending past stock end")
+                    .len(
+                        "Chuck Length",
+                        &mut setup.rotary.chuck_length,
+                        "Edit Rotary Chuck Length",
+                    );
+                let prev_end = setup.rotary.chuck_end_positive;
+                f.set_tip("Place rotary chuck at the negative or positive end of the stock axis")
+                    .row("Chuck Side", |ui| {
+                        ui.selectable_value(&mut setup.rotary.chuck_end_positive, false, "-End")
                             .on_hover_text(
                                 "Place the rotary chuck at the negative end of the bar stock",
                             );
-                            ui.selectable_value(&mut setup.rotary.chuck_end_positive, true, "+End")
-                                .on_hover_text(
-                                    "Place the rotary chuck at the positive end of the bar stock",
-                                );
-                        });
-                        if setup.rotary.chuck_end_positive != prev {
-                            *sg.mutated = Some("Flip Rotary Chuck End");
-                        }
-                    },
-                );
+                        ui.selectable_value(&mut setup.rotary.chuck_end_positive, true, "+End")
+                            .on_hover_text(
+                                "Place the rotary chuck at the positive end of the bar stock",
+                            );
+                    });
+                if setup.rotary.chuck_end_positive != prev_end {
+                    f.mark_changed("Flip Rotary Chuck End");
+                }
+                if let Some(lbl) = f.take_undo_label() {
+                    *mutated_label = Some(lbl);
+                }
             });
 
             ui.add_space(4.0);
