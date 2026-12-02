@@ -27,6 +27,7 @@
 mod edge_trim;
 mod periodic_surface;
 mod placement;
+mod planar;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;
@@ -36,8 +37,9 @@ mod unwrap_types;
 use std::collections::HashMap;
 
 use monstertruck_io::step::load::step_geometry::{
-    Curve3D, ParameterBoundary2D, ParameterDivision2D, ParametricSurface, ParametricSurface3D,
-    Point3, SearchNearestParameter, SearchParameter, Surface, SurfaceParameter,
+    Curve3D, ElementarySurface, ParameterBoundary2D, ParameterDivision2D, ParametricSurface,
+    ParametricSurface3D, Plane, Point3, SearchNearestParameter, SearchParameter, Surface,
+    SurfaceParameter,
 };
 use monstertruck_meshing::prelude::{
     ExactTrimBoundary2D, Parallelizable, PolygonMesh, PolylineCurve, RobustMeshableShape,
@@ -51,29 +53,59 @@ use rayon::prelude::*;
 pub(crate) use self::edge_trim::trim_bounded_step_edges;
 use self::periodic_surface::{PeriodicStepCurve, PeriodicStepSurface};
 pub(crate) use self::placement::sanitize_step_axis2_placements;
+use self::planar::try_tessellate_planar_face;
 use self::unwrap_chart::{PeriodicAxisHint, try_tessellate_unwrapped_periodic_face};
 
-/// Tessellates `trimmed` cleanly, routing both natively periodic surfaces
-/// (`CylindricalSurface`, `ConicalSurface`, `Sphere`, `ToroidalSurface`,
-/// `RevolutionSurface`, etc.) and geometrically closed `BsplineSurface` /
-/// `NurbsSurface` faces through `PolyBoundaryPiece::try_new` (via
-/// [`PeriodicStepCurve`]) using the shared 3D edge polylines produced for the
-/// shell so seam-split and closed-circle boundary loops unwrap continuously and
-/// stitch watertightly to adjacent faces.
+/// Minimum boundary-wire count on a STEP `PLANE` face above which ChipCutter unconditionally
+/// routes the face through the fast `O(N log N)` Morton-indexed `earcut` tessellator even on
+/// small single-part STEP files (`<= 2,500` faces), preventing `spade` CDT stalls on
+/// perforated plates and grilles while preserving exact bit-for-bit parity on simple CAM parts.
+const FAST_PLANAR_BOUNDARY_THRESHOLD: usize = 8;
+
+/// Maximum number of boundary wires on a failed planar face allowed to fall back to
+/// `monstertruck-meshing`'s `spade` CDT triangulator. Faces with more than this many
+/// boundaries are never sent to CDT to avoid multi-minute `legalize_edge` stalls on
+/// heavily perforated panels.
+const MAX_PLANAR_CDT_FALLBACK_BOUNDARIES: usize = 32;
+
+/// Tessellates `trimmed` cleanly, routing:
+/// - STEP `PLANE` faces through ChipCutter's fast `O(N log N)` Morton-indexed `earcut`
+///   planar tessellator ([`planar::try_tessellate_planar_face`]) whenever
+///   `use_fast_planar_for_all` is `true` (large assemblies with `> 2,500` STEP faces) OR
+///   the face has `> 8` boundary wires (any perforated planar panel regardless of file size),
+/// - natively periodic surfaces (`CylindricalSurface`, `ConicalSurface`, `Sphere`,
+///   `ToroidalSurface`, `RevolutionSurface`, etc.) and geometrically closed
+///   `BsplineSurface` / `NurbsSurface` faces through `PolyBoundaryPiece::try_new` (via
+///   [`PeriodicStepCurve`]), and
+/// - all other non-periodic faces through `CompressedTrimmedShell::robust_triangulation`,
+///
+/// all sharing the exact same pre-meshed 3D shell edge polylines so adjacent faces stitch
+/// watertightly.
 pub(crate) fn tessellate_step_shell<T>(
     trimmed: &CompressedTrimmedShell<Point3, Curve3D, Surface, T>,
     tol_file_units: f64,
+    use_fast_planar_for_all: bool,
 ) -> CompressedShell<Point3, PolylineCurve<Point3>, Option<PolygonMesh>>
 where
     T: Clone + ExactTrimBoundary2D + Parallelizable,
 {
+    let mut planar_faces: Vec<(usize, Plane, Vec<Vec<CompressedEdgeIndex>>, bool)> = Vec::new();
     let mut non_periodic_indices = Vec::new();
     let mut non_periodic_faces = Vec::new();
     let mut native_periodic_faces = Vec::new();
     let mut closed_nurbs_faces = Vec::new();
 
     for (face_idx, face) in trimmed.faces.iter().enumerate() {
-        if let Some(ps) = PeriodicStepSurface::try_from_surface(&face.surface) {
+        if let Surface::ElementarySurface(ElementarySurface::Plane(plane)) = &face.surface
+            && (use_fast_planar_for_all || face.boundaries.len() > FAST_PLANAR_BOUNDARY_THRESHOLD)
+        {
+            planar_faces.push((
+                face_idx,
+                *plane,
+                strip_trim_curves(&face.boundaries),
+                face.orientation,
+            ));
+        } else if let Some(ps) = PeriodicStepSurface::try_from_surface(&face.surface) {
             closed_nurbs_faces.push((
                 face_idx,
                 CompressedFace {
@@ -97,36 +129,19 @@ where
         }
     }
 
-    if native_periodic_faces.is_empty() && closed_nurbs_faces.is_empty() {
+    if planar_faces.is_empty() && native_periodic_faces.is_empty() && closed_nurbs_faces.is_empty()
+    {
         return trimmed.robust_triangulation(tol_file_units);
     }
 
-    // 1. Tessellate all non-periodic faces AND all shell edges once so every face
-    //    (periodic or non-periodic) shares identical boundary polylines along shared edges.
+    // 1. Tessellate all curved non-periodic faces AND all shell edges once so every face
+    //    (planar, periodic, or curved non-periodic) shares identical 3D boundary polylines.
     let non_periodic_shell = CompressedTrimmedShell {
         vertices: trimmed.vertices.clone(),
         edges: trimmed.edges.clone(),
         faces: non_periodic_faces,
     };
     let meshed_base = non_periodic_shell.robust_triangulation(tol_file_units);
-
-    let shared_periodic_edges: Vec<CompressedEdge<PeriodicStepCurve>> = trimmed
-        .edges
-        .iter()
-        .enumerate()
-        .map(|(edge_idx, src_edge)| {
-            let curve = meshed_base
-                .edges
-                .get(edge_idx)
-                .filter(|me| me.curve.len() >= 2)
-                .map(|me| PeriodicStepCurve::PreMeshed(me.curve.clone()))
-                .unwrap_or_else(|| PeriodicStepCurve::Exact(src_edge.curve.clone()));
-            CompressedEdge {
-                vertices: src_edge.vertices,
-                curve,
-            }
-        })
-        .collect();
 
     let mut ordered_faces: Vec<Option<CompressedFace<Option<PolygonMesh>>>> =
         vec![None; trimmed.faces.len()];
@@ -135,33 +150,48 @@ where
         ordered_faces[face_idx] = Some(meshed_face);
     }
 
-    // 2. Tessellate natively periodic faces:
-    //    - First attempt clean single-chart UV unwrapping for periodic faces with
-    //      two full-wrap ends and either a non-planar 360° end loop or interior cutout
-    //      holes (avoiding `monstertruck-meshing`'s planar-only `periodic_open_axis_full_span`
-    //      rejection and `[0, 2π] × [0, 1]` placeholder fallback).
-    //    - Route all other natively periodic faces through `CompressedShell::robust_triangulation`
-    //      with `PeriodicStepCurve`.
-    if !native_periodic_faces.is_empty() {
-        let failed_indices = tessellate_periodic_bucket(
-            &trimmed.vertices,
-            &shared_periodic_edges,
-            native_periodic_faces,
-            tol_file_units,
-            &mut ordered_faces,
-        );
+    // 2. Tessellate STEP `PLANE` faces in parallel via the Morton-indexed `earcut` tessellator.
+    if !planar_faces.is_empty() {
+        let planar_results: Vec<Option<PolygonMesh>> = planar_faces
+            .par_iter()
+            .map(|(_, plane, boundaries, _)| {
+                try_tessellate_planar_face(plane, boundaries, &meshed_base.edges)
+            })
+            .collect();
 
-        // Safety fallback: if a degenerate periodic face failed 3D wire projection,
-        // retry it through the standard trimmed tessellator so no face is ever dropped.
-        if !failed_indices.is_empty() {
-            let failed_faces: Vec<CompressedTrimmedFace<Surface, T>> = failed_indices
+        let mut planar_fallback_indices = Vec::new();
+        for ((face_idx, _, boundaries, orientation), poly) in
+            planar_faces.into_iter().zip(planar_results)
+        {
+            if let Some(mesh) = poly {
+                ordered_faces[face_idx] = Some(CompressedFace {
+                    boundaries,
+                    orientation,
+                    surface: Some(mesh),
+                });
+            } else if boundaries.len() <= MAX_PLANAR_CDT_FALLBACK_BOUNDARIES {
+                planar_fallback_indices.push(face_idx);
+            } else {
+                // Never route > 32-boundary perforated planar faces into `spade` CDT.
+                ordered_faces[face_idx] = Some(CompressedFace {
+                    boundaries,
+                    orientation,
+                    surface: None,
+                });
+            }
+        }
+
+        if !planar_fallback_indices.is_empty() {
+            let fallback_faces: Vec<CompressedTrimmedFace<Surface, T>> = planar_fallback_indices
                 .iter()
                 .map(|&idx| trimmed.faces[idx].clone())
                 .collect();
             let (fallback_shell, local_to_orig_edge) =
-                compact_trimmed_shell_for_faces(&trimmed.vertices, &trimmed.edges, failed_faces);
+                compact_trimmed_shell_for_faces(&trimmed.vertices, &trimmed.edges, fallback_faces);
             let meshed_fallback = fallback_shell.robust_triangulation(tol_file_units);
-            for (face_idx, mut meshed_face) in failed_indices.into_iter().zip(meshed_fallback.faces)
+            for (face_idx, mut meshed_face) in planar_fallback_indices
+                .into_iter()
+                .zip(meshed_fallback.faces)
             {
                 restore_face_edge_indices(&mut meshed_face.boundaries, &local_to_orig_edge);
                 ordered_faces[face_idx] = Some(meshed_face);
@@ -169,15 +199,74 @@ where
         }
     }
 
-    // 3. Tessellate geometrically closed B-spline / NURBS faces via `PeriodicStepSurface`.
-    if !closed_nurbs_faces.is_empty() {
-        let _ = tessellate_periodic_bucket(
-            &trimmed.vertices,
-            &shared_periodic_edges,
-            closed_nurbs_faces,
-            tol_file_units,
-            &mut ordered_faces,
-        );
+    // 3. Build shared pre-meshed periodic edges only when periodic/closed-NURBS faces exist.
+    if !native_periodic_faces.is_empty() || !closed_nurbs_faces.is_empty() {
+        let shared_periodic_edges: Vec<CompressedEdge<PeriodicStepCurve>> = trimmed
+            .edges
+            .iter()
+            .enumerate()
+            .map(|(edge_idx, src_edge)| {
+                let curve = meshed_base
+                    .edges
+                    .get(edge_idx)
+                    .filter(|me| me.curve.len() >= 2)
+                    .map(|me| PeriodicStepCurve::PreMeshed(me.curve.clone()))
+                    .unwrap_or_else(|| PeriodicStepCurve::Exact(src_edge.curve.clone()));
+                CompressedEdge {
+                    vertices: src_edge.vertices,
+                    curve,
+                }
+            })
+            .collect();
+
+        // 3a. Tessellate natively periodic faces:
+        //    - First attempt clean single-chart UV unwrapping for periodic faces with
+        //      two full-wrap ends and either a non-planar 360° end loop or interior cutout
+        //      holes (avoiding `monstertruck-meshing`'s planar-only `periodic_open_axis_full_span`
+        //      rejection and `[0, 2π] × [0, 1]` placeholder fallback).
+        //    - Route all other natively periodic faces through `CompressedShell::robust_triangulation`
+        //      with `PeriodicStepCurve`.
+        if !native_periodic_faces.is_empty() {
+            let failed_indices = tessellate_periodic_bucket(
+                &trimmed.vertices,
+                &shared_periodic_edges,
+                native_periodic_faces,
+                tol_file_units,
+                &mut ordered_faces,
+            );
+
+            // Safety fallback: if a degenerate periodic face failed 3D wire projection,
+            // retry it through the standard trimmed tessellator so no face is ever dropped.
+            if !failed_indices.is_empty() {
+                let failed_faces: Vec<CompressedTrimmedFace<Surface, T>> = failed_indices
+                    .iter()
+                    .map(|&idx| trimmed.faces[idx].clone())
+                    .collect();
+                let (fallback_shell, local_to_orig_edge) = compact_trimmed_shell_for_faces(
+                    &trimmed.vertices,
+                    &trimmed.edges,
+                    failed_faces,
+                );
+                let meshed_fallback = fallback_shell.robust_triangulation(tol_file_units);
+                for (face_idx, mut meshed_face) in
+                    failed_indices.into_iter().zip(meshed_fallback.faces)
+                {
+                    restore_face_edge_indices(&mut meshed_face.boundaries, &local_to_orig_edge);
+                    ordered_faces[face_idx] = Some(meshed_face);
+                }
+            }
+        }
+
+        // 3b. Tessellate geometrically closed B-spline / NURBS faces via `PeriodicStepSurface`.
+        if !closed_nurbs_faces.is_empty() {
+            let _ = tessellate_periodic_bucket(
+                &trimmed.vertices,
+                &shared_periodic_edges,
+                closed_nurbs_faces,
+                tol_file_units,
+                &mut ordered_faces,
+            );
+        }
     }
 
     let faces = ordered_faces

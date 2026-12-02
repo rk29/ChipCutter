@@ -24,11 +24,48 @@ use crate::{
 };
 
 /// Maximum number of STEP shells extracted concurrently per bounded-memory batch.
-const SHELL_BATCH_SIZE: usize = 16;
+const MAX_BATCH_SHELLS: usize = 16;
+/// Maximum total STEP faces allowed across concurrently extracted shells in a single batch.
+///
+/// Small shells pack up to `MAX_BATCH_SHELLS` concurrently while giant multi-thousand-face
+/// shells run solo (still parallelizing across their own edges and faces internally via `rayon`)
+/// so multiple multi-thousand-face shells never pile up in RAM simultaneously.
+const MAX_BATCH_FACES: usize = 4_000;
 /// STEP face count threshold at or below which the requested chord tolerance is used unchanged.
 const ADAPTIVE_TOL_FACE_THRESHOLD: usize = 2_500;
 /// Upper cap (`mm`) on complexity-scaled viewport tessellation chord tolerance.
 const MAX_ADAPTIVE_CHORD_TOL_MM: f64 = 0.50;
+
+/// Partitions an ordered slice of shell face counts into contiguous index ranges (`start..end`)
+/// respecting both `max_shells` and `max_faces` budgets while preserving deterministic order.
+pub(crate) fn partition_shell_batches(
+    shell_face_counts: &[usize],
+    max_shells: usize,
+    max_faces: usize,
+) -> Vec<std::ops::Range<usize>> {
+    let max_shells = max_shells.max(1);
+    let mut batches = Vec::new();
+    let mut start = 0usize;
+    let mut current_faces = 0usize;
+
+    for (idx, &faces) in shell_face_counts.iter().enumerate() {
+        let current_len = idx - start;
+        if current_len > 0
+            && (current_len >= max_shells || current_faces.saturating_add(faces) > max_faces)
+        {
+            batches.push(start..idx);
+            start = idx;
+            current_faces = 0;
+        }
+        current_faces = current_faces.saturating_add(faces);
+    }
+
+    if start < shell_face_counts.len() {
+        batches.push(start..shell_face_counts.len());
+    }
+
+    batches
+}
 
 /// Computes the effective viewport tessellation chord tolerance (`mm`) for a STEP file with
 /// `step_face_count` faces.
@@ -104,6 +141,7 @@ impl CadKernel for MonstertruckKernel {
         let entity_refusals = table.entity_report.total();
         let effective_tol_mm = effective_step_chord_tol_mm(tol_mm, step_face_count);
         let tol_file_units = (effective_tol_mm / unit_scale).max(1e-5);
+        let use_fast_planar_for_all = step_face_count > ADAPTIVE_TOL_FACE_THRESHOLD;
 
         let mut shells_ms = 0.0_f64;
         let mut merge_ms = 0.0_f64;
@@ -127,6 +165,7 @@ impl CadKernel for MonstertruckKernel {
                 &table,
                 unit_scale,
                 tol_file_units,
+                use_fast_planar_for_all,
             )?;
             shells_ms = t_shells.elapsed().as_secs_f64() * 1000.0;
 
@@ -165,9 +204,16 @@ impl CadKernel for MonstertruckKernel {
                 shell.dropped_tessellation_faces,
             )
         } else {
+            let shell_face_counts: Vec<usize> = sorted_shells
+                .iter()
+                .map(|(_, step_shell)| step_shell.cfs_faces.len())
+                .collect();
+            let batches =
+                partition_shell_batches(&shell_face_counts, MAX_BATCH_SHELLS, MAX_BATCH_FACES);
             let mut acc = ShellMergeAccumulator::with_shell_capacity(step_shell_count);
-            for (batch_idx, chunk) in sorted_shells.chunks(SHELL_BATCH_SIZE).enumerate() {
-                let base_body_idx = batch_idx * SHELL_BATCH_SIZE;
+            for range in batches {
+                let base_body_idx = range.start;
+                let chunk = &sorted_shells[range];
                 let t_chunk = Instant::now();
                 let batch_extracted = chunk
                     .par_iter()
@@ -180,6 +226,7 @@ impl CadKernel for MonstertruckKernel {
                             &table,
                             unit_scale,
                             tol_file_units,
+                            use_fast_planar_for_all,
                         )
                     })
                     .collect::<Result<Vec<ExtractedShell>, CadError>>()?;
@@ -267,6 +314,7 @@ fn extract_single_shell(
     table: &Table,
     unit_scale: f64,
     tol_file_units: f64,
+    use_fast_planar_for_all: bool,
 ) -> Result<ExtractedShell, CadError> {
     let body_id = BodyId(body_idx as u32);
     let (mut trimmed, shell_report) = table
@@ -278,7 +326,7 @@ fn extract_single_shell(
     let topology_loss_count = shell_report.total_lost();
 
     trim_bounded_step_edges(&mut trimmed, unit_scale);
-    let meshed = tessellate_step_shell(&trimmed, tol_file_units);
+    let meshed = tessellate_step_shell(&trimmed, tol_file_units, use_fast_planar_for_all);
 
     let mut edges = Vec::with_capacity(trimmed.edges.len());
     let mut edge_polylines = Vec::with_capacity(trimmed.edges.len());
@@ -1364,5 +1412,36 @@ mod tests {
         assert_eq!(effective_step_chord_tol_mm(0.75, 100), 0.75);
         assert_eq!(effective_step_chord_tol_mm(0.75, 10_000), 0.75);
         assert_eq!(effective_step_chord_tol_mm(1.25, 200_000), 1.25);
+    }
+
+    #[test]
+    fn partition_shell_batches_packs_small_shells_and_isolates_giant_shells_deterministically() {
+        // Empty input produces no batches.
+        assert!(partition_shell_batches(&[], MAX_BATCH_SHELLS, MAX_BATCH_FACES).is_empty());
+
+        // 40 small shells (50 faces each -> 800 faces per 16-shell batch) pack cleanly up to 16.
+        let small = vec![50usize; 40];
+        assert_eq!(
+            partition_shell_batches(&small, MAX_BATCH_SHELLS, MAX_BATCH_FACES),
+            vec![0..16, 16..32, 32..40]
+        );
+
+        // Mixed sizes: small shells pack together while >= MAX_BATCH_FACES shells run solo.
+        let mixed = [
+            100, 200, 300,    // 600 <= 4000 -> batch 0..3
+            5_500,  // > 4000 -> solo batch 3..4
+            14_245, // > 4000 -> solo batch 4..5
+            2_000, 2_000, // exact 4000 -> batch 5..7
+            1, 150,   // 151 -> batch 7..9
+            4_000, // exact budget, but 151+4000 > 4000 -> solo batch 9..10
+            10,    // batch 10..11
+        ];
+        let batches = partition_shell_batches(&mixed, MAX_BATCH_SHELLS, MAX_BATCH_FACES);
+        assert_eq!(batches, vec![0..3, 3..4, 4..5, 5..7, 7..9, 9..10, 10..11]);
+
+        // Verify exact contiguous coverage of 0..mixed.len() in deterministic order.
+        let flat: Vec<usize> = batches.into_iter().flatten().collect();
+        let expected: Vec<usize> = (0..mixed.len()).collect();
+        assert_eq!(flat, expected);
     }
 }

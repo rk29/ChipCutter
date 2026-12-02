@@ -10,7 +10,7 @@ Strike a clean balance between execution speed and peak memory usage on massive 
 
 - **Crates:**
   - `chip-bvh` (`crates/chip-bvh/src/mesh.rs`)
-  - `chip-cad` (`crates/chip-cad/src/model.rs`, `crates/chip-cad/src/monstertruck_kernel.rs`, `crates/chip-cad/src/picking.rs`, `crates/chip-cad/src/transform.rs`, `crates/chip-cad/src/mesh/mod.rs` — any `CadDocument` struct literal sites)
+  - `chip-cad` (`crates/chip-cad/src/model.rs`, `crates/chip-cad/src/monstertruck_kernel.rs`, `crates/chip-cad/src/step_periodic/mod.rs`, `crates/chip-cad/src/step_periodic/planar.rs`, `crates/chip-cad/src/picking.rs`, `crates/chip-cad/src/transform.rs`, `crates/chip-cad/src/mesh/mod.rs` — any `CadDocument` struct literal sites)
   - `chip-gui` (`crates/chip-gui/src/main.rs`, `crates/chip-gui/src/app/loader/cad_apply.rs`)
   - `specs/` (`specs/02-cad-selection.md`, `specs/10-roadmap.md`)
 - **New Dependencies:** None (strictly crates.io `monstertruck 0.4.2`, no fork/patch).
@@ -23,14 +23,21 @@ Strike a clean balance between execution speed and peak memory usage on massive 
 
 ## Proposed Changes
 
-### 1. Streaming Chunked Parallel Shell Extraction & Early `Table` Drop (`crates/chip-cad/src/monstertruck_kernel.rs`)
-- **Problem:** `sorted_shells.par_iter().collect::<Vec<ExtractedShell>>()` holds all extracted shells in RAM simultaneously while `table` (~4 GB on a 400 MB STEP file) is still live, and `merge_extracted_shells` then allocates a second full copy of all mesh arenas (~2.5× peak memory).
+### 1. Streaming Face-Budgeted Parallel Shell Extraction & Early `Table` Drop (`crates/chip-cad/src/monstertruck_kernel.rs`)
+- **Problem:** `sorted_shells.par_iter().collect::<Vec<ExtractedShell>>()` holds all extracted shells in RAM simultaneously while `table` (~4 GB on a 400 MB STEP file) is still live, and `merge_extracted_shells` then allocates a second full copy of all mesh arenas (~2.5× peak memory). Even a fixed 16-shell chunk can briefly spike RSS when adjacent multi-thousand-face shells land in the same chunk.
 - **Change:**
   - Introduce a `ShellMergeAccumulator` holding the final `bodies`, `faces`, `loops`, `edges`, `render_mesh`, and `doc_aabb` with an `append_shell(&mut self, extracted: ExtractedShell)` method applying deterministic global ID offsets (`BodyId`, `FaceId`, `LoopId`, `EdgeId`, render vertex index offsets).
-  - Process `sorted_shells` in deterministic bounded batches (`const SHELL_BATCH_SIZE: usize = 16;`):
-    - For each batch, run `batch.par_iter().enumerate().map(...)` into a small `Vec<ExtractedShell>` (at most 16 shells in flight at once), then immediately `append_shell` each result in deterministic order and drop the batch before starting the next batch!
+  - Partition `sorted_shells` via a deterministic face-budgeted batcher (`const MAX_BATCH_SHELLS: usize = 16; const MAX_BATCH_FACES: usize = 4_000;`, estimating shell face counts from `step_shell.cfs_faces.len()`):
+    - Small shells pack up to 16 concurrently across shells, while giant `>= 4,000`-face shells run solo in their own 1-shell batch (utilizing all `rayon` cores across their own edges and faces internally) without piling multiple giant shells into RAM simultaneously.
+    - Immediately `append_shell` each batch result in deterministic order and drop batch temporaries before starting the next batch.
     - For single-shell files (`sorted_shells.len() == 1`), keep the zero-copy fast path moving `ExtractedShell`'s vectors directly into `CadDocument`.
   - Immediately after the batch loop finishes, explicitly `drop(sorted_shells); drop(table);` so the STEP `Table` (~4+ GB on huge files) is freed before returning `CadDocument` (and before `CadPicker::build` + `TopologyGraph::build` allocate).
+
+### 1b. Fast `O(N log N)` Morton-Indexed `earcut` Planar Face Tessellator (`crates/chip-cad/src/step_periodic/planar.rs`, `mod.rs`)
+- **Problem:** `monstertruck-meshing`'s `cdt_trimming_tessellation` routes STEP `PLANE` faces through `spade::ConstrainedDelaunayTriangulation::legalize_edge` → `robust::incircleadapt`, which can stall for 45+ minutes on heavily perforated planar panels with 400–700+ regular-lattice cutout holes.
+- **Change:**
+  - Implement a pure-Rust, zero-`unsafe`, zero-new-dependency `O(N log N)` Morton Z-order indexed Mapbox `earcut` v3 planar face tessellator (`try_tessellate_planar_face`) operating directly on each plane's exact right-handed orthonormal basis `(u_axis, v_axis, +n)` and pre-meshed shared 3D shell edge polylines (`meshed_base.edges`) with exact outward-normal parity, multi-island + nested-hole classification, fast paths for simple 3-/4-vertex rings, and strict iteration bounds.
+  - Partition `tessellate_step_shell` into planar, closed-NURBS, natively periodic, and curved non-periodic buckets, routing STEP `PLANE` faces through `planar.rs` in parallel via `rayon::par_iter()` whenever `step_face_count > 2,500` (100% of planar faces in large assemblies) OR `face.boundaries.len() > 8` (every perforated plate/grille regardless of file size), while preserving exact bit-for-bit parity on small normal CAM parts (`<= 2,500` faces with `<= 8` loops per planar face). Small failed planar faces (`<= 32` boundaries) fall back cleanly to compacted `robust_triangulation`; heavily perforated failed faces (`> 32` boundaries) are never routed into `spade` CDT.
 
 ### 2. Complexity-Scaled Tessellation Tolerance for Huge Assemblies (`crates/chip-cad/src/monstertruck_kernel.rs`)
 - **Problem:** Inside `monstertruck-meshing` (`SURFACE_SPAN_TOLERANCE_FACTOR = 8.0`, `MAX_SURFACE_SPAN_INTERVALS = 32`), fixed `0.02 mm` chord tolerance forces every curved face larger than `5.1 mm` to densify up to a `32 × 32` CDT grid (~2,000 triangles/face). On a 135,000-face assembly (~62,000 curved faces), this produces tens of millions of triangles, exhausting RAM and stalling CDT triangulation for tens of minutes.

@@ -900,3 +900,177 @@ fn planar_cap_3d_prefilter_skips_plain_cylinder_and_unwraps_holed_and_non_planar
         "unwrapped non-planar cylinder must produce triangles"
     );
 }
+
+#[test]
+fn perforated_12_hole_planar_step_faces_route_through_earcut_with_exact_area_and_normals() {
+    // Builds a STEP shell containing two perforated planar faces (1 outer 100x80 rectangle +
+    // 12 circular holes of radius 3.0 mm => 13 boundary loops > FAST_PLANAR_BOUNDARY_THRESHOLD = 8),
+    // one with `same_sense = .T.` (+Z normal) and one with `same_sense = .F.` (-Z normal).
+    let mut entities = String::new();
+    let mut next_id = 100usize;
+    let mut alloc = || {
+        let id = next_id;
+        next_id += 1;
+        id
+    };
+
+    let build_face = |entities: &mut String,
+                      alloc: &mut dyn FnMut() -> usize,
+                      z: f64,
+                      same_sense: &str|
+     -> usize {
+        let mut bound_ids = Vec::new();
+
+        // Outer 100 x 80 rectangle at Z = z
+        let corners = [(0.0_f64, 0.0_f64), (100.0, 0.0), (100.0, 80.0), (0.0, 80.0)];
+        let mut vert_ids = Vec::new();
+        for (x, y) in corners {
+            let p_id = alloc();
+            let v_id = alloc();
+            entities.push_str(&format!(
+                "#{p_id} = CARTESIAN_POINT('',({x}.,{y}.,{z}.));\n#{v_id} = VERTEX_POINT('',#{p_id});\n"
+            ));
+            vert_ids.push(v_id);
+        }
+        let mut oe_ids = Vec::new();
+        for i in 0..4 {
+            let (x0, y0) = corners[i];
+            let (x1, y1) = corners[(i + 1) % 4];
+            let dx = x1 - x0;
+            let dy = y1 - y0;
+            let len = dx.hypot(dy);
+            let p_id = alloc();
+            let d_id = alloc();
+            let vec_id = alloc();
+            let line_id = alloc();
+            let ec_id = alloc();
+            let oe_id = alloc();
+            entities.push_str(&format!(
+                "#{p_id} = CARTESIAN_POINT('',({x0}.,{y0}.,{z}.));\n\
+                 #{d_id} = DIRECTION('',({:.9},{:.9},0.));\n\
+                 #{vec_id} = VECTOR('',#{d_id},1.);\n\
+                 #{line_id} = LINE('',#{p_id},#{vec_id});\n\
+                 #{ec_id} = EDGE_CURVE('',#{},#{},#{line_id},.T.);\n\
+                 #{oe_id} = ORIENTED_EDGE('',*,*,#{ec_id},.T.);\n",
+                dx / len,
+                dy / len,
+                vert_ids[i],
+                vert_ids[(i + 1) % 4]
+            ));
+            oe_ids.push(oe_id);
+        }
+        let loop_id = alloc();
+        let fb_id = alloc();
+        let oe_list: Vec<String> = oe_ids.iter().map(|id| format!("#{id}")).collect();
+        entities.push_str(&format!(
+            "#{loop_id} = EDGE_LOOP('',({}));\n#{fb_id} = FACE_OUTER_BOUND('',#{loop_id},.T.);\n",
+            oe_list.join(",")
+        ));
+        bound_ids.push(fb_id);
+
+        // 4 x 3 = 12 circular holes (R = 3.0 mm)
+        for row in 0..3 {
+            for col in 0..4 {
+                let cx = 15.0 + (col as f64) * 22.0;
+                let cy = 15.0 + (row as f64) * 24.0;
+                let cp_id = alloc();
+                let ax_id = alloc();
+                let circ_id = alloc();
+                let vp_pt = alloc();
+                let vp_id = alloc();
+                let ec_id = alloc();
+                let oe_id = alloc();
+                let hl_id = alloc();
+                let hb_id = alloc();
+                entities.push_str(&format!(
+                    "#{cp_id} = CARTESIAN_POINT('',({cx}.,{cy}.,{z}.));\n\
+                     #{ax_id} = AXIS2_PLACEMENT_3D('',#{cp_id},#13,#14);\n\
+                     #{circ_id} = CIRCLE('',#{ax_id},3.);\n\
+                     #{vp_pt} = CARTESIAN_POINT('',({}, {cy}., {z}.));\n\
+                     #{vp_id} = VERTEX_POINT('',#{vp_pt});\n\
+                     #{ec_id} = EDGE_CURVE('',#{vp_id},#{vp_id},#{circ_id},.T.);\n\
+                     #{oe_id} = ORIENTED_EDGE('',*,*,#{ec_id},.F.);\n\
+                     #{hl_id} = EDGE_LOOP('',(#{oe_id}));\n\
+                     #{hb_id} = FACE_BOUND('',#{hl_id},.T.);\n",
+                    cx + 3.0
+                ));
+                bound_ids.push(hb_id);
+            }
+        }
+
+        let pl_pt = alloc();
+        let pl_ax = alloc();
+        let pl_id = alloc();
+        let face_id = alloc();
+        let b_list: Vec<String> = bound_ids.iter().map(|id| format!("#{id}")).collect();
+        entities.push_str(&format!(
+            "#{pl_pt} = CARTESIAN_POINT('',(0.,0.,{z}.));\n\
+             #{pl_ax} = AXIS2_PLACEMENT_3D('',#{pl_pt},#13,#14);\n\
+             #{pl_id} = PLANE('',#{pl_ax});\n\
+             #{face_id} = ADVANCED_FACE('',({}),#{pl_id},{same_sense});\n",
+            b_list.join(",")
+        ));
+        face_id
+    };
+
+    let f_top = build_face(&mut entities, &mut alloc, 10.0, ".T.");
+    let f_bot = build_face(&mut entities, &mut alloc, 0.0, ".F.");
+    entities.push_str(&format!("#16 = CLOSED_SHELL('',(#{f_top},#{f_bot}));\n"));
+
+    let step = wrap_step_data(
+        "PerforatedPlate12",
+        "12-Hole Perforated Planar STEP Regression",
+        &entities,
+    );
+    let doc = MonstertruckKernel
+        .load_step_bytes("plate12.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+        .expect("load 12-hole perforated STEP");
+
+    assert_eq!(doc.faces.len(), 2);
+    let expected_area = 100.0 * 80.0 - 12.0 * PI * 9.0;
+    assert!(
+        (doc.faces[0].area_mm2 - doc.faces[1].area_mm2).abs() < 1e-6,
+        "top and bottom perforated faces must have identical area ({:.6} vs {:.6})",
+        doc.faces[0].area_mm2,
+        doc.faces[1].area_mm2
+    );
+
+    for (face_idx, expected_nz) in [(0usize, 1.0_f64), (1usize, -1.0_f64)] {
+        let face = &doc.faces[face_idx];
+        // Inscribed circle polylines at 0.02 mm chord tolerance yield ~0.04% larger plate area.
+        assert!(
+            (face.area_mm2 - expected_area).abs() < 5.0,
+            "face {face_idx}: expected area ~{expected_area:.2}, got {:.2}",
+            face.area_mm2
+        );
+        match face.surface {
+            SurfaceKind::Plane { normal, .. } => {
+                assert!(
+                    (normal.z - expected_nz).abs() < 1e-6,
+                    "face {face_idx}: expected normal.z={expected_nz}, got {normal:?}"
+                );
+            }
+            other => panic!("expected Plane surface, got {other:?}"),
+        }
+        // Verify triangle winding matches the face's outward normal!
+        let mut tri_count = 0usize;
+        for tri in doc
+            .render_mesh
+            .pick_triangles
+            .iter()
+            .filter(|t| t.face_id.0 == face_idx as u32)
+        {
+            tri_count += 1;
+            let cross = (tri.v1_mm - tri.v0_mm).cross(tri.v2_mm - tri.v0_mm);
+            let tri_n = cross.normalize();
+            assert!(
+                (tri_n.z - expected_nz).abs() < 1e-6,
+                "face {face_idx}: triangle normal mismatch: got {tri_n:?}, expected z={expected_nz}"
+            );
+        }
+        assert!(
+            tri_count > 100,
+            "expected full triangulated perforated face"
+        );
+    }
+}
