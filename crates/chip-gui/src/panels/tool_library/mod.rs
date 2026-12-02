@@ -14,7 +14,7 @@ use chip_tools::{
 use crate::widgets::{
     BadgeTone, BannerKind, ModalShell, StatusBadgeKind, badge_pill, callout_banner, danger_button,
     grid_row, inline_banner, inspector_grid, modal_footer, optional_text_edit,
-    read_only_builtin_banner, section_card, status_row,
+    read_only_builtin_banner, search_input, section_card, status_row,
 };
 
 pub(crate) use self::geometry_editor::draw_cutter_schematic;
@@ -60,6 +60,7 @@ pub struct ToolLibraryModalState {
     pub status_banner: Option<String>,
     pub scroll_to_selected: bool,
     pub pending_delete_tool_id: Option<ToolId>,
+    pub search_query: String,
 }
 
 impl ToolLibraryModalState {
@@ -72,6 +73,7 @@ impl ToolLibraryModalState {
             status_banner: None,
             scroll_to_selected: false,
             pending_delete_tool_id: None,
+            search_query: String::new(),
         }
     }
 
@@ -635,7 +637,7 @@ impl ToolLibraryModalState {
                 let left_w = (body_w * 0.36).clamp(276.0, 340.0);
                 let gap_w = 10.0_f32;
                 let right_w = (body_w - left_w - gap_w - 2.0).max(380.0);
-                let list_h = (body_h - 210.0).clamp(150.0, 320.0);
+                let list_h = (body_h - 238.0).clamp(130.0, 292.0);
 
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = gap_w;
@@ -646,11 +648,45 @@ impl ToolLibraryModalState {
                         egui::Layout::top_down(egui::Align::LEFT),
                         |ui| {
                             ui.set_max_width(left_w);
-                            ui.strong(format!(
-                                "{} ({} tools)",
-                                global_lib.name,
+                            let pre_filtered_count = if self.search_query.trim().is_empty() {
                                 global_lib.tools.len()
-                            ));
+                            } else {
+                                global_lib
+                                    .tools
+                                    .iter()
+                                    .filter(|t| tool_matches_search(t, &self.search_query))
+                                    .count()
+                            };
+                            if self.search_query.trim().is_empty() {
+                                ui.strong(format!(
+                                    "{} ({} tools)",
+                                    global_lib.name,
+                                    global_lib.tools.len()
+                                ));
+                            } else {
+                                ui.strong(format!(
+                                    "{} ({} / {} tools)",
+                                    global_lib.name,
+                                    pre_filtered_count,
+                                    global_lib.tools.len()
+                                ));
+                            }
+                            ui.add_space(2.0);
+                            search_input(
+                                ui,
+                                &mut self.search_query,
+                                "Filter tools…",
+                                (left_w - 16.0).max(160.0),
+                            );
+                            ui.add_space(2.0);
+                            let filtered_indices: Vec<usize> = global_lib
+                                .tools
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(idx, t)| {
+                                    tool_matches_search(t, &self.search_query).then_some(idx)
+                                })
+                                .collect();
                             egui::ScrollArea::vertical()
                                 .id_salt("tool_lib_left_list")
                                 .max_height(list_h)
@@ -658,18 +694,33 @@ impl ToolLibraryModalState {
                                 .show(ui, |ui| {
                                     ui.set_width((left_w - 14.0).max(200.0));
                                     let scroll_now = std::mem::take(&mut self.scroll_to_selected);
-                                    for (idx, t) in global_lib.tools.iter().enumerate() {
-                                        let sel = idx == self.selected_tool_idx;
-                                        let resp = ui
-                                            .selectable_label(sel, t.summary_label())
-                                            .on_hover_text("Inspect or edit this cutting tool's geometry and material presets");
-                                        if sel && scroll_now {
-                                            resp.scroll_to_me(Some(egui::Align::Center));
+                                    if filtered_indices.is_empty() {
+                                        ui.add_space(6.0);
+                                        ui.weak("No matching tools.");
+                                        if ui
+                                            .small_button("Clear filter")
+                                            .on_hover_text(
+                                                "Reset the tool filter to show all cutters",
+                                            )
+                                            .clicked()
+                                        {
+                                            self.search_query.clear();
                                         }
-                                        if resp.clicked() {
-                                            self.selected_tool_idx = idx;
-                                            self.selected_preset_idx = 0;
-                                            self.pending_delete_tool_id = None;
+                                    } else {
+                                        for idx in filtered_indices {
+                                            let t = &global_lib.tools[idx];
+                                            let sel = idx == self.selected_tool_idx;
+                                            let resp = ui
+                                                .selectable_label(sel, t.summary_label())
+                                                .on_hover_text("Inspect or edit this cutting tool's geometry and material presets");
+                                            if sel && scroll_now {
+                                                resp.scroll_to_me(Some(egui::Align::Center));
+                                            }
+                                            if resp.clicked() {
+                                                self.selected_tool_idx = idx;
+                                                self.selected_preset_idx = 0;
+                                                self.pending_delete_tool_id = None;
+                                            }
                                         }
                                     }
                                 });
@@ -938,6 +989,41 @@ impl ToolLibraryModalState {
         self.open = keep_open && !close_clicked;
         actions
     }
+}
+
+fn tool_matches_search(tool: &Tool, query: &str) -> bool {
+    let tokens: Vec<String> = query
+        .split_whitespace()
+        .map(str::to_ascii_lowercase)
+        .collect();
+    if tokens.is_empty() {
+        return true;
+    }
+    let t_num = format!("t{}", tool.tool_number);
+    let num_str = tool.tool_number.to_string();
+    let name_lc = tool.name.to_ascii_lowercase();
+    let kind_lc = tool.geometry.kind_label().to_ascii_lowercase();
+    let summary_lc = tool.summary_label().to_ascii_lowercase();
+    let vendor_lc = tool
+        .vendor
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let product_lc = tool
+        .product_id
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+
+    tokens.iter().all(|tok| {
+        name_lc.contains(tok)
+            || t_num.contains(tok)
+            || num_str.contains(tok)
+            || kind_lc.contains(tok)
+            || summary_lc.contains(tok)
+            || vendor_lc.contains(tok)
+            || product_lc.contains(tok)
+    })
 }
 
 #[cfg(test)]
@@ -2088,5 +2174,132 @@ mod tests {
                 base_h
             );
         }
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used, clippy::expect_used)]
+    fn m115_tool_library_search_filters_and_preserves_original_selection() {
+        let ctx = egui::Context::default();
+        let mut global_lib = default_starter_tool_library();
+        assert!(
+            global_lib.tools.len() >= 3,
+            "starter library must have at least 3 tools"
+        );
+        global_lib.tools[2].vendor = Some("Harvey Tool".to_string());
+        global_lib.tools[2].product_id = Some("HT-7742".to_string());
+
+        let t0_label = global_lib.tools[0].summary_label();
+        let t2_label = global_lib.tools[2].summary_label();
+        let t2_num = global_lib.tools[2].tool_number;
+
+        let mut modal = ToolLibraryModalState::new();
+        modal.open = true;
+        modal.selected_tool_idx = 0;
+        let mut project = ProjectDocument::new("m115_tl_search");
+        let mut history = UndoHistory::new(8);
+        let mut logs = Vec::new();
+
+        let make_input = |events: Vec<egui::Event>| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 900.0),
+            )),
+            events,
+            ..Default::default()
+        };
+
+        // 1. Empty query shows all tools including T0 and T2.
+        let _ = run_modal_frame(
+            &ctx,
+            make_input(Vec::new()),
+            &mut modal,
+            &mut global_lib,
+            &mut project,
+            &mut history,
+            &mut logs,
+        );
+        let out_all = run_modal_frame(
+            &ctx,
+            make_input(Vec::new()),
+            &mut modal,
+            &mut global_lib,
+            &mut project,
+            &mut history,
+            &mut logs,
+        );
+        let all_texts = collect_text_shapes(&out_all.shapes);
+        assert!(all_texts.iter().any(|(t, _)| t == &t0_label));
+        assert!(all_texts.iter().any(|(t, _)| t == &t2_label));
+
+        // 2. Multi-token case-insensitive query across T#, vendor, and product_id hides T0 and shows T2.
+        modal.search_query = format!("t{t2_num} harvey ht-7742");
+        let out_filtered = run_modal_frame(
+            &ctx,
+            make_input(Vec::new()),
+            &mut modal,
+            &mut global_lib,
+            &mut project,
+            &mut history,
+            &mut logs,
+        );
+        let filtered_texts = collect_text_shapes(&out_filtered.shapes);
+        assert!(
+            !filtered_texts.iter().any(|(t, _)| t == &t0_label),
+            "non-matching tool 0 must be hidden by search filter"
+        );
+        let t2_pos = filtered_texts
+            .iter()
+            .find(|(t, _)| t == &t2_label)
+            .expect("matching tool 2 must remain visible")
+            .1
+            .center();
+
+        // Clicking filtered item selects original index 2 (not 0).
+        let _ = run_modal_frame(
+            &ctx,
+            make_input(click_at(t2_pos)),
+            &mut modal,
+            &mut global_lib,
+            &mut project,
+            &mut history,
+            &mut logs,
+        );
+        assert_eq!(modal.selected_tool_idx, 2);
+
+        // 3. Unmatched query renders empty-filter notice cleanly without corrupting selection.
+        modal.search_query = "zzz_no_such_cutter_999".to_string();
+        let out_empty = run_modal_frame(
+            &ctx,
+            make_input(Vec::new()),
+            &mut modal,
+            &mut global_lib,
+            &mut project,
+            &mut history,
+            &mut logs,
+        );
+        let empty_texts = collect_text_shapes(&out_empty.shapes);
+        assert!(
+            empty_texts.iter().any(|(t, _)| t == "No matching tools."),
+            "empty-filter notice must render for unmatched query"
+        );
+        assert!(!empty_texts.iter().any(|(t, _)| t == &t0_label));
+        assert!(!empty_texts.iter().any(|(t, _)| t == &t2_label));
+        assert_eq!(modal.selected_tool_idx, 2);
+
+        // 4. Clearing the query restores all tools and keeps selection safe.
+        modal.search_query.clear();
+        let out_restored = run_modal_frame(
+            &ctx,
+            make_input(Vec::new()),
+            &mut modal,
+            &mut global_lib,
+            &mut project,
+            &mut history,
+            &mut logs,
+        );
+        let restored_texts = collect_text_shapes(&out_restored.shapes);
+        assert!(restored_texts.iter().any(|(t, _)| t == &t0_label));
+        assert!(restored_texts.iter().any(|(t, _)| t == &t2_label));
+        assert_eq!(modal.selected_tool_idx, 2);
     }
 }

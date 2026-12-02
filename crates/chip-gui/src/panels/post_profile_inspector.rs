@@ -11,7 +11,7 @@ use chip_post::{
 use crate::widgets::{
     BannerKind, InlineCloneAction, InlineCloneState, ModalShell, callout_banner, danger_button,
     grid_row, inline_banner, inline_clone_bar, inspector_grid, inspector_tab_bar, modal_footer,
-    read_only_builtin_banner, split_pane_layout,
+    read_only_builtin_banner, search_input, split_pane_layout,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -43,6 +43,7 @@ pub struct PostProfileInspectorModalState {
     pub tab: PostProfileTab,
     pub clone_state: InlineCloneState,
     pub status_banner: Option<(bool, String)>,
+    pub search_query: String,
     #[cfg(test)]
     pub(crate) custom_save_dir: Option<PathBuf>,
 }
@@ -310,9 +311,10 @@ impl PostProfileInspectorModalState {
                 // Creep-safe split layout: left profile list, right tabbed inspector/editor
                 let body_h = (ui.available_height() - 38.0).max(320.0);
                 let body_w = ui.available_width().max(680.0);
-                let list_labels: Vec<String> = profiles
+                let list_rows: Vec<PostProfileSearchRow> = profiles
                     .iter()
-                    .map(|p| {
+                    .enumerate()
+                    .map(|(idx, p)| {
                         let mut badges = match p.source {
                             PostProfileSource::BuiltIn => "[Built-In]".to_string(),
                             PostProfileSource::UserConfig => "[Custom]".to_string(),
@@ -327,7 +329,7 @@ impl PostProfileInspectorModalState {
                         } else {
                             "3-Axis".to_string()
                         };
-                        format!(
+                        let label = format!(
                             "{}\n{}  |  {} ({})  |  .{}  |  {}  |  {}",
                             p.name,
                             badges,
@@ -336,9 +338,19 @@ impl PostProfileInspectorModalState {
                             p.extension,
                             p.tool_change_mode.label(),
                             rotary_tag
-                        )
+                        );
+                        let dialect_lc = label.to_ascii_lowercase();
+                        PostProfileSearchRow {
+                            idx,
+                            label,
+                            name_lc: p.name.to_ascii_lowercase(),
+                            id_lc: p.id.to_ascii_lowercase(),
+                            description_lc: p.description.to_ascii_lowercase(),
+                            dialect_lc,
+                        }
                     })
                     .collect();
+                let mut search_query = std::mem::take(&mut self.search_query);
                 let current_selected = self.selected_idx;
                 let clicked_idx = ui
                     .allocate_ui_with_layout(
@@ -351,17 +363,54 @@ impl PostProfileInspectorModalState {
                                 300.0,
                                 320.0,
                                 |ui| {
-                                    ui.heading(format!("Post Profiles ({})", list_labels.len()));
+                                    let pre_q = search_query.trim().to_ascii_lowercase();
+                                    let pre_count =
+                                        list_rows.iter().filter(|r| r.matches(&pre_q)).count();
+                                    let heading = if pre_q.is_empty() {
+                                        format!("Post Profiles ({})", list_rows.len())
+                                    } else {
+                                        format!(
+                                            "Post Profiles ({pre_count} / {})",
+                                            list_rows.len()
+                                        )
+                                    };
+                                    ui.heading(heading);
                                     ui.add_space(4.0);
+                                    search_input(
+                                        ui,
+                                        &mut search_query,
+                                        "Filter post profiles…",
+                                        (ui.available_width() - 12.0).max(120.0),
+                                    );
+                                    ui.add_space(4.0);
+                                    let q = search_query.trim().to_ascii_lowercase();
                                     let mut picked = None;
-                                    for (idx, label) in list_labels.iter().enumerate() {
-                                        let selected = idx == current_selected;
+                                    let mut shown_count = 0usize;
+                                    for row in &list_rows {
+                                        if !row.matches(&q) {
+                                            continue;
+                                        }
+                                        shown_count += 1;
+                                        let selected = row.idx == current_selected;
                                         if ui
-                                            .selectable_label(selected, label)
+                                            .selectable_label(selected, &row.label)
                                             .on_hover_text("Inspect or customize this post-processor dialect")
                                             .clicked()
                                         {
-                                            picked = Some(idx);
+                                            picked = Some(row.idx);
+                                        }
+                                    }
+                                    if shown_count == 0 {
+                                        ui.add_space(6.0);
+                                        ui.weak("No matching post profiles.");
+                                        if ui
+                                            .small_button("Clear filter")
+                                            .on_hover_text(
+                                                "Reset the post profile filter to show all profiles",
+                                            )
+                                            .clicked()
+                                        {
+                                            search_query.clear();
                                         }
                                     }
                                     picked
@@ -468,6 +517,7 @@ impl PostProfileInspectorModalState {
                     },
                 )
                 .inner;
+                self.search_query = search_query;
                 if let Some(idx) = clicked_idx {
                     self.selected_idx = idx;
                     self.clone_state.close();
@@ -968,6 +1018,25 @@ fn show_rotary_post_tab(ui: &mut egui::Ui, p: &mut PostProfile) -> bool {
     dirty
 }
 
+struct PostProfileSearchRow {
+    idx: usize,
+    label: String,
+    name_lc: String,
+    id_lc: String,
+    description_lc: String,
+    dialect_lc: String,
+}
+
+impl PostProfileSearchRow {
+    fn matches(&self, query_lc: &str) -> bool {
+        query_lc.is_empty()
+            || self.name_lc.contains(query_lc)
+            || self.id_lc.contains(query_lc)
+            || self.description_lc.contains(query_lc)
+            || self.dialect_lc.contains(query_lc)
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -1098,5 +1167,128 @@ mod tests {
         assert_eq!(found.expand_drill_cycles, !orig_expand);
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    fn find_list_row_center(shape: &egui::Shape, profile_name: &str) -> Option<egui::Pos2> {
+        let prefix = format!("{profile_name}\n");
+        match shape {
+            egui::Shape::Text(t) if t.galley.text().starts_with(&prefix) => {
+                Some(t.pos + t.galley.size() * 0.5)
+            }
+            egui::Shape::Vec(v) => v.iter().find_map(|s| find_list_row_center(s, profile_name)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn m115_post_profile_inspector_search_filters_and_selects_original_index() {
+        let mut profiles = builtin_post_profiles();
+        let grbl_idx = profiles
+            .iter()
+            .position(|p| p.id == "grbl")
+            .expect("grbl builtin profile must exist");
+        let linuxcnc_idx = profiles
+            .iter()
+            .position(|p| p.id == "linuxcnc")
+            .expect("linuxcnc builtin profile must exist");
+        assert_ne!(grbl_idx, linuxcnc_idx);
+        let grbl_name = profiles[grbl_idx].name.clone();
+        let linuxcnc_name = profiles[linuxcnc_idx].name.clone();
+
+        let mut modal = PostProfileInspectorModalState::new();
+        modal.open_selecting(&profiles, "grbl");
+        assert_eq!(modal.selected_idx, grbl_idx);
+
+        let ctx = egui::Context::default();
+        let mut logs = Vec::new();
+        let run_frame = |events: Vec<egui::Event>,
+                         modal: &mut PostProfileInspectorModalState,
+                         profiles: &mut Vec<chip_post::PostProfile>,
+                         logs: &mut Vec<String>| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1024.0, 760.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = modal.show(ui.ctx(), profiles, "grbl", logs);
+                },
+            );
+            out.textures_delta.clear();
+            out
+        };
+
+        // 1. Empty query renders all profiles.
+        let _ = run_frame(vec![], &mut modal, &mut profiles, &mut logs);
+        let out_all = run_frame(vec![], &mut modal, &mut profiles, &mut logs);
+        assert!(
+            out_all
+                .shapes
+                .iter()
+                .any(|cs| find_list_row_center(&cs.shape, &grbl_name).is_some())
+        );
+        assert!(
+            out_all
+                .shapes
+                .iter()
+                .any(|cs| find_list_row_center(&cs.shape, &linuxcnc_name).is_some())
+        );
+
+        // 2. Filter by case-insensitive id/name hides GRBL from list and shows LinuxCNC; clicking selects original index.
+        modal.search_query = "LINUXCNC".to_string();
+        let out_filtered = run_frame(vec![], &mut modal, &mut profiles, &mut logs);
+        assert!(
+            !out_filtered
+                .shapes
+                .iter()
+                .any(|cs| find_list_row_center(&cs.shape, &grbl_name).is_some()),
+            "non-matching GRBL profile must be hidden from master list"
+        );
+        let linux_pt = out_filtered
+            .shapes
+            .iter()
+            .find_map(|cs| find_list_row_center(&cs.shape, &linuxcnc_name))
+            .expect("matching LinuxCNC profile must remain visible in master list");
+        let _ = run_frame(click(linux_pt), &mut modal, &mut profiles, &mut logs);
+        assert_eq!(modal.selected_idx, linuxcnc_idx);
+
+        // 3. Unmatched query renders empty-filter notice cleanly without panicking or losing selection.
+        modal.search_query = "zzz_unknown_controller_dialect".to_string();
+        let out_empty = run_frame(vec![], &mut modal, &mut profiles, &mut logs);
+        assert!(
+            out_empty
+                .shapes
+                .iter()
+                .any(|cs| find_text(&cs.shape, "No matching post profiles.").is_some()),
+            "empty-filter notice must render for unmatched query"
+        );
+        assert!(
+            !out_empty
+                .shapes
+                .iter()
+                .any(|cs| find_list_row_center(&cs.shape, &linuxcnc_name).is_some())
+        );
+        assert_eq!(modal.selected_idx, linuxcnc_idx);
+
+        // 4. Clearing the query restores all profiles and preserves selection.
+        modal.search_query.clear();
+        let out_restored = run_frame(vec![], &mut modal, &mut profiles, &mut logs);
+        assert!(
+            out_restored
+                .shapes
+                .iter()
+                .any(|cs| find_list_row_center(&cs.shape, &grbl_name).is_some())
+        );
+        assert!(
+            out_restored
+                .shapes
+                .iter()
+                .any(|cs| find_list_row_center(&cs.shape, &linuxcnc_name).is_some())
+        );
+        assert_eq!(modal.selected_idx, linuxcnc_idx);
     }
 }

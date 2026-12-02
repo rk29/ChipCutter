@@ -8,7 +8,7 @@ use chip_post::load_available_post_profiles;
 use crate::widgets::{
     BannerKind, COMBO_COL_WIDTH, InlineCloneAction, InlineCloneState, ModalShell, danger_button,
     grid_row, inline_banner, inline_clone_bar, inspector_grid, modal_footer, optional_text_edit,
-    read_only_builtin_banner, split_pane_layout,
+    read_only_builtin_banner, search_input, split_pane_layout,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -42,6 +42,7 @@ pub struct MachineManagerModalState {
     pub copy_source_machine_idx: usize,
     pub new_shank_draft_mm: f64,
     pub status_banner: Option<(bool, String)>,
+    pub search_query: String,
     #[cfg(test)]
     pub(crate) custom_save_dir: Option<std::path::PathBuf>,
 }
@@ -56,6 +57,7 @@ impl Default for MachineManagerModalState {
             copy_source_machine_idx: 0,
             new_shank_draft_mm: 6.0,
             status_banner: None,
+            search_query: String::new(),
             #[cfg(test)]
             custom_save_dir: None,
         }
@@ -314,9 +316,10 @@ impl MachineManagerModalState {
 
                 let body_h = (ui.available_height() - 38.0).max(340.0);
                 let body_w = ui.available_width().max(700.0);
-                let list_labels: Vec<String> = machines
+                let list_rows: Vec<MachineSearchRow> = machines
                     .iter()
-                    .map(|m| {
+                    .enumerate()
+                    .map(|(idx, m)| {
                         let mut badges = if m.is_builtin {
                             "[Built-In]".to_string()
                         } else {
@@ -329,7 +332,7 @@ impl MachineManagerModalState {
                             badges.push_str("  [Default]");
                         }
                         let rotary_tag = m.rotary.as_ref().map_or("3-Axis", |_| "4th-Axis");
-                        format!(
+                        let label = format!(
                             "{}\n{}  |  {:.0}×{:.0}×{:.0} mm  |  {:.0}–{:.0} RPM  |  {}  |  {} tools",
                             m.name,
                             badges,
@@ -340,9 +343,26 @@ impl MachineManagerModalState {
                             m.spindle.max_rpm,
                             rotary_tag,
                             m.tools.len()
-                        )
+                        );
+                        MachineSearchRow {
+                            idx,
+                            label,
+                            name_lc: m.name.to_ascii_lowercase(),
+                            id_lc: m.id.to_ascii_lowercase(),
+                            manufacturer_lc: m
+                                .manufacturer
+                                .as_deref()
+                                .map(str::to_ascii_lowercase)
+                                .unwrap_or_default(),
+                            description_lc: m
+                                .description
+                                .as_deref()
+                                .map(str::to_ascii_lowercase)
+                                .unwrap_or_default(),
+                        }
                     })
                     .collect();
+                let mut search_query = std::mem::take(&mut self.search_query);
                 let current_selected = self.selected_idx;
                 let clicked_idx = ui
                     .allocate_ui_with_layout(
@@ -355,17 +375,51 @@ impl MachineManagerModalState {
                                 310.0,
                                 340.0,
                                 |ui| {
-                                    ui.heading(format!("Machines ({})", list_labels.len()));
+                                    let pre_q = search_query.trim().to_ascii_lowercase();
+                                    let pre_count =
+                                        list_rows.iter().filter(|r| r.matches(&pre_q)).count();
+                                    let heading = if pre_q.is_empty() {
+                                        format!("Machines ({})", list_rows.len())
+                                    } else {
+                                        format!("Machines ({pre_count} / {})", list_rows.len())
+                                    };
+                                    ui.heading(heading);
                                     ui.add_space(4.0);
+                                    search_input(
+                                        ui,
+                                        &mut search_query,
+                                        "Filter machines…",
+                                        (ui.available_width() - 12.0).max(120.0),
+                                    );
+                                    ui.add_space(4.0);
+                                    let q = search_query.trim().to_ascii_lowercase();
                                     let mut picked = None;
-                                    for (idx, label) in list_labels.iter().enumerate() {
-                                        let selected = idx == current_selected;
+                                    let mut shown_count = 0usize;
+                                    for row in &list_rows {
+                                        if !row.matches(&q) {
+                                            continue;
+                                        }
+                                        shown_count += 1;
+                                        let selected = row.idx == current_selected;
                                         if ui
-                                            .selectable_label(selected, label)
+                                            .selectable_label(selected, &row.label)
                                             .on_hover_text("Inspect this CNC machine profile's travels, spindle, rotary specs, and tool library")
                                             .clicked()
                                         {
-                                            picked = Some(idx);
+                                            picked = Some(row.idx);
+                                        }
+                                    }
+                                    if shown_count == 0 {
+                                        ui.add_space(6.0);
+                                        ui.weak("No matching machines.");
+                                        if ui
+                                            .small_button("Clear filter")
+                                            .on_hover_text(
+                                                "Reset the machine filter to show all machines",
+                                            )
+                                            .clicked()
+                                        {
+                                            search_query.clear();
                                         }
                                     }
                                     picked
@@ -1231,6 +1285,7 @@ impl MachineManagerModalState {
                     },
                 )
                 .inner;
+                self.search_query = search_query;
                 if let Some(idx) = clicked_idx {
                     self.selected_idx = idx;
                     self.clone_state.close();
@@ -1255,6 +1310,25 @@ impl MachineManagerModalState {
 
         self.open = keep_open && !close_clicked;
         actions
+    }
+}
+
+struct MachineSearchRow {
+    idx: usize,
+    label: String,
+    name_lc: String,
+    id_lc: String,
+    manufacturer_lc: String,
+    description_lc: String,
+}
+
+impl MachineSearchRow {
+    fn matches(&self, query_lc: &str) -> bool {
+        query_lc.is_empty()
+            || self.name_lc.contains(query_lc)
+            || self.id_lc.contains(query_lc)
+            || self.manufacturer_lc.contains(query_lc)
+            || self.description_lc.contains(query_lc)
     }
 }
 
@@ -1517,5 +1591,130 @@ mod tests {
         assert!((reloaded.kinematics.junction_deviation_mm - 0.025).abs() < 1e-9);
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    fn find_list_row_center(shape: &egui::Shape, machine_name: &str) -> Option<egui::Pos2> {
+        let prefix = format!("{machine_name}\n");
+        match shape {
+            egui::Shape::Text(t) if t.galley.text().starts_with(&prefix) => {
+                Some(t.pos + t.galley.size() * 0.5)
+            }
+            egui::Shape::Vec(v) => v.iter().find_map(|s| find_list_row_center(s, machine_name)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn m115_machine_manager_search_filters_and_selects_original_index() {
+        let builtin = builtin_generic_machine();
+        let mut custom_a =
+            clone_machine_definition(&builtin, "haas-mini-mill", "Alpha Mini Mill").unwrap();
+        custom_a.manufacturer = Some("Haas Automation".to_string());
+        custom_a.description = Some("Compact VMC for aluminum".to_string());
+
+        let mut custom_b =
+            clone_machine_definition(&builtin, "datron-neo-id", "Neo High-Speed Router").unwrap();
+        custom_b.manufacturer = Some("Datron Dynamics".to_string());
+        custom_b.description = Some("High RPM micro-machining gantry".to_string());
+
+        let mut machines = vec![builtin, custom_a, custom_b];
+        let mut logs = Vec::new();
+        let ctx = egui::Context::default();
+        let mut state = MachineManagerModalState::new();
+        state.open = true;
+        state.selected_idx = 0;
+
+        // 1. Empty query shows all machines.
+        let _ = run_mm_frame(&ctx, &mut state, &mut machines, &mut logs, Vec::new());
+        let (shapes_all, _) = run_mm_frame(&ctx, &mut state, &mut machines, &mut logs, Vec::new());
+        assert!(
+            shapes_all
+                .iter()
+                .any(|cs| find_list_row_center(&cs.shape, "Alpha Mini Mill").is_some())
+        );
+        assert!(
+            shapes_all
+                .iter()
+                .any(|cs| find_list_row_center(&cs.shape, "Neo High-Speed Router").is_some())
+        );
+
+        // 2. Filtering by manufacturer hides non-matching machines and clicking selects original idx 2.
+        state.search_query = "DATRON".to_string();
+        let (shapes_filtered, _) =
+            run_mm_frame(&ctx, &mut state, &mut machines, &mut logs, Vec::new());
+        assert!(
+            !shapes_filtered
+                .iter()
+                .any(|cs| find_list_row_center(&cs.shape, "Alpha Mini Mill").is_some()),
+            "non-matching machine must be hidden from master list"
+        );
+        let neo_pt = shapes_filtered
+            .iter()
+            .find_map(|cs| find_list_row_center(&cs.shape, "Neo High-Speed Router"))
+            .expect("matching machine must be visible in master list");
+        let _ = run_mm_frame(&ctx, &mut state, &mut machines, &mut logs, click_at(neo_pt));
+        assert_eq!(state.selected_idx, 2);
+
+        // Also verify filtering by description and id works without losing selection.
+        state.search_query = "micro-machining".to_string();
+        let (shapes_desc, _) = run_mm_frame(&ctx, &mut state, &mut machines, &mut logs, Vec::new());
+        assert!(
+            shapes_desc
+                .iter()
+                .any(|cs| find_list_row_center(&cs.shape, "Neo High-Speed Router").is_some())
+        );
+        assert!(
+            !shapes_desc
+                .iter()
+                .any(|cs| find_list_row_center(&cs.shape, "Alpha Mini Mill").is_some())
+        );
+
+        state.search_query = "haas-mini-mill".to_string();
+        let (shapes_id, _) = run_mm_frame(&ctx, &mut state, &mut machines, &mut logs, Vec::new());
+        assert!(
+            shapes_id
+                .iter()
+                .any(|cs| find_list_row_center(&cs.shape, "Alpha Mini Mill").is_some())
+        );
+        assert!(
+            !shapes_id
+                .iter()
+                .any(|cs| find_list_row_center(&cs.shape, "Neo High-Speed Router").is_some())
+        );
+
+        // 3. Unmatched query renders empty-filter notice cleanly without panicking or losing selection.
+        state.search_query = "nonexistent-machine-xyz".to_string();
+        let (shapes_empty, _) =
+            run_mm_frame(&ctx, &mut state, &mut machines, &mut logs, Vec::new());
+        assert!(
+            shapes_empty
+                .iter()
+                .any(|cs| find_text_center(&cs.shape, "No matching machines.").is_some()),
+            "empty-filter notice must render for unmatched query"
+        );
+        assert!(
+            !shapes_empty
+                .iter()
+                .any(|cs| find_list_row_center(&cs.shape, "Alpha Mini Mill").is_some())
+        );
+        assert_eq!(state.selected_idx, 2);
+
+        // 4. Clearing the query restores all machines.
+        state.search_query.clear();
+        let (shapes_restored, _) =
+            run_mm_frame(&ctx, &mut state, &mut machines, &mut logs, Vec::new());
+        assert!(
+            shapes_restored
+                .iter()
+                .any(|cs| find_list_row_center(&cs.shape, "Alpha Mini Mill").is_some())
+        );
+        assert!(
+            shapes_restored.iter().any(|cs| find_list_row_center(
+                &cs.shape,
+                "Neo High-Speed Router"
+            )
+            .is_some())
+        );
+        assert_eq!(state.selected_idx, 2);
     }
 }
