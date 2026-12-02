@@ -66,13 +66,12 @@ impl CadPicker {
     pub fn build(doc: &CadDocument) -> Self {
         let (tri_mesh, seg_bvh) = rayon::join(
             || {
-                let raw_tris: Vec<([DVec3; 3], u32)> = doc
-                    .render_mesh
-                    .pick_triangles
-                    .iter()
-                    .map(|tri| ([tri.v0_mm, tri.v1_mm, tri.v2_mm], tri.face_id.0))
-                    .collect();
-                TriMesh3D::from_raw_triangles_with_faces(&raw_tris)
+                TriMesh3D::from_raw_triangles_with_faces_iter(
+                    doc.render_mesh
+                        .pick_triangles
+                        .iter()
+                        .map(|tri| ([tri.v0_mm, tri.v1_mm, tri.v2_mm], tri.face_id.0)),
+                )
             },
             || {
                 let seg_cap: usize = doc

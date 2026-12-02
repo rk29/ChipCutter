@@ -36,8 +36,8 @@ pub use mesh::{
 pub use model::{
     BRepEdge, BRepFace, BRepLoop, BodyId, CadDocument, CurveKind, EdgeId, EdgePolyline,
     EntitySignatureKind, FaceId, FaceTriangle, GeometricSignature, LoopId, MESH_FACE_SENTINEL,
-    OrientedEdgeUse, RenderMesh, RenderVertex, SelectionBinding, SolidBody, StepUnitKind,
-    SurfaceKind,
+    OrientedEdgeUse, RenderMesh, RenderVertex, SelectionBinding, SolidBody, StepLoadDiagnostics,
+    StepUnitKind, SurfaceKind,
 };
 pub use monstertruck_kernel::MonstertruckKernel;
 pub use picking::{CadPicker, PickFilter, PickHit, PickTarget};

@@ -62,6 +62,46 @@ impl ChipCutterApp {
             ));
         }
 
+        if let Some(diag) = &doc.load_diagnostics {
+            if diag.effective_chord_tol_mm > diag.requested_chord_tol_mm + 1e-6 {
+                self.logs.push(format!(
+                    "INFO: Large STEP assembly ({} faces) — scaled viewport tessellation chord tolerance from {:.3} mm to {:.3} mm for memory/speed balance (exact f64 B-Rep analytic geometry unaffected).",
+                    diag.total_step_faces,
+                    diag.requested_chord_tol_mm,
+                    diag.effective_chord_tol_mm,
+                ));
+            }
+            if diag.refused_step_entities > 0
+                || diag.topology_loss_count > 0
+                || diag.dropped_tessellation_faces > 0
+            {
+                let mut parts = Vec::new();
+                if diag.refused_step_entities > 0 {
+                    parts.push(format!(
+                        "{} refused STEP entities",
+                        diag.refused_step_entities
+                    ));
+                }
+                if diag.topology_loss_count > 0 {
+                    parts.push(format!(
+                        "{} unresolved/lost topology items",
+                        diag.topology_loss_count
+                    ));
+                }
+                if diag.dropped_tessellation_faces > 0 {
+                    parts.push(format!(
+                        "{} unmeshed faces",
+                        diag.dropped_tessellation_faces
+                    ));
+                }
+                self.logs.push(format!(
+                    "WARN: STEP load diagnostics for '{}': {} (run with RUST_LOG=monstertruck_meshing=warn for per-face diagnostics).",
+                    doc.source_name,
+                    parts.join(", "),
+                ));
+            }
+        }
+
         self.workers.dispatcher.reset();
         self.session.external_step_modified = false;
         let was_model_empty = self.assets.model.is_none();
@@ -383,5 +423,97 @@ impl ChipCutterApp {
         self.overlay_prefs.auto_sim_after_gen = false;
         self.session.last_reload_banner = Some((summary, has_warn));
         self.session.last_reload_report = Some(report);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use chip_cad::StepLoadDiagnostics;
+
+    use super::*;
+
+    fn make_payload(source_name: &str, diag: Option<StepLoadDiagnostics>) -> LoadedPayload {
+        let mut doc = CadDocument::empty();
+        doc.source_name = source_name.to_string();
+        doc.load_diagnostics = diag;
+        let picker = CadPicker::build(&doc);
+        let topo = TopologyGraph::build(&doc);
+        LoadedPayload {
+            doc,
+            picker,
+            topo,
+            raw_step_bytes: Vec::new(),
+            source_path: None,
+            unit_override: None,
+            initial_transform: None,
+            sha256_hex: "0".repeat(64),
+            purpose: LoadPurpose::FreshImport {
+                update_model_entry: true,
+            },
+            pre_seeded_project: None,
+        }
+    }
+
+    #[test]
+    fn apply_loaded_cad_payload_logs_concise_step_diagnostics_info_and_warn() {
+        let ctx = egui::Context::default();
+        let mut app = ChipCutterApp::new_headless_for_test(&ctx);
+
+        // 1. Clean normal STEP part -> no INFO/WARN diagnostic entries
+        app.logs.clear();
+        app.apply_loaded_cad_payload(
+            make_payload(
+                "clean_part.step",
+                Some(StepLoadDiagnostics {
+                    requested_chord_tol_mm: 0.02,
+                    effective_chord_tol_mm: 0.02,
+                    total_step_faces: 48,
+                    refused_step_entities: 0,
+                    topology_loss_count: 0,
+                    dropped_tessellation_faces: 0,
+                }),
+            ),
+            12,
+        );
+        assert!(
+            !app.logs.iter().any(|l| l.starts_with("INFO:")),
+            "clean small STEP part should not emit adaptive tolerance INFO: {:?}",
+            app.logs
+        );
+        assert!(
+            !app.logs.iter().any(|l| l.starts_with("WARN:")),
+            "clean STEP part should not emit WARN diagnostics: {:?}",
+            app.logs
+        );
+
+        // 2. Large STEP assembly with scaled tolerance + partial diagnostics -> concise INFO + WARN
+        app.logs.clear();
+        app.apply_loaded_cad_payload(
+            make_payload(
+                "huge_assembly.step",
+                Some(StepLoadDiagnostics {
+                    requested_chord_tol_mm: 0.02,
+                    effective_chord_tol_mm: 0.367,
+                    total_step_faces: 135_000,
+                    refused_step_entities: 4,
+                    topology_loss_count: 2,
+                    dropped_tessellation_faces: 7,
+                }),
+            ),
+            4200,
+        );
+        let info_lines: Vec<&String> = app.logs.iter().filter(|l| l.starts_with("INFO:")).collect();
+        assert_eq!(info_lines.len(), 1);
+        assert!(info_lines[0].contains("135000 faces"));
+        assert!(info_lines[0].contains("0.020 mm to 0.367 mm"));
+        assert!(info_lines[0].contains("exact f64 B-Rep analytic geometry unaffected"));
+
+        let warn_lines: Vec<&String> = app.logs.iter().filter(|l| l.starts_with("WARN:")).collect();
+        assert_eq!(warn_lines.len(), 1);
+        assert!(warn_lines[0].contains("4 refused STEP entities"));
+        assert!(warn_lines[0].contains("2 unresolved/lost topology items"));
+        assert!(warn_lines[0].contains("7 unmeshed faces"));
+        assert!(warn_lines[0].contains("RUST_LOG=monstertruck_meshing=warn"));
     }
 }

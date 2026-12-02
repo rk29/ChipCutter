@@ -37,14 +37,15 @@ CadDocument
  │    ├── adjacent_faces: Vec<FaceId>
  │    ├── loops: Vec<LoopId>
  │    └── signature: GeometricSignature
- └── render_mesh: RenderMesh         (vertices, indices, pick_triangles, edge_polylines)
+ ├── render_mesh: RenderMesh         (vertices, indices, pick_triangles, edge_polylines)
+ └── load_diagnostics: Option<StepLoadDiagnostics> (chord tol, face count, refusals, topology losses, unmeshed faces)
 ```
 
 ---
 
 ## STEP Import Pipeline (`crates/chip-cad/src/monstertruck_kernel.rs`)
-1. **Supported Schemas:** ISO 10303-21 STEP files (`.step`, `.stp`) covering AP203, AP214, and AP242 solid and shell representations via `monstertruck-io` (`step` feature). STEP shell entity IDs are sorted before conversion so `BodyId`/`FaceId`/`LoopId`/`EdgeId` indices are deterministic; multi-shell extraction (shell conversion, edge trimming, tessellation, classification, and local mesh extraction) executes in parallel via `rayon` and merges in deterministic sorted-shell order.
-2. **Unit Normalization:** Read the STEP file's `LENGTH_UNIT` (`MILLIMETRE`, `CENTIMETRE`, `METRE`, `INCH`, or custom scale) into `StepUnitKind` and scale all imported geometry into canonical `f64` millimeters on load.
+1. **Supported Schemas & Bounded-Memory Chunked Parallel Extraction:** ISO 10303-21 STEP files (`.step`, `.stp`) covering AP203, AP214, and AP242 solid and shell representations via `monstertruck-io` (`step` feature). STEP shell entity IDs are sorted before conversion so `BodyId`/`FaceId`/`LoopId`/`EdgeId` indices are deterministic. Single-shell files move extracted vectors directly into `CadDocument` with zero copy; multi-shell assemblies run bounded parallel batches (`chunks(16)` via `rayon`) that stream immediately into a deterministic `ShellMergeAccumulator` and drop batch temporaries before starting the next batch, followed by an explicit drop of the parsed STEP `Table` immediately after extraction completes (prior to `CadPicker` and `TopologyGraph` allocation).
+2. **Unit Normalization & Complexity-Scaled Large-Assembly Tolerance:** Read the STEP file's `LENGTH_UNIT` (`MILLIMETRE`, `CENTIMETRE`, `METRE`, `INCH`, or custom scale) into `StepUnitKind` and scale all imported geometry into canonical `f64` millimeters on load. Normal CAM parts (`<= 2,500` STEP faces) use the exact requested `chord_tol_mm` (`0.02 mm` default) unchanged; massive assemblies (`> 2,500` faces) smoothly scale viewport tessellation chord tolerance upward with `sqrt(faces / 2500)` (capped at `0.50 mm` and never tightening below the requested tolerance) to balance memory and speed while leaving exact `f64` analytic B-Rep surfaces and curves completely unaffected.
 3. **Analytic Surface & Curve Classification:**
    - Explicit STEP elementary tags (`Curve3D::Line`, `Curve3D::Conic`, `CylindricalSurface`, `ConicalSurface`, `ToroidalSurface`) take analytic fast paths before falling back to sample-based fitting.
    - Even when a CAD exporter encodes planar faces, cylindrical faces, or circular edges as rational B-splines, `chip-cad` runs analytic recognizers anchored to `ANALYTIC_CLASSIFY_TOL_MM = 1e-5 mm`:
@@ -57,9 +58,12 @@ CadDocument
    - Each `BRepEdge` is discretized into `EdgePolyline` segments tagged with `EdgeId`.
    - `TopologyGraph::build` welds coincident B-Rep edge endpoints in `O(V)` expected time via a deterministic 3D spatial hash grid (`3×3×3` neighbor cell lookup) preserving deterministic `VertexId` assignment.
    - `FlatBvh::build` parallelizes upper SAH recursion levels via `rayon::join` over disjoint `split_at_mut` slices (zero `unsafe`) with deterministic contiguous-sibling subtree merging.
-   - `CadPicker::build` builds flat SAH BVHs over exact `f64` face triangles (`TriMesh3D`) and edge segments (`SegmentBvh`) concurrently via `rayon::join` for `O(log N)` sub-millisecond hover and click raycasting (no R-tree in `CadPicker`).
+   - `CadPicker::build` streams `pick_triangles` directly into `TriMesh3D::from_raw_triangles_with_faces_iter` (zero intermediate copy) and builds exact `f64` face (`TriMesh3D`) and edge (`SegmentBvh`) flat SAH BVHs concurrently via `rayon::join` for `O(log N)` sub-millisecond hover and click raycasting (no R-tree in `CadPicker`).
    - Background model loading in `chip-gui` overlaps SHA-256 hashing with `load_model_bytes_cad_doc` and constructs `CadPicker` and `TopologyGraph` concurrently via `rayon::join`.
    - Interactive 2D sketch picking (`pick_sketch_layer_2d` in `chip-sketch`) performs a direct scan over visible layer entities and closed regions (while `rstar` is used during DXF/SVG endpoint gap-healing in `chip-sketch`).
+5. **Structured `StepLoadDiagnostics` & In-App Log Routing (`crates/chip-gui/`):**
+   - `MonstertruckKernel` records `StepLoadDiagnostics` (`requested_chord_tol_mm`, `effective_chord_tol_mm`, `total_step_faces`, `refused_step_entities`, `topology_loss_count`, `dropped_tessellation_faces`) on `CadDocument::load_diagnostics` (preserved across `CadDocument::transformed`).
+   - `chip-gui` silences noisy per-face `monstertruck_meshing`/`monstertruck_io` console warnings in its default `EnvFilter` (`warn,monstertruck_meshing=error,monstertruck_io=error`, overridable via `RUST_LOG`) and routes concise `INFO` (adaptive tolerance) and `WARN` (entity refusals, topology losses, unmeshed faces) summaries directly into the in-app **Diagnostics & Log** panel.
 
 ---
 

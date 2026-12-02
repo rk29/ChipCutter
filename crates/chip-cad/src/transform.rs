@@ -854,6 +854,7 @@ impl CadDocument {
             edges,
             aabb_mm: doc_aabb,
             render_mesh,
+            load_diagnostics: self.load_diagnostics.clone(),
         }
     }
 }
@@ -950,6 +951,8 @@ mod tests {
         assert!(approx_eq(placed.aabb_mm.center().x, 0.0, 1e-6));
         assert!(approx_eq(placed.aabb_mm.center().y, 0.0, 1e-6));
         assert!(approx_eq(first_hole_r(&placed), orig_hole_r * 2.0, 1e-6));
+        assert!(raw_step.load_diagnostics.is_some());
+        assert_eq!(placed.load_diagnostics, raw_step.load_diagnostics);
 
         // Non-uniform scale degrades cylinders safely to OtherNurbs without bogus radii
         let stretched = raw_step.transformed(&ModelTransform {

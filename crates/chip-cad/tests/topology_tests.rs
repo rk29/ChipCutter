@@ -1028,6 +1028,7 @@ fn assert_docs_bit_identical(expected: &chip_cad::CadDocument, actual: &chip_cad
         actual.render_mesh.edge_polylines,
         expected.render_mesh.edge_polylines
     );
+    assert_eq!(actual.load_diagnostics, expected.load_diagnostics);
 }
 
 #[test]
@@ -1108,6 +1109,327 @@ fn parallel_multi_shell_step_load_is_deterministic_and_matches_single_thread_exa
         });
         let mt_doc = MonstertruckKernel
             .load_step_bytes(name, step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+            .unwrap();
+        assert_docs_bit_identical(&st_doc, &mt_doc);
+    }
+}
+
+/// Builds a synthetic STEP assembly containing `shell_count` independent 10x10x10 mm box shells
+/// emitted in descending entity-ID order to test deterministic sorting and multi-batch chunked
+/// parallel extraction (`shell_count > SHELL_BATCH_SIZE`).
+fn synthetic_batched_box_shells_step(shell_count: usize) -> String {
+    use std::fmt::Write;
+
+    let mut out = String::from(
+        "ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('Batched Multi-Shell Parity Fixture'),'2;1');
+FILE_NAME('batched_shells.step','2026-01-01T00:00:00',('ChipCutter'),('ChipCutter'),'','','');
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));
+ENDSEC;
+DATA;
+#1 = APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#2);
+#2 = APPLICATION_CONTEXT('core data for automotive mechanical design processes');
+#3 = SHAPE_DEFINITION_REPRESENTATION(#4,#10);
+#4 = PRODUCT_DEFINITION_SHAPE('','',#5);
+#5 = PRODUCT_DEFINITION('design','',#6,#9);
+#6 = PRODUCT_DEFINITION_FORMATION('','',#7);
+#7 = PRODUCT('BatchedShells','BatchedShells','',(#8));
+#8 = PRODUCT_CONTEXT('',#2,'mechanical');
+#9 = PRODUCT_DEFINITION_CONTEXT('part definition',#2,'design');
+#11 = AXIS2_PLACEMENT_3D('',#12,#13,#14);
+#12 = CARTESIAN_POINT('',(0.,0.,0.));
+#13 = DIRECTION('',(0.,0.,1.));
+#14 = DIRECTION('',(1.,0.,0.));
+#18 = DIRECTION('',(0.,1.,0.));
+#19 = DIRECTION('',(0.,0.,-1.));
+#20 = DIRECTION('',(-1.,0.,0.));
+#21 = DIRECTION('',(0.,-1.,0.));
+#22 = VECTOR('',#13,1.);
+#24 = VECTOR('',#14,1.);
+#25 = VECTOR('',#20,1.);
+#26 = VECTOR('',#18,1.);
+#27 = VECTOR('',#21,1.);
+#900 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#904)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#901,#902,#903)) REPRESENTATION_CONTEXT('Context #1','3D Context') );
+#901 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );
+#902 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );
+#903 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );
+#904 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#901,'distance_accuracy_value','accuracy');
+",
+    );
+
+    let mut shape_items = String::from("#11");
+    for i in 0..shell_count {
+        // Reverse entity ID blocks so sorting by STEP shell entity ID is also exercised.
+        let b = 1000 + (shell_count - i) * 100;
+        let _ = write!(shape_items, ",#{}", b + 99);
+    }
+    let _ = writeln!(
+        out,
+        "#10 = ADVANCED_BREP_SHAPE_REPRESENTATION('',({shape_items}),#900);"
+    );
+
+    for i in 0..shell_count {
+        let b = 1000 + (shell_count - i) * 100;
+        let x0 = (i as f64) * 15.0;
+        let x1 = x0 + 10.0;
+        let _ = writeln!(
+            out,
+            "#{ms} = MANIFOLD_SOLID_BREP('Box{i}',#{sh});
+#{sh} = CLOSED_SHELL('',(#{f1},#{f2},#{f3},#{f4},#{f5},#{f6}));
+#{v0} = VERTEX_POINT('',#{p0});
+#{v1} = VERTEX_POINT('',#{p1});
+#{v2} = VERTEX_POINT('',#{p2});
+#{v3} = VERTEX_POINT('',#{p3});
+#{v4} = VERTEX_POINT('',#{p4});
+#{v5} = VERTEX_POINT('',#{p5});
+#{v6} = VERTEX_POINT('',#{p6});
+#{v7} = VERTEX_POINT('',#{p7});
+#{p0} = CARTESIAN_POINT('',({x0:.1},0.,0.));
+#{p1} = CARTESIAN_POINT('',({x1:.1},0.,0.));
+#{p2} = CARTESIAN_POINT('',({x1:.1},10.,0.));
+#{p3} = CARTESIAN_POINT('',({x0:.1},10.,0.));
+#{p4} = CARTESIAN_POINT('',({x0:.1},0.,10.));
+#{p5} = CARTESIAN_POINT('',({x1:.1},0.,10.));
+#{p6} = CARTESIAN_POINT('',({x1:.1},10.,10.));
+#{p7} = CARTESIAN_POINT('',({x0:.1},10.,10.));
+#{e0} = EDGE_CURVE('',#{v0},#{v1},#{l0},.T.);
+#{e1} = EDGE_CURVE('',#{v1},#{v2},#{l1},.T.);
+#{e2} = EDGE_CURVE('',#{v2},#{v3},#{l2},.T.);
+#{e3} = EDGE_CURVE('',#{v3},#{v0},#{l3},.T.);
+#{e4} = EDGE_CURVE('',#{v4},#{v5},#{l4},.T.);
+#{e5} = EDGE_CURVE('',#{v5},#{v6},#{l5},.T.);
+#{e6} = EDGE_CURVE('',#{v6},#{v7},#{l6},.T.);
+#{e7} = EDGE_CURVE('',#{v7},#{v4},#{l7},.T.);
+#{e8} = EDGE_CURVE('',#{v0},#{v4},#{l8},.T.);
+#{e9} = EDGE_CURVE('',#{v1},#{v5},#{l9},.T.);
+#{e10} = EDGE_CURVE('',#{v2},#{v6},#{l10},.T.);
+#{e11} = EDGE_CURVE('',#{v3},#{v7},#{l11},.T.);
+#{l0} = LINE('',#{p0},#24);
+#{l1} = LINE('',#{p1},#26);
+#{l2} = LINE('',#{p2},#25);
+#{l3} = LINE('',#{p3},#27);
+#{l4} = LINE('',#{p4},#24);
+#{l5} = LINE('',#{p5},#26);
+#{l6} = LINE('',#{p6},#25);
+#{l7} = LINE('',#{p7},#27);
+#{l8} = LINE('',#{p0},#22);
+#{l9} = LINE('',#{p1},#22);
+#{l10} = LINE('',#{p2},#22);
+#{l11} = LINE('',#{p3},#22);
+#{f1} = ADVANCED_FACE('',(#{fb1}),#{pl1},.F.);
+#{fb1} = FACE_BOUND('',#{el1},.T.);
+#{el1} = EDGE_LOOP('',(#{oe0},#{oe1},#{oe2},#{oe3}));
+#{oe0} = ORIENTED_EDGE('',*,*,#{e0},.T.);
+#{oe1} = ORIENTED_EDGE('',*,*,#{e1},.T.);
+#{oe2} = ORIENTED_EDGE('',*,*,#{e2},.T.);
+#{oe3} = ORIENTED_EDGE('',*,*,#{e3},.T.);
+#{pl1} = PLANE('',#{ax1});
+#{ax1} = AXIS2_PLACEMENT_3D('',#{p0},#13,#14);
+#{f2} = ADVANCED_FACE('',(#{fb2}),#{pl2},.T.);
+#{fb2} = FACE_BOUND('',#{el2},.T.);
+#{el2} = EDGE_LOOP('',(#{oe4},#{oe5},#{oe6},#{oe7}));
+#{oe4} = ORIENTED_EDGE('',*,*,#{e4},.T.);
+#{oe5} = ORIENTED_EDGE('',*,*,#{e5},.T.);
+#{oe6} = ORIENTED_EDGE('',*,*,#{e6},.T.);
+#{oe7} = ORIENTED_EDGE('',*,*,#{e7},.T.);
+#{pl2} = PLANE('',#{ax2});
+#{ax2} = AXIS2_PLACEMENT_3D('',#{p4},#13,#14);
+#{f3} = ADVANCED_FACE('',(#{fb3}),#{pl3},.T.);
+#{fb3} = FACE_BOUND('',#{el3},.T.);
+#{el3} = EDGE_LOOP('',(#{oe8},#{oe9},#{oe10},#{oe11}));
+#{oe8} = ORIENTED_EDGE('',*,*,#{e0},.T.);
+#{oe9} = ORIENTED_EDGE('',*,*,#{e9},.T.);
+#{oe10} = ORIENTED_EDGE('',*,*,#{e4},.F.);
+#{oe11} = ORIENTED_EDGE('',*,*,#{e8},.F.);
+#{pl3} = PLANE('',#{ax3});
+#{ax3} = AXIS2_PLACEMENT_3D('',#{p0},#21,#14);
+#{f4} = ADVANCED_FACE('',(#{fb4}),#{pl4},.T.);
+#{fb4} = FACE_BOUND('',#{el4},.T.);
+#{el4} = EDGE_LOOP('',(#{oe12},#{oe13},#{oe14},#{oe15}));
+#{oe12} = ORIENTED_EDGE('',*,*,#{e1},.T.);
+#{oe13} = ORIENTED_EDGE('',*,*,#{e10},.T.);
+#{oe14} = ORIENTED_EDGE('',*,*,#{e5},.F.);
+#{oe15} = ORIENTED_EDGE('',*,*,#{e9},.F.);
+#{pl4} = PLANE('',#{ax4});
+#{ax4} = AXIS2_PLACEMENT_3D('',#{p1},#14,#18);
+#{f5} = ADVANCED_FACE('',(#{fb5}),#{pl5},.T.);
+#{fb5} = FACE_BOUND('',#{el5},.T.);
+#{el5} = EDGE_LOOP('',(#{oe16},#{oe17},#{oe18},#{oe19}));
+#{oe16} = ORIENTED_EDGE('',*,*,#{e2},.T.);
+#{oe17} = ORIENTED_EDGE('',*,*,#{e11},.T.);
+#{oe18} = ORIENTED_EDGE('',*,*,#{e6},.F.);
+#{oe19} = ORIENTED_EDGE('',*,*,#{e10},.F.);
+#{pl5} = PLANE('',#{ax5});
+#{ax5} = AXIS2_PLACEMENT_3D('',#{p2},#18,#20);
+#{f6} = ADVANCED_FACE('',(#{fb6}),#{pl6},.T.);
+#{fb6} = FACE_BOUND('',#{el6},.T.);
+#{el6} = EDGE_LOOP('',(#{oe20},#{oe21},#{oe22},#{oe23}));
+#{oe20} = ORIENTED_EDGE('',*,*,#{e3},.T.);
+#{oe21} = ORIENTED_EDGE('',*,*,#{e8},.T.);
+#{oe22} = ORIENTED_EDGE('',*,*,#{e7},.F.);
+#{oe23} = ORIENTED_EDGE('',*,*,#{e11},.F.);
+#{pl6} = PLANE('',#{ax6});
+#{ax6} = AXIS2_PLACEMENT_3D('',#{p3},#20,#21);",
+            ms = b + 99,
+            sh = b,
+            f1 = b + 1,
+            f2 = b + 2,
+            f3 = b + 3,
+            f4 = b + 4,
+            f5 = b + 5,
+            f6 = b + 6,
+            v0 = b + 7,
+            v1 = b + 8,
+            v2 = b + 9,
+            v3 = b + 10,
+            v4 = b + 11,
+            v5 = b + 12,
+            v6 = b + 13,
+            v7 = b + 14,
+            p0 = b + 15,
+            p1 = b + 16,
+            p2 = b + 17,
+            p3 = b + 18,
+            p4 = b + 19,
+            p5 = b + 20,
+            p6 = b + 21,
+            p7 = b + 22,
+            e0 = b + 23,
+            e1 = b + 24,
+            e2 = b + 25,
+            e3 = b + 26,
+            e4 = b + 27,
+            e5 = b + 28,
+            e6 = b + 29,
+            e7 = b + 30,
+            e8 = b + 31,
+            e9 = b + 32,
+            e10 = b + 33,
+            e11 = b + 34,
+            l0 = b + 35,
+            l1 = b + 36,
+            l2 = b + 37,
+            l3 = b + 38,
+            l4 = b + 39,
+            l5 = b + 40,
+            l6 = b + 41,
+            l7 = b + 42,
+            l8 = b + 43,
+            l9 = b + 44,
+            l10 = b + 45,
+            l11 = b + 46,
+            fb1 = b + 47,
+            el1 = b + 48,
+            pl1 = b + 49,
+            ax1 = b + 50,
+            fb2 = b + 51,
+            el2 = b + 52,
+            pl2 = b + 53,
+            ax2 = b + 54,
+            fb3 = b + 55,
+            el3 = b + 56,
+            pl3 = b + 57,
+            ax3 = b + 58,
+            fb4 = b + 59,
+            el4 = b + 60,
+            pl4 = b + 61,
+            ax4 = b + 62,
+            fb5 = b + 63,
+            el5 = b + 64,
+            pl5 = b + 65,
+            ax5 = b + 66,
+            fb6 = b + 67,
+            el6 = b + 68,
+            pl6 = b + 69,
+            ax6 = b + 70,
+            oe0 = b + 71,
+            oe1 = b + 72,
+            oe2 = b + 73,
+            oe3 = b + 74,
+            oe4 = b + 75,
+            oe5 = b + 76,
+            oe6 = b + 77,
+            oe7 = b + 78,
+            oe8 = b + 79,
+            oe9 = b + 80,
+            oe10 = b + 81,
+            oe11 = b + 82,
+            oe12 = b + 83,
+            oe13 = b + 84,
+            oe14 = b + 85,
+            oe15 = b + 86,
+            oe16 = b + 87,
+            oe17 = b + 88,
+            oe18 = b + 89,
+            oe19 = b + 90,
+            oe20 = b + 91,
+            oe21 = b + 92,
+            oe22 = b + 93,
+            oe23 = b + 94,
+        );
+    }
+
+    out.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+    out
+}
+
+#[test]
+fn chunked_multi_batch_shell_extraction_is_bit_identical_between_single_and_multi_thread() {
+    // 36 shells spans 3 bounded parallel batches (16 + 16 + 4).
+    const SHELL_COUNT: usize = 36;
+    let step = synthetic_batched_box_shells_step(SHELL_COUNT);
+    let single_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
+
+    let st_doc = single_pool.install(|| {
+        MonstertruckKernel
+            .load_step_bytes(
+                "batched_36_shells.step",
+                step.as_bytes(),
+                DEFAULT_TESS_CHORD_TOL_MM,
+            )
+            .unwrap()
+    });
+
+    assert_eq!(st_doc.bodies.len(), SHELL_COUNT);
+    assert_eq!(st_doc.faces.len(), SHELL_COUNT * 6);
+    assert_eq!(st_doc.edges.len(), SHELL_COUNT * 12);
+    // Ascending sorted shell ID order (#1100, #1200, ..., #4600)
+    assert!(st_doc.bodies[0].name.contains("#1100"));
+    assert!(st_doc.bodies[SHELL_COUNT - 1].name.contains("#4600"));
+
+    let diag = st_doc.load_diagnostics.as_ref().unwrap();
+    assert_eq!(diag.total_step_faces, SHELL_COUNT * 6);
+    assert_eq!(diag.requested_chord_tol_mm, DEFAULT_TESS_CHORD_TOL_MM);
+    assert_eq!(diag.effective_chord_tol_mm, DEFAULT_TESS_CHORD_TOL_MM);
+    assert_eq!(diag.refused_step_entities, 0);
+    assert_eq!(diag.topology_loss_count, 0);
+    assert_eq!(diag.dropped_tessellation_faces, 0);
+
+    // Verify all global offset invariants across batch boundaries.
+    for (idx, face) in st_doc.faces.iter().enumerate() {
+        assert_eq!(face.id.0 as usize, idx);
+    }
+    for (idx, edge) in st_doc.edges.iter().enumerate() {
+        assert_eq!(edge.id.0 as usize, idx);
+    }
+    for &v_idx in &st_doc.render_mesh.indices {
+        assert!((v_idx as usize) < st_doc.render_mesh.vertices.len());
+    }
+    for v in &st_doc.render_mesh.vertices {
+        assert!((v.face_id as usize) < st_doc.faces.len());
+    }
+
+    for _ in 0..3 {
+        let mt_doc = MonstertruckKernel
+            .load_step_bytes(
+                "batched_36_shells.step",
+                step.as_bytes(),
+                DEFAULT_TESS_CHORD_TOL_MM,
+            )
             .unwrap();
         assert_docs_bit_identical(&st_doc, &mt_doc);
     }

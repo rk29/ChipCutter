@@ -259,6 +259,17 @@ pub struct RenderMesh {
     pub edge_polylines: Vec<EdgePolyline>,
 }
 
+/// Structured diagnostics collected while loading and tessellating a STEP document.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct StepLoadDiagnostics {
+    pub requested_chord_tol_mm: f64,
+    pub effective_chord_tol_mm: f64,
+    pub total_step_faces: usize,
+    pub refused_step_entities: usize,
+    pub topology_loss_count: usize,
+    pub dropped_tessellation_faces: usize,
+}
+
 /// Complete imported CAD document normalized to canonical `f64` millimeters.
 #[derive(Debug, Clone)]
 pub struct CadDocument {
@@ -271,6 +282,7 @@ pub struct CadDocument {
     pub edges: Vec<BRepEdge>,
     pub aabb_mm: Aabb3,
     pub render_mesh: RenderMesh,
+    pub load_diagnostics: Option<StepLoadDiagnostics>,
 }
 
 impl From<crate::mesh::MeshUnitKind> for StepUnitKind {
@@ -305,6 +317,7 @@ impl CadDocument {
                 pick_triangles: Vec::new(),
                 edge_polylines: Vec::new(),
             },
+            load_diagnostics: None,
         }
     }
 
@@ -324,6 +337,7 @@ impl CadDocument {
             edges: Vec::new(),
             aabb_mm,
             render_mesh,
+            load_diagnostics: None,
         }
     }
 

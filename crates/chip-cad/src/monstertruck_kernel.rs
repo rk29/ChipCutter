@@ -16,12 +16,35 @@ use crate::{
     model::{
         BRepEdge, BRepFace, BRepLoop, BodyId, CadDocument, CurveKind, EdgeId, EdgePolyline,
         EntitySignatureKind, FaceId, FaceTriangle, GeometricSignature, LoopId, OrientedEdgeUse,
-        RenderMesh, RenderVertex, SolidBody, StepUnitKind, SurfaceKind,
+        RenderMesh, RenderVertex, SolidBody, StepLoadDiagnostics, StepUnitKind, SurfaceKind,
     },
     step_periodic::{
         sanitize_step_axis2_placements, tessellate_step_shell, trim_bounded_step_edges,
     },
 };
+
+/// Maximum number of STEP shells extracted concurrently per bounded-memory batch.
+const SHELL_BATCH_SIZE: usize = 16;
+/// STEP face count threshold at or below which the requested chord tolerance is used unchanged.
+const ADAPTIVE_TOL_FACE_THRESHOLD: usize = 2_500;
+/// Upper cap (`mm`) on complexity-scaled viewport tessellation chord tolerance.
+const MAX_ADAPTIVE_CHORD_TOL_MM: f64 = 0.50;
+
+/// Computes the effective viewport tessellation chord tolerance (`mm`) for a STEP file with
+/// `step_face_count` faces.
+///
+/// Normal CAM parts (`<= 2,500` faces) preserve `requested_tol_mm` verbatim (clamped to `>= 1e-3`).
+/// Massive multi-thousand-face assemblies scale viewport tessellation tolerance smoothly upward
+/// (capped at `0.50 mm`, never tightening below `requested_tol_mm`) while keeping exact `f64`
+/// analytic B-Rep surfaces and curves completely unaffected.
+pub(crate) fn effective_step_chord_tol_mm(requested_tol_mm: f64, step_face_count: usize) -> f64 {
+    let base = requested_tol_mm.max(1e-3);
+    if step_face_count <= ADAPTIVE_TOL_FACE_THRESHOLD {
+        return base;
+    }
+    let scale = (step_face_count as f64 / ADAPTIVE_TOL_FACE_THRESHOLD as f64).sqrt();
+    base.max((base * scale * 2.5).min(MAX_ADAPTIVE_CHORD_TOL_MM))
+}
 
 /// Local-indexed extraction output for a single STEP shell prior to deterministic global merging.
 struct ExtractedShell {
@@ -35,6 +58,8 @@ struct ExtractedShell {
     pick_triangles: Vec<FaceTriangle>,
     edge_polylines: Vec<EdgePolyline>,
     body_aabb: Aabb3,
+    topology_loss_count: usize,
+    dropped_tessellation_faces: usize,
 }
 
 /// Pure-Rust ISO 10303-21 STEP kernel powered by `monstertruck`.
@@ -56,7 +81,6 @@ impl CadKernel for MonstertruckKernel {
         let detected_unit = detect_step_length_unit(step_bytes);
         let unit_scale = detected_unit.scale_to_mm();
         let tol_mm = chord_tol_mm.max(1e-3);
-        let tol_file_units = (tol_mm / unit_scale).max(1e-5);
 
         let t_parse = Instant::now();
         let mut table =
@@ -77,32 +101,124 @@ impl CadKernel for MonstertruckKernel {
         let step_shell_count = sorted_shells.len();
         let step_face_count = table.face_surface.len();
         let step_edge_count = table.edge_curve.len();
+        let entity_refusals = table.entity_report.total();
+        let effective_tol_mm = effective_step_chord_tol_mm(tol_mm, step_face_count);
+        let tol_file_units = (effective_tol_mm / unit_scale).max(1e-5);
 
-        let t_shells = Instant::now();
-        let extracted_shells = sorted_shells
-            .par_iter()
-            .enumerate()
-            .map(|(body_idx, &(&step_shell_id, step_shell))| {
-                extract_single_shell(
-                    body_idx,
-                    step_shell_id,
-                    step_shell,
-                    &table,
-                    unit_scale,
-                    tol_file_units,
-                )
-            })
-            .collect::<Result<Vec<ExtractedShell>, CadError>>()?;
-        let shells_ms = t_shells.elapsed().as_secs_f64() * 1000.0;
+        let mut shells_ms = 0.0_f64;
+        let mut merge_ms = 0.0_f64;
 
-        let t_merge = Instant::now();
-        let (bodies, faces, loops, edges, render_mesh, doc_aabb) =
-            merge_extracted_shells(extracted_shells);
-        let merge_ms = t_merge.elapsed().as_secs_f64() * 1000.0;
+        let (
+            bodies,
+            faces,
+            loops,
+            edges,
+            render_mesh,
+            doc_aabb,
+            topology_loss_count,
+            dropped_tessellation_faces,
+        ) = if let &[(&step_shell_id, step_shell)] = sorted_shells.as_slice() {
+            // Single-shell zero-copy fast path: move extracted arenas directly into CadDocument.
+            let t_shells = Instant::now();
+            let shell = extract_single_shell(
+                0,
+                step_shell_id,
+                step_shell,
+                &table,
+                unit_scale,
+                tol_file_units,
+            )?;
+            shells_ms = t_shells.elapsed().as_secs_f64() * 1000.0;
+
+            let t_merge = Instant::now();
+            let body_face_ids: Vec<FaceId> =
+                (0..shell.faces.len()).map(|i| FaceId(i as u32)).collect();
+            let body_edge_ids: Vec<EdgeId> =
+                (0..shell.edges.len()).map(|i| EdgeId(i as u32)).collect();
+            let doc_aabb = Aabb3::EMPTY.union(&shell.body_aabb);
+            let body = SolidBody {
+                id: BodyId(shell.body_idx as u32),
+                name: format!(
+                    "Solid Body {} (#{})",
+                    shell.body_idx + 1,
+                    shell.step_shell_id
+                ),
+                faces: body_face_ids,
+                edges: body_edge_ids,
+                aabb_mm: shell.body_aabb,
+            };
+            let render_mesh = RenderMesh {
+                vertices: shell.render_vertices,
+                indices: shell.render_indices,
+                pick_triangles: shell.pick_triangles,
+                edge_polylines: shell.edge_polylines,
+            };
+            merge_ms = t_merge.elapsed().as_secs_f64() * 1000.0;
+            (
+                vec![body],
+                shell.faces,
+                shell.loops,
+                shell.edges,
+                render_mesh,
+                doc_aabb,
+                shell.topology_loss_count,
+                shell.dropped_tessellation_faces,
+            )
+        } else {
+            let mut acc = ShellMergeAccumulator::with_shell_capacity(step_shell_count);
+            for (batch_idx, chunk) in sorted_shells.chunks(SHELL_BATCH_SIZE).enumerate() {
+                let base_body_idx = batch_idx * SHELL_BATCH_SIZE;
+                let t_chunk = Instant::now();
+                let batch_extracted = chunk
+                    .par_iter()
+                    .enumerate()
+                    .map(|(local_idx, &(&step_shell_id, step_shell))| {
+                        extract_single_shell(
+                            base_body_idx + local_idx,
+                            step_shell_id,
+                            step_shell,
+                            &table,
+                            unit_scale,
+                            tol_file_units,
+                        )
+                    })
+                    .collect::<Result<Vec<ExtractedShell>, CadError>>()?;
+                shells_ms += t_chunk.elapsed().as_secs_f64() * 1000.0;
+
+                let t_chunk_merge = Instant::now();
+                for extracted in batch_extracted {
+                    acc.append_shell(extracted);
+                }
+                merge_ms += t_chunk_merge.elapsed().as_secs_f64() * 1000.0;
+            }
+            (
+                acc.bodies,
+                acc.faces,
+                acc.loops,
+                acc.edges,
+                acc.render_mesh,
+                acc.doc_aabb,
+                acc.topology_loss_count,
+                acc.dropped_tessellation_faces,
+            )
+        };
+
+        // Free the parsed STEP table immediately before returning (and before CadPicker / TopologyGraph build).
+        drop(sorted_shells);
+        drop(table);
 
         if render_mesh.indices.is_empty() {
             return Err(CadError::EmptyTessellation);
         }
+
+        let load_diagnostics = StepLoadDiagnostics {
+            requested_chord_tol_mm: tol_mm,
+            effective_chord_tol_mm: effective_tol_mm,
+            total_step_faces: step_face_count,
+            refused_step_entities: entity_refusals,
+            topology_loss_count,
+            dropped_tessellation_faces,
+        };
 
         let total_ms = t_total.elapsed().as_secs_f64() * 1000.0;
         tracing::debug!(
@@ -112,9 +228,13 @@ impl CadKernel for MonstertruckKernel {
             shells_ms = format_args!("{shells_ms:.2}"),
             merge_ms = format_args!("{merge_ms:.2}"),
             total_ms = format_args!("{total_ms:.2}"),
+            effective_tol_mm = format_args!("{effective_tol_mm:.4}"),
             step_shells = step_shell_count,
             step_faces = step_face_count,
             step_edges = step_edge_count,
+            refused_step_entities = entity_refusals,
+            topology_loss_count,
+            dropped_tessellation_faces,
             bodies = bodies.len(),
             faces = faces.len(),
             edges = edges.len(),
@@ -132,6 +252,7 @@ impl CadKernel for MonstertruckKernel {
             edges,
             aabb_mm: doc_aabb,
             render_mesh,
+            load_diagnostics: Some(load_diagnostics),
         })
     }
 }
@@ -148,12 +269,13 @@ fn extract_single_shell(
     tol_file_units: f64,
 ) -> Result<ExtractedShell, CadError> {
     let body_id = BodyId(body_idx as u32);
-    let mut trimmed = table.to_compressed_trimmed_shell(step_shell).map_err(|e| {
-        CadError::TopologyConversion {
+    let (mut trimmed, shell_report) = table
+        .to_compressed_trimmed_shell_reported(step_shell)
+        .map_err(|e| CadError::TopologyConversion {
             shell_id: step_shell_id,
             detail: e.to_string(),
-        }
-    })?;
+        })?;
+    let topology_loss_count = shell_report.total_lost();
 
     trim_bounded_step_edges(&mut trimmed, unit_scale);
     let meshed = tessellate_step_shell(&trimmed, tol_file_units);
@@ -217,6 +339,7 @@ fn extract_single_shell(
     let mut face_vert_map: std::collections::HashMap<(usize, usize), u32> =
         std::collections::HashMap::new();
     let mut body_aabb = Aabb3::EMPTY;
+    let mut dropped_tessellation_faces = 0usize;
 
     for (local_f_idx, comp_face) in trimmed.faces.iter().enumerate() {
         let face_id = FaceId(local_f_idx as u32);
@@ -227,6 +350,7 @@ fn extract_single_shell(
         let mut face_area_mm2 = 0.0_f64;
         let mut weighted_centroid = DVec3::ZERO;
         let mut exact_samples: Vec<(DVec3, DVec3)> = Vec::new();
+        let mut face_tri_count = 0usize;
 
         if let Some(mut poly) = meshed_surface {
             if !comp_face.orientation {
@@ -238,6 +362,7 @@ fn extract_single_shell(
             face_vert_map.reserve(positions.len());
 
             for tri in poly.faces().triangle_iter() {
+                face_tri_count += 1;
                 let p0 = pt_to_dvec3(positions[tri[0].pos]) * unit_scale;
                 let p1 = pt_to_dvec3(positions[tri[1].pos]) * unit_scale;
                 let p2 = pt_to_dvec3(positions[tri[2].pos]) * unit_scale;
@@ -306,6 +431,9 @@ fn extract_single_shell(
                     v2_mm: p2,
                 });
             }
+        }
+        if face_tri_count == 0 {
+            dropped_tessellation_faces += 1;
         }
 
         let centroid_mm = if face_area_mm2 > 1e-12 {
@@ -426,92 +554,43 @@ fn extract_single_shell(
         pick_triangles,
         edge_polylines,
         body_aabb,
+        topology_loss_count,
+        dropped_tessellation_faces,
     })
 }
 
-/// Sequentially merges locally-indexed [`ExtractedShell`]s into unified document arrays
-/// with exact pre-allocated capacities and deterministic global ID offsets.
-#[allow(clippy::type_complexity)]
-fn merge_extracted_shells(
-    mut extracted_shells: Vec<ExtractedShell>,
-) -> (
-    Vec<SolidBody>,
-    Vec<BRepFace>,
-    Vec<BRepLoop>,
-    Vec<BRepEdge>,
-    RenderMesh,
-    Aabb3,
-) {
-    if extracted_shells.len() == 1
-        && let Some(shell) = extracted_shells.pop()
-    {
-        let body_face_ids: Vec<FaceId> = (0..shell.faces.len()).map(|i| FaceId(i as u32)).collect();
-        let body_edge_ids: Vec<EdgeId> = (0..shell.edges.len()).map(|i| EdgeId(i as u32)).collect();
-        let doc_aabb = Aabb3::EMPTY.union(&shell.body_aabb);
-        let body = SolidBody {
-            id: BodyId(shell.body_idx as u32),
-            name: format!(
-                "Solid Body {} (#{})",
-                shell.body_idx + 1,
-                shell.step_shell_id
-            ),
-            faces: body_face_ids,
-            edges: body_edge_ids,
-            aabb_mm: shell.body_aabb,
-        };
-        let render_mesh = RenderMesh {
-            vertices: shell.render_vertices,
-            indices: shell.render_indices,
-            pick_triangles: shell.pick_triangles,
-            edge_polylines: shell.edge_polylines,
-        };
-        return (
-            vec![body],
-            shell.faces,
-            shell.loops,
-            shell.edges,
-            render_mesh,
-            doc_aabb,
-        );
+/// Incremental deterministic accumulator that appends locally-indexed [`ExtractedShell`]s
+/// directly into unified document arenas as each bounded parallel batch completes.
+struct ShellMergeAccumulator {
+    bodies: Vec<SolidBody>,
+    faces: Vec<BRepFace>,
+    loops: Vec<BRepLoop>,
+    edges: Vec<BRepEdge>,
+    render_mesh: RenderMesh,
+    doc_aabb: Aabb3,
+    topology_loss_count: usize,
+    dropped_tessellation_faces: usize,
+}
+
+impl ShellMergeAccumulator {
+    fn with_shell_capacity(shell_count: usize) -> Self {
+        Self {
+            bodies: Vec::with_capacity(shell_count),
+            faces: Vec::new(),
+            loops: Vec::new(),
+            edges: Vec::new(),
+            render_mesh: RenderMesh::default(),
+            doc_aabb: Aabb3::EMPTY,
+            topology_loss_count: 0,
+            dropped_tessellation_faces: 0,
+        }
     }
 
-    let total_faces: usize = extracted_shells.iter().map(|s| s.faces.len()).sum();
-    let total_loops: usize = extracted_shells.iter().map(|s| s.loops.len()).sum();
-    let total_edges: usize = extracted_shells.iter().map(|s| s.edges.len()).sum();
-    let total_verts: usize = extracted_shells
-        .iter()
-        .map(|s| s.render_vertices.len())
-        .sum();
-    let total_indices: usize = extracted_shells
-        .iter()
-        .map(|s| s.render_indices.len())
-        .sum();
-    let total_pick_tris: usize = extracted_shells
-        .iter()
-        .map(|s| s.pick_triangles.len())
-        .sum();
-    let total_edge_polys: usize = extracted_shells
-        .iter()
-        .map(|s| s.edge_polylines.len())
-        .sum();
-
-    let mut bodies = Vec::with_capacity(extracted_shells.len());
-    let mut faces = Vec::with_capacity(total_faces);
-    let mut loops = Vec::with_capacity(total_loops);
-    let mut edges = Vec::with_capacity(total_edges);
-    let mut render_mesh = RenderMesh {
-        vertices: Vec::with_capacity(total_verts),
-        indices: Vec::with_capacity(total_indices),
-        pick_triangles: Vec::with_capacity(total_pick_tris),
-        edge_polylines: Vec::with_capacity(total_edge_polys),
-    };
-    let mut doc_aabb = Aabb3::EMPTY;
-
-    for shell in extracted_shells {
-        let base_edge_offset = edges.len() as u32;
-        let base_face_offset = faces.len() as u32;
-        let base_loop_offset = loops.len() as u32;
-        let base_vert_offset = render_mesh.vertices.len() as u32;
+    fn append_shell(&mut self, shell: ExtractedShell) {
+        let base_edge_offset = self.edges.len() as u32;
+        let base_face_offset = self.faces.len() as u32;
+        let base_loop_offset = self.loops.len() as u32;
+        let base_vert_offset = self.render_mesh.vertices.len() as u32;
 
         let body_edge_ids: Vec<EdgeId> = (0..shell.edges.len())
             .map(|i| EdgeId(base_edge_offset + i as u32))
@@ -520,6 +599,7 @@ fn merge_extracted_shells(
             .map(|i| FaceId(base_face_offset + i as u32))
             .collect();
 
+        self.edges.reserve(shell.edges.len());
         for mut edge in shell.edges {
             edge.id.0 += base_edge_offset;
             for fid in &mut edge.adjacent_faces {
@@ -528,23 +608,28 @@ fn merge_extracted_shells(
             for lid in &mut edge.loops {
                 lid.0 += base_loop_offset;
             }
-            edges.push(edge);
+            self.edges.push(edge);
         }
 
+        self.render_mesh
+            .edge_polylines
+            .reserve(shell.edge_polylines.len());
         for mut poly in shell.edge_polylines {
             poly.edge_id.0 += base_edge_offset;
-            render_mesh.edge_polylines.push(poly);
+            self.render_mesh.edge_polylines.push(poly);
         }
 
+        self.loops.reserve(shell.loops.len());
         for mut lp in shell.loops {
             lp.id.0 += base_loop_offset;
             lp.face_id.0 += base_face_offset;
             for u in &mut lp.edges {
                 u.edge_id.0 += base_edge_offset;
             }
-            loops.push(lp);
+            self.loops.push(lp);
         }
 
+        self.faces.reserve(shell.faces.len());
         for mut face in shell.faces {
             face.id.0 += base_face_offset;
             if let Some(ref mut lid) = face.outer_loop {
@@ -553,23 +638,32 @@ fn merge_extracted_shells(
             for lid in &mut face.inner_loops {
                 lid.0 += base_loop_offset;
             }
-            faces.push(face);
+            self.faces.push(face);
         }
 
+        self.render_mesh
+            .vertices
+            .reserve(shell.render_vertices.len());
         for mut v in shell.render_vertices {
             v.face_id += base_face_offset;
-            render_mesh.vertices.push(v);
+            self.render_mesh.vertices.push(v);
         }
+        self.render_mesh.indices.reserve(shell.render_indices.len());
         for idx in shell.render_indices {
-            render_mesh.indices.push(idx + base_vert_offset);
+            self.render_mesh.indices.push(idx + base_vert_offset);
         }
+        self.render_mesh
+            .pick_triangles
+            .reserve(shell.pick_triangles.len());
         for mut tri in shell.pick_triangles {
             tri.face_id.0 += base_face_offset;
-            render_mesh.pick_triangles.push(tri);
+            self.render_mesh.pick_triangles.push(tri);
         }
 
-        doc_aabb = doc_aabb.union(&shell.body_aabb);
-        bodies.push(SolidBody {
+        self.doc_aabb = self.doc_aabb.union(&shell.body_aabb);
+        self.topology_loss_count += shell.topology_loss_count;
+        self.dropped_tessellation_faces += shell.dropped_tessellation_faces;
+        self.bodies.push(SolidBody {
             id: BodyId(shell.body_idx as u32),
             name: format!(
                 "Solid Body {} (#{})",
@@ -581,8 +675,6 @@ fn merge_extracted_shells(
             aabb_mm: shell.body_aabb,
         });
     }
-
-    (bodies, faces, loops, edges, render_mesh, doc_aabb)
 }
 
 /// Scans ISO 10303-21 STEP text for `CONVERSION_BASED_UNIT('INCH'...)` or `SI_UNIT(<prefix>, .METRE.)`.
@@ -1238,5 +1330,39 @@ mod tests {
             }
             other => panic!("expected internal Cylinder, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn effective_step_chord_tol_mm_preserves_normal_parts_scales_monotonically_and_never_tightens()
+    {
+        // 1. Exact preservation at or below threshold (with 1e-3 floor)
+        assert_eq!(effective_step_chord_tol_mm(0.02, 0), 0.02);
+        assert_eq!(effective_step_chord_tol_mm(0.02, 120), 0.02);
+        assert_eq!(
+            effective_step_chord_tol_mm(0.02, ADAPTIVE_TOL_FACE_THRESHOLD),
+            0.02
+        );
+        assert_eq!(effective_step_chord_tol_mm(0.0, 100), 1e-3);
+
+        // 2. Smooth monotonic scaling above threshold up to MAX_ADAPTIVE_CHORD_TOL_MM
+        let t_2501 = effective_step_chord_tol_mm(0.02, ADAPTIVE_TOL_FACE_THRESHOLD + 1);
+        let t_10k = effective_step_chord_tol_mm(0.02, 10_000);
+        let t_50k = effective_step_chord_tol_mm(0.02, 50_000);
+        let t_135k = effective_step_chord_tol_mm(0.02, 135_000);
+        let t_250k = effective_step_chord_tol_mm(0.02, 250_000);
+        let t_1m = effective_step_chord_tol_mm(0.02, 1_000_000);
+
+        assert!(t_2501 > 0.02);
+        assert!(t_10k > t_2501);
+        assert!((t_10k - 0.10).abs() < 1e-9, "got {t_10k}");
+        assert!(t_50k > t_10k);
+        assert!(t_135k > t_50k && t_135k < MAX_ADAPTIVE_CHORD_TOL_MM);
+        assert!((t_250k - MAX_ADAPTIVE_CHORD_TOL_MM).abs() < 1e-9);
+        assert!((t_1m - MAX_ADAPTIVE_CHORD_TOL_MM).abs() < 1e-9);
+
+        // 3. Never tighten below requested_tol_mm even when requested > MAX_ADAPTIVE_CHORD_TOL_MM
+        assert_eq!(effective_step_chord_tol_mm(0.75, 100), 0.75);
+        assert_eq!(effective_step_chord_tol_mm(0.75, 10_000), 0.75);
+        assert_eq!(effective_step_chord_tol_mm(1.25, 200_000), 1.25);
     }
 }

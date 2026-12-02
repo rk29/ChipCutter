@@ -169,12 +169,23 @@ impl TriMesh3D {
 
     /// Builds a [`TriMesh3D`] from unindexed `(triangle, face_id)` pairs.
     pub fn from_raw_triangles_with_faces(raw_tris: &[([DVec3; 3], u32)]) -> Self {
-        let mut vertices = Vec::with_capacity(raw_tris.len() * 3);
-        let mut triangles = Vec::with_capacity(raw_tris.len());
-        let mut prim_aabbs = Vec::with_capacity(raw_tris.len());
+        Self::from_raw_triangles_with_faces_iter(raw_tris.iter().copied())
+    }
+
+    /// Builds a [`TriMesh3D`] by streaming unindexed `(triangle, face_id)` pairs from an iterator
+    /// without allocating an intermediate `Vec`.
+    pub fn from_raw_triangles_with_faces_iter<I>(raw_tris: I) -> Self
+    where
+        I: IntoIterator<Item = ([DVec3; 3], u32)>,
+    {
+        let iter = raw_tris.into_iter();
+        let (lower, _) = iter.size_hint();
+        let mut vertices = Vec::with_capacity(lower.saturating_mul(3));
+        let mut triangles = Vec::with_capacity(lower);
+        let mut prim_aabbs = Vec::with_capacity(lower);
         let mut bounds = Aabb3::EMPTY;
 
-        for &([v0, v1, v2], face_id) in raw_tris {
+        for ([v0, v1, v2], face_id) in iter {
             if !v0.is_finite() || !v1.is_finite() || !v2.is_finite() {
                 continue;
             }
@@ -485,5 +496,82 @@ impl TriMesh3D {
             .par_iter()
             .map(|&pt| self.closest_point(pt))
             .collect()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn from_raw_triangles_with_faces_iter_matches_slice_constructor_identically() {
+        let raw_tris = vec![
+            (
+                [
+                    DVec3::new(0.0, 0.0, 0.0),
+                    DVec3::new(10.0, 0.0, 0.0),
+                    DVec3::new(0.0, 10.0, 0.0),
+                ],
+                7u32,
+            ),
+            (
+                [
+                    DVec3::new(10.0, 0.0, 0.0),
+                    DVec3::new(10.0, 10.0, 0.0),
+                    DVec3::new(0.0, 10.0, 0.0),
+                ],
+                7u32,
+            ),
+            // Non-finite triangle must be skipped identically by both constructors.
+            (
+                [
+                    DVec3::new(f64::NAN, 0.0, 0.0),
+                    DVec3::new(1.0, 0.0, 0.0),
+                    DVec3::new(0.0, 1.0, 0.0),
+                ],
+                99u32,
+            ),
+            (
+                [
+                    DVec3::new(0.0, 0.0, 5.0),
+                    DVec3::new(4.0, 0.0, 5.0),
+                    DVec3::new(0.0, 4.0, 5.0),
+                ],
+                42u32,
+            ),
+        ];
+
+        let from_slice = TriMesh3D::from_raw_triangles_with_faces(&raw_tris);
+        // Use a filtering adapter so `size_hint().0 == 0` is exercised as well as exact iterators.
+        let from_exact_iter = TriMesh3D::from_raw_triangles_with_faces_iter(
+            raw_tris.iter().map(|&(verts, fid)| (verts, fid)),
+        );
+        let from_filtered_iter = TriMesh3D::from_raw_triangles_with_faces_iter(
+            raw_tris.iter().copied().filter(|_| true),
+        );
+
+        for candidate in [&from_exact_iter, &from_filtered_iter] {
+            assert_eq!(candidate.vertices, from_slice.vertices);
+            assert_eq!(candidate.triangles, from_slice.triangles);
+            assert_eq!(candidate.bounds, from_slice.bounds);
+            assert_eq!(candidate.prim_indices(), from_slice.prim_indices());
+            assert_eq!(candidate.nodes().len(), from_slice.nodes().len());
+            for (lhs, rhs) in candidate.nodes().iter().zip(from_slice.nodes().iter()) {
+                assert_eq!(lhs.aabb_min, rhs.aabb_min);
+                assert_eq!(lhs.aabb_max, rhs.aabb_max);
+                assert_eq!(lhs.left_or_first, rhs.left_or_first);
+                assert_eq!(lhs.tri_count, rhs.tri_count);
+            }
+            let hit_slice = from_slice
+                .raycast(DVec3::new(1.0, 1.0, 10.0), DVec3::NEG_Z, 100.0)
+                .unwrap();
+            let hit_iter = candidate
+                .raycast(DVec3::new(1.0, 1.0, 10.0), DVec3::NEG_Z, 100.0)
+                .unwrap();
+            assert_eq!(hit_iter.face_id, hit_slice.face_id);
+            assert_eq!(hit_iter.tri_index, hit_slice.tri_index);
+            assert!((hit_iter.t - hit_slice.t).abs() < 1e-12);
+        }
     }
 }
