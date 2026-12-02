@@ -1,0 +1,41 @@
+//! BDD steps for 3D Surfacing & Overhang Protection, Undercuts & 3D Deburring,
+//! 4th-Axis Rotary Machining, Operation Lifecycle/Rest Invalidation, Feedrate Optimization,
+//! and the Machinability Advisor (`Rule 3`, `Rule 4`, `Rule 7`).
+
+mod deburr_undercut;
+mod geometry;
+mod lifecycle_advisor;
+mod rotary;
+mod state;
+mod surfacing;
+#[cfg(test)]
+mod tests;
+
+use crate::registry::StepRegistry;
+
+pub use deburr_undercut::{
+    verify_deburr3d_wall_clearance, verify_invalid_undercut_and_deburr_errors,
+    verify_undercut_open_air_entry_exit,
+};
+pub use lifecycle_advisor::{
+    verify_advisor_fix_resolved_critical_hazard,
+    verify_feed_opt_preserves_rapids_plunges_and_drills,
+    verify_feed_opt_slows_corners_and_concave_arcs, verify_initial_advisor_critical_hazard,
+    verify_suppressed_excluded_from_gen_and_post, verify_upstream_edit_flags_downstream_rest_dirty,
+};
+pub use rotary::{
+    verify_indexed_rotary_carryover_reduction, verify_inverted_rotary_span_error,
+    verify_rotary_bounds_and_chuck_clearance, verify_wrapped_chuck_intrusion_warning,
+};
+pub use state::*;
+pub use surfacing::{
+    verify_finishing_overhang_protection, verify_rest_finishing_focuses_on_boss_and_skips_flats,
+    verify_toolpath_inside_rect_boundary,
+};
+
+pub fn register(reg: &mut StepRegistry) {
+    surfacing::register(reg);
+    deburr_undercut::register(reg);
+    rotary::register(reg);
+    lifecycle_advisor::register(reg);
+}
