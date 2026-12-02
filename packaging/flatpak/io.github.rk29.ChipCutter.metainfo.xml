@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.30.0" date="2026-12-02">
+      <description>
+        <p>Feature release completing Phase 30 GUI component architecture unification, profile manager search filtering, and pre-Phase-30 codebase modularization:</p>
+        <ul>
+          <li>Added a reusable WCAG-AA theme-tokenized GUI widget library (ModalShell, InspectorForm, unit-aware numeric DragValues, semantic pills/badges/callouts, SplitPaneLayout, viewport pick toggles, and verification/copy status primitives) with 23 new headless debug/release unit tests.</li>
+          <li>Unified all 17 desktop modals on standard right-aligned [Cancel] [Primary] footers with Escape-to-close (fixing 11 previously unresponsive modals), added scrollable overflow protection to workholding wizards, and fixed 17+ Imperial-mode hardcoded-mm and 5 Light-theme WCAG contrast bugs.</li>
+          <li>Added live SearchInput filtering with active match counts, empty-match clear controls, and preserved original selection to Tool Library, Machine Manager, and Post Profile Inspector.</li>
+          <li>Decomposed large production and BDD modules along logical boundaries (step_periodic, chip-fixtures/step with 29/29 byte-for-byte STEP parity, headless_api, and chip-bdd CLI driver + top step suites), lowering max shipped production file size below 2,500 LOC and average cyclomatic complexity to 4.98.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.29.1" date="2026-12-01">
       <description>
         <p>Patch release fixing fixture-plate clamp Z elevation, refreshing the application icon, and expanding release notes and documentation:</p>
