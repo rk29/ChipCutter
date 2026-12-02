@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use chip_cam::{OperationKind, Setup, WorkOffsetSlot};
+use chip_cam::{Setup, WorkOffsetSlot};
 use chip_project::validate_project;
 
 use crate::{
@@ -153,7 +153,7 @@ impl ChipCutterApp {
                 self.trigger_gcode_export_from_menu();
             }
             if ui
-                .button("Export All Setups...")
+                .button("Export All Setups…")
                 .on_hover_text("Choose an output directory and batch-export sanitized G-code files for every Setup in this project")
                 .clicked()
             {
@@ -518,38 +518,11 @@ impl ChipCutterApp {
                     .on_hover_text("Abort all currently running background toolpath calculations")
                     .clicked()
             {
-                let elapsed = self.workers.dispatcher.batch_elapsed();
-                let n = self.workers.dispatcher.cancel_all();
-                if let Some(d) = elapsed {
-                    self.logs.push(format!(
-                        "Cancelled {n} in-flight generation job(s) after {}.",
-                        chip_project::format_exec_duration(d)
-                    ));
-                } else {
-                    self.logs
-                        .push(format!("Cancelled {n} in-flight generation job(s)."));
-                }
+                self.cancel_generation_with_log();
                 ui.close();
             }
             ui.separator();
-            if ui
-                .button("+ 2D Adaptive / Trochoidal Clearing")
-                .on_hover_text("Add a high-efficiency constant-engagement 2D adaptive roughing pocket operation")
-                .clicked()
-            {
-                self.create_new_adaptive_operation();
-                ui.close();
-            }
-            for kind in OperationKind::ALL {
-                if ui
-                    .button(format!("+ {}", kind.label()))
-                    .on_hover_text(format!("Add a new {} operation to the active Setup", kind.label()))
-                    .clicked()
-                {
-                    self.add_standard_operation(kind);
-                    ui.close();
-                }
-            }
+            self.draw_add_operation_menu_items(ui, true);
         });
     }
 
@@ -652,7 +625,7 @@ impl ChipCutterApp {
                 self.trigger_gcode_export_from_menu();
             }
             if ui
-                .button("Export All Setups...")
+                .button("Export All Setups…")
                 .on_hover_text(
                     "Choose an output directory and batch-export sanitized G-code files for every Setup in this project",
                 )
@@ -662,7 +635,7 @@ impl ChipCutterApp {
                 self.trigger_export_all_setups_from_menu();
             }
             if ui
-                .button("Post Profile Inspector / Customizer...")
+                .button("Post Profile Inspector / Customizer…")
                 .on_hover_text(
                     "Inspect read-only built-in .post.toml profiles or clone & customize profiles in user config space",
                 )

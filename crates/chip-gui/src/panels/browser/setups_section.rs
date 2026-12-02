@@ -13,11 +13,10 @@ use crate::{
 };
 
 use super::{
-    BrowserAction, CamBrowserCtx, DragSection, DraggedTreeItem, TreeNodeKey, TreeRenderState,
-    VisibleTreeNode,
+    BrowserAction, CamBrowserCtx, DragSection, TreeNodeKey, TreeRenderState, VisibleTreeNode,
     actions::{default_pick_mode_for_op, format_operation_badge},
     context_menus::{
-        render_inline_rename_row, show_add_operation_categories, show_fixture_item_context_menu,
+        show_add_operation_categories, show_fixture_item_context_menu,
         show_fixtures_folder_context_menu, show_operation_item_context_menu,
         show_operations_folder_context_menu, show_setup_item_context_menu,
         show_setups_folder_context_menu,
@@ -25,7 +24,8 @@ use super::{
     drag_reorder::handle_section_drag_overlay,
     node_id_for,
     tree_widget::{
-        self, TreeRowSpec, is_node_open, tree_badge_pill, tree_folder_menu_button, tree_row,
+        InlineRenameRowTarget, TreeRowSpec, handle_tree_row_drag_start, is_node_open,
+        tree_badge_pill, tree_folder_menu_button, tree_row, try_render_inline_rename_row,
     },
 };
 
@@ -149,25 +149,25 @@ pub(super) fn show_setups_section(
                 .is_some_and(|d| d.section == DragSection::Setups && d.item_idx == s_idx);
 
             let s_is_open;
-            if rename_state.as_ref().is_some_and(|r| r.key == s_key) {
-                let r_rect = ui.available_rect_before_wrap();
-                if let Some(commit) =
-                    render_inline_rename_row(ui, 2, IconKind::Setup, tok.accent, rename_state)
-                {
-                    pending.inline_rename_commit = Some(commit);
-                }
-                s_is_open = is_node_open(ui, s_id, is_active_setup);
-                setup_row_rects.push(Rect::from_min_size(
-                    r_rect.min,
-                    egui::vec2(r_rect.width(), tree_widget::TREE_ROW_HEIGHT),
-                ));
-                visible_nodes.push(VisibleTreeNode {
-                    key: s_key.clone(),
+            let s_open_preview = is_node_open(ui, s_id, is_active_setup);
+            if try_render_inline_rename_row(
+                ui,
+                InlineRenameRowTarget {
+                    depth: 2,
+                    icon: IconKind::Setup,
+                    icon_color: tok.accent,
+                    key: &s_key,
                     node_id: s_id,
-                    parent: Some(setups_key.clone()),
+                    parent: setups_key.clone(),
                     has_children: true,
-                    is_open: s_is_open,
-                });
+                    is_open: s_open_preview,
+                },
+                rename_state,
+                &mut pending.inline_rename_commit,
+                &mut setup_row_rects,
+                visible_nodes,
+            ) {
+                s_is_open = s_open_preview;
             } else {
                 let setup_tip = if is_active_setup {
                     format!(
@@ -272,14 +272,15 @@ pub(super) fn show_setups_section(
                     *kbd_focused_key = Some(s_key.clone());
                     *any_row_clicked = true;
                 }
-                if s_out.response.drag_started() && setup_count > 1 {
-                    let st = DraggedTreeItem {
-                        section: DragSection::Setups,
-                        item_idx: s_idx,
-                    };
-                    *active_drag = Some(st);
-                    ui.ctx().data_mut(|d| d.insert_temp(drag_state_id, st));
-                }
+                handle_tree_row_drag_start(
+                    ui,
+                    &s_out.response,
+                    setup_count > 1,
+                    DragSection::Setups,
+                    s_idx,
+                    active_drag,
+                    drag_state_id,
+                );
                 s_out.response.context_menu(|ui| {
                     show_setup_item_context_menu(
                         ui,
@@ -371,28 +372,23 @@ pub(super) fn show_setups_section(
                     let f_name = fix.name.clone();
                     let f_badge = fix.kind.short_badge();
 
-                    if rename_state.as_ref().is_some_and(|r| r.key == f_key) {
-                        let r_rect = ui.available_rect_before_wrap();
-                        if let Some(commit) = render_inline_rename_row(
-                            ui,
-                            4,
-                            IconKind::Fixture,
-                            tok.accent,
-                            rename_state,
-                        ) {
-                            pending.inline_rename_commit = Some(commit);
-                        }
-                        fix_row_rects.push(Rect::from_min_size(
-                            r_rect.min,
-                            egui::vec2(r_rect.width(), tree_widget::TREE_ROW_HEIGHT),
-                        ));
-                        visible_nodes.push(VisibleTreeNode {
-                            key: f_key,
+                    if try_render_inline_rename_row(
+                        ui,
+                        InlineRenameRowTarget {
+                            depth: 4,
+                            icon: IconKind::Fixture,
+                            icon_color: tok.accent,
+                            key: &f_key,
                             node_id: f_id,
-                            parent: Some(fix_folder_key.clone()),
+                            parent: fix_folder_key.clone(),
                             has_children: false,
                             is_open: false,
-                        });
+                        },
+                        rename_state,
+                        &mut pending.inline_rename_commit,
+                        &mut fix_row_rects,
+                        visible_nodes,
+                    ) {
                         continue;
                     }
 
@@ -466,14 +462,15 @@ pub(super) fn show_setups_section(
                         *kbd_focused_key = Some(f_key);
                         *any_row_clicked = true;
                     }
-                    if f_out.response.drag_started() && fix_count > 1 {
-                        let st = DraggedTreeItem {
-                            section: DragSection::Fixtures { setup_idx: s_idx },
-                            item_idx: f_idx,
-                        };
-                        *active_drag = Some(st);
-                        ui.ctx().data_mut(|d| d.insert_temp(drag_state_id, st));
-                    }
+                    handle_tree_row_drag_start(
+                        ui,
+                        &f_out.response,
+                        fix_count > 1,
+                        DragSection::Fixtures { setup_idx: s_idx },
+                        f_idx,
+                        active_drag,
+                        drag_state_id,
+                    );
                     f_out.response.context_menu(|ui| {
                         show_fixture_item_context_menu(
                             ui,
@@ -582,28 +579,23 @@ pub(super) fn show_setups_section(
                     let op_kind_val = op.kind;
                     let op_is_adap = op.is_adaptive_2d();
 
-                    if rename_state.as_ref().is_some_and(|r| r.key == op_key) {
-                        let r_rect = ui.available_rect_before_wrap();
-                        if let Some(commit) = render_inline_rename_row(
-                            ui,
-                            4,
-                            IconKind::for_operation(op_kind_val, op_is_adap),
-                            tok.accent,
-                            rename_state,
-                        ) {
-                            pending.inline_rename_commit = Some(commit);
-                        }
-                        row_rects.push(Rect::from_min_size(
-                            r_rect.min,
-                            egui::vec2(r_rect.width(), tree_widget::TREE_ROW_HEIGHT),
-                        ));
-                        visible_nodes.push(VisibleTreeNode {
-                            key: op_key,
+                    if try_render_inline_rename_row(
+                        ui,
+                        InlineRenameRowTarget {
+                            depth: 4,
+                            icon: IconKind::for_operation(op_kind_val, op_is_adap),
+                            icon_color: tok.accent,
+                            key: &op_key,
                             node_id: op_node_id,
-                            parent: Some(ops_folder_key.clone()),
+                            parent: ops_folder_key.clone(),
                             has_children: false,
                             is_open: false,
-                        });
+                        },
+                        rename_state,
+                        &mut pending.inline_rename_commit,
+                        &mut row_rects,
+                        visible_nodes,
+                    ) {
                         continue;
                     }
 
@@ -818,14 +810,15 @@ pub(super) fn show_setups_section(
                         *kbd_focused_key = Some(op_key);
                         *any_row_clicked = true;
                     }
-                    if op_out.response.drag_started() && op_len > 1 {
-                        let st = DraggedTreeItem {
-                            section: DragSection::Operations { setup_idx: s_idx },
-                            item_idx: o_idx,
-                        };
-                        *active_drag = Some(st);
-                        ui.ctx().data_mut(|d| d.insert_temp(drag_state_id, st));
-                    }
+                    handle_tree_row_drag_start(
+                        ui,
+                        &op_out.response,
+                        op_len > 1,
+                        DragSection::Operations { setup_idx: s_idx },
+                        o_idx,
+                        active_drag,
+                        drag_state_id,
+                    );
 
                     op_out.response.context_menu(|ui| {
                         show_operation_item_context_menu(

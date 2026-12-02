@@ -1,6 +1,11 @@
-use chip_math::{DVec3, DisplayUnit, MM_PER_INCH};
+use chip_math::{DVec3, DisplayUnit};
 use chip_sim::{ScrubSnapshot, SetupSimulationResult, StockErrorReport};
 use chip_stock::deviation_to_heatmap_rgba;
+
+use crate::{
+    theme::ThemeTokens,
+    widgets::{BadgeTone, badge_pill, drag_length_mm, format_error_report_summary},
+};
 
 use super::SimulationUiAction;
 
@@ -19,7 +24,6 @@ pub(super) fn show_error_metrics_dashboard(
 ) -> Option<SimulationUiAction> {
     let mut action = None;
     ui.add_space(1.0);
-    let tok = crate::theme::ThemeTokens::from_ui(ui);
     let snap_rot_deg = snap.map_or(0.0, |s| s.rotary_deg);
     let locate_wcs = |loc: DVec3| -> DVec3 {
         if let Some(rot) = res.rotary_spec()
@@ -38,11 +42,6 @@ pub(super) fn show_error_metrics_dashboard(
         res.engine.short_slug()
     };
 
-    let (u_scale, u_sfx, tol_dec, tol_speed, scale_dec, scale_speed) = match display_unit {
-        DisplayUnit::Millimeter => (1.0, " mm", 3usize, 0.005, 2usize, 0.05),
-        DisplayUnit::Inch => (1.0 / MM_PER_INCH, " in", 4usize, 0.0002, 3usize, 0.002),
-    };
-
     egui::Frame::group(ui.style())
         .inner_margin(egui::Margin::symmetric(6, 3))
         .show(ui, |ui| {
@@ -50,58 +49,42 @@ pub(super) fn show_error_metrics_dashboard(
             ui.horizontal_wrapped(|ui| {
                 ui.strong(format!("Error Metrics ({engine_tag})"));
                 ui.separator();
-                ui.monospace(format!(
-                    "Err Vol: {:.1} mm^3 ({:.2}%) | Excess: {:.1} | Gouge: {:.1} | Eff: {:.1}%",
-                    rep.total_error_volume_mm3,
-                    rep.error_volume_pct_of_target,
-                    rep.excess_volume_mm3,
-                    rep.gouge_volume_mm3,
-                    rep.material_removal_efficiency_pct
-                ));
+                badge_pill(
+                    ui,
+                    &format!("In-Tol: {:.1}%", rep.in_tolerance_surface_pct),
+                    if rep.in_tolerance_surface_pct >= 90.0 {
+                        BadgeTone::Clean
+                    } else {
+                        BadgeTone::Warn
+                    },
+                );
                 ui.separator();
-                ui.label("Tol:").on_hover_text(
-                    "Tolerance band (+/-) shown in green on the Error Heatmap and used for In-Tol %",
+                ui.label("Tol (±):").on_hover_text(
+                    "Tolerance band (+/-) shown in green on the Error Heatmap and used for In-Tol % (updates live)",
                 );
-                let mut tol_disp = (*heatmap_tolerance_mm * u_scale).clamp(0.005 * u_scale, 5.0 * u_scale);
-                if ui
-                    .add(
-                        egui::DragValue::new(&mut tol_disp)
-                            .speed(tol_speed)
-                            .range((0.005 * u_scale)..=(5.0 * u_scale))
-                            .fixed_decimals(tol_dec)
-                            .prefix("+/- ")
-                            .suffix(u_sfx),
-                    )
-                    .on_hover_text(
-                        "Adjust surface deviation pass tolerance; updates both Error Heatmap green band and In-Tol % live",
-                    )
-                    .changed()
-                    && tol_disp.is_finite()
-                {
-                    *heatmap_tolerance_mm = (tol_disp / u_scale).clamp(0.005, 5.0);
-                }
-                ui.label("Heatmap Max Scale:").on_hover_text(
-                    "Full-saturation signed deviation magnitude for the red/blue Error Heatmap color bar",
+                let _ = drag_length_mm(
+                    ui,
+                    "metrology_heatmap_tol",
+                    heatmap_tolerance_mm,
+                    display_unit,
+                    0.005,
+                    5.0,
+                    0.005,
+                    76.0,
                 );
-                let mut scale_disp =
-                    (*heatmap_max_scale_mm * u_scale).clamp(0.05 * u_scale, 20.0 * u_scale);
-                if ui
-                    .add(
-                        egui::DragValue::new(&mut scale_disp)
-                            .speed(scale_speed)
-                            .range((0.05 * u_scale)..=(20.0 * u_scale))
-                            .fixed_decimals(scale_dec)
-                            .prefix("+/- ")
-                            .suffix(u_sfx),
-                    )
-                    .on_hover_text(
-                        "Full-scale deviation saturation bound for the 3D Error Heatmap (0.05..20.0 mm); updates live",
-                    )
-                    .changed()
-                    && scale_disp.is_finite()
-                {
-                    *heatmap_max_scale_mm = (scale_disp / u_scale).clamp(0.05, 20.0);
-                }
+                ui.label("Heatmap Max Scale (±):").on_hover_text(
+                    "Full-saturation signed deviation magnitude for the red/blue Error Heatmap color bar (0.05..20.0 mm)",
+                );
+                let _ = drag_length_mm(
+                    ui,
+                    "metrology_heatmap_max_scale",
+                    heatmap_max_scale_mm,
+                    display_unit,
+                    0.05,
+                    20.0,
+                    0.05,
+                    76.0,
+                );
                 ui.separator();
                 ui.checkbox(show_error_heatmap, "Heatmap")
                     .on_hover_text(
@@ -111,30 +94,10 @@ pub(super) fn show_error_metrics_dashboard(
             });
 
             ui.horizontal_wrapped(|ui| {
-                ui.monospace(format!(
-                    "RMS: {:.4} mm | MAE: {:.4} | Bias: {:+.4} | P95: {:.3} | P99: {:.3}",
-                    rep.rms_error_mm,
-                    rep.mean_abs_error_mm,
-                    rep.mean_signed_error_mm,
-                    rep.p95_abs_error_mm,
-                    rep.p99_abs_error_mm
-                ));
-                ui.separator();
-                ui.colored_label(
-                    if rep.in_tolerance_surface_pct >= 90.0 {
-                        tok.clean_fg
-                    } else {
-                        tok.warn_fg
-                    },
-                    egui::RichText::new(format!("In-Tol: {:.1}%", rep.in_tolerance_surface_pct))
-                        .monospace()
-                        .strong(),
-                );
-                ui.separator();
-                ui.monospace(format!("Max Excess: +{:.3} mm", rep.max_excess_mm));
+                ui.monospace(format_error_report_summary(rep, display_unit));
                 if let Some(loc) = rep.max_excess_location_wcs
                     && ui
-                        .small_button("Locate")
+                        .small_button("Locate Excess")
                         .on_hover_text(format!(
                             "Center camera on worst uncut excess at WCS ({:.2}, {:.2}, {:.2})",
                             loc.x, loc.y, loc.z
@@ -143,12 +106,10 @@ pub(super) fn show_error_metrics_dashboard(
                 {
                     action = Some(SimulationUiAction::CenterCameraWcs(locate_wcs(loc)));
                 }
-                ui.separator();
-                ui.monospace(format!("Max Gouge: -{:.3} mm", rep.max_gouge_mm));
                 if let Some(loc) = rep.max_gouge_location_wcs
                     && rep.max_gouge_mm > 1e-4
                     && ui
-                        .small_button("Locate")
+                        .small_button("Locate Gouge")
                         .on_hover_text(format!(
                             "Center camera on deepest gouge at WCS ({:.2}, {:.2}, {:.2})",
                             loc.x, loc.y, loc.z
@@ -221,10 +182,11 @@ fn paint_heatmap_legend(ui: &mut egui::Ui, tol_mm: f64, max_scale_mm: f64) {
             );
             painter.rect_filled(r, 0.0, col);
         }
+        let tok = ThemeTokens::from_ui(ui);
         painter.rect_stroke(
             rect,
             1.0,
-            egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
+            egui::Stroke::new(1.0, tok.border),
             egui::StrokeKind::Outside,
         );
         ui.small("Excess (+)");

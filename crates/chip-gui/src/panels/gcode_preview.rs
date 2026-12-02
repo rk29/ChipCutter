@@ -18,7 +18,15 @@ use chip_project::{
 };
 use chip_sim::{SimDiagnostic, SimSeverity};
 
-use crate::panels::simulation::SimulationPanelState;
+use crate::{
+    panels::simulation::SimulationPanelState,
+    theme::ThemeTokens,
+    widgets::{
+        BannerKind, ModalShell, StatusBadgeKind, callout_banner, code_frame,
+        copy_with_feedback_button, danger_button, dismissible_banner, modal_footer, primary_button,
+        sim_verification_badge, status_row,
+    },
+};
 
 /// Actions emitted by `[G-Code Preview]` back to `ChipCutterApp`.
 #[derive(Debug, Clone)]
@@ -373,6 +381,12 @@ impl GCodePreviewPanelState {
         let mut action: Option<GCodeUiAction> = None;
         let proj_dir = project_file_path.and_then(|p| p.parent());
         self.ensure_profiles_loaded(proj_dir);
+        let first_crit = sim_state.active_result.as_ref().and_then(|r| {
+            r.diagnostics
+                .iter()
+                .find(|d| d.severity == SimSeverity::CriticalError)
+                .cloned()
+        });
 
         // Top Bar: Post-Processor Profile Selector, Load Custom .post.toml, Safety Status, & Export Button
         ui.horizontal_wrapped(|ui| {
@@ -406,7 +420,7 @@ impl GCodePreviewPanelState {
             }
 
             if ui
-                .small_button("Inspect / Customize Post...")
+                .small_button("Inspect / Customize Post…")
                 .on_hover_text(
                     "Inspect built-in or custom .post.toml settings, or clone a read-only built-in profile into your user config folder",
                 )
@@ -460,19 +474,19 @@ impl GCodePreviewPanelState {
                 .as_ref()
                 .map_or(0, |r| r.critical_error_count());
 
-            let tok = crate::theme::ThemeTokens::from_ui(ui);
-            if verified && crit_count == 0 {
-                crate::widgets::status_badge_icon(ui, crate::widgets::StatusBadgeKind::Clean, None);
-                ui.colored_label(tok.clean_fg, "Sim Verified (0 Crashes)");
-            } else if crit_count > 0 {
-                crate::widgets::status_badge_icon(ui, crate::widgets::StatusBadgeKind::Error, None);
-                ui.colored_label(
-                    tok.error_fg,
-                    format!("{crit_count} Critical Crash/Gouge(s)!"),
-                );
+            let verify_tip = if crit_count > 0 {
+                "Click to jump to the first critical crash or gouge in 3D"
+            } else if !verified {
+                "Simulation is out of date — click to run 3D verification before machining"
             } else {
-                crate::widgets::status_badge_icon(ui, crate::widgets::StatusBadgeKind::Dirty, None);
-                ui.colored_label(tok.dirty_fg, "Unverified — Run Simulation before machining");
+                "Simulation matches current toolpaths with 0 crashes or gouges"
+            };
+            if sim_verification_badge(ui, verified, crit_count, Some(verify_tip)).clicked() {
+                if let Some(diag) = first_crit.clone() {
+                    action = Some(GCodeUiAction::JumpToCrash(diag));
+                } else if !verified {
+                    action = Some(GCodeUiAction::RunSimulationFirst);
+                }
             }
 
             let can_export = !self.cached_files.is_empty();
@@ -495,7 +509,7 @@ impl GCodePreviewPanelState {
 
             if project.setups.len() > 1
                 && ui
-                    .add_enabled(cad_doc.is_some(), egui::Button::new("Export All Setups..."))
+                    .add_enabled(cad_doc.is_some(), egui::Button::new("Export All Setups…"))
                     .on_hover_text(
                         "Choose an output folder and batch-export sanitized G-code files for every Setup in this project",
                     )
@@ -524,105 +538,136 @@ impl GCodePreviewPanelState {
 
         // Safety Gate Confirmation Modal (`06-simulation.md` §4)
         if self.show_safety_gate_modal {
-            let mut open = true;
-            egui::Window::new(if self.pending_unverified_warning {
+            let pending_unverified = self.pending_unverified_warning;
+            let title = if pending_unverified {
                 "Simulation Not Yet Verified"
             } else {
                 "CRITICAL CRASH / GOUGE DETECTED — EXPORT BLOCKED"
-            })
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .open(&mut open)
-            .show(ui.ctx(), |ui| {
-                let tok = crate::theme::ThemeTokens::from_ui(ui);
-                ui.set_max_width(480.0);
-                if self.pending_unverified_warning {
-                    ui.colored_label(
-                        tok.warn_fg,
-                        "Heightmap crash & gouge verification has not been run on the current toolpaths.",
-                    );
-                    ui.label("Run Simulation first to verify zero G0 rapid crashes, gouges, or holder collisions.");
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui
-                            .button("Run Simulation Now (Recommended)")
-                            .on_hover_text("Close this prompt and run material removal and crash verification first")
-                            .clicked()
-                        {
-                            self.show_safety_gate_modal = false;
-                            action = Some(GCodeUiAction::RunSimulationFirst);
-                        }
-                        if ui
-                            .button("Export Unverified Anyway")
-                            .on_hover_text("Bypass simulation verification and save the posted G-code directly to disk")
-                            .clicked()
-                        {
-                            self.show_safety_gate_modal = false;
-                            self.export_files_with_dialog(logs);
-                        }
-                    });
-                } else {
-                    ui.colored_label(
-                        tok.error_fg,
-                        "ChipCutter detected critical physical collisions or part gouges in this Setup:",
-                    );
-                    let mut first_crit: Option<SimDiagnostic> = None;
-                    if let Some(res) = &sim_state.active_result {
-                        for d in res
-                            .diagnostics
-                            .iter()
-                            .filter(|d| d.severity == SimSeverity::CriticalError)
-                        {
-                            if first_crit.is_none() {
-                                first_crit = Some(d.clone());
+            };
+            let mut open = self.show_safety_gate_modal;
+            let mut close_modal = false;
+            let mut export_now = false;
+            ModalShell::new("gcode_safety_gate_modal", title)
+                .fixed_width(480.0)
+                .resizable(false)
+                .show(
+                    ui.ctx(),
+                    &mut open,
+                    |ui| {
+                        if pending_unverified {
+                            callout_banner(ui, BannerKind::Warn, None, |ui| {
+                                ui.label(
+                                    "Heightmap crash & gouge verification has not been run on the current toolpaths.",
+                                );
+                            });
+                            ui.add_space(4.0);
+                            ui.label(
+                                "Run Simulation first to verify zero G0 rapid crashes, gouges, or holder collisions.",
+                            );
+                        } else {
+                            callout_banner(ui, BannerKind::Error, None, |ui| {
+                                ui.label(
+                                    "ChipCutter detected critical physical collisions or part gouges in this Setup:",
+                                );
+                            });
+                            ui.add_space(4.0);
+                            if let Some(res) = &sim_state.active_result {
+                                code_frame(ui, |ui| {
+                                    for d in res
+                                        .diagnostics
+                                        .iter()
+                                        .filter(|d| d.severity == SimSeverity::CriticalError)
+                                    {
+                                        ui.monospace(format!(
+                                            "• [{}] {}: {}",
+                                            d.kind.label(),
+                                            d.op_name,
+                                            d.message
+                                        ));
+                                    }
+                                });
                             }
-                            ui.monospace(format!("• [{}] {}: {}", d.kind.label(), d.op_name, d.message));
                         }
-                    }
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if let Some(diag) = first_crit
-                            && ui
-                                .button("Cancel & Jump to Crash in 3D")
-                                .on_hover_text("Abort G-code export and focus the 3D viewport on the first detected collision")
-                                .clicked()
-                        {
-                            self.show_safety_gate_modal = false;
-                            action = Some(GCodeUiAction::JumpToCrash(diag));
+                    },
+                    |ui| {
+                        if pending_unverified {
+                            modal_footer(
+                                ui,
+                                |ui| {
+                                    if danger_button(ui, "Export Unverified Anyway")
+                                        .on_hover_text(
+                                            "Bypass simulation verification and save the posted G-code directly to disk",
+                                        )
+                                        .clicked()
+                                    {
+                                        export_now = true;
+                                    }
+                                },
+                                |ui| {
+                                    if primary_button(ui, "Run Simulation Now")
+                                        .on_hover_text(
+                                            "Close this prompt and run material removal and crash verification first",
+                                        )
+                                        .clicked()
+                                    {
+                                        close_modal = true;
+                                        action = Some(GCodeUiAction::RunSimulationFirst);
+                                    }
+                                    if ui.button("Cancel").clicked() {
+                                        close_modal = true;
+                                    }
+                                },
+                            );
+                        } else {
+                            modal_footer(
+                                ui,
+                                |ui| {
+                                    if danger_button(ui, "Acknowledge Risk & Override Export")
+                                        .on_hover_text(
+                                            "Override the crash safety gate and export the G-code files anyway (use with caution)",
+                                        )
+                                        .clicked()
+                                    {
+                                        export_now = true;
+                                    }
+                                },
+                                |ui| {
+                                    if let Some(diag) = first_crit.clone()
+                                        && primary_button(ui, "Jump to Crash in 3D")
+                                            .on_hover_text(
+                                                "Abort G-code export and focus the 3D viewport on the first detected collision",
+                                            )
+                                            .clicked()
+                                    {
+                                        close_modal = true;
+                                        action = Some(GCodeUiAction::JumpToCrash(diag));
+                                    }
+                                    if ui.button("Cancel").clicked() {
+                                        close_modal = true;
+                                    }
+                                },
+                            );
                         }
-                        if ui
-                            .button(
-                                egui::RichText::new("Acknowledge Risk & Override Export")
-                                    .color(tok.error_fg),
-                            )
-                            .on_hover_text("Override the crash safety gate and export the G-code files anyway (use with caution)")
-                            .clicked()
-                        {
-                            self.show_safety_gate_modal = false;
-                            self.export_files_with_dialog(logs);
-                        }
-                    });
-                }
-            });
-            if !open {
-                self.show_safety_gate_modal = false;
+                    },
+                );
+            if close_modal || export_now {
+                open = false;
+            }
+            self.show_safety_gate_modal = open;
+            if export_now {
+                self.export_files_with_dialog(logs);
             }
         }
 
         ui.separator();
 
         if let Some((has_err, msg)) = self.last_batch_export_banner.clone() {
-            let tok = crate::theme::ThemeTokens::from_ui(ui);
-            let col = if has_err { tok.warn_fg } else { tok.clean_fg };
-            let mut dismiss = false;
-            ui.horizontal_wrapped(|ui| {
-                ui.colored_label(col, msg);
-                if ui.small_button("Dismiss").clicked() {
-                    dismiss = true;
-                }
-            });
-            if dismiss {
+            let kind = if has_err {
+                BannerKind::Warn
+            } else {
+                BannerKind::Clean
+            };
+            if dismissible_banner(ui, kind, &msg, |_| {}) {
                 self.last_batch_export_banner = None;
             }
             ui.separator();
@@ -635,21 +680,14 @@ impl GCodePreviewPanelState {
                 .find(|p| p.id.eq_ignore_ascii_case(&setup.post_profile))
             && active_prof.source == PostProfileSource::ProjectOrBundle
         {
-            let tok = crate::theme::ThemeTokens::from_ui(ui);
-            ui.horizontal_wrapped(|ui| {
-                crate::widgets::status_badge_icon(
-                    ui,
-                    crate::widgets::StatusBadgeKind::NeedsRepick,
-                    None,
-                );
-                ui.colored_label(
-                    tok.warn_fg,
-                    format!(
-                        "Custom post profile '{}' was loaded from this project/bundle — review header, tool-change, and footer G-code before machining.",
-                        active_prof.id
-                    ),
-                );
-            });
+            status_row(
+                ui,
+                StatusBadgeKind::NeedsRepick,
+                &format!(
+                    "Custom post profile '{}' was loaded from this project/bundle — review header, tool-change, and footer G-code before machining.",
+                    active_prof.id
+                ),
+            );
             ui.separator();
         }
 
@@ -675,33 +713,36 @@ impl GCodePreviewPanelState {
                     "Max line: {} chars | Tools: {:?}",
                     active.max_line_chars, active.tool_numbers
                 ));
+                ui.separator();
+                let _ = copy_with_feedback_button(
+                    ui,
+                    ("gcode_preview_copy", self.selected_file_tab),
+                    "Copy G-Code",
+                    "Copy active posted G-code file to clipboard",
+                    || active.content.clone(),
+                );
             }
         });
 
         // Virtualized 60-FPS Monospace G-Code Viewer (`show_rows`)
         if let Some(lines) = self.cached_lines_per_file.get(self.selected_file_tab) {
-            let tok = crate::theme::ThemeTokens::from_ui(ui);
-            egui::Frame::NONE
-                .fill(tok.code_bg)
-                .stroke(egui::Stroke::new(1.0, tok.border))
-                .inner_margin(4.0)
-                .corner_radius(4.0)
-                .show(ui, |ui| {
-                    let row_h = ui.text_style_height(&egui::TextStyle::Monospace);
-                    egui::ScrollArea::vertical()
-                        .id_salt(("gcode_preview_scroll", self.selected_file_tab))
-                        .auto_shrink([false, false])
-                        .show_rows(ui, row_h, lines.len(), |ui, row_range| {
-                            for line_idx in row_range {
-                                let line = &lines[line_idx];
-                                let col = gcode_line_color(line, &tok);
-                                ui.horizontal(|ui| {
-                                    ui.weak(format!("{:>5} ", line_idx + 1));
-                                    ui.colored_label(col, egui::RichText::new(line).monospace());
-                                });
-                            }
-                        });
-                });
+            let tok = ThemeTokens::from_ui(ui);
+            code_frame(ui, |ui| {
+                let row_h = ui.text_style_height(&egui::TextStyle::Monospace);
+                egui::ScrollArea::vertical()
+                    .id_salt(("gcode_preview_scroll", self.selected_file_tab))
+                    .auto_shrink([false, false])
+                    .show_rows(ui, row_h, lines.len(), |ui, row_range| {
+                        for line_idx in row_range {
+                            let line = &lines[line_idx];
+                            let col = gcode_line_color(line, &tok);
+                            ui.horizontal(|ui| {
+                                ui.weak(format!("{:>5} ", line_idx + 1));
+                                ui.colored_label(col, egui::RichText::new(line).monospace());
+                            });
+                        }
+                    });
+            });
         }
 
         action
@@ -988,5 +1029,93 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn safety_gate_modal_opens_and_closes_on_escape() {
+        use super::{GCodePanelCtx, GCodePreviewPanelState};
+        use crate::panels::simulation::SimulationPanelState;
+        use chip_project::UndoHistory;
+
+        let mut project = ProjectDocument::new("Safety Gate Test");
+        let mut history = UndoHistory::default();
+        let cache = ToolpathCache::new(4);
+        let sim_state = SimulationPanelState::default();
+        let mut panel = GCodePreviewPanelState {
+            show_safety_gate_modal: true,
+            pending_unverified_warning: true,
+            last_batch_export_banner: Some((false, "Exported 1/1 setup.".to_string())),
+            ..Default::default()
+        };
+        let mut logs = Vec::new();
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 500.0));
+
+        // Frame 1: renders panel, dismissible batch banner, verification badge, and safety gate modal
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = panel.show_ui(
+                        ui,
+                        GCodePanelCtx {
+                            project: &mut project,
+                            history: &mut history,
+                            setup_idx: 0,
+                            cad_doc: None,
+                            cad_revision: 0,
+                            cache: &cache,
+                            project_file_path: None,
+                            sim_state: &sim_state,
+                            logs: &mut logs,
+                        },
+                    );
+                });
+            },
+        );
+        out.textures_delta.clear();
+        assert!(panel.show_safety_gate_modal);
+        assert!(!out.shapes.is_empty());
+
+        // Frame 2: pressing Escape closes the ModalShell safety gate
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = panel.show_ui(
+                        ui,
+                        GCodePanelCtx {
+                            project: &mut project,
+                            history: &mut history,
+                            setup_idx: 0,
+                            cad_doc: None,
+                            cad_revision: 0,
+                            cache: &cache,
+                            project_file_path: None,
+                            sim_state: &sim_state,
+                            logs: &mut logs,
+                        },
+                    );
+                });
+            },
+        );
+        out.textures_delta.clear();
+        assert!(
+            !panel.show_safety_gate_modal,
+            "expected Escape key to close the Safety Gate ModalShell"
+        );
     }
 }

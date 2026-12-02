@@ -6,7 +6,12 @@ use egui::{
 
 use crate::{
     theme::ThemeTokens,
-    widgets::{IconKind, paint_icon},
+    widgets::{IconKind, badge_pill_custom, paint_icon},
+};
+
+use super::{
+    context_menus::{InlineRenameState, render_inline_rename_row},
+    drag_reorder::{DragSection, DraggedTreeItem},
 };
 
 /// Standard compact row height for the hierarchical Project Tree View.
@@ -245,22 +250,7 @@ pub fn tree_row(
     let bg_idx = ui.painter().add(Shape::Noop);
 
     // Subtle theme-matched vertical tree guide lines for ancestor nesting levels
-    if ui.is_rect_visible(row_rect) {
-        let guide_stroke = Stroke::new(1.0, tok.border.gamma_multiply(0.55));
-        for lvl in 0..spec.depth {
-            let gx = row_rect.left()
-                + TREE_LEFT_PAD
-                + (lvl as f32) * TREE_INDENT_STEP
-                + TREE_CHEVRON_W * 0.5;
-            ui.painter().line_segment(
-                [
-                    Pos2::new(gx, row_rect.top()),
-                    Pos2::new(gx, row_rect.bottom()),
-                ],
-                guide_stroke,
-            );
-        }
-    }
+    draw_tree_guides(ui, row_rect, spec.depth, tok);
 
     let chev_x = row_rect.left() + TREE_LEFT_PAD + (spec.depth as f32) * TREE_INDENT_STEP;
     let main_left = chev_x + TREE_CHEVRON_W;
@@ -412,11 +402,8 @@ pub fn tree_row(
     }
 }
 
-/// Renders an indented non-interactive muted hint row inside an expanded empty folder.
-pub fn tree_hint_row(ui: &mut Ui, depth: usize, text: &str) {
-    let tok = ThemeTokens::from_ui(ui);
-    let full_w = ui.available_width().max(120.0);
-    let (_, row_rect) = ui.allocate_space(Vec2::new(full_w, 20.0));
+/// Paints subtle theme-matched vertical tree guide lines for ancestor nesting levels `0..depth`.
+pub(super) fn draw_tree_guides(ui: &Ui, row_rect: Rect, depth: usize, tok: ThemeTokens) {
     if !ui.is_rect_visible(row_rect) {
         return;
     }
@@ -434,6 +421,88 @@ pub fn tree_hint_row(ui: &mut Ui, depth: usize, text: &str) {
             guide_stroke,
         );
     }
+}
+
+/// Target descriptor for [`try_render_inline_rename_row`].
+pub(super) struct InlineRenameRowTarget<'a> {
+    pub depth: usize,
+    pub icon: IconKind,
+    pub icon_color: Color32,
+    pub key: &'a TreeNodeKey,
+    pub node_id: Id,
+    pub parent: TreeNodeKey,
+    pub has_children: bool,
+    pub is_open: bool,
+}
+
+/// Renders an active inline rename editor in place of a tree row when `rename_state` matches
+/// `target.key`, pushing the row's layout rect and [`VisibleTreeNode`] entry.
+///
+/// Returns `true` if the inline rename row was rendered and the caller should skip normal row UI.
+pub(super) fn try_render_inline_rename_row(
+    ui: &mut Ui,
+    target: InlineRenameRowTarget<'_>,
+    rename_state: &mut Option<InlineRenameState>,
+    inline_rename_commit: &mut Option<(TreeNodeKey, String)>,
+    row_rects: &mut Vec<Rect>,
+    visible_nodes: &mut Vec<VisibleTreeNode>,
+) -> bool {
+    if !rename_state
+        .as_ref()
+        .is_some_and(|st| &st.key == target.key)
+    {
+        return false;
+    }
+    let r_rect = ui.available_rect_before_wrap();
+    if let Some(commit) = render_inline_rename_row(
+        ui,
+        target.depth,
+        target.icon,
+        target.icon_color,
+        rename_state,
+    ) {
+        *inline_rename_commit = Some(commit);
+    }
+    row_rects.push(Rect::from_min_size(
+        r_rect.min,
+        Vec2::new(r_rect.width(), TREE_ROW_HEIGHT),
+    ));
+    visible_nodes.push(VisibleTreeNode {
+        key: target.key.clone(),
+        node_id: target.node_id,
+        parent: Some(target.parent),
+        has_children: target.has_children,
+        is_open: target.is_open,
+    });
+    true
+}
+
+/// Records drag-reorder state when a draggable tree row begins a drag gesture.
+pub(super) fn handle_tree_row_drag_start(
+    ui: &Ui,
+    response: &Response,
+    can_drag: bool,
+    section: DragSection,
+    item_idx: usize,
+    active_drag: &mut Option<DraggedTreeItem>,
+    drag_state_id: Id,
+) {
+    if can_drag && response.drag_started() {
+        let st = DraggedTreeItem { section, item_idx };
+        *active_drag = Some(st);
+        ui.ctx().data_mut(|d| d.insert_temp(drag_state_id, st));
+    }
+}
+
+/// Renders an indented non-interactive muted hint row inside an expanded empty folder.
+pub fn tree_hint_row(ui: &mut Ui, depth: usize, text: &str) {
+    let tok = ThemeTokens::from_ui(ui);
+    let full_w = ui.available_width().max(120.0);
+    let (_, row_rect) = ui.allocate_space(Vec2::new(full_w, 20.0));
+    if !ui.is_rect_visible(row_rect) {
+        return;
+    }
+    draw_tree_guides(ui, row_rect, depth, tok);
     let text_x =
         row_rect.left() + TREE_LEFT_PAD + (depth as f32) * TREE_INDENT_STEP + TREE_CHEVRON_W + 2.0;
     let text_max_w = (row_rect.right() - text_x - 4.0).max(24.0);
@@ -459,21 +528,7 @@ pub fn tree_badge_pill(
     fg: Color32,
     tooltip: Option<&str>,
 ) -> Response {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), FontId::proportional(10.5), fg);
-    let pill_w = galley.size().x + 7.0;
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(pill_w, 16.0), Sense::hover());
-    if ui.is_rect_visible(rect) {
-        let stroke = border.map_or(Stroke::NONE, |b| Stroke::new(1.0, b));
-        ui.painter()
-            .rect(rect, CornerRadius::same(4), bg, stroke, StrokeKind::Inside);
-        let text_pos = Pos2::new(
-            rect.center().x - galley.size().x * 0.5,
-            rect.center().y - galley.size().y * 0.5,
-        );
-        ui.painter().galley(text_pos, galley, fg);
-    }
+    let resp = badge_pill_custom(ui, text, bg, border.unwrap_or(Color32::TRANSPARENT), fg);
     if let Some(tip) = tooltip {
         resp.on_hover_text(tip)
     } else {

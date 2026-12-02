@@ -1,5 +1,3 @@
-use std::time::{Duration, Instant};
-
 use chip_cad::CadDocument;
 use chip_cam::{MachinabilityFix, MachinabilitySeverity, OperationStatus};
 use chip_machines::MachineDefinition;
@@ -12,7 +10,10 @@ use chip_tools::ToolLibrary;
 use crate::{
     panels::operation_inspector::machinability_card::sanitize_physics_text,
     theme::ThemeTokens,
-    widgets::{StatusBadgeKind, status_badge_icon},
+    widgets::{
+        BadgeTone, StatusBadgeKind, badge_pill, code_frame, copy_with_feedback_button,
+        format_error_report_summary, status_badge_icon, status_row, truncate_ellipsis,
+    },
 };
 
 /// Action emitted by [`show_diagnostics_panel`] back to the host workspace shell.
@@ -33,16 +34,6 @@ pub enum DiagnosticsPanelAction {
 /// Formats all Activity Log entries as a newline-delimited plain-text block for display and clipboard copy.
 pub fn format_activity_log(logs: &[String]) -> String {
     logs.join("\n")
-}
-
-fn truncate_cell_label(text: &str, max_chars: usize) -> String {
-    let count = text.chars().count();
-    if count <= max_chars || max_chars <= 3 {
-        text.to_string()
-    } else {
-        let prefix: String = text.chars().take(max_chars - 3).collect();
-        format!("{prefix}...")
-    }
 }
 
 /// Formats estimated cycle seconds as `Xm YYs` or `YY.Ys`.
@@ -107,21 +98,19 @@ pub fn show_diagnostics_panel(
                             .enumerate()
                             .filter(|(_, rep)| !rep.suppressed)
                             .collect();
-                        let (hdr_col, hdr_badge) = match mach.severity {
-                            MachinabilitySeverity::Critical => (tok.error_fg, "CRITICAL"),
-                            MachinabilitySeverity::Warning => (tok.warn_fg, "WARN"),
-                            MachinabilitySeverity::Info => (tok.info_fg, "INFO"),
-                            MachinabilitySeverity::Ok => (tok.clean_fg, "OK"),
+                        let (hdr_tone, hdr_badge) = match mach.severity {
+                            MachinabilitySeverity::Critical => (BadgeTone::Error, "CRITICAL"),
+                            MachinabilitySeverity::Warning => (BadgeTone::Warn, "WARN"),
+                            MachinabilitySeverity::Info => (BadgeTone::Info, "INFO"),
+                            MachinabilitySeverity::Ok => (BadgeTone::Clean, "OK"),
                         };
                         ui.horizontal_wrapped(|ui| {
                             ui.strong("Machinability & Tool Safety");
-                            ui.colored_label(
-                                hdr_col,
-                                format!(
-                                    "[{hdr_badge}] ({} crit, {} warn)",
-                                    mach.critical_count, mach.warning_count
-                                ),
-                            );
+                            badge_pill(ui, hdr_badge, hdr_tone);
+                            ui.weak(format!(
+                                "({} crit, {} warn)",
+                                mach.critical_count, mach.warning_count
+                            ));
                         });
                         if active_ops.is_empty() {
                             ui.weak("No active operations in this Setup.");
@@ -152,7 +141,7 @@ pub fn show_diagnostics_panel(
 
                                     for (op_idx, rep) in active_ops {
                                         let op_full = sanitize_physics_text(&rep.op_name);
-                                        let op_short = truncate_cell_label(&op_full, 24);
+                                        let op_short = truncate_ellipsis(&op_full, 24);
                                         let row_resp = ui
                                             .selectable_label(false, op_short)
                                             .on_hover_text(format!(
@@ -171,7 +160,7 @@ pub fn show_diagnostics_panel(
                                             .as_deref()
                                             .map(sanitize_physics_text)
                                             .unwrap_or_else(|| "(none)".to_string());
-                                        let tool_short = truncate_cell_label(&tool_full, 20);
+                                        let tool_short = truncate_ellipsis(&tool_full, 20);
                                         ui.label(
                                             egui::RichText::new(tool_short)
                                                 .small()
@@ -251,18 +240,19 @@ pub fn show_diagnostics_panel(
                                             }
                                         }
 
-                                        let (st_txt, st_col) = match rep.severity {
-                                            MachinabilitySeverity::Critical => ("CRIT", tok.error_fg),
-                                            MachinabilitySeverity::Warning => ("WARN", tok.warn_fg),
-                                            MachinabilitySeverity::Info => ("INFO", tok.info_fg),
-                                            MachinabilitySeverity::Ok => ("OK", tok.clean_fg),
+                                        let (st_txt, st_tone) = match rep.severity {
+                                            MachinabilitySeverity::Critical => {
+                                                ("CRIT", BadgeTone::Error)
+                                            }
+                                            MachinabilitySeverity::Warning => {
+                                                ("WARN", BadgeTone::Warn)
+                                            }
+                                            MachinabilitySeverity::Info => {
+                                                ("INFO", BadgeTone::Info)
+                                            }
+                                            MachinabilitySeverity::Ok => ("OK", BadgeTone::Clean),
                                         };
-                                        ui.label(
-                                            egui::RichText::new(st_txt)
-                                                .small()
-                                                .strong()
-                                                .color(st_col),
-                                        );
+                                        badge_pill(ui, st_txt, st_tone);
 
                                         if let Some(finding) = rep.primary_fixable_finding()
                                             && let Some(fix) = &finding.suggested_fix
@@ -304,25 +294,24 @@ pub fn show_diagnostics_panel(
 
                     if !machine_warnings.is_empty() {
                         for w in &machine_warnings {
-                            ui.horizontal_wrapped(|ui| {
-                                status_badge_icon(ui, StatusBadgeKind::NeedsRepick, None);
-                                ui.colored_label(tok.warn_fg, format!("[Machine Limit] {w}"));
-                            });
+                            status_row(
+                                ui,
+                                StatusBadgeKind::NeedsRepick,
+                                &format!("[Machine Limit] {w}"),
+                            );
                         }
                         ui.separator();
                     }
                     if let Some(sim) = sim_result {
                         if sim.diagnostics.is_empty() {
-                            ui.horizontal(|ui| {
-                                status_badge_icon(ui, StatusBadgeKind::Clean, None);
-                                ui.colored_label(
-                                    tok.clean_fg,
-                                    format!(
-                                        "Simulation Verified ({}): 0 crashes, 0 gouges, 0 warnings.",
-                                        sim.engine.label()
-                                    ),
-                                );
-                            });
+                            status_row(
+                                ui,
+                                StatusBadgeKind::Clean,
+                                &format!(
+                                    "Simulation Verified ({}): 0 crashes, 0 gouges, 0 warnings.",
+                                    sim.engine.label()
+                                ),
+                            );
                         } else {
                             for diag in &sim.diagnostics {
                                 let (col, badge) = match diag.severity {
@@ -363,24 +352,7 @@ pub fn show_diagnostics_panel(
                             }
                         }
                         if let Some(err) = &sim.error_report {
-                            ui.monospace(format!(
-                                "Error Vol: {:.1} mm^3 ({:.2}% of target) | Excess: {:.1} | Gouge: {:.1} | Eff: {:.1}%",
-                                err.total_error_volume_mm3,
-                                err.error_volume_pct_of_target,
-                                err.excess_volume_mm3,
-                                err.gouge_volume_mm3,
-                                err.material_removal_efficiency_pct
-                            ));
-                            ui.monospace(format!(
-                                "Deviation (+/-{:.3} mm): RMS {:.4} | MAE {:.4} | Bias {:+.4} | P95 {:.3} | P99 {:.3} | In-Tol {:.1}%",
-                                err.tolerance_mm,
-                                err.rms_error_mm,
-                                err.mean_abs_error_mm,
-                                err.mean_signed_error_mm,
-                                err.p95_abs_error_mm,
-                                err.p99_abs_error_mm,
-                                err.in_tolerance_surface_pct
-                            ));
+                            ui.monospace(format_error_report_summary(err, u));
                         }
                         ui.separator();
                     }
@@ -388,10 +360,11 @@ pub fn show_diagnostics_panel(
                     let hash_snap = cache.snapshot_hashes(project, cad_revision);
                     for (o_idx, op) in setup.operations.iter().enumerate() {
                         if op.suppressed {
-                            ui.horizontal(|ui| {
-                                status_badge_icon(ui, StatusBadgeKind::Suppressed, None);
-                                ui.weak(format!("{}. {} (Suppressed)", o_idx + 1, op.name));
-                            });
+                            status_row(
+                                ui,
+                                StatusBadgeKind::Suppressed,
+                                &format!("{}. {} (Suppressed)", o_idx + 1, op.name),
+                            );
                             continue;
                         }
                         if let Some((_, tp)) = cache.get_for_operation_with_snapshot(
@@ -423,15 +396,19 @@ pub fn show_diagnostics_panel(
                             }
                         } else {
                             match &op.runtime_status {
-                                OperationStatus::Error { message }
-                                | OperationStatus::NeedsRepick { message } => {
-                                    ui.horizontal_wrapped(|ui| {
-                                        status_badge_icon(ui, StatusBadgeKind::Error, None);
-                                        ui.colored_label(
-                                            tok.error_fg,
-                                            format!("{}. {}: {message}", o_idx + 1, op.name),
-                                        );
-                                    });
+                                OperationStatus::Error { message } => {
+                                    status_row(
+                                        ui,
+                                        StatusBadgeKind::Error,
+                                        &format!("{}. {}: {message}", o_idx + 1, op.name),
+                                    );
+                                }
+                                OperationStatus::NeedsRepick { message } => {
+                                    status_row(
+                                        ui,
+                                        StatusBadgeKind::NeedsRepick,
+                                        &format!("{}. {}: {message}", o_idx + 1, op.name),
+                                    );
                                 }
                                 OperationStatus::Generating => {
                                     ui.horizontal(|ui| {
@@ -444,17 +421,15 @@ pub fn show_diagnostics_panel(
                                     });
                                 }
                                 _ => {
-                                    ui.horizontal_wrapped(|ui| {
-                                        status_badge_icon(ui, StatusBadgeKind::Dirty, None);
-                                        ui.colored_label(
-                                            tok.dirty_fg,
-                                            format!(
-                                                "{}. {} — Dirty (press Ctrl+G to generate)",
-                                                o_idx + 1,
-                                                op.name
-                                            ),
-                                        );
-                                    });
+                                    status_row(
+                                        ui,
+                                        StatusBadgeKind::Dirty,
+                                        &format!(
+                                            "{}. {} — Dirty (press Ctrl+G to generate)",
+                                            o_idx + 1,
+                                            op.name
+                                        ),
+                                    );
                                 }
                             }
                         }
@@ -474,44 +449,18 @@ pub fn show_diagnostics_panel(
         }
 
         // Right column: Event & Validation Log
-        let copied_feedback_id = egui::Id::unique("diag_activity_log_copied_until");
-        let copied_until = cols[1]
-            .ctx()
-            .data(|d| d.get_temp::<Instant>(copied_feedback_id));
-        let show_copied = if let Some(until) = copied_until {
-            if Instant::now() < until {
-                cols[1]
-                    .ctx()
-                    .request_repaint_after(Duration::from_millis(250));
-                true
-            } else {
-                cols[1]
-                    .ctx()
-                    .data_mut(|d| d.remove::<Instant>(copied_feedback_id));
-                false
-            }
-        } else {
-            false
-        };
-
         cols[1].horizontal(|ui| {
             ui.strong("Activity Log");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add_enabled_ui(!logs.is_empty(), |ui| ui.small_button("Copy All"))
-                    .inner
-                    .on_hover_text("Copy all Activity Log entries to clipboard")
-                    .on_disabled_hover_text("No activity log entries to copy")
-                    .clicked()
-                {
-                    ui.ctx().copy_text(format_activity_log(logs));
-                    ui.ctx().data_mut(|d| {
-                        d.insert_temp(copied_feedback_id, Instant::now() + Duration::from_secs(2));
-                    });
-                }
-                if show_copied {
-                    ui.colored_label(tok.clean_fg, "Copied!");
-                }
+                ui.add_enabled_ui(!logs.is_empty(), |ui| {
+                    let _ = copy_with_feedback_button(
+                        ui,
+                        "diag_activity_log_copy_all",
+                        "Copy All",
+                        "Copy all Activity Log entries to clipboard",
+                        || format_activity_log(logs),
+                    );
+                });
             });
         });
         cols[1].separator();
@@ -519,74 +468,55 @@ pub fn show_diagnostics_panel(
             cols[1].weak("No activity log entries yet.");
         } else {
             let log_text = format_activity_log(logs);
-            egui::Frame::NONE
-                .fill(tok.code_bg)
-                .stroke(egui::Stroke::new(1.0, tok.border))
-                .inner_margin(4.0)
-                .corner_radius(4.0)
-                .show(&mut cols[1], |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("diag_activity_log")
-                        .auto_shrink([false, false])
-                        .stick_to_bottom(true)
-                        .show(ui, |ui| {
-                            let mut read_only_text = log_text.as_str();
-                            let output = egui::TextEdit::multiline(&mut read_only_text)
-                                .id_salt("diag_activity_log_text")
-                                .font(egui::TextStyle::Monospace)
-                                .desired_width(f32::INFINITY)
-                                .frame(egui::Frame::NONE)
-                                .background_color(egui::Color32::TRANSPARENT)
-                                .show(ui);
+            code_frame(&mut cols[1], |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("diag_activity_log")
+                    .auto_shrink([false, false])
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        let mut read_only_text = log_text.as_str();
+                        let output = egui::TextEdit::multiline(&mut read_only_text)
+                            .id_salt("diag_activity_log_text")
+                            .font(egui::TextStyle::Monospace)
+                            .desired_width(f32::INFINITY)
+                            .frame(egui::Frame::NONE)
+                            .background_color(egui::Color32::TRANSPARENT)
+                            .show(ui);
 
-                            let selected_text = output
-                                .cursor_range
-                                .or_else(|| output.state.cursor.char_range())
-                                .map(|range| range.slice_str(&log_text))
-                                .filter(|s| !s.is_empty());
+                        let selected_text = output
+                            .cursor_range
+                            .or_else(|| output.state.cursor.char_range())
+                            .map(|range| range.slice_str(&log_text))
+                            .filter(|s| !s.is_empty());
 
-                            output.response.context_menu(|ui| {
-                                if ui
-                                    .add_enabled(
-                                        selected_text.is_some(),
-                                        egui::Button::new("Copy Selection"),
-                                    )
-                                    .on_hover_text(
-                                        "Copy the selected Activity Log text to clipboard",
-                                    )
-                                    .on_disabled_hover_text(
-                                        "Select text in the Activity Log to copy a selection",
-                                    )
-                                    .clicked()
-                                {
-                                    if let Some(sel) = selected_text {
-                                        ui.ctx().copy_text(sel.to_owned());
-                                        ui.ctx().data_mut(|d| {
-                                            d.insert_temp(
-                                                copied_feedback_id,
-                                                Instant::now() + Duration::from_secs(2),
-                                            );
-                                        });
-                                    }
-                                    ui.close();
+                        output.response.context_menu(|ui| {
+                            if ui
+                                .add_enabled(
+                                    selected_text.is_some(),
+                                    egui::Button::new("Copy Selection"),
+                                )
+                                .on_hover_text("Copy the selected Activity Log text to clipboard")
+                                .on_disabled_hover_text(
+                                    "Select text in the Activity Log to copy a selection",
+                                )
+                                .clicked()
+                            {
+                                if let Some(sel) = selected_text {
+                                    ui.ctx().copy_text(sel.to_owned());
                                 }
-                                if ui
-                                    .button("Copy All")
-                                    .on_hover_text("Copy all Activity Log entries to clipboard")
-                                    .clicked()
-                                {
-                                    ui.ctx().copy_text(log_text.clone());
-                                    ui.ctx().data_mut(|d| {
-                                        d.insert_temp(
-                                            copied_feedback_id,
-                                            Instant::now() + Duration::from_secs(2),
-                                        );
-                                    });
-                                    ui.close();
-                                }
-                            });
+                                ui.close();
+                            }
+                            if ui
+                                .button("Copy All")
+                                .on_hover_text("Copy all Activity Log entries to clipboard")
+                                .clicked()
+                            {
+                                ui.ctx().copy_text(log_text.clone());
+                                ui.close();
+                            }
                         });
-                });
+                    });
+            });
         }
     });
 

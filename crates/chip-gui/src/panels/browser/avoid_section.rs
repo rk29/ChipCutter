@@ -6,13 +6,14 @@ use crate::{
 };
 
 use super::{
-    CamBrowserCtx, DragSection, DraggedTreeItem, TreeNodeKey, TreeRenderState, VisibleTreeNode,
-    context_menus::{
-        render_inline_rename_row, show_avoid_folder_context_menu, show_avoid_item_context_menu,
-    },
+    CamBrowserCtx, DragSection, TreeNodeKey, TreeRenderState, VisibleTreeNode,
+    context_menus::{show_avoid_folder_context_menu, show_avoid_item_context_menu},
     drag_reorder::handle_section_drag_overlay,
     node_id_for,
-    tree_widget::{self, TreeRowSpec, tree_badge_pill, tree_hint_row, tree_row},
+    tree_widget::{
+        InlineRenameRowTarget, TreeRowSpec, handle_tree_row_drag_start, tree_badge_pill,
+        tree_hint_row, tree_row, try_render_inline_rename_row,
+    },
 };
 
 pub(super) fn show_avoid_section(
@@ -125,28 +126,23 @@ pub(super) fn show_avoid_section(
                 let r_key = TreeNodeKey::AvoidRegion(r_idx);
                 let r_id = node_id_for(tree_scope, &r_key);
 
-                if rename_state.as_ref().is_some_and(|st| st.key == r_key) {
-                    let r_rect = ui.available_rect_before_wrap();
-                    if let Some(commit) = render_inline_rename_row(
-                        ui,
-                        2,
-                        IconKind::KeepOutZone,
-                        tok.warn_fg,
-                        rename_state,
-                    ) {
-                        pending.inline_rename_commit = Some(commit);
-                    }
-                    avoid_row_rects.push(Rect::from_min_size(
-                        r_rect.min,
-                        egui::vec2(r_rect.width(), tree_widget::TREE_ROW_HEIGHT),
-                    ));
-                    visible_nodes.push(VisibleTreeNode {
-                        key: r_key,
+                if try_render_inline_rename_row(
+                    ui,
+                    InlineRenameRowTarget {
+                        depth: 2,
+                        icon: IconKind::KeepOutZone,
+                        icon_color: tok.warn_fg,
+                        key: &r_key,
                         node_id: r_id,
-                        parent: Some(avoid_key.clone()),
+                        parent: avoid_key.clone(),
                         has_children: false,
                         is_open: false,
-                    });
+                    },
+                    rename_state,
+                    &mut pending.inline_rename_commit,
+                    &mut avoid_row_rects,
+                    visible_nodes,
+                ) {
                     continue;
                 }
 
@@ -245,14 +241,15 @@ pub(super) fn show_avoid_section(
                     *kbd_focused_key = Some(r_key);
                     *any_row_clicked = true;
                 }
-                if r_out.response.drag_started() && avoid_len > 1 {
-                    let st = DraggedTreeItem {
-                        section: DragSection::AvoidRegions,
-                        item_idx: r_idx,
-                    };
-                    *active_drag = Some(st);
-                    ui.ctx().data_mut(|d| d.insert_temp(drag_state_id, st));
-                }
+                handle_tree_row_drag_start(
+                    ui,
+                    &r_out.response,
+                    avoid_len > 1,
+                    DragSection::AvoidRegions,
+                    r_idx,
+                    active_drag,
+                    drag_state_id,
+                );
                 r_out.response.context_menu(|ui| {
                     show_avoid_item_context_menu(
                         ui,

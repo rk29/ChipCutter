@@ -6,6 +6,14 @@ use chip_sim::{
     format_cycle_time_hms,
 };
 
+use crate::{
+    theme::ThemeTokens,
+    widgets::{
+        BadgeTone, BannerKind, badge_pill, callout_banner, drag_length_mm,
+        format_error_report_summary, sim_verification_badge, truncate_ellipsis,
+    },
+};
+
 use super::{
     SimPanelCtx, SimTriggerArgs, SimulationPanelState, SimulationUiAction,
     metrology_ui::show_error_metrics_dashboard,
@@ -47,7 +55,7 @@ impl SimulationPanelState {
         let mut export_json_clicked = false;
         let busy = self.is_busy();
         ui.horizontal_wrapped(|ui| {
-            let tok = crate::theme::ThemeTokens::from_ui(ui);
+            let tok = ThemeTokens::from_ui(ui);
             let engine_short = match self.engine {
                 SimEngineKind::Heightmap => "Heightmap",
                 SimEngineKind::TriDexel => "Tri-Dexel",
@@ -193,58 +201,13 @@ impl SimulationPanelState {
                         "Stock carried over from '{src_name}' (projected top Z envelope in Heightmap mode).\nSwitch to Tri-Dexel (Volumetric 3D) to preserve underside cavities and flipped 3D pockets."
                     )
                 };
-                let short_src = if src_name.chars().count() > 18 {
-                    let mut s: String = src_name.chars().take(17).collect();
-                    s.push('…');
-                    s
-                } else {
-                    src_name.clone()
-                };
-                egui::Frame::NONE
-                    .fill(tok.info_bg)
-                    .stroke(egui::Stroke::new(1.0, tok.info_border))
-                    .corner_radius(egui::CornerRadius::same(4))
-                    .inner_margin(egui::Margin::symmetric(6, 2))
-                    .show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new(format!("Carried over from {short_src}"))
-                                .small()
-                                .strong()
-                                .color(tok.info_fg),
-                        )
-                        .on_hover_text(carry_tip);
-                    });
-            }
-
-            if self.engine == SimEngineKind::Heightmap
-                && chip_project::setup_requires_volumetric_sim(project, setup_idx)
-            {
-                egui::Frame::NONE
-                    .fill(tok.warn_bg)
-                    .stroke(egui::Stroke::new(1.0, tok.warn_border))
-                    .corner_radius(egui::CornerRadius::same(4))
-                    .inner_margin(egui::Margin::symmetric(6, 2))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new("Undercut cutter active — Heightmap is 2.5D")
-                                    .small()
-                                    .strong()
-                                    .color(tok.warn_fg),
-                            )
-                            .on_hover_text(
-                                "This setup uses a relieved-neck undercut cutter (Lollipop, Slot/T-Slot, Dovetail, or Thread Mill). Switch to Tri-Dexel (Volumetric 3D) to preserve overhanging roofs and model true 3D undercuts.",
-                            );
-                            if ui
-                                .small_button("Use Tri-Dexel")
-                                .on_hover_text("Switch simulation engine to Tri-Dexel (Volumetric 3D)")
-                                .clicked()
-                            {
-                                self.engine = SimEngineKind::TriDexel;
-                                engine_changed = true;
-                            }
-                        });
-                    });
+                let short_src = truncate_ellipsis(src_name, 18);
+                badge_pill(
+                    ui,
+                    &format!("Carried over from {short_src}"),
+                    BadgeTone::Info,
+                )
+                .on_hover_text(carry_tip);
             }
 
             ui.checkbox(&mut self.show_machined_stock, "3D Stock")
@@ -283,7 +246,7 @@ impl SimulationPanelState {
             }
             let can_export_json = self.active_result.is_some() || self.multi_setup_summary.is_some();
             if ui
-                .add_enabled(can_export_json, egui::Button::new("Export Metrology JSON..."))
+                .add_enabled(can_export_json, egui::Button::new("Export Metrology JSON…"))
                 .on_hover_text(
                     "Save structured JSON error-volume, RMS deviation, and crash verification report to disk",
                 )
@@ -300,53 +263,29 @@ impl SimulationPanelState {
             {
                 let crit = res.critical_error_count();
                 let warn = res.warning_count();
-                if crit > 0 {
-                    crate::widgets::status_badge_icon(
-                        ui,
-                        crate::widgets::StatusBadgeKind::Error,
-                        None,
-                    );
-                    if ui
-                        .button(
-                            egui::RichText::new(format!("{crit} CRASH/GOUGE(S) — Inspect"))
-                                .color(tok.error_fg)
-                                .strong(),
-                        )
-                        .clicked()
-                    {
-                        action = Some(SimulationUiAction::FocusDiagnosticsTab);
-                    }
+                let badge_tip = if crit > 0 {
+                    "Click to inspect critical crashes and gouges in Diagnostics"
                 } else if !up_to_date {
-                    crate::widgets::status_badge_icon(
-                        ui,
-                        crate::widgets::StatusBadgeKind::Dirty,
-                        None,
-                    );
-                    ui.colored_label(tok.dirty_fg, "Toolpaths changed — Click 'Simulate' to refresh");
-                } else if warn > 0 {
-                    crate::widgets::status_badge_icon(
-                        ui,
-                        crate::widgets::StatusBadgeKind::NeedsRepick,
-                        None,
-                    );
+                    "Toolpaths changed — click 'Simulate' on the top toolbar to refresh verification"
+                } else {
+                    "Simulation matches current toolpaths with 0 crashes or gouges"
+                };
+                if sim_verification_badge(ui, up_to_date, crit, Some(badge_tip)).clicked()
+                    && crit > 0
+                {
+                    action = Some(SimulationUiAction::FocusDiagnosticsTab);
+                }
+                if crit == 0 && up_to_date && warn > 0 {
+                    let warn_noun = if warn == 1 { "Warning" } else { "Warnings" };
                     if ui
-                        .button(
-                            egui::RichText::new(format!("0 Crashes ({warn} Warning)"))
-                                .color(tok.warn_fg),
+                        .small_button(
+                            egui::RichText::new(format!("{warn} {warn_noun}")).color(tok.warn_fg),
                         )
+                        .on_hover_text("Click to inspect simulation warnings in Diagnostics")
                         .clicked()
                     {
                         action = Some(SimulationUiAction::FocusDiagnosticsTab);
                     }
-                } else {
-                    ui.horizontal(|ui| {
-                        crate::widgets::status_badge_icon(
-                            ui,
-                            crate::widgets::StatusBadgeKind::Clean,
-                            None,
-                        );
-                        ui.colored_label(tok.clean_fg, "Verified Crash-Free");
-                    });
                 }
             } else if busy {
                 ui.weak("Simulation running…");
@@ -356,6 +295,26 @@ impl SimulationPanelState {
                 );
             }
         });
+
+        if self.engine == SimEngineKind::Heightmap
+            && chip_project::setup_requires_volumetric_sim(project, setup_idx)
+        {
+            callout_banner(ui, BannerKind::Warn, None, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        "Undercut cutter active — Heightmap is 2.5D. Switch to Tri-Dexel (Volumetric 3D) to model overhanging roofs and 3D undercuts.",
+                    );
+                    if ui
+                        .small_button("Use Tri-Dexel")
+                        .on_hover_text("Switch simulation engine to Tri-Dexel (Volumetric 3D)")
+                        .clicked()
+                    {
+                        self.engine = SimEngineKind::TriDexel;
+                        engine_changed = true;
+                    }
+                });
+            });
+        }
 
         if simulate_all_clicked && let Some(doc) = cad_doc {
             self.trigger_simulate_all_setups(SimTriggerArgs {
@@ -404,69 +363,47 @@ impl SimulationPanelState {
             .id_salt("sim_verification_tolerances_header")
             .default_open(false)
             .show(ui, |ui| {
-                let (u_scale, u_sfx, dec, spd) = match display_unit {
-                    DisplayUnit::Millimeter => (1.0, " mm", 3usize, 0.002),
-                    DisplayUnit::Inch => (1.0 / MM_PER_INCH, " in", 4usize, 0.0001),
-                };
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Gouge Tol:")
-                        .on_hover_text("Allowed axial target-model penetration before flagging a Target Model Gouge error");
-                    let mut g_disp = (self.verify_config.gouge_tol_mm * u_scale)
-                        .clamp(0.001 * u_scale, 2.0 * u_scale);
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut g_disp)
-                                .speed(spd)
-                                .range((0.001 * u_scale)..=(2.0 * u_scale))
-                                .fixed_decimals(dec)
-                                .suffix(u_sfx),
-                        )
-                        .on_hover_text("Target solid gouge verification threshold (default 0.020 mm)")
-                        .changed()
-                        && g_disp.is_finite()
-                    {
-                        self.verify_config.gouge_tol_mm = (g_disp / u_scale).clamp(0.001, 2.0);
-                    }
+                        .on_hover_text("Allowed axial target-model penetration before flagging a Target Model Gouge error (default 0.020 mm)");
+                    let _ = drag_length_mm(
+                        ui,
+                        "sim_gouge_tol",
+                        &mut self.verify_config.gouge_tol_mm,
+                        display_unit,
+                        0.001,
+                        2.0,
+                        0.002,
+                        76.0,
+                    );
 
                     ui.separator();
                     ui.label("Rapid Crash Tol:")
-                        .on_hover_text("Allowed G0 rapid contact penetration into uncut stock before flagging a Rapid-into-Stock Crash");
-                    let mut r_disp = (self.verify_config.rapid_crash_tol_mm * u_scale)
-                        .clamp(0.001 * u_scale, 2.0 * u_scale);
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut r_disp)
-                                .speed(spd)
-                                .range((0.001 * u_scale)..=(2.0 * u_scale))
-                                .fixed_decimals(dec)
-                                .suffix(u_sfx),
-                        )
-                        .on_hover_text("Rapid-into-stock crash threshold (default 0.020 mm)")
-                        .changed()
-                        && r_disp.is_finite()
-                    {
-                        self.verify_config.rapid_crash_tol_mm = (r_disp / u_scale).clamp(0.001, 2.0);
-                    }
+                        .on_hover_text("Allowed G0 rapid contact penetration into uncut stock before flagging a Rapid-into-Stock Crash (default 0.020 mm)");
+                    let _ = drag_length_mm(
+                        ui,
+                        "sim_rapid_crash_tol",
+                        &mut self.verify_config.rapid_crash_tol_mm,
+                        display_unit,
+                        0.001,
+                        2.0,
+                        0.002,
+                        76.0,
+                    );
 
                     ui.separator();
                     ui.label("Radial Wall Skin:")
-                        .on_hover_text("Radial cliff skin margin preventing tangential wall quantization false-positives");
-                    let mut w_disp =
-                        (self.verify_config.radial_wall_skin_mm * u_scale).clamp(0.0, 1.0 * u_scale);
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut w_disp)
-                                .speed(spd)
-                                .range(0.0..=(1.0 * u_scale))
-                                .fixed_decimals(dec)
-                                .suffix(u_sfx),
-                        )
-                        .on_hover_text("Radial wall skin tolerance (default 0.018 mm)")
-                        .changed()
-                        && w_disp.is_finite()
-                    {
-                        self.verify_config.radial_wall_skin_mm = (w_disp / u_scale).clamp(0.0, 1.0);
-                    }
+                        .on_hover_text("Radial cliff skin margin preventing tangential wall quantization false-positives (default 0.018 mm)");
+                    let _ = drag_length_mm(
+                        ui,
+                        "sim_radial_wall_skin",
+                        &mut self.verify_config.radial_wall_skin_mm,
+                        display_unit,
+                        0.0,
+                        1.0,
+                        0.002,
+                        76.0,
+                    );
 
                     ui.separator();
                     if ui
@@ -488,7 +425,7 @@ impl SimulationPanelState {
                 ui.weak("No stock simulation active for this Setup yet.");
             }
             if let Some(summary) = self.multi_setup_summary.clone() {
-                show_multi_setup_summary_card(ui, &summary);
+                show_multi_setup_summary_card(ui, &summary, display_unit);
             }
             return action;
         };
@@ -501,7 +438,7 @@ impl SimulationPanelState {
                 );
             }
             if let Some(summary) = self.multi_setup_summary.clone() {
-                show_multi_setup_summary_card(ui, &summary);
+                show_multi_setup_summary_card(ui, &summary, display_unit);
             }
             return action;
         }
@@ -848,7 +785,7 @@ impl SimulationPanelState {
 
                 // Multi-Setup Verification Chain Summary (M89)
                 if let Some(summary) = self.multi_setup_summary.clone() {
-                    show_multi_setup_summary_card(ui, &summary);
+                    show_multi_setup_summary_card(ui, &summary, display_unit);
                 }
             });
 
@@ -870,8 +807,12 @@ impl SimulationPanelState {
     }
 }
 
-fn show_multi_setup_summary_card(ui: &mut egui::Ui, summary: &super::MultiSetupSimSummary) {
-    let tok = crate::theme::ThemeTokens::from_ui(ui);
+fn show_multi_setup_summary_card(
+    ui: &mut egui::Ui,
+    summary: &super::MultiSetupSimSummary,
+    display_unit: DisplayUnit,
+) {
+    let tok = ThemeTokens::from_ui(ui);
     let total_crit: usize = summary
         .setups
         .iter()
@@ -899,21 +840,25 @@ fn show_multi_setup_summary_card(ui: &mut egui::Ui, summary: &super::MultiSetupS
                     summary.engine.label()
                 ));
                 ui.separator();
-                ui.monospace(format!("Total Cycle: {}", format_cycle_time_hms(total_time)));
+                ui.monospace(format!(
+                    "Total Cycle: {}",
+                    format_cycle_time_hms(total_time)
+                ));
                 ui.separator();
                 if total_crit > 0 {
-                    ui.colored_label(
-                        tok.error_fg,
-                        egui::RichText::new(format!("{total_crit} Critical Crash/Gouge(s)"))
-                            .strong(),
+                    badge_pill(
+                        ui,
+                        &format!("{total_crit} Critical Crash/Gouge(s)"),
+                        BadgeTone::Error,
                     );
                 } else if total_warn > 0 {
-                    ui.colored_label(
-                        tok.warn_fg,
-                        format!("PASS (0 Crashes, {total_warn} Warning(s))"),
+                    badge_pill(
+                        ui,
+                        &format!("PASS (0 Crashes, {total_warn} Warning(s))"),
+                        BadgeTone::Warn,
                     );
                 } else {
-                    ui.colored_label(tok.clean_fg, "PASS (0 Crashes, 0 Warnings)");
+                    badge_pill(ui, "PASS (0 Crashes, 0 Warnings)", BadgeTone::Clean);
                 }
             });
             egui::Grid::new("sim_multi_setup_summary_grid")
@@ -953,14 +898,8 @@ fn show_multi_setup_summary_card(ui: &mut egui::Ui, summary: &super::MultiSetupS
             if let Some(cum) = &summary.cumulative_error_report {
                 ui.add_space(2.0);
                 ui.monospace(format!(
-                    "Cumulative End-of-Job (+/- {:.3} mm): Err Vol {:.1} mm^3 ({:.2}%) | Excess {:.1} | Gouge {:.1} | RMS {:.4} mm | In-Tol {:.1}%",
-                    cum.tolerance_mm,
-                    cum.total_error_volume_mm3,
-                    cum.error_volume_pct_of_target,
-                    cum.excess_volume_mm3,
-                    cum.gouge_volume_mm3,
-                    cum.rms_error_mm,
-                    cum.in_tolerance_surface_pct,
+                    "Cumulative End-of-Job: {}",
+                    format_error_report_summary(cum, display_unit)
                 ));
             }
         });
@@ -992,14 +931,7 @@ fn shorten_adapter_name(raw: &str) -> String {
         .unwrap_or(stripped)
         .trim();
     let candidate = if no_gfx.is_empty() { trimmed } else { no_gfx };
-    const MAX_CHARS: usize = 22;
-    if candidate.chars().count() > MAX_CHARS {
-        let mut s: String = candidate.chars().take(MAX_CHARS - 1).collect();
-        s.push('…');
-        s
-    } else {
-        candidate.to_string()
-    }
+    truncate_ellipsis(candidate, 22)
 }
 
 #[cfg(test)]

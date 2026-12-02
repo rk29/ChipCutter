@@ -7,7 +7,122 @@ use crate::{
     widgets::{IconKind, StatusBadgeKind, icon_button, primary_icon_button, status_badge_icon},
 };
 
+#[derive(Clone, Copy)]
+enum OpMenuEntry {
+    Adaptive2D,
+    Standard(OperationKind),
+}
+
+impl OpMenuEntry {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Adaptive2D => "2D Adaptive / Trochoidal Clearing",
+            Self::Standard(kind) => kind.label(),
+        }
+    }
+
+    const fn is_quick_toolbar_op(self) -> bool {
+        matches!(
+            self,
+            Self::Adaptive2D | Self::Standard(OperationKind::Contour2D | OperationKind::VCarve)
+        )
+    }
+}
+
+const OP_CATALOG_GROUPS: &[(&str, &[OpMenuEntry])] = &[
+    (
+        "2D / 2.5D",
+        &[
+            OpMenuEntry::Adaptive2D,
+            OpMenuEntry::Standard(OperationKind::Facing),
+            OpMenuEntry::Standard(OperationKind::Contour2D),
+            OpMenuEntry::Standard(OperationKind::Pocket2D),
+            OpMenuEntry::Standard(OperationKind::DrillBore),
+            OpMenuEntry::Standard(OperationKind::ThreadMill),
+            OpMenuEntry::Standard(OperationKind::SlotUndercut),
+            OpMenuEntry::Standard(OperationKind::Dovetail),
+            OpMenuEntry::Standard(OperationKind::ChamferTrace),
+            OpMenuEntry::Standard(OperationKind::VCarve),
+        ],
+    ),
+    (
+        "3D Surface",
+        &[
+            OpMenuEntry::Standard(OperationKind::Adaptive3D),
+            OpMenuEntry::Standard(OperationKind::Waterline3D),
+            OpMenuEntry::Standard(OperationKind::Parallel3D),
+            OpMenuEntry::Standard(OperationKind::Scallop3D),
+            OpMenuEntry::Standard(OperationKind::Pencil3D),
+            OpMenuEntry::Standard(OperationKind::Deburr3D),
+            OpMenuEntry::Standard(OperationKind::Undercut3D),
+        ],
+    ),
+    (
+        "4th-Axis Rotary",
+        &[
+            OpMenuEntry::Standard(OperationKind::Rotary2Linear),
+            OpMenuEntry::Standard(OperationKind::Rotary4AxisSim),
+        ],
+    ),
+];
+
 impl ChipCutterApp {
+    /// Cancels all in-flight background toolpath generation jobs and appends a formatted entry to
+    /// the Activity Log.
+    pub(crate) fn cancel_generation_with_log(&mut self) {
+        let elapsed = self.workers.dispatcher.batch_elapsed();
+        let n = self.workers.dispatcher.cancel_all();
+        if let Some(d) = elapsed {
+            self.logs.push(format!(
+                "Cancelled {n} in-flight generation job(s) after {}.",
+                chip_project::format_exec_duration(d)
+            ));
+        } else {
+            self.logs
+                .push(format!("Cancelled {n} in-flight generation job(s)."));
+        }
+    }
+
+    /// Renders the grouped CAM operation-creation menu items shared between the top toolbar `+ Op…`
+    /// dropdown and the `Operations` menu bar dropdown.
+    pub(crate) fn draw_add_operation_menu_items(
+        &mut self,
+        ui: &mut egui::Ui,
+        include_quick_ops: bool,
+    ) {
+        for (group_idx, &(heading, entries)) in OP_CATALOG_GROUPS.iter().enumerate() {
+            if group_idx > 0 {
+                ui.separator();
+            }
+            ui.label(egui::RichText::new(heading).small().strong());
+            for &entry in entries {
+                if !include_quick_ops && entry.is_quick_toolbar_op() {
+                    continue;
+                }
+                let label = entry.label();
+                let btn_label = if include_quick_ops {
+                    format!("+ {label}")
+                } else {
+                    label.to_string()
+                };
+                if ui
+                    .button(btn_label)
+                    .on_hover_text(format!("Add a new {label} operation to the active Setup"))
+                    .clicked()
+                {
+                    match entry {
+                        OpMenuEntry::Adaptive2D => self.create_new_adaptive_operation(),
+                        OpMenuEntry::Standard(OperationKind::VCarve) => {
+                            self.create_new_vcarve_operation();
+                        }
+                        OpMenuEntry::Standard(kind) => self.add_standard_operation(kind),
+                    }
+                    ui.close();
+                }
+            }
+        }
+    }
+
     pub(crate) fn draw_top_bars(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.sync_window_title(&ctx);
@@ -149,48 +264,7 @@ impl ChipCutterApp {
                                 .color(tok.text_muted),
                         );
                         ui.separator();
-                        ui.label(egui::RichText::new("2D / 2.5D").small().strong());
-                        for (lbl, kind) in [
-                            ("Facing", OperationKind::Facing),
-                            ("2D Pocket", OperationKind::Pocket2D),
-                            ("Drill / Helical Bore", OperationKind::DrillBore),
-                            ("Thread Mill", OperationKind::ThreadMill),
-                            ("Slot / Keyway / T-Slot", OperationKind::SlotUndercut),
-                            ("Dovetail Slot / Rail", OperationKind::Dovetail),
-                            ("Edge Chamfer / Trace", OperationKind::ChamferTrace),
-                        ] {
-                            if ui.button(lbl).clicked() {
-                                self.add_standard_operation(kind);
-                                ui.close();
-                            }
-                        }
-                        ui.separator();
-                        ui.label(egui::RichText::new("3D Surface").small().strong());
-                        for (lbl, kind) in [
-                            ("3D Adaptive Roughing", OperationKind::Adaptive3D),
-                            ("3D Waterline / Z-Level", OperationKind::Waterline3D),
-                            ("3D Parallel Finishing", OperationKind::Parallel3D),
-                            ("3D Constant-Scallop", OperationKind::Scallop3D),
-                            ("3D Pencil Cleanup", OperationKind::Pencil3D),
-                            ("3D Edge Deburr / Chamfer", OperationKind::Deburr3D),
-                            ("3D Lollipop Undercut", OperationKind::Undercut3D),
-                        ] {
-                            if ui.button(lbl).clicked() {
-                                self.add_standard_operation(kind);
-                                ui.close();
-                            }
-                        }
-                        ui.separator();
-                        ui.label(egui::RichText::new("4th-Axis Rotary").small().strong());
-                        for (lbl, kind) in [
-                            ("4th-Axis Rotary Surfacing", OperationKind::Rotary2Linear),
-                            ("Simultaneous 4-Axis (X+Y+Z+A)", OperationKind::Rotary4AxisSim),
-                        ] {
-                            if ui.button(lbl).clicked() {
-                                self.add_standard_operation(kind);
-                                ui.close();
-                            }
-                        }
+                        self.draw_add_operation_menu_items(ui, false);
                     })
                     .response
                     .on_hover_text(format!(
@@ -208,17 +282,7 @@ impl ChipCutterApp {
                         )
                         .clicked()
                         {
-                            let elapsed = self.workers.dispatcher.batch_elapsed();
-                            let n = self.workers.dispatcher.cancel_all();
-                            if let Some(d) = elapsed {
-                                self.logs.push(format!(
-                                    "Cancelled {n} in-flight generation job(s) after {}.",
-                                    chip_project::format_exec_duration(d)
-                                ));
-                            } else {
-                                self.logs
-                                    .push(format!("Cancelled {n} in-flight generation job(s)."));
-                            }
+                            self.cancel_generation_with_log();
                         }
                     } else if primary_icon_button(
                         ui,

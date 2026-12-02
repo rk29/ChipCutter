@@ -6,17 +6,17 @@ use crate::{
 };
 
 use super::{
-    BrowserAction, CamBrowserCtx, DragSection, DraggedTreeItem, TreeNodeKey, TreeRenderState,
-    VisibleTreeNode,
+    BrowserAction, CamBrowserCtx, DragSection, TreeNodeKey, TreeRenderState, VisibleTreeNode,
     context_menus::{
-        render_inline_rename_row, show_sketch_entity_context_menu, show_sketch_item_context_menu,
+        show_sketch_entity_context_menu, show_sketch_item_context_menu,
         show_sketches_folder_context_menu,
     },
     drag_reorder::handle_section_drag_overlay,
     node_id_for,
     tree_widget::{
-        self, TreeRowSpec, is_node_open, tree_badge_pill, tree_folder_menu_button, tree_hint_row,
-        tree_row,
+        InlineRenameRowTarget, TreeRowSpec, handle_tree_row_drag_start, is_node_open,
+        tree_badge_pill, tree_folder_menu_button, tree_hint_row, tree_row,
+        try_render_inline_rename_row,
     },
 };
 
@@ -141,29 +141,24 @@ pub(super) fn show_sketches_section(
                     .is_some_and(|d| d.section == DragSection::Sketches && d.item_idx == sk_idx);
 
                 let sk_is_open;
-                if rename_state.as_ref().is_some_and(|r| r.key == sk_key) {
-                    let r_rect = ui.available_rect_before_wrap();
-                    if let Some(commit) = render_inline_rename_row(
-                        ui,
-                        2,
-                        IconKind::Sketch2D,
-                        tok.accent,
-                        rename_state,
-                    ) {
-                        pending.inline_rename_commit = Some(commit);
-                    }
-                    sk_is_open = sk_open_preview;
-                    sketch_row_rects.push(Rect::from_min_size(
-                        r_rect.min,
-                        egui::vec2(r_rect.width(), tree_widget::TREE_ROW_HEIGHT),
-                    ));
-                    visible_nodes.push(VisibleTreeNode {
-                        key: sk_key.clone(),
+                if try_render_inline_rename_row(
+                    ui,
+                    InlineRenameRowTarget {
+                        depth: 2,
+                        icon: IconKind::Sketch2D,
+                        icon_color: tok.accent,
+                        key: &sk_key,
                         node_id: sk_id,
-                        parent: Some(sketches_key.clone()),
+                        parent: sketches_key.clone(),
                         has_children: has_entities,
-                        is_open: sk_is_open,
-                    });
+                        is_open: sk_open_preview,
+                    },
+                    rename_state,
+                    &mut pending.inline_rename_commit,
+                    &mut sketch_row_rects,
+                    visible_nodes,
+                ) {
+                    sk_is_open = sk_open_preview;
                 } else {
                     let tip = format!(
                         "{sk_name} ({} region(s), {} entity/entities)",
@@ -250,14 +245,15 @@ pub(super) fn show_sketches_section(
                         *kbd_focused_key = Some(sk_key.clone());
                         *any_row_clicked = true;
                     }
-                    if sk_out.response.drag_started() && sk_len > 1 {
-                        let st = DraggedTreeItem {
-                            section: DragSection::Sketches,
-                            item_idx: sk_idx,
-                        };
-                        *active_drag = Some(st);
-                        ui.ctx().data_mut(|d| d.insert_temp(drag_state_id, st));
-                    }
+                    handle_tree_row_drag_start(
+                        ui,
+                        &sk_out.response,
+                        sk_len > 1,
+                        DragSection::Sketches,
+                        sk_idx,
+                        active_drag,
+                        drag_state_id,
+                    );
                     sk_out.response.context_menu(|ui| {
                         show_sketch_item_context_menu(
                             ui,
@@ -291,24 +287,23 @@ pub(super) fn show_sketches_section(
                                 && d.item_idx == ent_idx
                         });
 
-                        if rename_state.as_ref().is_some_and(|r| r.key == ent_key) {
-                            let r_rect = ui.available_rect_before_wrap();
-                            if let Some(commit) =
-                                render_inline_rename_row(ui, 3, ent_icon, tok.accent, rename_state)
-                            {
-                                pending.inline_rename_commit = Some(commit);
-                            }
-                            entity_row_rects.push(Rect::from_min_size(
-                                r_rect.min,
-                                egui::vec2(r_rect.width(), tree_widget::TREE_ROW_HEIGHT),
-                            ));
-                            visible_nodes.push(VisibleTreeNode {
-                                key: ent_key,
+                        if try_render_inline_rename_row(
+                            ui,
+                            InlineRenameRowTarget {
+                                depth: 3,
+                                icon: ent_icon,
+                                icon_color: tok.accent,
+                                key: &ent_key,
                                 node_id: ent_id,
-                                parent: Some(sk_key.clone()),
+                                parent: sk_key.clone(),
                                 has_children: false,
                                 is_open: false,
-                            });
+                            },
+                            rename_state,
+                            &mut pending.inline_rename_commit,
+                            &mut entity_row_rects,
+                            visible_nodes,
+                        ) {
                             continue;
                         }
 
@@ -371,14 +366,15 @@ pub(super) fn show_sketches_section(
                             *kbd_focused_key = Some(ent_key);
                             *any_row_clicked = true;
                         }
-                        if ent_out.response.drag_started() && ent_len > 1 {
-                            let st = DraggedTreeItem {
-                                section: DragSection::SketchEntities { sketch_idx: sk_idx },
-                                item_idx: ent_idx,
-                            };
-                            *active_drag = Some(st);
-                            ui.ctx().data_mut(|d| d.insert_temp(drag_state_id, st));
-                        }
+                        handle_tree_row_drag_start(
+                            ui,
+                            &ent_out.response,
+                            ent_len > 1,
+                            DragSection::SketchEntities { sketch_idx: sk_idx },
+                            ent_idx,
+                            active_drag,
+                            drag_state_id,
+                        );
                         ent_out.response.context_menu(|ui| {
                             show_sketch_entity_context_menu(
                                 ui,

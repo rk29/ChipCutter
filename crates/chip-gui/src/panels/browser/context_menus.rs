@@ -4,7 +4,7 @@
 use chip_cam::{FixturePlatePreset, OperationKind};
 use chip_project::ProjectDocument;
 use chip_tools::ToolId;
-use egui::{Color32, Pos2, Rect, Stroke, Ui, Vec2};
+use egui::{Color32, Pos2, Rect, Ui, Vec2};
 
 use crate::{
     panels::{
@@ -13,7 +13,7 @@ use crate::{
             actions::{AddOperationPreset, BrowserAction, QuickFixturePreset, SketchEntityPreset},
             tree_widget::{
                 TREE_CHEVRON_W, TREE_ICON_SIZE, TREE_INDENT_STEP, TREE_LEFT_PAD, TREE_ROW_HEIGHT,
-                TreeNodeKey, set_node_open,
+                TreeNodeKey, draw_tree_guides, set_node_open,
             },
         },
     },
@@ -146,22 +146,7 @@ pub(super) fn render_inline_rename_row(
 
     let full_w = ui.available_width().max(120.0);
     let (_, row_rect) = ui.allocate_space(Vec2::new(full_w, TREE_ROW_HEIGHT));
-    if ui.is_rect_visible(row_rect) {
-        let guide_stroke = Stroke::new(1.0, tok.border.gamma_multiply(0.55));
-        for lvl in 0..depth {
-            let gx = row_rect.left()
-                + TREE_LEFT_PAD
-                + (lvl as f32) * TREE_INDENT_STEP
-                + TREE_CHEVRON_W * 0.5;
-            ui.painter().line_segment(
-                [
-                    Pos2::new(gx, row_rect.top()),
-                    Pos2::new(gx, row_rect.bottom()),
-                ],
-                guide_stroke,
-            );
-        }
-    }
+    draw_tree_guides(ui, row_rect, depth, tok);
 
     let left_x =
         row_rect.left() + TREE_LEFT_PAD + (depth as f32) * TREE_INDENT_STEP + TREE_CHEVRON_W;
@@ -251,6 +236,23 @@ pub(super) fn apply_expand_collapse_all(
 // -----------------------------------------------------------------------------
 // Context Menus (one clean helper per tree node type)
 // -----------------------------------------------------------------------------
+
+fn rename_menu_item(
+    ui: &mut Ui,
+    key: TreeNodeKey,
+    current_name: &str,
+    rename_state: &mut Option<InlineRenameState>,
+) {
+    if ui.button("Rename (F2)").clicked() {
+        *rename_state = Some(InlineRenameState {
+            key,
+            buffer: current_name.to_string(),
+            original: current_name.to_string(),
+            request_focus: true,
+        });
+        ui.close();
+    }
+}
 
 pub(super) fn show_project_root_context_menu(
     ui: &mut Ui,
@@ -429,15 +431,12 @@ pub(super) fn show_sketch_item_context_menu(
         ui.close();
     }
     ui.separator();
-    if ui.button("Rename (F2)").clicked() {
-        *rename_state = Some(InlineRenameState {
-            key: TreeNodeKey::Sketch(sketch_idx),
-            buffer: sketch_name.to_string(),
-            original: sketch_name.to_string(),
-            request_focus: true,
-        });
-        ui.close();
-    }
+    rename_menu_item(
+        ui,
+        TreeNodeKey::Sketch(sketch_idx),
+        sketch_name,
+        rename_state,
+    );
     if ui.button("Duplicate").clicked() {
         pending.sketch_duplicate = Some(sketch_idx);
         ui.close();
@@ -481,18 +480,15 @@ pub(super) fn show_sketch_entity_context_menu(
         ui.close();
     }
     ui.separator();
-    if ui.button("Rename (F2)").clicked() {
-        *rename_state = Some(InlineRenameState {
-            key: TreeNodeKey::SketchEntity {
-                sketch_idx,
-                entity_idx,
-            },
-            buffer: entity_name.to_string(),
-            original: entity_name.to_string(),
-            request_focus: true,
-        });
-        ui.close();
-    }
+    rename_menu_item(
+        ui,
+        TreeNodeKey::SketchEntity {
+            sketch_idx,
+            entity_idx,
+        },
+        entity_name,
+        rename_state,
+    );
     if ui.button("Duplicate").clicked() {
         pending.sketch_entity_duplicate = Some((sketch_idx, entity_idx));
         ui.close();
@@ -564,15 +560,12 @@ pub(super) fn show_avoid_item_context_menu(
         ui.close();
     }
     ui.separator();
-    if ui.button("Rename (F2)").clicked() {
-        *rename_state = Some(InlineRenameState {
-            key: TreeNodeKey::AvoidRegion(region_idx),
-            buffer: region_name.to_string(),
-            original: region_name.to_string(),
-            request_focus: true,
-        });
-        ui.close();
-    }
+    rename_menu_item(
+        ui,
+        TreeNodeKey::AvoidRegion(region_idx),
+        region_name,
+        rename_state,
+    );
     if ui.button("Duplicate").clicked() {
         pending.avoid_duplicate = Some(region_idx);
         ui.close();
@@ -841,15 +834,7 @@ pub(super) fn show_setup_item_context_menu(
     show_add_operation_submenu(ui, setup_idx, pending);
     show_add_fixture_submenu(ui, setup_idx, true, pending, emitted_action);
     ui.separator();
-    if ui.button("Rename (F2)").clicked() {
-        *rename_state = Some(InlineRenameState {
-            key: TreeNodeKey::Setup(setup_idx),
-            buffer: setup_name.to_string(),
-            original: setup_name.to_string(),
-            request_focus: true,
-        });
-        ui.close();
-    }
+    rename_menu_item(ui, TreeNodeKey::Setup(setup_idx), setup_name, rename_state);
     if ui.button("Duplicate Setup").clicked() {
         pending.setup_duplicate = Some(setup_idx);
         ui.close();
@@ -929,18 +914,15 @@ pub(super) fn show_fixture_item_context_menu(
         ui.close();
     }
     ui.separator();
-    if ui.button("Rename (F2)").clicked() {
-        *rename_state = Some(InlineRenameState {
-            key: TreeNodeKey::Fixture {
-                setup_idx,
-                fixture_idx,
-            },
-            buffer: fixture_name.to_string(),
-            original: fixture_name.to_string(),
-            request_focus: true,
-        });
-        ui.close();
-    }
+    rename_menu_item(
+        ui,
+        TreeNodeKey::Fixture {
+            setup_idx,
+            fixture_idx,
+        },
+        fixture_name,
+        rename_state,
+    );
     if ui.button("Duplicate").clicked() {
         pending.fixture_duplicate = Some((setup_idx, fixture_idx));
         ui.close();
@@ -1019,15 +1001,12 @@ pub(super) fn show_operation_item_context_menu(
         ui.close();
     }
     ui.separator();
-    if ui.button("Rename (F2)").clicked() {
-        *rename_state = Some(InlineRenameState {
-            key: TreeNodeKey::Operation { setup_idx, op_idx },
-            buffer: op_name.to_string(),
-            original: op_name.to_string(),
-            request_focus: true,
-        });
-        ui.close();
-    }
+    rename_menu_item(
+        ui,
+        TreeNodeKey::Operation { setup_idx, op_idx },
+        op_name,
+        rename_state,
+    );
     if ui
         .button("Duplicate (Ctrl+D)")
         .on_hover_text("Insert a copy of this operation directly beneath it")
