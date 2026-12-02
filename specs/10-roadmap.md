@@ -707,9 +707,9 @@ Standardized desktop UI layout and interaction primitives across `chip-gui` moda
 
 ---
 
-## Phase 31 — STEP B-Rep Loading, Tessellation, & Indexing Performance Optimization (Completed — M116–M118)
+## Phase 31 — STEP B-Rep Loading, Tessellation, & Indexing Performance Optimization (In Progress — M116–M119)
 
-Eliminates quadratic (`O(V²)`) post-load indexing, wasted periodic-surface UV projections, redundant shell/mesh clones, missing analytic classification fast paths, and single-threaded bottlenecks across ChipCutter's STEP loading pipeline (`chip-cad`, `chip-bvh`, `chip-gui`) with zero new third-party dependencies, 100% deterministic entity IDs and `GeometricSignature`s, and byte-for-byte parity on all existing golden G-code and behavioral tests:
+Eliminates quadratic (`O(V²)`) post-load indexing, wasted periodic-surface UV projections, redundant shell/mesh clones, missing analytic classification fast paths, single-threaded bottlenecks, unbounded peak tessellation memory, and noisy upstream console warnings across ChipCutter's STEP loading pipeline (`chip-cad`, `chip-bvh`, `chip-gui`) with zero new third-party dependencies, 100% deterministic entity IDs and `GeometricSignature`s, and byte-for-byte parity on all existing golden G-code and behavioral tests:
 
 ### Milestone 116 — `O(V)` Spatial Vertex Welding, Analytic Fast Paths, & Zero-Clone Extraction (`plans/116-milestone-116-plan.md`)
 - **`O(V)` Spatial Vertex Welding (`chip-cad`):** Replace the `O(V²)` linear scan in `TopologyGraph::build` / `weld_vertex` (`crates/chip-cad/src/topology.rs`) with a deterministic 3D spatial hash grid (`3×3×3` neighbor cell lookup at `cell = COINCIDENCE_TOL_MM * 2.5`) preserving exact vertex welding semantics and deterministic `VertexId` assignment.
@@ -722,6 +722,11 @@ Eliminates quadratic (`O(V²)`) post-load indexing, wasted periodic-surface UV p
 ### Milestone 118 — Parallel BVH / Picker Construction, GUI Loader Concurrency, & Phase 31 Verification (`plans/118-milestone-118-plan.md`)
 - **Parallel BVH & Picker Construction (`chip-bvh`, `chip-cad`):** Parallelize upper recursion levels of `FlatBvh::build` via `rayon::join` using disjoint `split_at_mut` slices and deterministic subtree merging (zero `unsafe`), and build `TriMesh3D` BVH and `SegmentBvh` concurrently inside `CadPicker::build`.
 - **GUI Load Concurrency, Redundant-Load Fixes, & Spec Sync (`chip-gui`, `specs/`):** Overlap `compute_sha256_hex` with `load_model_bytes_cad_doc` and parallelize `CadPicker::build` + `TopologyGraph::build` in `parse_model_bytes_job`; eliminate the duplicate STEP load in `headless_api/io.rs` and duplicate disk read in fixture import (`app/mod.rs`); synchronize `specs/02-cad-selection.md` and `specs/10-roadmap.md`; and pass the full workspace + 3-driver BDD + golden G-code verification gate.
+
+### Milestone 119 — Bounded-Memory Chunked STEP Extraction, Complexity-Scaled Assembly Tolerance, & In-App Diagnostic Routing (`plans/119-milestone-119-plan.md`)
+- **Streaming Chunked Shell Extraction & Early `Table` Drop (`chip-cad`):** Replace unbounded `sorted_shells.par_iter().collect::<Vec<ExtractedShell>>()` + post-hoc merge with bounded parallel batches (`chunks(16)`) that merge directly into the final `CadDocument` arenas and drop batch temporaries immediately, and explicitly drop `sorted_shells` and `table` immediately after extraction completes (eliminating ~4+ GB + `2×` mesh peak memory duplication).
+- **Complexity-Scaled Tessellation Tolerance for Massive Assemblies (`chip-cad`):** Preserve exact requested `chord_tol_mm` (`0.02 mm`) verbatim for normal CAM parts (`<= 2,500` STEP faces) while smoothly scaling viewport tessellation tolerance up (to `0.50 mm`) on massive multi-thousand-face assemblies so `monstertruck-meshing`'s `32×32` span densification does not explode into tens of millions of triangles—keeping exact `f64` analytic B-Rep surfaces and curves completely intact.
+- **Zero-Intermediate-Copy `CadPicker::build` & Clean In-App Load Diagnostics (`chip-bvh`, `chip-cad`, `chip-gui`):** Stream `pick_triangles` directly into `TriMesh3D::from_raw_triangles_with_faces_iter` without allocating a redundant `raw_tris` vector; quiet noisy `monstertruck_meshing` / `monstertruck_io` `log::warn!` console spam in `chip-gui`'s default `EnvFilter` (`warn,monstertruck_meshing=error,monstertruck_io=error`, overridable via `RUST_LOG`); and surface structured `StepLoadDiagnostics` (entity refusals, shell losses, unmeshed faces, effective chord tolerance) as concise entries in ChipCutter's in-app **Diagnostics & Log** panel.
 
 ---
 
