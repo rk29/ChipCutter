@@ -1,6 +1,12 @@
 pub mod expr_input;
 pub mod icons;
 pub mod inspector;
+pub mod master_detail;
+pub mod modal;
+pub mod numeric;
+pub mod pick;
+pub mod pills;
+pub mod status;
 
 pub use expr_input::{ExpressionInput, ScopedVarInfo, collect_scoped_vars, edit_param_length};
 pub use icons::{
@@ -8,6 +14,26 @@ pub use icons::{
     primary_icon_button, small_icon_button, status_badge_icon,
 };
 pub use inspector::{
-    BannerKind, INPUT_COL_WIDTH, LABEL_COL_MIN_WIDTH, grid_row, inline_banner, inspector_grid,
-    section_card, static_card,
+    BannerKind, COMBO_COL_WIDTH, CrudRowAction, INPUT_COL_WIDTH, InspectorForm,
+    LABEL_COL_MIN_WIDTH, empty_inspector_notice, grid_row, inline_banner, inspector_grid,
+    inspector_scroll_area, inspector_tab_bar, preset_reset_controls, removable_list_row,
+    section_card, selectable_crud_row, static_card,
+};
+pub use master_detail::{
+    InlineCloneAction, InlineCloneState, inline_clone_bar, read_only_builtin_banner, search_input,
+    split_pane_layout,
+};
+pub use modal::{ModalFooterAction, ModalShell, modal_footer, modal_standard_footer};
+pub use numeric::{
+    drag_angle_deg, drag_angle_deg_with_step90, drag_area_mm2, drag_feed_mm_min, drag_length_mm,
+    optional_text_edit,
+};
+pub use pick::{active_pick_banner, viewport_pick_toggle};
+pub use pills::{
+    BadgeTone, badge_pill, badge_pill_custom, callout_banner, danger_button, dismissible_banner,
+    primary_button, primary_small_button, toggle_chip,
+};
+pub use status::{
+    code_frame, copy_with_feedback_button, format_error_report_summary, sim_verification_badge,
+    status_row, truncate_ellipsis,
 };
