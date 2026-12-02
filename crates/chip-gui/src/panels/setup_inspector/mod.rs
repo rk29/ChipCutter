@@ -1573,7 +1573,7 @@ mod tests {
             let mut open_fj = false;
             let mut open_fp = false;
             let mut open_sj = false;
-            let out = ctx.run_ui(
+            let mut out = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -1614,6 +1614,7 @@ mod tests {
                     });
                 },
             );
+            out.textures_delta.clear();
             let mut wcs_texts = Vec::new();
             collect_texts(&out.shapes, &mut wcs_texts);
             assert!(
@@ -1703,7 +1704,7 @@ mod tests {
 
         let mut run_frame = |events: Vec<egui::Event>, time: f64| -> f32 {
             let mut scroll_id = egui::Id::NULL;
-            let _ = ctx.run_ui(
+            let mut out = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -1751,6 +1752,7 @@ mod tests {
                     });
                 },
             );
+            out.textures_delta.clear();
             egui::scroll_area::State::load(&ctx, scroll_id)
                 .map(|s| s.clamped_offset().y)
                 .unwrap_or(0.0)
