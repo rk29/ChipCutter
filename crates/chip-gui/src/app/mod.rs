@@ -1,6 +1,5 @@
 pub mod commands;
 pub mod headless_api;
-pub mod headless_fixture_plate;
 pub mod loader;
 pub mod menus;
 pub mod modals;

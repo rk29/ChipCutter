@@ -237,7 +237,9 @@ impl ChipCutterApp {
         }
     }
 
-    pub(crate) fn save_project_to_disk(&mut self, path: &Path) {
+    /// Rewrites absolute model and sketch source-asset paths into project-relative portable paths
+    /// prior to saving the `.chip.toml` manifest to `path`.
+    pub(crate) fn normalize_project_paths_for_save(&mut self, path: &Path) {
         for entry in &mut self.project.models {
             let cur = PathBuf::from(&entry.path);
             if cur.is_absolute() {
@@ -252,6 +254,10 @@ impl ChipCutterApp {
                 }
             }
         }
+    }
+
+    pub(crate) fn save_project_to_disk(&mut self, path: &Path) {
+        self.normalize_project_paths_for_save(path);
         match self.project.save_to_path(path) {
             Ok(()) => {
                 self.session.project_file_path = Some(path.to_path_buf());

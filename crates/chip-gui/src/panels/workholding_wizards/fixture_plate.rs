@@ -2,7 +2,7 @@
 //!
 //! Strict two-column layout with universal hover tooltips, live exact-geometry preview summary
 //! (`N × pitch` spacing, flip-invariance check, pin & clamp grid coordinates, stock expansion),
-//! single-step atomic Undo on Apply, and dialog-free headless execution for `headless_fixture_plate`.
+//! single-step atomic Undo on Apply, and dialog-free headless execution for `headless_api`.
 
 use chip_cad::CadDocument;
 use chip_cam::{FixtureGridPattern, FixturePlatePreset, PinWcsZDatum, WorkOffsetSlot};

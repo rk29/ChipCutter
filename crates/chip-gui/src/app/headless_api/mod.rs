@@ -1,0 +1,150 @@
+//! Dialog-free programmatic headless action hooks on [`ChipCutterApp`] (`M104a` / `M104b` / `M109`).
+//!
+//! Every entry point in this module mirrors real interactive GUI state transitions and worker
+//! pipelines while bypassing OS `rfd` dialogs and respecting `suppress_prefs_save == true` so
+//! headless BDD / integration runs never mutate `$HOME/.config/chipcutter`.
+
+mod analysis;
+mod fixture_plate;
+mod io;
+mod pipeline;
+mod profiles_tools;
+mod setup_sketch;
+#[cfg(test)]
+mod tests;
+mod workholding;
+
+use std::time::{Duration, Instant};
+
+use chip_cad::CadDocument;
+use chip_cam::{Operation, Setup};
+use chip_project::{ProjectDocument, UndoHistory};
+
+pub use pipeline::{HeadlessGenerateOutcome, HeadlessSimOptions};
+pub use profiles_tools::HeadlessFeedsEval;
+
+use crate::app::{ChipCutterApp, modals::ModalStates};
+
+impl ChipCutterApp {
+    /// Clears cached frame geometry and 2D/3D selection boundary previews after scene edits.
+    pub(super) fn invalidate_headless_scene_caches(&mut self) {
+        self.workers.cached_frame_geo = None;
+        self.workers.boundary_preview_cache.clear();
+    }
+
+    /// Clears scene caches plus the cached G-code preview panel output.
+    pub(super) fn invalidate_headless_preview_caches(&mut self) {
+        self.invalidate_headless_scene_caches();
+        self.gcode_panel.invalidate_preview();
+    }
+
+    /// Validates that `setup_idx` refers to an existing setup in `self.project.setups`.
+    pub(super) fn validate_setup_idx(&self, setup_idx: usize) -> Result<(), String> {
+        if setup_idx >= self.project.setups.len() {
+            return Err(format!("invalid setup index {setup_idx}"));
+        }
+        Ok(())
+    }
+
+    /// Returns a shared reference to `self.project.setups[setup_idx]` or an indexed error.
+    pub(super) fn setup_checked(&self, setup_idx: usize) -> Result<&Setup, String> {
+        self.project
+            .setups
+            .get(setup_idx)
+            .ok_or_else(|| format!("invalid setup index {setup_idx}"))
+    }
+
+    /// Returns a mutable reference to `self.project.setups[setup_idx]` or an indexed error.
+    pub(super) fn setup_mut_checked(&mut self, setup_idx: usize) -> Result<&mut Setup, String> {
+        self.project
+            .setups
+            .get_mut(setup_idx)
+            .ok_or_else(|| format!("invalid setup index {setup_idx}"))
+    }
+
+    /// Resolves `(setup, operation)` references by index or returns a formatted bounds error.
+    pub(super) fn setup_op_checked(
+        &self,
+        setup_idx: usize,
+        op_idx: usize,
+    ) -> Result<(&Setup, &Operation), String> {
+        let setup = self.setup_checked(setup_idx)?;
+        let op = setup
+            .operations
+            .get(op_idx)
+            .ok_or_else(|| format!("invalid operation index {op_idx} for setup {setup_idx}"))?;
+        Ok((setup, op))
+    }
+
+    /// Validates `setup_idx`, records an atomic Undo snapshot labeled `label`, mutates the setup,
+    /// marks every operation in that setup dirty, and invalidates preview caches.
+    pub(super) fn mutate_setup_with_undo<F>(
+        &mut self,
+        setup_idx: usize,
+        label: &str,
+        f: F,
+    ) -> Result<(), String>
+    where
+        F: FnOnce(&mut Setup),
+    {
+        self.validate_setup_idx(setup_idx)?;
+        self.history.record_before_edit(label, None, &self.project);
+        let setup = self.setup_mut_checked(setup_idx)?;
+        f(setup);
+        for op in &mut setup.operations {
+            op.mark_dirty();
+        }
+        self.invalidate_headless_preview_caches();
+        Ok(())
+    }
+
+    /// Shared harness for headless workholding wizards: validates that a CAD model or sketch is
+    /// loaded, clamps `active_setup_idx`, invokes `run`, and invalidates scene caches.
+    pub(super) fn run_workholding_wizard_harness<R>(
+        &mut self,
+        run: impl FnOnce(
+            &mut ModalStates,
+            &mut ProjectDocument,
+            &CadDocument,
+            usize,
+            &mut UndoHistory,
+        ) -> Result<R, String>,
+    ) -> Result<R, String> {
+        let (cad_doc, _) = self
+            .effective_cad_arc()
+            .ok_or_else(|| "Load a STEP/mesh model or 2D Sketch first.".to_string())?;
+        let setup_idx = self
+            .selection
+            .active_setup_idx
+            .min(self.project.setups.len().saturating_sub(1));
+        let result = run(
+            &mut self.modals,
+            &mut self.project,
+            cad_doc.as_ref(),
+            setup_idx,
+            &mut self.history,
+        )?;
+        self.invalidate_headless_scene_caches();
+        Ok(result)
+    }
+
+    /// Polls background jobs until `is_busy(self)` becomes `false` or `timeout` elapses.
+    pub(super) fn poll_until_settled(
+        &mut self,
+        ctx: &egui::Context,
+        timeout: Duration,
+        is_busy: impl Fn(&Self) -> bool,
+        what: &str,
+    ) -> Result<(), String> {
+        let deadline = Instant::now() + timeout;
+        while is_busy(self) && Instant::now() < deadline {
+            self.poll_background_jobs(ctx);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        self.poll_background_jobs(ctx);
+        if is_busy(self) {
+            return Err(format!("{what} timed out after {} ms", timeout.as_millis()));
+        }
+        Ok(())
+    }
+}

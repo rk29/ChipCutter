@@ -1,0 +1,164 @@
+//! Headless measurement, reach analysis, project validation, and machinability advisor hooks on
+//! [`ChipCutterApp`].
+
+use std::{path::Path, sync::Arc};
+
+use chip_cad::{FaceId, MeasureSnapTarget, MeasurementResult, snap_brep_face_to_measure_target};
+use chip_cam::{
+    CamError, MachinabilityFix, ReachAnalysisResult, analyze_machinability_reach,
+    apply_machinability_fix, compute_reach_cache_key,
+};
+use chip_machines::{MachineDefinition, builtin_generic_machine};
+use chip_math::RigidFrame3;
+use chip_project::{
+    ProjectMachinabilityReport, ProjectValidationReport, analyze_project_machinability,
+    mark_ops_dirty_with_rest, validate_project_with_machine,
+};
+use chip_tools::Tool;
+
+use crate::{app::ChipCutterApp, viewport::MeasureToolState};
+
+impl ChipCutterApp {
+    fn snap_brep_face_target(&self, face_id: FaceId) -> Result<MeasureSnapTarget, String> {
+        let model = self
+            .assets
+            .model
+            .as_ref()
+            .ok_or_else(|| "no loaded CAD model".to_string())?;
+        let face = model
+            .doc
+            .face(face_id)
+            .ok_or_else(|| format!("missing face {face_id:?}"))?;
+        snap_brep_face_to_measure_target(
+            model.doc.as_ref(),
+            &model.topo,
+            &RigidFrame3::IDENTITY,
+            face_id,
+            face.signature.centroid_mm,
+            0.0,
+        )
+        .ok_or_else(|| format!("failed to snap face {face_id:?}"))
+    }
+
+    /// Measures a single [`MeasureSnapTarget`] through [`MeasureToolState`].
+    pub fn measure_single_headless(&self, target: MeasureSnapTarget) -> Option<MeasurementResult> {
+        let mut state = MeasureToolState::default();
+        state.on_click_target(target);
+        state.result
+    }
+
+    /// Measures a pair of [`MeasureSnapTarget`]s through [`MeasureToolState`].
+    pub fn measure_pair_headless(
+        &self,
+        a: MeasureSnapTarget,
+        b: MeasureSnapTarget,
+    ) -> Option<MeasurementResult> {
+        let mut state = MeasureToolState::default();
+        state.on_click_target(a);
+        state.on_click_target(b);
+        state.result
+    }
+
+    /// Snaps B-Rep `face_id` on the loaded primary model and measures it via [`MeasureToolState`].
+    pub fn measure_brep_face_headless(&self, face_id: FaceId) -> Result<MeasurementResult, String> {
+        let target = self.snap_brep_face_target(face_id)?;
+        self.measure_single_headless(target)
+            .ok_or_else(|| "MeasureToolState returned no single-target result".to_string())
+    }
+
+    /// Snaps a pair of B-Rep faces on the loaded primary model and measures them via
+    /// [`MeasureToolState`].
+    pub fn measure_brep_face_pair_headless(
+        &self,
+        face_a: FaceId,
+        face_b: FaceId,
+    ) -> Result<MeasurementResult, String> {
+        let ta = self.snap_brep_face_target(face_a)?;
+        let tb = self.snap_brep_face_target(face_b)?;
+        self.measure_pair_headless(ta, tb)
+            .ok_or_else(|| "MeasureToolState returned no pair-target result".to_string())
+    }
+
+    /// Runs Minimum-Radius & Reach analysis for `setup_idx` and `tool`, caching the result on the
+    /// app's reach-analysis worker state.
+    pub fn run_reach_analysis_headless(
+        &mut self,
+        setup_idx: usize,
+        tool: &Tool,
+    ) -> Result<ReachAnalysisResult, CamError> {
+        let (cad_doc, cad_rev) = self.effective_cad_arc().ok_or(CamError::EmptyCadDocument)?;
+        let setup = self
+            .project
+            .setups
+            .get(setup_idx)
+            .ok_or(CamError::EmptyCadDocument)?;
+        let rs = setup.resolve_with_sketches(
+            &cad_doc,
+            &self.project.sketches,
+            self.project.display_units,
+        )?;
+        let key = compute_reach_cache_key(cad_rev, setup, &rs, tool, &self.project.sketches);
+        let res = analyze_machinability_reach(&cad_doc, &self.project.sketches, setup, &rs, tool);
+        self.workers.reach_cache_key = Some(key);
+        self.workers.reach_in_flight_key = None;
+        self.workers.reach_result = Some(Arc::new(res.clone()));
+        Ok(res)
+    }
+
+    /// Validates the active project against loaded CAD geometry, optional `project_dir`, and
+    /// optional `machine_override`.
+    pub fn validate_active_project_headless(
+        &self,
+        project_dir: Option<&Path>,
+        machine_override: Option<&MachineDefinition>,
+    ) -> ProjectValidationReport {
+        let dir = project_dir.or_else(|| self.active_project_dir());
+        let cad_doc = self.assets.model.as_ref().map(|m| m.doc.as_ref());
+        validate_project_with_machine(&self.project, dir, cad_doc, machine_override)
+    }
+
+    /// Runs physics-backed Machinability Advisor analysis across the active project.
+    pub fn analyze_machinability_headless(
+        &self,
+        machine: Option<&MachineDefinition>,
+    ) -> ProjectMachinabilityReport {
+        let fallback_machine;
+        let resolved_machine = if let Some(m) = machine {
+            m
+        } else if let Some(active) = self.active_machine() {
+            active
+        } else {
+            fallback_machine = builtin_generic_machine();
+            &fallback_machine
+        };
+        let cad_doc = self.assets.model.as_ref().map(|m| m.doc.as_ref());
+        analyze_project_machinability(&self.project, resolved_machine, cad_doc)
+    }
+
+    /// Applies a one-click safe [`MachinabilityFix`] to
+    /// `self.project.setups[setup_idx].operations[op_idx]` with atomic Undo and marks affected
+    /// operations (plus downstream Rest operations) dirty.
+    pub fn apply_machinability_fix_headless(
+        &mut self,
+        setup_idx: usize,
+        op_idx: usize,
+        fix: &MachinabilityFix,
+    ) -> Result<(), String> {
+        let (_, op) = self.setup_op_checked(setup_idx, op_idx)?;
+        let op_name = op.name.clone();
+        let fix_desc = fix.label();
+        let pre_doc = self.project.clone();
+        if !apply_machinability_fix(&mut self.project.setups[setup_idx].operations[op_idx], fix) {
+            return Err(format!(
+                "machinability fix '{fix_desc}' was not applicable to operation '{op_name}'"
+            ));
+        }
+        self.history
+            .record_before_edit("Apply Safe Machinability Fix", None, &pre_doc);
+        mark_ops_dirty_with_rest(&mut self.project.setups[setup_idx], &[op_idx]);
+        self.logs
+            .push(format!("Applied safe fix to '{op_name}': {fix_desc}."));
+        self.workers.cached_frame_geo = None;
+        Ok(())
+    }
+}
