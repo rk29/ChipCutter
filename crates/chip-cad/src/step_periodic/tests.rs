@@ -781,3 +781,122 @@ fn periodic_surface_early_out_rejects_pinched_open_patch_and_accepts_closed_nurb
         "NURBS cylinder must be open in V"
     );
 }
+
+#[test]
+fn planar_cap_3d_prefilter_skips_plain_cylinder_and_unwraps_holed_and_non_planar_cylinders() {
+    use monstertruck_io::step::load::step_geometry::{
+        ElementarySurface, Invertible, Line, Processor, RevolutionSurface, Vector3,
+    };
+    use monstertruck_meshing::prelude::PolylineCurve;
+    use monstertruck_topology::compress::CompressedEdgeIndex;
+
+    use super::periodic_surface::PeriodicStepCurve;
+    use super::unwrap_chart::{
+        is_planar_capped_two_loop_analytic, try_tessellate_unwrapped_periodic_face,
+    };
+
+    let r = 10.0_f64;
+    let center = Point3::new(0.0, 0.0, 0.0);
+    let axis = Vector3::new(0.0, 0.0, 1.0);
+    let mut cyl = Processor::new(RevolutionSurface::by_revolution(
+        Line(Point3::new(r, 0.0, 0.0), Point3::new(r, 0.0, 1.0)),
+        center,
+        axis,
+    ));
+    cyl.invert();
+    let surface = Surface::ElementarySurface(ElementarySurface::CylindricalSurface(cyl));
+
+    let sample_ring = |z_fn: &dyn Fn(f64) -> f64, n: usize| -> Vec<Point3> {
+        (0..=n)
+            .map(|i| {
+                let theta = 2.0 * PI * (i as f64 / n as f64);
+                Point3::new(r * theta.cos(), r * theta.sin(), z_fn(theta))
+            })
+            .collect()
+    };
+
+    let bottom_pts = sample_ring(&|_| 0.0, 48);
+    let flat_top_pts = sample_ring(&|_| 12.0, 48);
+    let slanted_top_pts = sample_ring(&|theta| 10.0 + 2.0 * theta.cos(), 48);
+
+    // Interior cutout loop on the cylindrical wall: theta ∈ [60°, 120°], z ∈ [3.0, 8.0].
+    let mut hole_pts = Vec::new();
+    let th0 = 60.0_f64.to_radians();
+    let th1 = 120.0_f64.to_radians();
+    for i in 0..=8 {
+        let th = th0 + (th1 - th0) * (i as f64 / 8.0);
+        hole_pts.push(Point3::new(r * th.cos(), r * th.sin(), 3.0));
+    }
+    hole_pts.push(Point3::new(r * th1.cos(), r * th1.sin(), 8.0));
+    for i in (0..=8).rev() {
+        let th = th0 + (th1 - th0) * (i as f64 / 8.0);
+        hole_pts.push(Point3::new(r * th.cos(), r * th.sin(), 8.0));
+    }
+    hole_pts.push(Point3::new(r * th0.cos(), r * th0.sin(), 3.0));
+
+    let shared_edges = vec![
+        CompressedEdge {
+            vertices: (0, 0),
+            curve: PeriodicStepCurve::PreMeshed(PolylineCurve(bottom_pts)),
+        },
+        CompressedEdge {
+            vertices: (1, 1),
+            curve: PeriodicStepCurve::PreMeshed(PolylineCurve(flat_top_pts)),
+        },
+        CompressedEdge {
+            vertices: (2, 2),
+            curve: PeriodicStepCurve::PreMeshed(PolylineCurve(hole_pts)),
+        },
+        CompressedEdge {
+            vertices: (3, 3),
+            curve: PeriodicStepCurve::PreMeshed(PolylineCurve(slanted_top_pts)),
+        },
+    ];
+
+    let wire = |idx: usize| {
+        vec![CompressedEdgeIndex {
+            index: idx,
+            orientation: true,
+        }]
+    };
+
+    // 1. Ordinary planar-capped cylinder (2 constant-Z loops): pre-filter skips UV projection!
+    let planar_bounds = vec![wire(0), wire(1)];
+    assert!(
+        is_planar_capped_two_loop_analytic(&surface, &planar_bounds, &shared_edges, 0.05),
+        "standard planar-capped 2-loop cylinder must trigger the fast 3D pre-filter"
+    );
+    assert!(
+        try_tessellate_unwrapped_periodic_face(&surface, &planar_bounds, &shared_edges, 0.05)
+            .is_none(),
+        "standard planar-capped 2-loop cylinder must return None from unwrapped chart"
+    );
+
+    // 2. Planar-capped cylinder with an interior hole (3 loops): must bypass pre-filter & unwrap!
+    let holed_bounds = vec![wire(0), wire(1), wire(2)];
+    assert!(
+        !is_planar_capped_two_loop_analytic(&surface, &holed_bounds, &shared_edges, 0.05),
+        "cylinder with interior cutout hole (> 2 loops) must not be pre-filtered"
+    );
+    let holed_mesh =
+        try_tessellate_unwrapped_periodic_face(&surface, &holed_bounds, &shared_edges, 0.05)
+            .expect("cylinder with interior cutout hole must unwrap cleanly");
+    assert!(
+        !holed_mesh.faces().is_empty(),
+        "unwrapped holed cylinder must produce triangles"
+    );
+
+    // 3. Cylinder with a non-planar 360° slanted top end (2 loops): must bypass pre-filter & unwrap!
+    let non_planar_bounds = vec![wire(0), wire(3)];
+    assert!(
+        !is_planar_capped_two_loop_analytic(&surface, &non_planar_bounds, &shared_edges, 0.05),
+        "cylinder with non-planar 360° end must not be pre-filtered"
+    );
+    let non_planar_mesh =
+        try_tessellate_unwrapped_periodic_face(&surface, &non_planar_bounds, &shared_edges, 0.05)
+            .expect("cylinder with non-planar 360° end must unwrap cleanly");
+    assert!(
+        !non_planar_mesh.faces().is_empty(),
+        "unwrapped non-planar cylinder must produce triangles"
+    );
+}

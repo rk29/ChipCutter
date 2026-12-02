@@ -736,8 +736,10 @@ dependencies = [
  "monstertruck-io",
  "monstertruck-meshing",
  "monstertruck-topology",
+ "rayon",
  "serde",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]

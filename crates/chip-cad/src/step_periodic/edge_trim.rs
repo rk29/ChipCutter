@@ -2,7 +2,8 @@ use monstertruck_io::step::load::step_geometry::{
     BoundedCurve, Concat, Curve3D, Cut, InnerSpace, Invertible, MetricSpace, ParametricCurve,
     Point3, Surface,
 };
-use monstertruck_topology::compress::CompressedTrimmedShell;
+use monstertruck_topology::compress::{CompressedEdge, CompressedTrimmedShell};
+use rayon::prelude::*;
 
 /// Trims open and closed `BsplineCurve` / `NurbsCurve` edges in `trimmed` to their
 /// topological `edge_start` / `edge_end` vertices whenever `monstertruck-io` left the
@@ -17,150 +18,162 @@ pub(crate) fn trim_bounded_step_edges<T>(
     let max_snap_tol = (0.05 / unit_scale).max(1e-3);
     let early_accept_d2 = (match_tol * 0.25).powi(2);
 
-    for edge in &mut trimmed.edges {
-        let (v0_idx, v1_idx) = edge.vertices;
-        if v0_idx == v1_idx {
-            continue;
+    let vertices = &trimmed.vertices;
+    if trimmed.edges.len() >= 64 {
+        trimmed.edges.par_iter_mut().for_each(|edge| {
+            trim_single_bounded_edge(edge, vertices, match_tol, max_snap_tol, early_accept_d2);
+        });
+    } else {
+        for edge in &mut trimmed.edges {
+            trim_single_bounded_edge(edge, vertices, match_tol, max_snap_tol, early_accept_d2);
         }
-        let (Some(&v_start), Some(&v_end)) =
-            (trimmed.vertices.get(v0_idx), trimmed.vertices.get(v1_idx))
-        else {
-            continue;
-        };
-        if v_start.distance(v_end) <= match_tol {
-            continue;
-        }
+    }
+}
 
-        if !matches!(
-            edge.curve,
-            Curve3D::BsplineCurve(_) | Curve3D::NurbsCurve(_)
-        ) {
-            continue;
-        }
+fn trim_single_bounded_edge(
+    edge: &mut CompressedEdge<Curve3D>,
+    vertices: &[Point3],
+    match_tol: f64,
+    max_snap_tol: f64,
+    early_accept_d2: f64,
+) {
+    let (v0_idx, v1_idx) = edge.vertices;
+    if v0_idx == v1_idx {
+        return;
+    }
+    let (Some(&v_start), Some(&v_end)) = (vertices.get(v0_idx), vertices.get(v1_idx)) else {
+        return;
+    };
+    if v_start.distance(v_end) <= match_tol {
+        return;
+    }
 
-        let front = edge.curve.front();
-        let back = edge.curve.back();
-        let front_dist = front.distance(v_start);
-        let back_dist = back.distance(v_end);
-        if front_dist <= match_tol && back_dist <= match_tol {
-            continue;
-        }
+    if !matches!(
+        edge.curve,
+        Curve3D::BsplineCurve(_) | Curve3D::NurbsCurve(_)
+    ) {
+        return;
+    }
 
-        let (t0, t1) = edge.curve.range_tuple();
-        let span = t1 - t0;
-        if !span.is_finite() || span <= 1e-12 {
-            continue;
-        }
-        let end_eps = span * 1e-9;
+    let front = edge.curve.front();
+    let back = edge.curve.back();
+    let front_dist = front.distance(v_start);
+    let back_dist = back.distance(v_end);
+    if front_dist <= match_tol && back_dist <= match_tol {
+        return;
+    }
 
-        // Closed B-spline / NURBS curves (`front == back`):
-        // `monstertruck-io` already applied `same_sense` via `curve.invert()`, so
-        // forward traversal `v_start -> v_end` ALWAYS moves in increasing `t`
-        // (wrapping modulo `t1 - t0` across the seam if needed). Pinning vertices on
-        // the closed seam prevents `find_closest_curve_param` from snapping `v_end` to
-        // `t0` and taking the complementary 270° arc.
-        if front.distance(back) <= match_tol {
-            let (t_start, d_start) = if front_dist <= match_tol {
-                (t0, front_dist)
-            } else {
-                let Some(found) = find_closest_curve_param(&edge.curve, v_start, early_accept_d2)
-                else {
-                    continue;
-                };
-                found
+    let (t0, t1) = edge.curve.range_tuple();
+    let span = t1 - t0;
+    if !span.is_finite() || span <= 1e-12 {
+        return;
+    }
+    let end_eps = span * 1e-9;
+
+    // Closed B-spline / NURBS curves (`front == back`):
+    // `monstertruck-io` already applied `same_sense` via `curve.invert()`, so
+    // forward traversal `v_start -> v_end` ALWAYS moves in increasing `t`
+    // (wrapping modulo `t1 - t0` across the seam if needed). Pinning vertices on
+    // the closed seam prevents `find_closest_curve_param` from snapping `v_end` to
+    // `t0` and taking the complementary 270° arc.
+    if front.distance(back) <= match_tol {
+        let (t_start, d_start) = if front_dist <= match_tol {
+            (t0, front_dist)
+        } else {
+            let Some(found) = find_closest_curve_param(&edge.curve, v_start, early_accept_d2)
+            else {
+                return;
             };
-            let (t_end, d_end) = if back_dist <= match_tol {
-                (t1, back_dist)
-            } else {
-                let Some(found) = find_closest_curve_param(&edge.curve, v_end, early_accept_d2)
-                else {
-                    continue;
-                };
-                found
-            };
-
-            if d_start > max_snap_tol || d_end > max_snap_tol {
-                continue;
-            }
-
-            if t_start < t_end - span * 1e-7 {
-                if t_start > t0 + end_eps {
-                    edge.curve = edge.curve.cut(t_start);
-                }
-                if t_end < t1 - end_eps {
-                    let _ = edge.curve.cut(t_end);
-                }
-            } else if t_start > t_end + span * 1e-7 {
-                if t_start >= t1 - end_eps {
-                    if t_end < t1 - end_eps {
-                        let _ = edge.curve.cut(t_end);
-                    }
-                } else if t_end <= t0 + end_eps {
-                    if t_start > t0 + end_eps {
-                        edge.curve = edge.curve.cut(t_start);
-                    }
-                } else {
-                    // Arc wraps across the closed seam `t1 -> t0`: split into
-                    // `tail = [t_start .. t1]` and `head = [t0 .. t_end]`, translate
-                    // `head`'s knots by `+(t1 - t0)`, and concatenate `tail + head`.
-                    let mut head = edge.curve.clone();
-                    let _ = head.cut(t_end);
-                    let mut tail_src = edge.curve.clone();
-                    let tail = tail_src.cut(t_start);
-                    let shift = tail.range_tuple().1 - head.range_tuple().0;
-                    match (tail, head) {
-                        (Curve3D::BsplineCurve(t_bsp), Curve3D::BsplineCurve(mut h_bsp)) => {
-                            h_bsp.knot_translate(shift);
-                            if let Ok(combined) = t_bsp.try_concat(&h_bsp) {
-                                edge.curve = Curve3D::BsplineCurve(combined);
-                            }
-                        }
-                        (Curve3D::NurbsCurve(t_nurbs), Curve3D::NurbsCurve(mut h_nurbs)) => {
-                            h_nurbs.knot_translate(shift);
-                            if let Ok(combined) = t_nurbs.try_concat(&h_nurbs) {
-                                edge.curve = Curve3D::NurbsCurve(combined);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            continue;
-        }
-
-        let Some((t_start, d_start)) =
-            find_closest_curve_param(&edge.curve, v_start, early_accept_d2)
-        else {
-            continue;
+            found
         };
-        let Some((t_end, d_end)) = find_closest_curve_param(&edge.curve, v_end, early_accept_d2)
-        else {
-            continue;
+        let (t_end, d_end) = if back_dist <= match_tol {
+            (t1, back_dist)
+        } else {
+            let Some(found) = find_closest_curve_param(&edge.curve, v_end, early_accept_d2) else {
+                return;
+            };
+            found
         };
 
         if d_start > max_snap_tol || d_end > max_snap_tol {
-            continue;
+            return;
         }
 
-        if (t_end - t_start).abs() <= span * 1e-7 {
-            continue;
+        if t_start < t_end - span * 1e-7 {
+            if t_start > t0 + end_eps {
+                edge.curve = edge.curve.cut(t_start);
+            }
+            if t_end < t1 - end_eps {
+                let _ = edge.curve.cut(t_end);
+            }
+        } else if t_start > t_end + span * 1e-7 {
+            if t_start >= t1 - end_eps {
+                if t_end < t1 - end_eps {
+                    let _ = edge.curve.cut(t_end);
+                }
+            } else if t_end <= t0 + end_eps {
+                if t_start > t0 + end_eps {
+                    edge.curve = edge.curve.cut(t_start);
+                }
+            } else {
+                // Arc wraps across the closed seam `t1 -> t0`: split into
+                // `tail = [t_start .. t1]` and `head = [t0 .. t_end]`, translate
+                // `head`'s knots by `+(t1 - t0)`, and concatenate `tail + head`.
+                let mut head = edge.curve.clone();
+                let _ = head.cut(t_end);
+                let mut tail_src = edge.curve.clone();
+                let tail = tail_src.cut(t_start);
+                let shift = tail.range_tuple().1 - head.range_tuple().0;
+                match (tail, head) {
+                    (Curve3D::BsplineCurve(t_bsp), Curve3D::BsplineCurve(mut h_bsp)) => {
+                        h_bsp.knot_translate(shift);
+                        if let Ok(combined) = t_bsp.try_concat(&h_bsp) {
+                            edge.curve = Curve3D::BsplineCurve(combined);
+                        }
+                    }
+                    (Curve3D::NurbsCurve(t_nurbs), Curve3D::NurbsCurve(mut h_nurbs)) => {
+                        h_nurbs.knot_translate(shift);
+                        if let Ok(combined) = t_nurbs.try_concat(&h_nurbs) {
+                            edge.curve = Curve3D::NurbsCurve(combined);
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
+        return;
+    }
 
-        let (lo, hi, reversed) = if t_start <= t_end {
-            (t_start, t_end, false)
-        } else {
-            (t_end, t_start, true)
-        };
+    let Some((t_start, d_start)) = find_closest_curve_param(&edge.curve, v_start, early_accept_d2)
+    else {
+        return;
+    };
+    let Some((t_end, d_end)) = find_closest_curve_param(&edge.curve, v_end, early_accept_d2) else {
+        return;
+    };
 
-        if lo > t0 + end_eps {
-            edge.curve = edge.curve.cut(lo);
-        }
-        if hi < t1 - end_eps {
-            let _ = edge.curve.cut(hi);
-        }
-        if reversed {
-            edge.curve.invert();
-        }
+    if d_start > max_snap_tol || d_end > max_snap_tol {
+        return;
+    }
+
+    if (t_end - t_start).abs() <= span * 1e-7 {
+        return;
+    }
+
+    let (lo, hi, reversed) = if t_start <= t_end {
+        (t_start, t_end, false)
+    } else {
+        (t_end, t_start, true)
+    };
+
+    if lo > t0 + end_eps {
+        edge.curve = edge.curve.cut(lo);
+    }
+    if hi < t1 - end_eps {
+        let _ = edge.curve.cut(hi);
+    }
+    if reversed {
+        edge.curve.invert();
     }
 }
 

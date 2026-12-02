@@ -33,6 +33,8 @@ mod tests;
 mod unwrap_chart;
 mod unwrap_types;
 
+use std::collections::HashMap;
+
 use monstertruck_io::step::load::step_geometry::{
     Curve3D, ParameterBoundary2D, ParameterDivision2D, ParametricSurface, ParametricSurface3D,
     Point3, SearchNearestParameter, SearchParameter, Surface, SurfaceParameter,
@@ -42,13 +44,14 @@ use monstertruck_meshing::prelude::{
 };
 use monstertruck_topology::compress::{
     CompressedEdge, CompressedEdgeIndex, CompressedEdgeUse, CompressedFace, CompressedShell,
-    CompressedTrimmedShell,
+    CompressedTrimmedFace, CompressedTrimmedShell,
 };
+use rayon::prelude::*;
 
 pub(crate) use self::edge_trim::trim_bounded_step_edges;
 use self::periodic_surface::{PeriodicStepCurve, PeriodicStepSurface};
 pub(crate) use self::placement::sanitize_step_axis2_placements;
-use self::unwrap_chart::try_tessellate_unwrapped_periodic_face;
+use self::unwrap_chart::{PeriodicAxisHint, try_tessellate_unwrapped_periodic_face};
 
 /// Tessellates `trimmed` cleanly, routing both natively periodic surfaces
 /// (`CylindricalSurface`, `ConicalSurface`, `Sphere`, `ToroidalSurface`,
@@ -151,17 +154,16 @@ where
         // Safety fallback: if a degenerate periodic face failed 3D wire projection,
         // retry it through the standard trimmed tessellator so no face is ever dropped.
         if !failed_indices.is_empty() {
-            let failed_faces = failed_indices
+            let failed_faces: Vec<CompressedTrimmedFace<Surface, T>> = failed_indices
                 .iter()
                 .map(|&idx| trimmed.faces[idx].clone())
                 .collect();
-            let fallback_shell = CompressedTrimmedShell {
-                vertices: trimmed.vertices.clone(),
-                edges: trimmed.edges.clone(),
-                faces: failed_faces,
-            };
+            let (fallback_shell, local_to_orig_edge) =
+                compact_trimmed_shell_for_faces(&trimmed.vertices, &trimmed.edges, failed_faces);
             let meshed_fallback = fallback_shell.robust_triangulation(tol_file_units);
-            for (face_idx, meshed_face) in failed_indices.into_iter().zip(meshed_fallback.faces) {
+            for (face_idx, mut meshed_face) in failed_indices.into_iter().zip(meshed_fallback.faces)
+            {
+                restore_face_edge_indices(&mut meshed_face.boundaries, &local_to_orig_edge);
                 ordered_faces[face_idx] = Some(meshed_face);
             }
         }
@@ -217,21 +219,29 @@ where
         + ParameterDivision2D
         + SearchParameter<SurfaceParameter, Point = Point3>
         + SearchNearestParameter<SurfaceParameter, Point = Point3>
+        + PeriodicAxisHint
         + Clone
         + Send
         + Sync,
     PeriodicStepCurve: ParameterBoundary2D<S>,
 {
+    let unwrapped_results: Vec<Option<PolygonMesh>> = bucket
+        .par_iter()
+        .map(|(_, face)| {
+            try_tessellate_unwrapped_periodic_face(
+                &face.surface,
+                &face.boundaries,
+                shared_edges,
+                tol_file_units,
+            )
+        })
+        .collect();
+
     let mut remaining_indices = Vec::new();
     let mut remaining_faces = Vec::new();
 
-    for (face_idx, face) in bucket {
-        if let Some(poly) = try_tessellate_unwrapped_periodic_face(
-            &face.surface,
-            &face.boundaries,
-            shared_edges,
-            tol_file_units,
-        ) {
+    for ((face_idx, face), unwrapped) in bucket.into_iter().zip(unwrapped_results) {
+        if let Some(poly) = unwrapped {
             ordered_faces[face_idx] = Some(CompressedFace {
                 boundaries: face.boundaries,
                 orientation: face.orientation,
@@ -245,17 +255,13 @@ where
 
     let mut failed_indices = Vec::new();
     if !remaining_faces.is_empty() {
-        let periodic_shell = CompressedShell {
-            vertices: vertices.to_vec(),
-            edges: shared_edges.to_vec(),
-            faces: remaining_faces,
-            vertex_stable_ids: None,
-            edge_stable_ids: None,
-            face_stable_ids: None,
-        };
+        let (periodic_shell, local_to_orig_edge) =
+            compact_shell_for_faces(vertices, shared_edges, remaining_faces);
         let meshed_periodic = periodic_shell.robust_triangulation(tol_file_units);
 
-        for (face_idx, meshed_face) in remaining_indices.into_iter().zip(meshed_periodic.faces) {
+        for (face_idx, mut meshed_face) in remaining_indices.into_iter().zip(meshed_periodic.faces)
+        {
+            restore_face_edge_indices(&mut meshed_face.boundaries, &local_to_orig_edge);
             let non_empty = meshed_face.surface.filter(|m| !m.faces().is_empty());
             if non_empty.is_none() {
                 failed_indices.push(face_idx);
@@ -269,6 +275,125 @@ where
     }
 
     failed_indices
+}
+
+struct SubShellCompactor<'a, C> {
+    src_vertices: &'a [Point3],
+    src_edges: &'a [CompressedEdge<C>],
+    vertex_remap: HashMap<usize, usize>,
+    edge_remap: HashMap<usize, usize>,
+    compact_vertices: Vec<Point3>,
+    compact_edges: Vec<CompressedEdge<C>>,
+    local_to_orig_edge: Vec<usize>,
+}
+
+impl<'a, C: Clone> SubShellCompactor<'a, C> {
+    fn new(src_vertices: &'a [Point3], src_edges: &'a [CompressedEdge<C>]) -> Self {
+        Self {
+            src_vertices,
+            src_edges,
+            vertex_remap: HashMap::new(),
+            edge_remap: HashMap::new(),
+            compact_vertices: Vec::new(),
+            compact_edges: Vec::new(),
+            local_to_orig_edge: Vec::new(),
+        }
+    }
+
+    fn map_vertex(&mut self, orig_v: usize) -> Option<usize> {
+        if let Some(&local_v) = self.vertex_remap.get(&orig_v) {
+            return Some(local_v);
+        }
+        let pt = *self.src_vertices.get(orig_v)?;
+        let local_v = self.compact_vertices.len();
+        self.compact_vertices.push(pt);
+        self.vertex_remap.insert(orig_v, local_v);
+        Some(local_v)
+    }
+
+    fn map_edge(&mut self, orig_e: usize) -> Option<usize> {
+        if let Some(&local_e) = self.edge_remap.get(&orig_e) {
+            return Some(local_e);
+        }
+        let src_edge = self.src_edges.get(orig_e)?;
+        let v0 = self.map_vertex(src_edge.vertices.0)?;
+        let v1 = self.map_vertex(src_edge.vertices.1)?;
+        let local_e = self.compact_edges.len();
+        self.compact_edges.push(CompressedEdge {
+            vertices: (v0, v1),
+            curve: src_edge.curve.clone(),
+        });
+        self.local_to_orig_edge.push(orig_e);
+        self.edge_remap.insert(orig_e, local_e);
+        Some(local_e)
+    }
+}
+
+/// Builds a compacted [`CompressedShell`] containing only the vertices and edges
+/// actually referenced by `faces`, returning `(shell, local_to_orig_edge)` so the
+/// caller can restore each meshed face's original boundary edge indices.
+fn compact_shell_for_faces<C: Clone, S>(
+    vertices: &[Point3],
+    edges: &[CompressedEdge<C>],
+    mut faces: Vec<CompressedFace<S>>,
+) -> (CompressedShell<Point3, C, S>, Vec<usize>) {
+    let mut compactor = SubShellCompactor::new(vertices, edges);
+    for face in &mut faces {
+        for wire in &mut face.boundaries {
+            for edge_use in wire {
+                if let Some(local_e) = compactor.map_edge(edge_use.index) {
+                    edge_use.index = local_e;
+                }
+            }
+        }
+    }
+    let shell = CompressedShell {
+        vertices: compactor.compact_vertices,
+        edges: compactor.compact_edges,
+        faces,
+        vertex_stable_ids: None,
+        edge_stable_ids: None,
+        face_stable_ids: None,
+    };
+    (shell, compactor.local_to_orig_edge)
+}
+
+/// Builds a compacted [`CompressedTrimmedShell`] containing only the vertices and edges
+/// actually referenced by `faces`, returning `(shell, local_to_orig_edge)`.
+fn compact_trimmed_shell_for_faces<C: Clone, S, T>(
+    vertices: &[Point3],
+    edges: &[CompressedEdge<C>],
+    mut faces: Vec<CompressedTrimmedFace<S, T>>,
+) -> (CompressedTrimmedShell<Point3, C, S, T>, Vec<usize>) {
+    let mut compactor = SubShellCompactor::new(vertices, edges);
+    for face in &mut faces {
+        for wire in &mut face.boundaries {
+            for edge_use in wire {
+                if let Some(local_e) = compactor.map_edge(edge_use.index) {
+                    edge_use.index = local_e;
+                }
+            }
+        }
+    }
+    let shell = CompressedTrimmedShell {
+        vertices: compactor.compact_vertices,
+        edges: compactor.compact_edges,
+        faces,
+    };
+    (shell, compactor.local_to_orig_edge)
+}
+
+fn restore_face_edge_indices(
+    boundaries: &mut [Vec<CompressedEdgeIndex>],
+    local_to_orig_edge: &[usize],
+) {
+    for wire in boundaries {
+        for edge_use in wire {
+            if let Some(&orig_e) = local_to_orig_edge.get(edge_use.index) {
+                edge_use.index = orig_e;
+            }
+        }
+    }
 }
 
 fn strip_trim_curves<T>(boundaries: &[Vec<CompressedEdgeUse<T>>]) -> Vec<Vec<CompressedEdgeIndex>> {

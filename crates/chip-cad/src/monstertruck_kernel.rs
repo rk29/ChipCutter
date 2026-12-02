@@ -1,12 +1,15 @@
+use std::time::Instant;
+
 use chip_math::{ANALYTIC_CLASSIFY_TOL_MM, Aabb3, COINCIDENCE_TOL_MM, DVec3};
 use monstertruck_io::step::load::{
-    Table,
+    ShellHolder, Table,
     step_geometry::{
         BoundedCurve, Conic3D, Curve3D, ElementarySurface, ParametricCurve, ParametricSurface,
         ParametricSurface3D, Point3, SquareMatrix, Surface, Transform, Vector3,
     },
 };
 use monstertruck_meshing::prelude::*;
+use rayon::prelude::*;
 
 use crate::{
     kernel::{CadError, CadKernel},
@@ -19,6 +22,20 @@ use crate::{
         sanitize_step_axis2_placements, tessellate_step_shell, trim_bounded_step_edges,
     },
 };
+
+/// Local-indexed extraction output for a single STEP shell prior to deterministic global merging.
+struct ExtractedShell {
+    body_idx: usize,
+    step_shell_id: u64,
+    edges: Vec<BRepEdge>,
+    faces: Vec<BRepFace>,
+    loops: Vec<BRepLoop>,
+    render_vertices: Vec<RenderVertex>,
+    render_indices: Vec<u32>,
+    pick_triangles: Vec<FaceTriangle>,
+    edge_polylines: Vec<EdgePolyline>,
+    body_aabb: Aabb3,
+}
 
 /// Pure-Rust ISO 10303-21 STEP kernel powered by `monstertruck`.
 #[derive(Debug, Default, Clone, Copy)]
@@ -35,14 +52,20 @@ impl CadKernel for MonstertruckKernel {
             return Err(CadError::EmptyInput);
         }
 
+        let t_total = Instant::now();
         let detected_unit = detect_step_length_unit(step_bytes);
         let unit_scale = detected_unit.scale_to_mm();
         let tol_mm = chord_tol_mm.max(1e-3);
         let tol_file_units = (tol_mm / unit_scale).max(1e-5);
 
+        let t_parse = Instant::now();
         let mut table =
             Table::from_step_bytes(step_bytes).map_err(|e| CadError::StepParse(e.to_string()))?;
+        let parse_ms = t_parse.elapsed().as_secs_f64() * 1000.0;
+
+        let t_sanitize = Instant::now();
         sanitize_step_axis2_placements(&mut table);
+        let sanitize_ms = t_sanitize.elapsed().as_secs_f64() * 1000.0;
 
         if table.shell.is_empty() {
             return Err(CadError::NoGeometry);
@@ -51,302 +74,53 @@ impl CadKernel for MonstertruckKernel {
         // Sort STEP shell entity IDs so BodyId / FaceId / LoopId / EdgeId assignment is 100% deterministic.
         let mut sorted_shells: Vec<_> = table.shell.iter().collect();
         sorted_shells.sort_by_key(|(entity_id, _)| **entity_id);
+        let step_shell_count = sorted_shells.len();
+        let step_face_count = table.face_surface.len();
+        let step_edge_count = table.edge_curve.len();
 
-        let mut bodies = Vec::with_capacity(sorted_shells.len());
-        let mut faces = Vec::new();
-        let mut loops = Vec::new();
-        let mut edges = Vec::new();
-        let mut render_mesh = RenderMesh::default();
-        let mut doc_aabb = Aabb3::EMPTY;
-
-        for (body_idx, (&step_shell_id, step_shell)) in sorted_shells.into_iter().enumerate() {
-            let body_id = BodyId(body_idx as u32);
-            let mut trimmed = table.to_compressed_trimmed_shell(step_shell).map_err(|e| {
-                CadError::TopologyConversion {
-                    shell_id: step_shell_id,
-                    detail: e.to_string(),
-                }
-            })?;
-
-            trim_bounded_step_edges(&mut trimmed, unit_scale);
-            let meshed = tessellate_step_shell(&trimmed, tol_file_units);
-
-            let base_edge_offset = edges.len();
-            let base_face_offset = faces.len();
-
-            edges.reserve(trimmed.edges.len());
-            render_mesh.edge_polylines.reserve(trimmed.edges.len());
-            let mut body_edge_ids = Vec::with_capacity(trimmed.edges.len());
-            for (local_e_idx, comp_edge) in trimmed.edges.iter().enumerate() {
-                let edge_id = EdgeId((base_edge_offset + local_e_idx) as u32);
-                body_edge_ids.push(edge_id);
-
-                let poly_pts: Vec<DVec3> = meshed
-                    .edges
-                    .get(local_e_idx)
-                    .map(|me| {
-                        me.curve
-                            .iter()
-                            .map(|pt| pt_to_dvec3(*pt) * unit_scale)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-
-                let curve_kind = classify_curve_3d(&comp_edge.curve, unit_scale);
-                let length_mm = polyline_length(&poly_pts);
-                let edge_aabb = Aabb3::from_points(poly_pts.iter().copied());
-                let sig = build_edge_signature(&curve_kind, &poly_pts, length_mm, edge_aabb);
-
-                if !poly_pts.is_empty() {
-                    render_mesh.edge_polylines.push(EdgePolyline {
-                        edge_id,
-                        points_mm: poly_pts,
-                    });
-                }
-
-                edges.push(BRepEdge {
-                    id: edge_id,
-                    body_id,
-                    curve: curve_kind,
-                    length_mm,
-                    aabb_mm: edge_aabb,
-                    adjacent_faces: Vec::new(),
-                    loops: Vec::new(),
-                    signature: sig,
-                });
-            }
-
-            let mut shell_est_verts = 0usize;
-            let mut shell_est_tris = 0usize;
-            for mf in &meshed.faces {
-                if let Some(poly) = mf.surface.as_ref() {
-                    shell_est_verts += poly.positions().len();
-                    shell_est_tris += poly.faces().triangle_iter().len();
-                }
-            }
-            faces.reserve(trimmed.faces.len());
-            render_mesh.vertices.reserve(shell_est_verts);
-            render_mesh.indices.reserve(shell_est_tris * 3);
-            render_mesh.pick_triangles.reserve(shell_est_tris);
-
-            let mut meshed_faces = meshed.faces.into_iter();
-            let mut face_vert_map: std::collections::HashMap<(usize, usize), u32> =
-                std::collections::HashMap::new();
-            let mut body_face_ids = Vec::with_capacity(trimmed.faces.len());
-            let mut body_aabb = Aabb3::EMPTY;
-
-            for (local_f_idx, comp_face) in trimmed.faces.iter().enumerate() {
-                let face_id = FaceId((base_face_offset + local_f_idx) as u32);
-                body_face_ids.push(face_id);
-                let meshed_surface = meshed_faces.next().and_then(|f| f.surface);
-
-                // Extract tessellated polygon mesh for this specific face without cloning.
-                let mut face_aabb = Aabb3::EMPTY;
-                let mut face_area_mm2 = 0.0_f64;
-                let mut weighted_centroid = DVec3::ZERO;
-                let mut exact_samples: Vec<(DVec3, DVec3)> = Vec::new();
-
-                if let Some(mut poly) = meshed_surface {
-                    if !comp_face.orientation {
-                        poly.invert();
-                    }
-                    let positions = poly.positions();
-                    let normals = poly.normals();
-                    face_vert_map.clear();
-                    face_vert_map.reserve(positions.len());
-
-                    for tri in poly.faces().triangle_iter() {
-                        let p0 = pt_to_dvec3(positions[tri[0].pos]) * unit_scale;
-                        let p1 = pt_to_dvec3(positions[tri[1].pos]) * unit_scale;
-                        let p2 = pt_to_dvec3(positions[tri[2].pos]) * unit_scale;
-
-                        face_aabb.extend_point(p0);
-                        face_aabb.extend_point(p1);
-                        face_aabb.extend_point(p2);
-
-                        let cross = (p1 - p0).cross(p2 - p0);
-                        let tri_area = 0.5 * cross.length();
-                        face_area_mm2 += tri_area;
-                        weighted_centroid += (p0 + p1 + p2) * (tri_area / 3.0);
-
-                        let fallback_n = cross.try_normalize().unwrap_or(DVec3::Z);
-                        let resolve_n = |nor_opt: Option<usize>| -> (DVec3, Option<usize>) {
-                            if let Some(idx) = nor_opt
-                                && let Some(v) = normals.as_slice().get(idx).copied()
-                                && let Some(unit) = vec_to_dvec3(v).try_normalize()
-                            {
-                                (unit, Some(idx))
-                            } else {
-                                (fallback_n, None)
-                            }
-                        };
-                        let (n0, n0_idx) = resolve_n(tri[0].nor);
-                        let (n1, n1_idx) = resolve_n(tri[1].nor);
-                        let (n2, n2_idx) = resolve_n(tri[2].nor);
-
-                        if exact_samples.len() < 48 {
-                            exact_samples.push((p0, n0));
-                            exact_samples.push((p1, n1));
-                            exact_samples.push((p2, n2));
-                        }
-
-                        let mut push_vert =
-                            |pos_idx: usize, nor_idx: Option<usize>, p: DVec3, n: DVec3| -> u32 {
-                                if let Some(ni) = nor_idx {
-                                    *face_vert_map.entry((pos_idx, ni)).or_insert_with(|| {
-                                        let idx = render_mesh.vertices.len() as u32;
-                                        render_mesh.vertices.push(RenderVertex {
-                                            position_mm: [p.x as f32, p.y as f32, p.z as f32],
-                                            normal: [n.x as f32, n.y as f32, n.z as f32],
-                                            face_id: face_id.0,
-                                        });
-                                        idx
-                                    })
-                                } else {
-                                    let idx = render_mesh.vertices.len() as u32;
-                                    render_mesh.vertices.push(RenderVertex {
-                                        position_mm: [p.x as f32, p.y as f32, p.z as f32],
-                                        normal: [n.x as f32, n.y as f32, n.z as f32],
-                                        face_id: face_id.0,
-                                    });
-                                    idx
-                                }
-                            };
-                        let i0 = push_vert(tri[0].pos, n0_idx, p0, n0);
-                        let i1 = push_vert(tri[1].pos, n1_idx, p1, n1);
-                        let i2 = push_vert(tri[2].pos, n2_idx, p2, n2);
-                        render_mesh.indices.extend_from_slice(&[i0, i1, i2]);
-
-                        render_mesh.pick_triangles.push(FaceTriangle {
-                            face_id,
-                            v0_mm: p0,
-                            v1_mm: p1,
-                            v2_mm: p2,
-                        });
-                    }
-                }
-
-                let centroid_mm = if face_area_mm2 > 1e-12 {
-                    weighted_centroid / face_area_mm2
-                } else {
-                    face_aabb.center()
-                };
-
-                let surface_kind = classify_surface(
-                    &comp_face.surface,
-                    comp_face.orientation,
+        let t_shells = Instant::now();
+        let extracted_shells = sorted_shells
+            .par_iter()
+            .enumerate()
+            .map(|(body_idx, &(&step_shell_id, step_shell))| {
+                extract_single_shell(
+                    body_idx,
+                    step_shell_id,
+                    step_shell,
+                    &table,
                     unit_scale,
-                    centroid_mm,
-                    &exact_samples,
-                );
+                    tol_file_units,
+                )
+            })
+            .collect::<Result<Vec<ExtractedShell>, CadError>>()?;
+        let shells_ms = t_shells.elapsed().as_secs_f64() * 1000.0;
 
-                // Extract outer & inner boundary loops; identify outer loop by largest bounding box diagonal.
-                let mut wire_loop_ids = Vec::with_capacity(comp_face.boundaries.len());
-                let mut max_diag = -1.0_f64;
-                let mut outer_idx = 0_usize;
-
-                let mut pending_loops = Vec::with_capacity(comp_face.boundaries.len());
-                for (w_idx, wire) in comp_face.boundaries.iter().enumerate() {
-                    let mut loop_aabb = Aabb3::EMPTY;
-                    let mut loop_len = 0.0_f64;
-                    let mut uses = Vec::with_capacity(wire.len());
-
-                    for edge_use in wire {
-                        let global_edge_idx = base_edge_offset + edge_use.index;
-                        let edge_id = EdgeId(global_edge_idx as u32);
-                        uses.push(OrientedEdgeUse {
-                            edge_id,
-                            forward: edge_use.orientation,
-                        });
-                        if let Some(edge_rec) = edges.get(global_edge_idx) {
-                            loop_aabb = loop_aabb.union(&edge_rec.aabb_mm);
-                            loop_len += edge_rec.length_mm;
-                        }
-                    }
-                    let diag = loop_aabb.diagonal();
-                    if diag > max_diag {
-                        max_diag = diag;
-                        outer_idx = w_idx;
-                    }
-                    pending_loops.push((uses, loop_aabb, loop_len));
-                }
-
-                let normal_hint = match surface_kind {
-                    SurfaceKind::Plane { normal, .. } => normal,
-                    SurfaceKind::Cylinder { axis_dir, .. } => axis_dir,
-                    SurfaceKind::Cone { axis_dir, .. } => axis_dir,
-                    SurfaceKind::Torus { axis_dir, .. } => axis_dir,
-                    SurfaceKind::OtherNurbs => DVec3::Z,
-                };
-
-                for (w_idx, (uses, loop_aabb, loop_len)) in pending_loops.into_iter().enumerate() {
-                    let loop_id = LoopId(loops.len() as u32);
-                    let is_outer = w_idx == outer_idx;
-                    for u in &uses {
-                        if let Some(edge_rec) = edges.get_mut(u.edge_id.0 as usize) {
-                            if !edge_rec.adjacent_faces.contains(&face_id) {
-                                edge_rec.adjacent_faces.push(face_id);
-                            }
-                            if !edge_rec.loops.contains(&loop_id) {
-                                edge_rec.loops.push(loop_id);
-                            }
-                        }
-                    }
-                    loops.push(BRepLoop {
-                        id: loop_id,
-                        face_id,
-                        is_outer,
-                        edges: uses,
-                        signature: GeometricSignature {
-                            kind: EntitySignatureKind::EdgeLoop,
-                            normal_or_axis: normal_hint,
-                            centroid_mm: loop_aabb.center(),
-                            characteristic_measure: loop_len,
-                            aabb_mm: loop_aabb,
-                        },
-                    });
-                    wire_loop_ids.push((loop_id, is_outer));
-                }
-
-                let outer_loop = wire_loop_ids
-                    .iter()
-                    .find(|(_, is_out)| *is_out)
-                    .map(|(id, _)| *id);
-                let inner_loops = wire_loop_ids
-                    .into_iter()
-                    .filter(|(_, is_out)| !*is_out)
-                    .map(|(id, _)| id)
-                    .collect();
-
-                body_aabb = body_aabb.union(&face_aabb);
-                let face_sig =
-                    build_face_signature(&surface_kind, centroid_mm, face_area_mm2, face_aabb);
-
-                faces.push(BRepFace {
-                    id: face_id,
-                    body_id,
-                    surface: surface_kind,
-                    area_mm2: face_area_mm2,
-                    aabb_mm: face_aabb,
-                    outer_loop,
-                    inner_loops,
-                    signature: face_sig,
-                });
-            }
-
-            doc_aabb = doc_aabb.union(&body_aabb);
-            bodies.push(SolidBody {
-                id: body_id,
-                name: format!("Solid Body {} (#{step_shell_id})", body_idx + 1),
-                faces: body_face_ids,
-                edges: body_edge_ids,
-                aabb_mm: body_aabb,
-            });
-        }
+        let t_merge = Instant::now();
+        let (bodies, faces, loops, edges, render_mesh, doc_aabb) =
+            merge_extracted_shells(extracted_shells);
+        let merge_ms = t_merge.elapsed().as_secs_f64() * 1000.0;
 
         if render_mesh.indices.is_empty() {
             return Err(CadError::EmptyTessellation);
         }
+
+        let total_ms = t_total.elapsed().as_secs_f64() * 1000.0;
+        tracing::debug!(
+            source = source_name,
+            parse_ms = format_args!("{parse_ms:.2}"),
+            sanitize_ms = format_args!("{sanitize_ms:.2}"),
+            shells_ms = format_args!("{shells_ms:.2}"),
+            merge_ms = format_args!("{merge_ms:.2}"),
+            total_ms = format_args!("{total_ms:.2}"),
+            step_shells = step_shell_count,
+            step_faces = step_face_count,
+            step_edges = step_edge_count,
+            bodies = bodies.len(),
+            faces = faces.len(),
+            edges = edges.len(),
+            triangles = render_mesh.pick_triangles.len(),
+            "loaded STEP document"
+        );
 
         Ok(CadDocument {
             source_name: source_name.to_string(),
@@ -360,6 +134,455 @@ impl CadKernel for MonstertruckKernel {
             render_mesh,
         })
     }
+}
+
+/// Converts, trims, tessellates, and extracts B-Rep topology & viewport meshes for a
+/// single STEP shell using local 0-based indices (`FaceId`, `LoopId`, `EdgeId`, render
+/// vertex indices) so multiple shells can execute in parallel with zero contention.
+fn extract_single_shell(
+    body_idx: usize,
+    step_shell_id: u64,
+    step_shell: &ShellHolder,
+    table: &Table,
+    unit_scale: f64,
+    tol_file_units: f64,
+) -> Result<ExtractedShell, CadError> {
+    let body_id = BodyId(body_idx as u32);
+    let mut trimmed = table.to_compressed_trimmed_shell(step_shell).map_err(|e| {
+        CadError::TopologyConversion {
+            shell_id: step_shell_id,
+            detail: e.to_string(),
+        }
+    })?;
+
+    trim_bounded_step_edges(&mut trimmed, unit_scale);
+    let meshed = tessellate_step_shell(&trimmed, tol_file_units);
+
+    let mut edges = Vec::with_capacity(trimmed.edges.len());
+    let mut edge_polylines = Vec::with_capacity(trimmed.edges.len());
+    for (local_e_idx, comp_edge) in trimmed.edges.iter().enumerate() {
+        let edge_id = EdgeId(local_e_idx as u32);
+
+        let poly_pts: Vec<DVec3> = meshed
+            .edges
+            .get(local_e_idx)
+            .map(|me| {
+                me.curve
+                    .iter()
+                    .map(|pt| pt_to_dvec3(*pt) * unit_scale)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let curve_kind = classify_curve_3d(&comp_edge.curve, unit_scale);
+        let length_mm = polyline_length(&poly_pts);
+        let edge_aabb = Aabb3::from_points(poly_pts.iter().copied());
+        let sig = build_edge_signature(&curve_kind, &poly_pts, length_mm, edge_aabb);
+
+        if !poly_pts.is_empty() {
+            edge_polylines.push(EdgePolyline {
+                edge_id,
+                points_mm: poly_pts,
+            });
+        }
+
+        edges.push(BRepEdge {
+            id: edge_id,
+            body_id,
+            curve: curve_kind,
+            length_mm,
+            aabb_mm: edge_aabb,
+            adjacent_faces: Vec::new(),
+            loops: Vec::new(),
+            signature: sig,
+        });
+    }
+
+    let mut shell_est_verts = 0usize;
+    let mut shell_est_tris = 0usize;
+    for mf in &meshed.faces {
+        if let Some(poly) = mf.surface.as_ref() {
+            shell_est_verts += poly.positions().len();
+            shell_est_tris += poly.faces().triangle_iter().len();
+        }
+    }
+
+    let mut faces = Vec::with_capacity(trimmed.faces.len());
+    let mut loops = Vec::new();
+    let mut render_vertices = Vec::with_capacity(shell_est_verts);
+    let mut render_indices = Vec::with_capacity(shell_est_tris * 3);
+    let mut pick_triangles = Vec::with_capacity(shell_est_tris);
+
+    let mut meshed_faces = meshed.faces.into_iter();
+    let mut face_vert_map: std::collections::HashMap<(usize, usize), u32> =
+        std::collections::HashMap::new();
+    let mut body_aabb = Aabb3::EMPTY;
+
+    for (local_f_idx, comp_face) in trimmed.faces.iter().enumerate() {
+        let face_id = FaceId(local_f_idx as u32);
+        let meshed_surface = meshed_faces.next().and_then(|f| f.surface);
+
+        // Extract tessellated polygon mesh for this specific face without cloning.
+        let mut face_aabb = Aabb3::EMPTY;
+        let mut face_area_mm2 = 0.0_f64;
+        let mut weighted_centroid = DVec3::ZERO;
+        let mut exact_samples: Vec<(DVec3, DVec3)> = Vec::new();
+
+        if let Some(mut poly) = meshed_surface {
+            if !comp_face.orientation {
+                poly.invert();
+            }
+            let positions = poly.positions();
+            let normals = poly.normals();
+            face_vert_map.clear();
+            face_vert_map.reserve(positions.len());
+
+            for tri in poly.faces().triangle_iter() {
+                let p0 = pt_to_dvec3(positions[tri[0].pos]) * unit_scale;
+                let p1 = pt_to_dvec3(positions[tri[1].pos]) * unit_scale;
+                let p2 = pt_to_dvec3(positions[tri[2].pos]) * unit_scale;
+
+                face_aabb.extend_point(p0);
+                face_aabb.extend_point(p1);
+                face_aabb.extend_point(p2);
+
+                let cross = (p1 - p0).cross(p2 - p0);
+                let tri_area = 0.5 * cross.length();
+                face_area_mm2 += tri_area;
+                weighted_centroid += (p0 + p1 + p2) * (tri_area / 3.0);
+
+                let fallback_n = cross.try_normalize().unwrap_or(DVec3::Z);
+                let resolve_n = |nor_opt: Option<usize>| -> (DVec3, Option<usize>) {
+                    if let Some(idx) = nor_opt
+                        && let Some(v) = normals.as_slice().get(idx).copied()
+                        && let Some(unit) = vec_to_dvec3(v).try_normalize()
+                    {
+                        (unit, Some(idx))
+                    } else {
+                        (fallback_n, None)
+                    }
+                };
+                let (n0, n0_idx) = resolve_n(tri[0].nor);
+                let (n1, n1_idx) = resolve_n(tri[1].nor);
+                let (n2, n2_idx) = resolve_n(tri[2].nor);
+
+                if exact_samples.len() < 48 {
+                    exact_samples.push((p0, n0));
+                    exact_samples.push((p1, n1));
+                    exact_samples.push((p2, n2));
+                }
+
+                let mut push_vert =
+                    |pos_idx: usize, nor_idx: Option<usize>, p: DVec3, n: DVec3| -> u32 {
+                        if let Some(ni) = nor_idx {
+                            *face_vert_map.entry((pos_idx, ni)).or_insert_with(|| {
+                                let idx = render_vertices.len() as u32;
+                                render_vertices.push(RenderVertex {
+                                    position_mm: [p.x as f32, p.y as f32, p.z as f32],
+                                    normal: [n.x as f32, n.y as f32, n.z as f32],
+                                    face_id: face_id.0,
+                                });
+                                idx
+                            })
+                        } else {
+                            let idx = render_vertices.len() as u32;
+                            render_vertices.push(RenderVertex {
+                                position_mm: [p.x as f32, p.y as f32, p.z as f32],
+                                normal: [n.x as f32, n.y as f32, n.z as f32],
+                                face_id: face_id.0,
+                            });
+                            idx
+                        }
+                    };
+                let i0 = push_vert(tri[0].pos, n0_idx, p0, n0);
+                let i1 = push_vert(tri[1].pos, n1_idx, p1, n1);
+                let i2 = push_vert(tri[2].pos, n2_idx, p2, n2);
+                render_indices.extend_from_slice(&[i0, i1, i2]);
+
+                pick_triangles.push(FaceTriangle {
+                    face_id,
+                    v0_mm: p0,
+                    v1_mm: p1,
+                    v2_mm: p2,
+                });
+            }
+        }
+
+        let centroid_mm = if face_area_mm2 > 1e-12 {
+            weighted_centroid / face_area_mm2
+        } else {
+            face_aabb.center()
+        };
+
+        let surface_kind = classify_surface(
+            &comp_face.surface,
+            comp_face.orientation,
+            unit_scale,
+            centroid_mm,
+            &exact_samples,
+        );
+
+        // Extract outer & inner boundary loops; identify outer loop by largest bounding box diagonal.
+        let mut wire_loop_ids = Vec::with_capacity(comp_face.boundaries.len());
+        let mut max_diag = -1.0_f64;
+        let mut outer_idx = 0_usize;
+
+        let mut pending_loops = Vec::with_capacity(comp_face.boundaries.len());
+        for (w_idx, wire) in comp_face.boundaries.iter().enumerate() {
+            let mut loop_aabb = Aabb3::EMPTY;
+            let mut loop_len = 0.0_f64;
+            let mut uses = Vec::with_capacity(wire.len());
+
+            for edge_use in wire {
+                let local_edge_idx = edge_use.index;
+                let edge_id = EdgeId(local_edge_idx as u32);
+                uses.push(OrientedEdgeUse {
+                    edge_id,
+                    forward: edge_use.orientation,
+                });
+                if let Some(edge_rec) = edges.get(local_edge_idx) {
+                    loop_aabb = loop_aabb.union(&edge_rec.aabb_mm);
+                    loop_len += edge_rec.length_mm;
+                }
+            }
+            let diag = loop_aabb.diagonal();
+            if diag > max_diag {
+                max_diag = diag;
+                outer_idx = w_idx;
+            }
+            pending_loops.push((uses, loop_aabb, loop_len));
+        }
+
+        let normal_hint = match surface_kind {
+            SurfaceKind::Plane { normal, .. } => normal,
+            SurfaceKind::Cylinder { axis_dir, .. } => axis_dir,
+            SurfaceKind::Cone { axis_dir, .. } => axis_dir,
+            SurfaceKind::Torus { axis_dir, .. } => axis_dir,
+            SurfaceKind::OtherNurbs => DVec3::Z,
+        };
+
+        for (w_idx, (uses, loop_aabb, loop_len)) in pending_loops.into_iter().enumerate() {
+            let loop_id = LoopId(loops.len() as u32);
+            let is_outer = w_idx == outer_idx;
+            for u in &uses {
+                if let Some(edge_rec) = edges.get_mut(u.edge_id.0 as usize) {
+                    if !edge_rec.adjacent_faces.contains(&face_id) {
+                        edge_rec.adjacent_faces.push(face_id);
+                    }
+                    if !edge_rec.loops.contains(&loop_id) {
+                        edge_rec.loops.push(loop_id);
+                    }
+                }
+            }
+            loops.push(BRepLoop {
+                id: loop_id,
+                face_id,
+                is_outer,
+                edges: uses,
+                signature: GeometricSignature {
+                    kind: EntitySignatureKind::EdgeLoop,
+                    normal_or_axis: normal_hint,
+                    centroid_mm: loop_aabb.center(),
+                    characteristic_measure: loop_len,
+                    aabb_mm: loop_aabb,
+                },
+            });
+            wire_loop_ids.push((loop_id, is_outer));
+        }
+
+        let outer_loop = wire_loop_ids
+            .iter()
+            .find(|(_, is_out)| *is_out)
+            .map(|(id, _)| *id);
+        let inner_loops = wire_loop_ids
+            .into_iter()
+            .filter(|(_, is_out)| !*is_out)
+            .map(|(id, _)| id)
+            .collect();
+
+        body_aabb = body_aabb.union(&face_aabb);
+        let face_sig = build_face_signature(&surface_kind, centroid_mm, face_area_mm2, face_aabb);
+
+        faces.push(BRepFace {
+            id: face_id,
+            body_id,
+            surface: surface_kind,
+            area_mm2: face_area_mm2,
+            aabb_mm: face_aabb,
+            outer_loop,
+            inner_loops,
+            signature: face_sig,
+        });
+    }
+
+    Ok(ExtractedShell {
+        body_idx,
+        step_shell_id,
+        edges,
+        faces,
+        loops,
+        render_vertices,
+        render_indices,
+        pick_triangles,
+        edge_polylines,
+        body_aabb,
+    })
+}
+
+/// Sequentially merges locally-indexed [`ExtractedShell`]s into unified document arrays
+/// with exact pre-allocated capacities and deterministic global ID offsets.
+#[allow(clippy::type_complexity)]
+fn merge_extracted_shells(
+    mut extracted_shells: Vec<ExtractedShell>,
+) -> (
+    Vec<SolidBody>,
+    Vec<BRepFace>,
+    Vec<BRepLoop>,
+    Vec<BRepEdge>,
+    RenderMesh,
+    Aabb3,
+) {
+    if extracted_shells.len() == 1
+        && let Some(shell) = extracted_shells.pop()
+    {
+        let body_face_ids: Vec<FaceId> = (0..shell.faces.len()).map(|i| FaceId(i as u32)).collect();
+        let body_edge_ids: Vec<EdgeId> = (0..shell.edges.len()).map(|i| EdgeId(i as u32)).collect();
+        let doc_aabb = Aabb3::EMPTY.union(&shell.body_aabb);
+        let body = SolidBody {
+            id: BodyId(shell.body_idx as u32),
+            name: format!(
+                "Solid Body {} (#{})",
+                shell.body_idx + 1,
+                shell.step_shell_id
+            ),
+            faces: body_face_ids,
+            edges: body_edge_ids,
+            aabb_mm: shell.body_aabb,
+        };
+        let render_mesh = RenderMesh {
+            vertices: shell.render_vertices,
+            indices: shell.render_indices,
+            pick_triangles: shell.pick_triangles,
+            edge_polylines: shell.edge_polylines,
+        };
+        return (
+            vec![body],
+            shell.faces,
+            shell.loops,
+            shell.edges,
+            render_mesh,
+            doc_aabb,
+        );
+    }
+
+    let total_faces: usize = extracted_shells.iter().map(|s| s.faces.len()).sum();
+    let total_loops: usize = extracted_shells.iter().map(|s| s.loops.len()).sum();
+    let total_edges: usize = extracted_shells.iter().map(|s| s.edges.len()).sum();
+    let total_verts: usize = extracted_shells
+        .iter()
+        .map(|s| s.render_vertices.len())
+        .sum();
+    let total_indices: usize = extracted_shells
+        .iter()
+        .map(|s| s.render_indices.len())
+        .sum();
+    let total_pick_tris: usize = extracted_shells
+        .iter()
+        .map(|s| s.pick_triangles.len())
+        .sum();
+    let total_edge_polys: usize = extracted_shells
+        .iter()
+        .map(|s| s.edge_polylines.len())
+        .sum();
+
+    let mut bodies = Vec::with_capacity(extracted_shells.len());
+    let mut faces = Vec::with_capacity(total_faces);
+    let mut loops = Vec::with_capacity(total_loops);
+    let mut edges = Vec::with_capacity(total_edges);
+    let mut render_mesh = RenderMesh {
+        vertices: Vec::with_capacity(total_verts),
+        indices: Vec::with_capacity(total_indices),
+        pick_triangles: Vec::with_capacity(total_pick_tris),
+        edge_polylines: Vec::with_capacity(total_edge_polys),
+    };
+    let mut doc_aabb = Aabb3::EMPTY;
+
+    for shell in extracted_shells {
+        let base_edge_offset = edges.len() as u32;
+        let base_face_offset = faces.len() as u32;
+        let base_loop_offset = loops.len() as u32;
+        let base_vert_offset = render_mesh.vertices.len() as u32;
+
+        let body_edge_ids: Vec<EdgeId> = (0..shell.edges.len())
+            .map(|i| EdgeId(base_edge_offset + i as u32))
+            .collect();
+        let body_face_ids: Vec<FaceId> = (0..shell.faces.len())
+            .map(|i| FaceId(base_face_offset + i as u32))
+            .collect();
+
+        for mut edge in shell.edges {
+            edge.id.0 += base_edge_offset;
+            for fid in &mut edge.adjacent_faces {
+                fid.0 += base_face_offset;
+            }
+            for lid in &mut edge.loops {
+                lid.0 += base_loop_offset;
+            }
+            edges.push(edge);
+        }
+
+        for mut poly in shell.edge_polylines {
+            poly.edge_id.0 += base_edge_offset;
+            render_mesh.edge_polylines.push(poly);
+        }
+
+        for mut lp in shell.loops {
+            lp.id.0 += base_loop_offset;
+            lp.face_id.0 += base_face_offset;
+            for u in &mut lp.edges {
+                u.edge_id.0 += base_edge_offset;
+            }
+            loops.push(lp);
+        }
+
+        for mut face in shell.faces {
+            face.id.0 += base_face_offset;
+            if let Some(ref mut lid) = face.outer_loop {
+                lid.0 += base_loop_offset;
+            }
+            for lid in &mut face.inner_loops {
+                lid.0 += base_loop_offset;
+            }
+            faces.push(face);
+        }
+
+        for mut v in shell.render_vertices {
+            v.face_id += base_face_offset;
+            render_mesh.vertices.push(v);
+        }
+        for idx in shell.render_indices {
+            render_mesh.indices.push(idx + base_vert_offset);
+        }
+        for mut tri in shell.pick_triangles {
+            tri.face_id.0 += base_face_offset;
+            render_mesh.pick_triangles.push(tri);
+        }
+
+        doc_aabb = doc_aabb.union(&shell.body_aabb);
+        bodies.push(SolidBody {
+            id: BodyId(shell.body_idx as u32),
+            name: format!(
+                "Solid Body {} (#{})",
+                shell.body_idx + 1,
+                shell.step_shell_id
+            ),
+            faces: body_face_ids,
+            edges: body_edge_ids,
+            aabb_mm: shell.body_aabb,
+        });
+    }
+
+    (bodies, faces, loops, edges, render_mesh, doc_aabb)
 }
 
 /// Scans ISO 10303-21 STEP text for `CONVERSION_BASED_UNIT('INCH'...)` or `SI_UNIT(<prefix>, .METRE.)`.

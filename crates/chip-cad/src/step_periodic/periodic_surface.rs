@@ -8,6 +8,7 @@ use monstertruck_io::step::load::step_geometry::{
 };
 use monstertruck_meshing::prelude::PolylineCurve;
 
+use super::unwrap_chart::PeriodicAxisHint;
 use super::{polyline_parameter_division, unwrap_near_periodic, wrap_periodic_axis};
 
 /// Wrapper around a closed/periodic STEP `BsplineSurface` or `NurbsSurface` that
@@ -368,6 +369,13 @@ fn is_axis_closed(
     }
 
     max_diameter > 1e-5 && max_seam_gap <= (1e-4 * max_diameter).max(1e-5)
+}
+
+impl PeriodicAxisHint for PeriodicStepSurface {
+    #[inline]
+    fn analytic_axial_unit_dir(&self) -> Option<Vector3> {
+        None
+    }
 }
 
 impl ParametricSurface for PeriodicStepSurface {

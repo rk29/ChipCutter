@@ -1,7 +1,8 @@
 use monstertruck_io::step::load::step_geometry::{
-    BoundedCurve, InnerSpace, MetricSpace, ParameterDivision1D, ParameterDivision2D,
-    ParametricSurface3D, Point2, Point3, SearchNearestParameter, SearchParameter,
-    SearchParameterHint2D, SurfaceParameter,
+    BoundedCurve, ElementarySurface, InnerSpace, MetricSpace, ParameterDivision1D,
+    ParameterDivision2D, ParametricSurface3D, Point2, Point3, SearchNearestParameter,
+    SearchParameter, SearchParameterHint2D, SquareMatrix, Surface, SurfaceParameter, Transform,
+    Vector3,
 };
 use monstertruck_meshing::prelude::{PolygonMesh, PolylineCurve, RobustMeshableShape};
 use monstertruck_topology::compress::{
@@ -11,6 +12,113 @@ use monstertruck_topology::compress::{
 use super::periodic_surface::PeriodicStepCurve;
 use super::unwrap_near_periodic;
 use super::unwrap_types::{UnwrappedPeriodicSurface, UnwrappedUvEdge};
+
+/// Provides a known unit revolution axis for analytic periodic surfaces whose
+/// non-periodic parameter varies directly along that axis (cylinders and cones),
+/// enabling an O(N) 3D planar-cap pre-filter before running expensive UV projection.
+pub(super) trait PeriodicAxisHint {
+    fn analytic_axial_unit_dir(&self) -> Option<Vector3>;
+}
+
+impl PeriodicAxisHint for Surface {
+    fn analytic_axial_unit_dir(&self) -> Option<Vector3> {
+        let rev_proc = match self {
+            Surface::ElementarySurface(
+                ElementarySurface::CylindricalSurface(s) | ElementarySurface::ConicalSurface(s),
+            ) => s,
+            _ => return None,
+        };
+        let mat = rev_proc.transform();
+        let det = mat.determinant();
+        if !det.is_finite() || det.abs() <= 1e-12 {
+            return None;
+        }
+        let raw = mat.transform_vector(rev_proc.entity().axis());
+        let len2 = raw.dot(raw);
+        if !len2.is_finite() || len2 <= 1e-24 {
+            return None;
+        }
+        Some(raw / len2.sqrt())
+    }
+}
+
+/// Fast 3D pre-filter for ordinary 2-loop planar-capped analytic cylinders/cones.
+///
+/// Returns `true` when `boundaries` has exactly 2 wires and every 3D point on both
+/// wires lies in a constant-axial plane (`max_z - min_z <= 1e-5` in file units along
+/// the surface's unit axis). Such faces have no interior cutout holes and no non-planar
+/// 360° end loops, so they can skip full-wire UV projection and go directly to
+/// `periodic_shell.robust_triangulation` once.
+pub(super) fn is_planar_capped_two_loop_analytic<S: PeriodicAxisHint>(
+    surface: &S,
+    boundaries: &[Vec<CompressedEdgeIndex>],
+    shared_edges: &[CompressedEdge<PeriodicStepCurve>],
+    tol_file_units: f64,
+) -> bool {
+    if boundaries.len() != 2 {
+        return false;
+    }
+    let Some(axis) = surface.analytic_axial_unit_dir() else {
+        return false;
+    };
+    boundaries
+        .iter()
+        .all(|wire| wire_is_constant_axial_plane(wire, shared_edges, axis, tol_file_units))
+}
+
+fn wire_is_constant_axial_plane(
+    wire: &[CompressedEdgeIndex],
+    shared_edges: &[CompressedEdge<PeriodicStepCurve>],
+    axis: Vector3,
+    tol_file_units: f64,
+) -> bool {
+    if wire.is_empty() {
+        return false;
+    }
+
+    let mut z_min = f64::INFINITY;
+    let mut z_max = f64::NEG_INFINITY;
+    let mut count = 0usize;
+
+    let mut visit_pts = |pts: &[Point3]| -> bool {
+        if pts.is_empty() {
+            return false;
+        }
+        for &pt in pts {
+            if !pt.x.is_finite() || !pt.y.is_finite() || !pt.z.is_finite() {
+                return false;
+            }
+            let z = pt.x * axis.x + pt.y * axis.y + pt.z * axis.z;
+            if !z.is_finite() {
+                return false;
+            }
+            z_min = z_min.min(z);
+            z_max = z_max.max(z);
+            count += 1;
+        }
+        true
+    };
+
+    for edge_use in wire {
+        let Some(edge) = shared_edges.get(edge_use.index) else {
+            return false;
+        };
+        let ok = match &edge.curve {
+            PeriodicStepCurve::PreMeshed(poly) => visit_pts(&poly.0),
+            PeriodicStepCurve::Exact(curve) => {
+                let pts = curve
+                    .parameter_division(curve.range_tuple(), tol_file_units)
+                    .1;
+                visit_pts(&pts)
+            }
+        };
+        if !ok {
+            return false;
+        }
+    }
+
+    count >= 2 && z_min.is_finite() && z_max.is_finite() && (z_max - z_min) <= 1e-5
+}
 
 /// Rotated and aligned PQ boundary wires for a single-chart unwrapped periodic face.
 struct UnwrappedChart {
@@ -39,6 +147,7 @@ where
         + ParameterDivision2D
         + SearchParameter<SurfaceParameter, Point = Point3>
         + SearchNearestParameter<SurfaceParameter, Point = Point3>
+        + PeriodicAxisHint
         + Clone
         + Send
         + Sync,
@@ -50,6 +159,10 @@ where
     };
 
     if boundaries.len() < 2 {
+        return None;
+    }
+
+    if is_planar_capped_two_loop_analytic(surface, boundaries, shared_edges, tol_file_units) {
         return None;
     }
 
