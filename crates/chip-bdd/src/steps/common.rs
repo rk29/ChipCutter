@@ -1,8 +1,6 @@
 //! Shared builders, geometry encoders, archive helpers, and driver/toolpath utilities
 //! reused across ChipCutter BDD step modules.
 
-#![allow(dead_code)]
-
 use std::sync::Arc;
 
 use chip_cad::CadDocument;
@@ -57,7 +55,6 @@ pub struct ToolBuilder {
     stickout_length_mm: Option<f64>,
     shank_diameter_mm: Option<f64>,
     default_coolant: Option<CoolantMode>,
-    presets: Option<Vec<CuttingPreset>>,
 }
 
 impl ToolBuilder {
@@ -74,7 +71,6 @@ impl ToolBuilder {
             stickout_length_mm: None,
             shank_diameter_mm: None,
             default_coolant: None,
-            presets: None,
         }
     }
 
@@ -149,20 +145,6 @@ impl ToolBuilder {
     #[must_use]
     pub fn coolant(mut self, coolant: CoolantMode) -> Self {
         self.default_coolant = Some(coolant);
-        self
-    }
-
-    /// Replaces the default preset list with a single [`CuttingPreset`].
-    #[must_use]
-    pub fn preset(mut self, preset: CuttingPreset) -> Self {
-        self.presets = Some(vec![preset]);
-        self
-    }
-
-    /// Replaces the default preset list.
-    #[must_use]
-    pub fn presets(mut self, presets: Vec<CuttingPreset>) -> Self {
-        self.presets = Some(presets);
         self
     }
 
@@ -322,9 +304,7 @@ impl ToolBuilder {
             }
         };
 
-        let presets = self
-            .presets
-            .unwrap_or_else(|| default_preset.into_iter().collect());
+        let presets = default_preset.into_iter().collect();
 
         Tool {
             id: ToolId(self.id),
