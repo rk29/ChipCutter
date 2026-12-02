@@ -698,23 +698,53 @@ Bring first-class modular fixture plates (SMW-style metric & imperial threaded/r
 
 ---
 
+## Phase 30 — Unified GUI Widget Primitives & Manager Search Polish (Completed — M111–M115)
+
+Standardized desktop UI layout and interaction primitives across `chip-gui` modals, managers, right-hand inspectors, browser tree, and chrome—eliminating duplicated layout boilerplate and adding live search filtering across the Tool Library, Machine Manager, and Post Profile Inspector:
+
+- **Shared Widget Primitives & Modal/Inspector Adoption (M111–M114):** Introduced shared reusable `chip-gui` widget primitives (`ModalShell`, `WorkholdingWizardShell`, `SplitPaneLayout`, unit-aware numeric inputs, and status/verification badges) with headless layout-stability tests and adopted them uniformly across all modals, managers, right-hand inspectors, browser tree, and app chrome.
+- **Manager Live Search Filtering (M115):** Added live search filtering to the Tool Library, Machine Manager, and Post Profile Inspector.
+
+---
+
+## Phase 31 — STEP B-Rep Loading, Tessellation, & Indexing Performance Optimization (Planned — M116–M118)
+
+Eliminates quadratic (`O(V²)`) post-load indexing, wasted periodic-surface UV projections, redundant shell/mesh clones, missing analytic classification fast paths, and single-threaded bottlenecks across ChipCutter's STEP loading pipeline (`chip-cad`, `chip-bvh`, `chip-gui`) with zero new third-party dependencies, 100% deterministic entity IDs and `GeometricSignature`s, and byte-for-byte parity on all existing golden G-code and behavioral tests:
+
+### Milestone 116 — `O(V)` Spatial Vertex Welding, Analytic Fast Paths, & Zero-Clone Extraction (`plans/116-milestone-116-plan.md`)
+- **`O(V)` Spatial Vertex Welding (`chip-cad`):** Replace the `O(V²)` linear scan in `TopologyGraph::build` / `weld_vertex` (`crates/chip-cad/src/topology.rs`) with a deterministic 3D spatial hash grid (`3×3×3` neighbor cell lookup at `cell = COINCIDENCE_TOL_MM * 2.5`) preserving exact vertex welding semantics and deterministic `VertexId` assignment.
+- **Analytic Fast Paths & Zero-Clone Extraction (`chip-cad`):** Add explicit analytic fast paths in `classify_curve_3d` (`Curve3D::Line`, `Curve3D::Conic`) and reorder `classify_surface` to match explicit STEP `ElementarySurface` tags (`CylindricalSurface`, `ConicalSurface`, `ToroidalSurface`) before falling back to sample-based `try_fit_cylinder`; move `PolygonMesh` out of `meshed.faces` by value instead of cloning; add fast early-out to `is_axis_closed` (`step_periodic/periodic_surface.rs`) and skip redundant golden-section polish in `edge_trim.rs` when Gauss-Newton has already converged within tolerance.
+
+### Milestone 117 — Periodic Tessellation Pre-Filtering & Parallel Multi-Shell STEP Pipeline (`plans/117-milestone-117-plan.md`)
+- **Periodic Unwrap Pre-Filtering & Sub-Shell Scoping (`chip-cad`):** Add a fast 3D pre-filter before `project_wire_continuous_pq` in `try_tessellate_unwrapped_periodic_face` so ordinary planar-capped analytic cylinders/cones skip wasted full-wire UV projection and go straight to `periodic_shell.robust_triangulation` once; parallelize periodic unwrap attempts with `rayon`; and scope sub-shell edge tables in `step_periodic/mod.rs` so buckets never clone or re-tessellate unused edges.
+- **Parallel Multi-Shell Pipeline & Stage Timings (`chip-cad`):** Enable `rayon` in `chip-cad` to process independent STEP shells in `sorted_shells` concurrently (conversion, edge trimming, tessellation, classification, and local mesh extraction) and merge results in deterministic sorted-shell order with exact global `BodyId`/`FaceId`/`LoopId`/`EdgeId` offsets; emit lightweight `tracing::debug!` per-stage timing logs (`parse`, `sanitize`, `shells`, `merge`).
+
+### Milestone 118 — Parallel BVH / Picker Construction, GUI Loader Concurrency, & Phase 31 Verification (`plans/118-milestone-118-plan.md`)
+- **Parallel BVH & Picker Construction (`chip-bvh`, `chip-cad`):** Parallelize upper recursion levels of `FlatBvh::build` via `rayon::join` using disjoint `split_at_mut` slices and deterministic subtree merging (zero `unsafe`), and build `TriMesh3D` BVH and `SegmentBvh` concurrently inside `CadPicker::build`.
+- **GUI Load Concurrency, Redundant-Load Fixes, & Spec Sync (`chip-gui`, `specs/`):** Overlap `compute_sha256_hex` with `load_model_bytes_cad_doc` and parallelize `CadPicker::build` + `TopologyGraph::build` in `parse_model_bytes_job`; eliminate the duplicate STEP load in `headless_api/io.rs` and duplicate disk read in fixture import (`app/mod.rs`); synchronize `specs/02-cad-selection.md` and `specs/10-roadmap.md`; and pass the full workspace + 3-driver BDD + golden G-code verification gate.
+
+---
+
 ## Future Phases
 
 ChipCutter's long-term roadmap focuses on bringing pro-grade CAM capabilities to hobby and benchtop machinists—making everyday job setup faster, safer, and easier to use without commercial CAM complexity or licensing cost.
 
-1. **Guided Operation Setup & Reusable Machining Recipes:**
+1. **Large-Scale STEP & Assembly Performance (Deferred STEP Optimization Phases):**
+   - **Adaptive / Progressive STEP Tessellation & Local Binary Cache:** Scale viewport tessellation chord tolerance adaptively with model bounding box—or display a fast coarse preview immediately while refining to `0.02 mm` in the background—and persist a content-addressed local binary `CadDocument` cache keyed by `(SHA-256, chord_tol, cache_version)` so reopening projects with large STEP assemblies skips STEP parsing and tessellation entirely.
+   - **High-Throughput Parallel / Streaming STEP Part 21 Parsing:** Eliminate the single-threaded `nom` full-AST + `serde` + SipHash + `table.dummy` debug-formatting bottleneck inside `step-p21` / `monstertruck-io` on 50–400 MB STEP assemblies via a streaming/chunk-parallel Part 21 entity parser (upstreamed or maintained behind `CadKernel`) and/or an alternative high-throughput STEP backend.
+2. **Guided Operation Setup & Reusable Machining Recipes:**
    - **Guided Operation Setup Mode (Automatic Feature Recognition):** Interactive workflow inspecting imported STEP/mesh/sketch geometry against the active Setup WCS, stock, and target machine's tool library to automatically recognize machinable features and propose a sequenced operation plan—**Facing**, **2D Adaptive / Pocket**, **Drill vs. Helical Bore / Thread Mill**, **2D Contour + Tabs**, **Edge Chamfer**, and **3D Roughing/Finishing**—letting the machinist review, tweak, accept, or skip each step.
    - **Reusable Operation Templates & Recipes:** Save proven multi-op patterns (e.g., *"6061-T6 Pocket + Finish + Chamfer"* or *"M6 Counterbored Hole = Spot + Drill + Helical Bore"*) and apply them in one click to new parts.
-2. **2D Sheet Nesting, Multi-Part Arrays, & PCB Isolation Milling:**
+3. **2D Sheet Nesting, Multi-Part Arrays, & PCB Isolation Milling:**
    - **2D Sheet Nesting & Multi-Part Arrays:** Pack multiple parts onto plate, plywood, or composite sheets with tool-diameter spacing, grain-direction rules, and automatic tabs.
    - **PCB Isolation Milling & Drilling (Gerber / Excellon):** Isolation routing, copper rub-out, Excellon drill import, and height-probe leveling hooks.
-3. **Frictionless CAD Prep, Verification, & Ecosystem:**
+4. **Frictionless CAD Prep, Verification, & Ecosystem:**
    - **Live CAD Auto-Reload & Diff Preview:** Watch exported `.step`/`.dxf`/`.svg` files from FreeCAD/Fusion/Onshape, reload automatically on save, and visually highlight changed faces and re-matched selections.
    - **STL / Mesh 2.5D Feature Extraction:** Auto-detect flat Z-planes, cylindrical holes, and outer silhouettes from triangle meshes so STL models can use fast 2.5D strategies in addition to 3D surface passes.
    - **Standalone G-Code Backplot & Crash Verification Mode:** Open any external `.nc`/`.ngc` file and run ChipCutter's Tri-Dexel simulator and 6-rule crash verifier on it.
    - **Broader Tool Library Interop & Printable Setup Sheets:** Import tool libraries from FreeCAD (`.fctb`), Carbide Create, and Vectric alongside Fusion 360, and generate printable HTML/PDF setup sheets with isometric views, WCS origin diagrams, stock dimensions, tool stickout checklists, and cycle times.
    - **Additional CAD Kernel Backends:** Optional OpenCASCADE (`opencascade-rs`) `CadKernel` feature backend.
-4. **Expanded Interactive GUI User-Journey & Visual Regression Testing:**
+5. **Expanded Interactive GUI User-Journey & Visual Regression Testing:**
    - Deepen interactive multi-step GUI user-journey coverage beyond Phase 28's headless `GuiDriver` parity (modal dialogs, interactive 3D gizmo drags, keyboard shortcuts, and visual/layout regression harnesses), expand behavioral coverage alongside new future phases under Rule 3, and add automated Rule 5 version-boundary governance checks in CI.
-5. **Tutorials for Upcoming Future-Phase Capabilities:**
+6. **Tutorials for Upcoming Future-Phase Capabilities:**
    - Dedicated illustrated guides and sample projects accompanying upcoming future-phase capabilities (guided operation setup, 2D nesting, and PCB isolation milling).
