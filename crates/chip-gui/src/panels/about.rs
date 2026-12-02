@@ -1,12 +1,14 @@
 //! **About ChipCutter** modal & centralized application version/build metadata (`08-ui-viewport.md`).
 
-use std::time::{Duration, Instant};
-
-use egui::{CornerRadius, Key, Margin, Stroke, Vec2};
+use chip_math::EvalContext;
+use egui::Vec2;
 
 use crate::{
     theme::ThemeTokens,
-    widgets::{IconKind, inline_icon, static_card},
+    widgets::{
+        BadgeTone, IconKind, InspectorForm, ModalShell, badge_pill, copy_with_feedback_button,
+        inline_icon, inspector_grid, modal_footer, static_card,
+    },
 };
 
 /// Human-readable application name.
@@ -62,7 +64,6 @@ pub fn format_copy_summary(graphics_backend: Option<&str>) -> String {
 #[derive(Default)]
 pub struct AboutModalState {
     pub open: bool,
-    copied_feedback_until: Option<Instant>,
     icon_texture: Option<egui::TextureHandle>,
     icon_load_attempted: bool,
 }
@@ -114,123 +115,84 @@ pub fn show_about_modal(
     let mut keep_open = state.open;
     let mut close_clicked = false;
     let icon_id = state.ensure_icon_texture(ctx).map(egui::TextureHandle::id);
+    let title = format!("About {APP_NAME}");
+    let eval_ctx = EvalContext::default();
 
-    egui::Window::new(format!("About {APP_NAME}"))
-        .id(egui::Id::unique("chipcutter_about_modal"))
-        .collapsible(false)
+    let _ = ModalShell::new("chipcutter_about_modal", &title)
+        .fixed_width(450.0)
         .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .default_width(450.0)
-        .open(&mut keep_open)
-        .show(ctx, |ui| {
-            let tok = ThemeTokens::from_ui(ui);
-            ui.set_min_width(430.0);
-            ui.set_max_width(460.0);
+        .show(
+            ctx,
+            &mut keep_open,
+            |ui| {
+                let tok = ThemeTokens::from_ui(ui);
 
-            ui.horizontal(|ui| {
-                if let Some(tex_id) = icon_id {
-                    ui.image((tex_id, Vec2::splat(48.0)));
-                } else {
-                    inline_icon(ui, IconKind::Sparkles, tok.accent, 36.0);
-                }
-                ui.add_space(6.0);
-                ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.heading(APP_NAME);
-                        egui::Frame::NONE
-                            .fill(tok.accent.gamma_multiply(0.18))
-                            .stroke(Stroke::new(1.0, tok.accent))
-                            .corner_radius(CornerRadius::same(4))
-                            .inner_margin(Margin::symmetric(6, 2))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    egui::RichText::new(format!("v{APP_VERSION}"))
-                                        .monospace()
-                                        .strong()
-                                        .size(12.0)
-                                        .color(tok.accent),
-                                );
-                            });
-                    });
-                    ui.weak(APP_DESCRIPTION);
-                });
-            });
-
-            ui.add_space(6.0);
-
-            static_card(ui, Some("Version & Build Information"), |ui| {
-                egui::Grid::new("chipcutter_about_info_grid")
-                    .num_columns(2)
-                    .min_col_width(92.0)
-                    .spacing([12.0, 6.0])
-                    .show(ui, |ui| {
-                        ui.weak("Version");
-                        ui.colored_label(
-                            tok.info_fg,
-                            egui::RichText::new(format!("v{APP_VERSION}"))
-                                .monospace()
-                                .strong(),
-                        );
-                        ui.end_row();
-
-                        ui.weak("Build");
-                        ui.label(build_profile());
-                        ui.end_row();
-
-                        ui.weak("Platform");
-                        ui.label(egui::RichText::new(platform_label()).monospace());
-                        ui.end_row();
-
-                        ui.weak("Graphics");
-                        ui.label(graphics_backend.unwrap_or("wgpu"));
-                        ui.end_row();
-
-                        ui.weak("License");
-                        ui.label(APP_LICENSE);
-                        ui.end_row();
-
-                        ui.weak("Repository");
-                        ui.hyperlink(APP_REPOSITORY);
-                        ui.end_row();
-                    });
-            });
-
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .button("Copy Version Info")
-                    .on_hover_text("Copy version, platform, and graphics info to clipboard")
-                    .clicked()
-                {
-                    ctx.copy_text(format_copy_summary(graphics_backend));
-                    state.copied_feedback_until = Some(Instant::now() + Duration::from_secs(2));
-                }
-
-                if let Some(until) = state.copied_feedback_until {
-                    if Instant::now() < until {
-                        ui.colored_label(tok.clean_fg, "Copied!");
-                        ctx.request_repaint_after(Duration::from_millis(250));
+                ui.horizontal(|ui| {
+                    if let Some(tex_id) = icon_id {
+                        ui.image((tex_id, Vec2::splat(48.0)));
                     } else {
-                        state.copied_feedback_until = None;
+                        inline_icon(ui, IconKind::Sparkles, tok.accent, 36.0);
                     }
-                }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button("Close")
-                        .on_hover_text("Close the About ChipCutter dialog")
-                        .clicked()
-                    {
-                        close_clicked = true;
-                    }
+                    ui.add_space(6.0);
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.heading(APP_NAME);
+                            badge_pill(ui, &format!("v{APP_VERSION}"), BadgeTone::Accent);
+                        });
+                        ui.weak(APP_DESCRIPTION);
+                    });
                 });
-            });
-        });
 
-    if close_clicked || ctx.input(|i| i.key_pressed(Key::Escape)) {
-        keep_open = false;
-    }
-    state.open = keep_open;
+                ui.add_space(6.0);
+
+                static_card(ui, Some("Version & Build Information"), |ui| {
+                    inspector_grid(ui, "chipcutter_about_info_grid", |ui| {
+                        let mut form =
+                            InspectorForm::new(ui, "chipcutter_about_info_form", &eval_ctx);
+                        form.row("Version", |ui| {
+                            ui.colored_label(
+                                tok.info_fg,
+                                egui::RichText::new(format!("v{APP_VERSION}"))
+                                    .monospace()
+                                    .strong(),
+                            );
+                        });
+                        form.value_row("Build", build_profile());
+                        form.mono_row("Platform", platform_label());
+                        form.value_row("Graphics", graphics_backend.unwrap_or("wgpu"));
+                        form.value_row("License", APP_LICENSE);
+                        form.row("Repository", |ui| {
+                            ui.hyperlink(APP_REPOSITORY);
+                        });
+                    });
+                });
+            },
+            |ui| {
+                modal_footer(
+                    ui,
+                    |ui| {
+                        copy_with_feedback_button(
+                            ui,
+                            "about_copy_version",
+                            "Copy Version Info",
+                            "Copy version, platform, and graphics info to clipboard",
+                            || format_copy_summary(graphics_backend),
+                        );
+                    },
+                    |ui| {
+                        if ui
+                            .button("Close")
+                            .on_hover_text("Close the About ChipCutter dialog")
+                            .clicked()
+                        {
+                            close_clicked = true;
+                        }
+                    },
+                );
+            },
+        );
+
+    state.open = keep_open && !close_clicked;
 }
 
 #[cfg(test)]

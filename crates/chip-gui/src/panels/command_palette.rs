@@ -6,7 +6,7 @@ use egui::{CornerRadius, Key, Margin, Order, Stroke, StrokeKind, Vec2};
 use crate::{
     panels::welcome_gallery::SampleProjectId,
     theme::ThemeTokens,
-    widgets::{IconKind, inline_icon, static_card},
+    widgets::{IconKind, ModalShell, inline_icon, modal_footer, static_card},
 };
 
 /// Executable workspace command identifiers dispatched by the `Ctrl+K` Command Palette.
@@ -911,15 +911,17 @@ pub fn show_shortcut_cheatsheet_modal(ctx: &egui::Context, state: &mut ShortcutC
     }
 
     let mut keep_open = state.open;
-    egui::Window::new("Keyboard Shortcuts & Mouse Reference")
-        .id(egui::Id::unique("chipcutter_shortcut_cheatsheet"))
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .default_width(640.0)
-        .open(&mut keep_open)
-        .show(ctx, |ui| {
-            ui.set_min_width(620.0);
+    let mut close_clicked = false;
+    let _ = ModalShell::new(
+        "chipcutter_shortcut_cheatsheet",
+        "Keyboard Shortcuts & Mouse Reference",
+    )
+    .fixed_width(640.0)
+    .resizable(false)
+    .show(
+        ctx,
+        &mut keep_open,
+        |ui| {
             ui.columns(2, |cols| {
                 static_card(&mut cols[0], Some("Project & Workspace"), |ui| {
                     shortcut_table(
@@ -977,12 +979,27 @@ pub fn show_shortcut_cheatsheet_modal(ctx: &egui::Context, state: &mut ShortcutC
                     );
                 });
             });
-        });
+        },
+        |ui| {
+            modal_footer(
+                ui,
+                |ui| {
+                    ui.weak("Press Esc or F1 to dismiss");
+                },
+                |ui| {
+                    if ui
+                        .button("Close")
+                        .on_hover_text("Close Keyboard Shortcuts reference")
+                        .clicked()
+                    {
+                        close_clicked = true;
+                    }
+                },
+            );
+        },
+    );
 
-    if ctx.input(|i| i.key_pressed(Key::Escape)) {
-        keep_open = false;
-    }
-    state.open = keep_open;
+    state.open = keep_open && !close_clicked;
 }
 
 fn shortcut_table(ui: &mut egui::Ui, id_salt: &'static str, rows: &[(&str, &str)]) {

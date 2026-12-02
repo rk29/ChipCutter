@@ -7,7 +7,10 @@ use egui::{CornerRadius, Margin, Stroke};
 use crate::{
     prefs::UserPreferences,
     theme::ThemeTokens,
-    widgets::{IconKind, icon_button, inline_icon, primary_icon_button, static_card},
+    widgets::{
+        BadgeTone, IconKind, ModalShell, badge_pill, icon_button, inline_icon, modal_footer,
+        primary_button, primary_icon_button, search_input, static_card,
+    },
 };
 
 /// Identifiers for all built-in showcase and workflow demo projects.
@@ -413,199 +416,205 @@ pub fn show_welcome_modal(
     let mut action = None;
     let mut keep_open = state.open;
     let mut dismiss_clicked = false;
+    let mut prefs_changed = false;
     let tok = ThemeTokens::for_theme(prefs.theme);
 
-    egui::Window::new("Welcome to ChipCutter")
-        .id(egui::Id::unique("chipcutter_welcome_modal"))
-        .collapsible(false)
+    let _ = ModalShell::new("chipcutter_welcome_modal", "Welcome to ChipCutter")
+        .fixed_width(690.0)
         .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .default_width(690.0)
-        .open(&mut keep_open)
-        .show(ctx, |ui| {
-            ui.set_min_width(660.0);
-            ui.set_max_width(700.0);
-
-            ui.horizontal(|ui| {
-                inline_icon(ui, IconKind::Sparkles, tok.accent, 16.0);
-                ui.strong("2.5D Milling, Routing, & 3D V-Carve CAM");
-                ui.weak("· Offline STEP, DXF/SVG, Parametric Sketches, Stock Sim & Post");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.weak(
-                        egui::RichText::new(format!("v{}", crate::panels::about::APP_VERSION))
-                            .monospace(),
-                    );
+        .show(
+            ctx,
+            &mut keep_open,
+            |ui| {
+                ui.horizontal(|ui| {
+                    inline_icon(ui, IconKind::Sparkles, tok.accent, 16.0);
+                    ui.strong("2.5D Milling, Routing, & 3D V-Carve CAM");
+                    ui.weak("· Offline STEP, DXF/SVG, Parametric Sketches, Stock Sim & Post");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        badge_pill(
+                            ui,
+                            &format!("v{}", crate::panels::about::APP_VERSION),
+                            BadgeTone::Accent,
+                        );
+                    });
                 });
-            });
-            ui.add_space(4.0);
-            ui.separator();
-            ui.add_space(4.0);
+                ui.add_space(4.0);
+                ui.separator();
+                ui.add_space(4.0);
 
-            ui.columns(2, |cols| {
-                // Left column: Start / Open actions
-                static_card(&mut cols[0], Some("Start or Open a Job"), |ui| {
-                    ui.spacing_mut().item_spacing.y = 6.0;
-                    if welcome_action_row(
-                        ui,
-                        IconKind::FolderOpen,
-                        "Open Project or Portable Bundle…",
-                        "Load an existing .chip.toml manifest or self-contained .chipz archive (Ctrl+O)",
-                    ) {
-                        action = Some(WelcomeGalleryAction::OpenProjectDialog);
-                    }
-                    if welcome_action_row(
-                        ui,
-                        IconKind::StepModel,
-                        "Import 3D STEP Solid…",
-                        "Load an ISO 10303-21 (.step / .stp) CAD part and initialize Stock & G54 WCS",
-                    ) {
-                        action = Some(WelcomeGalleryAction::ImportStepDialog);
-                    }
-                    if welcome_action_row(
-                        ui,
-                        IconKind::StepModel,
-                        "Import 3D Mesh (STL / OBJ / 3MF)…",
-                        "Preview physical size & units on sculpted .stl, .obj, or .3mf triangle meshes",
-                    ) {
-                        action = Some(WelcomeGalleryAction::ImportMeshDialog);
-                    }
-                    if welcome_action_row(
-                        ui,
-                        IconKind::VectorImport,
-                        "Import 2D DXF / SVG Artwork…",
-                        "Preview physical scale, heal micro-gaps, and create a Pure-2D router/laser/engraving job",
-                    ) {
-                        action = Some(WelcomeGalleryAction::ImportVectorDialog);
-                    }
-                    if welcome_action_row(
-                        ui,
-                        IconKind::Sketch2D,
-                        "New Pure-2D Parametric Sketch",
-                        "Start on blank sheet stock with interactive Rectangles, Slots, Bolt Circles & CAM Text",
-                    ) {
-                        action = Some(WelcomeGalleryAction::StartPure2dSketchJob);
-                    }
-                    let sample_count_subtitle = format!(
-                        "Explore {} ready-to-machine 3D STEP, Undercut, Mesh, 4th-Axis, Thread Mill, Pure-2D, and V-Inlay demos",
-                        SAMPLE_CATALOG.len()
-                    );
-                    if welcome_action_row(
-                        ui,
-                        IconKind::Sparkles,
-                        "Browse Sample Projects Gallery…",
-                        &sample_count_subtitle,
-                    ) {
-                        action = Some(WelcomeGalleryAction::OpenSampleGallery);
-                    }
-                });
-
-                // Right column: Recent Projects + Featured Samples
-                static_card(&mut cols[1], Some("Recent Projects"), |ui| {
-                    if prefs.recent_files.is_empty() {
-                        ui.weak("No recent projects opened yet.");
-                    } else {
-                        let mut clicked_recent: Option<PathBuf> = None;
-                        egui::ScrollArea::vertical()
-                            .id_salt("welcome_recent_scroll")
-                            .max_height(132.0)
-                            .show(ui, |ui| {
-                                for p in &prefs.recent_files {
-                                    let exists = p.exists();
-                                    let fname = p
-                                        .file_name()
-                                        .and_then(|s| s.to_str())
-                                        .unwrap_or("project");
-                                    let parent_disp = p
-                                        .parent()
-                                        .map(Path::to_string_lossy)
-                                        .unwrap_or_default();
-                                    ui.horizontal(|ui| {
-                                        let resp = ui
-                                            .add_enabled(
-                                                exists,
-                                                egui::Button::selectable(false, fname).truncate(),
-                                            )
-                                            .on_hover_text(format!(
-                                                "{}{}",
-                                                p.display(),
-                                                if exists { "" } else { " (missing on disk)" }
-                                            ));
-                                        if resp.clicked() {
-                                            clicked_recent = Some(p.clone());
-                                        }
-                                        if !exists {
-                                            ui.colored_label(tok.warn_fg, "(missing)");
-                                        } else {
-                                            ui.weak(truncate_left(&parent_disp, 26));
-                                        }
-                                    });
-                                }
-                            });
-                        if let Some(p) = clicked_recent {
-                            action = Some(WelcomeGalleryAction::OpenRecentPath(p));
+                ui.columns(2, |cols| {
+                    // Left column: Start / Open actions
+                    static_card(&mut cols[0], Some("Start or Open a Job"), |ui| {
+                        ui.spacing_mut().item_spacing.y = 6.0;
+                        if welcome_action_row(
+                            ui,
+                            IconKind::FolderOpen,
+                            "Open Project or Portable Bundle…",
+                            "Load an existing .chip.toml manifest or self-contained .chipz archive (Ctrl+O)",
+                        ) {
+                            action = Some(WelcomeGalleryAction::OpenProjectDialog);
                         }
-                        if ui
-                            .small_button("Clear Recent List")
-                            .on_hover_text("Clear all entries from the recent projects list")
-                            .clicked()
-                        {
-                            action = Some(WelcomeGalleryAction::ClearRecentFiles);
-                        }
-                    }
-                });
-
-                static_card(&mut cols[1], Some("Quick-Launch Featured Demos"), |ui| {
-                    ui.spacing_mut().item_spacing.y = 5.0;
-                    for (id, icon, lbl) in [
-                        (
-                            SampleProjectId::CamTortureBlock,
+                        if welcome_action_row(
+                            ui,
                             IconKind::StepModel,
-                            "CAM Torture Block (3D STEP · 8 Ops)",
-                        ),
-                        (
-                            SampleProjectId::AdaptiveRest,
-                            IconKind::Adaptive2D,
-                            "2D Adaptive Roughing + Rest Machining",
-                        ),
-                        (
-                            SampleProjectId::VCarveSignInlay,
-                            IconKind::VCarve,
-                            "V-Carve Sign & Mated Male V-Inlay",
-                        ),
-                    ] {
-                        if icon_button(ui, icon, Some(lbl), "Load ready-to-simulate sample job")
+                            "Import 3D STEP Solid…",
+                            "Load an ISO 10303-21 (.step / .stp) CAD part and initialize Stock & G54 WCS",
+                        ) {
+                            action = Some(WelcomeGalleryAction::ImportStepDialog);
+                        }
+                        if welcome_action_row(
+                            ui,
+                            IconKind::StepModel,
+                            "Import 3D Mesh (STL / OBJ / 3MF)…",
+                            "Preview physical size & units on sculpted .stl, .obj, or .3mf triangle meshes",
+                        ) {
+                            action = Some(WelcomeGalleryAction::ImportMeshDialog);
+                        }
+                        if welcome_action_row(
+                            ui,
+                            IconKind::VectorImport,
+                            "Import 2D DXF / SVG Artwork…",
+                            "Preview physical scale, heal micro-gaps, and create a Pure-2D router/laser/engraving job",
+                        ) {
+                            action = Some(WelcomeGalleryAction::ImportVectorDialog);
+                        }
+                        if welcome_action_row(
+                            ui,
+                            IconKind::Sketch2D,
+                            "New Pure-2D Parametric Sketch",
+                            "Start on blank sheet stock with interactive Rectangles, Slots, Bolt Circles & CAM Text",
+                        ) {
+                            action = Some(WelcomeGalleryAction::StartPure2dSketchJob);
+                        }
+                        let sample_count_subtitle = format!(
+                            "Explore {} ready-to-machine 3D STEP, Undercut, Mesh, 4th-Axis, Thread Mill, Pure-2D, and V-Inlay demos",
+                            SAMPLE_CATALOG.len()
+                        );
+                        if welcome_action_row(
+                            ui,
+                            IconKind::Sparkles,
+                            "Browse Sample Projects Gallery…",
+                            &sample_count_subtitle,
+                        ) {
+                            action = Some(WelcomeGalleryAction::OpenSampleGallery);
+                        }
+                    });
+
+                    // Right column: Recent Projects + Featured Samples
+                    static_card(&mut cols[1], Some("Recent Projects"), |ui| {
+                        if prefs.recent_files.is_empty() {
+                            ui.weak("No recent projects opened yet.");
+                        } else {
+                            let mut clicked_recent: Option<PathBuf> = None;
+                            egui::ScrollArea::vertical()
+                                .id_salt("welcome_recent_scroll")
+                                .max_height(132.0)
+                                .show(ui, |ui| {
+                                    for p in &prefs.recent_files {
+                                        let exists = p.exists();
+                                        let fname = p
+                                            .file_name()
+                                            .and_then(|s| s.to_str())
+                                            .unwrap_or("project");
+                                        let parent_disp = p
+                                            .parent()
+                                            .map(Path::to_string_lossy)
+                                            .unwrap_or_default();
+                                        ui.horizontal(|ui| {
+                                            let resp = ui
+                                                .add_enabled(
+                                                    exists,
+                                                    egui::Button::selectable(false, fname)
+                                                        .truncate(),
+                                                )
+                                                .on_hover_text(format!(
+                                                    "{}{}",
+                                                    p.display(),
+                                                    if exists { "" } else { " (missing on disk)" }
+                                                ));
+                                            if resp.clicked() {
+                                                clicked_recent = Some(p.clone());
+                                            }
+                                            if !exists {
+                                                ui.colored_label(tok.warn_fg, "(missing)");
+                                            } else {
+                                                ui.weak(truncate_left(&parent_disp, 26));
+                                            }
+                                        });
+                                    }
+                                });
+                            if let Some(p) = clicked_recent {
+                                action = Some(WelcomeGalleryAction::OpenRecentPath(p));
+                            }
+                            if ui
+                                .small_button("Clear Recent List")
+                                .on_hover_text("Clear all entries from the recent projects list")
+                                .clicked()
+                            {
+                                action = Some(WelcomeGalleryAction::ClearRecentFiles);
+                            }
+                        }
+                    });
+
+                    static_card(&mut cols[1], Some("Quick-Launch Featured Demos"), |ui| {
+                        ui.spacing_mut().item_spacing.y = 5.0;
+                        for (id, icon, lbl) in [
+                            (
+                                SampleProjectId::CamTortureBlock,
+                                IconKind::StepModel,
+                                "CAM Torture Block (3D STEP · 8 Ops)",
+                            ),
+                            (
+                                SampleProjectId::AdaptiveRest,
+                                IconKind::Adaptive2D,
+                                "2D Adaptive Roughing + Rest Machining",
+                            ),
+                            (
+                                SampleProjectId::VCarveSignInlay,
+                                IconKind::VCarve,
+                                "V-Carve Sign & Mated Male V-Inlay",
+                            ),
+                        ] {
+                            if icon_button(ui, icon, Some(lbl), "Load ready-to-simulate sample job")
+                                .clicked()
+                            {
+                                action = Some(WelcomeGalleryAction::LoadSample(id));
+                            }
+                        }
+                    });
+                });
+            },
+            |ui| {
+                modal_footer(
+                    ui,
+                    |ui| {
+                        if ui
+                            .checkbox(
+                                &mut prefs.show_welcome_on_startup,
+                                "Show Welcome overlay on bare startup",
+                            )
+                            .on_hover_text("Automatically open this Welcome overlay when launching ChipCutter without a file argument")
+                            .changed()
+                        {
+                            prefs_changed = true;
+                        }
+                        ui.weak("· Tip: Ctrl+K Command Palette · F1 Shortcuts");
+                    },
+                    |ui| {
+                        if primary_button(ui, "Continue to Workspace")
+                            .on_hover_text("Dismiss the Welcome overlay and enter the CAM workspace")
                             .clicked()
                         {
-                            action = Some(WelcomeGalleryAction::LoadSample(id));
+                            dismiss_clicked = true;
                         }
-                    }
-                });
-            });
+                    },
+                );
+            },
+        );
 
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui
-                    .checkbox(
-                        &mut prefs.show_welcome_on_startup,
-                        "Show Welcome overlay on bare startup",
-                    )
-                    .on_hover_text("Automatically open this Welcome overlay when launching ChipCutter without a file argument")
-                    .changed()
-                {
-                    action = Some(WelcomeGalleryAction::PrefsChanged);
-                }
-                ui.weak("· Tip: Ctrl+K Command Palette · F1 Shortcuts");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button("Continue to Workspace")
-                        .on_hover_text("Dismiss the Welcome overlay and enter the CAM workspace")
-                        .clicked()
-                    {
-                        dismiss_clicked = true;
-                    }
-                });
-            });
-        });
+    if action.is_none() && prefs_changed {
+        action = Some(WelcomeGalleryAction::PrefsChanged);
+    }
 
     if dismiss_clicked
         || matches!(
@@ -640,98 +649,123 @@ pub fn show_sample_gallery_modal(
 
     let mut picked: Option<SampleProjectId> = None;
     let mut keep_open = state.open;
+    let mut close_clicked = false;
+    let match_count = std::cell::Cell::new(0usize);
 
-    egui::Window::new("Sample Projects Gallery")
-        .id(egui::Id::unique("chipcutter_sample_gallery_modal"))
-        .collapsible(false)
+    let _ = ModalShell::new("chipcutter_sample_gallery_modal", "Sample Projects Gallery")
+        .default_size([720.0, 560.0])
+        .min_size([660.0, 400.0])
         .resizable(true)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .default_width(720.0)
-        .open(&mut keep_open)
-        .show(ctx, |ui| {
-            let tok = ThemeTokens::from_ui(ui);
-            ui.set_min_width(660.0);
+        .show(
+            ctx,
+            &mut keep_open,
+            |ui| {
+                let tok = ThemeTokens::from_ui(ui);
+                ui.set_min_width(660.0);
 
-            ui.horizontal(|ui| {
-                for cat in SampleCategory::ALL {
-                    ui.selectable_value(&mut state.category, cat, cat.label())
-                        .on_hover_text(format!("Filter sample projects by category: {}", cat.label()));
-                }
-                ui.separator();
-                inline_icon(ui, IconKind::Search, tok.text_muted, 13.0);
-                ui.add(
-                    egui::TextEdit::singleline(&mut state.search_query)
-                        .hint_text("Filter samples…")
-                        .desired_width(150.0),
-                )
-                .on_hover_text("Search sample projects by title, strategy, or tag");
-            });
-            ui.separator();
-
-            let q = state.search_query.trim().to_ascii_lowercase();
-            let filtered: Vec<&SampleCardSpec> = SAMPLE_CATALOG
-                .iter()
-                .filter(|s| {
-                    (state.category == SampleCategory::All || s.category == state.category)
-                        && (q.is_empty()
-                            || s.title.to_ascii_lowercase().contains(&q)
-                            || s.summary.to_ascii_lowercase().contains(&q)
-                            || s.badge.to_ascii_lowercase().contains(&q))
-                })
-                .collect();
-
-            egui::ScrollArea::vertical()
-                .id_salt("sample_gallery_scroll")
-                .max_height(430.0)
-                .show(ui, |ui| {
-                    for pair in filtered.chunks(2) {
-                        ui.columns(2, |cols| {
-                            for (col_idx, spec) in pair.iter().enumerate() {
-                                egui::Frame::NONE
-                                    .fill(tok.card_bg)
-                                    .stroke(Stroke::new(1.0, tok.border))
-                                    .corner_radius(CornerRadius::same(6))
-                                    .inner_margin(Margin::symmetric(10, 8))
-                                    .show(&mut cols[col_idx], |ui| {
-                                        ui.horizontal(|ui| {
-                                            inline_icon(ui, spec.icon, tok.accent, 15.0);
-                                            ui.strong(spec.title);
-                                        });
-                                        ui.colored_label(tok.info_fg, spec.badge);
-                                        ui.add_space(2.0);
-                                        ui.label(spec.summary);
-                                        ui.add_space(5.0);
-                                        ui.horizontal(|ui| {
-                                            if primary_icon_button(
-                                                ui,
-                                                IconKind::FolderOpen,
-                                                "Open Sample",
-                                                "Load this sample job into the workspace",
-                                            )
-                                            .clicked()
-                                            {
-                                                picked = Some(spec.id);
-                                            }
-                                            if spec.id == SampleProjectId::CadRevisionV1
-                                                && ui
-                                                    .button("Reload Rev v2")
-                                                    .on_hover_text(
-                                                        "Associatively reload CAD Revision v2 onto the active v1 project",
-                                                    )
-                                                    .clicked()
-                                            {
-                                                picked = Some(SampleProjectId::CadRevisionV2Reload);
-                                            }
-                                        });
-                                    });
-                            }
-                        });
-                        ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    for cat in SampleCategory::ALL {
+                        ui.selectable_value(&mut state.category, cat, cat.label())
+                            .on_hover_text(format!(
+                                "Filter sample projects by category: {}",
+                                cat.label()
+                            ));
                     }
+                    ui.separator();
+                    search_input(ui, &mut state.search_query, "Filter samples…", 170.0);
                 });
-        });
+                ui.separator();
 
-    if picked.is_some() {
+                let q = state.search_query.trim().to_ascii_lowercase();
+                let filtered: Vec<&SampleCardSpec> = SAMPLE_CATALOG
+                    .iter()
+                    .filter(|s| {
+                        (state.category == SampleCategory::All || s.category == state.category)
+                            && (q.is_empty()
+                                || s.title.to_ascii_lowercase().contains(&q)
+                                || s.summary.to_ascii_lowercase().contains(&q)
+                                || s.badge.to_ascii_lowercase().contains(&q))
+                    })
+                    .collect();
+                match_count.set(filtered.len());
+
+                let scroll_h = (ui.available_height() - 38.0).clamp(240.0, 430.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("sample_gallery_scroll")
+                    .max_height(scroll_h)
+                    .show(ui, |ui| {
+                        for pair in filtered.chunks(2) {
+                            ui.columns(2, |cols| {
+                                for (col_idx, spec) in pair.iter().enumerate() {
+                                    egui::Frame::NONE
+                                        .fill(tok.card_bg)
+                                        .stroke(Stroke::new(1.0, tok.border))
+                                        .corner_radius(CornerRadius::same(6))
+                                        .inner_margin(Margin::symmetric(10, 8))
+                                        .show(&mut cols[col_idx], |ui| {
+                                            ui.horizontal(|ui| {
+                                                inline_icon(ui, spec.icon, tok.accent, 15.0);
+                                                ui.strong(spec.title);
+                                            });
+                                            ui.add_space(2.0);
+                                            badge_pill(ui, spec.badge, BadgeTone::Info);
+                                            ui.add_space(3.0);
+                                            ui.label(spec.summary);
+                                            ui.add_space(5.0);
+                                            ui.horizontal(|ui| {
+                                                if primary_icon_button(
+                                                    ui,
+                                                    IconKind::FolderOpen,
+                                                    "Open Sample",
+                                                    "Load this sample job into the workspace",
+                                                )
+                                                .clicked()
+                                                {
+                                                    picked = Some(spec.id);
+                                                }
+                                                if spec.id == SampleProjectId::CadRevisionV1
+                                                    && ui
+                                                        .button("Reload Rev v2")
+                                                        .on_hover_text(
+                                                            "Associatively reload CAD Revision v2 onto the active v1 project",
+                                                        )
+                                                        .clicked()
+                                                {
+                                                    picked =
+                                                        Some(SampleProjectId::CadRevisionV2Reload);
+                                                }
+                                            });
+                                        });
+                                }
+                            });
+                            ui.add_space(6.0);
+                        }
+                    });
+            },
+            |ui| {
+                modal_footer(
+                    ui,
+                    |ui| {
+                        ui.weak(format!(
+                            "Showing {} of {} sample projects",
+                            match_count.get(),
+                            SAMPLE_CATALOG.len()
+                        ));
+                    },
+                    |ui| {
+                        if ui
+                            .button("Close")
+                            .on_hover_text("Close Sample Projects Gallery")
+                            .clicked()
+                        {
+                            close_clicked = true;
+                        }
+                    },
+                );
+            },
+        );
+
+    if picked.is_some() || close_clicked {
         keep_open = false;
     }
     state.open = keep_open;

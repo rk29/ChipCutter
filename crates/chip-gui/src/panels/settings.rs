@@ -10,7 +10,10 @@ use crate::{
     camera::{MousePreset, OrbitMode},
     prefs::UserPreferences,
     theme::{AppTheme, ThemeTokens},
-    widgets::{INPUT_COL_WIDTH, grid_row, inspector_grid, section_card},
+    widgets::{
+        INPUT_COL_WIDTH, ModalShell, grid_row, inspector_grid, modal_footer, section_card,
+        split_pane_layout,
+    },
 };
 
 const SETTINGS_COMBO_W: f32 = INPUT_COL_WIDTH + 116.0;
@@ -101,76 +104,65 @@ pub fn show_settings_modal(
         return actions;
     }
 
-    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-        state.open = false;
-        return actions;
-    }
-
     let tok = ThemeTokens::for_theme(sctx.theme);
     let mut keep_open = state.open;
+    let mut close_clicked = false;
 
-    egui::Window::new("Application Settings")
-        .id(egui::Id::unique(APPLICATION_SETTINGS_WINDOW_ID))
-        .open(&mut keep_open)
+    let _ = ModalShell::new(APPLICATION_SETTINGS_WINDOW_ID, "Application Settings")
         .default_size([760.0, 520.0])
         .min_size([680.0, 440.0])
         .resizable(true)
-        .collapsible(false)
-        .show(ctx, |ui| {
-            let total_w = ui.available_width().max(660.0);
-            let body_h = ui.available_height().max(380.0);
-            let rail_w = 184.0_f32;
-            let gap_w = 10.0_f32;
-            let content_w = (total_w - rail_w - gap_w - 2.0).max(360.0);
-
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = gap_w;
-
-                // Left category rail
-                ui.allocate_ui_with_layout(
-                    egui::vec2(rail_w, body_h),
-                    egui::Layout::top_down(egui::Align::LEFT),
-                    |ui| {
-                        let inner_rail_w = (rail_w - 14.0).max(120.0);
-                        let inner_rail_h = (body_h - 14.0).max(200.0);
-                        egui::Frame::NONE
-                            .fill(tok.panel_bg)
-                            .stroke(Stroke::new(1.0, tok.border))
-                            .corner_radius(CornerRadius::same(6))
-                            .inner_margin(egui::Margin::same(6))
-                            .show(ui, |ui| {
-                                ui.set_min_width(inner_rail_w);
-                                ui.set_max_width(inner_rail_w);
-                                ui.set_min_height(inner_rail_h);
-                                ui.spacing_mut().item_spacing.y = 4.0;
-                                for section in SettingsSection::ALL {
-                                    let selected = state.active_section == section;
-                                    if ui
-                                        .add_sized(
-                                            [inner_rail_w, 28.0],
-                                            egui::Button::selectable(selected, section.label()),
-                                        )
-                                        .clicked()
-                                    {
-                                        state.active_section = section;
-                                    }
-                                }
-                            });
-                    },
-                );
-
-                // Right scrollable content pane (explicit top-down layout & width so
-                // section_card / inspector_grid never collapse or creep inside horizontal_top)
-                ui.allocate_ui_with_layout(
-                    egui::vec2(content_w, body_h),
-                    egui::Layout::top_down(egui::Align::LEFT),
-                    |ui| {
-                        egui::ScrollArea::vertical()
-                            .id_salt(("settings_scroll", state.active_section as u8))
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.set_width((content_w - 14.0).max(320.0));
-                                match state.active_section {
+        .show(
+            ctx,
+            &mut keep_open,
+            |ui| {
+                let total_w = ui.available_width().max(660.0);
+                let body_h = (ui.available_height() - 38.0).max(340.0);
+                let current_section = state.active_section;
+                let picked_section = ui
+                    .allocate_ui_with_layout(
+                        egui::vec2(total_w, body_h),
+                        egui::Layout::top_down(egui::Align::LEFT),
+                        |ui| {
+                            let rail_w = 184.0_f32;
+                            let inner_rail_w = (rail_w - 24.0).max(120.0);
+                            let inner_rail_h = (body_h - 14.0).max(200.0);
+                            let (picked, ()) = split_pane_layout(
+                                ui,
+                                ("settings_split", current_section as u8),
+                                rail_w,
+                                340.0,
+                                |ui| {
+                                    let mut next_sec = None;
+                                    egui::Frame::NONE
+                                        .fill(tok.panel_bg)
+                                        .stroke(Stroke::new(1.0, tok.border))
+                                        .corner_radius(CornerRadius::same(6))
+                                        .inner_margin(egui::Margin::same(6))
+                                        .show(ui, |ui| {
+                                            ui.set_min_width(inner_rail_w);
+                                            ui.set_max_width(inner_rail_w);
+                                            ui.set_min_height(inner_rail_h);
+                                            ui.spacing_mut().item_spacing.y = 4.0;
+                                            for section in SettingsSection::ALL {
+                                                let selected = current_section == section;
+                                                if ui
+                                                    .add_sized(
+                                                        [inner_rail_w, 28.0],
+                                                        egui::Button::selectable(
+                                                            selected,
+                                                            section.label(),
+                                                        ),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    next_sec = Some(section);
+                                                }
+                                            }
+                                        });
+                                    next_sec
+                                },
+                                |ui| match current_section {
                                     SettingsSection::General => {
                                         show_general_section(ui, &mut sctx, &mut actions);
                                     }
@@ -183,14 +175,34 @@ pub fn show_settings_modal(
                                     SettingsSection::Machine => {
                                         show_machine_section(ui, &tok, &mut sctx, &mut actions);
                                     }
-                                }
-                            });
+                                },
+                            );
+                            picked
+                        },
+                    )
+                    .inner;
+                if let Some(sec) = picked_section {
+                    state.active_section = sec;
+                }
+            },
+            |ui| {
+                modal_footer(
+                    ui,
+                    |_| {},
+                    |ui| {
+                        if ui
+                            .button("Close")
+                            .on_hover_text("Close Application Settings")
+                            .clicked()
+                        {
+                            close_clicked = true;
+                        }
                     },
                 );
-            });
-        });
+            },
+        );
 
-    state.open = keep_open;
+    state.open = keep_open && !close_clicked;
     actions
 }
 

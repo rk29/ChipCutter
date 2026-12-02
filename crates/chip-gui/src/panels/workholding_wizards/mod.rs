@@ -1,15 +1,15 @@
-//! Interactive **Two-Sided Flip-Jig Wizard** and **Auto Soft-Jaw Generator Wizard** modals
-//! (`chip-gui`, Milestone 63).
+//! Interactive **Two-Sided Flip-Jig Wizard**, **Vise-to-Fixture-Plate Dowel Flip Wizard**, and
+//! **Auto Soft-Jaw Generator Wizard** modals (`chip-gui`, Milestones 63 & 109).
 //!
-//! Strict two-column layout with universal hover tooltips, live exact-geometry preview summary,
-//! single-step `< 1 ms` Undo on Apply, and native / XDG-portal STL folder export.
+//! Strict two-column layout with universal hover tooltips, shared [`WorkholdingWizardShell`]
+//! (built on [`crate::widgets::ModalShell`]), live exact-geometry preview summary, single-step
+//! `< 1 ms` Undo on Apply, and native / XDG-portal STL folder export.
 
 mod fixture_plate;
 mod flip_jig;
 mod soft_jaws;
 
 use chip_cam::WorkOffsetSlot;
-use chip_math::DisplayUnit;
 use chip_project::FixturePlateApplyReport;
 use chip_tools::{Tool, ToolId};
 
@@ -17,7 +17,13 @@ pub use fixture_plate::FixturePlateWizardModalState;
 pub use flip_jig::FlipJigWizardModalState;
 pub use soft_jaws::SoftJawWizardModalState;
 
-use crate::widgets::INPUT_COL_WIDTH;
+use crate::{
+    theme::ThemeTokens,
+    widgets::{
+        BannerKind, INPUT_COL_WIDTH, IconKind, ModalFooterAction, ModalShell, inline_banner,
+        inline_icon, modal_footer, primary_icon_button, static_card,
+    },
+};
 
 /// Outcome returned when the user applies the Flip-Jig Wizard.
 pub struct FlipJigApplyResult {
@@ -38,49 +44,104 @@ pub struct SoftJawApplyResult {
     pub log_message: String,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn edit_length_mm(
-    ui: &mut egui::Ui,
-    val_mm: &mut f64,
-    range_mm: std::ops::RangeInclusive<f64>,
-    speed_mm: f64,
-    decimals_mm: usize,
-    display_unit: DisplayUnit,
-    prefix: &str,
-    hover: &str,
-) -> bool {
-    let mut disp = display_unit.from_mm(*val_mm);
-    let lo = display_unit.from_mm(*range_mm.start());
-    let hi = display_unit.from_mm(*range_mm.end());
-    let speed = if display_unit == DisplayUnit::Inch {
-        (speed_mm / 25.4).max(0.001)
-    } else {
-        speed_mm
-    };
-    let decimals = if display_unit == DisplayUnit::Inch {
-        decimals_mm.max(3)
-    } else {
-        decimals_mm
-    };
-    let mut dv = egui::DragValue::new(&mut disp)
-        .speed(speed)
-        .range(lo..=hi)
-        .max_decimals(decimals)
-        .suffix(format!(" {}", display_unit.suffix()));
-    if !prefix.is_empty() {
-        dv = dv.prefix(prefix);
-    }
-    let resp = ui.add(dv).on_hover_text(hover);
-    if resp.changed() {
-        let new_mm = display_unit
-            .to_mm(disp)
-            .clamp(*range_mm.start(), *range_mm.end());
-        if new_mm.is_finite() {
-            *val_mm = new_mm;
-            return true;
+/// Shared guided wizard modal shell built on [`ModalShell`] with a scrollable configuration body,
+/// unified Live Preview (`Ok` / `Err` / `None`) card, optional status banner, and Standard Desktop
+/// Footer (`[Cancel]` left of rightmost Primary action, Escape-to-close enabled).
+pub(super) struct WorkholdingWizardShell<'a> {
+    pub id_salt: &'static str,
+    pub title: &'a str,
+    pub width: f32,
+    pub header_icon: IconKind,
+    pub header_label: &'a str,
+    pub preview_title: &'a str,
+    pub computing_label: &'a str,
+    pub primary_label: &'a str,
+    pub primary_tooltip: &'a str,
+    pub primary_enabled: bool,
+    pub cancel_tooltip: &'a str,
+}
+
+impl<'a> WorkholdingWizardShell<'a> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn show<P>(
+        self,
+        ctx: &egui::Context,
+        open: &mut bool,
+        preview: &Option<Result<P, String>>,
+        status_banner: Option<&(String, bool)>,
+        add_config: impl FnOnce(&mut egui::Ui),
+        add_preview_ok: impl FnOnce(&mut egui::Ui, &P),
+        add_footer_left: impl FnOnce(&mut egui::Ui),
+    ) -> ModalFooterAction {
+        let avail_h = ctx.content_rect().height();
+        let max_body_h = (avail_h - 320.0).clamp(380.0, 560.0);
+        let default_h = (max_body_h + 260.0).min((avail_h - 40.0).max(480.0));
+        let mut action = ModalFooterAction::None;
+        let _ = ModalShell::new(self.id_salt, self.title)
+            .fixed_width(self.width)
+            .default_size([self.width + 24.0, default_h])
+            .resizable(false)
+            .scrollable_body(Some(max_body_h))
+            .show(
+                ctx,
+                open,
+                |ui| {
+                    let tok = ThemeTokens::from_ui(ui);
+                    ui.horizontal(|ui| {
+                        inline_icon(ui, self.header_icon, tok.accent, 15.0);
+                        ui.strong(self.header_label);
+                    });
+                    ui.add_space(4.0);
+                    add_config(ui);
+                },
+                |ui| {
+                    static_card(ui, Some(self.preview_title), |ui| match preview {
+                        Some(Ok(plan)) => add_preview_ok(ui, plan),
+                        Some(Err(err)) => inline_banner(ui, BannerKind::Error, err),
+                        None => {
+                            ui.weak(self.computing_label);
+                        }
+                    });
+                    if let Some((msg, is_err)) = status_banner {
+                        inline_banner(
+                            ui,
+                            if *is_err {
+                                BannerKind::Error
+                            } else {
+                                BannerKind::Info
+                            },
+                            msg,
+                        );
+                        ui.add_space(4.0);
+                    }
+                    modal_footer(ui, add_footer_left, |ui| {
+                        ui.add_enabled_ui(self.primary_enabled, |ui| {
+                            if primary_icon_button(
+                                ui,
+                                IconKind::Sparkles,
+                                self.primary_label,
+                                self.primary_tooltip,
+                            )
+                            .clicked()
+                            {
+                                action = ModalFooterAction::Primary;
+                            }
+                        });
+                        if ui
+                            .button("Cancel")
+                            .on_hover_text(self.cancel_tooltip)
+                            .clicked()
+                        {
+                            action = ModalFooterAction::Cancel;
+                        }
+                    });
+                },
+            );
+        if action == ModalFooterAction::Cancel {
+            *open = false;
         }
+        action
     }
-    false
 }
 
 pub(super) fn render_optional_tool_combo(

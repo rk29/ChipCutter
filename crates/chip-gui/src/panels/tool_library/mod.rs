@@ -11,7 +11,11 @@ use chip_tools::{
     starter_dovetail_60deg_12mm, starter_lollipop_6mm, starter_tslot_12mm,
 };
 
-use crate::widgets::{grid_row, inspector_grid, section_card};
+use crate::widgets::{
+    BadgeTone, BannerKind, ModalShell, StatusBadgeKind, badge_pill, callout_banner, danger_button,
+    grid_row, inline_banner, inspector_grid, modal_footer, optional_text_edit,
+    read_only_builtin_banner, section_card, status_row,
+};
 
 pub(crate) use self::geometry_editor::draw_cutter_schematic;
 use self::{
@@ -129,6 +133,7 @@ impl ToolLibraryModalState {
             return actions;
         }
         let mut keep_open = self.open;
+        let mut close_clicked = false;
         let active_machine_opt = machine_ctx.as_ref().and_then(|mc| {
             mc.machines
                 .iter()
@@ -137,14 +142,17 @@ impl ToolLibraryModalState {
         });
         let is_readonly_builtin = active_machine_opt.is_some_and(|m| m.is_builtin);
 
-        egui::Window::new("ChipCutter Tool Library & Cutting Presets")
-            .id(egui::Id::unique("chipcutter_tool_library_modal"))
-            .open(&mut keep_open)
-            .default_size([920.0, 680.0])
-            .min_size([740.0, 480.0])
-            .resizable(true)
-            .collapsible(false)
-            .show(ctx, |ui| {
+        let _ = ModalShell::new(
+            "chipcutter_tool_library_modal",
+            "ChipCutter Tool Library & Cutting Presets",
+        )
+        .default_size([920.0, 680.0])
+        .min_size([740.0, 480.0])
+        .resizable(true)
+        .show(
+            ctx,
+            &mut keep_open,
+            |ui| {
                 ui.set_min_width(ui.available_width().max(720.0));
                 // Machine Scope Bar
                 if let Some(mc) = &machine_ctx {
@@ -179,24 +187,9 @@ impl ToolLibraryModalState {
                             .response
                             .on_hover_text("Select which CNC machine's tool library is shown and edited");
                         if is_readonly_builtin {
-                            ui.colored_label(
-                                egui::Color32::from_rgb(250, 204, 21),
-                                "Read-Only Built-In",
-                            );
-                            if ui
-                                .button("Clone Machine to Edit Tools")
-                                .on_hover_text(
-                                    "Clone this built-in machine into your user configuration folder to customize its tools.",
-                                )
-                                .clicked()
-                            {
-                                actions.clone_active_machine = true;
-                            }
+                            badge_pill(ui, "Read-Only Built-In", BadgeTone::Warn);
                         } else {
-                            ui.colored_label(
-                                egui::Color32::from_rgb(56, 189, 248),
-                                "Custom (Editable)",
-                            );
+                            badge_pill(ui, "Custom (Editable)", BadgeTone::Info);
                         }
                         if ui
                             .button("Manage Machines...")
@@ -206,6 +199,16 @@ impl ToolLibraryModalState {
                             actions.open_machine_manager = true;
                         }
                     });
+                    if is_readonly_builtin {
+                        ui.add_space(4.0);
+                        if read_only_builtin_banner(
+                            ui,
+                            "machine tool library",
+                            "Clone Machine to Edit Tools",
+                        ) {
+                            actions.clone_active_machine = true;
+                        }
+                    }
                     ui.separator();
                 }
 
@@ -530,8 +533,7 @@ impl ToolLibraryModalState {
                 });
 
                 if let Some(banner) = &self.status_banner {
-                    let tok = crate::theme::ThemeTokens::from_ui(ui);
-                    ui.colored_label(tok.info_fg, banner);
+                    inline_banner(ui, BannerKind::Info, banner);
                 }
                 ui.separator();
 
@@ -569,50 +571,55 @@ impl ToolLibraryModalState {
                     };
                     let pending_this = self.pending_delete_tool_id.as_ref() == Some(&selected_id);
                     if pending_this && !is_readonly_builtin {
-                        crate::widgets::inline_banner(
+                        callout_banner(
                             ui,
-                            crate::widgets::BannerKind::Warn,
-                            format!(
-                                "In-use warning: referenced by {} active operation(s) ({preview_refs}). Removing deletes it from this machine library only (project-embedded copy remains intact).",
-                                active_refs.len()
-                            ),
-                        );
-                        ui.horizontal(|ui| {
-                            if ui
-                                .button("Confirm Delete Tool")
-                                .on_hover_text("Remove this cutter from the library while keeping any project-embedded copy")
-                                .clicked()
-                            {
-                                let removed = global_lib.tools.remove(self.selected_tool_idx);
-                                if !global_lib.tools.is_empty() {
-                                    self.selected_tool_idx =
-                                        self.selected_tool_idx.min(global_lib.tools.len() - 1);
-                                } else {
-                                    self.selected_tool_idx = 0;
-                                }
-                                self.selected_preset_idx = 0;
-                                self.pending_delete_tool_id = None;
-                                actions.save_active_machine_tools = true;
-                                self.status_banner = Some(format!(
-                                    "Deleted in-use T{} ('{}') from library.",
-                                    removed.tool_number, removed.name
+                            BannerKind::Warn,
+                            Some("Confirm Removal of In-Use Cutter"),
+                            |ui| {
+                                ui.label(format!(
+                                    "Referenced by {} active operation(s) ({preview_refs}). Removing deletes it from this machine library only (project-embedded copy remains intact).",
+                                    active_refs.len()
                                 ));
-                            }
-                            if ui
-                                .button("Cancel")
-                                .on_hover_text("Keep this tool in the library")
-                                .clicked()
-                            {
-                                self.pending_delete_tool_id = None;
-                            }
-                        });
+                                ui.add_space(4.0);
+                                ui.horizontal(|ui| {
+                                    if danger_button(ui, "Confirm Delete Tool")
+                                        .on_hover_text("Remove this cutter from the library while keeping any project-embedded copy")
+                                        .clicked()
+                                    {
+                                        let removed =
+                                            global_lib.tools.remove(self.selected_tool_idx);
+                                        if !global_lib.tools.is_empty() {
+                                            self.selected_tool_idx = self
+                                                .selected_tool_idx
+                                                .min(global_lib.tools.len() - 1);
+                                        } else {
+                                            self.selected_tool_idx = 0;
+                                        }
+                                        self.selected_preset_idx = 0;
+                                        self.pending_delete_tool_id = None;
+                                        actions.save_active_machine_tools = true;
+                                        self.status_banner = Some(format!(
+                                            "Deleted in-use T{} ('{}') from library.",
+                                            removed.tool_number, removed.name
+                                        ));
+                                    }
+                                    if ui
+                                        .button("Cancel")
+                                        .on_hover_text("Keep this tool in the library")
+                                        .clicked()
+                                    {
+                                        self.pending_delete_tool_id = None;
+                                    }
+                                });
+                            },
+                        );
                         if global_lib.tools.is_empty() {
                             return;
                         }
                     } else {
-                        crate::widgets::inline_banner(
+                        inline_banner(
                             ui,
-                            crate::widgets::BannerKind::Warn,
+                            BannerKind::Warn,
                             format!(
                                 "Referenced by {} active operation(s): {preview_refs}",
                                 active_refs.len()
@@ -624,7 +631,7 @@ impl ToolLibraryModalState {
                 }
 
                 let body_w = ui.available_width().max(700.0);
-                let body_h = ui.available_height().max(320.0);
+                let body_h = (ui.available_height() - 38.0).max(280.0);
                 let left_w = (body_w * 0.36).clamp(276.0, 340.0);
                 let gap_w = 10.0_f32;
                 let right_w = (body_w - left_w - gap_w - 2.0).max(380.0);
@@ -808,28 +815,18 @@ impl ToolLibraryModalState {
                                         "Physical Geometry",
                                         true,
                                         |ui| {
-                                            let tok = crate::theme::ThemeTokens::from_ui(ui);
-                                            ui.horizontal(|ui| match tool.validate() {
-                                                Ok(()) => {
-                                                    crate::widgets::status_badge_icon(
-                                                        ui,
-                                                        crate::widgets::StatusBadgeKind::Clean,
-                                                        None,
-                                                    );
-                                                    ui.colored_label(
-                                                        tok.clean_fg,
-                                                        "Geometry Valid",
-                                                    );
-                                                }
-                                                Err(err) => {
-                                                    crate::widgets::status_badge_icon(
-                                                        ui,
-                                                        crate::widgets::StatusBadgeKind::Error,
-                                                        None,
-                                                    );
-                                                    ui.colored_label(tok.error_fg, err.to_string());
-                                                }
-                                            });
+                                            match tool.validate() {
+                                                Ok(()) => status_row(
+                                                    ui,
+                                                    StatusBadgeKind::Clean,
+                                                    "Geometry Valid",
+                                                ),
+                                                Err(err) => status_row(
+                                                    ui,
+                                                    StatusBadgeKind::Error,
+                                                    &err.to_string(),
+                                                ),
+                                            }
                                             ui.add_space(4.0);
                                             ui.add_enabled_ui(!is_readonly_builtin, |ui| {
                                                 show_cutter_geometry_editor(ui, tool, unit);
@@ -895,54 +892,22 @@ impl ToolLibraryModalState {
                                                 inspector_grid(ui, "tool_vendor_grid", |ui| {
                                                     let vendor_tip = "Optional cutter manufacturer or supplier name (e.g., Harvey Tool, Datron, Lakeshore Carbide)";
                                                     grid_row(ui, "Vendor", Some(vendor_tip), |ui| {
-                                                        let mut vendor_buf =
-                                                            tool.vendor.clone().unwrap_or_default();
-                                                        if ui
-                                                            .add(
-                                                                egui::TextEdit::singleline(
-                                                                    &mut vendor_buf,
-                                                                )
-                                                                .desired_width(TOOL_COMBO_W)
-                                                                .hint_text(
-                                                                    "Manufacturer / supplier",
-                                                                ),
-                                                            )
-                                                            .on_hover_text(vendor_tip)
-                                                            .changed()
-                                                        {
-                                                            tool.vendor =
-                                                                if vendor_buf.trim().is_empty() {
-                                                                    None
-                                                                } else {
-                                                                    Some(vendor_buf)
-                                                                };
-                                                        }
+                                                        optional_text_edit(
+                                                            ui,
+                                                            &mut tool.vendor,
+                                                            "Manufacturer / supplier",
+                                                            TOOL_COMBO_W,
+                                                        );
                                                     });
 
                                                     let sku_tip = "Optional manufacturer catalog SKU or part number for reordering";
                                                     grid_row(ui, "Product ID", Some(sku_tip), |ui| {
-                                                        let mut sku_buf = tool
-                                                            .product_id
-                                                            .clone()
-                                                            .unwrap_or_default();
-                                                        if ui
-                                                            .add(
-                                                                egui::TextEdit::singleline(
-                                                                    &mut sku_buf,
-                                                                )
-                                                                .desired_width(TOOL_COMBO_W)
-                                                                .hint_text("Catalog SKU / part #"),
-                                                            )
-                                                            .on_hover_text(sku_tip)
-                                                            .changed()
-                                                        {
-                                                            tool.product_id =
-                                                                if sku_buf.trim().is_empty() {
-                                                                    None
-                                                                } else {
-                                                                    Some(sku_buf)
-                                                                };
-                                                        }
+                                                        optional_text_edit(
+                                                            ui,
+                                                            &mut tool.product_id,
+                                                            "Catalog SKU / part #",
+                                                            TOOL_COMBO_W,
+                                                        );
                                                     });
                                                 });
                                             });
@@ -952,9 +917,25 @@ impl ToolLibraryModalState {
                         },
                     );
                 });
-            });
+            },
+            |ui| {
+                modal_footer(
+                    ui,
+                    |_| {},
+                    |ui| {
+                        if ui
+                            .button("Close")
+                            .on_hover_text("Close the Tool Library Manager")
+                            .clicked()
+                        {
+                            close_clicked = true;
+                        }
+                    },
+                );
+            },
+        );
 
-        self.open = keep_open;
+        self.open = keep_open && !close_clicked;
         actions
     }
 }
@@ -1932,9 +1913,10 @@ mod tests {
             let drag_rect = p_now
                 .iter()
                 .find(|(t, r)| {
-                    t.ends_with(" ipm") && (r.center().y - lbl_rect.center().y).abs() < 12.0
+                    (t.ends_with(" in/min") || t.ends_with(" ipm"))
+                        && (r.center().y - lbl_rect.center().y).abs() < 12.0
                 })
-                .expect("unit-aware ipm DragValue must render next to feed label")
+                .expect("unit-aware in/min DragValue must render next to feed label")
                 .1;
             drag_preset_widget(
                 drag_rect.center(),

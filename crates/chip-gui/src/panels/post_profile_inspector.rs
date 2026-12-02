@@ -8,6 +8,12 @@ use chip_post::{
     save_user_post_profile,
 };
 
+use crate::widgets::{
+    BannerKind, InlineCloneAction, InlineCloneState, ModalShell, callout_banner, danger_button,
+    grid_row, inline_banner, inline_clone_bar, inspector_grid, inspector_tab_bar, modal_footer,
+    read_only_builtin_banner, split_pane_layout,
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PostProfileTab {
     #[default]
@@ -35,9 +41,7 @@ pub struct PostProfileInspectorModalState {
     pub open: bool,
     pub selected_idx: usize,
     pub tab: PostProfileTab,
-    pub clone_draft_open: bool,
-    pub clone_new_id: String,
-    pub clone_new_name: String,
+    pub clone_state: InlineCloneState,
     pub status_banner: Option<(bool, String)>,
     #[cfg(test)]
     pub(crate) custom_save_dir: Option<PathBuf>,
@@ -50,7 +54,7 @@ impl PostProfileInspectorModalState {
 
     pub fn open_selecting(&mut self, profiles: &[PostProfile], post_id: &str) {
         self.open = true;
-        self.clone_draft_open = false;
+        self.clone_state.close();
         if let Some(idx) = profiles
             .iter()
             .position(|p| p.id.eq_ignore_ascii_case(post_id))
@@ -106,13 +110,20 @@ impl PostProfileInspectorModalState {
         }
 
         let mut keep_open = self.open;
+        let mut close_clicked = false;
         let tok = crate::theme::ThemeTokens::from_ctx(ctx);
 
-        egui::Window::new("Post Profile Inspector / Customizer")
-            .open(&mut keep_open)
-            .default_size([920.0, 660.0])
-            .resizable(true)
-            .show(ctx, |ui| {
+        let _ = ModalShell::new(
+            "chipcutter_post_profile_inspector_modal",
+            "Post Profile Inspector / Customizer",
+        )
+        .default_size([920.0, 660.0])
+        .min_size([720.0, 480.0])
+        .resizable(true)
+        .show(
+            ctx,
+            &mut keep_open,
+            |ui| {
                 let selected_is_builtin = profiles[self.selected_idx].is_builtin;
                 let selected_source = profiles[self.selected_idx].source;
                 let selected_is_user_custom =
@@ -131,10 +142,10 @@ impl PostProfileInspectorModalState {
                     {
                         let existing: Vec<String> =
                             profiles.iter().map(|p| p.id.clone()).collect();
-                        self.clone_new_id =
-                            allocate_unique_custom_post_id(&selected_id, &existing);
-                        self.clone_new_name = format!("{selected_name} (Custom)");
-                        self.clone_draft_open = true;
+                        self.clone_state.open_with(
+                            allocate_unique_custom_post_id(&selected_id, &existing),
+                            format!("{selected_name} (Custom)"),
+                        );
                     }
 
                     if ui
@@ -209,17 +220,22 @@ impl PostProfileInspectorModalState {
                         ));
                     }
 
-                    if ui
-                        .add_enabled(selected_is_user_custom, egui::Button::new("Delete Custom"))
-                        .on_hover_text(if selected_is_builtin {
-                            "Built-in post profiles are strictly read-only and cannot be deleted."
-                        } else if !selected_is_user_custom {
-                            "Only custom profiles saved in your user config folder can be deleted here."
-                        } else {
-                            "Delete this custom .post.toml from your user configuration folder"
+                    let del_tip = if selected_is_builtin {
+                        "Built-in post profiles are strictly read-only and cannot be deleted."
+                    } else if !selected_is_user_custom {
+                        "Only custom profiles saved in your user config folder can be deleted here."
+                    } else {
+                        "Delete this custom .post.toml from your user configuration folder"
+                    };
+                    let del_clicked = ui
+                        .add_enabled_ui(selected_is_user_custom, |ui| {
+                            danger_button(ui, "Delete Custom")
+                                .on_hover_text(del_tip)
+                                .on_disabled_hover_text(del_tip)
+                                .clicked()
                         })
-                        .clicked()
-                    {
+                        .inner;
+                    if del_clicked {
                         match self.delete_profile(&selected_id) {
                             Ok(()) => {
                                 let msg = format!(
@@ -243,260 +259,292 @@ impl PostProfileInspectorModalState {
                 });
 
                 // Inline Clone prompt
-                if self.clone_draft_open {
+                if self.clone_state.open {
                     ui.add_space(4.0);
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.strong("Clone Post Profile:");
-                            ui.label("ID:");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.clone_new_id)
-                                    .desired_width(160.0),
-                            )
-                            .on_hover_text(
-                                "Unique filename-safe slug ID saved as <id>.post.toml in user config space",
-                            );
-                            ui.label("Name:");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.clone_new_name)
-                                    .desired_width(240.0),
-                            )
-                            .on_hover_text("Display name shown in Setup Inspector and G-Code Preview");
-                            if ui
-                                .button("Create Custom Profile")
-                                .on_hover_text("Save cloned editable .post.toml into user config space")
-                                .clicked()
-                            {
-                                match clone_post_profile(
-                                    &profiles[self.selected_idx],
-                                    self.clone_new_id.trim(),
-                                    self.clone_new_name.trim(),
-                                )
-                                .and_then(|cloned| {
-                                    let dest = self.persist_profile(&cloned)?;
-                                    Ok((cloned, dest))
-                                }) {
-                                    Ok((cloned, dest)) => {
-                                        let msg = format!(
-                                            "Cloned '{}' -> '{}' ({}) at '{}'.",
-                                            selected_name,
-                                            cloned.name,
-                                            cloned.id,
-                                            dest.display()
-                                        );
-                                        logs.push(format!("[POST] {msg}"));
-                                        self.status_banner = Some((false, msg));
-                                        profiles.push(cloned);
-                                        self.selected_idx = profiles.len() - 1;
-                                        self.clone_draft_open = false;
-                                        actions.profiles_modified = true;
-                                    }
-                                    Err(err) => {
-                                        self.status_banner =
-                                            Some((true, format!("Clone failed: {err}")));
-                                    }
-                                }
+                    if let InlineCloneAction::Confirm { id, name } =
+                        inline_clone_bar(ui, &mut self.clone_state, "Post Profile")
+                    {
+                        match clone_post_profile(&profiles[self.selected_idx], &id, &name)
+                            .and_then(|cloned| {
+                                let dest = self.persist_profile(&cloned)?;
+                                Ok((cloned, dest))
+                            })
+                        {
+                            Ok((cloned, dest)) => {
+                                let msg = format!(
+                                    "Cloned '{}' -> '{}' ({}) at '{}'.",
+                                    selected_name,
+                                    cloned.name,
+                                    cloned.id,
+                                    dest.display()
+                                );
+                                logs.push(format!("[POST] {msg}"));
+                                self.status_banner = Some((false, msg));
+                                profiles.push(cloned);
+                                self.selected_idx = profiles.len() - 1;
+                                actions.profiles_modified = true;
                             }
-                            if ui.button("Cancel").clicked() {
-                                self.clone_draft_open = false;
+                            Err(err) => {
+                                self.status_banner =
+                                    Some((true, format!("Clone failed: {err}")));
                             }
-                        });
-                    });
+                        }
+                    }
                 }
 
                 if let Some((is_err, msg)) = &self.status_banner {
                     ui.add_space(4.0);
-                    let color = if *is_err { tok.error_fg } else { tok.info_fg };
-                    ui.colored_label(color, msg);
+                    inline_banner(
+                        ui,
+                        if *is_err {
+                            BannerKind::Error
+                        } else {
+                            BannerKind::Info
+                        },
+                        msg,
+                    );
                 }
 
                 ui.separator();
 
-                // Split layout: left profile list, right tabbed inspector/editor
-                ui.columns(2, |cols| {
-                    cols[0].heading(format!("Post Profiles ({})", profiles.len()));
-                    egui::ScrollArea::vertical()
-                        .id_salt("post_inspector_list")
-                        .max_height(520.0)
-                        .show(&mut cols[0], |ui| {
-                            for (idx, p) in profiles.iter().enumerate() {
-                                let selected = idx == self.selected_idx;
-                                let mut badges = match p.source {
-                                    PostProfileSource::BuiltIn => "[Built-In]".to_string(),
-                                    PostProfileSource::UserConfig => "[Custom]".to_string(),
-                                    PostProfileSource::ProjectOrBundle => "[Project]".to_string(),
-                                    PostProfileSource::ExplicitFile => "[File]".to_string(),
-                                };
-                                if p.id.eq_ignore_ascii_case(active_setup_post_id) {
-                                    badges.push_str("  [Active]");
-                                }
-                                let rotary_tag = if p.rotary.enabled {
-                                    format!("4-Axis ({})", p.rotary.axis_letter)
-                                } else {
-                                    "3-Axis".to_string()
-                                };
-                                let label = format!(
-                                    "{}\n{}  |  {} ({})  |  .{}  |  {}  |  {}",
-                                    p.name,
-                                    badges,
-                                    p.units.g_code(),
-                                    p.units.unit_suffix(),
-                                    p.extension,
-                                    p.tool_change_mode.label(),
-                                    rotary_tag
-                                );
-                                if ui
-                                    .selectable_label(selected, label)
-                                    .on_hover_text("Inspect or customize this post-processor dialect")
-                                    .clicked()
-                                {
-                                    self.selected_idx = idx;
-                                    self.clone_draft_open = false;
-                                }
-                            }
-                        });
-
-                    // Right column: read-only banner + tabs + controls
-                    let right = &mut cols[1];
-                    let is_builtin = profiles[self.selected_idx].is_builtin;
-                    let src = profiles[self.selected_idx].source;
-                    let is_read_only = is_builtin || src != PostProfileSource::UserConfig;
-                    let p_id_copy = profiles[self.selected_idx].id.clone();
-
-                    if is_read_only {
-                        egui::Frame::group(right.style()).show(right, |ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                let msg = if is_builtin {
-                                    "Built-in post profile (read-only) -- updated cleanly on upgrades. Clone to customize."
-                                } else {
-                                    "Project/external post profile (read-only here) -- clone into user config to customize."
-                                };
-                                ui.colored_label(tok.warn_fg, msg);
-                                if ui
-                                    .small_button("Clone to Custom .post.toml")
-                                    .on_hover_text(
-                                        "Create an editable custom copy in user configuration space",
-                                    )
-                                    .clicked()
-                                {
-                                    let existing: Vec<String> =
-                                        profiles.iter().map(|p| p.id.clone()).collect();
-                                    let name_now = profiles[self.selected_idx].name.clone();
-                                    self.clone_new_id =
-                                        allocate_unique_custom_post_id(&p_id_copy, &existing);
-                                    self.clone_new_name = format!("{name_now} (Custom)");
-                                    self.clone_draft_open = true;
-                                }
-                            });
-                        });
-                        right.add_space(4.0);
-                    }
-
-                    right.horizontal_wrapped(|ui| {
-                        ui.selectable_value(
-                            &mut self.tab,
-                            PostProfileTab::GeneralFormat,
-                            "General & Format",
-                        );
-                        ui.selectable_value(
-                            &mut self.tab,
-                            PostProfileTab::ArcsCyclesComp,
-                            "Arcs, Cycles & Comp",
-                        );
-                        ui.selectable_value(
-                            &mut self.tab,
-                            PostProfileTab::TemplatesBlocks,
-                            "Headers & Footers",
-                        );
-                        ui.selectable_value(
-                            &mut self.tab,
-                            PostProfileTab::Rotary,
-                            "4th-Axis Rotary",
-                        );
-                    });
-                    right.separator();
-
-                    let mut dirty = false;
-                    egui::ScrollArea::vertical()
-                        .id_salt("post_inspector_editor")
-                        .max_height(480.0)
-                        .show(right, |ui| {
-                            let prof = &mut profiles[self.selected_idx];
-                            ui.add_enabled_ui(!is_read_only, |ui| match self.tab {
-                                PostProfileTab::GeneralFormat => {
-                                    dirty |= show_general_format_tab(ui, prof);
-                                }
-                                PostProfileTab::ArcsCyclesComp => {
-                                    dirty |= show_arcs_cycles_comp_tab(ui, prof);
-                                }
-                                PostProfileTab::TemplatesBlocks => {
-                                    dirty |= show_templates_blocks_tab(ui, prof);
-                                }
-                                PostProfileTab::Rotary => {
-                                    dirty |= show_rotary_post_tab(ui, prof);
-                                }
-                            });
-                        });
-
-                    if dirty && !is_read_only {
-                        let prof = &profiles[self.selected_idx];
-                        match self.persist_profile(prof) {
-                            Ok(dest) => {
-                                self.status_banner = Some((
-                                    false,
-                                    format!("Saved '{}' to '{}'.", prof.name, dest.display()),
-                                ));
-                                actions.profiles_modified = true;
-                            }
-                            Err(err) => {
-                                self.status_banner = Some((true, format!("Save failed: {err}")));
-                            }
+                // Creep-safe split layout: left profile list, right tabbed inspector/editor
+                let body_h = (ui.available_height() - 38.0).max(320.0);
+                let body_w = ui.available_width().max(680.0);
+                let list_labels: Vec<String> = profiles
+                    .iter()
+                    .map(|p| {
+                        let mut badges = match p.source {
+                            PostProfileSource::BuiltIn => "[Built-In]".to_string(),
+                            PostProfileSource::UserConfig => "[Custom]".to_string(),
+                            PostProfileSource::ProjectOrBundle => "[Project]".to_string(),
+                            PostProfileSource::ExplicitFile => "[File]".to_string(),
+                        };
+                        if p.id.eq_ignore_ascii_case(active_setup_post_id) {
+                            badges.push_str("  [Active]");
                         }
-                    }
-                });
-            });
+                        let rotary_tag = if p.rotary.enabled {
+                            format!("4-Axis ({})", p.rotary.axis_letter)
+                        } else {
+                            "3-Axis".to_string()
+                        };
+                        format!(
+                            "{}\n{}  |  {} ({})  |  .{}  |  {}  |  {}",
+                            p.name,
+                            badges,
+                            p.units.g_code(),
+                            p.units.unit_suffix(),
+                            p.extension,
+                            p.tool_change_mode.label(),
+                            rotary_tag
+                        )
+                    })
+                    .collect();
+                let current_selected = self.selected_idx;
+                let clicked_idx = ui
+                    .allocate_ui_with_layout(
+                        egui::vec2(body_w, body_h),
+                        egui::Layout::top_down(egui::Align::LEFT),
+                        |ui| {
+                            let (picked, ()) = split_pane_layout(
+                                ui,
+                                "post_inspector_split",
+                                300.0,
+                                320.0,
+                                |ui| {
+                                    ui.heading(format!("Post Profiles ({})", list_labels.len()));
+                                    ui.add_space(4.0);
+                                    let mut picked = None;
+                                    for (idx, label) in list_labels.iter().enumerate() {
+                                        let selected = idx == current_selected;
+                                        if ui
+                                            .selectable_label(selected, label)
+                                            .on_hover_text("Inspect or customize this post-processor dialect")
+                                            .clicked()
+                                        {
+                                            picked = Some(idx);
+                                        }
+                                    }
+                                    picked
+                                },
+                                |right| {
+                                let is_builtin = profiles[self.selected_idx].is_builtin;
+                                let src = profiles[self.selected_idx].source;
+                                let is_read_only =
+                                    is_builtin || src != PostProfileSource::UserConfig;
+                                let p_id_copy = profiles[self.selected_idx].id.clone();
 
-        self.open = keep_open;
+                                if is_read_only {
+                                    let clone_clicked = if is_builtin {
+                                        read_only_builtin_banner(
+                                            right,
+                                            "post profile",
+                                            "Clone to Custom .post.toml",
+                                        )
+                                    } else {
+                                        let mut clicked = false;
+                                        callout_banner(right, BannerKind::Warn, None, |ui| {
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.colored_label(
+                                                    tok.warn_fg,
+                                                    "Project/external post profile (read-only here) — clone into user config to customize.",
+                                                );
+                                                if ui
+                                                    .small_button("Clone to Custom .post.toml")
+                                                    .on_hover_text(
+                                                        "Create an editable custom copy in user configuration space",
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    clicked = true;
+                                                }
+                                            });
+                                        });
+                                        clicked
+                                    };
+                                    if clone_clicked {
+                                        let existing: Vec<String> =
+                                            profiles.iter().map(|p| p.id.clone()).collect();
+                                        let name_now = profiles[self.selected_idx].name.clone();
+                                        self.clone_state.open_with(
+                                            allocate_unique_custom_post_id(&p_id_copy, &existing),
+                                            format!("{name_now} (Custom)"),
+                                        );
+                                    }
+                                    right.add_space(4.0);
+                                }
+
+                                inspector_tab_bar(
+                                    right,
+                                    &mut self.tab,
+                                    &[
+                                        (PostProfileTab::GeneralFormat, "General & Format"),
+                                        (PostProfileTab::ArcsCyclesComp, "Arcs, Cycles & Comp"),
+                                        (PostProfileTab::TemplatesBlocks, "Headers & Footers"),
+                                        (PostProfileTab::Rotary, "4th-Axis Rotary"),
+                                    ],
+                                );
+                                right.separator();
+
+                                let mut dirty = false;
+                                let prof = &mut profiles[self.selected_idx];
+                                right.add_enabled_ui(!is_read_only, |ui| match self.tab {
+                                    PostProfileTab::GeneralFormat => {
+                                        dirty |= show_general_format_tab(ui, prof);
+                                    }
+                                    PostProfileTab::ArcsCyclesComp => {
+                                        dirty |= show_arcs_cycles_comp_tab(ui, prof);
+                                    }
+                                    PostProfileTab::TemplatesBlocks => {
+                                        dirty |= show_templates_blocks_tab(ui, prof);
+                                    }
+                                    PostProfileTab::Rotary => {
+                                        dirty |= show_rotary_post_tab(ui, prof);
+                                    }
+                                });
+
+                                if dirty && !is_read_only {
+                                    let prof = &profiles[self.selected_idx];
+                                    match self.persist_profile(prof) {
+                                        Ok(dest) => {
+                                            self.status_banner = Some((
+                                                false,
+                                                format!(
+                                                    "Saved '{}' to '{}'.",
+                                                    prof.name,
+                                                    dest.display()
+                                                ),
+                                            ));
+                                            actions.profiles_modified = true;
+                                        }
+                                        Err(err) => {
+                                            self.status_banner =
+                                                Some((true, format!("Save failed: {err}")));
+                                        }
+                                    }
+                                }
+                            },
+                        );
+                        picked
+                    },
+                )
+                .inner;
+                if let Some(idx) = clicked_idx {
+                    self.selected_idx = idx;
+                    self.clone_state.close();
+                }
+            },
+            |ui| {
+                modal_footer(
+                    ui,
+                    |_| {},
+                    |ui| {
+                        if ui
+                            .button("Close")
+                            .on_hover_text("Close the Post Profile Inspector")
+                            .clicked()
+                        {
+                            close_clicked = true;
+                        }
+                    },
+                );
+            },
+        );
+
+        self.open = keep_open && !close_clicked;
         actions
     }
 }
 
 fn show_general_format_tab(ui: &mut egui::Ui, p: &mut PostProfile) -> bool {
     let mut dirty = false;
-    egui::Grid::new("post_general_grid")
-        .num_columns(2)
-        .spacing([12.0, 6.0])
-        .show(ui, |ui| {
-            ui.label("Profile ID:");
+    inspector_grid(ui, "post_general_grid", |ui| {
+        grid_row(ui, "Profile ID", None, |ui| {
             ui.monospace(&p.id);
-            ui.end_row();
+        });
 
-            ui.label("Display Name:");
-            dirty |= ui
-                .text_edit_singleline(&mut p.name)
-                .on_hover_text("Human-readable post-processor profile name")
-                .changed();
-            ui.end_row();
+        grid_row(
+            ui,
+            "Display Name",
+            Some("Human-readable post-processor profile name"),
+            |ui| {
+                dirty |= ui
+                    .text_edit_singleline(&mut p.name)
+                    .on_hover_text("Human-readable post-processor profile name")
+                    .changed();
+            },
+        );
 
-            ui.label("Description:");
-            dirty |= ui
-                .add(
-                    egui::TextEdit::multiline(&mut p.description)
-                        .desired_rows(2)
-                        .desired_width(280.0),
-                )
-                .on_hover_text("Notes describing this controller dialect")
-                .changed();
-            ui.end_row();
+        grid_row(
+            ui,
+            "Description",
+            Some("Notes describing this controller dialect"),
+            |ui| {
+                dirty |= ui
+                    .add(
+                        egui::TextEdit::multiline(&mut p.description)
+                            .desired_rows(2)
+                            .desired_width(280.0),
+                    )
+                    .on_hover_text("Notes describing this controller dialect")
+                    .changed();
+            },
+        );
 
-            ui.label("File Extension:");
-            dirty |= ui
-                .add(egui::TextEdit::singleline(&mut p.extension).desired_width(90.0))
-                .on_hover_text("Output G-code extension without leading dot (e.g., nc, ngc, tap)")
-                .changed();
-            ui.end_row();
+        grid_row(
+            ui,
+            "File Extension",
+            Some("Output G-code extension without leading dot (e.g., nc, ngc, tap)"),
+            |ui| {
+                dirty |= ui
+                    .add(egui::TextEdit::singleline(&mut p.extension).desired_width(90.0))
+                    .on_hover_text(
+                        "Output G-code extension without leading dot (e.g., nc, ngc, tap)",
+                    )
+                    .changed();
+            },
+        );
 
-            ui.label("Output Units:");
+        grid_row(ui, "Output Units", None, |ui| {
             egui::ComboBox::from_id_salt("post_units_cb")
                 .selected_text(format!("{} ({})", p.units.g_code(), p.units.unit_suffix()))
                 .show_ui(ui, |ui| {
@@ -510,92 +558,86 @@ fn show_general_format_tab(ui: &mut egui::Ui, p: &mut PostProfile) -> bool {
                             .changed();
                     }
                 });
-            ui.end_row();
+        });
 
-            ui.label("Decimals (Coord / Feed / RPM):");
-            ui.horizontal(|ui| {
-                dirty |= ui
-                    .add(
-                        egui::DragValue::new(&mut p.coord_decimals)
-                            .range(1..=6)
-                            .prefix("XYZ "),
-                    )
-                    .on_hover_text("Coordinate decimal places (typically 3 for mm, 4 for inch)")
-                    .changed();
-                dirty |= ui
-                    .add(
-                        egui::DragValue::new(&mut p.feed_decimals)
-                            .range(0..=4)
-                            .prefix("F "),
-                    )
-                    .on_hover_text("Feedrate decimal places")
-                    .changed();
-                dirty |= ui
-                    .add(
-                        egui::DragValue::new(&mut p.spindle_decimals)
-                            .range(0..=2)
-                            .prefix("S "),
-                    )
-                    .on_hover_text("Spindle RPM decimal places")
-                    .changed();
-            });
-            ui.end_row();
+        grid_row(ui, "Decimals (Coord / Feed / RPM)", None, |ui| {
+            dirty |= ui
+                .add(
+                    egui::DragValue::new(&mut p.coord_decimals)
+                        .range(1..=6)
+                        .prefix("XYZ "),
+                )
+                .on_hover_text("Coordinate decimal places (typically 3 for mm, 4 for inch)")
+                .changed();
+            dirty |= ui
+                .add(
+                    egui::DragValue::new(&mut p.feed_decimals)
+                        .range(0..=4)
+                        .prefix("F "),
+                )
+                .on_hover_text("Feedrate decimal places")
+                .changed();
+            dirty |= ui
+                .add(
+                    egui::DragValue::new(&mut p.spindle_decimals)
+                        .range(0..=2)
+                        .prefix("S "),
+                )
+                .on_hover_text("Spindle RPM decimal places")
+                .changed();
+        });
 
-            ui.label("Trailing Zeros:");
+        grid_row(ui, "Trailing Zeros", None, |ui| {
             dirty |= ui
                 .checkbox(&mut p.suppress_trailing_zeros, "Suppress trailing zeros")
                 .on_hover_text("Format 10.500 as 10.5 to keep lines compact")
                 .changed();
-            ui.end_row();
+        });
 
-            ui.label("Line Numbers (N#):");
-            ui.horizontal(|ui| {
-                let mut enabled = p.line_numbers.is_some();
-                if ui.checkbox(&mut enabled, "Emit N-blocks").changed() {
-                    p.line_numbers = enabled.then_some(LineNumberConfig {
-                        start: 10,
-                        increment: 10,
-                    });
-                    dirty = true;
-                }
-                if let Some(ln) = &mut p.line_numbers {
-                    dirty |= ui
-                        .add(
-                            egui::DragValue::new(&mut ln.start)
-                                .range(1..=10_000)
-                                .prefix("Start "),
-                        )
-                        .changed();
-                    dirty |= ui
-                        .add(
-                            egui::DragValue::new(&mut ln.increment)
-                                .range(1..=1_000)
-                                .prefix("Step "),
-                        )
-                        .changed();
-                }
-            });
-            ui.end_row();
+        grid_row(ui, "Line Numbers (N#)", None, |ui| {
+            let mut enabled = p.line_numbers.is_some();
+            if ui.checkbox(&mut enabled, "Emit N-blocks").changed() {
+                p.line_numbers = enabled.then_some(LineNumberConfig {
+                    start: 10,
+                    increment: 10,
+                });
+                dirty = true;
+            }
+            if let Some(ln) = &mut p.line_numbers {
+                dirty |= ui
+                    .add(
+                        egui::DragValue::new(&mut ln.start)
+                            .range(1..=10_000)
+                            .prefix("Start "),
+                    )
+                    .changed();
+                dirty |= ui
+                    .add(
+                        egui::DragValue::new(&mut ln.increment)
+                            .range(1..=1_000)
+                            .prefix("Step "),
+                    )
+                    .changed();
+            }
+        });
 
-            ui.label("Max Line Length:");
-            ui.horizontal(|ui| {
-                let mut has_limit = p.max_line_length.is_some();
-                if ui.checkbox(&mut has_limit, "Enforce").changed() {
-                    p.max_line_length = has_limit.then_some(80);
-                    dirty = true;
-                }
-                if let Some(lim) = &mut p.max_line_length {
-                    dirty |= ui
-                        .add(egui::DragValue::new(lim).range(32..=512).suffix(" chars"))
-                        .on_hover_text(
-                            "Maximum characters per emitted G-code line (GRBL 1.1 requires <= 80)",
-                        )
-                        .changed();
-                }
-            });
-            ui.end_row();
+        grid_row(ui, "Max Line Length", None, |ui| {
+            let mut has_limit = p.max_line_length.is_some();
+            if ui.checkbox(&mut has_limit, "Enforce").changed() {
+                p.max_line_length = has_limit.then_some(80);
+                dirty = true;
+            }
+            if let Some(lim) = &mut p.max_line_length {
+                dirty |= ui
+                    .add(egui::DragValue::new(lim).range(32..=512).suffix(" chars"))
+                    .on_hover_text(
+                        "Maximum characters per emitted G-code line (GRBL 1.1 requires <= 80)",
+                    )
+                    .changed();
+            }
+        });
 
-            ui.label("Comment Style:");
+        grid_row(ui, "Comment Style", None, |ui| {
             egui::ComboBox::from_id_salt("post_comment_style_cb")
                 .selected_text(p.comment_style.label())
                 .show_ui(ui, |ui| {
@@ -605,71 +647,64 @@ fn show_general_format_tab(ui: &mut egui::Ui, p: &mut PostProfile) -> bool {
                             .changed();
                     }
                 });
-            ui.end_row();
-
-            ui.label("Path Blend (G64 P):");
-            ui.horizontal(|ui| {
-                let mut has_blend = p.path_blend_tol_mm.is_some();
-                if ui.checkbox(&mut has_blend, "Emit G64 P").changed() {
-                    p.path_blend_tol_mm = has_blend.then_some(0.05);
-                    dirty = true;
-                }
-                if let Some(tol) = &mut p.path_blend_tol_mm {
-                    dirty |= ui
-                        .add(
-                            egui::DragValue::new(tol)
-                                .speed(0.005)
-                                .range(0.001..=5.0)
-                                .fixed_decimals(3)
-                                .suffix(" mm"),
-                        )
-                        .changed();
-                }
-            });
-            ui.end_row();
-
-            ui.label("Kinematics (Sim Fallback):");
-            ui.horizontal(|ui| {
-                dirty |= ui
-                    .add(
-                        egui::DragValue::new(&mut p.rapid_rate_mm_min)
-                            .speed(50.0)
-                            .range(100.0..=50_000.0)
-                            .prefix("G0 ")
-                            .suffix(" mm/m"),
-                    )
-                    .changed();
-                dirty |= ui
-                    .add(
-                        egui::DragValue::new(&mut p.accel_mm_s2)
-                            .speed(10.0)
-                            .range(10.0..=20_000.0)
-                            .prefix("Acc ")
-                            .suffix(" mm/s2"),
-                    )
-                    .changed();
-                dirty |= ui
-                    .add(
-                        egui::DragValue::new(&mut p.tool_change_time_sec)
-                            .speed(0.5)
-                            .range(0.0..=300.0)
-                            .prefix("ATC ")
-                            .suffix(" s"),
-                    )
-                    .changed();
-            });
-            ui.end_row();
         });
+
+        grid_row(ui, "Path Blend (G64 P)", None, |ui| {
+            let mut has_blend = p.path_blend_tol_mm.is_some();
+            if ui.checkbox(&mut has_blend, "Emit G64 P").changed() {
+                p.path_blend_tol_mm = has_blend.then_some(0.05);
+                dirty = true;
+            }
+            if let Some(tol) = &mut p.path_blend_tol_mm {
+                dirty |= ui
+                    .add(
+                        egui::DragValue::new(tol)
+                            .speed(0.005)
+                            .range(0.001..=5.0)
+                            .fixed_decimals(3)
+                            .suffix(" mm"),
+                    )
+                    .changed();
+            }
+        });
+
+        grid_row(ui, "Kinematics (Sim Fallback)", None, |ui| {
+            dirty |= ui
+                .add(
+                    egui::DragValue::new(&mut p.rapid_rate_mm_min)
+                        .speed(50.0)
+                        .range(100.0..=50_000.0)
+                        .prefix("G0 ")
+                        .suffix(" mm/m"),
+                )
+                .changed();
+            dirty |= ui
+                .add(
+                    egui::DragValue::new(&mut p.accel_mm_s2)
+                        .speed(10.0)
+                        .range(10.0..=20_000.0)
+                        .prefix("Acc ")
+                        .suffix(" mm/s2"),
+                )
+                .changed();
+            dirty |= ui
+                .add(
+                    egui::DragValue::new(&mut p.tool_change_time_sec)
+                        .speed(0.5)
+                        .range(0.0..=300.0)
+                        .prefix("ATC ")
+                        .suffix(" s"),
+                )
+                .changed();
+        });
+    });
     dirty
 }
 
 fn show_arcs_cycles_comp_tab(ui: &mut egui::Ui, p: &mut PostProfile) -> bool {
     let mut dirty = false;
-    egui::Grid::new("post_arcs_cycles_grid")
-        .num_columns(2)
-        .spacing([12.0, 6.0])
-        .show(ui, |ui| {
-            ui.label("Arc Center Mode:");
+    inspector_grid(ui, "post_arcs_cycles_grid", |ui| {
+        grid_row(ui, "Arc Center Mode", None, |ui| {
             egui::ComboBox::from_id_salt("post_arc_mode_cb")
                 .selected_text(p.arc_center_mode.label())
                 .show_ui(ui, |ui| {
@@ -679,41 +714,46 @@ fn show_arcs_cycles_comp_tab(ui: &mut egui::Ui, p: &mut PostProfile) -> bool {
                             .changed();
                     }
                 });
-            ui.end_row();
+        });
 
-            ui.label("Max Arc Sweep:");
-            dirty |= ui
-                .add(
-                    egui::DragValue::new(&mut p.max_arc_sweep_deg)
-                        .speed(1.0)
-                        .range(15.0..=360.0)
-                        .suffix(" deg"),
-                )
-                .on_hover_text("Split arcs larger than this angular sweep (90 deg for quadrant splitting, 180/360 for full circles)")
-                .changed();
-            ui.end_row();
-
-            ui.label("Helical Arcs:");
-            ui.horizontal(|ui| {
+        grid_row(
+            ui,
+            "Max Arc Sweep",
+            Some(
+                "Split arcs larger than this angular sweep (90 deg for quadrant splitting, 180/360 for full circles)",
+            ),
+            |ui| {
                 dirty |= ui
-                    .checkbox(&mut p.allow_helical_arcs, "Allow helical G2/G3 with Z")
+                    .add(
+                        egui::DragValue::new(&mut p.max_arc_sweep_deg)
+                            .speed(1.0)
+                            .range(15.0..=360.0)
+                            .suffix(" deg"),
+                    )
+                    .on_hover_text("Split arcs larger than this angular sweep (90 deg for quadrant splitting, 180/360 for full circles)")
                     .changed();
-                if !p.allow_helical_arcs {
-                    dirty |= ui
-                        .add(
-                            egui::DragValue::new(&mut p.helical_linearize_tol_mm)
-                                .speed(0.002)
-                                .range(0.001..=0.5)
-                                .fixed_decimals(3)
-                                .prefix("Tol ")
-                                .suffix(" mm"),
-                        )
-                        .changed();
-                }
-            });
-            ui.end_row();
+            },
+        );
 
-            ui.label("Drill Cycles (G81/G83/G73):");
+        grid_row(ui, "Helical Arcs", None, |ui| {
+            dirty |= ui
+                .checkbox(&mut p.allow_helical_arcs, "Allow helical G2/G3 with Z")
+                .changed();
+            if !p.allow_helical_arcs {
+                dirty |= ui
+                    .add(
+                        egui::DragValue::new(&mut p.helical_linearize_tol_mm)
+                            .speed(0.002)
+                            .range(0.001..=0.5)
+                            .fixed_decimals(3)
+                            .prefix("Tol ")
+                            .suffix(" mm"),
+                    )
+                    .changed();
+            }
+        });
+
+        grid_row(ui, "Drill Cycles (G81/G83/G73)", None, |ui| {
             dirty |= ui
                 .checkbox(
                     &mut p.expand_drill_cycles,
@@ -721,9 +761,9 @@ fn show_arcs_cycles_comp_tab(ui: &mut egui::Ui, p: &mut PostProfile) -> bool {
                 )
                 .on_hover_text("Enable for controllers without native G81/G82/G83/G73 support (such as GRBL 1.1)")
                 .changed();
-            ui.end_row();
+        });
 
-            ui.label("Tool Change Mode:");
+        grid_row(ui, "Tool Change Mode", None, |ui| {
             egui::ComboBox::from_id_salt("post_tc_mode_cb")
                 .selected_text(p.tool_change_mode.label())
                 .show_ui(ui, |ui| {
@@ -733,18 +773,24 @@ fn show_arcs_cycles_comp_tab(ui: &mut egui::Ui, p: &mut PostProfile) -> bool {
                             .changed();
                     }
                 });
-            ui.end_row();
+        });
 
-            ui.label("WCS & Offsets:");
+        grid_row(ui, "WCS & Offsets", None, |ui| {
             ui.vertical(|ui| {
                 dirty |= ui
                     .checkbox(&mut p.emit_wcs_code, "Emit WCS code (G54..G59)")
                     .changed();
                 dirty |= ui
-                    .checkbox(&mut p.allow_extended_wcs, "Allow extended WCS (G59.1..G59.3)")
+                    .checkbox(
+                        &mut p.allow_extended_wcs,
+                        "Allow extended WCS (G59.1..G59.3)",
+                    )
                     .changed();
                 dirty |= ui
-                    .checkbox(&mut p.use_g43_length_offset, "Emit G43 H# tool length offset")
+                    .checkbox(
+                        &mut p.use_g43_length_offset,
+                        "Emit G43 H# tool length offset",
+                    )
                     .changed();
                 dirty |= ui
                     .checkbox(
@@ -753,11 +799,14 @@ fn show_arcs_cycles_comp_tab(ui: &mut egui::Ui, p: &mut PostProfile) -> bool {
                     )
                     .changed();
                 dirty |= ui
-                    .checkbox(&mut p.safe_home_z_on_end, "Retract to safe home Z on program end")
+                    .checkbox(
+                        &mut p.safe_home_z_on_end,
+                        "Retract to safe home Z on program end",
+                    )
                     .changed();
             });
-            ui.end_row();
         });
+    });
     dirty
 }
 
@@ -822,17 +871,14 @@ fn show_templates_blocks_tab(ui: &mut egui::Ui, p: &mut PostProfile) -> bool {
 fn show_rotary_post_tab(ui: &mut egui::Ui, p: &mut PostProfile) -> bool {
     let mut dirty = false;
     let r = &mut p.rotary;
-    egui::Grid::new("post_rotary_grid")
-        .num_columns(2)
-        .spacing([12.0, 6.0])
-        .show(ui, |ui| {
-            ui.label("Rotary Output:");
+    inspector_grid(ui, "post_rotary_grid", |ui| {
+        grid_row(ui, "Rotary Output", None, |ui| {
             dirty |= ui
                 .checkbox(&mut r.enabled, "Enable 4th-axis rotary output ([rotary])")
                 .changed();
-            ui.end_row();
+        });
 
-            ui.label("Axis Letter:");
+        grid_row(ui, "Axis Letter", None, |ui| {
             egui::ComboBox::from_id_salt("post_rotary_axis_cb")
                 .selected_text(format!("{}", r.axis_letter))
                 .show_ui(ui, |ui| {
@@ -842,15 +888,15 @@ fn show_rotary_post_tab(ui: &mut egui::Ui, p: &mut PostProfile) -> bool {
                             .changed();
                     }
                 });
-            ui.end_row();
+        });
 
-            ui.label("Angle Decimals:");
+        grid_row(ui, "Angle Decimals", None, |ui| {
             dirty |= ui
                 .add(egui::DragValue::new(&mut r.angle_decimals).range(1..=5))
                 .changed();
-            ui.end_row();
+        });
 
-            ui.label("Inverse Time Feed (G93):");
+        grid_row(ui, "Inverse Time Feed (G93)", None, |ui| {
             ui.vertical(|ui| {
                 dirty |= ui
                     .checkbox(
@@ -865,9 +911,9 @@ fn show_rotary_post_tab(ui: &mut egui::Ui, p: &mut PostProfile) -> bool {
                     )
                     .changed();
             });
-            ui.end_row();
+        });
 
-            ui.label("Max Rotary Feed:");
+        grid_row(ui, "Max Rotary Feed", None, |ui| {
             dirty |= ui
                 .add(
                     egui::DragValue::new(&mut r.max_rotary_feed_deg_min)
@@ -876,9 +922,9 @@ fn show_rotary_post_tab(ui: &mut egui::Ui, p: &mut PostProfile) -> bool {
                         .suffix(" deg/min"),
                 )
                 .changed();
-            ui.end_row();
+        });
 
-            ui.label("Unwind Mode:");
+        grid_row(ui, "Unwind Mode", None, |ui| {
             egui::ComboBox::from_id_salt("post_rotary_unwind_cb")
                 .selected_text(r.unwind_mode.label())
                 .show_ui(ui, |ui| {
@@ -888,9 +934,9 @@ fn show_rotary_post_tab(ui: &mut egui::Ui, p: &mut PostProfile) -> bool {
                             .changed();
                     }
                 });
-            ui.end_row();
+        });
 
-            ui.label("Swapped Linear Axis:");
+        grid_row(ui, "Swapped Linear Axis", None, |ui| {
             let swap_lbl = match r.swap_linear_axis {
                 None => "None (Native 4th Axis)",
                 Some(SwapAxisTarget::ReplaceY) => "Replace Y Axis (Rotary Wrap)",
@@ -917,8 +963,8 @@ fn show_rotary_post_tab(ui: &mut egui::Ui, p: &mut PostProfile) -> bool {
                         )
                         .changed();
                 });
-            ui.end_row();
         });
+    });
     dirty
 }
 
@@ -1002,17 +1048,17 @@ mod tests {
             .expect("Clone to Custom .post.toml button must render");
         let _ = run_frame(click(clone_btn), &mut modal, &mut profiles, &mut logs);
         let (out2, _) = run_frame(vec![], &mut modal, &mut profiles, &mut logs);
-        assert!(modal.clone_draft_open);
+        assert!(modal.clone_state.open);
 
-        // Frame 4: click "Create Custom Profile"
+        // Frame 4: click "Create Clone"
         let create_btn = out2
             .shapes
             .iter()
-            .find_map(|cs| find_text(&cs.shape, "Create Custom Profile"))
-            .expect("Create Custom Profile button must render in clone bar");
+            .find_map(|cs| find_text(&cs.shape, "Create Clone"))
+            .expect("Create Clone button must render in clone bar");
         let (_, act_clone) = run_frame(click(create_btn), &mut modal, &mut profiles, &mut logs);
         assert!(act_clone.profiles_modified);
-        assert!(!modal.clone_draft_open);
+        assert!(!modal.clone_state.open);
 
         let cloned_prof = &profiles[modal.selected_idx];
         assert!(!cloned_prof.is_builtin);

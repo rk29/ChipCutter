@@ -1,7 +1,7 @@
 use chip_math::DisplayUnit;
 use chip_tools::{CutterGeometry, Tool};
 
-use crate::widgets::{INPUT_COL_WIDTH, grid_row, inspector_grid};
+use crate::widgets::{INPUT_COL_WIDTH, drag_angle_deg, drag_length_mm, grid_row, inspector_grid};
 
 pub(super) const TOOL_NUM_W: f32 = INPUT_COL_WIDTH + 28.0;
 pub(super) const TOOL_COMBO_W: f32 = INPUT_COL_WIDTH + 96.0;
@@ -290,22 +290,17 @@ pub(super) fn edit_mm_grid_row(
     val_mm: &mut f64,
     unit: DisplayUnit,
 ) {
-    let mut disp = unit.from_mm(*val_mm);
     grid_row(ui, label, Some(tooltip), |ui| {
-        if ui
-            .add_sized(
-                [TOOL_NUM_W, 20.0],
-                egui::DragValue::new(&mut disp)
-                    .speed(0.05)
-                    .max_decimals(4)
-                    .range(0.0..=1_000.0)
-                    .suffix(format!(" {}", unit.suffix())),
-            )
-            .on_hover_text(tooltip)
-            .changed()
-        {
-            *val_mm = unit.to_mm(disp);
-        }
+        drag_length_mm(
+            ui,
+            ("tool_mm", label),
+            val_mm,
+            unit,
+            0.0,
+            1_000.0,
+            0.05,
+            TOOL_NUM_W,
+        );
     });
 }
 
@@ -387,13 +382,15 @@ fn edit_cutter_geometry_fields(ui: &mut egui::Ui, geom: &mut CutterGeometry, uni
             let ang_tip =
                 "Full included cone angle of the chamfer mill or V-bit (e.g., 60 or 90 degrees)";
             grid_row(ui, "Included Angle", Some(ang_tip), |ui| {
-                ui.add_sized(
-                    [TOOL_NUM_W, 20.0],
-                    egui::DragValue::new(included_angle_deg)
-                        .range(10.0..=170.0)
-                        .suffix("°"),
-                )
-                .on_hover_text(ang_tip);
+                drag_angle_deg(
+                    ui,
+                    "chamfer_included_angle",
+                    included_angle_deg,
+                    10.0,
+                    170.0,
+                    0.5,
+                    TOOL_NUM_W,
+                );
             });
             edit_mm_auto_tip_row(ui, "Flute Length", flute_length_mm, unit);
             edit_mm_auto_tip_row(ui, "Overall Length", overall_length_mm, unit);
@@ -417,13 +414,15 @@ fn edit_cutter_geometry_fields(ui: &mut egui::Ui, geom: &mut CutterGeometry, uni
             edit_mm_auto_tip_row(ui, "Drill Diameter", diameter_mm, unit);
             let pt_tip = "Drill tip point angle (commonly 118 or 135 degrees)";
             grid_row(ui, "Point Angle", Some(pt_tip), |ui| {
-                ui.add_sized(
-                    [TOOL_NUM_W, 20.0],
-                    egui::DragValue::new(point_angle_deg)
-                        .range(60.0..=160.0)
-                        .suffix("°"),
-                )
-                .on_hover_text(pt_tip);
+                drag_angle_deg(
+                    ui,
+                    "drill_point_angle",
+                    point_angle_deg,
+                    60.0,
+                    160.0,
+                    0.5,
+                    TOOL_NUM_W,
+                );
             });
             edit_mm_auto_tip_row(ui, "Flute Length", flute_length_mm, unit);
             edit_mm_auto_tip_row(ui, "Overall Length", overall_length_mm, unit);
@@ -509,13 +508,15 @@ fn edit_cutter_geometry_fields(ui: &mut egui::Ui, geom: &mut CutterGeometry, uni
             });
             let ang_tip = "Included thread flank angle (60 deg for ISO Metric and Unified UNC/UNF)";
             grid_row(ui, "Thread Angle", Some(ang_tip), |ui| {
-                ui.add_sized(
-                    [TOOL_NUM_W, 20.0],
-                    egui::DragValue::new(thread_angle_deg)
-                        .range(29.0..=90.0)
-                        .suffix("°"),
-                )
-                .on_hover_text(ang_tip);
+                drag_angle_deg(
+                    ui,
+                    "thread_flank_angle",
+                    thread_angle_deg,
+                    29.0,
+                    90.0,
+                    0.5,
+                    TOOL_NUM_W,
+                );
             });
             edit_mm_grid_row(
                 ui,
@@ -707,14 +708,15 @@ fn edit_cutter_geometry_fields(ui: &mut egui::Ui, geom: &mut CutterGeometry, uni
             );
             let ang_tip = "Dovetail flank angle measured from the horizontal floor (typically 45° or 60°, valid range 15°..85°)";
             grid_row(ui, "Side Angle", Some(ang_tip), |ui| {
-                ui.add_sized(
-                    [TOOL_NUM_W, 20.0],
-                    egui::DragValue::new(side_angle_deg)
-                        .speed(0.5)
-                        .range(15.5..=84.5)
-                        .suffix("°"),
-                )
-                .on_hover_text(ang_tip);
+                drag_angle_deg(
+                    ui,
+                    "dovetail_side_angle",
+                    side_angle_deg,
+                    15.5,
+                    84.5,
+                    0.5,
+                    TOOL_NUM_W,
+                );
             });
             edit_mm_grid_row(
                 ui,

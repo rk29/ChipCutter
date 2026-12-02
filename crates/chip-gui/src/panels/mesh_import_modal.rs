@@ -9,7 +9,10 @@ use chip_math::{Aabb3, DisplayUnit};
 
 use crate::{
     theme::ThemeTokens,
-    widgets::{IconKind, inline_icon, primary_icon_button, static_card},
+    widgets::{
+        BannerKind, IconKind, ModalShell, inline_banner, inline_icon, inspector_grid, modal_footer,
+        primary_icon_button, static_card,
+    },
 };
 
 /// Committed mesh import payload emitted by [`MeshImportModalState::show`].
@@ -189,18 +192,23 @@ impl MeshImportModalState {
 
         let mut keep_open = self.open;
         let mut close_clicked = false;
-        let mut commit: Option<MeshImportCommit> = None;
+        let mut import_clicked = false;
+        let can_import =
+            std::cell::Cell::new(self.preview_mesh.is_some() && self.preview_error.is_none());
 
-        egui::Window::new("Import 3D Mesh (STL / OBJ / 3MF)")
-            .id(egui::Id::unique("chipcutter_mesh_import_modal"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .default_width(540.0)
-            .open(&mut keep_open)
-            .show(ctx, |ui| {
+        let _ = ModalShell::new(
+            "chipcutter_mesh_import_modal",
+            "Import 3D Mesh (STL / OBJ / 3MF)",
+        )
+        .fixed_width(540.0)
+        .default_size([564.0, 560.0])
+        .resizable(false)
+        .scrollable_body(Some(460.0))
+        .show(
+            ctx,
+            &mut keep_open,
+            |ui| {
                 let tok = ThemeTokens::from_ui(ui);
-                ui.set_min_width(510.0);
 
                 ui.horizontal(|ui| {
                     inline_icon(ui, IconKind::StepModel, tok.accent, 15.0);
@@ -218,7 +226,9 @@ impl MeshImportModalState {
                         }
                         if ui
                             .small_button("Sample Wave (OBJ)")
-                            .on_hover_text("Preview built-in 80×60×15 mm sinusoidal wave relief OBJ")
+                            .on_hover_text(
+                                "Preview built-in 80×60×15 mm sinusoidal wave relief OBJ",
+                            )
                             .clicked()
                         {
                             self.load_builtin_fixture(
@@ -228,7 +238,9 @@ impl MeshImportModalState {
                         }
                         if ui
                             .small_button("Sample Dome (STL)")
-                            .on_hover_text("Preview built-in 70×70×33 mm sculpted hemisphere dome STL")
+                            .on_hover_text(
+                                "Preview built-in 70×70×33 mm sculpted hemisphere dome STL",
+                            )
                             .clicked()
                         {
                             self.load_builtin_fixture(
@@ -250,19 +262,26 @@ impl MeshImportModalState {
                             .show_ui(ui, |ui| {
                                 for u in MeshUnitKind::ALL {
                                     ui.selectable_value(&mut self.selected_unit, u, u.label())
-                                        .on_hover_text(format!("Interpret raw mesh coordinates in {}", u.label()));
+                                        .on_hover_text(format!(
+                                            "Interpret raw mesh coordinates in {}",
+                                            u.label()
+                                        ));
                                 }
                             })
                             .response
-                            .on_hover_text("Select physical unit of raw mesh coordinates (verify physical size below)");
+                            .on_hover_text(
+                                "Select physical unit of raw mesh coordinates (verify physical size below)",
+                            );
                         if self.selected_unit != prev {
                             self.dirty_preview = true;
                         }
                     });
 
                     if let Some(det) = self.detected_unit {
-                        ui.colored_label(
-                            tok.info_fg,
+                        ui.add_space(3.0);
+                        inline_banner(
+                            ui,
+                            BannerKind::Info,
                             format!(
                                 "File metadata declared unit: {} (pre-selected automatically).",
                                 det.label()
@@ -273,14 +292,14 @@ impl MeshImportModalState {
                         .as_ref()
                         .is_some_and(|m| m.format.is_unitless_by_spec())
                     {
-                        ui.colored_label(
-                            tok.warn_fg,
+                        ui.add_space(3.0);
+                        inline_banner(
+                            ui,
+                            BannerKind::Warn,
                             "STL and OBJ files do not store physical units — verify the X × Y × Z dimensions below before importing to avoid a 25.4× scale error.",
                         );
                     }
                 });
-
-                ui.add_space(4.0);
 
                 static_card(ui, Some("Initial Orientation, Scale, & Placement"), |ui| {
                     ui.horizontal_wrapped(|ui| {
@@ -353,11 +372,9 @@ impl MeshImportModalState {
                     });
                 });
 
-                ui.add_space(4.0);
-
                 static_card(ui, Some("Physical Size & Mesh Diagnostics"), |ui| {
                     if let Some(err) = &self.preview_error {
-                        ui.colored_label(tok.error_fg, format!("Parse error: {err}"));
+                        inline_banner(ui, BannerKind::Error, format!("Parse error: {err}"));
                     } else if let Some(mesh) = &self.preview_mesh {
                         let (_, eff_aabb) = self.compute_effective_transform_and_aabb(mesh);
                         let sz = if eff_aabb.is_valid() {
@@ -366,86 +383,74 @@ impl MeshImportModalState {
                             mesh.aabb_mm.size()
                         };
                         let d = &mesh.diagnostics;
-                        egui::Grid::new("mesh_import_diag_grid")
-                            .num_columns(2)
-                            .spacing([12.0, 4.0])
-                            .show(ui, |ui| {
-                                ui.weak("Format:");
-                                ui.strong(mesh.format.label());
-                                ui.end_row();
+                        inspector_grid(ui, "mesh_import_diag_grid", |ui| {
+                            ui.weak("Format:");
+                            ui.strong(mesh.format.label());
+                            ui.end_row();
 
-                                ui.weak("Physical Size (mm):");
-                                ui.strong(format!(
-                                    "{:.2} × {:.2} × {:.2} mm",
-                                    sz.x, sz.y, sz.z
-                                ));
-                                ui.end_row();
+                            ui.weak("Physical Size (mm):");
+                            ui.strong(format!("{:.2} × {:.2} × {:.2} mm", sz.x, sz.y, sz.z));
+                            ui.end_row();
 
-                                ui.weak("Physical Size (in):");
-                                ui.label(format!(
-                                    "{:.3} × {:.3} × {:.3} in",
-                                    sz.x / 25.4,
-                                    sz.y / 25.4,
-                                    sz.z / 25.4
-                                ));
-                                ui.end_row();
+                            ui.weak("Physical Size (in):");
+                            ui.label(format!(
+                                "{:.3} × {:.3} × {:.3} in",
+                                sz.x / 25.4,
+                                sz.y / 25.4,
+                                sz.z / 25.4
+                            ));
+                            ui.end_row();
 
-                                ui.weak("Display Size:");
-                                ui.label(format!(
-                                    "{} × {} × {}",
-                                    display_unit.format_length(sz.x),
-                                    display_unit.format_length(sz.y),
-                                    display_unit.format_length(sz.z)
-                                ));
-                                ui.end_row();
+                            ui.weak("Display Size:");
+                            ui.label(format!(
+                                "{} × {} × {}",
+                                display_unit.format_length(sz.x),
+                                display_unit.format_length(sz.y),
+                                display_unit.format_length(sz.z)
+                            ));
+                            ui.end_row();
 
-                                ui.weak("Triangles / Vertices:");
-                                ui.label(format!(
-                                    "{} triangles · {} welded vertices ({} degenerate removed)",
-                                    d.valid_triangle_count,
-                                    d.welded_vertex_count,
-                                    d.degenerate_triangles_removed
-                                ));
-                                ui.end_row();
+                            ui.weak("Triangles / Vertices:");
+                            ui.label(format!(
+                                "{} triangles · {} welded vertices ({} degenerate removed)",
+                                d.valid_triangle_count,
+                                d.welded_vertex_count,
+                                d.degenerate_triangles_removed
+                            ));
+                            ui.end_row();
 
-                                ui.weak("Manifold Status:");
-                                if d.is_watertight {
-                                    ui.colored_label(
-                                        tok.clean_fg,
-                                        format!(
-                                            "Watertight (0 open edges · {:.2} cm³)",
-                                            d.signed_volume_mm3 / 1000.0
-                                        ),
-                                    );
-                                } else {
-                                    ui.colored_label(
-                                        tok.warn_fg,
-                                        format!(
-                                            "Open / Non-Manifold ({} open · {} non-manifold edges)",
-                                            d.open_boundary_edges, d.non_manifold_edges
-                                        ),
-                                    );
-                                }
-                                ui.end_row();
-                            });
+                            ui.weak("Manifold Status:");
+                            if d.is_watertight {
+                                ui.colored_label(
+                                    tok.clean_fg,
+                                    format!(
+                                        "Watertight (0 open edges · {:.2} cm³)",
+                                        d.signed_volume_mm3 / 1000.0
+                                    ),
+                                );
+                            } else {
+                                ui.colored_label(
+                                    tok.warn_fg,
+                                    format!(
+                                        "Open / Non-Manifold ({} open · {} non-manifold edges)",
+                                        d.open_boundary_edges, d.non_manifold_edges
+                                    ),
+                                );
+                            }
+                            ui.end_row();
+                        });
                     } else {
                         ui.weak("Select an .stl, .obj, or .3mf file to preview.");
                     }
                 });
-
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if ui
-                        .button("Cancel")
-                        .on_hover_text("Close the mesh import dialog without modifying the workspace")
-                        .clicked()
-                    {
-                        close_clicked = true;
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let can_import =
-                            self.preview_mesh.is_some() && self.preview_error.is_none();
-                        ui.add_enabled_ui(can_import, |ui| {
+                can_import.set(self.preview_mesh.is_some() && self.preview_error.is_none());
+            },
+            |ui| {
+                modal_footer(
+                    ui,
+                    |_| {},
+                    |ui| {
+                        ui.add_enabled_ui(can_import.get(), |ui| {
                             if primary_icon_button(
                                 ui,
                                 IconKind::StepModel,
@@ -454,30 +459,45 @@ impl MeshImportModalState {
                             )
                             .clicked()
                             {
-                                let unit_override = if self.detected_unit == Some(self.selected_unit)
-                                {
-                                    None
-                                } else {
-                                    Some(self.selected_unit)
-                                };
-                                let transform = self
-                                    .preview_mesh
-                                    .as_ref()
-                                    .map_or(ModelTransform::IDENTITY, |m| {
-                                        self.compute_effective_transform_and_aabb(m).0
-                                    });
-                                commit = Some(MeshImportCommit {
-                                    source_name: self.source_label.clone(),
-                                    source_path: self.source_path.clone(),
-                                    raw_bytes: self.raw_bytes.clone(),
-                                    unit_override,
-                                    transform,
-                                });
+                                import_clicked = true;
                             }
                         });
-                    });
+                        if ui
+                            .button("Cancel")
+                            .on_hover_text(
+                                "Close the mesh import dialog without modifying the workspace",
+                            )
+                            .clicked()
+                        {
+                            close_clicked = true;
+                        }
+                    },
+                );
+            },
+        );
+
+        let commit = if import_clicked {
+            let unit_override = if self.detected_unit == Some(self.selected_unit) {
+                None
+            } else {
+                Some(self.selected_unit)
+            };
+            let transform = self
+                .preview_mesh
+                .as_ref()
+                .map_or(ModelTransform::IDENTITY, |m| {
+                    self.compute_effective_transform_and_aabb(m).0
                 });
-            });
+            Some(MeshImportCommit {
+                source_name: self.source_label.clone(),
+                source_path: self.source_path.clone(),
+                raw_bytes: self.raw_bytes.clone(),
+                unit_override,
+                transform,
+            })
+        } else {
+            None
+        };
 
         if close_clicked || commit.is_some() {
             keep_open = false;

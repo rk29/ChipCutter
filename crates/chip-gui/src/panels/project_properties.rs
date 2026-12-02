@@ -4,13 +4,16 @@
 use std::path::Path;
 
 use chip_machines::MachineDefinition;
-use chip_math::DisplayUnit;
+use chip_math::{DisplayUnit, EvalContext};
 use chip_project::ProjectDocument;
 use chip_tools::{MaterialCategory, ProjectMaterialSelection, builtin_workpiece_materials};
 
 use crate::{
     theme::ThemeTokens,
-    widgets::{INPUT_COL_WIDTH, grid_row, inspector_grid, section_card, static_card},
+    widgets::{
+        BadgeTone, INPUT_COL_WIDTH, InspectorForm, ModalShell, badge_pill, grid_row,
+        inspector_grid, inspector_scroll_area, modal_footer, section_card, static_card,
+    },
 };
 
 const PROP_CONTROL_W: f32 = INPUT_COL_WIDTH + 138.0;
@@ -273,10 +276,9 @@ pub fn show_project_properties_cards(
                     )
                     .on_hover_text(chip_tip);
                     if eff_mat.gummy_chip_weld_risk {
-                        ui.colored_label(tok.warn_fg, "[Weld Risk]")
-                            .on_hover_text(
-                                "Gummy/ductile material prone to chip welding if cut dry or below h_min",
-                            );
+                        badge_pill(ui, "[Weld Risk]", BadgeTone::Warn).on_hover_text(
+                            "Gummy/ductile material prone to chip welding if cut dry or below h_min",
+                        );
                     }
                 });
 
@@ -465,65 +467,36 @@ pub fn show_project_properties_cards(
             let sketches_text = format!("{} sketch(es)", pctx.project.sketches.len());
             let avoid_text = format!("{} region(s)", pctx.project.avoid_regions.len());
 
+            let eval_ctx = EvalContext::new(pctx.project.display_units);
             inspector_grid(ui, (id_scope, "project_props_summary_grid"), |ui| {
-                summary_row(
-                    ui,
-                    &tok,
-                    "File Path",
-                    &file_path_text,
-                    Some("On-disk location of the active .chip.toml project file"),
-                );
-                summary_row(
-                    ui,
-                    &tok,
-                    "Schema Version",
-                    &schema_text,
-                    Some("Project document serialization schema version"),
-                );
-                summary_row(
-                    ui,
-                    &tok,
-                    "Workpiece Material",
-                    &eff_mat.name,
-                    Some(
-                        "Effective project-level workpiece stock material inherited by all operations",
-                    ),
-                );
-                summary_row(
-                    ui,
-                    &tok,
-                    "Models",
-                    &models_text,
-                    Some("Linked 3D STEP solids and triangle meshes in this project"),
-                );
-                summary_row(
-                    ui,
-                    &tok,
-                    "Setups / Operations",
-                    &setups_ops_text,
-                    Some("Total clamping Setups and CAM operations in this project"),
-                );
-                summary_row(
-                    ui,
-                    &tok,
-                    "Project Tools",
-                    &tools_text,
-                    Some("Embedded cutter snapshots stored inside this project"),
-                );
-                summary_row(
-                    ui,
-                    &tok,
-                    "2D Sketches",
-                    &sketches_text,
-                    Some("Parametric and imported DXF/SVG 2D sketch layers"),
-                );
-                summary_row(
-                    ui,
-                    &tok,
-                    "Shared Keep-Out Regions",
-                    &avoid_text,
-                    Some("Reusable project-level shared Avoid / Keep-Out regions"),
-                );
+                let mut form =
+                    InspectorForm::new(ui, (id_scope, "project_props_summary_form"), &eval_ctx);
+                form.set_tip("On-disk location of the active .chip.toml project file")
+                    .row("File Path", |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&file_path_text).color(tok.text_primary),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text("On-disk location of the active .chip.toml project file");
+                    });
+                form.set_tip("Project document serialization schema version")
+                    .value_row("Schema Version", &schema_text);
+                form.set_tip(
+                    "Effective project-level workpiece stock material inherited by all operations",
+                )
+                .value_row("Workpiece Material", &eff_mat.name);
+                form.set_tip("Linked 3D STEP solids and triangle meshes in this project")
+                    .value_row("Models", &models_text);
+                form.set_tip("Total clamping Setups and CAM operations in this project")
+                    .value_row("Setups / Operations", &setups_ops_text);
+                form.set_tip("Embedded cutter snapshots stored inside this project")
+                    .value_row("Project Tools", &tools_text);
+                form.set_tip("Parametric and imported DXF/SVG 2D sketch layers")
+                    .value_row("2D Sketches", &sketches_text);
+                form.set_tip("Reusable project-level shared Avoid / Keep-Out regions")
+                    .value_row("Shared Keep-Out Regions", &avoid_text);
             });
         },
     );
@@ -565,19 +538,16 @@ pub fn show_project_inspector(
         });
     });
 
-    egui::ScrollArea::vertical()
-        .id_salt("project_inspector_scroll")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            actions = show_project_properties_cards(
-                ui,
-                "inspector",
-                INSPECTOR_CONTROL_W,
-                &mut name_draft,
-                &pctx,
-                &mut commit_name_requested,
-            );
-        });
+    inspector_scroll_area(ui, "project_inspector_scroll", |ui| {
+        actions = show_project_properties_cards(
+            ui,
+            "inspector",
+            INSPECTOR_CONTROL_W,
+            &mut name_draft,
+            &pctx,
+            &mut commit_name_requested,
+        );
+    });
 
     if commit_name_requested {
         let trimmed = name_draft.trim();
@@ -610,38 +580,29 @@ pub fn show_project_properties_modal(
         state.synced_project_name = pctx.project.project_name.clone();
     }
 
-    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-        state.name_draft = pctx.project.project_name.clone();
-        state.open = false;
-        return actions;
-    }
-
     let mut keep_open = state.open;
     let mut close_clicked = false;
     let mut commit_name_requested = false;
 
-    egui::Window::new("Project Properties")
-        .id(egui::Id::unique(PROJECT_PROPERTIES_WINDOW_ID))
-        .open(&mut keep_open)
+    let _ = ModalShell::new(PROJECT_PROPERTIES_WINDOW_ID, "Project Properties")
         .default_size([540.0, 620.0])
         .min_size([460.0, 340.0])
         .resizable(true)
-        .collapsible(false)
-        .show(ctx, |ui| {
-            let total_w = ui.available_width().max(440.0);
-            let total_h = ui.available_height().max(260.0);
-            let footer_h = 34.0_f32;
-            let body_h = (total_h - footer_h).max(180.0);
-            ui.set_min_width(total_w);
+        .show(
+            ctx,
+            &mut keep_open,
+            |ui| {
+                let total_w = ui.available_width().max(440.0);
+                let total_h = ui.available_height().max(260.0);
+                let footer_h = 38.0_f32;
+                let body_h = (total_h - footer_h).max(180.0);
+                ui.set_min_width(total_w);
 
-            ui.allocate_ui_with_layout(
-                egui::vec2(total_w, body_h),
-                egui::Layout::top_down(egui::Align::LEFT),
-                |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("project_properties_scroll")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(total_w, body_h),
+                    egui::Layout::top_down(egui::Align::LEFT),
+                    |ui| {
+                        inspector_scroll_area(ui, "project_properties_scroll", |ui| {
                             ui.set_width((total_w - 14.0).max(380.0));
                             actions = show_project_properties_cards(
                                 ui,
@@ -652,23 +613,29 @@ pub fn show_project_properties_modal(
                                 &mut commit_name_requested,
                             );
                         });
-                },
-            );
+                    },
+                );
+            },
+            |ui| {
+                modal_footer(
+                    ui,
+                    |_| {},
+                    |ui| {
+                        if ui
+                            .button("Close")
+                            .on_hover_text("Apply pending changes and close Project Properties")
+                            .clicked()
+                        {
+                            close_clicked = true;
+                        }
+                    },
+                );
+            },
+        );
 
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button("Close")
-                        .on_hover_text("Apply pending changes and close Project Properties")
-                        .clicked()
-                    {
-                        commit_name_requested = true;
-                        close_clicked = true;
-                    }
-                });
-            });
-        });
+    if close_clicked {
+        commit_name_requested = true;
+    }
 
     if commit_name_requested {
         let trimmed = state.name_draft.trim();
@@ -676,26 +643,12 @@ pub fn show_project_properties_modal(
             actions.rename_project = Some(trimmed.to_string());
             state.synced_project_name = trimmed.to_string();
         }
+    } else if !keep_open {
+        state.name_draft = pctx.project.project_name.clone();
     }
 
     state.open = keep_open && !close_clicked;
     actions
-}
-
-fn summary_row(
-    ui: &mut egui::Ui,
-    tok: &ThemeTokens,
-    label: &str,
-    value: &str,
-    tooltip: Option<&str>,
-) {
-    grid_row(ui, label, tooltip, |ui| {
-        let resp =
-            ui.add(egui::Label::new(egui::RichText::new(value).color(tok.text_primary)).truncate());
-        if let Some(tip) = tooltip {
-            resp.on_hover_text(tip);
-        }
-    });
 }
 
 #[cfg(test)]

@@ -5,6 +5,12 @@ use chip_machines::{
 };
 use chip_post::load_available_post_profiles;
 
+use crate::widgets::{
+    BannerKind, COMBO_COL_WIDTH, InlineCloneAction, InlineCloneState, ModalShell, danger_button,
+    grid_row, inline_banner, inline_clone_bar, inspector_grid, modal_footer, optional_text_edit,
+    read_only_builtin_banner, split_pane_layout,
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MachineEditorTab {
     #[default]
@@ -32,9 +38,7 @@ pub struct MachineManagerModalState {
     pub open: bool,
     pub selected_idx: usize,
     pub tab: MachineEditorTab,
-    pub clone_draft_open: bool,
-    pub clone_new_id: String,
-    pub clone_new_name: String,
+    pub clone_state: InlineCloneState,
     pub copy_source_machine_idx: usize,
     pub new_shank_draft_mm: f64,
     pub status_banner: Option<(bool, String)>,
@@ -48,9 +52,7 @@ impl Default for MachineManagerModalState {
             open: false,
             selected_idx: 0,
             tab: MachineEditorTab::SpecsKinematics,
-            clone_draft_open: false,
-            clone_new_id: String::new(),
-            clone_new_name: String::new(),
+            clone_state: InlineCloneState::default(),
             copy_source_machine_idx: 0,
             new_shank_draft_mm: 6.0,
             status_banner: None,
@@ -106,13 +108,20 @@ impl MachineManagerModalState {
         }
 
         let mut keep_open = self.open;
+        let mut close_clicked = false;
         let available_posts = load_available_post_profiles(None);
 
-        egui::Window::new("ChipCutter Machine Manager")
-            .open(&mut keep_open)
-            .default_size([940.0, 700.0])
-            .resizable(true)
-            .show(ctx, |ui| {
+        let _ = ModalShell::new(
+            "chipcutter_machine_manager_modal",
+            "ChipCutter Machine Manager",
+        )
+        .default_size([940.0, 700.0])
+        .min_size([740.0, 500.0])
+        .resizable(true)
+        .show(
+            ctx,
+            &mut keep_open,
+            |ui| {
                 // Top action toolbar
                 let selected_is_builtin = machines[self.selected_idx].is_builtin;
                 let selected_id = machines[self.selected_idx].id.clone();
@@ -128,10 +137,10 @@ impl MachineManagerModalState {
                     {
                         let existing: Vec<String> =
                             machines.iter().map(|m| m.id.clone()).collect();
-                        self.clone_new_id =
-                            allocate_unique_custom_machine_id(&selected_id, &existing);
-                        self.clone_new_name = format!("{selected_name} (Custom)");
-                        self.clone_draft_open = true;
+                        self.clone_state.open_with(
+                            allocate_unique_custom_machine_id(&selected_id, &existing),
+                            format!("{selected_name} (Custom)"),
+                        );
                     }
 
                     if ui
@@ -223,18 +232,24 @@ impl MachineManagerModalState {
                         ));
                     }
 
-                    if ui
-                        .add_enabled(!selected_is_builtin, egui::Button::new("Delete Custom"))
-                        .on_hover_text(if selected_is_builtin {
-                            "Built-in presets are read-only and cannot be deleted."
-                        } else {
-                            "Remove this custom machine definition from your user configuration."
+                    let del_clicked = ui
+                        .add_enabled_ui(!selected_is_builtin, |ui| {
+                            danger_button(ui, "Delete Custom")
+                                .on_hover_text(
+                                    "Remove this custom machine definition from your user configuration.",
+                                )
+                                .on_disabled_hover_text(
+                                    "Built-in presets are read-only and cannot be deleted.",
+                                )
+                                .clicked()
                         })
-                        .clicked()
-                    {
+                        .inner;
+                    if del_clicked {
                         match delete_user_machine(&selected_id) {
                             Ok(()) => {
-                                let msg = format!("Deleted custom machine '{selected_name}' ({selected_id}).");
+                                let msg = format!(
+                                    "Deleted custom machine '{selected_name}' ({selected_id})."
+                                );
                                 logs.push(format!("[MACHINES] {msg}"));
                                 self.status_banner = Some((false, msg));
                                 machines.remove(self.selected_idx);
@@ -251,252 +266,235 @@ impl MachineManagerModalState {
                 });
 
                 // Optional inline Clone prompt
-                if self.clone_draft_open {
+                if self.clone_state.open {
                     ui.add_space(4.0);
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.strong("Clone Machine:");
-                            ui.label("ID:");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.clone_new_id)
-                                    .desired_width(160.0),
-                            )
-                            .on_hover_text("Unique filesystem-safe identifier for the cloned custom machine (.machine.toml)");
-                            ui.label("Name:");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.clone_new_name)
-                                    .desired_width(240.0),
-                            )
-                            .on_hover_text("Display name shown in Machine Manager and Setup Inspector");
-                            if ui
-                                .button("Create Clone")
-                                .on_hover_text("Save the cloned editable custom machine profile to your user directory")
-                                .clicked()
-                            {
-                                match clone_machine_definition(
-                                    &machines[self.selected_idx],
-                                    self.clone_new_id.trim(),
-                                    self.clone_new_name.trim(),
-                                )
-                                .and_then(|cloned| {
-                                    save_user_machine(&cloned)?;
-                                    Ok(cloned)
-                                }) {
-                                    Ok(cloned) => {
-                                        let msg = format!(
-                                            "Created editable custom machine '{}' ({}) with {} tools.",
-                                            cloned.name,
-                                            cloned.id,
-                                            cloned.tools.len()
-                                        );
-                                        logs.push(format!("[MACHINES] {msg}"));
-                                        self.status_banner = Some((false, msg));
-                                        machines.push(cloned);
-                                        self.selected_idx = machines.len() - 1;
-                                        self.clone_draft_open = false;
-                                        actions.machines_modified = true;
-                                    }
-                                    Err(err) => {
-                                        self.status_banner =
-                                            Some((true, format!("Clone failed: {err}")));
-                                    }
-                                }
+                    if let InlineCloneAction::Confirm { id, name } =
+                        inline_clone_bar(ui, &mut self.clone_state, "Machine")
+                    {
+                        match clone_machine_definition(&machines[self.selected_idx], &id, &name)
+                            .and_then(|cloned| {
+                                self.persist_machine(&cloned)?;
+                                Ok(cloned)
+                            })
+                        {
+                            Ok(cloned) => {
+                                let msg = format!(
+                                    "Created editable custom machine '{}' ({}) with {} tools.",
+                                    cloned.name,
+                                    cloned.id,
+                                    cloned.tools.len()
+                                );
+                                logs.push(format!("[MACHINES] {msg}"));
+                                self.status_banner = Some((false, msg));
+                                machines.push(cloned);
+                                self.selected_idx = machines.len() - 1;
+                                actions.machines_modified = true;
                             }
-                            if ui
-                                .button("Cancel")
-                                .on_hover_text("Dismiss the clone machine prompt without creating a new profile")
-                                .clicked()
-                            {
-                                self.clone_draft_open = false;
+                            Err(err) => {
+                                self.status_banner = Some((true, format!("Clone failed: {err}")));
                             }
-                        });
-                    });
+                        }
+                    }
                 }
 
                 if let Some((is_err, msg)) = &self.status_banner {
                     ui.add_space(4.0);
-                    let color = if *is_err {
-                        egui::Color32::from_rgb(239, 68, 68)
-                    } else {
-                        egui::Color32::from_rgb(56, 189, 248)
-                    };
-                    ui.colored_label(color, msg);
+                    inline_banner(
+                        ui,
+                        if *is_err {
+                            BannerKind::Error
+                        } else {
+                            BannerKind::Info
+                        },
+                        msg,
+                    );
                 }
 
                 ui.separator();
 
-                // Split pane: left machine list, right specs/rotary/tools
-                ui.columns(2, |cols| {
-                    // Left column: available machines
-                    cols[0].heading(format!("Machines ({})", machines.len()));
-                    egui::ScrollArea::vertical()
-                        .id_salt("machine_manager_list")
-                        .max_height(560.0)
-                        .show(&mut cols[0], |ui| {
-                            for (idx, m) in machines.iter().enumerate() {
-                                let selected = idx == self.selected_idx;
-                                let mut badges = String::new();
-                                if m.is_builtin {
-                                    badges.push_str("[Built-In]");
-                                } else {
-                                    badges.push_str("[Custom]");
-                                }
-                                if m.id.eq_ignore_ascii_case(active_project_machine_id) {
-                                    badges.push_str("  [Active]");
-                                }
-                                if m.id.eq_ignore_ascii_case(default_pref_machine_id) {
-                                    badges.push_str("  [Default]");
-                                }
-                                let rotary_tag = m
-                                    .rotary
-                                    .as_ref()
-                                    .map_or("3-Axis", |_| "4th-Axis");
-                                let label = format!(
-                                    "{}\n{}  |  {:.0}×{:.0}×{:.0} mm  |  {:.0}–{:.0} RPM  |  {}  |  {} tools",
-                                    m.name,
-                                    badges,
-                                    m.travel_mm.x_mm,
-                                    m.travel_mm.y_mm,
-                                    m.travel_mm.z_mm,
-                                    m.spindle.min_rpm,
-                                    m.spindle.max_rpm,
-                                    rotary_tag,
-                                    m.tools.len()
-                                );
-                                if ui
-                                    .selectable_label(selected, label)
-                                    .on_hover_text("Inspect this CNC machine profile's travels, spindle, rotary specs, and tool library")
-                                    .clicked()
-                                {
-                                    self.selected_idx = idx;
-                                    self.clone_draft_open = false;
-                                }
-                            }
-                        });
-
-                    // Right column: details / editor
-                    let right = &mut cols[1];
-                    let is_builtin = machines[self.selected_idx].is_builtin;
-                    let m_id_copy = machines[self.selected_idx].id.clone();
-
-                    if is_builtin {
-                        egui::Frame::group(right.style()).show(right, |ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.colored_label(
-                                    egui::Color32::from_rgb(250, 204, 21),
-                                    "Built-in preset (read-only)",
-                                );
-                                ui.label(
-                                    "— updated cleanly on app upgrades. Clone to customize specs or tools.",
-                                );
-                                if ui
-                                    .button("Clone to Customize")
-                                    .on_hover_text("Create an editable custom copy of this built-in machine profile")
-                                    .clicked()
-                                {
-                                    let existing: Vec<String> =
-                                        machines.iter().map(|m| m.id.clone()).collect();
-                                    let name_now = machines[self.selected_idx].name.clone();
-                                    self.clone_new_id =
-                                        allocate_unique_custom_machine_id(&m_id_copy, &existing);
-                                    self.clone_new_name = format!("{name_now} (Custom)");
-                                    self.clone_draft_open = true;
-                                }
-                            });
-                        });
-                        right.add_space(4.0);
-                    }
-
-                    right.horizontal(|ui| {
-                        ui.selectable_value(
-                            &mut self.tab,
-                            MachineEditorTab::SpecsKinematics,
-                            "Specs & Kinematics",
+                let body_h = (ui.available_height() - 38.0).max(340.0);
+                let body_w = ui.available_width().max(700.0);
+                let list_labels: Vec<String> = machines
+                    .iter()
+                    .map(|m| {
+                        let mut badges = if m.is_builtin {
+                            "[Built-In]".to_string()
+                        } else {
+                            "[Custom]".to_string()
+                        };
+                        if m.id.eq_ignore_ascii_case(active_project_machine_id) {
+                            badges.push_str("  [Active]");
+                        }
+                        if m.id.eq_ignore_ascii_case(default_pref_machine_id) {
+                            badges.push_str("  [Default]");
+                        }
+                        let rotary_tag = m.rotary.as_ref().map_or("3-Axis", |_| "4th-Axis");
+                        format!(
+                            "{}\n{}  |  {:.0}×{:.0}×{:.0} mm  |  {:.0}–{:.0} RPM  |  {}  |  {} tools",
+                            m.name,
+                            badges,
+                            m.travel_mm.x_mm,
+                            m.travel_mm.y_mm,
+                            m.travel_mm.z_mm,
+                            m.spindle.min_rpm,
+                            m.spindle.max_rpm,
+                            rotary_tag,
+                            m.tools.len()
                         )
-                        .on_hover_text("View or edit machine axis travels, spindle RPM limits, feed/rapid limits, and default post profile");
-                        ui.selectable_value(&mut self.tab, MachineEditorTab::Rotary, "4th Axis")
-                            .on_hover_text("View or edit optional 4th-axis rotary chuck dimensions, slew rate, and 4-axis post profile");
-                        ui.selectable_value(
-                            &mut self.tab,
-                            MachineEditorTab::Tools,
-                            format!("Tools ({})", machines[self.selected_idx].tools.len()),
-                        )
-                        .on_hover_text("Inspect or copy cutting tools belonging to this CNC machine profile");
-                    });
-                    right.separator();
+                    })
+                    .collect();
+                let current_selected = self.selected_idx;
+                let clicked_idx = ui
+                    .allocate_ui_with_layout(
+                        egui::vec2(body_w, body_h),
+                        egui::Layout::top_down(egui::Align::LEFT),
+                        |ui| {
+                            let (picked, ()) = split_pane_layout(
+                                ui,
+                                "machine_manager_split",
+                                310.0,
+                                340.0,
+                                |ui| {
+                                    ui.heading(format!("Machines ({})", list_labels.len()));
+                                    ui.add_space(4.0);
+                                    let mut picked = None;
+                                    for (idx, label) in list_labels.iter().enumerate() {
+                                        let selected = idx == current_selected;
+                                        if ui
+                                            .selectable_label(selected, label)
+                                            .on_hover_text("Inspect this CNC machine profile's travels, spindle, rotary specs, and tool library")
+                                            .clicked()
+                                        {
+                                            picked = Some(idx);
+                                        }
+                                    }
+                                    picked
+                                },
+                                |right| {
+                                let is_builtin = machines[self.selected_idx].is_builtin;
+                                let m_id_copy = machines[self.selected_idx].id.clone();
 
-                    let mut dirty = false;
-                    let mut copy_from_idx_and_tool: Option<(usize, usize)> = None;
+                                if is_builtin {
+                                    if read_only_builtin_banner(
+                                        right,
+                                        "machine preset",
+                                        "Clone to Customize",
+                                    ) {
+                                        let existing: Vec<String> =
+                                            machines.iter().map(|m| m.id.clone()).collect();
+                                        let name_now = machines[self.selected_idx].name.clone();
+                                        self.clone_state.open_with(
+                                            allocate_unique_custom_machine_id(
+                                                &m_id_copy, &existing,
+                                            ),
+                                            format!("{name_now} (Custom)"),
+                                        );
+                                    }
+                                    right.add_space(4.0);
+                                }
 
-                    egui::ScrollArea::vertical()
-                        .id_salt("machine_manager_editor")
-                        .max_height(520.0)
-                        .show(right, |ui| {
-                            match self.tab {
-                                MachineEditorTab::SpecsKinematics => {
-                                    let m = &mut machines[self.selected_idx];
-                                    ui.add_enabled_ui(!is_builtin, |ui| {
-                                        egui::Grid::new("machine_specs_grid")
-                                            .num_columns(2)
-                                            .spacing([12.0, 6.0])
-                                            .show(ui, |ui| {
-                                                ui.label("Machine ID:");
-                                                ui.monospace(&m.id);
-                                                ui.end_row();
+                                right.horizontal_wrapped(|ui| {
+                                    ui.selectable_value(
+                                        &mut self.tab,
+                                        MachineEditorTab::SpecsKinematics,
+                                        "Specs & Kinematics",
+                                    )
+                                    .on_hover_text("View or edit machine axis travels, spindle RPM limits, feed/rapid limits, and default post profile");
+                                    ui.selectable_value(
+                                        &mut self.tab,
+                                        MachineEditorTab::Rotary,
+                                        "4th Axis",
+                                    )
+                                    .on_hover_text("View or edit optional 4th-axis rotary chuck dimensions, slew rate, and 4-axis post profile");
+                                    ui.selectable_value(
+                                        &mut self.tab,
+                                        MachineEditorTab::Tools,
+                                        format!("Tools ({})", machines[self.selected_idx].tools.len()),
+                                    )
+                                    .on_hover_text("Inspect or copy cutting tools belonging to this CNC machine profile");
+                                });
+                                right.separator();
 
-                                                ui.label("Display Name:");
-                                                if ui
-                                                    .text_edit_singleline(&mut m.name)
-                                                    .on_hover_text("Human-readable CNC machine name")
-                                                    .changed()
-                                                {
-                                                    dirty = true;
-                                                }
-                                                ui.end_row();
+                                let mut dirty = false;
+                                let mut copy_from_idx_and_tool: Option<(usize, usize)> = None;
 
-                                                ui.label("Manufacturer:");
-                                                let mut mfr =
-                                                    m.manufacturer.clone().unwrap_or_default();
-                                                if ui
-                                                    .text_edit_singleline(&mut mfr)
-                                                    .on_hover_text("Optional CNC machine builder or vendor name")
-                                                    .changed()
-                                                {
-                                                    m.manufacturer = if mfr.trim().is_empty() {
-                                                        None
-                                                    } else {
-                                                        Some(mfr)
-                                                    };
-                                                    dirty = true;
-                                                }
-                                                ui.end_row();
+                                match self.tab {
+                                    MachineEditorTab::SpecsKinematics => {
+                                        let m = &mut machines[self.selected_idx];
+                                        right.add_enabled_ui(!is_builtin, |ui| {
+                                            inspector_grid(ui, "machine_specs_grid", |ui| {
+                                                grid_row(ui, "Machine ID", None, |ui| {
+                                                    ui.monospace(&m.id);
+                                                });
 
-                                                ui.label("Description:");
-                                                let mut desc =
-                                                    m.description.clone().unwrap_or_default();
-                                                if ui
-                                                    .add(
-                                                        egui::TextEdit::multiline(&mut desc)
-                                                            .desired_rows(2)
-                                                            .desired_width(280.0)
-                                                            .hint_text("Optional notes about this CNC machine"),
-                                                    )
-                                                    .on_hover_text(
+                                                grid_row(
+                                                    ui,
+                                                    "Display Name",
+                                                    Some("Human-readable CNC machine name"),
+                                                    |ui| {
+                                                        if ui
+                                                            .text_edit_singleline(&mut m.name)
+                                                            .on_hover_text(
+                                                                "Human-readable CNC machine name",
+                                                            )
+                                                            .changed()
+                                                        {
+                                                            dirty = true;
+                                                        }
+                                                    },
+                                                );
+
+                                                grid_row(
+                                                    ui,
+                                                    "Manufacturer",
+                                                    Some("Optional CNC machine builder or vendor name"),
+                                                    |ui| {
+                                                        if optional_text_edit(
+                                                            ui,
+                                                            &mut m.manufacturer,
+                                                            "Builder / vendor",
+                                                            COMBO_COL_WIDTH + 60.0,
+                                                        ) {
+                                                            dirty = true;
+                                                        }
+                                                    },
+                                                );
+
+                                                grid_row(
+                                                    ui,
+                                                    "Description",
+                                                    Some(
                                                         "Optional multi-line notes or setup remarks saved inside .machine.toml",
-                                                    )
-                                                    .changed()
-                                                {
-                                                    m.description = if desc.trim().is_empty() {
-                                                        None
-                                                    } else {
-                                                        Some(desc)
-                                                    };
-                                                    dirty = true;
-                                                }
-                                                ui.end_row();
+                                                    ),
+                                                    |ui| {
+                                                        let mut desc =
+                                                            m.description.clone().unwrap_or_default();
+                                                        if ui
+                                                            .add(
+                                                                egui::TextEdit::multiline(&mut desc)
+                                                                    .desired_rows(2)
+                                                                    .desired_width(280.0)
+                                                                    .hint_text(
+                                                                        "Optional notes about this CNC machine",
+                                                                    ),
+                                                            )
+                                                            .on_hover_text(
+                                                                "Optional multi-line notes or setup remarks saved inside .machine.toml",
+                                                            )
+                                                            .changed()
+                                                        {
+                                                            m.description =
+                                                                if desc.trim().is_empty() {
+                                                                    None
+                                                                } else {
+                                                                    Some(desc)
+                                                                };
+                                                            dirty = true;
+                                                        }
+                                                    },
+                                                );
 
-                                                ui.label("Travel X / Y / Z (mm):");
-                                                ui.horizontal(|ui| {
+                                                grid_row(ui, "Travel X / Y / Z (mm)", None, |ui| {
                                                     dirty |= ui
                                                         .add(
                                                             egui::DragValue::new(&mut m.travel_mm.x_mm)
@@ -525,10 +523,8 @@ impl MachineManagerModalState {
                                                         .on_hover_text("Maximum Z-axis vertical travel (mm)")
                                                         .changed();
                                                 });
-                                                ui.end_row();
 
-                                                ui.label("Spindle RPM (Min / Max):");
-                                                ui.horizontal(|ui| {
+                                                grid_row(ui, "Spindle RPM (Min / Max)", None, |ui| {
                                                     dirty |= ui
                                                         .add(
                                                             egui::DragValue::new(&mut m.spindle.min_rpm)
@@ -547,10 +543,8 @@ impl MachineManagerModalState {
                                                         .on_hover_text("Maximum supported spindle speed (RPM)")
                                                         .changed();
                                                 });
-                                                ui.end_row();
 
-                                                ui.label("Spindle Power (W):");
-                                                ui.horizontal(|ui| {
+                                                grid_row(ui, "Spindle Power (W)", None, |ui| {
                                                     let mut has_power =
                                                         m.spindle.power_watts.is_some();
                                                     if ui
@@ -585,339 +579,382 @@ impl MachineManagerModalState {
                                                         ui.weak("Unspecified");
                                                     }
                                                 });
-                                                ui.end_row();
 
-                                                ui.label("Collet / Holder:");
-                                                if ui
-                                                    .text_edit_singleline(&mut m.spindle.collet_type)
-                                                    .on_hover_text("Spindle taper or collet system (e.g., ER11, ER20, ISO20, BT30)")
-                                                    .changed()
-                                                {
-                                                    dirty = true;
-                                                }
-                                                ui.end_row();
-
-                                                ui.label("Supported Shanks:");
-                                                ui.vertical(|ui| {
-                                                    let mut remove_shank_idx: Option<usize> = None;
-                                                    ui.horizontal_wrapped(|ui| {
-                                                        if m.spindle
-                                                            .supported_shank_diameters_mm
-                                                            .is_empty()
+                                                grid_row(
+                                                    ui,
+                                                    "Collet / Holder",
+                                                    Some(
+                                                        "Spindle taper or collet system (e.g., ER11, ER20, ISO20, BT30)",
+                                                    ),
+                                                    |ui| {
+                                                        if ui
+                                                            .text_edit_singleline(
+                                                                &mut m.spindle.collet_type,
+                                                            )
+                                                            .on_hover_text("Spindle taper or collet system (e.g., ER11, ER20, ISO20, BT30)")
+                                                            .changed()
                                                         {
-                                                            ui.weak("Any shank diameter (unrestricted)");
-                                                        } else {
-                                                            for (s_idx, &dia) in m
-                                                                .spindle
+                                                            dirty = true;
+                                                        }
+                                                    },
+                                                );
+
+                                                grid_row(ui, "Supported Shanks", None, |ui| {
+                                                    ui.vertical(|ui| {
+                                                        let mut remove_shank_idx: Option<usize> =
+                                                            None;
+                                                        ui.horizontal_wrapped(|ui| {
+                                                            if m.spindle
                                                                 .supported_shank_diameters_mm
-                                                                .iter()
-                                                                .enumerate()
+                                                                .is_empty()
                                                             {
-                                                                if ui
-                                                                    .small_button(format!(
-                                                                        "{} mm [x]",
-                                                                        format_shank_mm(dia)
-                                                                    ))
-                                                                    .on_hover_text(
-                                                                        "Click to remove this supported collet shank diameter",
-                                                                    )
-                                                                    .clicked()
+                                                                ui.weak("Any shank diameter (unrestricted)");
+                                                            } else {
+                                                                for (s_idx, &dia) in m
+                                                                    .spindle
+                                                                    .supported_shank_diameters_mm
+                                                                    .iter()
+                                                                    .enumerate()
                                                                 {
-                                                                    remove_shank_idx = Some(s_idx);
+                                                                    if ui
+                                                                        .small_button(format!(
+                                                                            "{} mm [x]",
+                                                                            format_shank_mm(dia)
+                                                                        ))
+                                                                        .on_hover_text(
+                                                                            "Click to remove this supported collet shank diameter",
+                                                                        )
+                                                                        .clicked()
+                                                                    {
+                                                                        remove_shank_idx =
+                                                                            Some(s_idx);
+                                                                    }
                                                                 }
                                                             }
-                                                        }
-                                                    });
-                                                    if let Some(r_idx) = remove_shank_idx {
-                                                        m.spindle
-                                                            .supported_shank_diameters_mm
-                                                            .remove(r_idx);
-                                                        dirty = true;
-                                                    }
-                                                    ui.horizontal_wrapped(|ui| {
-                                                        ui.add(
-                                                            egui::DragValue::new(
-                                                                &mut self.new_shank_draft_mm,
-                                                            )
-                                                            .speed(0.1)
-                                                            .range(0.5..=50.0)
-                                                            .max_decimals(3)
-                                                            .suffix(" mm"),
-                                                        )
-                                                        .on_hover_text(
-                                                            "Custom collet shank diameter to add (mm)",
-                                                        );
-                                                        if ui
-                                                            .small_button("+ Add Shank")
-                                                            .on_hover_text(
-                                                                "Add the specified shank diameter to this spindle's supported collet list",
-                                                            )
-                                                            .clicked()
-                                                            && self.new_shank_draft_mm.is_finite()
-                                                            && self.new_shank_draft_mm > 0.0
-                                                        {
-                                                            let exists = m
-                                                                .spindle
+                                                        });
+                                                        if let Some(r_idx) = remove_shank_idx {
+                                                            m.spindle
                                                                 .supported_shank_diameters_mm
-                                                                .iter()
-                                                                .any(|d| {
-                                                                    (*d - self.new_shank_draft_mm)
-                                                                        .abs()
-                                                                        < 1e-3
-                                                                });
-                                                            if !exists {
-                                                                m.spindle
-                                                                    .supported_shank_diameters_mm
-                                                                    .push(self.new_shank_draft_mm);
-                                                                m.spindle
-                                                                    .supported_shank_diameters_mm
-                                                                    .sort_by(f64::total_cmp);
-                                                                dirty = true;
-                                                            }
+                                                                .remove(r_idx);
+                                                            dirty = true;
                                                         }
-                                                    });
-                                                    ui.horizontal_wrapped(|ui| {
-                                                        ui.weak("Presets:");
-                                                        for preset in
-                                                            [3.175_f64, 4.0, 6.0, 6.35, 8.0, 12.0]
-                                                        {
-                                                            let present = m
-                                                                .spindle
-                                                                .supported_shank_diameters_mm
-                                                                .iter()
-                                                                .any(|d| (*d - preset).abs() < 1e-3);
-                                                            if ui
-                                                                .selectable_label(
-                                                                    present,
-                                                                    format!(
-                                                                        "{} mm",
-                                                                        format_shank_mm(preset)
-                                                                    ),
+                                                        ui.horizontal_wrapped(|ui| {
+                                                            ui.add(
+                                                                egui::DragValue::new(
+                                                                    &mut self.new_shank_draft_mm,
                                                                 )
+                                                                .speed(0.1)
+                                                                .range(0.5..=50.0)
+                                                                .max_decimals(3)
+                                                                .suffix(" mm"),
+                                                            )
+                                                            .on_hover_text(
+                                                                "Custom collet shank diameter to add (mm)",
+                                                            );
+                                                            if ui
+                                                                .small_button("+ Add Shank")
                                                                 .on_hover_text(
-                                                                    "Toggle this standard collet shank diameter",
+                                                                    "Add the specified shank diameter to this spindle's supported collet list",
                                                                 )
                                                                 .clicked()
+                                                                && self.new_shank_draft_mm.is_finite()
+                                                                && self.new_shank_draft_mm > 0.0
                                                             {
-                                                                if present {
+                                                                let exists = m
+                                                                    .spindle
+                                                                    .supported_shank_diameters_mm
+                                                                    .iter()
+                                                                    .any(|d| {
+                                                                        (*d - self
+                                                                            .new_shank_draft_mm)
+                                                                            .abs()
+                                                                            < 1e-3
+                                                                    });
+                                                                if !exists {
                                                                     m.spindle
                                                                         .supported_shank_diameters_mm
-                                                                        .retain(|d| {
-                                                                            (*d - preset).abs()
-                                                                                >= 1e-3
-                                                                        });
-                                                                } else {
-                                                                    m.spindle
-                                                                        .supported_shank_diameters_mm
-                                                                        .push(preset);
+                                                                        .push(
+                                                                            self.new_shank_draft_mm,
+                                                                        );
                                                                     m.spindle
                                                                         .supported_shank_diameters_mm
                                                                         .sort_by(f64::total_cmp);
+                                                                    dirty = true;
                                                                 }
-                                                                dirty = true;
                                                             }
-                                                        }
+                                                        });
+                                                        ui.horizontal_wrapped(|ui| {
+                                                            ui.weak("Presets:");
+                                                            for preset in [
+                                                                3.175_f64, 4.0, 6.0, 6.35, 8.0,
+                                                                12.0,
+                                                            ] {
+                                                                let present = m
+                                                                    .spindle
+                                                                    .supported_shank_diameters_mm
+                                                                    .iter()
+                                                                    .any(|d| {
+                                                                        (*d - preset).abs() < 1e-3
+                                                                    });
+                                                                if ui
+                                                                    .selectable_label(
+                                                                        present,
+                                                                        format!(
+                                                                            "{} mm",
+                                                                            format_shank_mm(preset)
+                                                                        ),
+                                                                    )
+                                                                    .on_hover_text(
+                                                                        "Toggle this standard collet shank diameter",
+                                                                    )
+                                                                    .clicked()
+                                                                {
+                                                                    if present {
+                                                                        m.spindle
+                                                                            .supported_shank_diameters_mm
+                                                                            .retain(|d| {
+                                                                                (*d - preset).abs()
+                                                                                    >= 1e-3
+                                                                            });
+                                                                    } else {
+                                                                        m.spindle
+                                                                            .supported_shank_diameters_mm
+                                                                            .push(preset);
+                                                                        m.spindle
+                                                                            .supported_shank_diameters_mm
+                                                                            .sort_by(f64::total_cmp);
+                                                                    }
+                                                                    dirty = true;
+                                                                }
+                                                            }
+                                                        });
                                                     });
                                                 });
-                                                ui.end_row();
 
-                                                ui.label("Tool Change:");
-                                                egui::ComboBox::from_id_salt("machine_tc_combo")
-                                                    .selected_text(m.tool_change.label())
-                                                    .show_ui(ui, |ui| {
-                                                        for kind in [
-                                                            MachineToolChangeKind::Manual,
-                                                            MachineToolChangeKind::QuickChange,
-                                                            MachineToolChangeKind::AutomaticAtc,
-                                                        ] {
-                                                            if ui
-                                                                .selectable_value(
-                                                                    &mut m.tool_change,
-                                                                    kind,
-                                                                    kind.label(),
-                                                                )
-                                                                .on_hover_text("Select tool-changing capability of this CNC machine")
-                                                                .changed()
-                                                            {
-                                                                dirty = true;
+                                                grid_row(ui, "Tool Change", None, |ui| {
+                                                    egui::ComboBox::from_id_salt("machine_tc_combo")
+                                                        .selected_text(m.tool_change.label())
+                                                        .show_ui(ui, |ui| {
+                                                            for kind in [
+                                                                MachineToolChangeKind::Manual,
+                                                                MachineToolChangeKind::QuickChange,
+                                                                MachineToolChangeKind::AutomaticAtc,
+                                                            ] {
+                                                                if ui
+                                                                    .selectable_value(
+                                                                        &mut m.tool_change,
+                                                                        kind,
+                                                                        kind.label(),
+                                                                    )
+                                                                    .on_hover_text("Select tool-changing capability of this CNC machine")
+                                                                    .changed()
+                                                                {
+                                                                    dirty = true;
+                                                                }
                                                             }
-                                                        }
-                                                    })
-                                                    .response
-                                                    .on_hover_text("Select manual, quick-change, or automatic tool changer (ATC)");
-                                                ui.end_row();
-
-                                                ui.label("Toolsetter / Probe:");
-                                                if ui
-                                                    .checkbox(
-                                                        &mut m.has_toolsetter,
-                                                        "Machine has fixed toolsetter",
-                                                    )
-                                                    .on_hover_text("Enable if the machine automatically probes tool length on tool changes")
-                                                    .changed()
-                                                {
-                                                    dirty = true;
-                                                }
-                                                ui.end_row();
-
-                                                ui.label("Max Rapid XY / Z (mm/min):");
-                                                ui.horizontal(|ui| {
-                                                    dirty |= ui
-                                                        .add(
-                                                            egui::DragValue::new(
-                                                                &mut m.kinematics.max_rapid_xy_mm_min,
-                                                            )
-                                                            .speed(50.0)
-                                                            .range(100.0..=50_000.0)
-                                                            .prefix("XY "),
-                                                        )
-                                                        .on_hover_text("Maximum XY G0 rapid traverse speed used for cycle-time estimation (mm/min)")
-                                                        .changed();
-                                                    dirty |= ui
-                                                        .add(
-                                                            egui::DragValue::new(
-                                                                &mut m.kinematics.max_rapid_z_mm_min,
-                                                            )
-                                                            .speed(50.0)
-                                                            .range(50.0..=30_000.0)
-                                                            .prefix("Z "),
-                                                        )
-                                                        .on_hover_text("Maximum Z G0 rapid traverse speed used for cycle-time estimation (mm/min)")
-                                                        .changed();
+                                                        })
+                                                        .response
+                                                        .on_hover_text("Select manual, quick-change, or automatic tool changer (ATC)");
                                                 });
-                                                ui.end_row();
 
-                                                ui.label("Max Cut Feed XY / Z (mm/min):");
-                                                ui.horizontal(|ui| {
-                                                    dirty |= ui
-                                                        .add(
-                                                            egui::DragValue::new(
-                                                                &mut m.kinematics.max_cut_feed_xy_mm_min,
-                                                            )
-                                                            .speed(50.0)
-                                                            .range(50.0..=30_000.0)
-                                                            .prefix("XY "),
+                                                grid_row(ui, "Toolsetter / Probe", None, |ui| {
+                                                    if ui
+                                                        .checkbox(
+                                                            &mut m.has_toolsetter,
+                                                            "Machine has fixed toolsetter",
                                                         )
-                                                        .on_hover_text("Maximum XY cutting feed rate (mm/min)")
-                                                        .changed();
-                                                    dirty |= ui
-                                                        .add(
-                                                            egui::DragValue::new(
-                                                                &mut m.kinematics.max_cut_feed_z_mm_min,
-                                                            )
-                                                            .speed(25.0)
-                                                            .range(20.0..=15_000.0)
-                                                            .prefix("Z "),
-                                                        )
-                                                        .on_hover_text("Maximum Z plunge cutting feed rate (mm/min)")
-                                                        .changed();
+                                                        .on_hover_text("Enable if the machine automatically probes tool length on tool changes")
+                                                        .changed()
+                                                    {
+                                                        dirty = true;
+                                                    }
                                                 });
-                                                ui.end_row();
 
-                                                ui.label("Accel / Tool Change Time:");
-                                                ui.horizontal(|ui| {
-                                                    dirty |= ui
-                                                        .add(
-                                                            egui::DragValue::new(
-                                                                &mut m.kinematics.accel_mm_s2,
+                                                grid_row(
+                                                    ui,
+                                                    "Max Rapid XY / Z (mm/min)",
+                                                    None,
+                                                    |ui| {
+                                                        dirty |= ui
+                                                            .add(
+                                                                egui::DragValue::new(
+                                                                    &mut m
+                                                                        .kinematics
+                                                                        .max_rapid_xy_mm_min,
+                                                                )
+                                                                .speed(50.0)
+                                                                .range(100.0..=50_000.0)
+                                                                .prefix("XY "),
                                                             )
-                                                            .speed(10.0)
-                                                            .range(10.0..=20_000.0)
-                                                            .suffix(" mm/s²"),
-                                                        )
-                                                        .on_hover_text("Nominal axis acceleration for trapezoidal cycle-time estimation (mm/s^2)")
-                                                        .changed();
-                                                    dirty |= ui
-                                                        .add(
-                                                            egui::DragValue::new(
-                                                                &mut m.kinematics.tool_change_time_sec,
+                                                            .on_hover_text("Maximum XY G0 rapid traverse speed used for cycle-time estimation (mm/min)")
+                                                            .changed();
+                                                        dirty |= ui
+                                                            .add(
+                                                                egui::DragValue::new(
+                                                                    &mut m
+                                                                        .kinematics
+                                                                        .max_rapid_z_mm_min,
+                                                                )
+                                                                .speed(50.0)
+                                                                .range(50.0..=30_000.0)
+                                                                .prefix("Z "),
                                                             )
-                                                            .speed(1.0)
-                                                            .range(0.0..=300.0)
-                                                            .suffix(" s"),
-                                                        )
-                                                        .on_hover_text("Estimated seconds per tool change added to simulated cycle time")
-                                                        .changed();
-                                                });
-                                                ui.end_row();
+                                                            .on_hover_text("Maximum Z G0 rapid traverse speed used for cycle-time estimation (mm/min)")
+                                                            .changed();
+                                                    },
+                                                );
 
-                                                ui.label("Junction Deviation:");
-                                                dirty |= ui
-                                                    .add(
-                                                        egui::DragValue::new(
-                                                            &mut m.kinematics.junction_deviation_mm,
-                                                        )
-                                                        .speed(0.005)
-                                                        .range(0.0..=5.0)
-                                                        .fixed_decimals(3)
-                                                        .suffix(" mm"),
-                                                    )
-                                                    .on_hover_text(
+                                                grid_row(
+                                                    ui,
+                                                    "Max Cut Feed XY / Z (mm/min)",
+                                                    None,
+                                                    |ui| {
+                                                        dirty |= ui
+                                                            .add(
+                                                                egui::DragValue::new(
+                                                                    &mut m
+                                                                        .kinematics
+                                                                        .max_cut_feed_xy_mm_min,
+                                                                )
+                                                                .speed(50.0)
+                                                                .range(50.0..=30_000.0)
+                                                                .prefix("XY "),
+                                                            )
+                                                            .on_hover_text("Maximum XY cutting feed rate (mm/min)")
+                                                            .changed();
+                                                        dirty |= ui
+                                                            .add(
+                                                                egui::DragValue::new(
+                                                                    &mut m
+                                                                        .kinematics
+                                                                        .max_cut_feed_z_mm_min,
+                                                                )
+                                                                .speed(25.0)
+                                                                .range(20.0..=15_000.0)
+                                                                .prefix("Z "),
+                                                            )
+                                                            .on_hover_text("Maximum Z plunge cutting feed rate (mm/min)")
+                                                            .changed();
+                                                    },
+                                                );
+
+                                                grid_row(
+                                                    ui,
+                                                    "Accel / Tool Change Time",
+                                                    None,
+                                                    |ui| {
+                                                        dirty |= ui
+                                                            .add(
+                                                                egui::DragValue::new(
+                                                                    &mut m.kinematics.accel_mm_s2,
+                                                                )
+                                                                .speed(10.0)
+                                                                .range(10.0..=20_000.0)
+                                                                .suffix(" mm/s²"),
+                                                            )
+                                                            .on_hover_text("Nominal axis acceleration for trapezoidal cycle-time estimation (mm/s^2)")
+                                                            .changed();
+                                                        dirty |= ui
+                                                            .add(
+                                                                egui::DragValue::new(
+                                                                    &mut m
+                                                                        .kinematics
+                                                                        .tool_change_time_sec,
+                                                                )
+                                                                .speed(1.0)
+                                                                .range(0.0..=300.0)
+                                                                .suffix(" s"),
+                                                            )
+                                                            .on_hover_text("Estimated seconds per tool change added to simulated cycle time")
+                                                            .changed();
+                                                    },
+                                                );
+
+                                                grid_row(
+                                                    ui,
+                                                    "Junction Deviation",
+                                                    Some(
                                                         "Corner-blending junction deviation used for cycle-time lookahead estimation (mm)",
-                                                    )
-                                                    .changed();
-                                                ui.end_row();
-
-                                                ui.label("Default Post Profile:");
-                                                egui::ComboBox::from_id_salt("machine_post_combo")
-                                                    .selected_text(&m.default_post_profile)
-                                                    .show_ui(ui, |ui| {
-                                                        for p in &available_posts {
-                                                            if ui
-                                                                .selectable_value(
-                                                                    &mut m.default_post_profile,
-                                                                    p.id.clone(),
-                                                                    format!("{} ({})", p.name, p.id),
-                                                                )
-                                                                .on_hover_text("Assign this post-processor as the machine default")
-                                                                .changed()
-                                                            {
-                                                                dirty = true;
-                                                            }
-                                                        }
-                                                    })
-                                                    .response
-                                                    .on_hover_text("Default G-code post-processor profile applied to new Setups on this machine");
-                                                ui.end_row();
-                                            });
-                                    });
-                                }
-                                MachineEditorTab::Rotary => {
-                                    let m = &mut machines[self.selected_idx];
-                                    ui.add_enabled_ui(!is_builtin, |ui| {
-                                        let mut has_rotary = m.rotary.is_some();
-                                        if ui
-                                            .checkbox(
-                                                &mut has_rotary,
-                                                "Equipped with 4th-Axis Rotary Module",
-                                            )
-                                            .changed()
-                                        {
-                                            if has_rotary {
-                                                m.rotary = Some(MachineRotaryDefaults {
-                                                    axis: "A".to_string(),
-                                                    max_stock_diameter_mm: 92.0,
-                                                    max_stock_length_mm: 200.0,
-                                                    chuck_diameter_mm: 50.0,
-                                                    chuck_length_mm: 20.0,
-                                                    default_post_profile_4axis: Some(
-                                                        "grblhal_4axis".to_string(),
                                                     ),
-                                                });
-                                            } else {
-                                                m.rotary = None;
-                                            }
-                                            dirty = true;
-                                        }
+                                                    |ui| {
+                                                        dirty |= ui
+                                                            .add(
+                                                                egui::DragValue::new(
+                                                                    &mut m
+                                                                        .kinematics
+                                                                        .junction_deviation_mm,
+                                                                )
+                                                                .speed(0.005)
+                                                                .range(0.0..=5.0)
+                                                                .fixed_decimals(3)
+                                                                .suffix(" mm"),
+                                                            )
+                                                            .on_hover_text(
+                                                                "Corner-blending junction deviation used for cycle-time lookahead estimation (mm)",
+                                                            )
+                                                            .changed();
+                                                    },
+                                                );
 
-                                        if let Some(rot) = &mut m.rotary {
-                                            ui.add_space(6.0);
-                                            egui::Grid::new("machine_rotary_grid")
-                                                .num_columns(2)
-                                                .spacing([12.0, 6.0])
-                                                .show(ui, |ui| {
-                                                    ui.label("Rotary Axis:");
-                                                    ui.horizontal(|ui| {
+                                                grid_row(ui, "Default Post Profile", None, |ui| {
+                                                    egui::ComboBox::from_id_salt("machine_post_combo")
+                                                        .selected_text(&m.default_post_profile)
+                                                        .show_ui(ui, |ui| {
+                                                            for p in &available_posts {
+                                                                if ui
+                                                                    .selectable_value(
+                                                                        &mut m.default_post_profile,
+                                                                        p.id.clone(),
+                                                                        format!(
+                                                                            "{} ({})",
+                                                                            p.name, p.id
+                                                                        ),
+                                                                    )
+                                                                    .on_hover_text("Assign this post-processor as the machine default")
+                                                                    .changed()
+                                                                {
+                                                                    dirty = true;
+                                                                }
+                                                            }
+                                                        })
+                                                        .response
+                                                        .on_hover_text("Default G-code post-processor profile applied to new Setups on this machine");
+                                                });
+                                            });
+                                        });
+                                    }
+                                    MachineEditorTab::Rotary => {
+                                        let m = &mut machines[self.selected_idx];
+                                        right.add_enabled_ui(!is_builtin, |ui| {
+                                            let mut has_rotary = m.rotary.is_some();
+                                            if ui
+                                                .checkbox(
+                                                    &mut has_rotary,
+                                                    "Equipped with 4th-Axis Rotary Module",
+                                                )
+                                                .changed()
+                                            {
+                                                if has_rotary {
+                                                    m.rotary = Some(MachineRotaryDefaults {
+                                                        axis: "A".to_string(),
+                                                        max_stock_diameter_mm: 92.0,
+                                                        max_stock_length_mm: 200.0,
+                                                        chuck_diameter_mm: 50.0,
+                                                        chuck_length_mm: 20.0,
+                                                        default_post_profile_4axis: Some(
+                                                            "grblhal_4axis".to_string(),
+                                                        ),
+                                                    });
+                                                } else {
+                                                    m.rotary = None;
+                                                }
+                                                dirty = true;
+                                            }
+
+                                            if let Some(rot) = &mut m.rotary {
+                                                ui.add_space(6.0);
+                                                inspector_grid(ui, "machine_rotary_grid", |ui| {
+                                                    grid_row(ui, "Rotary Axis", None, |ui| {
                                                         dirty |= ui
                                                             .selectable_value(
                                                                 &mut rot.axis,
@@ -933,239 +970,290 @@ impl MachineManagerModalState {
                                                             )
                                                             .changed();
                                                     });
-                                                    ui.end_row();
 
-                                                    ui.label("Max Stock Diameter / Length:");
-                                                    ui.horizontal(|ui| {
+                                                    grid_row(
+                                                        ui,
+                                                        "Max Stock Diameter / Length",
+                                                        None,
+                                                        |ui| {
+                                                            dirty |= ui
+                                                                .add(
+                                                                    egui::DragValue::new(
+                                                                        &mut rot
+                                                                            .max_stock_diameter_mm,
+                                                                    )
+                                                                    .speed(1.0)
+                                                                    .range(5.0..=500.0)
+                                                                    .prefix("Ø")
+                                                                    .suffix(" mm"),
+                                                                )
+                                                                .on_hover_text("Maximum stock swing diameter over the rotary bed (mm)")
+                                                                .changed();
+                                                            dirty |= ui
+                                                                .add(
+                                                                    egui::DragValue::new(
+                                                                        &mut rot
+                                                                            .max_stock_length_mm,
+                                                                    )
+                                                                    .speed(1.0)
+                                                                    .range(10.0..=2000.0)
+                                                                    .prefix("L ")
+                                                                    .suffix(" mm"),
+                                                                )
+                                                                .on_hover_text("Maximum cylindrical stock length between chuck and tailstock (mm)")
+                                                                .changed();
+                                                        },
+                                                    );
+
+                                                    grid_row(
+                                                        ui,
+                                                        "Chuck Diameter / Length",
+                                                        None,
+                                                        |ui| {
+                                                            dirty |= ui
+                                                                .add(
+                                                                    egui::DragValue::new(
+                                                                        &mut rot.chuck_diameter_mm,
+                                                                    )
+                                                                    .speed(1.0)
+                                                                    .range(10.0..=300.0)
+                                                                    .prefix("Ø")
+                                                                    .suffix(" mm"),
+                                                                )
+                                                                .on_hover_text("Outer diameter of the rotary chuck jaws used for collision checks (mm)")
+                                                                .changed();
+                                                            dirty |= ui
+                                                                .add(
+                                                                    egui::DragValue::new(
+                                                                        &mut rot.chuck_length_mm,
+                                                                    )
+                                                                    .speed(1.0)
+                                                                    .range(0.0..=200.0)
+                                                                    .prefix("L ")
+                                                                    .suffix(" mm"),
+                                                                )
+                                                                .on_hover_text("Axial length of the rotary chuck body protruding along the rotary axis (mm)")
+                                                                .changed();
+                                                        },
+                                                    );
+
+                                                    grid_row(ui, "Max Rotary Slew", None, |ui| {
                                                         dirty |= ui
                                                             .add(
                                                                 egui::DragValue::new(
-                                                                    &mut rot.max_stock_diameter_mm,
+                                                                    &mut m
+                                                                        .kinematics
+                                                                        .max_rotary_rate_deg_min,
                                                                 )
-                                                                .speed(1.0)
-                                                                .range(5.0..=500.0)
-                                                                .prefix("Ø")
-                                                                .suffix(" mm"),
+                                                                .speed(100.0)
+                                                                .range(60.0..=36_000.0)
+                                                                .suffix(" deg/min"),
                                                             )
-                                                            .on_hover_text("Maximum stock swing diameter over the rotary bed (mm)")
-                                                            .changed();
-                                                        dirty |= ui
-                                                            .add(
-                                                                egui::DragValue::new(
-                                                                    &mut rot.max_stock_length_mm,
-                                                                )
-                                                                .speed(1.0)
-                                                                .range(10.0..=2000.0)
-                                                                .prefix("L ")
-                                                                .suffix(" mm"),
-                                                            )
-                                                            .on_hover_text("Maximum cylindrical stock length between chuck and tailstock (mm)")
+                                                            .on_hover_text("Maximum angular slew speed of the 4th-axis rotary table (deg/min)")
                                                             .changed();
                                                     });
-                                                    ui.end_row();
 
-                                                    ui.label("Chuck Diameter / Length:");
-                                                    ui.horizontal(|ui| {
-                                                        dirty |= ui
-                                                            .add(
-                                                                egui::DragValue::new(
-                                                                    &mut rot.chuck_diameter_mm,
-                                                                )
-                                                                .speed(1.0)
-                                                                .range(10.0..=300.0)
-                                                                .prefix("Ø")
-                                                                .suffix(" mm"),
+                                                    grid_row(
+                                                        ui,
+                                                        "Default 4-Axis Post",
+                                                        None,
+                                                        |ui| {
+                                                            let current_p4 = rot
+                                                                .default_post_profile_4axis
+                                                                .clone()
+                                                                .unwrap_or_else(|| {
+                                                                    "linuxcnc_4axis".to_string()
+                                                                });
+                                                            egui::ComboBox::from_id_salt(
+                                                                "machine_4ax_post_combo",
                                                             )
-                                                            .on_hover_text("Outer diameter of the rotary chuck jaws used for collision checks (mm)")
-                                                            .changed();
-                                                        dirty |= ui
-                                                            .add(
-                                                                egui::DragValue::new(
-                                                                    &mut rot.chuck_length_mm,
-                                                                )
-                                                                .speed(1.0)
-                                                                .range(0.0..=200.0)
-                                                                .prefix("L ")
-                                                                .suffix(" mm"),
-                                                            )
-                                                            .on_hover_text("Axial length of the rotary chuck body protruding along the rotary axis (mm)")
-                                                            .changed();
-                                                    });
-                                                    ui.end_row();
-
-                                                    ui.label("Max Rotary Slew:");
-                                                    dirty |= ui
-                                                        .add(
-                                                            egui::DragValue::new(
-                                                                &mut m.kinematics
-                                                                    .max_rotary_rate_deg_min,
-                                                            )
-                                                            .speed(100.0)
-                                                            .range(60.0..=36_000.0)
-                                                            .suffix(" deg/min"),
-                                                        )
-                                                        .on_hover_text("Maximum angular slew speed of the 4th-axis rotary table (deg/min)")
-                                                        .changed();
-                                                    ui.end_row();
-
-                                                    ui.label("Default 4-Axis Post:");
-                                                    let current_p4 = rot
-                                                        .default_post_profile_4axis
-                                                        .clone()
-                                                        .unwrap_or_else(|| {
-                                                            "linuxcnc_4axis".to_string()
-                                                        });
-                                                    egui::ComboBox::from_id_salt(
-                                                        "machine_4ax_post_combo",
+                                                            .selected_text(&current_p4)
+                                                            .show_ui(ui, |ui| {
+                                                                for p in available_posts
+                                                                    .iter()
+                                                                    .filter(|p| p.rotary.enabled)
+                                                                {
+                                                                    if ui
+                                                                        .selectable_label(
+                                                                            current_p4 == p.id,
+                                                                            format!(
+                                                                                "{} ({})",
+                                                                                p.name, p.id
+                                                                            ),
+                                                                        )
+                                                                        .on_hover_text("Select default 4-axis post-processor for this machine")
+                                                                        .clicked()
+                                                                    {
+                                                                        rot.default_post_profile_4axis =
+                                                                            Some(p.id.clone());
+                                                                        dirty = true;
+                                                                    }
+                                                                }
+                                                            })
+                                                            .response
+                                                            .on_hover_text("Default 4-axis rotary post-processor profile for Setups using this machine");
+                                                        },
+                                                    );
+                                                });
+                                            }
+                                        });
+                                    }
+                                    MachineEditorTab::Tools => {
+                                        right.horizontal_wrapped(|ui| {
+                                            if ui
+                                                .button("Open in Tool Library ->")
+                                                .on_hover_text("Open the Tool Library Manager focused on this machine's tool set")
+                                                .clicked()
+                                            {
+                                                actions.open_tool_library_for_machine =
+                                                    Some(m_id_copy.clone());
+                                            }
+                                            if !is_builtin && machines.len() > 1 {
+                                                if self.copy_source_machine_idx >= machines.len()
+                                                    || self.copy_source_machine_idx
+                                                        == self.selected_idx
+                                                {
+                                                    self.copy_source_machine_idx =
+                                                        usize::from(self.selected_idx == 0);
+                                                }
+                                                ui.separator();
+                                                ui.label("Copy tool from:");
+                                                egui::ComboBox::from_id_salt("copy_tool_src_machine")
+                                                    .selected_text(
+                                                        &machines[self.copy_source_machine_idx]
+                                                            .name,
                                                     )
-                                                    .selected_text(&current_p4)
                                                     .show_ui(ui, |ui| {
-                                                        for p in available_posts
-                                                            .iter()
-                                                            .filter(|p| p.rotary.enabled)
+                                                        for (i, other) in
+                                                            machines.iter().enumerate()
                                                         {
-                                                            if ui
-                                                                .selectable_label(
-                                                                    current_p4 == p.id,
-                                                                    format!(
-                                                                        "{} ({})",
-                                                                        p.name, p.id
-                                                                    ),
-                                                                )
-                                                                .on_hover_text("Select default 4-axis post-processor for this machine")
-                                                                .clicked()
-                                                            {
-                                                                rot.default_post_profile_4axis =
-                                                                    Some(p.id.clone());
-                                                                dirty = true;
+                                                            if i == self.selected_idx {
+                                                                continue;
                                                             }
+                                                            ui.selectable_value(
+                                                                &mut self.copy_source_machine_idx,
+                                                                i,
+                                                                &other.name,
+                                                            )
+                                                            .on_hover_text("Choose source machine to copy a cutting tool from");
                                                         }
                                                     })
                                                     .response
-                                                    .on_hover_text("Default 4-axis rotary post-processor profile for Setups using this machine");
-                                                    ui.end_row();
-                                                });
-                                        }
-                                    });
-                                }
-                                MachineEditorTab::Tools => {
-                                    ui.horizontal_wrapped(|ui| {
-                                        if ui
-                                            .button("Open in Tool Library ->")
-                                            .on_hover_text("Open the Tool Library Manager focused on this machine's tool set")
-                                            .clicked()
-                                        {
-                                            actions.open_tool_library_for_machine =
-                                                Some(m_id_copy.clone());
-                                        }
-                                        if !is_builtin && machines.len() > 1 {
-                                            if self.copy_source_machine_idx >= machines.len()
-                                                || self.copy_source_machine_idx == self.selected_idx
-                                            {
-                                                self.copy_source_machine_idx =
-                                                    usize::from(self.selected_idx == 0);
-                                            }
-                                            ui.separator();
-                                            ui.label("Copy tool from:");
-                                            egui::ComboBox::from_id_salt("copy_tool_src_machine")
-                                                .selected_text(
-                                                    &machines[self.copy_source_machine_idx].name,
-                                                )
-                                                .show_ui(ui, |ui| {
-                                                    for (i, other) in machines.iter().enumerate() {
-                                                        if i == self.selected_idx {
-                                                            continue;
-                                                        }
-                                                        ui.selectable_value(
-                                                            &mut self.copy_source_machine_idx,
-                                                            i,
-                                                            &other.name,
-                                                        )
-                                                        .on_hover_text("Choose source machine to copy a cutting tool from");
-                                                    }
-                                                })
-                                                .response
-                                                .on_hover_text("Select another CNC machine profile to copy tools from");
-                                            ui.menu_button("+ Add Tool", |ui| {
-                                                for (t_idx, tool) in machines
-                                                    [self.copy_source_machine_idx]
-                                                    .tools
-                                                    .iter()
-                                                    .enumerate()
-                                                {
-                                                    if ui
-                                                        .button(format!(
-                                                            "T{} {}",
-                                                            tool.tool_number, tool.name
-                                                        ))
-                                                        .on_hover_text("Copy this tool and its presets into the selected custom machine")
-                                                        .clicked()
+                                                    .on_hover_text("Select another CNC machine profile to copy tools from");
+                                                ui.menu_button("+ Add Tool", |ui| {
+                                                    for (t_idx, tool) in machines
+                                                        [self.copy_source_machine_idx]
+                                                        .tools
+                                                        .iter()
+                                                        .enumerate()
                                                     {
-                                                        copy_from_idx_and_tool = Some((
-                                                            self.copy_source_machine_idx,
-                                                            t_idx,
-                                                        ));
-                                                        ui.close();
+                                                        if ui
+                                                            .button(format!(
+                                                                "T{} {}",
+                                                                tool.tool_number, tool.name
+                                                            ))
+                                                            .on_hover_text("Copy this tool and its presets into the selected custom machine")
+                                                            .clicked()
+                                                        {
+                                                            copy_from_idx_and_tool = Some((
+                                                                self.copy_source_machine_idx,
+                                                                t_idx,
+                                                            ));
+                                                            ui.close();
+                                                        }
                                                     }
-                                                }
-                                            });
+                                                });
+                                            }
+                                        });
+                                        right.add_space(4.0);
+                                        for tool in &machines[self.selected_idx].tools {
+                                            right.label(format!(
+                                                "T{:<2}  {}  —  {} | Ø{:.3} mm | LOC {:.1} mm | Shank Ø{:.3} mm ({} preset{})",
+                                                tool.tool_number,
+                                                tool.name,
+                                                tool.geometry.kind_label(),
+                                                tool.geometry.cutting_diameter_mm(),
+                                                tool.geometry.flute_length_mm(),
+                                                tool.geometry.shank_diameter_mm(),
+                                                tool.presets.len(),
+                                                if tool.presets.len() == 1 { "" } else { "s" }
+                                            ));
                                         }
-                                    });
-                                    ui.add_space(4.0);
-                                    for tool in &machines[self.selected_idx].tools {
-                                        ui.label(format!(
-                                            "T{:<2}  {}  —  {} | Ø{:.3} mm | LOC {:.1} mm | Shank Ø{:.3} mm ({} preset{})",
-                                            tool.tool_number,
-                                            tool.name,
-                                            tool.geometry.kind_label(),
-                                            tool.geometry.cutting_diameter_mm(),
-                                            tool.geometry.flute_length_mm(),
-                                            tool.geometry.shank_diameter_mm(),
-                                            tool.presets.len(),
-                                            if tool.presets.len() == 1 { "" } else { "s" }
-                                        ));
                                     }
                                 }
-                            }
-                        });
 
-                    if let Some((src_m_idx, src_t_idx)) = copy_from_idx_and_tool {
-                        let mut copied = machines[src_m_idx].tools[src_t_idx].clone();
-                        let dst = &mut machines[self.selected_idx];
-                        let next_t = dst.tools.iter().map(|t| t.tool_number).max().unwrap_or(0) + 1;
-                        copied.tool_number = next_t;
-                        copied.length_offset_number = next_t;
-                        copied.diameter_offset_number = next_t;
-                        if dst.tools.iter().any(|t| t.id == copied.id) {
-                            copied.id =
-                                chip_tools::ToolId(format!("{}_t{next_t}", copied.id.0));
+                                if let Some((src_m_idx, src_t_idx)) = copy_from_idx_and_tool {
+                                    let mut copied =
+                                        machines[src_m_idx].tools[src_t_idx].clone();
+                                    let dst = &mut machines[self.selected_idx];
+                                    let next_t = dst
+                                        .tools
+                                        .iter()
+                                        .map(|t| t.tool_number)
+                                        .max()
+                                        .unwrap_or(0)
+                                        + 1;
+                                    copied.tool_number = next_t;
+                                    copied.length_offset_number = next_t;
+                                    copied.diameter_offset_number = next_t;
+                                    if dst.tools.iter().any(|t| t.id == copied.id) {
+                                        copied.id = chip_tools::ToolId(format!(
+                                            "{}_t{next_t}",
+                                            copied.id.0
+                                        ));
+                                    }
+                                    dst.tools.push(copied);
+                                    dst.sort_tools_deterministically();
+                                    dirty = true;
+                                }
+
+                                if dirty && !is_builtin {
+                                    match self.persist_machine(&machines[self.selected_idx]) {
+                                        Ok(_) => {
+                                            actions.machines_modified = true;
+                                            self.status_banner = Some((
+                                                false,
+                                                format!(
+                                                    "Saved custom machine '{}'.",
+                                                    machines[self.selected_idx].name
+                                                ),
+                                            ));
+                                        }
+                                        Err(err) => {
+                                            self.status_banner =
+                                                Some((true, format!("Save error: {err}")));
+                                        }
+                                    }
+                                }
+                            },
+                        );
+                        picked
+                    },
+                )
+                .inner;
+                if let Some(idx) = clicked_idx {
+                    self.selected_idx = idx;
+                    self.clone_state.close();
+                }
+            },
+            |ui| {
+                modal_footer(
+                    ui,
+                    |_| {},
+                    |ui| {
+                        if ui
+                            .button("Close")
+                            .on_hover_text("Close the Machine Manager dialog")
+                            .clicked()
+                        {
+                            close_clicked = true;
                         }
-                        dst.tools.push(copied);
-                        dst.sort_tools_deterministically();
-                        dirty = true;
-                    }
+                    },
+                );
+            },
+        );
 
-                    if dirty && !is_builtin {
-                        match self.persist_machine(&machines[self.selected_idx]) {
-                            Ok(_) => {
-                                actions.machines_modified = true;
-                                self.status_banner = Some((
-                                    false,
-                                    format!(
-                                        "Saved custom machine '{}'.",
-                                        machines[self.selected_idx].name
-                                    ),
-                                ));
-                            }
-                            Err(err) => {
-                                self.status_banner = Some((true, format!("Save error: {err}")));
-                            }
-                        }
-                    }
-                });
-            });
-
-        self.open = keep_open;
+        self.open = keep_open && !close_clicked;
         actions
     }
 }

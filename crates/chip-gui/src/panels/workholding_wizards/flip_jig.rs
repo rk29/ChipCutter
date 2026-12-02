@@ -7,14 +7,12 @@ use chip_project::{
 };
 
 use super::{
-    FlipJigApplyResult, edit_length_mm, render_optional_tool_combo, render_optional_wcs_combo,
+    FlipJigApplyResult, WorkholdingWizardShell, render_optional_tool_combo,
+    render_optional_wcs_combo,
 };
-use crate::{
-    theme::ThemeTokens,
-    widgets::{
-        BannerKind, INPUT_COL_WIDTH, IconKind, grid_row, inline_banner, inline_icon,
-        inspector_grid, primary_icon_button, static_card,
-    },
+use crate::widgets::{
+    BannerKind, INPUT_COL_WIDTH, IconKind, ModalFooterAction, drag_length_mm, grid_row,
+    inline_banner, inspector_grid, static_card,
 };
 
 /// Modal state for the **Two-Sided Flip-Jig Dowel-Pin Wizard**.
@@ -72,431 +70,53 @@ impl FlipJigWizardModalState {
         }
 
         let mut keep_open = self.open;
-        let mut apply_clicked = false;
-        let mut close_clicked = false;
         let display_unit = project.display_units;
+        let header_label = format!("Source Setup: {}", project.setups[self.setup_idx].name);
+        let can_apply = matches!(self.cached_preview, Some(Ok(_)));
+        let preview = &self.cached_preview;
+        let config = &mut self.config;
+        let s2_override = &mut self.setup2_wcs_slot_override;
+        let sb_override = &mut self.spoilboard_wcs_slot_override;
+        let dirty_preview = &mut self.dirty_preview;
 
-        egui::Window::new("Two-Sided Flip-Jig Dowel-Pin Wizard")
-            .id(egui::Id::unique("chipcutter_flip_jig_wizard_modal"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .default_width(540.0)
-            .open(&mut keep_open)
-            .show(ctx, |ui| {
-                let tok = ThemeTokens::from_ui(ui);
-                ui.set_min_width(510.0);
-
-                ui.horizontal(|ui| {
-                    inline_icon(ui, IconKind::OrthoCube, tok.accent, 15.0);
-                    ui.strong(format!(
-                        "Source Setup: {}",
-                        project.setups[self.setup_idx].name
-                    ));
-                });
-                ui.add_space(4.0);
-
-                static_card(ui, Some("Flip Axis & Dowel Pin Geometry"), |ui| {
-                    let mut changed = false;
-                    inspector_grid(ui, "flip_jig_wiz_grid", |ui| {
-                        grid_row(
-                            ui,
-                            "Flip Axis",
-                            Some("Axis around which the workpiece flips 180° between Setup 1 and Setup 2"),
-                            |ui| {
-                                let prev = self.config.flip_axis;
-                                egui::ComboBox::from_id_salt("fj_axis_cb")
-                                    .width(INPUT_COL_WIDTH + 60.0)
-                                    .selected_text(self.config.flip_axis.label())
-                                    .show_ui(ui, |ui| {
-                                        for a in FlipAxis::ALL {
-                                            ui.selectable_value(&mut self.config.flip_axis, a, a.label())
-                                                .on_hover_text(a.label());
-                                        }
-                                    })
-                                    .response
-                                    .on_hover_text("Choose X-Axis (front-to-back) or Y-Axis (left-to-right) 180° flip");
-                                if self.config.flip_axis != prev {
-                                    changed = true;
-                                }
-                            },
-                        );
-
-                        grid_row(
-                            ui,
-                            "Pin Layout",
-                            Some("2 pins directly on the flip centerline or 4 mirrored pins symmetrically across it"),
-                            |ui| {
-                                let prev = self.config.pin_count;
-                                egui::ComboBox::from_id_salt("fj_count_cb")
-                                    .width(INPUT_COL_WIDTH + 60.0)
-                                    .selected_text(self.config.pin_count.label())
-                                    .show_ui(ui, |ui| {
-                                        for c in FlipJigPinCount::ALL {
-                                            ui.selectable_value(&mut self.config.pin_count, c, c.label())
-                                                .on_hover_text(c.label());
-                                        }
-                                    })
-                                    .response
-                                    .on_hover_text("Choose 2 on-axis pins or 4 symmetric mirrored pins");
-                                if self.config.pin_count != prev {
-                                    changed = true;
-                                }
-                            },
-                        );
-
-                        grid_row(
-                            ui,
-                            "Pin Preset",
-                            Some("Standard metric and imperial dowel pin diameters"),
-                            |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    for &(lbl, dia) in STANDARD_PIN_DIAMETERS_MM {
-                                        let active = (self.config.pin_diameter_mm - dia).abs() < 1e-3;
-                                        if ui
-                                            .selectable_label(active, lbl)
-                                            .on_hover_text(format!("Set nominal dowel pin diameter to {lbl}"))
-                                            .clicked()
-                                        {
-                                            self.config.pin_diameter_mm = dia;
-                                            changed = true;
-                                        }
-                                    }
-                                });
-                            },
-                        );
-
-                        grid_row(
-                            ui,
-                            "Pin Diameter (mm)",
-                            Some("Nominal hardened steel or brass dowel pin diameter"),
-                            |ui| {
-                                if ui
-                                    .add(
-                                        egui::DragValue::new(&mut self.config.pin_diameter_mm)
-                                            .speed(0.1)
-                                            .range(1.0..=25.0)
-                                            .suffix(" mm"),
-                                    )
-                                    .on_hover_text("Nominal dowel pin diameter in millimeters")
-                                    .changed()
-                                {
-                                    changed = true;
-                                }
-                            },
-                        );
-
-                        grid_row(
-                            ui,
-                            "Fit Clearance (mm)",
-                            Some("Extra hole diameter clearance for slip/press pin fit (default 0.02 mm)"),
-                            |ui| {
-                                if ui
-                                    .add(
-                                        egui::DragValue::new(&mut self.config.pin_fit_clearance_mm)
-                                            .speed(0.005)
-                                            .range(0.0..=0.5)
-                                            .fixed_decimals(3)
-                                            .suffix(" mm"),
-                                    )
-                                    .on_hover_text("Clearance added to pin diameter for drilled/bored holes")
-                                    .changed()
-                                {
-                                    changed = true;
-                                }
-                            },
-                        );
-
-                        grid_row(
-                            ui,
-                            "Edge Margin (mm)",
-                            Some("Minimum clear distance outside target part 2D silhouette + pin radius"),
-                            |ui| {
-                                if ui
-                                    .add(
-                                        egui::DragValue::new(&mut self.config.edge_margin_mm)
-                                            .speed(0.2)
-                                            .range(1.0..=50.0)
-                                            .suffix(" mm"),
-                                    )
-                                    .on_hover_text("Clearance between dowel pin rim and part outer profile")
-                                    .changed()
-                                {
-                                    changed = true;
-                                }
-                            },
-                        );
-
-                        grid_row(
-                            ui,
-                            "Poka-Yoke Offset",
-                            Some("Optional asymmetric shift along the flip axis so the flipped part can ONLY seat in the single right orientation"),
-                            |ui| {
-                                if ui
-                                    .add(
-                                        egui::DragValue::new(&mut self.config.poka_yoke_offset_mm)
-                                            .speed(0.25)
-                                            .range(-40.0..=40.0)
-                                            .suffix(" mm"),
-                                    )
-                                    .on_hover_text("Asymmetric shift along the flip axis (0 = symmetric ends, non-zero = error-proof poka-yoke)")
-                                    .changed()
-                                {
-                                    changed = true;
-                                }
-                            },
-                        );
-
-                        grid_row(
-                            ui,
-                            "Stock Pin Depth",
-                            Some("0.0 mm drills through full stock thickness; positive value sets blind hole depth"),
-                            |ui| {
-                                if ui
-                                    .add(
-                                        egui::DragValue::new(&mut self.config.stock_pin_depth_mm)
-                                            .speed(0.25)
-                                            .range(0.0..=100.0)
-                                            .suffix(" mm"),
-                                    )
-                                    .on_hover_text("Pin hole depth into workpiece stock (0 = full through-stock)")
-                                    .changed()
-                                {
-                                    changed = true;
-                                }
-                            },
-                        );
-
-                        grid_row(
-                            ui,
-                            "Spoilboard Depth",
-                            Some("Depth of mating dowel registration holes drilled into the spoilboard"),
-                            |ui| {
-                                if ui
-                                    .add(
-                                        egui::DragValue::new(&mut self.config.spoilboard_pin_depth_mm)
-                                            .speed(0.25)
-                                            .range(2.0..=40.0)
-                                            .suffix(" mm"),
-                                    )
-                                    .on_hover_text("Mating spoilboard dowel hole depth in millimeters")
-                                    .changed()
-                                {
-                                    changed = true;
-                                }
-                            },
-                        );
-
-                        grid_row(
-                            ui,
-                            "Pin Protrusion Above Jig",
-                            Some("Height of dowel pins protruding upward above the spoilboard/jig into Setup 2 stock for keep-out collision avoidance"),
-                            |ui| {
-                                if edit_length_mm(
-                                    ui,
-                                    &mut self.config.pin_protrusion_z_mm,
-                                    0.5..=60.0,
-                                    0.25,
-                                    2,
-                                    display_unit,
-                                    "",
-                                    "Dowel pin protrusion height above jig surface for Setup 2 CylinderKeepOut fixtures",
-                                ) {
-                                    changed = true;
-                                }
-                            },
-                        );
-
-                        grid_row(
-                            ui,
-                            "Options",
-                            Some("Automatically expand raw stock margins if pins fall outside and emit optional spoilboard setup"),
-                            |ui| {
-                                ui.vertical(|ui| {
-                                    if ui
-                                        .checkbox(
-                                            &mut self.config.expand_stock_if_needed,
-                                            "Auto-expand stock margins to enclose pins",
-                                        )
-                                        .on_hover_text("Automatically widen Setup 1 & Setup 2 stock if pins need sacrificial outer margin")
-                                        .changed()
-                                    {
-                                        changed = true;
-                                    }
-                                    if ui
-                                        .checkbox(
-                                            &mut self.config.include_spoilboard_setup,
-                                            "Create 'Spoilboard Dowel Holes' Setup",
-                                        )
-                                        .on_hover_text("Also add a dedicated Setup & Drill/Bore operation for the spoilboard registration holes")
-                                        .changed()
-                                    {
-                                        changed = true;
-                                    }
-                                });
-                            },
-                        );
-                    });
-
-                    ui.add_space(4.0);
-                    let auto_s2_slot = next_work_offset_slot(project);
-                    let hole_dia = self.config.pin_diameter_mm + self.config.pin_fit_clearance_mm;
-                    let (auto_pin_tid, _) = pick_pin_tool(&project.tools, hole_dia);
-                    let auto_pin_hint = auto_pin_tid
-                        .as_ref()
-                        .and_then(|id| project.tool(id))
-                        .map(|t| format!("T{}", t.tool_number))
-                        .unwrap_or_else(|| "None".to_string());
-                    egui::CollapsingHeader::new("Advanced Tool & WCS Overrides")
-                        .id_salt("fj_adv_overrides")
-                        .default_open(false)
-                        .show(ui, |ui| {
-                            inspector_grid(ui, "fj_adv_grid", |ui| {
-                                grid_row(
-                                    ui,
-                                    "Pin Tool",
-                                    Some("Optional explicit cutting tool for Op-1 and Spoilboard dowel-pin holes (Auto picks matching drill or smaller endmill)"),
-                                    |ui| {
-                                        if render_optional_tool_combo(
-                                            ui,
-                                            "fj_pin_tool_cb",
-                                            &mut self.config.pin_tool_id,
-                                            &project.tools,
-                                            &auto_pin_hint,
-                                            "Override the automatically selected dowel-pin drill or boring endmill",
-                                        ) {
-                                            changed = true;
-                                        }
-                                    },
-                                );
-                                grid_row(
-                                    ui,
-                                    "Setup 2 WCS",
-                                    Some("Work coordinate offset slot assigned to the generated 180-deg flipped Setup 2"),
-                                    |ui| {
-                                        if render_optional_wcs_combo(
-                                            ui,
-                                            "fj_s2_wcs_cb",
-                                            &mut self.setup2_wcs_slot_override,
-                                            auto_s2_slot,
-                                            "Override the work offset slot for Setup 2 (defaults to next unused G55..G59)",
-                                        ) {
-                                            if let Some(slot) = self.setup2_wcs_slot_override {
-                                                self.config.setup2_wcs_slot = slot;
-                                            }
-                                            changed = true;
-                                        }
-                                    },
-                                );
-                                if self.config.include_spoilboard_setup {
-                                    grid_row(
-                                        ui,
-                                        "Spoilboard WCS",
-                                        Some("Work coordinate offset slot assigned to the optional Spoilboard Dowel Holes Setup"),
-                                        |ui| {
-                                            if render_optional_wcs_combo(
-                                                ui,
-                                                "fj_sb_wcs_cb",
-                                                &mut self.spoilboard_wcs_slot_override,
-                                                WorkOffsetSlot::G54,
-                                                "Override the work offset slot for the Spoilboard Dowel Holes Setup (defaults to G54)",
-                                            ) {
-                                                if let Some(slot) = self.spoilboard_wcs_slot_override {
-                                                    self.config.spoilboard_wcs_slot = slot;
-                                                }
-                                                changed = true;
-                                            }
-                                        },
-                                    );
-                                }
-                            });
-                        });
-
-                    if changed {
-                        self.dirty_preview = true;
-                    }
-                });
-
-                ui.add_space(5.0);
-
-                static_card(ui, Some("Live Preview & Symmetry Check"), |ui| match &self.cached_preview {
-                    Some(Ok(plan)) => {
-                        inline_banner(
-                            ui,
-                            BannerKind::Info,
-                            format!(
-                                "180° flip symmetry verified (err = {:.2e} mm < 1e-9 mm) · Min part clearance = {} · Hole Ø = {}",
-                                plan.max_symmetry_error_mm,
-                                display_unit.format_length(plan.min_part_clearance_mm),
-                                display_unit.format_length(plan.hole_diameter_mm),
-                            ),
-                        );
-                        ui.add_space(4.0);
-                        for (idx, pt) in plan.pin_centers_setup1_wcs.iter().enumerate() {
-                            ui.monospace(format!(
-                                "  Pin #{}: X = {:+.3} mm, Y = {:+.3} mm (Op-1 WCS)",
-                                idx + 1,
-                                pt.x,
-                                pt.y
-                            ));
-                        }
-                        if plan.updated_setup1_stock.is_some() {
-                            ui.small("Stock margins will expand symmetrically to enclose pin walls.");
-                        }
-                        ui.small(format!(
-                            "Will create: Sketch '{}', Op-1 Pin Drill/Bore, '{}' ({} CylinderKeepOut pins, carryover from Op-1){}.",
-                            plan.pin_sketch.name,
-                            plan.setup2_flip.name,
-                            plan.setup2_flip.fixtures.len(),
-                            if plan.spoilboard_setup.is_some() {
-                                ", and 'Spoilboard Dowel Holes' Setup"
-                            } else {
-                                ""
-                            }
-                        ));
-                    }
-                    Some(Err(err)) => {
-                        inline_banner(ui, BannerKind::Error, err);
-                    }
-                    None => {
-                        ui.weak("Computing flip-jig preview…");
-                    }
-                });
-
-                ui.add_space(6.0);
-                ui.separator();
-                ui.horizontal(|ui| {
-                    let can_apply = matches!(self.cached_preview, Some(Ok(_)));
-                    ui.add_enabled_ui(can_apply, |ui| {
-                        if primary_icon_button(
-                            ui,
-                            IconKind::Sparkles,
-                            "Apply to Project",
-                            "Insert Flip-Jig pin sketch, Op-1 pin op, paired 180° Op-2 Setup, and keep-out pins in a single Undo step",
-                        )
-                        .clicked()
-                        {
-                            apply_clicked = true;
-                        }
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .button("Cancel")
-                            .on_hover_text("Close the Flip-Jig Wizard without modifying the project")
-                            .clicked()
-                        {
-                            close_clicked = true;
-                        }
-                    });
-                });
-            });
-
-        if close_clicked {
-            keep_open = false;
+        let action = WorkholdingWizardShell {
+            id_salt: "chipcutter_flip_jig_wizard_modal",
+            title: "Two-Sided Flip-Jig Dowel-Pin Wizard",
+            width: 540.0,
+            header_icon: IconKind::OrthoCube,
+            header_label: &header_label,
+            preview_title: "Live Preview & Symmetry Check",
+            computing_label: "Computing flip-jig preview…",
+            primary_label: "Apply to Project",
+            primary_tooltip: "Insert Flip-Jig pin sketch, Op-1 pin op, paired 180° Op-2 Setup, and keep-out pins in a single Undo step",
+            primary_enabled: can_apply,
+            cancel_tooltip: "Close the Flip-Jig Wizard without modifying the project",
         }
+        .show(
+            ctx,
+            &mut keep_open,
+            preview,
+            None,
+            |ui| {
+                if render_flip_jig_config_card(
+                    ui,
+                    config,
+                    s2_override,
+                    sb_override,
+                    project,
+                    display_unit,
+                ) {
+                    *dirty_preview = true;
+                }
+            },
+            |ui, plan| render_flip_jig_preview_ok(ui, plan, display_unit),
+            |_| {},
+        );
 
         let mut result = None;
-        if apply_clicked && let Some(Ok(plan)) = self.cached_preview.take() {
+        if action == ModalFooterAction::Primary
+            && let Some(Ok(plan)) = self.cached_preview.take()
+        {
             history.record_before_edit("Apply Flip-Jig Dowel-Pin Wizard", None, project);
             let s_idx = self.setup_idx;
             let s2_name = plan.setup2_flip.name.clone();
@@ -609,4 +229,391 @@ impl FlipJigWizardModalState {
         let _ = apply_flip_jig_plan(project, setup_idx, plan.clone());
         Ok(plan)
     }
+}
+
+fn render_flip_jig_preview_ok(
+    ui: &mut egui::Ui,
+    plan: &FlipJigPlan,
+    display_unit: chip_math::DisplayUnit,
+) {
+    inline_banner(
+        ui,
+        BannerKind::Info,
+        format!(
+            "180° flip symmetry verified (err = {:.2e} mm < 1e-9 mm) · Min part clearance = {} · Hole Ø = {}",
+            plan.max_symmetry_error_mm,
+            display_unit.format_length(plan.min_part_clearance_mm),
+            display_unit.format_length(plan.hole_diameter_mm),
+        ),
+    );
+    ui.add_space(4.0);
+    for (idx, pt) in plan.pin_centers_setup1_wcs.iter().enumerate() {
+        ui.monospace(format!(
+            "  Pin #{}: X = {}, Y = {} (Op-1 WCS)",
+            idx + 1,
+            display_unit.format_length(pt.x),
+            display_unit.format_length(pt.y),
+        ));
+    }
+    if plan.updated_setup1_stock.is_some() {
+        ui.small("Stock margins will expand symmetrically to enclose pin walls.");
+    }
+    ui.small(format!(
+        "Will create: Sketch '{}', Op-1 Pin Drill/Bore, '{}' ({} CylinderKeepOut pins, carryover from Op-1){}.",
+        plan.pin_sketch.name,
+        plan.setup2_flip.name,
+        plan.setup2_flip.fixtures.len(),
+        if plan.spoilboard_setup.is_some() {
+            ", and 'Spoilboard Dowel Holes' Setup"
+        } else {
+            ""
+        }
+    ));
+}
+
+fn render_flip_jig_config_card(
+    ui: &mut egui::Ui,
+    config: &mut FlipJigConfig,
+    setup2_wcs_slot_override: &mut Option<WorkOffsetSlot>,
+    spoilboard_wcs_slot_override: &mut Option<WorkOffsetSlot>,
+    project: &ProjectDocument,
+    display_unit: chip_math::DisplayUnit,
+) -> bool {
+    static_card(ui, Some("Flip Axis & Dowel Pin Geometry"), |ui| {
+        let mut changed = false;
+        inspector_grid(ui, "flip_jig_wiz_grid", |ui| {
+            grid_row(
+                ui,
+                "Flip Axis",
+                Some("Axis around which the workpiece flips 180° between Setup 1 and Setup 2"),
+                |ui| {
+                    let prev = config.flip_axis;
+                    egui::ComboBox::from_id_salt("fj_axis_cb")
+                        .width(INPUT_COL_WIDTH + 60.0)
+                        .selected_text(config.flip_axis.label())
+                        .show_ui(ui, |ui| {
+                            for a in FlipAxis::ALL {
+                                ui.selectable_value(&mut config.flip_axis, a, a.label())
+                                    .on_hover_text(a.label());
+                            }
+                        })
+                        .response
+                        .on_hover_text(
+                            "Choose X-Axis (front-to-back) or Y-Axis (left-to-right) 180° flip",
+                        );
+                    if config.flip_axis != prev {
+                        changed = true;
+                    }
+                },
+            );
+
+            grid_row(
+                ui,
+                "Pin Layout",
+                Some(
+                    "2 pins directly on the flip centerline or 4 mirrored pins symmetrically across it",
+                ),
+                |ui| {
+                    let prev = config.pin_count;
+                    egui::ComboBox::from_id_salt("fj_count_cb")
+                        .width(INPUT_COL_WIDTH + 60.0)
+                        .selected_text(config.pin_count.label())
+                        .show_ui(ui, |ui| {
+                            for c in FlipJigPinCount::ALL {
+                                ui.selectable_value(&mut config.pin_count, c, c.label())
+                                    .on_hover_text(c.label());
+                            }
+                        })
+                        .response
+                        .on_hover_text("Choose 2 on-axis pins or 4 symmetric mirrored pins");
+                    if config.pin_count != prev {
+                        changed = true;
+                    }
+                },
+            );
+
+            grid_row(
+                ui,
+                "Pin Preset",
+                Some("Standard metric and imperial dowel pin diameters"),
+                |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for &(lbl, dia) in STANDARD_PIN_DIAMETERS_MM {
+                            let active = (config.pin_diameter_mm - dia).abs() < 1e-3;
+                            if ui
+                                .selectable_label(active, lbl)
+                                .on_hover_text(format!("Set nominal dowel pin diameter to {lbl}"))
+                                .clicked()
+                            {
+                                config.pin_diameter_mm = dia;
+                                changed = true;
+                            }
+                        }
+                    });
+                },
+            );
+
+            grid_row(
+                ui,
+                "Pin Diameter",
+                Some("Nominal hardened steel or brass dowel pin diameter"),
+                |ui| {
+                    if drag_length_mm(
+                        ui,
+                        "fj_pin_dia",
+                        &mut config.pin_diameter_mm,
+                        display_unit,
+                        1.0,
+                        25.0,
+                        0.1,
+                        INPUT_COL_WIDTH,
+                    ) {
+                        changed = true;
+                    }
+                },
+            );
+
+            grid_row(
+                ui,
+                "Fit Clearance",
+                Some("Extra hole diameter clearance for slip/press pin fit (default 0.02 mm)"),
+                |ui| {
+                    if drag_length_mm(
+                        ui,
+                        "fj_fit_clr",
+                        &mut config.pin_fit_clearance_mm,
+                        display_unit,
+                        0.0,
+                        0.5,
+                        0.005,
+                        INPUT_COL_WIDTH,
+                    ) {
+                        changed = true;
+                    }
+                },
+            );
+
+            grid_row(
+                ui,
+                "Edge Margin",
+                Some("Minimum clear distance outside target part 2D silhouette + pin radius"),
+                |ui| {
+                    if drag_length_mm(
+                        ui,
+                        "fj_edge_margin",
+                        &mut config.edge_margin_mm,
+                        display_unit,
+                        1.0,
+                        50.0,
+                        0.2,
+                        INPUT_COL_WIDTH,
+                    ) {
+                        changed = true;
+                    }
+                },
+            );
+
+            grid_row(
+                ui,
+                "Poka-Yoke Offset",
+                Some(
+                    "Optional asymmetric shift along the flip axis so the flipped part can ONLY seat in the single right orientation",
+                ),
+                |ui| {
+                    if drag_length_mm(
+                        ui,
+                        "fj_poka_yoke",
+                        &mut config.poka_yoke_offset_mm,
+                        display_unit,
+                        -40.0,
+                        40.0,
+                        0.25,
+                        INPUT_COL_WIDTH,
+                    ) {
+                        changed = true;
+                    }
+                },
+            );
+
+            grid_row(
+                ui,
+                "Stock Pin Depth",
+                Some("0 drills through full stock thickness; positive value sets blind hole depth"),
+                |ui| {
+                    if drag_length_mm(
+                        ui,
+                        "fj_stock_depth",
+                        &mut config.stock_pin_depth_mm,
+                        display_unit,
+                        0.0,
+                        100.0,
+                        0.25,
+                        INPUT_COL_WIDTH,
+                    ) {
+                        changed = true;
+                    }
+                },
+            );
+
+            grid_row(
+                ui,
+                "Spoilboard Depth",
+                Some("Depth of mating dowel registration holes drilled into the spoilboard"),
+                |ui| {
+                    if drag_length_mm(
+                        ui,
+                        "fj_spoilboard_depth",
+                        &mut config.spoilboard_pin_depth_mm,
+                        display_unit,
+                        2.0,
+                        40.0,
+                        0.25,
+                        INPUT_COL_WIDTH,
+                    ) {
+                        changed = true;
+                    }
+                },
+            );
+
+            grid_row(
+                ui,
+                "Pin Protrusion Above Jig",
+                Some(
+                    "Height of dowel pins protruding upward above the spoilboard/jig into Setup 2 stock for keep-out collision avoidance",
+                ),
+                |ui| {
+                    if drag_length_mm(
+                        ui,
+                        "fj_pin_protrusion",
+                        &mut config.pin_protrusion_z_mm,
+                        display_unit,
+                        0.5,
+                        60.0,
+                        0.25,
+                        INPUT_COL_WIDTH,
+                    ) {
+                        changed = true;
+                    }
+                },
+            );
+
+            grid_row(
+                ui,
+                "Options",
+                Some(
+                    "Automatically expand raw stock margins if pins fall outside and emit optional spoilboard setup",
+                ),
+                |ui| {
+                    ui.vertical(|ui| {
+                            if ui
+                                .checkbox(
+                                    &mut config.expand_stock_if_needed,
+                                    "Auto-expand stock margins to enclose pins",
+                                )
+                                .on_hover_text(
+                                    "Automatically widen Setup 1 & Setup 2 stock if pins need sacrificial outer margin",
+                                )
+                                .changed()
+                            {
+                                changed = true;
+                            }
+                            if ui
+                                .checkbox(
+                                    &mut config.include_spoilboard_setup,
+                                    "Create 'Spoilboard Dowel Holes' Setup",
+                                )
+                                .on_hover_text(
+                                    "Also add a dedicated Setup & Drill/Bore operation for the spoilboard registration holes",
+                                )
+                                .changed()
+                            {
+                                changed = true;
+                            }
+                        });
+                },
+            );
+        });
+
+        ui.add_space(4.0);
+        let auto_s2_slot = next_work_offset_slot(project);
+        let hole_dia = config.pin_diameter_mm + config.pin_fit_clearance_mm;
+        let (auto_pin_tid, _) = pick_pin_tool(&project.tools, hole_dia);
+        let auto_pin_hint = auto_pin_tid
+            .as_ref()
+            .and_then(|id| project.tool(id))
+            .map(|t| format!("T{}", t.tool_number))
+            .unwrap_or_else(|| "None".to_string());
+        egui::CollapsingHeader::new("Advanced Tool & WCS Overrides")
+                .id_salt("fj_adv_overrides")
+                .default_open(false)
+                .show(ui, |ui| {
+                    inspector_grid(ui, "fj_adv_grid", |ui| {
+                        grid_row(
+                            ui,
+                            "Pin Tool",
+                            Some(
+                                "Optional explicit cutting tool for Op-1 and Spoilboard dowel-pin holes (Auto picks matching drill or smaller endmill)",
+                            ),
+                            |ui| {
+                                if render_optional_tool_combo(
+                                    ui,
+                                    "fj_pin_tool_cb",
+                                    &mut config.pin_tool_id,
+                                    &project.tools,
+                                    &auto_pin_hint,
+                                    "Override the automatically selected dowel-pin drill or boring endmill",
+                                ) {
+                                    changed = true;
+                                }
+                            },
+                        );
+                        grid_row(
+                            ui,
+                            "Setup 2 WCS",
+                            Some(
+                                "Work coordinate offset slot assigned to the generated 180-deg flipped Setup 2",
+                            ),
+                            |ui| {
+                                if render_optional_wcs_combo(
+                                    ui,
+                                    "fj_s2_wcs_cb",
+                                    setup2_wcs_slot_override,
+                                    auto_s2_slot,
+                                    "Override the work offset slot for Setup 2 (defaults to next unused G55..G59)",
+                                ) {
+                                    if let Some(slot) = *setup2_wcs_slot_override {
+                                        config.setup2_wcs_slot = slot;
+                                    }
+                                    changed = true;
+                                }
+                            },
+                        );
+                        if config.include_spoilboard_setup {
+                            grid_row(
+                                ui,
+                                "Spoilboard WCS",
+                                Some(
+                                    "Work coordinate offset slot assigned to the optional Spoilboard Dowel Holes Setup",
+                                ),
+                                |ui| {
+                                    if render_optional_wcs_combo(
+                                        ui,
+                                        "fj_sb_wcs_cb",
+                                        spoilboard_wcs_slot_override,
+                                        WorkOffsetSlot::G54,
+                                        "Override the work offset slot for the Spoilboard Dowel Holes Setup (defaults to G54)",
+                                    ) {
+                                        if let Some(slot) = *spoilboard_wcs_slot_override {
+                                            config.spoilboard_wcs_slot = slot;
+                                        }
+                                        changed = true;
+                                    }
+                                },
+                            );
+                        }
+                    });
+                });
+
+        changed
+    })
 }

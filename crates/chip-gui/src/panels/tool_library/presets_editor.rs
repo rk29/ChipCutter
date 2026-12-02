@@ -1,7 +1,7 @@
 use chip_math::DisplayUnit;
 use chip_tools::{CoolantMode, CuttingPreset, SurfaceSpeedPresetSpec, Tool};
 
-use crate::widgets::{grid_row, inspector_grid};
+use crate::widgets::{drag_feed_mm_min, drag_length_mm, grid_row, inspector_grid};
 
 use super::geometry_editor::{TOOL_COMBO_W, TOOL_NUM_W, edit_mm_grid_row};
 
@@ -272,22 +272,16 @@ pub(super) fn show_presets_editor(
                     };
                 }
                 if let Some(opt_mm) = &mut preset.optimal_load_mm {
-                    let mut disp = unit.from_mm(*opt_mm);
-                    if ui
-                        .add_sized(
-                            [TOOL_NUM_W, 20.0],
-                            egui::DragValue::new(&mut disp)
-                                .speed(0.05)
-                                .range(0.01..=200.0)
-                                .suffix(format!(" {}", unit.suffix())),
-                        )
-                        .on_hover_text(
-                            "Target radial stepover width for constant-engagement Adaptive clearing",
-                        )
-                        .changed()
-                    {
-                        *opt_mm = unit.to_mm(disp);
-                    }
+                    drag_length_mm(
+                        ui,
+                        "preset_opt_load",
+                        opt_mm,
+                        unit,
+                        0.01,
+                        200.0,
+                        0.05,
+                        TOOL_NUM_W,
+                    );
                 }
             });
         });
@@ -302,25 +296,15 @@ fn edit_preset_feed_row(
     val_mm_min: &mut f64,
     unit: DisplayUnit,
 ) {
-    let feed_min = unit.feed_from_mm_min(1.0);
-    let feed_max = unit.feed_from_mm_min(25_000.0);
-    let feed_speed = unit.feed_from_mm_min(5.0);
-    let feed_decimals = if unit == DisplayUnit::Inch { 2 } else { 1 };
-    let mut disp = unit.feed_from_mm_min(*val_mm_min);
     grid_row(ui, label, Some(tooltip), |ui| {
-        if ui
-            .add_sized(
-                [TOOL_NUM_W, 20.0],
-                egui::DragValue::new(&mut disp)
-                    .speed(feed_speed)
-                    .max_decimals(feed_decimals)
-                    .range(feed_min..=feed_max)
-                    .suffix(format!(" {}", unit.feed_suffix())),
-            )
-            .on_hover_text(tooltip)
-            .changed()
-        {
-            *val_mm_min = unit.feed_to_mm_min(disp);
-        }
+        drag_feed_mm_min(
+            ui,
+            ("preset_feed", label),
+            val_mm_min,
+            unit,
+            1.0,
+            25_000.0,
+            TOOL_NUM_W,
+        );
     });
 }

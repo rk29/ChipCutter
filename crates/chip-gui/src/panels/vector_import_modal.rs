@@ -1,7 +1,7 @@
 use std::{collections::HashSet, path::PathBuf};
 
 use chip_fixtures::{sample_badge_logo_svg, sample_router_panel_dxf};
-use chip_math::{DisplayUnit, MM_PER_INCH, ParamLength};
+use chip_math::{DisplayUnit, ParamLength};
 use chip_project::{ProjectDocument, UndoHistory, portable_model_path};
 use chip_sketch::{
     DxfImportOptions, DxfImportReport, SketchAnchor, SketchDiagnosticKind, SketchLayer,
@@ -9,6 +9,11 @@ use chip_sketch::{
     import_dxf_bytes, import_svg_bytes,
 };
 use chip_tools::ToolLibrary;
+
+use crate::widgets::{
+    BannerKind, INPUT_COL_WIDTH, ModalShell, drag_length_mm, grid_row, inline_banner,
+    inspector_grid, modal_footer, primary_button, static_card,
+};
 
 /// Modal dialog state for importing `.dxf` and `.svg` 2D vector files with live scale,
 /// unit/DPI overrides, layer filtering, and gap-healing diagnostics (`11-sketches-vectors.md`).
@@ -312,17 +317,30 @@ impl VectorImportModalState {
         let display_unit = project.display_units;
         let mut keep_open = self.open;
         let mut committed: Option<VectorModalAction> = None;
+        let mut cancel_clicked = false;
+        let mut add_sketch_clicked = false;
+        let mut new_pure_2d_clicked = false;
+        let can_commit =
+            std::cell::Cell::new(self.preview_sketch.is_some() && self.preview_error.is_none());
 
-        egui::Window::new("Import 2D Vector Drawing (.dxf / .svg)")
-            .open(&mut keep_open)
-            .collapsible(false)
-            .resizable(true)
-            .default_width(520.0)
-            .show(egui_ctx, |ui| {
+        let _ = ModalShell::new(
+            "chipcutter_vector_import_modal",
+            "Import 2D Vector Drawing (.dxf / .svg)",
+        )
+        .default_size([560.0, 520.0])
+        .min_size([480.0, 380.0])
+        .resizable(true)
+        .scrollable_body(Some(420.0))
+        .show(
+            egui_ctx,
+            &mut keep_open,
+            |ui| {
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .button("Browse .dxf / .svg…")
-                        .on_hover_text("Choose a 2D AutoCAD DXF or SVG vector drawing file from disk")
+                        .on_hover_text(
+                            "Choose a 2D AutoCAD DXF or SVG vector drawing file from disk",
+                        )
                         .clicked()
                         && let Some(path) = rfd::FileDialog::new()
                             .add_filter(
@@ -336,7 +354,9 @@ impl VectorImportModalState {
                     }
                     if ui
                         .small_button("Sample Panel (.dxf)")
-                        .on_hover_text("Load the built-in electronics faceplate sample DXF for testing")
+                        .on_hover_text(
+                            "Load the built-in electronics faceplate sample DXF for testing",
+                        )
                         .clicked()
                     {
                         self.load_sample_dxf();
@@ -344,7 +364,9 @@ impl VectorImportModalState {
                     }
                     if ui
                         .small_button("Sample Emblem (.svg)")
-                        .on_hover_text("Load the built-in decorative emblem sample SVG for testing")
+                        .on_hover_text(
+                            "Load the built-in decorative emblem sample SVG for testing",
+                        )
                         .clicked()
                     {
                         self.load_sample_svg();
@@ -354,29 +376,36 @@ impl VectorImportModalState {
                 ui.weak(format!("Source: {}", self.source_label));
                 ui.separator();
 
-                egui::Grid::new("vec_import_grid")
-                    .num_columns(2)
-                    .spacing([12.0, 6.0])
-                    .show(ui, |ui| {
-                        ui.label("Sketch Name:");
-                        if ui
-                            .text_edit_singleline(&mut self.sketch_name)
-                            .on_hover_text("Name for the imported 2D sketch layer")
-                            .changed()
-                        {
-                            self.dirty_preview = true;
-                        }
-                        ui.end_row();
+                inspector_grid(ui, "vec_import_grid", |ui| {
+                    grid_row(
+                        ui,
+                        "Sketch Name",
+                        Some("Name for the imported 2D sketch layer"),
+                        |ui| {
+                            if ui
+                                .text_edit_singleline(&mut self.sketch_name)
+                                .on_hover_text("Name for the imported 2D sketch layer")
+                                .changed()
+                            {
+                                self.dirty_preview = true;
+                            }
+                        },
+                    );
 
-                        ui.label("Sketch Z Plane:");
-                        ui.horizontal(|ui| {
+                    grid_row(
+                        ui,
+                        "Sketch Z Plane",
+                        Some("Choose which Setup Z datum plane hosts the imported 2D sketch"),
+                        |ui| {
                             egui::ComboBox::from_id_salt("vec_plane_ref")
                                 .selected_text(self.plane_ref.label())
                                 .show_ui(ui, |ui| {
                                     for r in SketchPlaneRef::ALL {
                                         if ui
                                             .selectable_value(&mut self.plane_ref, r, r.label())
-                                            .on_hover_text("Anchor imported 2D vectors on this Setup Z plane")
+                                            .on_hover_text(
+                                                "Anchor imported 2D vectors on this Setup Z plane",
+                                            )
                                             .changed()
                                         {
                                             self.dirty_preview = true;
@@ -384,52 +413,77 @@ impl VectorImportModalState {
                                     }
                                 })
                                 .response
-                                .on_hover_text("Choose which Setup Z datum plane hosts the imported 2D sketch");
-                            ui.label("ΔZ (mm):");
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut self.z_offset_mm)
-                                        .speed(0.1)
-                                        .range(-200.0..=200.0),
-                                )
-                                .on_hover_text("Additional Z offset above or below the selected Sketch Z Plane (mm)")
-                                .changed()
-                            {
+                                .on_hover_text(
+                                    "Choose which Setup Z datum plane hosts the imported 2D sketch",
+                                );
+                            ui.label("ΔZ:").on_hover_text(
+                                "Additional Z offset above or below the selected Sketch Z Plane",
+                            );
+                            if drag_length_mm(
+                                ui,
+                                "vec_z_offset",
+                                &mut self.z_offset_mm,
+                                display_unit,
+                                -200.0,
+                                200.0,
+                                0.1,
+                                INPUT_COL_WIDTH,
+                            ) {
                                 self.dirty_preview = true;
                             }
-                        });
-                        ui.end_row();
+                        },
+                    );
 
-                        ui.label("Units / Scale:");
-                        egui::ComboBox::from_id_salt("vec_units_choice")
-                            .selected_text(self.units_choice.label())
-                            .show_ui(ui, |ui| {
-                                for u in UnitsChoice::ALL {
-                                    if ui
-                                        .selectable_value(&mut self.units_choice, u, u.label())
-                                        .on_hover_text("Interpret imported vector coordinates in these physical units")
-                                        .changed()
-                                    {
-                                        self.dirty_preview = true;
+                    grid_row(
+                        ui,
+                        "Units / Scale",
+                        Some(
+                            "Select physical units or auto-detect scale for the DXF/SVG drawing",
+                        ),
+                        |ui| {
+                            egui::ComboBox::from_id_salt("vec_units_choice")
+                                .selected_text(self.units_choice.label())
+                                .show_ui(ui, |ui| {
+                                    for u in UnitsChoice::ALL {
+                                        if ui
+                                            .selectable_value(&mut self.units_choice, u, u.label())
+                                            .on_hover_text(
+                                                "Interpret imported vector coordinates in these physical units",
+                                            )
+                                            .changed()
+                                        {
+                                            self.dirty_preview = true;
+                                        }
                                     }
-                                }
-                            })
-                            .response
-                            .on_hover_text("Select physical units or auto-detect scale for the DXF/SVG drawing");
-                        ui.end_row();
+                                })
+                                .response
+                                .on_hover_text(
+                                    "Select physical units or auto-detect scale for the DXF/SVG drawing",
+                                );
+                        },
+                    );
 
-                        if self.format == VectorAssetFormat::Svg {
-                            ui.label("SVG Pixel DPI:");
-                            ui.horizontal(|ui| {
-                                for (lbl, preset) in
-                                    [("96 (Inkscape/CSS)", 96.0), ("72 (Illustrator)", 72.0), ("90", 90.0)]
-                                {
+                    if self.format == VectorAssetFormat::Svg {
+                        grid_row(
+                            ui,
+                            "SVG Pixel DPI",
+                            Some(
+                                "Custom SVG pixels-per-inch (DPI) used when SVG coordinates are unitless px",
+                            ),
+                            |ui| {
+                                for (lbl, preset) in [
+                                    ("96 (Inkscape/CSS)", 96.0),
+                                    ("72 (Illustrator)", 72.0),
+                                    ("90", 90.0),
+                                ] {
                                     if ui
                                         .selectable_label(
                                             (self.svg_dpi - preset).abs() < 0.05,
                                             lbl,
                                         )
-                                        .on_hover_text(format!("Set SVG pixel-to-inch density to {preset} DPI"))
+                                        .on_hover_text(format!(
+                                            "Set SVG pixel-to-inch density to {preset} DPI"
+                                        ))
                                         .clicked()
                                     {
                                         self.svg_dpi = preset;
@@ -442,75 +496,81 @@ impl VectorImportModalState {
                                             .speed(1.0)
                                             .range(10.0..=1200.0),
                                     )
-                                    .on_hover_text("Custom SVG pixels-per-inch (DPI) used when SVG coordinates are unitless px")
+                                    .on_hover_text(
+                                        "Custom SVG pixels-per-inch (DPI) used when SVG coordinates are unitless px",
+                                    )
                                     .changed()
                                 {
                                     self.dirty_preview = true;
                                 }
+                            },
+                        );
+                    }
+
+                    grid_row(
+                        ui,
+                        "Join / Arc-Fit Tolerance",
+                        Some(
+                            "Endpoint gap-stitching tolerance and spline/Bezier circular arc fitting tolerance",
+                        ),
+                        |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label("Join:").on_hover_text(
+                                    "Maximum gap between open segment endpoints automatically stitched into closed loops",
+                                );
+                                if drag_length_mm(
+                                    ui,
+                                    "vec_join_tol",
+                                    &mut self.join_tolerance_mm,
+                                    display_unit,
+                                    0.0,
+                                    0.50,
+                                    0.002,
+                                    INPUT_COL_WIDTH,
+                                ) {
+                                    self.dirty_preview = true;
+                                }
+
+                                ui.separator();
+                                ui.label("Arc-Fit Tolerance:").on_hover_text(
+                                    "Maximum chord/biarc deviation when converting Bezier splines and curves into true G2/G3 arcs",
+                                );
+                                if drag_length_mm(
+                                    ui,
+                                    "vec_arc_fit_tol",
+                                    &mut self.arc_fit_tolerance_mm,
+                                    display_unit,
+                                    0.001,
+                                    1.0,
+                                    0.002,
+                                    INPUT_COL_WIDTH,
+                                ) {
+                                    self.dirty_preview = true;
+                                }
                             });
-                            ui.end_row();
-                        }
+                        },
+                    );
 
-                        let (u_scale, u_sfx, tol_dec, tol_spd) = match display_unit {
-                            DisplayUnit::Millimeter => (1.0, " mm", 3usize, 0.002),
-                            DisplayUnit::Inch => (1.0 / MM_PER_INCH, " in", 4usize, 0.0001),
-                        };
-                        ui.label("Join / Arc-Fit Tolerance:");
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label("Join:")
-                                .on_hover_text("Maximum gap between open segment endpoints automatically stitched into closed loops");
-                            let mut join_disp =
-                                (self.join_tolerance_mm * u_scale).clamp(0.0, 0.50 * u_scale);
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut join_disp)
-                                        .speed(tol_spd)
-                                        .range(0.0..=(0.50 * u_scale))
-                                        .fixed_decimals(tol_dec)
-                                        .suffix(u_sfx),
-                                )
-                                .on_hover_text("Maximum gap between open segment endpoints automatically stitched into closed loops")
-                                .changed()
-                                && join_disp.is_finite()
-                            {
-                                self.join_tolerance_mm = (join_disp / u_scale).clamp(0.0, 0.50);
-                                self.dirty_preview = true;
-                            }
-
-                            ui.separator();
-                            ui.label("Arc-Fit Tolerance:")
-                                .on_hover_text("Maximum chord/biarc deviation when converting Bezier splines and curves into true G2/G3 arcs");
-                            let mut arc_disp = (self.arc_fit_tolerance_mm * u_scale)
-                                .clamp(0.001 * u_scale, 1.0 * u_scale);
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut arc_disp)
-                                        .speed(tol_spd)
-                                        .range((0.001 * u_scale)..=(1.0 * u_scale))
-                                        .fixed_decimals(tol_dec)
-                                        .suffix(u_sfx),
-                                )
-                                .on_hover_text(
-                                    "Maximum deviation when fitting DXF splines and SVG Bezier curves to circular arcs (smaller = finer arcs)",
-                                )
-                                .changed()
-                                && arc_disp.is_finite()
-                            {
-                                self.arc_fit_tolerance_mm = (arc_disp / u_scale).clamp(0.001, 1.0);
-                                self.dirty_preview = true;
-                            }
-                        });
-                        ui.end_row();
-
-                        ui.label("Pure-2D Sheet Thickness (mm):");
-                        ui.add(
-                            egui::DragValue::new(&mut self.sheet_thickness_mm)
-                                .speed(0.25)
-                                .range(0.5..=200.0),
-                        )
-                        .on_hover_text("Raw stock sheet thickness used when starting a Pure-2D job from this vector file (mm)");
-                        ui.end_row();
-                    });
+                    grid_row(
+                        ui,
+                        "Pure-2D Sheet Thickness",
+                        Some(
+                            "Raw stock sheet thickness used when starting a Pure-2D job from this vector file",
+                        ),
+                        |ui| {
+                            drag_length_mm(
+                                ui,
+                                "vec_sheet_thick",
+                                &mut self.sheet_thickness_mm,
+                                display_unit,
+                                0.5,
+                                200.0,
+                                0.25,
+                                INPUT_COL_WIDTH,
+                            );
+                        },
+                    );
+                });
 
                 if self.format == VectorAssetFormat::Dxf && !self.available_layers.is_empty() {
                     ui.add_space(4.0);
@@ -520,7 +580,9 @@ impl VectorImportModalState {
                             let mut on = self.enabled_layers.contains(&lname);
                             if ui
                                 .checkbox(&mut on, &lname)
-                                .on_hover_text(format!("Include or exclude DXF layer '{lname}' in the imported sketch"))
+                                .on_hover_text(format!(
+                                    "Include or exclude DXF layer '{lname}' in the imported sketch"
+                                ))
                                 .changed()
                             {
                                 if on {
@@ -538,17 +600,9 @@ impl VectorImportModalState {
                     self.recompute_preview(&setup_id, stored_path);
                 }
 
-                ui.separator();
-                let tok = crate::theme::ThemeTokens::from_ui(ui);
+                ui.add_space(4.0);
                 if let Some(err) = &self.preview_error {
-                    ui.horizontal(|ui| {
-                        crate::widgets::status_badge_icon(
-                            ui,
-                            crate::widgets::StatusBadgeKind::Error,
-                            None,
-                        );
-                        ui.colored_label(tok.error_fg, err);
-                    });
+                    inline_banner(ui, BannerKind::Error, err);
                 } else if let Some(sk) = &self.preview_sketch {
                     let aabb = sk.exact_aabb();
                     let sz = aabb.size();
@@ -559,104 +613,126 @@ impl VectorImportModalState {
                         .filter(|d| d.kind == SketchDiagnosticKind::HealedEndpointGap)
                         .count();
 
-                    egui::Frame::NONE
-                        .fill(tok.card_bg)
-                        .stroke(egui::Stroke::new(1.0, tok.border_strong))
-                        .inner_margin(8.0)
-                        .corner_radius(4.0)
-                        .show(ui, |ui| {
-                            ui.strong("Live Geometry & Scale Preview");
-                            ui.label(format!("Scale Policy: {}", self.preview_scale_info));
-                            ui.label(format!(
-                                "2D Footprint: X = {} × Y = {}",
-                                display_unit.format_length(sz.x),
-                                display_unit.format_length(sz.y)
-                            ));
-                            ui.label(format!(
-                                "Entities:     {} total ({} circles, {} closed loops, {} open chains)",
-                                sk.entities.len(),
-                                sk.circle_count(),
-                                sk.closed_loop_count(),
-                                sk.open_chain_count()
-                            ));
-                            ui.label(format!(
-                                "Regions:      {} closed machinable region(s), {} interior island(s)",
-                                sk.regions.len(),
-                                islands
-                            ));
-                            if healed_gaps > 0 {
-                                ui.colored_label(
-                                    tok.clean_fg,
-                                    format!("Gap-Healer: closed {healed_gaps} micro-gap(s) within {:.3} mm.", self.join_tolerance_mm),
-                                );
-                            }
-                            if sk.open_chain_count() > 0 {
-                                ui.colored_label(
-                                    tok.warn_fg,
-                                    format!(
-                                        "Note: {} unclosed open chain(s) remain (usable for 2D Contour / Engraving).",
-                                        sk.open_chain_count()
-                                    ),
-                                );
-                            }
-                        });
-
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui
-                            .button("Add Sketch to Current Project")
-                            .on_hover_text(
-                                "Append this 2D Sketch Layer to the current project (works on both 3D STEP and Pure-2D jobs!)",
-                            )
-                            .clicked()
-                        {
-                            history.record_before_edit("Import 2D Sketch Layer", None, project);
-                            let mut final_sk = sk.clone();
-                            final_sk.id = format!("sketch_{}", project.sketches.len() + 1);
-                            let sk_name = final_sk.name.clone();
-                            project.sketches.push(final_sk);
-                            logs.push(format!("Imported 2D Sketch Layer '{sk_name}'."));
-                            committed = Some(VectorModalAction::AppendedSketch {
-                                sketch_name: sk_name,
-                            });
-                        }
-
-                        if ui
-                            .button("Start New Pure-2D Sheet Job")
-                            .on_hover_text(
-                                "Create a fresh Pure-2D CNC sheet job (zero STEP files required) sized around this 2D drawing",
-                            )
-                            .clicked()
-                        {
-                            let mut fresh = ProjectDocument::new_pure_2d_sheet(
-                                &self.sketch_name,
-                                self.sheet_thickness_mm,
-                                display_unit,
-                                &global_tools.tools,
+                    static_card(ui, Some("Live Geometry & Scale Preview"), |ui| {
+                        ui.label(format!("Scale Policy: {}", self.preview_scale_info));
+                        ui.label(format!(
+                            "2D Footprint: X = {} × Y = {}",
+                            display_unit.format_length(sz.x),
+                            display_unit.format_length(sz.y)
+                        ));
+                        ui.label(format!(
+                            "Entities:     {} total ({} circles, {} closed loops, {} open chains)",
+                            sk.entities.len(),
+                            sk.circle_count(),
+                            sk.closed_loop_count(),
+                            sk.open_chain_count()
+                        ));
+                        ui.label(format!(
+                            "Regions:      {} closed machinable region(s), {} interior island(s)",
+                            sk.regions.len(),
+                            islands
+                        ));
+                        if healed_gaps > 0 {
+                            ui.add_space(2.0);
+                            inline_banner(
+                                ui,
+                                BannerKind::Clean,
+                                format!(
+                                    "Gap-Healer: closed {healed_gaps} micro-gap(s) within {}.",
+                                    display_unit.format_length(self.join_tolerance_mm)
+                                ),
                             );
-                            let mut final_sk = sk.clone();
-                            final_sk.id = "sketch_1".to_string();
-                            final_sk.anchor = SketchAnchor::SetupXy {
-                                setup_id: "setup_1".to_string(),
-                                plane_ref: SketchPlaneRef::StockTop,
-                                z_offset: ParamLength::from_mm(0.0),
-                            };
-                            let job_name = fresh.project_name.clone();
-                            fresh.sketches.push(final_sk);
-                            *project = fresh;
-                            logs.push(format!(
-                                "Created Pure-2D CNC job '{job_name}' ({:.1} mm sheet).",
-                                self.sheet_thickness_mm
-                            ));
-                            committed = Some(VectorModalAction::CreatedPure2dJob {
-                                project_name: job_name,
-                            });
+                        }
+                        if sk.open_chain_count() > 0 {
+                            ui.add_space(2.0);
+                            inline_banner(
+                                ui,
+                                BannerKind::Warn,
+                                format!(
+                                    "Note: {} unclosed open chain(s) remain (usable for 2D Contour / Engraving).",
+                                    sk.open_chain_count()
+                                ),
+                            );
                         }
                     });
                 }
-            });
+                can_commit.set(self.preview_sketch.is_some() && self.preview_error.is_none());
+            },
+            |ui| {
+                modal_footer(
+                    ui,
+                    |_| {},
+                    |ui| {
+                        ui.add_enabled_ui(can_commit.get(), |ui| {
+                            if primary_button(ui, "Add Sketch to Current Project")
+                                .on_hover_text(
+                                    "Append this 2D Sketch Layer to the current project (works on both 3D STEP and Pure-2D jobs!)",
+                                )
+                                .clicked()
+                            {
+                                add_sketch_clicked = true;
+                            }
+                            if ui
+                                .button("Start New Pure-2D Sheet Job")
+                                .on_hover_text(
+                                    "Create a fresh Pure-2D CNC sheet job (zero STEP files required) sized around this 2D drawing",
+                                )
+                                .clicked()
+                            {
+                                new_pure_2d_clicked = true;
+                            }
+                        });
+                        if ui
+                            .button("Cancel")
+                            .on_hover_text("Close the 2D vector import dialog without importing")
+                            .clicked()
+                        {
+                            cancel_clicked = true;
+                        }
+                    },
+                );
+            },
+        );
 
-        if committed.is_some() {
+        if let Some(sk) = &self.preview_sketch {
+            if add_sketch_clicked {
+                history.record_before_edit("Import 2D Sketch Layer", None, project);
+                let mut final_sk = sk.clone();
+                final_sk.id = format!("sketch_{}", project.sketches.len() + 1);
+                let sk_name = final_sk.name.clone();
+                project.sketches.push(final_sk);
+                logs.push(format!("Imported 2D Sketch Layer '{sk_name}'."));
+                committed = Some(VectorModalAction::AppendedSketch {
+                    sketch_name: sk_name,
+                });
+            } else if new_pure_2d_clicked {
+                let mut fresh = ProjectDocument::new_pure_2d_sheet(
+                    &self.sketch_name,
+                    self.sheet_thickness_mm,
+                    display_unit,
+                    &global_tools.tools,
+                );
+                let mut final_sk = sk.clone();
+                final_sk.id = "sketch_1".to_string();
+                final_sk.anchor = SketchAnchor::SetupXy {
+                    setup_id: "setup_1".to_string(),
+                    plane_ref: SketchPlaneRef::StockTop,
+                    z_offset: ParamLength::from_mm(0.0),
+                };
+                let job_name = fresh.project_name.clone();
+                fresh.sketches.push(final_sk);
+                *project = fresh;
+                logs.push(format!(
+                    "Created Pure-2D CNC job '{job_name}' ({:.1} mm sheet).",
+                    self.sheet_thickness_mm
+                ));
+                committed = Some(VectorModalAction::CreatedPure2dJob {
+                    project_name: job_name,
+                });
+            }
+        }
+
+        if cancel_clicked || committed.is_some() {
             keep_open = false;
         }
         self.open = keep_open;
@@ -890,7 +966,8 @@ mod tests {
         let mut texts_in = Vec::new();
         collect_texts(&out_in.shapes, &mut texts_in);
         assert!(
-            texts_in.iter().any(|t| t == "0.0010") && texts_in.iter().any(|t| t == " in"),
+            texts_in.iter().any(|t| t == "0.001" || t == "0.0010")
+                && texts_in.iter().any(|t| t == " in"),
             "expected arc_fit_tolerance_mm (0.025 mm ~= 0.0010 in) formatted in inches, got: {texts_in:?}"
         );
     }

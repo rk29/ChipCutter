@@ -27,6 +27,7 @@ use crate::{
     },
     prefs::save_prefs,
     theme::ThemeTokens,
+    widgets::{ModalShell, danger_button, modal_footer, primary_button},
 };
 
 /// Grouped modal and overlay dialog states owned by [`ChipCutterApp`].
@@ -594,98 +595,94 @@ impl ChipCutterApp {
         if !self.modals.show_unsaved_close {
             return;
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.modals.show_unsaved_close = false;
-            return;
-        }
 
         let tok = ThemeTokens::for_theme(self.theme);
-        let mut open = true;
-        egui::Window::new("Unsaved Changes")
-            .open(&mut open)
-            .collapsible(false)
+        let mut keep_open = self.modals.show_unsaved_close;
+        let mut save_and_close = false;
+        let mut discard_and_close = false;
+        let mut cancel_clicked = false;
+        let project_name = self.project.project_name.clone();
+        let target_path = self.session.project_file_path.clone();
+
+        let _ = ModalShell::new("chipcutter_unsaved_close_modal", "Unsaved Changes")
+            .fixed_width(420.0)
             .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-            .fixed_size(egui::vec2(420.0, 0.0))
-            .show(ctx, |ui| {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "Save changes to '{}' before closing?",
-                        self.project.project_name
-                    ))
-                    .strong()
-                    .size(14.0),
-                );
-                ui.add_space(4.0);
-                if let Some(path) = &self.session.project_file_path {
+            .show(
+                ctx,
+                &mut keep_open,
+                |ui| {
                     ui.label(
-                        egui::RichText::new(format!("Target file: {}", path.display()))
+                        egui::RichText::new(format!(
+                            "Save changes to '{project_name}' before closing?",
+                        ))
+                        .strong()
+                        .size(14.0),
+                    );
+                    ui.add_space(4.0);
+                    if let Some(path) = &target_path {
+                        ui.label(
+                            egui::RichText::new(format!("Target file: {}", path.display()))
+                                .small()
+                                .color(tok.text_muted),
+                        );
+                    } else {
+                        ui.label(
+                            egui::RichText::new(
+                                "This project has not been saved to disk yet. Choosing Save & Close opens the Save Project dialog.",
+                            )
                             .small()
                             .color(tok.text_muted),
-                    );
-                } else {
-                    ui.label(
-                        egui::RichText::new(
-                            "This project has not been saved to disk yet. Choosing Save & Close opens the Save Project dialog.",
-                        )
-                        .small()
-                        .color(tok.text_muted),
-                    );
-                }
-                ui.add_space(10.0);
-                ui.separator();
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new("Save & Close")
-                                    .strong()
-                                    .color(tok.accent_on_fg),
-                            )
-                            .fill(tok.accent),
-                        )
-                        .on_hover_text(
-                            "Save the current project to disk and then exit ChipCutter.",
-                        )
-                        .clicked()
-                        && self.save_project_dialog()
-                    {
-                        self.modals.show_unsaved_close = false;
-                        self.session.allow_close_without_prompt = true;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        );
                     }
+                    ui.add_space(4.0);
+                },
+                |ui| {
+                    modal_footer(
+                        ui,
+                        |ui| {
+                            if danger_button(ui, "Discard & Close")
+                                .on_hover_text(
+                                    "Exit ChipCutter immediately without saving unsaved project edits.",
+                                )
+                                .clicked()
+                            {
+                                discard_and_close = true;
+                            }
+                        },
+                        |ui| {
+                            if primary_button(ui, "Save & Close")
+                                .on_hover_text(
+                                    "Save the current project to disk and then exit ChipCutter.",
+                                )
+                                .clicked()
+                            {
+                                save_and_close = true;
+                            }
+                            if ui
+                                .button("Cancel")
+                                .on_hover_text("Keep ChipCutter open and return to the workspace.")
+                                .clicked()
+                            {
+                                cancel_clicked = true;
+                            }
+                        },
+                    );
+                },
+            );
 
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new("Discard & Close").color(tok.error_fg),
-                            )
-                            .fill(tok.panel_bg)
-                            .stroke(egui::Stroke::new(1.0, tok.error_border)),
-                        )
-                        .on_hover_text(
-                            "Exit ChipCutter immediately without saving unsaved project edits.",
-                        )
-                        .clicked()
-                    {
-                        self.modals.show_unsaved_close = false;
-                        self.session.allow_close_without_prompt = true;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .button("Cancel")
-                            .on_hover_text("Keep ChipCutter open and return to the workspace.")
-                            .clicked()
-                        {
-                            self.modals.show_unsaved_close = false;
-                        }
-                    });
-                });
-            });
-        if !open {
+        if save_and_close && self.save_project_dialog() {
+            self.modals.show_unsaved_close = false;
+            self.session.allow_close_without_prompt = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        if discard_and_close {
+            self.modals.show_unsaved_close = false;
+            self.session.allow_close_without_prompt = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        if cancel_clicked || !keep_open {
             self.modals.show_unsaved_close = false;
         }
     }
