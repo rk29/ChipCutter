@@ -11,6 +11,8 @@ const MAX_SAH_LEAF_PRIMS: usize = 16;
 const MAX_TREE_DEPTH: usize = 60;
 /// Number of spatial SAH bins per axis during construction.
 const NUM_SAH_BINS: usize = 12;
+/// Minimum primitive count in a partition to parallelize left/right subtree construction.
+const PARALLEL_BUILD_THRESHOLD: usize = 4096;
 
 /// GPU-uploadable 32-byte flat binary BVH node (`#[repr(C)]`, zero padding).
 ///
@@ -99,54 +101,36 @@ impl Default for FlatBvh {
 impl FlatBvh {
     /// Builds a flat binned-SAH binary BVH from per-primitive canonical `f64` AABBs.
     ///
-    /// Invalid or non-finite AABBs are silently ignored.
+    /// Invalid or non-finite AABBs are silently ignored. Upper recursion levels with at least
+    /// `PARALLEL_BUILD_THRESHOLD` primitives execute left/right subtrees in parallel via `rayon`
+    /// while preserving deterministic contiguous-sibling node layouts.
     pub fn build(prim_aabbs: &[Aabb3]) -> Self {
-        let mut prim_indices: Vec<u32> = Vec::with_capacity(prim_aabbs.len());
-        let mut bounds = Aabb3::EMPTY;
-        for (idx, aabb) in prim_aabbs.iter().enumerate() {
-            if is_finite_valid_aabb(aabb)
-                && let Ok(idx_u32) = u32::try_from(idx)
-            {
-                prim_indices.push(idx_u32);
-                bounds = bounds.union(aabb);
-            }
-        }
-
+        let (mut prim_indices, bounds, centroids) = prepare_build_inputs(prim_aabbs);
         if prim_indices.is_empty() {
             return Self::default();
         }
 
-        let centroids: Vec<DVec3> = prim_aabbs
-            .iter()
-            .map(|aabb| {
-                if is_finite_valid_aabb(aabb) {
-                    0.5 * (aabb.min + aabb.max)
-                } else {
-                    DVec3::ZERO
-                }
-            })
-            .collect();
+        let nodes = if prim_indices.len() >= PARALLEL_BUILD_THRESHOLD {
+            build_parallel(0, 0, prim_aabbs, &centroids, &mut prim_indices)
+        } else {
+            build_serial_nodes(prim_aabbs, &centroids, &mut prim_indices)
+        };
 
-        let estimated_nodes = prim_indices.len().saturating_mul(2).max(1);
-        let mut nodes = Vec::with_capacity(estimated_nodes);
-        nodes.push(FlatBvhNode {
-            aabb_min: [0.0; 3],
-            left_or_first: 0,
-            aabb_max: [0.0; 3],
-            tri_count: 0,
-        });
+        Self {
+            nodes,
+            prim_indices,
+            bounds,
+        }
+    }
 
-        let total = prim_indices.len();
-        build_recursive(
-            0,
-            0,
-            total,
-            0,
-            prim_aabbs,
-            &centroids,
-            &mut prim_indices,
-            &mut nodes,
-        );
+    #[cfg(test)]
+    fn build_serial(prim_aabbs: &[Aabb3]) -> Self {
+        let (mut prim_indices, bounds, centroids) = prepare_build_inputs(prim_aabbs);
+        if prim_indices.is_empty() {
+            return Self::default();
+        }
+
+        let nodes = build_serial_nodes(prim_aabbs, &centroids, &mut prim_indices);
 
         Self {
             nodes,
@@ -700,21 +684,79 @@ impl FlatBvh {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_recursive(
-    node_idx: usize,
-    start: usize,
-    end: usize,
-    depth: usize,
+fn prepare_build_inputs(prim_aabbs: &[Aabb3]) -> (Vec<u32>, Aabb3, Vec<DVec3>) {
+    let mut prim_indices: Vec<u32> = Vec::with_capacity(prim_aabbs.len());
+    let mut bounds = Aabb3::EMPTY;
+    for (idx, aabb) in prim_aabbs.iter().enumerate() {
+        if is_finite_valid_aabb(aabb)
+            && let Ok(idx_u32) = u32::try_from(idx)
+        {
+            prim_indices.push(idx_u32);
+            bounds = bounds.union(aabb);
+        }
+    }
+
+    if prim_indices.is_empty() {
+        return (prim_indices, bounds, Vec::new());
+    }
+
+    let centroids: Vec<DVec3> = prim_aabbs
+        .iter()
+        .map(|aabb| {
+            if is_finite_valid_aabb(aabb) {
+                0.5 * (aabb.min + aabb.max)
+            } else {
+                DVec3::ZERO
+            }
+        })
+        .collect();
+
+    (prim_indices, bounds, centroids)
+}
+
+fn build_serial_nodes(
     prim_aabbs: &[Aabb3],
     centroids: &[DVec3],
     prim_indices: &mut [u32],
-    nodes: &mut Vec<FlatBvhNode>,
-) {
-    let count = end - start;
+) -> Vec<FlatBvhNode> {
+    let estimated_nodes = prim_indices.len().saturating_mul(2).max(1);
+    let mut nodes = Vec::with_capacity(estimated_nodes);
+    nodes.push(FlatBvhNode {
+        aabb_min: [0.0; 3],
+        left_or_first: 0,
+        aabb_max: [0.0; 3],
+        tri_count: 0,
+    });
+    build_recursive(0, 0, 0, prim_aabbs, centroids, prim_indices, &mut nodes);
+    nodes
+}
+
+enum SahSplitDecision {
+    Leaf {
+        aabb_min: [f32; 3],
+        aabb_max: [f32; 3],
+    },
+    Split {
+        aabb_min: [f32; 3],
+        aabb_max: [f32; 3],
+        left_count: usize,
+    },
+}
+
+/// Evaluates binned-SAH splits for `prim_indices_slice` and partitions it in place when splitting.
+///
+/// Shared by both [`build_recursive`] and [`build_parallel`] so serial and parallel builders make
+/// identical split and partition decisions.
+fn compute_sah_split_and_partition(
+    prim_indices_slice: &mut [u32],
+    depth: usize,
+    prim_aabbs: &[Aabb3],
+    centroids: &[DVec3],
+) -> SahSplitDecision {
+    let count = prim_indices_slice.len();
     let mut node_aabb = Aabb3::EMPTY;
     let mut centroid_aabb = Aabb3::EMPTY;
-    for &pi in &prim_indices[start..end] {
+    for &pi in prim_indices_slice.iter() {
         let idx = pi as usize;
         node_aabb = node_aabb.union(&prim_aabbs[idx]);
         centroid_aabb.extend_point(centroids[idx]);
@@ -723,13 +765,7 @@ fn build_recursive(
     let (aabb_min, aabb_max) = aabb_to_f32_conservative(&node_aabb);
 
     if count <= MAX_LEAF_PRIMS || depth >= MAX_TREE_DEPTH {
-        nodes[node_idx] = FlatBvhNode {
-            aabb_min,
-            left_or_first: start as u32,
-            aabb_max,
-            tri_count: count as u32,
-        };
-        return;
+        return SahSplitDecision::Leaf { aabb_min, aabb_max };
     }
 
     let centroid_extent = centroid_aabb.max - centroid_aabb.min;
@@ -738,13 +774,7 @@ fn build_recursive(
         .max(centroid_extent.y)
         .max(centroid_extent.z);
     if !max_centroid_extent.is_finite() || max_centroid_extent <= 1e-12 {
-        nodes[node_idx] = FlatBvhNode {
-            aabb_min,
-            left_or_first: start as u32,
-            aabb_max,
-            tri_count: count as u32,
-        };
-        return;
+        return SahSplitDecision::Leaf { aabb_min, aabb_max };
     }
 
     let parent_area = half_surface_area(&node_aabb);
@@ -764,7 +794,7 @@ fn build_recursive(
             let mut bin_aabbs = [Aabb3::EMPTY; NUM_SAH_BINS];
             let mut bin_counts = [0usize; NUM_SAH_BINS];
 
-            for &pi in &prim_indices[start..end] {
+            for &pi in prim_indices_slice.iter() {
                 let idx = pi as usize;
                 let b = (((centroids[idx][axis] - c_min) * scale) as usize).min(NUM_SAH_BINS - 1);
                 bin_counts[b] += 1;
@@ -805,36 +835,30 @@ fn build_recursive(
 
     let leaf_cost = count as f64;
     if best_split_bin > 0 && best_cost >= leaf_cost && count <= MAX_SAH_LEAF_PRIMS {
-        nodes[node_idx] = FlatBvhNode {
-            aabb_min,
-            left_or_first: start as u32,
-            aabb_max,
-            tri_count: count as u32,
-        };
-        return;
+        return SahSplitDecision::Leaf { aabb_min, aabb_max };
     }
 
-    let mid = if best_split_bin > 0 {
+    let left_count = if best_split_bin > 0 {
         let c_min = centroid_aabb.min[best_axis];
         let extent = centroid_extent[best_axis];
         let scale = NUM_SAH_BINS as f64 / extent;
 
-        let mut left = start;
-        let mut right = end;
+        let mut left = 0usize;
+        let mut right = count;
         while left < right {
-            let idx = prim_indices[left] as usize;
+            let idx = prim_indices_slice[left] as usize;
             let b = (((centroids[idx][best_axis] - c_min) * scale) as usize).min(NUM_SAH_BINS - 1);
             if b < best_split_bin {
                 left += 1;
             } else {
                 right -= 1;
-                prim_indices.swap(left, right);
+                prim_indices_slice.swap(left, right);
             }
         }
-        if left > start && left < end {
+        if left > 0 && left < count {
             left
         } else {
-            start + count / 2
+            count / 2
         }
     } else {
         // Fallback midpoint split along longest centroid axis (e.g. collinear 1D segments)
@@ -847,23 +871,163 @@ fn build_recursive(
                 2
             };
         let split_pos = 0.5 * (centroid_aabb.min[axis] + centroid_aabb.max[axis]);
-        let mut left = start;
-        let mut right = end;
+        let mut left = 0usize;
+        let mut right = count;
         while left < right {
-            let idx = prim_indices[left] as usize;
+            let idx = prim_indices_slice[left] as usize;
             if centroids[idx][axis] < split_pos {
                 left += 1;
             } else {
                 right -= 1;
-                prim_indices.swap(left, right);
+                prim_indices_slice.swap(left, right);
             }
         }
-        if left > start && left < end {
+        if left > 0 && left < count {
             left
         } else {
-            start + count / 2
+            count / 2
         }
     };
+
+    SahSplitDecision::Split {
+        aabb_min,
+        aabb_max,
+        left_count,
+    }
+}
+
+#[inline]
+fn shift_internal_node(mut node: FlatBvhNode, child_offset: u32) -> FlatBvhNode {
+    if !node.is_leaf() {
+        node.left_or_first += child_offset;
+    }
+    node
+}
+
+fn build_parallel(
+    global_start: usize,
+    depth: usize,
+    prim_aabbs: &[Aabb3],
+    centroids: &[DVec3],
+    prim_indices_slice: &mut [u32],
+) -> Vec<FlatBvhNode> {
+    let count = prim_indices_slice.len();
+    if count < PARALLEL_BUILD_THRESHOLD {
+        let estimated_nodes = count.saturating_mul(2).max(1);
+        let mut nodes = Vec::with_capacity(estimated_nodes);
+        nodes.push(FlatBvhNode {
+            aabb_min: [0.0; 3],
+            left_or_first: 0,
+            aabb_max: [0.0; 3],
+            tri_count: 0,
+        });
+        build_recursive(
+            0,
+            global_start,
+            depth,
+            prim_aabbs,
+            centroids,
+            prim_indices_slice,
+            &mut nodes,
+        );
+        return nodes;
+    }
+
+    let (aabb_min, aabb_max, left_count) =
+        match compute_sah_split_and_partition(prim_indices_slice, depth, prim_aabbs, centroids) {
+            SahSplitDecision::Leaf { aabb_min, aabb_max } => {
+                return vec![FlatBvhNode {
+                    aabb_min,
+                    left_or_first: global_start as u32,
+                    aabb_max,
+                    tri_count: count as u32,
+                }];
+            }
+            SahSplitDecision::Split {
+                aabb_min,
+                aabb_max,
+                left_count,
+            } => (aabb_min, aabb_max, left_count),
+        };
+
+    let (left_slice, right_slice) = prim_indices_slice.split_at_mut(left_count);
+    let (left_nodes, right_nodes) = rayon::join(
+        || build_parallel(global_start, depth + 1, prim_aabbs, centroids, left_slice),
+        || {
+            build_parallel(
+                global_start + left_count,
+                depth + 1,
+                prim_aabbs,
+                centroids,
+                right_slice,
+            )
+        },
+    );
+
+    // Deterministic contiguous-sibling merge:
+    //   [0]              = root (left_or_first = 1 -> children at 1 and 2)
+    //   [1]              = left_nodes[0] (shifted if internal)
+    //   [2]              = right_nodes[0] (shifted if internal)
+    //   [3 .. 3+lt]      = left_nodes[1..] (shifted by left_child_base - 1 = 2)
+    //   [3+lt ..]        = right_nodes[1..] (shifted by right_child_base - 1 = 2 + lt)
+    let left_tail_len = left_nodes.len().saturating_sub(1);
+    let left_child_base = 3usize;
+    let right_child_base = left_child_base + left_tail_len;
+    let left_offset = (left_child_base - 1) as u32;
+    let right_offset = (right_child_base - 1) as u32;
+
+    let mut merged = Vec::with_capacity(1 + left_nodes.len() + right_nodes.len());
+    merged.push(FlatBvhNode {
+        aabb_min,
+        left_or_first: 1,
+        aabb_max,
+        tri_count: 0,
+    });
+    merged.push(shift_internal_node(left_nodes[0], left_offset));
+    merged.push(shift_internal_node(right_nodes[0], right_offset));
+    merged.extend(
+        left_nodes
+            .into_iter()
+            .skip(1)
+            .map(|n| shift_internal_node(n, left_offset)),
+    );
+    merged.extend(
+        right_nodes
+            .into_iter()
+            .skip(1)
+            .map(|n| shift_internal_node(n, right_offset)),
+    );
+    merged
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_recursive(
+    node_idx: usize,
+    global_start: usize,
+    depth: usize,
+    prim_aabbs: &[Aabb3],
+    centroids: &[DVec3],
+    prim_indices_slice: &mut [u32],
+    nodes: &mut Vec<FlatBvhNode>,
+) {
+    let count = prim_indices_slice.len();
+    let (aabb_min, aabb_max, left_count) =
+        match compute_sah_split_and_partition(prim_indices_slice, depth, prim_aabbs, centroids) {
+            SahSplitDecision::Leaf { aabb_min, aabb_max } => {
+                nodes[node_idx] = FlatBvhNode {
+                    aabb_min,
+                    left_or_first: global_start as u32,
+                    aabb_max,
+                    tri_count: count as u32,
+                };
+                return;
+            }
+            SahSplitDecision::Split {
+                aabb_min,
+                aabb_max,
+                left_count,
+            } => (aabb_min, aabb_max, left_count),
+        };
 
     let left_idx = nodes.len();
     let placeholder = FlatBvhNode {
@@ -882,24 +1046,23 @@ fn build_recursive(
         tri_count: 0,
     };
 
+    let (left_slice, right_slice) = prim_indices_slice.split_at_mut(left_count);
     build_recursive(
         left_idx,
-        start,
-        mid,
+        global_start,
         depth + 1,
         prim_aabbs,
         centroids,
-        prim_indices,
+        left_slice,
         nodes,
     );
     build_recursive(
         left_idx + 1,
-        mid,
-        end,
+        global_start + left_count,
         depth + 1,
         prim_aabbs,
         centroids,
-        prim_indices,
+        right_slice,
         nodes,
     );
 }
@@ -1441,4 +1604,281 @@ pub fn closest_point_on_triangle_at_z(
         }
     }
     Some(DVec3::new(best_pt.x, best_pt.y, z_plane))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    struct TestRng(u64);
+
+    impl TestRng {
+        fn next_u64(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+
+        fn next_f64(&mut self) -> f64 {
+            (self.next_u64() >> 11) as f64 / ((1u64 << 53) as f64)
+        }
+
+        fn range(&mut self, lo: f64, hi: f64) -> f64 {
+            lo + (hi - lo) * self.next_f64()
+        }
+    }
+
+    fn make_large_triangle_scene(count: usize) -> (Vec<[DVec3; 3]>, Vec<Aabb3>) {
+        let mut rng = TestRng(0xCAFE_BABE_1180_0001);
+        let mut tris = Vec::with_capacity(count);
+        let mut aabbs = Vec::with_capacity(count);
+
+        for i in 0..count {
+            let center = if i < 64 {
+                // Coincident-centroid cluster to also exercise degenerate leaf fallback.
+                DVec3::new(15.0, -20.0, 5.0)
+            } else {
+                DVec3::new(
+                    rng.range(-120.0, 120.0),
+                    rng.range(-90.0, 90.0),
+                    rng.range(-40.0, 60.0),
+                )
+            };
+            let v0 = center
+                + DVec3::new(
+                    rng.range(-2.0, 2.0),
+                    rng.range(-2.0, 2.0),
+                    rng.range(-2.0, 2.0),
+                );
+            let v1 = center
+                + DVec3::new(
+                    rng.range(-2.0, 2.0),
+                    rng.range(-2.0, 2.0),
+                    rng.range(-2.0, 2.0),
+                );
+            let v2 = center
+                + DVec3::new(
+                    rng.range(-2.0, 2.0),
+                    rng.range(-2.0, 2.0),
+                    rng.range(-2.0, 2.0),
+                );
+            let mut aabb = Aabb3::EMPTY;
+            aabb.extend_point(v0);
+            aabb.extend_point(v1);
+            aabb.extend_point(v2);
+            tris.push([v0, v1, v2]);
+            aabbs.push(aabb);
+        }
+
+        (tris, aabbs)
+    }
+
+    fn assert_valid_bvh_invariants(bvh: &FlatBvh, prim_aabbs: &[Aabb3]) {
+        let nodes = bvh.nodes();
+        let prim_indices = bvh.prim_indices();
+        assert!(!nodes.is_empty());
+        assert_eq!(prim_indices.len(), prim_aabbs.len());
+
+        let mut visited_nodes = vec![false; nodes.len()];
+        let mut seen_prims = vec![0usize; prim_aabbs.len()];
+        let mut stack = vec![0usize];
+
+        while let Some(idx) = stack.pop() {
+            assert!(idx < nodes.len(), "node index {idx} out of bounds");
+            assert!(!visited_nodes[idx], "node {idx} visited more than once");
+            visited_nodes[idx] = true;
+
+            let node = &nodes[idx];
+            if node.is_leaf() {
+                let first = node.left_or_first as usize;
+                let count = node.tri_count as usize;
+                let end = first + count;
+                assert!(
+                    end <= prim_indices.len(),
+                    "leaf range {first}..{end} out of bounds ({})",
+                    prim_indices.len()
+                );
+                for &pi in &prim_indices[first..end] {
+                    let p = pi as usize;
+                    assert!(p < prim_aabbs.len());
+                    seen_prims[p] += 1;
+                    let pa = &prim_aabbs[p];
+                    for axis in 0..3 {
+                        assert!(f64::from(node.aabb_min[axis]) <= pa.min[axis]);
+                        assert!(f64::from(node.aabb_max[axis]) >= pa.max[axis]);
+                    }
+                }
+            } else {
+                let left = node.left_or_first as usize;
+                let right = left + 1;
+                assert!(
+                    left >= 1,
+                    "internal node {idx} has invalid left child {left}"
+                );
+                assert!(
+                    right < nodes.len(),
+                    "internal node {idx} children ({left}, {right}) out of bounds ({})",
+                    nodes.len()
+                );
+                for child_idx in [left, right] {
+                    let child = &nodes[child_idx];
+                    for axis in 0..3 {
+                        assert!(node.aabb_min[axis] <= child.aabb_min[axis]);
+                        assert!(node.aabb_max[axis] >= child.aabb_max[axis]);
+                    }
+                    stack.push(child_idx);
+                }
+            }
+        }
+
+        assert!(
+            visited_nodes.iter().all(|&v| v),
+            "all BVH nodes must be reachable from root"
+        );
+        assert!(
+            seen_prims.iter().all(|&c| c == 1),
+            "every primitive must appear in leaves exactly once"
+        );
+    }
+
+    #[test]
+    fn parallel_build_matches_serial_invariants_and_queries() {
+        const NUM_TRIS: usize = 24_000;
+        let (tris, aabbs) = make_large_triangle_scene(NUM_TRIS);
+
+        let serial = FlatBvh::build_serial(&aabbs);
+        let parallel = FlatBvh::build(&aabbs);
+
+        assert_eq!(parallel.len(), serial.len());
+        assert_eq!(parallel.bounds(), serial.bounds());
+        assert_eq!(parallel.prim_indices(), serial.prim_indices());
+        assert_eq!(parallel.nodes().len(), serial.nodes().len());
+
+        assert_valid_bvh_invariants(&serial, &aabbs);
+        assert_valid_bvh_invariants(&parallel, &aabbs);
+
+        let mut rng = TestRng(0x5EED_0118_ABCD_EF01);
+
+        // 1. Exact raycast equivalence
+        let mut hit_count = 0usize;
+        for _ in 0..200 {
+            let origin = DVec3::new(
+                rng.range(-150.0, 150.0),
+                rng.range(-120.0, 120.0),
+                rng.range(-70.0, 90.0),
+            );
+            let target = DVec3::new(
+                rng.range(-100.0, 100.0),
+                rng.range(-80.0, 80.0),
+                rng.range(-30.0, 50.0),
+            );
+            let dir = (target - origin).normalize();
+
+            let s_hit = serial.traverse_ray_closest(origin, dir, f64::INFINITY, |pi, best_t| {
+                let [v0, v1, v2] = tris[pi];
+                let (t, u, v) = ray_triangle_intersect(origin, dir, v0, v1, v2, best_t)?;
+                Some((t, (pi, u, v)))
+            });
+            let p_hit = parallel.traverse_ray_closest(origin, dir, f64::INFINITY, |pi, best_t| {
+                let [v0, v1, v2] = tris[pi];
+                let (t, u, v) = ray_triangle_intersect(origin, dir, v0, v1, v2, best_t)?;
+                Some((t, (pi, u, v)))
+            });
+            assert_eq!(
+                p_hit, s_hit,
+                "raycast mismatch for origin={origin:?} dir={dir:?}"
+            );
+            if p_hit.is_some() {
+                hit_count += 1;
+            }
+        }
+        assert!(
+            hit_count > 50,
+            "expected substantial ray hits, got {hit_count}"
+        );
+
+        // 2. Exact closest-point equivalence
+        for _ in 0..200 {
+            let pt = DVec3::new(
+                rng.range(-130.0, 130.0),
+                rng.range(-100.0, 100.0),
+                rng.range(-50.0, 70.0),
+            );
+            let s_cp = serial.traverse_closest_point(pt, |pi, best_d2| {
+                let [v0, v1, v2] = tris[pi];
+                let (_, d2, _, _) = closest_point_on_triangle(pt, v0, v1, v2);
+                (d2 < best_d2).then_some((d2, pi))
+            });
+            let p_cp = parallel.traverse_closest_point(pt, |pi, best_d2| {
+                let [v0, v1, v2] = tris[pi];
+                let (_, d2, _, _) = closest_point_on_triangle(pt, v0, v1, v2);
+                (d2 < best_d2).then_some((d2, pi))
+            });
+            assert_eq!(p_cp, s_cp, "closest_point mismatch for pt={pt:?}");
+        }
+
+        // 3. AABB, XY-circle, and Z-slab query equivalence
+        for _ in 0..80 {
+            let c = DVec3::new(
+                rng.range(-110.0, 110.0),
+                rng.range(-80.0, 80.0),
+                rng.range(-35.0, 55.0),
+            );
+            let half = DVec3::new(
+                rng.range(2.0, 18.0),
+                rng.range(2.0, 18.0),
+                rng.range(2.0, 18.0),
+            );
+            let query_box = Aabb3 {
+                min: c - half,
+                max: c + half,
+            };
+
+            let mut s_box = serial.query_aabb(&query_box);
+            let mut p_box = parallel.query_aabb(&query_box);
+            s_box.sort_unstable();
+            p_box.sort_unstable();
+            assert_eq!(p_box, s_box);
+
+            let mut s_xy = serial.query_xy_circle(c.x, c.y, half.x);
+            let mut p_xy = parallel.query_xy_circle(c.x, c.y, half.x);
+            s_xy.sort_unstable();
+            p_xy.sort_unstable();
+            assert_eq!(p_xy, s_xy);
+
+            let s_z = serial.query_z_slab(query_box.min.z, query_box.max.z);
+            let p_z = parallel.query_z_slab(query_box.min.z, query_box.max.z);
+            assert_eq!(p_z, s_z);
+        }
+    }
+
+    #[test]
+    fn parallel_build_is_deterministic_across_rayon_thread_pools() {
+        const NUM_TRIS: usize = 20_500;
+        let (_, aabbs) = make_large_triangle_scene(NUM_TRIS);
+
+        let default_bvh = FlatBvh::build(&aabbs);
+
+        let single_pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        let single_bvh = single_pool.install(|| FlatBvh::build(&aabbs));
+
+        let four_pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
+        let four_bvh = four_pool.install(|| FlatBvh::build(&aabbs));
+
+        assert_eq!(default_bvh.nodes(), single_bvh.nodes());
+        assert_eq!(default_bvh.prim_indices(), single_bvh.prim_indices());
+        assert_eq!(default_bvh.bounds(), single_bvh.bounds());
+
+        assert_eq!(default_bvh.nodes(), four_bvh.nodes());
+        assert_eq!(default_bvh.prim_indices(), four_bvh.prim_indices());
+        assert_eq!(default_bvh.bounds(), four_bvh.bounds());
+    }
 }

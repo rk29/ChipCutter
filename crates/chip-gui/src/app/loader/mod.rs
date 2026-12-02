@@ -636,11 +636,26 @@ pub(super) fn parse_model_bytes_job(
     purpose: LoadPurpose,
     t0: Instant,
 ) -> LoadJobResult {
-    let sha256_hex = compute_sha256_hex(&raw_step_bytes);
-    match load_model_bytes_cad_doc(&name, &raw_step_bytes, unit_override) {
+    let load_t0 = Instant::now();
+    let (sha256_hex, doc_res) = rayon::join(
+        || compute_sha256_hex(&raw_step_bytes),
+        || load_model_bytes_cad_doc(&name, &raw_step_bytes, unit_override),
+    );
+    let load_ms = load_t0.elapsed().as_millis();
+    match doc_res {
         Ok(doc) => {
-            let picker = CadPicker::build(&doc);
-            let topo = TopologyGraph::build(&doc);
+            let index_t0 = Instant::now();
+            let (picker, topo) =
+                rayon::join(|| CadPicker::build(&doc), || TopologyGraph::build(&doc));
+            let index_ms = index_t0.elapsed().as_millis();
+            let total_ms = t0.elapsed().as_millis();
+            tracing::debug!(
+                source_name = %name,
+                load_ms,
+                index_ms,
+                total_ms,
+                "background model load and post-load indexing complete"
+            );
             LoadJobResult::Loaded {
                 generation,
                 payload: Box::new(LoadedPayload {
@@ -655,7 +670,7 @@ pub(super) fn parse_model_bytes_job(
                     purpose,
                     pre_seeded_project: None,
                 }),
-                elapsed_ms: t0.elapsed().as_millis(),
+                elapsed_ms: total_ms,
             }
         }
         Err(e) => LoadJobResult::Failed {

@@ -18,8 +18,7 @@ use std::{
 };
 
 use chip_cad::{
-    CadDocument, CadPicker, PickFilter, TopologyGraph, is_mesh_path,
-    load_model_entry_cad_doc_transformed,
+    CadDocument, CadPicker, PickFilter, TopologyGraph, is_mesh_path, load_model_bytes_cad_doc,
 };
 use chip_cam::{
     BoundaryPreviewCache, ExtractedSelectionSummary, FixtureBody, FixturePlateGridOverlay,
@@ -1478,11 +1477,15 @@ impl ChipCutterApp {
                 return;
             }
         };
-        let cad_doc = match load_model_entry_cad_doc_transformed(
-            &path,
-            None,
-            &chip_cad::ModelTransform::IDENTITY,
-        ) {
+        let source_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("fixture.step");
+        let (sha, cad_doc_res) = rayon::join(
+            || compute_sha256_hex(&bytes),
+            || load_model_bytes_cad_doc(source_name, &bytes, None),
+        );
+        let cad_doc = match cad_doc_res {
             Ok(d) => d,
             Err(err) => {
                 self.logs.push(format!(
@@ -1492,8 +1495,6 @@ impl ChipCutterApp {
                 return;
             }
         };
-
-        let sha = compute_sha256_hex(&bytes);
         let rel_path = portable_model_path(self.session.project_file_path.as_deref(), &path);
         let stem = path
             .file_stem()

@@ -43,18 +43,22 @@ CadDocument
 ---
 
 ## STEP Import Pipeline (`crates/chip-cad/src/monstertruck_kernel.rs`)
-1. **Supported Schemas:** ISO 10303-21 STEP files (`.step`, `.stp`) covering AP203, AP214, and AP242 solid and shell representations via `monstertruck-io` (`step` feature). STEP shell entity IDs are sorted before conversion so `BodyId`/`FaceId`/`LoopId`/`EdgeId` indices are deterministic.
+1. **Supported Schemas:** ISO 10303-21 STEP files (`.step`, `.stp`) covering AP203, AP214, and AP242 solid and shell representations via `monstertruck-io` (`step` feature). STEP shell entity IDs are sorted before conversion so `BodyId`/`FaceId`/`LoopId`/`EdgeId` indices are deterministic; multi-shell extraction (shell conversion, edge trimming, tessellation, classification, and local mesh extraction) executes in parallel via `rayon` and merges in deterministic sorted-shell order.
 2. **Unit Normalization:** Read the STEP file's `LENGTH_UNIT` (`MILLIMETRE`, `CENTIMETRE`, `METRE`, `INCH`, or custom scale) into `StepUnitKind` and scale all imported geometry into canonical `f64` millimeters on load.
 3. **Analytic Surface & Curve Classification:**
+   - Explicit STEP elementary tags (`Curve3D::Line`, `Curve3D::Conic`, `CylindricalSurface`, `ConicalSurface`, `ToroidalSurface`) take analytic fast paths before falling back to sample-based fitting.
    - Even when a CAD exporter encodes planar faces, cylindrical faces, or circular edges as rational B-splines, `chip-cad` runs analytic recognizers anchored to `ANALYTIC_CLASSIFY_TOL_MM = 1e-5 mm`:
      - **`CurveKind::Line`:** `<= 1e-5 mm` (`1× ANALYTIC_CLASSIFY_TOL_MM`) perpendicular deviation across curve samples.
      - **`CurveKind::CircleArc`:** `<= 5e-5 mm` (`5× ANALYTIC_CLASSIFY_TOL_MM`) plane and radial deviation against a 3-point 3D circumcircle fit.
      - **`SurfaceKind::Plane` & `SurfaceKind::Cylinder`:** `<= 1e-4 mm` (`10× ANALYTIC_CLASSIFY_TOL_MM`) planar distance / least-squares axis-scatter tolerance (handling `CylindricalSurface`, extruded arcs, and NURBS cylinders, and automatically classifying `is_internal` holes vs external bosses).
      - **`SurfaceKind::Cone` & `SurfaceKind::Torus`:** Matched directly from explicit STEP elementary surface tags (`ConicalSurface` / `ToroidalSurface`), not fitted from arbitrary B-splines.
-4. **Viewport Tessellation & Spatial Pick Indexes (`crates/chip-cad/src/picking.rs`):**
-   - Each `BRepFace` is tessellated via `monstertruck-meshing` into indexed `RenderVertex` GPU triangles tagged with `FaceId` plus exact `f64` `FaceTriangle` pick triangles.
+4. **Periodic Tessellation, Viewport Meshes, & Parallel Spatial Indexing (`crates/chip-cad/src/picking.rs`, `crates/chip-cad/src/topology.rs`, `crates/chip-bvh/src/bvh.rs`):**
+   - Each `BRepFace` is tessellated via `monstertruck-meshing` into indexed `RenderVertex` GPU triangles tagged with `FaceId` plus exact `f64` `FaceTriangle` pick triangles. Periodic surfaces apply a fast 3D pre-filter before unwrapped UV projection, run periodic unwrap attempts in parallel via `rayon`, and scope sub-shell edge tables per bucket.
    - Each `BRepEdge` is discretized into `EdgePolyline` segments tagged with `EdgeId`.
-   - `CadPicker` builds flat SAH BVHs over exact `f64` face triangles (`TriMesh3D`) and edge segments (`SegmentBvh`) for `O(log N)` sub-millisecond hover and click raycasting (no R-tree in `CadPicker`).
+   - `TopologyGraph::build` welds coincident B-Rep edge endpoints in `O(V)` expected time via a deterministic 3D spatial hash grid (`3×3×3` neighbor cell lookup) preserving deterministic `VertexId` assignment.
+   - `FlatBvh::build` parallelizes upper SAH recursion levels via `rayon::join` over disjoint `split_at_mut` slices (zero `unsafe`) with deterministic contiguous-sibling subtree merging.
+   - `CadPicker::build` builds flat SAH BVHs over exact `f64` face triangles (`TriMesh3D`) and edge segments (`SegmentBvh`) concurrently via `rayon::join` for `O(log N)` sub-millisecond hover and click raycasting (no R-tree in `CadPicker`).
+   - Background model loading in `chip-gui` overlaps SHA-256 hashing with `load_model_bytes_cad_doc` and constructs `CadPicker` and `TopologyGraph` concurrently via `rayon::join`.
    - Interactive 2D sketch picking (`pick_sketch_layer_2d` in `chip-sketch`) performs a direct scan over visible layer entities and closed regions (while `rstar` is used during DXF/SVG endpoint gap-healing in `chip-sketch`).
 
 ---

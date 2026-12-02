@@ -707,7 +707,7 @@ Standardized desktop UI layout and interaction primitives across `chip-gui` moda
 
 ---
 
-## Phase 31 — STEP B-Rep Loading, Tessellation, & Indexing Performance Optimization (Planned — M116–M118)
+## Phase 31 — STEP B-Rep Loading, Tessellation, & Indexing Performance Optimization (Completed — M116–M118)
 
 Eliminates quadratic (`O(V²)`) post-load indexing, wasted periodic-surface UV projections, redundant shell/mesh clones, missing analytic classification fast paths, and single-threaded bottlenecks across ChipCutter's STEP loading pipeline (`chip-cad`, `chip-bvh`, `chip-gui`) with zero new third-party dependencies, 100% deterministic entity IDs and `GeometricSignature`s, and byte-for-byte parity on all existing golden G-code and behavioral tests:
 

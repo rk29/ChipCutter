@@ -187,13 +187,17 @@ impl ChipCutterApp {
             }
             let entry = &self.project.models[model_idx];
             let disk_path = resolve_model_path(self.active_project_dir(), &entry.path);
-            let doc = load_model_entry_cad_doc_transformed(&disk_path, entry.unit_override, &xf)?;
-            let picker = CadPicker::build(&doc);
-            let topo = TopologyGraph::build(&doc);
             let raw_doc = Arc::new(chip_cad::load_model_entry_cad_doc(
                 &disk_path,
                 entry.unit_override,
             )?);
+            let doc = if xf.is_identity() {
+                raw_doc.as_ref().clone()
+            } else {
+                raw_doc.transformed(&xf)
+            };
+            let (picker, topo) =
+                rayon::join(|| CadPicker::build(&doc), || TopologyGraph::build(&doc));
             let raw_step_bytes = std::fs::read(&disk_path).unwrap_or_default();
             let rev = self.assets.next_revision;
             self.assets.next_revision += 1;

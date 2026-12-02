@@ -64,34 +64,38 @@ pub struct CadPicker {
 impl CadPicker {
     /// Builds flat SAH BVH spatial pick indexes from an imported [`CadDocument`].
     pub fn build(doc: &CadDocument) -> Self {
-        let raw_tris: Vec<([DVec3; 3], u32)> = doc
-            .render_mesh
-            .pick_triangles
-            .iter()
-            .map(|tri| ([tri.v0_mm, tri.v1_mm, tri.v2_mm], tri.face_id.0))
-            .collect();
+        let (tri_mesh, seg_bvh) = rayon::join(
+            || {
+                let raw_tris: Vec<([DVec3; 3], u32)> = doc
+                    .render_mesh
+                    .pick_triangles
+                    .iter()
+                    .map(|tri| ([tri.v0_mm, tri.v1_mm, tri.v2_mm], tri.face_id.0))
+                    .collect();
+                TriMesh3D::from_raw_triangles_with_faces(&raw_tris)
+            },
+            || {
+                let seg_cap: usize = doc
+                    .render_mesh
+                    .edge_polylines
+                    .iter()
+                    .map(|p| p.points_mm.len().saturating_sub(1))
+                    .sum();
+                let mut segments = Vec::with_capacity(seg_cap);
+                for poly in &doc.render_mesh.edge_polylines {
+                    for w in poly.points_mm.windows(2) {
+                        segments.push(BvhSegment {
+                            a: w[0],
+                            b: w[1],
+                            user_id: poly.edge_id.0,
+                        });
+                    }
+                }
+                SegmentBvh::build(segments)
+            },
+        );
 
-        let seg_cap: usize = doc
-            .render_mesh
-            .edge_polylines
-            .iter()
-            .map(|p| p.points_mm.len().saturating_sub(1))
-            .sum();
-        let mut segments = Vec::with_capacity(seg_cap);
-        for poly in &doc.render_mesh.edge_polylines {
-            for w in poly.points_mm.windows(2) {
-                segments.push(BvhSegment {
-                    a: w[0],
-                    b: w[1],
-                    user_id: poly.edge_id.0,
-                });
-            }
-        }
-
-        Self {
-            tri_mesh: TriMesh3D::from_raw_triangles_with_faces(&raw_tris),
-            seg_bvh: SegmentBvh::build(segments),
-        }
+        Self { tri_mesh, seg_bvh }
     }
 
     /// Casts a 3D picking ray (`f64` mm) against the B-Rep model in `O(log N)` time.
