@@ -418,6 +418,7 @@ pub struct GpuViolationAccum {
 impl GpuViolationAccum {
     /// Decodes all 5 violation slots into [`SpanRuleViolations`] using a caller-provided
     /// `(cell_idx, loc_z_local) -> DVec3` WCS coordinate resolver.
+    #[cfg(test)]
     pub fn into_span_violations(
         &self,
         mut resolve_loc_wcs: impl FnMut(u32, f32) -> DVec3,

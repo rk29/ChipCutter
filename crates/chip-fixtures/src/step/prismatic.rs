@@ -16,48 +16,26 @@ use super::builder::{
 ///
 /// and serializes it as a standards-compliant ISO 10303-21 STEP file!
 pub fn sample_machined_plate_step() -> std::result::Result<String, SampleStepError> {
-    build_plate_step_with_scale(1.0, false)
-}
-
-/// Builds the exact same part authored in Imperial inches (`CONVERSION_BASED_UNIT('INCH'...)`)
-/// for unit-normalization regression testing.
-pub fn sample_machined_plate_step_inches() -> std::result::Result<String, SampleStepError> {
-    build_plate_step_with_scale(1.0 / 25.4, true)
-}
-
-fn build_plate_step_with_scale(
-    s: f64,
-    rewrite_header_to_inch: bool,
-) -> std::result::Result<String, SampleStepError> {
     // Outer XY profile (CCW) on Z = 0:
     // (0, 0) -> (70, 0) -> [45° chamfer] (80, 10) -> (80, 60) -> (10, 60)
     // -> [R10 convex corner arc centered at (10, 50) passing through (10 - 10/sqrt(2), 50 + 10/sqrt(2))]
     // -> (0, 50) -> (0, 0)
-    let outer_wire = chamfered_filleted_plate_wire_xy(80.0, 60.0, s)?;
+    let outer_wire = chamfered_filleted_plate_wire_xy(80.0, 60.0, 1.0)?;
 
     // Inner bore #1: Ø16 mm bearing hole centered at (28, 30) (CW orientation for inner hole wire)
-    let bore1_ccw = circle_wire_xy_ccw_scaled(28.0, 30.0, 0.0, 8.0, s);
+    let bore1_ccw = circle_wire_xy_ccw_scaled(28.0, 30.0, 0.0, 8.0, 1.0);
 
     // Inner bore #2: Ø8 mm mounting hole centered at (60, 42)
-    let bore2_ccw = circle_wire_xy_ccw_scaled(60.0, 42.0, 0.0, 4.0, s);
+    let bore2_ccw = circle_wire_xy_ccw_scaled(60.0, 42.0, 0.0, 4.0, 1.0);
 
     let bottom_face = attach_plane(vec![outer_wire, bore1_ccw.inverse(), bore2_ccw.inverse()])?;
-    let plate_solid = builder::extrude(&bottom_face, Vector3::new(0.0, 0.0, 16.0 * s));
+    let plate_solid = builder::extrude(&bottom_face, Vector3::new(0.0, 0.0, 16.0));
 
-    let mut step_text = serialize_solid_step(
+    serialize_solid_step(
         plate_solid,
         "sample_machined_plate.step",
         TIMESTAMP_PRISMATIC,
-    )?;
-
-    if rewrite_header_to_inch {
-        step_text = step_text.replace(
-            "#12 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );",
-            "#12 = ( CONVERSION_BASED_UNIT('INCH', #1200) LENGTH_UNIT() NAMED_UNIT(#1201) );\n#1200 = LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4), #1202);\n#1201 = DIMENSIONAL_EXPONENTS(1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);\n#1202 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );",
-        );
-    }
-
-    Ok(step_text)
+    )
 }
 
 /// Builds a rich multi-feature prismatic bracket (`90 × 70 × 20 mm`) for Milestone 2+ testing:

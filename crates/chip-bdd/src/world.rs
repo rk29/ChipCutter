@@ -1,7 +1,7 @@
 //! Typed scenario execution world (`BddWorld`) holding `GenCtx`, core ChipCutter documents,
 //! and domain-specific scenario state slots.
 
-use chip_cad::{CadDocument, FaceId};
+use chip_cad::CadDocument;
 use chip_cam::ResolvedFixtureSolid;
 use chip_math::{ArcPolyline2D, DVec2};
 use chip_post::PostOutputFile;
@@ -41,12 +41,10 @@ pub struct ReloadRebindState {
     pub plate_length_x_mm: f64,
     pub plate_width_y_mm: f64,
     pub plate_height_z_mm: f64,
-    pub target_bore_old_xy: DVec2,
     pub target_bore_new_xy: DVec2,
     pub target_bore_radius_mm: f64,
     pub other_holes_xyr: Vec<(f64, f64, f64)>,
     pub op_id: String,
-    pub initial_bound_face: FaceId,
     pub reload_report: Option<chip_project::CadReloadReport>,
 }
 
@@ -85,7 +83,6 @@ pub struct HoldingTabsState {
 /// Scenario 6 state: curved 3D surface finishing with ball-nose cutter and gouge tolerance.
 #[derive(Debug, Clone)]
 pub struct Finishing3dState {
-    pub ball_diameter_mm: f64,
     pub gouge_tolerance_mm: f64,
 }
 
@@ -97,7 +94,6 @@ pub struct VCarveState {
     pub vbit_tip_diameter_mm: f64,
     pub vbit_outer_diameter_mm: f64,
     pub top_z_wcs: f64,
-    pub contour_wcs: ArcPolyline2D,
     /// Vertices of the closed contour that form acute interior corners (`< 90°`).
     pub acute_corners_xy: Vec<DVec2>,
 }
@@ -259,13 +255,5 @@ impl BddWorld {
     /// can materialize the exact CAD file on disk.
     pub fn set_primary_model_bytes(&mut self, file_name: impl Into<String>, bytes: Vec<u8>) {
         self.primary_model_bytes = Some((file_name.into(), bytes));
-    }
-
-    /// Returns the stored `(file_name, bytes)` for the primary CAD model, if present.
-    #[must_use]
-    pub fn primary_model_bytes_ref(&self) -> Option<(&str, &[u8])> {
-        self.primary_model_bytes
-            .as_ref()
-            .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
     }
 }

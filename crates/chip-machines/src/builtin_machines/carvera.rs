@@ -5,8 +5,8 @@ use crate::machine::{
     MachineToolChangeKind, MachineTravelEnvelope,
 };
 use chip_tools::{
-    feeds_speeds::{CuttingPreset, SurfaceSpeedPresetSpec},
-    model::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId},
+    CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
+    ToolId,
 };
 
 use super::{CARVERA_AIR_MACHINE_ID, CARVERA_MACHINE_ID, CARVERA_Z1_MACHINE_ID};

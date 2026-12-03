@@ -8,12 +8,12 @@ use chip_cam::{
     StrategyParams, WcsOrientationMode, WcsOriginMode, WorkOffsetSlot,
 };
 use chip_gui::{
+    ViewportRenderer,
     app::ChipCutterApp,
     panels::{
         InspectorFocus, OperationTab, SetupTab, ViewportPickMode,
         browser::{CamBrowserCtx, show_cam_browser},
     },
-    viewport::ViewportRenderer,
 };
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, ParamLength};
 use chip_project::{

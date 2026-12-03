@@ -148,7 +148,7 @@ fn milestone_33_fusion_import_rejects_oversized_and_too_many_entries_archives() 
     use std::io::Write as _;
 
     // 1. Oversized bare JSON rejected before parsing
-    let big_bare = vec![b' '; (fusion_import::MAX_FUSION_JSON_BYTES as usize) + 1];
+    let big_bare = vec![b' '; (MAX_FUSION_JSON_BYTES as usize) + 1];
     assert!(matches!(
         import_fusion_library_bytes(&big_bare, "oversized"),
         Err(FusionImportError::ArchiveTooLarge { .. })

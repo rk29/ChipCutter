@@ -688,13 +688,11 @@ dependencies = [
 name = "chip-bdd"
 version = "0.31.0"
 dependencies = [
- "chip-bvh",
  "chip-cad",
  "chip-cam",
  "chip-cl",
  "chip-cli",
  "chip-fixtures",
- "chip-geom2d",
  "chip-gui",
  "chip-machines",
  "chip-math",

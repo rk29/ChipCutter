@@ -1,6 +1,9 @@
 use chip_bvh::FlatBvhNode;
+#[cfg(test)]
 use chip_cad::MeshTriangle;
-use chip_math::{Aabb3, DVec2, DVec3};
+#[cfg(test)]
+use chip_math::Aabb3;
+use chip_math::{DVec2, DVec3};
 use rayon::prelude::*;
 
 use crate::surface3d::{SurfaceCutterProfile, SurfaceMesh3D, drop_cutter::drop_cutter_triangle};
@@ -11,6 +14,7 @@ use super::{ResolvedRotaryConfig, RotaryAxisKind};
 /// cutter strip (`|cross - center| <= cross_half_width`, `u ∈ [u_start - cross_half_width, u_end + cross_half_width]`,
 /// `max.z >= z_floor`), eliminating ~85% of unreachable triangles prior to BVH construction with
 /// zero approximation error.
+#[cfg(test)]
 pub fn build_rotated_strip_mesh(
     base: &SurfaceMesh3D,
     rot: &ResolvedRotaryConfig,

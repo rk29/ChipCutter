@@ -2,7 +2,9 @@
 //! corrupted/future-version error handling, CAD file disk verification, and portable `.chipz`
 //! bundle packing, unpacking, and security rejection.
 
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
+use std::path::PathBuf;
 
 use chip_cad::{CadKernel, MonstertruckKernel};
 use chip_cam::{FixtureBody, Operation, OperationKind, Setup, WorkOffsetSlot};
@@ -14,10 +16,11 @@ use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, ParamLength};
 use chip_post::{
     builtin_post_profiles, clone_post_profile, resolve_post_profile, save_user_post_profile_in,
 };
+#[cfg(test)]
+use chip_project::{BundleError, ProjectIoError};
 use chip_project::{
-    BundleError, DiagnosticSeverity, ModelEntry, ProjectDocument, ProjectIoError,
-    ProjectValidationReport, TempExtractGuard, compute_sha256_hex, create_private_temp_extract_dir,
-    validate_project,
+    DiagnosticSeverity, ModelEntry, ProjectDocument, ProjectValidationReport, TempExtractGuard,
+    compute_sha256_hex, create_private_temp_extract_dir, validate_project,
 };
 use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::default_starter_tool_library;
@@ -522,6 +525,7 @@ fn when_attempt_open_invalid_project_files(world: &mut BddWorld) -> Result<(), S
 
 /// Verifies corrupted project files return `TomlParse` and future format versions return
 /// `UnsupportedSchema { found, supported }`. Exposed publicly for negative unit testing.
+#[cfg(test)]
 pub fn verify_invalid_project_load_errors(
     corrupt_err: Option<&ProjectIoError>,
     future_err: Option<&ProjectIoError>,
@@ -1052,6 +1056,7 @@ fn when_attempt_unpack_unsafe_chipz_bundles(world: &mut BddWorld) -> Result<(), 
 /// Verifies corrupted `.chipz` archives fail with `BundleError::Zip` and path-traversal archives
 /// fail with `BundleError::UnsafeEntryPath` without writing outside `extract_dir`.
 /// Exposed publicly for negative unit testing.
+#[cfg(test)]
 pub fn verify_unsafe_chipz_rejections(
     corrupt_err: Option<&BundleError>,
     traversal_err: Option<&BundleError>,

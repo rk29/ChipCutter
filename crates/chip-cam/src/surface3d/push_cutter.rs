@@ -652,6 +652,7 @@ impl<'a> PushCutterField<'a> {
 /// against `surface` at height `z_wcs`, making its boundary directly usable for `Waterline3D` and
 /// `Adaptive3D` toolpaths. When evaluating multiple Z levels on the same `(surface, cutter)`, prefer
 /// building [`PushCutterField`] once and calling [`PushCutterField::avoidance_region_z`].
+#[cfg(test)]
 pub fn push_cutter_region_z(
     surface: &SurfaceMesh3D,
     cutter: &SurfaceCutterProfile,

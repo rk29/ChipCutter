@@ -7,29 +7,25 @@
 //! `Disabled`), and decoupled synchronous `StepRegistry`.
 
 pub mod catalog;
-pub mod driver;
+pub(crate) mod driver;
 #[path = "gen.rs"]
-pub mod gen_ctx;
-pub mod registry;
-pub mod steps;
-pub mod world;
+pub(crate) mod gen_ctx;
+pub(crate) mod registry;
+pub(crate) mod steps;
+pub(crate) mod world;
 
 #[cfg(test)]
 mod tests;
 
 use std::{fmt::Write as _, time::Instant};
 
-pub use driver::{
-    BddDriver, CliDriver, DriverKind, DriverSelection, GuiDriver, InProcessDriver,
-    configured_driver_selection,
-};
-pub use gen_ctx::{GenCtx, configured_base_seed, configured_seed_iterations};
-pub use registry::{
-    ExecutionMode, ScenarioSpec, StepError, StepHandler, StepKind, StepRegistry, StepSpec,
-    resolve_execution_mode,
-};
+use driver::DriverKind;
+pub use driver::{DriverSelection, configured_driver_selection};
+use gen_ctx::{GenCtx, configured_base_seed, configured_seed_iterations};
+pub use registry::ScenarioSpec;
+use registry::{ExecutionMode, StepError, StepKind, StepRegistry, StepSpec};
 pub use steps::build_default_registry;
-pub use world::BddWorld;
+use world::BddWorld;
 
 /// Outcome of running a [`ScenarioSpec`] under its resolved [`ExecutionMode`] and [`DriverKind`].
 #[derive(Debug)]
@@ -167,16 +163,6 @@ pub fn run_scenario_once_with_driver(
     Ok(())
 }
 
-/// Runs a single iteration of `spec` using the default [`DriverKind::InProcess`] driver.
-pub fn run_scenario_once(
-    spec: &ScenarioSpec,
-    registry: &StepRegistry,
-    base_seed: u64,
-    iteration: usize,
-) -> Result<(), Box<ScenarioFailure>> {
-    run_scenario_once_with_driver(spec, registry, DriverKind::InProcess, base_seed, iteration)
-}
-
 /// Executes `spec` across `iterations` deterministic parameter sets using `registry` and
 /// `driver_kind`, honoring [`ExecutionMode`] and [`StepError::UnsupportedByDriver`]:
 /// - `Active` (and `Disabled` when explicitly invoked via `--ignored`): returns `Err` on failure,
@@ -262,39 +248,6 @@ pub fn execute_scenario_with_registry(
     iterations: usize,
 ) -> Result<ScenarioOutcome, Box<ScenarioFailure>> {
     execute_scenario_with_driver(spec, registry, DriverKind::InProcess, base_seed, iterations)
-}
-
-/// Runs `spec` across `CHIP_BDD_SEEDS` (default `1`) deterministic parameter sets starting from
-/// `CHIP_BDD_SEED` using the driver configured in `CHIP_BDD_DRIVER` (default `in-process`).
-pub fn run_scenario(spec: &ScenarioSpec) -> Result<ScenarioOutcome, Box<ScenarioFailure>> {
-    let registry = build_default_registry();
-    let base_seed = configured_base_seed();
-    let iterations = configured_seed_iterations();
-    let driver = match configured_driver_selection() {
-        Ok(DriverSelection::Single(d)) => d,
-        Ok(DriverSelection::All) => DriverKind::InProcess,
-        Err(msg) => {
-            let gen_ctx = GenCtx::for_scenario(spec.id, base_seed, 0);
-            let fallback_step = spec.steps.first().copied().unwrap_or(StepSpec {
-                kind: StepKind::Given,
-                text: "<driver configuration>",
-            });
-            return Err(Box::new(ScenarioFailure {
-                driver: DriverKind::InProcess,
-                scenario_id: spec.id,
-                file_path: spec.file_path,
-                scenario_name: spec.scenario_name,
-                base_seed,
-                iteration: 0,
-                scenario_seed: gen_ctx.seed(),
-                failing_step_idx: 0,
-                failing_step: fallback_step,
-                error: StepError::Execution(msg),
-                param_table: gen_ctx.format_param_table(),
-            }));
-        }
-    };
-    execute_scenario_with_driver(spec, &registry, driver, base_seed, iterations)
 }
 
 /// Entry point invoked by compile-time generated `#[test]` functions in `tests/behavior_scenarios.rs`.
@@ -939,22 +892,6 @@ pub fn run_multi_driver_suite_report(
         seed_iterations: total_iters,
         elapsed_secs: t_start.elapsed().as_secs_f64(),
     }
-}
-
-/// Runs the complete compile-time discovered catalog [`catalog::ALL_SCENARIOS`] using the default
-/// [`StepRegistry`] and [`DriverKind::InProcess`].
-#[must_use]
-pub fn run_default_suite_report() -> SuiteReport {
-    let registry = build_default_registry();
-    let base_seed = configured_base_seed();
-    let iterations = configured_seed_iterations();
-    run_suite_report_for_driver(
-        catalog::ALL_SCENARIOS,
-        &registry,
-        DriverKind::InProcess,
-        base_seed,
-        iterations,
-    )
 }
 
 /// Runs the complete compile-time discovered catalog across `selection` using the default

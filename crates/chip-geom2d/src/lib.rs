@@ -2,23 +2,22 @@
 //! UI-agnostic 2D exact arc-polyline geometry kernel: parallel offsetting, planar boolean region
 //! sets, segment-Voronoi medial axis extraction, and Ramer–Douglas–Peucker polyline simplification.
 
-pub mod marching_squares;
-pub mod medial;
-pub mod offset;
-pub mod primitives;
+pub(crate) mod marching_squares;
+pub(crate) mod medial;
+pub(crate) mod offset;
+pub(crate) mod primitives;
 pub mod region;
-pub mod simplify;
-pub mod triangulate;
+pub(crate) mod simplify;
+pub(crate) mod triangulate;
 
 pub use marching_squares::marching_squares_segments;
 pub use medial::{
-    MedialChain2D, MedialNode2D, extract_interior_medial_nodes, extract_medial_axis_chains,
-    find_medial_inscribed_pole,
+    MedialChain2D, MedialNode2D, extract_medial_axis_chains, find_medial_inscribed_pole,
 };
 pub use offset::{
-    HelicalEntryPole, OffsetRegionNode, PocketRegion2D, build_offset_region_tree,
-    clip_scanline_to_region, find_helical_entry_pole, is_simple_closed_polyline, offset_polyline,
-    region_contains_point, try_union_overlapping_ccw_loops,
+    OffsetRegionNode, PocketRegion2D, build_offset_region_tree, clip_scanline_to_region,
+    find_helical_entry_pole, is_simple_closed_polyline, offset_polyline, region_contains_point,
+    try_union_overlapping_ccw_loops,
 };
 pub use primitives::{
     circumcircle_through_three_points, point_in_triangle_2d, point_to_segment_dist_2d,

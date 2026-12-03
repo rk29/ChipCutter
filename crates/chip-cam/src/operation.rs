@@ -38,13 +38,6 @@ pub enum ToolOperationClass {
     Undercut3D,
 }
 
-impl ToolOperationClass {
-    /// Checks whether `geom` is valid for this CAM operation class per `04-tool-library.md`.
-    pub fn is_supported_by(self, geom: &CutterGeometry) -> bool {
-        cutter_supports_operation(geom, self)
-    }
-}
-
 /// Checks whether a [`CutterGeometry`] is valid for `op_class` per `04-tool-library.md`.
 pub fn cutter_supports_operation(geom: &CutterGeometry, op_class: ToolOperationClass) -> bool {
     match geom {

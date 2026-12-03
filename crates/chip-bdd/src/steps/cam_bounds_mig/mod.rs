@@ -16,7 +16,6 @@ mod verify;
 use crate::registry::StepRegistry;
 
 pub use state::CamBoundsMigState;
-pub use verify::*;
 
 /// Registers all migrated boundary, overhang, and undercut/thread-verification BDD steps.
 pub fn register(reg: &mut StepRegistry) {

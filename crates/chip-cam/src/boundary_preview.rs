@@ -12,14 +12,17 @@ use std::{
 };
 
 use crate::{
-    AvoidAxialBandsInput, AvoidRegionInput, ExtractedFeature25D, ExtractedSelectionSummary,
-    MachiningBoundaryMode, Operation, OperationKind, PocketBoundaryMode, RegionSet2D,
-    ResolvedAvoidAxialBands, ResolvedAvoidRegion2D, ResolvedFixtureSolid, ResolvedHeights,
+    ExtractedFeature25D, ExtractedSelectionSummary, MachiningBoundaryMode, Operation,
+    OperationKind, PocketBoundaryMode, RegionSet2D, ResolvedFixtureSolid, ResolvedHeights,
     ResolvedRotaryConfig, ResolvedRotaryWindow, ResolvedSetup, ResolvedStockGeometry,
-    RotaryWindowInput, SharedAvoidRegion, StockAxis, StrategyParams, SurfaceMesh3D,
-    ToolContainmentMode, rect_region_2d, resolve_3d_boundary_config_detailed,
-    resolve_avoid_axial_bands, resolve_avoid_region_2d, resolve_rotary_window, stock_xy_region,
-    transform_fixtures_to_frame,
+    SharedAvoidRegion, StockAxis, StrategyParams, SurfaceMesh3D, ToolContainmentMode,
+    avoid_regions::{
+        AvoidAxialBandsInput, AvoidRegionInput, ResolvedAvoidAxialBands, ResolvedAvoidRegion2D,
+        resolve_avoid_axial_bands, resolve_avoid_region_2d, transform_fixtures_to_frame,
+    },
+    rect_region_2d, resolve_3d_boundary_config_detailed, resolve_rotary_window,
+    rotary::RotaryWindowInput,
+    stock_xy_region,
 };
 use chip_cad::CadDocument;
 use chip_geom2d::PocketRegion2D;
@@ -1347,7 +1350,10 @@ mod tests {
 
     #[test]
     fn m86_avoid_region_cache_invalidation_and_zero_idle_recompute() {
-        use crate::{FixtureBody, GeometrySelectionItem, SharedAvoidRegion, resolve_fixture_body};
+        use crate::{
+            FixtureBody, GeometrySelectionItem, SharedAvoidRegion,
+            workholding::resolve_fixture_body,
+        };
         use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
 
         let rs = sample_box_setup();

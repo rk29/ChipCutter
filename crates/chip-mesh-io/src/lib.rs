@@ -7,17 +7,15 @@
 
 #![deny(unsafe_code)]
 
-pub mod obj;
-pub mod stl;
-pub mod threemf;
+pub(crate) mod obj;
+pub(crate) mod stl;
+pub(crate) mod threemf;
 
 use chip_math::DVec3;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub use obj::parse_obj;
-pub use stl::{encode_binary_stl, parse_stl};
-pub use threemf::{MAX_3MF_ARCHIVE_ENTRIES, MAX_3MF_TRIANGLES, MAX_MESH_UNPACK_BYTES, parse_3mf};
+pub use stl::encode_binary_stl;
 
 /// Errors returned while parsing a triangle mesh file (`STL`, `OBJ`, or `3MF`).
 #[derive(Debug, Error)]
@@ -178,9 +176,9 @@ pub fn parse_mesh_bytes(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, 
         .to_ascii_lowercase();
 
     match ext.as_str() {
-        "stl" => parse_stl(source_name, bytes),
-        "obj" => parse_obj(source_name, bytes),
-        "3mf" => parse_3mf(source_name, bytes),
+        "stl" => stl::parse_stl(source_name, bytes),
+        "obj" => obj::parse_obj(source_name, bytes),
+        "3mf" => threemf::parse_3mf(source_name, bytes),
         other => Err(MeshIoError::UnsupportedFormat {
             extension: other.to_string(),
         }),
@@ -192,7 +190,7 @@ pub fn parse_mesh_bytes(source_name: &str, bytes: &[u8]) -> Result<RawMeshData, 
 mod tests {
     use std::io::Write as _;
 
-    use super::*;
+    use super::{stl::parse_stl, threemf::parse_3mf, *};
 
     #[test]
     fn encodes_and_roundtrips_binary_stl_including_solid_header_trap() {

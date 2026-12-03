@@ -49,7 +49,9 @@ pub use overhang_guard::{
     OverhangGuardReport, check_2d_toolpath_against_overhangs, check_hole_column_overhang,
     clip_2d_contour_outside_overhangs, is_2d_arc_clear_of_avoid, is_2d_segment_clear_of_avoid,
 };
-pub use push_cutter::{PushCutterField, push_cutter_region_z, slice_surface_contours_z};
+#[cfg(test)]
+pub use push_cutter::push_cutter_region_z;
+pub use push_cutter::{PushCutterField, slice_surface_contours_z};
 pub use rest_mask::{
     RestMaskGrid2D, build_3d_rest_mask, compute_morphological_rest_residual, region_aabb_2d,
 };

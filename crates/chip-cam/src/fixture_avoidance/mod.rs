@@ -11,11 +11,7 @@ use chip_math::DVec3;
 pub use chip_tools::ToolAssemblyPart;
 use chip_tools::{AnalyticCutterEnvelope, Tool, ToolAssemblyEnvelope};
 
-pub use collision::{
-    check_chord_fixture_collision, check_segment_fixture_collision,
-    check_segment_fixture_collisions_all, check_segment_fixture_collisions_with_profile,
-    check_segments_fixture_collisions_par,
-};
+pub use collision::{check_segment_fixture_collision, check_segments_fixture_collisions_par};
 pub use routing::route_toolpath_around_fixtures;
 
 /// Exact full-assembly collision finding against a [`ResolvedFixtureSolid`].

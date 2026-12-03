@@ -2,7 +2,9 @@
 //! and undercut/thread-verification BDD steps.
 
 use chip_cam::{GeneratedToolpath, SegmentMotion3D};
-use chip_sim::{SetupSimulationResult, SimIssueKind, SimSeverity};
+#[cfg(test)]
+use chip_sim::SetupSimulationResult;
+use chip_sim::{SimIssueKind, SimSeverity};
 
 use crate::{registry::StepError, steps::common::is_cut_or_finish_motion};
 
@@ -137,6 +139,7 @@ pub fn verify_diagnostics_have_none_of_kinds(
 }
 
 /// Verifies `sim` contains zero diagnostics of any kind in `forbidden_kinds`.
+#[cfg(test)]
 pub fn verify_sim_has_none_of_kinds(
     sim: &SetupSimulationResult,
     forbidden_kinds: &[SimIssueKind],
@@ -167,6 +170,7 @@ pub fn verify_diagnostics_report_issue(
 }
 
 /// Verifies `sim` reports a diagnostic of `kind` (and optional `severity` and `op_id`).
+#[cfg(test)]
 pub fn verify_sim_reports_issue(
     sim: &SetupSimulationResult,
     kind: SimIssueKind,

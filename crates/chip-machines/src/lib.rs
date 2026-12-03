@@ -2,26 +2,22 @@
 //! `voron-cascade`, `carvera`, `carvera-air`, `carvera-z1`), and upgrade-safe `.machine.toml`
 //! user configuration storage (`chip-machines`).
 
-pub mod builtin_machines;
-pub mod machine;
+pub(crate) mod builtin_machines;
+pub(crate) mod machine;
 
 pub use builtin_machines::{
-    CARVERA_AIR_MACHINE_ID, CARVERA_MACHINE_ID, CARVERA_Z1_MACHINE_ID, MILO_1_5_MACHINE_ID,
-    MILO_2_0_MACHINE_ID, VORON_CASCADE_MACHINE_ID, builtin_carvera_air_machine,
-    builtin_carvera_machine, builtin_carvera_z1_machine, builtin_milo_1_5_machine,
-    builtin_milo_2_0_machine, builtin_voron_cascade_machine,
+    CARVERA_MACHINE_ID, builtin_carvera_air_machine, builtin_carvera_machine,
+    builtin_carvera_z1_machine, builtin_milo_1_5_machine,
 };
 pub use machine::{
-    BUILTIN_MACHINE_IDS, DEFAULT_MACHINE_ID, MACHINE_PRESET_STORE_SPEC, MachineDefinition,
-    MachineKinematicsSpec, MachineRotaryDefaults, MachineSpindleSpec, MachineStorageError,
-    MachineToolChangeKind, MachineTravelEnvelope, allocate_unique_custom_machine_id,
-    builtin_generic_machine, builtin_machine_definitions, clone_machine_definition,
-    delete_user_machine, delete_user_machine_in, export_machine_to_path, import_machine_from_path,
-    import_machine_from_path_in, is_builtin_machine_id, load_available_machines,
-    load_available_machines_in, resolve_machine_definition,
+    DEFAULT_MACHINE_ID, MachineDefinition, MachineKinematicsSpec, MachineRotaryDefaults,
+    MachineSpindleSpec, MachineStorageError, MachineToolChangeKind,
+    allocate_unique_custom_machine_id, builtin_generic_machine, builtin_machine_definitions,
+    clone_machine_definition, delete_user_machine, delete_user_machine_in, export_machine_to_path,
+    import_machine_from_path, import_machine_from_path_in, is_builtin_machine_id,
+    load_available_machines, load_available_machines_in, resolve_machine_definition,
     resolve_machine_definition_cli_override, resolve_machine_definition_cli_override_in,
-    resolve_machine_definition_in, sanitize_machine_id, save_user_machine, save_user_machine_in,
-    user_machines_dir, validate_machine_id,
+    resolve_machine_definition_in, save_user_machine, save_user_machine_in, user_machines_dir,
 };
 
 #[cfg(test)]
@@ -30,7 +26,14 @@ mod tests {
     use chip_math::approx_eq;
     use chip_tools::CutterGeometry;
 
-    use super::*;
+    use super::{
+        builtin_machines::{
+            CARVERA_AIR_MACHINE_ID, CARVERA_Z1_MACHINE_ID, MILO_1_5_MACHINE_ID,
+            MILO_2_0_MACHINE_ID, VORON_CASCADE_MACHINE_ID,
+        },
+        machine::BUILTIN_MACHINE_IDS,
+        *,
+    };
 
     #[test]
     fn machine_definition_roundtrips_validates_bounds_auto_disambiguates_import_and_deletes() {

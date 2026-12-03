@@ -9,7 +9,7 @@ use chip_geom2d::PocketRegion2D;
 use chip_math::DVec3;
 
 use crate::{
-    params::{Adaptive3DParams, Pocket2DParams},
+    params::Adaptive3DParams,
     rest2d::{RegionSet2D, swept_toolpath_coverage_2d},
     strategies::{
         StrategyExecContext,
@@ -106,7 +106,6 @@ pub fn generate_adaptive3d(
 
     // Build primary coarse roughing Z-levels descending from `z_top` down to `z_bottom`
     let coarse_levels = build_coarse_levels(z_top, z_bottom, rough_step, &flat_targets);
-    let pocket_defaults = Pocket2DParams::default();
     let retract_z = ctx.safe_retract_z();
 
     use crate::surface3d::project_surface_z_slab_xy;
@@ -207,7 +206,6 @@ pub fn generate_adaptive3d(
                 &clearable_curr,
                 &upstream_air,
                 &stock_outer_region,
-                &pocket_defaults,
                 params,
                 prev_coarse_z,
                 z_curr,
@@ -271,7 +269,6 @@ pub fn generate_adaptive3d(
                     &clearable_up,
                     &cleared_base,
                     &stock_outer_region,
-                    &pocket_defaults,
                     params,
                     step_prev_z,
                     z_up,
@@ -306,7 +303,6 @@ fn clear_region_set_adaptive(
     clearable: &RegionSet2D,
     cleared_air: &RegionSet2D,
     stock_outer_region: &RegionSet2D,
-    pocket_defaults: &Pocket2DParams,
     params: &Adaptive3DParams,
     prev_level_z: f64,
     z_cut: f64,
@@ -330,7 +326,6 @@ fn clear_region_set_adaptive(
             raw_floor_outer_ccw: &sub_reg.outer_ccw,
             has_open_air,
             cleared_air_centers: cleared_air,
-            pocket_params: pocket_defaults,
             adaptive_params: &params.adaptive,
             prev_level_z,
             z_cut,

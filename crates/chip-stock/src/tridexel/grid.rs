@@ -519,6 +519,7 @@ impl DexelPlane {
     }
 
     /// Clears a single ray `(u, v)`.
+    #[cfg(test)]
     pub fn clear_ray(&mut self, u: usize, v: usize) {
         let ray_idx = v * self.nu + u;
         if self.counts[ray_idx] as usize > INLINE_DEXEL_SLOTS {

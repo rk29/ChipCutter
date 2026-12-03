@@ -224,9 +224,6 @@ fn given_setup_with_rough_rest_and_extra_generated_ops(
     world.cad_doc = Some(cad_doc);
     world.active_setup_idx = 0;
     world.cam_3d.lifecycle = Some(OperationLifecycleState {
-        rough_op_id: "op_s9_rough".to_string(),
-        rest_op_id: "op_s9_rest".to_string(),
-        suppressed_op_id: "op_s9_extra".to_string(),
         suppressed_op_name: extra_name,
         suppressed_tool_number: extra_tnum,
         regen_batch: None,
@@ -492,7 +489,6 @@ fn given_setup_with_corner_arc_pocket_and_canned_drill(
     // So if contour corner fillet radius is `R_wall = 2.6 * tool_r`, offset interior path arc radius
     // is `R_arc = R_wall - tool_r = 1.6 * tool_r`, which is strictly in `(tool_r, 4 * tool_r)`!
     let fillet_r = (2.6 * tool_r).max(tool_r + 2.5);
-    let expected_arc_r = fillet_r - tool_r;
 
     let lx = 80.0;
     let ly = 70.0;
@@ -675,7 +671,6 @@ fn given_setup_with_corner_arc_pocket_and_canned_drill(
         nominal_cut_feed_mm_min: nom_feed,
         min_feed_fraction: min_frac,
         tool_radius_mm: tool_r,
-        concave_arc_radius_mm: expected_arc_r,
         baseline_pocket: None,
         optimized_pocket: None,
         baseline_drill: None,

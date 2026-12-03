@@ -9,8 +9,10 @@ mod mesh_gen;
 mod model;
 mod plate_grid;
 
+#[cfg(test)]
+pub use mesh_gen::resolve_fixture_body;
 pub use mesh_gen::{
-    resolve_fixture_body, resolve_fixture_body_with_plate_shift, resolve_setup_fixtures,
+    resolve_fixture_body_with_plate_shift, resolve_setup_fixtures,
     resolve_setup_fixtures_parametric,
 };
 pub use model::{
@@ -19,10 +21,11 @@ pub use model::{
     ResolvedFixtureSolid, ViseClampAxis, ViseFixedSide,
 };
 pub use plate_grid::{
-    FixturePlateGridHole, FixturePlateSlotIssue, FixturePlateSlotIssueKind,
-    enumerate_plate_grid_holes, grid_coord_to_xy_mm, hole_kind_at, nearest_grid_coord_of_kind,
-    snap_xy_to_grid, validate_fixture_plate_slots,
+    FixturePlateSlotIssue, FixturePlateSlotIssueKind, grid_coord_to_xy_mm, hole_kind_at,
+    nearest_grid_coord_of_kind, validate_fixture_plate_slots,
 };
+#[cfg(test)]
+pub use plate_grid::{enumerate_plate_grid_holes, snap_xy_to_grid};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
@@ -715,9 +718,10 @@ mod tests {
     #[test]
     fn fixture_plate_collision_checking_rapid_lifting_and_z_slab_2d_avoid_projection() {
         use crate::{
-            AvoidRegionConfig, AvoidRegionInput, MotionRole, SegmentMotion3D, ToolAssemblyProfile,
-            ToolpathBuilder, ToolpathSegment3D, check_segments_fixture_collisions_par,
-            resolve_avoid_region_2d, route_toolpath_around_fixtures,
+            AvoidRegionConfig, MotionRole, SegmentMotion3D, ToolAssemblyProfile, ToolpathBuilder,
+            ToolpathSegment3D,
+            avoid_regions::{AvoidRegionInput, resolve_avoid_region_2d},
+            check_segments_fixture_collisions_par, route_toolpath_around_fixtures,
         };
         use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId};
 
@@ -955,9 +959,10 @@ mod tests {
     #[test]
     fn tall_stock_plate_clamp_z_elevation_avoid_collision_and_rapid_lifting() {
         use crate::{
-            AvoidRegionConfig, AvoidRegionInput, MotionRole, SegmentMotion3D, ToolAssemblyProfile,
-            ToolpathBuilder, ToolpathSegment3D, check_segments_fixture_collisions_par,
-            resolve_avoid_region_2d, route_toolpath_around_fixtures,
+            AvoidRegionConfig, MotionRole, SegmentMotion3D, ToolAssemblyProfile, ToolpathBuilder,
+            ToolpathSegment3D,
+            avoid_regions::{AvoidRegionInput, resolve_avoid_region_2d},
+            check_segments_fixture_collisions_par, route_toolpath_around_fixtures,
         };
         use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId};
 

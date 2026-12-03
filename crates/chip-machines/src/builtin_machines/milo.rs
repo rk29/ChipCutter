@@ -5,8 +5,8 @@ use crate::machine::{
     MachineTravelEnvelope,
 };
 use chip_tools::{
-    feeds_speeds::{CuttingPreset, SurfaceSpeedPresetSpec},
-    model::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId},
+    CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
+    ToolId,
 };
 
 use super::{MILO_1_5_MACHINE_ID, MILO_2_0_MACHINE_ID};

@@ -89,16 +89,6 @@ impl ChipCutterApp {
         &self.toolpath_cache
     }
 
-    /// Mutable access to the app's content-addressed [`ToolpathCache`].
-    pub fn toolpath_cache_mut(&mut self) -> &mut ToolpathCache {
-        &mut self.toolpath_cache
-    }
-
-    /// Read-only access to the active [`SimulationPanelState`].
-    pub fn sim_panel(&self) -> &SimulationPanelState {
-        &self.sim_panel
-    }
-
     /// Mutable access to the active [`SimulationPanelState`].
     pub fn sim_panel_mut(&mut self) -> &mut SimulationPanelState {
         &mut self.sim_panel
@@ -106,6 +96,7 @@ impl ChipCutterApp {
 
     /// Triggers dirty toolpath generation through the real GUI [`chip_project::JobDispatcher`] and
     /// polls [`Self::poll_background_jobs`] until all worker tasks settle or `timeout` elapses.
+    #[cfg(test)]
     pub fn generate_and_wait_headless(
         &mut self,
         ctx: &egui::Context,
@@ -492,6 +483,7 @@ impl ChipCutterApp {
 
     /// Extracts `(vertex_count, triangle_count)` from the active [`SimulationPanelState`] preview
     /// stock mesh extractor with the requested `smooth_skinning` toggle.
+    #[cfg(test)]
     pub fn extract_preview_mesh_headless(
         &self,
         smooth_skinning: bool,

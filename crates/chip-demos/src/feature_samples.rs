@@ -36,11 +36,8 @@ use chip_sketch::{
 use chip_tools::{CutterGeometry, Tool, starter_undercut_tools};
 
 use chip_project::{
-    document::{ModelEntry, ProjectDocument},
-    wizards::{
-        FlipAxis, FlipJigConfig, FlipJigPinCount, SoftJawBoltPattern, SoftJawConfig,
-        SoftJawOutputMode, build_soft_jaw_plan, build_two_sided_flip_jig,
-    },
+    FlipAxis, FlipJigConfig, FlipJigPinCount, ModelEntry, ProjectDocument, SoftJawBoltPattern,
+    SoftJawConfig, SoftJawOutputMode, build_soft_jaw_plan, build_two_sided_flip_jig,
 };
 
 fn find_flat_endmill(tools: &[Tool], target_dia_mm: f64, tol_mm: f64) -> Option<Tool> {

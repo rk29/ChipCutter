@@ -45,7 +45,6 @@ pub struct PocketSubpath2D {
 /// Kept clean and strategy-neutral so constant-engagement Adaptive/Trochoidal clearing slots in seamlessly in v2.
 #[derive(Debug, Clone, Copy)]
 pub struct PocketEngagementParams {
-    pub tool_radius_mm: f64,
     pub stepover_mm: f64,
     pub inside_out: bool,
     pub has_open_air_edges: bool,
@@ -609,7 +608,6 @@ pub fn generate_pocket2d(
         };
 
         let engagement = PocketEngagementParams {
-            tool_radius_mm: tool_r,
             stepover_mm: stepover,
             inside_out,
             has_open_air_edges: *has_open,
@@ -734,7 +732,6 @@ pub fn generate_pocket2d(
                             raw_floor_outer_ccw,
                             has_open_air: *has_open,
                             cleared_air_centers: cleared_air,
-                            pocket_params: params,
                             adaptive_params,
                             prev_level_z,
                             z_cut,

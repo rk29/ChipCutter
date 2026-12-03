@@ -286,6 +286,7 @@ impl ChipCutterApp {
 
     /// Saves the active project to `path` with portable relative asset paths, updates the clean
     /// Undo watermark, and returns typed [`ProjectIoError`] on failure.
+    #[cfg(test)]
     pub fn save_project_headless(&mut self, path: &Path) -> Result<(), ProjectIoError> {
         self.normalize_project_paths_for_save(path);
         self.project.save_to_path(path)?;
@@ -301,6 +302,7 @@ impl ChipCutterApp {
     ///
     /// When `allow_external_assets` is `false`, any asset path outside the project directory is
     /// rejected with [`BundleError::ExternalAssetBlocked`].
+    #[cfg(test)]
     pub fn export_chipz_headless(
         &mut self,
         out_path: &Path,

@@ -60,10 +60,8 @@ pub struct ConstructionGeoState {
 pub struct FaceAnchoredSketchState {
     pub plate_x_mm: f64,
     pub plate_y_mm: f64,
-    pub plate_z_v1_mm: f64,
     pub plate_z_v2_mm: f64,
     pub sketch_id: String,
-    pub initial_face_id: FaceId,
     pub reload_report: Option<CadReloadReport>,
     pub misalignment_error: Option<CamError>,
 }
@@ -790,10 +788,8 @@ fn build_face_anchored_project(
     world.sketches.face_anchored = Some(FaceAnchoredSketchState {
         plate_x_mm: lx,
         plate_y_mm: ly,
-        plate_z_v1_mm: lz_v1,
         plate_z_v2_mm: lz_v2,
         sketch_id: "sk_face_1".to_string(),
-        initial_face_id: target_face_id,
         reload_report: None,
         misalignment_error: None,
     });

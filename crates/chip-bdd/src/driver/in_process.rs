@@ -1560,7 +1560,6 @@ pub(crate) fn build_fixture_plate_summary(
         grid_pitch_mm: grid_pitch.value_mm,
         pin_ids: pins.iter().map(|p| p.id.clone()).collect(),
         pin_grids: pins.iter().map(|p| p.grid).collect(),
-        clamp_ids: clamps.iter().map(|c| c.id.clone()).collect(),
         clamp_grids: clamps.iter().map(|c| c.bolt_grid).collect(),
         invalid_pin_rejected,
         invalid_clamp_rejected,

@@ -207,7 +207,6 @@ impl<'a> AllSetupsSimRequest<'a> {
 pub struct CarryoverStockResult {
     pub stock: TriDexelStock,
     pub initial_raw_volume_mm3: f64,
-    pub source_setup_id: String,
     pub source_setup_name: String,
 }
 
@@ -395,7 +394,6 @@ fn compute_setup_carryover_stock_with_cache(
     Ok(Some(CarryoverStockResult {
         stock: dst_td,
         initial_raw_volume_mm3: *raw_vol,
-        source_setup_id: src_id.clone(),
         source_setup_name: src_name.clone(),
     }))
 }
@@ -974,9 +972,9 @@ mod tests {
     use chip_tools::default_starter_tool_library;
 
     use crate::{
-        DEFAULT_PURE_2D_SHEET_MARGIN_MM, ProjectDocument, SetupSimRequest, ToolpathCache,
-        compute_operation_input_hash, resolve_setup_kinematics, setup_requires_volumetric_sim,
-        simulate_project_setup,
+        ProjectDocument, SetupSimRequest, ToolpathCache, compute_operation_input_hash,
+        document::DEFAULT_PURE_2D_SHEET_MARGIN_MM, resolve_setup_kinematics,
+        setup_requires_volumetric_sim, simulate_project_setup,
     };
 
     #[test]

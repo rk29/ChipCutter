@@ -16,17 +16,15 @@ pub enum SampleStepError {
 pub use periodic_helical::sample_periodic_helical_sweep_step;
 pub use prismatic::{
     sample_ambiguous_twin_hole_step, sample_cam_torture_block_step,
-    sample_keepout_clamp_plate_step, sample_keepout_clamp_plate_step_bytes,
-    sample_machined_plate_step, sample_machined_plate_step_inches,
+    sample_keepout_clamp_plate_step_bytes, sample_machined_plate_step,
     sample_multi_feature_bracket_step, sample_revised_part_pair_step,
     sample_threaded_manifold_step,
 };
 pub use specialty::{
-    sample_curved_deburr_overhang_step, sample_curved_deburr_overhang_step_bytes,
-    sample_dovetail_rail_keyway_step, sample_dovetail_rail_keyway_step_bytes,
-    sample_indexed_4sided_bar_step, sample_indexed_4sided_bar_step_bytes,
-    sample_overhang_flange_step, sample_sloped_boss_stepped_pocket_step,
-    sample_undercut_deburr_block_step, sample_undercut_deburr_block_step_bytes,
+    sample_curved_deburr_overhang_step_bytes, sample_dovetail_rail_keyway_step_bytes,
+    sample_indexed_4sided_bar_step_bytes, sample_overhang_flange_step,
+    sample_sloped_boss_stepped_pocket_step, sample_undercut_deburr_block_step,
+    sample_undercut_deburr_block_step_bytes,
 };
 pub use tutorials::{
     tutorial_adaptive_pocket_step, tutorial_chamfer_engrave_block_step,

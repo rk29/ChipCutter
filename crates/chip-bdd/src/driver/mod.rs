@@ -608,7 +608,6 @@ pub struct DriverFixturePlateSummary {
     pub grid_pitch_mm: f64,
     pub pin_ids: Vec<String>,
     pub pin_grids: Vec<GridCoord>,
-    pub clamp_ids: Vec<String>,
     pub clamp_grids: Vec<GridCoord>,
     pub invalid_pin_rejected: bool,
     pub invalid_clamp_rejected: bool,

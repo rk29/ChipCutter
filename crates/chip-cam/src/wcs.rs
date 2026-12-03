@@ -710,6 +710,7 @@ impl WcsConfig {
 }
 
 /// Formats a concise human-readable WCS Zero summary for operator headers (`07-post-processor.md`).
+#[cfg(test)]
 pub fn describe_wcs_origin(wcs: &WcsConfig) -> String {
     wcs.describe_origin()
 }

@@ -148,12 +148,9 @@ pub struct ModelTransformScenarioState {
 pub struct CadMeasureScenarioState {
     pub topo: TopologyGraph,
     pub bore1_face: FaceId,
-    pub bore1_center_xy: DVec2,
     pub bore1_diameter_mm: f64,
     pub bore2_face: FaceId,
-    pub bore2_center_xy: DVec2,
     pub bore2_diameter_mm: f64,
-    pub plate_height_mm: f64,
     pub expected_spacing_mm: f64,
     pub last_result: Option<MeasurementResult>,
 }
@@ -1313,12 +1310,9 @@ fn given_imported_step_with_parallel_bores(world: &mut BddWorld) -> Result<(), S
     world.cad_ext.measurement = Some(CadMeasureScenarioState {
         topo,
         bore1_face,
-        bore1_center_xy: DVec2::new(x1, y1),
         bore1_diameter_mm: d1,
         bore2_face,
-        bore2_center_xy: DVec2::new(x2, y2),
         bore2_diameter_mm: d2,
-        plate_height_mm: lz,
         expected_spacing_mm: expected_spacing,
         last_result: None,
     });

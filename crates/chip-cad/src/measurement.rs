@@ -7,8 +7,8 @@
 use chip_math::{COINCIDENCE_TOL_MM, DVec3, DisplayUnit, RigidFrame3};
 
 use crate::{
-    CadDocument, CurveKind, EdgeId, FaceId, PickHit, PickTarget, SurfaceKind, TopologyGraph,
-    expand_coaxial_hole_faces,
+    CadDocument, CurveKind, EdgeId, FaceId, PickTarget, SurfaceKind, TopologyGraph,
+    expand_coaxial_hole_faces, picking::PickHit,
 };
 
 const PARALLEL_COS_TOL: f64 = 1.0 - 1e-7;

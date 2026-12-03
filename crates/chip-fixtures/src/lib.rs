@@ -6,9 +6,9 @@
 //! `chip-sketch`, so every core crate can list `chip-fixtures` in `[dev-dependencies]`
 //! without dependency cycles.
 
-pub mod mesh;
-pub mod step;
-pub mod vector;
+pub(crate) mod mesh;
+pub(crate) mod step;
+pub(crate) mod vector;
 
 pub use mesh::{
     sample_box_3mf_bytes, sample_helical_flute_shaft_stl_bytes, sample_relief_wave_obj_text,
@@ -18,12 +18,9 @@ pub use mesh::{
 };
 pub use step::{
     SampleStepError, sample_ambiguous_twin_hole_step, sample_cam_torture_block_step,
-    sample_curved_deburr_overhang_step, sample_curved_deburr_overhang_step_bytes,
-    sample_dovetail_rail_keyway_step, sample_dovetail_rail_keyway_step_bytes,
-    sample_indexed_4sided_bar_step, sample_indexed_4sided_bar_step_bytes,
-    sample_keepout_clamp_plate_step, sample_keepout_clamp_plate_step_bytes,
-    sample_machined_plate_step, sample_machined_plate_step_inches,
-    sample_multi_feature_bracket_step, sample_overhang_flange_step,
+    sample_curved_deburr_overhang_step_bytes, sample_dovetail_rail_keyway_step_bytes,
+    sample_indexed_4sided_bar_step_bytes, sample_keepout_clamp_plate_step_bytes,
+    sample_machined_plate_step, sample_multi_feature_bracket_step, sample_overhang_flange_step,
     sample_periodic_helical_sweep_step, sample_revised_part_pair_step,
     sample_sloped_boss_stepped_pocket_step, sample_threaded_manifold_step,
     sample_undercut_deburr_block_step, sample_undercut_deburr_block_step_bytes,

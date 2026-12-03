@@ -4,7 +4,9 @@
 use std::sync::Arc;
 
 use chip_cad::load_model_entry_cad_doc_transformed;
-use chip_cam::{FixtureBody, SharedAvoidRegion};
+use chip_cam::FixtureBody;
+#[cfg(test)]
+use chip_cam::SharedAvoidRegion;
 use chip_project::{
     FlipJigConfig, FlipJigPlan, ModelEntry, SoftJawConfig, SoftJawPlan, mark_ops_dirty_with_rest,
     resolve_model_path,
@@ -67,6 +69,7 @@ impl ChipCutterApp {
     }
 
     /// Adds a project-level [`SharedAvoidRegion`] with atomic Undo.
+    #[cfg(test)]
     pub fn add_shared_keepout_headless(&mut self, region: SharedAvoidRegion) {
         self.history
             .record_before_edit("Add Shared Keep-Out Region", None, &self.project);

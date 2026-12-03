@@ -6,18 +6,10 @@ use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 use clap::{Args, Parser, Subcommand};
 
 pub use crate::commands::{
-    advisor::AdvisorCommands,
-    generate::GenerateArgs,
-    keepout::KeepoutCommands,
-    machines::MachineCommands,
-    measure::MeasureArgs,
-    op::OpCommands,
-    posts::PostCommands,
-    project::ProjectCommands,
-    reach::ReachArgs,
-    setup::SetupCommands,
-    sketch::SketchCommands,
-    tools::{ToolCommands, ToolPresetCommands},
+    advisor::AdvisorCommands, generate::GenerateArgs, keepout::KeepoutCommands,
+    machines::MachineCommands, measure::MeasureArgs, op::OpCommands, posts::PostCommands,
+    project::ProjectCommands, reach::ReachArgs, setup::SetupCommands, sketch::SketchCommands,
+    tools::ToolCommands,
 };
 use crate::{
     commands::{

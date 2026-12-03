@@ -682,12 +682,10 @@ fn given_project_with_initial_step_and_hole_op(world: &mut BddWorld) -> Result<(
         plate_length_x_mm: lx,
         plate_width_y_mm: ly,
         plate_height_z_mm: lz,
-        target_bore_old_xy: DVec2::new(old_cx, old_cy),
         target_bore_new_xy: DVec2::new(new_cx, new_cy),
         target_bore_radius_mm: target_r,
         other_holes_xyr: other_holes,
         op_id: "op_hole_1".to_string(),
-        initial_bound_face: target_hole.primary_face,
         reload_report: None,
     });
     Ok(())

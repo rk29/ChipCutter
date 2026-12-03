@@ -1815,7 +1815,6 @@ fn given_ball_nose_3d_finishing_op(world: &mut BddWorld) -> Result<(), StepError
     setup.operations.push(op);
 
     world.finishing_3d = Some(Finishing3dState {
-        ball_diameter_mm: ball_d,
         gouge_tolerance_mm: gouge_tol,
     });
     Ok(())
@@ -1887,7 +1886,6 @@ fn given_setup_with_flat_stock_and_acute_vector_contour(
         vbit_tip_diameter_mm: 0.1,
         vbit_outer_diameter_mm: 0.0,
         top_z_wcs: 0.0,
-        contour_wcs: contour,
         acute_corners_xy: vec![v0, v1, v2],
     });
     Ok(())

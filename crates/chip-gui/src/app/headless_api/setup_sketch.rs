@@ -1,9 +1,11 @@
 //! Headless setup, operation, undo, and 2D sketch hooks on [`ChipCutterApp`].
 
 use chip_cam::{
-    CamError, GeometrySelectionItem, OperationStatus, ResolvedSetup, RotaryConfig, StockConfig,
-    WcsConfig, extract_selection_features_with_sketches,
+    CamError, GeometrySelectionItem, OperationStatus, ResolvedSetup,
+    extract_selection_features_with_sketches,
 };
+#[cfg(test)]
+use chip_cam::{RotaryConfig, StockConfig, WcsConfig};
 use chip_math::{ArcPolyline2D, ParamLength};
 use chip_project::{mark_ops_dirty_with_rest, mark_sketch_dependent_ops_dirty};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer, SketchTextSpec};
@@ -35,6 +37,7 @@ impl ChipCutterApp {
 
     /// Updates `stock` on `self.project.setups[setup_idx]` with atomic Undo and invalidates
     /// dependent operation/preview caches.
+    #[cfg(test)]
     pub fn set_setup_stock_headless(
         &mut self,
         setup_idx: usize,
@@ -47,6 +50,7 @@ impl ChipCutterApp {
 
     /// Updates `wcs` on `self.project.setups[setup_idx]` with atomic Undo and invalidates
     /// dependent operation/preview caches.
+    #[cfg(test)]
     pub fn set_setup_wcs_headless(
         &mut self,
         setup_idx: usize,
@@ -59,6 +63,7 @@ impl ChipCutterApp {
 
     /// Updates `rotary` configuration on `self.project.setups[setup_idx]` with atomic Undo and
     /// invalidates dependent operation/preview caches.
+    #[cfg(test)]
     pub fn set_setup_rotary_headless(
         &mut self,
         setup_idx: usize,

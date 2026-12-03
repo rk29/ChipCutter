@@ -1,44 +1,34 @@
 //! 2D Sketch Layers, Parametric 2D Primitives, CAM Typography, Snapping, DXF & SVG Vector
 //! Importers, Bézier-to-Biarc Fitting, Gap-Healing, and Planar Region Classification (`chip-sketch`).
 
-pub mod curve_fit;
-pub mod dxf_import;
-pub mod heal_chain;
-pub mod model;
-pub mod picker;
-pub mod primitives;
-pub mod snap;
-pub mod svg_import;
-pub mod typography;
+pub(crate) mod curve_fit;
+pub(crate) mod dxf_import;
+pub(crate) mod heal_chain;
+pub(crate) mod model;
+pub(crate) mod picker;
+pub(crate) mod primitives;
+pub(crate) mod snap;
+pub(crate) mod svg_import;
+pub(crate) mod typography;
 
-pub use curve_fit::{circumcircle_through_three_points, fit_bezpath_to_arc_polylines};
-pub use dxf_import::{
-    DxfImportError, DxfImportOptions, DxfImportReport, import_dxf_bytes, import_dxf_path,
-};
-pub use heal_chain::{
-    HealedSketchGeometry, RawImportedItem, classify_planar_regions_from_candidates,
-    heal_and_classify_sketch_geometry,
-};
+pub use curve_fit::circumcircle_through_three_points;
+pub use dxf_import::{DxfImportOptions, DxfImportReport, import_dxf_bytes, import_dxf_path};
 pub use model::{
     FaceSketchOriginMode, PlanarVectorRegion, SketchAnchor, SketchDiagnosticKind, SketchEntity,
-    SketchEntityEntry, SketchFaceBinding, SketchImportDiagnostic, SketchLayer, SketchPlaneRef,
-    VectorAssetFormat, VectorImportUnits, VectorSourceAsset, compute_sketch_sha256_hex,
-    create_default_sketch_entity,
+    SketchEntityEntry, SketchFaceBinding, SketchLayer, SketchPlaneRef, VectorAssetFormat,
+    VectorImportUnits, compute_sketch_sha256_hex, create_default_sketch_entity,
 };
 pub use picker::{SketchPickHit, pick_sketch_layer_2d};
 pub use primitives::{
     HolePoint2D, PointPatternSpec, PolygonEvalSpec, PolygonSizingMode, RectAnchorMode,
     RectEvalSpec, SlotLengthMode, build_circle_polyline, build_rectangle_polyline,
-    build_regular_polygon_polyline, build_slot_polyline, transform_arc_polyline_2d,
+    build_regular_polygon_polyline, build_slot_polyline,
 };
-pub use snap::{SketchSnapContext, SketchSnapResult, SnapKind, snap_sketch_point_2d};
-pub use svg_import::{
-    SvgImportError, SvgImportOptions, SvgImportReport, import_svg_bytes, import_svg_path,
-};
+pub use snap::{SketchSnapContext, snap_sketch_point_2d};
+pub use svg_import::{SvgImportOptions, SvgImportReport, import_svg_bytes, import_svg_path};
 pub use typography::{
-    BUILTIN_DEJAVU_SANS_BOLD_TTF, CustomFontMap, HersheyFontKind, HersheyLayoutParams,
-    SketchFontSource, SketchTextSpec, TextHAlign, TextVAlign, TtfOutlineParams,
-    evaluate_hershey_strokes, evaluate_ttf_outline_regions,
+    BUILTIN_DEJAVU_SANS_BOLD_TTF, CustomFontMap, HersheyFontKind, SketchFontSource, SketchTextSpec,
+    TextHAlign, TextVAlign,
 };
 
 #[cfg(test)]
@@ -48,7 +38,9 @@ mod tests {
     use chip_math::{Aabb2, ArcSegment2D, DVec2, EvalContext, ParamLength, approx_eq};
     use kurbo::{BezPath, Circle as KCircle, Shape as _};
 
-    use super::*;
+    use super::{
+        curve_fit::fit_bezpath_to_arc_polylines, dxf_import::DxfImportError, snap::SnapKind, *,
+    };
 
     #[test]
     fn cubic_bezier_circle_fits_compact_true_circular_arcs_within_tolerance() {

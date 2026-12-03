@@ -8,6 +8,4 @@ mod mesher;
 pub(crate) mod sweep;
 
 pub use grid::HeightfieldStock;
-pub use mesher::{
-    tessellate_stock_mesh, tessellate_stock_mesh_colored, tessellate_stock_mesh_with_options,
-};
+pub use mesher::{tessellate_stock_mesh, tessellate_stock_mesh_with_options};

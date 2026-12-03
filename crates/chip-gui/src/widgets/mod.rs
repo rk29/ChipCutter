@@ -8,16 +8,16 @@ pub mod pick;
 pub mod pills;
 pub mod status;
 
-pub use expr_input::{ExpressionInput, ScopedVarInfo, collect_scoped_vars, edit_param_length};
+pub use expr_input::{ExpressionInput, edit_param_length};
 pub use icons::{
     IconKind, StatusBadgeKind, hud_toggle_pill, icon_button, inline_icon, paint_icon,
     primary_icon_button, small_icon_button, status_badge_icon,
 };
 pub use inspector::{
     BannerKind, COMBO_COL_WIDTH, CrudRowAction, INPUT_COL_WIDTH, InspectorForm,
-    LABEL_COL_MIN_WIDTH, empty_inspector_notice, grid_row, inline_banner, inspector_grid,
-    inspector_scroll_area, inspector_tab_bar, preset_reset_controls, removable_list_row,
-    section_card, selectable_crud_row, static_card,
+    empty_inspector_notice, grid_row, inline_banner, inspector_grid, inspector_scroll_area,
+    inspector_tab_bar, preset_reset_controls, removable_list_row, section_card,
+    selectable_crud_row, static_card,
 };
 pub use master_detail::{
     InlineCloneAction, InlineCloneState, inline_clone_bar, read_only_builtin_banner, search_input,
@@ -25,7 +25,7 @@ pub use master_detail::{
 };
 pub use modal::{ModalFooterAction, ModalShell, modal_footer, modal_standard_footer};
 pub use numeric::{
-    drag_angle_deg, drag_angle_deg_with_step90, drag_area_mm2, drag_feed_mm_min, drag_length_mm,
+    drag_angle_deg, drag_angle_deg_with_step90, drag_feed_mm_min, drag_length_mm,
     optional_text_edit,
 };
 pub use pick::{active_pick_banner, viewport_pick_toggle};

@@ -11,6 +11,7 @@ use chip_cam::{
     RestMachiningMode, Setup, SharedAvoidRegion, WorkOffsetSlot,
 };
 use chip_gui::{
+    ExpressionInput,
     app::ChipCutterApp,
     panels::{
         GeometryPickTarget, InspectorFocus, OperationTab, SetupTab, ViewportPickMode,
@@ -29,7 +30,6 @@ use chip_gui::{
         sketch_inspector::{SketchInspectorCtx, show_sketch_inspector},
     },
     theme::AppTheme,
-    widgets::ExpressionInput,
 };
 use chip_machines::{MachineDefinition, builtin_machine_definitions};
 use chip_math::{

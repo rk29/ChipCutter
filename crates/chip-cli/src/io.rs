@@ -9,12 +9,6 @@ pub struct CliExitCode(pub u8);
 impl CliExitCode {
     pub const SUCCESS: Self = Self(0);
     pub const FAILURE: Self = Self(1);
-
-    /// Returns `true` iff the exit code is `0`.
-    #[must_use]
-    pub const fn is_success(self) -> bool {
-        self.0 == 0
-    }
 }
 
 impl From<CliExitCode> for ExitCode {

@@ -6,16 +6,10 @@ use chip_math::{Aabb3, DVec3, DisplayUnit};
 use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId};
 
 use chip_stock::{
-    backend::{CpuExactBackend, SimStockBackend, SimulatedStock},
-    cylindrical::CylindricalStock,
-    heightfield::HeightfieldStock,
-    metrics::{compute_heightmap_error_report, compute_tridexel_error_report},
-    tridexel::TriDexelStock,
-    types::{
-        Axis3, RadialCutterProfile, RotaryStockSpec, SimMeshOptions, SimResolution, SimStockMesh,
-        StockShapeSpec, StockVerifyTolerances, SweepChord, SweepMotion, SweepToolSpec,
-    },
-    visual::SimStockColorMode,
+    Axis3, CpuExactBackend, CylindricalStock, HeightfieldStock, RadialCutterProfile,
+    RotaryStockSpec, SimMeshOptions, SimResolution, SimStockBackend, SimStockColorMode,
+    SimStockMesh, SimulatedStock, StockShapeSpec, StockVerifyTolerances, SweepChord, SweepMotion,
+    SweepToolSpec, TriDexelStock, compute_heightmap_error_report, compute_tridexel_error_report,
 };
 
 fn make_tool(id: &str, geometry: CutterGeometry) -> SweepToolSpec {

@@ -255,6 +255,7 @@ impl FlatBvh {
     }
 
     /// Returns candidate primitive indices whose leaf XY AABBs overlap `(cx, cy, radius)`.
+    #[cfg(test)]
     pub fn query_xy_circle(&self, cx: f64, cy: f64, radius: f64) -> Vec<usize> {
         let mut out = Vec::new();
         self.query_xy_circle_into(cx, cy, radius, &mut out);

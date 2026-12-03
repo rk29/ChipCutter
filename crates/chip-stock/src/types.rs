@@ -53,6 +53,7 @@ impl Axis3 {
     }
 
     /// Ray marching axis (`w`, equal to `self`).
+    #[cfg(test)]
     #[inline]
     pub const fn w_axis(self) -> Self {
         self
@@ -269,14 +270,6 @@ impl RotaryStockSpec {
         let c2 = radius_mm * sin_t * self.direction_sign;
         let u_center = self.center_wcs.dot(u_vec);
         self.center_wcs + u_vec * (u_axial - u_center) + e1 * c1 + e2 * c2
-    }
-
-    /// Axial midpoint of the stock along the rotary axis in Setup WCS.
-    #[inline]
-    pub fn stock_center_wcs(&self) -> DVec3 {
-        let u_mid = 0.5 * (self.stock_u_min + self.stock_u_max);
-        let u_vec = self.axis_unit();
-        self.center_wcs + u_vec * (u_mid - self.center_wcs.dot(u_vec))
     }
 }
 

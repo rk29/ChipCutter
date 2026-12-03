@@ -16,7 +16,6 @@ mod state;
 mod verify;
 
 pub use state::*;
-pub use verify::*;
 
 use crate::registry::StepRegistry;
 

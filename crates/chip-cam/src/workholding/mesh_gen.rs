@@ -66,6 +66,7 @@ pub fn resolve_setup_fixtures_parametric(
 }
 
 /// Resolves a single [`FixtureBody`] into an exact `f64` Setup-WCS [`ResolvedFixtureSolid`].
+#[cfg(test)]
 pub fn resolve_fixture_body<'a, F>(
     fixture: &FixtureBody,
     stock_aabb: &Aabb3,

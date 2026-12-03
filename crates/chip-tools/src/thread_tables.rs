@@ -370,6 +370,7 @@ static STANDARD_THREAD_SPECS: &[ThreadSpecEntry] = &[
 ];
 
 /// Returns the complete deterministic built-in standard thread table.
+#[cfg(test)]
 pub fn all_thread_specs() -> &'static [ThreadSpecEntry] {
     STANDARD_THREAD_SPECS
 }
@@ -405,6 +406,7 @@ pub fn find_thread_spec(designation: &str) -> Option<&'static ThreadSpecEntry> {
 
 /// Suggests standard thread sizes whose internal minor / tap-drill diameter matches a picked
 /// cylindrical B-Rep hole diameter (`minor_dia_mm`), ordered closest-first.
+#[cfg(test)]
 pub fn suggest_thread_for_hole_diameter(minor_dia_mm: f64) -> Vec<&'static ThreadSpecEntry> {
     if !minor_dia_mm.is_finite() || minor_dia_mm <= 0.0 {
         return Vec::new();

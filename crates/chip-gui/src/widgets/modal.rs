@@ -62,6 +62,7 @@ impl<'a> ModalShell<'a> {
     }
 
     /// Sets the maximum `[width, height]` of the modal window.
+    #[cfg(test)]
     pub fn max_size(mut self, size: [f32; 2]) -> Self {
         self.max_size = Some(size);
         self
@@ -80,6 +81,7 @@ impl<'a> ModalShell<'a> {
     }
 
     /// Controls whether pressing `Escape` closes the modal (defaults to `true`).
+    #[cfg(test)]
     pub fn close_on_escape(mut self, close: bool) -> Self {
         self.close_on_escape = close;
         self

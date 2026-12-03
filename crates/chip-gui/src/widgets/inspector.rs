@@ -5,16 +5,18 @@
 use std::hash::Hash;
 use std::ops::RangeInclusive;
 
-use chip_math::{DisplayUnit, EvalContext, ParamLength};
+#[cfg(test)]
+use chip_math::DisplayUnit;
+use chip_math::{EvalContext, ParamLength};
 use egui::{Align, Color32, CornerRadius, Id, Layout, Margin, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
+#[cfg(test)]
+use crate::widgets::numeric::drag_feed_mm_min;
 use crate::{
     theme::ThemeTokens,
     widgets::{
         IconKind, edit_param_length, inline_icon,
-        numeric::{
-            drag_angle_deg, drag_area_mm2, drag_feed_mm_min, drag_length_mm, optional_text_edit,
-        },
+        numeric::{drag_angle_deg, drag_area_mm2, drag_length_mm, optional_text_edit},
         small_icon_button,
     },
 };
@@ -290,19 +292,15 @@ impl<'a> InspectorForm<'a> {
         self.ui
     }
 
-    /// Active [`DisplayUnit`] from the bound [`EvalContext`].
-    #[inline]
-    pub const fn display_unit(&self) -> DisplayUnit {
-        self.eval_ctx.default_unit
-    }
-
     /// Returns `true` if any row emitted a committed change.
+    #[cfg(test)]
     #[inline]
     pub const fn changed(&self) -> bool {
         self.changed
     }
 
     /// Returns the recorded undo label, if any row changed.
+    #[cfg(test)]
     #[inline]
     pub const fn undo_label(&self) -> Option<&'static str> {
         self.undo_label
@@ -374,6 +372,7 @@ impl<'a> InspectorForm<'a> {
     }
 
     /// Unit-aware plain `f64` feedrate row (`mm/min` / `in/min`).
+    #[cfg(test)]
     pub fn feed_mm_min(
         &mut self,
         label: &str,
@@ -633,6 +632,7 @@ impl<'a> InspectorForm<'a> {
     }
 
     /// Delegates to [`preset_reset_controls`] (`*` + `Reset` when overridden, or `(preset)` hint).
+    #[cfg(test)]
     #[inline]
     pub fn preset_reset_controls(ui: &mut Ui, is_overridden: bool, preset_summary: &str) -> bool {
         preset_reset_controls(ui, is_overridden, preset_summary)

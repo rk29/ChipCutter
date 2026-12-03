@@ -1,35 +1,30 @@
 //! Setups, Work Coordinate Systems (WCS), stock definitions, 2.5D B-Rep feature extraction,
 //! Z-height hierarchy resolution, and CAM operation models (`chip-cam`).
 
-pub mod avoid_regions;
-pub mod boundary_preview;
+pub(crate) mod avoid_regions;
+pub(crate) mod boundary_preview;
 pub use chip_cl::cl_data;
-pub mod feed_opt;
-pub mod fixture_avoidance;
-pub mod heights;
-pub mod machinability_advisor;
-pub mod machinability_physics;
-pub mod measurement;
-pub mod operation;
-pub mod params;
-pub mod reach_analysis;
-pub mod rest2d;
-pub mod rotary;
-pub mod selection;
-pub mod setup;
-pub mod stock;
-pub mod strategies;
+pub(crate) mod feed_opt;
+pub(crate) mod fixture_avoidance;
+pub(crate) mod heights;
+pub(crate) mod machinability_advisor;
+pub(crate) mod machinability_physics;
+pub(crate) mod measurement;
+pub(crate) mod operation;
+pub(crate) mod params;
+pub(crate) mod reach_analysis;
+pub(crate) mod rest2d;
+pub(crate) mod rotary;
+pub(crate) mod selection;
+pub(crate) mod setup;
+pub(crate) mod stock;
+pub(crate) mod strategies;
 pub mod surface3d;
 pub use chip_cl::toolpath;
-pub mod validation;
-pub mod wcs;
-pub mod workholding;
+pub(crate) mod validation;
+pub(crate) mod wcs;
+pub(crate) mod workholding;
 
-pub use avoid_regions::{
-    AvoidAxialBandsInput, AvoidRegionInput, ResolvedAvoidAxialBands, ResolvedAvoidRegion2D,
-    merge_u_intervals_1d, resolve_avoid_axial_bands, resolve_avoid_region_2d,
-    subtract_u_intervals_1d, transform_fixtures_to_frame,
-};
 pub use boundary_preview::{
     BoundaryPreviewCache, BoundaryPreviewInput, BoundaryPreviewOverlay, SharedAvoidPreviewInput,
     resolve_rotary_window_for_preview,
@@ -37,13 +32,10 @@ pub use boundary_preview::{
 pub use chip_bvh::TriMesh3D;
 pub use cl_data::{ArcDir, ArcPlane, ClEvent, CutterCompMode, DrillCycleKind, MotionRole};
 pub use feed_opt::{
-    corner_feed_scale, internal_arc_feed_scale, optimize_toolpath_feedrates,
-    rebuild_segments_from_events,
+    internal_arc_feed_scale, optimize_toolpath_feedrates, rebuild_segments_from_events,
 };
 pub use fixture_avoidance::{
-    FixtureHit, FixtureRoutingSummary, ToolAssemblyPart, ToolAssemblyProfile,
-    check_chord_fixture_collision, check_segment_fixture_collision,
-    check_segment_fixture_collisions_all, check_segment_fixture_collisions_with_profile,
+    ToolAssemblyPart, ToolAssemblyProfile, check_segment_fixture_collision,
     check_segments_fixture_collisions_par, route_toolpath_around_fixtures,
 };
 pub use heights::{HeightReference, HeightSpec, OperationHeights, ResolvedHeights, SetupHeights};
@@ -52,13 +44,7 @@ pub use machinability_advisor::{
     OperationMachinabilityContext, OperationMachinabilityReport, SetupMachinabilityReport,
     analyze_operation_machinability, analyze_setup_machinability, apply_machinability_fix,
 };
-pub use machinability_physics::{
-    CARBIDE_TRS_MPA, CARBIDE_YOUNGS_MODULUS_MPA, CutPhysicsInput, CutPhysicsMetrics,
-    DEFAULT_SPINDLE_EFFICIENCY, DeflectionResult, HSS_TRS_MPA, HSS_YOUNGS_MODULUS_MPA,
-    ToolSubstrate, available_spindle_power_watts, cantilever_deflection_and_stress,
-    cantilever_deflection_and_stress_with_substrate, compute_engagement_physics,
-    effective_core_diameter_mm, engagement_arc_rad,
-};
+pub use machinability_physics::{available_spindle_power_watts, effective_core_diameter_mm};
 pub use measurement::snap_sketch_to_measure_target;
 pub use operation::{
     EffectiveCuttingParams, Operation, OperationFeedOverrides, OperationKind, OperationStatus,
@@ -69,76 +55,55 @@ pub use params::{
     ChamferSourceMode, ChamferTraceMode, ChamferTraceParams, Contour2DParams, ContourCompensation,
     DEFAULT_AVOID_CLEARANCE_MM, Deburr3DParams, DovetailMode, DovetailParams, DrillBoreParams,
     EntryStrategy, FacingCutMode, FacingParams, FeedOptimizationConfig, HoldingTabsConfig,
-    HoleMachiningMode, LeadConfig, LinkingParams, MachiningBoundaryConfig, MachiningBoundaryMode,
+    HoleMachiningMode, LinkingParams, MachiningBoundaryConfig, MachiningBoundaryMode,
     ManualTabAnchor, Parallel3DParams, ParallelCutDirection, PassesParams, Pencil3DParams,
     Pocket2DParams, PocketBoundaryMode, PocketPassOrder, PocketStrategyKind, RestMachiningConfig,
     RestMachiningMode, RetractPolicy, Rotary2LinearParams, Rotary4AxisPattern,
     Rotary4AxisSimParams, RotaryAxialBoundaryConfig, RotaryAxialBoundaryMode, RotaryCutDirection,
     RotaryPatternMode, RotaryTiltMode, Scallop3DParams, SharedAvoidRegion, SlotUndercutMode,
-    SlotUndercutParams, SlotUndercutPreset, SlotUndercutPresetSpec, StrategyParams,
-    TabPlacementMode, TabProfileKind, ThreadCutDirection, ThreadFormKind, ThreadHandedness,
-    ThreadMillParams, ToolContainmentMode, Undercut3DParams, UndercutEntryMode, VCarveClearingKind,
-    VCarveInlayMode, VCarveParams, Waterline3DParams, WaterlineOrderMode,
+    SlotUndercutParams, SlotUndercutPreset, StrategyParams, TabPlacementMode, TabProfileKind,
+    ThreadCutDirection, ThreadFormKind, ThreadHandedness, ThreadMillParams, ToolContainmentMode,
+    Undercut3DParams, UndercutEntryMode, VCarveClearingKind, VCarveInlayMode, VCarveParams,
+    Waterline3DParams, WaterlineOrderMode,
 };
 pub use reach_analysis::{
     ReachAnalysisResult, ReachHighlightEdge, ReachHighlightFace, ReachIssueKind, ReachSeverity,
     analyze_machinability_reach, compute_reach_cache_key, effective_non_rubbing_reach_mm,
 };
 pub use rest2d::{
-    ContourRestClipQuery, PocketRestQuery, RegionSet2D, RestPocketWorkItem, UpstreamSweptInput,
-    clip_contour_path_to_rest, clip_polyline_by_region_set, clip_polyline_outside_region_set,
-    compute_rest_pocket_work_items, filter_upstream_for_indexed_angle, indexed_angles_match,
-    normalize_indexed_angle_deg, swept_segment_capsule_2d, swept_toolpath_coverage_2d,
+    RegionSet2D, UpstreamSweptInput, clip_polyline_by_region_set, clip_polyline_outside_region_set,
+    filter_upstream_for_indexed_angle, indexed_angles_match, normalize_indexed_angle_deg,
+    swept_segment_capsule_2d, swept_toolpath_coverage_2d,
 };
 pub use rotary::{
-    OperationRotaryMode, ROTARY_CHUCK_GUARD_CLEARANCE_MM, ResolvedRotaryConfig,
-    ResolvedRotaryWindow, RotaryAxisKind, RotaryConfig, RotaryDirection, RotaryDriveMode,
-    RotaryUnwindMode, RotaryWindowInput, build_indexed_virtual_setup,
-    compute_index_angle_for_normal, compute_stock_rotary_envelope, cylindrical_to_wcs,
-    project_selections_onto_rotary_axis, resolve_rotary_window, rotary_chuck_guard_u,
-    rotate_point_about_axis, validate_toolpath_rotary_chuck_clearance, wcs_to_cylindrical,
+    OperationRotaryMode, ResolvedRotaryConfig, ResolvedRotaryWindow, RotaryAxisKind, RotaryConfig,
+    RotaryDirection, RotaryDriveMode, RotaryUnwindMode, build_indexed_virtual_setup,
+    compute_index_angle_for_normal, cylindrical_to_wcs, resolve_rotary_window,
+    rotary_chuck_guard_u, validate_toolpath_rotary_chuck_clearance, wcs_to_cylindrical,
 };
 pub use selection::{
     ChainDirectionArrow3D, ExtractedFeature25D, ExtractedSelectionSummary, GeometrySelectionItem,
-    ModeledChamferStrip, PlanarFaceLoopClassification, classify_planar_face_loops,
-    extract_modeled_chamfer_strip, extract_rotary_selection_features, extract_selection_features,
-    extract_selection_features_with_sketches, highest_adjacent_lower_floor_proj,
-    highest_adjacent_wall_top,
+    extract_rotary_selection_features, extract_selection_features,
+    extract_selection_features_with_sketches,
 };
 pub use setup::{
-    ProbedPinDatumSummary, ProbedSecondaryPinSummary, ResolvedSetup, Setup,
-    cad_binding_to_sketch_face, resolve_sketch_world_frame, resolve_sketch_world_frame_with_doc,
-    sketch_face_to_cad_binding,
+    ProbedPinDatumSummary, ResolvedSetup, Setup, cad_binding_to_sketch_face,
+    resolve_sketch_world_frame, resolve_sketch_world_frame_with_doc, sketch_face_to_cad_binding,
 };
-pub use stock::{
-    FixedBoxXyAlign, FixedBoxZAlign, ResolvedStockGeometry, StockAxis, StockConfig,
-    compute_tight_oriented_model_aabb,
-};
+pub use stock::{FixedBoxXyAlign, FixedBoxZAlign, ResolvedStockGeometry, StockAxis, StockConfig};
 pub use strategies::{
-    OperationGenRequest, compute_z_levels,
-    deburr3d::{DeburrContactSolution, DeburrSample3D, solve_deburr_tool_tip},
-    generate_operation_toolpath, generate_operation_toolpath_with_fixtures,
+    OperationGenRequest, generate_operation_toolpath, generate_operation_toolpath_with_fixtures,
     generate_operation_toolpath_with_rest,
-    pocket2d::{
-        ContourParallelStrategy, PocketEngagementParams, PocketStrategy, PocketSubpath2D,
-        ZigZagPocketStrategy,
-    },
     thread_mill::{
-        ThreadHelixKinematics, compute_thread_mill_centerline_feed,
-        compute_thread_minor_diameter_mm, resolve_thread_helix_kinematics,
+        compute_thread_mill_centerline_feed, compute_thread_minor_diameter_mm,
+        resolve_thread_helix_kinematics,
     },
 };
 pub use surface3d::{
-    AssemblyClearanceSpec, DropCutterDetail, OverhangGuardReport, PushCutterField,
-    ResolvedBoundary2D, RestMaskGrid2D, SurfaceCutterProfile, SurfaceCutterShape,
-    SurfaceLinkConfig, SurfaceMesh3D, build_3d_rest_mask, check_2d_toolpath_against_overhangs,
-    check_hole_column_overhang, clip_2d_contour_outside_overhangs, clip_polyline_to_region,
-    detect_flat_plateaus, drop_cutter_points_parallel, drop_cutter_z,
-    drop_cutter_z_detailed_with_scratch, drop_cutter_z_with_scratch, emit_final_surface_retract,
-    emit_surface_safe_link_with_avoid, project_surface_z_slab_xy, push_cutter_region_z,
-    rect_region_2d, refine_convex_chords_3d, region_aabb_2d, resolve_3d_boundary_config_detailed,
-    resolve_3d_containment_region_detailed, sample_surface_slope_deg, simplify_3d_polyline_rdp,
-    slice_surface_contours_z, stepover_for_cusp_height, stock_xy_region,
+    PushCutterField, SurfaceCutterProfile, SurfaceMesh3D, build_3d_rest_mask, drop_cutter_z,
+    drop_cutter_z_detailed_with_scratch, rect_region_2d, resolve_3d_boundary_config_detailed,
+    resolve_3d_containment_region_detailed, simplify_3d_polyline_rdp, slice_surface_contours_z,
+    stock_xy_region,
 };
 pub use toolpath::{
     ClearingSubToolpath, DEFAULT_RAPID_RATE_MM_MIN, DrillCycleSpec, GeneratedToolpath,
@@ -151,17 +116,15 @@ pub use validation::{
 };
 pub use wcs::{
     AxisAnchor, BoxAnchor27, CamError, PinWcsZDatum, WcsAxisRef, WcsConfig, WcsFeaturePointRef,
-    WcsOrientationMode, WcsOriginMode, WorkOffsetSlot, describe_wcs_origin,
-    describe_wcs_origin_with_fixtures,
+    WcsOrientationMode, WcsOriginMode, WorkOffsetSlot, describe_wcs_origin_with_fixtures,
 };
 pub use workholding::{
     FixtureBody, FixtureGridHoleKind, FixtureGridPattern, FixtureKind, FixturePlateClamp,
-    FixturePlateGridHole, FixturePlateGridOverlay, FixturePlatePin, FixturePlatePreset,
-    FixturePlateSlotIssue, FixturePlateSlotIssueKind, FixtureZRef, GridCoord, ResolvedFixtureSolid,
-    ViseClampAxis, ViseFixedSide, enumerate_plate_grid_holes, grid_coord_to_xy_mm, hole_kind_at,
-    nearest_grid_coord_of_kind, resolve_fixture_body, resolve_fixture_body_with_plate_shift,
-    resolve_setup_fixtures, resolve_setup_fixtures_parametric, snap_xy_to_grid,
-    validate_fixture_plate_slots,
+    FixturePlateGridOverlay, FixturePlatePin, FixturePlatePreset, FixturePlateSlotIssue,
+    FixturePlateSlotIssueKind, FixtureZRef, GridCoord, ResolvedFixtureSolid, ViseClampAxis,
+    ViseFixedSide, grid_coord_to_xy_mm, hole_kind_at, nearest_grid_coord_of_kind,
+    resolve_fixture_body_with_plate_shift, resolve_setup_fixtures,
+    resolve_setup_fixtures_parametric, validate_fixture_plate_slots,
 };
 
 #[cfg(test)]

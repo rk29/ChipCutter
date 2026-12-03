@@ -688,9 +688,6 @@ fn given_setup_with_invalid_undercut_and_deburr_ops(world: &mut BddWorld) -> Res
     world.cad_revision = 1;
     world.active_setup_idx = 0;
     world.cam_3d.undercut_validation = Some(UndercutValidationState {
-        bad_deburr_op_id: "op_s5_bad_deburr".to_string(),
-        bad_dovetail_op_id: "op_s5_bad_dove".to_string(),
-        bad_tslot_op_id: "op_s5_bad_slot".to_string(),
         validation_report: None,
     });
     Ok(())

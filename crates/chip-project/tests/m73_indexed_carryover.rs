@@ -26,8 +26,8 @@ use chip_cam::{
 use chip_math::{DVec3, DisplayUnit, ParamLength};
 use chip_project::{
     JobDispatcher, ModelEntry, ProjectDocument, SetupSimRequest, ToolpathCache,
-    cache::{compute_operation_input_hash, op_needs_in_setup_rotary_carryover},
-    compute_sha256_hex, generate_project_blocking, generate_project_blocking_in_dir,
+    compute_operation_input_hash, compute_sha256_hex, generate_project_blocking,
+    generate_project_blocking_in_dir, op_needs_in_setup_rotary_carryover,
     resolve_kinematics_for_key, simulate_project_setup,
 };
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimIssueKind, SimResolution};

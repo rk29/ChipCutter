@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 use crate::stock::{ResolvedStockGeometry, StockAxis};
 
 pub use indexed::{build_indexed_virtual_setup, compute_index_angle_for_normal};
+#[cfg(test)]
+pub use surface_drop::{build_rotated_strip_mesh, drop_cutter_rotary_at};
 pub use surface_drop::{
-    build_rotated_strip_mesh, detect_rotary_axial_undercut_warning, drop_cutter_rotary_at,
-    drop_cutter_rotary_z_rel, estimate_rotary_flank_cos_phi,
+    detect_rotary_axial_undercut_warning, drop_cutter_rotary_z_rel, estimate_rotary_flank_cos_phi,
     mesh_has_steep_circumferential_overhang,
 };
 pub use window::{
@@ -427,14 +428,6 @@ impl ResolvedRotaryConfig {
     #[inline]
     pub fn cylindrical_to_wcs(&self, u_axial: f64, theta_rad: f64, radius_mm: f64) -> DVec3 {
         cylindrical_to_wcs(u_axial, theta_rad, radius_mm, self)
-    }
-
-    /// Axial midpoint of the stock along the rotary axis in Setup WCS.
-    #[inline]
-    pub fn stock_center_wcs(&self) -> DVec3 {
-        let u_mid = 0.5 * (self.stock_u_min + self.stock_u_max);
-        let u_vec = self.axis.axis_unit();
-        self.center_wcs + u_vec * (u_mid - self.center_wcs.dot(u_vec))
     }
 }
 

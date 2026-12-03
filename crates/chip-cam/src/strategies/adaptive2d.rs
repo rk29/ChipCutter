@@ -10,7 +10,7 @@ use chip_tools::compute_adaptive_thinning_feed;
 
 use crate::{
     cl_data::MotionRole,
-    params::{AdaptiveClearingParams, AdaptiveCutDirection, EntryStrategy, Pocket2DParams},
+    params::{AdaptiveClearingParams, AdaptiveCutDirection, EntryStrategy},
     rest2d::{RegionSet2D, clip_polyline_outside_region_set, swept_segment_capsule_2d},
     strategies::StrategyExecContext,
     toolpath::{ToolpathBuilder, XyArcMove},
@@ -24,7 +24,6 @@ pub struct AdaptiveSliceSpec<'a> {
     pub raw_floor_outer_ccw: &'a ArcPolyline2D,
     pub has_open_air: bool,
     pub cleared_air_centers: &'a RegionSet2D,
-    pub pocket_params: &'a Pocket2DParams,
     pub adaptive_params: &'a AdaptiveClearingParams,
     pub prev_level_z: f64,
     pub z_cut: f64,

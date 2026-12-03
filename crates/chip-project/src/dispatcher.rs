@@ -58,10 +58,6 @@ pub fn format_exec_duration(elapsed: Duration) -> String {
 /// Event emitted from background `rayon` workers to the UI / coordinator thread (`01-architecture.md`).
 #[derive(Debug, Clone)]
 pub enum DispatcherEvent {
-    Started {
-        op_id: String,
-        input_hash: OperationInputHash,
-    },
     Completed {
         op_id: String,
         input_hash: OperationInputHash,
@@ -781,13 +777,6 @@ impl JobDispatcher {
             rayon::spawn(move || {
                 let op_id = task.op.id.clone();
                 let started = Instant::now();
-                let _ = tx.send((
-                    epoch,
-                    DispatcherEvent::Started {
-                        op_id: op_id.clone(),
-                        input_hash: task.input_hash,
-                    },
-                ));
 
                 if task.cancel_token.load(Ordering::Relaxed) {
                     let _ = tx.send((
@@ -862,7 +851,6 @@ impl JobDispatcher {
                 continue;
             }
             match ev {
-                DispatcherEvent::Started { .. } => {}
                 DispatcherEvent::Completed {
                     op_id,
                     input_hash,

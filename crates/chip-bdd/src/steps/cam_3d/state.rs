@@ -58,9 +58,6 @@ pub struct UndercutOpenAirState {
 /// State for Scenario 5: invalid undercut / underside deburr validation errors.
 #[derive(Debug, Clone)]
 pub struct UndercutValidationState {
-    pub bad_deburr_op_id: String,
-    pub bad_dovetail_op_id: String,
-    pub bad_tslot_op_id: String,
     pub validation_report: Option<ProjectValidationReport>,
 }
 
@@ -86,17 +83,12 @@ pub struct RotaryIndexedCarryoverState {
 /// State for Scenario 8: inverted rotary angular span & wrapped chuck intrusion validation.
 #[derive(Debug, Clone)]
 pub struct RotaryValidationState {
-    pub inverted_op_id: String,
-    pub wrap_chuck_op_id: String,
     pub validation_report: Option<ProjectValidationReport>,
 }
 
 /// State for Scenario 9: operation suppression & upstream roughing rest invalidation.
 #[derive(Debug, Clone)]
 pub struct OperationLifecycleState {
-    pub rough_op_id: String,
-    pub rest_op_id: String,
-    pub suppressed_op_id: String,
     pub suppressed_op_name: String,
     pub suppressed_tool_number: u32,
     pub regen_batch: Option<BatchGenerationReport>,
@@ -108,7 +100,6 @@ pub struct FeedOptComparisonState {
     pub nominal_cut_feed_mm_min: f64,
     pub min_feed_fraction: f64,
     pub tool_radius_mm: f64,
-    pub concave_arc_radius_mm: f64,
     pub baseline_pocket: Option<Arc<GeneratedToolpath>>,
     pub optimized_pocket: Option<Arc<GeneratedToolpath>>,
     pub baseline_drill: Option<Arc<GeneratedToolpath>>,

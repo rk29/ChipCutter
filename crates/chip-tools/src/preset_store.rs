@@ -101,7 +101,7 @@ pub fn validate_slug_id(id: &str, allow_uppercase: bool) -> bool {
 }
 
 /// Converts an arbitrary user string into a safe slug ID honoring `spec`'s separator and dot policy.
-pub fn sanitize_slug_id(raw: &str, spec: &PresetStoreSpec) -> String {
+fn sanitize_slug_id(raw: &str, spec: &PresetStoreSpec) -> String {
     let sep = spec.slug_separator;
     let mut out = String::with_capacity(raw.len());
     let mut prev_sep = false;

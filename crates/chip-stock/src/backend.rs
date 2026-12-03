@@ -16,7 +16,7 @@ use crate::{
     tridexel::{TriDexelStock, tessellate_tridexel_stock_mesh_with_options},
     types::{
         ActiveSimBackendInfo, BatchSweepOutput, RotaryStockSpec, SimMeshOptions, SimStockMesh,
-        StockPlaybackCursor, SweepChord, SweepToolSpec,
+        SweepChord, SweepToolSpec,
     },
     visual::SimStockColorMode,
 };
@@ -373,94 +373,6 @@ impl SimulatedStock {
             }
             Self::Cylindrical(cyl) => compute_cylindrical_quick_error_summary(cyl),
         }
-    }
-
-    /// Unified incremental playback & checkpoint-restore cursor state machine across
-    /// `Heightfield`, `TriDexel`, and `Cylindrical` stocks.
-    ///
-    /// `emit_chords(seg_idx, u_start, u_end, out)` appends the sweep chords covering
-    /// `[u_start, u_end]` of motion span `seg_idx`.
-    ///
-    /// Returns `true` if `self` mutated (indicating any cached display mesh should be re-tessellated).
-    #[allow(clippy::too_many_arguments)]
-    pub fn sync_to_cursor<F>(
-        &mut self,
-        cursor: &mut Option<StockPlaybackCursor>,
-        target: StockPlaybackCursor,
-        total_spans: usize,
-        final_stock: &Self,
-        checkpoints: &[StockCheckpointSnapshot],
-        tools: &[SweepToolSpec],
-        mut emit_chords: F,
-    ) -> bool
-    where
-        F: FnMut(usize, f64, f64, &mut Vec<SweepChord>),
-    {
-        if let Some(cur) = *cursor
-            && cur.seg_idx == target.seg_idx
-            && (target.seg_u - cur.seg_u).abs() <= 1e-6
-        {
-            return false;
-        }
-
-        if target.seg_idx >= total_spans {
-            self.copy_state_from(final_stock);
-            *cursor = Some(StockPlaybackCursor {
-                seg_idx: total_spans,
-                seg_u: 0.0,
-            });
-            return true;
-        }
-
-        let cp = checkpoints
-            .iter()
-            .rfind(|c| c.completed_segments() <= target.seg_idx);
-
-        let (mut cur_seg, cur_u, mut changed) = if let Some(cur) = *cursor
-            && (target.seg_idx > cur.seg_idx
-                || (target.seg_idx == cur.seg_idx && target.seg_u >= cur.seg_u))
-        {
-            if let Some(cp) = cp
-                && cp.completed_segments() > cur.seg_idx
-            {
-                self.reset_from_checkpoint(cp);
-                (cp.completed_segments(), 0.0, true)
-            } else {
-                (cur.seg_idx, cur.seg_u, false)
-            }
-        } else if let Some(cp) = cp {
-            self.reset_from_checkpoint(cp);
-            (cp.completed_segments(), 0.0, true)
-        } else {
-            self.copy_state_from(final_stock);
-            (0, 0.0, true)
-        };
-
-        let mut delta_chords: Vec<SweepChord> = Vec::new();
-        if cur_seg == target.seg_idx {
-            if target.seg_u > cur_u + 1e-6 {
-                emit_chords(cur_seg, cur_u, target.seg_u, &mut delta_chords);
-            }
-        } else {
-            if cur_u > 1e-6 {
-                emit_chords(cur_seg, cur_u, 1.0, &mut delta_chords);
-                cur_seg += 1;
-            }
-            for seg_idx in cur_seg..target.seg_idx {
-                emit_chords(seg_idx, 0.0, 1.0, &mut delta_chords);
-            }
-            if target.seg_u > 1e-6 {
-                emit_chords(target.seg_idx, 0.0, target.seg_u, &mut delta_chords);
-            }
-        }
-
-        if !delta_chords.is_empty() {
-            let out = self.sweep_chords(&delta_chords, tools, None, false);
-            changed |= out.mutated;
-        }
-
-        *cursor = Some(target);
-        changed
     }
 }
 

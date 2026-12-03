@@ -81,13 +81,6 @@ pub struct ResolvedAvoidAxialBands {
     pub warnings: Vec<String>,
 }
 
-impl ResolvedAvoidAxialBands {
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.effective_bands.is_empty() && self.nominal_bands.is_empty()
-    }
-}
-
 /// Input bundle for [`resolve_avoid_axial_bands`].
 pub struct AvoidAxialBandsInput<'a> {
     pub doc: &'a CadDocument,

@@ -7,13 +7,9 @@ use chip_math::{Aabb3, DVec2, DVec3, DisplayUnit};
 use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId};
 
 use chip_stock::{
-    backend::{CpuExactBackend, SimStockBackend, SimulatedStock, StockCheckpointSnapshot},
-    cylindrical::CylindricalStock,
-    heightfield::HeightfieldStock,
-    types::{
-        Axis3, RadialCutterProfile, RotaryStockSpec, SimResolution, StockShapeSpec,
-        StockVerifyTolerances, SweepChord, SweepMotion, SweepToolSpec,
-    },
+    Axis3, CpuExactBackend, CylindricalStock, HeightfieldStock, RadialCutterProfile,
+    RotaryStockSpec, SimResolution, SimStockBackend, SimulatedStock, StockCheckpointSnapshot,
+    StockShapeSpec, StockVerifyTolerances, SweepChord, SweepMotion, SweepToolSpec,
 };
 
 use chip_stock::gpu::*;

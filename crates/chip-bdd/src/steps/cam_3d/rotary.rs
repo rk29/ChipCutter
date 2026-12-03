@@ -620,8 +620,6 @@ fn given_rotary_setup_with_inverted_span_and_chuck_wrap(
     world.cad_revision = 1;
     world.active_setup_idx = 0;
     world.cam_3d.rotary_validation = Some(RotaryValidationState {
-        inverted_op_id: "op_s8_inverted".to_string(),
-        wrap_chuck_op_id: "op_s8_wrap_chuck".to_string(),
         validation_report: None,
     });
     Ok(())

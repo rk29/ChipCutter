@@ -36,7 +36,7 @@ use crate::{
     },
 };
 
-pub use crate::result::{SetupSimulationResult, SimTimingBreakdown, SimulatedStockPlaybackExt};
+pub use crate::result::{SetupSimulationResult, SimTimingBreakdown};
 
 /// Borrowed input bundle passed to [`run_setup_simulation`] and [`run_setup_simulation_with_backend`].
 #[derive(Clone, Copy)]
@@ -112,49 +112,6 @@ impl<'a> SetupSimulationInput<'a> {
     #[inline]
     pub const fn with_resolution(mut self, resolution: SimResolution) -> Self {
         self.resolution = resolution;
-        self
-    }
-
-    #[inline]
-    pub const fn with_kinematics(mut self, kinematics: MachineKinematicsConfig) -> Self {
-        self.kinematics = kinematics;
-        self
-    }
-
-    #[inline]
-    pub const fn with_verify_config(mut self, verify_config: SimVerificationConfig) -> Self {
-        self.verify_config = verify_config;
-        self
-    }
-
-    #[inline]
-    pub const fn with_target_bodies(mut self, target_bodies: &'a [BodyId]) -> Self {
-        self.target_bodies = target_bodies;
-        self
-    }
-
-    #[inline]
-    pub const fn with_fixtures(mut self, fixtures: &'a [ResolvedFixtureSolid]) -> Self {
-        self.fixtures = fixtures;
-        self
-    }
-
-    #[inline]
-    pub const fn with_progress(mut self, progress: Option<SimProgressScope<'a>>) -> Self {
-        self.progress = progress;
-        self
-    }
-
-    #[inline]
-    pub const fn with_cancel(mut self, cancel: Option<&'a AtomicBool>) -> Self {
-        self.cancel = cancel;
-        self
-    }
-
-    #[cfg(feature = "gpu-compute")]
-    #[inline]
-    pub const fn with_gpu_ctx(mut self, gpu_ctx: Option<&'a Arc<GpuSimContext>>) -> Self {
-        self.gpu_ctx = gpu_ctx;
         self
     }
 }

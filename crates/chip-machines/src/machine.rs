@@ -5,7 +5,7 @@ use chip_tools::{
     preset_store::{
         PresetStoreError, PresetStoreSpec, allocate_unique_custom_id, delete_user_preset_in,
         discover_presets_in, export_preset_to_path, import_preset_from_path_in, resolve_preset_in,
-        sanitize_slug_id, save_user_preset_in, validate_slug_id,
+        save_user_preset_in, validate_slug_id,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -448,11 +448,6 @@ pub fn validate_machine_id(id: &str) -> Result<(), MachineStorageError> {
         return Err(MachineStorageError::InvalidMachineId { id: id.to_string() });
     }
     Ok(())
-}
-
-/// Converts an arbitrary user string into a safe machine ID slug.
-pub fn sanitize_machine_id(raw: &str) -> String {
-    sanitize_slug_id(raw, &MACHINE_PRESET_STORE_SPEC)
 }
 
 /// Returns all compiled-in read-only [`MachineDefinition`] presets

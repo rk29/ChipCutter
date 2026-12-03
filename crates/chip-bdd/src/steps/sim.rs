@@ -255,6 +255,7 @@ fn then_uncut_bridge_remains_at_all_tabs(world: &mut BddWorld) -> Result<(), Ste
 
 /// Verifies `sim.error_report.max_gouge_mm <= configured_gouge_tolerance_mm`.
 /// Exposed publicly for negative unit testing.
+#[cfg(test)]
 pub fn verify_max_gouge_within_tolerance(
     sim: &SetupSimulationResult,
     configured_gouge_tolerance_mm: f64,

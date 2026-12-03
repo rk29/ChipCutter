@@ -11,9 +11,9 @@
 
 #![deny(unsafe_code)]
 
-pub mod bvh;
-pub mod mesh;
-pub mod segment;
+pub(crate) mod bvh;
+pub(crate) mod mesh;
+pub(crate) mod segment;
 
 pub use bvh::{
     ClosestPointHit, FlatBvh, FlatBvhNode, GpuTriangle, RayHit, clip_triangle_to_z_slab,
@@ -21,4 +21,4 @@ pub use bvh::{
     ray_triangle_intersect,
 };
 pub use mesh::{Tri3D, TriMesh3D};
-pub use segment::{BvhSegment, SegmentBvh, SegmentClosestHit, SegmentPickHit};
+pub use segment::{BvhSegment, SegmentBvh, SegmentPickHit};

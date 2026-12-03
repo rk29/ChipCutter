@@ -1,6 +1,6 @@
 //! Built-in demo/tutorial project builders and unified [`SampleCatalog`] (`chip-demos`).
 
-pub mod catalog;
+pub(crate) mod catalog;
 mod feature_samples;
 mod fixture_plate_flip;
 mod milling_2d;
@@ -13,7 +13,6 @@ mod undercut_deburr;
 
 pub use catalog::{
     SAMPLE_CATALOG, SampleAssetKind, SampleBuildContext, SampleCatalog, SampleFocusHint, SampleId,
-    SampleSpec,
 };
 pub use feature_samples::*;
 pub use fixture_plate_flip::*;

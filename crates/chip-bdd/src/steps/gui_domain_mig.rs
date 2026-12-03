@@ -14,7 +14,6 @@ use chip_cam::{
     SharedAvoidRegion, StockConfig, WcsAxisRef, WcsOrientationMode, WcsOriginMode, WorkOffsetSlot,
     resolve_sketch_world_frame,
 };
-use chip_cl::GeneratedToolpath;
 use chip_gui::{
     app::ChipCutterApp,
     panels::{
@@ -111,8 +110,6 @@ pub struct GuiDomainMigState {
     pub thread_tool: Option<Tool>,
     pub thread_pitch_mm: f64,
     pub thread_revs: usize,
-    pub thread_tp_int: Option<GeneratedToolpath>,
-    pub thread_tp_ext: Option<GeneratedToolpath>,
     pub thread_posted_split: Vec<(String, PostProfile, Vec<PostOutputFile>)>,
     pub thread_posted_native: Option<(String, PostProfile, Vec<PostOutputFile>)>,
 }

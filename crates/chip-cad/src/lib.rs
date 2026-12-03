@@ -6,17 +6,17 @@
 //! open-chain pathfinding, assistive hole/coplanar queries, per-entity tessellations, and
 //! spatial ray-picking.
 
-pub mod kernel;
-pub mod loader;
-pub mod measurement;
-pub mod mesh;
-pub mod model;
-pub mod monstertruck_kernel;
-pub mod picking;
-pub mod rematch;
+pub(crate) mod kernel;
+pub(crate) mod loader;
+pub(crate) mod measurement;
+pub(crate) mod mesh;
+pub(crate) mod model;
+pub(crate) mod monstertruck_kernel;
+pub(crate) mod picking;
+pub(crate) mod rematch;
 mod step_periodic;
 pub mod topology;
-pub mod transform;
+pub(crate) mod transform;
 
 pub use kernel::{CadError, CadKernel};
 pub use loader::{
@@ -25,8 +25,8 @@ pub use loader::{
 };
 pub use measurement::{
     MeasureSnapTarget, MeasurementResult, measure_pair, measure_single,
-    snap_brep_edge_to_measure_target, snap_brep_face_to_measure_target,
-    snap_brep_pick_to_measure_target, snap_mesh_hit_to_measure_target,
+    snap_brep_face_to_measure_target, snap_brep_pick_to_measure_target,
+    snap_mesh_hit_to_measure_target,
 };
 pub use mesh::{
     MeshDiagnostics, MeshFormat, MeshImportOptions, MeshTriangle, MeshUnitKind, TriangleMeshBody,
@@ -34,17 +34,15 @@ pub use mesh::{
     load_mesh_cad_document,
 };
 pub use model::{
-    BRepEdge, BRepFace, BRepLoop, BodyId, CadDocument, CurveKind, EdgeId, EdgePolyline,
-    EntitySignatureKind, FaceId, FaceTriangle, GeometricSignature, LoopId, MESH_FACE_SENTINEL,
-    OrientedEdgeUse, RenderMesh, RenderVertex, SelectionBinding, SolidBody, StepLoadDiagnostics,
-    StepUnitKind, SurfaceKind,
+    BRepEdge, BRepFace, BodyId, CadDocument, CurveKind, EdgeId, EntitySignatureKind, FaceId,
+    GeometricSignature, LoopId, MESH_FACE_SENTINEL, OrientedEdgeUse, SelectionBinding, SolidBody,
+    StepLoadDiagnostics, StepUnitKind, SurfaceKind,
 };
 pub use monstertruck_kernel::MonstertruckKernel;
-pub use picking::{CadPicker, PickFilter, PickHit, PickTarget};
+pub use picking::{CadPicker, PickFilter, PickTarget};
 pub use rematch::{RematchOutcome, rematch_edge, rematch_face, rematch_loop};
 pub use topology::{
-    CylindricalHoleSpan, EdgeEndpointInfo, LogicalCylindricalHole, TopologyGraph, VertexId,
-    analyze_cylindrical_hole, expand_coaxial_hole_faces, find_coplanar_faces,
+    TopologyGraph, analyze_cylindrical_hole, expand_coaxial_hole_faces, find_coplanar_faces,
     find_same_diameter_holes, group_coaxial_holes,
 };
 pub use transform::{

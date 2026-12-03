@@ -4,7 +4,7 @@ use chip_math::MM_PER_INCH;
 use chip_tools::preset_store::{
     PresetOrigin, PresetStoreError, PresetStoreSpec, allocate_unique_custom_id,
     delete_user_preset_in, discover_presets_in, export_preset_to_path, import_preset_from_path_in,
-    resolve_preset_in, sanitize_slug_id, save_user_preset_in, validate_slug_id,
+    resolve_preset_in, save_user_preset_in, validate_slug_id,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -498,11 +498,6 @@ pub fn load_available_post_profiles_in(
 pub fn load_available_post_profiles(extra_search_dir: Option<&Path>) -> Vec<PostProfile> {
     let udir = user_post_profiles_dir();
     load_available_post_profiles_in(udir.as_deref(), extra_search_dir)
-}
-
-/// Sanitizes an arbitrary string into a valid post-profile slug ID (`[a-z0-9_-]`).
-pub fn sanitize_post_id(raw: &str) -> String {
-    sanitize_slug_id(raw, &POST_PRESET_STORE_SPEC)
 }
 
 /// Picks a unique non-builtin custom post profile ID given `base_id` and `existing_ids`.

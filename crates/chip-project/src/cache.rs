@@ -1191,18 +1191,6 @@ impl ToolpathCache {
         Some((hash, tp))
     }
 
-    /// Returns the cached deterministic 64-bit carryover digest for `project.setups[src_idx]`.
-    pub fn get_setup_carryover_digest(
-        &self,
-        project: &ProjectDocument,
-        src_idx: usize,
-        cad_revision: u64,
-    ) -> u64 {
-        let snap = self.snapshot_hashes(project, cad_revision);
-        snap.carryover_digest(src_idx)
-            .unwrap_or_else(|| compute_setup_carryover_digest(project, src_idx, cad_revision))
-    }
-
     pub fn insert(
         &mut self,
         op_id: impl Into<String>,

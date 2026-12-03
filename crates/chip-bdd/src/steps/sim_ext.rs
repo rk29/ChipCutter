@@ -13,10 +13,9 @@ use chip_math::{
     ArcPolyline2D, ArcSegment2D, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit, ParamLength,
 };
 use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex, generate_project_blocking};
-use chip_sim::{
-    SetupSimulationResult, SimEngineKind, SimIssueKind, SimResolution, SimSeverity,
-    SimVerificationConfig,
-};
+#[cfg(test)]
+use chip_sim::SetupSimulationResult;
+use chip_sim::{SimEngineKind, SimIssueKind, SimResolution, SimSeverity, SimVerificationConfig};
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
 use chip_stock::{Axis3, SimMeshOptions, SimStockColorMode, StockErrorReport, TriDexelStock};
 use chip_tools::{
@@ -299,6 +298,7 @@ pub fn verify_diagnostics_have(
 
 /// Verifies `sim` contains at least one diagnostic with `expected_kind` and optional `required_severity`.
 /// Exposed publicly for negative unit tests.
+#[cfg(test)]
 pub fn verify_sim_has_diagnostic(
     sim: &SetupSimulationResult,
     expected_kind: SimIssueKind,
@@ -328,6 +328,7 @@ pub fn verify_diagnostics_lack(
 
 /// Verifies `sim` contains ZERO diagnostics of `forbidden_kind`.
 /// Exposed publicly for negative unit tests.
+#[cfg(test)]
 pub fn verify_sim_has_no_diagnostic(
     sim: &SetupSimulationResult,
     forbidden_kind: SimIssueKind,
@@ -1399,6 +1400,7 @@ fn given_setup_with_part_in_larger_stock_and_facing(world: &mut BddWorld) -> Res
 
 /// Verifies that `sim` reports valid finite volume and surface deviation metrology.
 /// Exposed publicly for negative unit tests.
+#[cfg(test)]
 pub fn verify_finite_simulation_metrology(sim: &SetupSimulationResult) -> Result<(), StepError> {
     if !sim.initial_stock_volume_mm3.is_finite()
         || !sim.remaining_stock_volume_mm3.is_finite()
