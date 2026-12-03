@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.31.0" date="2026-12-03">
+      <description>
+        <p>Feature release completing Phase 31 STEP B-Rep loading, tessellation, and indexing performance optimizations (M116–M119):</p>
+        <ul>
+          <li>Replaced O(V^2) vertex welding in TopologyGraph::build with a deterministic 3D spatial hash grid, eliminated O(H*E)/O(H*F) scans in cylindrical hole grouping, added O(1) analytic curve/surface classification fast paths, and eliminated per-face PolygonMesh clones.</li>
+          <li>Added a fast 3D planar-cap pre-filter for periodic surfaces, edge-scoped sub-shells, cross-shell Rayon parallelism with face-budgeted batching and early STEP Table release, and parallel FlatBvh / CadPicker / GUI post-load indexing.</li>
+          <li>Added a pure-Rust O(N log N) Morton-indexed earcut planar face tessellator for perforated plates and large assemblies, plus BoundedDivisionSurface and out-of-domain UV/trim sanitization preventing pathological B-spline subdivision blowups and CDT stalls.</li>
+          <li>Added complexity-scaled viewport tessellation tolerance for massive assemblies (&gt; 2,500 faces, preserving exact 0.02 mm for normal CAM parts and exact f64 B-Rep analytic geometry) and routed structured STEP load diagnostics into ChipCutter's in-app Diagnostics &amp; Log panel while quieting noisy upstream console warnings.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.30.0" date="2026-12-02">
       <description>
         <p>Feature release completing Phase 30 GUI component architecture unification, profile manager search filtering, and pre-Phase-30 codebase modularization:</p>
