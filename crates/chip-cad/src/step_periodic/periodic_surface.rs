@@ -4,10 +4,15 @@ use monstertruck_io::step::load::step_geometry::{
     BoundedCurve, Curve3D, InnerSpace, MetricSpace, ParameterBoundary2D, ParameterDivision1D,
     ParameterDivision2D, ParameterRange, ParametricCurve, ParametricSurface, ParametricSurface3D,
     Point2, Point3, SearchNearestParameter, SearchParameter, SearchParameterHint2D, Surface,
-    SurfaceParameter, Vector3, algo,
+    SurfaceParameter, Vector3,
 };
 use monstertruck_meshing::prelude::PolylineCurve;
 
+use super::bounded_surface::{
+    BoundedDivisionSurface, MAX_AXIS_DIVS, MAX_TOTAL_GRID_POINTS, SMALL_PART_PERIODIC_CELL_BUDGET,
+    SMALL_PART_PERIODIC_MAX_AXIS_DIVS, SMALL_PART_PERIODIC_MAX_GRID_POINTS,
+    bounded_surface_division_with_limits, is_high_knot_spline, sanitize_periodic_division_range,
+};
 use super::unwrap_chart::PeriodicAxisHint;
 use super::{polyline_parameter_division, unwrap_near_periodic, wrap_periodic_axis};
 
@@ -21,6 +26,7 @@ pub(super) struct PeriodicStepSurface {
     v_range: (f64, f64),
     u_period: Option<f64>,
     v_period: Option<f64>,
+    prefer_fast_adaptive_division: bool,
 }
 
 impl PeriodicStepSurface {
@@ -63,7 +69,14 @@ impl PeriodicStepSurface {
             v_range: (v0, v1),
             u_period: u_closed.then_some(u1 - u0),
             v_period: v_closed.then_some(v1 - v0),
+            prefer_fast_adaptive_division: false,
         })
+    }
+
+    #[inline]
+    pub(super) fn with_fast_adaptive_division(mut self, enabled: bool) -> Self {
+        self.prefer_fast_adaptive_division = enabled;
+        self
     }
 
     #[inline]
@@ -464,7 +477,36 @@ impl ParameterDivision2D for PeriodicStepSurface {
         range: ((f64, f64), (f64, f64)),
         tol: f64,
     ) -> (Vec<f64>, Vec<f64>) {
-        algo::surface::parameter_division(self, range, tol)
+        let (clamped_range, was_clamped) = sanitize_periodic_division_range(
+            range,
+            self.u_range,
+            self.v_range,
+            self.u_period,
+            self.v_period,
+        );
+        let force_direct =
+            self.prefer_fast_adaptive_division || was_clamped || is_high_knot_spline(&self.inner);
+        if force_direct {
+            bounded_surface_division_with_limits(
+                self,
+                clamped_range,
+                tol,
+                true,
+                SMALL_PART_PERIODIC_CELL_BUDGET,
+                MAX_AXIS_DIVS,
+                MAX_TOTAL_GRID_POINTS,
+            )
+        } else {
+            bounded_surface_division_with_limits(
+                self,
+                clamped_range,
+                tol,
+                false,
+                SMALL_PART_PERIODIC_CELL_BUDGET,
+                SMALL_PART_PERIODIC_MAX_AXIS_DIVS,
+                SMALL_PART_PERIODIC_MAX_GRID_POINTS,
+            )
+        }
     }
 }
 
@@ -587,6 +629,19 @@ impl ParameterBoundary2D<PeriodicStepSurface> for PeriodicStepCurve {
     fn parameter_boundary_2d(
         &self,
         _surface: &PeriodicStepSurface,
+        _tolerance: f64,
+    ) -> Option<Vec<Point2>> {
+        // Defer to `PolyBoundaryPiece::try_new`, which projects the entire
+        // concatenated 3D wire sequentially with continuous periodic hints.
+        None
+    }
+}
+
+impl ParameterBoundary2D<BoundedDivisionSurface> for PeriodicStepCurve {
+    #[inline]
+    fn parameter_boundary_2d(
+        &self,
+        _surface: &BoundedDivisionSurface,
         _tolerance: f64,
     ) -> Option<Vec<Point2>> {
         // Defer to `PolyBoundaryPiece::try_new`, which projects the entire

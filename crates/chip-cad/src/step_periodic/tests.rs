@@ -1074,3 +1074,260 @@ fn perforated_12_hole_planar_step_faces_route_through_earcut_with_exact_area_and
         );
     }
 }
+
+#[test]
+fn downsample_divisions_to_budget_preserves_endpoints_monotonicity_and_caps_counts() {
+    use super::bounded_surface::{
+        MAX_AXIS_DIVS, MAX_TOTAL_GRID_POINTS, downsample_divisions_to_budget,
+    };
+
+    // 1. Pathological 4097 x 16385 grid is bounded to <= 65 per axis and <= 2500 total points.
+    let mut udiv: Vec<f64> = (0..4097)
+        .map(|i| -2.0 + 5.0 * (i as f64 / 4096.0))
+        .collect();
+    let mut vdiv: Vec<f64> = (0..16385)
+        .map(|i| 10.0 + 20.0 * (i as f64 / 16384.0))
+        .collect();
+    let u_first = udiv[0];
+    let u_last = *udiv.last().unwrap();
+    let v_first = vdiv[0];
+    let v_last = *vdiv.last().unwrap();
+
+    downsample_divisions_to_budget(&mut udiv, &mut vdiv, MAX_AXIS_DIVS, MAX_TOTAL_GRID_POINTS);
+    assert!(udiv.len() <= MAX_AXIS_DIVS);
+    assert!(vdiv.len() <= MAX_AXIS_DIVS);
+    assert!(udiv.len() * vdiv.len() <= MAX_TOTAL_GRID_POINTS);
+    assert_eq!(udiv[0], u_first);
+    assert_eq!(*udiv.last().unwrap(), u_last);
+    assert_eq!(vdiv[0], v_first);
+    assert_eq!(*vdiv.last().unwrap(), v_last);
+    assert!(udiv.windows(2).all(|w| w[1] > w[0]));
+    assert!(vdiv.windows(2).all(|w| w[1] > w[0]));
+
+    // 2. Asymmetric 3 x 1000 grid preserves all 3 U divisions and caps V cleanly.
+    let mut asym_u = vec![0.0, 0.5, 1.0];
+    let mut asym_v: Vec<f64> = (0..1000).map(|i| i as f64 / 999.0).collect();
+    downsample_divisions_to_budget(
+        &mut asym_u,
+        &mut asym_v,
+        MAX_AXIS_DIVS,
+        MAX_TOTAL_GRID_POINTS,
+    );
+    assert_eq!(asym_u, vec![0.0, 0.5, 1.0]);
+    assert_eq!(asym_v.len(), MAX_AXIS_DIVS);
+    assert_eq!(asym_v[0], 0.0);
+    assert_eq!(*asym_v.last().unwrap(), 1.0);
+    assert!(asym_v.windows(2).all(|w| w[1] > w[0]));
+
+    // 3. Normal 33 x 33 grid (1089 <= 2500) is left completely untouched.
+    let orig_u: Vec<f64> = (0..33).map(|i| i as f64 / 32.0).collect();
+    let orig_v: Vec<f64> = (0..33).map(|i| i as f64 / 32.0).collect();
+    let mut kept_u = orig_u.clone();
+    let mut kept_v = orig_v.clone();
+    downsample_divisions_to_budget(
+        &mut kept_u,
+        &mut kept_v,
+        MAX_AXIS_DIVS,
+        MAX_TOTAL_GRID_POINTS,
+    );
+    assert_eq!(kept_u, orig_u);
+    assert_eq!(kept_v, orig_v);
+}
+
+#[test]
+fn bounded_division_surface_clamps_astronomical_uv_ranges_and_finishes_fast() {
+    use std::time::Instant;
+
+    use monstertruck_io::step::load::step_geometry::{
+        ElementarySurface, ParameterDivision2D, ParametricSurface, Plane,
+    };
+
+    use super::bounded_surface::{BoundedDivisionSurface, MAX_AXIS_DIVS, MAX_TOTAL_GRID_POINTS};
+
+    // Build a curved B-spline surface over [0, 1] x [0, 1] with a high knot count (> 64)
+    // to exercise both astronomical range clamping and direct bounded adaptive division.
+    let n_u = 4usize;
+    let n_v = 80usize;
+    let deg_u = 3usize;
+    let deg_v = 3usize;
+    let knot_u = KnotVector::uniform_knot(deg_u, n_u - deg_u);
+    let knot_v = KnotVector::uniform_knot(deg_v, n_v - deg_v);
+    let ctrl: Vec<Vec<Point3>> = (0..n_u)
+        .map(|iu| {
+            let u = iu as f64 / (n_u - 1) as f64;
+            (0..n_v)
+                .map(|iv| {
+                    let v = iv as f64 / (n_v - 1) as f64;
+                    let z = 8.0 * (2.0 * PI * v).sin() + 3.0 * (PI * u).sin();
+                    Point3::new(100.0 * u, 200.0 * v, z)
+                })
+                .collect()
+        })
+        .collect();
+
+    let bsp = BsplineSurface::new((knot_u, knot_v), ctrl);
+    let surface = Surface::BsplineSurface(bsp.clone());
+    let bounded = BoundedDivisionSurface::new(surface);
+    assert_eq!(bounded.finite_domain(), Some(((0.0, 1.0), (0.0, 1.0))));
+
+    // Pathological astronomical ranges from shell_255583 (u_min=-1590.14) & shell_292125 (v_min=-3.967e16).
+    let t0 = Instant::now();
+    let (udiv, vdiv) = bounded.parameter_division(((-1590.14, 1.0), (-3.967e16, 1.0)), 0.02);
+    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+    assert!(
+        elapsed_ms < 50.0,
+        "bounded division on astronomical range took {elapsed_ms:.2} ms (expected fast)"
+    );
+    assert!(udiv.len() >= 2 && udiv.len() <= MAX_AXIS_DIVS);
+    assert!(vdiv.len() >= 2 && vdiv.len() <= MAX_AXIS_DIVS);
+    assert!(udiv.len() * vdiv.len() <= MAX_TOTAL_GRID_POINTS);
+    assert!((udiv[0] - 0.0).abs() <= 1e-12);
+    assert!((*udiv.last().unwrap() - 1.0).abs() <= 1e-12);
+    assert!((vdiv[0] - 0.0).abs() <= 1e-12);
+    assert!((*vdiv.last().unwrap() - 1.0).abs() <= 1e-12);
+    assert!(udiv.windows(2).all(|w| w[1] > w[0]));
+    assert!(vdiv.windows(2).all(|w| w[1] > w[0]));
+
+    // NaN / Inf ranges also clamp safely to the finite domain.
+    let (nan_u, nan_v) = bounded.parameter_division(((f64::NAN, 1.0), (0.0, f64::INFINITY)), 0.02);
+    assert!(
+        nan_u
+            .iter()
+            .all(|x| x.is_finite() && (0.0..=1.0).contains(x))
+    );
+    assert!(
+        nan_v
+            .iter()
+            .all(|x| x.is_finite() && (0.0..=1.0).contains(x))
+    );
+
+    // In-domain evaluation matches inner B-spline bit-for-bit; astronomically diverged
+    // evaluation returns NaN so `verified_footpoint` can never accept v = -3.967e16.
+    assert_eq!(bounded.evaluate(0.5, 0.5), bsp.evaluate(0.5, 0.5));
+    let diverged_pt = bounded.evaluate(0.5, -3.967e16);
+    assert!(!diverged_pt.x.is_finite());
+
+    // Infinite STEP Plane must NOT inherit a fake [0, 1] finite_domain clamp!
+    let plane = Plane::new(
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(1.0, 0.0, 0.0),
+        Point3::new(0.0, 1.0, 0.0),
+    );
+    let bounded_plane =
+        BoundedDivisionSurface::new(Surface::ElementarySurface(ElementarySurface::Plane(plane)));
+    assert_eq!(bounded_plane.finite_domain(), None);
+    let far_plane_pt = bounded_plane.evaluate(500.0, -300.0);
+    assert!((far_plane_pt.x - 500.0).abs() < 1e-9);
+    assert!((far_plane_pt.y + 300.0).abs() < 1e-9);
+}
+
+#[test]
+fn sanitized_trim_curve_rejects_out_of_domain_nan_and_astronomical_uvs() {
+    use monstertruck_io::step::load::step_geometry::Point2;
+    use monstertruck_meshing::prelude::ExactTrimBoundary2D;
+
+    use super::bounded_surface::SanitizedTrimCurve;
+
+    #[derive(Clone)]
+    struct MockTrim {
+        boundary: Vec<Point2>,
+        projected: Option<(f64, Point2)>,
+    }
+
+    impl ExactTrimBoundary2D for MockTrim {
+        fn exact_trim_boundary_2d(&self, _tolerance: f64) -> Vec<Point2> {
+            self.boundary.clone()
+        }
+
+        fn project_boundary_point(
+            &self,
+            _point: Point3,
+            _hint: Option<f64>,
+        ) -> Option<(f64, Point2)> {
+            self.projected
+        }
+    }
+
+    let unit_domain = Some(((0.0, 1.0), (0.0, 1.0)));
+    let origin = Point3::new(0.0, 0.0, 0.0);
+
+    // 1. Valid in-domain trim passes through untouched.
+    let valid_pts = vec![
+        Point2::new(0.0, 0.0),
+        Point2::new(0.5, 0.5),
+        Point2::new(1.0, 1.0),
+    ];
+    let valid_trim = SanitizedTrimCurve::new(
+        MockTrim {
+            boundary: valid_pts.clone(),
+            projected: Some((0.5, Point2::new(0.5, 0.5))),
+        },
+        unit_domain,
+    );
+    assert_eq!(valid_trim.exact_trim_boundary_2d(0.02), valid_pts);
+    assert_eq!(
+        valid_trim.project_boundary_point(origin, None),
+        Some((0.5, Point2::new(0.5, 0.5)))
+    );
+
+    // 2. Out-of-domain u = -1590.14 on [0, 1] is rejected cleanly.
+    let ood_trim = SanitizedTrimCurve::new(
+        MockTrim {
+            boundary: vec![Point2::new(0.1, 0.2), Point2::new(-1590.14, 0.5)],
+            projected: Some((0.2, Point2::new(-1590.14, 0.5))),
+        },
+        unit_domain,
+    );
+    assert!(ood_trim.exact_trim_boundary_2d(0.02).is_empty());
+    assert_eq!(ood_trim.project_boundary_point(origin, None), None);
+
+    // 3. Astronomical v = -3.967e16 is rejected cleanly.
+    let astro_trim = SanitizedTrimCurve::new(
+        MockTrim {
+            boundary: vec![Point2::new(0.5, -3.967e16)],
+            projected: Some((0.3, Point2::new(0.5, -3.967e16))),
+        },
+        unit_domain,
+    );
+    assert!(astro_trim.exact_trim_boundary_2d(0.02).is_empty());
+    assert_eq!(astro_trim.project_boundary_point(origin, None), None);
+
+    // 4. NaN UV is rejected cleanly.
+    let nan_trim = SanitizedTrimCurve::new(
+        MockTrim {
+            boundary: vec![Point2::new(0.2, f64::NAN)],
+            projected: Some((0.1, Point2::new(f64::NAN, 0.2))),
+        },
+        unit_domain,
+    );
+    assert!(nan_trim.exact_trim_boundary_2d(0.02).is_empty());
+    assert_eq!(nan_trim.project_boundary_point(origin, None), None);
+
+    // 5. Unbounded plane allows normal millimeter UVs (500.0) but rejects > MAX_SAFE_UV_COORD.
+    let plane_ok = SanitizedTrimCurve::new(
+        MockTrim {
+            boundary: vec![Point2::new(500.0, -300.0)],
+            projected: Some((0.0, Point2::new(500.0, -300.0))),
+        },
+        None,
+    );
+    assert_eq!(
+        plane_ok.exact_trim_boundary_2d(0.02),
+        vec![Point2::new(500.0, -300.0)]
+    );
+    assert_eq!(
+        plane_ok.project_boundary_point(origin, None),
+        Some((0.0, Point2::new(500.0, -300.0)))
+    );
+
+    let plane_astro = SanitizedTrimCurve::new(
+        MockTrim {
+            boundary: vec![Point2::new(2e6, 0.0)],
+            projected: Some((0.0, Point2::new(2e6, 0.0))),
+        },
+        None,
+    );
+    assert!(plane_astro.exact_trim_boundary_2d(0.02).is_empty());
+    assert_eq!(plane_astro.project_boundary_point(origin, None), None);
+}

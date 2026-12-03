@@ -4,10 +4,10 @@ use monstertruck_io::step::load::step_geometry::{
     BoundedCurve, ParameterBoundary2D, ParameterDivision1D, ParameterDivision2D, ParameterRange,
     ParametricCurve, ParametricSurface, ParametricSurface3D, Point2, Point3,
     SearchNearestParameter, SearchParameter, SearchParameterHint2D, SurfaceParameter, Vector3,
-    algo,
 };
 use monstertruck_meshing::prelude::PolylineCurve;
 
+use super::bounded_surface::{bounded_surface_division_with_budget, sanitize_division_range};
 use super::{polyline_parameter_division, unwrap_near_periodic, wrap_periodic_axis};
 
 /// Non-periodic single-chart view of an underlying periodic surface over an explicit
@@ -166,7 +166,24 @@ impl<S: ParametricSurface<Point = Point3, Vector = Vector3>> ParameterDivision2D
         range: ((f64, f64), (f64, f64)),
         tol: f64,
     ) -> (Vec<f64>, Vec<f64>) {
-        algo::surface::parameter_division(self, range, tol)
+        let domain = if self.u_range.0.is_finite()
+            && self.u_range.1.is_finite()
+            && self.v_range.0.is_finite()
+            && self.v_range.1.is_finite()
+            && self.u_range.1 > self.u_range.0
+            && self.v_range.1 > self.v_range.0
+        {
+            Some((self.u_range, self.v_range))
+        } else {
+            None
+        };
+        let Some((clamped_range, was_clamped)) = sanitize_division_range(range, domain) else {
+            return (
+                vec![self.u_range.0, self.u_range.1],
+                vec![self.v_range.0, self.v_range.1],
+            );
+        };
+        bounded_surface_division_with_budget(self, clamped_range, tol, was_clamped)
     }
 }
 

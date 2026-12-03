@@ -24,6 +24,7 @@
 //!      to either fall back to the placeholder `[0, 2π] × [0, 1]` surface rectangle
 //!      (overshooting axial bounds) or drop valid sleeves due to inverted winding.
 
+mod bounded_surface;
 mod edge_trim;
 mod periodic_surface;
 mod placement;
@@ -50,6 +51,7 @@ use monstertruck_topology::compress::{
 };
 use rayon::prelude::*;
 
+use self::bounded_surface::{BoundedDivisionSurface, BoundedStepCurve, SanitizedTrimCurve};
 pub(crate) use self::edge_trim::trim_bounded_step_edges;
 use self::periodic_surface::{PeriodicStepCurve, PeriodicStepSurface};
 pub(crate) use self::placement::sanitize_step_axis2_placements;
@@ -111,7 +113,7 @@ where
                 CompressedFace {
                     boundaries: strip_trim_curves(&face.boundaries),
                     orientation: face.orientation,
-                    surface: ps,
+                    surface: ps.with_fast_adaptive_division(use_fast_planar_for_all),
                 },
             ));
         } else if face.surface.period_u().is_some() || face.surface.period_v().is_some() {
@@ -120,7 +122,8 @@ where
                 CompressedFace {
                     boundaries: strip_trim_curves(&face.boundaries),
                     orientation: face.orientation,
-                    surface: face.surface.clone(),
+                    surface: BoundedDivisionSurface::new(face.surface.clone())
+                        .with_fast_adaptive_division(use_fast_planar_for_all),
                 },
             ));
         } else {
@@ -131,16 +134,23 @@ where
 
     if planar_faces.is_empty() && native_periodic_faces.is_empty() && closed_nurbs_faces.is_empty()
     {
-        return trimmed.robust_triangulation(tol_file_units);
+        let bounded_shell = wrap_trimmed_shell_bounded(
+            &trimmed.vertices,
+            &trimmed.edges,
+            &trimmed.faces,
+            use_fast_planar_for_all,
+        );
+        return bounded_shell.robust_triangulation(tol_file_units);
     }
 
     // 1. Tessellate all curved non-periodic faces AND all shell edges once so every face
     //    (planar, periodic, or curved non-periodic) shares identical 3D boundary polylines.
-    let non_periodic_shell = CompressedTrimmedShell {
-        vertices: trimmed.vertices.clone(),
-        edges: trimmed.edges.clone(),
-        faces: non_periodic_faces,
-    };
+    let non_periodic_shell = wrap_trimmed_shell_bounded(
+        &trimmed.vertices,
+        &trimmed.edges,
+        &non_periodic_faces,
+        use_fast_planar_for_all,
+    );
     let meshed_base = non_periodic_shell.robust_triangulation(tol_file_units);
 
     let mut ordered_faces: Vec<Option<CompressedFace<Option<PolygonMesh>>>> =
@@ -188,7 +198,13 @@ where
                 .collect();
             let (fallback_shell, local_to_orig_edge) =
                 compact_trimmed_shell_for_faces(&trimmed.vertices, &trimmed.edges, fallback_faces);
-            let meshed_fallback = fallback_shell.robust_triangulation(tol_file_units);
+            let bounded_fallback = wrap_trimmed_shell_bounded(
+                &fallback_shell.vertices,
+                &fallback_shell.edges,
+                &fallback_shell.faces,
+                use_fast_planar_for_all,
+            );
+            let meshed_fallback = bounded_fallback.robust_triangulation(tol_file_units);
             for (face_idx, mut meshed_face) in planar_fallback_indices
                 .into_iter()
                 .zip(meshed_fallback.faces)
@@ -247,7 +263,13 @@ where
                     &trimmed.edges,
                     failed_faces,
                 );
-                let meshed_fallback = fallback_shell.robust_triangulation(tol_file_units);
+                let bounded_fallback = wrap_trimmed_shell_bounded(
+                    &fallback_shell.vertices,
+                    &fallback_shell.edges,
+                    &fallback_shell.faces,
+                    use_fast_planar_for_all,
+                );
+                let meshed_fallback = bounded_fallback.robust_triangulation(tol_file_units);
                 for (face_idx, mut meshed_face) in
                     failed_indices.into_iter().zip(meshed_fallback.faces)
                 {
@@ -482,6 +504,58 @@ fn restore_face_edge_indices(
                 edge_use.index = orig_e;
             }
         }
+    }
+}
+
+fn wrap_trimmed_shell_bounded<T: Clone>(
+    vertices: &[Point3],
+    edges: &[CompressedEdge<Curve3D>],
+    faces: &[CompressedTrimmedFace<Surface, T>],
+    prefer_fast_adaptive_division: bool,
+) -> CompressedTrimmedShell<Point3, BoundedStepCurve, BoundedDivisionSurface, SanitizedTrimCurve<T>>
+{
+    let wrapped_edges = edges
+        .iter()
+        .map(|edge| CompressedEdge {
+            vertices: edge.vertices,
+            curve: BoundedStepCurve(edge.curve.clone()),
+        })
+        .collect();
+
+    let wrapped_faces = faces
+        .iter()
+        .map(|face| {
+            let surface = BoundedDivisionSurface::new(face.surface.clone())
+                .with_fast_adaptive_division(prefer_fast_adaptive_division);
+            let valid_domain = surface.finite_domain();
+            let boundaries = face
+                .boundaries
+                .iter()
+                .map(|wire| {
+                    wire.iter()
+                        .map(|eu| CompressedEdgeUse {
+                            index: eu.index,
+                            orientation: eu.orientation,
+                            trim_curve: eu
+                                .trim_curve
+                                .as_ref()
+                                .map(|tc| SanitizedTrimCurve::new(tc.clone(), valid_domain)),
+                        })
+                        .collect()
+                })
+                .collect();
+            CompressedTrimmedFace {
+                boundaries,
+                orientation: face.orientation,
+                surface,
+            }
+        })
+        .collect();
+
+    CompressedTrimmedShell {
+        vertices: vertices.to_vec(),
+        edges: wrapped_edges,
+        faces: wrapped_faces,
     }
 }
 
