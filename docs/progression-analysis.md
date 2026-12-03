@@ -1,40 +1,40 @@
-# ChipCutter Project Progression Analysis (`6441f7e` → `92fcdfc` · `Phase 30 · v0.30.0`)
+# ChipCutter Project Progression Analysis (`6441f7e` → `74a6340` · `v0.31.0 + cleanup`)
 
 > **Companion interactive dashboard:** [progression.html](./progression.html)  
-> **Scope analyzed:** All **359** first-parent mainline commits (`6441f7e` → `92fcdfc`, **Phase 30 — GUI Component Architecture & Design-System Unification, `v0.30.0`**), **3,596** unique blobs (`2,891` `.rs`, `46` `.wgsl`, `68` `.feature`, `591` `.md`)  
-> **Time span:** **Nov 17, 2026 01:02 UTC → Dec 02, 2026 08:12 UTC** (**15.3 days**)  
-> **Delivery milestones:** **115 / 115** milestones (`M1`–`M115`), **40** releases (`v0.7.0`–`v0.30.0`: `24` minor, `16` patch), **26** sample projects, **27** illustrated tutorials
+> **Scope analyzed:** All **372** first-parent mainline commits (`6441f7e` → `74a6340`, **Phase 31 — High-Speed Bounded-Memory STEP Loading (`v0.31.0`) + Dead-Code & Visibility Cleanup**), **3,738** unique blobs (`3,016` `.rs`, `46` `.wgsl`, `68` `.feature`, `608` `.md`)  
+> **Time span:** **Nov 17, 2026 01:02 UTC → Dec 03, 2026 08:28 UTC** (**16.3 days**)  
+> **Delivery milestones:** **119 / 119** milestones (`M1`–`M119`), **41** releases (`v0.7.0`–`v0.31.0`: `25` minor, `16` patch), **26** sample projects, **27** illustrated tutorials
 
 ---
 
-## 1. Snapshot Summary at `Phase 30 · v0.30.0` (`92fcdfc`)
+## 1. Snapshot Summary at `v0.31.0 + cleanup` (`74a6340`)
 
-| Metric | `92fcdfc` (`Phase 30 · v0.30.0`) | `Δ` vs `f899042` (Phase 30) | `Δ` vs `v0.29.1` (`d9b91c8`) | Notes |
+| Metric | `74a6340` (`v0.31.0 + cleanup`) | `Δ` vs `v0.30.0` (`d40c791`) | `Δ` vs `v0.31.0` (`8a50826`) | Notes |
 |---|---:|---:|---:|---|
-| **Total Rust SLOC** | `299,358` | `+2,338` (`+0.8%`) | `+1,862` (`+0.6%`) | `332,873` physical `.rs` lines (`250,075` shipped 18 crates + `49,283` `chip-bdd`); **`83.7%`** of Ph 30 delta is new test SLOC (`+1,956` tests vs only **`+382` net prod SLOC**) |
-| **Shipped-Crate Rust SLOC** | `250,075` | `+2,338` (`+0.9%`) | `+1,765` (`+0.7%`) | `18` shipped crates; all Phase 30 edits landed cleanly inside `chip-gui` (`+6` widget modules; `-1,660` phys LOC across 28 inspectors) |
-| **BDD Harness (`chip-bdd`) SLOC** | `49,283` | `±0` | `+97` (`+0.2%`) | Unchanged in Ph 30; `publish = false` 3-driver Gherkin test harness |
+| **Total Rust SLOC** | `304,631` | `+5,273` (`+1.8%`) | **`-351`** (`-0.1%`) | `338,961` physical `.rs` lines (`255,433` shipped 18 crates + `49,198` `chip-bdd`); crossed **300k SLOC** in Ph 31 (`+5,624`), then trimmed **`-351` SLOC** (`-408` phys) across `93` files in `74a6340` |
+| **Shipped-Crate Rust SLOC** | `255,433` | `+5,358` (`+2.1%`) | **`-266`** (`-0.1%`) | `18` shipped crates; Phase 31 focused on `chip-cad` (`+5,019`) & `chip-bvh` (`+458`), then `74a6340` trimmed dead code across `15` shipped crates |
+| **BDD Harness (`chip-bdd`) SLOC** | `49,198` | **`-85`** (`-0.2%`) | **`-85`** (`-0.2%`) | Removed `2` unused deps, `4` dead runner/world fns, & `21` write-only scenario fields while preserving `479/479` parity (`publish = false`) |
 | **WGSL Shader SLOC** | `6,705` | `±0` | `±0` | Across `7` `.wgsl` compute & render shaders |
 | **Gherkin `.feature` Specs** | `1,066` SLOC | `±0` | `±0` | **`63`** `.feature` files · **`165`** active scenarios, `0` `@ignore`, `0` `@disabled` |
-| **Docs & Specs Lines** | `16,127` | `±0` | `-7` | Non-empty Markdown lines across `docs/`, `specs/`, `plans/`, `behavior/`, and root docs (**26** samples, **27** tutorials) |
-| **Source Files** | `495` | **`+6`** | `+60` | `488` `.rs` (`+6` WCAG-AA widget modules in `M111`) + `7` `.wgsl` (plus `63` `.feature` = `558` files) |
+| **Docs & Specs Lines** | `16,444` | `+321` | `±0` | Non-empty Markdown lines across `docs/`, `specs/`, `plans/`, `behavior/`, and root docs (**26** samples, **27** tutorials) |
+| **Source Files** | `497` | **`+2`** | `±0` | `490` `.rs` (`+2` STEP modules: `step_periodic/planar.rs` & `bounded_surface.rs`) + `7` `.wgsl` (plus `63` `.feature` = `560` files) |
 | **Workspace Crates** | `19` | `±0` | `±0` | `4` (M1) → `10` (M7) → `13` (M50) → `18` (`v0.27.x`) → **`19`** (`chip-bdd`) |
-| **Design Surface** | `7` traits · `1,292` types · `6,197` fns | **`-1`** · `+13` · `+92` | **`-1`** · `+18` · `+209` | Deleted private `EnumChoice` trait in `M113` (`6` shipped traits + `BddDriver` = `7` total) while adding reusable widget builders |
-| **Automated Tests** | `662` `#[test]` + `165` BDD scenarios | **`+23`** / `±0` | `+28` / `±0` | **`827`** distinct tests (`585` shipped `#[test]` incl. **`180` `chip-gui` lib unit tests** + `77` `chip-bdd` meta-tests + `165` BDD scenarios) |
+| **Design Surface** | `8` traits · `1,308` types · `6,341` fns | `+1` · `+16` · `+144` | `±0` · `±0` · **`-25`** | Added internal `PeriodicAxisHint` trait in `chip-cad`; `74a6340` removed `25` dead fns & tightened `105` `pub mod`s -> `pub(crate) mod` |
+| **Automated Tests** | `685` `#[test]` + `165` BDD scenarios | **`+23`** / `±0` | `±0` / `±0` | **`850`** distinct tests (`608` shipped `#[test]` + `77` `chip-bdd` meta-tests + `165` BDD scenarios); `849` passing + `1` ignored in `cargo test --workspace` |
 | **3-Driver BDD Parity** | `479 / 479` (`0` NYS) | `±0` | `±0` | `165/165` in-process · `150/150` CLI (`15` N/A) · `164/164` GUI (`1` N/A); enforced in CI (`--fail-on-unsupported`) |
-| **Verification SLOC** | `110,467` (`36.5%` of Rust) | **`+1,956`** (`+0.3 pp`) | `+1,962` (`+0.4 pp`) | `60,118` unit/integration test SLOC + `49,283` `chip-bdd` + `1,066` `.feature` |
-| **Cyclomatic Complexity** | `30,892` total · **`4.98`** avg/fn | `+89` · **`-0.07`** | `+29` · **`-0.17`** | **Broke below `5.00` for the first time since M60 (`206` commits ago!)**; avg fn length shrank `48.7 → 48.3` SLOC |
-| **Max Prod File LOC (shipped)** | **`2,305`** (`tool_library/mod.rs`) | `+175` (`+8.2%`) | **`-703`** (`-23.4%`) | **Held `< 2,500` LOC ceiling (`-47.6%` below historical peak `4,399`)**; `0` shipped files exceed `2,500` LOC (`1,275` LOC of `tool_library/mod.rs` is inline `mod tests`) |
-| **P95 / Avg Prod File LOC** | **`1,584`** / **`634.2`** | `+15` / **`-2.8`** | `-71` / **`-36.7`** | Measured across shipped production `.rs` files (excluding `tests/`, `*_tests.rs`, `tests.rs`, `chip-bdd`) |
-| **Largest File Overall** | **`3,553`** (`gui_domain_mig.rs`) | `±0` | **`-2,005`** (`-36.1%`) | `crates/chip-bdd/src/steps/gui_domain_mig.rs` (largest traditional test file: `project_integration.rs` at `2,932` LOC) |
+| **Verification SLOC** | `112,571` (`36.6%` of Rust) | **`+2,104`** (`+0.1 pp`) | `-79` (`+0.0 pp`) | `62,307` unit/integration test SLOC + `49,198` `chip-bdd` + `1,066` `.feature` |
+| **Cyclomatic Complexity** | `31,705` total · **`5.00`** avg/fn | `+813` · `+0.02` | **`-46`** · `+0.01` | Held `≤ 5.00` through `+5.3k` SLOC of STEP/BVH optimization; avg fn length shrank `48.3 → 48.0` SLOC |
+| **Max Prod File LOC (shipped)** | **`2,305`** (`tool_library/mod.rs`) | `±0` (`+0.0%`) | `±0` (`+0.0%`) | **Held `< 2,500` LOC ceiling (`-47.6%` below historical peak `4,399`)**; `0` shipped files exceed `2,500` LOC |
+| **P95 / Avg Prod File LOC** | **`1,647`** / **`643.7`** | `+63` / `+9.5` | **`-3`** / **`-0.8`** | Measured across shipped production `.rs` files (excluding `tests/`, `*_tests.rs`, `tests.rs`, `chip-bdd`) |
+| **Largest File Overall** | **`3,550`** (`gui_domain_mig.rs`) | `-3` | `-3` | `crates/chip-bdd/src/steps/gui_domain_mig.rs` (largest traditional test file: `project_integration.rs` at `2,932` LOC) |
 
-> **Methodology note:** Extracted deterministically across all `359` first-parent commits (`6441f7e → 92fcdfc`) using a stateful Rust/WGSL comment+string lexer and brace-matched inline `#[cfg(test)]` scanner. `Δ vs f899042` cleanly isolates the 5 Phase 30 commits (`cf90465..92fcdfc`, `M111–M115`), while `Δ vs v0.29.1` (`d9b91c8`) captures both Sawtooth Wave #3 and Phase 30 combined. Combined Rust verification SLOC (`60,118` unit/integration + `49,283` `chip-bdd` = **`109,401`**, **`36.5%`** of all Rust SLOC) — or **`110,467` SLOC** including Gherkin `.feature` files — guards `189,957` SLOC of shipped non-test Rust code (a **`0.58:1`** verification-to-production ratio). Release count (`40`) includes the `39` prior git tags (`v0.7.0`–`v0.29.1`) plus `v0.30.0` at the Phase 30 tip (`92fcdfc`).
+> **Methodology note:** Extracted deterministically across all `372` first-parent commits (`6441f7e → 74a6340`) using a stateful Rust/WGSL comment+string lexer and brace-matched inline `#[cfg(test)]` scanner. `Δ vs v0.30.0` (`d40c791`) captures all Phase 31 (`M116–M119`, `v0.31.0`) STEP optimization commits plus the post-release dead-code & visibility hardening commit (`74a6340`), while `Δ vs v0.31.0` (`8a50826`) isolates `74a6340` cleanly. Combined Rust verification SLOC (`62,307` unit/integration + `49,198` `chip-bdd` = **`111,505`**, **`36.6%`** of all Rust SLOC) — or **`112,571` SLOC** including Gherkin `.feature` files — guards `193,126` SLOC of shipped non-test Rust code (a **`0.58:1`** verification-to-production ratio).
 
 ---
 
 ## 2. Progression Over Time
 
-### Daily Velocity & Quality Trajectory (Nov 17 – Dec 2, 2026)
+### Daily Velocity & Quality Trajectory (Nov 17 – Dec 3, 2026)
 
 | Date (UTC) | Commits | Δ Rust SLOC | Total SLOC | Δ Milestones | `#[test]` Fns | BDD Scenarios | Unit Test % | Total Verif % | Avg Cx/Fn | Max Prod File | P95 Prod File |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -52,120 +52,123 @@
 | 2026-11-28 | 9 | +1,429 | 223,927 | +2 (`100`) | 521 | 0 | 26.9% | 26.9% | 5.56 | 2,157 | 1,464 |
 | 2026-11-29 | 16 | +3,879 | 227,806 | +0 (`100`) | 545 | 0 | 27.4% | 27.4% | 5.50 | 2,157 | 1,518 |
 | 2026-11-30 | 29 | +54,032 | 281,838 | +5 (`105`) | 602 | 161 | 19.2% | 35.9% | 5.15 | 2,535 | 1,569 |
-| **2026-12-01** | **17** | **+15,658** | **297,496** | **+5 (`110`)** | **634** | **165** | **19.6%** | **36.1%** | **5.15** | **3,008** | **1,655** |
-| **2026-12-02** | **17** | **+1,862** | **299,358** | **+5 (`115`)** | **662** | **165** | **20.1%** | **36.5%** | **4.98** | **2,305** | **1,584** |
+| 2026-12-01 | 17 | +15,658 | 297,496 | +5 (`110`) | 634 | 165 | 19.6% | 36.1% | 5.15 | 3,008 | 1,655 |
+| **2026-12-02** | **26** | **+6,235** | **303,731** | **+9 (`119`)** | **682** | **165** | **20.4%** | **36.7%** | **5.00** | **2,305** | **1,650** |
+| **2026-12-03** | **4** | **+900** | **304,631** | **+0 (`119`)** | **685** | **165** | **20.5%** | **36.6%** | **5.00** | **2,305** | **1,647** |
 
-### 19-Crate Architecture Breakdown at `Phase 30 · v0.30.0` (`92fcdfc`)
+### 19-Crate Architecture Breakdown at `v0.31.0 + cleanup` (`74a6340`)
 
-| Crate | `92fcdfc` SLOC | Share | `Δ` vs `f899042` (Ph 30) | `Δ` vs `v0.29.1` | Primary Change (`v0.29.1 → 92fcdfc`) |
+| Crate | `74a6340` SLOC | Share | `Δ` vs `v0.30.0` | `Δ` vs `v0.31.0` (Cleanup) | Primary Change (`v0.30.0 → 74a6340`) |
 |---|---:|---:|---:|---:|---|
-| **`chip-gui`** | **79,198** | **26.5%** | **`+2,338`** | **`+2,286`** | **Phase 30 (`M111–M115`):** +6 WCAG-AA widget modules (`numeric`, `pills`, `modal`, `master_detail`, `pick`, `status`), `ModalShell`/`WorkholdingWizardShell`/`SplitPaneLayout` across 18 modals/managers, `InspectorForm` across 28 inspectors (`-1,660` phys LOC), DRY browser/chrome/status, live search, **`180`** unit tests (`+23`), `0` Light-theme RGB leaks |
-| `chip-cam` | 51,770 | 17.3% | ±0 | ±0 | Stable in Ph 30 (Ph 29: modular fixture plates, SMW Carvera Air grid, Probed-Pin WCS, StockTop clamp Z) |
-| `chip-bdd` | 49,283 | 16.5% | ±0 | `+97` | Stable in Ph 30 at **`479/479` (`0` NYS)** (Sawtooth #3: split `driver/cli.rs` + 4 `>4k` step monoliths onto `steps/common.rs` & `TempWorkspacePool`) |
-| `chip-project` | 22,017 | 7.4% | ±0 | ±0 | **#4 crate:** Stable in Ph 30 (Ph 29: Dowel Flip Wizard & fixture-plate mutations) |
-| `chip-stock` | 21,337 | 7.1% | ±0 | ±0 | Stable |
-| `chip-cli` | 21,185 | 7.1% | ±0 | ±0 | Stable in Ph 30 (Ph 29: fixture-plate CLI parity) |
-| `chip-cad` | 8,033 | 2.7% | ±0 | `-29` | Stable in Ph 30 (Sawtooth #3: split `step_periodic.rs` `3,008` → 7 submodules, max `803` LOC, `-29` SLOC) |
-| `chip-sim` | 7,710 | 2.6% | ±0 | ±0 | Stable |
-| `chip-demos` | 7,309 | 2.4% | ±0 | ±0 | Stable (`26` sample projects) |
-| `chip-tools` | 6,549 | 2.2% | ±0 | ±0 | Stable |
-| `chip-sketch` | 4,780 | 1.6% | ±0 | ±0 | Stable |
-| `chip-machines` | 3,705 | 1.2% | ±0 | ±0 | Stable |
-| `chip-post` | 3,548 | 1.2% | ±0 | ±0 | Stable |
-| `chip-geom2d` | 3,304 | 1.1% | ±0 | ±0 | Stable |
-| `chip-math` | 2,420 | 0.8% | ±0 | ±0 | Stable |
-| `chip-bvh` | 2,332 | 0.8% | ±0 | ±0 | Stable |
-| `chip-fixtures` | 2,296 | 0.8% | ±0 | `-492` | Stable in Ph 30 (Sawtooth #3: split `step.rs` `2,157 → 1,668` LOC via shared `step/builder.rs`, `-492` SLOC) |
-| `chip-cl` | 1,366 | 0.5% | ±0 | ±0 | Stable |
-| `chip-mesh-io` | 1,216 | 0.4% | ±0 | ±0 | Stable |
+| `chip-gui` | 79,356 | 26.0% | `+158` | `+12` | **Phase 31 (`M118–M119`) + Cleanup:** Parallel STEP load concurrency, file-log routing (`tracing-subscriber` -> app log), `viewport`/`widgets` tightened to `pub(crate) mod`, unit-test `*_headless` & widget helpers gated behind `#[cfg(test)]` |
+| `chip-cam` | 51,720 | 17.0% | `-50` | `-50` | Tightened `20` internal `pub mod`s -> `pub(crate) mod` & pruned `85` unused root re-exports; removed unread `AdaptiveSliceSpec.pocket_params`, `PocketEngagementParams.tool_radius_mm`, `ResolvedAvoidAxialBands::is_empty`, & dead helpers (`-50` SLOC) |
+| `chip-bdd` | 49,198 | 16.2% | `-85` | `-85` | Unbroken at **`479/479` (`0` NYS)**; removed `2` unused Cargo deps (`chip-bvh`, `chip-geom2d`), `4` dead runner/world fns, & `21` write-only scenario state fields; gated negative-test `verify_*` helpers behind `#[cfg(test)]` (`-85` SLOC) |
+| `chip-project` | 21,991 | 7.2% | `-26` | `-26` | Tightened `11` internal `pub mod`s; removed dead `DispatcherEvent::Started` no-op variant, `ToolpathCache::get_setup_carryover_digest`, & `CarryoverStockResult.source_setup_id` (`-26` SLOC) |
+| `chip-stock` | 21,238 | 7.0% | `-99` | `-99` | Removed `~80`-LOC dead `SimulatedStock::sync_to_cursor` playback state machine & `RotaryStockSpec::stock_center_wcs`; gated `3` unit-test-only helpers behind `#[cfg(test)]` (`-99` SLOC) |
+| `chip-cli` | 21,168 | 6.9% | `-17` | `-17` | Moved `chip-fixtures` from `[dependencies]` -> `[dev-dependencies]`; removed `CliExitCode::is_success` & tightened `cli`/`io` modules (`-17` SLOC) |
+| **`chip-cad`** | **13,052** | **4.3%** | **`+5,019`** | **`-2`** | **Phase 31 centerpiece (`+5,019` SLOC, `2.7% → 4.3%` share):** `O(V)` spatial welding (`M116`), periodic pre-filter & parallel multi-shell (`M117`), bounded-memory face-budgeted streaming (`M119`), Morton-indexed earcut `step_periodic/planar.rs`, `BoundedDivisionSurface` UV/trim sanitizer, & `O(H)` hole grouping |
+| `chip-sim` | 7,672 | 2.5% | `-38` | `-38` | Removed `7` unused `SetupSimulationInput::with_*` builders & tightened `5` internal `pub mod`s (`-38` SLOC) |
+| `chip-demos` | 7,305 | 2.4% | `-4` | `-4` | Tightened `catalog` visibility (`26` sample projects; `-4` SLOC) |
+| `chip-tools` | 6,549 | 2.1% | ±0 | ±0 | Tightened `6` internal `pub mod`s + `sanitize_slug_id` -> private; gated `all_thread_specs` & `suggest_thread_for_hole_diameter` behind `#[cfg(test)]` |
+| `chip-sketch` | 4,772 | 1.6% | `-8` | `-8` | Tightened `9` internal `pub mod`s & pruned `16` unused root re-exports (`-8` SLOC) |
+| `chip-machines` | 3,705 | 1.2% | ±0 | ±0 | Removed dead `sanitize_machine_id` & tightened `builtin_machines`/`machine` modules |
+| `chip-post` | 3,539 | 1.2% | `-9` | `-9` | Removed dead `sanitize_post_id` & tightened `4` internal `pub mod`s (`-9` SLOC) |
+| `chip-geom2d` | 3,303 | 1.1% | `-1` | `-1` | Tightened `6` internal `pub mod`s (`-1` SLOC) |
+| **`chip-bvh`** | **2,790** | **0.9%** | **`+458`** | **`+1`** | **Phase 31 (`M118–M119`, `+458` SLOC):** Parallel binned-SAH BVH construction & picker speedup (overtook `chip-math` & `chip-fixtures`); gated `FlatBvh::query_xy_circle` behind `#[cfg(test)]` |
+| `chip-math` | 2,418 | 0.8% | `-2` | `-2` | Removed unused `pub use glam::DAffine3` & tightened `6` internal `pub mod`s (`-2` SLOC) |
+| `chip-fixtures` | 2,275 | 0.7% | `-21` | `-21` | Removed dead `sample_machined_plate_step_inches` & tightened `3` internal `pub mod`s (`-21` SLOC) |
+| `chip-cl` | 1,366 | 0.4% | ±0 | ±0 | Stable (`cl_data` & `toolpath` re-exported by `chip-cam`) |
+| `chip-mesh-io` | 1,214 | 0.4% | `-2` | `-2` | Tightened `obj`/`stl`/`threemf` modules (`-2` SLOC) |
 
-### Phase 30 Commit-by-Commit Audit (`M111–M115`, `cf90465..92fcdfc`)
+### Phase 31 & Cleanup Commit-by-Commit Audit (`M116–M119` + `74a6340`, `83df159..74a6340`)
 
-| Commit | Milestone | Δ Rust SLOC (Phys) | Δ `#[test]` (Test SLOC) | Avg Cx/Fn | Key Architectural & UX Changes |
+| Commit | Milestone | Δ Rust SLOC (Phys) | Δ `#[test]` (Test SLOC) | Avg Cx/Fn | Key Performance & Hygiene Changes |
 |---|---|---:|---:|---:|---|
-| `cf90465` | `M111` | `+3,227` (`+3,642` phys) | `+19` (`+1,538` SLOC) | `5.01` | 6 WCAG-AA theme-tokenized widget modules (`numeric`, `pills`, `modal`, `master_detail`, `pick`, `status`) + extended `inspector.rs` (`InspectorForm`, `COMBO_COL_WIDTH`, `BannerKind::Dirty`, `inspector_tab_bar`, `inspector_scroll_area`, `removable_list_row`, `selectable_crud_row`, `preset_reset_controls`) + `19` headless debug/release unit tests |
-| `41897cf` | `M114` | **`-17`** (`+10` phys) | `+1` (`+82` SLOC) | `5.00` | Adopted status/verification widgets, `code_frame`, `copy_with_feedback_button`, and `ModalShell` across Diagnostics, Simulation (Imperial metrology summaries), and G-Code Preview (Safety Gate Escape/Cancel); DRY'd `browser/` tree helpers & `badge_pill_custom`; unified toolbar/menus operation catalog & `cancel_generation_with_log` |
-| `3d9204c` | `M112` | `+193` (`+154` phys) | `±0` (`+2` SLOC) | `4.99` | Adopted `ModalShell` (desktop right-aligned `[Cancel] [Primary]` footer; fixed missing Escape on `11/17` modals), `WorkholdingWizardShell` (fixed 720p scroll clipping in `flip_jig` & `soft_jaws`), `SplitPaneLayout` + `InlineCloneBar` + `ReadOnlyBuiltInBanner` across 18 modals/managers; fixed `17+` Imperial hardcoded-`mm` bugs & eliminated all `5` Light-theme WCAG `Color32::from_rgb` leaks |
-| `92ee57e` | `M113` | **`-1,622`** (`-1,660` phys) | `±0` (`+0` SLOC) | `4.99` | Adopted `InspectorForm`, `widgets::{numeric,pills,pick}`, `SharedAvoidEditor`, & inspector shells across all `28` right-hand inspector files (**`-1,660` phys LOC**!), deleting `4` private form wrappers (`GridForm`, `SetupGrid`, `EntityGrid`, `len_row`/`z_ref_row`) & `1` redundant trait (`EnumChoice`); fixed Inch clamping in `model_inspector`, non-cancellable Re-Pick in `sketch_inspector`, missing preset resets in `tool_tab`, wrapping tabs, & `ScrollArea` `id_salt`s |
-| `92fcdfc` | `M115` | `+557` (`+604` phys) | `+3` (`+334` SLOC) | `4.98` | Added live `widgets::search_input` filtering with `"N / M"` active counts, empty-match `"Clear filter"`, preserved original-index selection, & `3` debug/release headless tests across Tool Library, Machine Manager, & Post Profile Inspector |
+| `83df159` | Plan | `±0` (`±0` phys) | `±0` (`+0` SLOC) | `4.98` | Added Phase 31 STEP loading optimization roadmap & `M116–M118` implementation plans |
+| `dda0552` | `M116` | `+630` (`+721` phys) | `+5` (`+344` SLOC) | `4.99` | `O(V)` spatial-grid vertex welding, analytic plane/cylinder fast paths, & zero-clone STEP extraction (`+5` tests) |
+| `7724cfd` | `M117` | `+867` (`+957` phys) | `+2` (`+443` SLOC) | `4.99` | Periodic-surface pre-filter & `rayon` parallel multi-shell STEP tessellation pipeline (`+2` tests) |
+| `c2f315f` | `M118` | `+404` (`+464` phys) | `+2` (`+242` SLOC) | `4.99` | Parallel binned-SAH BVH & picker build (`chip-bvh`), GUI load concurrency, & spec sync (`+2` tests) |
+| `5049e46` | Plan | `±0` (`±0` phys) | `±0` (`+0` SLOC) | `4.99` | Added `M119` plan for bounded-memory STEP loading, adaptive tolerance, & log routing |
+| `4d18185` | `M119` | `+625` (`+687` phys) | `+4` (`+487` SLOC) | `4.98` | Bounded-memory STEP extraction, adaptive chord tolerance for massive models, & file-log routing silencing console spam (`+4` tests) |
+| `00db0fb` | `M119+` | `+1,847` (`+2,176` phys) | `+7` (`+452` SLOC) | `5.00` | Morton-indexed earcut planar tessellator (`step_periodic/planar.rs`) & face-budgeted shell batching (`+7` tests) |
+| `1c18dfe` | `M119+` | `+1,190` (`+1,426` phys) | `+3` (`+215` SLOC) | `4.99` | `BoundedDivisionSurface` & out-of-domain UV/trim sanitization (`step_periodic/bounded_surface.rs`, `+3` tests) |
+| `26fb95f` | `M119+` | `+61` (`+65` phys) | `±0` (`+0` SLOC) | `4.99` | Eliminated `O(H*E)` & `O(H*F)` scans in cylindrical hole grouping — 431 MB STEP down to **36 s / 4.38 GB RSS** |
+| `8a50826` | Release | `±0` (`±0` phys) | `±0` (`+0` SLOC) | `4.99` | Tagged **`v0.31.0`** (synchronized workspace versions, `Cargo.lock`, golden headers, AppStream metainfo, & docs) |
+| `74a6340` | Cleanup | **`-351`** (`-408` phys) | `±0` (`+6` SLOC) | `5.00` | 3-tier dead-code removal (`-351` SLOC across `93` files), `105` internal `pub mod` -> `pub(crate) mod` (unlocking `rustc dead_code` + removing `DispatcherEvent::Started` & unread CAM fields), & `#[cfg(test)]` gating for in-crate unit-test helpers |
 
 #### Top 10 Shipped Production `.rs` Files (All Below `2,500` Ceiling!)
 
 | Rank | File | Physical LOC | SLOC | Fns | Status vs `2,500` Ceiling |
 |---:|---|---:|---:|---:|---|
-| 1 | `crates/chip-gui/src/panels/tool_library/mod.rs` | **2,305** | 2,158 | 15 | Below ceiling (`-195` margin; `1,275` LOC is inline `mod tests` — #1 Phase 31 test-extraction target) |
+| 1 | `crates/chip-gui/src/panels/tool_library/mod.rs` | **2,305** | 2,158 | 15 | Below ceiling (`-195` margin; `1,275` LOC is inline `mod tests` — #1 Phase 32 test-extraction target) |
 | 2 | `crates/chip-gui/src/viewport/sim_gpu_render/render_handle.rs` | **2,130** | 1,911 | 38 | Below ceiling (`-370` margin; #1 pure-production file) |
 | 3 | `crates/chip-tools/src/envelope.rs` | **2,077** | 1,894 | 47 | Below ceiling (`-423` margin) |
 | 4 | `crates/chip-cli/src/commands/tools.rs` | **2,057** | 1,826 | 29 | Below ceiling (`-443` margin) |
 | 5 | `crates/chip-cli/src/commands/sketch.rs` | **2,050** | 1,794 | 24 | Below ceiling (`-450` margin) |
-| 6 | `crates/chip-gui/src/app/mod.rs` | **1,919** | 1,732 | 84 | Healthy (`-581` margin) |
-| 7 | `crates/chip-cli/src/commands/setup.rs` | **1,836** | 1,650 | 19 | Healthy (`-664` margin) |
-| 8 | `crates/chip-demos/src/milling_2d.rs` | **1,831** | 1,654 | 8 | Healthy (`-669` margin) |
-| 9 | `crates/chip-stock/src/gpu/tridexel.rs` | **1,814** | 1,682 | 31 | Healthy (`-686` margin) |
-| 10 | `crates/chip-cam/src/strategies/slot_undercut.rs` | **1,771** | 1,583 | 29 | Healthy (`-729` margin; entered Top 10 after `setup_inspector/mod.rs` shrank `1,799 → 1,746` in M113) |
+| 6 | `crates/chip-gui/src/app/mod.rs` | **1,920** | 1,734 | 84 | Healthy (`-580` margin) |
+| 7 | `crates/chip-bvh/src/bvh.rs` | **1,885** | 1,638 | 50 | Healthy (`-615` margin; entered Top 10 after `M118` parallel BVH) |
+| 8 | `crates/chip-cli/src/commands/setup.rs` | **1,836** | 1,650 | 19 | Healthy (`-664` margin) |
+| 9 | `crates/chip-cad/src/step_periodic/planar.rs` | **1,834** | 1,578 | 52 | Healthy (`-666` margin; new `M119` Morton-indexed earcut planar tessellator) |
+| 10 | `crates/chip-demos/src/milling_2d.rs` | **1,831** | 1,654 | 8 | Healthy (`-669` margin) |
 
 #### Top 5 Traditional Integration / Unit Test Files & Top 5 `chip-bdd` Harness Files
 
 | Category | Rank | File | Physical LOC | SLOC | Notes |
 |---|---:|---|---:|---:|---|
 | **Rust Tests** | 1 | `crates/chip-project/tests/project_integration.rs` | **2,932** | 2,659 | `25` tests — largest traditional test file |
-| **Rust Tests** | 2 | `crates/chip-stock/tests/gpu_parity.rs` | **2,749** | 2,491 | `16` tests — CPU/GPU heightmap & Tri-Dexel parity |
+| **Rust Tests** | 2 | `crates/chip-stock/tests/gpu_parity.rs` | **2,745** | 2,487 | `16` tests — CPU/GPU heightmap & Tri-Dexel parity |
 | **Rust Tests** | 3 | `crates/chip-sim/tests/driver_tests.rs` | **2,639** | 2,456 | `15` tests — simulation driver invariants |
 | **Rust Tests** | 4 | `crates/chip-gui/src/panels/operation_inspector/tests.rs` | **2,363** | 2,207 | `9` tests — inspector UI state coverage |
 | **Rust Tests** | 5 | `crates/chip-gui/src/viewport/pipeline_tests.rs` | **2,334** | 2,110 | `17` tests — viewport rendering & Phase 29 plate/datum gizmo tests |
-| **`chip-bdd`** | 1 | `crates/chip-bdd/src/steps/gui_domain_mig.rs` | **3,553** | 3,233 | `77` fns — largest file overall (wave-2 split candidate #1 for Phase 31) |
+| **`chip-bdd`** | 1 | `crates/chip-bdd/src/steps/gui_domain_mig.rs` | **3,550** | 3,230 | `77` fns — largest file overall (`-3` LOC in cleanup; wave-2 split candidate #1 for Phase 32) |
 | **`chip-bdd`** | 2 | `crates/chip-bdd/src/steps/setups_ext.rs` | **2,563** | 2,332 | `65` fns — only other `chip-bdd` file above `2,500` LOC (wave-2 split candidate #2) |
-| **`chip-bdd`** | 3 | `crates/chip-bdd/src/steps/cam.rs` | **2,100** | 1,885 | `35` fns — below `2,500` LOC |
+| **`chip-bdd`** | 3 | `crates/chip-bdd/src/steps/cam.rs` | **2,098** | 1,883 | `35` fns — below `2,500` LOC |
 | **`chip-bdd`** | 4 | `crates/chip-bdd/src/steps/gui_ext.rs` | **1,995** | 1,782 | `37` fns — below `2,000` LOC |
-| **`chip-bdd`** | 5 | `crates/chip-bdd/src/steps/sketches.rs` | **1,950** | 1,762 | `50` fns — below `2,000` LOC *(followed by `driver/in_process.rs` `1,946` & `steps/post_ext.rs` `1,850`)* |
+| **`chip-bdd`** | 5 | `crates/chip-bdd/src/steps/sketches.rs` | **1,946** | 1,758 | `50` fns — below `2,000` LOC *(followed by `driver/in_process.rs` `1,945` & `steps/post_ext.rs` `1,850`)* |
 
 ---
 
-## 3. Key Engineering Conclusions (`f899042` → `92fcdfc` · Phase 30 · `v0.30.0`)
+## 3. Key Engineering Conclusions (`v0.30.0` → `74a6340` · Phase 31 + Cleanup)
 
-### 1. Design-System Unification Paid for Itself (`+382` Net Prod SLOC; `-1,660` Inspector LOC)
-Across all 10 GUI reusable-component refactoring items (`M111–M115`), Phase 30 proved that a strict shared widget layer compresses feature surface rather than bloating it:
-- **`M111` (`cf90465`)** built 6 new WCAG-AA theme-tokenized widget modules (`numeric.rs`, `pills.rs`, `modal.rs`, `master_detail.rs`, `pick.rs`, `status.rs`) and extended `inspector.rs` (`+3,227` SLOC total, of which `1,538` SLOC was `19` new headless debug/release unit tests and `1,689` SLOC was reusable widget primitives).
-- **`M113` (`92ee57e`)** adopted `InspectorForm`, `widgets::{numeric,pills,pick}`, `SharedAvoidEditor`, and inspector shells across all **28** right-hand inspector files — erasing **`-1,660` physical LOC (`-1,622` SLOC)**, deleting **4** private form wrappers (`GridForm`, `SetupGrid`, `EntityGrid`, `len_row`/`z_ref_row`), and removing **1** redundant internal trait (`EnumChoice`, bringing workspace traits from `8 → 7`).
-- Combined across all 5 Phase 30 commits (`+2,338` total Rust SLOC), **`83.7%` (`+1,956` SLOC)** is new automated test coverage — leaving only **`+382` net production SLOC** (`+0.2%`) for an entire design system + live search across three managers!
+### 1. Massive STEP Performance & Memory Breakthrough (`>45 min` / `18+ GB OOM` → `36 s` / `4.38 GB RSS`)
+Phase 31 (`M116–M119`, `v0.31.0`) tackled real-world 400 MB+ multi-shell CAD assemblies (benchmarked on 431 MB `siboor-trident.step`) without forking `monstertruck`:
+- **`M116` (`dda0552`):** Replaced quadratic vertex welding with `O(V)` spatial-grid hashing, added analytic plane/cylinder fast paths, and eliminated redundant STEP extraction clones (`+630` SLOC, `+5` tests).
+- **`M117` (`7724cfd`):** Added periodic-surface pre-filtering and a `rayon` parallel multi-shell STEP tessellation pipeline (`+867` SLOC, `+2` tests).
+- **`M118` (`c2f315f`):** Parallelized binned-SAH BVH & picker construction in `chip-bvh` (`+458` SLOC) and tuned GUI background load concurrency (`+2` tests).
+- **`M119` (`4d18185`, `00db0fb`, `1c18dfe`, `26fb95f`):** Bounded peak RSS via face-budgeted streaming shell batching, adaptive chord tolerance, a custom Morton-indexed earcut planar tessellator (`step_periodic/planar.rs`, `1,834` LOC), `BoundedDivisionSurface` with out-of-domain UV/trim sanitization (`step_periodic/bounded_surface.rs`), `O(H)` cylindrical hole grouping (eliminating `O(H*E)` & `O(H*F)` scans), and file-log routing silencing console warning floods (`+3,723` SLOC, `+14` tests).
 
-### 2. Sub-5.0 Complexity Milestone (`avg_fn_cx = 4.98`, Lowest Since Milestone 60)
-- Replacing ad-hoc modal chrome, unit-conversion branches, tree-row paint routines, and hand-rolled inspector grids with shared declarative primitives drove **`avg_fn_cx` down `-0.07` (`5.05 → 4.98`)** — breaking below **`5.00`** for the first time since **Milestone 60 (commit `#153`, Nov 22 — 206 commits ago!)**.
-- Every complementary size-health indicator improved alongside it: **`avg_fn_len`** shrank `48.7 → 48.3` SLOC/fn, **`avg_file_loc`** fell `637.0 → 634.2` LOC, and **`setup_inspector/mod.rs`** dropped out of the Top 10 shipped files (`1,799 → 1,746` LOC).
+### 2. Permanent Compiler-Enforced Dead-Code Hygiene (`74a6340`, `-351` SLOC across `93` Files)
+- Prior to `74a6340`, `105 / 123` internal modules across `crates/*/src/lib.rs` were declared `pub mod` even though external crates imported exclusively via crate-root `pub use` re-exports — silently suppressing `rustc`'s built-in `dead_code` lint workspace-wide.
+- Tightening those `105` internal modules to `pub(crate) mod` and pruning ~240 externally unused root re-exports **permanently unlocked `rustc dead_code` on every build**, immediately surfacing a second wave of real dead code (`DispatcherEvent::Started` no-op channel send, unread `AdaptiveSliceSpec.pocket_params` + `pocket_defaults` plumbing, `PocketEngagementParams.tool_radius_mm`, `ResolvedAvoidAxialBands::is_empty`, `InspectorForm::display_unit`) on top of the Tier 1 removals (`SimulatedStock::sync_to_cursor`, 7 unused `SetupSimulationInput::with_*` builders, 22 write-only fields, 3 unused/misplaced Cargo deps).
+- Gating strictly in-crate unit-test helpers behind `#[cfg(test)]` kept production surfaces lean while preserving 100% of external integration tests and `chip-bdd` 3-driver parity (`849` passed, `0` failed, `0` warnings across default + `flatpak-portal` Clippy + `cargo deny`).
 
-### 3. UX, Accessibility & Imperial Metrology Hardening (`0` Light-Theme WCAG RGB Leaks)
-- **Light-theme accessibility:** Eliminated all **5** Light-theme WCAG `Color32::from_rgb` violations so every badge, banner, status pill, and callout now derives exclusively from theme tokens (`0` Light-theme WCAG RGB leaks).
-- **Modal & keyboard ergonomics (`M112` & `M114`):** `ModalShell` unified desktop right-aligned `[Cancel] [Primary]` footers and fixed missing Escape dismissal on **`11/17`** modals (plus Safety Gate Escape/Cancel in G-Code Preview); `WorkholdingWizardShell` eliminated 720p vertical scroll clipping in `flip_jig` & `soft_jaws`.
-- **Imperial & inspector bug fixes (`M112`–`M114`):** Fixed **`17+`** Imperial hardcoded-`mm` bugs across managers/wizards/metrology summaries, Inch clamping in `model_inspector.rs`, non-cancellable `"Re-Pick…"` in `sketch_inspector`, missing `Reset`/`(preset)` hints in `tool_tab`, non-wrapping tabs in `operation_inspector`, and missing `ScrollArea` `id_salt`s.
-- **Live Search (`M115`, `92fcdfc`):** Added `widgets::search_input` live filtering with `"N / M"` active match counts, empty-match `"Clear filter"`, and preserved original-index selection across Tool Library, Machine Manager, and Post Profile Inspector.
-
-### 4. Verification Surface Expanded (`180` `chip-gui` Unit Tests, `827` Distinct Tests, `479/479` Parity)
-- Phase 30 added **`+23`** headless debug/release `#[test]` functions (`+19` in `M111`, `+1` in `M114`, `+3` in `M115`), bringing `chip-gui` to **`180` lib unit tests**, the workspace to **`662` `#[test]` + `165` BDD scenarios = `827` distinct tests**, and total Rust verification share to **`36.5%`** (`110,467` SLOC including `.feature` specs; **`0.58:1`** verification-to-production ratio).
-- All **3 BDD drivers** remain unbroken at **`479/479` (`0` NYS)** (`165/165` in-process, `150/150` CLI, `164/164` GUI).
+### 3. Crossed 300k SLOC While Holding Complexity `≤ 5.00` & `< 2.5k` Shipped File Ceiling
+- ChipCutter crossed **`300,000` Rust SLOC** in Phase 31 (now **`304,631` SLOC** across **`497`** source files + **`63`** `.feature` specs), with **`850`** distinct automated tests (`685` `#[test]` + `165` BDD scenarios; **`36.6%`** verification SLOC; **`0.58:1`** verification-to-production ratio).
+- Despite adding `+5,019` SLOC of algorithmic CAD tessellation and `+458` SLOC of parallel BVH kernels, **`avg_fn_cx` held at `5.00`**, **`avg_fn_len` improved `48.3 → 48.0` SLOC/fn**, and **0 shipped production files exceed `2,500` LOC** (`max_file_loc = 2,305`, **`-47.6%`** below historical peak `4,399`).
 
 ---
 
-## 4. Prior (`v0.29.1+` / `f899042`) Recommendations — Status Scorecard
+## 4. Prior (`v0.30.0` / `92fcdfc`) Recommendations — Status Scorecard
 
-| # | `f899042` Recommendation | Status | Exact Before → After Evidence (`f899042 → 92fcdfc`) |
+| # | `v0.30.0` Recommendation | Status | Exact Before → After Evidence (`v0.30.0 → 74a6340`) |
 |---:|---|---|---|
-| **1** | **Complete Wave-2 `chip-bdd` cleanup on the final two `> 2,500`-LOC harness files** (`gui_domain_mig.rs`, `setups_ext.rs`) | **Deferred to Phase 31** | Phase 30 focused 100% on `chip-gui` component unification; both `chip-bdd` files remain untouched at `3,553` & `2,563` LOC. |
-| **2** | **Guard the five `2,050–2,130`-LOC shipped production files against creeping past `2,500`** | **Held (`< 2,500`)** | **0** shipped production files exceed `2,500` LOC. `tool_library/mod.rs` rose `2,110 → 2,305` (`-195` margin) from M115 search + inline tests (`1,275` LOC is inline `mod tests`), while `render_handle.rs` (`2,130`), `envelope.rs` (`2,077`), `commands/tools.rs` (`2,057`), and `commands/sketch.rs` (`2,050`) stayed flat. |
-| **3** | **Build the multi-CAD STEP torture & regression corpus on `step_periodic/`** | **Queued for Phase 31** | Modular `step_periodic/` (`7` files, max `803` LOC) remains ready as the foundation for the Phase 31 multi-CAD STEP corpus. |
-| **4** | **Parallelize 3-driver `bdd-report` CI & add offscreen `wgpu` viewport golden-frame checks** | **Queued for Phase 31** | `TempWorkspacePool` & modular `driver/cli/` remain ready to shard `479` runs (`1,437` at `CHIP_BDD_SEEDS=3`), now complemented by `180` headless `chip-gui` unit tests. |
-| **5** | **Preserve shared-helper & `< 1k`-LOC module discipline to keep `avg_fn_cx ≤ 5.10`** | **Exceeded (`4.98`)** | Phase 30 widget unification drove `avg_fn_cx` from **`5.05 → 4.98`** — breaking below `5.00` for the first time since Milestone 60 (`206` commits ago!). |
+| **1** | **Extract `tool_library/mod.rs` inline `mod tests` (`1,275` LOC) into `tool_library/tests.rs`** | **Deferred to Phase 32** | Held steady at `2,305` LOC (`-195` below `2,500` ceiling) while Phase 31 focused on STEP loading & dead-code hardening. |
+| **2** | **Complete Wave-2 `chip-bdd` cleanup on the final two `> 2,500`-LOC harness files** (`gui_domain_mig.rs`, `setups_ext.rs`) | **Deferred to Phase 32** | Trimmed `21` write-only scenario state fields in `74a6340` (`gui_domain_mig.rs` `3,553 → 3,550` LOC; `setups_ext.rs` `2,563` LOC); structural split queued for Phase 32. |
+| **3** | **Lock in static CI hygiene & lint guards** | **Partial (Dead-Code Unlocked)** | Tightening `105` `pub mod`s + ~240 root re-exports unlocked permanent `rustc dead_code` enforcement in CI; WCAG/unit source guard queued for Phase 32. |
+| **4** | **Build on `step_periodic/` for large/multi-CAD STEP workloads** | **Exceeded (`M116–M119`)** | Expanded `step_periodic/` with `planar.rs` (Morton earcut) & `bounded_surface.rs` (UV/trim sanitizer), cutting 431 MB STEP load from `>45 min` / `18+ GB OOM` to **`36 s` / `4.38 GB RSS`**. |
+| **5** | **Parallelize `bdd-report` CI & pair offscreen `wgpu` golden checks while holding `avg_fn_cx ≤ 5.00`** | **Held Cx (`5.00`)** | Held `avg_fn_cx = 5.00` & shrank `avg_fn_len` `48.3 → 48.0` across `+5.3k` SLOC; CI sharding & GPU golden checks queued for Phase 32. |
 
 ---
 
-## 5. New Recommendations & Watch-Items Going Into Phase 31 (`v0.30.0` / `92fcdfc`)
+## 5. New Recommendations & Watch-Items Going Into Phase 32 (`v0.31.0 + cleanup` / `74a6340`)
 
 1. **Extract `tool_library/mod.rs` inline `mod tests` (`1,275` LOC) into `tool_library/tests.rs`:**
-   - `crates/chip-gui/src/panels/tool_library/mod.rs` is now the #1 shipped file (`2,305` phys LOC, `-195` below the `2,500` ceiling) solely because its inline `#[cfg(test)] mod tests` block occupies lines `1030–2305`. Extracting it to a sibling `tool_library/tests.rs` (matching `operation_inspector/tests.rs`) drops `tool_library/mod.rs` to `~1,030` LOC and restores the max shipped production file to `2,130` LOC (`render_handle.rs`).
+   - `crates/chip-gui/src/panels/tool_library/mod.rs` remains the #1 shipped file (`2,305` phys LOC, `-195` below the `2,500` ceiling) solely because its inline `mod tests` block occupies `1,275` LOC. Extracting it to a sibling `tool_library/tests.rs` drops it to `~1,030` LOC and restores the max shipped production file to `2,130` LOC (`render_handle.rs`).
 2. **Complete Wave-2 `chip-bdd` cleanup on the final two `> 2,500`-LOC harness files:**
-   - Only `crates/chip-bdd/src/steps/gui_domain_mig.rs` (`3,553` LOC) and `crates/chip-bdd/src/steps/setups_ext.rs` (`2,563` LOC) remain above `2,500` LOC across the entire repository. Splitting them onto `steps::common` will bring **100% of shipped production and BDD files below `2,500` LOC**.
-3. **Lock in Phase 30 WCAG-AA & Unit-Awareness Invariants with a Lightweight CI Lint Guard:**
-   - Now that `chip-gui` has `0` Light-theme WCAG `Color32::from_rgb` violations, `0` hardcoded-`mm` modal/manager bugs, and unified `ModalShell` Escape handling across all `17` modals, add a fast CI source-audit test preventing regressions (`Color32::from_rgb` outside theme definitions, raw `.suffix(" mm")` on `DragValue` in `panels/`, or hand-rolled `egui::Window` modals bypassing `ModalShell`).
-4. **Build the Multi-CAD STEP Torture & Regression Corpus on `step_periodic/`:**
-   - Leverage the decoupled `step_periodic/{placement,edge_trim,periodic_surface,unwrap_chart,unwrap_types,tests}.rs` stack to add compact synthetic + sanitized STEP CI fixtures spanning Alibre, FreeCAD, Fusion 360, SolidWorks, and Onshape quirks (`-X` placements, closed B-spline seams, non-planar periodic bores/cutouts, sliver faces, multi-body assemblies).
-5. **Parallelize 3-Driver `bdd-report` CI & Pair Offscreen `wgpu` Golden Frames with the `180`-Test GUI Suite:**
-   - Use shared `TempWorkspacePool` and modular `driver/cli/` to parallelize independent `CliDriver` & `GuiDriver` scenarios (`479` executions; `1,437` under `CHIP_BDD_SEEDS=3`), and add lightweight offscreen `wgpu` golden-frame checks alongside the expanded `180`-test headless `egui` unit suite while holding `avg_fn_cx < 5.00`.
+   - Only `crates/chip-bdd/src/steps/gui_domain_mig.rs` (`3,550` LOC) and `crates/chip-bdd/src/steps/setups_ext.rs` (`2,563` LOC) remain above `2,500` LOC across the entire repository. Splitting them onto `steps::common` brings **100% of shipped production and BDD files below `2,500` LOC**.
+3. **Evaluate Backlogged STEP Roadmap Options (B–D) Only When Profiling Warrants:**
+   - With Option A (`M116–M119`) delivering `36 s` / `4.38 GB` on 431 MB `siboor-trident.step`, keep deferred options (upstream `monstertruck` tessellation fixes, persistent disk tessellation cache, or streaming P21 parsing) strictly data-driven.
+4. **Guard New Top-10 Files (`chip-bvh/src/bvh.rs` `1,885` LOC & `step_periodic/planar.rs` `1,834` LOC):**
+   - Both entered the Top 10 shipped production files in Phase 31. Keep future BVH and earcut regression tests in dedicated sibling test modules so both stay comfortably below the `2,500`-LOC ceiling.
+5. **Pair Newly Unlocked `rustc dead_code` CI Enforcement with WCAG/Unit Source Guards & Sharded `bdd-report`:**
+   - Add a fast CI source-audit test preventing regressions in Light-theme `Color32::from_rgb`, raw `DragValue` `" mm"` suffixes, or non-`ModalShell` dialogs, and parallelize independent `CliDriver`/`GuiDriver` runs (`479` executions; `1,437` under `CHIP_BDD_SEEDS=3`) alongside offscreen `wgpu` golden-frame checks.
