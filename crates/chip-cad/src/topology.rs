@@ -591,6 +591,38 @@ pub fn analyze_cylindrical_hole(
     cyl_face_id: FaceId,
     spindle_up_world: DVec3,
 ) -> Option<CylindricalHoleSpan> {
+    analyze_cylindrical_hole_with_polylines(doc, cyl_face_id, spindle_up_world, None)
+}
+
+fn find_edge_polyline<'a>(
+    doc: &'a CadDocument,
+    edge_id: EdgeId,
+    poly_by_edge: Option<&[Option<&'a [DVec3]>]>,
+) -> Option<&'a [DVec3]> {
+    if let Some(index) = poly_by_edge {
+        return index.get(edge_id.0 as usize).copied().flatten();
+    }
+    let polylines = &doc.render_mesh.edge_polylines;
+    if let Some(ep) = polylines.get(edge_id.0 as usize)
+        && ep.edge_id == edge_id
+    {
+        return Some(ep.points_mm.as_slice());
+    }
+    if let Ok(pos) = polylines.binary_search_by_key(&edge_id.0, |ep| ep.edge_id.0) {
+        return Some(polylines[pos].points_mm.as_slice());
+    }
+    polylines
+        .iter()
+        .find(|ep| ep.edge_id == edge_id)
+        .map(|ep| ep.points_mm.as_slice())
+}
+
+fn analyze_cylindrical_hole_with_polylines(
+    doc: &CadDocument,
+    cyl_face_id: FaceId,
+    spindle_up_world: DVec3,
+    poly_by_edge: Option<&[Option<&[DVec3]>]>,
+) -> Option<CylindricalHoleSpan> {
     let face = doc.face(cyl_face_id)?;
     if !matches!(
         face.surface,
@@ -656,9 +688,9 @@ pub fn analyze_cylindrical_hole(
     }
 
     // Also include discretized edge polyline vertices for general trimmed cylinders
-    for ep in &doc.render_mesh.edge_polylines {
-        if face_edges.contains(&ep.edge_id) {
-            for &pt in &ep.points_mm {
+    for &eid in &face_edges {
+        if let Some(pts) = find_edge_polyline(doc, eid, poly_by_edge) {
+            for &pt in pts {
                 let pr = pt.dot(up);
                 min_proj = min_proj.min(pr);
                 max_proj = max_proj.max(pr);
@@ -724,6 +756,14 @@ pub fn analyze_cylindrical_hole(
 /// Expands an internal cylindrical `FaceId` to all coaxial internal cylinder faces sharing the
 /// same bore (for example, when a STEP exporter splits a `360°` hole into two `180°` half-cylinders).
 pub fn expand_coaxial_hole_faces(doc: &CadDocument, seed_face_id: FaceId) -> Vec<FaceId> {
+    expand_coaxial_hole_faces_with_polylines(doc, seed_face_id, None)
+}
+
+fn expand_coaxial_hole_faces_with_polylines(
+    doc: &CadDocument,
+    seed_face_id: FaceId,
+    poly_by_edge: Option<&[Option<&[DVec3]>]>,
+) -> Vec<FaceId> {
     let Some(seed) = doc.face(seed_face_id) else {
         return vec![seed_face_id];
     };
@@ -740,14 +780,16 @@ pub fn expand_coaxial_hole_faces(doc: &CadDocument, seed_face_id: FaceId) -> Vec
     if u.length_squared() < 0.5 {
         return vec![seed_face_id];
     }
-    let Some(seed_span) = analyze_cylindrical_hole(doc, seed_face_id, u) else {
+    let Some(seed_span) =
+        analyze_cylindrical_hole_with_polylines(doc, seed_face_id, u, poly_by_edge)
+    else {
         return vec![seed_face_id];
     };
 
     let mut out = Vec::new();
-    for f in &doc.faces {
+    let mut check_candidate = |f: &crate::model::BRepFace| {
         if f.body_id != seed.body_id {
-            continue;
+            return;
         }
         if let SurfaceKind::Cylinder {
             axis_origin_mm,
@@ -757,24 +799,40 @@ pub fn expand_coaxial_hole_faces(doc: &CadDocument, seed_face_id: FaceId) -> Vec
         } = f.surface
         {
             if (radius_mm - seed_r).abs() > 1e-3 {
-                continue;
+                return;
             }
             let dir_n = axis_dir.normalize_or_zero();
             if u.dot(dir_n).abs() < 0.9999 {
-                continue;
+                return;
             }
             let delta = axis_origin_mm - seed_orig;
             let perp_dist = (delta - u * delta.dot(u)).length();
             if perp_dist > 1e-2 {
-                continue;
+                return;
             }
-            if let Some(sp) = analyze_cylindrical_hole(doc, f.id, u) {
+            if let Some(sp) = analyze_cylindrical_hole_with_polylines(doc, f.id, u, poly_by_edge) {
                 let overlap = sp.top_proj_mm.min(seed_span.top_proj_mm)
                     - sp.bottom_proj_mm.max(seed_span.bottom_proj_mm);
                 if overlap >= -1e-2 {
                     out.push(f.id);
                 }
             }
+        }
+    };
+
+    if let Some(body) = doc
+        .bodies
+        .get(seed.body_id.0 as usize)
+        .filter(|b| b.id == seed.body_id && !b.faces.is_empty())
+    {
+        for &fid in &body.faces {
+            if let Some(f) = doc.face(fid) {
+                check_candidate(f);
+            }
+        }
+    } else {
+        for f in &doc.faces {
+            check_candidate(f);
         }
     }
     if out.is_empty() {
@@ -789,7 +847,14 @@ pub fn group_coaxial_holes(
     face_ids: &[FaceId],
     spindle_up_world: DVec3,
 ) -> Vec<LogicalCylindricalHole> {
-    let mut visited = Vec::<FaceId>::new();
+    let mut visited = std::collections::HashSet::<FaceId>::with_capacity(face_ids.len());
+    let mut poly_by_edge: Vec<Option<&[DVec3]>> = vec![None; doc.edges.len()];
+    for ep in &doc.render_mesh.edge_polylines {
+        if let Some(slot) = poly_by_edge.get_mut(ep.edge_id.0 as usize) {
+            *slot = Some(ep.points_mm.as_slice());
+        }
+    }
+    let poly_index = Some(poly_by_edge.as_slice());
     let mut holes = Vec::new();
 
     for &fid in face_ids {
@@ -809,16 +874,16 @@ pub fn group_coaxial_holes(
             continue;
         };
 
-        let group = expand_coaxial_hole_faces(doc, fid);
+        let group = expand_coaxial_hole_faces_with_polylines(doc, fid, poly_index);
         let mut top_proj = f64::NEG_INFINITY;
         let mut bot_proj = f64::INFINITY;
         let mut all_through = true;
 
         for &gfid in &group {
-            if !visited.contains(&gfid) {
-                visited.push(gfid);
-            }
-            if let Some(sp) = analyze_cylindrical_hole(doc, gfid, spindle_up_world) {
+            visited.insert(gfid);
+            if let Some(sp) =
+                analyze_cylindrical_hole_with_polylines(doc, gfid, spindle_up_world, poly_index)
+            {
                 top_proj = top_proj.max(sp.top_proj_mm);
                 bot_proj = bot_proj.min(sp.bottom_proj_mm);
                 if !sp.is_through_hole {
