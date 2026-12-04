@@ -610,3 +610,127 @@ pub fn detect_rotary_axial_undercut_warning(
         None
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use std::f64::consts::TAU;
+
+    use chip_math::approx_eq;
+    use chip_tools::CutterGeometry;
+
+    use super::*;
+    use crate::rotary::{RotaryDirection, RotaryDriveMode, RotaryUnwindMode};
+
+    fn test_rot_x() -> ResolvedRotaryConfig {
+        ResolvedRotaryConfig {
+            mode: RotaryDriveMode::Simultaneous4Axis,
+            axis: RotaryAxisKind::XAxis,
+            direction: RotaryDirection::RightHandCcw,
+            axis_letter: 'A',
+            center_wcs: DVec3::ZERO,
+            stock_u_min: 0.0,
+            stock_u_max: 40.0,
+            stock_outer_radius_mm: 20.0,
+            clearance_radius_mm: 30.0,
+            chuck_end_positive: false,
+            chuck_u_min: -20.0,
+            chuck_u_max: 0.0,
+            chuck_radius_mm: 32.5,
+            unwind_mode: RotaryUnwindMode::ContinuousMultiTurn,
+        }
+    }
+
+    fn build_eccentric_cylinder_mesh(
+        x0: f64,
+        x1: f64,
+        cz: f64,
+        r: f64,
+        n_seg: usize,
+    ) -> SurfaceMesh3D {
+        let mut vertices = Vec::with_capacity(2 * n_seg);
+        for &x in &[x0, x1] {
+            for i in 0..n_seg {
+                let ang = TAU * (i as f64) / (n_seg as f64);
+                vertices.push(DVec3::new(x, r * ang.cos(), cz + r * ang.sin()));
+            }
+        }
+        let mut triangles = Vec::with_capacity(2 * n_seg);
+        let mut aabb = Aabb3::EMPTY;
+        for i in 0..n_seg {
+            let j = (i + 1) % n_seg;
+            let a0 = i as u32;
+            let a1 = j as u32;
+            let b0 = (n_seg + i) as u32;
+            let b1 = (n_seg + j) as u32;
+            for tri_idx in [[a0, a1, b1], [a0, b1, b0]] {
+                let v0 = vertices[tri_idx[0] as usize];
+                let v1 = vertices[tri_idx[1] as usize];
+                let v2 = vertices[tri_idx[2] as usize];
+                let tri_aabb = Aabb3::new(v0.min(v1).min(v2), v0.max(v1).max(v2));
+                aabb = aabb.union(&tri_aabb);
+                triangles.push(MeshTriangle {
+                    indices: tri_idx,
+                    normal: (v1 - v0).cross(v2 - v0).normalize_or_zero(),
+                    aabb: tri_aabb,
+                });
+            }
+        }
+        SurfaceMesh3D::from_indexed_triangles(vertices, triangles, aabb)
+    }
+
+    #[test]
+    fn drop_cutter_rotary_negative_z_floor_clears_air_and_catches_sub_axis_mesh() {
+        let rot = test_rot_x();
+        let geom = CutterGeometry::BallEndmill {
+            diameter_mm: 3.175,
+            flute_length_mm: 24.0,
+            overall_length_mm: 50.0,
+            shank_diameter_mm: 3.175,
+            flutes: 2,
+        };
+        let cutter = SurfaceCutterProfile::from_tool_geometry(&geom, 0.0, 0.0);
+        let r_ball = 1.5875_f64;
+        let z_rel_min = -r_ball;
+
+        // 1. Eccentric cylinder centered at Z=+10, R=7.5 (2.5 mm air gap to rotary axis)
+        let mesh_gap25 = build_eccentric_cylinder_mesh(10.0, 30.0, 10.0, 7.5, 96);
+
+        // At θ=90°, cylinder occupies Y∈[-17.5, -2.5], Z∈[-7.5, +7.5].
+        // At c=0.0 (void centerline), cutter clears part completely down to z_rel_min.
+        let z_void =
+            drop_cutter_rotary_z_rel(&mesh_gap25, &rot, &cutter, 20.0, 0.0, 90.0, z_rel_min);
+        assert!(
+            approx_eq(z_void, z_rel_min, 1e-6),
+            "Centerline void at θ=90° must drop cleanly to z_rel_min={z_rel_min}, got {z_void}"
+        );
+
+        // At exact tangent offset c = -2.5 + 1.5875 = -0.9125, ball equator touches Y=-2.5, Z=0.0
+        // so cutter tip reaches z_rel_min = -1.5875 without lifting.
+        let z_tan =
+            drop_cutter_rotary_z_rel(&mesh_gap25, &rot, &cutter, 20.0, -0.9125, 90.0, z_rel_min);
+        assert!(
+            (z_tan - z_rel_min).abs() < 0.02,
+            "Tangent offset c=-0.9125 at θ=90° must reach ~{z_rel_min:.4}, got {z_tan:.4}"
+        );
+
+        // Shifting 0.5 mm further toward the cylinder (c = -1.4125) must lift cleanly onto the flank!
+        let z_flank =
+            drop_cutter_rotary_z_rel(&mesh_gap25, &rot, &cutter, 20.0, -1.4125, 90.0, z_rel_min);
+        assert!(
+            z_flank > 1.0,
+            "Shifting onto eccentric flank (c=-1.4125) must lift cutter above +1.0 mm, got {z_flank:.4}"
+        );
+
+        // 2. Eccentric cylinder centered at Z=+8.5, R=7.5 (only 1.0 mm gap to rotary axis!)
+        // At θ=180°, its top surface sits BELOW centerline at Z = -1.0 mm.
+        // Negative z_rel_min = -1.5875 MUST stop at Z = -1.0 mm and NEVER gouge below -1.0 mm!
+        let mesh_gap10 = build_eccentric_cylinder_mesh(10.0, 30.0, 8.5, 7.5, 96);
+        let z_sub =
+            drop_cutter_rotary_z_rel(&mesh_gap10, &rot, &cutter, 20.0, 0.0, 180.0, z_rel_min);
+        assert!(
+            (z_sub - -1.0).abs() < 0.02,
+            "Sub-axis cylinder top at Z=-1.0 mm must stop cutter tip at -1.0 mm (never gouging to -1.5875), got {z_sub:.4}"
+        );
+    }
+}

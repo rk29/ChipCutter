@@ -22,7 +22,9 @@ use crate::{
         mesh_has_steep_circumferential_overhang, next_monotonic_rotary_deg, resolve_rotary_window,
     },
     strategies::{StrategyExecContext, compute_z_levels},
-    surface3d::{SurfaceCutterProfile, SurfaceMesh3D, stepover_for_cusp_height},
+    surface3d::{
+        SurfaceCutterProfile, SurfaceCutterShape, SurfaceMesh3D, stepover_for_cusp_height,
+    },
     toolpath::ToolpathBuilder,
     wcs::CamError,
 };
@@ -115,13 +117,14 @@ pub fn generate_rotary4axis_sim(
         ctx.passes.stock_to_leave_axial.value_mm,
     );
     let r_floor = win.r_floor;
+    let z_rel_min = compute_under_axis_z_rel_min(ctx, &base_mesh, &rot, &cutter, r_floor);
     let r_ceiling_override =
         (win.r_ceiling < rot.stock_outer_radius_mm - 1e-6).then_some(win.r_ceiling);
     let r_outer_est = rot.stock_outer_radius_mm.max(2.0);
     let max_safe_cross = (r_outer_est * 0.65).max(0.5);
 
     // Stage A: Compute smooth C1-continuous cross-axis offset field `c_cross(u, θ)`
-    let c_field = compute_cross_offset_field(
+    let (c_field, has_eccentric_voids) = compute_cross_offset_field(
         &base_mesh,
         &rot,
         &cutter,
@@ -132,6 +135,7 @@ pub fn generate_rotary4axis_sim(
         angular_span_deg,
         is_full_turn,
         r_floor,
+        z_rel_min,
         max_safe_cross,
     );
     ctx.check_cancel()?;
@@ -209,6 +213,7 @@ pub fn generate_rotary4axis_sim(
                     end_deg,
                     is_full_turn,
                     r_floor,
+                    has_eccentric_voids,
                     r_ceiling_override,
                     stepover_mm,
                     d_theta,
@@ -244,6 +249,7 @@ pub fn generate_rotary4axis_sim(
                     end_deg,
                     is_full_turn,
                     r_floor,
+                    has_eccentric_voids,
                     r_ceiling_override,
                     r_outer_est,
                     stepover_mm,
@@ -275,7 +281,8 @@ pub fn generate_rotary4axis_sim(
     Ok(())
 }
 
-/// Smooth cross-axis lateral offset field `c_cross(u, θ)` (`mm`).
+/// Smooth cross-axis lateral offset field `c_cross(u, θ)` (`mm`) with optional per-cell
+/// under-axis floor `z_floor_rel(u, θ)` (`mm`) for eccentric off-axis voids.
 enum CrossOffsetField {
     Fixed(f64),
     Grid {
@@ -287,10 +294,53 @@ enum CrossOffsetField {
         n_theta: usize,
         is_full_turn: bool,
         c_cross_slices: Vec<Vec<f64>>,
+        z_floor_slices: Option<Vec<Vec<f64>>>,
     },
 }
 
 impl CrossOffsetField {
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    fn sample_grid(
+        slices: &[Vec<f64>],
+        u_start: f64,
+        du: f64,
+        n_u: usize,
+        start_deg: f64,
+        d_theta: f64,
+        n_theta: usize,
+        is_full_turn: bool,
+        u: f64,
+        theta_deg: f64,
+    ) -> f64 {
+        let fu = ((u - u_start) / du).clamp(0.0, n_u as f64);
+        let iu0 = (fu.floor() as usize).min(n_u);
+        let iu1 = (iu0 + 1).min(n_u);
+        let tu = (fu - iu0 as f64).clamp(0.0, 1.0);
+
+        let (it0, it1, tt) = if is_full_turn {
+            let wrapped = (theta_deg - start_deg).rem_euclid(360.0);
+            let ft = wrapped / d_theta;
+            let i0 = (ft.floor() as usize) % n_theta;
+            let i1 = (i0 + 1) % n_theta;
+            (i0, i1, (ft - ft.floor()).clamp(0.0, 1.0))
+        } else {
+            let max_idx = slices.len().saturating_sub(1);
+            let ft = ((theta_deg - start_deg) / d_theta).clamp(0.0, max_idx as f64);
+            let i0 = (ft.floor() as usize).min(max_idx);
+            let i1 = (i0 + 1).min(max_idx);
+            (i0, i1, (ft - i0 as f64).clamp(0.0, 1.0))
+        };
+
+        let c00 = slices[it0][iu0];
+        let c01 = slices[it0][iu1];
+        let c10 = slices[it1][iu0];
+        let c11 = slices[it1][iu1];
+        let c0 = c00 + (c01 - c00) * tu;
+        let c1 = c10 + (c11 - c10) * tu;
+        c0 + (c1 - c0) * tt
+    }
+
     #[inline]
     fn sample(&self, u: f64, theta_deg: f64) -> f64 {
         match self {
@@ -304,34 +354,48 @@ impl CrossOffsetField {
                 n_theta,
                 is_full_turn,
                 c_cross_slices,
-            } => {
-                let fu = ((u - *u_start) / *du).clamp(0.0, *n_u as f64);
-                let iu0 = (fu.floor() as usize).min(*n_u);
-                let iu1 = (iu0 + 1).min(*n_u);
-                let tu = (fu - iu0 as f64).clamp(0.0, 1.0);
+                ..
+            } => Self::sample_grid(
+                c_cross_slices,
+                *u_start,
+                *du,
+                *n_u,
+                *start_deg,
+                *d_theta,
+                *n_theta,
+                *is_full_turn,
+                u,
+                theta_deg,
+            ),
+        }
+    }
 
-                let (it0, it1, tt) = if *is_full_turn {
-                    let wrapped = (theta_deg - *start_deg).rem_euclid(360.0);
-                    let ft = wrapped / *d_theta;
-                    let i0 = (ft.floor() as usize) % *n_theta;
-                    let i1 = (i0 + 1) % *n_theta;
-                    (i0, i1, (ft - ft.floor()).clamp(0.0, 1.0))
-                } else {
-                    let max_idx = c_cross_slices.len().saturating_sub(1);
-                    let ft = ((theta_deg - *start_deg) / *d_theta).clamp(0.0, max_idx as f64);
-                    let i0 = (ft.floor() as usize).min(max_idx);
-                    let i1 = (i0 + 1).min(max_idx);
-                    (i0, i1, (ft - i0 as f64).clamp(0.0, 1.0))
-                };
-
-                let c00 = c_cross_slices[it0][iu0];
-                let c01 = c_cross_slices[it0][iu1];
-                let c10 = c_cross_slices[it1][iu0];
-                let c11 = c_cross_slices[it1][iu1];
-                let c0 = c00 + (c01 - c00) * tu;
-                let c1 = c10 + (c11 - c10) * tu;
-                c0 + (c1 - c0) * tt
-            }
+    #[inline]
+    fn z_floor_at(&self, u: f64, theta_deg: f64, default_r_floor: f64) -> f64 {
+        match self {
+            Self::Grid {
+                u_start,
+                du,
+                n_u,
+                start_deg,
+                d_theta,
+                n_theta,
+                is_full_turn,
+                z_floor_slices: Some(z_slices),
+                ..
+            } => Self::sample_grid(
+                z_slices,
+                *u_start,
+                *du,
+                *n_u,
+                *start_deg,
+                *d_theta,
+                *n_theta,
+                *is_full_turn,
+                u,
+                theta_deg,
+            ),
+            _ => default_r_floor,
         }
     }
 }
@@ -376,12 +440,165 @@ fn sample_centerline_radius_grid(
     (n_u, du, n_theta, d_theta, r_center)
 }
 
-/// Applies `smooth_passes` of bounded 5-point stencil smoothing to a `(theta, u)` cross-offset grid,
-/// enforcing `|c_cross| <= min(r_center, max_safe_cross)` at every cell so smoothing never bleeds
-/// non-zero lateral offsets into empty-center voids (`r_center == 0`).
+#[inline]
+fn cutter_corner_radius_mm(cutter: &SurfaceCutterProfile) -> f64 {
+    match cutter.shape {
+        SurfaceCutterShape::Ball { radius_mm } => radius_mm,
+        SurfaceCutterShape::BullNose {
+            corner_radius_mm, ..
+        } => corner_radius_mm,
+        SurfaceCutterShape::Flat { .. } | SurfaceCutterShape::TaperedVBit { .. } => 0.0,
+    }
+}
+
+/// Computes the collision-checked negative tip height allowance `z_rel_min <= r_floor` (`mm`
+/// relative to `rot.center_wcs.z`) for off-axis / eccentric centerline voids so ball- and
+/// bull-nose cutters can bring their cutting equator down to `Z = rot.center_wcs.z` without
+/// holder or shank interference.
+fn compute_under_axis_z_rel_min(
+    ctx: &StrategyExecContext<'_>,
+    base_mesh: &SurfaceMesh3D,
+    rot: &ResolvedRotaryConfig,
+    cutter: &SurfaceCutterProfile,
+    r_floor: f64,
+) -> f64 {
+    if ctx.heights.bottom_z_wcs >= rot.center_wcs.z - 1e-4 {
+        return r_floor;
+    }
+    let desired_dip = cutter_corner_radius_mm(cutter).max(0.5 * cutter.max_radius_mm());
+    let bottom_budget = (rot.center_wcs.z - ctx.heights.bottom_z_wcs).max(0.0);
+    let asm_prof = SurfaceCutterProfile::from_tool(
+        ctx.tool,
+        ctx.passes.stock_to_leave_radial.value_mm,
+        ctx.passes.stock_to_leave_axial.value_mm,
+        0.5,
+    );
+    let r_part_max = mesh_max_radius_clear(
+        base_mesh,
+        rot,
+        cutter,
+        ctx.passes.stock_to_leave_radial.value_mm,
+    );
+    let reach_budget = if let Some(asm) = asm_prof.assembly {
+        let holder_margin =
+            (asm.stickout_length_mm - asm.holder_clearance_mm - r_part_max).max(0.0);
+        let shank_margin = if asm.effective_shank_radius_mm() > cutter.max_radius_mm() + 1e-4 {
+            (asm.flute_length_mm - r_part_max).max(0.0)
+        } else {
+            (asm.flute_length_mm - cutter.max_radius_mm()).max(0.0)
+        };
+        holder_margin.min(shank_margin)
+    } else {
+        (cutter.flute_length_mm - cutter.max_radius_mm()).max(0.0)
+    };
+    let safe_dip = desired_dip.min(bottom_budget).min(reach_budget);
+    if safe_dip > 1e-4 { -safe_dip } else { r_floor }
+}
+
+/// Probes a symmetric lateral fan `c ∈ [-c_void_lim, +c_void_lim]` at an eccentric centerline void
+/// cell (`r_center <= r_floor + 1e-4`) using exact `drop_cutter_rotary_z_rel` at `z_void_floor`,
+/// bisecting the nearest air-to-part tangent contact boundary along the off-axis flank/underside.
+///
+/// Returns `(c_target, dip_weight)` where `dip_weight ∈ [0.0, 1.0]` activates under-axis tip dip
+/// only when an asymmetric off-axis flank is present, keeping open empty-air cells and symmetric
+/// multi-prong open channels centered at `(c = 0, z = r_floor)` so no center stem is ever left.
+fn probe_eccentric_void_tangent_c(
+    base_mesh: &SurfaceMesh3D,
+    rot: &ResolvedRotaryConfig,
+    cutter: &SurfaceCutterProfile,
+    u_val: f64,
+    theta_deg: f64,
+    z_void_floor: f64,
+    c_void_lim: f64,
+) -> (f64, f64) {
+    const SCAN_STEPS: usize = 8;
+    const BISECT_ITERS: usize = 7;
+    let hit_thresh = z_void_floor + 1e-3;
+    let tool_r = cutter.max_radius_mm().max(0.25);
+
+    let mut side_hits: [Option<(f64, f64, f64)>; 2] = [None, None]; // (abs_c_air, c_target, weight)
+    for (side_idx, sign) in [-1.0_f64, 1.0_f64].into_iter().enumerate() {
+        let mut prev_c = 0.0_f64;
+        let mut hit_c: Option<f64> = None;
+        for step in 1..=SCAN_STEPS {
+            let c_cand = sign * ((step as f64) / (SCAN_STEPS as f64)) * c_void_lim;
+            let z_cand = drop_cutter_rotary_z_rel(
+                base_mesh,
+                rot,
+                cutter,
+                u_val,
+                c_cand,
+                theta_deg,
+                z_void_floor,
+            );
+            if z_cand > hit_thresh {
+                hit_c = Some(c_cand);
+                break;
+            }
+            prev_c = c_cand;
+        }
+        let Some(mut c_part) = hit_c else {
+            continue;
+        };
+        let mut c_air = prev_c;
+        for _ in 0..BISECT_ITERS {
+            let c_mid = 0.5 * (c_air + c_part);
+            let z_mid = drop_cutter_rotary_z_rel(
+                base_mesh,
+                rot,
+                cutter,
+                u_val,
+                c_mid,
+                theta_deg,
+                z_void_floor,
+            );
+            if z_mid > hit_thresh {
+                c_part = c_mid;
+            } else {
+                c_air = c_mid;
+            }
+        }
+        // Hold full tangent reach along substantial vertical/underside flanks and taper smoothly
+        // to `0.0` as the off-axis cylinder drops beneath `z_void_floor` on the far side.
+        let probe_step = (0.35 * tool_r).clamp(0.25, 0.75);
+        let c_in = (c_part + sign * probe_step).clamp(-c_void_lim, c_void_lim);
+        let z_in =
+            drop_cutter_rotary_z_rel(base_mesh, rot, cutter, u_val, c_in, theta_deg, z_void_floor);
+        let wall_rise = (z_in - z_void_floor).max(0.0);
+        let weight = (wall_rise / (0.8 * tool_r)).clamp(0.0, 1.0);
+        let c_target = (c_air * weight).clamp(-c_void_lim, c_void_lim);
+        side_hits[side_idx] = Some((c_air.abs(), c_target, weight));
+    }
+
+    match side_hits {
+        [Some((an, cn, wn)), Some((ap, cp, wp))] => {
+            // Symmetric two-sided open channel (e.g. twin prongs straddling the rotary axis):
+            // keep cutter centered on `(c = 0, z = r_floor)` so centerline stock clears cleanly.
+            if (an - ap).abs() <= 0.5 * tool_r {
+                (0.0, 0.0)
+            } else if an < ap {
+                (cn, wn)
+            } else {
+                (cp, wp)
+            }
+        }
+        [Some((_, cn, wn)), None] => (cn, wn),
+        [None, Some((_, cp, wp))] => (cp, wp),
+        [None, None] => (0.0, 0.0),
+    }
+}
+
+/// Applies `smooth_passes` of bounded 5-point stencil smoothing to a `(theta, u)` cross-offset grid.
+///
+/// On centered (non-eccentric) slices, enforces `|c_cross| <= min(r_center, max_safe_cross)` at
+/// every cell so smoothing never bleeds non-zero lateral offsets into empty-center voids. On
+/// detected eccentric off-axis slices (`eccentric_void_lim[iu] > 0.0`), relaxes the per-cell bound
+/// to `max(r_center, eccentric_void_lim[iu]).min(max_safe_cross)` so the cutter can smoothly shift
+/// into collision-free underside tangent contact.
 fn smooth_cross_offset_grid(
     mut cur: Vec<Vec<f64>>,
     r_center: &[Vec<f64>],
+    eccentric_void_lim: Option<&[f64]>,
     is_full_turn: bool,
     smooth_passes: usize,
     max_safe_cross: f64,
@@ -412,7 +629,11 @@ fn smooth_cross_offset_grid(
                     + 0.20 * cur[itn][iu]
                     + 0.10 * cur[it][iup]
                     + 0.10 * cur[it][iun];
-                let cell_limit = r_center[it][iu].max(0.0).min(max_safe_cross);
+                let r_bound = match eccentric_void_lim {
+                    Some(void_lims) if void_lims[iu] > 0.0 => r_center[it][iu].max(void_lims[iu]),
+                    _ => r_center[it][iu].max(0.0),
+                };
+                let cell_limit = r_bound.min(max_safe_cross);
                 next[it][iu] = val.clamp(-cell_limit, cell_limit);
             }
         }
@@ -422,7 +643,8 @@ fn smooth_cross_offset_grid(
 }
 
 /// Computes the smooth cross-axis lateral offset field `c_cross(u, θ)` (`mm`) using direct
-/// exact `f64` centerline drop-cutter queries.
+/// exact `f64` centerline drop-cutter queries, together with a flag indicating whether any axial
+/// slice exhibits an eccentric off-axis centerline void.
 #[allow(clippy::too_many_arguments)]
 fn compute_cross_offset_field(
     base_mesh: &SurfaceMesh3D,
@@ -435,8 +657,9 @@ fn compute_cross_offset_field(
     angular_span_deg: f64,
     is_full_turn: bool,
     r_floor: f64,
+    z_rel_min: f64,
     max_safe_cross: f64,
-) -> CrossOffsetField {
+) -> (CrossOffsetField, bool) {
     let smooth_passes = params.tilt_smoothing_window.clamp(0, 12) as usize;
     match params.tilt_mode {
         RotaryTiltMode::FixedLateralOffset => {
@@ -445,7 +668,7 @@ fn compute_cross_offset_field(
                 .value_mm
                 .clamp(-max_safe_cross, max_safe_cross);
             if c_fixed.abs() <= 1e-6 {
-                return CrossOffsetField::Fixed(0.0);
+                return (CrossOffsetField::Fixed(0.0), false);
             }
 
             let (n_u, du, n_theta, d_theta, r_center) = sample_centerline_radius_grid(
@@ -465,7 +688,7 @@ fn compute_cross_offset_field(
                 .iter()
                 .any(|row| row.iter().any(|&r| r < c_abs - 1e-4));
             if !needs_center_taper {
-                return CrossOffsetField::Fixed(c_fixed);
+                return (CrossOffsetField::Fixed(c_fixed), false);
             }
 
             let raw: Vec<Vec<f64>> = r_center
@@ -476,23 +699,28 @@ fn compute_cross_offset_field(
                         .collect()
                 })
                 .collect();
-            let cur = smooth_cross_offset_grid(raw, &r_center, is_full_turn, smooth_passes, c_abs);
+            let cur =
+                smooth_cross_offset_grid(raw, &r_center, None, is_full_turn, smooth_passes, c_abs);
 
-            CrossOffsetField::Grid {
-                u_start,
-                du,
-                n_u,
-                start_deg,
-                d_theta,
-                n_theta,
-                is_full_turn,
-                c_cross_slices: cur,
-            }
+            (
+                CrossOffsetField::Grid {
+                    u_start,
+                    du,
+                    n_u,
+                    start_deg,
+                    d_theta,
+                    n_theta,
+                    is_full_turn,
+                    c_cross_slices: cur,
+                    z_floor_slices: None,
+                },
+                false,
+            )
         }
         RotaryTiltMode::SurfaceNormalAutoTilt => {
             let max_tilt_rad = params.max_tilt_deg.clamp(0.0, 40.0).to_radians();
             if max_tilt_rad <= 1e-4 {
-                return CrossOffsetField::Fixed(0.0);
+                return (CrossOffsetField::Fixed(0.0), false);
             }
 
             // Exact centerline drop-cutter pass to estimate local circumferential flank slope `dr/(r*dθ)`
@@ -510,6 +738,35 @@ fn compute_cross_offset_field(
             );
             let theta_count = r_center.len();
             let nu = n_u + 1;
+
+            // Detect eccentric axial slices where some angles have an empty centerline void
+            // (`r_center <= r_floor`) while other angles at the same `iu` have off-axis material
+            // (`r_center > r_floor + 0.5 mm`). Centered slices keep `eccentric_void_lim[iu] == 0.0`.
+            let sin_max_tilt = max_tilt_rad.sin();
+            let tool_r = cutter.max_radius_mm();
+            let mut eccentric_void_lim = vec![0.0_f64; nu];
+            let mut has_eccentric_voids = false;
+            for iu in 0..nu {
+                let mut r_slice_max = 0.0_f64;
+                let mut has_void = false;
+                for row in &r_center {
+                    let r = row[iu].max(0.0);
+                    r_slice_max = r_slice_max.max(r);
+                    if r <= r_floor + 1e-4 {
+                        has_void = true;
+                    }
+                }
+                if has_void && r_slice_max > r_floor + 0.5 {
+                    eccentric_void_lim[iu] =
+                        max_safe_cross.min(r_slice_max * sin_max_tilt + tool_r);
+                    has_eccentric_voids = true;
+                }
+            }
+            let z_void_floor = if has_eccentric_voids {
+                z_rel_min
+            } else {
+                r_floor
+            };
 
             // Convert circumferential slope into bounded cross-axis offset aligning cutter with flank normal
             let d_th_rad = d_theta.to_radians().max(1e-4);
@@ -552,6 +809,12 @@ fn compute_cross_offset_field(
                 }
             }
 
+            let mut raw_dip_weights = if has_eccentric_voids && z_void_floor < r_floor - 1e-4 {
+                Some(vec![vec![0.0_f64; nu]; theta_count])
+            } else {
+                None
+            };
+
             // Overhang-aware multi-offset circumferential flank probing: activates strictly when
             // the target mesh contains steep (>70°) or overhanging circumferential blade walls so
             // non-overhanging flutes/cams (and Phase 5 goldens) remain 100% bit-identical.
@@ -562,22 +825,45 @@ fn compute_cross_offset_field(
                 u_end,
                 cutter.max_radius_mm(),
             );
-            if probed_overhangs {
+            if probed_overhangs || has_eccentric_voids {
                 const CLIFF_SLOPE_THRESH: f64 = 0.700_207_538_209_709_7; // tan(35°)
                 let look_steps =
                     ((params.max_tilt_deg.clamp(5.0, 40.0) * 0.90) / d_theta).ceil() as usize;
                 let look_steps = look_steps.clamp(2, 24);
-                let sin_max_tilt = max_tilt_rad.sin();
 
-                let probed: Vec<Vec<f64>> = (0..theta_count)
+                let probed: Vec<(Vec<f64>, Vec<f64>)> = (0..theta_count)
                     .into_par_iter()
                     .map(|it| {
                         let theta_deg = start_deg + (it as f64) * d_theta;
                         let mut row = raw[it].clone();
+                        let mut dip_row = vec![0.0_f64; nu];
 
                         for (iu, c_out) in row.iter_mut().enumerate() {
                             let r_raw = r_center[it][iu].max(0.0);
-                            if r_raw <= r_floor + 1e-4 {
+                            let c_void_lim = eccentric_void_lim[iu];
+
+                            // Eccentric off-axis slice: probe void cells directly for collision-free
+                            // side-wall/underside tangent contact and preserve smooth slope offsets
+                            // on non-void angles without dropping off the cliff into empty air.
+                            if c_void_lim > 0.0 {
+                                if r_raw <= r_floor + 1e-4 {
+                                    let u_val = u_start + (iu as f64) * du;
+                                    let (c_void, dip_w) = probe_eccentric_void_tangent_c(
+                                        base_mesh,
+                                        rot,
+                                        cutter,
+                                        u_val,
+                                        theta_deg,
+                                        z_void_floor,
+                                        c_void_lim,
+                                    );
+                                    *c_out = c_void;
+                                    dip_row[iu] = dip_w;
+                                }
+                                continue;
+                            }
+
+                            if !probed_overhangs || r_raw <= r_floor + 1e-4 {
                                 continue;
                             }
                             let c_lim = (r_raw * sin_max_tilt).min(r_raw).min(max_safe_cross);
@@ -727,26 +1013,42 @@ fn compute_cross_offset_field(
 
                             *c_out = c_target.clamp(-c_lim, c_lim);
                         }
-                        row
+                        (row, dip_row)
                     })
                     .collect();
-                raw = probed;
+                let (probed_c, probed_dip): (Vec<Vec<f64>>, Vec<Vec<f64>>) =
+                    probed.into_iter().unzip();
+                raw = probed_c;
+                if raw_dip_weights.is_some() {
+                    raw_dip_weights = Some(probed_dip);
+                }
             }
 
             // Smooth cross-axis tilt field so simultaneous Y/X & rotary motion stays C1-smooth
-            // with zero sudden cross-axis jerks across steep overhang transitions.
-            let cur = if probed_overhangs {
+            // with zero sudden cross-axis jerks across steep overhang or eccentric transitions.
+            let cur = if probed_overhangs || has_eccentric_voids {
+                let void_lims_opt = has_eccentric_voids.then_some(eccentric_void_lim.as_slice());
+                let pre_passes = if has_eccentric_voids {
+                    smooth_passes.max(4)
+                } else {
+                    smooth_passes.max(8)
+                };
                 let mut g = smooth_cross_offset_grid(
                     raw,
                     &r_center,
+                    void_lims_opt,
                     is_full_turn,
-                    smooth_passes.max(8),
+                    pre_passes,
                     max_safe_cross,
                 );
                 // Enforce a strict angular & axial rate-of-change bound (`<= 0.45 mm/deg`) via
                 // iterative projection so steep overhang reversals never create cross-axis jerks.
                 let max_dc_th = (0.45 * d_theta).max(0.15);
-                let max_dc_u = (0.60 * du).max(0.15);
+                let max_dc_u = if has_eccentric_voids {
+                    (1.0 * du).max(0.25)
+                } else {
+                    (0.60 * du).max(0.15)
+                };
                 for _ in 0..8 {
                     let mut changed = false;
                     for it in 0..theta_count {
@@ -782,27 +1084,88 @@ fn compute_cross_offset_field(
                         break;
                     }
                 }
-                smooth_cross_offset_grid(g, &r_center, is_full_turn, 2, max_safe_cross)
+                smooth_cross_offset_grid(
+                    g,
+                    &r_center,
+                    void_lims_opt,
+                    is_full_turn,
+                    2,
+                    max_safe_cross,
+                )
             } else {
                 smooth_cross_offset_grid(
                     raw,
                     &r_center,
+                    None,
                     is_full_turn,
                     smooth_passes,
                     max_safe_cross,
                 )
             };
 
-            CrossOffsetField::Grid {
-                u_start,
-                du,
-                n_u,
-                start_deg,
-                d_theta,
-                n_theta,
-                is_full_turn,
-                c_cross_slices: cur,
-            }
+            let z_floor_slices = raw_dip_weights.map(|raw_dip| {
+                let mut dip = raw_dip.clone();
+                let mut next = vec![vec![0.0_f64; nu]; theta_count];
+                for _ in 0..3 {
+                    for it in 0..theta_count {
+                        let itp = if is_full_turn {
+                            (it + theta_count - 1) % theta_count
+                        } else {
+                            it.saturating_sub(1)
+                        };
+                        let itn = if is_full_turn {
+                            (it + 1) % theta_count
+                        } else {
+                            (it + 1).min(theta_count - 1)
+                        };
+                        for iu in 0..nu {
+                            if eccentric_void_lim[iu] <= 0.0
+                                || (raw_dip[it][iu] <= 1e-6 && cur[it][iu].abs() < 0.05)
+                            {
+                                next[it][iu] = 0.0;
+                                continue;
+                            }
+                            let iup = iu.saturating_sub(1);
+                            let iun = (iu + 1).min(nu - 1);
+                            let val = 0.40 * dip[it][iu]
+                                + 0.20 * dip[itp][iu]
+                                + 0.20 * dip[itn][iu]
+                                + 0.10 * dip[it][iup]
+                                + 0.10 * dip[it][iun];
+                            next[it][iu] = val.clamp(0.0, 1.0);
+                        }
+                    }
+                    std::mem::swap(&mut dip, &mut next);
+                }
+                for it in 0..theta_count {
+                    for iu in 0..nu {
+                        let w = if eccentric_void_lim[iu] <= 0.0
+                            || (raw_dip[it][iu] <= 1e-6 && cur[it][iu].abs() < 0.05)
+                        {
+                            0.0
+                        } else {
+                            dip[it][iu].max(raw_dip[it][iu]).clamp(0.0, 1.0)
+                        };
+                        dip[it][iu] = r_floor + (z_void_floor - r_floor) * w;
+                    }
+                }
+                dip
+            });
+
+            (
+                CrossOffsetField::Grid {
+                    u_start,
+                    du,
+                    n_u,
+                    start_deg,
+                    d_theta,
+                    n_theta,
+                    is_full_turn,
+                    c_cross_slices: cur,
+                    z_floor_slices,
+                },
+                has_eccentric_voids,
+            )
         }
     }
 }
@@ -820,13 +1183,18 @@ fn off_center_wcs(rot: &ResolvedRotaryConfig, u_axial: f64, c_cross: f64, z_rel:
 
 #[inline]
 fn clamp_to_shell(c_cross: f64, z_surf: f64, r_ceil: f64) -> f64 {
-    let z_shell = (r_ceil * r_ceil - c_cross * c_cross).max(0.0).sqrt();
+    let z_shell = if r_ceil < 0.0 {
+        r_ceil
+    } else {
+        (r_ceil * r_ceil - c_cross * c_cross).max(0.0).sqrt()
+    };
     z_surf.max(z_shell)
 }
 
 /// Evaluates exact `(u, theta_deg, c_cross, z_rel)` in parallel along a sequence of `(u, theta_deg)`
 /// coordinates, then recursively refines every chord whose midpoint deviates from exact `f64`
 /// off-centerline drop-cutter contact (guarding both convex peaks `> 4 µm` and concave valleys).
+#[allow(clippy::too_many_arguments)]
 fn evaluate_and_refine_4axis_strip(
     base_mesh: &SurfaceMesh3D,
     rot: &ResolvedRotaryConfig,
@@ -834,6 +1202,7 @@ fn evaluate_and_refine_4axis_strip(
     c_field: &CrossOffsetField,
     coords: &[(f64, f64)],
     r_floor: f64,
+    has_eccentric_voids: bool,
     smooth_tol: f64,
 ) -> Vec<(f64, f64, f64, f64)> {
     if coords.is_empty() {
@@ -844,7 +1213,8 @@ fn evaluate_and_refine_4axis_strip(
         .par_iter()
         .map(|&(u, th)| {
             let c = c_field.sample(u, th);
-            let z = drop_cutter_rotary_z_rel(base_mesh, rot, cutter, u, c, th, r_floor);
+            let z_floor = c_field.z_floor_at(u, th, r_floor);
+            let z = drop_cutter_rotary_z_rel(base_mesh, rot, cutter, u, c, th, z_floor);
             (u, th, c, z)
         })
         .collect();
@@ -864,6 +1234,7 @@ fn evaluate_and_refine_4axis_strip(
                 cutter,
                 c_field,
                 r_floor,
+                has_eccentric_voids,
                 evaluated[i],
                 evaluated[i + 1],
                 concave_tol,
@@ -893,13 +1264,19 @@ fn refine_4axis_segment(
     cutter: &SurfaceCutterProfile,
     c_field: &CrossOffsetField,
     r_floor: f64,
+    has_eccentric_voids: bool,
     a: (f64, f64, f64, f64),
     b: (f64, f64, f64, f64),
     concave_tol: f64,
     depth: u8,
     out: &mut Vec<(f64, f64, f64, f64)>,
 ) {
-    let max_depth = if (b.3 - a.3).abs() > 0.25 { 8 } else { 4 };
+    let max_depth = if (b.3 - a.3).abs() > 0.25 || (has_eccentric_voids && (b.2 - a.2).abs() > 0.25)
+    {
+        8
+    } else {
+        4
+    };
     if depth >= max_depth {
         return;
     }
@@ -914,13 +1291,14 @@ fn refine_4axis_segment(
     let u_mid = 0.5 * (a.0 + b.0);
     let th_mid = 0.5 * (a.1 + b.1);
     let c_mid = c_field.sample(u_mid, th_mid);
-    let z_mid = drop_cutter_rotary_z_rel(base_mesh, rot, cutter, u_mid, c_mid, th_mid, r_floor);
+    let z_floor_mid = c_field.z_floor_at(u_mid, th_mid, r_floor);
+    let z_mid = drop_cutter_rotary_z_rel(base_mesh, rot, cutter, u_mid, c_mid, th_mid, z_floor_mid);
 
     let c_chord = 0.5 * (a.2 + b.2);
     let z_chord = 0.5 * (a.3 + b.3);
     // Also verify exact contact at the linearly interpolated cross-axis offset `c_chord`
     let z_at_chord_c = if (c_mid - c_chord).abs() > 1e-4 {
-        drop_cutter_rotary_z_rel(base_mesh, rot, cutter, u_mid, c_chord, th_mid, r_floor)
+        drop_cutter_rotary_z_rel(base_mesh, rot, cutter, u_mid, c_chord, th_mid, z_floor_mid)
     } else {
         z_mid
     };
@@ -931,16 +1309,21 @@ fn refine_4axis_segment(
 
     let mut needs_split =
         convex_err > 0.0025 || concave_err > concave_tol || cross_err > concave_tol.min(0.006);
-    // On pure-axial strips/links (`d_th == 0`) crossing steep vertical cliffs, also check
-    // quarter-points so asymmetric shoulders never clip (leaves full-turn spirals bit-identical).
-    if !needs_split && d_th <= 1e-6 && d_z > 0.25 {
+    // On pure-axial strips/links (`d_th == 0`) crossing steep vertical cliffs, or on eccentric
+    // multi-throw transitions (`|d_z| > 0.25` or `|d_c| > 0.25`), also check quarter-points so
+    // asymmetric crank-web walls and off-axis shoulders never clip or bridge (leaves centered
+    // full-turn spirals 100% bit-identical).
+    if !needs_split
+        && ((d_th <= 1e-6 && d_z > 0.25) || (has_eccentric_voids && (d_z > 0.25 || d_c > 0.25)))
+    {
         for t in [0.25_f64, 0.75] {
             let u_q = a.0 + t * (b.0 - a.0);
             let th_q = a.1 + t * (b.1 - a.1);
             let c_q = a.2 + t * (b.2 - a.2);
-            let z_q = drop_cutter_rotary_z_rel(base_mesh, rot, cutter, u_q, c_q, th_q, r_floor);
+            let z_floor_q = c_field.z_floor_at(u_q, th_q, r_floor);
+            let z_q = drop_cutter_rotary_z_rel(base_mesh, rot, cutter, u_q, c_q, th_q, z_floor_q);
             let z_c = a.3 + t * (b.3 - a.3);
-            if (z_q - z_c) > 0.0025 {
+            if (z_q - z_c) > 0.0025 || (has_eccentric_voids && (z_c - z_q) > concave_tol) {
                 needs_split = true;
                 break;
             }
@@ -955,6 +1338,7 @@ fn refine_4axis_segment(
             cutter,
             c_field,
             r_floor,
+            has_eccentric_voids,
             a,
             mid,
             concave_tol,
@@ -968,6 +1352,7 @@ fn refine_4axis_segment(
             cutter,
             c_field,
             r_floor,
+            has_eccentric_voids,
             mid,
             b,
             concave_tol,
@@ -981,9 +1366,10 @@ fn surface_radius_bounds(pts: &[(f64, f64, f64, f64)]) -> (f64, f64) {
     let mut r_min = f64::INFINITY;
     let mut r_max = 0.0_f64;
     for &(_, _, c, z) in pts {
-        let r_eff = z.hypot(c);
+        let r_mag = z.hypot(c);
+        let r_eff = if z < 0.0 { z } else { r_mag };
         r_min = r_min.min(r_eff);
-        r_max = r_max.max(r_eff);
+        r_max = r_max.max(r_mag);
     }
     (r_min, r_max)
 }
@@ -1066,6 +1452,7 @@ fn emit_simultaneous_spiral(
     end_deg: f64,
     is_full_turn: bool,
     r_floor: f64,
+    has_eccentric_voids: bool,
     r_ceiling_override: Option<f64>,
     stepover_mm: f64,
     d_theta: f64,
@@ -1110,6 +1497,7 @@ fn emit_simultaneous_spiral(
             c_field,
             &base_coords,
             r_floor,
+            has_eccentric_voids,
             smooth_tol,
         );
         ctx.check_cancel()?;
@@ -1456,7 +1844,14 @@ fn emit_simultaneous_spiral(
                     })
                     .collect();
                 evaluate_and_refine_4axis_strip(
-                    base_mesh, rot, cutter, c_field, &coords, r_floor, smooth_tol,
+                    base_mesh,
+                    rot,
+                    cutter,
+                    c_field,
+                    &coords,
+                    r_floor,
+                    has_eccentric_voids,
+                    smooth_tol,
                 )
             })
             .collect();
@@ -1481,7 +1876,14 @@ fn emit_simultaneous_spiral(
                     })
                     .collect();
                 evaluate_and_refine_4axis_strip(
-                    base_mesh, rot, cutter, c_field, &coords, r_floor, smooth_tol,
+                    base_mesh,
+                    rot,
+                    cutter,
+                    c_field,
+                    &coords,
+                    r_floor,
+                    has_eccentric_voids,
+                    smooth_tol,
                 )
             })
             .collect();
@@ -1738,6 +2140,7 @@ fn emit_helical_flowline(
     end_deg: f64,
     is_full_turn: bool,
     r_floor: f64,
+    has_eccentric_voids: bool,
     r_ceiling_override: Option<f64>,
     r_outer_est: f64,
     stepover_mm: f64,
@@ -1769,7 +2172,14 @@ fn emit_helical_flowline(
                 u_samples.iter().map(|&u| (u, th)).collect()
             };
             evaluate_and_refine_4axis_strip(
-                base_mesh, rot, cutter, c_field, &coords, r_floor, smooth_tol,
+                base_mesh,
+                rot,
+                cutter,
+                c_field,
+                &coords,
+                r_floor,
+                has_eccentric_voids,
+                smooth_tol,
             )
         })
         .collect();
@@ -1822,7 +2232,14 @@ fn emit_helical_flowline(
                 })
                 .collect();
             evaluate_and_refine_4axis_strip(
-                base_mesh, rot, cutter, c_field, &coords, r_floor, smooth_tol,
+                base_mesh,
+                rot,
+                cutter,
+                c_field,
+                &coords,
+                r_floor,
+                has_eccentric_voids,
+                smooth_tol,
             )
         })
         .collect();
