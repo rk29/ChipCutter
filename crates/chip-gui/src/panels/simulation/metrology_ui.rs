@@ -1,4 +1,4 @@
-use chip_math::{DVec3, DisplayUnit};
+use chip_math::{DVec3, DisplayUnit, MM_PER_INCH};
 use chip_sim::{ScrubSnapshot, SetupSimulationResult, StockErrorReport};
 use chip_stock::deviation_to_heatmap_rgba;
 
@@ -58,6 +58,18 @@ pub(super) fn show_error_metrics_dashboard(
                         BadgeTone::Warn
                     },
                 );
+                if let Some(stub_mm3) = rep.holding_stub_volume_mm3 {
+                    let stub_label = match display_unit {
+                        DisplayUnit::Millimeter => format!("Holding Stub: {stub_mm3:.0} mm^3"),
+                        DisplayUnit::Inch => {
+                            let mm3_per_in3 = MM_PER_INCH * MM_PER_INCH * MM_PER_INCH;
+                            format!("Holding Stub: {:.3} in^3", stub_mm3 / mm3_per_in3)
+                        }
+                    };
+                    badge_pill(ui, &stub_label, BadgeTone::Info).on_hover_text(
+                        "Unmachined rotary chuck/tailstock holding stub outside the target part axial bounds (excluded from part surface RMS, Max Excess, and In-Tol %).",
+                    );
+                }
                 ui.separator();
                 ui.label("Tol (±):").on_hover_text(
                     "Tolerance band (+/-) shown in green on the Error Heatmap and used for In-Tol % (updates live)",

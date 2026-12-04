@@ -22,6 +22,10 @@ pub struct OperationErrorSnapshot {
     pub rms_error_mm: f64,
 }
 
+/// Minimum unmachined axial stub volume (`mm³`) outside a rotary target part's axial bounds
+/// `[part_u_min, part_u_max]` required to report a distinct chuck/tailstock holding stub.
+pub(crate) const HOLDING_STUB_MIN_VOL_MM3: f64 = 1.0;
+
 /// Quantitative stock-vs-target metrology report computed from simulated machined stock
 /// (`TriDexelStock`, `HeightfieldStock`, or 4th-axis `CylindricalStock`) compared against the target 3D solid.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -47,6 +51,15 @@ pub struct StockErrorReport {
     pub max_gouge_location_wcs: Option<DVec3>,
     pub in_tolerance_surface_pct: f64,
     pub per_operation: Vec<OperationErrorSnapshot>,
+    /// Unmachined chuck/tailstock holding-stub volume (`mm³`) lying outside the target part's
+    /// axial bounds `[part_u_min, part_u_max]` on a rotary setup (`Some` only when `> 1.0 mm³`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holding_stub_volume_mm3: Option<f64>,
+    /// Excess uncut stock volume (`mm³`) strictly inside the target part's axial bounds
+    /// `[part_u_min, part_u_max]`, excluding the unmachined holding stub (`Some` when
+    /// `holding_stub_volume_mm3` is `Some`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_excess_volume_mm3: Option<f64>,
 }
 
 struct DeviationStatsAcc {
@@ -123,6 +136,7 @@ impl DeviationStatsAcc {
         target_vol_mm3: f64,
         excess_vol_mm3: f64,
         gouge_vol_mm3: f64,
+        holding_stub_vol_mm3: f64,
         per_operation: Vec<OperationErrorSnapshot>,
     ) -> StockErrorReport {
         let n = self.abs_samples.len();
@@ -167,6 +181,16 @@ impl DeviationStatsAcc {
         } else {
             100.0
         };
+        let clamped_stub = holding_stub_vol_mm3.min(excess_vol_mm3).max(0.0);
+        let (holding_stub_volume_mm3, part_excess_volume_mm3) =
+            if clamped_stub > HOLDING_STUB_MIN_VOL_MM3 {
+                (
+                    Some(clamped_stub),
+                    Some((excess_vol_mm3 - clamped_stub).max(0.0)),
+                )
+            } else {
+                (None, None)
+            };
 
         StockErrorReport {
             tolerance_mm: self.tolerance_mm,
@@ -190,21 +214,25 @@ impl DeviationStatsAcc {
             max_gouge_location_wcs: self.max_gouge_loc,
             in_tolerance_surface_pct: in_tol_pct,
             per_operation,
+            holding_stub_volume_mm3,
+            part_excess_volume_mm3,
         }
     }
 }
 
 #[inline]
-pub(crate) fn signed_deviation_at_target_endpoint(
+pub(crate) fn signed_deviation_at_target_endpoint_clipped(
     machined_spans: &[DexelSpan],
     target_span: DexelSpan,
     upper_face: bool,
+    clip_min_mm: f64,
+    clip_max_mm: f64,
 ) -> f64 {
     if upper_face {
         let t_hi = target_span.max_mm;
         for ms in machined_spans {
             if t_hi >= ms.min_mm - 1e-9 && t_hi <= ms.max_mm + 1e-9 {
-                return (ms.max_mm - t_hi).max(0.0);
+                return (ms.max_mm.min(clip_max_mm) - t_hi).max(0.0);
             }
         }
         let nearest_below = machined_spans
@@ -217,7 +245,7 @@ pub(crate) fn signed_deviation_at_target_endpoint(
         let t_lo = target_span.min_mm;
         for ms in machined_spans {
             if t_lo >= ms.min_mm - 1e-9 && t_lo <= ms.max_mm + 1e-9 {
-                return (t_lo - ms.min_mm).max(0.0);
+                return (t_lo - ms.min_mm.max(clip_min_mm)).max(0.0);
             }
         }
         let nearest_above = machined_spans
@@ -226,6 +254,69 @@ pub(crate) fn signed_deviation_at_target_endpoint(
             .map(|ms| ms.min_mm)
             .fold(target_span.max_mm, f64::min);
         -(nearest_above - t_lo).max(0.0)
+    }
+}
+
+/// Returns the inclusive axial slice range `(part_iu_min, part_iu_max)` of a [`CylindricalStock`]
+/// containing target solid (`r_target >= 0`), ONLY when raw stock extends axially beyond the
+/// target part (`part_iu_min > 0 || part_iu_max + 1 < nu`). Returns `None` when stock matches the
+/// part's full axial span or when no target is rasterized.
+pub(crate) fn cylindrical_part_window_iu(
+    nu: usize,
+    ntheta: usize,
+    r_target: &[f32],
+) -> Option<(usize, usize)> {
+    if nu == 0 || ntheta == 0 || r_target.len() < nu * ntheta {
+        return None;
+    }
+    let mut iu_min = usize::MAX;
+    let mut iu_max = 0usize;
+    for iu in 0..nu {
+        let row = &r_target[iu * ntheta..(iu + 1) * ntheta];
+        if row.iter().any(|&rt| rt >= 0.0 && rt.is_finite()) {
+            if iu < iu_min {
+                iu_min = iu;
+            }
+            iu_max = iu;
+        }
+    }
+    if iu_min <= iu_max && (iu_min > 0 || iu_max + 1 < nu) {
+        Some((iu_min, iu_max))
+    } else {
+        None
+    }
+}
+
+/// Returns `(rot_axis, part_u_min_wcs, part_u_max_wcs)` for a rotary [`TriDexelStock`] when raw
+/// stock extends axially beyond the target solid along `rotary.axis` by more than half a dexel
+/// pitch (e.g., an unmachined chuck/tailstock holding stub). Returns `None` for non-rotary setups
+/// or rotary setups whose raw stock matches the target part's axial bounds.
+pub(crate) fn tridexel_part_window(
+    machined: &TriDexelStock,
+    target: &TriDexelStock,
+) -> Option<(Axis3, f64, f64)> {
+    let rotary = machined.rotary?;
+    let rot_axis = rotary.axis;
+    let plane = target.plane(rot_axis);
+    let mut u_min = f64::INFINITY;
+    let mut u_max = f64::NEG_INFINITY;
+    for r in 0..plane.ray_count() {
+        let spans = plane.ray_spans_by_index(r);
+        if let (Some(first), Some(last)) = (spans.first(), spans.last()) {
+            u_min = u_min.min(first.min_mm);
+            u_max = u_max.max(last.max_mm);
+        }
+    }
+    if !u_min.is_finite() || !u_max.is_finite() || u_max <= u_min + 1e-6 {
+        return None;
+    }
+    let half_pitch = 0.5 * machined.pitch(rot_axis);
+    let has_stub_margin =
+        (u_min - rotary.stock_u_min) > half_pitch || (rotary.stock_u_max - u_max) > half_pitch;
+    if has_stub_margin {
+        Some((rot_axis, u_min, u_max))
+    } else {
+        None
     }
 }
 
@@ -387,7 +478,9 @@ pub fn compute_tridexel_error_report(
     per_operation: Vec<OperationErrorSnapshot>,
 ) -> StockErrorReport {
     let target_vol = target.compute_volume_mm3();
-    let (excess_vol, gouge_vol) = compute_tridexel_error_volumes(machined, target);
+    let part_window = tridexel_part_window(machined, target);
+    let (excess_vol, gouge_vol, holding_stub_vol) =
+        compute_tridexel_error_volumes(machined, target, part_window);
 
     let [nx, ny, nz] = target.dims;
     let est_samples = (nx * ny + ny * nz + nx * nz) / 2;
@@ -395,6 +488,10 @@ pub fn compute_tridexel_error_report(
 
     // Axis-generic sampling across all 3 orthogonal target dexel planes!
     for axis in [Axis3::Z, Axis3::X, Axis3::Y] {
+        let (clip_lo, clip_hi) = match part_window {
+            Some((rot_axis, u_lo, u_hi)) if axis == rot_axis => (u_lo, u_hi),
+            _ => (f64::NEG_INFINITY, f64::INFINITY),
+        };
         let t_plane = target.plane(axis);
         let m_plane = machined.plane(axis);
         for iv in 0..t_plane.nv {
@@ -414,7 +511,9 @@ pub fn compute_tridexel_error_report(
                         axis,
                         true,
                         ts,
-                        signed_deviation_at_target_endpoint(&m_spans, ts, true),
+                        signed_deviation_at_target_endpoint_clipped(
+                            &m_spans, ts, true, clip_lo, clip_hi,
+                        ),
                     );
                     acc.push(d_hi, p_hi);
 
@@ -425,7 +524,9 @@ pub fn compute_tridexel_error_report(
                         axis,
                         false,
                         ts,
-                        signed_deviation_at_target_endpoint(&m_spans, ts, false),
+                        signed_deviation_at_target_endpoint_clipped(
+                            &m_spans, ts, false, clip_lo, clip_hi,
+                        ),
                     );
                     acc.push(d_lo, p_lo);
                 }
@@ -438,6 +539,7 @@ pub fn compute_tridexel_error_report(
         target_vol,
         excess_vol,
         gouge_vol,
+        holding_stub_vol,
         per_operation,
     )
 }
@@ -455,9 +557,14 @@ pub fn compute_tridexel_quick_error_summary(
     )
 }
 
-fn compute_tridexel_error_volumes(machined: &TriDexelStock, target: &TriDexelStock) -> (f64, f64) {
+fn compute_tridexel_error_volumes(
+    machined: &TriDexelStock,
+    target: &TriDexelStock,
+    part_window: Option<(Axis3, f64, f64)>,
+) -> (f64, f64, f64) {
     let mut ex_sum = 0.0;
     let mut g_sum = 0.0;
+    let mut stub_sum = 0.0;
     for axis in Axis3::ALL {
         let m = machined.plane(axis);
         let t = target.plane(axis);
@@ -465,16 +572,42 @@ fn compute_tridexel_error_volumes(machined: &TriDexelStock, target: &TriDexelSto
         let ray_count = m.ray_count().min(t.ray_count());
         let mut ex_len = 0.0;
         let mut g_len = 0.0;
+        let mut stub_len = 0.0;
         for r in 0..ray_count {
             let mr = m.ray_spans_by_index(r);
             let tr = t.ray_spans_by_index(r);
             ex_len += spans_difference_length(&mr, &tr);
             g_len += spans_difference_length(&tr, &mr);
+
+            if let Some((rot_axis, u_lo, u_hi)) = part_window
+                && !mr.is_empty()
+            {
+                if axis == rot_axis {
+                    for s in mr.iter() {
+                        stub_len += (s.max_mm.min(u_lo) - s.min_mm).max(0.0);
+                        stub_len += (s.max_mm - s.min_mm.max(u_hi)).max(0.0);
+                    }
+                } else {
+                    let iu = r % m.nu;
+                    let iv = r / m.nu;
+                    let u_coord = if rot_axis == axis.u_axis() {
+                        m.center_u(iu)
+                    } else {
+                        m.center_v(iv)
+                    };
+                    if u_coord < u_lo || u_coord > u_hi {
+                        for s in mr.iter() {
+                            stub_len += (s.max_mm - s.min_mm).max(0.0);
+                        }
+                    }
+                }
+            }
         }
         ex_sum += ex_len * area;
         g_sum += g_len * area;
+        stub_sum += stub_len * area;
     }
-    (ex_sum / 3.0, g_sum / 3.0)
+    (ex_sum / 3.0, g_sum / 3.0, stub_sum / 3.0)
 }
 
 /// Computes top-projected 2.5D [`StockErrorReport`] from a [`HeightfieldStock`] whose `z_target`
@@ -533,6 +666,7 @@ pub fn compute_heightmap_error_report(
         target_vol,
         excess_vol,
         gouge_vol,
+        0.0,
         per_operation,
     ))
 }
@@ -586,18 +720,29 @@ pub fn compute_cylindrical_error_report(
     per_operation: Vec<OperationErrorSnapshot>,
 ) -> Option<StockErrorReport> {
     let factor = 0.5 * stock.du * stock.dtheta;
+    let part_window = cylindrical_part_window_iu(stock.nu, stock.ntheta, &stock.r_target);
     let mut has_target = false;
     let mut target_vol = 0.0;
     let mut excess_vol = 0.0;
     let mut gouge_vol = 0.0;
+    let mut holding_stub_vol = 0.0;
     let mut acc = DeviationStatsAcc::new(tolerance_mm, stock.nu * stock.ntheta);
 
     for iu in 0..stock.nu {
         let u = stock.u_min + (iu as f64 + 0.5) * stock.du;
+        let in_part_window = part_window.is_none_or(|(lo, hi)| iu >= lo && iu <= hi);
         let row = iu * stock.ntheta;
         for it in 0..stock.ntheta {
             let idx = row + it;
             let rm = f64::from(stock.r_stock[idx]).max(0.0);
+            if !in_part_window {
+                if rm > 1e-6 {
+                    let v = factor * rm * rm;
+                    excess_vol += v;
+                    holding_stub_vol += v;
+                }
+                continue;
+            }
             let rt_f = stock.r_target[idx];
             if rt_f >= 0.0 && rt_f.is_finite() {
                 has_target = true;
@@ -630,6 +775,7 @@ pub fn compute_cylindrical_error_report(
         target_vol,
         excess_vol,
         gouge_vol,
+        holding_stub_vol,
         per_operation,
     ))
 }
@@ -639,30 +785,42 @@ pub fn compute_cylindrical_quick_error_summary(
     stock: &CylindricalStock,
 ) -> Option<(f64, f64, f64)> {
     let factor = 0.5 * stock.du * stock.dtheta;
+    let part_window = cylindrical_part_window_iu(stock.nu, stock.ntheta, &stock.r_target);
     let mut has_target = false;
     let mut excess_vol = 0.0;
     let mut gouge_vol = 0.0;
     let mut sum_sq = 0.0;
     let mut cnt = 0usize;
 
-    for idx in 0..stock.r_stock.len() {
-        let rm = f64::from(stock.r_stock[idx]).max(0.0);
-        let rt_f = stock.r_target[idx];
-        if rt_f >= 0.0 && rt_f.is_finite() {
-            has_target = true;
-            let rt = f64::from(rt_f);
-            let dev = rm - rt;
-            if dev > 0.0 {
-                excess_vol += factor * (rm * rm - rt * rt);
-            } else {
-                gouge_vol += factor * (rt * rt - rm * rm);
+    for iu in 0..stock.nu {
+        let in_part_window = part_window.is_none_or(|(lo, hi)| iu >= lo && iu <= hi);
+        let row = iu * stock.ntheta;
+        for it in 0..stock.ntheta {
+            let idx = row + it;
+            let rm = f64::from(stock.r_stock[idx]).max(0.0);
+            if !in_part_window {
+                if rm > 1e-6 {
+                    excess_vol += factor * rm * rm;
+                }
+                continue;
             }
-            sum_sq += dev * dev;
-            cnt += 1;
-        } else if rm > 1e-6 {
-            excess_vol += factor * rm * rm;
-            sum_sq += rm * rm;
-            cnt += 1;
+            let rt_f = stock.r_target[idx];
+            if rt_f >= 0.0 && rt_f.is_finite() {
+                has_target = true;
+                let rt = f64::from(rt_f);
+                let dev = rm - rt;
+                if dev > 0.0 {
+                    excess_vol += factor * (rm * rm - rt * rt);
+                } else {
+                    gouge_vol += factor * (rt * rt - rm * rm);
+                }
+                sum_sq += dev * dev;
+                cnt += 1;
+            } else if rm > 1e-6 {
+                excess_vol += factor * rm * rm;
+                sum_sq += rm * rm;
+                cnt += 1;
+            }
         }
     }
     if !has_target || cnt == 0 {
@@ -820,6 +978,10 @@ mod tests {
         assert!(rep.gouge_volume_mm3 < 1e-6);
         assert!(rep.in_tolerance_surface_pct < 1e-6);
         assert!((rep.excess_volume_mm3 - exact_excess_vol).abs() < 1.0);
+        assert!(
+            rep.holding_stub_volume_mm3.is_none() && rep.part_excess_volume_mm3.is_none(),
+            "full-length rotary target with no stub must leave holding_stub_volume_mm3 = None"
+        );
 
         stock.r_stock.fill(20.0_f32);
         let gouge_iu = stock.nu / 2;
@@ -838,9 +1000,10 @@ mod tests {
             .expect("wide-tol report");
         assert!((rep_wide.in_tolerance_surface_pct - 100.0).abs() < 1e-6);
 
-        // Partial-length target (like `11-indexed-step` where 70 mm target sits inside 90 mm bar):
-        // Machined middle half matches `r_target = 16.0` exact, while outer ends have `r_target = -1.0`
-        // and uncut stock `r_stock = 21.0`. Excess volume AND surface RMS / in-tol must agree!
+        // Partial-length target (like `11-indexed-step` or an eccentric crankshaft with a chuck
+        // holding stub): machined middle half matches `r_target = 16.0` exact, while outer ends
+        // are unmachined holding stubs (`r_target = -1.0`, `r_stock = 21.0`).
+        // Holding stub volume is reported separately and excluded from part surface deviation!
         stock.r_stock.fill(21.0_f32);
         stock.r_target.fill(-1.0_f32);
         let q1 = stock.nu / 4;
@@ -854,21 +1017,279 @@ mod tests {
         }
         let rep_partial = compute_cylindrical_error_report(&stock, initial_vol, 0.05, Vec::new())
             .expect("partial-length cylindrical target report");
+        let exact_stub_vol = PI * 21.0_f64.powi(2) * 40.0;
         assert!(rep_partial.excess_volume_mm3 > 10_000.0);
+        let stub_v = rep_partial
+            .holding_stub_volume_mm3
+            .expect("holding stub volume must be populated");
+        let part_ex_v = rep_partial
+            .part_excess_volume_mm3
+            .expect("part excess volume must be populated");
         assert!(
-            rep_partial.rms_error_mm > 10.0,
-            "uncut non-target bar ends must produce non-zero RMS, got {}",
+            (stub_v - exact_stub_vol).abs() < 10.0,
+            "stub_v={stub_v:.2}, expected={exact_stub_vol:.2}"
+        );
+        assert!(part_ex_v < 1e-6, "part_ex_v={part_ex_v}");
+        assert!(
+            rep_partial.rms_error_mm < 1e-6,
+            "part-window RMS must ignore untouched holding stub, got {}",
             rep_partial.rms_error_mm
         );
         assert!(
-            (rep_partial.max_excess_mm - 21.0).abs() < 1e-4,
-            "max_excess={}",
+            rep_partial.max_excess_mm < 1e-6,
+            "max_excess must ignore untouched holding stub, got {}",
             rep_partial.max_excess_mm
         );
         assert!(
-            (rep_partial.in_tolerance_surface_pct - 50.0).abs() < 1.0,
-            "expected ~50% in-tol for half-length target, got {:.2}%",
+            (rep_partial.in_tolerance_surface_pct - 100.0).abs() < 1e-6,
+            "expected 100% in-tol inside machined part window, got {:.2}%",
             rep_partial.in_tolerance_surface_pct
         );
+    }
+
+    #[test]
+    fn tridexel_rotary_holding_stub_separates_stub_volume_and_scopes_part_surface_stats() {
+        // 60 x 40 x 40 mm box blank (`X:[0..60]`) with an 8 mm unmachined chuck holding stub
+        // (`X:[0..8]`) and a finished 20 x 20 mm prismatic part spanning `X:[8..60]`.
+        let stock_aabb = Aabb3::new(DVec3::new(0.0, -20.0, -20.0), DVec3::new(60.0, 20.0, 20.0));
+        let part_aabb = Aabb3::new(DVec3::new(8.0, -10.0, -10.0), DVec3::new(60.0, 10.0, 10.0));
+        let rotary = RotaryStockSpec {
+            axis: Axis3::X,
+            direction_sign: 1.0,
+            axis_letter: 'A',
+            center_wcs: DVec3::ZERO,
+            stock_u_min: 0.0,
+            stock_u_max: 60.0,
+            stock_outer_radius_mm: 20.0_f64.hypot(20.0),
+            chuck_u_min: -20.0,
+            chuck_u_max: 0.0,
+            chuck_radius_mm: 32.5,
+        };
+        let stock_geom = StockShapeSpec::Box {
+            aabb_wcs: stock_aabb,
+        };
+        let mut machined =
+            TriDexelStock::from_stock_spec(&stock_geom, SimResolution::Standard).unwrap();
+        machined.rotary = Some(rotary);
+        let initial_vol = machined.compute_volume_mm3();
+
+        // Build exact target spanning `X:[8..60], Y:[-10..10], Z:[-10..10]` and machined solid
+        // equal to target union unmachined chuck stub `X:[0..8], Y:[-20..20], Z:[-20..20]`.
+        let mut target = TriDexelStock::empty_like(&machined);
+        let mut m_clean = TriDexelStock::empty_like(&machined);
+        m_clean.rotary = Some(rotary);
+        for axis in Axis3::ALL {
+            let u_ax = axis.u_axis();
+            let v_ax = axis.v_axis();
+            let (nu, nv) = {
+                let p = target.plane(axis);
+                (p.nu, p.nv)
+            };
+            for iv in 0..nv {
+                let pv = target.plane(axis).center_v(iv);
+                for iu in 0..nu {
+                    let pu = target.plane(axis).center_u(iu);
+                    let in_part_uv = pu >= u_ax.get(part_aabb.min)
+                        && pu <= u_ax.get(part_aabb.max)
+                        && pv >= v_ax.get(part_aabb.min)
+                        && pv <= v_ax.get(part_aabb.max);
+                    if in_part_uv {
+                        let ts = DexelSpan::new(
+                            axis.get(part_aabb.min),
+                            axis.get(part_aabb.max),
+                            UNCUT_OP_IDX,
+                            UNCUT_OP_IDX,
+                        );
+                        target.plane_mut(axis).set_ray_spans(iu, iv, &[ts]);
+                    }
+                    // Machined solid = stub `X:[0..8]` (full 40x40) union part `X:[8..60]` (20x20)
+                    match axis {
+                        Axis3::X => {
+                            let max_x = if in_part_uv { 60.0 } else { 8.0 };
+                            m_clean.plane_mut(axis).set_ray_spans(
+                                iu,
+                                iv,
+                                &[DexelSpan::new(0.0, max_x, UNCUT_OP_IDX, UNCUT_OP_IDX)],
+                            );
+                        }
+                        Axis3::Y | Axis3::Z => {
+                            // `u_axis` for both Y and Z planes is X
+                            if pu < 8.0 {
+                                m_clean.plane_mut(axis).set_ray_spans(
+                                    iu,
+                                    iv,
+                                    &[DexelSpan::new(-20.0, 20.0, UNCUT_OP_IDX, UNCUT_OP_IDX)],
+                                );
+                            } else if in_part_uv {
+                                m_clean.plane_mut(axis).set_ray_spans(
+                                    iu,
+                                    iv,
+                                    &[DexelSpan::new(-10.0, 10.0, UNCUT_OP_IDX, UNCUT_OP_IDX)],
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let rep = compute_tridexel_error_report(&m_clean, &target, initial_vol, 0.05, Vec::new());
+        let expected_stub = 8.0 * 40.0 * 40.0; // 12,800 mm^3
+        let stub_v = rep
+            .holding_stub_volume_mm3
+            .expect("Tri-Dexel rotary stub volume must be populated");
+        let part_ex_v = rep
+            .part_excess_volume_mm3
+            .expect("Tri-Dexel part excess volume must be populated");
+        assert!(
+            (stub_v - expected_stub).abs() < 400.0,
+            "stub_v={stub_v:.1}, expected≈{expected_stub:.1}"
+        );
+        assert!(
+            part_ex_v < 250.0,
+            "part_ex_v={part_ex_v:.1} should exclude the 12,800 mm^3 stub"
+        );
+        assert!(
+            rep.max_excess_mm < 0.05,
+            "chuck-attached end face must not emit +8.0 mm stub excess, got {:.4}",
+            rep.max_excess_mm
+        );
+        assert!(
+            rep.rms_error_mm < 0.05,
+            "part-window RMS must be near zero, got {:.4}",
+            rep.rms_error_mm
+        );
+        assert!(
+            rep.in_tolerance_surface_pct > 99.0,
+            "expected >99% in-tol on machined part, got {:.2}%",
+            rep.in_tolerance_surface_pct
+        );
+
+        // Verify non-rotary (`rotary = None`) leaves stub fields `None`
+        let mut non_rotary = m_clean.clone();
+        non_rotary.rotary = None;
+        let rep_3ax =
+            compute_tridexel_error_report(&non_rotary, &target, initial_vol, 0.05, Vec::new());
+        assert!(rep_3ax.holding_stub_volume_mm3.is_none());
+        assert!(rep_3ax.part_excess_volume_mm3.is_none());
+
+        // Verify CPU vs GPU parity for Tri-Dexel holding-stub metrology when a GPU adapter exists
+        #[cfg(feature = "gpu-compute")]
+        if let Some(ctx) = crate::gpu::GpuSimContext::shared_headless() {
+            use crate::backend::{SimStockBackend as _, SimulatedStock};
+            use crate::gpu::WgpuComputeBackend;
+
+            let gpu = WgpuComputeBackend::new(
+                ctx,
+                SimulatedStock::TriDexel(Box::new(m_clean.clone())),
+                Some(target.clone()),
+            );
+            let rep_gpu = gpu
+                .compute_error_report(initial_vol, 0.05, Vec::new())
+                .expect("GPU Tri-Dexel holding-stub error report");
+            let gpu_stub = rep_gpu
+                .holding_stub_volume_mm3
+                .expect("GPU must populate holding_stub_volume_mm3");
+            let gpu_part_ex = rep_gpu
+                .part_excess_volume_mm3
+                .expect("GPU must populate part_excess_volume_mm3");
+            assert!(
+                (gpu_stub - stub_v).abs() < 5.0,
+                "Tri-Dexel stub CPU={stub_v:.2} GPU={gpu_stub:.2}"
+            );
+            assert!(
+                (gpu_part_ex - part_ex_v).abs() < 5.0,
+                "Tri-Dexel part_excess CPU={part_ex_v:.2} GPU={gpu_part_ex:.2}"
+            );
+            assert!(
+                (rep_gpu.rms_error_mm - rep.rms_error_mm).abs() < 0.005,
+                "Tri-Dexel RMS CPU={:.4} GPU={:.4}",
+                rep.rms_error_mm,
+                rep_gpu.rms_error_mm
+            );
+            assert!(
+                (rep_gpu.max_excess_mm - rep.max_excess_mm).abs() < 0.005,
+                "Tri-Dexel MaxExcess CPU={:.4} GPU={:.4}",
+                rep.max_excess_mm,
+                rep_gpu.max_excess_mm
+            );
+            assert!(
+                (rep_gpu.in_tolerance_surface_pct - rep.in_tolerance_surface_pct).abs() < 0.2,
+                "Tri-Dexel In-Tol CPU={:.2}% GPU={:.2}%",
+                rep.in_tolerance_surface_pct,
+                rep_gpu.in_tolerance_surface_pct
+            );
+        }
+    }
+
+    #[cfg(feature = "gpu-compute")]
+    #[test]
+    fn cylindrical_holding_stub_cpu_vs_gpu_parity() {
+        let Some(ctx) = crate::gpu::GpuSimContext::shared_headless() else {
+            return;
+        };
+        use crate::backend::{SimStockBackend as _, SimulatedStock};
+        use crate::gpu::WgpuComputeBackend;
+
+        let rotary = RotaryStockSpec {
+            axis: Axis3::X,
+            direction_sign: 1.0,
+            axis_letter: 'A',
+            center_wcs: DVec3::ZERO,
+            stock_u_min: 0.0,
+            stock_u_max: 60.0,
+            stock_outer_radius_mm: 20.0,
+            chuck_u_min: -20.0,
+            chuck_u_max: 0.0,
+            chuck_radius_mm: 32.5,
+        };
+        let stock_spec = StockShapeSpec::Cylinder {
+            axis: Axis3::X,
+            center_wcs: DVec3::ZERO,
+            radius_mm: 20.0,
+            min_axial_mm: 0.0,
+            max_axial_mm: 60.0,
+            aabb_wcs: Aabb3::new(DVec3::new(0.0, -20.0, -20.0), DVec3::new(60.0, 20.0, 20.0)),
+        };
+        let mut stock =
+            CylindricalStock::from_stock_spec(&stock_spec, rotary, SimResolution::Standard)
+                .unwrap();
+        let initial_vol = stock.initial_volume_mm3();
+        stock.r_target.fill(-1.0_f32);
+        // 8 mm unmachined chuck stub at X:[0..8], machined shaft R=12.0 + 0.2 mm uniform excess at X:[8..60]
+        for iu in 0..stock.nu {
+            let u = stock.u_min + (iu as f64 + 0.5) * stock.du;
+            if u >= 8.0 {
+                for it in 0..stock.ntheta {
+                    let idx = iu * stock.ntheta + it;
+                    stock.r_target[idx] = 12.0_f32;
+                    stock.r_stock[idx] = 12.2_f32;
+                }
+            }
+        }
+
+        let rep_cpu = compute_cylindrical_error_report(&stock, initial_vol, 0.05, Vec::new())
+            .expect("CPU cylindrical stub report");
+        let gpu = WgpuComputeBackend::new(ctx, SimulatedStock::Cylindrical(stock), None);
+        let rep_gpu = gpu
+            .compute_error_report(initial_vol, 0.05, Vec::new())
+            .expect("GPU cylindrical stub report");
+
+        let cpu_stub = rep_cpu.holding_stub_volume_mm3.unwrap();
+        let gpu_stub = rep_gpu.holding_stub_volume_mm3.unwrap();
+        let cpu_part_ex = rep_cpu.part_excess_volume_mm3.unwrap();
+        let gpu_part_ex = rep_gpu.part_excess_volume_mm3.unwrap();
+        assert!(
+            (cpu_stub - gpu_stub).abs() < 2.0,
+            "stub cpu={cpu_stub} gpu={gpu_stub}"
+        );
+        assert!(
+            (cpu_part_ex - gpu_part_ex).abs() < 2.0,
+            "part_ex cpu={cpu_part_ex} gpu={gpu_part_ex}"
+        );
+        assert!((rep_cpu.rms_error_mm - 0.2).abs() < 1e-3);
+        assert!((rep_gpu.rms_error_mm - rep_cpu.rms_error_mm).abs() < 1e-3);
+        assert!((rep_cpu.max_excess_mm - 0.2).abs() < 1e-3);
+        assert!((rep_gpu.max_excess_mm - rep_cpu.max_excess_mm).abs() < 1e-3);
     }
 }

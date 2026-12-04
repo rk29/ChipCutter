@@ -366,6 +366,8 @@ mod tests {
             max_gouge_location_wcs: None,
             in_tolerance_surface_pct: in_tol_pct,
             per_operation: Vec::new(),
+            holding_stub_volume_mm3: None,
+            part_excess_volume_mm3: None,
         };
         let tight = mk_rep(80.0);
         let loose = mk_rep(70.0); // non-monotonic regression!

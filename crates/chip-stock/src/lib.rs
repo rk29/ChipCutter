@@ -25,7 +25,8 @@ pub use backend::{
     CpuExactBackend, SimStockBackend, SimulatedStock, StockCheckpointSnapshot, StockModelKind,
 };
 pub use cylindrical::{
-    CylindricalStock, tessellate_cylindrical_stock_mesh, tessellate_cylindrical_stock_mesh_colored,
+    CylindricalStock, target_mesh_has_rotary_centerline_void, tessellate_cylindrical_stock_mesh,
+    tessellate_cylindrical_stock_mesh_colored,
 };
 #[cfg(feature = "gpu-compute")]
 pub use gpu::{

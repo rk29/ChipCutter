@@ -26,6 +26,7 @@ pub use chip_stock::{
     SimError, SimMeshOptions, SimResolution, SimStockBackend, SimStockColorMode, SimStockMesh,
     SimulatedStock, StockCheckpointSnapshot, StockErrorReport, StockModelKind, StockPlaybackCursor,
     StockShapeSpec, StockVerifyTolerances, SweepChord, SweepMotion, SweepToolSpec, TriDexelStock,
+    target_mesh_has_rotary_centerline_void,
 };
 #[cfg(feature = "gpu-compute")]
 pub use chip_stock::{GpuSimContext, GpuStockBufferSnapshot, WgpuComputeBackend};

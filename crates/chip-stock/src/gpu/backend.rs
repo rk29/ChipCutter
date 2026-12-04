@@ -298,6 +298,7 @@ impl SimStockBackend for WgpuComputeBackend {
                         c.dtheta(),
                         0.05,
                         true,
+                        c.part_iu_window(),
                         c.r_stock_buf(),
                         c.r_target_buf(),
                     )
@@ -315,6 +316,7 @@ impl SimStockBackend for WgpuComputeBackend {
                         td.has_target(),
                         0.05,
                         true,
+                        td.part_u_window(),
                         td.m_slots_buf(),
                         td.m_counts_buf(),
                         td.t_slots_buf(),
@@ -354,6 +356,7 @@ impl SimStockBackend for WgpuComputeBackend {
                     c.dtheta(),
                     0.05,
                     false,
+                    c.part_iu_window(),
                     c.r_stock_buf(),
                     c.r_target_buf(),
                 )
@@ -376,6 +379,7 @@ impl SimStockBackend for WgpuComputeBackend {
                     true,
                     0.05,
                     false,
+                    td.part_u_window(),
                     td.m_slots_buf(),
                     td.m_counts_buf(),
                     td.t_slots_buf(),
@@ -424,6 +428,7 @@ impl SimStockBackend for WgpuComputeBackend {
                     c.dtheta(),
                     tolerance_mm,
                     false,
+                    c.part_iu_window(),
                     c.r_stock_buf(),
                     c.r_target_buf(),
                 )
@@ -455,6 +460,7 @@ impl SimStockBackend for WgpuComputeBackend {
                         true,
                         tolerance_mm,
                         false,
+                        td.part_u_window(),
                         td.m_slots_buf(),
                         td.m_counts_buf(),
                         td.t_slots_buf(),

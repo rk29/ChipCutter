@@ -123,6 +123,47 @@ pub fn format_error_report_summary(
     report: &chip_stock::StockErrorReport,
     unit: DisplayUnit,
 ) -> String {
+    if let Some(stub_mm3) = report.holding_stub_volume_mm3 {
+        let part_ex_mm3 = report
+            .part_excess_volume_mm3
+            .unwrap_or_else(|| (report.excess_volume_mm3 - stub_mm3).max(0.0));
+        let part_err_vol_mm3 = part_ex_mm3 + report.gouge_volume_mm3;
+        let part_err_pct = if report.target_volume_mm3 > 1e-6 {
+            100.0 * part_err_vol_mm3 / report.target_volume_mm3
+        } else {
+            0.0
+        };
+        return match unit {
+            DisplayUnit::Millimeter => format!(
+                "Part Err Vol: {:.1} mm³ ({:.2}%) | Holding Stub: {:.1} mm³ | RMS: {:.4} mm | P95: {:.3} mm | Max Excess: +{:.3} mm | Max Gouge: -{:.3} mm | In-Tol (±{:.3} mm): {:.1}%",
+                part_err_vol_mm3,
+                part_err_pct,
+                stub_mm3,
+                report.rms_error_mm,
+                report.p95_abs_error_mm,
+                report.max_excess_mm,
+                report.max_gouge_mm,
+                report.tolerance_mm,
+                report.in_tolerance_surface_pct,
+            ),
+            DisplayUnit::Inch => {
+                let mm3_per_in3 = MM_PER_INCH * MM_PER_INCH * MM_PER_INCH;
+                format!(
+                    "Part Err Vol: {:.4} in³ ({:.2}%) | Holding Stub: {:.4} in³ | RMS: {:.4} in | P95: {:.4} in | Max Excess: +{:.4} in | Max Gouge: -{:.4} in | In-Tol (±{:.4} in): {:.1}%",
+                    part_err_vol_mm3 / mm3_per_in3,
+                    part_err_pct,
+                    stub_mm3 / mm3_per_in3,
+                    unit.from_mm(report.rms_error_mm),
+                    unit.from_mm(report.p95_abs_error_mm),
+                    unit.from_mm(report.max_excess_mm),
+                    unit.from_mm(report.max_gouge_mm),
+                    unit.from_mm(report.tolerance_mm),
+                    report.in_tolerance_surface_pct,
+                )
+            }
+        };
+    }
+
     match unit {
         DisplayUnit::Millimeter => format!(
             "Err Vol: {:.1} mm³ ({:.2}%) | RMS: {:.4} mm | P95: {:.3} mm | Max Excess: +{:.3} mm | Max Gouge: -{:.3} mm | In-Tol (±{:.3} mm): {:.1}%",
@@ -266,6 +307,8 @@ mod tests {
             max_gouge_location_wcs: None,
             in_tolerance_surface_pct: 96.4,
             per_operation: Vec::new(),
+            holding_stub_volume_mm3: None,
+            part_excess_volume_mm3: None,
         }
     }
 
@@ -396,6 +439,18 @@ mod tests {
         assert!(inch.contains("in³"));
         assert!(inch.contains("0.0010 in"));
         assert!(inch.contains("0.0100 in"));
+
+        let mut stub_rep = sample_report();
+        stub_rep.excess_volume_mm3 = 10_380.0;
+        stub_rep.total_error_volume_mm3 = 10_385.0;
+        stub_rep.holding_stub_volume_mm3 = Some(10_260.0);
+        stub_rep.part_excess_volume_mm3 = Some(120.0);
+        let stub_mm = format_error_report_summary(&stub_rep, DisplayUnit::Millimeter);
+        assert!(stub_mm.contains("Part Err Vol: 125.0 mm³ (1.25%)"));
+        assert!(stub_mm.contains("Holding Stub: 10260.0 mm³"));
+        let stub_in = format_error_report_summary(&stub_rep, DisplayUnit::Inch);
+        assert!(stub_in.contains("Part Err Vol:"));
+        assert!(stub_in.contains("Holding Stub:"));
 
         assert_eq!(truncate_ellipsis("short", 10), "short");
         assert_eq!(truncate_ellipsis("exact", 5), "exact");

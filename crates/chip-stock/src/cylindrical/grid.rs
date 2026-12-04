@@ -221,3 +221,216 @@ fn ray_exit_aabb_distance(origin: DVec3, dir: DVec3, aabb: &Aabb3) -> Option<f64
     }
     if t_max >= 0.0 { Some(t_max) } else { None }
 }
+
+/// Detects whether a 4th-axis rotary target solid has off-axis geometry that leaves the rotary
+/// centerline (`(e1=0, e2=0)`) open / void across a meaningful fraction of its axial span.
+///
+/// Polar cylindrical heightfields `r(u, θ)` assume every axial cross-section is star-shaped around
+/// the rotary centerline; when an eccentric part (such as a multi-throw crankshaft's crankpin)
+/// sits entirely off-axis, inward polar raycasts fill the under-axis void with phantom target
+/// solid and hide under-axis uncut stock. Returns `true` when polar simulation cannot faithfully
+/// represent the target and `TriDexel` (3D Volumetric) simulation should be recommended.
+pub fn target_mesh_has_rotary_centerline_void(
+    target_mesh: &TriMesh3D,
+    rotary: &RotaryStockSpec,
+) -> bool {
+    if target_mesh.is_empty() {
+        return false;
+    }
+    let bounds = target_mesh.bounds();
+    if !bounds.is_valid() {
+        return false;
+    }
+    let u_min = rotary.axis.get(bounds.min);
+    let u_max = rotary.axis.get(bounds.max);
+    let u_span = u_max - u_min;
+    if !u_min.is_finite() || !u_max.is_finite() || u_span <= 1e-3 {
+        return false;
+    }
+
+    let max_corner_dist = [bounds.min, bounds.max]
+        .into_iter()
+        .map(|pt| (pt - rotary.center_wcs).length())
+        .fold(0.0_f64, f64::max);
+    let r_cast = rotary.stock_outer_radius_mm.max(max_corner_dist) + 10.0;
+    if !r_cast.is_finite() || r_cast <= 1e-3 {
+        return false;
+    }
+
+    const N_U: usize = 48;
+    const N_THETA: usize = 24;
+    const MIN_GAP_MM: f64 = 0.25;
+    const HIT_DEDUP_EPS: f64 = 1e-5;
+
+    let du = u_span / N_U as f64;
+    let dtheta = TAU / N_THETA as f64;
+    let mut hits = Vec::with_capacity(8);
+    let mut active_slices = 0usize;
+    let mut void_slices = 0usize;
+
+    for iu in 0..N_U {
+        // Interior axial slice with tiny deterministic jitter to avoid hitting aligned face seams.
+        let u = u_min + (iu as f64 + 0.5) * du + 1.371_91e-4 * du;
+        let p_axis = rotary.cylindrical_to_wcs(u, 0.0, 0.0);
+
+        let mut inside_votes = 0usize;
+        let mut outside_votes = 0usize;
+        let mut off_axis_gap_rays = 0usize;
+        let mut slice_has_hit = false;
+
+        for it in 0..N_THETA {
+            let theta = (it as f64 + 0.271_828) * dtheta;
+            let dir = (rotary.cylindrical_to_wcs(u, theta, 1.0) - p_axis).normalize_or_zero();
+            if dir.length_squared() < 0.5 {
+                continue;
+            }
+            target_mesh.raycast_all_hits(p_axis, dir, r_cast, &mut hits);
+
+            // Deduplicate coincident shared-edge/vertex triangle hits along this ray.
+            let mut unique_count = 0usize;
+            let mut first_t = f64::INFINITY;
+            let mut prev_t = f64::NEG_INFINITY;
+            for h in &hits {
+                if h.t >= 0.0 && (h.t - prev_t) > HIT_DEDUP_EPS {
+                    if unique_count == 0 {
+                        first_t = h.t;
+                    }
+                    unique_count += 1;
+                    prev_t = h.t;
+                }
+            }
+
+            if unique_count > 0 {
+                slice_has_hit = true;
+            }
+            if unique_count % 2 == 1 {
+                inside_votes += 1;
+            } else {
+                outside_votes += 1;
+                if unique_count >= 2 && first_t > MIN_GAP_MM {
+                    off_axis_gap_rays += 1;
+                }
+            }
+        }
+
+        if slice_has_hit {
+            active_slices += 1;
+            // Majority (>= 2/3) of radial rays agree the rotary centerline is in air while at
+            // least one radial ray pierces off-axis solid separated from the axis by > 0.25 mm.
+            if outside_votes * 3 >= N_THETA * 2
+                && outside_votes > inside_votes
+                && off_axis_gap_rays >= 1
+            {
+                void_slices += 1;
+            }
+        }
+    }
+
+    active_slices > 0 && void_slices >= 2 && (void_slices as f64 / active_slices as f64) >= 0.04
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use chip_math::DVec3;
+
+    use crate::types::Axis3;
+
+    use super::*;
+
+    fn make_x_cylinder_mesh(
+        x_min: f64,
+        x_max: f64,
+        cy: f64,
+        cz: f64,
+        radius: f64,
+        segs: usize,
+    ) -> TriMesh3D {
+        let mut tris = Vec::new();
+        let c0 = DVec3::new(x_min, cy, cz);
+        let c1 = DVec3::new(x_max, cy, cz);
+        for i in 0..segs {
+            let a0 = TAU * (i as f64) / (segs as f64);
+            let a1 = TAU * ((i + 1) % segs) as f64 / (segs as f64);
+            let p00 = DVec3::new(x_min, cy + radius * a0.cos(), cz + radius * a0.sin());
+            let p01 = DVec3::new(x_min, cy + radius * a1.cos(), cz + radius * a1.sin());
+            let p10 = DVec3::new(x_max, cy + radius * a0.cos(), cz + radius * a0.sin());
+            let p11 = DVec3::new(x_max, cy + radius * a1.cos(), cz + radius * a1.sin());
+            // Outer wall
+            tris.push([p00, p10, p11]);
+            tris.push([p00, p11, p01]);
+            // End caps
+            tris.push([c0, p01, p00]);
+            tris.push([c1, p10, p11]);
+        }
+        TriMesh3D::from_raw_triangles(&tris)
+    }
+
+    fn test_rotary(u_min: f64, u_max: f64, r_outer: f64) -> RotaryStockSpec {
+        RotaryStockSpec {
+            axis: Axis3::X,
+            direction_sign: 1.0,
+            axis_letter: 'A',
+            center_wcs: DVec3::ZERO,
+            stock_u_min: u_min,
+            stock_u_max: u_max,
+            stock_outer_radius_mm: r_outer,
+            chuck_u_min: 0.0,
+            chuck_u_max: 0.0,
+            chuck_radius_mm: 0.0,
+        }
+    }
+
+    #[test]
+    fn centerline_void_false_on_centered_shaft_and_enclosing_cam() {
+        let rotary = test_rotary(0.0, 60.0, 28.5);
+        let centered_shaft = make_x_cylinder_mesh(8.0, 60.0, 0.0, 0.0, 12.0, 36);
+        assert!(
+            !target_mesh_has_rotary_centerline_void(&centered_shaft, &rotary),
+            "centered cylindrical shaft encloses rotary axis"
+        );
+
+        // Eccentric cam whose offset (4 mm) < radius (12 mm) still encloses the centerline
+        let enclosing_cam = make_x_cylinder_mesh(8.0, 60.0, 4.0, 0.0, 12.0, 36);
+        assert!(
+            !target_mesh_has_rotary_centerline_void(&enclosing_cam, &rotary),
+            "eccentric cam enclosing rotary centerline is star-shaped"
+        );
+    }
+
+    #[test]
+    fn centerline_void_true_on_off_axis_crankpin_and_crankshaft() {
+        let rotary = test_rotary(0.0, 60.0, 28.5);
+
+        // Pure off-axis crankpin (offset 10 mm, radius 5 mm -> 5 mm centerline gap)
+        let off_axis_pin = make_x_cylinder_mesh(20.0, 40.0, 10.0, 0.0, 5.0, 36);
+        assert!(
+            target_mesh_has_rotary_centerline_void(&off_axis_pin, &rotary),
+            "off-axis crankpin leaves rotary centerline open"
+        );
+
+        // Composite crankshaft: centered main journals + off-axis crankpin (X:[24..40])
+        let mut tris = Vec::new();
+        for &(xmin, xmax, cy, r) in &[
+            (8.0, 22.0, 0.0, 8.0),   // front main journal
+            (22.0, 26.0, 5.0, 11.0), // front web enclosing axis
+            (26.0, 40.0, 10.0, 5.0), // eccentric crankpin leaving centerline open!
+            (40.0, 44.0, 5.0, 11.0), // rear web enclosing axis
+            (44.0, 60.0, 0.0, 8.0),  // rear main journal
+        ] {
+            let m = make_x_cylinder_mesh(xmin, xmax, cy, 0.0, r, 36);
+            for t in &m.triangles {
+                tris.push([
+                    m.vertices[t.indices[0] as usize],
+                    m.vertices[t.indices[1] as usize],
+                    m.vertices[t.indices[2] as usize],
+                ]);
+            }
+        }
+        let crankshaft = TriMesh3D::from_raw_triangles(&tris);
+        assert!(
+            target_mesh_has_rotary_centerline_void(&crankshaft, &rotary),
+            "multi-section crankshaft with eccentric crankpin must be flagged"
+        );
+    }
+}

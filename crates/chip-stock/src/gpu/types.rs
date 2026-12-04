@@ -563,7 +563,7 @@ pub struct GpuMetricsPartial {
     pub gouge_sum_sq: f32,
     pub max_excess: f32,
     pub max_gouge: f32,
-    pub _pad0: f32,
+    pub holding_stub_vol: f32,
     pub max_excess_loc: [f32; 3],
     pub sample_count: u32,
     pub max_gouge_loc: [f32; 3],

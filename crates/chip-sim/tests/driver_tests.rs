@@ -2160,18 +2160,39 @@ fn indexed_step_cylindrical_target_metrics_non_zero_rms_and_cpu_gpu_parity() {
     })
     .unwrap();
     assert_eq!(cpu.critical_error_count(), 0);
+    assert!(
+        !cpu.diagnostics
+            .iter()
+            .any(|d| d.kind == SimIssueKind::PolarRotaryCenterlineVoid),
+        "centered indexed bar must not trigger off-axis centerline void warning"
+    );
     let rc = cpu
         .error_report
         .as_ref()
         .expect("11-indexed-step must produce a Cylindrical StockErrorReport");
+    let cpu_stub = rc
+        .holding_stub_volume_mm3
+        .expect("11-indexed-step 90 mm bar with 70 mm part must report holding_stub_volume_mm3");
+    let cpu_part_ex = rc
+        .part_excess_volume_mm3
+        .expect("11-indexed-step must report part_excess_volume_mm3");
     assert!(
-        rc.rms_error_mm > 5.0,
-        "11-indexed-step RMS must reflect uncut bar ends (non-zero), got {:.4}",
+        cpu_stub > 20_000.0,
+        "expected ~25,920 mm^3 unmachined bar stub ends, got {:.1}",
+        cpu_stub
+    );
+    assert!(
+        cpu_part_ex < cpu_stub,
+        "part excess ({cpu_part_ex:.1}) must exclude unmachined stub ({cpu_stub:.1})"
+    );
+    assert!(
+        rc.rms_error_mm < 1.0,
+        "11-indexed-step part-window RMS must ignore uncut bar ends, got {:.4}",
         rc.rms_error_mm
     );
     assert!(
-        rc.max_excess_mm > 20.0,
-        "max_excess must reflect 36x36 bar stub corner, got {:.3}",
+        rc.max_excess_mm < 10.0,
+        "max_excess must reflect machined part window rather than 36x36 bar stub corner, got {:.3}",
         rc.max_excess_mm
     );
     assert!(
@@ -2180,8 +2201,8 @@ fn indexed_step_cylindrical_target_metrics_non_zero_rms_and_cpu_gpu_parity() {
         rc.max_gouge_mm
     );
     assert!(
-        (70.0..=85.0).contains(&rc.in_tolerance_surface_pct),
-        "expected ~77.7% in-tolerance surface (70/90 mm machined), got {:.2}%",
+        rc.in_tolerance_surface_pct >= 90.0,
+        "expected >=90% in-tolerance surface inside the 70 mm machined part window, got {:.2}%",
         rc.in_tolerance_surface_pct
     );
 
@@ -2196,6 +2217,20 @@ fn indexed_step_cylindrical_target_metrics_non_zero_rms_and_cpu_gpu_parity() {
         assert!(gpu.active_backend.is_gpu);
         assert_eq!(gpu.critical_error_count(), 0);
         let rg = gpu.error_report.as_ref().unwrap();
+        let gpu_stub = rg
+            .holding_stub_volume_mm3
+            .expect("GPU must report holding_stub_volume_mm3");
+        let gpu_part_ex = rg
+            .part_excess_volume_mm3
+            .expect("GPU must report part_excess_volume_mm3");
+        assert!(
+            (gpu_stub - cpu_stub).abs() < 25.0,
+            "holding_stub parity cpu={cpu_stub:.1} gpu={gpu_stub:.1}"
+        );
+        assert!(
+            (gpu_part_ex - cpu_part_ex).abs() < 25.0,
+            "part_excess parity cpu={cpu_part_ex:.1} gpu={gpu_part_ex:.1}"
+        );
         let vol_err = (gpu.remaining_stock_volume_mm3 - cpu.remaining_stock_volume_mm3).abs()
             / cpu.remaining_stock_volume_mm3.max(1.0);
         assert!(vol_err < 0.001, "vol parity err {:.4}%", vol_err * 100.0);

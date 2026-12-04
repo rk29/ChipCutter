@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use chip_math::{DisplayUnit, MM_PER_INCH};
 use chip_sim::{
-    ScrubSnapshot, SimComputeBackendChoice, SimEngineKind, SimVerificationConfig,
+    ScrubSnapshot, SimComputeBackendChoice, SimEngineKind, SimIssueKind, SimVerificationConfig,
     format_cycle_time_hms,
 };
 
@@ -303,6 +303,32 @@ impl SimulationPanelState {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         "Undercut cutter active — Heightmap is 2.5D. Switch to Tri-Dexel (Volumetric 3D) to model overhanging roofs and 3D undercuts.",
+                    );
+                    if ui
+                        .small_button("Use Tri-Dexel")
+                        .on_hover_text("Switch simulation engine to Tri-Dexel (Volumetric 3D)")
+                        .clicked()
+                    {
+                        self.engine = SimEngineKind::TriDexel;
+                        engine_changed = true;
+                    }
+                });
+            });
+        } else if self.engine == SimEngineKind::Heightmap
+            && self
+                .active_result
+                .as_ref()
+                .filter(|_| self.active_setup_idx == setup_idx)
+                .is_some_and(|res| {
+                    res.diagnostics
+                        .iter()
+                        .any(|d| d.kind == SimIssueKind::PolarRotaryCenterlineVoid)
+                })
+        {
+            callout_banner(ui, BannerKind::Warn, None, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        "Off-axis rotary geometry detected -- Polar Cylindrical heightmap cannot model under-axis voids. Switch to Tri-Dexel (Volumetric 3D) for accurate stock & metrology.",
                     );
                     if ui
                         .small_button("Use Tri-Dexel")

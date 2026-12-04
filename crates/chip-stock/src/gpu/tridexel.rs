@@ -13,7 +13,7 @@ use wgpu::util::DeviceExt as _;
 
 use crate::{
     backend::StockCheckpointSnapshot,
-    metrics::signed_deviation_at_machined_endpoint,
+    metrics::{signed_deviation_at_machined_endpoint, tridexel_part_window},
     tridexel::{
         DexelSpan, FlatDexelSpan, INLINE_DEXEL_SLOTS, TriDexelStock, overflow_spilled_spans,
         pack_overflow_inline_slots,
@@ -102,6 +102,7 @@ pub(crate) struct GpuTriDexelState {
     plane_ray_offsets: [usize; 3],
     total_rays: usize,
     has_target: bool,
+    part_u_window: Option<(Axis3, f64, f64)>,
     m_slots_buf: wgpu::Buffer,
     m_counts_buf: wgpu::Buffer,
     t_slots_buf: Arc<wgpu::Buffer>,
@@ -172,6 +173,9 @@ impl GpuTriDexelState {
         });
 
         let has_target = target.is_some();
+        let part_u_window = target
+            .as_ref()
+            .and_then(|tgt| tridexel_part_window(&stock, tgt));
         let (t_slots_buf, t_counts_buf) = if let Some(ref tgt) = target {
             let mut all_t_slots = Vec::with_capacity(total_slots);
             let mut all_t_counts = Vec::with_capacity(total_rays);
@@ -362,6 +366,7 @@ impl GpuTriDexelState {
             plane_ray_offsets,
             total_rays,
             has_target,
+            part_u_window,
             m_slots_buf,
             m_counts_buf,
             t_slots_buf,
@@ -413,6 +418,11 @@ impl GpuTriDexelState {
     #[inline]
     pub(crate) fn has_target(&self) -> bool {
         self.has_target
+    }
+
+    #[inline]
+    pub(crate) fn part_u_window(&self) -> Option<(Axis3, f64, f64)> {
+        self.part_u_window
     }
 
     #[inline]
@@ -538,6 +548,7 @@ impl GpuTriDexelState {
             &self.m_slots_readback_buf,
             &self.m_counts_readback_buf,
         );
+        self.part_u_window = tridexel_part_window(&guard.stock, &target_stock);
         guard.target = Some(target_stock);
     }
 

@@ -55,7 +55,7 @@ struct GpuMetricsPartial {
     gouge_sum_sq: f32,
     max_excess: f32,
     max_gouge: f32,
-    _pad0: f32,
+    holding_stub_vol: f32,
     max_excess_loc: vec3<f32>,
     sample_count: u32,
     max_gouge_loc: vec3<f32>,
@@ -98,6 +98,7 @@ struct ThreadAccum {
     target_vol: f32,
     excess_vol: f32,
     gouge_vol: f32,
+    holding_stub_vol: f32,
     sum_sq: f32,
     sum_abs: f32,
     sum_signed: f32,
@@ -115,7 +116,7 @@ struct ThreadAccum {
 
 fn zero_accum() -> ThreadAccum {
     return ThreadAccum(
-        0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0,
         0.0, 0.0, 0.0, 0.0, 0.0,
         0.0, vec3<f32>(0.0, 0.0, 0.0),
         0.0, vec3<f32>(0.0, 0.0, 0.0),
@@ -182,11 +183,12 @@ fn finalize_workgroup(lid: u32, wg_id: u32, acc: ThreadAccum, write_hist: bool) 
         }
     }
 
-    // Round 1: reduce volumes (4 f32) + counts (4 u32)
+    // Round 1: reduce volumes (5 f32) + counts (4 u32)
     sh_f0[lid] = acc.remaining_vol;
     sh_f1[lid] = acc.target_vol;
     sh_f2[lid] = acc.excess_vol;
     sh_f3[lid] = acc.gouge_vol;
+    sh_f4[lid] = acc.holding_stub_vol;
     sh_u0[lid] = acc.sample_count;
     sh_u1[lid] = acc.in_tol_count;
     sh_u2[lid] = acc.excess_count;
@@ -201,6 +203,7 @@ fn finalize_workgroup(lid: u32, wg_id: u32, acc: ThreadAccum, write_hist: bool) 
             sh_f1[lid] = sh_f1[lid] + sh_f1[o];
             sh_f2[lid] = sh_f2[lid] + sh_f2[o];
             sh_f3[lid] = sh_f3[lid] + sh_f3[o];
+            sh_f4[lid] = sh_f4[lid] + sh_f4[o];
             sh_u0[lid] = sh_u0[lid] + sh_u0[o];
             sh_u1[lid] = sh_u1[lid] + sh_u1[o];
             sh_u2[lid] = sh_u2[lid] + sh_u2[o];
@@ -216,6 +219,7 @@ fn finalize_workgroup(lid: u32, wg_id: u32, acc: ThreadAccum, write_hist: bool) 
         out.target_vol = sh_f1[0];
         out.excess_vol = sh_f2[0];
         out.gouge_vol = sh_f3[0];
+        out.holding_stub_vol = sh_f4[0];
         out.sample_count = sh_u0[0];
         out.in_tol_count = sh_u1[0];
         out.excess_count = sh_u2[0];
@@ -304,7 +308,6 @@ fn finalize_workgroup(lid: u32, wg_id: u32, acc: ThreadAccum, write_hist: bool) 
     if (lid == 0u) {
         out.max_gouge = sh_f0[0];
         out.max_gouge_loc = vec3<f32>(sh_f1[0], sh_f2[0], sh_f3[0]);
-        out._pad0 = 0.0;
         out._pad1 = 0u;
         out._pad2 = 0u;
         partials[wg_id] = out;
@@ -391,6 +394,9 @@ fn reduce_cylindrical(
     let ntheta = u.dims.y;
     let total = nu * ntheta;
     let vol_only = (u.dims.w & 2u) != 0u;
+    let has_part_window = (u.dims.w & 4u) != 0u;
+    let part_iu_min = u.dispatch.y;
+    let part_iu_max = u.dispatch.z;
     let num_wg = u.dispatch.x;
     let grid_stride = num_wg * WG_SIZE;
 
@@ -413,35 +419,43 @@ fn reduce_cylindrical(
         let rm = max(cyl_r_stock[idx], 0.0);
         acc.remaining_vol = acc.remaining_vol + factor * rm * rm;
         if (!vol_only) {
-            let rt = cyl_r_target[idx];
-            if (rt >= 0.0 && is_finite_f32(rt)) {
-                acc.target_vol = acc.target_vol + factor * rt * rt;
-                let dev = rm - rt;
-                if (dev > 0.0) {
-                    acc.excess_vol = acc.excess_vol + factor * (rm * rm - rt * rt);
-                } else {
-                    acc.gouge_vol = acc.gouge_vol + factor * (rt * rt - rm * rm);
+            let iu = idx / ntheta;
+            let in_part_window = !has_part_window || (iu >= part_iu_min && iu <= part_iu_max);
+            if (!in_part_window) {
+                if (rm > 1e-6) {
+                    let v = factor * rm * rm;
+                    acc.excess_vol = acc.excess_vol + v;
+                    acc.holding_stub_vol = acc.holding_stub_vol + v;
                 }
-                let iu = idx / ntheta;
-                let it = idx % ntheta;
-                let u_coord = u_min + (f32(iu) + 0.5) * du;
-                let theta = f32(it) * dtheta;
-                let loc = center
-                    + u_vec * (u_coord - u_center)
-                    + e1 * (rt * cos(theta))
-                    + e2 * (rt * sin(theta) * pol);
-                push_deviation(&acc, dev, loc, tol);
-            } else if (rm > 1e-6) {
-                acc.excess_vol = acc.excess_vol + factor * rm * rm;
-                let iu = idx / ntheta;
-                let it = idx % ntheta;
-                let u_coord = u_min + (f32(iu) + 0.5) * du;
-                let theta = f32(it) * dtheta;
-                let loc = center
-                    + u_vec * (u_coord - u_center)
-                    + e1 * (rm * cos(theta))
-                    + e2 * (rm * sin(theta) * pol);
-                push_deviation(&acc, rm, loc, tol);
+            } else {
+                let rt = cyl_r_target[idx];
+                if (rt >= 0.0 && is_finite_f32(rt)) {
+                    acc.target_vol = acc.target_vol + factor * rt * rt;
+                    let dev = rm - rt;
+                    if (dev > 0.0) {
+                        acc.excess_vol = acc.excess_vol + factor * (rm * rm - rt * rt);
+                    } else {
+                        acc.gouge_vol = acc.gouge_vol + factor * (rt * rt - rm * rm);
+                    }
+                    let it = idx % ntheta;
+                    let u_coord = u_min + (f32(iu) + 0.5) * du;
+                    let theta = f32(it) * dtheta;
+                    let loc = center
+                        + u_vec * (u_coord - u_center)
+                        + e1 * (rt * cos(theta))
+                        + e2 * (rt * sin(theta) * pol);
+                    push_deviation(&acc, dev, loc, tol);
+                } else if (rm > 1e-6) {
+                    acc.excess_vol = acc.excess_vol + factor * rm * rm;
+                    let it = idx % ntheta;
+                    let u_coord = u_min + (f32(iu) + 0.5) * du;
+                    let theta = f32(it) * dtheta;
+                    let loc = center
+                        + u_vec * (u_coord - u_center)
+                        + e1 * (rm * cos(theta))
+                        + e2 * (rm * sin(theta) * pol);
+                    push_deviation(&acc, rm, loc, tol);
+                }
             }
         }
         idx = idx + grid_stride;
@@ -517,13 +531,15 @@ fn td_signed_dev_at_target_endpoint(
     m_cnt: u32,
     ts: FlatDexelSpan,
     upper_face: bool,
+    clip_lo: f32,
+    clip_hi: f32,
 ) -> f32 {
     if (upper_face) {
         let t_hi = ts.max_local;
         for (var i: u32 = 0u; i < m_cnt; i = i + 1u) {
             let ms = td_m_slots[m_base + i];
             if (t_hi >= ms.min_local - 1e-6 && t_hi <= ms.max_local + 1e-6) {
-                return max(ms.max_local - t_hi, 0.0);
+                return max(min(ms.max_local, clip_hi) - t_hi, 0.0);
             }
         }
         var nearest_below = ts.min_local;
@@ -539,7 +555,7 @@ fn td_signed_dev_at_target_endpoint(
     for (var i: u32 = 0u; i < m_cnt; i = i + 1u) {
         let ms = td_m_slots[m_base + i];
         if (t_lo >= ms.min_local - 1e-6 && t_lo <= ms.max_local + 1e-6) {
-            return max(t_lo - ms.min_local, 0.0);
+            return max(t_lo - max(ms.min_local, clip_lo), 0.0);
         }
     }
     var nearest_above = ts.max_local;
@@ -677,6 +693,10 @@ fn reduce_tridexel(
     let ny = u.dims.y;
     let has_target = (u.dims.w & 1u) != 0u;
     let vol_only = (u.dims.w & 2u) != 0u;
+    let has_part_window = (u.dims.w & 4u) != 0u;
+    let rot_axis = u.dispatch.y;
+    let part_u_lo_local = u.cyl_e1_pol.x;
+    let part_u_hi_local = u.cyl_e1_pol.y;
     let total_rays = u.td_offsets.w;
     let off_y = u.td_offsets.y;
     let off_z = u.td_offsets.z;
@@ -711,9 +731,9 @@ fn reduce_tridexel(
         let m_raw_cnt = td_m_counts[g_idx];
         let base = g_idx * INLINE_K;
 
+        var m_len: f32 = 0.0;
         // Skip rays residing in CPU overflow (> 4 spans); host adds their exact f64 contribution!
         if (m_raw_cnt <= INLINE_K) {
-            var m_len: f32 = 0.0;
             for (var k: u32 = 0u; k < m_raw_cnt; k = k + 1u) {
                 let s = td_m_slots[base + k];
                 m_len = m_len + max(s.max_local - s.min_local, 0.0);
@@ -736,11 +756,38 @@ fn reduce_tridexel(
                 acc.excess_vol = acc.excess_vol + ex_len * cell_area_third;
                 acc.gouge_vol = acc.gouge_vol + g_len * cell_area_third;
 
+                let iu = local_idx % nu;
+                let iv = local_idx / nu;
+                let pu = (f32(iu) + 0.5) * du;
+                let pv = (f32(iv) + 0.5) * dv;
+
+                if (has_part_window && m_raw_cnt > 0u) {
+                    if (axis_id == rot_axis) {
+                        var stub_len: f32 = 0.0;
+                        for (var k: u32 = 0u; k < m_raw_cnt; k = k + 1u) {
+                            let s = td_m_slots[base + k];
+                            stub_len = stub_len + max(min(s.max_local, part_u_lo_local) - s.min_local, 0.0);
+                            stub_len = stub_len + max(s.max_local - max(s.min_local, part_u_hi_local), 0.0);
+                        }
+                        acc.holding_stub_vol = acc.holding_stub_vol + stub_len * cell_area_third;
+                    } else {
+                        var u_coord_local: f32;
+                        if (axis_id == 0u) {
+                            u_coord_local = select(pv, pu, rot_axis == 1u);
+                        } else if (axis_id == 1u) {
+                            u_coord_local = select(pv, pu, rot_axis == 0u);
+                        } else {
+                            u_coord_local = select(pv, pu, rot_axis == 0u);
+                        }
+                        if (u_coord_local < part_u_lo_local || u_coord_local > part_u_hi_local) {
+                            acc.holding_stub_vol = acc.holding_stub_vol + m_len * cell_area_third;
+                        }
+                    }
+                }
+
                 if (t_raw_cnt > 0u) {
-                    let iu = local_idx % nu;
-                    let iv = local_idx / nu;
-                    let pu = (f32(iu) + 0.5) * du;
-                    let pv = (f32(iv) + 0.5) * dv;
+                    let clip_lo = select(-1e30, part_u_lo_local, has_part_window && axis_id == rot_axis);
+                    let clip_hi = select(1e30, part_u_hi_local, has_part_window && axis_id == rot_axis);
                     for (var k: u32 = 0u; k < t_raw_cnt; k = k + 1u) {
                         let ts = td_t_slots[base + k];
                         var p_hi_loc: vec3<f32>;
@@ -756,11 +803,11 @@ fn reduce_tridexel(
                             p_lo_loc = vec3<f32>(pu, pv, ts.min_local);
                         }
 
-                        let d_hi_raw = td_signed_dev_at_target_endpoint(base, m_raw_cnt, ts, true);
+                        let d_hi_raw = td_signed_dev_at_target_endpoint(base, m_raw_cnt, ts, true, clip_lo, clip_hi);
                         let d_hi = td_refine_signed_dev(p_hi_loc, axis_id, true, ts, d_hi_raw);
                         push_deviation(&acc, d_hi, origin + p_hi_loc, tol);
 
-                        let d_lo_raw = td_signed_dev_at_target_endpoint(base, m_raw_cnt, ts, false);
+                        let d_lo_raw = td_signed_dev_at_target_endpoint(base, m_raw_cnt, ts, false, clip_lo, clip_hi);
                         let d_lo = td_refine_signed_dev(p_lo_loc, axis_id, false, ts, d_lo_raw);
                         push_deviation(&acc, d_lo, origin + p_lo_loc, tol);
                     }

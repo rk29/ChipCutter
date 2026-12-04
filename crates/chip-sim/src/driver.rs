@@ -16,7 +16,7 @@ use chip_stock::{
     CpuExactBackend, CylindricalStock, HeightfieldStock, OperationErrorSnapshot,
     RadialCutterProfile, SimComputeBackendChoice, SimEngineKind, SimError, SimResolution,
     SimStockBackend, SimulatedStock, StockVerifyTolerances, SweepChord, SweepToolSpec,
-    TriDexelStock,
+    TriDexelStock, target_mesh_has_rotary_centerline_void,
 };
 #[cfg(feature = "gpu-compute")]
 use chip_stock::{GpuSimContext, WgpuComputeBackend};
@@ -29,7 +29,7 @@ use crate::{
     },
     progress::{SimProgressScope, SimProgressStage},
     timeline::{MachineKinematicsConfig, SimOperationInput, SimulationTimeline},
-    verifier::{SimIssueKind, SimVerificationConfig},
+    verifier::{SimDiagnostic, SimIssueKind, SimVerificationConfig},
     verify_common::{
         RuleViolationHit, ViolationBatchCoalescer, evaluate_vertical_plunge_violation,
         push_segment_sweep_chords,
@@ -135,7 +135,7 @@ pub fn run_setup_simulation(
             .or_else(GpuSimContext::shared_headless),
     };
 
-    let (effective_engine, stock, target_td) = prepare_initial_stock(
+    let (effective_engine, stock, target_td, pre_diagnostics) = prepare_initial_stock(
         input,
         input.engine,
         #[cfg(feature = "gpu-compute")]
@@ -167,6 +167,10 @@ pub fn run_setup_simulation(
         out
     };
 
+    if !pre_diagnostics.is_empty() {
+        res.diagnostics.extend(pre_diagnostics);
+    }
+
     res.timing.total_ms = t_total.elapsed().as_secs_f64() * 1000.0;
     res.timing.segments_per_sec =
         compute_segments_per_sec(res.timing.total_segments, res.timing.total_ms);
@@ -189,12 +193,21 @@ fn finalize_timing(timing: &mut SimTimingBreakdown, target_setup_ms: f64, t_tota
     timing.segments_per_sec = compute_segments_per_sec(timing.total_segments, timing.total_ms);
 }
 
+#[allow(clippy::type_complexity)]
 fn prepare_initial_stock(
     input: &SetupSimulationInput<'_>,
     engine: SimEngineKind,
     #[cfg(feature = "gpu-compute")] gpu_ctx: Option<&GpuSimContext>,
     progress: Option<SimProgressScope<'_>>,
-) -> Result<(SimEngineKind, SimulatedStock, Option<TriDexelStock>), SimError> {
+) -> Result<
+    (
+        SimEngineKind,
+        SimulatedStock,
+        Option<TriDexelStock>,
+        Vec<SimDiagnostic>,
+    ),
+    SimError,
+> {
     if let Some(p) = progress {
         p.report(0.0, SimProgressStage::PreparingStock);
     }
@@ -211,9 +224,15 @@ fn prepare_initial_stock(
             p.report(0.03, SimProgressStage::PreparingStock);
         }
         check_cancelled(input.cancel)?;
+        let mut pre_diagnostics = Vec::new();
         if let Some(target_mesh) =
             extract_target_trimesh_from_cad(input.doc, input.setup, input.target_bodies)
         {
+            if target_mesh_has_rotary_centerline_void(&target_mesh, &rotary_spec) {
+                pre_diagnostics.push(SimDiagnostic::polar_rotary_centerline_void(
+                    rotary_spec.center_wcs,
+                ));
+            }
             #[cfg(feature = "gpu-compute")]
             if let Some(ctx) = gpu_ctx {
                 ctx.rasterize_cylindrical_target_mesh(&mut cyl, &target_mesh);
@@ -230,6 +249,7 @@ fn prepare_initial_stock(
             SimEngineKind::Heightmap,
             SimulatedStock::Cylindrical(cyl),
             None,
+            pre_diagnostics,
         ))
     } else if engine == SimEngineKind::TriDexel {
         let mut td = if let Some(carried) = input.initial_stock {
@@ -263,6 +283,7 @@ fn prepare_initial_stock(
             SimEngineKind::TriDexel,
             SimulatedStock::TriDexel(Box::new(td)),
             target_td,
+            Vec::new(),
         ))
     } else {
         let mut hf = if let Some(carried) = input.initial_stock {
@@ -304,6 +325,7 @@ fn prepare_initial_stock(
             SimEngineKind::Heightmap,
             SimulatedStock::Heightfield(hf),
             None,
+            Vec::new(),
         ))
     }
 }

@@ -6,8 +6,8 @@
 use chip_math::DVec3;
 
 use crate::{
-    metrics::{OperationErrorSnapshot, StockErrorReport},
-    types::RotaryStockSpec,
+    metrics::{HOLDING_STUB_MIN_VOL_MM3, OperationErrorSnapshot, StockErrorReport},
+    types::{Axis3, RotaryStockSpec},
 };
 
 use super::{
@@ -95,6 +95,7 @@ pub(crate) struct ReducedMetricsTotals {
     pub(crate) target_vol_mm3: f64,
     pub(crate) excess_vol_mm3: f64,
     pub(crate) gouge_vol_mm3: f64,
+    pub(crate) holding_stub_vol_mm3: f64,
     pub(crate) sum_sq: f64,
     pub(crate) sum_abs: f64,
     pub(crate) sum_signed: f64,
@@ -168,6 +169,16 @@ impl ReducedMetricsTotals {
         } else {
             100.0
         };
+        let clamped_stub = self.holding_stub_vol_mm3.min(self.excess_vol_mm3).max(0.0);
+        let (holding_stub_volume_mm3, part_excess_volume_mm3) =
+            if clamped_stub > HOLDING_STUB_MIN_VOL_MM3 {
+                (
+                    Some(clamped_stub),
+                    Some((self.excess_vol_mm3 - clamped_stub).max(0.0)),
+                )
+            } else {
+                (None, None)
+            };
 
         Some(StockErrorReport {
             tolerance_mm: tol,
@@ -191,6 +202,8 @@ impl ReducedMetricsTotals {
             max_gouge_location_wcs: self.max_gouge_loc,
             in_tolerance_surface_pct: in_tol_pct,
             per_operation,
+            holding_stub_volume_mm3,
+            part_excess_volume_mm3,
         })
     }
 }
@@ -276,6 +289,7 @@ impl GpuSimContext {
         dtheta: f64,
         tolerance_mm: f64,
         volume_only: bool,
+        part_iu_window: Option<(usize, usize)>,
         r_stock_buf: &wgpu::Buffer,
         r_target_buf: &wgpu::Buffer,
     ) -> ReducedMetricsTotals {
@@ -285,8 +299,15 @@ impl GpuSimContext {
         }
         let (e1, e2, u_vec) = rotary.basis();
         let u_center = rotary.center_wcs.dot(u_vec);
+        let mut flags = if volume_only { 2u32 } else { 0u32 };
+        let (part_iu_min, part_iu_max) = if let Some((lo, hi)) = part_iu_window {
+            flags |= 4u32;
+            (lo as u32, hi as u32)
+        } else {
+            (0u32, nu.saturating_sub(1) as u32)
+        };
         let uniforms = MetricsUniforms {
-            dims: [nu as u32, ntheta as u32, 0, if volume_only { 2 } else { 0 }],
+            dims: [nu as u32, ntheta as u32, 0, flags],
             td_offsets: [0; 4],
             origin_and_tol: [
                 rotary.center_wcs.x as f32,
@@ -303,7 +324,7 @@ impl GpuSimContext {
             ],
             cyl_e2: [e2.x as f32, e2.y as f32, e2.z as f32, 0.0],
             cyl_u_vec: [u_vec.x as f32, u_vec.y as f32, u_vec.z as f32, 0.0],
-            dispatch: [num_wg, 0, 0, 0],
+            dispatch: [num_wg, part_iu_min, part_iu_max, 0],
         };
         let stock_bg = self.device().create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("chip_metrics_cyl_bg"),
@@ -345,6 +366,7 @@ impl GpuSimContext {
         has_target: bool,
         tolerance_mm: f64,
         volume_only: bool,
+        part_u_window: Option<(Axis3, f64, f64)>,
         m_slots_buf: &wgpu::Buffer,
         m_counts_buf: &wgpu::Buffer,
         t_slots_buf: &wgpu::Buffer,
@@ -361,6 +383,18 @@ impl GpuSimContext {
         if volume_only {
             flags |= 2;
         }
+        let (rot_axis_idx, part_u_lo_local, part_u_hi_local) =
+            if let Some((rot_axis, u_lo, u_hi)) = part_u_window {
+                flags |= 4;
+                let origin_u = rot_axis.get(origin_wcs);
+                (
+                    rot_axis.index() as u32,
+                    (u_lo - origin_u) as f32,
+                    (u_hi - origin_u) as f32,
+                )
+            } else {
+                (0u32, 0.0f32, 0.0f32)
+            };
         let mean_pitch = (pitch_mm.x + pitch_mm.y + pitch_mm.z) / 3.0;
         let uniforms = MetricsUniforms {
             dims: [dims[0] as u32, dims[1] as u32, dims[2] as u32, flags],
@@ -382,10 +416,10 @@ impl GpuSimContext {
                 pitch_mm.z as f32,
                 mean_pitch as f32,
             ],
-            cyl_e1_pol: [0.0; 4],
+            cyl_e1_pol: [part_u_lo_local, part_u_hi_local, 0.0, 0.0],
             cyl_e2: [0.0; 4],
             cyl_u_vec: [0.0; 4],
-            dispatch: [num_wg, 0, 0, 0],
+            dispatch: [num_wg, rot_axis_idx, 0, 0],
         };
         let stock_bg = self.device().create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("chip_metrics_td_bg"),
@@ -492,6 +526,7 @@ impl GpuSimContext {
         let mut target_vol = 0.0_f64;
         let mut excess_vol = 0.0_f64;
         let mut gouge_vol = 0.0_f64;
+        let mut holding_stub_vol = 0.0_f64;
         let mut sum_sq = 0.0_f64;
         let mut sum_abs = 0.0_f64;
         let mut sum_signed = 0.0_f64;
@@ -511,6 +546,7 @@ impl GpuSimContext {
             target_vol += f64::from(p.target_vol);
             excess_vol += f64::from(p.excess_vol);
             gouge_vol += f64::from(p.gouge_vol);
+            holding_stub_vol += f64::from(p.holding_stub_vol);
             sum_sq += f64::from(p.sum_sq);
             sum_abs += f64::from(p.sum_abs);
             sum_signed += f64::from(p.sum_signed);
@@ -548,6 +584,7 @@ impl GpuSimContext {
             target_vol_mm3: target_vol,
             excess_vol_mm3: excess_vol,
             gouge_vol_mm3: gouge_vol,
+            holding_stub_vol_mm3: holding_stub_vol,
             sum_sq,
             sum_abs,
             sum_signed,
@@ -572,6 +609,7 @@ fn empty_totals() -> ReducedMetricsTotals {
         target_vol_mm3: 0.0,
         excess_vol_mm3: 0.0,
         gouge_vol_mm3: 0.0,
+        holding_stub_vol_mm3: 0.0,
         sum_sq: 0.0,
         sum_abs: 0.0,
         sum_signed: 0.0,

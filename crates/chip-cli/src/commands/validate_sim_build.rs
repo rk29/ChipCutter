@@ -1176,6 +1176,22 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
                     err.gouge_volume_mm3,
                     err.material_removal_efficiency_pct
                 );
+                if let Some(stub_v) = err.holding_stub_volume_mm3 {
+                    let part_ex = err
+                        .part_excess_volume_mm3
+                        .unwrap_or_else(|| (err.excess_volume_mm3 - stub_v).max(0.0));
+                    let part_err_pct = if err.target_volume_mm3 > 1e-6 {
+                        100.0 * (part_ex + err.gouge_volume_mm3) / err.target_volume_mm3
+                    } else {
+                        0.0
+                    };
+                    crate::cli_println!(
+                        "  Part Window: part_excess={:.2} mm^3 ({:.2}% of target) | Holding Stub: {:.2} mm^3",
+                        part_ex,
+                        part_err_pct,
+                        stub_v
+                    );
+                }
                 crate::cli_println!(
                     "  Surface Deviation (±{:.3} mm): RMS={:.4} mm | MAE={:.4} mm | Bias={:+.4} mm | P95={:.4} mm | P99={:.4} mm | In-Tol={:.1}% | MaxExcess=+{:.4} mm | MaxGouge=-{:.4} mm",
                     err.tolerance_mm,
@@ -1309,6 +1325,22 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
             cum.gouge_volume_mm3,
             cum.material_removal_efficiency_pct
         );
+        if let Some(stub_v) = cum.holding_stub_volume_mm3 {
+            let part_ex = cum
+                .part_excess_volume_mm3
+                .unwrap_or_else(|| (cum.excess_volume_mm3 - stub_v).max(0.0));
+            let part_err_pct = if cum.target_volume_mm3 > 1e-6 {
+                100.0 * (part_ex + cum.gouge_volume_mm3) / cum.target_volume_mm3
+            } else {
+                0.0
+            };
+            crate::cli_println!(
+                "  Final Part Window: part_excess={:.2} mm^3 ({:.2}% of target) | Holding Stub: {:.2} mm^3",
+                part_ex,
+                part_err_pct,
+                stub_v
+            );
+        }
         crate::cli_println!(
             "  Final Surface Deviation: RMS={:.4} mm | In-Tol={:.1}% | MaxExcess=+{:.4} mm | MaxGouge=-{:.4} mm",
             cum.rms_error_mm,

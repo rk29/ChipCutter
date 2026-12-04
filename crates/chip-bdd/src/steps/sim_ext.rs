@@ -1697,6 +1697,8 @@ mod tests {
             max_gouge_location_wcs: None,
             in_tolerance_surface_pct: 95.0,
             per_operation: Vec::new(),
+            holding_stub_volume_mm3: None,
+            part_excess_volume_mm3: None,
         };
         let mut rep_b = rep_a.clone();
         rep_b.rms_error_mm = 0.03;

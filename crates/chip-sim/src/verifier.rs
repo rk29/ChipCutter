@@ -36,6 +36,8 @@ pub enum SimIssueKind {
     UnsafeVerticalPlunge,
     /// Full cutter assembly (flute, shank, or collet/holder) collided with an enabled 3D fixture.
     FixtureCollision,
+    /// Polar cylindrical heightmap cannot model under-axis voids on eccentric/off-axis rotary parts.
+    PolarRotaryCenterlineVoid,
 }
 
 impl SimIssueKind {
@@ -47,6 +49,7 @@ impl SimIssueKind {
             Self::HolderCollision => "Holder / Collet Collision",
             Self::UnsafeVerticalPlunge => "Excessive Vertical Plunge",
             Self::FixtureCollision => "Fixture / Clamp Collision",
+            Self::PolarRotaryCenterlineVoid => "Off-Axis Rotary Geometry (Polar Limitation)",
         }
     }
 
@@ -56,7 +59,9 @@ impl SimIssueKind {
             | Self::TargetModelGouge
             | Self::HolderCollision
             | Self::FixtureCollision => SimSeverity::CriticalError,
-            Self::FluteLengthExceeded | Self::UnsafeVerticalPlunge => SimSeverity::Warning,
+            Self::FluteLengthExceeded
+            | Self::UnsafeVerticalPlunge
+            | Self::PolarRotaryCenterlineVoid => SimSeverity::Warning,
         }
     }
 }
@@ -83,6 +88,29 @@ pub struct SimDiagnostic {
     /// Human-readable workholding fixture name when `kind == SimIssueKind::FixtureCollision`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fixture_name: Option<String>,
+}
+
+impl SimDiagnostic {
+    /// Builds a non-critical advisory warning explaining that polar cylindrical heightmap
+    /// simulation cannot model under-axis voids on eccentric/off-axis rotary parts and
+    /// recommending **Tri-Dexel (3D Volumetric)** simulation instead.
+    pub fn polar_rotary_centerline_void(location_wcs: DVec3) -> Self {
+        Self {
+            severity: SimIssueKind::PolarRotaryCenterlineVoid.default_severity(),
+            kind: SimIssueKind::PolarRotaryCenterlineVoid,
+            op_idx: 0,
+            op_id: String::new(),
+            op_name: "Setup Simulation".to_string(),
+            tool_number: 0,
+            global_seg_idx: 0,
+            timeline_time_sec: 0.0,
+            location_wcs,
+            max_excess_mm: 0.0,
+            message: "Target rotary part has off-axis geometry leaving the rotary centerline open; polar cylindrical heightmap simulation cannot model under-axis voids or inner clearance gaps. Switch to Tri-Dexel (3D Volumetric) simulation for accurate volumetric stock and metrology.".to_string(),
+            fixture_id: None,
+            fixture_name: None,
+        }
+    }
 }
 
 /// Tolerances governing automated crash & gouge detection (`06-simulation.md`).

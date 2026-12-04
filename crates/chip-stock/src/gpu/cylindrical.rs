@@ -13,6 +13,7 @@ use wgpu::util::DeviceExt as _;
 use crate::{
     backend::StockCheckpointSnapshot,
     cylindrical::CylindricalStock,
+    metrics::cylindrical_part_window_iu,
     types::{
         Axis3, BatchSweepOutput, RotaryStockSpec, SpanRuleViolations, SweepChord, SweepToolSpec,
     },
@@ -46,6 +47,7 @@ pub(crate) struct GpuCylindricalState {
     tiles_u: usize,
     tiles_theta: usize,
     has_target: bool,
+    part_iu_window: Option<(usize, usize)>,
     uniform_buf: wgpu::Buffer,
     r_stock_buf: wgpu::Buffer,
     r_target_buf: Arc<wgpu::Buffer>,
@@ -133,6 +135,7 @@ impl GpuCylindricalState {
             }),
         );
         let has_target = stock.r_target.iter().any(|&r| r >= 0.0 && r.is_finite());
+        let part_iu_window = cylindrical_part_window_iu(nu, ntheta, &stock.r_target);
         let last_op_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("chip_cyl_last_op_idx"),
             contents: bytemuck::cast_slice(&stock.last_op_idx),
@@ -219,6 +222,7 @@ impl GpuCylindricalState {
             tiles_u,
             tiles_theta,
             has_target,
+            part_iu_window,
             uniform_buf,
             r_stock_buf,
             r_target_buf,
@@ -629,6 +633,11 @@ impl GpuCylindricalState {
         &self.r_target_buf
     }
 
+    #[inline]
+    pub(crate) fn part_iu_window(&self) -> Option<(usize, usize)> {
+        self.part_iu_window
+    }
+
     /// Rasterizes `target_mesh` directly into GPU `r_target_buf` via `bvh_distance.wgsl` and
     /// syncs the resulting `r_target` slice into the CPU shadow copy.
     pub(crate) fn rasterize_target_mesh_gpu(&mut self, target_mesh: &chip_bvh::TriMesh3D) {
@@ -668,6 +677,8 @@ impl GpuCylindricalState {
                 .r_target
                 .iter()
                 .any(|&r| r >= 0.0 && r.is_finite());
+            self.part_iu_window =
+                cylindrical_part_window_iu(self.nu, self.ntheta, &guard.stock.r_target);
         }
     }
 
