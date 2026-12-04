@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.32.0" date="2026-12-04">
+      <description>
+        <p>Feature release completing Phase 32 4th-axis rotary safety, off-axis reach, roughing efficiency, and metrology hardening (M120–M123):</p>
+        <ul>
+          <li>Resolved default rotary StockTop from circumscribed stock_outer_radius_mm on rectangular/box blanks so roughing pass 1 steps down box corners safely instead of plunging full-depth into square stock.</li>
+          <li>Added stock-aware multi-depth skipping, fast axial box-corner clearing, intra-revolution crest skimming, and roughing chord decimation across Rotary2Linear and Rotary4AxisSim while preserving continuous finish passes and centered golden G-code parity.</li>
+          <li>Added off-axis centerline-void lateral tangent probing and collision-checked negative-Z ball-nose tip clearance in Rotary4AxisSim so eccentric crankshafts and cams finish undersides cleanly with zero gouging.</li>
+          <li>Made the Machinability Advisor compute rotary cut depth radially and honor preceding rotary roughing allowances, aligned chip-cl rotary cycle-time estimates with SimulationTimeline, added PolarRotaryCenterlineVoid warnings recommending Tri-Dexel, and separated chuck holding-stub volume from part-window metrology across CPU and GPU.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.31.0" date="2026-12-03">
       <description>
         <p>Feature release completing Phase 31 STEP B-Rep loading, tessellation, and indexing performance optimizations (M116–M119):</p>
