@@ -215,6 +215,9 @@ pub struct HighlightState {
     pub show_toolpaths: bool,
     pub show_rapids: bool,
     pub preview_tab_marker_wcs: Option<TabMarker3D>,
+    /// Pass #6: `true` while simulation display is active in the viewport (even when remaining
+    /// machined stock or cutter visuals are individually hidden so rotary angle stays synchronized).
+    pub sim_active: bool,
     /// Pass #6: Optional 3D machined stock render source (`CpuMesh` now, future `GpuGrid`).
     pub sim_stock_source: Option<SimStockRenderSource>,
     /// Pass #6: Optional 3D revolved Flute+Shank+Holder mesh (`(tool_rev, Arc<SimToolMesh>)`) + WCS tip position.
@@ -263,6 +266,7 @@ impl Default for HighlightState {
             show_toolpaths: true,
             show_rapids: true,
             preview_tab_marker_wcs: None,
+            sim_active: false,
             sim_stock_source: None,
             sim_tool_mesh: None,
             sim_trail_limit: None,
@@ -299,12 +303,20 @@ impl HighlightState {
         self.boundary_preview = None;
         self.toolpaths.clear();
         self.preview_tab_marker_wcs = None;
+        self.sim_active = false;
         self.sim_stock_source = None;
         self.sim_tool_mesh = None;
         self.sim_trail_limit = None;
         self.sim_rotary_deg = 0.0;
         self.measure_state = None;
         self.reach_analysis = None;
+    }
+
+    /// Returns `true` when simulation visualization is active in the viewport (either via explicit
+    /// `sim_active` or when stock/cutter simulation meshes are populated directly in tests).
+    #[inline]
+    pub fn is_sim_active(&self) -> bool {
+        self.sim_active || self.sim_stock_source.is_some() || self.sim_tool_mesh.is_some()
     }
 
     /// Returns `true` when 4th-axis simulation playback is currently rotating the workpiece

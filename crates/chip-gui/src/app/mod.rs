@@ -1112,8 +1112,7 @@ impl ChipCutterApp {
             setup.emit_probe_datum_macro.hash(&mut h);
         }
         self.session.prefs.auto_rotate_indexed_op.hash(&mut h);
-        let sim_active =
-            self.highlight.sim_stock_source.is_some() || self.highlight.sim_tool_mesh.is_some();
+        let sim_active = self.highlight.is_sim_active();
         sim_active.hash(&mut h);
         if let InspectorFocus::Operation { setup_idx, op_idx } = self.selection.inspector_focus
             && let Some(setup) = self.project.setups.get(setup_idx)
@@ -1188,8 +1187,7 @@ impl ChipCutterApp {
                 .map(|sk| Arc::new(sk.clone()))
                 .collect();
 
-            let sim_active =
-                self.highlight.sim_stock_source.is_some() || self.highlight.sim_tool_mesh.is_some();
+            let sim_active = self.highlight.is_sim_active();
             let focused_extracted = match (
                 eff_cad.as_ref(),
                 &resolved_setup,

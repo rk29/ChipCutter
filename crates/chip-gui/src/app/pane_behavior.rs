@@ -575,8 +575,7 @@ impl PaneBehavior<'_> {
             }
         }
 
-        let sim_active = self.app.highlight.sim_stock_source.is_some()
-            || self.app.highlight.sim_tool_mesh.is_some();
+        let sim_active = self.app.highlight.is_sim_active();
         let focused_active_op = match self.app.selection.inspector_focus {
             InspectorFocus::Operation { setup_idx, op_idx }
                 if setup_idx == self.app.selection.active_setup_idx =>
@@ -857,8 +856,7 @@ impl PaneBehavior<'_> {
                             }
                             _ => None,
                         };
-                    let sim_active = self.app.highlight.sim_stock_source.is_some()
-                        || self.app.highlight.sim_tool_mesh.is_some();
+                    let sim_active = self.app.highlight.is_sim_active();
                     let eff_resolved = resolved_opt.map(|rs| {
                         if setup_idx == self.app.selection.active_setup_idx
                             && let Some(op) = self

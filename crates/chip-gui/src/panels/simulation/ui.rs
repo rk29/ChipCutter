@@ -40,6 +40,7 @@ impl SimulationPanelState {
         let display_unit = project.display_units;
         let prev_time_sec = self.current_time_sec;
         let prev_vis_flags = (
+            self.show_simulation,
             self.show_machined_stock,
             self.color_by_operation,
             self.show_error_heatmap,
@@ -210,28 +211,58 @@ impl SimulationPanelState {
                 .on_hover_text(carry_tip);
             }
 
-            ui.checkbox(&mut self.show_machined_stock, "3D Stock")
-                .on_hover_text("Show or hide the simulated 3D machined stock solid in the viewport");
+            ui.checkbox(&mut self.show_simulation, "Show Simulation")
+                .on_hover_text(
+                    "Show or hide all simulation visuals in the viewport (remaining stock, 3D cutter, progressive trail, and simulated rotary angle). Uncheck to return to the normal authoring view.",
+                );
             ui.add_enabled(
-                !self.show_error_heatmap,
+                self.show_simulation,
+                egui::Checkbox::new(&mut self.show_machined_stock, "Remaining Stock"),
+            )
+            .on_hover_text(
+                "Show or hide the simulated remaining 3D stock solid while keeping the cutter and simulated rotary orientation visible",
+            )
+            .on_disabled_hover_text(
+                "Enable Show Simulation to display the simulated remaining 3D stock",
+            );
+            ui.add_enabled(
+                self.show_simulation && self.show_machined_stock && !self.show_error_heatmap,
                 egui::Checkbox::new(&mut self.color_by_operation, "Color by Op"),
             )
             .on_hover_text(
                 "Color machined stock faces by which operation cut them (disabled while Error Heatmap is active)",
             )
             .on_disabled_hover_text(
-                "Uncheck Error Heatmap to color cuts by operation instead of signed deviation",
+                "Requires Show Simulation and Remaining Stock enabled with Error Heatmap unchecked",
             );
-            ui.checkbox(&mut self.show_error_heatmap, "Error Heatmap")
-                .on_hover_text(
-                    "Toggle signed stock-vs-target deviation heatmap on the 3D stock (Red = Gouge, Green = Within Tolerance, Blue = Uncut Excess). Uncheck for fastest interactive display.",
-                );
-            ui.checkbox(&mut self.show_cutter_assembly, "3D Cutter")
-                .on_hover_text("Show or hide the animated 3D tool, shank, and holder assembly");
-            ui.checkbox(&mut self.trail_up_to_cutter, "Progressive Trail")
-                .on_hover_text(
-                    "Show only the toolpath segments executed up to the current timeline position",
-                );
+            ui.add_enabled(
+                self.show_simulation && self.show_machined_stock,
+                egui::Checkbox::new(&mut self.show_error_heatmap, "Error Heatmap"),
+            )
+            .on_hover_text(
+                "Toggle signed stock-vs-target deviation heatmap on the 3D stock (Red = Gouge, Green = Within Tolerance, Blue = Uncut Excess). Uncheck for fastest interactive display.",
+            )
+            .on_disabled_hover_text(
+                "Enable Show Simulation and Remaining Stock to view the deviation heatmap",
+            );
+            ui.add_enabled(
+                self.show_simulation,
+                egui::Checkbox::new(&mut self.show_cutter_assembly, "3D Cutter"),
+            )
+            .on_hover_text("Show or hide the animated 3D tool, shank, and holder assembly")
+            .on_disabled_hover_text(
+                "Enable Show Simulation to display the animated 3D cutter assembly",
+            );
+            ui.add_enabled(
+                self.show_simulation,
+                egui::Checkbox::new(&mut self.trail_up_to_cutter, "Progressive Trail"),
+            )
+            .on_hover_text(
+                "Show only the toolpath segments executed up to the current timeline position",
+            )
+            .on_disabled_hover_text(
+                "Enable Show Simulation to clip toolpath trails to the timeline position",
+            );
 
             ui.separator();
             if project.setups.len() > 1
@@ -514,6 +545,9 @@ impl SimulationPanelState {
                             self.current_time_sec = 0.0;
                         }
                         self.is_playing = !self.is_playing;
+                        if self.is_playing {
+                            self.show_simulation = true;
+                        }
                     }
                     if icon_button(
                         ui,
@@ -817,6 +851,7 @@ impl SimulationPanelState {
 
         if (self.current_time_sec - prev_time_sec).abs() > 1e-9
             || (
+                self.show_simulation,
                 self.show_machined_stock,
                 self.color_by_operation,
                 self.show_error_heatmap,

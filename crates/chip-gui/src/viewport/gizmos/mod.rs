@@ -74,10 +74,10 @@ pub(crate) fn build_edge_and_scene_instances(
         emit_sketch_layer_visuals(highlight, camera, &mut out);
     }
 
-    // 2. Stock translucent shell + wireframe in active Setup WCS (when not replaced by 3D machined stock)
+    // 2. Stock translucent shell + wireframe in active Setup WCS (hidden while simulation display is active)
     let stock_rot_wcs = highlight.stock_model_wcs_transform();
     if highlight.show_stock
-        && highlight.sim_stock_source.is_none()
+        && !highlight.is_sim_active()
         && let Some(stock) = &highlight.stock
     {
         emit_stock_visuals(

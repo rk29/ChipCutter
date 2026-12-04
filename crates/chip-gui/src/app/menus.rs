@@ -552,6 +552,9 @@ impl ChipCutterApp {
                 .clicked()
             {
                 self.sim_panel.is_playing = !self.sim_panel.is_playing;
+                if self.sim_panel.is_playing {
+                    self.sim_panel.show_simulation = true;
+                }
                 ui.close();
             }
             if ui
@@ -566,6 +569,7 @@ impl ChipCutterApp {
                 if let Some(res) = &self.sim_panel.active_result {
                     self.sim_panel.current_time_sec = res.timeline.total_time_sec;
                     self.sim_panel.is_playing = false;
+                    self.sim_panel.show_simulation = true;
                 }
                 ui.close();
             }
@@ -582,23 +586,46 @@ impl ChipCutterApp {
             }
             ui.separator();
             ui.checkbox(
-                &mut self.sim_panel.show_machined_stock,
-                "Show 3D Machined Stock",
+                &mut self.sim_panel.show_simulation,
+                "Show Simulation in Viewport",
             )
-            .on_hover_text("Display the simulated carved stock solid inside the 3D viewport");
-            ui.checkbox(
-                &mut self.sim_panel.color_by_operation,
-                "Color Cuts by Operation",
+            .on_hover_text(
+                "Show or hide all simulation visuals in the 3D viewport (stock, cutter, progressive trail, and simulated rotary angle)",
+            );
+            ui.add_enabled(
+                self.sim_panel.show_simulation,
+                egui::Checkbox::new(
+                    &mut self.sim_panel.show_machined_stock,
+                    "Show Remaining 3D Stock",
+                ),
+            )
+            .on_hover_text(
+                "Display the simulated remaining carved stock solid while keeping cutter and simulated rotary orientation active",
+            );
+            ui.add_enabled(
+                self.sim_panel.show_simulation
+                    && self.sim_panel.show_machined_stock
+                    && !self.sim_panel.show_error_heatmap,
+                egui::Checkbox::new(
+                    &mut self.sim_panel.color_by_operation,
+                    "Color Cuts by Operation",
+                ),
             )
             .on_hover_text("Tint carved stock faces by the operation that last cut them (overridden when Error Heatmap is active)");
-            ui.checkbox(
-                &mut self.sim_panel.show_error_heatmap,
-                "Error Deviation Heatmap",
+            ui.add_enabled(
+                self.sim_panel.show_simulation && self.sim_panel.show_machined_stock,
+                egui::Checkbox::new(
+                    &mut self.sim_panel.show_error_heatmap,
+                    "Error Deviation Heatmap",
+                ),
             )
             .on_hover_text("Color machined stock by signed error against the CAD model (red = gouge, green = in-tolerance, blue = rest stock). Uncheck for faster playback.");
-            ui.checkbox(
-                &mut self.sim_panel.show_cutter_assembly,
-                "Show 3D Cutter & Holder",
+            ui.add_enabled(
+                self.sim_panel.show_simulation,
+                egui::Checkbox::new(
+                    &mut self.sim_panel.show_cutter_assembly,
+                    "Show 3D Cutter & Holder",
+                ),
             )
             .on_hover_text("Render the spinning cutter, shank, and tool holder at the active timeline position");
         });

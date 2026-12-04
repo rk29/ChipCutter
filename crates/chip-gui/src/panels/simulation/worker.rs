@@ -896,6 +896,7 @@ impl SimulationPanelState {
                             self.active_setup_idx = setup_idx;
                             self.active_signature = signature;
                             self.active_result = Some(sim);
+                            self.show_simulation = true;
                             self.last_error = None;
                             self.clear_stock_display_cache();
                             completed_new = true;
@@ -968,6 +969,7 @@ impl SimulationPanelState {
                                 self.active_setup_idx = active_entry.setup_idx;
                                 self.active_signature = active_signature;
                                 self.active_result = Some(Arc::clone(&active_entry.result));
+                                self.show_simulation = true;
                                 self.clear_stock_display_cache();
                             }
                             self.multi_setup_summary = Some(MultiSetupSimSummary {

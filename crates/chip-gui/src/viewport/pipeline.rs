@@ -1027,6 +1027,7 @@ fn compute_scene_edges_signature(
     let mut h = std::collections::hash_map::DefaultHasher::new();
     doc_rev.hash(&mut h);
     highlight.theme.is_light().hash(&mut h);
+    highlight.is_sim_active().hash(&mut h);
     highlight.sim_stock_source.is_some().hash(&mut h);
     highlight.ghost_part.hash(&mut h);
     highlight.has_active_cad_rotary_transform().hash(&mut h);

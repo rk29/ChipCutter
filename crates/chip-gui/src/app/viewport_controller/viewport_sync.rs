@@ -49,17 +49,18 @@ impl ChipCutterApp {
                 self.sim_panel
                     .resolve_viewport_visuals(&self.project, self.selection.active_setup_idx)
             };
+            self.highlight.sim_active = vis.sim_active;
             self.highlight.sim_stock_source = vis.stock;
             self.highlight.sim_tool_mesh = vis.cutter;
             self.highlight.sim_trail_limit = vis.trail_limit;
             sim_vis_rotary_deg = vis.rotary_deg;
         } else {
+            self.highlight.sim_active = false;
             self.highlight.sim_stock_source = None;
             self.highlight.sim_tool_mesh = None;
             self.highlight.sim_trail_limit = None;
         }
-        let sim_active =
-            self.highlight.sim_stock_source.is_some() || self.highlight.sim_tool_mesh.is_some();
+        let sim_active = self.highlight.is_sim_active();
 
         let cached_geo = self.ensure_frame_geo_cached();
         let resolved_opt = cached_geo

@@ -14,10 +14,11 @@ use super::{
 };
 
 impl SimulationPanelState {
-    /// Jumps timeline scrubber to `time_sec` (pausing playback and enabling 3D stock & cutter display).
+    /// Jumps timeline scrubber to `time_sec` (pausing playback and enabling simulation & cutter display
+    /// while preserving the user's remaining-stock visibility preference).
     pub fn jump_to_time(&mut self, time_sec: f64) {
         self.is_playing = false;
-        self.show_machined_stock = true;
+        self.show_simulation = true;
         self.show_cutter_assembly = true;
         if let Some(res) = &self.active_result {
             self.current_time_sec = time_sec.clamp(0.0, res.timeline.total_time_sec);
@@ -33,6 +34,10 @@ impl SimulationPanelState {
             self.is_playing = false;
             return;
         };
+        if !self.show_simulation {
+            self.is_playing = false;
+            return;
+        }
 
         if !ctx.egui_wants_keyboard_input() {
             ctx.input(|inp| {
@@ -186,14 +191,16 @@ impl SimulationPanelState {
                 self.clear_stock_display_cache();
             }
             return SimViewportVisuals {
+                sim_active: false,
                 stock: None,
                 cutter: None,
                 trail_limit: None,
                 rotary_deg: 0.0,
             };
         };
-        if self.active_setup_idx != setup_idx {
+        if self.active_setup_idx != setup_idx || !self.show_simulation {
             return SimViewportVisuals {
+                sim_active: false,
                 stock: None,
                 cutter: None,
                 trail_limit: None,
@@ -212,7 +219,7 @@ impl SimulationPanelState {
 
         let _ = self.poll_remesh_outputs();
 
-        let sim_rot_deg = if self.show_machined_stock && res.is_rotary() {
+        let sim_rot_deg = if res.is_rotary() {
             snap.as_ref().map_or(0.0, |s| s.rotary_deg)
         } else {
             0.0
@@ -326,6 +333,7 @@ impl SimulationPanelState {
         };
 
         SimViewportVisuals {
+            sim_active: true,
             stock: stock_out,
             cutter: tool_out,
             trail_limit: trail_out,
@@ -1313,5 +1321,149 @@ mod tests {
             worker_ctx_ptr, presentation_ctx_ptr,
             "background simulation/remesh worker must never submit to eframe's presentation wgpu::Device"
         );
+    }
+
+    #[test]
+    fn rotary_hide_remaining_stock_preserves_angle_and_cutter_while_hide_simulation_disables_all() {
+        let mut project = ProjectDocument::new("Rotary Visibility Toggle Test");
+        let lib = default_starter_tool_library();
+        project.tools = lib.tools.clone();
+        let flat_6mm = &lib.tools[0];
+
+        let mut setup = Setup::new("s_rot_vis", "Rotary A", WorkOffsetSlot::G54);
+        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27 {
+                x: AxisAnchor::Center,
+                y: AxisAnchor::Center,
+                z: AxisAnchor::Center,
+            },
+        };
+        setup.stock = StockConfig::FixedCylinder {
+            axis: StockAxis::X,
+            diameter: ParamLength::from_mm(40.0),
+            length: ParamLength::from_mm(80.0),
+            axial_top_offset: ParamLength::from_mm(0.0),
+        };
+        setup.rotary.mode = RotaryDriveMode::TwoLinearPlusRotary;
+        setup.rotary.axis = RotaryAxisKind::XAxis;
+
+        let doc = CadDocument::empty();
+        let resolved = setup.resolve(&doc, DisplayUnit::Millimeter).unwrap();
+
+        let mut b = ToolpathBuilder::new("op_rot_vis");
+        b.rotary_rapid_to(DVec3::new(-25.0, 0.0, 28.0), 0.0);
+        b.rotary_rapid_to(DVec3::new(-25.0, 0.0, 28.0), 180.0);
+        b.rotary_linear_to(
+            DVec3::new(25.0, 0.0, 16.0),
+            180.0,
+            600.0,
+            16.0,
+            MotionRole::Cut,
+        );
+        let tp = b.finish();
+
+        let sim = run_setup_simulation(&SetupSimulationInput {
+            doc: &doc,
+            setup: &resolved,
+            target_bodies: &[],
+            fixtures: &[],
+            operations: &[SimOperationInput {
+                op_id: "op_rot_vis",
+                op_name: "Rotary Slew + Cut",
+                tool: flat_6mm,
+                fallback_spindle_rpm: 12_000.0,
+                intentional_edge_break_mm: 0.0,
+                toolpath: &tp,
+            }],
+            resolution: SimResolution::Standard,
+            kinematics: MachineKinematicsConfig::default(),
+            verify_config: SimVerificationConfig::default(),
+            initial_stock: None,
+            initial_raw_volume_mm3: None,
+            carried_over_from_setup: None,
+            cancel: None,
+            ..SetupSimulationInput::new(&doc, &resolved, &[])
+        })
+        .unwrap();
+
+        let slew_span = sim
+            .timeline
+            .motion_spans
+            .iter()
+            .find(|sp| (sp.segment.end_rotary_deg - sp.segment.start_rotary_deg).abs() > 100.0)
+            .expect("expected rotary slew span A=0°->180°");
+        let mid_slew_t = 0.5 * (slew_span.t_start_sec + slew_span.t_end_sec);
+
+        let mut panel = SimulationPanelState {
+            active_run_id: 1,
+            active_setup_idx: 0,
+            active_result: Some(Arc::new(sim)),
+            show_simulation: true,
+            show_machined_stock: true,
+            show_cutter_assembly: true,
+            trail_up_to_cutter: true,
+            current_time_sec: mid_slew_t,
+            ..SimulationPanelState::default()
+        };
+
+        // 1. Both Show Simulation and Remaining Stock enabled -> stock, cutter, trail, and ~90° rotation
+        let vis_full = panel.resolve_viewport_visuals_sync(&project, 0);
+        assert!(vis_full.sim_active);
+        assert!(vis_full.stock.is_some());
+        assert!(vis_full.cutter.is_some());
+        assert!(vis_full.trail_limit.is_some());
+        assert!(
+            (vis_full.rotary_deg - 90.0).abs() < 1.0,
+            "expected ~90° at midpoint of 0°->180° slew, got {:.2}°",
+            vis_full.rotary_deg
+        );
+
+        // 2. Turn off Remaining Stock ONLY -> stock hidden, but cutter + trail + ~90° rotary angle remain active!
+        panel.show_machined_stock = false;
+        let vis_no_stock = panel.resolve_viewport_visuals_sync(&project, 0);
+        assert!(vis_no_stock.sim_active);
+        assert!(vis_no_stock.stock.is_none());
+        assert!(vis_no_stock.cutter.is_some());
+        assert!(vis_no_stock.trail_limit.is_some());
+        assert!(
+            (vis_no_stock.rotary_deg - 90.0).abs() < 1.0,
+            "hiding remaining stock must NOT revert rotary angle to A=0° (got {:.2}°)",
+            vis_no_stock.rotary_deg
+        );
+
+        // Even with 3D Cutter also hidden, Show Simulation=true keeps sim_active and rotary angle synced
+        panel.show_cutter_assembly = false;
+        let vis_angle_only = panel.resolve_viewport_visuals_sync(&project, 0);
+        assert!(vis_angle_only.sim_active);
+        assert!(vis_angle_only.stock.is_none());
+        assert!(vis_angle_only.cutter.is_none());
+        assert!((vis_angle_only.rotary_deg - 90.0).abs() < 1.0);
+
+        // 3. Turn off Show Simulation -> turns off ALL simulation visuals and reverts rotary_deg to 0°
+        panel.show_cutter_assembly = true;
+        panel.show_machined_stock = true;
+        panel.show_simulation = false;
+        let vis_off = panel.resolve_viewport_visuals_sync(&project, 0);
+        assert!(!vis_off.sim_active);
+        assert!(vis_off.stock.is_none());
+        assert!(vis_off.cutter.is_none());
+        assert!(vis_off.trail_limit.is_none());
+        assert!(
+            vis_off.rotary_deg.abs() < 1e-9,
+            "turning off Show Simulation must revert rotary_deg to 0° (got {:.2}°)",
+            vis_off.rotary_deg
+        );
+
+        // 4. jump_to_time re-enables Show Simulation & cutter while preserving hidden Remaining Stock
+        panel.show_machined_stock = false;
+        panel.jump_to_time(mid_slew_t);
+        assert!(panel.show_simulation);
+        assert!(panel.show_cutter_assembly);
+        assert!(!panel.show_machined_stock);
+        let vis_jumped = panel.resolve_viewport_visuals_sync(&project, 0);
+        assert!(vis_jumped.sim_active);
+        assert!(vis_jumped.stock.is_none());
+        assert!(vis_jumped.cutter.is_some());
+        assert!((vis_jumped.rotary_deg - 90.0).abs() < 1.0);
     }
 }

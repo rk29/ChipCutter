@@ -224,3 +224,44 @@ fn m95_measure_and_reach_hud_cards_render_plain_ascii_across_themes() {
         }
     }
 }
+
+#[test]
+fn active_sim_with_hidden_remaining_stock_suppresses_translucent_setup_stock_shell() {
+    use crate::camera::CadCamera;
+    use crate::viewport::gizmos::build_edge_and_scene_instances;
+
+    let stock = ResolvedStockGeometry::Box {
+        aabb_wcs: Aabb3::new(
+            DVec3::new(-40.0, -20.0, -20.0),
+            DVec3::new(40.0, 20.0, 20.0),
+        ),
+    };
+    let cam = CadCamera::default();
+
+    let hl_sim_hidden_stock = HighlightState {
+        stock: Some(stock),
+        show_stock: true,
+        sim_active: true,
+        sim_stock_source: None,
+        sim_rotary_deg: 90.0,
+        ..HighlightState::default()
+    };
+    let mut sim_overlay_tris = Vec::new();
+    let _ = build_edge_and_scene_instances(None, &hl_sim_hidden_stock, &cam, &mut sim_overlay_tris);
+    assert!(
+        sim_overlay_tris.is_empty(),
+        "translucent setup raw stock shell must stay hidden while Show Simulation is active even when Remaining Stock is unchecked"
+    );
+
+    let hl_sim_off = HighlightState {
+        sim_active: false,
+        sim_rotary_deg: 0.0,
+        ..hl_sim_hidden_stock
+    };
+    let mut authoring_overlay_tris = Vec::new();
+    let _ = build_edge_and_scene_instances(None, &hl_sim_off, &cam, &mut authoring_overlay_tris);
+    assert!(
+        !authoring_overlay_tris.is_empty(),
+        "translucent setup raw stock shell must reappear when Show Simulation is unchecked"
+    );
+}

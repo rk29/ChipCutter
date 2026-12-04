@@ -160,6 +160,7 @@ pub struct SimulationPanelState {
     pub backend_choice: SimComputeBackendChoice,
     pub resolution: SimResolution,
     pub mesh_skinning: bool,
+    pub show_simulation: bool,
     pub show_machined_stock: bool,
     pub color_by_operation: bool,
     pub show_error_heatmap: bool,
@@ -226,6 +227,7 @@ pub struct SimTriggerArgs<'a> {
 /// [`SimulationPanelState::resolve_viewport_visuals`] /
 /// [`SimulationPanelState::resolve_viewport_visuals_sync`].
 pub struct SimViewportVisuals {
+    pub sim_active: bool,
     pub stock: Option<SimStockRenderSource>,
     pub cutter: Option<(u64, Arc<SimToolMesh>, DVec3)>,
     pub trail_limit: Option<usize>,
@@ -259,6 +261,7 @@ impl Default for SimulationPanelState {
             backend_choice: SimComputeBackendChoice::Auto,
             resolution: SimResolution::Standard,
             mesh_skinning: true,
+            show_simulation: true,
             show_machined_stock: true,
             color_by_operation: true,
             show_error_heatmap: false,
@@ -388,6 +391,7 @@ impl SimulationPanelState {
         self.active_setup_idx = setup_idx;
         self.active_result = Some(result);
         self.last_error = None;
+        self.show_simulation = true;
         self.show_machined_stock = true;
         self.clear_stock_display_cache();
     }
