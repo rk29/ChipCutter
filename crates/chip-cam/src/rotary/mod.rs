@@ -558,6 +558,405 @@ pub fn rotary_chuck_guard_u(rot: &ResolvedRotaryConfig, tool_diameter_mm: f64) -
     }
 }
 
+/// Evaluates the exact analytical raw stock outer radius (`mm` from `rot.center_wcs`) directly
+/// under the `+Z` (`e1`) spindle centerline at axial coordinate `u` (`mm`) when the 4th-axis
+/// rotary chuck is positioned at `theta_deg` (degrees, honoring `rot.direction`).
+///
+/// Matches `chip-stock`'s analytical Box/Cylinder ray exit in workpiece coordinates and returns
+/// `0.0` when the ray misses the raw stock (e.g., outside axial bounds).
+pub fn eval_rotary_stock_radius_mm(
+    stock: &ResolvedStockGeometry,
+    rot: &ResolvedRotaryConfig,
+    u: f64,
+    theta_deg: f64,
+) -> f64 {
+    if !u.is_finite() || !theta_deg.is_finite() {
+        return 0.0;
+    }
+    let (e1, e2, u_vec) = rot.axis.basis();
+    let a = (theta_deg * rot.direction.sign()).to_radians();
+    let (sin_a, cos_a) = a.sin_cos();
+    // Machine `+e1` rotated by `-theta_deg` into workpiece coordinates:
+    let d_rad = e1 * cos_a - e2 * sin_a;
+    let u_center = rot.center_wcs.dot(u_vec);
+    let origin = rot.center_wcs + u_vec * (u - u_center);
+
+    match *stock {
+        ResolvedStockGeometry::Cylinder {
+            axis,
+            center_wcs,
+            radius_mm,
+            min_axial_mm,
+            max_axial_mm,
+            ..
+        } if axis == rot.axis.to_stock_axis() => {
+            if u < min_axial_mm - 1e-4 || u > max_axial_mm + 1e-4 {
+                return 0.0;
+            }
+            let rel = origin - center_wcs;
+            let perp_o = rel - u_vec * rel.dot(u_vec);
+            let b = perp_o.dot(d_rad);
+            let c = perp_o.length_squared() - radius_mm * radius_mm;
+            let disc = b * b - c;
+            if disc < 0.0 {
+                0.0
+            } else {
+                (-b + disc.sqrt()).max(0.0)
+            }
+        }
+        ResolvedStockGeometry::Box { aabb_wcs }
+        | ResolvedStockGeometry::Cylinder { aabb_wcs, .. } => {
+            ray_exit_aabb_distance(origin, d_rad, &aabb_wcs).unwrap_or(0.0)
+        }
+    }
+}
+
+/// Computes the exit distance `t_max >= 0` of ray `origin + t * dir` leaving `aabb`.
+fn ray_exit_aabb_distance(origin: DVec3, dir: DVec3, aabb: &Aabb3) -> Option<f64> {
+    if !aabb.is_valid() {
+        return None;
+    }
+    let mut t_min = f64::NEG_INFINITY;
+    let mut t_max = f64::INFINITY;
+    for axis in 0..3 {
+        let (o, d, bmin, bmax) = match axis {
+            0 => (origin.x, dir.x, aabb.min.x, aabb.max.x),
+            1 => (origin.y, dir.y, aabb.min.y, aabb.max.y),
+            _ => (origin.z, dir.z, aabb.min.z, aabb.max.z),
+        };
+        if d.abs() < 1e-12 {
+            if o < bmin - 1e-6 || o > bmax + 1e-6 {
+                return None;
+            }
+        } else {
+            let inv = 1.0 / d;
+            let mut t0 = (bmin - o) * inv;
+            let mut t1 = (bmax - o) * inv;
+            if t0 > t1 {
+                std::mem::swap(&mut t0, &mut t1);
+            }
+            t_min = t_min.max(t0);
+            t_max = t_max.min(t1);
+            if t_min > t_max + 1e-9 {
+                return None;
+            }
+        }
+    }
+    if t_max >= 0.0 { Some(t_max) } else { None }
+}
+
+/// Evaluates the exact maximum raw stock height `z_rel` (`mm` above `rot.center_wcs.z`)
+/// intersecting a cylindrical cutter footprint of radius `tool_r` centered at `(u, c_cross)`
+/// in machine coordinates when the rotary axis is positioned at `theta_deg`.
+///
+/// Accounts for both finite cutter diameter (`tool_r`) and simultaneous 4-axis lateral shift
+/// (`c_cross`), reducing identically to [`eval_rotary_stock_radius_mm`] when `c_cross == 0`
+/// and `tool_r == 0`. Returns `0.0` when the cutter footprint is strictly in air.
+pub fn eval_rotary_stock_z_rel_under_cutter(
+    stock: &ResolvedStockGeometry,
+    rot: &ResolvedRotaryConfig,
+    u: f64,
+    c_cross: f64,
+    tool_r: f64,
+    theta_deg: f64,
+) -> f64 {
+    if !u.is_finite() || !c_cross.is_finite() || !tool_r.is_finite() || !theta_deg.is_finite() {
+        return 0.0;
+    }
+    let tr = tool_r.max(0.0);
+    if c_cross.abs() <= 1e-12 && tr <= 1e-12 {
+        return eval_rotary_stock_radius_mm(stock, rot, u, theta_deg);
+    }
+    let r2_center = match rot.axis {
+        // XAxis: e1 = +Z, e2 = -Y, c_cross is along +Y -> r2 = -c_cross
+        RotaryAxisKind::XAxis => -c_cross,
+        // YAxis: e1 = +Z, e2 = +X, c_cross is along +X -> r2 = +c_cross
+        RotaryAxisKind::YAxis => c_cross,
+        RotaryAxisKind::ZAxis => return 0.0,
+    };
+    let r2_lo = r2_center - tr;
+    let r2_hi = r2_center + tr;
+
+    let (e1, e2, _u_vec) = rot.axis.basis();
+    let a = (theta_deg * rot.direction.sign()).to_radians();
+    let (sin_a, cos_a) = a.sin_cos();
+
+    match *stock {
+        ResolvedStockGeometry::Cylinder {
+            axis,
+            center_wcs,
+            radius_mm,
+            min_axial_mm,
+            max_axial_mm,
+            ..
+        } if axis == rot.axis.to_stock_axis() => {
+            if u + tr < min_axial_mm - 1e-4 || u - tr > max_axial_mm + 1e-4 {
+                return 0.0;
+            }
+            let rel = center_wcs - rot.center_wcs;
+            let c1 = rel.dot(e1);
+            let c2 = rel.dot(e2);
+            let rc1 = c1 * cos_a - c2 * sin_a;
+            let rc2 = c1 * sin_a + c2 * cos_a;
+            let d2 = if rc2 < r2_lo {
+                r2_lo - rc2
+            } else if rc2 > r2_hi {
+                rc2 - r2_hi
+            } else {
+                0.0
+            };
+            if d2 > radius_mm + 1e-9 {
+                0.0
+            } else {
+                (rc1 + (radius_mm * radius_mm - d2 * d2).max(0.0).sqrt()).max(0.0)
+            }
+        }
+        ResolvedStockGeometry::Box { aabb_wcs }
+        | ResolvedStockGeometry::Cylinder { aabb_wcs, .. } => {
+            if !aabb_wcs.is_valid() {
+                return 0.0;
+            }
+            let (u_min, u_max, c2_lo, c2_hi) = match rot.axis {
+                RotaryAxisKind::XAxis => (
+                    aabb_wcs.min.x,
+                    aabb_wcs.max.x,
+                    -(aabb_wcs.max.y - rot.center_wcs.y),
+                    -(aabb_wcs.min.y - rot.center_wcs.y),
+                ),
+                RotaryAxisKind::YAxis => (
+                    aabb_wcs.min.y,
+                    aabb_wcs.max.y,
+                    aabb_wcs.min.x - rot.center_wcs.x,
+                    aabb_wcs.max.x - rot.center_wcs.x,
+                ),
+                RotaryAxisKind::ZAxis => return 0.0,
+            };
+            if u + tr < u_min - 1e-4 || u - tr > u_max + 1e-4 {
+                return 0.0;
+            }
+            let c1_lo = aabb_wcs.min.z - rot.center_wcs.z;
+            let c1_hi = aabb_wcs.max.z - rot.center_wcs.z;
+            let rot2 = |c1: f64, c2: f64| -> (f64, f64) {
+                (c1 * cos_a - c2 * sin_a, c1 * sin_a + c2 * cos_a)
+            };
+            let corners = [
+                rot2(c1_lo, c2_lo),
+                rot2(c1_hi, c2_lo),
+                rot2(c1_hi, c2_hi),
+                rot2(c1_lo, c2_hi),
+            ];
+
+            let mut max_r1 = f64::NEG_INFINITY;
+            for &(p1, p2) in &corners {
+                if p2 >= r2_lo - 1e-9 && p2 <= r2_hi + 1e-9 {
+                    max_r1 = max_r1.max(p1);
+                }
+            }
+            for i in 0..4 {
+                let (a1, a2) = corners[i];
+                let (b1, b2) = corners[(i + 1) % 4];
+                let dr2 = b2 - a2;
+                if dr2.abs() > 1e-12 {
+                    for r2_b in [r2_lo, r2_hi] {
+                        let t = (r2_b - a2) / dr2;
+                        if (-1e-9..=1.0 + 1e-9).contains(&t) {
+                            let r1_hit = a1 + t.clamp(0.0, 1.0) * (b1 - a1);
+                            max_r1 = max_r1.max(r1_hit);
+                        }
+                    }
+                }
+            }
+            if max_r1.is_finite() {
+                max_r1.max(0.0)
+            } else {
+                0.0
+            }
+        }
+    }
+}
+
+/// Extracts contiguous inclusive `[start_idx, end_idx]` active cutting runs from a boolean mask
+/// along a rotary strip `(u_i, theta_deg_i)`:
+/// 1. Pads each raw active run outward by `(pad_u_mm, pad_deg)` (at least 1 sample when interior).
+/// 2. Merges adjacent padded runs separated by short gaps (`|Δθ| <= merge_gap_deg` AND
+///    `|Δu| <= merge_gap_u_mm`) to prevent chatter-inducing micro-retracts.
+pub fn extract_padded_merged_rotary_runs(
+    coords: &[(f64, f64)],
+    active: &[bool],
+    pad_u_mm: f64,
+    pad_deg: f64,
+    merge_gap_u_mm: f64,
+    merge_gap_deg: f64,
+) -> Vec<(usize, usize)> {
+    let n = coords.len().min(active.len());
+    if n == 0 {
+        return Vec::new();
+    }
+
+    let mut padded: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0usize;
+    while i < n {
+        if !active[i] {
+            i += 1;
+            continue;
+        }
+        let raw_start = i;
+        while i + 1 < n && active[i + 1] {
+            i += 1;
+        }
+        let raw_end = i;
+        i += 1;
+
+        let mut s = raw_start;
+        if s > 0 {
+            s -= 1;
+            while s > 0
+                && (coords[raw_start].1 - coords[s].1).abs() < pad_deg
+                && (coords[raw_start].0 - coords[s].0).abs() < pad_u_mm
+            {
+                s -= 1;
+            }
+        }
+        let mut e = raw_end;
+        if e + 1 < n {
+            e += 1;
+            while e + 1 < n
+                && (coords[e].1 - coords[raw_end].1).abs() < pad_deg
+                && (coords[e].0 - coords[raw_end].0).abs() < pad_u_mm
+            {
+                e += 1;
+            }
+        }
+        padded.push((s, e));
+    }
+
+    if padded.len() <= 1 {
+        return padded;
+    }
+
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(padded.len());
+    for (s, e) in padded {
+        if let Some(prev) = merged.last_mut() {
+            let du = (coords[s].0 - coords[prev.1].0).abs();
+            let dth = (coords[s].1 - coords[prev.1].1).abs();
+            if s <= prev.1 || (dth <= merge_gap_deg && du <= merge_gap_u_mm) {
+                prev.1 = prev.1.max(e);
+                continue;
+            }
+        }
+        merged.push((s, e));
+    }
+    merged
+}
+
+/// Computes the next monotonic non-decreasing rotary angle `>= cur_th` congruent to `target_th`
+/// modulo `360°`, snapping sub-microdegree floating-point wrapovers back to `cur_th`.
+#[inline]
+pub fn next_monotonic_rotary_deg(cur_th: f64, target_th: f64) -> f64 {
+    let mut delta = (target_th - cur_th).rem_euclid(360.0);
+    if delta > 360.0 - 1e-6 {
+        delta = 0.0;
+    }
+    cur_th + delta
+}
+
+/// Finds periodic active angular bands `[theta_start_deg, theta_end_deg]` within
+/// `[start_deg, start_deg + 360.0)` where raw stock under a centered cutter (`c_cross = 0`,
+/// radius `tool_r`) protrudes above `r_ceil - 0.05 mm` across `[u_start, u_end]`.
+///
+/// Returns `(active_fraction, bands)` where each band is padded by `±pad_deg` and bands
+/// separated by `<= merge_gap_deg` (including wrap-around across `start_deg + 360°`) are merged.
+#[allow(clippy::too_many_arguments)]
+pub fn find_box_corner_active_angular_bands(
+    stock: &ResolvedStockGeometry,
+    rot: &ResolvedRotaryConfig,
+    u_start: f64,
+    u_end: f64,
+    start_deg: f64,
+    tool_r: f64,
+    r_ceil: f64,
+    pad_deg: f64,
+    merge_gap_deg: f64,
+) -> (f64, Vec<(f64, f64)>) {
+    const N_ANG: usize = 360;
+    let u_mid = 0.5 * (u_start + u_end);
+    let mut active = [false; N_ANG];
+    let mut active_count = 0usize;
+    for (k, slot) in active.iter_mut().enumerate() {
+        let th = start_deg + (k as f64);
+        let z_s = eval_rotary_stock_z_rel_under_cutter(stock, rot, u_start, 0.0, tool_r, th)
+            .max(eval_rotary_stock_z_rel_under_cutter(
+                stock, rot, u_mid, 0.0, tool_r, th,
+            ))
+            .max(eval_rotary_stock_z_rel_under_cutter(
+                stock, rot, u_end, 0.0, tool_r, th,
+            ));
+        if r_ceil < z_s + 0.05 {
+            *slot = true;
+            active_count += 1;
+        }
+    }
+
+    let frac = (active_count as f64) / (N_ANG as f64);
+    if active_count == 0 {
+        return (0.0, Vec::new());
+    }
+    if active_count == N_ANG {
+        return (1.0, vec![(start_deg, start_deg + 360.0)]);
+    }
+
+    // Extract raw intervals in [0, 360)
+    let mut raw: Vec<(f64, f64)> = Vec::new();
+    let mut k = 0usize;
+    while k < N_ANG {
+        if !active[k] {
+            k += 1;
+            continue;
+        }
+        let s = k;
+        while k + 1 < N_ANG && active[k + 1] {
+            k += 1;
+        }
+        let e = k;
+        k += 1;
+        raw.push((
+            start_deg + (s as f64) - pad_deg,
+            start_deg + (e as f64) + 1.0 + pad_deg,
+        ));
+    }
+
+    // Merge adjacent intervals
+    let mut merged: Vec<(f64, f64)> = Vec::with_capacity(raw.len());
+    for (s, e) in raw {
+        if let Some(prev) = merged.last_mut()
+            && s <= prev.1 + merge_gap_deg
+        {
+            prev.1 = prev.1.max(e);
+            continue;
+        }
+        merged.push((s, e));
+    }
+
+    // Check periodic wrap-around merge between last and first interval
+    if merged.len() >= 2 {
+        let first_s = merged[0].0;
+        let last_e = merged[merged.len() - 1].1;
+        if (first_s + 360.0) <= last_e + merge_gap_deg {
+            let first = merged.remove(0);
+            if let Some(last) = merged.last_mut() {
+                last.1 = last.1.max(first.1 + 360.0);
+            }
+        }
+    }
+
+    // Clamp single full-circle wrap to 360°
+    if merged.len() == 1 && (merged[0].1 - merged[0].0) >= 360.0 - merge_gap_deg {
+        return (1.0, vec![(start_deg, start_deg + 360.0)]);
+    }
+
+    (frac, merged)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -566,6 +965,7 @@ mod tests {
 
     use super::*;
     use crate::{
+        heights::HeightReference,
         params::{RotaryAxialBoundaryConfig, RotaryAxialBoundaryMode, ToolContainmentMode},
         selection::{ExtractedFeature25D, ExtractedSelectionSummary, GeometrySelectionItem},
         surface3d::{SurfaceCutterProfile, SurfaceMesh3D},
@@ -924,6 +1324,8 @@ mod tests {
                     extracted_selection: None,
                     boundary: &b_stock,
                     tool_diameter_mm: tool_d,
+                    top_height_ref: HeightReference::StockTop,
+                    top_offset_mm: 0.0,
                     top_z_wcs: 22.0,
                     bottom_z_wcs: 5.0,
                     op_name: "test_stock",
@@ -964,6 +1366,8 @@ mod tests {
                         extracted_selection: None,
                         boundary: &b_model,
                         tool_diameter_mm: tool_d,
+                        top_height_ref: HeightReference::ModelTop,
+                        top_offset_mm: 0.0,
                         top_z_wcs: 16.0, // lowered below stock_outer_radius_mm = 22.0
                         bottom_z_wcs: 4.0,
                         op_name: "test_model",
@@ -994,6 +1398,8 @@ mod tests {
                     extracted_selection: None,
                     boundary: &b_overrun,
                     tool_diameter_mm: tool_d,
+                    top_height_ref: HeightReference::StockTop,
+                    top_offset_mm: 0.0,
                     top_z_wcs: 22.0,
                     bottom_z_wcs: 0.0,
                     op_name: "test_overrun",
@@ -1019,6 +1425,8 @@ mod tests {
                     extracted_selection: None,
                     boundary: &b_extreme,
                     tool_diameter_mm: tool_d,
+                    top_height_ref: HeightReference::StockTop,
+                    top_offset_mm: 0.0,
                     top_z_wcs: 22.0,
                     bottom_z_wcs: 0.0,
                     op_name: "test_extreme",
@@ -1067,6 +1475,8 @@ mod tests {
                     extracted_selection: Some(&extracted),
                     boundary: &b_sel,
                     tool_diameter_mm: tool_d,
+                    top_height_ref: HeightReference::StockTop,
+                    top_offset_mm: 0.0,
                     top_z_wcs: 22.0,
                     bottom_z_wcs: 0.0,
                     op_name: "test_sel",
@@ -1085,6 +1495,8 @@ mod tests {
                     extracted_selection: None,
                     boundary: &b_sel,
                     tool_diameter_mm: tool_d,
+                    top_height_ref: HeightReference::StockTop,
+                    top_offset_mm: 0.0,
                     top_z_wcs: 22.0,
                     bottom_z_wcs: 0.0,
                     op_name: "test_sel_empty",
@@ -1115,6 +1527,8 @@ mod tests {
                     extracted_selection: None,
                     boundary: &b_exp,
                     tool_diameter_mm: tool_d,
+                    top_height_ref: HeightReference::StockTop,
+                    top_offset_mm: 0.0,
                     top_z_wcs: 22.0,
                     bottom_z_wcs: 0.0,
                     op_name: "test_exp",
@@ -1138,6 +1552,8 @@ mod tests {
                     extracted_selection: None,
                     boundary: &b_exp_inv,
                     tool_diameter_mm: tool_d,
+                    top_height_ref: HeightReference::StockTop,
+                    top_offset_mm: 0.0,
                     top_z_wcs: 22.0,
                     bottom_z_wcs: 0.0,
                     op_name: "test_exp_inv",
@@ -1162,6 +1578,8 @@ mod tests {
                     extracted_selection: None,
                     boundary: &b_exp_empty,
                     tool_diameter_mm: tool_d,
+                    top_height_ref: HeightReference::StockTop,
+                    top_offset_mm: 0.0,
                     top_z_wcs: 22.0,
                     bottom_z_wcs: 0.0,
                     op_name: "test_exp_empty",
@@ -1224,5 +1642,258 @@ mod tests {
         let mut op_2d = Operation::new("op_2d", "Pocket", OperationKind::Pocket2D);
         assert!(op_2d.rotary_axial_boundary().is_none());
         assert!(op_2d.rotary_axial_boundary_mut().is_none());
+    }
+
+    #[test]
+    fn m120_box_stock_top_resolves_circumscribed_corner_radius_and_respects_overrides() {
+        use crate::{
+            boundary_preview::{resolve_preview_heights, resolve_rotary_window_for_preview},
+            heights::HeightSpec,
+            operation::{Operation, OperationKind},
+            setup::Setup,
+            stock::{FixedBoxXyAlign, FixedBoxZAlign, StockConfig},
+            wcs::{AxisAnchor, BoxAnchor27, WcsOriginMode, WorkOffsetSlot},
+        };
+
+        let mut setup = Setup::new("s_box", "Box Rotary", WorkOffsetSlot::G54);
+        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27 {
+                x: AxisAnchor::Center,
+                y: AxisAnchor::Center,
+                z: AxisAnchor::Center,
+            },
+        };
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(60.0),
+            depth_y: ParamLength::from_mm(40.0),
+            height_z: ParamLength::from_mm(40.0),
+            xy_align: FixedBoxXyAlign::CenterXy,
+            z_align: FixedBoxZAlign::CenterZ,
+        };
+        setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
+        setup.rotary.axis = RotaryAxisKind::XAxis;
+
+        let empty_doc = chip_cad::CadDocument::empty();
+        let rs = setup.resolve(&empty_doc, DisplayUnit::Millimeter).unwrap();
+        let rot = rs.rotary.unwrap();
+        let expected_corner_r = 20.0_f64.hypot(20.0); // 28.28427...
+        assert!(approx_eq(
+            rot.stock_outer_radius_mm,
+            expected_corner_r,
+            1e-6
+        ));
+        assert!(approx_eq(rs.stock.aabb_wcs().max.z, 20.0, 1e-6));
+
+        let eval_ctx = rs.eval_context(DisplayUnit::Millimeter);
+        let mut op = Operation::new("op_rot", "Box Rotary Rough", OperationKind::Rotary2Linear);
+        op.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, 0.0);
+
+        // 1. Default StockTop + 0.0: must resolve r_ceiling = 28.284 mm (NOT flat face 20.0 mm!)
+        op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+        let rh = resolve_preview_heights(&op, &rs, None, None, DisplayUnit::Millimeter).unwrap();
+        assert!(approx_eq(rh.top_z_wcs, 20.0, 1e-6));
+        let win_default = resolve_rotary_window_for_preview(
+            &op,
+            &rs,
+            None,
+            None,
+            None,
+            None,
+            Some(&rh),
+            &eval_ctx,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(
+            approx_eq(win_default.r_ceiling, expected_corner_r, 1e-6),
+            "StockTop + 0.0 on 40x40 box must use circumscribed radius {expected_corner_r:.4}, got {:.4}",
+            win_default.r_ceiling
+        );
+
+        // 2. Negative StockTop offset (-3.0 mm): engages override at R_stock - 3.0 = 25.284 mm
+        op.heights.top = HeightSpec::new(HeightReference::StockTop, -3.0);
+        let rh_neg =
+            resolve_preview_heights(&op, &rs, None, None, DisplayUnit::Millimeter).unwrap();
+        let win_neg = resolve_rotary_window_for_preview(
+            &op,
+            &rs,
+            None,
+            None,
+            None,
+            None,
+            Some(&rh_neg),
+            &eval_ctx,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(approx_eq(win_neg.r_ceiling, expected_corner_r - 3.0, 1e-6));
+
+        // 3. Explicit WcsOrigin + 15.0 mm: genuinely overrides r_ceiling to 15.0 mm
+        op.heights.top = HeightSpec::new(HeightReference::WcsOrigin, 15.0);
+        let rh_orig =
+            resolve_preview_heights(&op, &rs, None, None, DisplayUnit::Millimeter).unwrap();
+        let win_orig = resolve_rotary_window_for_preview(
+            &op,
+            &rs,
+            None,
+            None,
+            None,
+            None,
+            Some(&rh_orig),
+            &eval_ctx,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(approx_eq(win_orig.r_ceiling, 15.0, 1e-6));
+    }
+
+    #[test]
+    fn m120_eval_rotary_stock_radius_and_cutter_footprint_are_exact() {
+        let box_centered = ResolvedStockGeometry::Box {
+            aabb_wcs: Aabb3::new(
+                DVec3::new(-30.0, -20.0, -20.0),
+                DVec3::new(30.0, 20.0, 20.0),
+            ),
+        };
+        let box_offset = ResolvedStockGeometry::Box {
+            aabb_wcs: Aabb3::new(
+                DVec3::new(-30.0, -10.0, -20.0),
+                DVec3::new(30.0, 30.0, 20.0),
+            ),
+        };
+        let cyl_ecc = ResolvedStockGeometry::Cylinder {
+            axis: StockAxis::X,
+            center_wcs: DVec3::new(0.0, 4.0, 0.0),
+            radius_mm: 18.0,
+            min_axial_mm: -30.0,
+            max_axial_mm: 30.0,
+            aabb_wcs: Aabb3::new(
+                DVec3::new(-30.0, -14.0, -18.0),
+                DVec3::new(30.0, 22.0, 18.0),
+            ),
+        };
+
+        let rot_x = dummy_resolved(
+            RotaryAxisKind::XAxis,
+            RotaryDirection::RightHandCcw,
+            DVec3::ZERO,
+        );
+        // Centered 40x40 box: 20 mm at cardinal flats, 28.284 mm at 45° corners, 0 outside axial
+        assert!(approx_eq(
+            eval_rotary_stock_radius_mm(&box_centered, &rot_x, 0.0, 0.0),
+            20.0,
+            1e-9
+        ));
+        assert!(approx_eq(
+            eval_rotary_stock_radius_mm(&box_centered, &rot_x, 0.0, 45.0),
+            20.0_f64.hypot(20.0),
+            1e-9
+        ));
+        assert!(approx_eq(
+            eval_rotary_stock_radius_mm(&box_centered, &rot_x, 0.0, 90.0),
+            20.0,
+            1e-9
+        ));
+        assert!(approx_eq(
+            eval_rotary_stock_radius_mm(&box_centered, &rot_x, 35.0, 45.0),
+            0.0,
+            1e-9
+        ));
+
+        // Offset box (Y in [-10, +30]): at A=+90° CCW, +Y face rotates onto +Z spindle -> R = 30
+        assert!(approx_eq(
+            eval_rotary_stock_radius_mm(&box_offset, &rot_x, 0.0, 90.0),
+            30.0,
+            1e-9
+        ));
+        assert!(approx_eq(
+            eval_rotary_stock_radius_mm(&box_offset, &rot_x, 0.0, 270.0),
+            10.0,
+            1e-9
+        ));
+
+        // Eccentric cylinder (+4 mm in Y, R=18): at A=+90° CCW -> 22 mm; at A=270° -> 14 mm
+        assert!(approx_eq(
+            eval_rotary_stock_radius_mm(&cyl_ecc, &rot_x, 0.0, 90.0),
+            22.0,
+            1e-9
+        ));
+        assert!(approx_eq(
+            eval_rotary_stock_radius_mm(&cyl_ecc, &rot_x, 0.0, 270.0),
+            14.0,
+            1e-9
+        ));
+
+        // Zero-radius/zero-offset cutter footprint matches centerline ray identically across all angles
+        for stock in [&box_centered, &box_offset, &cyl_ecc] {
+            for deg in (0..360).step_by(15) {
+                let th = deg as f64;
+                let r_ray = eval_rotary_stock_radius_mm(stock, &rot_x, 5.0, th);
+                let r_fp = eval_rotary_stock_z_rel_under_cutter(stock, &rot_x, 5.0, 0.0, 0.0, th);
+                assert!(approx_eq(r_ray, r_fp, 1e-9));
+                // Finite tool_r must always be >= centerline ray
+                let r_wide = eval_rotary_stock_z_rel_under_cutter(stock, &rot_x, 5.0, 0.0, 3.0, th);
+                assert!(r_wide + 1e-9 >= r_ray);
+            }
+        }
+
+        // At 35° on 40x40 box with tool_r=3.0, cutter edge hits tilted face at (20 + 3*sin35)/cos35
+        let expected_35 = (20.0 + 3.0 * 35.0_f64.to_radians().sin()) / 35.0_f64.to_radians().cos();
+        let actual_35 =
+            eval_rotary_stock_z_rel_under_cutter(&box_centered, &rot_x, 0.0, 0.0, 3.0, 35.0);
+        assert!(approx_eq(actual_35, expected_35, 1e-6));
+
+        // Run extraction: pads active runs and merges gaps <= 15° while keeping large gaps split
+        let coords: Vec<(f64, f64)> = (0..180).map(|i| (0.0, i as f64 * 2.0)).collect();
+        let mut mask = vec![false; 180];
+        for slot in &mut mask[20..25] {
+            *slot = true;
+        }
+        for slot in &mut mask[29..33] {
+            *slot = true;
+        }
+        for slot in &mut mask[90..95] {
+            *slot = true;
+        }
+        let runs = extract_padded_merged_rotary_runs(&coords, &mask, 2.0, 4.0, 4.0, 15.0);
+        assert_eq!(
+            runs.len(),
+            2,
+            "short gap should merge, wide gap stays split"
+        );
+        assert!(runs[0].0 < 20 && runs[0].1 > 32);
+        assert!(runs[1].0 < 90 && runs[1].1 > 94);
+
+        // Monotonic angular wrapping never moves backward and avoids 360° wrap jitter
+        assert!(approx_eq(
+            next_monotonic_rotary_deg(100.0, 100.0),
+            100.0,
+            1e-9
+        ));
+        assert!(approx_eq(
+            next_monotonic_rotary_deg(100.0, 460.0),
+            100.0,
+            1e-9
+        ));
+        assert!(approx_eq(
+            next_monotonic_rotary_deg(1942.0, 5550.0),
+            1950.0,
+            1e-9
+        ));
+
+        // Box-corner angular bands at R = 27.6 mm on 40x40 box detect exactly 4 narrow corner bands
+        let (frac, bands) = find_box_corner_active_angular_bands(
+            &box_centered,
+            &rot_x,
+            -25.0,
+            25.0,
+            0.0,
+            1.5875,
+            27.6,
+            3.0,
+            15.0,
+        );
+        assert!(frac > 0.05 && frac < 0.30, "frac={frac}");
+        assert_eq!(bands.len(), 4, "bands={bands:?}");
     }
 }

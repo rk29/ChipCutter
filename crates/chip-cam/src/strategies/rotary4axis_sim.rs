@@ -12,12 +12,14 @@ use rayon::prelude::*;
 
 use crate::{
     cl_data::MotionRole,
+    heights::HeightReference,
     params::{Rotary4AxisPattern, Rotary4AxisSimParams, RotaryCutDirection, RotaryTiltMode},
     rotary::{
         ResolvedRotaryConfig, RotaryAxisKind, RotaryDriveMode, RotaryWindowInput,
         detect_rotary_axial_undercut_warning, drop_cutter_rotary_z_rel,
-        estimate_rotary_flank_cos_phi, mesh_has_steep_circumferential_overhang,
-        resolve_rotary_window,
+        estimate_rotary_flank_cos_phi, eval_rotary_stock_z_rel_under_cutter,
+        extract_padded_merged_rotary_runs, find_box_corner_active_angular_bands,
+        mesh_has_steep_circumferential_overhang, next_monotonic_rotary_deg, resolve_rotary_window,
     },
     strategies::{StrategyExecContext, compute_z_levels},
     surface3d::{SurfaceCutterProfile, SurfaceMesh3D, stepover_for_cusp_height},
@@ -66,6 +68,13 @@ pub fn generate_rotary4axis_sim(
     }
 
     let tool_d = ctx.tool.geometry.cutting_diameter_mm().max(0.1);
+    let stock_aabb = ctx.setup.stock.aabb_wcs();
+    let top_height_ref = ctx.op.heights.top.reference;
+    let top_offset_mm = if top_height_ref == HeightReference::StockTop && stock_aabb.is_valid() {
+        ctx.heights.top_z_wcs - stock_aabb.max.z
+    } else {
+        ctx.op.heights.top.offset.value_mm
+    };
     let win = resolve_rotary_window(&RotaryWindowInput {
         rot: &rot,
         frame: &ctx.setup.frame,
@@ -75,6 +84,8 @@ pub fn generate_rotary4axis_sim(
         extracted_selection: Some(&ctx.selection),
         boundary: &params.axial_boundary,
         tool_diameter_mm: tool_d,
+        top_height_ref,
+        top_offset_mm,
         top_z_wcs: ctx.heights.top_z_wcs,
         bottom_z_wcs: ctx.heights.bottom_z_wcs,
         op_name: &ctx.op.name,
@@ -104,9 +115,8 @@ pub fn generate_rotary4axis_sim(
         ctx.passes.stock_to_leave_axial.value_mm,
     );
     let r_floor = win.r_floor;
-    let r_ceiling_override = (ctx.heights.top_z_wcs
-        < rot.center_wcs.z + rot.stock_outer_radius_mm - 1e-6)
-        .then_some(win.r_ceiling);
+    let r_ceiling_override =
+        (win.r_ceiling < rot.stock_outer_radius_mm - 1e-6).then_some(win.r_ceiling);
     let r_outer_est = rot.stock_outer_radius_mm.max(2.0);
     let max_safe_cross = (r_outer_est * 0.65).max(0.5);
 
@@ -978,6 +988,71 @@ fn surface_radius_bounds(pts: &[(f64, f64, f64, f64)]) -> (f64, f64) {
     (r_min, r_max)
 }
 
+fn mesh_max_radius_clear(
+    base_mesh: &SurfaceMesh3D,
+    rot: &ResolvedRotaryConfig,
+    cutter: &SurfaceCutterProfile,
+    stock_to_leave_radial_mm: f64,
+) -> f64 {
+    let (e1, e2, _) = rot.axis.basis();
+    let mesh_r = base_mesh.vertices.iter().fold(0.0_f64, |acc, &v| {
+        let rel = v - rot.center_wcs;
+        acc.max(rel.dot(e1).hypot(rel.dot(e2)))
+    });
+    mesh_r + cutter.stock_axial_mm.max(stock_to_leave_radial_mm).max(0.0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_safe_link_and_plunge_4ax(
+    builder: &mut ToolpathBuilder,
+    stock: &crate::stock::ResolvedStockGeometry,
+    rot: &ResolvedRotaryConfig,
+    u0: f64,
+    th0: f64,
+    c0: f64,
+    z0: f64,
+    z_link: f64,
+    r_stock_bound: f64,
+    tool_r: f64,
+    stepover_mm: f64,
+    tool_d: f64,
+    plunge_feed: f64,
+) {
+    let p0 = off_center_wcs(rot, u0, c0, z0);
+    let z_travel = builder
+        .current_pos()
+        .map_or(z_link, |last| last.z.max(z_link));
+    if let Some(last) = builder.current_pos()
+        && last.z < z_travel - 1e-4
+    {
+        builder.rotary_rapid_to(
+            DVec3::new(last.x, last.y, z_travel),
+            builder.current_rotary_deg(),
+        );
+    }
+    builder.rotary_rapid_to(DVec3::new(p0.x, p0.y, z_travel), th0);
+
+    let z_stock_entry =
+        eval_rotary_stock_z_rel_under_cutter(stock, rot, u0, c0, tool_r, th0).min(r_stock_bound);
+    let approach_margin = 2.0
+        + if stepover_mm < tool_d * 0.95 {
+            tool_r.min(0.5 * stepover_mm)
+        } else {
+            0.0
+        };
+    let z_approach = rot.center_wcs.z + (z0.max(z_stock_entry) + approach_margin);
+    if z_travel > z_approach + 0.5 {
+        builder.rotary_rapid_to(DVec3::new(p0.x, p0.y, z_approach), th0);
+    }
+    builder.rotary_linear_to(
+        p0,
+        th0,
+        plunge_feed,
+        c0.hypot(z0).max(1.0),
+        MotionRole::Plunge,
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_simultaneous_spiral(
     ctx: &StrategyExecContext<'_>,
@@ -1009,7 +1084,6 @@ fn emit_simultaneous_spiral(
         let th_helix_start = start_deg + 360.0;
         let th_helix_span = n_turns * 360.0;
         let th_end_start = th_helix_start + th_helix_span;
-        let total_level_deg = (n_turns + 2.0) * 360.0;
 
         let mut base_coords: Vec<(f64, f64)> =
             Vec::with_capacity(2 * steps_per_rev + helix_steps + 2);
@@ -1055,32 +1129,285 @@ fn emit_simultaneous_spiral(
             ctx.passes.max_stepdown.value_mm,
             ctx.passes.even_stepdowns,
         )?;
-        let safe_z_wcs = rot.center_wcs.z + rot.clearance_radius_mm.max(r_outer + 5.0);
+        let safe_z_rel = rot.clearance_radius_mm.max(r_outer + 5.0);
+        let safe_z_wcs = rot.center_wcs.z + safe_z_rel;
         let n_levels = radial_levels.len();
+        let tool_d = (2.0 * cutter.max_radius_mm()).max(0.1);
+        let tool_r = 0.5 * tool_d;
+        let rough_tol = smooth_tol.max(0.05);
+        let mesh_max_r_clear = mesh_max_radius_clear(
+            base_mesh,
+            rot,
+            cutter,
+            ctx.passes.stock_to_leave_radial.value_mm,
+        )
+        .max(r_max_surf);
+        let base_coords_refined: Vec<(f64, f64)> =
+            base_refined.iter().map(|&(u, th, _, _)| (u, th)).collect();
+        let mut cur_th = start_deg;
+        let mut has_emitted = false;
+        let mut last_u = u_start;
 
         for (li, &r_ceil) in radial_levels.iter().enumerate() {
             ctx.check_cancel()?;
-            let role = if li + 1 == n_levels {
-                MotionRole::FinishCut
+            let is_finish = li + 1 == n_levels;
+            let r_prev_ceil = if li == 0 {
+                r_rough_top
             } else {
-                MotionRole::Cut
+                radial_levels[li - 1]
             };
-            let level_th_offset = (li as f64) * total_level_deg;
-            let level_pts: Vec<(f64, f64, f64, f64)> = base_refined
-                .iter()
-                .map(|&(u, th, c, z)| (u, th + level_th_offset, c, clamp_to_shell(c, z, r_ceil)))
+
+            if is_finish {
+                // Keep final FinishCut pass 100% continuous over the full window at tight smooth_tol.
+                // When n_levels == 1 (!has_emitted), level_th_offset == 0.0 for bit-exact golden parity.
+                let level_th_offset = if has_emitted {
+                    let base_th0 = base_refined.first().map_or(start_deg, |p| p.1);
+                    next_monotonic_rotary_deg(cur_th, base_th0) - base_th0
+                } else {
+                    0.0
+                };
+                let level_pts: Vec<(f64, f64, f64, f64)> = base_refined
+                    .iter()
+                    .map(|&(u, th, c, z)| {
+                        (u, th + level_th_offset, c, clamp_to_shell(c, z, r_ceil))
+                    })
+                    .collect();
+
+                let pts = decimate_4axis_strip(&level_pts, smooth_tol);
+                if let Some(&(u0, th0, c0, z0)) = pts.first() {
+                    let p0 = off_center_wcs(rot, u0, c0, z0);
+                    builder.rotary_rapid_to(DVec3::new(p0.x, p0.y, safe_z_wcs), th0);
+                    builder.rotary_linear_to(
+                        p0,
+                        th0,
+                        plunge_feed,
+                        c0.hypot(z0).max(1.0),
+                        MotionRole::Plunge,
+                    );
+                    for &(u, th, c, z) in pts.iter().skip(1) {
+                        builder.rotary_linear_to(
+                            off_center_wcs(rot, u, c, z),
+                            th,
+                            cut_feed,
+                            c.hypot(z).max(1.0),
+                            MotionRole::FinishCut,
+                        );
+                    }
+                    if let Some(&(ul, thl, cl, zl)) = pts.last() {
+                        let pl = off_center_wcs(rot, ul, cl, zl);
+                        builder.rotary_rapid_to(DVec3::new(pl.x, pl.y, safe_z_wcs), thl);
+                        cur_th = thl;
+                        last_u = ul;
+                        has_emitted = true;
+                    }
+                    builder.pass_count += 1;
+                }
+                continue;
+            }
+
+            // Roughing level (`li + 1 < n_levels`): stock-aware air-cut & already-cleared skipping
+            let has_off_center = !matches!(c_field, CrossOffsetField::Fixed(c) if c.abs() <= 1e-3);
+            let r_stock_bound = if stepover_mm < tool_d * 0.95 && !has_off_center {
+                r_prev_ceil
+            } else {
+                r_outer
+            };
+            let pad_deg = (tool_r / r_ceil.max(2.0)).to_degrees().clamp(3.0, 15.0);
+
+            // Fast axial corner-clearing on box-stock levels strictly above the entire target mesh
+            if r_ceil >= mesh_max_r_clear + 0.05 && n_turns >= 3.0 {
+                let delta_deg = (stepover_mm.min(tool_d * 0.75) / r_ceil.max(2.0))
+                    .to_degrees()
+                    .clamp(0.5, 15.0);
+                let (active_frac, bands) = find_box_corner_active_angular_bands(
+                    &ctx.setup.stock,
+                    rot,
+                    u_start,
+                    u_end,
+                    start_deg,
+                    tool_r,
+                    r_ceil,
+                    delta_deg.max(pad_deg * 0.5),
+                    15.0,
+                );
+                if active_frac <= 0.0 || bands.is_empty() {
+                    continue;
+                }
+                if active_frac < 0.75 {
+                    let r_corner_bound = if stepover_mm < tool_d * 0.95 {
+                        r_prev_ceil
+                    } else {
+                        r_outer
+                    };
+                    let r_link = (r_corner_bound + 2.0).min(safe_z_rel);
+                    let z_link = rot.center_wcs.z + r_link;
+                    for (th_lo, th_hi) in bands {
+                        ctx.check_cancel()?;
+                        let span_deg = (th_hi - th_lo).max(0.0);
+                        let n_band_lanes = ((span_deg / delta_deg).ceil() as usize).max(1);
+                        let band_step = span_deg / (n_band_lanes as f64);
+                        let band_start_th = if has_emitted {
+                            next_monotonic_rotary_deg(cur_th, th_lo)
+                        } else {
+                            start_deg + (th_lo - start_deg).rem_euclid(360.0)
+                        };
+                        let (mut u_cur, mut u_other) =
+                            if (last_u - u_end).abs() < (last_u - u_start).abs() {
+                                (u_end, u_start)
+                            } else {
+                                (u_start, u_end)
+                            };
+                        let z_travel_req = if has_emitted { z_link } else { safe_z_wcs };
+                        emit_safe_link_and_plunge_4ax(
+                            builder,
+                            &ctx.setup.stock,
+                            rot,
+                            u_cur,
+                            band_start_th,
+                            0.0,
+                            r_ceil,
+                            z_travel_req,
+                            r_corner_bound,
+                            tool_r,
+                            stepover_mm,
+                            tool_d,
+                            plunge_feed,
+                        );
+                        for k in 0..=n_band_lanes {
+                            let th_k = band_start_th + (k as f64) * band_step;
+                            if k > 0 {
+                                builder.rotary_linear_to(
+                                    off_center_wcs(rot, u_cur, 0.0, r_ceil),
+                                    th_k,
+                                    cut_feed,
+                                    r_ceil.max(1.0),
+                                    MotionRole::LinkTransition,
+                                );
+                            }
+                            builder.rotary_linear_to(
+                                off_center_wcs(rot, u_other, 0.0, r_ceil),
+                                th_k,
+                                cut_feed,
+                                r_ceil.max(1.0),
+                                MotionRole::Cut,
+                            );
+                            std::mem::swap(&mut u_cur, &mut u_other);
+                            cur_th = th_k;
+                            last_u = u_cur;
+                        }
+                        has_emitted = true;
+                        builder.pass_count += 1;
+                    }
+                    if let Some(last) = builder.current_pos()
+                        && last.z < z_link - 1e-4
+                    {
+                        builder.rotary_rapid_to(
+                            DVec3::new(last.x, last.y, z_link),
+                            builder.current_rotary_deg(),
+                        );
+                    }
+                    continue;
+                }
+            }
+
+            let active: Vec<bool> = base_refined
+                .par_iter()
+                .map(|&(u, th, c, z)| {
+                    let z_prev = clamp_to_shell(c, z, r_prev_ceil);
+                    let z_cut = clamp_to_shell(c, z, r_ceil);
+                    if z_cut >= z_prev - 0.02 {
+                        return false;
+                    }
+                    let z_stock = eval_rotary_stock_z_rel_under_cutter(
+                        &ctx.setup.stock,
+                        rot,
+                        u,
+                        c,
+                        tool_r,
+                        th,
+                    );
+                    z_cut < z_stock + 0.05
+                })
                 .collect();
 
-            let pts = decimate_4axis_strip(&level_pts, smooth_tol);
-            if let Some(&(u0, th0, c0, z0)) = pts.first() {
-                let p0 = off_center_wcs(rot, u0, c0, z0);
-                builder.rotary_rapid_to(DVec3::new(p0.x, p0.y, safe_z_wcs), th0);
-                builder.rotary_linear_to(
-                    p0,
+            let runs = extract_padded_merged_rotary_runs(
+                &base_coords_refined,
+                &active,
+                tool_r.max(0.5),
+                pad_deg,
+                tool_d,
+                15.0,
+            );
+            if runs.is_empty() {
+                continue;
+            }
+
+            let mut prev_run_end_idx: Option<usize> = None;
+            for (s, e) in runs {
+                ctx.check_cancel()?;
+                let base_th0 = base_refined[s].1;
+                let th_start_actual = if has_emitted {
+                    next_monotonic_rotary_deg(cur_th, base_th0)
+                } else {
+                    start_deg + (base_th0 - start_deg).rem_euclid(360.0)
+                };
+                let th_shift = th_start_actual - base_th0;
+                let level_pts: Vec<(f64, f64, f64, f64)> = base_refined[s..=e]
+                    .iter()
+                    .map(|&(u, th, c, z)| (u, th + th_shift, c, clamp_to_shell(c, z, r_ceil)))
+                    .collect();
+                let pts = decimate_4axis_strip(&level_pts, rough_tol);
+                let Some(&(u0, th0, c0, z0)) = pts.first() else {
+                    continue;
+                };
+
+                let z_link = if !has_emitted {
+                    safe_z_wcs
+                } else if let Some(prev_end) = prev_run_end_idx {
+                    if base_refined[s].1 - base_refined[prev_end].1 >= 360.0 {
+                        safe_z_wcs
+                    } else {
+                        let max_r_gap = base_refined[prev_end..=s]
+                            .iter()
+                            .fold(0.0_f64, |acc, &(_, _, c, z)| acc.max(z.hypot(c)));
+                        let max_stock_gap = if has_off_center {
+                            base_refined[prev_end..=s]
+                                .iter()
+                                .fold(0.0_f64, |acc, &(u, th, c, _)| {
+                                    acc.max(eval_rotary_stock_z_rel_under_cutter(
+                                        &ctx.setup.stock,
+                                        rot,
+                                        u,
+                                        c,
+                                        tool_r,
+                                        th,
+                                    ))
+                                })
+                                .min(r_outer)
+                        } else {
+                            r_stock_bound
+                        };
+                        let r_link = (max_r_gap.max(max_stock_gap) + 2.0).min(safe_z_rel);
+                        rot.center_wcs.z + r_link
+                    }
+                } else {
+                    safe_z_wcs
+                };
+
+                emit_safe_link_and_plunge_4ax(
+                    builder,
+                    &ctx.setup.stock,
+                    rot,
+                    u0,
                     th0,
+                    c0,
+                    z0,
+                    z_link,
+                    r_stock_bound,
+                    tool_r,
+                    stepover_mm,
+                    tool_d,
                     plunge_feed,
-                    c0.hypot(z0).max(1.0),
-                    MotionRole::Plunge,
                 );
                 for &(u, th, c, z) in pts.iter().skip(1) {
                     builder.rotary_linear_to(
@@ -1088,14 +1415,24 @@ fn emit_simultaneous_spiral(
                         th,
                         cut_feed,
                         c.hypot(z).max(1.0),
-                        role,
+                        MotionRole::Cut,
                     );
                 }
-                if let Some(&(ul, thl, cl, zl)) = pts.last() {
-                    let pl = off_center_wcs(rot, ul, cl, zl);
-                    builder.rotary_rapid_to(DVec3::new(pl.x, pl.y, safe_z_wcs), thl);
+                if let Some(&(ul, thl, _, _)) = pts.last() {
+                    cur_th = thl;
+                    last_u = ul;
+                    has_emitted = true;
                 }
+                prev_run_end_idx = Some(e);
                 builder.pass_count += 1;
+            }
+            if let Some(last) = builder.current_pos()
+                && last.z < safe_z_wcs - 1e-4
+            {
+                builder.rotary_rapid_to(
+                    DVec3::new(last.x, last.y, safe_z_wcs),
+                    builder.current_rotary_deg(),
+                );
             }
         }
     } else {
@@ -1176,71 +1513,203 @@ fn emit_simultaneous_spiral(
             ctx.passes.max_stepdown.value_mm,
             ctx.passes.even_stepdowns,
         )?;
-        let safe_z_wcs = rot.center_wcs.z + rot.clearance_radius_mm.max(r_outer + 5.0);
+        let safe_z_rel = rot.clearance_radius_mm.max(r_outer + 5.0);
+        let safe_z_wcs = rot.center_wcs.z + safe_z_rel;
         let n_levels = radial_levels.len();
+        let tool_d = (2.0 * cutter.max_radius_mm()).max(0.1);
+        let tool_r = 0.5 * tool_d;
+        let rough_tol = smooth_tol.max(0.05);
 
         for (li, &r_ceil) in radial_levels.iter().enumerate() {
             ctx.check_cancel()?;
-            let role = if li + 1 == n_levels {
-                MotionRole::FinishCut
+            let is_finish = li + 1 == n_levels;
+            let r_prev_ceil = if li == 0 {
+                r_rough_top
             } else {
-                MotionRole::Cut
+                radial_levels[li - 1]
             };
 
-            for (lane, base_lane) in refined_lanes.iter().enumerate() {
-                let level_pts: Vec<(f64, f64, f64, f64)> = base_lane
-                    .iter()
-                    .map(|&(u, th, c, z)| (u, th, c, clamp_to_shell(c, z, r_ceil)))
-                    .collect();
-                let pts = decimate_4axis_strip(&level_pts, smooth_tol);
-                if let Some(&(u0, th0, c0, z0)) = pts.first() {
-                    let p0 = off_center_wcs(rot, u0, c0, z0);
-                    let need_retract = lane == 0 || cut_direction != RotaryCutDirection::ZigZag;
-                    if need_retract {
-                        builder.rotary_rapid_to(DVec3::new(p0.x, p0.y, safe_z_wcs), th0);
-                        builder.rotary_linear_to(
-                            p0,
-                            th0,
-                            plunge_feed,
-                            c0.hypot(z0).max(1.0),
-                            MotionRole::Plunge,
-                        );
-                    } else if lane_links[lane].len() >= 2 {
-                        for &(lu, lth, lc, lz) in lane_links[lane].iter().skip(1) {
-                            let z_clamped = clamp_to_shell(lc, lz, r_ceil);
+            if is_finish {
+                for (lane, base_lane) in refined_lanes.iter().enumerate() {
+                    let level_pts: Vec<(f64, f64, f64, f64)> = base_lane
+                        .iter()
+                        .map(|&(u, th, c, z)| (u, th, c, clamp_to_shell(c, z, r_ceil)))
+                        .collect();
+                    let pts = decimate_4axis_strip(&level_pts, smooth_tol);
+                    if let Some(&(u0, th0, c0, z0)) = pts.first() {
+                        let p0 = off_center_wcs(rot, u0, c0, z0);
+                        let need_retract = lane == 0 || cut_direction != RotaryCutDirection::ZigZag;
+                        if need_retract {
+                            builder.rotary_rapid_to(DVec3::new(p0.x, p0.y, safe_z_wcs), th0);
                             builder.rotary_linear_to(
-                                off_center_wcs(rot, lu, lc, z_clamped),
-                                lth,
+                                p0,
+                                th0,
+                                plunge_feed,
+                                c0.hypot(z0).max(1.0),
+                                MotionRole::Plunge,
+                            );
+                        } else if lane_links[lane].len() >= 2 {
+                            for &(lu, lth, lc, lz) in lane_links[lane].iter().skip(1) {
+                                let z_clamped = clamp_to_shell(lc, lz, r_ceil);
+                                builder.rotary_linear_to(
+                                    off_center_wcs(rot, lu, lc, z_clamped),
+                                    lth,
+                                    cut_feed,
+                                    lc.hypot(z_clamped).max(1.0),
+                                    MotionRole::LinkTransition,
+                                );
+                            }
+                        } else {
+                            builder.rotary_linear_to(
+                                p0,
+                                th0,
                                 cut_feed,
-                                lc.hypot(z_clamped).max(1.0),
+                                c0.hypot(z0).max(1.0),
                                 MotionRole::LinkTransition,
                             );
                         }
-                    } else {
-                        builder.rotary_linear_to(
-                            p0,
-                            th0,
-                            cut_feed,
-                            c0.hypot(z0).max(1.0),
-                            MotionRole::LinkTransition,
-                        );
+                        for &(uu, th, c, z) in pts.iter().skip(1) {
+                            builder.rotary_linear_to(
+                                off_center_wcs(rot, uu, c, z),
+                                th,
+                                cut_feed,
+                                c.hypot(z).max(1.0),
+                                MotionRole::FinishCut,
+                            );
+                        }
+                        if cut_direction != RotaryCutDirection::ZigZag
+                            && let Some(&(ul, thl, cl, zl)) = pts.last()
+                        {
+                            let pl = off_center_wcs(rot, ul, cl, zl);
+                            builder.rotary_rapid_to(DVec3::new(pl.x, pl.y, safe_z_wcs), thl);
+                        }
+                        builder.pass_count += 1;
                     }
-                    for &(uu, th, c, z) in pts.iter().skip(1) {
-                        builder.rotary_linear_to(
-                            off_center_wcs(rot, uu, c, z),
-                            th,
-                            cut_feed,
-                            c.hypot(z).max(1.0),
-                            role,
-                        );
+                }
+            } else {
+                let has_off_center =
+                    !matches!(c_field, CrossOffsetField::Fixed(c) if c.abs() <= 1e-3);
+                let r_stock_bound = if stepover_mm < tool_d * 0.95 && !has_off_center {
+                    r_prev_ceil
+                } else {
+                    r_outer
+                };
+                let pad_deg = (tool_r / r_ceil.max(2.0)).to_degrees().clamp(3.0, 15.0);
+                let mut prev_lane_continuous = false;
+
+                for (lane, base_lane) in refined_lanes.iter().enumerate() {
+                    let lane_coords: Vec<(f64, f64)> =
+                        base_lane.iter().map(|&(u, th, _, _)| (u, th)).collect();
+                    let active: Vec<bool> = base_lane
+                        .iter()
+                        .map(|&(u, th, c, z)| {
+                            let z_prev = clamp_to_shell(c, z, r_prev_ceil);
+                            let z_cut = clamp_to_shell(c, z, r_ceil);
+                            if z_cut >= z_prev - 0.02 {
+                                return false;
+                            }
+                            z_cut
+                                < eval_rotary_stock_z_rel_under_cutter(
+                                    &ctx.setup.stock,
+                                    rot,
+                                    u,
+                                    c,
+                                    tool_r,
+                                    th,
+                                ) + 0.05
+                        })
+                        .collect();
+                    let runs = extract_padded_merged_rotary_runs(
+                        &lane_coords,
+                        &active,
+                        tool_r.max(0.5),
+                        pad_deg,
+                        tool_d,
+                        15.0,
+                    );
+                    if runs.is_empty() {
+                        prev_lane_continuous = false;
+                        continue;
                     }
-                    if cut_direction != RotaryCutDirection::ZigZag
-                        && let Some(&(ul, thl, cl, zl)) = pts.last()
-                    {
-                        let pl = off_center_wcs(rot, ul, cl, zl);
-                        builder.rotary_rapid_to(DVec3::new(pl.x, pl.y, safe_z_wcs), thl);
+
+                    let is_full_lane =
+                        runs.len() == 1 && runs[0].0 == 0 && runs[0].1 + 1 == base_lane.len();
+                    let mut prev_run_end: Option<usize> = None;
+
+                    for (ri, &(s, e)) in runs.iter().enumerate() {
+                        let level_pts: Vec<(f64, f64, f64, f64)> = base_lane[s..=e]
+                            .iter()
+                            .map(|&(u, th, c, z)| (u, th, c, clamp_to_shell(c, z, r_ceil)))
+                            .collect();
+                        let pts = decimate_4axis_strip(&level_pts, rough_tol);
+                        let Some(&(u0, th0, c0, z0)) = pts.first() else {
+                            continue;
+                        };
+                        let can_zigzag = ri == 0
+                            && is_full_lane
+                            && prev_lane_continuous
+                            && lane > 0
+                            && cut_direction == RotaryCutDirection::ZigZag;
+                        if can_zigzag {
+                            if lane_links[lane].len() >= 2 {
+                                for &(lu, lth, lc, lz) in lane_links[lane].iter().skip(1) {
+                                    let z_clamped = clamp_to_shell(lc, lz, r_ceil);
+                                    builder.rotary_linear_to(
+                                        off_center_wcs(rot, lu, lc, z_clamped),
+                                        lth,
+                                        cut_feed,
+                                        lc.hypot(z_clamped).max(1.0),
+                                        MotionRole::LinkTransition,
+                                    );
+                                }
+                            } else {
+                                builder.rotary_linear_to(
+                                    off_center_wcs(rot, u0, c0, z0),
+                                    th0,
+                                    cut_feed,
+                                    c0.hypot(z0).max(1.0),
+                                    MotionRole::LinkTransition,
+                                );
+                            }
+                        } else {
+                            let z_link = if let Some(pe) = prev_run_end {
+                                let max_r_gap = base_lane[pe..=s]
+                                    .iter()
+                                    .fold(0.0_f64, |acc, &(_, _, c, z)| acc.max(z.hypot(c)));
+                                rot.center_wcs.z
+                                    + (max_r_gap.max(r_stock_bound) + 2.0).min(safe_z_rel)
+                            } else {
+                                safe_z_wcs
+                            };
+                            emit_safe_link_and_plunge_4ax(
+                                builder,
+                                &ctx.setup.stock,
+                                rot,
+                                u0,
+                                th0,
+                                c0,
+                                z0,
+                                z_link,
+                                r_stock_bound,
+                                tool_r,
+                                stepover_mm,
+                                tool_d,
+                                plunge_feed,
+                            );
+                        }
+                        for &(uu, th, c, z) in pts.iter().skip(1) {
+                            builder.rotary_linear_to(
+                                off_center_wcs(rot, uu, c, z),
+                                th,
+                                cut_feed,
+                                c.hypot(z).max(1.0),
+                                MotionRole::Cut,
+                            );
+                        }
+                        prev_run_end = Some(e);
+                        builder.pass_count += 1;
                     }
-                    builder.pass_count += 1;
+                    prev_lane_continuous = is_full_lane;
                 }
             }
             if let Some(last) = builder.current_pos()
@@ -1328,8 +1797,12 @@ fn emit_helical_flowline(
         ctx.passes.max_stepdown.value_mm,
         ctx.passes.even_stepdowns,
     )?;
-    let safe_z_wcs = rot.center_wcs.z + rot.clearance_radius_mm.max(r_outer + 5.0);
+    let safe_z_rel = rot.clearance_radius_mm.max(r_outer + 5.0);
+    let safe_z_wcs = rot.center_wcs.z + safe_z_rel;
     let n_levels = radial_levels.len();
+    let tool_d = (2.0 * cutter.max_radius_mm()).max(0.1);
+    let tool_r = 0.5 * tool_d;
+    let rough_tol = smooth_tol.max(0.05);
 
     // Precompute exact gouge-free ZigZag link transitions between adjacent lanes
     let link_steps = ((lane_step_deg / 1.5).ceil() as usize).clamp(2, 24);
@@ -1356,60 +1829,176 @@ fn emit_helical_flowline(
 
     for (li, &r_ceil) in radial_levels.iter().enumerate() {
         ctx.check_cancel()?;
-        let role = if li + 1 == n_levels {
-            MotionRole::FinishCut
+        let is_finish = li + 1 == n_levels;
+        let r_prev_ceil = if li == 0 {
+            r_rough_top
         } else {
-            MotionRole::Cut
+            radial_levels[li - 1]
         };
 
-        for (lane, base_lane) in refined_lanes.iter().enumerate() {
-            ctx.check_cancel()?;
-            let level_pts: Vec<(f64, f64, f64, f64)> = base_lane
-                .iter()
-                .map(|&(u, th, c, z)| (u, th, c, clamp_to_shell(c, z, r_ceil)))
-                .collect();
-            let pts = decimate_4axis_strip(&level_pts, smooth_tol);
-            if let Some(&(u0, th0, c0, z0)) = pts.first() {
-                let p0 = off_center_wcs(rot, u0, c0, z0);
-                if lane == 0 || cut_direction != RotaryCutDirection::ZigZag {
-                    builder.rotary_rapid_to(DVec3::new(p0.x, p0.y, safe_z_wcs), th0);
-                    builder.rotary_linear_to(
-                        p0,
-                        th0,
-                        plunge_feed,
-                        c0.hypot(z0).max(1.0),
-                        MotionRole::Plunge,
-                    );
-                } else {
-                    for &(lu, lth, lc, lz) in lane_links[lane].iter().skip(1) {
-                        let z_clamped = clamp_to_shell(lc, lz, r_ceil);
+        if is_finish {
+            for (lane, base_lane) in refined_lanes.iter().enumerate() {
+                ctx.check_cancel()?;
+                let level_pts: Vec<(f64, f64, f64, f64)> = base_lane
+                    .iter()
+                    .map(|&(u, th, c, z)| (u, th, c, clamp_to_shell(c, z, r_ceil)))
+                    .collect();
+                let pts = decimate_4axis_strip(&level_pts, smooth_tol);
+                if let Some(&(u0, th0, c0, z0)) = pts.first() {
+                    let p0 = off_center_wcs(rot, u0, c0, z0);
+                    if lane == 0 || cut_direction != RotaryCutDirection::ZigZag {
+                        builder.rotary_rapid_to(DVec3::new(p0.x, p0.y, safe_z_wcs), th0);
                         builder.rotary_linear_to(
-                            off_center_wcs(rot, lu, lc, z_clamped),
-                            lth,
+                            p0,
+                            th0,
+                            plunge_feed,
+                            c0.hypot(z0).max(1.0),
+                            MotionRole::Plunge,
+                        );
+                    } else {
+                        for &(lu, lth, lc, lz) in lane_links[lane].iter().skip(1) {
+                            let z_clamped = clamp_to_shell(lc, lz, r_ceil);
+                            builder.rotary_linear_to(
+                                off_center_wcs(rot, lu, lc, z_clamped),
+                                lth,
+                                cut_feed,
+                                lc.hypot(z_clamped).max(1.0),
+                                MotionRole::LinkTransition,
+                            );
+                        }
+                    }
+
+                    for &(u, theta, c, z) in pts.iter().skip(1) {
+                        builder.rotary_linear_to(
+                            off_center_wcs(rot, u, c, z),
+                            theta,
                             cut_feed,
-                            lc.hypot(z_clamped).max(1.0),
-                            MotionRole::LinkTransition,
+                            c.hypot(z).max(1.0),
+                            MotionRole::FinishCut,
                         );
                     }
+
+                    if cut_direction != RotaryCutDirection::ZigZag
+                        && let Some(&(ul, thl, cl, zl)) = pts.last()
+                    {
+                        let pl = off_center_wcs(rot, ul, cl, zl);
+                        builder.rotary_rapid_to(DVec3::new(pl.x, pl.y, safe_z_wcs), thl);
+                    }
+                    builder.pass_count += 1;
+                }
+            }
+        } else {
+            let has_off_center = !matches!(c_field, CrossOffsetField::Fixed(c) if c.abs() <= 1e-3);
+            let r_stock_bound = if stepover_mm < tool_d * 0.95 && !has_off_center {
+                r_prev_ceil
+            } else {
+                r_outer
+            };
+            let mut prev_lane_continuous = false;
+
+            for (lane, base_lane) in refined_lanes.iter().enumerate() {
+                ctx.check_cancel()?;
+                let lane_coords: Vec<(f64, f64)> =
+                    base_lane.iter().map(|&(u, th, _, _)| (u, th)).collect();
+                let active: Vec<bool> = base_lane
+                    .iter()
+                    .map(|&(u, th, c, z)| {
+                        let z_prev = clamp_to_shell(c, z, r_prev_ceil);
+                        let z_cut = clamp_to_shell(c, z, r_ceil);
+                        if z_cut >= z_prev - 0.02 {
+                            return false;
+                        }
+                        z_cut
+                            < eval_rotary_stock_z_rel_under_cutter(
+                                &ctx.setup.stock,
+                                rot,
+                                u,
+                                c,
+                                tool_r,
+                                th,
+                            ) + 0.05
+                    })
+                    .collect();
+                let runs = extract_padded_merged_rotary_runs(
+                    &lane_coords,
+                    &active,
+                    tool_r.max(0.5),
+                    15.0,
+                    tool_d,
+                    15.0,
+                );
+                if runs.is_empty() {
+                    prev_lane_continuous = false;
+                    continue;
                 }
 
-                for &(u, theta, c, z) in pts.iter().skip(1) {
-                    builder.rotary_linear_to(
-                        off_center_wcs(rot, u, c, z),
-                        theta,
-                        cut_feed,
-                        c.hypot(z).max(1.0),
-                        role,
-                    );
-                }
+                let is_full_lane =
+                    runs.len() == 1 && runs[0].0 == 0 && runs[0].1 + 1 == base_lane.len();
+                let mut prev_run_end: Option<usize> = None;
 
-                if cut_direction != RotaryCutDirection::ZigZag
-                    && let Some(&(ul, thl, cl, zl)) = pts.last()
-                {
-                    let pl = off_center_wcs(rot, ul, cl, zl);
-                    builder.rotary_rapid_to(DVec3::new(pl.x, pl.y, safe_z_wcs), thl);
+                for (ri, &(s, e)) in runs.iter().enumerate() {
+                    let level_pts: Vec<(f64, f64, f64, f64)> = base_lane[s..=e]
+                        .iter()
+                        .map(|&(u, th, c, z)| (u, th, c, clamp_to_shell(c, z, r_ceil)))
+                        .collect();
+                    let pts = decimate_4axis_strip(&level_pts, rough_tol);
+                    let Some(&(u0, th0, c0, z0)) = pts.first() else {
+                        continue;
+                    };
+                    let can_zigzag = ri == 0
+                        && is_full_lane
+                        && prev_lane_continuous
+                        && lane > 0
+                        && cut_direction == RotaryCutDirection::ZigZag;
+                    if can_zigzag {
+                        for &(lu, lth, lc, lz) in lane_links[lane].iter().skip(1) {
+                            let z_clamped = clamp_to_shell(lc, lz, r_ceil);
+                            builder.rotary_linear_to(
+                                off_center_wcs(rot, lu, lc, z_clamped),
+                                lth,
+                                cut_feed,
+                                lc.hypot(z_clamped).max(1.0),
+                                MotionRole::LinkTransition,
+                            );
+                        }
+                    } else {
+                        let z_link = if let Some(pe) = prev_run_end {
+                            let max_r_gap = base_lane[pe..=s]
+                                .iter()
+                                .fold(0.0_f64, |acc, &(_, _, c, z)| acc.max(z.hypot(c)));
+                            rot.center_wcs.z + (max_r_gap.max(r_stock_bound) + 2.0).min(safe_z_rel)
+                        } else {
+                            safe_z_wcs
+                        };
+                        emit_safe_link_and_plunge_4ax(
+                            builder,
+                            &ctx.setup.stock,
+                            rot,
+                            u0,
+                            th0,
+                            c0,
+                            z0,
+                            z_link,
+                            r_stock_bound,
+                            tool_r,
+                            stepover_mm,
+                            tool_d,
+                            plunge_feed,
+                        );
+                    }
+                    for &(u, theta, c, z) in pts.iter().skip(1) {
+                        builder.rotary_linear_to(
+                            off_center_wcs(rot, u, c, z),
+                            theta,
+                            cut_feed,
+                            c.hypot(z).max(1.0),
+                            MotionRole::Cut,
+                        );
+                    }
+                    prev_run_end = Some(e);
+                    builder.pass_count += 1;
                 }
-                builder.pass_count += 1;
+                prev_lane_continuous = is_full_lane;
             }
         }
 
@@ -1437,10 +2026,20 @@ fn decimate_4axis_strip(pts: &[(f64, f64, f64, f64)], tol_mm: f64) -> Vec<(f64, 
     out.push(pts[0]);
     let mut anchor_idx = 0usize;
 
+    let is_roughing = tol_mm >= 0.04;
+    let convex_tol = if is_roughing { 0.002 } else { 0.0015 };
+    let cross_tol = if is_roughing {
+        tol_mm.min(0.05)
+    } else {
+        tol_mm.min(0.005)
+    };
     for i in 1..(pts.len() - 1) {
         let a = pts[anchor_idx];
         let b = pts[i + 1];
-        let max_ang = if (b.3 - a.3).abs() > 1e-3 || (b.2 - a.2).abs() > 1e-3 || a.2.abs() > 0.5 {
+        let curved = (b.3 - a.3).abs() > 1e-3 || (b.2 - a.2).abs() > 1e-3 || a.2.abs() > 0.5;
+        let max_ang = if is_roughing {
+            if curved { 3.0 } else { 10.0 }
+        } else if curved {
             1.5
         } else {
             4.0
@@ -1462,9 +2061,9 @@ fn decimate_4axis_strip(pts: &[(f64, f64, f64, f64)], tol_mm: f64) -> Vec<(f64, 
             };
             let c_interp = a.2 + t * (b.2 - a.2);
             let z_interp = a.3 + t * (b.3 - a.3);
-            if (pz - z_interp) > 0.0015
+            if (pz - z_interp) > convex_tol
                 || (z_interp - pz) > tol_mm
-                || (pc - c_interp).abs() > tol_mm.min(0.005)
+                || (pc - c_interp).abs() > cross_tol
             {
                 exceeds = true;
                 break;

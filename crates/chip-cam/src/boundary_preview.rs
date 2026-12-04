@@ -497,6 +497,8 @@ pub fn resolve_rotary_window_for_preview(
     let stock_aabb = rs.stock.aabb_wcs();
     let top_z_wcs = resolved_heights.map_or(stock_aabb.max.z, |rh| rh.top_z_wcs);
     let bottom_z_wcs = resolved_heights.map_or(rot.center_wcs.z, |rh| rh.bottom_z_wcs);
+    let mut top_height_spec = op.heights.top.clone();
+    top_height_spec.reevaluate(eval_ctx);
 
     let fallback_mesh;
     let mesh_ref: &SurfaceMesh3D = if let Some(m) = surface_mesh {
@@ -516,6 +518,8 @@ pub fn resolve_rotary_window_for_preview(
             extracted_selection: extracted,
             boundary: &boundary,
             tool_diameter_mm: tool_d,
+            top_height_ref: top_height_spec.reference,
+            top_offset_mm: top_height_spec.offset.value_mm,
             top_z_wcs,
             bottom_z_wcs,
             op_name: &op.name,

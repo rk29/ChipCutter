@@ -2,6 +2,7 @@ use chip_cad::{CadDocument, CurveKind, EdgeId, FaceId, LoopId};
 use chip_math::{Aabb3, DVec3, RigidFrame3};
 
 use crate::{
+    heights::HeightReference,
     params::{RotaryAxialBoundaryConfig, RotaryAxialBoundaryMode, ToolContainmentMode},
     selection::{ExtractedFeature25D, ExtractedSelectionSummary, GeometrySelectionItem},
     surface3d::SurfaceMesh3D,
@@ -46,6 +47,8 @@ pub struct RotaryWindowInput<'a> {
     pub extracted_selection: Option<&'a ExtractedSelectionSummary>,
     pub boundary: &'a RotaryAxialBoundaryConfig,
     pub tool_diameter_mm: f64,
+    pub top_height_ref: HeightReference,
+    pub top_offset_mm: f64,
     pub top_z_wcs: f64,
     pub bottom_z_wcs: f64,
     pub op_name: &'a str,
@@ -478,9 +481,13 @@ pub fn resolve_rotary_window(
     }
 
     let r_floor = (input.bottom_z_wcs - rot.center_wcs.z).max(0.0);
-    let stock_top_z = rot.center_wcs.z + rot.stock_outer_radius_mm;
-    let r_ceiling = if input.top_z_wcs < stock_top_z - 1e-6 {
-        (input.top_z_wcs - rot.center_wcs.z).clamp(r_floor, rot.stock_outer_radius_mm.max(r_floor))
+    let r_top_requested = if input.top_height_ref == HeightReference::StockTop {
+        rot.stock_outer_radius_mm + input.top_offset_mm
+    } else {
+        input.top_z_wcs - rot.center_wcs.z
+    };
+    let r_ceiling = if r_top_requested < rot.stock_outer_radius_mm - 1e-6 {
+        r_top_requested.clamp(r_floor, rot.stock_outer_radius_mm.max(r_floor))
     } else {
         rot.stock_outer_radius_mm.max(r_floor)
     };
