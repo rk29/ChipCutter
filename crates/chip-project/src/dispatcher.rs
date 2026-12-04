@@ -11,8 +11,8 @@ use std::{
 use chip_cad::CadDocument;
 use chip_cam::{
     CamError, FixtureKind, GeneratedToolpath, Operation, OperationGenRequest, OperationRotaryMode,
-    OperationStatus, Setup, SharedAvoidRegion, UpstreamSweptInput,
-    generate_operation_toolpath_with_fixtures, normalize_indexed_angle_deg, resolve_setup_fixtures,
+    OperationStatus, Setup, SharedAvoidRegion, UpstreamSweptInput, normalize_indexed_angle_deg,
+    resolve_setup_fixtures,
 };
 use chip_machines::resolve_machine_definition;
 use chip_math::DisplayUnit;
@@ -84,6 +84,7 @@ struct QueuedOpTask {
     shared_avoid_regions: Arc<Vec<SharedAvoidRegion>>,
     fixture_docs: Arc<BTreeMap<String, Arc<CadDocument>>>,
     machine_z_travel_mm: Option<f64>,
+    max_rotary_rate_deg_min: f64,
     op: Operation,
     tool: Option<Tool>,
     clearing_tool: Option<Tool>,
@@ -654,12 +655,15 @@ impl JobDispatcher {
                                 .ok()
                                 .map(|m| m.travel_mm.z_mm)
                         });
+                        let max_rotary_rate_deg_min =
+                            resolve_setup_kinematics(project, s_idx, None).max_rotary_rate_deg_min;
                         tasks.push(QueuedOpTask {
                             setup: project.setups[s_idx].clone(),
                             sketches: Arc::clone(&shared_sketches),
                             shared_avoid_regions: Arc::clone(&shared_avoid_regions),
                             fixture_docs: Arc::clone(&self.active_fixture_docs),
                             machine_z_travel_mm: machine_z,
+                            max_rotary_rate_deg_min,
                             op: project.setups[s_idx].operations[o_idx].clone(),
                             tool,
                             clearing_tool,
@@ -1059,12 +1063,16 @@ impl JobDispatcher {
                                     .ok()
                                     .map(|m| m.travel_mm.z_mm)
                             });
+                            let max_rotary_rate_deg_min =
+                                resolve_setup_kinematics(project, s_idx, None)
+                                    .max_rotary_rate_deg_min;
                             next_tasks.push(QueuedOpTask {
                                 setup: project.setups[s_idx].clone(),
                                 sketches: Arc::clone(&shared_sketches),
                                 shared_avoid_regions: Arc::clone(&shared_avoid_regions),
                                 fixture_docs: Arc::clone(&self.active_fixture_docs),
                                 machine_z_travel_mm: machine_z,
+                                max_rotary_rate_deg_min,
                                 op: project.setups[s_idx].operations[o_idx].clone(),
                                 tool,
                                 clearing_tool,
@@ -1181,25 +1189,26 @@ fn execute_single_task(
     } else {
         Vec::new()
     };
-    generate_operation_toolpath_with_fixtures(
-        &OperationGenRequest {
-            doc: cad,
-            sketches: &task.sketches,
-            setup: &resolved_setup,
-            op: &task.op,
-            tool,
-            clearing_tool: task.clearing_tool.as_ref(),
-            display_unit: task.display_unit,
-            is_first_tool_in_setup: task.is_first_tool_in_setup,
-            upstream_rest: &task.upstream_rest,
-            carryover_stock: task.carryover_stock.clone(),
-            fixtures: &resolved_fixtures,
-            shared_avoid_regions: &task.shared_avoid_regions,
-            cancel: &task.cancel_token,
-        },
+    OperationGenRequest {
+        doc: cad,
+        sketches: &task.sketches,
+        setup: &resolved_setup,
+        op: &task.op,
+        tool,
+        clearing_tool: task.clearing_tool.as_ref(),
+        display_unit: task.display_unit,
+        is_first_tool_in_setup: task.is_first_tool_in_setup,
+        upstream_rest: &task.upstream_rest,
+        carryover_stock: task.carryover_stock.clone(),
+        fixtures: &resolved_fixtures,
+        shared_avoid_regions: &task.shared_avoid_regions,
+        cancel: &task.cancel_token,
+    }
+    .generate_with_fixtures_and_rotary_rate(
         &resolved_fixtures,
         task.setup.auto_avoid_fixtures_on_rapids,
         task.machine_z_travel_mm,
+        task.max_rotary_rate_deg_min,
     )
 }
 
@@ -1440,6 +1449,9 @@ pub fn generate_project_blocking_in_dir(
                         let clearing_tool = op
                             .clearing_tool_id()
                             .and_then(|tid| project.tool(tid).cloned());
+                        let max_rotary_rate_deg_min =
+                            resolve_setup_kinematics(project, s_idx, project_dir)
+                                .max_rotary_rate_deg_min;
                         wave_tasks.push((
                             (s_idx, o_idx),
                             scope,
@@ -1449,6 +1461,7 @@ pub fn generate_project_blocking_in_dir(
                                 shared_avoid_regions: Arc::clone(&shared_avoid_regions),
                                 fixture_docs: Arc::clone(&shared_fixture_docs),
                                 machine_z_travel_mm,
+                                max_rotary_rate_deg_min,
                                 op: op.clone(),
                                 tool,
                                 clearing_tool,

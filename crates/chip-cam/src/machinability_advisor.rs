@@ -17,7 +17,7 @@ use chip_tools::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    heights::ResolvedHeights,
+    heights::{HeightReference, ResolvedHeights},
     machinability_physics::{
         CutPhysicsInput, CutPhysicsMetrics, ToolSubstrate, available_spindle_power_watts,
         cantilever_deflection_and_stress, compute_engagement_physics,
@@ -25,8 +25,9 @@ use crate::{
     operation::{Operation, OperationKind, ToolOperationClass, cutter_supports_operation},
     params::{
         ChamferSourceMode, DrillBoreParams, EntryStrategy, HoleMachiningMode, PocketBoundaryMode,
-        PocketStrategyKind, StrategyParams,
+        PocketStrategyKind, RotaryAxialBoundaryConfig, RotaryAxialBoundaryMode, StrategyParams,
     },
+    rotary::project_selections_onto_rotary_axis,
     selection::{ExtractedFeature25D, extract_selection_features_with_sketches},
     setup::{ResolvedSetup, Setup},
     strategies::compute_z_levels,
@@ -172,6 +173,10 @@ pub struct SetupMachinabilityReport {
     pub operations: Vec<OperationMachinabilityReport>,
 }
 
+/// Residual scallop/cusp radial allowance (`mm`) added on top of a preceding rotary roughing
+/// operation's stock-to-leave when estimating a subsequent single-depth rotary finishing pass.
+const ROTARY_RESIDUAL_CUSP_ALLOWANCE_MM: f64 = 0.15;
+
 /// Context passed into [`analyze_operation_machinability`].
 #[derive(Debug, Clone, Copy)]
 pub struct OperationMachinabilityContext<'a> {
@@ -183,6 +188,201 @@ pub struct OperationMachinabilityContext<'a> {
     pub material: &'a WorkpieceMaterialProfile,
     pub machine: &'a MachineDefinition,
     pub display_unit: DisplayUnit,
+    /// Optional remaining radial stock allowance (`mm`) left over this operation's rotary window
+    /// by preceding unsuppressed rotary roughing operations in the same setup.
+    pub preceding_rotary_allowance_mm: Option<f64>,
+}
+
+impl OperationMachinabilityContext<'_> {
+    /// Computes the remaining radial stock allowance (`mm`) left over `op`'s rotary axial/angular
+    /// window by preceding unsuppressed rotary-native operations (`Rotary2Linear` /
+    /// `Rotary4AxisSim`) in `preceding_ops`.
+    pub fn infer_preceding_rotary_allowance<'t>(
+        preceding_ops: &[Operation],
+        op: &Operation,
+        resolved_setup: Option<&ResolvedSetup>,
+        cad_doc: Option<&CadDocument>,
+        sketches: &[SketchLayer],
+        display_unit: DisplayUnit,
+        mut tool_lookup: impl FnMut(&chip_tools::ToolId) -> Option<&'t Tool>,
+    ) -> Option<f64> {
+        if !op.kind.is_rotary_native() {
+            return None;
+        }
+        let rs = resolved_setup?;
+        let cur_tool = op.tool_id.as_ref().and_then(&mut tool_lookup);
+        let cur_cov =
+            resolve_rotary_op_coverage(op, cur_tool, rs, cad_doc, sketches, display_unit)?;
+        let mut best_remaining: Option<f64> = None;
+        for prev in preceding_ops {
+            if prev.suppressed || !prev.kind.is_rotary_native() {
+                continue;
+            }
+            let Some(prev_tool) = prev.tool_id.as_ref().and_then(&mut tool_lookup) else {
+                continue;
+            };
+            let Some(prev_cov) = resolve_rotary_op_coverage(
+                prev,
+                Some(prev_tool),
+                rs,
+                cad_doc,
+                sketches,
+                display_unit,
+            ) else {
+                continue;
+            };
+            if prev_cov.covers_window(&cur_cov) {
+                let remaining =
+                    (prev_cov.r_floor - cur_cov.r_floor).max(0.0) + prev_cov.stock_to_leave_mm;
+                best_remaining = Some(best_remaining.map_or(remaining, |b| b.min(remaining)));
+            }
+        }
+        best_remaining
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct RotaryOpCoverage {
+    u_start: f64,
+    u_end: f64,
+    start_angle_deg: f64,
+    end_angle_deg: f64,
+    r_floor: f64,
+    stock_to_leave_mm: f64,
+}
+
+impl RotaryOpCoverage {
+    fn covers_window(&self, target: &Self) -> bool {
+        self.u_start <= target.u_start + 0.5
+            && self.u_end >= target.u_end - 0.5
+            && self.start_angle_deg <= target.start_angle_deg + 1.0
+            && self.end_angle_deg >= target.end_angle_deg - 1.0
+    }
+}
+
+fn rotary_axial_boundary(strategy: &StrategyParams) -> Option<&RotaryAxialBoundaryConfig> {
+    match strategy {
+        StrategyParams::Rotary2Linear(p) => Some(&p.axial_boundary),
+        StrategyParams::Rotary4AxisSim(p) => Some(&p.axial_boundary),
+        _ => None,
+    }
+}
+
+fn resolve_rotary_op_coverage(
+    op: &Operation,
+    tool: Option<&Tool>,
+    rs: &ResolvedSetup,
+    cad_doc: Option<&CadDocument>,
+    sketches: &[SketchLayer],
+    display_unit: DisplayUnit,
+) -> Option<RotaryOpCoverage> {
+    if !op.kind.is_rotary_native() {
+        return None;
+    }
+    let rot = rs.rotary?;
+
+    let mut op_eval = op.clone();
+    let mut eval_ctx = rs.eval_context(display_unit);
+    if let Some(t) = tool {
+        t.populate_eval_context(&mut eval_ctx);
+    }
+    op_eval.reevaluate_all(&eval_ctx);
+
+    let strategy = op_eval.resolved_strategy();
+    let boundary = rotary_axial_boundary(&strategy)?;
+
+    let (_, _, u_vec) = rot.axis.basis();
+    let model_nominal = if rs.model_aabb_wcs.is_valid() {
+        let mut m_min = f64::INFINITY;
+        let mut m_max = f64::NEG_INFINITY;
+        for x in [rs.model_aabb_wcs.min.x, rs.model_aabb_wcs.max.x] {
+            for y in [rs.model_aabb_wcs.min.y, rs.model_aabb_wcs.max.y] {
+                for z in [rs.model_aabb_wcs.min.z, rs.model_aabb_wcs.max.z] {
+                    let u = chip_math::DVec3::new(x, y, z).dot(u_vec);
+                    m_min = m_min.min(u);
+                    m_max = m_max.max(u);
+                }
+            }
+        }
+        let lo = m_min.max(rot.stock_u_min);
+        let hi = m_max.min(rot.stock_u_max);
+        if hi > lo + 1e-6 {
+            (lo, hi)
+        } else {
+            (rot.stock_u_min, rot.stock_u_max)
+        }
+    } else {
+        (rot.stock_u_min, rot.stock_u_max)
+    };
+
+    let empty_cad = CadDocument::empty();
+    let doc = cad_doc.unwrap_or(&empty_cad);
+    let extracted = if !op_eval.selections.is_empty() {
+        extract_selection_features_with_sketches(doc, sketches, rs, &op_eval.selections).ok()
+    } else {
+        None
+    };
+
+    let (nominal_u_min, nominal_u_max) = match boundary.axial_boundary_mode {
+        RotaryAxialBoundaryMode::StockBounds => (rot.stock_u_min, rot.stock_u_max),
+        RotaryAxialBoundaryMode::ModelBounds => model_nominal,
+        RotaryAxialBoundaryMode::SelectedGeometry => project_selections_onto_rotary_axis(
+            cad_doc,
+            &rs.frame,
+            &op_eval.selections,
+            extracted.as_ref(),
+            &rot,
+        )
+        .unwrap_or(model_nominal),
+        RotaryAxialBoundaryMode::ExplicitRange => {
+            let s = boundary.explicit_u_start.value_mm;
+            let e = boundary.explicit_u_end.value_mm;
+            if !s.is_finite() || !e.is_finite() {
+                return None;
+            }
+            (s.min(e), s.max(e))
+        }
+    };
+
+    let u_start = nominal_u_min + boundary.axial_margin_start.value_mm;
+    let u_end = nominal_u_max - boundary.axial_margin_end.value_mm;
+    if !u_start.is_finite() || !u_end.is_finite() || u_end <= u_start + 1e-3 {
+        return None;
+    }
+
+    let stock_aabb = rs.stock.aabb_wcs();
+    let sel_top = extracted
+        .as_ref()
+        .map_or(stock_aabb.max.z, |e| e.inferred_top_z_wcs);
+    let sel_bot = extracted
+        .as_ref()
+        .map_or(rs.model_aabb_wcs.min.z, |e| e.inferred_bottom_z_wcs);
+    let resolved_heights = ResolvedHeights::resolve(
+        &op_eval.heights,
+        &rs.model_aabb_wcs,
+        &stock_aabb,
+        rs.clearance_z_wcs,
+        rs.retract_z_wcs,
+        sel_top,
+        sel_bot,
+    )
+    .ok();
+    let r_floor = resolved_heights.map_or(0.0, |h| (h.bottom_z_wcs - rot.center_wcs.z).max(0.0));
+    let stock_to_leave_mm = op_eval
+        .passes
+        .stock_to_leave_radial
+        .value_mm
+        .max(op_eval.passes.stock_to_leave_axial.value_mm)
+        .max(0.0);
+
+    Some(RotaryOpCoverage {
+        u_start,
+        u_end,
+        start_angle_deg: boundary.start_angle_deg,
+        end_angle_deg: boundary.end_angle_deg,
+        r_floor,
+        stock_to_leave_mm,
+    })
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -247,7 +447,21 @@ fn resolve_cut_depth_and_holes(
     )
     .ok();
 
-    let total_depth = resolved_heights.map(|h| (h.top_z_wcs - h.bottom_z_wcs).max(0.0));
+    let total_depth = resolved_heights.map(|h| {
+        if op.kind.is_rotary_native()
+            && let Some(rot) = rs.rotary
+        {
+            let r_floor = (h.bottom_z_wcs - rot.center_wcs.z).max(0.0);
+            let r_top = if op.heights.top.reference == HeightReference::StockTop {
+                (rot.stock_outer_radius_mm + op.heights.top.offset.value_mm).max(r_floor)
+            } else {
+                (h.top_z_wcs - rot.center_wcs.z).max(r_floor)
+            };
+            (r_top - r_floor).max(0.0)
+        } else {
+            (h.top_z_wcs - h.bottom_z_wcs).max(0.0)
+        }
+    });
 
     let holes = extracted.as_ref().and_then(|e| {
         let z_top_shift = resolved_heights.map_or(0.0, |h| h.top_z_wcs - e.inferred_top_z_wcs);
@@ -313,6 +527,32 @@ fn effective_pass_stepdown(op: &Operation, total_depth_opt: Option<f64>, fallbac
         }
     }
     total_depth.min(max_sd_valid)
+}
+
+fn effective_rotary_pass_stepdown(
+    op: &Operation,
+    total_depth_opt: Option<f64>,
+    fallback_ap: f64,
+    preceding_rotary_allowance_mm: Option<f64>,
+) -> f64 {
+    if !op.passes.multiple_depths
+        && let Some(prev_allow) = preceding_rotary_allowance_mm
+        && prev_allow.is_finite()
+        && prev_allow >= 0.0
+    {
+        let cur_leave = op
+            .passes
+            .stock_to_leave_radial
+            .value_mm
+            .max(op.passes.stock_to_leave_axial.value_mm)
+            .max(0.0);
+        let est_ap = ((prev_allow - cur_leave).max(0.0) + ROTARY_RESIDUAL_CUSP_ALLOWANCE_MM)
+            .max(ROTARY_RESIDUAL_CUSP_ALLOWANCE_MM);
+        return total_depth_opt
+            .filter(|&d| d.is_finite() && d > 1e-4)
+            .map_or(est_ap, |td| est_ap.min(td));
+    }
+    effective_pass_stepdown(op, total_depth_opt, fallback_ap)
 }
 
 fn is_helical_bore_op(tool: &Tool, params: &DrillBoreParams, hole_d: Option<f64>) -> bool {
@@ -618,11 +858,21 @@ pub fn analyze_operation_machinability(
             p.radial_stepover.value_mm.clamp(0.02, tool_d),
         ),
         StrategyParams::Rotary2Linear(p) => (
-            effective_pass_stepdown(&op_eval, total_depth_opt, cutting.stepdown_mm),
+            effective_rotary_pass_stepdown(
+                &op_eval,
+                total_depth_opt,
+                cutting.stepdown_mm,
+                ctx.preceding_rotary_allowance_mm,
+            ),
             p.stepover.value_mm.clamp(0.02, tool_d),
         ),
         StrategyParams::Rotary4AxisSim(p) => (
-            effective_pass_stepdown(&op_eval, total_depth_opt, cutting.stepdown_mm),
+            effective_rotary_pass_stepdown(
+                &op_eval,
+                total_depth_opt,
+                cutting.stepdown_mm,
+                ctx.preceding_rotary_allowance_mm,
+            ),
             p.stepover.value_mm.clamp(0.02, tool_d),
         ),
     };
@@ -851,7 +1101,44 @@ pub fn analyze_operation_machinability(
             } else {
                 1.0
             };
-            let safe_ap = round_clean_mm((ap * sf_ratio.min(defl_ratio)).clamp(0.10, ap));
+            let mut safe_ap = (ap * sf_ratio.min(defl_ratio)).clamp(0.10, ap);
+            // Refine against stepped cantilever physics so large single-depth reductions
+            // (whose effective lever arm lengthens as `ap` shrinks) clear the hazard in 1 click.
+            for _ in 0..4 {
+                let check = compute_engagement_physics(&CutPhysicsInput {
+                    tool,
+                    material: ctx.material,
+                    spindle: Some(&ctx.machine.spindle),
+                    substrate: ToolSubstrate::Carbide,
+                    spindle_rpm: cutting.spindle_rpm,
+                    feed_mm_min: effective_feed,
+                    axial_depth_mm: safe_ap,
+                    radial_engagement_mm: ae,
+                    bore_diameter_mm: None,
+                    is_helical_bore: false,
+                });
+                let d_chk = check.deflection;
+                let still_warn = d_chk.tip_deflection_mm > 0.024
+                    || d_chk.deflection_pct_diameter > 0.78
+                    || d_chk.bending_safety_factor < 2.55;
+                if !still_warn || safe_ap <= 0.10 {
+                    break;
+                }
+                let next_sf = if d_chk.bending_safety_factor.is_finite()
+                    && d_chk.bending_safety_factor > 0.0
+                {
+                    (d_chk.bending_safety_factor / 2.8).min(0.95)
+                } else {
+                    0.70
+                };
+                let next_defl = if d_chk.tip_deflection_mm > 1e-6 {
+                    (0.020_f64.min(0.007 * tool_d) / d_chk.tip_deflection_mm).min(0.95)
+                } else {
+                    0.70
+                };
+                safe_ap = (safe_ap * next_sf.min(next_defl)).clamp(0.10, safe_ap);
+            }
+            let safe_ap = round_clean_mm(safe_ap).max(0.10);
             Some(MachinabilityFix::SetMaxStepdown {
                 stepdown_mm: safe_ap,
             })
@@ -1116,28 +1403,44 @@ pub fn analyze_setup_machinability(
         .resolve_with_sketches(doc, sketches, display_unit)
         .ok();
 
-    let ctx = OperationMachinabilityContext {
-        setup_id: &setup.id,
-        setup_name: &setup.name,
-        resolved_setup: resolved_setup.as_ref(),
-        cad_doc,
-        sketches,
-        material,
-        machine,
-        display_unit,
-    };
-
     let mut operations = Vec::with_capacity(setup.operations.len());
     let mut severity = MachinabilitySeverity::Ok;
     let mut critical_count = 0usize;
     let mut warning_count = 0usize;
     let mut info_count = 0usize;
+    let mut preceding_rotary: Vec<RotaryOpCoverage> = Vec::new();
 
     for op in &setup.operations {
         let tool = op
             .tool_id
             .as_ref()
             .and_then(|tid| tools.iter().find(|t| &t.id == tid));
+        let cur_rotary_cov = if !op.suppressed
+            && op.kind.is_rotary_native()
+            && let Some(rs) = resolved_setup.as_ref()
+        {
+            resolve_rotary_op_coverage(op, tool, rs, cad_doc, sketches, display_unit)
+        } else {
+            None
+        };
+        let preceding_rotary_allowance_mm = cur_rotary_cov.and_then(|cur_cov| {
+            preceding_rotary
+                .iter()
+                .filter(|prev| prev.covers_window(&cur_cov))
+                .map(|prev| (prev.r_floor - cur_cov.r_floor).max(0.0) + prev.stock_to_leave_mm)
+                .reduce(f64::min)
+        });
+        let ctx = OperationMachinabilityContext {
+            setup_id: &setup.id,
+            setup_name: &setup.name,
+            resolved_setup: resolved_setup.as_ref(),
+            cad_doc,
+            sketches,
+            material,
+            machine,
+            display_unit,
+            preceding_rotary_allowance_mm,
+        };
         let rep = analyze_operation_machinability(op, tool, &ctx);
         severity = severity.max(rep.severity);
         for f in &rep.findings {
@@ -1149,6 +1452,11 @@ pub fn analyze_setup_machinability(
             }
         }
         operations.push(rep);
+        if tool.is_some()
+            && let Some(cov) = cur_rotary_cov
+        {
+            preceding_rotary.push(cov);
+        }
     }
 
     SetupMachinabilityReport {
@@ -1563,6 +1871,314 @@ mod tests {
                 .iter()
                 .any(|f| f.kind == MachinabilityCheckKind::ThinChipRubbingWeld
                     && f.severity == MachinabilitySeverity::Warning)
+        );
+    }
+
+    fn test_rotary_box_setup(w: f64, d: f64, h: f64) -> Setup {
+        let mut setup = Setup::new("setup_rot", "Rotary Op", WorkOffsetSlot::G54);
+        setup.wcs.origin = crate::WcsOriginMode::StockBoxPoint {
+            anchor: crate::BoxAnchor27::VOLUMETRIC_CENTER,
+        };
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(w),
+            depth_y: ParamLength::from_mm(d),
+            height_z: ParamLength::from_mm(h),
+            xy_align: crate::FixedBoxXyAlign::CenterXy,
+            z_align: crate::FixedBoxZAlign::CenterZ,
+        };
+        setup.rotary.mode = crate::RotaryDriveMode::Simultaneous4Axis;
+        setup.rotary.axis = crate::RotaryAxisKind::XAxis;
+        setup
+    }
+
+    #[test]
+    fn rotary_total_depth_is_radial_never_full_diameter() {
+        let machine = builtin_carvera_air_machine();
+        let al6061 = resolve_workpiece_material(Some(&ProjectMaterialSelection::builtin(
+            ALUMINUM_6061_T6_ID,
+        )));
+        let tool = machine.tools.iter().find(|t| t.tool_number == 2).unwrap();
+
+        // 60 x 40 x 40 mm box blank centered on X axis -> R_outer = hypot(20, 20) = 28.28427 mm
+        let r_corner = 20.0_f64.hypot(20.0);
+
+        // 1. Default StockTop -> ModelBottom (z = -20 mm -> r_floor = 0 mm): radial depth = R_corner
+        let mut op_full =
+            Operation::new("op_rot_full", "Rotary Rough", OperationKind::Rotary2Linear);
+        op_full.tool_id = Some(tool.id.clone());
+        op_full.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+        op_full.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+        op_full.passes.multiple_depths = true;
+        op_full.passes.max_stepdown = ParamLength::from_mm(0.65);
+
+        // 2. StockTop -> explicit radial floor R = 8 mm: radial depth = R_corner - 8 mm
+        let mut op_collar = op_full.clone();
+        op_collar.id = "op_rot_collar".to_string();
+        op_collar.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, 8.0);
+
+        // 3. Explicit radial top R = 18 mm -> floor R = 8 mm: radial depth = 10 mm
+        let mut op_band = op_full.clone();
+        op_band.id = "op_rot_band".to_string();
+        op_band.heights.top = HeightSpec::new(HeightReference::WcsOrigin, 18.0);
+        op_band.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, 8.0);
+
+        let mut setup = test_rotary_box_setup(60.0, 40.0, 40.0);
+        setup.operations = vec![op_full, op_collar, op_band];
+        let report = analyze_setup_machinability(
+            &setup,
+            &machine.tools,
+            &al6061,
+            &machine,
+            None,
+            &[],
+            DisplayUnit::Millimeter,
+        );
+
+        assert!(
+            (report.operations[0].total_cut_depth_mm - r_corner).abs() < 1e-3,
+            "rotary box StockTop->ModelBottom must resolve radial corner depth {r_corner:.3} mm (not 40 mm diameter), got {:.3} mm",
+            report.operations[0].total_cut_depth_mm
+        );
+        assert!(
+            (report.operations[1].total_cut_depth_mm - (r_corner - 8.0)).abs() < 1e-3,
+            "rotary StockTop->R=8 must resolve {:.3} mm, got {:.3} mm",
+            r_corner - 8.0,
+            report.operations[1].total_cut_depth_mm
+        );
+        assert!(
+            (report.operations[2].total_cut_depth_mm - 10.0).abs() < 1e-3,
+            "rotary R=18->R=8 must resolve 10.0 mm, got {:.3} mm",
+            report.operations[2].total_cut_depth_mm
+        );
+
+        // 4. Cylindrical blank D = 40 mm (R = 20 mm): StockTop -> StockBottom must be 20 mm radius, not 40 mm diameter
+        let mut cyl_setup = Setup::new("setup_cyl", "Cyl Rotary", WorkOffsetSlot::G54);
+        cyl_setup.wcs.origin = crate::WcsOriginMode::StockBoxPoint {
+            anchor: crate::BoxAnchor27::VOLUMETRIC_CENTER,
+        };
+        cyl_setup.stock = StockConfig::FixedCylinder {
+            axis: crate::StockAxis::X,
+            diameter: ParamLength::from_mm(40.0),
+            length: ParamLength::from_mm(60.0),
+            axial_top_offset: ParamLength::from_mm(0.0),
+        };
+        cyl_setup.rotary.mode = crate::RotaryDriveMode::Simultaneous4Axis;
+        cyl_setup.rotary.axis = crate::RotaryAxisKind::XAxis;
+        let mut op_cyl = Operation::new("op_cyl", "Cyl Rough", OperationKind::Rotary4AxisSim);
+        op_cyl.tool_id = Some(tool.id.clone());
+        op_cyl.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+        op_cyl.heights.bottom = HeightSpec::new(HeightReference::StockBottom, 0.0);
+        cyl_setup.operations = vec![op_cyl];
+        let cyl_rep = analyze_setup_machinability(
+            &cyl_setup,
+            &machine.tools,
+            &al6061,
+            &machine,
+            None,
+            &[],
+            DisplayUnit::Millimeter,
+        );
+        assert!(
+            (cyl_rep.operations[0].total_cut_depth_mm - 20.0).abs() < 1e-3,
+            "cylindrical rotary StockTop->StockBottom must resolve 20.0 mm radius (not 40 mm diameter), got {:.3} mm",
+            cyl_rep.operations[0].total_cut_depth_mm
+        );
+    }
+
+    #[test]
+    fn rotary_finishing_after_roughing_clears_false_critical_while_standalone_alerts_and_fixes() {
+        let machine = builtin_carvera_air_machine();
+        let al6061 = resolve_workpiece_material(Some(&ProjectMaterialSelection::builtin(
+            ALUMINUM_6061_T6_ID,
+        )));
+
+        let flat_rough = Tool {
+            id: ToolId("rot_rough_flat".to_string()),
+            tool_number: 1,
+            length_offset_number: 1,
+            diameter_offset_number: 1,
+            name: "Ø3.175mm 2FL Carbide Flat".to_string(),
+            vendor: None,
+            product_id: None,
+            native_unit: DisplayUnit::Millimeter,
+            spindle_direction: SpindleDirection::Cw,
+            default_coolant: CoolantMode::AirBlast,
+            stickout_length_mm: 22.0,
+            geometry: CutterGeometry::FlatEndmill {
+                diameter_mm: 3.175,
+                flute_length_mm: 16.0,
+                overall_length_mm: 50.0,
+                shank_diameter_mm: 3.175,
+                flutes: 2,
+            },
+            presets: Vec::new(),
+        };
+        let ball_finish = Tool {
+            id: ToolId("rot_fin_ball".to_string()),
+            tool_number: 2,
+            length_offset_number: 2,
+            diameter_offset_number: 2,
+            name: "Ø3.175mm 2FL Carbide Ball".to_string(),
+            vendor: None,
+            product_id: None,
+            native_unit: DisplayUnit::Millimeter,
+            spindle_direction: SpindleDirection::Cw,
+            default_coolant: CoolantMode::AirBlast,
+            stickout_length_mm: 30.0,
+            geometry: CutterGeometry::BallEndmill {
+                diameter_mm: 3.175,
+                flute_length_mm: 25.0,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: 3.175,
+                flutes: 2,
+            },
+            presets: Vec::new(),
+        };
+        let tools = vec![flat_rough.clone(), ball_finish.clone()];
+
+        let mut op_rough = Operation::new(
+            "op_rot_rough",
+            "4th-Axis Rough",
+            OperationKind::Rotary2Linear,
+        );
+        op_rough.tool_id = Some(flat_rough.id.clone());
+        op_rough.feed_overrides.spindle_rpm = Some(13_000.0);
+        op_rough.feed_overrides.cutting_feed_mm_min = Some(500.0);
+        op_rough.passes.multiple_depths = true;
+        op_rough.passes.max_stepdown = ParamLength::from_mm(0.65);
+        op_rough.passes.stock_to_leave_radial = ParamLength::from_mm(0.40);
+        op_rough.passes.stock_to_leave_axial = ParamLength::from_mm(0.40);
+        if let StrategyParams::Rotary2Linear(p) = op_rough.strategy_mut() {
+            p.stepover = ParamLength::from_mm(0.60);
+            p.axial_boundary.axial_boundary_mode = RotaryAxialBoundaryMode::StockBounds;
+        }
+
+        let mut op_finish = Operation::new(
+            "op_rot_finish",
+            "Simultaneous 4-Axis Finish",
+            OperationKind::Rotary4AxisSim,
+        );
+        op_finish.tool_id = Some(ball_finish.id.clone());
+        op_finish.feed_overrides.spindle_rpm = Some(13_000.0);
+        op_finish.feed_overrides.cutting_feed_mm_min = Some(800.0);
+        op_finish.passes.multiple_depths = false;
+        op_finish.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+        op_finish.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+        if let StrategyParams::Rotary4AxisSim(p) = op_finish.strategy_mut() {
+            p.stepover = ParamLength::from_mm(0.80);
+            p.axial_boundary.axial_boundary_mode = RotaryAxialBoundaryMode::StockBounds;
+        }
+
+        // 1. Sequence [Rough -> Single-Depth Finish]: Op 2 sees residual 0.40 + 0.15 = 0.55 mm, NOT 28.28 mm!
+        let mut seq_setup = test_rotary_box_setup(60.0, 40.0, 40.0);
+        seq_setup.operations = vec![op_rough.clone(), op_finish.clone()];
+        let seq_rep = analyze_setup_machinability(
+            &seq_setup,
+            &tools,
+            &al6061,
+            &machine,
+            None,
+            &[],
+            DisplayUnit::Millimeter,
+        );
+        let fin_rep = &seq_rep.operations[1];
+        assert!(
+            (fin_rep.axial_depth_mm - 0.55).abs() < 1e-3,
+            "rotary finish following 0.40 mm roughing allowance should use ~0.55 mm effective ap, got {:.3} mm",
+            fin_rep.axial_depth_mm
+        );
+        assert!(
+            !fin_rep
+                .findings
+                .iter()
+                .any(|f| f.kind == MachinabilityCheckKind::ToolDeflectionSnap
+                    && f.severity == MachinabilitySeverity::Critical),
+            "rotary finish after roughing must not emit false Critical tool-snap alert: {:?}",
+            fin_rep.findings
+        );
+
+        // 2. Partial axial roughing window [-30, 0] does NOT cover finish [-30, +30] -> still alerts Critical!
+        let mut op_partial_rough = op_rough.clone();
+        if let StrategyParams::Rotary2Linear(p) = op_partial_rough.strategy_mut() {
+            p.axial_boundary.axial_boundary_mode = RotaryAxialBoundaryMode::ExplicitRange;
+            p.axial_boundary.explicit_u_start = ParamLength::from_mm(-30.0);
+            p.axial_boundary.explicit_u_end = ParamLength::from_mm(0.0);
+        }
+        let mut partial_setup = test_rotary_box_setup(60.0, 40.0, 40.0);
+        partial_setup.operations = vec![op_partial_rough, op_finish.clone()];
+        let partial_rep = analyze_setup_machinability(
+            &partial_setup,
+            &tools,
+            &al6061,
+            &machine,
+            None,
+            &[],
+            DisplayUnit::Millimeter,
+        );
+        assert_eq!(
+            partial_rep.operations[1].severity,
+            MachinabilitySeverity::Critical,
+            "uncovered axial region must still alert Critical on single-depth finish"
+        );
+
+        // 3. Standalone single-depth rotary op (no roughing): MUST alert Critical & 1-click fix enables multiple_depths
+        let mut solo_setup = test_rotary_box_setup(60.0, 40.0, 40.0);
+        solo_setup.operations = vec![op_finish.clone()];
+        let solo_rep = analyze_setup_machinability(
+            &solo_setup,
+            &tools,
+            &al6061,
+            &machine,
+            None,
+            &[],
+            DisplayUnit::Millimeter,
+        );
+        let r_solo = &solo_rep.operations[0];
+        assert!(
+            (r_solo.axial_depth_mm - 20.0_f64.hypot(20.0)).abs() < 1e-3,
+            "standalone single-depth rotary op should evaluate full radial depth, got {:.3} mm",
+            r_solo.axial_depth_mm
+        );
+        assert_eq!(
+            r_solo.severity,
+            MachinabilitySeverity::Critical,
+            "standalone single-depth rotary op on virgin box stock must trigger Critical alert: {:?}",
+            r_solo.findings
+        );
+        let fix = r_solo
+            .findings
+            .iter()
+            .find(|f| f.kind == MachinabilityCheckKind::ToolDeflectionSnap)
+            .and_then(|f| f.suggested_fix.clone())
+            .expect("standalone rotary deflection alert must offer SetMaxStepdown fix");
+        assert!(matches!(fix, MachinabilityFix::SetMaxStepdown { .. }));
+
+        let mut op_fixed = op_finish;
+        assert!(!op_fixed.passes.multiple_depths);
+        assert!(apply_machinability_fix(&mut op_fixed, &fix));
+        assert!(
+            op_fixed.passes.multiple_depths,
+            "SetMaxStepdown fix must enable multiple_depths = true"
+        );
+
+        let mut fixed_setup = test_rotary_box_setup(60.0, 40.0, 40.0);
+        fixed_setup.operations = vec![op_fixed];
+        let fixed_rep = analyze_setup_machinability(
+            &fixed_setup,
+            &tools,
+            &al6061,
+            &machine,
+            None,
+            &[],
+            DisplayUnit::Millimeter,
+        );
+        assert!(
+            !fixed_rep.operations[0]
+                .findings
+                .iter()
+                .any(|f| f.kind == MachinabilityCheckKind::ToolDeflectionSnap),
+            "1-click SetMaxStepdown fix must clear deflection alert on standalone rotary op, got {:?}",
+            fixed_rep.operations[0].findings
         );
     }
 }

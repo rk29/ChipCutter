@@ -1052,6 +1052,16 @@ pub fn evaluate_operation_machinability(
             &fallback_machine
         }
     };
+    let preceding_rotary_allowance_mm =
+        OperationMachinabilityContext::infer_preceding_rotary_allowance(
+            &setup.operations[..op_idx],
+            op,
+            resolved_setup,
+            cad_doc,
+            &project.sketches,
+            project.display_units,
+            |tid| project.tool(tid).or_else(|| global_tools.tool(tid)),
+        );
     let ctx = OperationMachinabilityContext {
         setup_id: &setup.id,
         setup_name: &setup.name,
@@ -1061,6 +1071,7 @@ pub fn evaluate_operation_machinability(
         material: &material,
         machine,
         display_unit: project.display_units,
+        preceding_rotary_allowance_mm,
     };
     Some(analyze_operation_machinability(op, tool, &ctx))
 }

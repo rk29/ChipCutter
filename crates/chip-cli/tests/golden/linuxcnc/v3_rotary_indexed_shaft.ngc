@@ -9,7 +9,7 @@
 ( Tools Used: )
 ( T4: 6mm 6mm 2FL Carbide Ball Endmill [Stickout: 24mm] )
 ( T1: 6mm 6mm 3FL Carbide Flat Endmill [Stickout: 24mm] )
-( Est. Cycle:   00:01:59 )
+( Est. Cycle:   00:02:52 )
 ( ========================================================== )
 %
 G17 G21 G40 G49 G54 G80 G90 G94 G64 P0.0250

@@ -8,7 +8,7 @@
 ( Safe Z:       Clearance=30.000  Retract=25.000 mm )
 ( Tools Used: )
 ( T3: 3.175mm 1/8 in 2FL Carbide Flat [Stickout: 16mm] )
-( Est. Cycle:   00:00:18 )
+( Est. Cycle:   00:01:02 )
 ( ========================================================== )
 G90 G94 G17 G21
 G54

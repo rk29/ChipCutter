@@ -6,6 +6,9 @@ use crate::cl_data::{ArcDir, ArcPlane, ClEvent, DrillCycleKind, MotionRole};
 /// Default assumed rapid traverse rate (`mm/min`) for cycle-time estimation prior to machine-specific M4 simulation.
 pub const DEFAULT_RAPID_RATE_MM_MIN: f64 = 4_000.0;
 
+/// Default assumed 4th-axis maximum rotary angular rate (`deg/min`) matching `MachineKinematicsConfig::default()`.
+pub const DEFAULT_MAX_ROTARY_RATE_DEG_MIN: f64 = 3_600.0;
+
 /// Exact 3D motion kinematics for a single span inside a [`GeneratedToolpath`].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum SegmentMotion3D {
@@ -207,41 +210,83 @@ pub struct GeneratedToolpath {
     pub max_lifted_z_wcs: f64,
 }
 
-impl GeneratedToolpath {
-    /// Recomputes [`ToolpathStats`] and updates `OperationStart.est_time_sec` from `self.events`
-    /// and `self.segments_wcs` after post-processing passes such as fixture safe-rapid routing.
-    pub fn recompute_stats(&mut self) {
-        let mut cutting_distance_mm = 0.0;
-        let mut rapid_distance_mm = 0.0;
-        let mut est_cutting_time_sec = 0.0;
-        let mut est_rapid_time_sec = 0.0;
-        let mut bounds_wcs = Aabb3::EMPTY;
-
-        for ev in &self.events {
-            if let ClEvent::Dwell { seconds } = ev
-                && seconds.is_finite()
-                && *seconds > 0.0
-            {
-                est_cutting_time_sec += *seconds;
+fn compute_toolpath_stats(
+    events: &[ClEvent],
+    segments_wcs: &[ToolpathSegment3D],
+    pass_count: usize,
+    dwell_sec_override: Option<f64>,
+    max_rotary_rate_deg_min: f64,
+) -> ToolpathStats {
+    let mut cutting_distance_mm = 0.0;
+    let mut rapid_distance_mm = 0.0;
+    let mut est_cutting_time_sec = dwell_sec_override.unwrap_or_else(|| {
+        let mut dwell = 0.0;
+        for ev in events {
+            match *ev {
+                ClEvent::Dwell { seconds } if seconds.is_finite() && seconds > 0.0 => {
+                    dwell += seconds;
+                }
+                ClEvent::DrillCycle { dwell_sec, .. }
+                    if dwell_sec.is_finite() && dwell_sec > 0.0 =>
+                {
+                    dwell += dwell_sec;
+                }
+                _ => {}
             }
         }
+        dwell
+    });
+    let mut est_rapid_time_sec = 0.0;
+    let mut bounds_wcs = Aabb3::EMPTY;
 
-        for seg in &self.segments_wcs {
-            bounds_wcs.extend_point(seg.start_wcs);
-            bounds_wcs.extend_point(seg.end_wcs);
-            if matches!(seg.motion, SegmentMotion3D::Arc { .. }) {
-                for i in 1..=8 {
-                    bounds_wcs.extend_point(seg.sample_point(f64::from(i) / 8.0));
+    let effective_rotary_rate =
+        if max_rotary_rate_deg_min.is_finite() && max_rotary_rate_deg_min > 0.0 {
+            max_rotary_rate_deg_min.max(60.0)
+        } else {
+            DEFAULT_MAX_ROTARY_RATE_DEG_MIN
+        };
+    let rot_rate_deg_s = effective_rotary_rate / 60.0;
+
+    for seg in segments_wcs {
+        bounds_wcs.extend_point(seg.start_wcs);
+        bounds_wcs.extend_point(seg.end_wcs);
+        if matches!(seg.motion, SegmentMotion3D::Arc { .. }) {
+            for i in 1..=8 {
+                bounds_wcs.extend_point(seg.sample_point(f64::from(i) / 8.0));
+            }
+        }
+        let len = seg.length_mm();
+        let d_deg = (seg.end_rotary_deg - seg.start_rotary_deg).abs();
+        match seg.motion {
+            SegmentMotion3D::Rapid => {
+                let dt_linear = (len / DEFAULT_RAPID_RATE_MM_MIN) * 60.0;
+                if d_deg > 1e-6 {
+                    let dt_rotary = d_deg / rot_rate_deg_s;
+                    let r_eff = (0.5 * (seg.start_wcs.z.abs() + seg.end_wcs.z.abs())).max(1.0);
+                    let s_arc = r_eff * d_deg.to_radians();
+                    let s_comb = len.hypot(s_arc);
+                    rapid_distance_mm += s_comb;
+                    est_rapid_time_sec += dt_linear.max(dt_rotary);
+                } else {
+                    rapid_distance_mm += len;
+                    est_rapid_time_sec += dt_linear;
                 }
             }
-            let len = seg.length_mm();
-            match seg.motion {
-                SegmentMotion3D::Rapid => {
-                    rapid_distance_mm += len;
-                    est_rapid_time_sec += (len / DEFAULT_RAPID_RATE_MM_MIN) * 60.0;
-                }
-                SegmentMotion3D::Linear { feed_mm_min, .. }
-                | SegmentMotion3D::Arc { feed_mm_min, .. } => {
+            SegmentMotion3D::Linear { feed_mm_min, .. }
+            | SegmentMotion3D::Arc { feed_mm_min, .. } => {
+                if d_deg > 1e-6 {
+                    let dt_rotary = d_deg / rot_rate_deg_s;
+                    let r_eff = (0.5 * (seg.start_wcs.z.abs() + seg.end_wcs.z.abs())).max(1.0);
+                    let s_arc = r_eff * d_deg.to_radians();
+                    let s_comb = len.hypot(s_arc);
+                    let dt_surface = if feed_mm_min > 1e-6 {
+                        (s_comb / feed_mm_min) * 60.0
+                    } else {
+                        0.0
+                    };
+                    cutting_distance_mm += s_comb;
+                    est_cutting_time_sec += dt_surface.max(dt_rotary);
+                } else {
                     cutting_distance_mm += len;
                     if feed_mm_min > 1e-6 {
                         est_cutting_time_sec += (len / feed_mm_min) * 60.0;
@@ -249,40 +294,61 @@ impl GeneratedToolpath {
                 }
             }
         }
+    }
 
-        let mut linear_move_count = 0usize;
-        let mut arc_move_count = 0usize;
-        let mut drill_cycle_count = 0usize;
-        for ev in &self.events {
-            match ev {
-                ClEvent::LinearMove { .. } | ClEvent::RotaryLinearMove { .. } => {
-                    linear_move_count += 1;
-                }
-                ClEvent::ArcMove { .. } => arc_move_count += 1,
-                ClEvent::DrillCycle { .. } => drill_cycle_count += 1,
-                _ => {}
+    let mut linear_move_count = 0usize;
+    let mut arc_move_count = 0usize;
+    let mut drill_cycle_count = 0usize;
+    for ev in events {
+        match ev {
+            ClEvent::LinearMove { .. } | ClEvent::RotaryLinearMove { .. } => {
+                linear_move_count += 1;
             }
+            ClEvent::ArcMove { .. } => arc_move_count += 1,
+            ClEvent::DrillCycle { .. } => drill_cycle_count += 1,
+            _ => {}
         }
+    }
 
-        let total_est_time_sec = est_cutting_time_sec + est_rapid_time_sec;
+    let total_est_time_sec = est_cutting_time_sec + est_rapid_time_sec;
+    ToolpathStats {
+        cutting_distance_mm,
+        rapid_distance_mm,
+        est_cutting_time_sec,
+        est_rapid_time_sec,
+        total_est_time_sec,
+        pass_count,
+        linear_move_count,
+        arc_move_count,
+        drill_cycle_count,
+        bounds_wcs,
+    }
+}
+
+impl GeneratedToolpath {
+    /// Recomputes [`ToolpathStats`] and updates `OperationStart.est_time_sec` from `self.events`
+    /// and `self.segments_wcs` using [`DEFAULT_MAX_ROTARY_RATE_DEG_MIN`].
+    pub fn recompute_stats(&mut self) {
+        self.recompute_stats_with_rotary_rate(DEFAULT_MAX_ROTARY_RATE_DEG_MIN);
+    }
+
+    /// Recomputes [`ToolpathStats`] and updates `OperationStart.est_time_sec` from `self.events`
+    /// and `self.segments_wcs`, applying machine-specific `max_rotary_rate_deg_min` (`deg/min`)
+    /// and rotary workpiece-surface arc travel for parity with `chip-sim`.
+    pub fn recompute_stats_with_rotary_rate(&mut self, max_rotary_rate_deg_min: f64) {
+        let stats = compute_toolpath_stats(
+            &self.events,
+            &self.segments_wcs,
+            self.stats.pass_count,
+            None,
+            max_rotary_rate_deg_min,
+        );
         for ev in &mut self.events {
             if let ClEvent::OperationStart { est_time_sec, .. } = ev {
-                *est_time_sec = total_est_time_sec;
+                *est_time_sec = stats.total_est_time_sec;
             }
         }
-
-        self.stats = ToolpathStats {
-            cutting_distance_mm,
-            rapid_distance_mm,
-            est_cutting_time_sec,
-            est_rapid_time_sec,
-            total_est_time_sec,
-            pass_count: self.stats.pass_count,
-            linear_move_count,
-            arc_move_count,
-            drill_cycle_count,
-            bounds_wcs,
-        };
+        self.stats = stats;
     }
 }
 
@@ -338,6 +404,7 @@ pub struct ToolpathBuilder {
     pub clearing_stage: Option<Box<ClearingSubToolpath>>,
     pub pass_count: usize,
     dwell_total_sec: f64,
+    max_rotary_rate_deg_min: f64,
 }
 
 impl ToolpathBuilder {
@@ -353,7 +420,18 @@ impl ToolpathBuilder {
             clearing_stage: None,
             pass_count: 0,
             dwell_total_sec: 0.0,
+            max_rotary_rate_deg_min: DEFAULT_MAX_ROTARY_RATE_DEG_MIN,
         }
+    }
+
+    /// Configures the machine's maximum 4th-axis rotary angular rate (`deg/min`) used for
+    /// rotary cycle-time estimation in [`ToolpathBuilder::finish`].
+    #[must_use]
+    pub fn with_max_rotary_rate_deg_min(mut self, rate_deg_min: f64) -> Self {
+        if rate_deg_min.is_finite() && rate_deg_min > 0.0 {
+            self.max_rotary_rate_deg_min = rate_deg_min.max(60.0);
+        }
+        self
     }
 
     #[inline]
@@ -748,54 +826,16 @@ impl ToolpathBuilder {
 
     /// Finalizes `GeneratedToolpath` and patches `OperationStart.est_time_sec` with computed cycle time.
     pub fn finish(mut self) -> GeneratedToolpath {
-        let mut cutting_distance_mm = 0.0;
-        let mut rapid_distance_mm = 0.0;
-        let mut est_cutting_time_sec = self.dwell_total_sec;
-        let mut est_rapid_time_sec = 0.0;
-        let mut bounds_wcs = Aabb3::EMPTY;
-
-        for seg in &self.segments_wcs {
-            bounds_wcs.extend_point(seg.start_wcs);
-            bounds_wcs.extend_point(seg.end_wcs);
-            if matches!(seg.motion, SegmentMotion3D::Arc { .. }) {
-                for i in 1..=8 {
-                    bounds_wcs.extend_point(seg.sample_point(f64::from(i) / 8.0));
-                }
-            }
-            let len = seg.length_mm();
-            match seg.motion {
-                SegmentMotion3D::Rapid => {
-                    rapid_distance_mm += len;
-                    est_rapid_time_sec += (len / DEFAULT_RAPID_RATE_MM_MIN) * 60.0;
-                }
-                SegmentMotion3D::Linear { feed_mm_min, .. }
-                | SegmentMotion3D::Arc { feed_mm_min, .. } => {
-                    cutting_distance_mm += len;
-                    if feed_mm_min > 1e-6 {
-                        est_cutting_time_sec += (len / feed_mm_min) * 60.0;
-                    }
-                }
-            }
-        }
-
-        let mut linear_move_count = 0usize;
-        let mut arc_move_count = 0usize;
-        let mut drill_cycle_count = 0usize;
-        for ev in &self.events {
-            match ev {
-                ClEvent::LinearMove { .. } | ClEvent::RotaryLinearMove { .. } => {
-                    linear_move_count += 1;
-                }
-                ClEvent::ArcMove { .. } => arc_move_count += 1,
-                ClEvent::DrillCycle { .. } => drill_cycle_count += 1,
-                _ => {}
-            }
-        }
-
-        let total_est_time_sec = est_cutting_time_sec + est_rapid_time_sec;
+        let stats = compute_toolpath_stats(
+            &self.events,
+            &self.segments_wcs,
+            self.pass_count,
+            Some(self.dwell_total_sec),
+            self.max_rotary_rate_deg_min,
+        );
         for ev in &mut self.events {
             if let ClEvent::OperationStart { est_time_sec, .. } = ev {
-                *est_time_sec = total_est_time_sec;
+                *est_time_sec = stats.total_est_time_sec;
             }
         }
 
@@ -803,18 +843,7 @@ impl ToolpathBuilder {
             op_id: self.op_id,
             events: self.events,
             segments_wcs: self.segments_wcs,
-            stats: ToolpathStats {
-                cutting_distance_mm,
-                rapid_distance_mm,
-                est_cutting_time_sec,
-                est_rapid_time_sec,
-                total_est_time_sec,
-                pass_count: self.pass_count,
-                linear_move_count,
-                arc_move_count,
-                drill_cycle_count,
-                bounds_wcs,
-            },
+            stats,
             tab_markers_wcs: self.tab_markers_wcs,
             warnings: self.warnings,
             clearing_stage: self.clearing_stage,
@@ -1065,4 +1094,105 @@ pub fn rebuild_segments_from_events(events: &[ClEvent]) -> Vec<ToolpathSegment3D
 #[inline]
 fn is_finite_vec3(v: DVec3) -> bool {
     v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rotary_cutting_and_rapid_cycle_time_honors_surface_arc_and_angular_rate() {
+        // 1. Surface-feed-limited rotary cutting move: R_eff = 20 mm, d_deg = 90°, feed = 600 mm/min (10 mm/s)
+        //    s_arc = 20 * pi/2 = 31.4159265 mm -> dt_surface = 3.14159 s
+        //    dt_rotary = 90 / (3600 / 60) = 1.50 s -> dt = max(3.14159, 1.50) = 3.14159 s
+        let mut tb = ToolpathBuilder::new("rot_surf").with_max_rotary_rate_deg_min(3_600.0);
+        tb.push_event(ClEvent::OperationStart {
+            op_id: "rot_surf".to_string(),
+            op_name: "Rotary Surface".to_string(),
+            strategy_name: "Rotary2Linear".to_string(),
+            est_time_sec: 0.0,
+        });
+        tb.rotary_rapid_to(DVec3::new(0.0, 0.0, 20.0), 0.0);
+        tb.rotary_linear_to(
+            DVec3::new(0.0, 0.0, 20.0),
+            90.0,
+            600.0,
+            20.0,
+            MotionRole::Cut,
+        );
+        let tp = tb.finish();
+
+        let expected_arc = 20.0 * std::f64::consts::FRAC_PI_2;
+        let expected_sec = (expected_arc / 600.0) * 60.0;
+        assert!(
+            (tp.stats.cutting_distance_mm - expected_arc).abs() < 1e-6,
+            "expected cutting distance {expected_arc:.6} mm, got {:.6} mm",
+            tp.stats.cutting_distance_mm
+        );
+        assert!(
+            (tp.stats.est_cutting_time_sec - expected_sec).abs() < 1e-6,
+            "expected surface-limited cutting time {expected_sec:.6} s, got {:.6} s",
+            tp.stats.est_cutting_time_sec
+        );
+        let op_start_sec = tp
+            .events
+            .iter()
+            .find_map(|e| match e {
+                ClEvent::OperationStart { est_time_sec, .. } => Some(*est_time_sec),
+                _ => None,
+            })
+            .unwrap();
+        assert!((op_start_sec - tp.stats.total_est_time_sec).abs() < 1e-9);
+
+        // 2. Angular-rate-limited rotary cutting move: R_eff = 5 mm, d_deg = 90°, feed = 1200 mm/min,
+        //    max_rotary_rate = 1800 deg/min (30 deg/s) -> dt_rotary = 3.0 s > dt_surface (~0.393 s)
+        let mut tb_slow = ToolpathBuilder::new("rot_slow").with_max_rotary_rate_deg_min(1_800.0);
+        tb_slow.rotary_rapid_to(DVec3::new(0.0, 0.0, 5.0), 0.0);
+        tb_slow.rotary_linear_to(
+            DVec3::new(0.0, 0.0, 5.0),
+            90.0,
+            1_200.0,
+            5.0,
+            MotionRole::Cut,
+        );
+        let mut tp_slow = tb_slow.finish();
+        assert!(
+            (tp_slow.stats.est_cutting_time_sec - 3.0).abs() < 1e-6,
+            "expected angular-rate-limited 3.0 s, got {:.6} s",
+            tp_slow.stats.est_cutting_time_sec
+        );
+
+        // recompute_stats_with_rotary_rate reproduces builder finish() identically and updates with new rate
+        let orig_stats = tp_slow.stats;
+        tp_slow.recompute_stats_with_rotary_rate(1_800.0);
+        assert_eq!(tp_slow.stats, orig_stats);
+        tp_slow.recompute_stats_with_rotary_rate(900.0);
+        assert!(
+            (tp_slow.stats.est_cutting_time_sec - 6.0).abs() < 1e-6,
+            "halving max_rotary_rate to 900 deg/min must double angular-limited time to 6.0 s, got {:.6} s",
+            tp_slow.stats.est_cutting_time_sec
+        );
+
+        // 3. Rapid angular index: 180° at 3600 deg/min (60 deg/s) -> 3.0 s rapid time
+        let mut tb_idx = ToolpathBuilder::new("rot_idx").with_max_rotary_rate_deg_min(3_600.0);
+        tb_idx.rotary_rapid_to(DVec3::new(0.0, 0.0, 30.0), 0.0);
+        tb_idx.rotary_index_to(180.0, true, None);
+        let tp_idx = tb_idx.finish();
+        assert!(
+            (tp_idx.stats.est_rapid_time_sec - 3.0).abs() < 1e-6,
+            "expected 180° rapid index at 3600 deg/min = 3.0 s, got {:.6} s",
+            tp_idx.stats.est_rapid_time_sec
+        );
+    }
+
+    #[test]
+    fn non_rotary_3axis_toolpath_stats_are_unchanged() {
+        let mut tb = ToolpathBuilder::new("linear_3axis").with_max_rotary_rate_deg_min(600.0);
+        tb.rapid_to(DVec3::new(0.0, 0.0, 10.0));
+        tb.linear_to(DVec3::new(100.0, 0.0, 10.0), 600.0, MotionRole::Cut);
+        let tp = tb.finish();
+        assert!((tp.stats.cutting_distance_mm - 100.0).abs() < 1e-9);
+        assert!((tp.stats.est_cutting_time_sec - 10.0).abs() < 1e-9);
+    }
 }

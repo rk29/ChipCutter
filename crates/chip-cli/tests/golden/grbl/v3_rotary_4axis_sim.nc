@@ -8,7 +8,7 @@
 ( Safe Z:       Clearance=31.000  Retract=26.000 mm )
 ( Tools Used: )
 ( T4: 6mm 6mm 2FL Carbide Ball Endmill [Stickout: 24mm] )
-( Est. Cycle:   00:00:36 )
+( Est. Cycle:   00:01:20 )
 ( ========================================================== )
 G90 G94 G17 G21
 G54

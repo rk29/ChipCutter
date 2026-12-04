@@ -55,7 +55,7 @@ use crate::{
     setup::ResolvedSetup,
     stock::ResolvedStockGeometry,
     surface3d::{SurfaceMesh3D, check_2d_toolpath_against_overhangs},
-    toolpath::{GeneratedToolpath, ToolpathBuilder},
+    toolpath::{DEFAULT_MAX_ROTARY_RATE_DEG_MIN, GeneratedToolpath, ToolpathBuilder},
     wcs::CamError,
     workholding::ResolvedFixtureSolid,
 };
@@ -160,6 +160,76 @@ pub struct OperationGenRequest<'a> {
     pub cancel: &'a AtomicBool,
 }
 
+impl OperationGenRequest<'_> {
+    /// Generates a verified [`GeneratedToolpath`] using the specified machine 4th-axis rotary
+    /// angular rate limit (`deg/min`) for rotary cycle-time parity with `chip-sim`.
+    pub fn generate_with_rotary_rate(
+        &self,
+        max_rotary_rate_deg_min: f64,
+    ) -> Result<GeneratedToolpath, CamError> {
+        generate_operation_toolpath_with_rest_and_rate(self, max_rotary_rate_deg_min)
+    }
+
+    /// Generates a verified [`GeneratedToolpath`] with optional 3D workholding fixtures,
+    /// automatic safe-rapid avoidance routing, machine Z travel limit validation, and
+    /// machine-specific 4th-axis rotary angular rate limit (`deg/min`).
+    pub fn generate_with_fixtures_and_rotary_rate(
+        &self,
+        fixtures: &[ResolvedFixtureSolid],
+        auto_avoid_fixtures_on_rapids: bool,
+        machine_z_travel_mm: Option<f64>,
+        max_rotary_rate_deg_min: f64,
+    ) -> Result<GeneratedToolpath, CamError> {
+        let eff_fixtures = if self.fixtures.is_empty() && !fixtures.is_empty() {
+            fixtures
+        } else {
+            self.fixtures
+        };
+        let eff_req = OperationGenRequest {
+            fixtures: eff_fixtures,
+            carryover_stock: self.carryover_stock.clone(),
+            ..*self
+        };
+        let mut tp =
+            generate_operation_toolpath_with_rest_and_rate(&eff_req, max_rotary_rate_deg_min)?;
+        if auto_avoid_fixtures_on_rapids && !fixtures.is_empty() {
+            let summary = route_toolpath_around_fixtures(
+                &mut tp,
+                self.tool,
+                self.setup,
+                fixtures,
+                true,
+                machine_z_travel_mm,
+            );
+            if summary.rapid_lifts_inserted > 0 {
+                tp.recompute_stats_with_rotary_rate(max_rotary_rate_deg_min);
+            }
+            if let (Some(stage), Some(clear_tool)) =
+                (tp.clearing_stage.as_mut(), self.clearing_tool)
+            {
+                let stage_summary = route_toolpath_around_fixtures(
+                    &mut stage.toolpath,
+                    clear_tool,
+                    self.setup,
+                    fixtures,
+                    true,
+                    machine_z_travel_mm,
+                );
+                if stage_summary.rapid_lifts_inserted > 0 {
+                    stage
+                        .toolpath
+                        .recompute_stats_with_rotary_rate(max_rotary_rate_deg_min);
+                }
+                tp.rapid_lifts_inserted += stage_summary.rapid_lifts_inserted;
+                if stage_summary.rapid_lifts_inserted > 0 {
+                    tp.max_lifted_z_wcs = tp.max_lifted_z_wcs.max(stage_summary.max_lifted_z_wcs);
+                }
+            }
+        }
+        Ok(tp)
+    }
+}
+
 /// Generates a verified [`GeneratedToolpath`] with optional 3D workholding fixtures and automatic
 /// safe-rapid avoidance routing (`M61`), validating lifted rapid Z heights against active machine
 /// Z travel limits when provided.
@@ -173,42 +243,12 @@ pub fn generate_operation_toolpath_with_fixtures(
     auto_avoid_fixtures_on_rapids: bool,
     machine_z_travel_mm: Option<f64>,
 ) -> Result<GeneratedToolpath, CamError> {
-    let eff_fixtures = if req.fixtures.is_empty() && !fixtures.is_empty() {
-        fixtures
-    } else {
-        req.fixtures
-    };
-    let eff_req = OperationGenRequest {
-        fixtures: eff_fixtures,
-        carryover_stock: req.carryover_stock.clone(),
-        ..*req
-    };
-    let mut tp = generate_operation_toolpath_with_rest(&eff_req)?;
-    if auto_avoid_fixtures_on_rapids && !fixtures.is_empty() {
-        route_toolpath_around_fixtures(
-            &mut tp,
-            req.tool,
-            req.setup,
-            fixtures,
-            true,
-            machine_z_travel_mm,
-        );
-        if let (Some(stage), Some(clear_tool)) = (tp.clearing_stage.as_mut(), req.clearing_tool) {
-            let stage_summary = route_toolpath_around_fixtures(
-                &mut stage.toolpath,
-                clear_tool,
-                req.setup,
-                fixtures,
-                true,
-                machine_z_travel_mm,
-            );
-            tp.rapid_lifts_inserted += stage_summary.rapid_lifts_inserted;
-            if stage_summary.rapid_lifts_inserted > 0 {
-                tp.max_lifted_z_wcs = tp.max_lifted_z_wcs.max(stage_summary.max_lifted_z_wcs);
-            }
-        }
-    }
-    Ok(tp)
+    req.generate_with_fixtures_and_rotary_rate(
+        fixtures,
+        auto_avoid_fixtures_on_rapids,
+        machine_z_travel_mm,
+        DEFAULT_MAX_ROTARY_RATE_DEG_MIN,
+    )
 }
 
 /// Generates a verified [`GeneratedToolpath`] (typed `ClEvent` stream + exact 3D WCS motion segments)
@@ -252,6 +292,13 @@ fn frames_approx_equal(a: &chip_math::RigidFrame3, b: &chip_math::RigidFrame3) -
 pub fn generate_operation_toolpath_with_rest(
     req: &OperationGenRequest<'_>,
 ) -> Result<GeneratedToolpath, CamError> {
+    generate_operation_toolpath_with_rest_and_rate(req, DEFAULT_MAX_ROTARY_RATE_DEG_MIN)
+}
+
+fn generate_operation_toolpath_with_rest_and_rate(
+    req: &OperationGenRequest<'_>,
+    max_rotary_rate_deg_min: f64,
+) -> Result<GeneratedToolpath, CamError> {
     if req.cancel.load(Ordering::Relaxed) {
         return Err(CamError::Cancelled);
     }
@@ -268,21 +315,27 @@ pub fn generate_operation_toolpath_with_rest(
     // 0. Per-operation 4th-axis rotary wrappers (Indexed 3+1 & 2D Cylindrical Wrapping) and
     //    rotary-angle-scoped 2D rest filtering.
     if req.op.kind.is_rotary_native() {
-        return generate_operation_toolpath_inner(&OperationGenRequest {
-            upstream_rest: &[],
-            carryover_stock: req.carryover_stock.clone(),
-            ..*req
-        });
+        return generate_operation_toolpath_inner(
+            &OperationGenRequest {
+                upstream_rest: &[],
+                carryover_stock: req.carryover_stock.clone(),
+                ..*req
+            },
+            max_rotary_rate_deg_min,
+        );
     }
 
     match &req.op.rotary {
         OperationRotaryMode::None => {
             let filtered_upstream = filter_upstream_for_indexed_angle(req.upstream_rest, None);
-            generate_operation_toolpath_inner(&OperationGenRequest {
-                upstream_rest: &filtered_upstream,
-                carryover_stock: req.carryover_stock.clone(),
-                ..*req
-            })
+            generate_operation_toolpath_inner(
+                &OperationGenRequest {
+                    upstream_rest: &filtered_upstream,
+                    carryover_stock: req.carryover_stock.clone(),
+                    ..*req
+                },
+                max_rotary_rate_deg_min,
+            )
         }
         OperationRotaryMode::Indexed3Plus1 { angle_deg } => {
             let Some(rot) = req.setup.rotary else {
@@ -320,22 +373,32 @@ pub fn generate_operation_toolpath_with_rest(
             };
             let mut inner_op = req.op.clone();
             inner_op.rotary = OperationRotaryMode::None;
-            let local_tp = generate_operation_toolpath_inner(&OperationGenRequest {
-                doc: req.doc,
-                sketches: req.sketches,
-                setup: &virtual_setup,
-                op: &inner_op,
-                tool: req.tool,
-                clearing_tool: req.clearing_tool,
-                display_unit: req.display_unit,
-                is_first_tool_in_setup: req.is_first_tool_in_setup,
-                upstream_rest: &filtered_upstream,
-                carryover_stock: rotated_carryover,
-                fixtures: &rotated_fixtures,
-                shared_avoid_regions: req.shared_avoid_regions,
-                cancel: req.cancel,
-            })?;
-            let wrapped = rotary_wrap::wrap_indexed_3plus1_toolpath(&local_tp, &rot, *angle_deg);
+            let local_tp = generate_operation_toolpath_inner(
+                &OperationGenRequest {
+                    doc: req.doc,
+                    sketches: req.sketches,
+                    setup: &virtual_setup,
+                    op: &inner_op,
+                    tool: req.tool,
+                    clearing_tool: req.clearing_tool,
+                    display_unit: req.display_unit,
+                    is_first_tool_in_setup: req.is_first_tool_in_setup,
+                    upstream_rest: &filtered_upstream,
+                    carryover_stock: rotated_carryover,
+                    fixtures: &rotated_fixtures,
+                    shared_avoid_regions: req.shared_avoid_regions,
+                    cancel: req.cancel,
+                },
+                max_rotary_rate_deg_min,
+            )?;
+            let mut wrapped =
+                rotary_wrap::wrap_indexed_3plus1_toolpath(&local_tp, &rot, *angle_deg);
+            wrapped.recompute_stats_with_rotary_rate(max_rotary_rate_deg_min);
+            if let Some(stage) = wrapped.clearing_stage.as_mut() {
+                stage
+                    .toolpath
+                    .recompute_stats_with_rotary_rate(max_rotary_rate_deg_min);
+            }
             validate_toolpath_rotary_chuck_clearance(
                 &wrapped,
                 &rot,
@@ -422,22 +485,25 @@ pub fn generate_operation_toolpath_with_rest(
             let mut inner_op = req.op.clone();
             inner_op.rotary = OperationRotaryMode::None;
             // Exclude cross-angle/non-planar upstream capsules from unwrapped cylindrical coords.
-            let flat_tp = generate_operation_toolpath_inner(&OperationGenRequest {
-                doc: req.doc,
-                sketches: req.sketches,
-                setup: &flat_setup,
-                op: &inner_op,
-                tool: req.tool,
-                clearing_tool: req.clearing_tool,
-                display_unit: req.display_unit,
-                is_first_tool_in_setup: req.is_first_tool_in_setup,
-                upstream_rest: &[],
-                carryover_stock: None,
-                fixtures: &[],
-                shared_avoid_regions: req.shared_avoid_regions,
-                cancel: req.cancel,
-            })?;
-            rotary_wrap::wrap_planar_toolpath_to_cylinder_checked(
+            let flat_tp = generate_operation_toolpath_inner(
+                &OperationGenRequest {
+                    doc: req.doc,
+                    sketches: req.sketches,
+                    setup: &flat_setup,
+                    op: &inner_op,
+                    tool: req.tool,
+                    clearing_tool: req.clearing_tool,
+                    display_unit: req.display_unit,
+                    is_first_tool_in_setup: req.is_first_tool_in_setup,
+                    upstream_rest: &[],
+                    carryover_stock: None,
+                    fixtures: &[],
+                    shared_avoid_regions: req.shared_avoid_regions,
+                    cancel: req.cancel,
+                },
+                max_rotary_rate_deg_min,
+            )?;
+            let mut wrapped = rotary_wrap::wrap_planar_toolpath_to_cylinder_checked(
                 &flat_tp,
                 &rot,
                 r_wrap,
@@ -446,13 +512,21 @@ pub fn generate_operation_toolpath_with_rest(
                 req.tool.geometry.cutting_diameter_mm(),
                 req.clearing_tool.map(|t| t.geometry.cutting_diameter_mm()),
                 &req.op.name,
-            )
+            )?;
+            wrapped.recompute_stats_with_rotary_rate(max_rotary_rate_deg_min);
+            if let Some(stage) = wrapped.clearing_stage.as_mut() {
+                stage
+                    .toolpath
+                    .recompute_stats_with_rotary_rate(max_rotary_rate_deg_min);
+            }
+            Ok(wrapped)
         }
     }
 }
 
 fn generate_operation_toolpath_inner(
     req: &OperationGenRequest<'_>,
+    max_rotary_rate_deg_min: f64,
 ) -> Result<GeneratedToolpath, CamError> {
     let OperationGenRequest {
         doc,
@@ -569,7 +643,8 @@ fn generate_operation_toolpath_inner(
         cancel,
     };
 
-    let mut builder = ToolpathBuilder::new(&op.id);
+    let mut builder =
+        ToolpathBuilder::new(&op.id).with_max_rotary_rate_deg_min(max_rotary_rate_deg_min);
     builder.push_event(ClEvent::OperationStart {
         op_id: op.id.clone(),
         op_name: op.name.clone(),
