@@ -107,6 +107,8 @@ pub(super) struct SetupSimReportCliJson {
     pub(super) starting_stock_volume_mm3: Option<f64>,
     pub(super) remaining_stock_volume_mm3: f64,
     pub(super) removed_volume_mm3: f64,
+    #[serde(default)]
+    pub(super) total_time_sec: f64,
     pub(super) critical_error_count: usize,
     pub(super) warning_count: usize,
     #[serde(default)]
@@ -450,6 +452,7 @@ pub(super) fn convert_sim_report(s: SetupSimReportCliJson) -> DriverSimResult {
             .unwrap_or(s.initial_stock_volume_mm3),
         remaining_stock_volume_mm3: s.remaining_stock_volume_mm3,
         removed_volume_mm3: s.removed_volume_mm3,
+        total_time_sec: s.total_time_sec,
         critical_error_count: s.critical_error_count,
         warning_count: s.warning_count,
         diagnostics: s.diagnostics,

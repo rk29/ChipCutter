@@ -11,6 +11,7 @@ mod keepout_25d_3d;
 mod keepout_rotary;
 mod reach_advisor;
 mod rotary_core;
+mod rotary_hardening;
 mod rotary_quality;
 mod state;
 mod verify;
@@ -24,6 +25,7 @@ use crate::registry::StepRegistry;
 pub fn register(reg: &mut StepRegistry) {
     rotary_core::register(reg);
     rotary_quality::register(reg);
+    rotary_hardening::register(reg);
     keepout_25d_3d::register(reg);
     keepout_rotary::register(reg);
     reach_advisor::register(reg);

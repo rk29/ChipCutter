@@ -173,22 +173,26 @@ fn build_box_rotary_setup(mode: RotaryDriveMode) -> Setup {
 
 fn measure_toolpath_rotary_metrics(
     tp: &chip_cam::toolpath::GeneratedToolpath,
-) -> (f64, usize, f64) {
+) -> (f64, usize, f64, usize) {
     let mut first_cut_z: Option<f64> = None;
     let mut total_deg = 0.0_f64;
+    let mut plunge_count = 0usize;
     for seg in &tp.segments_wcs {
         total_deg += (seg.end_rotary_deg - seg.start_rotary_deg).abs();
-        if let SegmentMotion3D::Linear { role, .. } = seg.motion
-            && matches!(role, MotionRole::Cut | MotionRole::FinishCut)
-            && first_cut_z.is_none()
-        {
-            first_cut_z = Some(seg.start_wcs.z.min(seg.end_wcs.z));
+        if let SegmentMotion3D::Linear { role, .. } = seg.motion {
+            if role == MotionRole::Plunge {
+                plunge_count += 1;
+            }
+            if matches!(role, MotionRole::Cut | MotionRole::FinishCut) && first_cut_z.is_none() {
+                first_cut_z = Some(seg.start_wcs.z.min(seg.end_wcs.z));
+            }
         }
     }
     (
         first_cut_z.unwrap_or(0.0),
         tp.segments_wcs.len(),
         total_deg / 360.0,
+        plunge_count,
     )
 }
 
@@ -242,10 +246,10 @@ fn m120_box_stock_eccentric_crankshaft_2linear_corner_safety_and_efficiency() {
     })
     .expect("generate Rotary2Linear box-stock crankshaft toolpath");
 
-    let (first_cut_z, seg_count, total_turns) = measure_toolpath_rotary_metrics(&tp);
+    let (first_cut_z, seg_count, total_turns, plunge_count) = measure_toolpath_rotary_metrics(&tp);
     let first_pass_doc = r_stock - first_cut_z;
     eprintln!(
-        "[M120 2-Linear] first_cut_z={first_cut_z:.3} mm (doc={first_pass_doc:.3} mm), segs={seg_count}, turns={total_turns:.1}"
+        "[M120 2-Linear] first_cut_z={first_cut_z:.3} mm (doc={first_pass_doc:.3} mm), segs={seg_count}, turns={total_turns:.1}, plunges={plunge_count}"
     );
     assert!(
         first_cut_z >= r_stock - max_stepdown - 0.05 && first_cut_z <= r_stock,
@@ -267,6 +271,10 @@ fn m120_box_stock_eccentric_crankshaft_2linear_corner_safety_and_efficiency() {
     assert!(
         seg_count < 100_000,
         "Expected < 100k segments after stock-aware roughing + coarse rough_tol, got {seg_count}"
+    );
+    assert!(
+        plunge_count < 200,
+        "Expected < 200 plunges (no per-revolution lift/plunge thrashing over cleared crests), got {plunge_count}"
     );
 
     // Verify full Tri-Dexel simulation on multi-depth box-stock crankshaft (fast 2.0 mm stepdown
@@ -356,7 +364,7 @@ fn m120_box_stock_eccentric_crankshaft_2linear_corner_safety_and_efficiency() {
     })
     .expect("generate Rotary2Linear AxialParallel box-stock toolpath");
 
-    let (ax_first_z, _, _) = measure_toolpath_rotary_metrics(&tp_ax);
+    let (ax_first_z, _, _, _) = measure_toolpath_rotary_metrics(&tp_ax);
     assert!(
         ax_first_z >= r_stock - 3.0 - 0.05,
         "AxialParallel pass 1 must start within 1 stepdown of R_stock={r_stock:.3}, got {ax_first_z:.3}"
@@ -444,10 +452,10 @@ fn m120_box_stock_eccentric_crankshaft_4axis_sim_corner_safety_and_efficiency() 
     })
     .expect("generate Rotary4AxisSim box-stock crankshaft toolpath");
 
-    let (first_cut_z, seg_count, total_turns) = measure_toolpath_rotary_metrics(&tp);
+    let (first_cut_z, seg_count, total_turns, plunge_count) = measure_toolpath_rotary_metrics(&tp);
     let first_pass_doc = r_stock - first_cut_z;
     eprintln!(
-        "[M120 4-AxisSim] first_cut_z={first_cut_z:.3} mm (doc={first_pass_doc:.3} mm), segs={seg_count}, turns={total_turns:.1}"
+        "[M120 4-AxisSim] first_cut_z={first_cut_z:.3} mm (doc={first_pass_doc:.3} mm), segs={seg_count}, turns={total_turns:.1}, plunges={plunge_count}"
     );
     assert!(
         first_cut_z >= r_stock - max_stepdown - 0.05 && first_cut_z <= r_stock,
@@ -467,6 +475,10 @@ fn m120_box_stock_eccentric_crankshaft_4axis_sim_corner_safety_and_efficiency() 
     assert!(
         seg_count < 100_000,
         "4-axis expected < 100k segments, got {seg_count}"
+    );
+    assert!(
+        plunge_count < 200,
+        "4-axis expected < 200 plunges (no per-revolution lift/plunge thrashing over cleared crests), got {plunge_count}"
     );
 
     let mut op_sim = op.clone();

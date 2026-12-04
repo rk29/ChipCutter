@@ -1593,9 +1593,15 @@ fn emit_simultaneous_spiral(
                 continue;
             }
 
-            // Roughing level (`li + 1 < n_levels`): stock-aware air-cut & already-cleared skipping
+            // Roughing level (`li + 1 < n_levels`): stock-aware air-cut & already-cleared skipping.
+            // Never assume stock is cleared below `r_outer` on `li == 0` or when a lowered radial
+            // top ceiling override skipped outer stock, so approach/link rapids never enter uncut stock.
             let has_off_center = !matches!(c_field, CrossOffsetField::Fixed(c) if c.abs() <= 1e-3);
-            let r_stock_bound = if stepover_mm < tool_d * 0.95 && !has_off_center {
+            let r_stock_bound = if li > 0
+                && r_ceiling_override.is_none()
+                && stepover_mm < tool_d * 0.95
+                && !has_off_center
+            {
                 r_prev_ceil
             } else {
                 r_outer
@@ -1622,11 +1628,12 @@ fn emit_simultaneous_spiral(
                     continue;
                 }
                 if active_frac < 0.75 {
-                    let r_corner_bound = if stepover_mm < tool_d * 0.95 {
-                        r_prev_ceil
-                    } else {
-                        r_outer
-                    };
+                    let r_corner_bound =
+                        if li > 0 && r_ceiling_override.is_none() && stepover_mm < tool_d * 0.95 {
+                            r_prev_ceil
+                        } else {
+                            r_outer
+                        };
                     let r_link = (r_corner_bound + 2.0).min(safe_z_rel);
                     let z_link = rot.center_wcs.z + r_link;
                     for (th_lo, th_hi) in bands {
@@ -1718,13 +1725,17 @@ fn emit_simultaneous_spiral(
                 })
                 .collect();
 
+            // Merge intra-revolution cleared-crest gaps (< 270°) within the same axial pass so
+            // eccentric parts (e.g., crankshafts) skim smoothly over a single-turn crest at
+            // `clamp_to_shell(c, z, r_ceil)` without per-revolution lift/plunge thrashing, while
+            // still lifting and skipping multi-turn completely cleared axial bands.
             let runs = extract_padded_merged_rotary_runs(
                 &base_coords_refined,
                 &active,
                 tool_r.max(0.5),
                 pad_deg,
-                tool_d,
-                15.0,
+                stepover_mm.max(tool_d),
+                270.0,
             );
             if runs.is_empty() {
                 continue;
@@ -1991,7 +2002,11 @@ fn emit_simultaneous_spiral(
             } else {
                 let has_off_center =
                     !matches!(c_field, CrossOffsetField::Fixed(c) if c.abs() <= 1e-3);
-                let r_stock_bound = if stepover_mm < tool_d * 0.95 && !has_off_center {
+                let r_stock_bound = if li > 0
+                    && r_ceiling_override.is_none()
+                    && stepover_mm < tool_d * 0.95
+                    && !has_off_center
+                {
                     r_prev_ceil
                 } else {
                     r_outer
@@ -2306,7 +2321,11 @@ fn emit_helical_flowline(
             }
         } else {
             let has_off_center = !matches!(c_field, CrossOffsetField::Fixed(c) if c.abs() <= 1e-3);
-            let r_stock_bound = if stepover_mm < tool_d * 0.95 && !has_off_center {
+            let r_stock_bound = if li > 0
+                && r_ceiling_override.is_none()
+                && stepover_mm < tool_d * 0.95
+                && !has_off_center
+            {
                 r_prev_ceil
             } else {
                 r_outer
@@ -2450,17 +2469,13 @@ fn decimate_4axis_strip(pts: &[(f64, f64, f64, f64)], tol_mm: f64) -> Vec<(f64, 
     } else {
         tol_mm.min(0.005)
     };
+    let max_ang_curved = if is_roughing { 5.0 } else { 1.5 };
+    let max_ang_flat = if is_roughing { 10.0 } else { 4.0 };
     for i in 1..(pts.len() - 1) {
         let a = pts[anchor_idx];
         let b = pts[i + 1];
         let curved = (b.3 - a.3).abs() > 1e-3 || (b.2 - a.2).abs() > 1e-3 || a.2.abs() > 0.5;
-        let max_ang = if is_roughing {
-            if curved { 3.0 } else { 10.0 }
-        } else if curved {
-            1.5
-        } else {
-            4.0
-        };
+        let max_ang = if curved { max_ang_curved } else { max_ang_flat };
         if (b.1 - a.1).abs() > max_ang {
             out.push(pts[i]);
             anchor_idx = i;

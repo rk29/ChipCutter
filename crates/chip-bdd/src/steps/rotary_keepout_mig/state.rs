@@ -297,7 +297,85 @@ pub struct AdvisorHelicalBoreState {
     pub rep_fixed: Option<SetupMachinabilityReport>,
 }
 
-/// Consolidated state stored on [`crate::world::BddWorld`] for all 20 migrated scenarios.
+#[derive(Debug, Clone)]
+pub struct RotaryBoxStockState {
+    pub doc: CadDocument,
+    pub stl_bytes: Vec<u8>,
+    pub tool: Tool,
+    pub setup_2l: Setup,
+    pub setup_4a: Setup,
+    pub op_2l: Operation,
+    pub op_4a: Operation,
+    pub r_stock_mm: f64,
+    pub max_stepdown_mm: f64,
+    pub stepover_mm: f64,
+    pub first_cut_z_2l: f64,
+    pub first_cut_z_4a: f64,
+    pub turns_2l: f64,
+    pub turns_4a: f64,
+    pub plunges_2l: usize,
+    pub plunges_4a: usize,
+    pub sim_critical_count: usize,
+    pub sim_removed_mm3: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct RotaryOffAxisReachState {
+    pub doc: CadDocument,
+    pub stl_bytes: Vec<u8>,
+    pub rough_tool: Tool,
+    pub finish_tool: Tool,
+    pub setup_rough: Setup,
+    pub setup_finish: Setup,
+    pub op_rough: Operation,
+    pub op_finish: Operation,
+    pub min_finish_z: f64,
+    pub max_abs_finish_y: f64,
+    pub sim_critical_count: usize,
+    pub max_gouge_mm: f64,
+    pub crankpin_underside_excess_mm: f64,
+    pub left_journal_underside_excess_mm: f64,
+    pub right_journal_underside_excess_mm: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct RotaryAdvisorParityState {
+    pub machine: MachineDefinition,
+    pub proj_preceded: ProjectDocument,
+    pub proj_unroughed: ProjectDocument,
+    pub parity_doc: CadDocument,
+    pub parity_stl: Vec<u8>,
+    pub parity_proj: ProjectDocument,
+    pub rep_preceded: Option<ProjectMachinabilityReport>,
+    pub rep_unroughed_before: Option<ProjectMachinabilityReport>,
+    pub rep_unroughed_after: Option<ProjectMachinabilityReport>,
+    pub unroughed_multi_depths_after: bool,
+    pub est_time_sec: f64,
+    pub sim_time_sec: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct RotaryOffAxisMetrologyState {
+    pub eccentric_doc: CadDocument,
+    pub eccentric_stl: Vec<u8>,
+    pub eccentric_proj: ProjectDocument,
+    pub eccentric_air_tp: GeneratedToolpath,
+    pub stub_doc: CadDocument,
+    pub stub_stl: Vec<u8>,
+    pub stub_proj: ProjectDocument,
+    pub stub_turn_tp: GeneratedToolpath,
+    pub polar_critical: usize,
+    pub polar_has_void_warn: bool,
+    pub polar_warn_mentions_tridexel: bool,
+    pub td_eccentric_critical: usize,
+    pub td_eccentric_has_void_warn: bool,
+    pub stub_td_critical: usize,
+    pub stub_cyl_critical: usize,
+    pub stub_td_report: Option<StockErrorReport>,
+    pub stub_cyl_report: Option<StockErrorReport>,
+}
+
+/// Consolidated state stored on [`crate::world::BddWorld`] for all migrated & Phase 32 rotary scenarios.
 #[derive(Debug, Default)]
 pub struct RotaryKeepoutMigState {
     pub sim_both_engines: bool,
@@ -310,6 +388,10 @@ pub struct RotaryKeepoutMigState {
     pub chuck_guard_cases: Option<ChuckGuardCasesState>,
     pub rotary_cusp_quality: Option<RotaryCuspQualityState>,
     pub rotary_metrology: Option<RotaryMetrologyState>,
+    pub rotary_box_stock: Option<RotaryBoxStockState>,
+    pub rotary_offaxis_reach: Option<RotaryOffAxisReachState>,
+    pub rotary_advisor_parity: Option<RotaryAdvisorParityState>,
+    pub rotary_offaxis_metrology: Option<RotaryOffAxisMetrologyState>,
     pub rapid_avoid: Option<RapidAvoidState>,
     pub fixture_trim_25d_3d: Option<FixtureTrim25d3dState>,
     pub multi_op_keepout: Option<MultiOpKeepoutState>,

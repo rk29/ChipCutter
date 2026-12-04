@@ -596,12 +596,15 @@ fn emit_continuous_spiral(
                 continue;
             }
 
-            // Roughing level (`li + 1 < n_levels`): stock-aware air-cut & already-cleared skipping
-            let r_stock_bound = if stepover_mm < tool_d * 0.95 {
-                r_prev_ceil
-            } else {
-                r_outer
-            };
+            // Roughing level (`li + 1 < n_levels`): stock-aware air-cut & already-cleared skipping.
+            // Never assume stock is cleared below `r_outer` on `li == 0` or when a lowered radial
+            // top ceiling override skipped outer stock, so approach/link rapids never enter uncut stock.
+            let r_stock_bound =
+                if li > 0 && r_ceiling_override.is_none() && stepover_mm < tool_d * 0.95 {
+                    r_prev_ceil
+                } else {
+                    r_outer
+                };
             let pad_deg = (tool_r / r_ceil.max(2.0)).to_degrees().clamp(3.0, 15.0);
 
             // Fast axial corner-clearing on box-stock levels strictly above the entire target mesh:
@@ -714,13 +717,17 @@ fn emit_continuous_spiral(
                 })
                 .collect();
 
+            // Merge intra-revolution cleared-crest gaps (< 270°) within the same axial pass so
+            // eccentric parts (e.g., crankshafts) skim smoothly over a single-turn crest at
+            // `r.max(r_ceil)` without per-revolution lift/plunge thrashing, while still lifting
+            // and skipping multi-turn completely cleared axial bands (e.g., crank webs).
             let runs = extract_padded_merged_rotary_runs(
                 &base_coords_refined,
                 &active,
                 tool_r.max(0.5),
                 pad_deg,
-                tool_d,
-                15.0,
+                stepover_mm.max(tool_d),
+                270.0,
             );
             if runs.is_empty() {
                 continue;
@@ -954,11 +961,12 @@ fn emit_continuous_spiral(
                     }
                 }
             } else {
-                let r_stock_bound = if stepover_mm < tool_d * 0.95 {
-                    r_prev_ceil
-                } else {
-                    r_outer
-                };
+                let r_stock_bound =
+                    if li > 0 && r_ceiling_override.is_none() && stepover_mm < tool_d * 0.95 {
+                        r_prev_ceil
+                    } else {
+                        r_outer
+                    };
                 let pad_deg = (tool_r / r_ceil.max(2.0)).to_degrees().clamp(3.0, 15.0);
                 let mut prev_lane_continuous = false;
 
@@ -1246,11 +1254,12 @@ fn emit_axial_parallel(
                 }
             }
         } else {
-            let r_stock_bound = if stepover_mm < tool_d * 0.95 {
-                r_prev_ceil
-            } else {
-                r_outer
-            };
+            let r_stock_bound =
+                if li > 0 && r_ceiling_override.is_none() && stepover_mm < tool_d * 0.95 {
+                    r_prev_ceil
+                } else {
+                    r_outer
+                };
             let mut prev_lane_continuous = false;
 
             for (lane, base_lane) in refined_lanes.iter().enumerate() {
@@ -1388,7 +1397,7 @@ fn decimate_rotary_strip(pts: &[(f64, f64, f64)], tol_mm: f64) -> Vec<(f64, f64,
         let b = pts[i + 1];
         let curved = (b.2 - a.2).abs() > 1e-3;
         let max_ang = if is_roughing {
-            if curved { 3.0 } else { 10.0 }
+            if curved { 5.0 } else { 10.0 }
         } else if curved {
             1.5
         } else {

@@ -732,13 +732,13 @@ Eliminates quadratic (`O(V²)`) post-load indexing, wasted periodic-surface UV p
 
 ---
 
-## Phase 32 — 4th-Axis Rotary Safety, Off-Axis Reach, Roughing Efficiency, & Metrology Hardening (Planned — M120–M123)
+## Phase 32 — 4th-Axis Rotary Safety, Off-Axis Reach, Roughing Efficiency, & Metrology Hardening (Completed — M120–M123)
 
 Hardens 4th-axis rotary machining (`Rotary2Linear`, `Rotary4AxisSim`), the Machinability Advisor, CL cycle-time estimation, and rotary simulation metrology for rectangular/box stock and eccentric / off-axis parts (such as multi-throw crankshafts and cams with chuck holding stubs) while preserving 100% parity on centered cylindrical-stock golden tests:
 
 ### Milestone 120 — Box-Stock Rotary Corner Safety & Stock-Aware Multi-Depth Roughing (`plans/120-milestone-120-plan.md`)
 - **Circumscribed `StockTop` Resolution (`chip-cam`):** Resolve default `HeightReference::StockTop` on rotary setups from `rot.stock_outer_radius_mm + offset` (rather than the flat box `aabb.max.z`), preventing pass 1 from skipping box corners and crashing full-depth into rectangular blanks.
-- **Stock-Aware Multi-Depth Air-Cut & Already-Cleared Skipping (`chip-cam`):** Track exact per-`(u, θ)` box/cylinder stock radius (`eval_rotary_stock_radius_mm`) and previous roughing level clearance across `rotary2linear.rs` and `rotary4axis_sim.rs` so roughing levels skip already-finished zones and empty air along box flats while decimating roughing passes at a safe coarse tolerance (`max(smooth_tol, 0.05 mm)`).
+- **Stock-Aware Multi-Depth Air-Cut & Already-Cleared Skipping (`chip-cam`):** Track exact per-`(u, θ)` box/cylinder stock radius (`eval_rotary_stock_radius_mm`) and previous roughing level clearance across `rotary2linear.rs` and `rotary4axis_sim.rs` with fast axial box-corner clearing above the target mesh, intra-revolution cleared-crest gap merging (`<= 270°` on full-turn continuous spirals to eliminate per-revolution lift/plunge thrashing while still lifting over multi-turn cleared axial bands), and safe coarse roughing decimation (`max(smooth_tol, 0.05 mm)`).
 
 ### Milestone 121 — Off-Axis / Eccentric 4-Axis Reach & Under-Axis Finishing (`plans/121-milestone-121-plan.md`)
 - **Off-Axis Centerline Void Lateral Probing (`chip-cam`):** Detect eccentric axial slices where `r_center == 0.0` while off-axis material exists nearby, relaxing the zero-clamp on `c_cross` inside `rotary4axis_sim.rs` so simultaneous `Y/X` lateral shifting can reach side walls and undersides of off-axis cylinders cleanly while keeping centered parts bit-identical.
