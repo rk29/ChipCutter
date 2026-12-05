@@ -3,16 +3,17 @@ use std::path::Path;
 use chip_cad::CadDocument;
 use chip_cam::{
     AxisAnchor, BoxAnchor27, FixtureKind, PinWcsZDatum, ProbedPinDatumSummary, ResolvedSetup,
-    Setup, WcsAxisRef, WcsFeaturePointRef, WcsOrientationMode, WcsOriginMode,
+    Setup, SetupModelTransform, WcsAxisRef, WcsFeaturePointRef, WcsOrientationMode, WcsOriginMode,
 };
-use chip_math::{DisplayUnit, EvalContext};
+use chip_math::{DVec3, DisplayUnit, EvalContext};
 
 use crate::{
-    panels::ViewportPickMode,
+    panels::{AlignEdgeTarget, ViewportPickMode},
     theme::ThemeTokens,
     widgets::{
-        BadgeTone, COMBO_COL_WIDTH, INPUT_COL_WIDTH, InspectorForm, badge_pill, drag_angle_deg,
-        grid_row, inspector_grid, section_card, static_card, viewport_pick_toggle,
+        BadgeTone, COMBO_COL_WIDTH, INPUT_COL_WIDTH, InspectorForm, OrientationPanelEdit,
+        OrientationPanelParams, OrientationPickButtons, badge_pill, drag_angle_deg, grid_row,
+        inspector_grid, render_orientation_panel, section_card, static_card, viewport_pick_toggle,
     },
 };
 
@@ -43,6 +44,17 @@ pub(super) fn show_wcs_tab(ui: &mut egui::Ui, mut ctx: WcsTabCtx<'_>) {
             true,
             |ui| {
                 render_target_bodies_body(ui, &mut ctx);
+            },
+        );
+    }
+    if ctx.cad_doc.is_some() {
+        section_card(
+            ui,
+            ("setup_model_pose_card", idx),
+            "Model Orientation & Placement (This Setup)",
+            true,
+            |ui| {
+                render_setup_model_pose_body(ui, &mut ctx);
             },
         );
     }
@@ -172,6 +184,161 @@ fn render_target_bodies_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
                     *ctx.mutated_label = Some("Target All Part Bodies");
                 }
             });
+        }
+    }
+}
+
+fn render_setup_model_pose_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
+    let Some(doc) = ctx.cad_doc else {
+        return;
+    };
+    let setup_idx = ctx.setup_idx;
+    let tok = ThemeTokens::from_ui(ui);
+    ui.colored_label(
+        tok.text_muted,
+        format!(
+            "Applies only to {} ({}) - other Setups keep their own orientation.",
+            ctx.setup.name,
+            ctx.setup.wcs_slot.label()
+        ),
+    );
+    ui.add_space(4.0);
+
+    let posed_aabb = ctx
+        .setup
+        .model_transform
+        .posed_aabb_for_doc(doc, &ctx.setup.target_bodies);
+    let pivot = if posed_aabb.is_valid() {
+        posed_aabb.center()
+    } else {
+        DVec3::ZERO
+    };
+
+    // Quick preset + placement row
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        if ui
+            .small_button("Y-Up -> Z-Up (+90 X)")
+            .on_hover_text("Rotate model +90 deg around X for this Setup only")
+            .clicked()
+        {
+            if ctx.setup.model_transform.is_identity() {
+                ctx.setup.model_transform = SetupModelTransform::y_up_to_z_up();
+                *ctx.mutated_label = Some("Convert Setup Model Y-Up to Z-Up");
+            } else if let Ok(next) =
+                ctx.setup
+                    .model_transform
+                    .rotated_axis_angle_deg(DVec3::X, 90.0, pivot)
+            {
+                ctx.setup.model_transform = next;
+                *ctx.mutated_label = Some("Convert Setup Model Y-Up to Z-Up");
+            }
+        }
+        if ui
+            .small_button("Center XY")
+            .on_hover_text("Center posed model XY bounding box at X=0, Y=0 for this Setup")
+            .clicked()
+        {
+            ctx.setup.model_transform = ctx.setup.model_transform.centered_xy_for_aabb(posed_aabb);
+            *ctx.mutated_label = Some("Center Setup Model XY");
+        }
+        if ui
+            .small_button("Drop Bottom to Z=0")
+            .on_hover_text("Shift posed model vertically so its bottom rests at Z=0 for this Setup")
+            .clicked()
+        {
+            ctx.setup.model_transform = ctx
+                .setup
+                .model_transform
+                .dropped_bottom_to_z0_for_aabb(posed_aabb);
+            *ctx.mutated_label = Some("Drop Setup Model Bottom to Z=0");
+        }
+        if ui
+            .small_button("Align Top to Z=0")
+            .on_hover_text(
+                "Shift posed model vertically so its top face sits at Z=0 for this Setup",
+            )
+            .clicked()
+        {
+            ctx.setup.model_transform = ctx
+                .setup
+                .model_transform
+                .aligned_top_to_z0_for_aabb(posed_aabb);
+            *ctx.mutated_label = Some("Align Setup Model Top to Z=0");
+        }
+    });
+    ui.add_space(4.0);
+
+    let edit = render_orientation_panel(
+        ui,
+        ("setup_model_pose_panel", setup_idx),
+        OrientationPanelParams {
+            rotate_deg: ctx.setup.model_transform.rotate_deg,
+            translate_mm: ctx.setup.model_transform.translate_mm,
+            display_unit: ctx.display_unit,
+            is_identity: ctx.setup.model_transform.is_identity(),
+            reset_label: "Reset Orientation & Placement",
+            reset_tooltip: "Restore this Setup's model orientation and placement to identity",
+            pick_buttons: Some(OrientationPickButtons {
+                face_mode: ViewportPickMode::PickSetupLayFlatFace { setup_idx },
+                face_label: "Lay Flat on Face...",
+                face_active_label: "Picking Face...",
+                face_tooltip: "Click any planar STEP face or mesh triangle to orient its normal to -Z for this Setup",
+                edge_x_mode: ViewportPickMode::PickSetupAlignEdge {
+                    setup_idx,
+                    target_axis: AlignEdgeTarget::PosX,
+                },
+                edge_x_label: "Align Edge -> +X...",
+                edge_x_active_label: "Picking +X Edge...",
+                edge_x_tooltip: "Click a straight 3D edge to clock the part along +X without disturbing Z",
+                edge_y_mode: Some(ViewportPickMode::PickSetupAlignEdge {
+                    setup_idx,
+                    target_axis: AlignEdgeTarget::PosY,
+                }),
+                edge_y_label: "Align Edge -> +Y...",
+                edge_y_active_label: "Picking +Y Edge...",
+                edge_y_tooltip: "Click a straight 3D edge to clock the part along +Y without disturbing Z",
+                enabled: doc.has_3d_geometry(),
+            }),
+        },
+        Some(ctx.pick_mode),
+    );
+
+    match edit {
+        OrientationPanelEdit::None => {}
+        OrientationPanelEdit::ApplyAxisAngle { axis, angle_deg } => {
+            if let Ok(next) = ctx
+                .setup
+                .model_transform
+                .rotated_axis_angle_deg(axis, angle_deg, pivot)
+            {
+                ctx.setup.model_transform = next;
+                *ctx.mutated_label = Some("Rotate Setup Model");
+            }
+        }
+        OrientationPanelEdit::EulerChanged { rotate_deg } => {
+            let next = SetupModelTransform::with_euler_deg(
+                rotate_deg,
+                ctx.setup.model_transform.translate_mm,
+            );
+            if next.validate().is_ok() {
+                ctx.setup.model_transform = next;
+                *ctx.mutated_label = Some("Edit Setup Model Rotation");
+            }
+        }
+        OrientationPanelEdit::TranslateChanged { translate_mm } => {
+            let next = SetupModelTransform::with_euler_deg(
+                ctx.setup.model_transform.rotate_deg,
+                translate_mm,
+            );
+            if next.validate().is_ok() {
+                ctx.setup.model_transform = next;
+                *ctx.mutated_label = Some("Edit Setup Model Placement");
+            }
+        }
+        OrientationPanelEdit::Reset => {
+            ctx.setup.model_transform = SetupModelTransform::IDENTITY;
+            *ctx.mutated_label = Some("Reset Setup Model Pose");
         }
     }
 }

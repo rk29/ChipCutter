@@ -776,7 +776,7 @@ Makes workpiece materials and cutting tools **globally available** across all ma
 
 ---
 
-## Phase 34 — Per-Setup Model & Stock Orientation/Placement, 4th-Axis Rotary Fixtures, & Modular Fixture Plate Polish (Planned — M128–M131)
+## Phase 34 — Per-Setup Model & Stock Orientation/Placement, 4th-Axis Rotary Fixtures, & Modular Fixture Plate Polish (Completed — M128–M131)
 
 Moves rigid 3D model orientation/placement to **per-setup** (`Setup.model_transform`) and adds matching **arbitrary 3D stock orientation/placement** (`Setup.stock_transform`) across the core CAM/simulation/viewport/CLI pipeline with a unified desktop orientation & placement UX—alongside built-in **Carvera Air** and **Makera Z1** 4th-axis rotary module collision fixtures, `"Makera Z1"` naming cleanup, **SMW 20mm Staggered Combined** default grid layout, and **opposite-end/opposite-side balanced clamp placement**—while staying `schema_version = 3` backward-compatible and preserving 100% golden G-code parity and zero edits to existing `.feature` files:
 

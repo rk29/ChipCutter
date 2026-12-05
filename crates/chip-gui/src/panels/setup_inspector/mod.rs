@@ -12,7 +12,7 @@ use std::path::Path;
 use chip_cad::{BodyId, CadDocument};
 use chip_cam::{
     AxisAnchor, BoxAnchor27, FixtureBody, ResolvedFixtureSolid, ResolvedSetup, RotaryConfig, Setup,
-    SetupHeights, StockConfig, WcsConfig, WorkOffsetSlot,
+    SetupHeights, SetupModelTransform, StockConfig, StockTransform, WcsConfig, WorkOffsetSlot,
 };
 use chip_machines::MachineDefinition;
 use chip_math::EvalContext;
@@ -76,10 +76,12 @@ pub struct SetupInspectorCtx<'a> {
 struct SetupParamsSnapshot {
     name: String,
     target_bodies: Vec<BodyId>,
+    model_transform: SetupModelTransform,
     wcs_slot: WorkOffsetSlot,
     post_profile: String,
     wcs: WcsConfig,
     stock: StockConfig,
+    stock_transform: StockTransform,
     carryover_from_setup_id: Option<String>,
     rotary: RotaryConfig,
     heights: SetupHeights,
@@ -93,10 +95,12 @@ impl SetupParamsSnapshot {
         Self {
             name: setup.name.clone(),
             target_bodies: setup.target_bodies.clone(),
+            model_transform: setup.model_transform,
             wcs_slot: setup.wcs_slot,
             post_profile: setup.post_profile.clone(),
             wcs: setup.wcs.clone(),
             stock: setup.stock.clone(),
+            stock_transform: setup.stock_transform,
             carryover_from_setup_id: setup.carryover_from_setup_id.clone(),
             rotary: setup.rotary.clone(),
             heights: setup.heights.clone(),
@@ -109,10 +113,12 @@ impl SetupParamsSnapshot {
     fn restore_into(self, setup: &mut Setup) {
         setup.name = self.name;
         setup.target_bodies = self.target_bodies;
+        setup.model_transform = self.model_transform;
         setup.wcs_slot = self.wcs_slot;
         setup.post_profile = self.post_profile;
         setup.wcs = self.wcs;
         setup.stock = self.stock;
+        setup.stock_transform = self.stock_transform;
         setup.carryover_from_setup_id = self.carryover_from_setup_id;
         setup.rotary = self.rotary;
         setup.heights = self.heights;
@@ -374,6 +380,7 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> bo
                         resolved,
                         preceding_setups: &preceding_setups,
                     },
+                    pick_mode,
                     &mut mutated_label,
                 ),
                 SetupTab::Fixtures => show_fixtures_tab(
@@ -427,12 +434,21 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> bo
 
     if let Some(action) = mutated_label {
         let post_only = action == "Change Post Profile" || action == "Rename Setup";
+        let pose_or_stock_changed = project.setups[setup_idx].model_transform
+            != pre_setup.model_transform
+            || project.setups[setup_idx].stock_transform != pre_setup.stock_transform;
         let mut pre_doc = project.clone();
         pre_setup.restore_into(&mut pre_doc.setups[setup_idx]);
         history.record_before_edit(action, None, &pre_doc);
         if !post_only {
             for op in &mut project.setups[setup_idx].operations {
                 op.mark_dirty();
+            }
+            if pose_or_stock_changed {
+                let mt = project.setups[setup_idx].model_transform;
+                let st = project.setups[setup_idx].stock_transform;
+                project.apply_setup_model_transform(setup_idx, mt);
+                project.apply_setup_stock_transform(setup_idx, st);
             }
         }
     }
@@ -480,6 +496,10 @@ pub(super) fn is_setup_wcs_pick_mode(mode: ViewportPickMode, setup_idx: usize) -
             | ViewportPickMode::SetupWcsXyPlane { setup_idx: s }
             | ViewportPickMode::SetupWcsXyPlaneXEdge { setup_idx: s }
             | ViewportPickMode::SetupWcsOriginFeature { setup_idx: s }
+            | ViewportPickMode::PickSetupLayFlatFace { setup_idx: s }
+            | ViewportPickMode::PickSetupAlignEdge { setup_idx: s, .. }
+            | ViewportPickMode::PickStockAlignFace { setup_idx: s }
+            | ViewportPickMode::PickStockAlignEdge { setup_idx: s, .. }
             if s == setup_idx
     )
 }
@@ -1839,6 +1859,291 @@ mod tests {
                 texts.iter().any(|t| t.contains(expected)),
                 "Fixtures tab missing '{expected}' in rendered labels"
             );
+        }
+    }
+
+    #[test]
+    fn m131_setup_model_and_stock_orientation_panels_edit_reset_and_undo() {
+        use chip_cad::{CadKernel, MonstertruckKernel};
+        use chip_cam::{
+            Operation, OperationKind, OperationStatus, Setup, SetupModelTransform, StockTransform,
+            WorkOffsetSlot,
+        };
+        use chip_fixtures::sample_machined_plate_step;
+
+        let step = sample_machined_plate_step().unwrap();
+        let doc = MonstertruckKernel
+            .load_step_bytes("plate.step", step.as_bytes(), 0.05)
+            .unwrap();
+        let mut proj = ProjectDocument::new("m131_setup_orient");
+        let mut op0 = Operation::new("op0", "Face", OperationKind::Facing);
+        op0.runtime_status = OperationStatus::Clean;
+        proj.setups[0].operations.push(op0);
+        let mut setup2 = Setup::new("setup_2", "Setup 2", WorkOffsetSlot::G55);
+        let mut op1 = Operation::new("op1", "Face2", OperationKind::Facing);
+        op1.runtime_status = OperationStatus::Clean;
+        setup2.operations.push(op1);
+        proj.setups.push(setup2);
+
+        let ctx = egui::Context::default();
+        let mut hist = UndoHistory::default();
+        let mut pick_mode = ViewportPickMode::InspectEntity;
+        let mut tab = SetupTab::Wcs;
+
+        // 1. Setup Inspector [WCS & Post] renders Model Orientation & Placement (This Setup)
+        let _ = run_setup_frame(
+            &ctx,
+            &mut proj,
+            &mut hist,
+            &mut tab,
+            &mut pick_mode,
+            None,
+            Some(&doc),
+            Vec::new(),
+        );
+        let shapes = run_setup_frame(
+            &ctx,
+            &mut proj,
+            &mut hist,
+            &mut tab,
+            &mut pick_mode,
+            None,
+            Some(&doc),
+            Vec::new(),
+        );
+        let plus90 = shapes
+            .iter()
+            .find_map(|cs| find_text_center(&cs.shape, "+90"))
+            .expect("+90 quick rotate button must render in Setup Model Orientation card");
+        let _ = run_setup_frame(
+            &ctx,
+            &mut proj,
+            &mut hist,
+            &mut tab,
+            &mut pick_mode,
+            None,
+            Some(&doc),
+            click_at(plus90),
+        );
+        assert!(
+            !proj.setups[0].model_transform.is_identity(),
+            "Setup 1 model_transform must update on +90 click"
+        );
+        assert!(
+            proj.setups[1].model_transform.is_identity(),
+            "Setup 2 model_transform must remain untouched"
+        );
+        assert_eq!(
+            proj.setups[0].operations[0].runtime_status,
+            OperationStatus::Dirty
+        );
+        assert_eq!(
+            proj.setups[1].operations[0].runtime_status,
+            OperationStatus::Clean
+        );
+
+        // Undo restores identity
+        assert!(hist.undo(&mut proj).is_some());
+        assert_eq!(
+            proj.setups[0].model_transform,
+            SetupModelTransform::IDENTITY
+        );
+
+        // 2. Setup Inspector [Stock] auto-expands Stock Orientation & Placement when non-identity
+        //    and displays the volumetric Tri-Dexel banner when X/Y tilt is active.
+        proj.setups[0].stock_transform =
+            StockTransform::with_euler_deg([12.0, 0.0, 0.0], [5.0, 0.0, 0.0]);
+        tab = SetupTab::Stock;
+        let _ = run_setup_frame(
+            &ctx,
+            &mut proj,
+            &mut hist,
+            &mut tab,
+            &mut pick_mode,
+            None,
+            Some(&doc),
+            Vec::new(),
+        );
+        let stock_shapes = run_setup_frame(
+            &ctx,
+            &mut proj,
+            &mut hist,
+            &mut tab,
+            &mut pick_mode,
+            None,
+            Some(&doc),
+            Vec::new(),
+        );
+        let mut stock_texts = Vec::new();
+        collect_texts(&stock_shapes, &mut stock_texts);
+        assert!(
+            stock_texts
+                .iter()
+                .any(|t| t.contains("Stock Orientation & Placement")),
+            "Stock tab must render Stock Orientation & Placement card"
+        );
+        assert!(
+            stock_texts
+                .iter()
+                .any(|t| t.contains("volumetric Tri-Dexel")),
+            "Tilted stock must display volumetric Tri-Dexel info banner"
+        );
+
+        let reset_btn = stock_shapes
+            .iter()
+            .find_map(|cs| find_text_center(&cs.shape, "Reset Stock Orientation & Placement"))
+            .expect("Reset Stock Orientation & Placement button must render");
+        let _ = run_setup_frame(
+            &ctx,
+            &mut proj,
+            &mut hist,
+            &mut tab,
+            &mut pick_mode,
+            None,
+            Some(&doc),
+            click_at(reset_btn),
+        );
+        assert_eq!(proj.setups[0].stock_transform, StockTransform::IDENTITY);
+        assert!(hist.undo(&mut proj).is_some());
+        assert!(proj.setups[0].stock_transform.has_xy_tilt());
+    }
+
+    #[test]
+    fn m131_setup_inspector_10_frame_layout_stability_and_zero_exotic_unicode() {
+        use chip_cad::{CadKernel, MonstertruckKernel};
+        use chip_cam::{RotaryDriveMode, RotaryFixturePreset, SetupModelTransform, StockTransform};
+        use chip_fixtures::sample_machined_plate_step;
+        use chip_project::add_rotary_module_fixture_in_setup;
+
+        use crate::theme::{AppTheme, apply_theme};
+
+        const BANNED: [char; 6] = ['✓', '☑', '☐', '▾', '▸', '↳'];
+        let step = sample_machined_plate_step().unwrap();
+        let doc = MonstertruckKernel
+            .load_step_bytes("plate.step", step.as_bytes(), 0.05)
+            .unwrap();
+        let mut proj = ProjectDocument::new("m131_stability");
+        proj.setups[0].model_transform =
+            SetupModelTransform::with_euler_deg([15.0, -10.0, 22.5], [4.0, -3.0, 1.5]);
+        proj.setups[0].stock_transform =
+            StockTransform::with_euler_deg([10.0, 5.0, 15.0], [2.0, -1.0, 0.5]);
+        proj.setups[0].rotary.mode = RotaryDriveMode::Simultaneous4Axis;
+        let _ =
+            add_rotary_module_fixture_in_setup(&mut proj, 0, RotaryFixturePreset::MakeraZ14thAxis);
+        let resolved = proj.setups[0]
+            .resolve_with_sketches(&doc, &proj.sketches, proj.display_units)
+            .unwrap();
+
+        for theme in [AppTheme::Dark, AppTheme::Light] {
+            for target_tab in [
+                SetupTab::Wcs,
+                SetupTab::Stock,
+                SetupTab::Fixtures,
+                SetupTab::Rotary,
+            ] {
+                let ctx = egui::Context::default();
+                apply_theme(&ctx, theme);
+                let mut hist = UndoHistory::default();
+                let mut tab = target_tab;
+                let mut pick_mode = ViewportPickMode::InspectEntity;
+                let mut sel_fix = Some(0);
+                let mut show_fix = true;
+                let mut show_27 = false;
+                let mut show_z = false;
+                let mut open_mm = false;
+                let mut open_post = None;
+                let mut m_ch = false;
+                let mut sw_mid = None;
+                let mut imp_fix = false;
+                let mut open_fj = false;
+                let mut open_fp = false;
+                let mut open_sj = false;
+
+                let mut settled_size: Option<egui::Vec2> = None;
+                for frame in 0..10 {
+                    let mut panel_rect = egui::Rect::NOTHING;
+                    let mut out = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(420.0, 960.0),
+                            )),
+                            time: Some(frame as f64 * 0.016),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            let resp =
+                                egui::Window::new(format!("setup_stability_{}", target_tab as u8))
+                                    .default_width(390.0)
+                                    .max_width(400.0)
+                                    .max_height(880.0)
+                                    .show(ui.ctx(), |ui| {
+                                        let _ = show_setup_inspector(
+                                            ui,
+                                            SetupInspectorCtx {
+                                                project: &mut proj,
+                                                setup_idx: 0,
+                                                history: &mut hist,
+                                                project_dir: None,
+                                                cad_doc: Some(&doc),
+                                                resolved: Some(Ok(&resolved)),
+                                                resolved_fixtures: &[],
+                                                fixture_safety: FixtureSafetySummary::default(),
+                                                tab: &mut tab,
+                                                pick_mode: &mut pick_mode,
+                                                selected_fixture_idx: &mut sel_fix,
+                                                show_fixtures: &mut show_fix,
+                                                show_27pt_dots: &mut show_27,
+                                                show_z_planes: &mut show_z,
+                                                machines: &[],
+                                                open_machine_manager: &mut open_mm,
+                                                open_post_inspector: &mut open_post,
+                                                machine_changed: &mut m_ch,
+                                                switch_machine_id: &mut sw_mid,
+                                                import_fixture_requested: &mut imp_fix,
+                                                open_flip_jig_wizard: &mut open_fj,
+                                                open_fixture_plate_wizard: &mut open_fp,
+                                                open_soft_jaw_wizard: &mut open_sj,
+                                            },
+                                        );
+                                    });
+                            if let Some(ir) = resp {
+                                panel_rect = ir.response.rect;
+                            }
+                        },
+                    );
+                    out.textures_delta.clear();
+
+                    if frame == 9 {
+                        let mut texts = Vec::new();
+                        collect_texts(&out.shapes, &mut texts);
+                        for txt in &texts {
+                            for ch in BANNED {
+                                assert!(
+                                    !txt.contains(ch),
+                                    "Setup tab {target_tab:?} ({theme:?}) rendered banned glyph '{ch}' in '{txt}'"
+                                );
+                            }
+                        }
+                    }
+
+                    if frame >= 2 {
+                        let sz = panel_rect.size();
+                        if let Some(base) = settled_size {
+                            assert!(
+                                (sz.x - base.x).abs() <= 1.0 && (sz.y - base.y).abs() <= 1.0,
+                                "Setup tab {target_tab:?} ({theme:?}) drifted on frame {frame}: ({:.2}, {:.2}) vs settled ({:.2}, {:.2})",
+                                sz.x,
+                                sz.y,
+                                base.x,
+                                base.y
+                            );
+                        } else {
+                            settled_size = Some(sz);
+                        }
+                    }
+                }
+            }
         }
     }
 }

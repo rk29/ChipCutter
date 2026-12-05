@@ -1,18 +1,21 @@
 use std::path::Path;
 
 use chip_cad::{
-    CadDocument, MAX_MODEL_SCALE, MIN_MODEL_SCALE, MeshUnitKind, ModelTransform, is_mesh_extension,
+    CadDocument, MAX_MODEL_SCALE, MIN_MODEL_SCALE, MeshUnitKind, euler_xyz_deg_to_rotation_matrix,
+    is_mesh_extension, rotation_matrix_to_xyz_euler_deg,
 };
+use chip_cam::SetupModelTransform;
 use chip_math::{DVec3, DisplayUnit, EvalContext};
 use chip_project::{ModelRole, ProjectDocument, UndoHistory};
 
 use crate::{
-    panels::{InspectorFocus, ViewportPickMode},
+    panels::{AlignEdgeTarget, InspectorFocus, ViewportPickMode},
     theme::ThemeTokens,
     widgets::{
-        BannerKind, COMBO_COL_WIDTH, INPUT_COL_WIDTH, InspectorForm, active_pick_banner,
-        drag_length_mm, empty_inspector_notice, grid_row, inline_banner, inspector_grid,
-        inspector_scroll_area, section_card, static_card, viewport_pick_toggle,
+        BannerKind, COMBO_COL_WIDTH, INPUT_COL_WIDTH, InspectorForm, OrientationPanelEdit,
+        OrientationPanelParams, OrientationPickButtons, active_pick_banner, drag_length_mm,
+        empty_inspector_notice, grid_row, inline_banner, inspector_grid, inspector_scroll_area,
+        render_orientation_panel, section_card, static_card,
     },
 };
 
@@ -20,6 +23,7 @@ use crate::{
 pub struct ModelInspectorCtx<'a> {
     pub project: &'a mut ProjectDocument,
     pub model_idx: usize,
+    pub active_setup_idx: usize,
     pub history: &'a mut UndoHistory,
     pub cad_doc: Option<&'a CadDocument>,
     pub lock_uniform_scale: &'a mut bool,
@@ -31,6 +35,7 @@ pub struct ModelInspectorCtx<'a> {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ModelInspectorResult {
     pub transform_changed: bool,
+    pub setup_pose_changed: bool,
     pub role_changed: bool,
     pub mesh_reload_requested: bool,
     pub fit_camera_requested: bool,
@@ -42,6 +47,7 @@ pub fn show_model_inspector(ui: &mut egui::Ui, ctx: ModelInspectorCtx<'_>) -> Mo
     let ModelInspectorCtx {
         project,
         model_idx,
+        active_setup_idx,
         history,
         cad_doc,
         lock_uniform_scale,
@@ -77,6 +83,17 @@ pub fn show_model_inspector(ui: &mut egui::Ui, ctx: ModelInspectorCtx<'_>) -> Mo
     let mut new_unit_override = pre_unit_override;
     let mut new_transform = pre_transform;
     let mut undo_label: Option<&'static str> = None;
+
+    let valid_setup_idx = (!project.setups.is_empty())
+        .then(|| active_setup_idx.min(project.setups.len().saturating_sub(1)));
+    let pre_setup_pose = valid_setup_idx
+        .map(|si| project.setups[si].model_transform)
+        .unwrap_or(SetupModelTransform::IDENTITY);
+    let mut new_setup_pose = pre_setup_pose;
+    let mut setup_pose_undo_label: Option<&'static str> = None;
+    let mut migrate_legacy_pose_clicked = false;
+    let has_legacy_rigid_pose = pre_transform.rotate_deg.iter().any(|v| v.abs() > 1e-9)
+        || pre_transform.translate_mm.iter().any(|v| v.abs() > 1e-9);
 
     // 1. Model Info & Live Bounding Box header card
     static_card(ui, None, |ui| {
@@ -150,6 +167,14 @@ pub fn show_model_inspector(ui: &mut egui::Ui, ctx: ModelInspectorCtx<'_>) -> Mo
     inspector_scroll_area(ui, ("model_inspector_scroll", model_idx), |ui| {
         active_pick_banner(ui, pick_mode, |m| {
             *m == ViewportPickMode::PickModelLayFlatFace { model_idx }
+                || valid_setup_idx.is_some_and(|si| {
+                    matches!(
+                        *m,
+                        ViewportPickMode::PickSetupLayFlatFace { setup_idx }
+                            | ViewportPickMode::PickSetupAlignEdge { setup_idx, .. }
+                            if setup_idx == si
+                    )
+                })
         });
 
         // 1b. Model Role & Mesh Import Units card (M89)
@@ -237,90 +262,206 @@ pub fn show_model_inspector(ui: &mut egui::Ui, ctx: ModelInspectorCtx<'_>) -> Mo
             },
         );
 
-        // 2. Quick Orientation card
-        section_card(
-            ui,
-            ("model_orient_card", model_idx),
-            "Quick Orientation",
-            true,
-            |ui| {
-                let pivot = if cur_aabb.is_valid() {
-                    cur_aabb.center()
-                } else {
-                    DVec3::ZERO
-                };
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .button("Y-Up -> Z-Up (+90° X)")
-                        .on_hover_text(
-                            "Convert Y-up exports (Blender, 3D print STLs) to CNC Z-up (+90° around X)",
-                        )
-                        .clicked()
-                    {
-                        if pre_transform.is_identity() {
-                            new_transform = ModelTransform::y_up_to_z_up();
-                        } else {
-                            new_transform =
-                                pre_transform.rotated_world_axis_deg(DVec3::X, 90.0, pivot);
-                        }
-                        undo_label = Some("Convert Model Y-Up to Z-Up");
-                        result.fit_camera_requested = true;
-                    }
+        // 2. Per-Setup Orientation & Placement card (edits active Setup.model_transform)
+        if let Some(si) = valid_setup_idx {
+            let setup_name = project.setups[si].name.clone();
+            let setup_slot = project.setups[si].wcs_slot.label();
+            let target_bodies = project.setups[si].target_bodies.clone();
+            let posed_aabb = pre_setup_pose.posed_aabb_for_doc(doc, &target_bodies);
+            let pivot = if posed_aabb.is_valid() {
+                posed_aabb.center()
+            } else {
+                DVec3::ZERO
+            };
 
-                    viewport_pick_toggle(
+            section_card(
+                ui,
+                ("model_orient_card", model_idx, si),
+                "Quick Orientation & Placement (Active Setup)",
+                true,
+                |ui| {
+                    inline_banner(
                         ui,
-                        pick_mode,
-                        ViewportPickMode::PickModelLayFlatFace { model_idx },
-                        "Lay Flat on Clicked Face…",
-                        "Picking Lay-Flat Face…",
-                        "Click any planar STEP face or STL triangle in the 3D viewport to lay it flat (-Z) on Z=0",
+                        BannerKind::Info,
+                        format!(
+                            "Editing pose for active Setup: {setup_name} ({setup_slot}). Other Setups keep their own orientation."
+                        ),
                     );
-                });
-
-                ui.add_space(4.0);
-                inspector_grid(ui, ("model_rot90_grid", model_idx), |ui| {
-                    for (axis_idx, axis_vec, axis_lbl) in [
-                        (0, DVec3::X, "Rotate X"),
-                        (1, DVec3::Y, "Rotate Y"),
-                        (2, DVec3::Z, "Rotate Z"),
-                    ] {
-                        grid_row(
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        if ui
+                            .small_button("Jump to Setup Inspector")
+                            .on_hover_text("Open the active Setup Inspector WCS & Model Orientation tab")
+                            .clicked()
+                        {
+                            *focus = InspectorFocus::Setup { setup_idx: si };
+                        }
+                        if ui
+                            .small_button("Y-Up -> Z-Up (+90 X)")
+                            .on_hover_text(
+                                "Convert Y-up exports to CNC Z-up (+90 deg around X) for the active Setup",
+                            )
+                            .clicked()
+                        {
+                            if pre_setup_pose.is_identity() {
+                                new_setup_pose = SetupModelTransform::y_up_to_z_up();
+                                setup_pose_undo_label = Some("Convert Setup Model Y-Up to Z-Up");
+                                result.fit_camera_requested = true;
+                            } else if let Ok(next) =
+                                pre_setup_pose.rotated_axis_angle_deg(DVec3::X, 90.0, pivot)
+                            {
+                                new_setup_pose = next;
+                                setup_pose_undo_label = Some("Convert Setup Model Y-Up to Z-Up");
+                                result.fit_camera_requested = true;
+                            }
+                        }
+                        if ui
+                            .small_button("Center XY")
+                            .on_hover_text("Center posed model XY at (0, 0) for the active Setup")
+                            .clicked()
+                        {
+                            new_setup_pose = pre_setup_pose.centered_xy_for_aabb(posed_aabb);
+                            setup_pose_undo_label = Some("Center Setup Model XY");
+                            result.fit_camera_requested = true;
+                        }
+                        if ui
+                            .small_button("Drop Bottom to Z=0")
+                            .on_hover_text("Shift posed model bottom to Z = 0 for the active Setup")
+                            .clicked()
+                        {
+                            new_setup_pose = pre_setup_pose.dropped_bottom_to_z0_for_aabb(posed_aabb);
+                            setup_pose_undo_label = Some("Drop Setup Model Bottom to Z=0");
+                            result.fit_camera_requested = true;
+                        }
+                        if ui
+                            .small_button("Align Top to Z=0")
+                            .on_hover_text("Shift posed model top to Z = 0 for the active Setup")
+                            .clicked()
+                        {
+                            new_setup_pose = pre_setup_pose.aligned_top_to_z0_for_aabb(posed_aabb);
+                            setup_pose_undo_label = Some("Align Setup Model Top to Z=0");
+                            result.fit_camera_requested = true;
+                        }
+                    });
+                    if has_legacy_rigid_pose {
+                        ui.add_space(4.0);
+                        inline_banner(
                             ui,
-                            axis_lbl,
-                            Some("Increment world-axis rotation by ±90° around model center"),
-                            |ui| {
-                                if ui
-                                    .small_button("-90°")
-                                    .on_hover_text(format!(
-                                        "Rotate model -90 degrees around the {axis_lbl} axis"
-                                    ))
-                                    .clicked()
-                                {
-                                    new_transform = pre_transform
-                                        .rotated_world_axis_deg(axis_vec, -90.0, pivot);
-                                    undo_label = Some("Rotate Model -90°");
-                                }
-                                if ui
-                                    .small_button("+90°")
-                                    .on_hover_text(format!(
-                                        "Rotate model +90 degrees around the {axis_lbl} axis"
-                                    ))
-                                    .clicked()
-                                {
-                                    new_transform =
-                                        pre_transform.rotated_world_axis_deg(axis_vec, 90.0, pivot);
-                                    undo_label = Some("Rotate Model +90°");
-                                }
-                                ui.colored_label(
-                                    tok.text_muted,
-                                    format!("{:.1}°", new_transform.rotate_deg[axis_idx]),
-                                );
-                            },
+                            BannerKind::Warn,
+                            format!(
+                                "Legacy project-level model pose detected (Rot [{:.1}, {:.1}, {:.1}] deg, Move [{:.2}, {:.2}, {:.2}] mm). Migrate it onto '{}' so each Setup owns an independent pose while keeping project-level Scale.",
+                                pre_transform.rotate_deg[0],
+                                pre_transform.rotate_deg[1],
+                                pre_transform.rotate_deg[2],
+                                pre_transform.translate_mm[0],
+                                pre_transform.translate_mm[1],
+                                pre_transform.translate_mm[2],
+                                setup_name,
+                            ),
                         );
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            if ui
+                                .small_button("Migrate Pose to Active Setup")
+                                .on_hover_text(
+                                    "Move legacy project-level rotation/translation onto the active Setup (preserving project Scale)",
+                                )
+                                .clicked()
+                            {
+                                migrate_legacy_pose_clicked = true;
+                            }
+                            if ui
+                                .small_button("Clear Legacy Pose")
+                                .on_hover_text(
+                                    "Zero legacy project-level rotation/translation while preserving project Scale",
+                                )
+                                .clicked()
+                            {
+                                new_transform.rotate_deg = [0.0; 3];
+                                new_transform.translate_mm = [0.0; 3];
+                                undo_label = Some("Clear Legacy Model Pose");
+                                result.fit_camera_requested = true;
+                            }
+                        });
                     }
-                });
-            },
-        );
+
+                    ui.add_space(4.0);
+
+                    let edit = render_orientation_panel(
+                        ui,
+                        ("model_insp_setup_pose", model_idx, si),
+                        OrientationPanelParams {
+                            rotate_deg: new_setup_pose.rotate_deg,
+                            translate_mm: new_setup_pose.translate_mm,
+                            display_unit: unit,
+                            is_identity: new_setup_pose.is_identity(),
+                            reset_label: "Reset Orientation & Placement",
+                            reset_tooltip: "Restore active Setup model orientation and placement to identity",
+                            pick_buttons: Some(OrientationPickButtons {
+                                face_mode: ViewportPickMode::PickSetupLayFlatFace { setup_idx: si },
+                                face_label: "Lay Flat on Face...",
+                                face_active_label: "Picking Face...",
+                                face_tooltip: "Click any planar STEP face or mesh triangle to orient it to -Z for the active Setup",
+                                edge_x_mode: ViewportPickMode::PickSetupAlignEdge {
+                                    setup_idx: si,
+                                    target_axis: AlignEdgeTarget::PosX,
+                                },
+                                edge_x_label: "Align Edge -> +X...",
+                                edge_x_active_label: "Picking +X Edge...",
+                                edge_x_tooltip: "Click a straight 3D edge to clock the part along +X for the active Setup",
+                                edge_y_mode: Some(ViewportPickMode::PickSetupAlignEdge {
+                                    setup_idx: si,
+                                    target_axis: AlignEdgeTarget::PosY,
+                                }),
+                                edge_y_label: "Align Edge -> +Y...",
+                                edge_y_active_label: "Picking +Y Edge...",
+                                edge_y_tooltip: "Click a straight 3D edge to clock the part along +Y for the active Setup",
+                                enabled: doc.has_3d_geometry(),
+                            }),
+                        },
+                        Some(pick_mode),
+                    );
+                    match edit {
+                        OrientationPanelEdit::None => {}
+                        OrientationPanelEdit::ApplyAxisAngle { axis, angle_deg } => {
+                            if let Ok(next) =
+                                pre_setup_pose.rotated_axis_angle_deg(axis, angle_deg, pivot)
+                            {
+                                new_setup_pose = next;
+                                setup_pose_undo_label = Some("Rotate Setup Model");
+                            }
+                        }
+                        OrientationPanelEdit::EulerChanged { rotate_deg } => {
+                            let next = SetupModelTransform::with_euler_deg(
+                                rotate_deg,
+                                new_setup_pose.translate_mm,
+                            );
+                            if next.validate().is_ok() {
+                                new_setup_pose = next;
+                                setup_pose_undo_label = Some("Edit Setup Model Rotation");
+                            }
+                        }
+                        OrientationPanelEdit::TranslateChanged { translate_mm } => {
+                            let next = SetupModelTransform::with_euler_deg(
+                                new_setup_pose.rotate_deg,
+                                translate_mm,
+                            );
+                            if next.validate().is_ok() {
+                                new_setup_pose = next;
+                                setup_pose_undo_label = Some("Edit Setup Model Placement");
+                            }
+                        }
+                        OrientationPanelEdit::Reset => {
+                            new_setup_pose = SetupModelTransform::IDENTITY;
+                            setup_pose_undo_label = Some("Reset Setup Model Pose");
+                            result.fit_camera_requested = true;
+                        }
+                    }
+                },
+            );
+        }
 
         // 3. Scale & Target Dimensions card
         section_card(
@@ -493,106 +634,11 @@ pub fn show_model_inspector(ui: &mut egui::Ui, ctx: ModelInspectorCtx<'_>) -> Mo
             },
         );
 
-        // 4. Quick Placement card
-        section_card(
-            ui,
-            ("model_place_card", model_idx),
-            "Quick Placement",
-            true,
-            |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .button("Center XY on Origin")
-                        .on_hover_text("Center model bounding box at X=0, Y=0")
-                        .clicked()
-                    {
-                        new_transform = pre_transform.centered_xy_for_aabb(cur_aabb);
-                        undo_label = Some("Center Model XY");
-                        result.fit_camera_requested = true;
-                    }
-                    if ui
-                        .button("Drop Bottom to Z = 0")
-                        .on_hover_text("Shift model vertically so its lowest point rests at Z = 0")
-                        .clicked()
-                    {
-                        new_transform = pre_transform.dropped_bottom_to_z0_for_aabb(cur_aabb);
-                        undo_label = Some("Drop Model Bottom to Z=0");
-                        result.fit_camera_requested = true;
-                    }
-                    if ui
-                        .button("Align Top to Z = 0")
-                        .on_hover_text("Shift model vertically so its top face sits at Z = 0")
-                        .clicked()
-                    {
-                        new_transform = pre_transform.aligned_top_to_z0_for_aabb(cur_aabb);
-                        undo_label = Some("Align Model Top to Z=0");
-                        result.fit_camera_requested = true;
-                    }
-                    if ui
-                        .add_enabled(
-                            !pre_transform.is_identity(),
-                            egui::Button::new("Reset Transform"),
-                        )
-                        .on_hover_text("Restore raw untransformed CAD / STL coordinates")
-                        .clicked()
-                    {
-                        new_transform = ModelTransform::IDENTITY;
-                        undo_label = Some("Reset Model Transform");
-                        result.fit_camera_requested = true;
-                    }
-                });
-            },
-        );
-
-        // 5. Exact Rotation & Translation card
-        section_card(
-            ui,
-            ("model_exact_card", model_idx),
-            "Exact Rotation & Translation",
-            true,
-            |ui| {
-                inspector_grid(ui, ("model_exact_grid", model_idx), |ui| {
-                    let mut f = InspectorForm::new(ui, ("model_exact_form", model_idx), &eval_ctx);
-                    for (axis_idx, lbl) in [
-                        (0, "Rotate X (°)"),
-                        (1, "Rotate Y (°)"),
-                        (2, "Rotate Z (°)"),
-                    ] {
-                        f.set_tip(
-                            "Intrinsic XYZ Euler rotation angle in degrees (applied after Scale)",
-                        )
-                        .angle_deg(
-                            lbl,
-                            &mut new_transform.rotate_deg[axis_idx],
-                            -360.0,
-                            360.0,
-                            0.5,
-                            "Edit Model Rotation",
-                        );
-                    }
-                    for (axis_idx, lbl) in [(0, "Move X"), (1, "Move Y"), (2, "Move Z")] {
-                        f.set_tip("World translation offset applied after Scale and Rotation")
-                            .length_mm(
-                                lbl,
-                                &mut new_transform.translate_mm[axis_idx],
-                                -100_000.0,
-                                100_000.0,
-                                0.5,
-                                "Edit Model Translation",
-                            );
-                    }
-                    if let Some(lbl) = f.take_undo_label() {
-                        undo_label = Some(lbl);
-                    }
-                });
-            },
-        );
-
         ui.add_space(4.0);
         inline_banner(
             ui,
             BannerKind::Info,
-            "Model Transform fixes raw STEP/STL export orientation, size, and base position non-destructively across the whole project (preserved on Ctrl+R reload). Use Setup -> WCS & Post for per-operation fixture datums (G54 Op-1 / G55 Op-2 flip).",
+            "Model Role, Import Units, and Scale apply at the project level (preserved on Ctrl+R reload). Rigid orientation and placement live per-Setup so Op 1 (G54) and Op 2 (G55) can orient the same model independently.",
         );
     });
 
@@ -616,6 +662,41 @@ pub fn show_model_inspector(ui: &mut egui::Ui, ctx: ModelInspectorCtx<'_>) -> Mo
             }
         }
         result.mesh_reload_requested = true;
+    }
+
+    if migrate_legacy_pose_clicked && let Some(si) = valid_setup_idx {
+        let legacy_r = euler_xyz_deg_to_rotation_matrix(pre_transform.rotate_deg);
+        let legacy_t = DVec3::from_array(pre_transform.translate_mm);
+        let cur_r = pre_setup_pose.rotation_matrix();
+        let cur_t = DVec3::from_array(pre_setup_pose.translate_mm);
+        let composed_r = cur_r * legacy_r;
+        let composed_t = cur_r * legacy_t + cur_t;
+        let migrated_pose = SetupModelTransform::with_euler_deg(
+            rotation_matrix_to_xyz_euler_deg(composed_r),
+            [composed_t.x, composed_t.y, composed_t.z],
+        );
+        if migrated_pose.validate().is_ok() {
+            history.record_before_edit("Migrate Legacy Model Pose to Active Setup", None, project);
+            project.models[model_idx].transform.rotate_deg = [0.0; 3];
+            project.models[model_idx].transform.translate_mm = [0.0; 3];
+            project.apply_setup_model_transform(si, migrated_pose);
+            for setup in &mut project.setups {
+                for op in &mut setup.operations {
+                    op.mark_dirty();
+                }
+            }
+            result.transform_changed = true;
+            result.setup_pose_changed = true;
+            result.fit_camera_requested = true;
+        }
+    } else if let Some(action_lbl) = setup_pose_undo_label
+        && let Some(si) = valid_setup_idx
+        && new_setup_pose != pre_setup_pose
+        && new_setup_pose.validate().is_ok()
+    {
+        history.record_before_edit(action_lbl, None, project);
+        project.apply_setup_model_transform(si, new_setup_pose);
+        result.setup_pose_changed = true;
     }
 
     if let Some(action_lbl) = undo_label
@@ -718,6 +799,7 @@ mod tests {
                             ModelInspectorCtx {
                                 project,
                                 model_idx: 0,
+                                active_setup_idx: 0,
                                 history,
                                 cad_doc: Some(&doc),
                                 lock_uniform_scale: lock_uniform,
@@ -842,5 +924,189 @@ mod tests {
             Some("Change Mesh Import Units")
         );
         assert_eq!(project.models[0].unit_override, None);
+    }
+
+    #[test]
+    fn m131_model_inspector_edits_active_setup_pose_migrates_legacy_pose_and_10_frame_stability() {
+        use chip_cad::ModelTransform;
+        use chip_cam::{Setup, SetupModelTransform, WorkOffsetSlot};
+
+        const BANNED: [char; 6] = ['✓', '☑', '☐', '▾', '▸', '↳'];
+        let stl = sample_sculpted_dome_stl_bytes();
+        let doc = load_mesh_cad_document("dome.stl", &stl, &MeshImportOptions::default()).unwrap();
+
+        let mut project = ProjectDocument::new("M131 Model Inspector");
+        let mut entry = ModelEntry::new("model_1", "dome.stl", "0".repeat(64));
+        entry.transform = ModelTransform {
+            rotate_deg: [90.0, 0.0, 0.0],
+            translate_mm: [5.0, -3.0, 2.0],
+            scale: [2.0, 2.0, 2.0],
+        };
+        project.models.push(entry);
+        project
+            .setups
+            .push(Setup::new("setup_2", "Setup 2", WorkOffsetSlot::G55));
+
+        let mut history = UndoHistory::default();
+        let mut lock_uniform = true;
+        let mut pick_mode = ViewportPickMode::InspectEntity;
+        let mut focus = InspectorFocus::Model { model_idx: 0 };
+        let ctx = egui::Context::default();
+
+        // 1. Prime and click "Migrate Pose to Active Setup" (active_setup_idx = 0)
+        let run = |events: Vec<egui::Event>,
+                   project: &mut ProjectDocument,
+                   history: &mut UndoHistory,
+                   lock_uniform: &mut bool,
+                   pick_mode: &mut ViewportPickMode,
+                   focus: &mut InspectorFocus,
+                   time: f64| {
+            let mut res = Default::default();
+            let mut win_rect = egui::Rect::NOTHING;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(520.0, 960.0),
+                    )),
+                    events,
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ui| {
+                    let resp = egui::Window::new("model_insp_stability")
+                        .default_width(420.0)
+                        .default_height(860.0)
+                        .max_width(440.0)
+                        .max_height(880.0)
+                        .show(ui.ctx(), |ui| {
+                            res = show_model_inspector(
+                                ui,
+                                ModelInspectorCtx {
+                                    project,
+                                    model_idx: 0,
+                                    active_setup_idx: 0,
+                                    history,
+                                    cad_doc: Some(&doc),
+                                    lock_uniform_scale: lock_uniform,
+                                    pick_mode,
+                                    focus,
+                                },
+                            );
+                        });
+                    if let Some(ir) = resp {
+                        win_rect = ir.response.rect;
+                    }
+                },
+            );
+            out.textures_delta.clear();
+            (out.shapes, res, win_rect)
+        };
+
+        let _ = run(
+            vec![],
+            &mut project,
+            &mut history,
+            &mut lock_uniform,
+            &mut pick_mode,
+            &mut focus,
+            0.0,
+        );
+        let (shapes, _, _) = run(
+            vec![],
+            &mut project,
+            &mut history,
+            &mut lock_uniform,
+            &mut pick_mode,
+            &mut focus,
+            0.016,
+        );
+        let migrate_pt = shapes
+            .iter()
+            .find_map(|cs| find_text(&cs.shape, "Migrate Pose to Active Setup"))
+            .expect("Migrate Pose to Active Setup button must render for legacy pose");
+        let (_, res_mig, _) = run(
+            click(migrate_pt),
+            &mut project,
+            &mut history,
+            &mut lock_uniform,
+            &mut pick_mode,
+            &mut focus,
+            0.032,
+        );
+        assert!(res_mig.transform_changed && res_mig.setup_pose_changed);
+        assert_eq!(project.models[0].transform.rotate_deg, [0.0; 3]);
+        assert_eq!(project.models[0].transform.translate_mm, [0.0; 3]);
+        assert_eq!(project.models[0].transform.scale, [2.0, 2.0, 2.0]);
+        assert!((project.setups[0].model_transform.rotate_deg[0] - 90.0).abs() < 1e-6);
+        assert!((project.setups[0].model_transform.translate_mm[0] - 5.0).abs() < 1e-6);
+        assert_eq!(
+            project.setups[1].model_transform,
+            SetupModelTransform::IDENTITY
+        );
+
+        // Undo restores legacy ModelEntry pose & identity Setup pose atomically
+        assert_eq!(
+            history.undo(&mut project).as_deref(),
+            Some("Migrate Legacy Model Pose to Active Setup")
+        );
+        assert_eq!(project.models[0].transform.rotate_deg, [90.0, 0.0, 0.0]);
+        assert_eq!(
+            project.setups[0].model_transform,
+            SetupModelTransform::IDENTITY
+        );
+
+        // 2. 10-frame layout stability check (<= 1.0 px drift across frames 2..10) + zero banned glyphs
+        let mut settled: Option<egui::Vec2> = None;
+        for frame in 0..10 {
+            let (fr_shapes, _, rect) = run(
+                vec![],
+                &mut project,
+                &mut history,
+                &mut lock_uniform,
+                &mut pick_mode,
+                &mut focus,
+                0.1 + frame as f64 * 0.016,
+            );
+            if frame == 9 {
+                fn check_shape(shape: &egui::Shape, banned: &[char]) {
+                    match shape {
+                        egui::Shape::Text(t) => {
+                            let s = t.galley.text();
+                            for &ch in banned {
+                                assert!(
+                                    !s.contains(ch),
+                                    "Model Inspector rendered banned glyph '{ch}' in '{s}'"
+                                );
+                            }
+                        }
+                        egui::Shape::Vec(v) => {
+                            for child in v {
+                                check_shape(child, banned);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                for cs in &fr_shapes {
+                    check_shape(&cs.shape, &BANNED);
+                }
+            }
+            if frame >= 2 {
+                let sz = rect.size();
+                if let Some(base) = settled {
+                    assert!(
+                        (sz.x - base.x).abs() <= 1.0 && (sz.y - base.y).abs() <= 1.0,
+                        "Model Inspector drifted on frame {frame}: ({:.2}, {:.2}) vs settled ({:.2}, {:.2})",
+                        sz.x,
+                        sz.y,
+                        base.x,
+                        base.y
+                    );
+                } else {
+                    settled = Some(sz);
+                }
+            }
+        }
     }
 }

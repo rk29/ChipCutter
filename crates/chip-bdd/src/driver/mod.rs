@@ -10,6 +10,7 @@
 pub mod cli;
 pub mod gui;
 pub mod in_process;
+pub(crate) mod phase34_shared;
 
 use std::{
     env, fmt, fs,
@@ -20,9 +21,10 @@ use std::{
 
 use chip_cad::{CadDocument, CadError, FaceId, MeasurementResult, MeshUnitKind, ModelTransform};
 use chip_cam::{
-    CamError, EffectiveCuttingParams, FixturePlateClamp, FixturePlatePin, FixturePlatePreset,
-    FixturePlateSlotIssue, GeneratedToolpath, GridCoord, OperationStatus, PinWcsZDatum,
-    ProbedPinDatumSummary, ReachAnalysisResult, ResolvedSetup,
+    CamError, EffectiveCuttingParams, FixtureGridPattern, FixturePlateClamp, FixturePlatePin,
+    FixturePlatePreset, FixturePlateSlotIssue, GeneratedToolpath, GridCoord, OperationStatus,
+    PinWcsZDatum, ProbedPinDatumSummary, ReachAnalysisResult, ResolvedSetup, RotaryChuckKind,
+    RotaryFixturePreset, RotaryJawOrientation, SetupModelTransform, StockTransform,
 };
 use chip_cli::CliRunOutput;
 use chip_machines::MachineDefinition;
@@ -728,6 +730,104 @@ pub struct DriverGlobalToolCatalogOutcome {
     pub assigned_custom_tool_id_after_switch: Option<String>,
 }
 
+/// Request parameters for verifying built-in 4th-axis rotary module collision fixtures (`M128`/`M131`).
+#[derive(Debug, Clone)]
+pub struct DriverRotaryFixtureRequest {
+    pub preset: RotaryFixturePreset,
+    pub chuck_kind: RotaryChuckKind,
+    pub jaw_orientation: RotaryJawOrientation,
+    pub include_tailstock: bool,
+    pub stock_diameter_mm: f64,
+    pub stock_length_mm: f64,
+}
+
+/// Outcome of [`BddDriver::exercise_rotary_module_fixture`].
+#[derive(Debug, Clone)]
+pub struct DriverRotaryFixtureOutcome {
+    pub default_chuck_is_four_jaw: bool,
+    pub applied_chuck_kind: RotaryChuckKind,
+    pub applied_jaw_orientation: RotaryJawOrientation,
+    pub has_tailstock: bool,
+    pub resolved_triangle_count: usize,
+    pub resolved_span_u_mm: f64,
+    pub encroaching_fixture_collisions: usize,
+    pub safe_fixture_collisions: usize,
+}
+
+/// Request parameters for verifying SMW 20mm staggered default grid, `"makera-z1"` alias
+/// resolution, and opposite-end/side balanced clamps (`M128`/`M131`).
+#[derive(Debug, Clone)]
+pub struct DriverSmwAliasClampsRequest {
+    pub part_size_xyz_mm: [f64; 3],
+    pub flip_axis: chip_project::FlipAxis,
+}
+
+/// Outcome of [`BddDriver::exercise_smw_plate_alias_and_opposing_clamps`].
+#[derive(Debug, Clone)]
+pub struct DriverSmwAliasClampsOutcome {
+    pub smw_default_pattern: FixtureGridPattern,
+    pub alias_resolved_id: String,
+    pub alias_resolved_name: String,
+    pub clamp_count: usize,
+    pub clamp_inward_dot: f64,
+    pub sim_fixture_collisions: usize,
+    pub sim_rapid_crashes: usize,
+}
+
+/// Request parameters for verifying independent per-setup model orientation & placement,
+/// two-setup volumetric carryover, and Undo rollback (`M129`/`M131`).
+#[derive(Debug, Clone)]
+pub struct DriverPerSetupModelPoseRequest {
+    pub part_size_xyz_mm: [f64; 3],
+    pub setup1_axis: [f64; 3],
+    pub setup1_angle_deg: f64,
+    pub setup1_translate_mm: [f64; 3],
+    pub setup2_euler_deg: [f64; 3],
+    pub setup2_translate_mm: [f64; 3],
+}
+
+/// Outcome of [`BddDriver::exercise_per_setup_model_pose_carryover_and_undo`].
+#[derive(Debug, Clone)]
+pub struct DriverPerSetupModelPoseOutcome {
+    pub setup1_model_aabb_size: [f64; 3],
+    pub setup2_model_aabb_size: [f64; 3],
+    pub setup1_pose_unchanged_after_setup2_edit: bool,
+    pub setup1_pose_applied: SetupModelTransform,
+    pub setup2_pose_applied: SetupModelTransform,
+    pub carryover_from_setup1: Option<String>,
+    pub setup1_removed_volume_mm3: f64,
+    pub setup2_starting_volume_mm3: f64,
+    pub setup2_initial_volume_mm3: f64,
+    pub total_critical_errors: usize,
+    pub pose_restored_after_undo: bool,
+}
+
+/// Request parameters for verifying arbitrary rotated/translated stock orientation, automatic
+/// volumetric Tri-Dexel promotion, facing + 3D roughing clearance, and `.chip.toml` round-trip
+/// persistence (`M130`/`M131`).
+#[derive(Debug, Clone)]
+pub struct DriverOrientedStockRequest {
+    pub part_size_xyz_mm: [f64; 3],
+    pub tilt_rx_deg: f64,
+    pub tilt_ry_deg: f64,
+    pub yaw_rz_deg: f64,
+    pub translate_mm: [f64; 3],
+    pub stock_margin_xy_mm: f64,
+    pub stock_margin_top_mm: f64,
+    pub stock_margin_bottom_mm: f64,
+}
+
+/// Outcome of [`BddDriver::exercise_oriented_stock_volumetric_sim_and_roundtrip`].
+#[derive(Debug, Clone)]
+pub struct DriverOrientedStockOutcome {
+    pub requires_volumetric_sim: bool,
+    pub sim_stock_kind: String,
+    pub facing_and_roughing_generated: bool,
+    pub removed_volume_mm3: f64,
+    pub critical_error_count: usize,
+    pub reloaded_stock_transform: StockTransform,
+}
+
 /// Outcome of validating/opening a project file on disk (legacy migration vs corrupted/future).
 #[derive(Debug)]
 pub enum DriverProjectOpenOutcome {
@@ -1122,4 +1222,32 @@ pub trait BddDriver {
         &mut self,
         req: &DriverGlobalToolCatalogRequest,
     ) -> Result<DriverGlobalToolCatalogOutcome, StepError>;
+
+    /// Exercises built-in 4th-axis rotary module fixtures (headstock, 4-jaw/3-jaw chuck,
+    /// tailstock) and verifies encroaching collision detection vs. safe-clearance passes (`M128`/`M131`).
+    fn exercise_rotary_module_fixture(
+        &mut self,
+        req: &DriverRotaryFixtureRequest,
+    ) -> Result<DriverRotaryFixtureOutcome, StepError>;
+
+    /// Exercises SMW 20mm staggered combined default hole grid, `"makera-z1"` machine alias
+    /// resolution, and opposing balanced 2-clamp placement in the modular plate flip wizard (`M128`/`M131`).
+    fn exercise_smw_plate_alias_and_opposing_clamps(
+        &mut self,
+        req: &DriverSmwAliasClampsRequest,
+    ) -> Result<DriverSmwAliasClampsOutcome, StepError>;
+
+    /// Exercises independent per-setup `SetupModelTransform` across Op 1 and Op 2 on one shared
+    /// 3D part, volumetric stock carryover simulation, and Undo restoration (`M129`/`M131`).
+    fn exercise_per_setup_model_pose_carryover_and_undo(
+        &mut self,
+        req: &DriverPerSetupModelPoseRequest,
+    ) -> Result<DriverPerSetupModelPoseOutcome, StepError>;
+
+    /// Exercises arbitrary rotated and translated `StockTransform`, automatic volumetric simulation
+    /// promotion on X/Y tilt, facing + 3D roughing clearance, and `.chip.toml` persistence (`M130`/`M131`).
+    fn exercise_oriented_stock_volumetric_sim_and_roundtrip(
+        &mut self,
+        req: &DriverOrientedStockRequest,
+    ) -> Result<DriverOrientedStockOutcome, StepError>;
 }

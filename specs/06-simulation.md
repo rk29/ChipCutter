@@ -101,7 +101,7 @@ During simulation (and automatically during `chipcutter simulate` / `chipcutter 
 
 ---
 
-## Planned (Phase 34 / M128–M130) — Oriented Stock Simulation, Per-Setup Pose Carryover, & Rotary Module Collisions
+## Phase 34 (Completed — M128–M131) — Oriented Stock Simulation, Per-Setup Pose Carryover, & Rotary Module Collisions
 
 1. **Analytic Oriented-Stock Initialization (`chip-stock`, `chip-sim`, M130):**
    - `StockShapeSpec` mirrors `ResolvedStockGeometry`'s oriented box frame (OBB center, orthonormal basis, half-extents) and oriented cylinder axis while preserving the exact axis-aligned fast path and golden parity when `stock_transform.is_identity()`.
@@ -111,4 +111,4 @@ During simulation (and automatically during `chipcutter simulate` / `chipcutter 
 2. **Per-Setup Model Pose Carryover (`chip-cam`, `chip-project`, M129):**
    - Because `Setup.model_transform` composes rigidly into `ResolvedSetup.frame`, multi-setup `TriDexelStock::transform_to_frame(src.frame, dst.frame, ...)` automatically transfers Op 1's remaining machined stock onto an independently oriented Op 2 part with zero geometry duplication or alignment drift.
 3. **Rule 6 Collision Coverage for 4th-Axis Rotary Module Fixtures (M128):**
-   - `FixtureKind::RotaryModule` (`CarveraAir4thAxis`, `MakeraZ14thAxis`, `Custom`) resolves to a watertight `TriMesh3D` + `FlatBvh` covering headstock, 3-jaw chuck, optional tailstock, and base plate, participating directly in Rule 6 `FixtureCollision` across Heightfield, Tri-Dexel, and Cylindrical engines.
+   - `FixtureKind::RotaryModule` (`CarveraAir4thAxis`, `MakeraZ14thAxis`, `Custom`) resolves to a watertight `TriMesh3D` + `FlatBvh` covering headstock, 3-jaw or 4-jaw chuck (`Forward` / `Reverse` jaws), optional tailstock, and base plate, participating directly in Rule 6 `FixtureCollision` across Heightfield, Tri-Dexel, and Cylindrical engines.

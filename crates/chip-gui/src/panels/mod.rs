@@ -129,6 +129,29 @@ pub enum GeometryPickTarget {
     AvoidKeepOut,
 }
 
+/// Target horizontal WCS/world axis when clocking a part or stock edge via interactive 3D picking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlignEdgeTarget {
+    PosX,
+    PosY,
+}
+
+impl AlignEdgeTarget {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::PosX => "+X",
+            Self::PosY => "+Y",
+        }
+    }
+
+    pub const fn unit_vec(self) -> chip_math::DVec3 {
+        match self {
+            Self::PosX => chip_math::DVec3::X,
+            Self::PosY => chip_math::DVec3::Y,
+        }
+    }
+}
+
 /// Interactive 3D viewport selection capture mode driven by Setup WCS or Operation Geometry/Passes tabs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ViewportPickMode {
@@ -182,6 +205,20 @@ pub enum ViewportPickMode {
     },
     PickModelLayFlatFace {
         model_idx: usize,
+    },
+    PickSetupLayFlatFace {
+        setup_idx: usize,
+    },
+    PickSetupAlignEdge {
+        setup_idx: usize,
+        target_axis: AlignEdgeTarget,
+    },
+    PickStockAlignFace {
+        setup_idx: usize,
+    },
+    PickStockAlignEdge {
+        setup_idx: usize,
+        target_axis: AlignEdgeTarget,
     },
     PlaceFixtureClamp {
         setup_idx: usize,
@@ -248,6 +285,24 @@ impl ViewportPickMode {
                 "Lay Flat on Face: Click any planar STEP face or STL triangle to lay it flat (-Z) on Z=0 (Esc to cancel)"
                     .to_string(),
             ),
+            Self::PickSetupLayFlatFace { .. } => Some(
+                "Lay Setup Model Flat: Click any planar STEP face or mesh triangle to orient it to -Z on Z=0 for this Setup (Esc to cancel)"
+                    .to_string(),
+            ),
+            Self::PickSetupAlignEdge { target_axis, .. } => Some(format!(
+                "Align Setup Model Edge -> {}: Click a straight 3D edge to clock the part along {} for this Setup (Esc to cancel)",
+                target_axis.label(),
+                target_axis.label()
+            )),
+            Self::PickStockAlignFace { .. } => Some(
+                "Align Stock +Z to Face: Click any planar STEP face or mesh triangle to align raw stock +Z to its normal (Esc to cancel)"
+                    .to_string(),
+            ),
+            Self::PickStockAlignEdge { target_axis, .. } => Some(format!(
+                "Align Stock {} to Edge: Click a straight 3D edge to clock raw stock {} along that edge (Esc to cancel)",
+                target_axis.label(),
+                target_axis.label()
+            )),
             Self::PlaceFixtureClamp { kind, .. } => Some(format!(
                 "Place {} Mode: Click on a stock edge, corner, or spoilboard in 3D to drop & orient a {} (Esc / Done to exit)",
                 kind.label(),
@@ -349,6 +404,34 @@ impl ViewportPickMode {
                 "Click any planar STEP face or STL triangle in 3D to place it flat (-Z) on Z = 0"
                     .to_string(),
                 false,
+            )),
+            Self::PickSetupLayFlatFace { .. } => Some((
+                "Lay Setup Model Flat on Face",
+                "Click any planar STEP face or mesh triangle in 3D to lay it flat (-Z) on Z = 0 for this Setup"
+                    .to_string(),
+                true,
+            )),
+            Self::PickSetupAlignEdge { target_axis, .. } => Some((
+                "Align Setup Model Edge",
+                format!(
+                    "Click a straight 3D edge to clock the active Setup model along {} without tilting Z",
+                    target_axis.label()
+                ),
+                true,
+            )),
+            Self::PickStockAlignFace { .. } => Some((
+                "Align Stock +Z to Face",
+                "Click any planar STEP face or mesh triangle in 3D to orient stock +Z along its normal"
+                    .to_string(),
+                true,
+            )),
+            Self::PickStockAlignEdge { target_axis, .. } => Some((
+                "Align Stock Edge",
+                format!(
+                    "Click a straight 3D edge to align stock {} along that edge direction",
+                    target_axis.label()
+                ),
+                true,
             )),
             Self::PlaceFixtureClamp { kind, .. } => Some((
                 match kind {

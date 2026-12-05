@@ -4,6 +4,7 @@ pub mod inspector;
 pub mod master_detail;
 pub mod modal;
 pub mod numeric;
+pub mod orientation_panel;
 pub mod pick;
 pub mod pills;
 pub mod status;
@@ -29,6 +30,9 @@ pub use modal::{
 pub use numeric::{
     drag_angle_deg, drag_angle_deg_with_step90, drag_feed_mm_min, drag_length_mm,
     optional_text_edit,
+};
+pub use orientation_panel::{
+    OrientationPanelEdit, OrientationPanelParams, OrientationPickButtons, render_orientation_panel,
 };
 pub use pick::{active_pick_banner, viewport_pick_toggle};
 pub use pills::{

@@ -1,9 +1,15 @@
-use chip_cam::{FixedBoxXyAlign, FixedBoxZAlign, ResolvedSetup, Setup, StockAxis, StockConfig};
+use chip_cam::{
+    FixedBoxXyAlign, FixedBoxZAlign, ResolvedSetup, Setup, StockAxis, StockConfig, StockTransform,
+};
 use chip_math::{DisplayUnit, EvalContext, ParamLength};
 
-use crate::widgets::{
-    BannerKind, COMBO_COL_WIDTH, INPUT_COL_WIDTH, InspectorForm, drag_length_mm, grid_row,
-    inline_banner, inspector_grid, section_card,
+use crate::{
+    panels::{AlignEdgeTarget, ViewportPickMode},
+    widgets::{
+        BannerKind, COMBO_COL_WIDTH, INPUT_COL_WIDTH, InspectorForm, OrientationPanelEdit,
+        OrientationPanelParams, OrientationPickButtons, drag_length_mm, grid_row, inline_banner,
+        inspector_grid, render_orientation_panel, section_card,
+    },
 };
 
 #[derive(Clone, Copy)]
@@ -20,6 +26,7 @@ pub(super) fn show_stock_tab(
     ui: &mut egui::Ui,
     setup: &mut Setup,
     view: StockTabView<'_>,
+    pick_mode: &mut ViewportPickMode,
     mutated_label: &mut Option<&'static str>,
 ) {
     let idx = view.setup_idx;
@@ -52,6 +59,101 @@ pub(super) fn show_stock_tab(
             render_stock_offsets_body(ui, setup, view, mutated_label);
         },
     );
+    section_card(
+        ui,
+        ("stock_orient_card", idx),
+        "Stock Orientation & Placement",
+        !setup.stock_transform.is_identity(),
+        |ui| {
+            render_stock_orientation_body(ui, setup, view, pick_mode, mutated_label);
+        },
+    );
+}
+
+fn render_stock_orientation_body(
+    ui: &mut egui::Ui,
+    setup: &mut Setup,
+    view: StockTabView<'_>,
+    pick_mode: &mut ViewportPickMode,
+    mutated_label: &mut Option<&'static str>,
+) {
+    let setup_idx = view.setup_idx;
+    if setup.stock_transform.has_xy_tilt() {
+        inline_banner(
+            ui,
+            BannerKind::Info,
+            "Tilted stock automatically uses volumetric Tri-Dexel simulation for accurate sloped-blank verification.",
+        );
+        ui.add_space(4.0);
+    }
+
+    let edit = render_orientation_panel(
+        ui,
+        ("setup_stock_pose_panel", setup_idx),
+        OrientationPanelParams {
+            rotate_deg: setup.stock_transform.rotate_deg,
+            translate_mm: setup.stock_transform.translate_mm,
+            display_unit: view.display_unit,
+            is_identity: setup.stock_transform.is_identity(),
+            reset_label: "Reset Stock Orientation & Placement",
+            reset_tooltip: "Restore raw stock orientation and placement to Setup WCS alignment",
+            pick_buttons: Some(OrientationPickButtons {
+                face_mode: ViewportPickMode::PickStockAlignFace { setup_idx },
+                face_label: "Pick Face -> +Z...",
+                face_active_label: "Picking Stock +Z Face...",
+                face_tooltip: "Click any planar STEP face or mesh triangle to orient stock +Z along its normal",
+                edge_x_mode: ViewportPickMode::PickStockAlignEdge {
+                    setup_idx,
+                    target_axis: AlignEdgeTarget::PosX,
+                },
+                edge_x_label: "Pick Edge -> +X...",
+                edge_x_active_label: "Picking Stock +X Edge...",
+                edge_x_tooltip: "Click a straight 3D edge to clock stock +X along that edge direction",
+                edge_y_mode: Some(ViewportPickMode::PickStockAlignEdge {
+                    setup_idx,
+                    target_axis: AlignEdgeTarget::PosY,
+                }),
+                edge_y_label: "Pick Edge -> +Y...",
+                edge_y_active_label: "Picking Stock +Y Edge...",
+                edge_y_tooltip: "Click a straight 3D edge to clock stock +Y along that edge direction",
+                enabled: !view.is_pure_2d,
+            }),
+        },
+        Some(pick_mode),
+    );
+
+    match edit {
+        OrientationPanelEdit::None => {}
+        OrientationPanelEdit::ApplyAxisAngle { axis, angle_deg } => {
+            if let Ok(next) = setup
+                .stock_transform
+                .rotated_axis_angle_deg(axis, angle_deg)
+            {
+                setup.stock_transform = next;
+                *mutated_label = Some("Rotate Setup Stock");
+            }
+        }
+        OrientationPanelEdit::EulerChanged { rotate_deg } => {
+            let next =
+                StockTransform::with_euler_deg(rotate_deg, setup.stock_transform.translate_mm);
+            if next.validate().is_ok() {
+                setup.stock_transform = next;
+                *mutated_label = Some("Edit Setup Stock Rotation");
+            }
+        }
+        OrientationPanelEdit::TranslateChanged { translate_mm } => {
+            let next =
+                StockTransform::with_euler_deg(setup.stock_transform.rotate_deg, translate_mm);
+            if next.validate().is_ok() {
+                setup.stock_transform = next;
+                *mutated_label = Some("Edit Setup Stock Placement");
+            }
+        }
+        OrientationPanelEdit::Reset => {
+            setup.stock_transform = StockTransform::IDENTITY;
+            *mutated_label = Some("Reset Setup Stock Transform");
+        }
+    }
 }
 
 fn render_stock_carryover_body(

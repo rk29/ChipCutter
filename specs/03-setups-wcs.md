@@ -125,7 +125,7 @@ To prevent rapid crashes while minimizing air-cutting time, every Setup defines 
 
 ---
 
-## Planned (Phase 34 / M128–M130) — Per-Setup Model & Stock Orientation/Placement, 4th-Axis Rotary Fixtures, & Modular Plate Defaults
+## Phase 34 (Completed — M128–M131) — Per-Setup Model & Stock Orientation/Placement, 4th-Axis Rotary Fixtures, & Modular Plate Defaults
 
 1. **Per-Setup Rigid Model Pose (`Setup.model_transform: SetupModelTransform`, M129):**
    - Each `Setup` carries an optional rigid `SE(3)` pose (`rotate_deg: [f64; 3]`, `translate_mm: [f64; 3]`, omitted when identity, `schema_version = 3`) applied zero-copy inside `Setup::resolve_with_sketches` (`ResolvedSetup.model_pose` + composed `frame`) so Op 1 / Op 2 / multi-sided setups orient and position the shared `CadDocument` independently without cloning geometry or disturbing project-level `ModelEntry.transform` scale/legacy poses.

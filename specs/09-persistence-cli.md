@@ -163,7 +163,7 @@ Every crate in the 19-crate workspace enforces layered automated verification:
 
 ---
 
-## Planned (Phase 34 / M128–M131) — Schema v3 Additions, Alias Resolution, & CLI Parity
+## Phase 34 (Completed — M128–M131) — Schema v3 Additions, Alias Resolution, & CLI Parity
 
 1. **Backward-Compatible `schema_version = 3` Persistence:**
    - `Setup.model_transform: SetupModelTransform` (`rotate_deg: [f64; 3]`, `translate_mm: [f64; 3]`, `#[serde(default, skip_serializing_if = "SetupModelTransform::is_identity")]`) and `Setup.stock_transform: StockTransform` (`rotate_deg: [f64; 3]`, `translate_mm: [f64; 3]`, `#[serde(default, skip_serializing_if = "StockTransform::is_identity")]`) remain omitted on identity setups so existing `.chip.toml` files diff cleanly and load identically.

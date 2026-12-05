@@ -1,10 +1,12 @@
-use chip_cad::{CurveKind, PickFilter, PickTarget, SurfaceKind};
+use chip_cad::{
+    CurveKind, EdgeId, PickFilter, PickTarget, SurfaceKind, rotation_matrix_to_xyz_euler_deg,
+};
 use chip_cam::{
-    GeometrySelectionItem, OperationStatus, WcsAxisRef, WcsFeaturePointRef, WcsOrientationMode,
-    WcsOriginMode, cad_binding_to_sketch_face, resolve_sketch_world_frame,
+    GeometrySelectionItem, OperationStatus, StockTransform, WcsAxisRef, WcsFeaturePointRef,
+    WcsOrientationMode, WcsOriginMode, cad_binding_to_sketch_face, resolve_sketch_world_frame,
     resolve_sketch_world_frame_with_doc,
 };
-use chip_math::{DMat4, DVec2, DVec3, ParamLength, Ray3};
+use chip_math::{DMat3, DMat4, DQuat, DVec2, DVec3, ParamLength, Ray3};
 use chip_sketch::{
     FaceSketchOriginMode, SketchAnchor, SketchLayer, SketchPickHit, pick_sketch_layer_2d,
 };
@@ -12,7 +14,7 @@ use chip_sketch::{
 use crate::{
     app::ChipCutterApp,
     panels::{
-        GeometryPickTarget, InspectorFocus, ViewportPickMode,
+        AlignEdgeTarget, GeometryPickTarget, InspectorFocus, ViewportPickMode,
         operation_inspector::avoid_card::{
             mark_ops_dirty_with_rest, mark_shared_avoid_dependents_dirty,
         },
@@ -30,12 +32,16 @@ impl ChipCutterApp {
             | ViewportPickMode::OpPlanarFaces { .. }
             | ViewportPickMode::PickSketchHostFace { .. }
             | ViewportPickMode::RebindSketchHostFace { .. }
-            | ViewportPickMode::PickModelLayFlatFace { .. } => PickFilter::FacesOnly,
+            | ViewportPickMode::PickModelLayFlatFace { .. }
+            | ViewportPickMode::PickSetupLayFlatFace { .. }
+            | ViewportPickMode::PickStockAlignFace { .. } => PickFilter::FacesOnly,
             ViewportPickMode::SetupWcsOriginFeature { .. } => PickFilter::Any,
             ViewportPickMode::OpClosedLoops { .. } => PickFilter::EdgeLoops,
             ViewportPickMode::OpOpenChain { .. }
             | ViewportPickMode::PlaceContourTab { .. }
-            | ViewportPickMode::SetupWcsXyPlaneXEdge { .. } => PickFilter::EdgesOnly,
+            | ViewportPickMode::SetupWcsXyPlaneXEdge { .. }
+            | ViewportPickMode::PickSetupAlignEdge { .. }
+            | ViewportPickMode::PickStockAlignEdge { .. } => PickFilter::EdgesOnly,
             ViewportPickMode::OpCylindricalHoles { .. } => PickFilter::CylindricalHolesOnly,
             ViewportPickMode::SketchAuthor { .. }
             | ViewportPickMode::PlaceFixtureClamp { .. }
@@ -764,9 +770,260 @@ impl ChipCutterApp {
                     }
                 }
             },
+            ViewportPickMode::PickSetupAlignEdge {
+                setup_idx,
+                target_axis,
+            } => {
+                let eid_opt = match target {
+                    PickTarget::Edge(eid) | PickTarget::Loop { seed_edge: eid, .. } => Some(eid),
+                    PickTarget::Face(_) => None,
+                };
+                if let Some(eid) = eid_opt
+                    && let Some(edge_dir_cad) = Self::extract_edge_direction_cad(doc, eid)
+                {
+                    self.apply_setup_align_edge_dir(setup_idx, edge_dir_cad, target_axis);
+                } else {
+                    self.logs.push(
+                        "Align Setup Model Edge requires clicking a straight 3D edge.".to_string(),
+                    );
+                }
+            }
+            ViewportPickMode::PickStockAlignEdge {
+                setup_idx,
+                target_axis,
+            } => {
+                let eid_opt = match target {
+                    PickTarget::Edge(eid) | PickTarget::Loop { seed_edge: eid, .. } => Some(eid),
+                    PickTarget::Face(_) => None,
+                };
+                if let Some(eid) = eid_opt
+                    && let Some(edge_dir_cad) = Self::extract_edge_direction_cad(doc, eid)
+                {
+                    self.apply_stock_align_edge_dir(setup_idx, edge_dir_cad, target_axis);
+                } else {
+                    self.logs
+                        .push("Align Stock Edge requires clicking a straight 3D edge.".to_string());
+                }
+            }
             ViewportPickMode::PickModelLayFlatFace { .. }
+            | ViewportPickMode::PickSetupLayFlatFace { .. }
+            | ViewportPickMode::PickStockAlignFace { .. }
             | ViewportPickMode::PlaceFixtureClamp { .. }
             | ViewportPickMode::Measure => {}
+        }
+    }
+
+    fn extract_edge_direction_cad(doc: &chip_cad::CadDocument, eid: EdgeId) -> Option<DVec3> {
+        let edge = doc.edge(eid)?;
+        let raw = match edge.curve {
+            CurveKind::Line { start_mm, end_mm } => end_mm - start_mm,
+            CurveKind::CircleArc {
+                start_mm,
+                end_mm,
+                is_full_circle: false,
+                ..
+            } => end_mm - start_mm,
+            _ => edge.signature.normal_or_axis,
+        };
+        if raw.is_finite() && raw.length_squared() > 1e-12 {
+            Some(raw.normalize())
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn apply_setup_lay_flat_face_normal(&mut self, setup_idx: usize, normal_cad: DVec3) {
+        if setup_idx >= self.project.setups.len() {
+            return;
+        }
+        let Some(m) = &self.assets.model else {
+            return;
+        };
+        let setup = &self.project.setups[setup_idx];
+        let old_pose = setup.model_transform;
+        let normal_posed = old_pose.transform_dir(normal_cad).normalize_or_zero();
+        if normal_posed.length_squared() <= 1e-12 {
+            return;
+        }
+        let posed_aabb = old_pose.posed_aabb_for_doc(&m.doc, &setup.target_bodies);
+        let pivot = if posed_aabb.is_valid() {
+            posed_aabb.center()
+        } else {
+            DVec3::ZERO
+        };
+        let laid = old_pose.laid_flat_normal_to_neg_z(normal_posed, pivot);
+        let laid_aabb = laid.posed_aabb_for_doc(&m.doc, &setup.target_bodies);
+        let final_pose = if laid_aabb.is_valid() {
+            laid.dropped_bottom_to_z0_for_aabb(laid_aabb)
+        } else {
+            laid
+        };
+        if final_pose.validate().is_err() {
+            return;
+        }
+        self.history
+            .record_before_edit("Lay Setup Model Flat on Face", None, &self.project);
+        self.project
+            .apply_setup_model_transform(setup_idx, final_pose);
+        self.selection.pick_mode = ViewportPickMode::InspectEntity;
+        self.workers.cached_frame_geo = None;
+        self.sync_viewport_scene_state();
+        self.fit_scene_to_viewport();
+        self.logs.push(format!(
+            "Laid Setup '{}' model flat on clicked face (normal {:+.3}, {:+.3}, {:+.3}) and dropped bottom to Z = 0.",
+            self.project.setups[setup_idx].name, normal_posed.x, normal_posed.y, normal_posed.z
+        ));
+    }
+
+    pub(crate) fn apply_setup_align_edge_dir(
+        &mut self,
+        setup_idx: usize,
+        edge_dir_cad: DVec3,
+        target_axis: AlignEdgeTarget,
+    ) {
+        if setup_idx >= self.project.setups.len() {
+            return;
+        }
+        let Some(m) = &self.assets.model else {
+            return;
+        };
+        let setup = &self.project.setups[setup_idx];
+        let old_pose = setup.model_transform;
+        let edge_dir_posed = old_pose.transform_dir(edge_dir_cad).normalize_or_zero();
+        let posed_aabb = old_pose.posed_aabb_for_doc(&m.doc, &setup.target_bodies);
+        let pivot = if posed_aabb.is_valid() {
+            posed_aabb.center()
+        } else {
+            DVec3::ZERO
+        };
+        match old_pose.aligned_edge_to_axis(edge_dir_posed, target_axis.unit_vec(), pivot) {
+            Ok(next_pose) => {
+                self.history
+                    .record_before_edit("Align Setup Model Edge", None, &self.project);
+                self.project
+                    .apply_setup_model_transform(setup_idx, next_pose);
+                self.selection.pick_mode = ViewportPickMode::InspectEntity;
+                self.workers.cached_frame_geo = None;
+                self.sync_viewport_scene_state();
+                self.logs.push(format!(
+                    "Aligned Setup '{}' model edge along {}.",
+                    self.project.setups[setup_idx].name,
+                    target_axis.label()
+                ));
+            }
+            Err(err) => {
+                self.logs
+                    .push(format!("Could not align Setup model edge: {err}"));
+            }
+        }
+    }
+
+    pub(crate) fn apply_stock_align_face_normal(&mut self, setup_idx: usize, normal_cad: DVec3) {
+        if setup_idx >= self.project.setups.len() {
+            return;
+        }
+        let Some(m) = &self.assets.model else {
+            return;
+        };
+        let setup = &self.project.setups[setup_idx];
+        let Ok(rs) =
+            setup.resolve_with_sketches(&m.doc, &self.project.sketches, self.project.display_units)
+        else {
+            return;
+        };
+        let target_z_wcs = rs.frame.world_to_local_dir(normal_cad).normalize_or_zero();
+        if target_z_wcs.length_squared() <= 1e-12 {
+            return;
+        }
+        let old_xf = setup.stock_transform;
+        let old_r = old_xf.rotation_matrix();
+        let cur_z_wcs = (old_r * DVec3::Z).normalize_or_zero();
+        let dot = cur_z_wcs.dot(target_z_wcs).clamp(-1.0, 1.0);
+        let delta = if dot > 1.0 - 1e-9 {
+            DMat3::IDENTITY
+        } else if dot < -1.0 + 1e-9 {
+            let perp = if cur_z_wcs.dot(DVec3::X).abs() < 0.9 {
+                cur_z_wcs.cross(DVec3::X).normalize()
+            } else {
+                cur_z_wcs.cross(DVec3::Y).normalize()
+            };
+            DMat3::from_axis_angle(perp, std::f64::consts::PI)
+        } else {
+            DMat3::from_quat(DQuat::from_rotation_arc(cur_z_wcs, target_z_wcs))
+        };
+        let new_r = delta * old_r;
+        let next_xf = StockTransform::with_euler_deg(
+            rotation_matrix_to_xyz_euler_deg(new_r),
+            old_xf.translate_mm,
+        );
+        if next_xf.validate().is_err() {
+            return;
+        }
+        self.history
+            .record_before_edit("Align Stock +Z to Face", None, &self.project);
+        self.project.apply_setup_stock_transform(setup_idx, next_xf);
+        self.selection.pick_mode = ViewportPickMode::InspectEntity;
+        self.workers.cached_frame_geo = None;
+        self.sync_viewport_scene_state();
+        self.logs.push(format!(
+            "Aligned Setup '{}' stock +Z to clicked face normal ({:+.3}, {:+.3}, {:+.3}).",
+            self.project.setups[setup_idx].name, target_z_wcs.x, target_z_wcs.y, target_z_wcs.z
+        ));
+    }
+
+    pub(crate) fn apply_stock_align_edge_dir(
+        &mut self,
+        setup_idx: usize,
+        edge_dir_cad: DVec3,
+        target_axis: AlignEdgeTarget,
+    ) {
+        if setup_idx >= self.project.setups.len() {
+            return;
+        }
+        let Some(m) = &self.assets.model else {
+            return;
+        };
+        let setup = &self.project.setups[setup_idx];
+        let Ok(rs) =
+            setup.resolve_with_sketches(&m.doc, &self.project.sketches, self.project.display_units)
+        else {
+            return;
+        };
+        let edge_dir_wcs = rs
+            .frame
+            .world_to_local_dir(edge_dir_cad)
+            .normalize_or_zero();
+        if edge_dir_wcs.length_squared() <= 1e-12 {
+            return;
+        }
+        let old_xf = setup.stock_transform;
+        let old_r = old_xf.rotation_matrix();
+        let stock_z_wcs = (old_r * DVec3::Z).normalize_or_zero();
+        let stock_axis_wcs = (old_r * target_axis.unit_vec()).normalize_or_zero();
+        let proj = edge_dir_wcs - stock_z_wcs * edge_dir_wcs.dot(stock_z_wcs);
+        if proj.length_squared() <= 1e-10 {
+            self.logs.push(
+                "Selected edge is parallel to stock +Z axis and cannot clock stock XY.".to_string(),
+            );
+            return;
+        }
+        let proj_u = proj.normalize();
+        let sin_a = stock_axis_wcs.cross(proj_u).dot(stock_z_wcs);
+        let cos_a = stock_axis_wcs.dot(proj_u);
+        let angle_deg = sin_a.atan2(cos_a).to_degrees();
+        if let Ok(next_xf) = old_xf.rotated_axis_angle_deg(stock_z_wcs, angle_deg) {
+            self.history
+                .record_before_edit("Align Stock Edge", None, &self.project);
+            self.project.apply_setup_stock_transform(setup_idx, next_xf);
+            self.selection.pick_mode = ViewportPickMode::InspectEntity;
+            self.workers.cached_frame_geo = None;
+            self.sync_viewport_scene_state();
+            self.logs.push(format!(
+                "Aligned Setup '{}' stock {} axis to clicked edge ({:+.2} deg).",
+                self.project.setups[setup_idx].name,
+                target_axis.label(),
+                angle_deg
+            ));
         }
     }
 

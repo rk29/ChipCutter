@@ -368,3 +368,101 @@ fn m130_set_setup_stock_transform_headless_updates_and_undoes_cleanly() {
         StockTransform::IDENTITY
     );
 }
+
+#[test]
+fn m131_viewport_face_and_edge_picking_for_setup_model_and_stock_pose_with_undo() {
+    use chip_cam::{Setup, SetupModelTransform, StockTransform, WorkOffsetSlot};
+    use chip_fixtures::sample_machined_plate_step;
+    use chip_project::{TempExtractGuard, create_private_temp_extract_dir};
+
+    use crate::panels::AlignEdgeTarget;
+
+    let ctx = egui::Context::default();
+    let mut app = crate::app::ChipCutterApp::new_headless_for_test(&ctx);
+    let tmp = create_private_temp_extract_dir("m131_vp_pick").unwrap();
+    let _guard = TempExtractGuard::new(tmp.clone());
+    let step_path = tmp.join("plate.step");
+    std::fs::write(&step_path, sample_machined_plate_step().unwrap()).unwrap();
+    app.import_step_headless(&step_path).unwrap();
+    app.project
+        .setups
+        .push(Setup::new("setup_2", "Setup 2", WorkOffsetSlot::G55));
+
+    // 1. Setup Model face pick (Lay Flat on +X face -> rotates +X to -Z and drops bottom to Z=0)
+    app.selection.pick_mode = ViewportPickMode::PickSetupLayFlatFace { setup_idx: 0 };
+    app.apply_setup_lay_flat_face_normal(0, DVec3::X);
+    assert_eq!(app.selection.pick_mode, ViewportPickMode::InspectEntity);
+    let posed_n = app.project.setups[0]
+        .model_transform
+        .transform_dir(DVec3::X)
+        .normalize();
+    assert!(
+        posed_n.dot(DVec3::NEG_Z) > 1.0 - 1e-6,
+        "picked +X face must map to -Z, got {posed_n:?}"
+    );
+    assert_eq!(
+        app.project.setups[1].model_transform,
+        SetupModelTransform::IDENTITY
+    );
+    assert!(app.undo_headless());
+    assert_eq!(
+        app.project.setups[0].model_transform,
+        SetupModelTransform::IDENTITY
+    );
+
+    // 2. Setup Model edge pick (Align +Y edge -> +X via pure Z yaw)
+    app.selection.pick_mode = ViewportPickMode::PickSetupAlignEdge {
+        setup_idx: 0,
+        target_axis: AlignEdgeTarget::PosX,
+    };
+    app.apply_setup_align_edge_dir(0, DVec3::Y, AlignEdgeTarget::PosX);
+    assert_eq!(app.selection.pick_mode, ViewportPickMode::InspectEntity);
+    let aligned_e = app.project.setups[0]
+        .model_transform
+        .transform_dir(DVec3::Y)
+        .normalize();
+    assert!(
+        aligned_e.dot(DVec3::X) > 1.0 - 1e-6,
+        "picked +Y edge must align with +X, got {aligned_e:?}"
+    );
+    let preserved_z = app.project.setups[0]
+        .model_transform
+        .transform_dir(DVec3::Z)
+        .normalize();
+    assert!(preserved_z.dot(DVec3::Z) > 1.0 - 1e-6);
+    assert!(app.undo_headless());
+    assert_eq!(
+        app.project.setups[0].model_transform,
+        SetupModelTransform::IDENTITY
+    );
+
+    // 3. Setup Stock face pick (Align stock +Z to tilted normal) + edge pick (clock stock +X)
+    let tilted_normal = DVec3::new(0.0, 0.25, 1.0).normalize();
+    app.selection.pick_mode = ViewportPickMode::PickStockAlignFace { setup_idx: 0 };
+    app.apply_stock_align_face_normal(0, tilted_normal);
+    assert_eq!(app.selection.pick_mode, ViewportPickMode::InspectEntity);
+    assert!(app.project.setups[0].stock_transform.has_xy_tilt());
+    let stock_z = app.project.setups[0].stock_transform.rotation_matrix() * DVec3::Z;
+    assert!(
+        stock_z.dot(tilted_normal) > 1.0 - 1e-6,
+        "stock +Z must align to clicked face normal, got {stock_z:?}"
+    );
+
+    app.selection.pick_mode = ViewportPickMode::PickStockAlignEdge {
+        setup_idx: 0,
+        target_axis: AlignEdgeTarget::PosX,
+    };
+    app.apply_stock_align_edge_dir(0, DVec3::Y, AlignEdgeTarget::PosX);
+    assert_eq!(app.selection.pick_mode, ViewportPickMode::InspectEntity);
+    let stock_z_after = app.project.setups[0].stock_transform.rotation_matrix() * DVec3::Z;
+    assert!(
+        stock_z_after.dot(tilted_normal) > 1.0 - 1e-6,
+        "clocking stock +X must preserve tilted stock +Z normal"
+    );
+    assert!(app.undo_headless());
+    assert!(app.undo_headless());
+    assert_eq!(
+        app.project.setups[0].stock_transform,
+        StockTransform::IDENTITY
+    );
+}

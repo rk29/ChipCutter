@@ -532,7 +532,11 @@ fn simulate_single_setup_inner(
     input.target_bodies = &setup.target_bodies;
     input.fixtures = &resolved_fixtures;
     input.resolution = req.resolution;
-    input.engine = req.engine;
+    input.engine = if setup.stock_transform.has_xy_tilt() && resolved.rotary.is_none() {
+        SimEngineKind::TriDexel
+    } else {
+        req.engine
+    };
     input.backend_choice = req.backend_choice;
     input.kinematics = req.kinematics;
     input.verify_config = req.verify_config;

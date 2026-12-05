@@ -8,6 +8,7 @@ mod analysis_guards;
 mod cad_vector;
 mod cam_ops;
 mod json_dto;
+mod phase34;
 mod sim_post_bundle;
 mod workholding;
 
@@ -653,5 +654,33 @@ impl BddDriver for CliDriver {
         req: &super::DriverGlobalToolCatalogRequest,
     ) -> Result<super::DriverGlobalToolCatalogOutcome, StepError> {
         self.exercise_global_tool_cross_machine_availability_impl(req)
+    }
+
+    fn exercise_rotary_module_fixture(
+        &mut self,
+        req: &super::DriverRotaryFixtureRequest,
+    ) -> Result<super::DriverRotaryFixtureOutcome, StepError> {
+        self.exercise_rotary_module_fixture_impl(req)
+    }
+
+    fn exercise_smw_plate_alias_and_opposing_clamps(
+        &mut self,
+        req: &super::DriverSmwAliasClampsRequest,
+    ) -> Result<super::DriverSmwAliasClampsOutcome, StepError> {
+        self.exercise_smw_plate_alias_and_opposing_clamps_impl(req)
+    }
+
+    fn exercise_per_setup_model_pose_carryover_and_undo(
+        &mut self,
+        req: &super::DriverPerSetupModelPoseRequest,
+    ) -> Result<super::DriverPerSetupModelPoseOutcome, StepError> {
+        self.exercise_per_setup_model_pose_carryover_and_undo_impl(req)
+    }
+
+    fn exercise_oriented_stock_volumetric_sim_and_roundtrip(
+        &mut self,
+        req: &super::DriverOrientedStockRequest,
+    ) -> Result<super::DriverOrientedStockOutcome, StepError> {
+        self.exercise_oriented_stock_volumetric_sim_and_roundtrip_impl(req)
     }
 }
