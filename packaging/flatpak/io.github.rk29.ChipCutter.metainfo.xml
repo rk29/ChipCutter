@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.34.0" date="2026-12-05">
+      <description>
+        <p>Feature release completing Phase 34 arbitrary model and stock orientation, 4th-axis rotary workholding fixtures, and unified desktop setup placement UX (M128–M131):</p>
+        <ul>
+          <li>Added per-setup arbitrary model orientation and placement (SetupModelTransform) with zero-copy WCS composition, multi-setup Tri-Dexel carryover, and 3D viewport and CLI parity.</li>
+          <li>Added per-setup arbitrary stock orientation and placement (StockTransform) with analytic ray-OBB and ray-oriented-cylinder simulation, Tri-Dexel tilt auto-promotion, local-frame rotated stock evaluation and OBB WCS datums, per-axis FixedBox alignment, and lossless stock mode switching.</li>
+          <li>Introduced built-in 4th-axis rotary module fixtures (Carvera Air and Makera Z1 presets with selectable 4-jaw Sanou K02-50 and 3-jaw chucks, forward/reverse auto-opening jaws, stock_grip_depth, live-center tailstock, bidirectional Setup.rotary sync, and jaw/tailstock axial toolpath guards).</li>
+          <li>Delivered a unified desktop orientation and placement panel with interactive 3D face/edge picking, labeled 3×3 WCS XY anchor matrix, "Center WCS on Rotary Axis" helper, Makera Z1 display-name cleanup with "makera-z1" alias, SMW 20mm StaggeredCombined default hole pattern, and opposing balanced 2-clamp wizard placement.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.33.0" date="2026-12-05">
       <description>
         <p>Feature release completing Phase 33 unified material and global tool library architecture (M124–M127), rotary simulation visibility separation, and ModalShell/Machine Manager UI fixes:</p>
