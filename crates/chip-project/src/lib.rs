@@ -30,8 +30,8 @@ pub use dispatcher::{
 };
 pub use document::{
     MachineToolSwapPlan, MachineToolSwapSummary, ModelEntry, ModelRole, ProjectDocument,
-    ToolSwapChoice, compute_sha256_hex, is_flatpak_document_portal_path, portable_model_path,
-    resolve_model_path, setup_requires_volumetric_sim,
+    ProjectPresetMatchSummary, ToolSwapChoice, compute_sha256_hex, is_flatpak_document_portal_path,
+    portable_model_path, resolve_model_path, setup_requires_volumetric_sim,
 };
 pub use history::UndoHistory;
 pub use mutations::{

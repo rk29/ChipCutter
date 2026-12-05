@@ -13,8 +13,9 @@ use chip_machines::{DEFAULT_MACHINE_ID, MachineDefinition};
 use chip_math::{DisplayUnit, ParamLength};
 use chip_sketch::{CustomFontMap, SketchEntity, SketchFontSource, SketchLayer};
 use chip_tools::{
-    ProjectMaterialSelection, Tool, ToolId, WorkpieceMaterialProfile,
-    match_best_preset_for_material, resolve_workpiece_material,
+    AUTO_MATERIAL_PRESET_ID, PresetMatchQuality, ProjectMaterialSelection, Tool, ToolId,
+    WorkpieceMaterialProfile, derive_preset_for_material, evaluate_preset_match,
+    is_auto_material_preset_id, match_best_preset_with_quality, resolve_workpiece_material,
 };
 use serde::{Deserialize, Serialize};
 
@@ -100,6 +101,81 @@ impl ModelEntry {
             unit_override: None,
             transform: ModelTransform::IDENTITY,
         }
+    }
+}
+
+/// Structured breakdown of how well operations across a [`ProjectDocument`] match
+/// [`ProjectDocument::effective_workpiece_material`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectPresetMatchSummary {
+    pub ops_with_tools: usize,
+    pub exact_or_auto_count: usize,
+    pub family_fallback_count: usize,
+    pub mismatched_count: usize,
+    pub needing_update_count: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PresetBucket {
+    ExactOrAuto,
+    FamilyFallback,
+    Mismatch,
+}
+
+/// Evaluates an operation's current `preset_id` on `tool` against `material`, returning both its
+/// honest summary bucket and an optional target preset ID to switch to during batch matching.
+fn classify_and_recommend_preset_for_material(
+    tool: &Tool,
+    current_preset_id: Option<&str>,
+    material: &WorkpieceMaterialProfile,
+) -> (PresetBucket, Option<String>) {
+    if is_auto_material_preset_id(current_preset_id) {
+        return (PresetBucket::ExactOrAuto, None);
+    }
+
+    let explicit_cur = current_preset_id.and_then(|pid| tool.presets.iter().find(|p| p.id == pid));
+    let effective_cur = explicit_cur.or_else(|| tool.presets.first());
+    let cur_quality = effective_cur.map_or(PresetMatchQuality::Mismatch, |p| {
+        evaluate_preset_match(p, material)
+    });
+
+    let bucket = match cur_quality {
+        PresetMatchQuality::Exact => PresetBucket::ExactOrAuto,
+        PresetMatchQuality::FamilyFallback => PresetBucket::FamilyFallback,
+        PresetMatchQuality::Mismatch => PresetBucket::Mismatch,
+    };
+
+    let best = match_best_preset_with_quality(tool, material);
+    let recommended = match (cur_quality, best) {
+        (PresetMatchQuality::Mismatch, Some(b)) if b.quality != PresetMatchQuality::Mismatch => {
+            Some(b.preset.id.clone())
+        }
+        (PresetMatchQuality::Mismatch, _) => Some(AUTO_MATERIAL_PRESET_ID.to_string()),
+        (PresetMatchQuality::FamilyFallback, Some(b)) if b.quality == PresetMatchQuality::Exact => {
+            Some(b.preset.id.clone())
+        }
+        (PresetMatchQuality::FamilyFallback | PresetMatchQuality::Exact, Some(b))
+            if explicit_cur.is_none() =>
+        {
+            Some(b.preset.id.clone())
+        }
+        _ => None,
+    };
+
+    (bucket, recommended)
+}
+
+/// Selects the initial `preset_id` for a newly assigned `tool` under `material`:
+/// returns the best authored preset ID when it is an [`PresetMatchQuality::Exact`] or
+/// [`PresetMatchQuality::FamilyFallback`] match, and [`AUTO_MATERIAL_PRESET_ID`] when no
+/// authored preset matches (`Mismatch` or empty preset list).
+pub(crate) fn initial_preset_id_for_material(
+    tool: &Tool,
+    material: &WorkpieceMaterialProfile,
+) -> String {
+    match match_best_preset_with_quality(tool, material) {
+        Some(best) if best.quality != PresetMatchQuality::Mismatch => best.preset.id.clone(),
+        _ => AUTO_MATERIAL_PRESET_ID.to_string(),
     }
 }
 
@@ -253,22 +329,30 @@ impl ProjectDocument {
         resolve_workpiece_material(self.workpiece_material.as_ref())
     }
 
-    /// Counts `(ops_needing_preset_update, ops_with_assigned_tool)` across all setups for the
-    /// current [`Self::effective_workpiece_material`].
-    pub fn count_operations_needing_preset_match(&self) -> (usize, usize) {
+    /// Computes an honest breakdown of exact/auto matches, family fallbacks, mismatches, and
+    /// operations needing preset updates across all setups for
+    /// [`Self::effective_workpiece_material`].
+    pub fn preset_match_summary(&self) -> ProjectPresetMatchSummary {
         let material = self.effective_workpiece_material();
-        let mut needing_update = 0usize;
-        let mut with_tool = 0usize;
+        let mut summary = ProjectPresetMatchSummary::default();
         for setup in &self.setups {
             for op in &setup.operations {
                 let mut op_needs = false;
                 if let Some(tid) = op.tool_id.as_ref()
                     && let Some(tool) = self.tool(tid)
                 {
-                    with_tool += 1;
-                    if let Some(best) = match_best_preset_for_material(tool, &material)
-                        && op.preset_id.as_deref() != Some(best.id.as_str())
-                    {
+                    summary.ops_with_tools += 1;
+                    let (bucket, recommended) = classify_and_recommend_preset_for_material(
+                        tool,
+                        op.preset_id.as_deref(),
+                        &material,
+                    );
+                    match bucket {
+                        PresetBucket::ExactOrAuto => summary.exact_or_auto_count += 1,
+                        PresetBucket::FamilyFallback => summary.family_fallback_count += 1,
+                        PresetBucket::Mismatch => summary.mismatched_count += 1,
+                    }
+                    if recommended.is_some() {
                         op_needs = true;
                     }
                 }
@@ -276,32 +360,45 @@ impl ProjectDocument {
                     && vp.clearing_preset_id.is_some()
                     && let Some(ctid) = vp.clearing_tool_id.as_ref()
                     && let Some(ctool) = self.tool(ctid)
-                    && let Some(best) = match_best_preset_for_material(ctool, &material)
-                    && vp.clearing_preset_id.as_deref() != Some(best.id.as_str())
                 {
-                    op_needs = true;
+                    let (_, recommended) = classify_and_recommend_preset_for_material(
+                        ctool,
+                        vp.clearing_preset_id.as_deref(),
+                        &material,
+                    );
+                    if recommended.is_some() {
+                        op_needs = true;
+                    }
                 }
                 if op_needs {
-                    needing_update += 1;
+                    summary.needing_update_count += 1;
                 }
             }
         }
-        (needing_update, with_tool)
+        summary
+    }
+
+    /// Counts `(ops_needing_preset_update, ops_with_assigned_tool)` across all setups for the
+    /// current [`Self::effective_workpiece_material`].
+    pub fn count_operations_needing_preset_match(&self) -> (usize, usize) {
+        let s = self.preset_match_summary();
+        (s.needing_update_count, s.ops_with_tools)
     }
 
     /// Updates each operation's `preset_id` (and explicit V-Carve `clearing_preset_id`, if set)
-    /// to the best matching cutter preset for [`Self::effective_workpiece_material`], while
-    /// preserving any explicit user `feed_overrides` untouched and marking modified ops `Dirty`.
+    /// to the best matching cutter preset for [`Self::effective_workpiece_material`]—upgrading
+    /// mismatched tools to [`AUTO_MATERIAL_PRESET_ID`] rather than leaving an unrelated material
+    /// preset—while preserving explicit user `feed_overrides` untouched and marking modified ops
+    /// `Dirty`.
     ///
     /// Returns the number of operations whose preset changed.
     pub fn apply_matching_presets_for_material(&mut self) -> usize {
         let material = self.effective_workpiece_material();
-        let best_by_tool: BTreeMap<ToolId, String> = self
+        let tools_by_id: BTreeMap<ToolId, usize> = self
             .tools
             .iter()
-            .filter_map(|t| {
-                match_best_preset_for_material(t, &material).map(|p| (t.id.clone(), p.id.clone()))
-            })
+            .enumerate()
+            .map(|(i, t)| (t.id.clone(), i))
             .collect();
 
         let mut updated = 0usize;
@@ -309,20 +406,36 @@ impl ProjectDocument {
             for op in &mut setup.operations {
                 let mut changed = false;
                 if let Some(tid) = op.tool_id.as_ref()
-                    && let Some(best_pid) = best_by_tool.get(tid)
-                    && op.preset_id.as_deref() != Some(best_pid.as_str())
+                    && let Some(&t_idx) = tools_by_id.get(tid)
                 {
-                    op.preset_id = Some(best_pid.clone());
-                    changed = true;
+                    let (_, recommended) = classify_and_recommend_preset_for_material(
+                        &self.tools[t_idx],
+                        op.preset_id.as_deref(),
+                        &material,
+                    );
+                    if let Some(target_pid) = recommended
+                        && op.preset_id.as_deref() != Some(target_pid.as_str())
+                    {
+                        op.preset_id = Some(target_pid);
+                        changed = true;
+                    }
                 }
                 if let Some(StrategyParams::VCarve(vp)) = &mut op.strategy
                     && vp.clearing_preset_id.is_some()
                     && let Some(ctid) = vp.clearing_tool_id.as_ref()
-                    && let Some(best_pid) = best_by_tool.get(ctid)
-                    && vp.clearing_preset_id.as_deref() != Some(best_pid.as_str())
+                    && let Some(&ct_idx) = tools_by_id.get(ctid)
                 {
-                    vp.clearing_preset_id = Some(best_pid.clone());
-                    changed = true;
+                    let (_, recommended) = classify_and_recommend_preset_for_material(
+                        &self.tools[ct_idx],
+                        vp.clearing_preset_id.as_deref(),
+                        &material,
+                    );
+                    if let Some(target_pid) = recommended
+                        && vp.clearing_preset_id.as_deref() != Some(target_pid.as_str())
+                    {
+                        vp.clearing_preset_id = Some(target_pid);
+                        changed = true;
+                    }
                 }
                 if changed {
                     op.mark_dirty();
@@ -331,6 +444,49 @@ impl ProjectDocument {
             }
         }
         updated
+    }
+
+    /// Synthesizes a physics-derived [`chip_tools::CuttingPreset`] for
+    /// `self.setups[setup_idx].operations[op_idx]` against [`Self::effective_workpiece_material`]
+    /// and `machine_max_rpm`, appends it with a unique ID onto the embedded tool's `presets`,
+    /// assigns `op.preset_id` to the new concrete preset, marks the operation `Dirty`, and returns
+    /// `Some(new_preset_id)`.
+    pub fn materialize_derived_preset_for_op(
+        &mut self,
+        setup_idx: usize,
+        op_idx: usize,
+        machine_max_rpm: Option<f64>,
+    ) -> Option<String> {
+        let tool_id = self
+            .setups
+            .get(setup_idx)?
+            .operations
+            .get(op_idx)?
+            .tool_id
+            .clone()?;
+        let tool_idx = self.tools.iter().position(|t| t.id == tool_id)?;
+        let material = self.effective_workpiece_material();
+        let mut derived =
+            derive_preset_for_material(&self.tools[tool_idx], &material, machine_max_rpm);
+
+        let base_id = derived.id.clone();
+        if self.tools[tool_idx].presets.iter().any(|p| p.id == base_id) {
+            let mut suffix = 2usize;
+            derived.id = loop {
+                let cand = format!("{base_id}_{suffix}");
+                if !self.tools[tool_idx].presets.iter().any(|p| p.id == cand) {
+                    break cand;
+                }
+                suffix += 1;
+            };
+        }
+
+        let new_id = derived.id.clone();
+        self.tools[tool_idx].presets.push(derived);
+        let op = self.setups.get_mut(setup_idx)?.operations.get_mut(op_idx)?;
+        op.preset_id = Some(new_id.clone());
+        op.mark_dirty();
+        Some(new_id)
     }
 
     /// Associates this project with `machine` and optionally syncs each setup's
@@ -620,8 +776,7 @@ impl ProjectDocument {
                         && new_tool.id != old_tid
                     {
                         op.tool_id = Some(new_tool.id.clone());
-                        op.preset_id = match_best_preset_for_material(new_tool, &material)
-                            .map(|p| p.id.clone());
+                        op.preset_id = Some(initial_preset_id_for_material(new_tool, &material));
                         op.feed_overrides.clear_all();
                         op_changed = true;
                     }
@@ -1081,5 +1236,187 @@ mod tests {
         assert!((eff_custom.specific_cutting_energy_w_s_mm3 - 0.88).abs() < 1e-9);
         assert!((eff_custom.specific_cutting_force_n_mm2 - 880.0).abs() < 1e-9);
         assert!((eff_custom.min_chip_thickness_mm - 0.011).abs() < 1e-9);
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn preset_match_summary_auto_upgrade_materialization_and_cache_invalidation() {
+        use chip_cam::{Operation, OperationKind, OperationStatus};
+        use chip_tools::{
+            ALUMINUM_6061_T6_ID, ALUMINUM_7075_T6_ID, AUTO_MATERIAL_PRESET_ID, BRASS_C360_ID,
+            MDF_ID, ProjectMaterialSelection, ToolLibrary, default_starter_tool_library,
+        };
+
+        use super::{ProjectDocument, ProjectPresetMatchSummary};
+        use crate::{
+            cache::compute_operation_input_hash, mutations::create_default_operation_in_setup,
+        };
+
+        let starter = default_starter_tool_library();
+        let flat6 = starter.tools[0].clone(); // has 6061, plywood, delrin, steel1018 (NO brass!)
+        let ball6 = starter.tools[3].clone(); // has ONLY al6061_groove
+
+        let mut doc = ProjectDocument::new("M125 Preset Workflow");
+        doc.ensure_tool_embedded(&flat6);
+        doc.ensure_tool_embedded(&ball6);
+
+        // Switch project to Aluminum 7075-T6:
+        // - op1 uses `al6061_rough` -> FamilyFallback (no exact 7075 preset, so NOT needing update)
+        // - op2 uses `plywood` -> Mismatch (upgradable to `al6061_rough` FamilyFallback)
+        // - op3 uses `AUTO_MATERIAL_PRESET_ID` -> ExactOrAuto (NOT needing update)
+        doc.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_7075_T6_ID));
+        let mut op1 = Operation::new("op1", "Pocket 1", OperationKind::Pocket2D);
+        op1.tool_id = Some(flat6.id.clone());
+        op1.preset_id = Some("al6061_rough".to_string());
+        op1.runtime_status = OperationStatus::Clean;
+
+        let mut op2 = Operation::new("op2", "Contour 1", OperationKind::Contour2D);
+        op2.tool_id = Some(flat6.id.clone());
+        op2.preset_id = Some("plywood".to_string());
+        op2.feed_overrides.spindle_rpm = Some(14_200.0);
+        op2.runtime_status = OperationStatus::Clean;
+
+        let mut op3 = Operation::new("op3", "Ball Finish", OperationKind::Contour2D);
+        op3.tool_id = Some(ball6.id.clone());
+        op3.preset_id = Some(AUTO_MATERIAL_PRESET_ID.to_string());
+        op3.runtime_status = OperationStatus::Clean;
+
+        doc.setups[0].operations = vec![op1, op2, op3];
+
+        assert_eq!(
+            doc.preset_match_summary(),
+            ProjectPresetMatchSummary {
+                ops_with_tools: 3,
+                exact_or_auto_count: 1,
+                family_fallback_count: 1,
+                mismatched_count: 1,
+                needing_update_count: 1,
+            }
+        );
+        assert_eq!(doc.count_operations_needing_preset_match(), (1, 3));
+
+        // Now switch to G10 / FR4 / Carbon Fiber where NEITHER flat6 nor ball6 has any authored preset:
+        // op1 (`al6061_rough`) and op2 (`plywood`) are Mismatch, op3 (`__auto_material__`) stays ExactOrAuto!
+        doc.workpiece_material = Some(ProjectMaterialSelection::builtin(
+            chip_tools::G10_CARBON_FIBER_ID,
+        ));
+        assert_eq!(
+            doc.preset_match_summary(),
+            ProjectPresetMatchSummary {
+                ops_with_tools: 3,
+                exact_or_auto_count: 1,
+                family_fallback_count: 0,
+                mismatched_count: 2,
+                needing_update_count: 2,
+            }
+        );
+
+        let updated = doc.apply_matching_presets_for_material();
+        assert_eq!(updated, 2);
+        assert_eq!(
+            doc.setups[0].operations[0].preset_id.as_deref(),
+            Some(AUTO_MATERIAL_PRESET_ID)
+        );
+        assert_eq!(
+            doc.setups[0].operations[1].preset_id.as_deref(),
+            Some(AUTO_MATERIAL_PRESET_ID)
+        );
+        // Explicit feed overrides preserved, modified ops marked Dirty, untouched op3 stays Clean
+        assert_eq!(
+            doc.setups[0].operations[1].feed_overrides.spindle_rpm,
+            Some(14_200.0)
+        );
+        assert_eq!(
+            doc.setups[0].operations[0].runtime_status,
+            OperationStatus::Dirty
+        );
+        assert_eq!(
+            doc.setups[0].operations[1].runtime_status,
+            OperationStatus::Dirty
+        );
+        assert_eq!(
+            doc.setups[0].operations[2].runtime_status,
+            OperationStatus::Clean
+        );
+        // Honest summary after apply: zero mismatches, zero needing updates, idempotent!
+        assert_eq!(
+            doc.preset_match_summary(),
+            ProjectPresetMatchSummary {
+                ops_with_tools: 3,
+                exact_or_auto_count: 3,
+                family_fallback_count: 0,
+                mismatched_count: 0,
+                needing_update_count: 0,
+            }
+        );
+        assert_eq!(doc.apply_matching_presets_for_material(), 0);
+
+        // Creating a new op under G10 / FR4 (when tool has no composite preset) picks AUTO_MATERIAL_PRESET_ID
+        let new_idx = create_default_operation_in_setup(
+            &mut doc,
+            &ToolLibrary::default(),
+            0,
+            OperationKind::Pocket2D,
+        )
+        .unwrap();
+        assert_eq!(
+            doc.setups[0].operations[new_idx].preset_id.as_deref(),
+            Some(AUTO_MATERIAL_PRESET_ID)
+        );
+
+        // Cache input hash changes for AUTO_MATERIAL_PRESET_ID op when workpiece material changes,
+        // while staying bit-identical for concrete-preset ops!
+        let hash_auto_brass = compute_operation_input_hash(&doc, 0, 2, 1).unwrap();
+        doc.workpiece_material = Some(ProjectMaterialSelection::builtin(MDF_ID));
+        let hash_auto_mdf = compute_operation_input_hash(&doc, 0, 2, 1).unwrap();
+        assert_ne!(hash_auto_brass, hash_auto_mdf);
+
+        doc.setups[0].operations[0].preset_id = Some("al6061_rough".to_string());
+        let hash_conc_mdf = compute_operation_input_hash(&doc, 0, 0, 1).unwrap();
+        doc.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6061_T6_ID));
+        let hash_conc_al = compute_operation_input_hash(&doc, 0, 0, 1).unwrap();
+        assert_eq!(hash_conc_mdf, hash_conc_al);
+
+        // Materialize derived preset for op3 under Brass C360 -> appends concrete preset,
+        // deduplicates on repeat, and round-trips through `.chip.toml`
+        doc.workpiece_material = Some(ProjectMaterialSelection::builtin(BRASS_C360_ID));
+        let mat_id_1 = doc
+            .materialize_derived_preset_for_op(0, 2, Some(15_000.0))
+            .unwrap();
+        assert_eq!(mat_id_1, "derived_brass-c360");
+        assert_eq!(
+            doc.setups[0].operations[2].preset_id.as_deref(),
+            Some("derived_brass-c360")
+        );
+        assert_eq!(
+            doc.setups[0].operations[2].runtime_status,
+            OperationStatus::Dirty
+        );
+        let ball_tool = doc.tool(&ball6.id).unwrap();
+        let saved_preset = ball_tool
+            .presets
+            .iter()
+            .find(|p| p.id == "derived_brass-c360")
+            .unwrap();
+        assert_eq!(saved_preset.material_id.as_deref(), Some(BRASS_C360_ID));
+        assert!(saved_preset.spindle_rpm <= 15_000.0 + 1e-9);
+
+        // Second materialization generates unique `_2` ID without overwriting the first
+        let mat_id_2 = doc
+            .materialize_derived_preset_for_op(0, 2, Some(24_000.0))
+            .unwrap();
+        assert_eq!(mat_id_2, "derived_brass-c360_2");
+
+        // TOML round-trip preserves materialized concrete presets and `material_id`
+        let toml_text = doc.to_toml_string().unwrap();
+        let reloaded = ProjectDocument::from_toml_str(&toml_text).unwrap();
+        let reloaded_tool = reloaded.tool(&ball6.id).unwrap();
+        assert!(reloaded_tool.presets.iter().any(
+            |p| p.id == "derived_brass-c360" && p.material_id.as_deref() == Some(BRASS_C360_ID)
+        ));
+        assert_eq!(
+            reloaded.setups[0].operations[2].preset_id.as_deref(),
+            Some("derived_brass-c360_2")
+        );
     }
 }

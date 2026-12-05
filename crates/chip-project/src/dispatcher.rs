@@ -18,7 +18,7 @@ use chip_machines::resolve_machine_definition;
 use chip_math::DisplayUnit;
 use chip_sim::{SimComputeBackendChoice, TriDexelStock};
 use chip_sketch::SketchLayer;
-use chip_tools::Tool;
+use chip_tools::{Tool, WorkpieceMaterialProfile};
 use crossbeam_channel::{Receiver, Sender};
 use rayon::prelude::*;
 
@@ -84,7 +84,9 @@ struct QueuedOpTask {
     shared_avoid_regions: Arc<Vec<SharedAvoidRegion>>,
     fixture_docs: Arc<BTreeMap<String, Arc<CadDocument>>>,
     machine_z_travel_mm: Option<f64>,
+    machine_max_rpm: Option<f64>,
     max_rotary_rate_deg_min: f64,
+    workpiece_material: WorkpieceMaterialProfile,
     op: Operation,
     tool: Option<Tool>,
     clearing_tool: Option<Tool>,
@@ -650,11 +652,12 @@ impl JobDispatcher {
                             .clearing_tool_id()
                             .and_then(|tid| project.tool(tid).cloned());
 
-                        let machine_z = self.active_machine_z_travel_mm.or_else(|| {
-                            resolve_machine_definition(project.effective_machine_id(), None)
-                                .ok()
-                                .map(|m| m.travel_mm.z_mm)
-                        });
+                        let resolved_machine =
+                            resolve_machine_definition(project.effective_machine_id(), None).ok();
+                        let machine_z = self
+                            .active_machine_z_travel_mm
+                            .or_else(|| resolved_machine.as_ref().map(|m| m.travel_mm.z_mm));
+                        let machine_max_rpm = resolved_machine.as_ref().map(|m| m.spindle.max_rpm);
                         let max_rotary_rate_deg_min =
                             resolve_setup_kinematics(project, s_idx, None).max_rotary_rate_deg_min;
                         tasks.push(QueuedOpTask {
@@ -663,7 +666,9 @@ impl JobDispatcher {
                             shared_avoid_regions: Arc::clone(&shared_avoid_regions),
                             fixture_docs: Arc::clone(&self.active_fixture_docs),
                             machine_z_travel_mm: machine_z,
+                            machine_max_rpm,
                             max_rotary_rate_deg_min,
+                            workpiece_material: project.effective_workpiece_material(),
                             op: project.setups[s_idx].operations[o_idx].clone(),
                             tool,
                             clearing_tool,
@@ -1058,11 +1063,14 @@ impl JobDispatcher {
                             let clearing_tool = project.setups[s_idx].operations[o_idx]
                                 .clearing_tool_id()
                                 .and_then(|tid| project.tool(tid).cloned());
-                            let machine_z = self.active_machine_z_travel_mm.or_else(|| {
+                            let resolved_machine =
                                 resolve_machine_definition(project.effective_machine_id(), None)
-                                    .ok()
-                                    .map(|m| m.travel_mm.z_mm)
-                            });
+                                    .ok();
+                            let machine_z = self
+                                .active_machine_z_travel_mm
+                                .or_else(|| resolved_machine.as_ref().map(|m| m.travel_mm.z_mm));
+                            let machine_max_rpm =
+                                resolved_machine.as_ref().map(|m| m.spindle.max_rpm);
                             let max_rotary_rate_deg_min =
                                 resolve_setup_kinematics(project, s_idx, None)
                                     .max_rotary_rate_deg_min;
@@ -1072,7 +1080,9 @@ impl JobDispatcher {
                                 shared_avoid_regions: Arc::clone(&shared_avoid_regions),
                                 fixture_docs: Arc::clone(&self.active_fixture_docs),
                                 machine_z_travel_mm: machine_z,
+                                machine_max_rpm,
                                 max_rotary_rate_deg_min,
+                                workpiece_material: project.effective_workpiece_material(),
                                 op: project.setups[s_idx].operations[o_idx].clone(),
                                 tool,
                                 clearing_tool,
@@ -1204,11 +1214,13 @@ fn execute_single_task(
         shared_avoid_regions: &task.shared_avoid_regions,
         cancel: &task.cancel_token,
     }
-    .generate_with_fixtures_and_rotary_rate(
+    .generate_with_fixtures_rotary_and_material(
         &resolved_fixtures,
         task.setup.auto_avoid_fixtures_on_rapids,
         task.machine_z_travel_mm,
         task.max_rotary_rate_deg_min,
+        Some(&task.workpiece_material),
+        task.machine_max_rpm,
     )
 }
 
@@ -1286,10 +1298,11 @@ pub fn generate_project_blocking_in_dir(
     } else {
         Arc::new(BTreeMap::new())
     };
-    let machine_z_travel_mm =
-        resolve_machine_definition(project.effective_machine_id(), project_dir)
-            .ok()
-            .map(|m| m.travel_mm.z_mm);
+    let resolved_machine =
+        resolve_machine_definition(project.effective_machine_id(), project_dir).ok();
+    let machine_z_travel_mm = resolved_machine.as_ref().map(|m| m.travel_mm.z_mm);
+    let machine_max_rpm = resolved_machine.as_ref().map(|m| m.spindle.max_rpm);
+    let workpiece_material = project.effective_workpiece_material();
 
     let mut processed: HashSet<(usize, usize)> = HashSet::new();
     let shared_sketches = Arc::new(project.sketches.clone());
@@ -1461,7 +1474,9 @@ pub fn generate_project_blocking_in_dir(
                                 shared_avoid_regions: Arc::clone(&shared_avoid_regions),
                                 fixture_docs: Arc::clone(&shared_fixture_docs),
                                 machine_z_travel_mm,
+                                machine_max_rpm,
                                 max_rotary_rate_deg_min,
+                                workpiece_material: workpiece_material.clone(),
                                 op: op.clone(),
                                 tool,
                                 clearing_tool,

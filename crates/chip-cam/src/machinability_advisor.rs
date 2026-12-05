@@ -705,7 +705,11 @@ pub fn analyze_operation_machinability(
     tool.populate_eval_context(&mut eval_ctx);
     op_eval.reevaluate_all(&eval_ctx);
 
-    let cutting = op_eval.effective_cutting_params(tool);
+    let cutting = op_eval.effective_cutting_params_with_material(
+        tool,
+        ctx.material,
+        Some(ctx.machine.spindle.max_rpm),
+    );
     let strategy = op_eval.resolved_strategy();
     let tool_d = tool.geometry.cutting_diameter_mm().max(1e-4);
     let tool_r = 0.5 * tool_d;

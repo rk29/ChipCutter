@@ -28,7 +28,9 @@ use chip_cad::CadDocument;
 use chip_math::{Aabb3, DVec3, DisplayUnit, EvalContext};
 use chip_sketch::SketchLayer;
 use chip_stock::TriDexelStock;
-use chip_tools::Tool;
+use chip_tools::{
+    Tool, WorkpieceMaterialProfile, is_auto_material_preset_id, resolve_workpiece_material,
+};
 
 use crate::{
     avoid_regions::{
@@ -79,6 +81,8 @@ pub struct StrategyExecContext<'a> {
     pub shared_avoid_regions: &'a [SharedAvoidRegion],
     pub is_first_tool_in_setup: bool,
     pub clearing_tool: Option<&'a Tool>,
+    pub workpiece_material: Option<&'a WorkpieceMaterialProfile>,
+    pub machine_max_rpm: Option<f64>,
     pub cancel: &'a AtomicBool,
 }
 
@@ -180,6 +184,29 @@ impl OperationGenRequest<'_> {
         machine_z_travel_mm: Option<f64>,
         max_rotary_rate_deg_min: f64,
     ) -> Result<GeneratedToolpath, CamError> {
+        self.generate_with_fixtures_rotary_and_material(
+            fixtures,
+            auto_avoid_fixtures_on_rapids,
+            machine_z_travel_mm,
+            max_rotary_rate_deg_min,
+            None,
+            None,
+        )
+    }
+
+    /// Generates a verified [`GeneratedToolpath`] with optional 3D workholding fixtures,
+    /// automatic safe-rapid avoidance routing, machine Z travel limit validation,
+    /// machine-specific 4th-axis rotary angular rate limit (`deg/min`), and optional workpiece
+    /// material / active spindle RPM ceiling for resolving `__auto_material__` presets.
+    pub fn generate_with_fixtures_rotary_and_material(
+        &self,
+        fixtures: &[ResolvedFixtureSolid],
+        auto_avoid_fixtures_on_rapids: bool,
+        machine_z_travel_mm: Option<f64>,
+        max_rotary_rate_deg_min: f64,
+        workpiece_material: Option<&WorkpieceMaterialProfile>,
+        machine_max_rpm: Option<f64>,
+    ) -> Result<GeneratedToolpath, CamError> {
         let eff_fixtures = if self.fixtures.is_empty() && !fixtures.is_empty() {
             fixtures
         } else {
@@ -190,8 +217,12 @@ impl OperationGenRequest<'_> {
             carryover_stock: self.carryover_stock.clone(),
             ..*self
         };
-        let mut tp =
-            generate_operation_toolpath_with_rest_and_rate(&eff_req, max_rotary_rate_deg_min)?;
+        let mut tp = generate_operation_toolpath_with_rest_and_context(
+            &eff_req,
+            max_rotary_rate_deg_min,
+            workpiece_material,
+            machine_max_rpm,
+        )?;
         if auto_avoid_fixtures_on_rapids && !fixtures.is_empty() {
             let summary = route_toolpath_around_fixtures(
                 &mut tp,
@@ -299,6 +330,15 @@ fn generate_operation_toolpath_with_rest_and_rate(
     req: &OperationGenRequest<'_>,
     max_rotary_rate_deg_min: f64,
 ) -> Result<GeneratedToolpath, CamError> {
+    generate_operation_toolpath_with_rest_and_context(req, max_rotary_rate_deg_min, None, None)
+}
+
+fn generate_operation_toolpath_with_rest_and_context(
+    req: &OperationGenRequest<'_>,
+    max_rotary_rate_deg_min: f64,
+    workpiece_material: Option<&WorkpieceMaterialProfile>,
+    machine_max_rpm: Option<f64>,
+) -> Result<GeneratedToolpath, CamError> {
     if req.cancel.load(Ordering::Relaxed) {
         return Err(CamError::Cancelled);
     }
@@ -322,6 +362,8 @@ fn generate_operation_toolpath_with_rest_and_rate(
                 ..*req
             },
             max_rotary_rate_deg_min,
+            workpiece_material,
+            machine_max_rpm,
         );
     }
 
@@ -335,6 +377,8 @@ fn generate_operation_toolpath_with_rest_and_rate(
                     ..*req
                 },
                 max_rotary_rate_deg_min,
+                workpiece_material,
+                machine_max_rpm,
             )
         }
         OperationRotaryMode::Indexed3Plus1 { angle_deg } => {
@@ -390,6 +434,8 @@ fn generate_operation_toolpath_with_rest_and_rate(
                     cancel: req.cancel,
                 },
                 max_rotary_rate_deg_min,
+                workpiece_material,
+                machine_max_rpm,
             )?;
             let mut wrapped =
                 rotary_wrap::wrap_indexed_3plus1_toolpath(&local_tp, &rot, *angle_deg);
@@ -502,6 +548,8 @@ fn generate_operation_toolpath_with_rest_and_rate(
                     cancel: req.cancel,
                 },
                 max_rotary_rate_deg_min,
+                workpiece_material,
+                machine_max_rpm,
             )?;
             let mut wrapped = rotary_wrap::wrap_planar_toolpath_to_cylinder_checked(
                 &flat_tp,
@@ -527,6 +575,8 @@ fn generate_operation_toolpath_with_rest_and_rate(
 fn generate_operation_toolpath_inner(
     req: &OperationGenRequest<'_>,
     max_rotary_rate_deg_min: f64,
+    workpiece_material: Option<&WorkpieceMaterialProfile>,
+    machine_max_rpm: Option<f64>,
 ) -> Result<GeneratedToolpath, CamError> {
     let OperationGenRequest {
         doc,
@@ -613,7 +663,19 @@ fn generate_operation_toolpath_inner(
     let mut strategy = op.resolved_strategy();
     strategy.reevaluate(&eval_ctx);
 
-    let cutting = op.effective_cutting_params(tool);
+    let cutting = if is_auto_material_preset_id(op.preset_id.as_deref()) {
+        let default_mat;
+        let mat = match workpiece_material {
+            Some(m) => m,
+            None => {
+                default_mat = resolve_workpiece_material(None);
+                &default_mat
+            }
+        };
+        op.effective_cutting_params_with_material(tool, mat, machine_max_rpm)
+    } else {
+        op.effective_cutting_params(tool)
+    };
     if !cutting.cutting_feed_mm_min.is_finite() || cutting.cutting_feed_mm_min <= 0.0 {
         return Err(CamError::InvalidParameter {
             param: "cutting_feed_mm_min",
@@ -640,6 +702,8 @@ fn generate_operation_toolpath_inner(
         shared_avoid_regions,
         is_first_tool_in_setup,
         clearing_tool,
+        workpiece_material,
+        machine_max_rpm,
         cancel,
     };
 

@@ -7,8 +7,9 @@ use std::{
 
 use chip_cam::{
     GeneratedToolpath, OperationRotaryMode, OperationStatus, RestMachiningMode, Setup,
-    indexed_angles_match, normalize_indexed_angle_deg,
+    StrategyParams, indexed_angles_match, normalize_indexed_angle_deg,
 };
+use chip_tools::is_auto_material_preset_id;
 use serde::ser;
 use sha2::{Digest, Sha256};
 
@@ -574,6 +575,8 @@ fn fingerprint_project_inputs(project: &ProjectDocument, cad_revision: u64) -> (
         m.id.hash(&mut h);
         m.sha256.hash(&mut h);
     }
+    project.machine_id.hash(&mut h);
+    hash_serde(&project.workpiece_material, &mut h);
     hash_serde(&project.tools, &mut h);
     hash_serde(&project.sketches, &mut h);
     hash_serde(&project.avoid_regions, &mut h);
@@ -773,6 +776,23 @@ impl HashMemo {
         }
         if let Ok(s) = toml::to_string(op) {
             hasher.update(s.as_bytes());
+        }
+
+        // Fold project workpiece material & active machine ID only when auto-derived presets are
+        // active on this operation (skipped for concrete presets so existing hashes stay bit-identical!)
+        let uses_auto_preset = is_auto_material_preset_id(op.preset_id.as_deref())
+            || matches!(
+                &op.strategy,
+                Some(StrategyParams::VCarve(vp))
+                    if is_auto_material_preset_id(vp.clearing_preset_id.as_deref())
+            );
+        if uses_auto_preset {
+            hasher.update(b"|auto_material_v1:");
+            hasher.update(project.effective_machine_id().as_bytes());
+            hasher.update(b":");
+            if let Ok(s) = toml::to_string(&project.effective_workpiece_material()) {
+                hasher.update(s.as_bytes());
+            }
         }
 
         // Fold 2D SketchLayers when present (skipped when `sketches.is_empty()` so v1 hashes stay bit-identical!)

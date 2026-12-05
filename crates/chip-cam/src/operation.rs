@@ -1,5 +1,8 @@
 use chip_math::EvalContext;
-use chip_tools::{CoolantMode, CutterGeometry, CuttingPreset, Tool, ToolId};
+use chip_tools::{
+    CoolantMode, CutterGeometry, CuttingPreset, Tool, ToolId, WorkpieceMaterialProfile,
+    derive_preset_for_material, is_auto_material_preset_id,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -580,33 +583,83 @@ impl Operation {
             .and_then(|pid| tool.presets.iter().find(|p| p.id == pid))
             .or_else(|| tool.presets.first());
 
-        let d = tool.geometry.cutting_diameter_mm();
-        let (rpm, feed, lead, ramp, plunge, ap, ae, p_cool) = match preset {
-            Some(p) => (
-                p.spindle_rpm,
-                p.cutting_feed_mm_min,
-                p.lead_feed_mm_min,
-                p.ramp_feed_mm_min,
-                p.plunge_feed_mm_min,
-                p.default_stepdown_mm,
-                p.default_stepover_mm,
-                p.coolant_override,
-            ),
-            None => (10_000.0, 800.0, 640.0, 400.0, 260.0, 0.5 * d, 0.4 * d, None),
-        };
+        match preset {
+            Some(p) => self.apply_overrides_to_preset(p, tool),
+            None => {
+                let d = tool.geometry.cutting_diameter_mm();
+                EffectiveCuttingParams {
+                    spindle_rpm: self.feed_overrides.spindle_rpm.unwrap_or(10_000.0),
+                    cutting_feed_mm_min: self.feed_overrides.cutting_feed_mm_min.unwrap_or(800.0),
+                    lead_feed_mm_min: self.feed_overrides.lead_feed_mm_min.unwrap_or(640.0),
+                    ramp_feed_mm_min: self.feed_overrides.ramp_feed_mm_min.unwrap_or(400.0),
+                    plunge_feed_mm_min: self.feed_overrides.plunge_feed_mm_min.unwrap_or(260.0),
+                    stepdown_mm: self.feed_overrides.stepdown_mm.unwrap_or(0.5 * d),
+                    stepover_mm: self.feed_overrides.stepover_mm.unwrap_or(0.4 * d),
+                    coolant: self.feed_overrides.coolant.unwrap_or(tool.default_coolant),
+                }
+            }
+        }
+    }
 
+    /// Resolves effective cutting parameters with workpiece material and optional active machine
+    /// spindle ceiling context.
+    ///
+    /// - When `self.preset_id` is [`chip_tools::AUTO_MATERIAL_PRESET_ID`], synthesizes the baseline
+    ///   via [`chip_tools::derive_preset_for_material`] and applies `self.feed_overrides` identically
+    ///   to concrete presets.
+    /// - For all concrete presets (and `None`), delegates directly to
+    ///   [`Self::effective_cutting_params`] to preserve 100% golden G-code parity.
+    pub fn effective_cutting_params_with_material(
+        &self,
+        tool: &Tool,
+        material: &WorkpieceMaterialProfile,
+        machine_max_rpm: Option<f64>,
+    ) -> EffectiveCuttingParams {
+        if is_auto_material_preset_id(self.preset_id.as_deref()) {
+            let derived = derive_preset_for_material(tool, material, machine_max_rpm);
+            return self.apply_overrides_to_preset(&derived, tool);
+        }
+        self.effective_cutting_params(tool)
+    }
+
+    fn apply_overrides_to_preset(
+        &self,
+        preset: &CuttingPreset,
+        tool: &Tool,
+    ) -> EffectiveCuttingParams {
         EffectiveCuttingParams {
-            spindle_rpm: self.feed_overrides.spindle_rpm.unwrap_or(rpm),
-            cutting_feed_mm_min: self.feed_overrides.cutting_feed_mm_min.unwrap_or(feed),
-            lead_feed_mm_min: self.feed_overrides.lead_feed_mm_min.unwrap_or(lead),
-            ramp_feed_mm_min: self.feed_overrides.ramp_feed_mm_min.unwrap_or(ramp),
-            plunge_feed_mm_min: self.feed_overrides.plunge_feed_mm_min.unwrap_or(plunge),
-            stepdown_mm: self.feed_overrides.stepdown_mm.unwrap_or(ap),
-            stepover_mm: self.feed_overrides.stepover_mm.unwrap_or(ae),
+            spindle_rpm: self
+                .feed_overrides
+                .spindle_rpm
+                .unwrap_or(preset.spindle_rpm),
+            cutting_feed_mm_min: self
+                .feed_overrides
+                .cutting_feed_mm_min
+                .unwrap_or(preset.cutting_feed_mm_min),
+            lead_feed_mm_min: self
+                .feed_overrides
+                .lead_feed_mm_min
+                .unwrap_or(preset.lead_feed_mm_min),
+            ramp_feed_mm_min: self
+                .feed_overrides
+                .ramp_feed_mm_min
+                .unwrap_or(preset.ramp_feed_mm_min),
+            plunge_feed_mm_min: self
+                .feed_overrides
+                .plunge_feed_mm_min
+                .unwrap_or(preset.plunge_feed_mm_min),
+            stepdown_mm: self
+                .feed_overrides
+                .stepdown_mm
+                .unwrap_or(preset.default_stepdown_mm),
+            stepover_mm: self
+                .feed_overrides
+                .stepover_mm
+                .unwrap_or(preset.default_stepover_mm),
             coolant: self
                 .feed_overrides
                 .coolant
-                .or(p_cool)
+                .or(preset.coolant_override)
                 .unwrap_or(tool.default_coolant),
         }
     }
@@ -683,5 +736,109 @@ mod tests {
             &starter_default.tools[4].geometry,
             ToolOperationClass::Deburr3D
         ));
+    }
+
+    #[test]
+    fn auto_material_preset_tracks_material_machine_rpm_preserves_overrides_and_passes_advisor() {
+        use chip_machines::builtin_generic_machine;
+        use chip_math::DisplayUnit;
+        use chip_tools::{
+            ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, AUTO_MATERIAL_PRESET_ID, BRASS_C360_ID,
+            HARDWOOD_PLYWOOD_ID, MILD_STEEL_1018_ID, builtin_workpiece_material_by_id,
+        };
+
+        use crate::machinability_advisor::{
+            MachinabilityCheckKind, OperationMachinabilityContext, analyze_operation_machinability,
+        };
+
+        let starter = default_starter_tool_library();
+        let flat6 = &starter.tools[0];
+        let al6061 = builtin_workpiece_material_by_id(ALUMINUM_6061_T6_ID).unwrap();
+        let steel = builtin_workpiece_material_by_id(MILD_STEEL_1018_ID).unwrap();
+        let wood = builtin_workpiece_material_by_id(HARDWOOD_PLYWOOD_ID).unwrap();
+
+        // 1. Concrete preset preserves 100% golden parity across material switches
+        let mut concrete_op = Operation::new("op_conc", "Concrete Op", OperationKind::Pocket2D);
+        concrete_op.tool_id = Some(flat6.id.clone());
+        concrete_op.preset_id = Some("al6061_rough".to_string());
+        assert_eq!(
+            concrete_op.effective_cutting_params_with_material(flat6, &steel, Some(15_000.0)),
+            concrete_op.effective_cutting_params(flat6)
+        );
+
+        // 2. Auto preset dynamically adapts to material & spindle ceiling, preserving overrides
+        let mut auto_op = Operation::new("op_auto", "Auto Op", OperationKind::Pocket2D);
+        auto_op.tool_id = Some(flat6.id.clone());
+        auto_op.preset_id = Some(AUTO_MATERIAL_PRESET_ID.to_string());
+
+        let p_al_24k =
+            auto_op.effective_cutting_params_with_material(flat6, &al6061, Some(24_000.0));
+        let p_steel_24k =
+            auto_op.effective_cutting_params_with_material(flat6, &steel, Some(24_000.0));
+        let p_wood_15k =
+            auto_op.effective_cutting_params_with_material(flat6, &wood, Some(15_000.0));
+        let p_wood_24k =
+            auto_op.effective_cutting_params_with_material(flat6, &wood, Some(24_000.0));
+
+        assert!(p_steel_24k.spindle_rpm < p_al_24k.spindle_rpm);
+        assert!(p_steel_24k.cutting_feed_mm_min < p_al_24k.cutting_feed_mm_min);
+        assert_eq!(p_steel_24k.coolant, CoolantMode::Flood);
+        assert_eq!(p_wood_24k.coolant, CoolantMode::Disabled);
+        assert!(p_wood_15k.spindle_rpm <= 15_000.0 + 1e-9);
+        assert!(p_wood_15k.spindle_rpm < p_wood_24k.spindle_rpm);
+
+        // Explicit feed overrides win over derived defaults across material switches
+        auto_op.feed_overrides.spindle_rpm = Some(11_500.0);
+        auto_op.feed_overrides.coolant = Some(CoolantMode::Mist);
+        let p_ov = auto_op.effective_cutting_params_with_material(flat6, &steel, Some(24_000.0));
+        assert!((p_ov.spindle_rpm - 11_500.0).abs() < 1e-9);
+        assert_eq!(p_ov.coolant, CoolantMode::Mist);
+        assert!((p_ov.cutting_feed_mm_min - p_steel_24k.cutting_feed_mm_min).abs() < 1e-9);
+
+        // 3. Machinability Advisor evaluates AUTO_MATERIAL_PRESET_ID cleanly without rubbing/overload
+        let machine = builtin_generic_machine();
+        auto_op.feed_overrides.clear_all();
+        for mat_id in [
+            ALUMINUM_6061_T6_ID,
+            ALUMINUM_6063_T5_ID,
+            BRASS_C360_ID,
+            HARDWOOD_PLYWOOD_ID,
+            MILD_STEEL_1018_ID,
+        ] {
+            let mat = builtin_workpiece_material_by_id(mat_id).unwrap();
+            let derived = auto_op.effective_cutting_params_with_material(
+                flat6,
+                &mat,
+                Some(machine.spindle.max_rpm),
+            );
+            auto_op.passes.max_stepdown = chip_math::ParamLength::from_mm(derived.stepdown_mm);
+            if let Some(StrategyParams::Pocket2D(ref mut pp)) = auto_op.strategy {
+                pp.stepover = chip_math::ParamLength::from_mm(derived.stepover_mm);
+            }
+            let report = analyze_operation_machinability(
+                &auto_op,
+                Some(flat6),
+                &OperationMachinabilityContext {
+                    setup_id: "s1",
+                    setup_name: "Setup 1",
+                    resolved_setup: None,
+                    cad_doc: None,
+                    sketches: &[],
+                    material: &mat,
+                    machine: &machine,
+                    display_unit: DisplayUnit::Millimeter,
+                    preceding_rotary_allowance_mm: None,
+                },
+            );
+            assert!(
+                !report.findings.iter().any(|f| matches!(
+                    f.kind,
+                    MachinabilityCheckKind::ThinChipRubbingWeld
+                        | MachinabilityCheckKind::ChiploadOverload
+                )),
+                "unexpected rubbing/overload finding for {mat_id}: {:?}",
+                report.findings
+            );
+        }
     }
 }

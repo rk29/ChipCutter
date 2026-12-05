@@ -10,7 +10,10 @@ use chip_geom2d::{
     extract_medial_axis_chains,
 };
 use chip_math::{Aabb2, ArcPolyline2D, ArcSegment2D, DVec2, DVec3, ParamLength};
-use chip_tools::{CutterGeometry, Tool};
+use chip_tools::{
+    CutterGeometry, Tool, derive_preset_for_material, is_auto_material_preset_id,
+    resolve_workpiece_material,
+};
 
 use crate::{
     avoid_regions::clip_polyline_outside_avoid,
@@ -420,33 +423,57 @@ fn try_generate_flat_clearing_stage(
         return Ok(None);
     }
 
-    let clear_preset = params
-        .clearing_preset_id
-        .as_deref()
-        .and_then(|pid| clear_tool.presets.iter().find(|p| p.id == pid))
-        .or_else(|| clear_tool.presets.first());
     let clear_d = clear_tool.geometry.cutting_diameter_mm();
-    let clear_cutting = match clear_preset {
-        Some(p) => crate::operation::EffectiveCuttingParams {
-            spindle_rpm: p.spindle_rpm,
-            cutting_feed_mm_min: p.cutting_feed_mm_min,
-            lead_feed_mm_min: p.lead_feed_mm_min,
-            ramp_feed_mm_min: p.ramp_feed_mm_min,
-            plunge_feed_mm_min: p.plunge_feed_mm_min,
-            stepdown_mm: p.default_stepdown_mm,
-            stepover_mm: p.default_stepover_mm,
-            coolant: p.coolant_override.unwrap_or(clear_tool.default_coolant),
-        },
-        None => crate::operation::EffectiveCuttingParams {
-            spindle_rpm: 12_000.0,
-            cutting_feed_mm_min: 1_000.0,
-            lead_feed_mm_min: 800.0,
-            ramp_feed_mm_min: 500.0,
-            plunge_feed_mm_min: 330.0,
-            stepdown_mm: (0.5 * clear_d).max(0.5),
-            stepover_mm: (0.4 * clear_d).max(0.25),
-            coolant: clear_tool.default_coolant,
-        },
+    let clear_cutting = if is_auto_material_preset_id(params.clearing_preset_id.as_deref()) {
+        let default_mat;
+        let mat = match ctx.workpiece_material {
+            Some(m) => m,
+            None => {
+                default_mat = resolve_workpiece_material(None);
+                &default_mat
+            }
+        };
+        let derived = derive_preset_for_material(clear_tool, mat, ctx.machine_max_rpm);
+        crate::operation::EffectiveCuttingParams {
+            spindle_rpm: derived.spindle_rpm,
+            cutting_feed_mm_min: derived.cutting_feed_mm_min,
+            lead_feed_mm_min: derived.lead_feed_mm_min,
+            ramp_feed_mm_min: derived.ramp_feed_mm_min,
+            plunge_feed_mm_min: derived.plunge_feed_mm_min,
+            stepdown_mm: derived.default_stepdown_mm,
+            stepover_mm: derived.default_stepover_mm,
+            coolant: derived
+                .coolant_override
+                .unwrap_or(clear_tool.default_coolant),
+        }
+    } else {
+        let clear_preset = params
+            .clearing_preset_id
+            .as_deref()
+            .and_then(|pid| clear_tool.presets.iter().find(|p| p.id == pid))
+            .or_else(|| clear_tool.presets.first());
+        match clear_preset {
+            Some(p) => crate::operation::EffectiveCuttingParams {
+                spindle_rpm: p.spindle_rpm,
+                cutting_feed_mm_min: p.cutting_feed_mm_min,
+                lead_feed_mm_min: p.lead_feed_mm_min,
+                ramp_feed_mm_min: p.ramp_feed_mm_min,
+                plunge_feed_mm_min: p.plunge_feed_mm_min,
+                stepdown_mm: p.default_stepdown_mm,
+                stepover_mm: p.default_stepover_mm,
+                coolant: p.coolant_override.unwrap_or(clear_tool.default_coolant),
+            },
+            None => crate::operation::EffectiveCuttingParams {
+                spindle_rpm: 12_000.0,
+                cutting_feed_mm_min: 1_000.0,
+                lead_feed_mm_min: 800.0,
+                ramp_feed_mm_min: 500.0,
+                plunge_feed_mm_min: 330.0,
+                stepdown_mm: (0.5 * clear_d).max(0.5),
+                stepover_mm: (0.4 * clear_d).max(0.25),
+                coolant: clear_tool.default_coolant,
+            },
+        }
     };
 
     let stage1_heights = ResolvedHeights {
@@ -490,6 +517,8 @@ fn try_generate_flat_clearing_stage(
         shared_avoid_regions: ctx.shared_avoid_regions,
         is_first_tool_in_setup: ctx.is_first_tool_in_setup,
         clearing_tool: None,
+        workpiece_material: ctx.workpiece_material,
+        machine_max_rpm: ctx.machine_max_rpm,
         cancel: ctx.cancel,
     };
 
@@ -1223,5 +1252,130 @@ mod tests {
                 best.1
             );
         }
+    }
+
+    #[test]
+    fn vcarve_stage1_and_stage2_auto_material_presets_adapt_to_material_and_rpm_cap() {
+        use std::sync::atomic::AtomicBool;
+
+        use chip_cad::CadDocument;
+        use chip_math::DisplayUnit;
+        use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
+        use chip_tools::{
+            AUTO_MATERIAL_PRESET_ID, HARDWOOD_PLYWOOD_ID, MILD_STEEL_1018_ID,
+            builtin_workpiece_material_by_id, default_starter_tool_library,
+        };
+
+        use crate::{
+            GeometrySelectionItem, Operation, OperationGenRequest, OperationKind, Setup,
+            StrategyParams, WorkOffsetSlot,
+        };
+
+        let starter = default_starter_tool_library();
+        let clear_flat = &starter.tools[2]; // 1/8" flat endmill
+        let vbit = &starter.tools[7]; // 6mm 60deg V-bit
+
+        let mut sketch = SketchLayer::new("sk1", "Artwork", "setup_1");
+        sketch.entities.push(SketchEntityEntry {
+            id: "rect_1".to_string(),
+            name: "Logo Box".to_string(),
+            sub_layer: None,
+            is_construction: false,
+            entity: SketchEntity::Rectangle {
+                anchor: RectAnchorMode::Center,
+                x: ParamLength::from_mm(0.0),
+                y: ParamLength::from_mm(0.0),
+                width: ParamLength::from_mm(40.0),
+                height: ParamLength::from_mm(20.0),
+                corner_radius: ParamLength::from_mm(0.0),
+                rotation_deg: 0.0,
+            },
+        });
+        sketch.rebuild_regions(None);
+        let region_id = sketch.regions[0].id.clone();
+
+        let setup = Setup::new("setup_1", "Setup 1", WorkOffsetSlot::G54);
+        let empty_cad = CadDocument::empty();
+        let resolved = setup
+            .resolve_with_sketches(
+                &empty_cad,
+                std::slice::from_ref(&sketch),
+                DisplayUnit::Millimeter,
+            )
+            .unwrap();
+
+        let mut op = Operation::new("vc_auto", "Auto V-Carve", OperationKind::VCarve);
+        op.tool_id = Some(vbit.id.clone());
+        op.preset_id = Some(AUTO_MATERIAL_PRESET_ID.to_string());
+        op.selections.push(GeometrySelectionItem::SketchRegion {
+            sketch_id: sketch.id.clone(),
+            region_id,
+        });
+        if let Some(StrategyParams::VCarve(ref mut vp)) = op.strategy {
+            vp.flat_depth = Some(ParamLength::from_mm(2.0));
+            vp.clearing_tool_id = Some(clear_flat.id.clone());
+            vp.clearing_preset_id = Some(AUTO_MATERIAL_PRESET_ID.to_string());
+        }
+
+        let cancel = AtomicBool::new(false);
+        let req = OperationGenRequest {
+            doc: &empty_cad,
+            sketches: std::slice::from_ref(&sketch),
+            setup: &resolved,
+            op: &op,
+            tool: vbit,
+            clearing_tool: Some(clear_flat),
+            display_unit: DisplayUnit::Millimeter,
+            is_first_tool_in_setup: true,
+            upstream_rest: &[],
+            carryover_stock: None,
+            fixtures: &[],
+            shared_avoid_regions: &[],
+            cancel: &cancel,
+        };
+
+        let steel = builtin_workpiece_material_by_id(MILD_STEEL_1018_ID).unwrap();
+        let wood = builtin_workpiece_material_by_id(HARDWOOD_PLYWOOD_ID).unwrap();
+
+        let tp_steel = req
+            .generate_with_fixtures_rotary_and_material(
+                &[],
+                false,
+                None,
+                crate::toolpath::DEFAULT_MAX_ROTARY_RATE_DEG_MIN,
+                Some(&steel),
+                Some(15_000.0),
+            )
+            .unwrap();
+        let tp_wood = req
+            .generate_with_fixtures_rotary_and_material(
+                &[],
+                false,
+                None,
+                crate::toolpath::DEFAULT_MAX_ROTARY_RATE_DEG_MIN,
+                Some(&wood),
+                Some(15_000.0),
+            )
+            .unwrap();
+
+        let spindle_rpm = |events: &[ClEvent]| {
+            events
+                .iter()
+                .find_map(|e| match *e {
+                    ClEvent::SpindleStart { rpm, .. } => Some(rpm),
+                    _ => None,
+                })
+                .unwrap()
+        };
+
+        let s1_steel_rpm = spindle_rpm(&tp_steel.clearing_stage.as_ref().unwrap().toolpath.events);
+        let s1_wood_rpm = spindle_rpm(&tp_wood.clearing_stage.as_ref().unwrap().toolpath.events);
+        let s2_steel_rpm = spindle_rpm(&tp_steel.events);
+        let s2_wood_rpm = spindle_rpm(&tp_wood.events);
+
+        assert!(s1_steel_rpm < s1_wood_rpm);
+        assert!(s2_steel_rpm < s2_wood_rpm);
+        assert!(s1_wood_rpm <= 15_000.0 + 1e-9);
+        assert!(s2_wood_rpm <= 15_000.0 + 1e-9);
     }
 }

@@ -488,9 +488,26 @@ fn simulate_single_setup_inner(
     carryover: Option<&CarryoverStockResult>,
 ) -> Result<SetupSimulationResult, String> {
     let setup = &req.project.setups[req.setup_idx];
+    let material = req.project.effective_workpiece_material();
+    let machine_max_rpm = chip_machines::resolve_machine_definition(
+        req.project.effective_machine_id(),
+        req.project_dir,
+    )
+    .ok()
+    .map(|m| m.spindle.max_rpm);
     let sim_inputs: Vec<SimOperationInput<'_>> = ready
         .iter()
-        .map(|item| SimOperationInput::from_operation(item.op, item.tool, item.toolpath.as_ref()))
+        .map(|item| {
+            let mut sim_in =
+                SimOperationInput::from_operation(item.op, item.tool, item.toolpath.as_ref());
+            if chip_tools::is_auto_material_preset_id(item.op.preset_id.as_deref()) {
+                sim_in.fallback_spindle_rpm = item
+                    .op
+                    .effective_cutting_params_with_material(item.tool, &material, machine_max_rpm)
+                    .spindle_rpm;
+            }
+            sim_in
+        })
         .collect();
 
     let resolved_fixtures = if setup.fixtures.iter().any(|f| f.enabled) {

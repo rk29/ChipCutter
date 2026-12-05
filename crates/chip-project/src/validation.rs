@@ -684,7 +684,11 @@ pub fn validate_project_with_machine(
                                     ),
                                 );
                             }
-                            let eff = op.effective_cutting_params(tool);
+                            let eff = op.effective_cutting_params_with_material(
+                                tool,
+                                &project.effective_workpiece_material(),
+                                Some(resolved_machine.spindle.max_rpm),
+                            );
                             let sp = &resolved_machine.spindle;
                             if eff.spindle_rpm < sp.min_rpm - 0.5
                                 || eff.spindle_rpm > sp.max_rpm + 0.5
@@ -994,6 +998,7 @@ pub fn validate_setup_machine_limits(
     }
     let sp = &machine.spindle;
     let kin = &machine.kinematics;
+    let effective_material = project.effective_workpiece_material();
     for op in &setup.operations {
         if op.suppressed {
             continue;
@@ -1004,7 +1009,11 @@ pub fn validate_setup_machine_limits(
         let Some(tool) = project.tool(tid) else {
             continue;
         };
-        let eff = op.effective_cutting_params(tool);
+        let eff = op.effective_cutting_params_with_material(
+            tool,
+            &effective_material,
+            Some(machine.spindle.max_rpm),
+        );
         if eff.spindle_rpm < sp.min_rpm - 0.5 || eff.spindle_rpm > sp.max_rpm + 0.5 {
             warnings.push(format!(
                 "{}: {:.0} RPM outside '{}' range ({:.0}–{:.0} RPM).",

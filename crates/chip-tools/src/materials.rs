@@ -4,8 +4,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    feeds_speeds::CuttingPreset,
-    model::{CoolantMode, Tool},
+    feeds_speeds::{
+        CuttingPreset, feed_from_chipload, rpm_from_surface_speed, surface_speed_from_rpm,
+    },
+    model::{CoolantMode, CutterGeometry, Tool},
 };
 
 /// Canonical built-in workpiece material IDs.
@@ -28,6 +30,17 @@ pub const DEFAULT_WORKPIECE_MATERIAL_ID: &str = ALUMINUM_6061_T6_ID;
 
 /// Sentinel ID for user-defined custom workpiece materials.
 pub const CUSTOM_WORKPIECE_MATERIAL_ID: &str = "custom";
+
+/// Virtual operation `preset_id` sentinel indicating that cutting parameters are dynamically
+/// synthesized from `(Tool, WorkpieceMaterialProfile, Option<machine_max_rpm>)` via
+/// [`derive_preset_for_material`].
+pub const AUTO_MATERIAL_PRESET_ID: &str = "__auto_material__";
+
+/// Returns `true` when `id` is the virtual [`AUTO_MATERIAL_PRESET_ID`] sentinel.
+#[inline]
+pub fn is_auto_material_preset_id(id: Option<&str>) -> bool {
+    id.is_some_and(|s| s == AUTO_MATERIAL_PRESET_ID)
+}
 
 /// High-level material family used to group the curated catalog and provide fallback
 /// preset-matching semantics.
@@ -773,6 +786,277 @@ pub fn match_best_preset_for_material<'a>(
     match_best_preset_with_quality(tool, material).map(|r| r.preset)
 }
 
+/// Deterministically synthesizes a physics-safe [`CuttingPreset`] baseline for any `(tool, material)`
+/// pair bounded by an optional active machine spindle ceiling (`machine_max_rpm`).
+///
+/// Guarantees:
+/// - `spindle_rpm` is clamped to `[min(1_000, max_rpm), max_rpm]` (default ceiling `24_000 RPM`),
+///   with `surface_speed_m_min` recomputed from the clamped RPM so `RPM ↔ Vc` stays exact.
+/// - `chipload_mm_tooth` targets a conservative operating fraction of
+///   `material.max_recommended_chipload_factor` scaled by cutter geometry and `L/D` stickout
+///   derating, floored safely above `material.min_chip_thickness_mm * 1.35` (and accounting for
+///   radial chip thinning at `default_stepover_mm`) to avoid rubbing/chip-welding warnings.
+/// - `default_stepdown_mm` (`ap`) and `default_stepover_mm` (`ae`) scale with
+///   `material.specific_cutting_force_n_mm2` (`K_c`), stickout `L/D`, flute length, and cutter type.
+/// - `lead_feed_mm_min`, `ramp_feed_mm_min`, and `plunge_feed_mm_min` are finite, positive, and
+///   `<= cutting_feed_mm_min`.
+pub fn derive_preset_for_material(
+    tool: &Tool,
+    material: &WorkpieceMaterialProfile,
+    machine_max_rpm: Option<f64>,
+) -> CuttingPreset {
+    let raw_d = tool.geometry.cutting_diameter_mm();
+    let d = if raw_d.is_finite() && raw_d > 1e-4 {
+        raw_d
+    } else {
+        1.0
+    };
+    let flutes = tool.geometry.flutes().max(1);
+    let raw_flute_len = tool.geometry.flute_length_mm();
+    let flute_len = if raw_flute_len.is_finite() && raw_flute_len > 1e-4 {
+        raw_flute_len
+    } else {
+        2.0 * d
+    };
+    let stickout = if tool.stickout_length_mm.is_finite() && tool.stickout_length_mm > 1e-4 {
+        tool.stickout_length_mm
+    } else {
+        flute_len
+    };
+
+    // Structural diameter governing bending stiffness (relieved neck when present)
+    let stiff_d = match tool.geometry {
+        CutterGeometry::ThreadMill {
+            neck_diameter_mm, ..
+        }
+        | CutterGeometry::LollipopEndmill {
+            neck_diameter_mm, ..
+        }
+        | CutterGeometry::SlotMill {
+            neck_diameter_mm, ..
+        }
+        | CutterGeometry::DovetailCutter {
+            neck_diameter_mm, ..
+        } if neck_diameter_mm.is_finite() && neck_diameter_mm > 1e-4 => neck_diameter_mm.min(d),
+        _ => d,
+    };
+    let ld_ratio = (stickout / stiff_d).max(1.0);
+
+    // 1. Surface speed (`Vc`) at conservative 45% operating point, scaled by cutter type
+    let (raw_lo, raw_hi) = material.recommended_sfm_range_m_min;
+    let vc_lo = if raw_lo.is_finite() && raw_lo > 0.0 {
+        raw_lo
+    } else {
+        80.0
+    };
+    let vc_hi = if raw_hi.is_finite() && raw_hi >= vc_lo {
+        raw_hi
+    } else {
+        vc_lo
+    };
+    let base_vc = vc_lo + 0.45 * (vc_hi - vc_lo);
+    let vc_factor = match tool.geometry {
+        CutterGeometry::FlatEndmill { .. } | CutterGeometry::BullNoseEndmill { .. } => 1.0,
+        CutterGeometry::FaceMill { .. } => 1.1,
+        CutterGeometry::BallEndmill { .. } => 0.90,
+        CutterGeometry::ChamferMill { .. } => 0.75,
+        CutterGeometry::LollipopEndmill { .. }
+        | CutterGeometry::SlotMill { .. }
+        | CutterGeometry::DovetailCutter { .. } => 0.70,
+        CutterGeometry::ThreadMill { .. } => 0.65,
+        CutterGeometry::TwistDrill { .. } => 0.45,
+    };
+    let target_vc = (base_vc * vc_factor).max(1.0);
+
+    // 2. Spindle RPM clamped to active machine envelope with exact `RPM ↔ Vc` recomputation
+    let max_rpm = machine_max_rpm
+        .filter(|r| r.is_finite() && *r > 0.0)
+        .unwrap_or(24_000.0);
+    let min_rpm = 1_000.0_f64.min(max_rpm);
+    let raw_rpm = rpm_from_surface_speed(target_vc, d).unwrap_or(10_000.0);
+    let rpm = raw_rpm.clamp(min_rpm, max_rpm);
+    let actual_vc = surface_speed_from_rpm(rpm, d).unwrap_or(target_vc);
+
+    // 3. Axial & radial engagement (`ap`, `ae`) scaled by `K_c`, stickout `L/D`, and cutter type
+    let kc = if material.specific_cutting_force_n_mm2.is_finite()
+        && material.specific_cutting_force_n_mm2 > 1.0
+    {
+        material.specific_cutting_force_n_mm2
+    } else {
+        750.0
+    };
+    let kc_scale = (750.0 / kc).sqrt().clamp(0.35, 1.80);
+    let ap_ld_scale = if ld_ratio > 4.0 {
+        (4.0 / ld_ratio).powf(1.25).clamp(0.25, 1.0)
+    } else {
+        1.0
+    };
+
+    let (ap, ae, optimal_load_mm) = match tool.geometry {
+        CutterGeometry::FlatEndmill { .. } | CutterGeometry::BullNoseEndmill { .. } => {
+            let ap_lo = (0.10_f64).min(flute_len);
+            let ap_hi = (0.85 * flute_len).min(1.25 * d).max(ap_lo);
+            let ap = (0.40 * d * kc_scale * ap_ld_scale).clamp(ap_lo, ap_hi);
+            let ae = (0.35 * d * kc_scale.min(1.25)).clamp(0.20 * d, 0.50 * d);
+            let opt = (0.20 * d * kc_scale.clamp(0.60, 1.25)).clamp(0.10 * d, 0.28 * d);
+            (ap, ae, Some(opt))
+        }
+        CutterGeometry::BallEndmill { .. } => {
+            let ap_lo = (0.05_f64).min(flute_len);
+            let ap_hi = (0.50 * d).min(0.85 * flute_len).max(ap_lo);
+            let ap = (0.25 * d * kc_scale * ap_ld_scale).clamp(ap_lo, ap_hi);
+            let ae = (0.15 * d * kc_scale.clamp(0.65, 1.35)).clamp(0.08 * d, 0.25 * d);
+            (ap, ae, None)
+        }
+        CutterGeometry::ChamferMill { .. } => {
+            let ap_lo = (0.05_f64).min(flute_len);
+            let ap_hi = (0.45 * d).min(0.80 * flute_len).max(ap_lo);
+            let ap = (0.18 * d * kc_scale * ap_ld_scale).clamp(ap_lo, ap_hi);
+            let ae = (0.10 * d * kc_scale.clamp(0.60, 1.40)).clamp(0.05 * d, 0.25 * d);
+            (ap, ae, None)
+        }
+        CutterGeometry::TwistDrill { .. } => {
+            let ap_lo = (0.25 * d).min(flute_len);
+            let ap_hi = flute_len.max(ap_lo);
+            let ap = (0.75 * d * kc_scale.clamp(0.45, 1.50)).clamp(ap_lo, ap_hi);
+            (ap, d, None)
+        }
+        CutterGeometry::FaceMill { .. } => {
+            let ap_lo = (0.20_f64).min(flute_len);
+            let ap_hi = (2.5 * kc_scale.min(1.5)).min(0.50 * flute_len).max(ap_lo);
+            let ap = (0.04 * d * kc_scale).clamp(ap_lo, ap_hi);
+            let ae = (0.65 * d * kc_scale.clamp(0.75, 1.15)).clamp(0.45 * d, 0.75 * d);
+            (ap, ae, None)
+        }
+        CutterGeometry::ThreadMill { pitch_mm, .. } => {
+            let pitch = if pitch_mm.is_finite() && pitch_mm > 0.05 {
+                pitch_mm
+            } else {
+                1.0
+            };
+            let ap = pitch.clamp(0.20_f64.min(pitch), flute_len.max(pitch));
+            let ae_hi = (0.35 * d).max(0.05);
+            let ae = (0.45 * pitch * kc_scale.clamp(0.50, 1.30)).clamp(0.05_f64.min(ae_hi), ae_hi);
+            (ap, ae, None)
+        }
+        CutterGeometry::LollipopEndmill { .. } => {
+            let ap_lo = (0.05_f64).min(flute_len);
+            let ap_hi = (0.30 * d).min(0.50 * flute_len).max(ap_lo);
+            let ap = (0.12 * d * kc_scale * ap_ld_scale).clamp(ap_lo, ap_hi);
+            let ae = (0.08 * d * kc_scale.clamp(0.55, 1.30)).clamp(0.04 * d, 0.20 * d);
+            (ap, ae, None)
+        }
+        CutterGeometry::SlotMill {
+            cutting_thickness_mm,
+            ..
+        } => {
+            let h = if cutting_thickness_mm.is_finite() && cutting_thickness_mm > 0.05 {
+                cutting_thickness_mm
+            } else {
+                flute_len
+            };
+            let ae = (0.10 * d * kc_scale * ap_ld_scale).clamp(0.03 * d, 0.22 * d);
+            (h, ae, None)
+        }
+        CutterGeometry::DovetailCutter {
+            cutting_height_mm, ..
+        } => {
+            let h = if cutting_height_mm.is_finite() && cutting_height_mm > 0.05 {
+                cutting_height_mm
+            } else {
+                flute_len
+            };
+            let ae = (0.08 * d * kc_scale * ap_ld_scale).clamp(0.03 * d, 0.18 * d);
+            (h, ae, None)
+        }
+    };
+
+    // 4. Safe chipload (`fz`) with `L/D` stickout derating and anti-rubbing chip-thinning floor
+    let max_factor = if material.max_recommended_chipload_factor.is_finite()
+        && material.max_recommended_chipload_factor > 0.0
+    {
+        material.max_recommended_chipload_factor
+    } else {
+        0.010
+    };
+    let h_min =
+        if material.min_chip_thickness_mm.is_finite() && material.min_chip_thickness_mm > 0.0 {
+            material.min_chip_thickness_mm
+        } else {
+            0.008
+        };
+    let fz_d = match tool.geometry {
+        CutterGeometry::FaceMill { .. } => d.min(16.0),
+        CutterGeometry::ThreadMill { .. }
+        | CutterGeometry::LollipopEndmill { .. }
+        | CutterGeometry::SlotMill { .. }
+        | CutterGeometry::DovetailCutter { .. } => stiff_d.min(25.0),
+        _ => d.min(25.0),
+    };
+    let fz_cutter_factor = match tool.geometry {
+        CutterGeometry::FlatEndmill { .. } | CutterGeometry::BullNoseEndmill { .. } => 1.0,
+        CutterGeometry::FaceMill { .. } => 0.90,
+        CutterGeometry::BallEndmill { .. } => 0.85,
+        CutterGeometry::ChamferMill { .. }
+        | CutterGeometry::LollipopEndmill { .. }
+        | CutterGeometry::SlotMill { .. }
+        | CutterGeometry::DovetailCutter { .. } => 0.80,
+        CutterGeometry::TwistDrill { .. } | CutterGeometry::ThreadMill { .. } => 0.75,
+    };
+    let ld_derate = if ld_ratio > 4.0 {
+        (4.0 / ld_ratio).clamp(0.35, 1.0)
+    } else {
+        1.0
+    };
+    let nominal_fz = fz_d * max_factor * 0.60 * fz_cutter_factor * ld_derate;
+
+    let floor_fz = h_min * 1.35;
+    let ae_ratio = (ae / d).clamp(0.02, 0.5);
+    let thinning = if ae < 0.5 * d {
+        (2.0 * (ae_ratio * (1.0 - ae_ratio)).sqrt()).clamp(0.35, 1.0)
+    } else {
+        1.0
+    };
+    let thinning_floor_fz = (h_min * 1.15) / thinning;
+    let max_safe_fz = d * max_factor;
+    let effective_floor = if thinning_floor_fz <= max_safe_fz * 1.05 {
+        floor_fz.max(thinning_floor_fz)
+    } else {
+        floor_fz.max(max_safe_fz.min(thinning_floor_fz))
+    };
+    let fz = nominal_fz.max(effective_floor).max(1e-4);
+
+    let cutting_feed = feed_from_chipload(rpm, flutes, fz).max(1.0);
+    let lead_feed = (0.8 * cutting_feed).min(cutting_feed);
+    let ramp_feed = (0.5 * cutting_feed).min(cutting_feed);
+    let plunge_feed = match tool.geometry {
+        CutterGeometry::TwistDrill { .. } => (0.5 * cutting_feed)
+            .max(10.0_f64.min(cutting_feed))
+            .min(cutting_feed),
+        _ => (cutting_feed / 3.0)
+            .max(10.0_f64.min(cutting_feed))
+            .min(cutting_feed),
+    };
+
+    CuttingPreset {
+        id: format!("derived_{}", material.id),
+        name: format!("{} (Derived)", material.name),
+        material: material.name.clone(),
+        material_id: Some(material.id.clone()),
+        spindle_rpm: rpm,
+        surface_speed_m_min: actual_vc,
+        cutting_feed_mm_min: cutting_feed,
+        chipload_mm_tooth: fz,
+        lead_feed_mm_min: lead_feed,
+        ramp_feed_mm_min: ramp_feed,
+        plunge_feed_mm_min: plunge_feed,
+        default_stepdown_mm: ap,
+        default_stepover_mm: ae,
+        optimal_load_mm,
+        coolant_override: Some(material.preferred_coolant),
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -1107,18 +1391,21 @@ mod tests {
         assert!(match_best_preset_for_material(&empty_tool, &al6061).is_none());
 
         // Serde snake_case check
-        assert_eq!(
-            serde_json::to_string(&PresetMatchQuality::Exact).unwrap(),
-            "\"exact\""
-        );
-        assert_eq!(
-            serde_json::to_string(&PresetMatchQuality::FamilyFallback).unwrap(),
-            "\"family_fallback\""
-        );
-        assert_eq!(
-            serde_json::to_string(&PresetMatchQuality::Mismatch).unwrap(),
-            "\"mismatch\""
-        );
+        #[cfg(feature = "fusion-import")]
+        {
+            assert_eq!(
+                serde_json::to_string(&PresetMatchQuality::Exact).unwrap(),
+                "\"exact\""
+            );
+            assert_eq!(
+                serde_json::to_string(&PresetMatchQuality::FamilyFallback).unwrap(),
+                "\"family_fallback\""
+            );
+            assert_eq!(
+                serde_json::to_string(&PresetMatchQuality::Mismatch).unwrap(),
+                "\"mismatch\""
+            );
+        }
     }
 
     #[test]
@@ -1182,20 +1469,163 @@ mod tests {
         }
 
         // Legacy TOML/JSON without `material_id` round-trips cleanly
-        let legacy_json =
-            serde_json::to_string(&make_test_preset("p", "6061 Rough", "Aluminum 6061")).unwrap();
-        assert!(!legacy_json.contains("material_id"));
-        let decoded: CuttingPreset = serde_json::from_str(&legacy_json).unwrap();
+        let legacy_preset = make_test_preset("p", "6061 Rough", "Aluminum 6061");
+        let legacy_toml = toml::to_string(&legacy_preset).unwrap();
+        assert!(!legacy_toml.contains("material_id"));
+        let decoded: CuttingPreset = toml::from_str(&legacy_toml).unwrap();
         assert_eq!(decoded.material_id, None);
         assert_eq!(
             infer_material_id_for_preset(&decoded).as_deref(),
             Some(ALUMINUM_6061_T6_ID)
         );
+        #[cfg(feature = "fusion-import")]
+        {
+            let legacy_json = serde_json::to_string(&legacy_preset).unwrap();
+            assert!(!legacy_json.contains("material_id"));
+            let decoded_json: CuttingPreset = serde_json::from_str(&legacy_json).unwrap();
+            assert_eq!(decoded_json.material_id, None);
+            assert_eq!(
+                infer_material_id_for_preset(&decoded_json).as_deref(),
+                Some(ALUMINUM_6061_T6_ID)
+            );
+        }
 
         let with_id = decoded.with_material_id(ALUMINUM_6061_T6_ID);
         let toml_text = toml::to_string(&with_id).unwrap();
         assert!(toml_text.contains("material_id = \"aluminum-6061-t6\""));
         let reloaded: CuttingPreset = toml::from_str(&toml_text).unwrap();
         assert_eq!(reloaded.material_id.as_deref(), Some(ALUMINUM_6061_T6_ID));
+    }
+
+    #[test]
+    fn derive_preset_for_material_covers_all_13_materials_10_geometries_and_rpm_ceilings() {
+        assert!(is_auto_material_preset_id(Some(AUTO_MATERIAL_PRESET_ID)));
+        assert!(!is_auto_material_preset_id(None));
+        assert!(!is_auto_material_preset_id(Some("al6061_rough")));
+
+        let starter = crate::builtin::default_starter_tool_library();
+        let mut representative_tools: Vec<Tool> = Vec::new();
+        for tool in starter
+            .tools
+            .into_iter()
+            .chain(crate::builtin::starter_undercut_tools())
+        {
+            let disc = std::mem::discriminant(&tool.geometry);
+            if !representative_tools
+                .iter()
+                .any(|t| std::mem::discriminant(&t.geometry) == disc)
+            {
+                representative_tools.push(tool);
+            }
+        }
+        assert_eq!(
+            representative_tools.len(),
+            10,
+            "expected all 10 CutterGeometry variants in test matrix"
+        );
+
+        let mut materials = builtin_workpiece_materials();
+        assert_eq!(materials.len(), 13);
+        materials.push(resolve_workpiece_material(Some(
+            &ProjectMaterialSelection::custom("Custom Bronze", 1.10, 1100.0, 0.009),
+        )));
+
+        for &rpm_cap in &[15_000.0_f64, 24_000.0_f64, 800.0_f64] {
+            for mat in &materials {
+                for tool in &representative_tools {
+                    let derived = derive_preset_for_material(tool, mat, Some(rpm_cap));
+                    let d = tool.geometry.cutting_diameter_mm();
+
+                    assert_eq!(derived.id, format!("derived_{}", mat.id));
+                    assert_eq!(derived.name, format!("{} (Derived)", mat.name));
+                    assert_eq!(derived.material, mat.name);
+                    assert_eq!(derived.material_id.as_deref(), Some(mat.id.as_str()));
+                    assert_eq!(derived.coolant_override, Some(mat.preferred_coolant));
+                    assert_eq!(
+                        evaluate_preset_match(&derived, mat),
+                        PresetMatchQuality::Exact,
+                        "derived preset must match its own material as Exact ({}, {})",
+                        tool.name,
+                        mat.id
+                    );
+
+                    assert!(
+                        derived.spindle_rpm.is_finite() && derived.spindle_rpm > 0.0,
+                        "invalid rpm on {} / {}",
+                        tool.name,
+                        mat.id
+                    );
+                    assert!(
+                        derived.spindle_rpm <= rpm_cap + 1e-9,
+                        "rpm {} exceeded cap {} on {} / {}",
+                        derived.spindle_rpm,
+                        rpm_cap,
+                        tool.name,
+                        mat.id
+                    );
+                    let expected_vc = surface_speed_from_rpm(derived.spindle_rpm, d).unwrap();
+                    assert!(
+                        (derived.surface_speed_m_min - expected_vc).abs() < 1e-6,
+                        "RPM <-> Vc mismatch on {} / {}",
+                        tool.name,
+                        mat.id
+                    );
+
+                    assert!(
+                        derived.chipload_mm_tooth.is_finite()
+                            && derived.chipload_mm_tooth >= mat.min_chip_thickness_mm * 1.35 - 1e-9,
+                        "chipload {} below anti-rubbing floor on {} / {}",
+                        derived.chipload_mm_tooth,
+                        tool.name,
+                        mat.id
+                    );
+                    assert!(
+                        derived.cutting_feed_mm_min.is_finite()
+                            && derived.cutting_feed_mm_min > 0.0
+                    );
+                    assert!(
+                        derived.lead_feed_mm_min.is_finite()
+                            && derived.lead_feed_mm_min > 0.0
+                            && derived.lead_feed_mm_min <= derived.cutting_feed_mm_min + 1e-9
+                    );
+                    assert!(
+                        derived.ramp_feed_mm_min.is_finite()
+                            && derived.ramp_feed_mm_min > 0.0
+                            && derived.ramp_feed_mm_min <= derived.cutting_feed_mm_min + 1e-9
+                    );
+                    assert!(
+                        derived.plunge_feed_mm_min.is_finite()
+                            && derived.plunge_feed_mm_min > 0.0
+                            && derived.plunge_feed_mm_min <= derived.cutting_feed_mm_min + 1e-9
+                    );
+                    assert!(
+                        derived.default_stepdown_mm.is_finite()
+                            && derived.default_stepdown_mm > 0.0
+                            && derived.default_stepover_mm.is_finite()
+                            && derived.default_stepover_mm > 0.0
+                    );
+                }
+            }
+        }
+
+        // Verify physics ordering: harder K_c reduces surface speed and stepdown; high L/D derates
+        let al6061 = builtin_workpiece_material_by_id(ALUMINUM_6061_T6_ID).unwrap();
+        let steel = builtin_workpiece_material_by_id(MILD_STEEL_1018_ID).unwrap();
+        let wood = builtin_workpiece_material_by_id(HARDWOOD_PLYWOOD_ID).unwrap();
+
+        let stubby = make_test_tool(Vec::new()); // 6mm, stickout 20mm (L/D = 3.33)
+        let mut long_reach = stubby.clone();
+        long_reach.stickout_length_mm = 48.0; // L/D = 8.0
+
+        let p_al = derive_preset_for_material(&stubby, &al6061, Some(24_000.0));
+        let p_steel = derive_preset_for_material(&stubby, &steel, Some(24_000.0));
+        let p_wood = derive_preset_for_material(&stubby, &wood, Some(24_000.0));
+        let p_long = derive_preset_for_material(&long_reach, &al6061, Some(24_000.0));
+
+        assert!(p_steel.spindle_rpm < p_al.spindle_rpm);
+        assert!(p_steel.default_stepdown_mm < p_al.default_stepdown_mm);
+        assert!(p_al.default_stepdown_mm < p_wood.default_stepdown_mm);
+        assert!(p_long.default_stepdown_mm < p_al.default_stepdown_mm);
+        assert!(p_long.chipload_mm_tooth < p_al.chipload_mm_tooth);
     }
 }

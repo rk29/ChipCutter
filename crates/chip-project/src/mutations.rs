@@ -10,11 +10,11 @@ use chip_cam::{
 };
 use chip_math::{DVec2, DVec3, ParamLength};
 use chip_sketch::create_default_sketch_entity;
-use chip_tools::{CutterGeometry, Tool, ToolId, ToolLibrary, match_best_preset_for_material};
+use chip_tools::{CutterGeometry, Tool, ToolId, ToolLibrary};
 
 use crate::{
     cache::resolve_upstream_rest_op_indices,
-    document::ProjectDocument,
+    document::{ProjectDocument, initial_preset_id_for_material},
     history::UndoHistory,
     wizards::{FixturePlateApplyReport, FixturePlateWorkflowPlan, FlipJigPlan, SoftJawPlan},
 };
@@ -397,7 +397,7 @@ pub fn create_default_operation_in_setup(
     {
         let material = project.effective_workpiece_material();
         project.ensure_tool_embedded(&compat);
-        op.preset_id = match_best_preset_for_material(&compat, &material).map(|p| p.id.clone());
+        op.preset_id = Some(initial_preset_id_for_material(&compat, &material));
         op.tool_id = Some(compat.id);
     }
     project.setups[setup_idx].operations.push(op);
@@ -425,7 +425,7 @@ pub fn create_adaptive_2d_operation_in_setup(
     {
         let material = project.effective_workpiece_material();
         project.ensure_tool_embedded(&compat);
-        op.preset_id = match_best_preset_for_material(&compat, &material).map(|p| p.id.clone());
+        op.preset_id = Some(initial_preset_id_for_material(&compat, &material));
         op.tool_id = Some(compat.id);
     }
     project.setups[setup_idx].operations.push(op);
@@ -1364,7 +1364,7 @@ fn assign_material_preset_if_missing(project: &ProjectDocument, op: &mut Operati
         return;
     };
     let material = project.effective_workpiece_material();
-    op.preset_id = match_best_preset_for_material(tool, &material).map(|p| p.id.clone());
+    op.preset_id = Some(initial_preset_id_for_material(tool, &material));
 }
 
 /// Atomically applies a computed [`FixturePlateWorkflowPlan`] onto `project` against
