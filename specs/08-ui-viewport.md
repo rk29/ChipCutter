@@ -163,3 +163,20 @@ Integrated into the central `egui` panel via an offscreen **`4x MSAA` `ViewportR
 - **Document Undo / Redo (`Ctrl+Z` / `Ctrl+Y`):**
   - Every committed mutation to Setups, Sketches, Selections, Operations, Models, Keep-Out Regions, or Project Tools pushes a compact document state snapshot onto an Undo stack (default depth `100` steps, captured lazily only on actual mutation so idle 60 FPS frames perform zero document clones).
   - Heavy cached data (B-Rep render meshes, `MeshBvh` spatial indices, generated toolpaths, swept 2D Rest polygons, heightmaps, and volumetric `TriDexelStock` / `CylindricalStock` grids) is stored out-of-band by revision/key so Undo/Redo is instantaneous (`< 1 ms`).
+
+---
+
+## Planned (Phase 34 / M128–M131) — Unified Model & Stock Orientation/Placement UX, Viewport Pose Sync, & Rotary Fixture Controls
+
+1. **Shared Rigid Orientation & Placement Controls (`widgets/orientation_panel.rs`, M131):**
+   - Unified two-column `inspector_grid` control set supporting arbitrary 3D axis (`X`, `Y`, `Z`, or custom `[ax, ay, az]`) + angle (`deg`) rotation, direct Euler `Rotate X/Y/Z`, explicit display-unit `Move X/Y/Z`, quick `±90` / `180` chips, and `Reset`, adhering strictly to plain ASCII / procedural vector icons and `<= 1.0 px` 10-frame headless `egui` layout stability.
+2. **Per-Setup Model Orientation & Placement (`setup_inspector/`, `model_inspector.rs`, M129 & M131):**
+   - Setup Inspector adds a **`Model Orientation & Placement (This Setup)`** `section_card` editing `Setup.model_transform` with interactive 3D viewport picking (`Lay Flat on Clicked Face...`, `Align Edge to +X...`, `Align Edge to +Y...`, backed by top-center Pick Guidance HUD banners), `Y-Up -> Z-Up (+90 X)`, arbitrary axis/angle, direct `Rx/Ry/Rz`, `Move X/Y/Z`, and quick placement (`Center XY`, `Drop Bottom to Z=0`, `Align Top to Z=0`, `Reset`), recorded atomically in `UndoHistory`.
+   - Model Inspector distinguishes project-level **Model Role / Import Units / Scale & Target Dimensions** (`ModelEntry.transform.scale`) from active-setup rigid orientation/placement, surfacing a 1-click **"Migrate Pose to Active Setup"** helper when opening legacy projects with non-zero `ModelEntry.transform.{rotate_deg, translate_mm}`.
+3. **Stock Orientation & Placement (`setup_inspector/stock_tab.rs`, M130 & M131):**
+   - Adds a matching **`Stock Orientation & Placement`** `section_card` (auto-expanded when non-identity) using the same shared orientation/placement controls plus a compact info banner whenever X/Y tilt activates automatic volumetric Tri-Dexel simulation.
+4. **Zero-Copy Viewport Pose & Oriented Stock Rendering (`viewport/`, M129 & M130):**
+   - `HighlightState::cad_world_transform()` and `world_ray_to_cad_model_space()` compose the active Setup's rigid `model_pose` with any active 4th-axis rotary playback transform so switching Setups re-orients the 3D solid, B-Rep edges, face sketches, and ray-picking instantly without re-uploading GPU meshes.
+   - `emit_stock_visuals` (`viewport/gizmos/stock_wcs.rs`) renders oriented box OBB corners and oriented cylinder bases, and `viewport/pipeline.rs` includes stock orientation in its scene signature hash.
+5. **4th-Axis Rotary Module Fixture Controls (`fixtures_tab.rs`, `rotary_tab.rs`, M128):**
+   - Adds `+ Rotary Module` (`Carvera Air 4th-Axis`, `Makera Z1 4th-Axis`, `Custom`) in the Fixtures tab, Setup context menu, and a quick-add button in the Rotary tab, with two-column parameter editing for headstock, 3-jaw / 4-jaw chuck (`Forward` / `Reverse` jaws), optional tailstock, and base plate.

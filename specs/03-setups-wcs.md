@@ -122,3 +122,20 @@ To prevent rapid crashes while minimizing air-cutting time, every Setup defines 
 ```
 
 **Invariant Enforced at Validation:** `Clearance Height >= Retract Height >= Feed Height >= Operation Top Height >= Operation Bottom Height`. Any violation produces a clear `CamError::HeightHierarchyViolation` before toolpath generation.
+
+---
+
+## Planned (Phase 34 / M128–M130) — Per-Setup Model & Stock Orientation/Placement, 4th-Axis Rotary Fixtures, & Modular Plate Defaults
+
+1. **Per-Setup Rigid Model Pose (`Setup.model_transform: SetupModelTransform`, M129):**
+   - Each `Setup` carries an optional rigid `SE(3)` pose (`rotate_deg: [f64; 3]`, `translate_mm: [f64; 3]`, omitted when identity, `schema_version = 3`) applied zero-copy inside `Setup::resolve_with_sketches` (`ResolvedSetup.model_pose` + composed `frame`) so Op 1 / Op 2 / multi-sided setups orient and position the shared `CadDocument` independently without cloning geometry or disturbing project-level `ModelEntry.transform` scale/legacy poses.
+   - Supports arbitrary axis-angle rotation (`rotated_axis_angle_deg`), direct Euler `Rx/Ry/Rz`, face alignment (`Lay Flat on Face`), edge alignment (`Align Edge to +X/+Y`), explicit XYZ translation, and quick placement helpers (`Center XY`, `Drop Bottom to Z=0`, `Align Top to Z=0`).
+2. **Arbitrary Stock Orientation & Placement (`Setup.stock_transform: StockTransform`, M130):**
+   - Each `Setup` carries an optional rigid stock transform (`rotate_deg: [f64; 3]`, `translate_mm: [f64; 3]`, omitted when identity, `schema_version = 3`) applied about the nominal stock center in Setup WCS before WCS origin anchor evaluation.
+   - `ResolvedStockGeometry` stores the exact oriented box frame / oriented cylinder axis alongside the tight Setup-WCS `aabb_wcs` (retaining the exact axis-aligned fast path when identity) and exposes `footprint_2d_wcs() -> RegionSet2D` (exact OBB/tilted-cylinder convex hull projection) for 2D/3D CAM clearing boundaries.
+   - `Setup::requires_volumetric_sim()` automatically promotes to `TriDexel` whenever `stock_transform.has_xy_tilt()` is `true`.
+3. **4th-Axis Rotary Module Fixtures (`FixtureKind::RotaryModule`, M128):**
+   - Adds `RotaryFixturePreset::{CarveraAir4thAxis, MakeraZ14thAxis, Custom}`, `RotaryChuckKind::{ThreeJaw, FourJaw}` (defaulting to `FourJaw` on both Carvera Air and Makera Z1 to match Makera's 50 mm 4-jaw chuck), `RotaryJawOrientation::{Forward, Reverse}`, and `FixtureKind::RotaryModule` generating watertight 3D headstock, 3-jaw or 4-jaw chuck, optional tailstock, and mounting base-plate solids for Rule 6 `FixtureCollision`, `auto_avoid_fixtures_on_rapids`, and 3D viewport rendering.
+4. **SMW 20mm Staggered Grid Default & Opposing Balanced Clamps (M128):**
+   - `FixturePlatePreset::SmwMetric20mm.default_pattern()` defaults to `FixtureGridPattern::StaggeredCombined` (`+1/2 pitch X & Y`, every slot accepts both M6 clamp bolts and locating pin adapters), while preserving explicitly serialized `hole_pattern` values in existing `.chip.toml` files verbatim.
+   - `select_balanced_clamps` (`clamp_count == 2`) enforces opposing inward clamp directions (`u_a.dot(u_b) < -0.5`) across both flip-axis-mirrored and 180° point-reflected pairs so two-clamp fixture-plate setups and the Modular Fixture Plate sample always clamp opposite ends or opposite sides of the stock.

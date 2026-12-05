@@ -160,3 +160,19 @@ Every crate in the 19-crate workspace enforces layered automated verification:
 4. **Golden G-Code Snapshots & Sample / Documentation Parity (`chip-cli`, `chip-project`, `chip-gui`):**
    - Byte-pinned **`v1`–`v4` golden snapshots** in `crates/chip-cli/tests/golden/` for GRBL (`.nc`) and LinuxCNC (`.ngc`) covering the v1 torture block, v2 Adaptive + Rest Machining and V-Carve/Inlay, v3 3-axis mesh surfacing and 4th-axis rotary (indexed, wrapped, simultaneous), and v4 helical thread milling.
    - End-to-end sample coverage (`samples_coverage_e2e`) and GUI/documentation parity (`docs_samples_parity` in `chip-gui`) verifying every built-in `SAMPLE_CATALOG` entry loads, generates, simulates with zero critical errors, and matches its published `docs/samples/<slug>.md` page and screenshot assets.
+
+---
+
+## Planned (Phase 34 / M128–M131) — Schema v3 Additions, Alias Resolution, & CLI Parity
+
+1. **Backward-Compatible `schema_version = 3` Persistence:**
+   - `Setup.model_transform: SetupModelTransform` (`rotate_deg: [f64; 3]`, `translate_mm: [f64; 3]`, `#[serde(default, skip_serializing_if = "SetupModelTransform::is_identity")]`) and `Setup.stock_transform: StockTransform` (`rotate_deg: [f64; 3]`, `translate_mm: [f64; 3]`, `#[serde(default, skip_serializing_if = "StockTransform::is_identity")]`) remain omitted on identity setups so existing `.chip.toml` files diff cleanly and load identically.
+   - `FixtureKind::RotaryModule` (`type = "rotary_module"`, `preset = "carvera_air_4th_axis" | "makera_z1_4th_axis" | "custom"`) persists inside `Setup.fixtures`.
+   - `FixturePlatePreset::SmwMetric20mm` defaults newly created plates to `hole_pattern = "staggered_combined"`, while legacy `.chip.toml` files carrying explicit `hole_pattern = "alternating_checkerboard"` deserialize verbatim.
+   - Built-in machine ID `"carvera-z1"` keeps its canonical ID while updating its display name to `"Makera Z1"` and accepting friendly alias `"makera-z1"` in `resolve_machine_definition_in` (without shadowing custom user machines).
+2. **CLI Additions (`chip-cli`, preserving Windows `768 KiB` stack boxing):**
+   - `chipcutter workholding add-rotary <project> --preset carvera-air|makera-z1|custom [--chuck 3-jaw|4-jaw] [--jaws forward|reverse] [--setup <sel>] [--axis x|y|z] [--chuck-end negative|positive] [--tailstock | --no-tailstock] [--base-plate | --no-base-plate] [--clearance <mm>] [-o <out>] [--json]`
+   - `chipcutter setup set-model-pose <project> [--setup <sel>] [--rot-x/--rot-y/--rot-z <deg>] [--rot-axis <x,y,z> --rot-angle <deg>] [--move-x/--move-y/--move-z <mm>] [--y-up-to-z-up] [--center-xy] [--drop-z0 | --align-top-z0] [--reset] [-o <out>] [--json]`
+   - `chipcutter transform-model <project> [--setup <sel>] ...` (targets `Setup.model_transform` when `--setup` is given; retains project-level `ModelEntry.transform` behavior when omitted).
+   - `chipcutter setup set-stock <project> ... [--rot-x/--rot-y/--rot-z <deg>] [--rot-axis <x,y,z> --rot-angle <deg>] [--move-x/--move-y/--move-z <mm>] [--reset-transform]`
+   - `chipcutter setup inspect --json` emits `model_transform` and `stock_transform` alongside oriented stock geometry metadata.
