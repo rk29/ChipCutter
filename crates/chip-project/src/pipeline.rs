@@ -714,7 +714,7 @@ pub fn post_process_project_setup(
         .collect();
 
     let post_stock = match resolved.stock {
-        ResolvedStockGeometry::Box { aabb_wcs } => PostStockSummary::Box {
+        ResolvedStockGeometry::Box { aabb_wcs, .. } => PostStockSummary::Box {
             size_mm: aabb_wcs.size(),
         },
         ResolvedStockGeometry::Cylinder {
@@ -1423,5 +1423,74 @@ mod tests {
             reloaded.setups[1].model_transform,
             proj.setups[1].model_transform
         );
+    }
+
+    #[test]
+    fn m130_stock_transform_volumetric_promotion_cache_invalidation_and_toml_persistence() {
+        use chip_cam::{OperationStatus, StockTransform};
+
+        use crate::cache::compute_setup_carryover_digest;
+
+        let mut proj = ProjectDocument::new("M130 Stock Transform Test");
+        let setup_id = proj.setups[0].id.clone();
+        let mut op = Operation::new("op_1", "Face", OperationKind::Facing);
+        op.tool_id = proj.tools.first().map(|t| t.id.clone());
+        op.runtime_status = OperationStatus::Clean;
+        proj.setups[0].operations.push(op);
+
+        // Second setup carrying over from Setup 0, plus an independent Setup 2
+        let mut setup_carry = Setup::new("setup_carry", "Carryover Op", WorkOffsetSlot::G55);
+        setup_carry.carryover_from_setup_id = Some(setup_id);
+        let mut op_c = Operation::new("op_c", "Carry Face", OperationKind::Facing);
+        op_c.runtime_status = OperationStatus::Clean;
+        setup_carry.operations.push(op_c);
+        proj.setups.push(setup_carry);
+
+        let mut setup_other = Setup::new("setup_other", "Unrelated Op", WorkOffsetSlot::G56);
+        let mut op_o = Operation::new("op_o", "Other Face", OperationKind::Facing);
+        op_o.runtime_status = OperationStatus::Clean;
+        setup_other.operations.push(op_o);
+        proj.setups.push(setup_other);
+
+        // 1. Identity stock_transform is omitted from TOML and does not require Tri-Dexel
+        let toml_id = proj.to_toml_string().unwrap();
+        assert!(!toml_id.contains("stock_transform"));
+        assert!(!setup_requires_volumetric_sim(&proj, 0));
+
+        let hash_id = compute_operation_input_hash(&proj, 0, 0, 1).unwrap();
+        let carry_id = compute_setup_carryover_digest(&proj, 0, 1);
+
+        // 2. Pure Z yaw invalidates hashes and marks Setup 0 + carryover Setup 1 Dirty (not Setup 2),
+        //    while keeping `setup_requires_volumetric_sim == false`.
+        let yaw_xf = StockTransform::with_euler_deg([0.0, 0.0, 30.0], [5.0, -3.0, 0.0]);
+        assert!(proj.apply_setup_stock_transform(0, yaw_xf));
+        assert!(!setup_requires_volumetric_sim(&proj, 0));
+        assert_eq!(
+            proj.setups[0].operations[0].runtime_status,
+            OperationStatus::Dirty
+        );
+        assert_eq!(
+            proj.setups[1].operations[0].runtime_status,
+            OperationStatus::Dirty
+        );
+        assert_eq!(
+            proj.setups[2].operations[0].runtime_status,
+            OperationStatus::Clean
+        );
+
+        let hash_yaw = compute_operation_input_hash(&proj, 0, 0, 1).unwrap();
+        let carry_yaw = compute_setup_carryover_digest(&proj, 0, 1);
+        assert_ne!(hash_id, hash_yaw);
+        assert_ne!(carry_id, carry_yaw);
+
+        // 3. X/Y tilt automatically promotes Setup 0 to volumetric Tri-Dexel & round-trips in TOML
+        let tilt_xf = StockTransform::with_euler_deg([15.0, -10.0, 20.0], [2.0, 4.0, -1.0]);
+        assert!(proj.apply_setup_stock_transform(0, tilt_xf));
+        assert!(setup_requires_volumetric_sim(&proj, 0));
+        let toml_tilt = proj.to_toml_string().unwrap();
+        assert!(toml_tilt.contains("stock_transform"));
+        let reloaded = ProjectDocument::from_toml_str(&toml_tilt).unwrap();
+        assert_eq!(reloaded.setups[0].stock_transform, tilt_xf);
+        assert_eq!(reloaded.setups[2].stock_transform, StockTransform::IDENTITY);
     }
 }

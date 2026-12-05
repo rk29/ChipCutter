@@ -2432,9 +2432,10 @@ mod tests {
 
     #[test]
     fn negative_stock_expectation_rejects_wrong_dimensions() {
-        let stock = ResolvedStockGeometry::Box {
-            aabb_wcs: Aabb3::new(DVec3::new(-25.0, -20.0, -10.0), DVec3::new(25.0, 20.0, 0.0)),
-        };
+        let stock = ResolvedStockGeometry::axis_aligned_box(Aabb3::new(
+            DVec3::new(-25.0, -20.0, -10.0),
+            DVec3::new(25.0, 20.0, 0.0),
+        ));
         let wrong = StockExpectation {
             expected_size_xyz: Some(DVec3::new(60.0, 40.0, 10.0)),
             expected_cylinder_axis: None,

@@ -14,7 +14,9 @@ use crate::{
     heights::SetupHeights,
     operation::Operation,
     rotary::{ResolvedRotaryConfig, RotaryConfig},
-    stock::{ResolvedStockGeometry, StockConfig, compute_tight_oriented_model_aabb},
+    stock::{
+        ResolvedStockGeometry, StockConfig, StockTransform, compute_tight_oriented_model_aabb,
+    },
     wcs::{
         AxisAnchor, BoxAnchor27, CamError, PinWcsZDatum, WcsConfig, WcsOriginMode, WorkOffsetSlot,
     },
@@ -372,6 +374,8 @@ pub struct Setup {
     pub wcs: WcsConfig,
     #[serde(default)]
     pub stock: StockConfig,
+    #[serde(default, skip_serializing_if = "StockTransform::is_identity")]
+    pub stock_transform: StockTransform,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carryover_from_setup_id: Option<String>,
     #[serde(default, skip_serializing_if = "RotaryConfig::is_disabled")]
@@ -399,6 +403,7 @@ impl Setup {
             post_profile: default_post_profile(),
             wcs: WcsConfig::default(),
             stock: StockConfig::default(),
+            stock_transform: StockTransform::IDENTITY,
             carryover_from_setup_id: None,
             rotary: RotaryConfig::default(),
             heights: SetupHeights::default(),
@@ -410,11 +415,13 @@ impl Setup {
     }
 
     /// Returns `true` when this Setup requires true 3D volumetric (`Tri-Dexel`) stock simulation
-    /// because it carries over multi-setup stock, executes an undercut strategy (`SlotUndercut`,
-    /// `Dovetail`, `Undercut3D`), or assigns a relieved-neck undercut/thread cutter
-    /// (`LollipopEndmill`, `SlotMill`, `DovetailCutter`, `ThreadMill`).
+    /// because it tilts stock out of the Setup XY plane (`stock_transform.has_xy_tilt()`), carries
+    /// over multi-setup stock, executes an undercut strategy (`SlotUndercut`, `Dovetail`,
+    /// `Undercut3D`), or assigns a relieved-neck undercut/thread cutter (`LollipopEndmill`,
+    /// `SlotMill`, `DovetailCutter`, `ThreadMill`).
     pub fn requires_volumetric_sim(&self, tools: &[chip_tools::Tool]) -> bool {
-        self.carryover_from_setup_id.is_some()
+        self.stock_transform.has_xy_tilt()
+            || self.carryover_from_setup_id.is_some()
             || self.operations.iter().any(|op| {
                 if op.suppressed {
                     return false;
@@ -469,6 +476,7 @@ impl Setup {
         display_unit: DisplayUnit,
     ) -> Result<ResolvedSetup, CamError> {
         self.model_transform.validate()?;
+        self.stock_transform.validate()?;
         let model_pose = if doc.has_3d_geometry() && !self.model_transform.is_identity() {
             self.model_transform.to_rigid_frame()
         } else {
@@ -542,9 +550,7 @@ impl Setup {
             let stock_aabb_rot = Aabb3::new(raw_aabb.min - anchor_raw, raw_aabb.max - anchor_raw);
             (
                 stock_aabb_rot,
-                ResolvedStockGeometry::Box {
-                    aabb_wcs: stock_aabb_rot,
-                },
+                ResolvedStockGeometry::axis_aligned_box(stock_aabb_rot),
             )
         } else {
             let model_rot_aabb = if doc.has_3d_geometry() {
@@ -566,6 +572,7 @@ impl Setup {
             let stock_rot = stock_clone.compute_oriented_bounds(&model_rot_aabb)?;
             (model_rot_aabb, stock_rot)
         };
+        let stock_rot = stock_rot.apply_stock_transform(self.stock_transform);
         let stock_rot_aabb = stock_rot.aabb_wcs();
 
         // 4. Compute anchor point in rotated coordinates (before additional offset)

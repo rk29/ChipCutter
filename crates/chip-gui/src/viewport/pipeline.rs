@@ -1059,14 +1059,21 @@ fn compute_scene_edges_signature(
     highlight.show_stock.hash(&mut h);
     match &highlight.stock {
         None => 0_u8.hash(&mut h),
-        Some(ResolvedStockGeometry::Box { aabb_wcs }) => {
+        Some(ResolvedStockGeometry::Box {
+            aabb_wcs,
+            local_half_extents_mm,
+            frame_wcs,
+        }) => {
             1_u8.hash(&mut h);
             hash_dvec3(&mut h, aabb_wcs.min);
             hash_dvec3(&mut h, aabb_wcs.max);
+            hash_dvec3(&mut h, *local_half_extents_mm);
+            hash_rigid_frame(&mut h, frame_wcs);
         }
         Some(ResolvedStockGeometry::Cylinder {
             axis,
             center_wcs,
+            axis_dir_wcs,
             radius_mm,
             min_axial_mm,
             max_axial_mm,
@@ -1080,6 +1087,7 @@ fn compute_scene_edges_signature(
             }
             .hash(&mut h);
             hash_dvec3(&mut h, *center_wcs);
+            hash_dvec3(&mut h, *axis_dir_wcs);
             radius_mm.to_bits().hash(&mut h);
             min_axial_mm.to_bits().hash(&mut h);
             max_axial_mm.to_bits().hash(&mut h);

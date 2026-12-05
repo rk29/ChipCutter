@@ -55,12 +55,10 @@ fn m84_indexed_auto_rotate_precedence_stock_wireframe_and_picking_ray_alignment(
     assert_eq!(badge_sim, None);
 
     // 4. `emit_stock_visuals` rotates asymmetric raw Box stock in lockstep with `sim_rotary_deg = 90°`
-    let stock = ResolvedStockGeometry::Box {
-        aabb_wcs: Aabb3::new(
-            DVec3::new(-45.0, -10.0, -25.0),
-            DVec3::new(45.0, 10.0, 25.0),
-        ),
-    };
+    let stock = ResolvedStockGeometry::axis_aligned_box(Aabb3::new(
+        DVec3::new(-45.0, -10.0, -25.0),
+        DVec3::new(45.0, 10.0, 25.0),
+    ));
     let mut rot_origin = rot;
     rot_origin.center_wcs = DVec3::ZERO;
     let hl90 = HighlightState {
@@ -230,12 +228,10 @@ fn active_sim_with_hidden_remaining_stock_suppresses_translucent_setup_stock_she
     use crate::camera::CadCamera;
     use crate::viewport::gizmos::build_edge_and_scene_instances;
 
-    let stock = ResolvedStockGeometry::Box {
-        aabb_wcs: Aabb3::new(
-            DVec3::new(-40.0, -20.0, -20.0),
-            DVec3::new(40.0, 20.0, 20.0),
-        ),
-    };
+    let stock = ResolvedStockGeometry::axis_aligned_box(Aabb3::new(
+        DVec3::new(-40.0, -20.0, -20.0),
+        DVec3::new(40.0, 20.0, 20.0),
+    ));
     let cam = CadCamera::default();
 
     let hl_sim_hidden_stock = HighlightState {
@@ -263,5 +259,112 @@ fn active_sim_with_hidden_remaining_stock_suppresses_translucent_setup_stock_she
     assert!(
         !authoring_overlay_tris.is_empty(),
         "translucent setup raw stock shell must reappear when Show Simulation is unchecked"
+    );
+}
+
+#[test]
+fn m130_emit_stock_visuals_emits_oriented_obb_corners_and_tilted_cylinder_rings() {
+    use chip_cam::{StockAxis, StockTransform};
+    use chip_math::DMat4;
+
+    // 1. 30-deg Z-rotated & translated Box stock
+    let base_box = ResolvedStockGeometry::axis_aligned_box(Aabb3::new(
+        DVec3::new(-40.0, -20.0, -10.0),
+        DVec3::new(40.0, 20.0, 10.0),
+    ));
+    let xf = StockTransform::with_euler_deg([0.0, 0.0, 30.0], [5.0, -3.0, 2.0]);
+    let rot_box = base_box.apply_stock_transform(xf);
+    let expected_corners = rot_box.corners_wcs();
+
+    let mut tris = Vec::new();
+    let mut edges = Vec::new();
+    emit_stock_visuals(
+        &rot_box,
+        &RigidFrame3::IDENTITY,
+        DMat4::IDENTITY,
+        false,
+        &mut tris,
+        &mut edges,
+    );
+    assert_eq!(edges.len(), 12, "OBB wireframe must emit 12 edges");
+    assert_eq!(
+        tris.len(),
+        36,
+        "OBB translucent shell must emit 6 quads = 36 vertices"
+    );
+
+    for corner in expected_corners {
+        let matched = edges.iter().any(|e| {
+            let p0 = DVec3::new(
+                f64::from(e.p0_mm[0]),
+                f64::from(e.p0_mm[1]),
+                f64::from(e.p0_mm[2]),
+            );
+            let p1 = DVec3::new(
+                f64::from(e.p1_mm[0]),
+                f64::from(e.p1_mm[1]),
+                f64::from(e.p1_mm[2]),
+            );
+            p0.distance(corner) < 1e-3 || p1.distance(corner) < 1e-3
+        });
+        assert!(
+            matched,
+            "oriented OBB wireframe missing expected rotated corner {corner:?}"
+        );
+    }
+
+    // 2. Tilted Cylinder stock emits rings strictly lying at radius R around the tilted axis
+    let base_cyl =
+        ResolvedStockGeometry::axis_aligned_cylinder(StockAxis::Z, DVec3::ZERO, 15.0, -25.0, 25.0);
+    let cyl_xf = StockTransform::with_euler_deg([25.0, 15.0, 0.0], [3.0, -2.0, 1.0]);
+    let tilted_cyl = base_cyl.apply_stock_transform(cyl_xf);
+    let (cyl_center, cyl_u) = match tilted_cyl {
+        ResolvedStockGeometry::Cylinder {
+            center_wcs,
+            axis_dir_wcs,
+            ..
+        } => (center_wcs, axis_dir_wcs),
+        _ => panic!("expected cylinder"),
+    };
+
+    let mut cyl_tris = Vec::new();
+    let mut cyl_edges = Vec::new();
+    emit_stock_visuals(
+        &tilted_cyl,
+        &RigidFrame3::IDENTITY,
+        DMat4::IDENTITY,
+        true,
+        &mut cyl_tris,
+        &mut cyl_edges,
+    );
+    assert!(!cyl_edges.is_empty());
+    for e in &cyl_edges {
+        for pt in [e.p0_mm, e.p1_mm] {
+            let p = DVec3::new(f64::from(pt[0]), f64::from(pt[1]), f64::from(pt[2]));
+            let rel = p - cyl_center;
+            let axial = rel.dot(cyl_u);
+            let radial = (rel - cyl_u * axial).length();
+            assert!(
+                (axial.abs() - 25.0).abs() < 1e-2,
+                "axial {axial} should be ±25"
+            );
+            assert!((radial - 15.0).abs() < 1e-2, "radial {radial} should be 15");
+        }
+    }
+}
+
+#[test]
+fn m130_set_setup_stock_transform_headless_updates_and_undoes_cleanly() {
+    use chip_cam::StockTransform;
+
+    let ctx = egui::Context::default();
+    let mut app = crate::app::ChipCutterApp::new_headless_for_test(&ctx);
+    let xf = StockTransform::with_euler_deg([10.0, 5.0, 30.0], [4.0, -2.0, 1.0]);
+    app.set_setup_stock_transform_headless(0, xf).unwrap();
+    assert_eq!(app.project.setups[0].stock_transform, xf);
+    assert!(app.undo_headless());
+    assert_eq!(
+        app.project.setups[0].stock_transform,
+        StockTransform::IDENTITY
     );
 }

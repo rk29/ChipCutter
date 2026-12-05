@@ -14,19 +14,19 @@ use std::{
 use crate::{
     ExtractedFeature25D, ExtractedSelectionSummary, MachiningBoundaryMode, Operation,
     OperationKind, PocketBoundaryMode, RegionSet2D, ResolvedFixtureSolid, ResolvedHeights,
-    ResolvedRotaryConfig, ResolvedRotaryWindow, ResolvedSetup, ResolvedStockGeometry,
-    SharedAvoidRegion, StockAxis, StrategyParams, SurfaceMesh3D, ToolContainmentMode,
+    ResolvedRotaryConfig, ResolvedRotaryWindow, ResolvedSetup, SharedAvoidRegion, StrategyParams,
+    SurfaceMesh3D, ToolContainmentMode,
     avoid_regions::{
         AvoidAxialBandsInput, AvoidRegionInput, ResolvedAvoidAxialBands, ResolvedAvoidRegion2D,
         resolve_avoid_axial_bands, resolve_avoid_region_2d, transform_fixtures_to_frame,
     },
-    rect_region_2d, resolve_3d_boundary_config_detailed, resolve_rotary_window,
+    resolve_3d_boundary_config_detailed, resolve_rotary_window,
     rotary::RotaryWindowInput,
     stock_xy_region,
 };
 use chip_cad::CadDocument;
 use chip_geom2d::PocketRegion2D;
-use chip_math::{Aabb3, DVec2, DVec3, DisplayUnit, EvalContext, RigidFrame3};
+use chip_math::{Aabb3, DVec3, DisplayUnit, EvalContext, RigidFrame3};
 use chip_sketch::SketchLayer;
 use chip_tools::Tool;
 
@@ -353,6 +353,7 @@ fn compute_boundary_preview_signature(input: &BoundaryPreviewInput<'_>) -> u64 {
         v.y.to_bits().hash(&mut h);
         v.z.to_bits().hash(&mut h);
     }
+    format!("{:?}", input.resolved_setup.stock).hash(&mut h);
 
     if let Some(b) = input.op.machining_boundary() {
         1_u8.hash(&mut h);
@@ -892,23 +893,7 @@ fn resolve_facing_preview(
         };
 
     let effective_region = if mode == MachiningBoundaryMode::StockBox {
-        match rs.stock {
-            ResolvedStockGeometry::Cylinder {
-                axis: StockAxis::Z,
-                center_wcs,
-                radius_mm,
-                ..
-            } => {
-                RegionSet2D::from_circle(DVec2::new(center_wcs.x, center_wcs.y), radius_mm + delta)
-            }
-            ResolvedStockGeometry::Box { aabb_wcs }
-            | ResolvedStockGeometry::Cylinder { aabb_wcs, .. } => rect_region_2d(
-                aabb_wcs.min.x - delta,
-                aabb_wcs.min.y - delta,
-                aabb_wcs.max.x + delta,
-                aabb_wcs.max.y + delta,
-            ),
-        }
+        rs.stock.footprint_2d_wcs_offset(delta)
     } else if delta > 1e-5 {
         nominal_region.dilate_outward(delta)
     } else if delta < -1e-5 {
@@ -934,10 +919,11 @@ fn resolve_facing_preview(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use crate::{
-        Operation, OperationKind, RotaryAxialBoundaryMode, RotaryAxisKind, RotaryDirection,
-        RotaryDriveMode, RotaryUnwindMode, Setup, StockConfig, WorkOffsetSlot,
+        Operation, OperationKind, ResolvedStockGeometry, RotaryAxialBoundaryMode, RotaryAxisKind,
+        RotaryDirection, RotaryDriveMode, RotaryUnwindMode, Setup, StockAxis, StockConfig,
+        WorkOffsetSlot,
     };
-    use chip_math::{Aabb3, DVec3, DisplayUnit, ParamLength};
+    use chip_math::{Aabb3, DVec2, DVec3, DisplayUnit, ParamLength};
     use chip_tools::default_starter_tool_library;
 
     use super::*;
@@ -963,17 +949,13 @@ mod tests {
             DVec3::new(-30.0, -18.0, -18.0),
             DVec3::new(30.0, 18.0, 18.0),
         );
-        rs.stock = ResolvedStockGeometry::Cylinder {
-            axis: StockAxis::X,
-            center_wcs: DVec3::ZERO,
-            radius_mm: 21.0,
-            min_axial_mm: -40.0,
-            max_axial_mm: 40.0,
-            aabb_wcs: Aabb3::new(
-                DVec3::new(-40.0, -21.0, -21.0),
-                DVec3::new(40.0, 21.0, 21.0),
-            ),
-        };
+        rs.stock = ResolvedStockGeometry::axis_aligned_cylinder(
+            StockAxis::X,
+            DVec3::ZERO,
+            21.0,
+            -40.0,
+            40.0,
+        );
         rs.rotary = Some(ResolvedRotaryConfig {
             mode: RotaryDriveMode::Simultaneous4Axis,
             axis: RotaryAxisKind::XAxis,
@@ -1227,12 +1209,10 @@ mod tests {
             DVec3::new(-40.0, -10.0, -25.0),
             DVec3::new(40.0, 10.0, 25.0),
         );
-        rs.stock = ResolvedStockGeometry::Box {
-            aabb_wcs: Aabb3::new(
-                DVec3::new(-45.0, -12.0, -27.0),
-                DVec3::new(45.0, 12.0, 27.0),
-            ),
-        };
+        rs.stock = ResolvedStockGeometry::axis_aligned_box(Aabb3::new(
+            DVec3::new(-45.0, -12.0, -27.0),
+            DVec3::new(45.0, 12.0, 27.0),
+        ));
         let rot = rs.rotary.unwrap();
         let tools = default_starter_tool_library();
         let tool6 = tools.tools.first().unwrap().clone();

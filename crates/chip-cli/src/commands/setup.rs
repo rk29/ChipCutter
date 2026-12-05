@@ -8,8 +8,8 @@ use chip_cad::{BodyId, EdgeId, FaceId};
 use chip_cam::{
     BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, FixtureKind, PinWcsZDatum, ProbedPinDatumSummary,
     ResolvedRotaryConfig, ResolvedSetup, ResolvedStockGeometry, RotaryAxisKind, RotaryDirection,
-    RotaryDriveMode, RotaryUnwindMode, SetupModelTransform, StockAxis, StockConfig, WcsAxisRef,
-    WcsFeaturePointRef, WcsOrientationMode, WcsOriginMode,
+    RotaryDriveMode, RotaryUnwindMode, SetupModelTransform, StockAxis, StockConfig, StockTransform,
+    WcsAxisRef, WcsFeaturePointRef, WcsOrientationMode, WcsOriginMode,
 };
 use chip_math::{DVec3, EvalContext, ParamLength};
 use chip_project::{
@@ -241,6 +241,33 @@ pub struct SetupSetStockArgs {
     /// Carry over machined stock from an upstream Setup ID (pass `none` to clear).
     #[arg(long)]
     pub carryover_from: Option<String>,
+    /// Set stock X Euler rotation angle (`deg`) about nominal stock center in Setup WCS.
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_x: Option<f64>,
+    /// Set stock Y Euler rotation angle (`deg`) about nominal stock center in Setup WCS.
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_y: Option<f64>,
+    /// Set stock Z Euler rotation angle (`deg`) about nominal stock center in Setup WCS.
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_z: Option<f64>,
+    /// Arbitrary 3D stock rotation axis `x,y,z` in Setup WCS (used together with `--rot-angle`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_axis: Option<String>,
+    /// Rotation angle in degrees around `--rot-axis`.
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_angle: Option<f64>,
+    /// Set stock X translation (`mm`) in Setup WCS.
+    #[arg(long, allow_hyphen_values = true)]
+    pub move_x: Option<f64>,
+    /// Set stock Y translation (`mm`) in Setup WCS.
+    #[arg(long, allow_hyphen_values = true)]
+    pub move_y: Option<f64>,
+    /// Set stock Z translation (`mm`) in Setup WCS.
+    #[arg(long, allow_hyphen_values = true)]
+    pub move_z: Option<f64>,
+    /// Reset `Setup.stock_transform` to identity before applying any other transform flags.
+    #[arg(long)]
+    pub reset_transform: bool,
     /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
     #[arg(short, long)]
     pub output: Option<PathBuf>,
@@ -522,9 +549,39 @@ impl From<ResolvedRotaryConfig> for RotaryEnvelopeJson {
 struct StockCylinderJson {
     axis: StockAxis,
     center_wcs: [f64; 3],
+    axis_dir_wcs: [f64; 3],
     radius_mm: f64,
     min_axial_mm: f64,
     max_axial_mm: f64,
+}
+
+#[derive(Debug, Serialize)]
+struct StockOrientedFrameJson {
+    origin_wcs_mm: [f64; 3],
+    x_axis: [f64; 3],
+    y_axis: [f64; 3],
+    z_axis: [f64; 3],
+    local_size_mm: [f64; 3],
+    is_axis_aligned: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct StockTransformJson {
+    rotate_deg: [f64; 3],
+    translate_mm: [f64; 3],
+    is_identity: bool,
+    has_xy_tilt: bool,
+}
+
+impl From<StockTransform> for StockTransformJson {
+    fn from(t: StockTransform) -> Self {
+        Self {
+            rotate_deg: t.rotate_deg,
+            translate_mm: t.translate_mm,
+            is_identity: t.is_identity(),
+            has_xy_tilt: t.has_xy_tilt(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -563,7 +620,10 @@ struct SetupInspectJson {
     wcs_description: String,
     wcs_frame: FrameJson,
     stock_kind: String,
+    stock_transform: StockTransformJson,
     stock_aabb_wcs: AabbJson,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stock_frame_wcs: Option<StockOrientedFrameJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stock_cylinder: Option<StockCylinderJson>,
     model_aabb_wcs: AabbJson,
@@ -603,10 +663,34 @@ fn build_setup_inspect_json(
             })
         })
         .collect();
+    let stock_frame_wcs = match resolved.stock {
+        ResolvedStockGeometry::Box {
+            local_half_extents_mm,
+            frame_wcs,
+            ..
+        } => Some(StockOrientedFrameJson {
+            origin_wcs_mm: [
+                frame_wcs.origin_mm.x,
+                frame_wcs.origin_mm.y,
+                frame_wcs.origin_mm.z,
+            ],
+            x_axis: [frame_wcs.x_axis.x, frame_wcs.x_axis.y, frame_wcs.x_axis.z],
+            y_axis: [frame_wcs.y_axis.x, frame_wcs.y_axis.y, frame_wcs.y_axis.z],
+            z_axis: [frame_wcs.z_axis.x, frame_wcs.z_axis.y, frame_wcs.z_axis.z],
+            local_size_mm: [
+                2.0 * local_half_extents_mm.x,
+                2.0 * local_half_extents_mm.y,
+                2.0 * local_half_extents_mm.z,
+            ],
+            is_axis_aligned: resolved.stock.is_axis_aligned(),
+        }),
+        ResolvedStockGeometry::Cylinder { .. } => None,
+    };
     let stock_cylinder = match resolved.stock {
         ResolvedStockGeometry::Cylinder {
             axis,
             center_wcs,
+            axis_dir_wcs,
             radius_mm,
             min_axial_mm,
             max_axial_mm,
@@ -614,6 +698,7 @@ fn build_setup_inspect_json(
         } => Some(StockCylinderJson {
             axis,
             center_wcs: [center_wcs.x, center_wcs.y, center_wcs.z],
+            axis_dir_wcs: [axis_dir_wcs.x, axis_dir_wcs.y, axis_dir_wcs.z],
             radius_mm,
             min_axial_mm,
             max_axial_mm,
@@ -636,7 +721,9 @@ fn build_setup_inspect_json(
             z_axis: [f.z_axis.x, f.z_axis.y, f.z_axis.z],
         },
         stock_kind: s.stock.kind_label().to_string(),
+        stock_transform: s.stock_transform.into(),
         stock_aabb_wcs: resolved.stock.aabb_wcs().into(),
+        stock_frame_wcs,
         stock_cylinder,
         model_aabb_wcs: resolved.model_aabb_wcs.into(),
         clearance_z_wcs: resolved.clearance_z_wcs,
@@ -796,6 +883,22 @@ pub fn run_setup_inspect(
             info.stock_aabb_wcs.size[1],
             info.stock_aabb_wcs.size[2],
         );
+        if !proj.setups[idx].stock_transform.is_identity() {
+            crate::cli_println!(
+                "Stock Xform:  rot=({:.2}°, {:.2}°, {:.2}°)  move=({:.3}, {:.3}, {:.3}) mm{}",
+                info.stock_transform.rotate_deg[0],
+                info.stock_transform.rotate_deg[1],
+                info.stock_transform.rotate_deg[2],
+                info.stock_transform.translate_mm[0],
+                info.stock_transform.translate_mm[1],
+                info.stock_transform.translate_mm[2],
+                if info.stock_transform.has_xy_tilt {
+                    " [XY-tilted -> Tri-Dexel]"
+                } else {
+                    ""
+                },
+            );
+        }
         crate::cli_println!(
             "Part AABB:    X:[{:.2}..{:.2}] Y:[{:.2}..{:.2}] Z:[{:.2}..{:.2}] mm",
             info.model_aabb_wcs.min[0],
@@ -1300,6 +1403,40 @@ pub fn run_setup_set_stock(
             proj.setups[idx].carryover_from_setup_id = Some(src_id);
         }
     }
+
+    if args.rot_axis.is_some() != args.rot_angle.is_some() {
+        return Err("--rot-axis and --rot-angle must be specified together".into());
+    }
+
+    let mut stock_xf = if args.reset_transform {
+        StockTransform::IDENTITY
+    } else {
+        proj.setups[idx].stock_transform
+    };
+    if let (Some(axis_raw), Some(angle_deg)) = (&args.rot_axis, args.rot_angle) {
+        let axis = parse_vec3_csv(axis_raw, "--rot-axis")?;
+        stock_xf = stock_xf.rotated_axis_angle_deg(axis, angle_deg)?;
+    }
+    if let Some(rx) = args.rot_x {
+        stock_xf.rotate_deg[0] = rx;
+    }
+    if let Some(ry) = args.rot_y {
+        stock_xf.rotate_deg[1] = ry;
+    }
+    if let Some(rz) = args.rot_z {
+        stock_xf.rotate_deg[2] = rz;
+    }
+    if let Some(tx) = args.move_x {
+        stock_xf.translate_mm[0] = tx;
+    }
+    if let Some(ty) = args.move_y {
+        stock_xf.translate_mm[1] = ty;
+    }
+    if let Some(tz) = args.move_z {
+        stock_xf.translate_mm[2] = tz;
+    }
+    stock_xf.validate()?;
+    proj.setups[idx].stock_transform = stock_xf;
 
     mark_setup_and_carryover_dirty(&mut proj, idx);
     let cad_doc = load_primary_cad_for_project(&proj, args.project.parent())?;
@@ -2220,6 +2357,125 @@ mod tests {
         assert_eq!(code3, CliExitCode::SUCCESS);
         let loaded3 = ProjectDocument::load_from_path(&proj_path).unwrap();
         assert!(loaded3.setups[1].model_transform.is_identity());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn m130_setup_set_stock_orientation_placement_axis_angle_and_reset_roundtrip() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "chipcutter_m130_cli_{}_{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let proj_path = dir.join("job.chip.toml");
+
+        let mut proj = ProjectDocument::new("M130 CLI Stock Transform Test");
+        proj.setups[0].stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(80.0),
+            depth_y: ParamLength::from_mm(40.0),
+            height_z: ParamLength::from_mm(20.0),
+            xy_align: FixedBoxXyAlign::CenterXy,
+            z_align: FixedBoxZAlign::CenterZ,
+        };
+        proj.save_to_path(&proj_path).unwrap();
+
+        let make_args = |proj_path: PathBuf| SetupSetStockArgs {
+            project: proj_path,
+            setup: None,
+            mode: None,
+            side_x: None,
+            side_neg_x: None,
+            side_y: None,
+            side_neg_y: None,
+            top_offset: None,
+            bottom_offset: None,
+            sheet_thickness: None,
+            round_increment: None,
+            x: None,
+            y: None,
+            z: None,
+            xy_align: None,
+            xy_dx: None,
+            xy_dy: None,
+            z_align: None,
+            z_allowance: None,
+            axis: None,
+            radial_offset: None,
+            diameter: None,
+            length: None,
+            axial_top_offset: None,
+            carryover_from: None,
+            rot_x: None,
+            rot_y: None,
+            rot_z: None,
+            rot_axis: None,
+            rot_angle: None,
+            move_x: None,
+            move_y: None,
+            move_z: None,
+            reset_transform: false,
+            output: None,
+            json: false,
+        };
+
+        // 1. Direct Euler Z rotation + XY placement via CLI `setup set-stock`
+        let mut args1 = make_args(proj_path.clone());
+        args1.rot_z = Some(30.0);
+        args1.move_x = Some(5.0);
+        args1.move_y = Some(-3.0);
+        assert_eq!(run_setup_set_stock(args1).unwrap(), CliExitCode::SUCCESS);
+
+        let loaded1 = ProjectDocument::load_from_path(&proj_path).unwrap();
+        assert!((loaded1.setups[0].stock_transform.rotate_deg[2] - 30.0).abs() < 1e-9);
+        assert!((loaded1.setups[0].stock_transform.translate_mm[0] - 5.0).abs() < 1e-9);
+        assert!((loaded1.setups[0].stock_transform.translate_mm[1] - (-3.0)).abs() < 1e-9);
+        assert!(!loaded1.setups[0].stock_transform.has_xy_tilt());
+
+        // Inspect JSON reports stock_transform and non-axis-aligned stock_frame_wcs
+        let cad_doc = chip_cad::CadDocument::empty();
+        let resolved1 = loaded1.setups[0]
+            .resolve_with_sketches(&cad_doc, &loaded1.sketches, loaded1.display_units)
+            .unwrap();
+        let inspect1 = build_setup_inspect_json(&loaded1, 0, &resolved1);
+        assert!(!inspect1.stock_transform.is_identity);
+        assert!(!inspect1.stock_transform.has_xy_tilt);
+        assert!(
+            inspect1
+                .stock_frame_wcs
+                .as_ref()
+                .is_some_and(|f| !f.is_axis_aligned)
+        );
+
+        // 2. Arbitrary 3D axis-angle rotation `--reset-transform --rot-axis 1,1,0 --rot-angle 15`
+        let mut args2 = make_args(proj_path.clone());
+        args2.reset_transform = true;
+        args2.rot_axis = Some("1,1,0".to_string());
+        args2.rot_angle = Some(15.0);
+        assert_eq!(run_setup_set_stock(args2).unwrap(), CliExitCode::SUCCESS);
+
+        let loaded2 = ProjectDocument::load_from_path(&proj_path).unwrap();
+        assert!(loaded2.setups[0].stock_transform.has_xy_tilt());
+        assert_eq!(loaded2.setups[0].stock_transform.translate_mm, [0.0; 3]);
+
+        // 3. Unpaired `--rot-axis` without `--rot-angle` returns a clear validation error
+        let mut args_bad = make_args(proj_path.clone());
+        args_bad.rot_axis = Some("0,0,1".to_string());
+        let err = run_setup_set_stock(args_bad).unwrap_err();
+        assert!(err.to_string().contains("--rot-axis and --rot-angle"));
+
+        // 4. `--reset-transform` restores identity and omits `stock_transform` from `.chip.toml`
+        let mut args3 = make_args(proj_path.clone());
+        args3.reset_transform = true;
+        assert_eq!(run_setup_set_stock(args3).unwrap(), CliExitCode::SUCCESS);
+        let raw_toml = std::fs::read_to_string(&proj_path).unwrap();
+        assert!(!raw_toml.contains("stock_transform"));
+        let loaded3 = ProjectDocument::load_from_path(&proj_path).unwrap();
+        assert!(loaded3.setups[0].stock_transform.is_identity());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

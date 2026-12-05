@@ -2,7 +2,8 @@ use chip_math::{DVec2, DVec3};
 use rayon::prelude::*;
 
 use crate::types::{
-    AnalyticHorizFace, Axis3, SimError, SimResolution, StockShapeSpec, TargetTriangle, UNCUT_OP_IDX,
+    AnalyticHorizFace, Axis3, SimError, SimResolution, StockShapeSpec, TargetTriangle,
+    UNCUT_OP_IDX, ray_intersect_obb, ray_intersect_oriented_cylinder,
 };
 
 /// High-resolution 2D Z-Dexel heightmap aligned with a Setup's WCS stock bounds (`06-simulation.md` §3).
@@ -64,6 +65,33 @@ impl HeightfieldStock {
                 z_stock.fill((aabb_wcs.max.z - origin_wcs.z) as f32);
                 z_bottom.fill((aabb_wcs.min.z - origin_wcs.z) as f32);
             }
+            StockShapeSpec::OrientedBox {
+                local_half_extents_mm,
+                frame_wcs,
+                ..
+            } => {
+                for j in 0..ny {
+                    let y = origin_wcs.y + (j as f64 + 0.5) * dy_mm;
+                    let row = j * nx;
+                    for i in 0..nx {
+                        let x = origin_wcs.x + (i as f64 + 0.5) * dx_mm;
+                        if let Some((z0, z1)) = ray_intersect_obb(
+                            DVec3::new(x, y, 0.0),
+                            DVec3::Z,
+                            &frame_wcs,
+                            local_half_extents_mm,
+                        ) {
+                            let lo = z0.max(aabb.min.z);
+                            let hi = z1.min(aabb.max.z);
+                            if hi - lo > 1e-6 {
+                                let idx = row + i;
+                                z_bottom[idx] = (lo - origin_wcs.z) as f32;
+                                z_stock[idx] = (hi - origin_wcs.z) as f32;
+                            }
+                        }
+                    }
+                }
+            }
             StockShapeSpec::Cylinder {
                 axis,
                 center_wcs,
@@ -102,6 +130,37 @@ impl HeightfieldStock {
                                     z_stock[idx] = (center_wcs.z + dz - origin_wcs.z) as f32;
                                     z_bottom[idx] = (center_wcs.z - dz - origin_wcs.z) as f32;
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+            StockShapeSpec::OrientedCylinder {
+                center_wcs,
+                axis_dir_wcs,
+                radius_mm,
+                half_length_mm,
+                ..
+            } => {
+                for j in 0..ny {
+                    let y = origin_wcs.y + (j as f64 + 0.5) * dy_mm;
+                    let row = j * nx;
+                    for i in 0..nx {
+                        let x = origin_wcs.x + (i as f64 + 0.5) * dx_mm;
+                        if let Some((z0, z1)) = ray_intersect_oriented_cylinder(
+                            DVec3::new(x, y, 0.0),
+                            DVec3::Z,
+                            center_wcs,
+                            axis_dir_wcs,
+                            radius_mm,
+                            half_length_mm,
+                        ) {
+                            let lo = z0.max(aabb.min.z);
+                            let hi = z1.min(aabb.max.z);
+                            if hi - lo > 1e-6 {
+                                let idx = row + i;
+                                z_bottom[idx] = (lo - origin_wcs.z) as f32;
+                                z_stock[idx] = (hi - origin_wcs.z) as f32;
                             }
                         }
                     }
@@ -371,5 +430,54 @@ impl HeightfieldStock {
         let j1 = (((max_y - self.origin_wcs.y) / self.dy_mm).ceil() as isize)
             .clamp(0, (self.ny - 1) as isize) as usize;
         (j0 <= j1).then_some((j0, j1))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use chip_math::{DMat3, DVec3, RigidFrame3};
+
+    use super::*;
+
+    #[test]
+    fn m130_heightfield_45deg_yawed_box_produces_diamond_footprint_with_empty_aabb_corners() {
+        let r = DMat3::from_rotation_z(45.0_f64.to_radians());
+        let frame = RigidFrame3 {
+            origin_mm: DVec3::new(0.0, 0.0, -5.0),
+            x_axis: r.x_axis,
+            y_axis: r.y_axis,
+            z_axis: r.z_axis,
+        };
+        let half = DVec3::new(20.0, 10.0, 5.0); // 40 x 20 x 10 mm -> exact V = 8000 mm^3
+        let spec = StockShapeSpec::oriented_box(frame, half);
+        let hf = HeightfieldStock::from_stock_spec(&spec, SimResolution::Standard).unwrap();
+
+        let exact_vol = 40.0 * 20.0 * 10.0;
+        let vol = hf.compute_volume_mm3();
+        let rel_err = (vol - exact_vol).abs() / exact_vol;
+        assert!(
+            rel_err < 0.015,
+            "45-deg yawed Heightfield volume {vol:.1} mm^3 diverged from exact {exact_vol:.1} mm^3 by {:.2}%",
+            rel_err * 100.0
+        );
+
+        // Center (0, 0) must be solid at Z = 0.0
+        let z_center = hf.sample_stock_z(0.0, 0.0).unwrap();
+        assert!((z_center - 0.0).abs() < 1e-3);
+
+        // Outer AABB corners (outside rotated diamond) must be strictly empty (no stray material!)
+        let aabb = spec.aabb_wcs();
+        for &(cx, cy) in &[
+            (aabb.min.x + 1.0, aabb.min.y + 1.0),
+            (aabb.max.x - 1.0, aabb.min.y + 1.0),
+            (aabb.max.x - 1.0, aabb.max.y - 1.0),
+            (aabb.min.x + 1.0, aabb.max.y - 1.0),
+        ] {
+            assert!(
+                hf.sample_stock_z(cx, cy).is_none(),
+                "AABB corner ({cx:.2}, {cy:.2}) outside rotated diamond must be empty"
+            );
+        }
     }
 }

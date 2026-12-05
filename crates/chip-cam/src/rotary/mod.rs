@@ -437,7 +437,7 @@ pub fn compute_stock_rotary_envelope(
     axis: RotaryAxisKind,
     center_wcs: DVec3,
 ) -> (f64, f64, f64) {
-    let (e1, e2, _u_vec) = axis.basis();
+    let (e1, e2, u_vec) = axis.basis();
     match *stock {
         ResolvedStockGeometry::Cylinder {
             axis: stock_axis,
@@ -446,15 +446,81 @@ pub fn compute_stock_rotary_envelope(
             min_axial_mm,
             max_axial_mm,
             ..
-        } if stock_axis == axis.to_stock_axis() => {
+        } if stock_axis == axis.to_stock_axis() && stock.is_axis_aligned() => {
             let perp = cyl_center - center_wcs;
             let ecc = perp.dot(e1).hypot(perp.dot(e2));
             (min_axial_mm, max_axial_mm, radius_mm + ecc)
         }
-        ResolvedStockGeometry::Box { aabb_wcs }
-        | ResolvedStockGeometry::Cylinder { aabb_wcs, .. } => {
-            aabb_rotary_envelope(&aabb_wcs, axis, center_wcs)
+        ResolvedStockGeometry::Box { aabb_wcs, .. } => {
+            if stock.is_axis_aligned() {
+                aabb_rotary_envelope(&aabb_wcs, axis, center_wcs)
+            } else {
+                points_rotary_envelope(&stock.corners_wcs(), axis, center_wcs)
+            }
         }
+        ResolvedStockGeometry::Cylinder {
+            center_wcs: cyl_center,
+            radius_mm,
+            min_axial_mm,
+            max_axial_mm,
+            aabb_wcs,
+            ..
+        } => {
+            if stock.is_axis_aligned() {
+                aabb_rotary_envelope(&aabb_wcs, axis, center_wcs)
+            } else if let Some((ce1, ce2, cu)) = stock.cylinder_orthonormal_basis() {
+                const N: usize = 64;
+                let half_len = 0.5 * (max_axial_mm - min_axial_mm).abs();
+                let mut u_min = f64::INFINITY;
+                let mut u_max = f64::NEG_INFINITY;
+                let mut r_max = 0.0_f64;
+                for sign in [-1.0_f64, 1.0_f64] {
+                    let cap_c = cyl_center + cu * (sign * half_len);
+                    for i in 0..N {
+                        let a = (i as f64) * std::f64::consts::TAU / (N as f64);
+                        let (s, c) = a.sin_cos();
+                        let p = cap_c + (ce1 * c + ce2 * s) * radius_mm;
+                        let u = p.dot(u_vec);
+                        let rel = p - center_wcs;
+                        let r = rel.dot(e1).hypot(rel.dot(e2));
+                        u_min = u_min.min(u);
+                        u_max = u_max.max(u);
+                        r_max = r_max.max(r);
+                    }
+                }
+                if !u_min.is_finite() {
+                    (0.0, 0.0, 0.0)
+                } else {
+                    (u_min, u_max, r_max)
+                }
+            } else {
+                aabb_rotary_envelope(&aabb_wcs, axis, center_wcs)
+            }
+        }
+    }
+}
+
+fn points_rotary_envelope(
+    pts: &[DVec3],
+    axis: RotaryAxisKind,
+    center_wcs: DVec3,
+) -> (f64, f64, f64) {
+    let (e1, e2, u_vec) = axis.basis();
+    let mut u_min = f64::INFINITY;
+    let mut u_max = f64::NEG_INFINITY;
+    let mut r_max = 0.0_f64;
+    for &p in pts {
+        let u = p.dot(u_vec);
+        let rel = p - center_wcs;
+        let r = rel.dot(e1).hypot(rel.dot(e2));
+        u_min = u_min.min(u);
+        u_max = u_max.max(u);
+        r_max = r_max.max(r);
+    }
+    if !u_min.is_finite() {
+        (0.0, 0.0, 0.0)
+    } else {
+        (u_min, u_max, r_max)
     }
 }
 
@@ -589,7 +655,7 @@ pub fn eval_rotary_stock_radius_mm(
             min_axial_mm,
             max_axial_mm,
             ..
-        } if axis == rot.axis.to_stock_axis() => {
+        } if axis == rot.axis.to_stock_axis() && stock.is_axis_aligned() => {
             if u < min_axial_mm - 1e-4 || u > max_axial_mm + 1e-4 {
                 return 0.0;
             }
@@ -604,10 +670,15 @@ pub fn eval_rotary_stock_radius_mm(
                 (-b + disc.sqrt()).max(0.0)
             }
         }
-        ResolvedStockGeometry::Box { aabb_wcs }
-        | ResolvedStockGeometry::Cylinder { aabb_wcs, .. } => {
+        ResolvedStockGeometry::Box { aabb_wcs, .. }
+        | ResolvedStockGeometry::Cylinder { aabb_wcs, .. }
+            if stock.is_axis_aligned() =>
+        {
             ray_exit_aabb_distance(origin, d_rad, &aabb_wcs).unwrap_or(0.0)
         }
+        _ => stock
+            .ray_intersect_wcs(origin, d_rad)
+            .map_or(0.0, |(_, t_max)| t_max.max(0.0)),
     }
 }
 
@@ -689,7 +760,7 @@ pub fn eval_rotary_stock_z_rel_under_cutter(
             min_axial_mm,
             max_axial_mm,
             ..
-        } if axis == rot.axis.to_stock_axis() => {
+        } if axis == rot.axis.to_stock_axis() && stock.is_axis_aligned() => {
             if u + tr < min_axial_mm - 1e-4 || u - tr > max_axial_mm + 1e-4 {
                 return 0.0;
             }
@@ -711,7 +782,7 @@ pub fn eval_rotary_stock_z_rel_under_cutter(
                 (rc1 + (radius_mm * radius_mm - d2 * d2).max(0.0).sqrt()).max(0.0)
             }
         }
-        ResolvedStockGeometry::Box { aabb_wcs }
+        ResolvedStockGeometry::Box { aabb_wcs, .. }
         | ResolvedStockGeometry::Cylinder { aabb_wcs, .. } => {
             if !aabb_wcs.is_valid() {
                 return 0.0;
@@ -1035,17 +1106,13 @@ mod tests {
             clearance_radial_offset: ParamLength::from_mm(12.0),
             ..Default::default()
         };
-        let cyl = ResolvedStockGeometry::Cylinder {
-            axis: StockAxis::X,
-            center_wcs: DVec3::ZERO,
-            radius_mm: 22.0,
-            min_axial_mm: -40.0,
-            max_axial_mm: 40.0,
-            aabb_wcs: Aabb3::new(
-                DVec3::new(-40.0, -22.0, -22.0),
-                DVec3::new(40.0, 22.0, 22.0),
-            ),
-        };
+        let cyl = ResolvedStockGeometry::axis_aligned_cylinder(
+            StockAxis::X,
+            DVec3::ZERO,
+            22.0,
+            -40.0,
+            40.0,
+        );
         let resolved = cfg
             .resolve(&cyl, &EvalContext::new(DisplayUnit::Millimeter))
             .unwrap();
@@ -1749,29 +1816,21 @@ mod tests {
 
     #[test]
     fn m120_eval_rotary_stock_radius_and_cutter_footprint_are_exact() {
-        let box_centered = ResolvedStockGeometry::Box {
-            aabb_wcs: Aabb3::new(
-                DVec3::new(-30.0, -20.0, -20.0),
-                DVec3::new(30.0, 20.0, 20.0),
-            ),
-        };
-        let box_offset = ResolvedStockGeometry::Box {
-            aabb_wcs: Aabb3::new(
-                DVec3::new(-30.0, -10.0, -20.0),
-                DVec3::new(30.0, 30.0, 20.0),
-            ),
-        };
-        let cyl_ecc = ResolvedStockGeometry::Cylinder {
-            axis: StockAxis::X,
-            center_wcs: DVec3::new(0.0, 4.0, 0.0),
-            radius_mm: 18.0,
-            min_axial_mm: -30.0,
-            max_axial_mm: 30.0,
-            aabb_wcs: Aabb3::new(
-                DVec3::new(-30.0, -14.0, -18.0),
-                DVec3::new(30.0, 22.0, 18.0),
-            ),
-        };
+        let box_centered = ResolvedStockGeometry::axis_aligned_box(Aabb3::new(
+            DVec3::new(-30.0, -20.0, -20.0),
+            DVec3::new(30.0, 20.0, 20.0),
+        ));
+        let box_offset = ResolvedStockGeometry::axis_aligned_box(Aabb3::new(
+            DVec3::new(-30.0, -10.0, -20.0),
+            DVec3::new(30.0, 30.0, 20.0),
+        ));
+        let cyl_ecc = ResolvedStockGeometry::axis_aligned_cylinder(
+            StockAxis::X,
+            DVec3::new(0.0, 4.0, 0.0),
+            18.0,
+            -30.0,
+            30.0,
+        );
 
         let rot_x = dummy_resolved(
             RotaryAxisKind::XAxis,

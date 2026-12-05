@@ -652,7 +652,7 @@ fn tridexel_internal_m8_helical_thread_mill_carves_real_undercut_grooves_with_ze
         frame: RigidFrame3::IDENTITY,
         model_pose: RigidFrame3::IDENTITY,
         model_aabb_wcs: aabb,
-        stock: ResolvedStockGeometry::Box { aabb_wcs: aabb },
+        stock: ResolvedStockGeometry::axis_aligned_box(aabb),
         rotary: None,
         clearance_z_wcs: 12.0,
         retract_z_wcs: 5.0,
@@ -833,14 +833,13 @@ fn tridexel_external_m12_boss_thread_mill_carves_helical_grooves_with_zero_crash
         frame: RigidFrame3::IDENTITY,
         model_pose: RigidFrame3::IDENTITY,
         model_aabb_wcs: boss_aabb,
-        stock: ResolvedStockGeometry::Cylinder {
-            axis: StockAxis::Z,
-            center_wcs: DVec3::ZERO,
-            radius_mm: boss_r,
-            min_axial_mm: -14.0,
-            max_axial_mm: 0.0,
-            aabb_wcs: boss_aabb,
-        },
+        stock: ResolvedStockGeometry::axis_aligned_cylinder(
+            StockAxis::Z,
+            DVec3::ZERO,
+            boss_r,
+            -14.0,
+            0.0,
+        ),
         rotary: None,
         clearance_z_wcs: 12.0,
         retract_z_wcs: 5.0,
@@ -2314,5 +2313,131 @@ fn periodic_helical_sweep_step_parallel3d_respects_helix_geometry_with_zero_goug
         !sim.has_critical_errors(),
         "Parallel3D over periodic helical sweep must produce 0 rapid collisions and 0 B-Rep gouges, got: {:#?}",
         sim.diagnostics
+    );
+}
+
+#[test]
+fn m130_facing_and_adaptive3d_over_rotated_and_translated_stock_pass_tridexel_oracle() {
+    use chip_cam::{
+        HeightReference, HeightSpec, Operation, OperationKind, StockConfig, StockTransform,
+        generate_operation_toolpath,
+    };
+    use chip_fixtures::sample_multi_feature_bracket_step;
+    use chip_math::ParamLength;
+    use std::sync::atomic::AtomicBool;
+
+    let step = sample_multi_feature_bracket_step(false).unwrap();
+    let doc = MonstertruckKernel
+        .load_step_bytes("bracket.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+        .unwrap();
+    let tools = default_starter_tool_library();
+    let face_mill = tools
+        .tools
+        .iter()
+        .find(|t| matches!(t.geometry, chip_tools::CutterGeometry::FaceMill { .. }))
+        .unwrap()
+        .clone();
+    let endmill_6 = tools
+        .tools
+        .iter()
+        .find(|t| {
+            matches!(
+                t.geometry,
+                chip_tools::CutterGeometry::FlatEndmill { diameter_mm, .. }
+                    if (diameter_mm - 6.0).abs() < 0.5
+            )
+        })
+        .unwrap()
+        .clone();
+
+    let mut setup = Setup::new("s_rot", "Rotated Stock Setup", WorkOffsetSlot::G54);
+    setup.stock = StockConfig::RelativeBox {
+        side_pos_x: ParamLength::from_mm(4.0),
+        side_neg_x: ParamLength::from_mm(4.0),
+        side_pos_y: ParamLength::from_mm(4.0),
+        side_neg_y: ParamLength::from_mm(4.0),
+        symmetric_xy: true,
+        top_offset_z: ParamLength::from_mm(1.5),
+        bottom_offset_z: ParamLength::from_mm(0.0),
+        sheet_thickness_z: ParamLength::from_mm(12.0),
+        round_increment_mm: None,
+    };
+    // 30-degree yaw + XY translation in Setup WCS
+    setup.stock_transform = StockTransform::with_euler_deg([0.0, 0.0, 30.0], [5.0, -3.0, 0.0]);
+    let resolved = setup
+        .resolve_with_sketches(&doc, &[], DisplayUnit::Millimeter)
+        .unwrap();
+    assert!(!resolved.stock.is_axis_aligned());
+
+    let mut op_face = Operation::new("op_face", "Face Rotated Stock", OperationKind::Facing);
+    op_face.tool_id = Some(face_mill.id.clone());
+    op_face.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op_face.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op_face.passes.max_stepdown = ParamLength::from_mm(1.5);
+    op_face.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+
+    let mut op_a3d = Operation::new("op_a3d", "3D Adaptive Rough", OperationKind::Adaptive3D);
+    op_a3d.tool_id = Some(endmill_6.id.clone());
+    op_a3d.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op_a3d.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -6.0);
+    op_a3d.passes.max_stepdown = ParamLength::from_mm(3.0);
+    op_a3d.passes.stock_to_leave_radial = ParamLength::from_mm(0.3);
+    op_a3d.passes.stock_to_leave_axial = ParamLength::from_mm(0.2);
+
+    let cancel = AtomicBool::new(false);
+    let tp_face = generate_operation_toolpath(
+        &doc,
+        &resolved,
+        &op_face,
+        &face_mill,
+        DisplayUnit::Millimeter,
+        true,
+        &cancel,
+    )
+    .unwrap();
+    let tp_a3d = generate_operation_toolpath(
+        &doc,
+        &resolved,
+        &op_a3d,
+        &endmill_6,
+        DisplayUnit::Millimeter,
+        true,
+        &cancel,
+    )
+    .unwrap();
+
+    let sim_ops = [
+        SimOperationInput::from_operation(&op_face, &face_mill, &tp_face),
+        SimOperationInput::from_operation(&op_a3d, &endmill_6, &tp_a3d),
+    ];
+
+    let sim = run_setup_simulation(&SetupSimulationInput {
+        doc: &doc,
+        setup: &resolved,
+        target_bodies: &[],
+        fixtures: &[],
+        operations: &sim_ops,
+        resolution: SimResolution::Standard,
+        kinematics: MachineKinematicsConfig::default(),
+        verify_config: SimVerificationConfig::default(),
+        initial_stock: None,
+        initial_raw_volume_mm3: None,
+        carried_over_from_setup: None,
+        cancel: None,
+        engine: SimEngineKind::TriDexel,
+        backend_choice: SimComputeBackendChoice::Cpu,
+        ..SetupSimulationInput::new(&doc, &resolved, &[])
+    })
+    .unwrap();
+
+    assert!(
+        !sim.has_critical_errors(),
+        "Facing + 3D Adaptive over 30-deg rotated & translated stock must have 0 rapid crashes and 0 gouges, got: {:#?}",
+        sim.diagnostics
+    );
+    assert!(
+        sim.removed_volume_mm3 > 1000.0,
+        "expected significant stock removal, got {:.1} mm^3",
+        sim.removed_volume_mm3
     );
 }

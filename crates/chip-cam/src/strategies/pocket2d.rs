@@ -513,26 +513,7 @@ pub fn generate_pocket2d(
                     + radial_leave
                     + finish_allowance
                     + params.open_edge_overhang.value_mm.max(0.5);
-                let expanded_stock = match ctx.setup.stock {
-                    crate::stock::ResolvedStockGeometry::Cylinder {
-                        axis: crate::stock::StockAxis::Z,
-                        center_wcs,
-                        radius_mm,
-                        ..
-                    } => RegionSet2D::from_circle(
-                        DVec2::new(center_wcs.x, center_wcs.y),
-                        radius_mm + open_shift,
-                    ),
-                    crate::stock::ResolvedStockGeometry::Box { aabb_wcs }
-                    | crate::stock::ResolvedStockGeometry::Cylinder { aabb_wcs, .. } => {
-                        crate::surface3d::rect_region_2d(
-                            aabb_wcs.min.x - open_shift,
-                            aabb_wcs.min.y - open_shift,
-                            aabb_wcs.max.x + open_shift,
-                            aabb_wcs.max.y + open_shift,
-                        )
-                    }
-                };
+                let expanded_stock = ctx.setup.stock.footprint_2d_wcs_offset(open_shift);
                 let clear_set = expanded_stock.difference(&boss_union);
                 for reg in clear_set.regions {
                     raw_pockets.push((reg, raw_stock_outer.clone(), true, true));

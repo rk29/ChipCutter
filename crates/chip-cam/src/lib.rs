@@ -90,7 +90,9 @@ pub use setup::{
     ProbedPinDatumSummary, ResolvedSetup, Setup, SetupModelTransform, cad_binding_to_sketch_face,
     resolve_sketch_world_frame, resolve_sketch_world_frame_with_doc, sketch_face_to_cad_binding,
 };
-pub use stock::{FixedBoxXyAlign, FixedBoxZAlign, ResolvedStockGeometry, StockAxis, StockConfig};
+pub use stock::{
+    FixedBoxXyAlign, FixedBoxZAlign, ResolvedStockGeometry, StockAxis, StockConfig, StockTransform,
+};
 pub use strategies::{
     OperationGenRequest, generate_operation_toolpath, generate_operation_toolpath_with_fixtures,
     generate_operation_toolpath_with_rest,

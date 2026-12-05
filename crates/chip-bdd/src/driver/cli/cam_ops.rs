@@ -286,6 +286,7 @@ impl CliDriver {
             ResolvedStockGeometry::Cylinder {
                 axis: cyl.axis,
                 center_wcs: v3(cyl.center_wcs),
+                axis_dir_wcs: cyl.axis.unit_vec(),
                 radius_mm: cyl.radius_mm,
                 min_axial_mm: cyl.min_axial_mm,
                 max_axial_mm: cyl.max_axial_mm,
@@ -300,15 +301,14 @@ impl CliDriver {
             ResolvedStockGeometry::Cylinder {
                 axis,
                 center_wcs: stock_aabb.center(),
+                axis_dir_wcs: axis.unit_vec(),
                 radius_mm: rot.stock_outer_radius_mm,
                 min_axial_mm: rot.stock_u_min,
                 max_axial_mm: rot.stock_u_max,
                 aabb_wcs: stock_aabb,
             }
         } else {
-            ResolvedStockGeometry::Box {
-                aabb_wcs: stock_aabb,
-            }
+            ResolvedStockGeometry::axis_aligned_box(stock_aabb)
         };
 
         let fixture_plate_wcs_shift_xy_mm = if let Some(ref datum) = parsed.probed_pin_datum

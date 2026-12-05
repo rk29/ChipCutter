@@ -32,25 +32,54 @@ pub const fn axis3_from_rotary_axis(axis: RotaryAxisKind) -> Axis3 {
     }
 }
 
-/// Converts `chip-cam`'s [`ResolvedStockGeometry`] into `chip-stock`'s pure [`StockShapeSpec`].
-pub const fn stock_shape_spec_from_cam(stock: &ResolvedStockGeometry) -> StockShapeSpec {
+/// Converts `chip-cam`'s [`ResolvedStockGeometry`] into `chip-stock`'s pure [`StockShapeSpec`],
+/// preserving the exact axis-aligned fast path (`Box` / `Cylinder`) when unrotated and passing
+/// exact OBB / oriented-cylinder geometry (`OrientedBox` / `OrientedCylinder`) otherwise.
+pub fn stock_shape_spec_from_cam(stock: &ResolvedStockGeometry) -> StockShapeSpec {
     match *stock {
-        ResolvedStockGeometry::Box { aabb_wcs } => StockShapeSpec::Box { aabb_wcs },
+        ResolvedStockGeometry::Box {
+            aabb_wcs,
+            local_half_extents_mm,
+            frame_wcs,
+        } => {
+            if stock.is_axis_aligned() {
+                StockShapeSpec::Box { aabb_wcs }
+            } else {
+                StockShapeSpec::OrientedBox {
+                    aabb_wcs,
+                    local_half_extents_mm,
+                    frame_wcs,
+                }
+            }
+        }
         ResolvedStockGeometry::Cylinder {
             axis,
             center_wcs,
+            axis_dir_wcs,
             radius_mm,
             min_axial_mm,
             max_axial_mm,
             aabb_wcs,
-        } => StockShapeSpec::Cylinder {
-            axis: axis3_from_stock_axis(axis),
-            center_wcs,
-            radius_mm,
-            min_axial_mm,
-            max_axial_mm,
-            aabb_wcs,
-        },
+        } => {
+            if stock.is_axis_aligned() {
+                StockShapeSpec::Cylinder {
+                    axis: axis3_from_stock_axis(axis),
+                    center_wcs,
+                    radius_mm,
+                    min_axial_mm,
+                    max_axial_mm,
+                    aabb_wcs,
+                }
+            } else {
+                StockShapeSpec::OrientedCylinder {
+                    center_wcs,
+                    axis_dir_wcs,
+                    radius_mm,
+                    half_length_mm: 0.5 * (max_axial_mm - min_axial_mm).abs(),
+                    aabb_wcs,
+                }
+            }
+        }
     }
 }
 
@@ -429,9 +458,7 @@ mod tests {
             frame: RigidFrame3::IDENTITY,
             model_pose: RigidFrame3::IDENTITY,
             model_aabb_wcs: full_aabb,
-            stock: ResolvedStockGeometry::Box {
-                aabb_wcs: full_aabb,
-            },
+            stock: ResolvedStockGeometry::axis_aligned_box(full_aabb),
             rotary: None,
             clearance_z_wcs: 15.0,
             retract_z_wcs: 5.0,

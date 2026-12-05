@@ -897,4 +897,90 @@ mod tests {
             "coplanar ceiling plane iv={k} (Z=-10.0) must be AIR on all Y-rays"
         );
     }
+
+    #[test]
+    fn m130_oriented_obb_and_tilted_cylinder_analytic_volumes_match_within_1_5_pct() {
+        use chip_math::{DMat3, RigidFrame3};
+
+        let make_frame = |r: DMat3, origin: DVec3| RigidFrame3 {
+            origin_mm: origin,
+            x_axis: r.x_axis,
+            y_axis: r.y_axis,
+            z_axis: r.z_axis,
+        };
+
+        // 1. Oriented Box (60 x 40 x 20 mm -> exact volume = 48,000 mm^3) across 3 rotations
+        let half = DVec3::new(30.0, 20.0, 10.0);
+        let exact_box_vol = 60.0 * 40.0 * 20.0;
+        let box_rotations = [
+            ("30deg Z", DMat3::from_rotation_z(30.0_f64.to_radians())),
+            (
+                "25deg X + 15deg Y",
+                DMat3::from_rotation_y(15.0_f64.to_radians())
+                    * DMat3::from_rotation_x(25.0_f64.to_radians()),
+            ),
+            (
+                "diagonal (1,1,0) 35deg",
+                DMat3::from_axis_angle(
+                    DVec3::new(1.0, 1.0, 0.0).normalize(),
+                    35.0_f64.to_radians(),
+                ),
+            ),
+        ];
+        for (label, rot) in box_rotations {
+            let spec =
+                StockShapeSpec::oriented_box(make_frame(rot, DVec3::new(5.0, -3.0, -10.0)), half);
+            assert!(!spec.is_axis_aligned());
+            let td = TriDexelStock::from_stock_spec(&spec, SimResolution::Standard).unwrap();
+            let vol = td.compute_volume_mm3();
+            let rel_err = (vol - exact_box_vol).abs() / exact_box_vol;
+            assert!(
+                rel_err < 0.015,
+                "OBB ({label}) Tri-Dexel volume {vol:.1} mm^3 diverged from exact {exact_box_vol:.1} mm^3 by {:.2}%",
+                rel_err * 100.0
+            );
+            // All 3 orthogonal planes must agree closely with exact volume too
+            let (vx, vy, vz) = td.per_axis_volumes_mm3();
+            for (ax, v_ax) in [("X", vx), ("Y", vy), ("Z", vz)] {
+                let ax_err = (v_ax - exact_box_vol).abs() / exact_box_vol;
+                assert!(
+                    ax_err < 0.02,
+                    "OBB ({label}) plane {ax} volume {v_ax:.1} mm^3 diverged by {:.2}%",
+                    ax_err * 100.0
+                );
+            }
+        }
+
+        // 2. Oriented Cylinder (R=15 mm, L=50 mm -> exact volume = pi * 15^2 * 50)
+        let r = 15.0;
+        let half_len = 25.0;
+        let exact_cyl_vol = std::f64::consts::PI * r * r * (2.0 * half_len);
+        let cyl_axes = [
+            (
+                "25deg X + 15deg Y",
+                (DMat3::from_rotation_y(15.0_f64.to_radians())
+                    * DMat3::from_rotation_x(25.0_f64.to_radians())
+                    * DVec3::Z)
+                    .normalize(),
+            ),
+            ("diagonal (1,1,1)", DVec3::new(1.0, 1.0, 1.0).normalize()),
+        ];
+        for (label, axis_dir) in cyl_axes {
+            let spec = StockShapeSpec::oriented_cylinder(
+                DVec3::new(3.0, -4.0, -25.0),
+                axis_dir,
+                r,
+                half_len,
+            );
+            assert!(!spec.is_axis_aligned());
+            let td = TriDexelStock::from_stock_spec(&spec, SimResolution::Standard).unwrap();
+            let vol = td.compute_volume_mm3();
+            let rel_err = (vol - exact_cyl_vol).abs() / exact_cyl_vol;
+            assert!(
+                rel_err < 0.015,
+                "OrientedCylinder ({label}) Tri-Dexel volume {vol:.1} mm^3 diverged from exact {exact_cyl_vol:.1} mm^3 by {:.2}%",
+                rel_err * 100.0
+            );
+        }
+    }
 }

@@ -50,17 +50,8 @@ fn make_resolved_rotary_setup() -> ResolvedSetup {
         DVec3::new(-30.0, -18.0, -18.0),
         DVec3::new(30.0, 18.0, 18.0),
     );
-    rs.stock = ResolvedStockGeometry::Cylinder {
-        axis: StockAxis::X,
-        center_wcs: DVec3::ZERO,
-        radius_mm: 21.0,
-        min_axial_mm: -40.0,
-        max_axial_mm: 40.0,
-        aabb_wcs: Aabb3::new(
-            DVec3::new(-40.0, -21.0, -21.0),
-            DVec3::new(40.0, 21.0, 21.0),
-        ),
-    };
+    rs.stock =
+        ResolvedStockGeometry::axis_aligned_cylinder(StockAxis::X, DVec3::ZERO, 21.0, -40.0, 40.0);
     rs.rotary = Some(ResolvedRotaryConfig {
         mode: RotaryDriveMode::Simultaneous4Axis,
         axis: RotaryAxisKind::XAxis,

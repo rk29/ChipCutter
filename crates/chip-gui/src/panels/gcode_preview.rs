@@ -284,7 +284,7 @@ impl GCodePreviewPanelState {
             .collect();
 
         let post_stock = match resolved.stock {
-            ResolvedStockGeometry::Box { aabb_wcs } => PostStockSummary::Box {
+            ResolvedStockGeometry::Box { aabb_wcs, .. } => PostStockSummary::Box {
                 size_mm: aabb_wcs.size(),
             },
             ResolvedStockGeometry::Cylinder {

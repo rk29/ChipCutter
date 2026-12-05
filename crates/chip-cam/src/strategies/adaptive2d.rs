@@ -250,24 +250,7 @@ fn init_adaptive_cavity(
     // 2. Open-Edge Exterior Air Entry (outside physical stock XY footprint by `>= tool_r - 0.05`):
     if spec.has_open_air {
         let engage_pad = (tool_r - 0.05).max(0.01);
-        let stock_engage_region = match ctx.setup.stock {
-            crate::stock::ResolvedStockGeometry::Cylinder {
-                axis: crate::stock::StockAxis::Z,
-                center_wcs,
-                radius_mm,
-                ..
-            } => RegionSet2D::from_circle(
-                DVec2::new(center_wcs.x, center_wcs.y),
-                radius_mm + engage_pad,
-            ),
-            crate::stock::ResolvedStockGeometry::Box { aabb_wcs }
-            | crate::stock::ResolvedStockGeometry::Cylinder { aabb_wcs, .. } => rect_region_2d(
-                aabb_wcs.min.x - engage_pad,
-                aabb_wcs.min.y - engage_pad,
-                aabb_wcs.max.x + engage_pad,
-                aabb_wcs.max.y + engage_pad,
-            ),
-        };
+        let stock_engage_region = ctx.setup.stock.footprint_2d_wcs_offset(engage_pad);
         let sub_set = RegionSet2D::from_single(spec.sub_reg.clone());
         let exterior_air = sub_set.difference(&stock_engage_region);
         if !exterior_air.is_empty() && exterior_air.total_area_mm2() > 1e-3 {
@@ -842,24 +825,4 @@ fn retract_and_rapid_to_feed_z(
     }
     builder.rapid_to(DVec3::new(xy.x, xy.y, retract_z));
     builder.rapid_to(DVec3::new(xy.x, xy.y, ctx.heights.feed_z_wcs));
-}
-
-fn rect_region_2d(x0: f64, y0: f64, x1: f64, y1: f64) -> RegionSet2D {
-    if x1 - x0 <= 1e-4 || y1 - y0 <= 1e-4 {
-        return RegionSet2D::empty();
-    }
-    let p0 = DVec2::new(x0, y0);
-    let p1 = DVec2::new(x1, y0);
-    let p2 = DVec2::new(x1, y1);
-    let p3 = DVec2::new(x0, y1);
-    let rect = ArcPolyline2D {
-        segments: vec![
-            ArcSegment2D::Line { start: p0, end: p1 },
-            ArcSegment2D::Line { start: p1, end: p2 },
-            ArcSegment2D::Line { start: p2, end: p3 },
-            ArcSegment2D::Line { start: p3, end: p0 },
-        ],
-        closed: true,
-    };
-    RegionSet2D::from_single(PocketRegion2D::new(rect, Vec::new()))
 }

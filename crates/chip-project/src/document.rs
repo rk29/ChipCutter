@@ -6,8 +6,8 @@ use std::{
 
 use chip_cad::{CadDocument, MeshUnitKind, ModelTransform, load_model_entry_cad_doc_transformed};
 use chip_cam::{
-    BoxAnchor27, Setup, SetupModelTransform, SharedAvoidRegion, StockConfig, StrategyParams,
-    WcsOriginMode, WorkOffsetSlot,
+    BoxAnchor27, Setup, SetupModelTransform, SharedAvoidRegion, StockConfig, StockTransform,
+    StrategyParams, WcsOriginMode, WorkOffsetSlot,
 };
 use chip_machines::{DEFAULT_MACHINE_ID, MachineDefinition};
 use chip_math::{DisplayUnit, ParamLength};
@@ -327,6 +327,41 @@ impl ProjectDocument {
             return false;
         };
         target.model_transform = transform;
+        for op in &mut target.operations {
+            op.mark_dirty();
+        }
+        let mut dirty_ids: Vec<String> = vec![target.id.clone()];
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for setup in &mut self.setups {
+                if let Some(ref src_id) = setup.carryover_from_setup_id
+                    && dirty_ids.iter().any(|id| id == src_id)
+                    && !dirty_ids.iter().any(|id| id == &setup.id)
+                {
+                    for op in &mut setup.operations {
+                        op.mark_dirty();
+                    }
+                    dirty_ids.push(setup.id.clone());
+                    changed = true;
+                }
+            }
+        }
+        true
+    }
+
+    /// Updates `self.setups[setup_idx].stock_transform` to `transform` and marks only that Setup's
+    /// operations (plus any transitive downstream `carryover_from_setup_id` Setup dependents)
+    /// `Dirty`, leaving unrelated Setups untouched.
+    pub fn apply_setup_stock_transform(
+        &mut self,
+        setup_idx: usize,
+        transform: StockTransform,
+    ) -> bool {
+        let Some(target) = self.setups.get_mut(setup_idx) else {
+            return false;
+        };
+        target.stock_transform = transform;
         for op in &mut target.operations {
             op.mark_dirty();
         }

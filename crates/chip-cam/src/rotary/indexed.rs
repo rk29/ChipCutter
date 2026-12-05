@@ -85,16 +85,22 @@ pub fn build_indexed_virtual_setup(
         }
     }
 
+    let fwd_rot_vec = |v: DVec3| {
+        rotate_point_about_axis(v, DVec3::ZERO, rotary.axis, angle_deg, rotary.direction)
+            .normalize_or_zero()
+    };
+
     // Transform stock geometry into rotated virtual WCS
     let rot_stock = match setup.stock {
         ResolvedStockGeometry::Cylinder {
             axis,
             center_wcs,
+            axis_dir_wcs,
             radius_mm,
             min_axial_mm,
             max_axial_mm,
             aabb_wcs,
-        } if axis == rotary.axis.to_stock_axis() => {
+        } if axis == rotary.axis.to_stock_axis() && setup.stock.is_axis_aligned() => {
             let new_c = fwd_rot_pt(center_wcs);
             let mut new_aabb = Aabb3::EMPTY;
             for x in [aabb_wcs.min.x, aabb_wcs.max.x] {
@@ -107,11 +113,43 @@ pub fn build_indexed_virtual_setup(
             ResolvedStockGeometry::Cylinder {
                 axis,
                 center_wcs: new_c,
+                axis_dir_wcs,
                 radius_mm,
                 min_axial_mm,
                 max_axial_mm,
                 aabb_wcs: new_aabb,
             }
+        }
+        ResolvedStockGeometry::Box {
+            local_half_extents_mm,
+            frame_wcs,
+            ..
+        } if !setup.stock.is_axis_aligned() => {
+            let new_frame = RigidFrame3 {
+                origin_mm: fwd_rot_pt(frame_wcs.origin_mm),
+                x_axis: fwd_rot_vec(frame_wcs.x_axis),
+                y_axis: fwd_rot_vec(frame_wcs.y_axis),
+                z_axis: fwd_rot_vec(frame_wcs.z_axis),
+            };
+            ResolvedStockGeometry::oriented_box(new_frame, local_half_extents_mm)
+        }
+        ResolvedStockGeometry::Cylinder {
+            axis,
+            center_wcs,
+            axis_dir_wcs,
+            radius_mm,
+            min_axial_mm,
+            max_axial_mm,
+            ..
+        } if !setup.stock.is_axis_aligned() => {
+            let half_len = 0.5 * (max_axial_mm - min_axial_mm).abs();
+            ResolvedStockGeometry::oriented_cylinder(
+                axis,
+                fwd_rot_pt(center_wcs),
+                fwd_rot_vec(axis_dir_wcs),
+                radius_mm,
+                half_len,
+            )
         }
         other => {
             let aabb = other.aabb_wcs();
@@ -123,7 +161,7 @@ pub fn build_indexed_virtual_setup(
                     }
                 }
             }
-            ResolvedStockGeometry::Box { aabb_wcs: new_aabb }
+            ResolvedStockGeometry::axis_aligned_box(new_aabb)
         }
     };
 

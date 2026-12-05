@@ -4,7 +4,10 @@ use chip_bvh::TriMesh3D;
 use chip_math::{Aabb3, DVec3};
 use rayon::prelude::*;
 
-use crate::types::{RotaryStockSpec, SimError, SimResolution, StockShapeSpec, UNCUT_OP_IDX};
+use crate::types::{
+    RotaryStockSpec, SimError, SimResolution, StockShapeSpec, UNCUT_OP_IDX, ray_intersect_obb,
+    ray_intersect_oriented_cylinder,
+};
 
 /// Polar / cylindrical heightmap stock parameterized over `(u_axial, θ) -> r_stock(u, θ)`.
 ///
@@ -188,6 +191,27 @@ fn eval_initial_stock_radius(
         StockShapeSpec::Box { aabb_wcs } | StockShapeSpec::Cylinder { aabb_wcs, .. } => {
             ray_exit_aabb_distance(origin, d_rad, &aabb_wcs).unwrap_or(0.0)
         }
+        StockShapeSpec::OrientedBox {
+            local_half_extents_mm,
+            frame_wcs,
+            ..
+        } => ray_intersect_obb(origin, d_rad, &frame_wcs, local_half_extents_mm)
+            .map_or(0.0, |(_, t_max)| t_max.max(0.0)),
+        StockShapeSpec::OrientedCylinder {
+            center_wcs,
+            axis_dir_wcs,
+            radius_mm,
+            half_length_mm,
+            ..
+        } => ray_intersect_oriented_cylinder(
+            origin,
+            d_rad,
+            center_wcs,
+            axis_dir_wcs,
+            radius_mm,
+            half_length_mm,
+        )
+        .map_or(0.0, |(_, t_max)| t_max.max(0.0)),
     }
 }
 
@@ -431,6 +455,33 @@ mod tests {
         assert!(
             target_mesh_has_rotary_centerline_void(&crankshaft, &rotary),
             "multi-section crankshaft with eccentric crankpin must be flagged"
+        );
+    }
+
+    #[test]
+    fn m130_cylindrical_stock_from_oriented_box_matches_exact_volume() {
+        use chip_math::{DMat3, RigidFrame3};
+
+        // 60 x 30 x 20 mm rectangular bar rotated 30 deg about X rotary centerline
+        let r = DMat3::from_rotation_x(30.0_f64.to_radians());
+        let frame = RigidFrame3 {
+            origin_mm: DVec3::new(30.0, 0.0, 0.0),
+            x_axis: r.x_axis,
+            y_axis: r.y_axis,
+            z_axis: r.z_axis,
+        };
+        let spec = StockShapeSpec::oriented_box(frame, DVec3::new(30.0, 15.0, 10.0));
+        let rotary = test_rotary(0.0, 60.0, 15.0_f64.hypot(10.0));
+        let cyl =
+            CylindricalStock::from_stock_spec(&spec, rotary, SimResolution::Standard).unwrap();
+
+        let exact_vol = 60.0 * 30.0 * 20.0;
+        let vol = cyl.initial_volume_mm3();
+        let rel_err = (vol - exact_vol).abs() / exact_vol;
+        assert!(
+            rel_err < 0.015,
+            "oriented box CylindricalStock volume {vol:.1} mm^3 diverged from exact {exact_vol:.1} mm^3 by {:.2}%",
+            rel_err * 100.0
         );
     }
 }

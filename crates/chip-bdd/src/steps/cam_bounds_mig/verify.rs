@@ -285,7 +285,7 @@ mod tests {
             frame: RigidFrame3::IDENTITY,
             model_pose: RigidFrame3::IDENTITY,
             model_aabb_wcs: aabb,
-            stock: ResolvedStockGeometry::Box { aabb_wcs: aabb },
+            stock: ResolvedStockGeometry::axis_aligned_box(aabb),
             rotary: None,
             clearance_z_wcs: 10.0,
             retract_z_wcs: 5.0,

@@ -520,9 +520,7 @@ fn generate_operation_toolpath_with_rest_and_context(
                 frame: req.setup.frame,
                 model_pose: req.setup.model_pose,
                 model_aabb_wcs: flat_aabb,
-                stock: ResolvedStockGeometry::Box {
-                    aabb_wcs: flat_aabb,
-                },
+                stock: ResolvedStockGeometry::axis_aligned_box(flat_aabb),
                 rotary: None,
                 clearance_z_wcs: flat_clearance,
                 retract_z_wcs: flat_retract,

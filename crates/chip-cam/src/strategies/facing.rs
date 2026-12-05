@@ -6,7 +6,6 @@ use crate::{
     params::{FacingCutMode, FacingParams, MachiningBoundaryMode, ToolContainmentMode},
     rest2d::RegionSet2D,
     selection::ExtractedFeature25D,
-    stock::{ResolvedStockGeometry, StockAxis},
     strategies::{StrategyExecContext, compute_z_levels},
     surface3d::{
         PushCutterField, SurfaceCutterProfile, SurfaceMesh3D, is_2d_arc_clear_of_avoid,
@@ -55,13 +54,8 @@ pub fn generate_facing(
     let is_classic_rect_stock = params.boundary.boundary_mode == MachiningBoundaryMode::StockBox
         && params.boundary.tool_containment == ToolContainmentMode::ToolOutsideBoundary
         && boundary_offset.abs() <= 1e-6
-        && !matches!(
-            ctx.setup.stock,
-            ResolvedStockGeometry::Cylinder {
-                axis: StockAxis::Z,
-                ..
-            }
-        );
+        && ctx.setup.stock.is_axis_aligned()
+        && !ctx.setup.stock.is_z_aligned_cylinder();
 
     // Resolve polygon regions when using general MachiningBoundaryConfig (SelectedRegions,
     // ModelSilhouette, custom containment/offset, or cylindrical Z-axis stock).

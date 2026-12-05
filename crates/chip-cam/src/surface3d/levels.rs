@@ -8,7 +8,6 @@ use crate::{
     rest2d::RegionSet2D,
     selection::{ExtractedFeature25D, ExtractedSelectionSummary},
     setup::ResolvedSetup,
-    stock::ResolvedStockGeometry,
     surface3d::{
         SurfaceCutterProfile, SurfaceMesh3D, drop_cutter_z_with_scratch,
         slab_projection::project_surface_z_slab_xy,
@@ -301,23 +300,7 @@ fn resolve_3d_containment_region_impl(
             rect_region_2d(ex_min, ey_min, ex_max, ey_max)
         }
     } else if mode == MachiningBoundaryMode::StockBox {
-        match setup.stock {
-            ResolvedStockGeometry::Cylinder {
-                axis: crate::stock::StockAxis::Z,
-                center_wcs,
-                radius_mm,
-                ..
-            } => {
-                RegionSet2D::from_circle(DVec2::new(center_wcs.x, center_wcs.y), radius_mm + delta)
-            }
-            ResolvedStockGeometry::Box { aabb_wcs }
-            | ResolvedStockGeometry::Cylinder { aabb_wcs, .. } => rect_region_2d(
-                aabb_wcs.min.x - delta,
-                aabb_wcs.min.y - delta,
-                aabb_wcs.max.x + delta,
-                aabb_wcs.max.y + delta,
-            ),
-        }
+        setup.stock.footprint_2d_wcs_offset(delta)
     } else if delta > 1e-5 {
         nominal_region.dilate_outward(delta)
     } else if delta < -1e-5 {
@@ -393,26 +376,7 @@ pub fn rect_region_2d(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> RegionS
 
 /// Returns the exact 2D XY stock footprint [`RegionSet2D`] of `setup`.
 pub fn stock_xy_region(setup: &ResolvedSetup) -> RegionSet2D {
-    match setup.stock {
-        ResolvedStockGeometry::Box { aabb_wcs } => rect_region_2d(
-            aabb_wcs.min.x,
-            aabb_wcs.min.y,
-            aabb_wcs.max.x,
-            aabb_wcs.max.y,
-        ),
-        ResolvedStockGeometry::Cylinder {
-            axis: crate::stock::StockAxis::Z,
-            center_wcs,
-            radius_mm,
-            ..
-        } => RegionSet2D::from_circle(DVec2::new(center_wcs.x, center_wcs.y), radius_mm),
-        ResolvedStockGeometry::Cylinder { aabb_wcs, .. } => rect_region_2d(
-            aabb_wcs.min.x,
-            aabb_wcs.min.y,
-            aabb_wcs.max.x,
-            aabb_wcs.max.y,
-        ),
-    }
+    setup.stock.footprint_2d_wcs()
 }
 
 fn selected_features_xy_region(selection: &ExtractedSelectionSummary) -> RegionSet2D {

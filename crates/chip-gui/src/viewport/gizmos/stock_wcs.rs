@@ -1,4 +1,4 @@
-use chip_cam::{ResolvedStockGeometry, StockAxis, TabMarker3D};
+use chip_cam::{ResolvedStockGeometry, TabMarker3D};
 use chip_math::{Aabb3, DMat4, DVec2, DVec3, RigidFrame3};
 
 use super::{emit_circle_ring_edges, push_quad_tris};
@@ -125,22 +125,11 @@ pub(crate) fn emit_stock_visuals(
     let map_wcs = |p: DVec3| wcs_frame.local_to_world_point(stock_rot_wcs.transform_point3(p));
 
     match *stock {
-        ResolvedStockGeometry::Box { aabb_wcs } => {
+        ResolvedStockGeometry::Box { aabb_wcs, .. } => {
             if !aabb_wcs.is_valid() {
                 return;
             }
-            let min = aabb_wcs.min;
-            let max = aabb_wcs.max;
-            let corners_wcs = [
-                DVec3::new(min.x, min.y, min.z),
-                DVec3::new(max.x, min.y, min.z),
-                DVec3::new(max.x, max.y, min.z),
-                DVec3::new(min.x, max.y, min.z),
-                DVec3::new(min.x, min.y, max.z),
-                DVec3::new(max.x, min.y, max.z),
-                DVec3::new(max.x, max.y, max.z),
-                DVec3::new(min.x, max.y, max.z),
-            ];
+            let corners_wcs = stock.corners_wcs();
             let c: [DVec3; 8] = corners_wcs.map(map_wcs);
 
             let quads = [
@@ -179,7 +168,6 @@ pub(crate) fn emit_stock_visuals(
             }
         }
         ResolvedStockGeometry::Cylinder {
-            axis,
             center_wcs,
             radius_mm,
             min_axial_mm,
@@ -187,25 +175,23 @@ pub(crate) fn emit_stock_visuals(
             ..
         } => {
             const N: usize = 36;
-            let map_cyl = |theta: f64, ax: f64| -> DVec3 {
+            let Some((e1, e2, u_axis)) = stock.cylinder_orthonormal_basis() else {
+                return;
+            };
+            let half_len = 0.5 * (max_axial_mm - min_axial_mm).abs();
+            let map_cyl = |theta: f64, axial_offset: f64| -> DVec3 {
                 let (s, c) = theta.sin_cos();
-                let u = radius_mm * c;
-                let v = radius_mm * s;
-                let p_wcs = match axis {
-                    StockAxis::Z => DVec3::new(center_wcs.x + u, center_wcs.y + v, ax),
-                    StockAxis::X => DVec3::new(ax, center_wcs.y + u, center_wcs.z + v),
-                    StockAxis::Y => DVec3::new(center_wcs.x + u, ax, center_wcs.z + v),
-                };
+                let p_wcs = center_wcs + u_axis * axial_offset + (e1 * c + e2 * s) * radius_mm;
                 map_wcs(p_wcs)
             };
 
             for i in 0..N {
                 let a0 = (i as f64) * std::f64::consts::TAU / (N as f64);
                 let a1 = ((i + 1) as f64) * std::f64::consts::TAU / (N as f64);
-                let b0 = map_cyl(a0, min_axial_mm);
-                let b1 = map_cyl(a1, min_axial_mm);
-                let t0 = map_cyl(a0, max_axial_mm);
-                let t1 = map_cyl(a1, max_axial_mm);
+                let b0 = map_cyl(a0, -half_len);
+                let b1 = map_cyl(a1, -half_len);
+                let t0 = map_cyl(a0, half_len);
+                let t1 = map_cyl(a1, half_len);
 
                 push_quad_tris(overlay_tris, b0, b1, t1, t0, fill_col);
                 edges.push(EdgeInstanceGpu {

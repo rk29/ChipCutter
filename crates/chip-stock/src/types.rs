@@ -1,4 +1,4 @@
-use chip_math::{Aabb2, Aabb3, ArcPolyline2D, DVec2, DVec3};
+use chip_math::{Aabb2, Aabb3, ArcPolyline2D, DVec2, DVec3, RigidFrame3};
 use chip_tools::{AnalyticCutterEnvelope, CutterEnvelopeShape, Tool, ToolAssemblyEnvelope};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -148,9 +148,16 @@ impl Axis3 {
 /// Pure geometric raw stock shape specification in Setup WCS millimeters (zero `chip-cam` dependency).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum StockShapeSpec {
-    Box {
+    /// Axis-aligned box fast path (`stock_transform` has zero rotation).
+    Box { aabb_wcs: Aabb3 },
+    /// Arbitrarily oriented box (OBB) with exact rigid center/basis `frame_wcs` and positive
+    /// local half-extents alongside its tight Setup-WCS `aabb_wcs`.
+    OrientedBox {
         aabb_wcs: Aabb3,
+        local_half_extents_mm: DVec3,
+        frame_wcs: RigidFrame3,
     },
+    /// Cardinal axis-aligned cylinder fast path (`stock_transform` has zero rotation).
     Cylinder {
         axis: Axis3,
         center_wcs: DVec3,
@@ -159,15 +166,188 @@ pub enum StockShapeSpec {
         max_axial_mm: f64,
         aabb_wcs: Aabb3,
     },
+    /// Arbitrarily oriented cylinder centered at `center_wcs` with unit `axis_dir_wcs`,
+    /// `radius_mm`, and `half_length_mm` alongside its exact analytic tight Setup-WCS `aabb_wcs`.
+    OrientedCylinder {
+        center_wcs: DVec3,
+        axis_dir_wcs: DVec3,
+        radius_mm: f64,
+        half_length_mm: f64,
+        aabb_wcs: Aabb3,
+    },
 }
 
 impl StockShapeSpec {
     #[inline]
     pub const fn aabb_wcs(&self) -> Aabb3 {
         match *self {
-            Self::Box { aabb_wcs } | Self::Cylinder { aabb_wcs, .. } => aabb_wcs,
+            Self::Box { aabb_wcs }
+            | Self::OrientedBox { aabb_wcs, .. }
+            | Self::Cylinder { aabb_wcs, .. }
+            | Self::OrientedCylinder { aabb_wcs, .. } => aabb_wcs,
         }
     }
+
+    /// Returns `true` when this stock uses an axis-aligned cardinal fast path (`Box` or `Cylinder`).
+    #[inline]
+    pub const fn is_axis_aligned(&self) -> bool {
+        matches!(self, Self::Box { .. } | Self::Cylinder { .. })
+    }
+
+    /// Constructs an [`Self::OrientedBox`] from `frame_wcs` and `local_half_extents_mm`,
+    /// computing its exact tight Setup-WCS `aabb_wcs` from the 8 OBB corners.
+    pub fn oriented_box(frame_wcs: RigidFrame3, local_half_extents_mm: DVec3) -> Self {
+        let h = local_half_extents_mm.max(DVec3::ZERO);
+        let mut aabb_wcs = Aabb3::EMPTY;
+        for sx in [-1.0, 1.0] {
+            for sy in [-1.0, 1.0] {
+                for sz in [-1.0, 1.0] {
+                    aabb_wcs.extend_point(frame_wcs.local_to_world_point(DVec3::new(
+                        sx * h.x,
+                        sy * h.y,
+                        sz * h.z,
+                    )));
+                }
+            }
+        }
+        Self::OrientedBox {
+            aabb_wcs,
+            local_half_extents_mm: h,
+            frame_wcs,
+        }
+    }
+
+    /// Constructs an [`Self::OrientedCylinder`] centered at `center_wcs` with unit `axis_dir_wcs`,
+    /// `radius_mm`, and `half_length_mm`, computing its exact analytic tight Setup-WCS `aabb_wcs`.
+    pub fn oriented_cylinder(
+        center_wcs: DVec3,
+        axis_dir_wcs: DVec3,
+        radius_mm: f64,
+        half_length_mm: f64,
+    ) -> Self {
+        let u = if axis_dir_wcs.is_finite() && axis_dir_wcs.length_squared() > 1e-12 {
+            axis_dir_wcs.normalize()
+        } else {
+            DVec3::Z
+        };
+        let r = radius_mm.max(0.0);
+        let h = half_length_mm.max(0.0);
+        let ex = h * u.x.abs() + r * (1.0 - u.x * u.x).max(0.0).sqrt();
+        let ey = h * u.y.abs() + r * (1.0 - u.y * u.y).max(0.0).sqrt();
+        let ez = h * u.z.abs() + r * (1.0 - u.z * u.z).max(0.0).sqrt();
+        let ext = DVec3::new(ex, ey, ez);
+        Self::OrientedCylinder {
+            center_wcs,
+            axis_dir_wcs: u,
+            radius_mm: r,
+            half_length_mm: h,
+            aabb_wcs: Aabb3::new(center_wcs - ext, center_wcs + ext),
+        }
+    }
+}
+
+/// Exact pure-`f64` Kay-Kajiya slab intersection of ray `p(t) = ray_origin + t * ray_dir`
+/// (`ray_dir` unit) against an oriented box `(frame_wcs, local_half_extents_mm)`.
+///
+/// Returns `Some((t_min, t_max))` (not clamped to `t >= 0`) when the line intersects the OBB.
+#[inline]
+pub fn ray_intersect_obb(
+    ray_origin: DVec3,
+    ray_dir: DVec3,
+    frame_wcs: &RigidFrame3,
+    local_half_extents_mm: DVec3,
+) -> Option<(f64, f64)> {
+    let h = local_half_extents_mm;
+    if h.x <= 0.0 || h.y <= 0.0 || h.z <= 0.0 {
+        return None;
+    }
+    let o = frame_wcs.world_to_local_point(ray_origin);
+    let d = frame_wcs.world_to_local_dir(ray_dir);
+    let mut t_min = f64::NEG_INFINITY;
+    let mut t_max = f64::INFINITY;
+    for (o_i, d_i, h_i) in [(o.x, d.x, h.x), (o.y, d.y, h.y), (o.z, d.z, h.z)] {
+        if d_i.abs() < 1e-12 {
+            if o_i < -h_i || o_i > h_i {
+                return None;
+            }
+        } else {
+            let inv = 1.0 / d_i;
+            let mut t0 = (-h_i - o_i) * inv;
+            let mut t1 = (h_i - o_i) * inv;
+            if t0 > t1 {
+                std::mem::swap(&mut t0, &mut t1);
+            }
+            t_min = t_min.max(t0);
+            t_max = t_max.min(t1);
+            if t_min > t_max {
+                return None;
+            }
+        }
+    }
+    Some((t_min, t_max))
+}
+
+/// Exact pure-`f64` intersection of ray `p(t) = ray_origin + t * ray_dir` (`ray_dir` unit) against
+/// a finite oriented cylinder `(center_wcs, unit axis_dir_wcs, radius_mm, half_length_mm)`.
+///
+/// Intersects the infinite cylinder quadratic `|m_perp + t * d_perp|^2 <= R^2` with the axial
+/// slab `-half_length_mm <= (p(t) - center_wcs) · u <= half_length_mm`.
+#[inline]
+pub fn ray_intersect_oriented_cylinder(
+    ray_origin: DVec3,
+    ray_dir: DVec3,
+    center_wcs: DVec3,
+    axis_dir_wcs: DVec3,
+    radius_mm: f64,
+    half_length_mm: f64,
+) -> Option<(f64, f64)> {
+    if radius_mm <= 0.0 || half_length_mm <= 0.0 {
+        return None;
+    }
+    let u = axis_dir_wcs.normalize_or_zero();
+    if u.length_squared() < 0.5 {
+        return None;
+    }
+    let m = ray_origin - center_wcs;
+    let z0 = m.dot(u);
+    let dz = ray_dir.dot(u);
+    let (t_ax_min, t_ax_max) = if dz.abs() < 1e-12 {
+        if z0 < -half_length_mm || z0 > half_length_mm {
+            return None;
+        }
+        (f64::NEG_INFINITY, f64::INFINITY)
+    } else {
+        let inv = 1.0 / dz;
+        let mut t0 = (-half_length_mm - z0) * inv;
+        let mut t1 = (half_length_mm - z0) * inv;
+        if t0 > t1 {
+            std::mem::swap(&mut t0, &mut t1);
+        }
+        (t0, t1)
+    };
+
+    let m_perp = m - u * z0;
+    let d_perp = ray_dir - u * dz;
+    let a = d_perp.length_squared();
+    let b = m_perp.dot(d_perp);
+    let c = m_perp.length_squared() - radius_mm * radius_mm;
+    let (t_rad_min, t_rad_max) = if a < 1e-18 {
+        if c > 0.0 {
+            return None;
+        }
+        (f64::NEG_INFINITY, f64::INFINITY)
+    } else {
+        let disc = b * b - a * c;
+        if disc < 0.0 {
+            return None;
+        }
+        let sq = disc.sqrt();
+        ((-b - sq) / a, (-b + sq) / a)
+    };
+
+    let t_min = t_ax_min.max(t_rad_min);
+    let t_max = t_ax_max.min(t_rad_max);
+    (t_min <= t_max).then_some((t_min, t_max))
 }
 
 /// Pure geometric 4th-axis rotary coordinate frame & chuck keep-out specification for

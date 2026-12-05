@@ -591,6 +591,7 @@ fn fingerprint_project_inputs(project: &ProjectDocument, cad_revision: u64) -> (
         hash_serde(&setup.model_transform, &mut h);
         hash_serde(&setup.wcs, &mut h);
         hash_serde(&setup.stock, &mut h);
+        hash_serde(&setup.stock_transform, &mut h);
         hash_serde(&setup.heights, &mut h);
         hash_serde(&setup.fixtures, &mut h);
         hash_serde(&setup.rotary, &mut h);
@@ -699,6 +700,18 @@ impl HashMemo {
             }
             if let Ok(s) = toml::to_string(&setup.stock) {
                 buf.extend_from_slice(s.as_bytes());
+            }
+            if !setup.stock_transform.is_identity() {
+                buf.extend_from_slice(b"|stock_transform_v1:");
+                for v in setup
+                    .stock_transform
+                    .rotate_deg
+                    .iter()
+                    .chain(setup.stock_transform.translate_mm.iter())
+                {
+                    let canon = if v.abs() <= 1e-12 { 0.0_f64 } else { *v };
+                    buf.extend_from_slice(&canon.to_bits().to_le_bytes());
+                }
             }
             if let Ok(s) = toml::to_string(&setup.heights) {
                 buf.extend_from_slice(s.as_bytes());

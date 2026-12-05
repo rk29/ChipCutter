@@ -5,7 +5,7 @@ use rayon::prelude::*;
 
 use crate::types::{
     AnalyticHorizFace, Axis3, RotaryStockSpec, SimError, SimResolution, StockShapeSpec,
-    UNCUT_OP_IDX,
+    UNCUT_OP_IDX, ray_intersect_obb, ray_intersect_oriented_cylinder,
 };
 
 /// Minimum retained dexel interval thickness (`mm`) below which a sliver is discarded.
@@ -976,6 +976,43 @@ impl TriDexelStock {
                     grid.plane_mut(axis).fill_all_rays(span);
                 }
             }
+            StockShapeSpec::OrientedBox {
+                local_half_extents_mm,
+                frame_wcs,
+                ..
+            } => {
+                for plane_axis in Axis3::ALL {
+                    let ray_dir = plane_axis.unit_vec();
+                    let w_min_bound = plane_axis.get(aabb.min);
+                    let w_max_bound = plane_axis.get(aabb.max);
+                    let plane = grid.plane_mut(plane_axis);
+                    let nu = plane.nu;
+                    let nv = plane.nv;
+                    for iv in 0..nv {
+                        let v = plane.center_v(iv);
+                        for iu in 0..nu {
+                            let u = plane.center_u(iu);
+                            let ray_origin = plane_axis.from_uvw(u, v, 0.0);
+                            if let Some((t0, t1)) = ray_intersect_obb(
+                                ray_origin,
+                                ray_dir,
+                                &frame_wcs,
+                                local_half_extents_mm,
+                            ) {
+                                let lo = t0.max(w_min_bound);
+                                let hi = t1.min(w_max_bound);
+                                if hi - lo > MIN_DEXEL_SPAN_MM {
+                                    plane.set_ray_spans(
+                                        iu,
+                                        iv,
+                                        &[DexelSpan::new(lo, hi, UNCUT_OP_IDX, UNCUT_OP_IDX)],
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             StockShapeSpec::Cylinder {
                 axis: cyl_axis,
                 center_wcs,
@@ -1025,6 +1062,47 @@ impl TriDexelStock {
                                     iv,
                                     &[DexelSpan::new(a, b, UNCUT_OP_IDX, UNCUT_OP_IDX)],
                                 );
+                            }
+                        }
+                    }
+                }
+            }
+            StockShapeSpec::OrientedCylinder {
+                center_wcs,
+                axis_dir_wcs,
+                radius_mm,
+                half_length_mm,
+                ..
+            } => {
+                for plane_axis in Axis3::ALL {
+                    let ray_dir = plane_axis.unit_vec();
+                    let w_min_bound = plane_axis.get(aabb.min);
+                    let w_max_bound = plane_axis.get(aabb.max);
+                    let plane = grid.plane_mut(plane_axis);
+                    let nu = plane.nu;
+                    let nv = plane.nv;
+                    for iv in 0..nv {
+                        let v = plane.center_v(iv);
+                        for iu in 0..nu {
+                            let u = plane.center_u(iu);
+                            let ray_origin = plane_axis.from_uvw(u, v, 0.0);
+                            if let Some((t0, t1)) = ray_intersect_oriented_cylinder(
+                                ray_origin,
+                                ray_dir,
+                                center_wcs,
+                                axis_dir_wcs,
+                                radius_mm,
+                                half_length_mm,
+                            ) {
+                                let lo = t0.max(w_min_bound);
+                                let hi = t1.min(w_max_bound);
+                                if hi - lo > MIN_DEXEL_SPAN_MM {
+                                    plane.set_ray_spans(
+                                        iu,
+                                        iv,
+                                        &[DexelSpan::new(lo, hi, UNCUT_OP_IDX, UNCUT_OP_IDX)],
+                                    );
+                                }
                             }
                         }
                     }

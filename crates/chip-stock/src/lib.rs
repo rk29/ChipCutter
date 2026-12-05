@@ -49,6 +49,7 @@ pub use types::{
     SimColoredVertex, SimComputeBackendChoice, SimEngineKind, SimError, SimMeshOptions,
     SimResolution, SimStockMesh, SpanRuleViolations, StockPlaybackCursor, StockShapeSpec,
     StockVerifyTolerances, SweepChord, SweepMotion, SweepToolSpec, TargetTriangle, UNCUT_OP_IDX,
+    ray_intersect_obb, ray_intersect_oriented_cylinder,
 };
 pub use visual::{
     MACHINED_METAL_COLOR, OPERATION_STOCK_PALETTE, RAW_STOCK_SIDE_COLOR, RAW_STOCK_TOP_COLOR,

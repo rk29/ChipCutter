@@ -48,6 +48,26 @@ impl ChipCutterApp {
         })
     }
 
+    /// Updates `stock_transform` on `self.project.setups[setup_idx]` with atomic Undo, invalidates
+    /// dependent operation/carryover/preview caches, and syncs viewport stock visuals.
+    pub fn set_setup_stock_transform_headless(
+        &mut self,
+        setup_idx: usize,
+        stock_transform: chip_cam::StockTransform,
+    ) -> Result<(), String> {
+        stock_transform.validate().map_err(|e| e.to_string())?;
+        if setup_idx >= self.project.setups.len() {
+            return Err(format!("invalid setup index {setup_idx}"));
+        }
+        self.history
+            .record_before_edit("Set Setup Stock Transform", None, &self.project);
+        self.project
+            .apply_setup_stock_transform(setup_idx, stock_transform);
+        self.invalidate_headless_preview_caches();
+        self.sync_viewport_scene_state();
+        Ok(())
+    }
+
     /// Updates `wcs` on `self.project.setups[setup_idx]` with atomic Undo and invalidates
     /// dependent operation/preview caches.
     #[cfg(test)]

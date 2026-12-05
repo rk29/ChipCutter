@@ -2332,3 +2332,49 @@ fn m109_fixture_plate_pin_clamp_changes_invalidate_gpu_signature_and_emit_gizmos
         "toggling probed_pin_datum must invalidate compute_scene_edges_signature"
     );
 }
+
+#[test]
+fn m130_scene_signature_changes_on_pure_rotation_of_symmetric_cube_stock() {
+    use chip_cam::{ResolvedStockGeometry, StockTransform};
+    use chip_math::Aabb3;
+
+    let cube = ResolvedStockGeometry::axis_aligned_box(Aabb3::new(
+        DVec3::new(-25.0, -25.0, -25.0),
+        DVec3::new(25.0, 25.0, 25.0),
+    ));
+    // 90-deg Z rotation of a symmetric cube leaves `aabb_wcs` identical, so only the orientation
+    // frame hash distinguishes them; 30-deg Z rotation also changes the frame.
+    let cube_rot90 =
+        cube.apply_stock_transform(StockTransform::with_euler_deg([0.0, 0.0, 90.0], [0.0; 3]));
+    let cube_rot30 =
+        cube.apply_stock_transform(StockTransform::with_euler_deg([0.0, 0.0, 30.0], [0.0; 3]));
+
+    let cam = CadCamera::default();
+    let hl_base = HighlightState {
+        stock: Some(cube),
+        show_stock: true,
+        ..HighlightState::default()
+    };
+    let hl_rot90 = HighlightState {
+        stock: Some(cube_rot90),
+        show_stock: true,
+        ..HighlightState::default()
+    };
+    let hl_rot30 = HighlightState {
+        stock: Some(cube_rot30),
+        show_stock: true,
+        ..HighlightState::default()
+    };
+
+    let sig_base = compute_scene_edges_signature(Some(1), &hl_base, &cam, 0);
+    let sig_rot90 = compute_scene_edges_signature(Some(1), &hl_rot90, &cam, 0);
+    let sig_rot30 = compute_scene_edges_signature(Some(1), &hl_rot30, &cam, 0);
+    assert_ne!(
+        sig_base, sig_rot90,
+        "pure 90-deg rotation of symmetric cube stock must invalidate viewport scene signature"
+    );
+    assert_ne!(
+        sig_base, sig_rot30,
+        "pure 30-deg rotation of symmetric cube stock must invalidate viewport scene signature"
+    );
+}
