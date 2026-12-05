@@ -1296,6 +1296,17 @@ pub fn run_setup_set_stock(
                     FixedBoxXyAlign::CenterXy => {
                         (ParamLength::from_mm(0.0), ParamLength::from_mm(0.0))
                     }
+                    FixedBoxXyAlign::PerAxis { x, y } => {
+                        let dx = match x {
+                            chip_cam::FixedBoxAxisAlign::OffsetFromMin { offset } => offset.clone(),
+                            _ => ParamLength::from_mm(0.0),
+                        };
+                        let dy = match y {
+                            chip_cam::FixedBoxAxisAlign::OffsetFromMin { offset } => offset.clone(),
+                            _ => ParamLength::from_mm(0.0),
+                        };
+                        (dx, dy)
+                    }
                 };
                 *xy_align = FixedBoxXyAlign::OffsetFromFrontLeft {
                     dx: match &args.xy_dx {

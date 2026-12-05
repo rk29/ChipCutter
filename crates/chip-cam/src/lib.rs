@@ -79,7 +79,8 @@ pub use rotary::{
     OperationRotaryMode, ResolvedRotaryConfig, ResolvedRotaryWindow, RotaryAxisKind, RotaryConfig,
     RotaryDirection, RotaryDriveMode, RotaryUnwindMode, build_indexed_virtual_setup,
     compute_index_angle_for_normal, cylindrical_to_wcs, resolve_rotary_window,
-    rotary_chuck_guard_u, validate_toolpath_rotary_chuck_clearance, wcs_to_cylindrical,
+    rotary_chuck_guard_u, rotary_tailstock_guard_u, validate_toolpath_rotary_chuck_clearance,
+    wcs_to_cylindrical,
 };
 pub use selection::{
     ChainDirectionArrow3D, ExtractedFeature25D, ExtractedSelectionSummary, GeometrySelectionItem,
@@ -91,7 +92,8 @@ pub use setup::{
     resolve_sketch_world_frame, resolve_sketch_world_frame_with_doc, sketch_face_to_cad_binding,
 };
 pub use stock::{
-    FixedBoxXyAlign, FixedBoxZAlign, ResolvedStockGeometry, StockAxis, StockConfig, StockTransform,
+    FixedBoxAxisAlign, FixedBoxXyAlign, FixedBoxZAlign, ResolvedStockGeometry, StockAxis,
+    StockConfig, StockModeKind, StockTransform,
 };
 pub use strategies::{
     OperationGenRequest, generate_operation_toolpath, generate_operation_toolpath_with_fixtures,
@@ -124,8 +126,9 @@ pub use workholding::{
     FixtureBody, FixtureGridHoleKind, FixtureGridPattern, FixtureKind, FixturePlateClamp,
     FixturePlateGridOverlay, FixturePlatePin, FixturePlatePreset, FixturePlateSlotIssue,
     FixturePlateSlotIssueKind, FixtureZRef, GridCoord, ResolvedFixtureSolid, RotaryChuckKind,
-    RotaryFixturePreset, RotaryJawOrientation, RotaryModuleSpec, RotaryPresetDims, ViseClampAxis,
-    ViseFixedSide, grid_coord_to_xy_mm, hole_kind_at, nearest_grid_coord_of_kind,
+    RotaryFixturePreset, RotaryJawOrientation, RotaryModulePlacement, RotaryModuleSpec,
+    RotaryPresetDims, ViseClampAxis, ViseFixedSide, grid_coord_to_xy_mm, hole_kind_at,
+    nearest_grid_coord_of_kind, resolve_fixture_body_for_stock,
     resolve_fixture_body_with_plate_shift, resolve_setup_fixtures,
     resolve_setup_fixtures_parametric, validate_fixture_plate_slots,
 };

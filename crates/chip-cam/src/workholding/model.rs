@@ -3,7 +3,7 @@ use chip_geom2d::RegionSet2D;
 use chip_math::{Aabb3, DVec2, DVec3, EvalContext, ParamLength};
 use serde::{Deserialize, Serialize};
 
-use crate::rotary::RotaryAxisKind;
+use crate::{rotary::RotaryAxisKind, stock::ResolvedStockGeometry};
 
 fn default_true() -> bool {
     true
@@ -626,6 +626,165 @@ pub struct FixturePlateGridOverlay {
     pub holes: Vec<FixturePlateGridHole>,
 }
 
+fn default_rotary_stock_grip_depth() -> ParamLength {
+    ParamLength::from_mm(10.0)
+}
+
+/// Resolved axial & radial placement summary of a [`RotaryModuleSpec`] relative to a setup's
+/// [`ResolvedStockGeometry`]. Shared single source of truth across 3D mesh generation,
+/// rotary axial toolpath guards, and UI readouts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RotaryModulePlacement {
+    /// Axial WCS coordinate of the chuck body front face (`mm` along `axis`).
+    pub chuck_face_u_mm: f64,
+    /// Axial WCS coordinate of the chuck jaw inner tips nearest the machining zone (`mm`).
+    pub jaw_tip_u_mm: f64,
+    /// Axial WCS coordinate of the tailstock live-center tip (`Some` when `include_tailstock`).
+    pub tailstock_tip_u_mm: Option<f64>,
+    /// Whether every chuck jaw's required radial opening fits within the chuck's jaw capacity.
+    pub stock_radial_clearance_ok: bool,
+    /// Maximum radial extent (`mm` from rotary centerline) required to grip the stock across all jaws.
+    pub required_grip_radius_mm: f64,
+    /// Maximum rated external jaw grip radius (`mm`) for this chuck diameter & jaw orientation.
+    pub max_jaw_grip_radius_mm: f64,
+}
+
+/// Right-handed orthonormal frame `(origin, e_u, e_v, e_w)` aligned to `axis` with `+e_w` pointing
+/// toward `+Z` for horizontal rotary axes (`XAxis` / `YAxis`).
+pub(crate) fn rotary_module_frame(
+    axis: RotaryAxisKind,
+    center_offset_wcs: [f64; 2],
+) -> (DVec3, DVec3, DVec3, DVec3) {
+    match axis {
+        RotaryAxisKind::XAxis => (
+            DVec3::new(0.0, center_offset_wcs[0], center_offset_wcs[1]),
+            DVec3::X,
+            DVec3::Y,
+            DVec3::Z,
+        ),
+        RotaryAxisKind::YAxis => (
+            DVec3::new(center_offset_wcs[0], 0.0, center_offset_wcs[1]),
+            DVec3::Y,
+            DVec3::NEG_X,
+            DVec3::Z,
+        ),
+        RotaryAxisKind::ZAxis => (
+            DVec3::new(center_offset_wcs[0], center_offset_wcs[1], 0.0),
+            DVec3::Z,
+            DVec3::X,
+            DVec3::Y,
+        ),
+    }
+}
+
+fn ray_2d_exit_box_distance(
+    dx: f64,
+    dy: f64,
+    x_min: f64,
+    x_max: f64,
+    y_min: f64,
+    y_max: f64,
+) -> Option<f64> {
+    let mut t_min = f64::NEG_INFINITY;
+    let mut t_max = f64::INFINITY;
+    for (d, lo, hi) in [(dx, x_min, x_max), (dy, y_min, y_max)] {
+        if d.abs() < 1e-12 {
+            if 0.0 < lo - 1e-9 || 0.0 > hi + 1e-9 {
+                return None;
+            }
+        } else {
+            let inv = 1.0 / d;
+            let mut t0 = lo * inv;
+            let mut t1 = hi * inv;
+            if t0 > t1 {
+                std::mem::swap(&mut t0, &mut t1);
+            }
+            t_min = t_min.max(t0);
+            t_max = t_max.min(t1);
+            if t_min > t_max + 1e-9 {
+                return None;
+            }
+        }
+    }
+    if t_max > 0.0 { Some(t_max) } else { None }
+}
+
+/// Computes the stock's radial extent (`mm` from rotary centerline `origin`) along ray
+/// `e_r = e_v * cos(th) + e_w * sin(th)` in the transverse `(v, w)` plane, clamped `>= 2.0 mm`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn jaw_stock_radial_extent_mm(
+    stock: &ResolvedStockGeometry,
+    axis: RotaryAxisKind,
+    origin: DVec3,
+    e_u: DVec3,
+    e_v: DVec3,
+    e_w: DVec3,
+    th: f64,
+) -> f64 {
+    const MIN_R: f64 = 2.0;
+    let (s, c) = th.sin_cos();
+    match *stock {
+        ResolvedStockGeometry::Cylinder {
+            axis: stock_axis,
+            center_wcs,
+            radius_mm,
+            ..
+        } if stock_axis == axis.to_stock_axis() && stock.is_axis_aligned() => {
+            let rel = center_wcs - origin;
+            let dv = rel.dot(e_v);
+            let dw = rel.dot(e_w);
+            let proj = dv * c + dw * s;
+            let disc = proj * proj - (dv * dv + dw * dw - radius_mm * radius_mm);
+            if disc >= 0.0 {
+                (proj + disc.sqrt()).max(MIN_R)
+            } else {
+                radius_mm.max(MIN_R)
+            }
+        }
+        ResolvedStockGeometry::Box { aabb_wcs, .. }
+        | ResolvedStockGeometry::Cylinder { aabb_wcs, .. }
+            if stock.is_axis_aligned() =>
+        {
+            if !aabb_wcs.is_valid() {
+                return MIN_R;
+            }
+            let mut v_min = f64::INFINITY;
+            let mut v_max = f64::NEG_INFINITY;
+            let mut w_min = f64::INFINITY;
+            let mut w_max = f64::NEG_INFINITY;
+            for x in [aabb_wcs.min.x, aabb_wcs.max.x] {
+                for y in [aabb_wcs.min.y, aabb_wcs.max.y] {
+                    for z in [aabb_wcs.min.z, aabb_wcs.max.z] {
+                        let rel = DVec3::new(x, y, z) - origin;
+                        let v = rel.dot(e_v);
+                        let w = rel.dot(e_w);
+                        v_min = v_min.min(v);
+                        v_max = v_max.max(v);
+                        w_min = w_min.min(w);
+                        w_max = w_max.max(w);
+                    }
+                }
+            }
+            ray_2d_exit_box_distance(c, s, v_min, v_max, w_min, w_max)
+                .unwrap_or(MIN_R)
+                .max(MIN_R)
+        }
+        _ => {
+            let e_r = e_v * c + e_w * s;
+            let aabb = stock.aabb_wcs();
+            let u_mid = if aabb.is_valid() {
+                aabb.center().dot(e_u)
+            } else {
+                0.0
+            };
+            let ray_o = origin + e_u * u_mid;
+            stock
+                .ray_intersect_wcs(ray_o, e_r)
+                .map_or(MIN_R, |(_, t_max)| t_max.max(MIN_R))
+        }
+    }
+}
+
 /// Parametric geometry specification for a [`FixtureKind::RotaryModule`] workholding assembly.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RotaryModuleSpec {
@@ -639,7 +798,16 @@ pub struct RotaryModuleSpec {
     /// Perpendicular WCS centerline offset matching `RotaryConfig::center_offset_wcs`.
     #[serde(default = "default_zero_xy", skip_serializing_if = "is_zero_xy")]
     pub center_offset_wcs: [ParamLength; 2],
-    /// Optional explicit axial coordinate of the chuck face along `axis`; `None` auto-aligns to stock end.
+    /// Axial engagement depth (`mm`) of the stock blank clamped inside the chuck jaws (default `10.0 mm`).
+    #[serde(default = "default_rotary_stock_grip_depth")]
+    pub stock_grip_depth: ParamLength,
+    /// Stock-relative axial shift of the chuck & jaws along `axis` (`+` toward `+U`, `-` toward `-U`).
+    #[serde(
+        default = "default_zero_length",
+        skip_serializing_if = "is_zero_param_length"
+    )]
+    pub chuck_axial_offset: ParamLength,
+    /// Legacy optional explicit axial coordinate of the chuck face along `axis`; `None` clamps stock via `stock_grip_depth` + `chuck_axial_offset`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chuck_face_u: Option<ParamLength>,
     pub headstock_length: ParamLength,
@@ -655,7 +823,13 @@ pub struct RotaryModuleSpec {
     pub jaw_radial_step: ParamLength,
     #[serde(default = "default_true")]
     pub include_tailstock: bool,
-    /// Optional explicit axial coordinate of the tailstock live-center tip; `None` auto-aligns to opposite stock end.
+    /// Stock-relative axial shift of the tailstock live-center tip along `axis` (`+` toward `+U`, `-` toward `-U`).
+    #[serde(
+        default = "default_zero_length",
+        skip_serializing_if = "is_zero_param_length"
+    )]
+    pub tailstock_axial_offset: ParamLength,
+    /// Legacy optional explicit axial coordinate of the tailstock live-center tip; `None` auto-aligns to opposite stock end + `tailstock_axial_offset`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tailstock_u_offset: Option<ParamLength>,
     pub tailstock_length: ParamLength,
@@ -676,6 +850,8 @@ impl RotaryModuleSpec {
             axis: RotaryAxisKind::XAxis,
             chuck_end_positive: false,
             center_offset_wcs: default_zero_xy(),
+            stock_grip_depth: default_rotary_stock_grip_depth(),
+            chuck_axial_offset: default_zero_length(),
             chuck_face_u: None,
             headstock_length: ParamLength::from_mm(d.headstock_length_mm),
             headstock_width: ParamLength::from_mm(d.headstock_width_mm),
@@ -687,6 +863,7 @@ impl RotaryModuleSpec {
             jaw_protrusion: ParamLength::from_mm(d.jaw_protrusion_mm),
             jaw_radial_step: ParamLength::from_mm(d.jaw_radial_step_mm),
             include_tailstock: d.include_tailstock,
+            tailstock_axial_offset: default_zero_length(),
             tailstock_u_offset: None,
             tailstock_length: ParamLength::from_mm(d.tailstock_length_mm),
             tailstock_width: ParamLength::from_mm(d.tailstock_width_mm),
@@ -695,6 +872,93 @@ impl RotaryModuleSpec {
             include_base_plate: d.include_base_plate,
             base_plate_thickness: ParamLength::from_mm(d.base_plate_thickness_mm),
             base_plate_width: ParamLength::from_mm(d.base_plate_width_mm),
+        }
+    }
+
+    /// Resolves exact axial chuck face, jaw tip, tailstock tip, and radial jaw grip capacity
+    /// relative to `stock` as the single source of truth shared by 3D mesh generation,
+    /// rotary axial toolpath guards, and UI readouts.
+    pub fn resolve_placement(&self, stock: &ResolvedStockGeometry) -> RotaryModulePlacement {
+        let center_offset = [
+            self.center_offset_wcs[0].value_mm,
+            self.center_offset_wcs[1].value_mm,
+        ];
+        let (origin, e_u, e_v, e_w) = rotary_module_frame(self.axis, center_offset);
+        let stock_aabb = stock.aabb_wcs();
+        let (stock_u_min, stock_u_max) = if stock_aabb.is_valid() {
+            match self.axis {
+                RotaryAxisKind::XAxis => (stock_aabb.min.x, stock_aabb.max.x),
+                RotaryAxisKind::YAxis => (stock_aabb.min.y, stock_aabb.max.y),
+                RotaryAxisKind::ZAxis => (stock_aabb.min.z, stock_aabb.max.z),
+            }
+        } else {
+            (-50.0, 50.0)
+        };
+
+        let jaw_len = self.jaw_protrusion.value_mm.max(0.0);
+        let grip = self.stock_grip_depth.value_mm.max(0.0);
+        let chuck_off = self.chuck_axial_offset.value_mm;
+        let tail_off = self.tailstock_axial_offset.value_mm;
+
+        let (chuck_face_u_mm, jaw_tip_u_mm) = match &self.chuck_face_u {
+            Some(explicit) => {
+                let face = explicit.value_mm;
+                let tip = if self.chuck_end_positive {
+                    face - jaw_len
+                } else {
+                    face + jaw_len
+                };
+                (face, tip)
+            }
+            None => {
+                if self.chuck_end_positive {
+                    let tip = stock_u_max - grip + chuck_off;
+                    (tip + jaw_len, tip)
+                } else {
+                    let tip = stock_u_min + grip + chuck_off;
+                    (tip - jaw_len, tip)
+                }
+            }
+        };
+
+        let tailstock_tip_u_mm = if self.include_tailstock {
+            Some(match &self.tailstock_u_offset {
+                Some(explicit) => explicit.value_mm,
+                None => {
+                    let base = if self.chuck_end_positive {
+                        stock_u_min
+                    } else {
+                        stock_u_max
+                    };
+                    base + tail_off
+                }
+            })
+        } else {
+            None
+        };
+
+        let jaw_count = self.chuck_kind.jaw_count();
+        let mut required_grip_radius_mm = 0.0_f64;
+        for k in 0..jaw_count {
+            let th = std::f64::consts::TAU * (k as f64) / (jaw_count as f64);
+            let r_k = jaw_stock_radial_extent_mm(stock, self.axis, origin, e_u, e_v, e_w, th);
+            required_grip_radius_mm = required_grip_radius_mm.max(r_k);
+        }
+
+        let chuck_r = (0.5 * self.chuck_diameter.value_mm).max(0.0);
+        let max_jaw_grip_radius_mm = match self.jaw_orientation {
+            RotaryJawOrientation::Forward => chuck_r * 0.90,
+            RotaryJawOrientation::Reverse => chuck_r * 1.20,
+        };
+        let stock_radial_clearance_ok = required_grip_radius_mm <= max_jaw_grip_radius_mm + 1e-4;
+
+        RotaryModulePlacement {
+            chuck_face_u_mm,
+            jaw_tip_u_mm,
+            tailstock_tip_u_mm,
+            stock_radial_clearance_ok,
+            required_grip_radius_mm,
+            max_jaw_grip_radius_mm,
         }
     }
 
@@ -724,6 +988,8 @@ impl RotaryModuleSpec {
         for v in &mut self.center_offset_wcs {
             let _ = v.reevaluate(ctx);
         }
+        let _ = self.stock_grip_depth.reevaluate(ctx);
+        let _ = self.chuck_axial_offset.reevaluate(ctx);
         if let Some(v) = &mut self.chuck_face_u {
             let _ = v.reevaluate(ctx);
         }
@@ -734,6 +1000,7 @@ impl RotaryModuleSpec {
         let _ = self.chuck_length.reevaluate(ctx);
         let _ = self.jaw_protrusion.reevaluate(ctx);
         let _ = self.jaw_radial_step.reevaluate(ctx);
+        let _ = self.tailstock_axial_offset.reevaluate(ctx);
         if let Some(v) = &mut self.tailstock_u_offset {
             let _ = v.reevaluate(ctx);
         }

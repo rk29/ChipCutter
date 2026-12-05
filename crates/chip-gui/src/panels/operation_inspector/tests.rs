@@ -65,6 +65,7 @@ fn make_resolved_rotary_setup() -> ResolvedSetup {
         chuck_u_max: -40.0,
         chuck_radius_mm: 32.5,
         chuck_end_positive: false,
+        tailstock_tip_u_mm: None,
         axis_letter: 'A',
         unwind_mode: RotaryUnwindMode::ContinuousMultiTurn,
     });

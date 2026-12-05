@@ -692,12 +692,14 @@ pub fn add_fixture_preset_in_setup(
                 format!("{} {n}", rotary_preset.short_name())
             };
             let mut body = FixtureBody::default_rotary_module(id, name, rotary_preset);
-            if setup.rotary.is_enabled()
-                && let FixtureKind::RotaryModule(rot) = &mut body.kind
-            {
-                rot.axis = setup.rotary.axis;
-                rot.chuck_end_positive = setup.rotary.chuck_end_positive;
-                rot.center_offset_wcs = setup.rotary.center_offset_wcs.clone();
+            if let FixtureKind::RotaryModule(rot) = &mut body.kind {
+                if setup.rotary.is_enabled() {
+                    rot.axis = setup.rotary.axis;
+                    rot.chuck_end_positive = setup.rotary.chuck_end_positive;
+                    rot.center_offset_wcs = setup.rotary.center_offset_wcs.clone();
+                }
+                setup.rotary.chuck_diameter = rot.chuck_diameter.clone();
+                setup.rotary.chuck_length = rot.chuck_length.clone();
             }
             body
         }
@@ -1624,4 +1626,98 @@ pub fn apply_fixture_plate_workflow_plan(
         setup1_extra_op_ids,
         warnings: plan.warnings,
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use chip_cam::{RotaryAxisKind, RotaryDriveMode};
+
+    #[test]
+    fn add_rotary_module_fixture_syncs_chuck_diameter_and_length_onto_setup_rotary() {
+        let mut proj = ProjectDocument::new("Rotary Sync Test");
+        proj.setups[0].rotary.mode = RotaryDriveMode::Simultaneous4Axis;
+        proj.setups[0].rotary.axis = RotaryAxisKind::YAxis;
+        proj.setups[0].rotary.chuck_end_positive = true;
+        proj.setups[0].rotary.chuck_diameter = ParamLength::from_mm(65.0);
+        proj.setups[0].rotary.chuck_length = ParamLength::from_mm(30.0);
+
+        let idx = add_rotary_module_fixture_in_setup(
+            &mut proj,
+            0,
+            RotaryFixturePreset::CarveraAir4thAxis,
+        )
+        .unwrap();
+
+        // Setup.rotary inherits exact 50 mm x 20 mm chuck dimensions from Carvera Air preset
+        assert!((proj.setups[0].rotary.chuck_diameter.value_mm - 50.0).abs() < 1e-6);
+        assert!((proj.setups[0].rotary.chuck_length.value_mm - 20.0).abs() < 1e-6);
+        // Added fixture inherits axis & chuck end from Setup.rotary
+        match &proj.setups[0].fixtures[idx].kind {
+            FixtureKind::RotaryModule(spec) => {
+                assert_eq!(spec.axis, RotaryAxisKind::YAxis);
+                assert!(spec.chuck_end_positive);
+                assert!((spec.chuck_diameter.value_mm - 50.0).abs() < 1e-6);
+                assert!((spec.chuck_length.value_mm - 20.0).abs() < 1e-6);
+                assert!((spec.stock_grip_depth.value_mm - 10.0).abs() < 1e-6);
+            }
+            other => panic!("expected RotaryModule, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn phase34_fixed_box_per_axis_and_rotary_grip_depth_toml_roundtrip_and_compat() {
+        use chip_cam::{FixedBoxAxisAlign, FixedBoxXyAlign, FixedBoxZAlign, StockConfig};
+
+        let mut proj = ProjectDocument::new("Phase 34 TOML Compat");
+        proj.setups[0].stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(80.0),
+            depth_y: ParamLength::from_mm(40.0),
+            height_z: ParamLength::from_mm(40.0),
+            xy_align: FixedBoxXyAlign::PerAxis {
+                x: FixedBoxAxisAlign::OffsetFromMin {
+                    offset: ParamLength::from_mm(20.0),
+                },
+                y: FixedBoxAxisAlign::Center,
+            },
+            z_align: FixedBoxZAlign::CenterZ,
+        };
+        let f_idx = add_rotary_module_fixture_in_setup(
+            &mut proj,
+            0,
+            RotaryFixturePreset::CarveraAir4thAxis,
+        )
+        .unwrap();
+        if let FixtureKind::RotaryModule(spec) = &mut proj.setups[0].fixtures[f_idx].kind {
+            spec.stock_grip_depth = ParamLength::from_mm(11.5);
+            spec.chuck_axial_offset = ParamLength::from_mm(-2.0);
+            spec.tailstock_axial_offset = ParamLength::from_mm(1.5);
+        }
+
+        let toml_text = proj.to_toml_string().unwrap();
+        let reloaded = ProjectDocument::from_toml_str(&toml_text).unwrap();
+        assert_eq!(reloaded.setups[0].stock, proj.setups[0].stock);
+        assert_eq!(reloaded.setups[0].fixtures, proj.setups[0].fixtures);
+
+        // Verify real CrankShaft3-with-fixtures.chip.toml (legacy schema without stock_grip_depth)
+        // deserializes cleanly with default stock_grip_depth = 10.0 mm if present on disk!
+        let crank_path = std::path::Path::new(
+            "/workspace/models/CrankShaft/CrankShaft3-with-fixtures.chip.toml",
+        );
+        if crank_path.exists() {
+            let legacy = ProjectDocument::load_from_path(crank_path).unwrap();
+            let rot_fix = legacy.setups[0]
+                .fixtures
+                .iter()
+                .find_map(|f| match &f.kind {
+                    FixtureKind::RotaryModule(spec) => Some(spec),
+                    _ => None,
+                })
+                .expect("CrankShaft3 fixture should deserialize as RotaryModule");
+            assert!((rot_fix.stock_grip_depth.value_mm - 10.0).abs() < 1e-6);
+            assert!((rot_fix.chuck_axial_offset.value_mm).abs() < 1e-6);
+            assert!((rot_fix.tailstock_axial_offset.value_mm).abs() < 1e-6);
+        }
+    }
 }

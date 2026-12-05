@@ -414,6 +414,70 @@ impl Setup {
         }
     }
 
+    /// Syncs `self.rotary` parameters (`axis`, `chuck_end_positive`, `center_offset_wcs`,
+    /// `chuck_diameter`, `chuck_length`) from `self.fixtures[fixture_idx]` when it is a
+    /// [`FixtureKind::RotaryModule`]. Returns `true` if any field changed.
+    pub fn sync_rotary_from_fixture(&mut self, fixture_idx: usize) -> bool {
+        let Some(FixtureKind::RotaryModule(spec)) = self.fixtures.get(fixture_idx).map(|f| &f.kind)
+        else {
+            return false;
+        };
+        let mut changed = false;
+        if self.rotary.axis != spec.axis {
+            self.rotary.axis = spec.axis;
+            changed = true;
+        }
+        if self.rotary.chuck_end_positive != spec.chuck_end_positive {
+            self.rotary.chuck_end_positive = spec.chuck_end_positive;
+            changed = true;
+        }
+        if self.rotary.center_offset_wcs != spec.center_offset_wcs {
+            self.rotary.center_offset_wcs = spec.center_offset_wcs.clone();
+            changed = true;
+        }
+        if self.rotary.chuck_diameter != spec.chuck_diameter {
+            self.rotary.chuck_diameter = spec.chuck_diameter.clone();
+            changed = true;
+        }
+        if self.rotary.chuck_length != spec.chuck_length {
+            self.rotary.chuck_length = spec.chuck_length.clone();
+            changed = true;
+        }
+        changed
+    }
+
+    /// Syncs every [`FixtureKind::RotaryModule`] fixture in `self.fixtures` from `self.rotary`
+    /// (`axis`, `chuck_end_positive`, `center_offset_wcs`, `chuck_diameter`, `chuck_length`).
+    /// Returns `true` if any fixture field changed.
+    pub fn sync_rotary_fixtures_from_rotary(&mut self) -> bool {
+        let mut changed = false;
+        for fix in &mut self.fixtures {
+            if let FixtureKind::RotaryModule(spec) = &mut fix.kind {
+                if spec.axis != self.rotary.axis {
+                    spec.axis = self.rotary.axis;
+                    changed = true;
+                }
+                if spec.chuck_end_positive != self.rotary.chuck_end_positive {
+                    spec.chuck_end_positive = self.rotary.chuck_end_positive;
+                    changed = true;
+                }
+                if spec.center_offset_wcs != self.rotary.center_offset_wcs {
+                    spec.center_offset_wcs = self.rotary.center_offset_wcs.clone();
+                    changed = true;
+                }
+                if spec.chuck_diameter != self.rotary.chuck_diameter {
+                    spec.chuck_diameter = self.rotary.chuck_diameter.clone();
+                    changed = true;
+                }
+                if spec.chuck_length != self.rotary.chuck_length {
+                    spec.chuck_length = self.rotary.chuck_length.clone();
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
     /// Returns `true` when this Setup requires true 3D volumetric (`Tri-Dexel`) stock simulation
     /// because it tilts stock out of the Setup XY plane (`stock_transform.has_xy_tilt()`), carries
     /// over multi-setup stock, executes an undercut strategy (`SlotUndercut`, `Dovetail`,
@@ -550,7 +614,8 @@ impl Setup {
             let stock_aabb_rot = Aabb3::new(raw_aabb.min - anchor_raw, raw_aabb.max - anchor_raw);
             (
                 stock_aabb_rot,
-                ResolvedStockGeometry::axis_aligned_box(stock_aabb_rot),
+                ResolvedStockGeometry::axis_aligned_box(stock_aabb_rot)
+                    .apply_stock_transform(self.stock_transform),
             )
         } else {
             let model_rot_aabb = if doc.has_3d_geometry() {
@@ -565,19 +630,78 @@ impl Setup {
             };
 
             let mut stock_clone = self.stock.clone();
-            let base_ctx = EvalContext::new(display_unit)
-                .with_var("model_top_z", model_rot_aabb.max.z)
-                .with_var("model_bottom_z", model_rot_aabb.min.z);
-            stock_clone.reevaluate(&base_ctx);
-            let stock_rot = stock_clone.compute_oriented_bounds(&model_rot_aabb)?;
+            let stock_rot = if self.stock_transform.has_rotation() && doc.has_3d_geometry() {
+                // Evaluate stock bounds in the stock's own rotated local frame so rotated
+                // FixedBox blanks check fit against the part along the blank's actual axes and
+                // RelativeBox margins expand strictly along the blank's faces without shifting
+                // opposite faces.
+                let r_stock = self.stock_transform.rotation_matrix();
+                let stock_rot_frame = RigidFrame3 {
+                    origin_mm: rot_frame.origin_mm,
+                    x_axis: rot_frame.local_to_world_dir(r_stock.x_axis),
+                    y_axis: rot_frame.local_to_world_dir(r_stock.y_axis),
+                    z_axis: rot_frame.local_to_world_dir(r_stock.z_axis),
+                };
+                let model_in_stock_aabb =
+                    compute_tight_oriented_model_aabb(doc, &self.target_bodies, &stock_rot_frame)?;
+                let base_ctx = EvalContext::new(display_unit)
+                    .with_var("model_top_z", model_in_stock_aabb.max.z)
+                    .with_var("model_bottom_z", model_in_stock_aabb.min.z);
+                stock_clone.reevaluate(&base_ctx);
+                let local_stock = stock_clone.compute_oriented_bounds(&model_in_stock_aabb)?;
+                let t = DVec3::from_array(self.stock_transform.translate_mm);
+                match local_stock {
+                    ResolvedStockGeometry::Box {
+                        local_half_extents_mm,
+                        frame_wcs: local_frame,
+                        ..
+                    } => {
+                        let new_frame = RigidFrame3 {
+                            origin_mm: r_stock * local_frame.origin_mm + t,
+                            x_axis: (r_stock * local_frame.x_axis).normalize(),
+                            y_axis: (r_stock * local_frame.y_axis).normalize(),
+                            z_axis: (r_stock * local_frame.z_axis).normalize(),
+                        };
+                        ResolvedStockGeometry::oriented_box(new_frame, local_half_extents_mm)
+                    }
+                    ResolvedStockGeometry::Cylinder {
+                        axis,
+                        center_wcs: local_center,
+                        axis_dir_wcs: local_axis_dir,
+                        radius_mm,
+                        min_axial_mm,
+                        max_axial_mm,
+                        ..
+                    } => {
+                        let half_len = 0.5 * (max_axial_mm - min_axial_mm).abs();
+                        let new_center = r_stock * local_center + t;
+                        let new_axis_dir = (r_stock * local_axis_dir).normalize_or_zero();
+                        ResolvedStockGeometry::oriented_cylinder(
+                            axis,
+                            new_center,
+                            new_axis_dir,
+                            radius_mm,
+                            half_len,
+                        )
+                    }
+                }
+            } else {
+                // Exact unrotated fast path (bit-for-bit identical for all unrotated setups).
+                let base_ctx = EvalContext::new(display_unit)
+                    .with_var("model_top_z", model_rot_aabb.max.z)
+                    .with_var("model_bottom_z", model_rot_aabb.min.z);
+                stock_clone.reevaluate(&base_ctx);
+                stock_clone
+                    .compute_oriented_bounds(&model_rot_aabb)?
+                    .apply_stock_transform(self.stock_transform)
+            };
             (model_rot_aabb, stock_rot)
         };
-        let stock_rot = stock_rot.apply_stock_transform(self.stock_transform);
         let stock_rot_aabb = stock_rot.aabb_wcs();
 
         // 4. Compute anchor point in rotated coordinates (before additional offset)
         let base_anchor_rot = match &self.wcs.origin {
-            WcsOriginMode::StockBoxPoint { anchor } => anchor.eval_on_aabb(&stock_rot_aabb),
+            WcsOriginMode::StockBoxPoint { anchor } => anchor.eval_on_stock(&stock_rot),
             WcsOriginMode::ModelBoxPoint { anchor } => anchor.eval_on_aabb(&model_rot_aabb),
             WcsOriginMode::SelectedCadFeature { feature } => {
                 if doc.bodies.is_empty() {
@@ -635,7 +759,9 @@ impl Setup {
         heights_clone.reevaluate(&setup_eval);
         let (clearance_z_wcs, retract_z_wcs) =
             heights_clone.resolve(&model_aabb_wcs, &stock_aabb_wcs)?;
-        let rotary = self.rotary.resolve(&stock, &setup_eval);
+        let rotary = self
+            .rotary
+            .resolve_with_fixtures(&stock, &setup_eval, &self.fixtures);
 
         let fixture_plate_wcs_shift_xy_mm =
             if matches!(self.wcs.origin, WcsOriginMode::FixtureDatumPin { .. }) {

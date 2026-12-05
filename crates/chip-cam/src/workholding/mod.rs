@@ -12,14 +12,14 @@ mod plate_grid;
 #[cfg(test)]
 pub use mesh_gen::resolve_fixture_body;
 pub use mesh_gen::{
-    resolve_fixture_body_with_plate_shift, resolve_setup_fixtures,
+    resolve_fixture_body_for_stock, resolve_fixture_body_with_plate_shift, resolve_setup_fixtures,
     resolve_setup_fixtures_parametric,
 };
 pub use model::{
     FixtureBody, FixtureGridHoleKind, FixtureGridPattern, FixtureKind, FixturePlateClamp,
     FixturePlateGridOverlay, FixturePlatePin, FixturePlatePreset, FixtureZRef, GridCoord,
     ResolvedFixtureSolid, RotaryChuckKind, RotaryFixturePreset, RotaryJawOrientation,
-    RotaryModuleSpec, RotaryPresetDims, ViseClampAxis, ViseFixedSide,
+    RotaryModulePlacement, RotaryModuleSpec, RotaryPresetDims, ViseClampAxis, ViseFixedSide,
 };
 pub use plate_grid::{
     FixturePlateSlotIssue, FixturePlateSlotIssueKind, grid_coord_to_xy_mm, hole_kind_at,
@@ -1972,5 +1972,201 @@ mod tests {
             post_hits.is_empty(),
             "expected zero post-routing rotary fixture hits, got {post_hits:?}"
         );
+    }
+
+    #[test]
+    fn phase34_rotary_module_auto_opening_jaws_sync_and_axial_toolpath_guard() {
+        use crate::{
+            AxisAnchor, HeightReference, RotaryAxisKind, RotaryDriveMode,
+            params::RotaryAxialBoundaryConfig,
+            rotary::{RotaryWindowInput, resolve_rotary_window, rotary_chuck_guard_u},
+            stock::FixedBoxAxisAlign,
+            surface3d::SurfaceMesh3D,
+        };
+
+        // Replicate CrankShaft3 geometry: 55 x 36 x 36 model inside 80 x 40 x 40 stock
+        // centered in Y/Z with 12.5 mm -X stub -> stock X in [-12.5, +67.5], Y/Z in [-20, +20].
+        let mut doc = CadDocument::empty();
+        let mut verts = Vec::with_capacity(8);
+        for x in [0.0, 55.0] {
+            for y in [-18.0, 18.0] {
+                for z in [-18.0, 18.0] {
+                    verts.push(DVec3::new(x, y, z));
+                }
+            }
+        }
+        let model_aabb =
+            chip_math::Aabb3::new(DVec3::new(0.0, -18.0, -18.0), DVec3::new(55.0, 18.0, 18.0));
+        doc.aabb_mm = model_aabb;
+        doc.meshes.push(chip_cad::TriangleMeshBody {
+            id: chip_cad::BodyId(0),
+            name: "crankshaft_proxy".to_string(),
+            format: chip_cad::MeshFormat::StlBinary,
+            detected_unit: Some(chip_cad::MeshUnitKind::Millimeter),
+            applied_unit: chip_cad::MeshUnitKind::Millimeter,
+            vertices_mm: verts,
+            triangles: Vec::new(),
+            aabb_mm: model_aabb,
+            diagnostics: chip_cad::MeshDiagnostics {
+                raw_triangle_count: 0,
+                valid_triangle_count: 0,
+                degenerate_triangles_removed: 0,
+                welded_vertex_count: 8,
+                open_boundary_edges: 0,
+                non_manifold_edges: 0,
+                is_watertight: true,
+                signed_volume_mm3: 0.0,
+            },
+        });
+
+        let mut setup = Setup::new("s_crank", "Crankshaft Rotary", WorkOffsetSlot::G54);
+        setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
+            anchor: BoxAnchor27 {
+                x: AxisAnchor::Min,
+                y: AxisAnchor::Center,
+                z: AxisAnchor::Center,
+            },
+        };
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(80.0),
+            depth_y: ParamLength::from_mm(40.0),
+            height_z: ParamLength::from_mm(40.0),
+            xy_align: FixedBoxXyAlign::PerAxis {
+                x: FixedBoxAxisAlign::OffsetFromMin {
+                    offset: ParamLength::from_mm(12.5),
+                },
+                y: FixedBoxAxisAlign::Center,
+            },
+            z_align: FixedBoxZAlign::CenterZ,
+        };
+        setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
+        setup.rotary.axis = RotaryAxisKind::XAxis;
+        setup.rotary.chuck_end_positive = false;
+        setup.rotary.chuck_diameter = ParamLength::from_mm(65.0);
+        setup.rotary.chuck_length = ParamLength::from_mm(25.0);
+
+        let rot_fix = FixtureBody::default_rotary_module(
+            "rot_air",
+            "Carvera Air 4th-Axis",
+            RotaryFixturePreset::CarveraAir4thAxis,
+        );
+        setup.fixtures = vec![rot_fix];
+
+        // 1. Bidirectional sync: fixture -> setup.rotary, then setup.rotary -> fixture
+        assert!(setup.sync_rotary_from_fixture(0));
+        assert!(approx_eq(setup.rotary.chuck_diameter.value_mm, 50.0, 1e-6));
+        assert!(approx_eq(setup.rotary.chuck_length.value_mm, 20.0, 1e-6));
+
+        setup.rotary.center_offset_wcs = [ParamLength::from_mm(0.0), ParamLength::from_mm(0.0)];
+        assert!(!setup.sync_rotary_fixtures_from_rotary());
+        setup.rotary.chuck_diameter = ParamLength::from_mm(52.0);
+        assert!(setup.sync_rotary_fixtures_from_rotary());
+        if let FixtureKind::RotaryModule(spec) = &mut setup.fixtures[0].kind {
+            assert!(approx_eq(spec.chuck_diameter.value_mm, 52.0, 1e-6));
+            spec.chuck_diameter = ParamLength::from_mm(50.0);
+        }
+        assert!(setup.sync_rotary_from_fixture(0));
+
+        // 2. Placement & radial jaw auto-opening on 40x40x80 blank:
+        //    stock_u_min = -12.5, stock_grip_depth = 10.0 -> jaw_tip_u = -2.5 (clear of part at X=0!),
+        //    chuck_face_u = -16.5, tailstock_tip_u = +67.5, r_grip = 20.1 mm (zero interpenetration!).
+        let resolved = setup
+            .resolve_immutable(&doc, DisplayUnit::Millimeter)
+            .unwrap();
+        let placement = match &setup.fixtures[0].kind {
+            FixtureKind::RotaryModule(spec) => spec.resolve_placement(&resolved.stock),
+            _ => panic!("expected RotaryModule"),
+        };
+        assert!(approx_eq(placement.jaw_tip_u_mm, -2.5, 1e-6));
+        assert!(approx_eq(placement.chuck_face_u_mm, -16.5, 1e-6));
+        assert_eq!(placement.tailstock_tip_u_mm, Some(67.5));
+        assert!(approx_eq(placement.required_grip_radius_mm, 20.0, 1e-6));
+        assert!(placement.stock_radial_clearance_ok);
+
+        let solids =
+            resolve_setup_fixtures_parametric(&setup, &resolved, DisplayUnit::Millimeter).unwrap();
+        assert_eq!(solids.len(), 1);
+        assert_watertight_outward_solid(&solids[0].mesh_wcs, "auto-opening 4-jaw rotary module");
+
+        // Cast outward rays at X = -9.5 (inside jaw span [-16.5, -2.5]) along +Y, -Y, +Z, -Z:
+        // every jaw's inner face must sit at exact r = 20.1 mm (outside the 20.0 mm stock surface!).
+        for dir in [DVec3::Y, DVec3::NEG_Y, DVec3::Z, DVec3::NEG_Z] {
+            let hit = solids[0]
+                .mesh_wcs
+                .raycast(DVec3::new(-9.5, 0.0, 0.0), dir, 100.0)
+                .expect("outward ray inside jaw span should hit jaw inner gripping face");
+            assert!(
+                approx_eq(hit.t, 20.1, 1e-5),
+                "jaw inner face along {dir:?} should be at r = 20.1 mm (zero stock interpenetration), got {:.4}",
+                hit.t
+            );
+        }
+
+        // Cast outward rays at X = 0.0 (start of crankshaft part): MUST miss jaws completely!
+        for dir in [DVec3::Y, DVec3::NEG_Y, DVec3::Z, DVec3::NEG_Z] {
+            let hit = solids[0]
+                .mesh_wcs
+                .raycast(DVec3::new(0.0, 0.0, 0.0), dir, 35.0);
+            assert!(
+                hit.is_none(),
+                "jaws must not reach part start at X = 0.0 (got hit along {dir:?} at t = {:?})",
+                hit.map(|h| h.t)
+            );
+        }
+
+        // 3. Rotary toolpath axial guard enforces BOTH jaw_tip_u (-2.5) and tailstock_tip_u (+67.5)
+        let rot = resolved.rotary.expect("rotary resolved");
+        assert!(approx_eq(rot.chuck_u_max, -2.5, 1e-6));
+        assert!(approx_eq(rot.chuck_u_min, -36.5, 1e-6));
+        assert_eq!(rot.tailstock_tip_u_mm, Some(67.5));
+
+        let tool_d = 3.175;
+        let expected_chuck_guard = -2.5 + 0.5 * tool_d + 0.5;
+        let expected_tail_guard = 67.5 - 0.5 * tool_d - 0.5;
+        assert!(approx_eq(
+            rotary_chuck_guard_u(&rot, tool_d),
+            expected_chuck_guard,
+            1e-6
+        ));
+
+        let mesh = SurfaceMesh3D::from_raw_triangles(&[[
+            DVec3::new(0.0, -18.0, -18.0),
+            DVec3::new(55.0, 18.0, 18.0),
+            DVec3::new(55.0, -18.0, 18.0),
+        ]]);
+        let boundary = RotaryAxialBoundaryConfig {
+            axial_boundary_mode: crate::RotaryAxialBoundaryMode::StockBounds,
+            axial_containment: crate::ToolContainmentMode::ToolCenterOnBoundary,
+            ..RotaryAxialBoundaryConfig::default()
+        };
+        let win = resolve_rotary_window(&RotaryWindowInput {
+            rot: &rot,
+            frame: &resolved.frame,
+            doc: Some(&doc),
+            base_mesh: &mesh,
+            selections: &[],
+            extracted_selection: None,
+            boundary: &boundary,
+            tool_diameter_mm: tool_d,
+            top_height_ref: HeightReference::StockTop,
+            top_offset_mm: 0.0,
+            top_z_wcs: 20.0,
+            bottom_z_wcs: 0.0,
+            op_name: "Crankshaft Rotary",
+        })
+        .unwrap();
+        assert!(win.clamped_by_chuck);
+        assert!(win.clamped_by_tailstock);
+        assert!(approx_eq(win.u_start, expected_chuck_guard, 1e-6));
+        assert!(approx_eq(win.u_end, expected_tail_guard, 1e-6));
+
+        // Without RotaryModule fixture, legacy chuck_u_max == stock_u_min (-12.5) and tailstock == None
+        setup.fixtures.clear();
+        let resolved_no_fix = setup
+            .resolve_immutable(&doc, DisplayUnit::Millimeter)
+            .unwrap();
+        let rot_legacy = resolved_no_fix.rotary.unwrap();
+        assert!(approx_eq(rot_legacy.chuck_u_max, -12.5, 1e-6));
+        assert_eq!(rot_legacy.tailstock_tip_u_mm, None);
     }
 }

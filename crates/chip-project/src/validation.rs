@@ -7,7 +7,7 @@ use chip_cam::{
     ResolvedHeights, ResolvedSetup, RestMachiningMode, Setup, SetupMachinabilityReport,
     WcsOriginMode, analyze_operation_machinability, analyze_setup_machinability,
     build_indexed_virtual_setup, extract_rotary_selection_features,
-    extract_selection_features_with_sketches, resolve_fixture_body_with_plate_shift,
+    extract_selection_features_with_sketches, resolve_fixture_body_for_stock,
     validate_fixture_plate_slots, validate_operation_extracted_geometry,
     validate_operation_strategy_and_rotary, validate_operation_undercut_depth,
 };
@@ -529,9 +529,9 @@ pub fn validate_project_with_machine(
                     }
 
                     if eval_fix.enabled {
-                        match resolve_fixture_body_with_plate_shift(
+                        match resolve_fixture_body_for_stock(
                             &eval_fix,
-                            &stock_aabb,
+                            &resolved_setup.stock,
                             &fix_ctx,
                             resolved_setup.fixture_plate_wcs_shift_xy_mm,
                             &mut |id| loaded_fixture_docs.get(id),

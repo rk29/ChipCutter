@@ -26,6 +26,7 @@ fn sample_x_rotary() -> ResolvedRotaryConfig {
         chuck_u_min: -65.0,
         chuck_u_max: -45.0,
         chuck_radius_mm: 35.0,
+        tailstock_tip_u_mm: None,
         unwind_mode: RotaryUnwindMode::ContinuousMultiTurn,
     }
 }

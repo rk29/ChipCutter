@@ -637,6 +637,7 @@ mod tests {
             chuck_u_min: -20.0,
             chuck_u_max: 0.0,
             chuck_radius_mm: 32.5,
+            tailstock_tip_u_mm: None,
             unwind_mode: RotaryUnwindMode::ContinuousMultiTurn,
         }
     }

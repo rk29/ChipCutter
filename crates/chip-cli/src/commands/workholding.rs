@@ -6,7 +6,7 @@ use chip_cad::load_model_bytes_cad_doc;
 use chip_cam::{
     FixtureBody, FixtureKind, FixtureZRef, RotaryAxisKind, RotaryChuckKind, RotaryFixturePreset,
     RotaryJawOrientation, Setup, ViseClampAxis, ViseFixedSide, WorkOffsetSlot,
-    resolve_fixture_body_with_plate_shift, resolve_setup_fixtures,
+    resolve_fixture_body_for_stock, resolve_setup_fixtures,
 };
 use chip_math::{DVec2, EvalContext, ParamLength};
 use chip_project::{
@@ -426,7 +426,6 @@ pub fn run_workholding_list(
         matched_any = true;
 
         let resolved = setup.resolve_with_sketches(&cad_doc, &proj.sketches, proj.display_units)?;
-        let stock_aabb = resolved.stock.aabb_wcs();
         let eval_ctx = resolved.eval_context(proj.display_units);
 
         if !json {
@@ -446,9 +445,9 @@ pub fn run_workholding_list(
         for fix in &setup.fixtures {
             let status = if fix.enabled { "ENABLED " } else { "DISABLED" };
             let plate_details = build_fixture_plate_details_json(fix, &eval_ctx);
-            match resolve_fixture_body_with_plate_shift(
+            match resolve_fixture_body_for_stock(
                 fix,
-                &stock_aabb,
+                &resolved.stock,
                 &eval_ctx,
                 resolved.fixture_plate_wcs_shift_xy_mm,
                 &mut |id| fixture_docs.get(id),

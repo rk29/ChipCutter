@@ -35,6 +35,7 @@ fn dummy_resolved_rotary() -> ResolvedRotaryConfig {
         chuck_u_min: -40.0,
         chuck_u_max: -24.0,
         chuck_radius_mm: 25.0,
+        tailstock_tip_u_mm: None,
         unwind_mode: RotaryUnwindMode::default(),
     }
 }

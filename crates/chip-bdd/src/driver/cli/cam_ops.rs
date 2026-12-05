@@ -280,6 +280,7 @@ impl CliDriver {
             chuck_u_min: r.chuck_u_min_mm,
             chuck_u_max: r.chuck_u_max_mm,
             chuck_radius_mm: r.chuck_radius_mm,
+            tailstock_tip_u_mm: None,
             unwind_mode: r.unwind_mode,
         });
         let stock = if let Some(cyl) = parsed.stock_cylinder {

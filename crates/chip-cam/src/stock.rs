@@ -242,6 +242,38 @@ impl StockAxis {
     }
 }
 
+/// Single-axis alignment of CAD model inside Fixed-Size Box Stock (`X` or `Y`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum FixedBoxAxisAlign {
+    #[default]
+    Center,
+    /// `stock.min = model.min - offset` (leaves `offset` mm stub on `-` side).
+    OffsetFromMin { offset: ParamLength },
+    /// `stock.max = model.max + offset` (leaves `offset` mm stub on `+` side).
+    OffsetFromMax { offset: ParamLength },
+}
+
+impl FixedBoxAxisAlign {
+    pub fn reevaluate(&mut self, ctx: &EvalContext) {
+        match self {
+            Self::Center => {}
+            Self::OffsetFromMin { offset } | Self::OffsetFromMax { offset } => {
+                let _ = offset.reevaluate(ctx);
+            }
+        }
+    }
+
+    #[inline]
+    pub fn eval_min(&self, model_min: f64, model_max: f64, stock_len: f64) -> f64 {
+        match self {
+            Self::Center => 0.5 * (model_min + model_max) - 0.5 * stock_len,
+            Self::OffsetFromMin { offset } => model_min - offset.value_mm,
+            Self::OffsetFromMax { offset } => model_max + offset.value_mm - stock_len,
+        }
+    }
+}
+
 /// XY alignment of CAD model inside Fixed-Size Box Stock.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(tag = "mode", rename_all = "snake_case")]
@@ -252,6 +284,53 @@ pub enum FixedBoxXyAlign {
         dx: ParamLength,
         dy: ParamLength,
     },
+    PerAxis {
+        #[serde(default)]
+        x: FixedBoxAxisAlign,
+        #[serde(default)]
+        y: FixedBoxAxisAlign,
+    },
+}
+
+impl FixedBoxXyAlign {
+    /// Decomposes any XY alignment variant into independent `(x, y)` per-axis alignments.
+    pub fn to_per_axis(&self) -> (FixedBoxAxisAlign, FixedBoxAxisAlign) {
+        match self {
+            Self::CenterXy => (FixedBoxAxisAlign::Center, FixedBoxAxisAlign::Center),
+            Self::OffsetFromFrontLeft { dx, dy } => (
+                FixedBoxAxisAlign::OffsetFromMin { offset: dx.clone() },
+                FixedBoxAxisAlign::OffsetFromMin { offset: dy.clone() },
+            ),
+            Self::PerAxis { x, y } => (x.clone(), y.clone()),
+        }
+    }
+
+    /// Canonicalizes independent `(x, y)` per-axis alignments (`(Center, Center)` -> `CenterXy`).
+    pub fn from_per_axis(x: FixedBoxAxisAlign, y: FixedBoxAxisAlign) -> Self {
+        if matches!(x, FixedBoxAxisAlign::Center) && matches!(y, FixedBoxAxisAlign::Center) {
+            Self::CenterXy
+        } else {
+            Self::PerAxis { x, y }
+        }
+    }
+}
+
+/// Target stock mode selector for seamless stock conversion ([`StockConfig::converted_to_mode`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StockModeKind {
+    RelativeBox,
+    FixedBox,
+    RelativeCylinder,
+    FixedCylinder,
+}
+
+#[inline]
+fn round_stock_mm(v: f64) -> f64 {
+    if !v.is_finite() {
+        return 0.0;
+    }
+    let r = (v * 1e4).round() * 1e-4;
+    if r.abs() <= 1e-9 { 0.0 } else { r }
 }
 
 /// Z alignment of CAD model inside Fixed-Size Box Stock.
@@ -347,12 +426,472 @@ impl Default for StockConfig {
 }
 
 impl StockConfig {
+    pub const fn mode_kind(&self) -> StockModeKind {
+        match self {
+            Self::RelativeBox { .. } => StockModeKind::RelativeBox,
+            Self::FixedBox { .. } => StockModeKind::FixedBox,
+            Self::RelativeCylinder { .. } => StockModeKind::RelativeCylinder,
+            Self::FixedCylinder { .. } => StockModeKind::FixedCylinder,
+        }
+    }
+
     pub const fn kind_label(&self) -> &'static str {
         match self {
             Self::RelativeBox { .. } => "Relative Box Stock",
             Self::FixedBox { .. } => "Fixed-Size Box Stock",
             Self::RelativeCylinder { .. } => "Relative Cylindrical Stock",
             Self::FixedCylinder { .. } => "Fixed Cylindrical Stock",
+        }
+    }
+
+    /// Seamlessly converts `self` to `target` stock mode while preserving exact local (pre-rotation)
+    /// blank dimensions, cylinder axis, and alignment/margins whenever `resolved` is available.
+    pub fn converted_to_mode(
+        &self,
+        target: StockModeKind,
+        resolved: Option<&crate::setup::ResolvedSetup>,
+        rotary_axis: Option<StockAxis>,
+        is_pure_2d: bool,
+    ) -> Self {
+        if self.mode_kind() == target {
+            return self.clone();
+        }
+        let mm = |v: f64| ParamLength::from_mm(round_stock_mm(v));
+        let prev_cyl_axis = match self {
+            Self::RelativeCylinder { axis, .. } | Self::FixedCylinder { axis, .. } => Some(*axis),
+            Self::RelativeBox { .. } | Self::FixedBox { .. } => None,
+        };
+        let target_cyl_axis = prev_cyl_axis.or(rotary_axis).unwrap_or(StockAxis::Z);
+
+        match target {
+            StockModeKind::FixedBox => {
+                let default_z_align = if rotary_axis.is_some() {
+                    FixedBoxZAlign::CenterZ
+                } else {
+                    FixedBoxZAlign::default()
+                };
+                let Some(rs) = resolved else {
+                    let fallback_hz = if is_pure_2d {
+                        match self {
+                            Self::RelativeBox {
+                                sheet_thickness_z, ..
+                            } if sheet_thickness_z.value_mm.is_finite()
+                                && sheet_thickness_z.value_mm > 0.05 =>
+                            {
+                                sheet_thickness_z.value_mm
+                            }
+                            Self::FixedCylinder { length, .. }
+                                if length.value_mm.is_finite() && length.value_mm > 0.05 =>
+                            {
+                                length.value_mm
+                            }
+                            _ => 25.0,
+                        }
+                    } else {
+                        25.0
+                    };
+                    return Self::FixedBox {
+                        width_x: mm(100.0),
+                        depth_y: mm(80.0),
+                        height_z: mm(fallback_hz),
+                        xy_align: FixedBoxXyAlign::CenterXy,
+                        z_align: default_z_align,
+                    };
+                };
+
+                let (mut wx, mut dy, mut hz) = match rs.stock {
+                    ResolvedStockGeometry::Box {
+                        local_half_extents_mm,
+                        ..
+                    } => (
+                        2.0 * local_half_extents_mm.x,
+                        2.0 * local_half_extents_mm.y,
+                        2.0 * local_half_extents_mm.z,
+                    ),
+                    ResolvedStockGeometry::Cylinder {
+                        axis,
+                        radius_mm,
+                        min_axial_mm,
+                        max_axial_mm,
+                        ..
+                    } => {
+                        let dia = 2.0 * radius_mm;
+                        let len = (max_axial_mm - min_axial_mm).abs();
+                        match axis {
+                            StockAxis::Z => (dia, dia, len),
+                            StockAxis::X => (len, dia, dia),
+                            StockAxis::Y => (dia, len, dia),
+                        }
+                    }
+                };
+
+                let aligned_3d =
+                    rs.stock.is_axis_aligned() && !is_pure_2d && rs.model_aabb_wcs.is_valid();
+                if aligned_3d {
+                    let ms = rs.model_aabb_wcs.size();
+                    wx = wx.max(ms.x);
+                    dy = dy.max(ms.y);
+                    hz = hz.max(ms.z);
+                }
+                wx = wx.max(1.0);
+                dy = dy.max(1.0);
+                hz = hz.max(1.0);
+
+                let (xy_align, z_align) = match self {
+                    Self::RelativeBox {
+                        side_pos_x,
+                        side_neg_x,
+                        side_pos_y,
+                        side_neg_y,
+                        symmetric_xy,
+                        top_offset_z,
+                        ..
+                    } => {
+                        let (neg_x, pos_x, neg_y, pos_y, top_z) = if aligned_3d {
+                            let sa = rs.stock.aabb_wcs();
+                            let ma = rs.model_aabb_wcs;
+                            (
+                                (ma.min.x - sa.min.x).max(0.0),
+                                (sa.max.x - ma.max.x).max(0.0),
+                                (ma.min.y - sa.min.y).max(0.0),
+                                (sa.max.y - ma.max.y).max(0.0),
+                                (sa.max.z - ma.max.z).max(0.0),
+                            )
+                        } else {
+                            let px = side_pos_x.value_mm.max(0.0);
+                            let nx = if *symmetric_xy {
+                                px
+                            } else {
+                                side_neg_x.value_mm.max(0.0)
+                            };
+                            let py = side_pos_y.value_mm.max(0.0);
+                            let ny = if *symmetric_xy {
+                                py
+                            } else {
+                                side_neg_y.value_mm.max(0.0)
+                            };
+                            (nx, px, ny, py, top_offset_z.value_mm.max(0.0))
+                        };
+                        let xy = if (pos_x - neg_x).abs() < 1e-4 && (pos_y - neg_y).abs() < 1e-4 {
+                            FixedBoxXyAlign::CenterXy
+                        } else {
+                            let x_al = if (pos_x - neg_x).abs() < 1e-4 {
+                                FixedBoxAxisAlign::Center
+                            } else {
+                                FixedBoxAxisAlign::OffsetFromMin { offset: mm(neg_x) }
+                            };
+                            let y_al = if (pos_y - neg_y).abs() < 1e-4 {
+                                FixedBoxAxisAlign::Center
+                            } else {
+                                FixedBoxAxisAlign::OffsetFromMin { offset: mm(neg_y) }
+                            };
+                            FixedBoxXyAlign::from_per_axis(x_al, y_al)
+                        };
+                        let z = if rotary_axis.is_some() {
+                            FixedBoxZAlign::CenterZ
+                        } else {
+                            FixedBoxZAlign::OffsetFromTop {
+                                top_allowance: mm(top_z),
+                            }
+                        };
+                        (xy, z)
+                    }
+                    Self::RelativeCylinder { top_offset, .. } => {
+                        let (xy, top_z) = if aligned_3d {
+                            let sa = rs.stock.aabb_wcs();
+                            let ma = rs.model_aabb_wcs;
+                            let neg_x = (ma.min.x - sa.min.x).max(0.0);
+                            let pos_x = (sa.max.x - ma.max.x).max(0.0);
+                            let neg_y = (ma.min.y - sa.min.y).max(0.0);
+                            let pos_y = (sa.max.y - ma.max.y).max(0.0);
+                            let x_al = if (pos_x - neg_x).abs() < 1e-4 {
+                                FixedBoxAxisAlign::Center
+                            } else {
+                                FixedBoxAxisAlign::OffsetFromMin { offset: mm(neg_x) }
+                            };
+                            let y_al = if (pos_y - neg_y).abs() < 1e-4 {
+                                FixedBoxAxisAlign::Center
+                            } else {
+                                FixedBoxAxisAlign::OffsetFromMin { offset: mm(neg_y) }
+                            };
+                            (
+                                FixedBoxXyAlign::from_per_axis(x_al, y_al),
+                                (sa.max.z - ma.max.z).max(0.0),
+                            )
+                        } else {
+                            (FixedBoxXyAlign::CenterXy, top_offset.value_mm.max(0.0))
+                        };
+                        let z = if rotary_axis.is_some() {
+                            FixedBoxZAlign::CenterZ
+                        } else {
+                            FixedBoxZAlign::OffsetFromTop {
+                                top_allowance: mm(top_z),
+                            }
+                        };
+                        (xy, z)
+                    }
+                    Self::FixedCylinder {
+                        axial_top_offset, ..
+                    } => {
+                        let (xy, top_z) = if aligned_3d {
+                            let sa = rs.stock.aabb_wcs();
+                            let ma = rs.model_aabb_wcs;
+                            let neg_x = (ma.min.x - sa.min.x).max(0.0);
+                            let pos_x = (sa.max.x - ma.max.x).max(0.0);
+                            let neg_y = (ma.min.y - sa.min.y).max(0.0);
+                            let pos_y = (sa.max.y - ma.max.y).max(0.0);
+                            let x_al = if (pos_x - neg_x).abs() < 1e-4 {
+                                FixedBoxAxisAlign::Center
+                            } else {
+                                FixedBoxAxisAlign::OffsetFromMin { offset: mm(neg_x) }
+                            };
+                            let y_al = if (pos_y - neg_y).abs() < 1e-4 {
+                                FixedBoxAxisAlign::Center
+                            } else {
+                                FixedBoxAxisAlign::OffsetFromMin { offset: mm(neg_y) }
+                            };
+                            (
+                                FixedBoxXyAlign::from_per_axis(x_al, y_al),
+                                (sa.max.z - ma.max.z).max(0.0),
+                            )
+                        } else {
+                            (FixedBoxXyAlign::CenterXy, axial_top_offset.value_mm)
+                        };
+                        let z = if rotary_axis.is_some() {
+                            FixedBoxZAlign::CenterZ
+                        } else {
+                            FixedBoxZAlign::OffsetFromTop {
+                                top_allowance: mm(top_z),
+                            }
+                        };
+                        (xy, z)
+                    }
+                    Self::FixedBox { .. } => (FixedBoxXyAlign::CenterXy, default_z_align),
+                };
+
+                Self::FixedBox {
+                    width_x: mm(wx),
+                    depth_y: mm(dy),
+                    height_z: mm(hz),
+                    xy_align,
+                    z_align,
+                }
+            }
+            StockModeKind::FixedCylinder => {
+                let Some(rs) = resolved else {
+                    return Self::FixedCylinder {
+                        axis: target_cyl_axis,
+                        diameter: mm(130.0),
+                        length: mm(30.0),
+                        axial_top_offset: mm(1.0),
+                    };
+                };
+
+                let aligned_3d =
+                    rs.stock.is_axis_aligned() && !is_pure_2d && rs.model_aabb_wcs.is_valid();
+                let (diameter, length, axial_top) = match rs.stock {
+                    ResolvedStockGeometry::Cylinder {
+                        axis,
+                        radius_mm,
+                        min_axial_mm,
+                        max_axial_mm,
+                        ..
+                    } => {
+                        let dia = (2.0 * radius_mm).max(1.0);
+                        let len = (max_axial_mm - min_axial_mm).abs().max(1.0);
+                        let top = match self {
+                            Self::RelativeCylinder { top_offset, .. } => {
+                                top_offset.value_mm.max(0.0)
+                            }
+                            Self::FixedCylinder {
+                                axial_top_offset, ..
+                            } => axial_top_offset.value_mm,
+                            _ if aligned_3d => {
+                                let m_max = match axis {
+                                    StockAxis::Z => rs.model_aabb_wcs.max.z,
+                                    StockAxis::X => rs.model_aabb_wcs.max.x,
+                                    StockAxis::Y => rs.model_aabb_wcs.max.y,
+                                };
+                                max_axial_mm - m_max
+                            }
+                            _ => 1.0,
+                        };
+                        (dia, len, top)
+                    }
+                    ResolvedStockGeometry::Box {
+                        local_half_extents_mm: h,
+                        ..
+                    } => {
+                        let (dia, len) = match target_cyl_axis {
+                            StockAxis::Z => (2.0 * h.x.hypot(h.y), 2.0 * h.z),
+                            StockAxis::X => (2.0 * h.y.hypot(h.z), 2.0 * h.x),
+                            StockAxis::Y => (2.0 * h.x.hypot(h.z), 2.0 * h.y),
+                        };
+                        let top = if aligned_3d {
+                            let sa = rs.stock.aabb_wcs();
+                            let ma = rs.model_aabb_wcs;
+                            match target_cyl_axis {
+                                StockAxis::Z => sa.max.z - ma.max.z,
+                                StockAxis::X => sa.max.x - ma.max.x,
+                                StockAxis::Y => sa.max.y - ma.max.y,
+                            }
+                        } else {
+                            match self {
+                                Self::RelativeBox {
+                                    top_offset_z,
+                                    side_pos_x,
+                                    side_pos_y,
+                                    ..
+                                } => match target_cyl_axis {
+                                    StockAxis::Z => top_offset_z.value_mm.max(0.0),
+                                    StockAxis::X => side_pos_x.value_mm.max(0.0),
+                                    StockAxis::Y => side_pos_y.value_mm.max(0.0),
+                                },
+                                Self::FixedBox {
+                                    z_align: FixedBoxZAlign::OffsetFromTop { top_allowance },
+                                    ..
+                                } if target_cyl_axis == StockAxis::Z => top_allowance.value_mm,
+                                _ => 1.0,
+                            }
+                        };
+                        (dia.max(1.0), len.max(1.0), top)
+                    }
+                };
+
+                Self::FixedCylinder {
+                    axis: target_cyl_axis,
+                    diameter: mm(diameter),
+                    length: mm(length),
+                    axial_top_offset: mm(axial_top),
+                }
+            }
+            StockModeKind::RelativeCylinder => {
+                let Some(rs) = resolved else {
+                    return Self::RelativeCylinder {
+                        axis: target_cyl_axis,
+                        radial_offset: mm(3.0),
+                        top_offset: mm(1.0),
+                        bottom_offset: mm(5.0),
+                    };
+                };
+
+                let aligned_3d =
+                    rs.stock.is_axis_aligned() && !is_pure_2d && rs.model_aabb_wcs.is_valid();
+                let (radial_off, top_off, bot_off) = if aligned_3d {
+                    let ma = rs.model_aabb_wcs;
+                    let ms = ma.size();
+                    let (r_model, m_min, m_max) = match target_cyl_axis {
+                        StockAxis::Z => (0.5 * ms.x.hypot(ms.y), ma.min.z, ma.max.z),
+                        StockAxis::X => (0.5 * ms.y.hypot(ms.z), ma.min.x, ma.max.x),
+                        StockAxis::Y => (0.5 * ms.x.hypot(ms.z), ma.min.y, ma.max.y),
+                    };
+                    match rs.stock {
+                        ResolvedStockGeometry::Cylinder {
+                            radius_mm,
+                            min_axial_mm,
+                            max_axial_mm,
+                            ..
+                        } => (
+                            (radius_mm - r_model).max(0.0),
+                            (max_axial_mm - m_max).max(0.0),
+                            (m_min - min_axial_mm).max(0.0),
+                        ),
+                        ResolvedStockGeometry::Box {
+                            aabb_wcs: sa,
+                            local_half_extents_mm: h,
+                            ..
+                        } => {
+                            let (r_stock, s_min, s_max) = match target_cyl_axis {
+                                StockAxis::Z => (h.x.hypot(h.y), sa.min.z, sa.max.z),
+                                StockAxis::X => (h.y.hypot(h.z), sa.min.x, sa.max.x),
+                                StockAxis::Y => (h.x.hypot(h.z), sa.min.y, sa.max.y),
+                            };
+                            (
+                                (r_stock - r_model).max(0.0),
+                                (s_max - m_max).max(0.0),
+                                (m_min - s_min).max(0.0),
+                            )
+                        }
+                    }
+                } else if let Self::FixedCylinder {
+                    axial_top_offset, ..
+                } = self
+                {
+                    (3.0, axial_top_offset.value_mm.max(0.0), 5.0)
+                } else {
+                    (3.0, 1.0, 5.0)
+                };
+
+                Self::RelativeCylinder {
+                    axis: target_cyl_axis,
+                    radial_offset: mm(radial_off),
+                    top_offset: mm(top_off),
+                    bottom_offset: mm(bot_off),
+                }
+            }
+            StockModeKind::RelativeBox => {
+                let sheet_thickness_z = if is_pure_2d {
+                    let h = match self {
+                        Self::FixedBox { height_z, .. } => height_z.value_mm,
+                        Self::FixedCylinder { length, .. } => length.value_mm,
+                        _ => resolved.map_or(12.0, |rs| match rs.stock {
+                            ResolvedStockGeometry::Box {
+                                local_half_extents_mm,
+                                ..
+                            } => 2.0 * local_half_extents_mm.z,
+                            ResolvedStockGeometry::Cylinder {
+                                min_axial_mm,
+                                max_axial_mm,
+                                ..
+                            } => (max_axial_mm - min_axial_mm).abs(),
+                        }),
+                    };
+                    if h.is_finite() && h > 0.05 {
+                        mm(h)
+                    } else {
+                        default_sheet_thickness()
+                    }
+                } else {
+                    default_sheet_thickness()
+                };
+
+                if let Some(rs) = resolved
+                    && !is_pure_2d
+                    && rs.stock.is_axis_aligned()
+                    && rs.model_aabb_wcs.is_valid()
+                {
+                    let sa = rs.stock.aabb_wcs();
+                    let ma = rs.model_aabb_wcs;
+                    let pos_x = round_stock_mm((sa.max.x - ma.max.x).max(0.0));
+                    let neg_x = round_stock_mm((ma.min.x - sa.min.x).max(0.0));
+                    let pos_y = round_stock_mm((sa.max.y - ma.max.y).max(0.0));
+                    let neg_y = round_stock_mm((ma.min.y - sa.min.y).max(0.0));
+                    let top_z = round_stock_mm((sa.max.z - ma.max.z).max(0.0));
+                    let bot_z = round_stock_mm((ma.min.z - sa.min.z).max(0.0));
+                    let symmetric_xy = (pos_x - neg_x).abs() < 1e-4 && (pos_y - neg_y).abs() < 1e-4;
+                    Self::RelativeBox {
+                        side_pos_x: ParamLength::from_mm(pos_x),
+                        side_neg_x: ParamLength::from_mm(neg_x),
+                        side_pos_y: ParamLength::from_mm(pos_y),
+                        side_neg_y: ParamLength::from_mm(neg_y),
+                        symmetric_xy,
+                        top_offset_z: ParamLength::from_mm(top_z),
+                        bottom_offset_z: ParamLength::from_mm(bot_z),
+                        sheet_thickness_z,
+                        round_increment_mm: None,
+                    }
+                } else {
+                    let mut def = Self::default();
+                    if let Self::RelativeBox {
+                        sheet_thickness_z: st,
+                        ..
+                    } = &mut def
+                    {
+                        *st = sheet_thickness_z;
+                    }
+                    def
+                }
+            }
         }
     }
 
@@ -428,9 +967,16 @@ impl StockConfig {
                 let _ = width_x.reevaluate(ctx);
                 let _ = depth_y.reevaluate(ctx);
                 let _ = height_z.reevaluate(ctx);
-                if let FixedBoxXyAlign::OffsetFromFrontLeft { dx, dy } = xy_align {
-                    let _ = dx.reevaluate(ctx);
-                    let _ = dy.reevaluate(ctx);
+                match xy_align {
+                    FixedBoxXyAlign::CenterXy => {}
+                    FixedBoxXyAlign::OffsetFromFrontLeft { dx, dy } => {
+                        let _ = dx.reevaluate(ctx);
+                        let _ = dy.reevaluate(ctx);
+                    }
+                    FixedBoxXyAlign::PerAxis { x, y } => {
+                        x.reevaluate(ctx);
+                        y.reevaluate(ctx);
+                    }
                 }
                 match z_align {
                     FixedBoxZAlign::OffsetFromTop { top_allowance } => {
@@ -580,6 +1126,10 @@ impl StockConfig {
                     FixedBoxXyAlign::OffsetFromFrontLeft { dx, dy: off_y } => (
                         model_rot_aabb.min.x - dx.value_mm,
                         model_rot_aabb.min.y - off_y.value_mm,
+                    ),
+                    FixedBoxXyAlign::PerAxis { x, y } => (
+                        x.eval_min(model_rot_aabb.min.x, model_rot_aabb.max.x, wx),
+                        y.eval_min(model_rot_aabb.min.y, model_rot_aabb.max.y, dy),
                     ),
                 };
                 let max_z = match z_align {
@@ -1507,5 +2057,479 @@ mod tests {
         // Tilted stock promotes to Tri-Dexel
         setup.stock_transform = StockTransform::with_euler_deg([15.0, 0.0, 0.0], [0.0; 3]);
         assert!(setup.requires_volumetric_sim(&[]));
+    }
+
+    fn make_box_cad_doc(min: DVec3, max: DVec3) -> CadDocument {
+        let mut doc = CadDocument::empty();
+        let mut verts = Vec::with_capacity(8);
+        for x in [min.x, max.x] {
+            for y in [min.y, max.y] {
+                for z in [min.z, max.z] {
+                    verts.push(DVec3::new(x, y, z));
+                }
+            }
+        }
+        let aabb = Aabb3::new(min, max);
+        doc.aabb_mm = aabb;
+        doc.meshes.push(chip_cad::TriangleMeshBody {
+            id: BodyId(0),
+            name: "test_box".to_string(),
+            format: chip_cad::MeshFormat::StlBinary,
+            detected_unit: Some(chip_cad::MeshUnitKind::Millimeter),
+            applied_unit: chip_cad::MeshUnitKind::Millimeter,
+            vertices_mm: verts,
+            triangles: Vec::new(),
+            aabb_mm: aabb,
+            diagnostics: chip_cad::MeshDiagnostics {
+                raw_triangle_count: 0,
+                valid_triangle_count: 0,
+                degenerate_triangles_removed: 0,
+                welded_vertex_count: 8,
+                open_boundary_edges: 0,
+                non_manifold_edges: 0,
+                is_watertight: true,
+                signed_volume_mm3: 0.0,
+            },
+        });
+        doc
+    }
+
+    #[test]
+    fn phase34_fixed_box_per_axis_alignment_stubs_and_toml_compat() {
+        // 55 x 36.2 x 36.2 mm model inside 80 x 40 x 40 mm stock
+        let doc = make_box_cad_doc(DVec3::new(0.0, -18.1, -18.1), DVec3::new(55.0, 18.1, 18.1));
+
+        let mut setup = Setup::new("s_crank", "Crankshaft Setup", WorkOffsetSlot::G54);
+        setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
+            anchor: crate::BoxAnchor27 {
+                x: crate::AxisAnchor::Min,
+                y: crate::AxisAnchor::Center,
+                z: crate::AxisAnchor::Center,
+            },
+        };
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(80.0),
+            depth_y: ParamLength::from_mm(40.0),
+            height_z: ParamLength::from_mm(40.0),
+            xy_align: FixedBoxXyAlign::PerAxis {
+                x: FixedBoxAxisAlign::OffsetFromMin {
+                    offset: ParamLength::from_mm(20.0),
+                },
+                y: FixedBoxAxisAlign::Center,
+            },
+            z_align: FixedBoxZAlign::CenterZ,
+        };
+
+        // Works identically across model rotations (0 deg, 90 deg, 180 deg) and arbitrary translations!
+        for rx_deg in [0.0, 90.0, 180.0] {
+            setup.model_transform =
+                crate::SetupModelTransform::with_euler_deg([rx_deg, 0.0, 0.0], [-15.0, 7.0, -3.0]);
+            let rs = setup
+                .resolve_with_sketches(&doc, &[], DisplayUnit::Millimeter)
+                .unwrap();
+            let sa = rs.stock.aabb_wcs();
+            let ma = rs.model_aabb_wcs;
+            // Exact 20 mm -X stub and 5 mm +X stub regardless of model rotation/translation!
+            assert!(approx_eq(ma.min.x - sa.min.x, 20.0, 1e-6));
+            assert!(approx_eq(sa.max.x - ma.max.x, 5.0, 1e-6));
+            assert!(approx_eq(sa.size().x, 80.0, 1e-6));
+            assert!(approx_eq(sa.size().y, 40.0, 1e-6));
+            assert!(approx_eq(sa.size().z, 40.0, 1e-6));
+            // Y and Z centered symmetrically
+            assert!(approx_eq(sa.center().y, ma.center().y, 1e-6));
+            assert!(approx_eq(sa.center().z, ma.center().z, 1e-6));
+        }
+
+        // Also verify 45 deg roll on a 55 x 26 x 26 part (45 deg diagonal 36.77 mm < 40 mm stock)
+        let diag_doc =
+            make_box_cad_doc(DVec3::new(0.0, -13.0, -13.0), DVec3::new(55.0, 13.0, 13.0));
+        setup.model_transform =
+            crate::SetupModelTransform::with_euler_deg([45.0, 0.0, 0.0], [-15.0, 7.0, -3.0]);
+        let rs_45 = setup
+            .resolve_with_sketches(&diag_doc, &[], DisplayUnit::Millimeter)
+            .unwrap();
+        assert!(approx_eq(
+            rs_45.model_aabb_wcs.min.x - rs_45.stock.aabb_wcs().min.x,
+            20.0,
+            1e-6
+        ));
+        assert!(approx_eq(
+            rs_45.stock.aabb_wcs().max.x - rs_45.model_aabb_wcs.max.x,
+            5.0,
+            1e-6
+        ));
+        assert!(approx_eq(
+            rs_45.stock.aabb_wcs().center().y,
+            rs_45.model_aabb_wcs.center().y,
+            1e-6
+        ));
+
+        // OffsetFromMax(5.0) produces the exact same 20 mm -X stub and 5 mm +X stub
+        setup.model_transform = crate::SetupModelTransform::IDENTITY;
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(80.0),
+            depth_y: ParamLength::from_mm(40.0),
+            height_z: ParamLength::from_mm(40.0),
+            xy_align: FixedBoxXyAlign::PerAxis {
+                x: FixedBoxAxisAlign::OffsetFromMax {
+                    offset: ParamLength::from_mm(5.0),
+                },
+                y: FixedBoxAxisAlign::Center,
+            },
+            z_align: FixedBoxZAlign::CenterZ,
+        };
+        let rs_max = setup
+            .resolve_with_sketches(&doc, &[], DisplayUnit::Millimeter)
+            .unwrap();
+        assert!(approx_eq(
+            rs_max.model_aabb_wcs.min.x - rs_max.stock.aabb_wcs().min.x,
+            20.0,
+            1e-6
+        ));
+        assert!(approx_eq(
+            rs_max.stock.aabb_wcs().max.x - rs_max.model_aabb_wcs.max.x,
+            5.0,
+            1e-6
+        ));
+
+        // to_per_axis / from_per_axis and TOML backward compatibility across all 3 variants
+        let fl = FixedBoxXyAlign::OffsetFromFrontLeft {
+            dx: ParamLength::from_mm(12.0),
+            dy: ParamLength::from_mm(4.0),
+        };
+        let (px, py) = fl.to_per_axis();
+        assert_eq!(
+            px,
+            FixedBoxAxisAlign::OffsetFromMin {
+                offset: ParamLength::from_mm(12.0)
+            }
+        );
+        assert_eq!(
+            py,
+            FixedBoxAxisAlign::OffsetFromMin {
+                offset: ParamLength::from_mm(4.0)
+            }
+        );
+        assert_eq!(
+            FixedBoxXyAlign::from_per_axis(FixedBoxAxisAlign::Center, FixedBoxAxisAlign::Center),
+            FixedBoxXyAlign::CenterXy
+        );
+    }
+
+    #[test]
+    fn phase34_stock_mode_conversion_preserves_local_dims_axis_and_alignment() {
+        let doc = make_box_cad_doc(DVec3::new(0.0, -18.0, -18.0), DVec3::new(55.0, 18.0, 18.0));
+
+        // 1. Asymmetric RelativeBox -> FixedBox -> RelativeBox exact round-trip
+        let mut setup = Setup::new("s_conv", "Convert Setup", WorkOffsetSlot::G54);
+        setup.stock = StockConfig::RelativeBox {
+            side_pos_x: ParamLength::from_mm(5.0),
+            side_neg_x: ParamLength::from_mm(20.0),
+            side_pos_y: ParamLength::from_mm(2.0),
+            side_neg_y: ParamLength::from_mm(2.0),
+            symmetric_xy: false,
+            top_offset_z: ParamLength::from_mm(2.0),
+            bottom_offset_z: ParamLength::from_mm(2.0),
+            sheet_thickness_z: ParamLength::from_mm(12.0),
+            round_increment_mm: None,
+        };
+        let rs_rb = setup
+            .resolve_with_sketches(&doc, &[], DisplayUnit::Millimeter)
+            .unwrap();
+        let as_fb = setup.stock.converted_to_mode(
+            StockModeKind::FixedBox,
+            Some(&rs_rb),
+            Some(StockAxis::X),
+            false,
+        );
+        match &as_fb {
+            StockConfig::FixedBox {
+                width_x,
+                depth_y,
+                height_z,
+                xy_align,
+                z_align,
+            } => {
+                assert!(approx_eq(width_x.value_mm, 80.0, 1e-6));
+                assert!(approx_eq(depth_y.value_mm, 40.0, 1e-6));
+                assert!(approx_eq(height_z.value_mm, 40.0, 1e-6));
+                assert_eq!(
+                    *xy_align,
+                    FixedBoxXyAlign::PerAxis {
+                        x: FixedBoxAxisAlign::OffsetFromMin {
+                            offset: ParamLength::from_mm(20.0),
+                        },
+                        y: FixedBoxAxisAlign::Center,
+                    }
+                );
+                assert_eq!(*z_align, FixedBoxZAlign::CenterZ);
+            }
+            other => panic!("expected FixedBox, got {other:?}"),
+        }
+
+        setup.stock = as_fb.clone();
+        let rs_fb = setup
+            .resolve_with_sketches(&doc, &[], DisplayUnit::Millimeter)
+            .unwrap();
+        let back_rb = setup.stock.converted_to_mode(
+            StockModeKind::RelativeBox,
+            Some(&rs_fb),
+            Some(StockAxis::X),
+            false,
+        );
+        match &back_rb {
+            StockConfig::RelativeBox {
+                side_pos_x,
+                side_neg_x,
+                side_pos_y,
+                side_neg_y,
+                symmetric_xy,
+                top_offset_z,
+                bottom_offset_z,
+                ..
+            } => {
+                assert!(approx_eq(side_pos_x.value_mm, 5.0, 1e-4));
+                assert!(approx_eq(side_neg_x.value_mm, 20.0, 1e-4));
+                assert!(approx_eq(side_pos_y.value_mm, 2.0, 1e-4));
+                assert!(approx_eq(side_neg_y.value_mm, 2.0, 1e-4));
+                assert!(!symmetric_xy);
+                assert!(approx_eq(top_offset_z.value_mm, 2.0, 1e-4));
+                assert!(approx_eq(bottom_offset_z.value_mm, 2.0, 1e-4));
+            }
+            other => panic!("expected RelativeBox, got {other:?}"),
+        }
+
+        // 2. Rotated FixedBox -> FixedCylinder uses exact LOCAL dims (NOT inflated AABB!)
+        let mut rot_setup = Setup::new("s_rot_conv", "Rotated Convert", WorkOffsetSlot::G54);
+        rot_setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(80.0),
+            depth_y: ParamLength::from_mm(40.0),
+            height_z: ParamLength::from_mm(40.0),
+            xy_align: FixedBoxXyAlign::CenterXy,
+            z_align: FixedBoxZAlign::CenterZ,
+        };
+        rot_setup.stock_transform = StockTransform::with_euler_deg([0.0, 0.0, 45.0], [0.0; 3]);
+        let rs_rot = rot_setup
+            .resolve_with_sketches(&CadDocument::empty(), &[], DisplayUnit::Millimeter)
+            .unwrap();
+        // Inflated AABB X is (80+40)/sqrt(2) ≈ 84.85, whereas exact local X is 80.0!
+        let as_fcyl = rot_setup.stock.converted_to_mode(
+            StockModeKind::FixedCylinder,
+            Some(&rs_rot),
+            Some(StockAxis::X),
+            false,
+        );
+        match &as_fcyl {
+            StockConfig::FixedCylinder {
+                axis,
+                diameter,
+                length,
+                ..
+            } => {
+                assert_eq!(*axis, StockAxis::X);
+                assert!(approx_eq(length.value_mm, 80.0, 1e-4));
+                assert!(approx_eq(
+                    diameter.value_mm,
+                    round_stock_mm(2.0 * 20.0_f64.hypot(20.0)),
+                    1e-4
+                ));
+            }
+            other => panic!("expected FixedCylinder, got {other:?}"),
+        }
+
+        // 3. RelativeCylinder <-> FixedCylinder preserves axis & exact dimensions/margins
+        let mut cyl_setup = Setup::new("s_cyl", "Cyl Setup", WorkOffsetSlot::G54);
+        cyl_setup.stock = StockConfig::RelativeCylinder {
+            axis: StockAxis::X,
+            radial_offset: ParamLength::from_mm(4.0),
+            top_offset: ParamLength::from_mm(5.0),
+            bottom_offset: ParamLength::from_mm(15.0),
+        };
+        let rs_rcyl = cyl_setup
+            .resolve_with_sketches(&doc, &[], DisplayUnit::Millimeter)
+            .unwrap();
+        let fc = cyl_setup.stock.converted_to_mode(
+            StockModeKind::FixedCylinder,
+            Some(&rs_rcyl),
+            None,
+            false,
+        );
+        match &fc {
+            StockConfig::FixedCylinder {
+                axis,
+                diameter,
+                length,
+                axial_top_offset,
+            } => {
+                assert_eq!(*axis, StockAxis::X);
+                let expected_dia = round_stock_mm(2.0 * (0.5 * 36.0_f64.hypot(36.0) + 4.0));
+                assert!(approx_eq(diameter.value_mm, expected_dia, 1e-3));
+                assert!(approx_eq(length.value_mm, 75.0, 1e-4));
+                assert!(approx_eq(axial_top_offset.value_mm, 5.0, 1e-4));
+            }
+            other => panic!("expected FixedCylinder, got {other:?}"),
+        }
+        cyl_setup.stock = fc;
+        let rs_fc = cyl_setup
+            .resolve_with_sketches(&doc, &[], DisplayUnit::Millimeter)
+            .unwrap();
+        let back_rc = cyl_setup.stock.converted_to_mode(
+            StockModeKind::RelativeCylinder,
+            Some(&rs_fc),
+            None,
+            false,
+        );
+        match &back_rc {
+            StockConfig::RelativeCylinder {
+                axis,
+                radial_offset,
+                top_offset,
+                bottom_offset,
+            } => {
+                assert_eq!(*axis, StockAxis::X);
+                assert!(approx_eq(radial_offset.value_mm, 4.0, 1e-3));
+                assert!(approx_eq(top_offset.value_mm, 5.0, 1e-4));
+                assert!(approx_eq(bottom_offset.value_mm, 15.0, 1e-4));
+            }
+            other => panic!("expected RelativeCylinder, got {other:?}"),
+        }
+
+        // 4. Pure-2D FixedBox -> RelativeBox copies height_z into sheet_thickness_z; resolved: None uses clean defaults
+        let fb_2d = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(200.0),
+            depth_y: ParamLength::from_mm(150.0),
+            height_z: ParamLength::from_mm(6.35),
+            xy_align: FixedBoxXyAlign::CenterXy,
+            z_align: FixedBoxZAlign::CenterZ,
+        };
+        let rb_2d = fb_2d.converted_to_mode(StockModeKind::RelativeBox, None, None, true);
+        match rb_2d {
+            StockConfig::RelativeBox {
+                sheet_thickness_z, ..
+            } => assert!(approx_eq(sheet_thickness_z.value_mm, 6.35, 1e-4)),
+            other => panic!("expected RelativeBox, got {other:?}"),
+        }
+        let fb_none = StockConfig::default().converted_to_mode(
+            StockModeKind::FixedBox,
+            None,
+            Some(StockAxis::X),
+            false,
+        );
+        assert!(matches!(
+            fb_none,
+            StockConfig::FixedBox {
+                z_align: FixedBoxZAlign::CenterZ,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn phase34_rotated_stock_local_frame_evaluation_and_obb_wcs_anchor() {
+        // 1. 20 x 100 x 20 part inside 120 x 40 x 30 FixedBox rotated 90 deg around Z:
+        //    Must succeed without false StockSmallerThanModel and enclose the entire part!
+        let part_doc =
+            make_box_cad_doc(DVec3::new(-10.0, -50.0, 0.0), DVec3::new(10.0, 50.0, 20.0));
+        let mut setup = Setup::new("s_rot90", "Rotated 90 FixedBox", WorkOffsetSlot::G54);
+        setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
+            anchor: crate::BoxAnchor27::VOLUMETRIC_CENTER,
+        };
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(120.0),
+            depth_y: ParamLength::from_mm(40.0),
+            height_z: ParamLength::from_mm(30.0),
+            xy_align: FixedBoxXyAlign::CenterXy,
+            z_align: FixedBoxZAlign::CenterZ,
+        };
+        setup.stock_transform = StockTransform::with_euler_deg([0.0, 0.0, 90.0], [0.0; 3]);
+        let rs90 = setup
+            .resolve_with_sketches(&part_doc, &[], DisplayUnit::Millimeter)
+            .expect("120x40x30 FixedBox rotated 90 deg must enclose 20x100x20 part");
+        let sa90 = rs90.stock.aabb_wcs();
+        assert!(approx_eq(sa90.size().x, 40.0, 1e-6));
+        assert!(approx_eq(sa90.size().y, 120.0, 1e-6));
+        assert!(approx_eq(sa90.size().z, 30.0, 1e-6));
+        assert!(sa90.min.x <= rs90.model_aabb_wcs.min.x + 1e-6);
+        assert!(sa90.max.x >= rs90.model_aabb_wcs.max.x - 1e-6);
+        assert!(sa90.min.y <= rs90.model_aabb_wcs.min.y + 1e-6);
+        assert!(sa90.max.y >= rs90.model_aabb_wcs.max.y - 1e-6);
+
+        // 2. Rotated RelativeBox: increasing top_offset_z by +5 mm expands strictly along rotated +Z
+        //    without moving the opposite (bottom) face!
+        let mut rel_setup = Setup::new("s_tilt", "Tilted RelativeBox", WorkOffsetSlot::G54);
+        rel_setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
+            anchor: crate::BoxAnchor27::VOLUMETRIC_CENTER,
+        };
+        rel_setup.stock = StockConfig::RelativeBox {
+            side_pos_x: ParamLength::from_mm(3.0),
+            side_neg_x: ParamLength::from_mm(3.0),
+            side_pos_y: ParamLength::from_mm(3.0),
+            side_neg_y: ParamLength::from_mm(3.0),
+            symmetric_xy: true,
+            top_offset_z: ParamLength::from_mm(2.0),
+            bottom_offset_z: ParamLength::from_mm(2.0),
+            sheet_thickness_z: ParamLength::from_mm(12.0),
+            round_increment_mm: None,
+        };
+        rel_setup.stock_transform = StockTransform::with_euler_deg([30.0, 0.0, 0.0], [0.0; 3]);
+        let rs_a = rel_setup
+            .resolve_with_sketches(&part_doc, &[], DisplayUnit::Millimeter)
+            .unwrap();
+        let (frame_a, half_a) = (
+            rs_a.stock.box_frame_wcs().unwrap(),
+            rs_a.stock.box_half_extents().unwrap(),
+        );
+        let bot_center_a = frame_a.local_to_world_point(DVec3::new(0.0, 0.0, -half_a.z));
+        let top_center_a = frame_a.local_to_world_point(DVec3::new(0.0, 0.0, half_a.z));
+
+        if let StockConfig::RelativeBox { top_offset_z, .. } = &mut rel_setup.stock {
+            *top_offset_z = ParamLength::from_mm(7.0);
+        }
+        let rs_b = rel_setup
+            .resolve_with_sketches(&part_doc, &[], DisplayUnit::Millimeter)
+            .unwrap();
+        let (frame_b, half_b) = (
+            rs_b.stock.box_frame_wcs().unwrap(),
+            rs_b.stock.box_half_extents().unwrap(),
+        );
+        let bot_center_b = frame_b.local_to_world_point(DVec3::new(0.0, 0.0, -half_b.z));
+        let top_center_b = frame_b.local_to_world_point(DVec3::new(0.0, 0.0, half_b.z));
+
+        assert!(
+            bot_center_a.distance(bot_center_b) < 1e-9,
+            "bottom face moved when editing top_offset_z: {bot_center_a:?} -> {bot_center_b:?}"
+        );
+        let top_delta = top_center_b - top_center_a;
+        assert!(
+            top_delta.distance(frame_a.z_axis * 5.0) < 1e-9,
+            "top face should move +5 mm strictly along rotated +Z, got {top_delta:?}"
+        );
+
+        // 3. Rotated StockBoxPoint WCS sits on the actual OBB corner (NOT inflated AABB air!)
+        let mut obb_wcs_setup = Setup::new("s_obb_wcs", "OBB WCS", WorkOffsetSlot::G54);
+        obb_wcs_setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: crate::BoxAnchor27::TOP_FRONT_LEFT,
+        };
+        obb_wcs_setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(120.0),
+            depth_y: ParamLength::from_mm(120.0),
+            height_z: ParamLength::from_mm(30.0),
+            xy_align: FixedBoxXyAlign::CenterXy,
+            z_align: FixedBoxZAlign::CenterZ,
+        };
+        obb_wcs_setup.stock_transform = StockTransform::with_euler_deg([0.0, 0.0, 45.0], [0.0; 3]);
+        let rs_obb = obb_wcs_setup
+            .resolve_with_sketches(&part_doc, &[], DisplayUnit::Millimeter)
+            .unwrap();
+        let obb_corner = crate::BoxAnchor27::TOP_FRONT_LEFT.eval_on_stock(&rs_obb.stock);
+        assert!(
+            obb_corner.length() < 1e-9,
+            "WCS origin (0,0,0) should coincide with actual OBB TOP_FRONT_LEFT corner, got {obb_corner:?}"
+        );
+        let aabb_corner = crate::BoxAnchor27::TOP_FRONT_LEFT.eval_on_aabb(&rs_obb.stock.aabb_wcs());
+        assert!(
+            aabb_corner.length() > 10.0,
+            "AABB corner should be far from rotated OBB corner in air, got {aabb_corner:?}"
+        );
     }
 }

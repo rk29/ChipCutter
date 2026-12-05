@@ -567,6 +567,7 @@ fn render_stock_offsets_body(
                 let xy_label = match xy_align {
                     FixedBoxXyAlign::CenterXy => "Centered in XY",
                     FixedBoxXyAlign::OffsetFromFrontLeft { .. } => "Offset from Front-Left",
+                    FixedBoxXyAlign::PerAxis { .. } => "Per-Axis (X / Y)",
                 };
                 let mut xy_changed = false;
                 f.set_tip(

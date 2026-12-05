@@ -2536,6 +2536,7 @@ mod tests {
             chuck_u_min: -50.0,
             chuck_u_max: -30.0,
             chuck_radius_mm: 32.5,
+            tailstock_tip_u_mm: None,
             unwind_mode: chip_cam::RotaryUnwindMode::ContinuousMultiTurn,
         };
         let exp = RotaryExpectation {

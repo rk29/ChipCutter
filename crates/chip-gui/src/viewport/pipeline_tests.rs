@@ -460,6 +460,7 @@ fn cad_world_transform_matches_rotary_wcs_rotation_across_axes_directions_and_ti
                 chuck_u_min: -60.0,
                 chuck_u_max: -40.0,
                 chuck_radius_mm: 32.0,
+                tailstock_tip_u_mm: None,
                 unwind_mode: RotaryUnwindMode::ContinuousMultiTurn,
             };
 
@@ -527,6 +528,7 @@ fn rotary_simulation_rotates_ghost_model_solid_and_brep_edges_in_sync() {
         chuck_u_min: -80.0,
         chuck_u_max: -60.0,
         chuck_radius_mm: 45.0,
+        tailstock_tip_u_mm: None,
         unwind_mode: RotaryUnwindMode::ContinuousMultiTurn,
     };
 

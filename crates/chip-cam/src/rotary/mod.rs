@@ -9,7 +9,10 @@ mod window;
 use chip_math::{Aabb3, DVec3, EvalContext, ParamLength};
 use serde::{Deserialize, Serialize};
 
-use crate::stock::{ResolvedStockGeometry, StockAxis};
+use crate::{
+    stock::{ResolvedStockGeometry, StockAxis},
+    workholding::{FixtureBody, FixtureKind},
+};
 
 pub use indexed::{build_indexed_virtual_setup, compute_index_angle_for_normal};
 #[cfg(test)]
@@ -336,6 +339,20 @@ impl RotaryConfig {
         stock: &ResolvedStockGeometry,
         eval_ctx: &EvalContext,
     ) -> Option<ResolvedRotaryConfig> {
+        self.resolve_with_fixtures(stock, eval_ctx, &[])
+    }
+
+    /// Resolves this [`RotaryConfig`] against `stock` and any enabled [`FixtureKind::RotaryModule`]
+    /// workholding fixture on the setup so the rotary axial keep-out envelope reflects the real
+    /// jaw tip and optional tailstock live-center tip.
+    ///
+    /// Bit-for-bit identical to [`Self::resolve`] when no enabled `RotaryModule` fixture is present.
+    pub fn resolve_with_fixtures(
+        &self,
+        stock: &ResolvedStockGeometry,
+        eval_ctx: &EvalContext,
+        fixtures: &[FixtureBody],
+    ) -> Option<ResolvedRotaryConfig> {
         if self.is_disabled() {
             return None;
         }
@@ -355,12 +372,42 @@ impl RotaryConfig {
         let clearance_offset = cfg.clearance_radial_offset.value_mm.max(0.0);
         let clearance_radius_mm = stock_outer_radius_mm + clearance_offset;
         let chuck_len = cfg.chuck_length.value_mm.max(0.0);
-        let chuck_radius_mm = (0.5 * cfg.chuck_diameter.value_mm).max(stock_outer_radius_mm);
-        let (chuck_u_min, chuck_u_max) = if cfg.chuck_end_positive {
+        let mut chuck_radius_mm = (0.5 * cfg.chuck_diameter.value_mm).max(stock_outer_radius_mm);
+        let (mut chuck_u_min, mut chuck_u_max) = if cfg.chuck_end_positive {
             (stock_u_max, stock_u_max + chuck_len)
         } else {
             (stock_u_min - chuck_len, stock_u_min)
         };
+        let mut tailstock_tip_u_mm = None;
+
+        if let Some(rot_spec) = fixtures.iter().find_map(|f| {
+            if !f.enabled {
+                return None;
+            }
+            match &f.kind {
+                FixtureKind::RotaryModule(spec) if spec.axis == cfg.axis => Some(spec),
+                _ => None,
+            }
+        }) {
+            let mut eval_spec = (**rot_spec).clone();
+            eval_spec.reevaluate(eval_ctx);
+            let placement = eval_spec.resolve_placement(stock);
+            let fix_chuck_len = eval_spec.chuck_length.value_mm.max(0.0);
+            if eval_spec.chuck_end_positive == cfg.chuck_end_positive {
+                if cfg.chuck_end_positive {
+                    chuck_u_min = placement.jaw_tip_u_mm.min(placement.chuck_face_u_mm);
+                    chuck_u_max =
+                        (placement.chuck_face_u_mm + fix_chuck_len).max(placement.jaw_tip_u_mm);
+                } else {
+                    chuck_u_min =
+                        (placement.chuck_face_u_mm - fix_chuck_len).min(placement.jaw_tip_u_mm);
+                    chuck_u_max = placement.jaw_tip_u_mm.max(placement.chuck_face_u_mm);
+                }
+                chuck_radius_mm =
+                    (0.5 * eval_spec.chuck_diameter.value_mm).max(stock_outer_radius_mm);
+                tailstock_tip_u_mm = placement.tailstock_tip_u_mm;
+            }
+        }
 
         Some(ResolvedRotaryConfig {
             mode: cfg.mode,
@@ -376,6 +423,7 @@ impl RotaryConfig {
             chuck_u_min,
             chuck_u_max,
             chuck_radius_mm,
+            tailstock_tip_u_mm,
             unwind_mode: cfg.unwind_mode,
         })
     }
@@ -401,6 +449,9 @@ pub struct ResolvedRotaryConfig {
     pub chuck_u_min: f64,
     pub chuck_u_max: f64,
     pub chuck_radius_mm: f64,
+    /// Optional axial coordinate (`mm` along `axis`) of an enabled [`FixtureKind::RotaryModule`]
+    /// tailstock live-center tip on the end opposite the chuck (`None` when no tailstock is active).
+    pub tailstock_tip_u_mm: Option<f64>,
     pub unwind_mode: RotaryUnwindMode,
 }
 
@@ -622,6 +673,24 @@ pub fn rotary_chuck_guard_u(rot: &ResolvedRotaryConfig, tool_diameter_mm: f64) -
     } else {
         rot.chuck_u_max + guard
     }
+}
+
+/// Computes the hard tailstock keep-out boundary plane coordinate (`mm` along `rot.axis`)
+/// when an enabled [`crate::workholding::FixtureKind::RotaryModule`] provides a tailstock live center:
+/// - When `!rot.chuck_end_positive` (tailstock at `+U`): `tailstock_tip_u - (tool_r + 0.5 mm)`
+///   (tool centerline must satisfy `u <= tailstock_guard_u`).
+/// - When `rot.chuck_end_positive` (tailstock at `-U`): `tailstock_tip_u + (tool_r + 0.5 mm)`
+///   (tool centerline must satisfy `u >= tailstock_guard_u`).
+#[inline]
+pub fn rotary_tailstock_guard_u(rot: &ResolvedRotaryConfig, tool_diameter_mm: f64) -> Option<f64> {
+    let tip_u = rot.tailstock_tip_u_mm?;
+    let tool_r = 0.5 * tool_diameter_mm.max(0.1);
+    let guard = tool_r + ROTARY_CHUCK_GUARD_CLEARANCE_MM;
+    Some(if rot.chuck_end_positive {
+        tip_u + guard
+    } else {
+        tip_u - guard
+    })
 }
 
 /// Evaluates the exact analytical raw stock outer radius (`mm` from `rot.center_wcs`) directly
@@ -1062,6 +1131,7 @@ mod tests {
             chuck_u_min: -60.0,
             chuck_u_max: -40.0,
             chuck_radius_mm: 32.5,
+            tailstock_tip_u_mm: None,
             unwind_mode: RotaryUnwindMode::ContinuousMultiTurn,
         }
     }

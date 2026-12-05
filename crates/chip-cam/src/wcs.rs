@@ -209,6 +209,39 @@ impl BoxAnchor27 {
         )
     }
 
+    /// Evaluates this 27-point anchor directly on a [`crate::stock::ResolvedStockGeometry`]:
+    /// - For `Box`: evaluates on the true oriented bounding box (OBB) via `frame_wcs`
+    ///   (bit-for-bit identical to [`Self::eval_on_aabb`] when axis-aligned).
+    /// - For `Cylinder`: falls back to `self.eval_on_aabb(&stock.aabb_wcs())`.
+    #[inline]
+    pub fn eval_on_stock(self, stock: &crate::stock::ResolvedStockGeometry) -> DVec3 {
+        match *stock {
+            crate::stock::ResolvedStockGeometry::Box {
+                aabb_wcs,
+                local_half_extents_mm,
+                frame_wcs,
+            } => {
+                if stock.is_axis_aligned() {
+                    self.eval_on_aabb(&aabb_wcs)
+                } else {
+                    let sign = |a: AxisAnchor| match a {
+                        AxisAnchor::Min => -1.0,
+                        AxisAnchor::Center => 0.0,
+                        AxisAnchor::Max => 1.0,
+                    };
+                    frame_wcs.local_to_world_point(DVec3::new(
+                        sign(self.x) * local_half_extents_mm.x,
+                        sign(self.y) * local_half_extents_mm.y,
+                        sign(self.z) * local_half_extents_mm.z,
+                    ))
+                }
+            }
+            crate::stock::ResolvedStockGeometry::Cylinder { aabb_wcs, .. } => {
+                self.eval_on_aabb(&aabb_wcs)
+            }
+        }
+    }
+
     pub fn label(self) -> String {
         let z_lbl = match self.z {
             AxisAnchor::Max => "Top",

@@ -10,6 +10,7 @@ use chip_math::{
 use crate::{
     rotary::RotaryAxisKind,
     setup::{ResolvedSetup, Setup},
+    stock::ResolvedStockGeometry,
     wcs::CamError,
 };
 
@@ -17,7 +18,8 @@ use super::{
     model::{
         FixtureBody, FixtureGridPattern, FixtureKind, FixturePlateClamp, FixturePlateGridOverlay,
         FixturePlatePin, FixturePlatePreset, FixtureZRef, ResolvedFixtureSolid, RotaryChuckKind,
-        RotaryJawOrientation, ViseClampAxis, ViseFixedSide,
+        RotaryJawOrientation, RotaryModulePlacement, ViseClampAxis, ViseFixedSide,
+        jaw_stock_radial_extent_mm, rotary_module_frame,
     },
     plate_grid::{enumerate_plate_grid_holes, grid_coord_to_xy_mm},
 };
@@ -39,16 +41,15 @@ where
         return Ok(Vec::new());
     }
     let eval_ctx = resolved.eval_context(display_unit);
-    let stock_aabb = resolved.stock.aabb_wcs();
     let plate_shift_xy = resolved.fixture_plate_wcs_shift_xy_mm;
     let mut out = Vec::with_capacity(setup.fixtures.len());
     for fixture in &setup.fixtures {
         if !fixture.enabled {
             continue;
         }
-        out.push(resolve_fixture_body_with_plate_shift(
+        out.push(resolve_fixture_body_for_stock(
             fixture,
-            &stock_aabb,
+            &resolved.stock,
             &eval_ctx,
             plate_shift_xy,
             &mut lookup_model,
@@ -93,6 +94,24 @@ pub fn resolve_fixture_body_with_plate_shift<'a, F>(
 where
     F: FnMut(&str) -> Option<&'a CadDocument>,
 {
+    let stock = ResolvedStockGeometry::axis_aligned_box(*stock_aabb);
+    resolve_fixture_body_for_stock(fixture, &stock, eval_ctx, plate_wcs_shift_xy, lookup_model)
+}
+
+/// Resolves a single [`FixtureBody`] against exact [`ResolvedStockGeometry`] (preserving exact
+/// cylindrical and oriented-box stock radii for auto-opening rotary chuck jaws) while applying
+/// `plate_wcs_shift_xy` to [`FixtureKind::FixturePlate`] grid origins.
+pub fn resolve_fixture_body_for_stock<'a, F>(
+    fixture: &FixtureBody,
+    stock: &ResolvedStockGeometry,
+    eval_ctx: &EvalContext,
+    plate_wcs_shift_xy: DVec2,
+    lookup_model: &mut F,
+) -> Result<ResolvedFixtureSolid, CamError>
+where
+    F: FnMut(&str) -> Option<&'a CadDocument>,
+{
+    let stock_aabb = &stock.aabb_wcs();
     let mut eval_fix = fixture.clone();
     eval_fix.reevaluate(eval_ctx);
 
@@ -343,33 +362,41 @@ where
             (mesh, fp)
         }
         FixtureKind::RotaryModule(rot) => {
-            let chuck_face_override = match &rot.chuck_face_u {
-                Some(v) => Some(validate_finite(fname, "chuck_face_u", v.value_mm)?),
-                None => None,
-            };
-            let tailstock_tip_override = match &rot.tailstock_u_offset {
-                Some(v) => Some(validate_finite(fname, "tailstock_u_offset", v.value_mm)?),
-                None => None,
-            };
+            let _ =
+                validate_non_negative(fname, "stock_grip_depth", rot.stock_grip_depth.value_mm)?;
+            let _ = validate_finite(fname, "chuck_axial_offset", rot.chuck_axial_offset.value_mm)?;
+            let _ = validate_finite(
+                fname,
+                "tailstock_axial_offset",
+                rot.tailstock_axial_offset.value_mm,
+            )?;
+            if let Some(v) = &rot.chuck_face_u {
+                let _ = validate_finite(fname, "chuck_face_u", v.value_mm)?;
+            }
+            if let Some(v) = &rot.tailstock_u_offset {
+                let _ = validate_finite(fname, "tailstock_u_offset", v.value_mm)?;
+            }
+            let center_offset_wcs = [
+                validate_finite(
+                    fname,
+                    "center_offset_wcs[0]",
+                    rot.center_offset_wcs[0].value_mm,
+                )?,
+                validate_finite(
+                    fname,
+                    "center_offset_wcs[1]",
+                    rot.center_offset_wcs[1].value_mm,
+                )?,
+            ];
+            let placement = rot.resolve_placement(stock);
             build_rotary_module_mesh(
                 fname,
-                stock_aabb,
+                stock,
+                placement,
                 RotaryModuleBuildParams {
                     axis: rot.axis,
                     chuck_end_positive: rot.chuck_end_positive,
-                    center_offset_wcs: [
-                        validate_finite(
-                            fname,
-                            "center_offset_wcs[0]",
-                            rot.center_offset_wcs[0].value_mm,
-                        )?,
-                        validate_finite(
-                            fname,
-                            "center_offset_wcs[1]",
-                            rot.center_offset_wcs[1].value_mm,
-                        )?,
-                    ],
-                    chuck_face_u: chuck_face_override,
+                    center_offset_wcs,
                     headstock_length: validate_positive(
                         fname,
                         "headstock_length",
@@ -408,7 +435,6 @@ where
                         rot.jaw_radial_step.value_mm,
                     )?,
                     include_tailstock: rot.include_tailstock,
-                    tailstock_u_offset: tailstock_tip_override,
                     tailstock_length: validate_positive(
                         fname,
                         "tailstock_length",
@@ -985,7 +1011,6 @@ struct RotaryModuleBuildParams {
     axis: RotaryAxisKind,
     chuck_end_positive: bool,
     center_offset_wcs: [f64; 2],
-    chuck_face_u: Option<f64>,
     headstock_length: f64,
     headstock_width: f64,
     headstock_height: f64,
@@ -996,7 +1021,6 @@ struct RotaryModuleBuildParams {
     jaw_protrusion: f64,
     jaw_radial_step: f64,
     include_tailstock: bool,
-    tailstock_u_offset: Option<f64>,
     tailstock_length: f64,
     tailstock_width: f64,
     tailstock_height: f64,
@@ -1004,34 +1028,6 @@ struct RotaryModuleBuildParams {
     include_base_plate: bool,
     base_plate_thickness: f64,
     base_plate_width: f64,
-}
-
-/// Right-handed orthonormal frame `(origin, e_u, e_v, e_w)` aligned to `axis` with `+e_w` pointing
-/// toward `+Z` for horizontal rotary axes (`XAxis` / `YAxis`).
-fn rotary_module_frame(
-    axis: RotaryAxisKind,
-    center_offset_wcs: [f64; 2],
-) -> (DVec3, DVec3, DVec3, DVec3) {
-    match axis {
-        RotaryAxisKind::XAxis => (
-            DVec3::new(0.0, center_offset_wcs[0], center_offset_wcs[1]),
-            DVec3::X,
-            DVec3::Y,
-            DVec3::Z,
-        ),
-        RotaryAxisKind::YAxis => (
-            DVec3::new(center_offset_wcs[0], 0.0, center_offset_wcs[1]),
-            DVec3::Y,
-            DVec3::NEG_X,
-            DVec3::Z,
-        ),
-        RotaryAxisKind::ZAxis => (
-            DVec3::new(center_offset_wcs[0], center_offset_wcs[1], 0.0),
-            DVec3::Z,
-            DVec3::X,
-            DVec3::Y,
-        ),
-    }
 }
 
 fn push_component_xy_footprint(
@@ -1053,32 +1049,20 @@ fn push_component_xy_footprint(
 
 /// Builds a strictly watertight, closed-manifold 3D collision mesh and exact 2D XY keep-out
 /// footprint for a [`FixtureKind::RotaryModule`] assembly (headstock housing, cylindrical chuck,
-/// 3-jaw at `120 deg` or 4-jaw at `90 deg` stepped jaws in forward/reverse orientation, optional
-/// live-center tailstock, and optional mounting base plate).
+/// auto-opening 3-jaw at `120 deg` or 4-jaw at `90 deg` stepped jaws in forward/reverse
+/// orientation clamping the exterior of `stock` with `0.1 mm` clearance, optional live-center
+/// tailstock, and optional mounting base plate).
 fn build_rotary_module_mesh(
     _fixture_name: &str,
-    stock_aabb: &Aabb3,
+    stock: &ResolvedStockGeometry,
+    placement: RotaryModulePlacement,
     p: RotaryModuleBuildParams,
 ) -> Result<(TriMesh3D, RegionSet2D), CamError> {
     let (origin, e_u, e_v, e_w) = rotary_module_frame(p.axis, p.center_offset_wcs);
 
-    let (stock_u_min, stock_u_max) = if stock_aabb.is_valid() {
-        match p.axis {
-            RotaryAxisKind::XAxis => (stock_aabb.min.x, stock_aabb.max.x),
-            RotaryAxisKind::YAxis => (stock_aabb.min.y, stock_aabb.max.y),
-            RotaryAxisKind::ZAxis => (stock_aabb.min.z, stock_aabb.max.z),
-        }
-    } else {
-        (-50.0, 50.0)
-    };
-
     // `+dir_sign` moves outward from the workpiece into the chuck body & headstock housing.
     let dir_sign = if p.chuck_end_positive { 1.0 } else { -1.0 };
-    let chuck_face_u = p.chuck_face_u.unwrap_or(if p.chuck_end_positive {
-        stock_u_max
-    } else {
-        stock_u_min
-    });
+    let chuck_face_u = placement.chuck_face_u_mm;
     let chuck_back_u = chuck_face_u + dir_sign * p.chuck_length;
     let headstock_back_u = chuck_back_u + dir_sign * p.headstock_length;
 
@@ -1122,62 +1106,15 @@ fn build_rotary_module_mesh(
     );
     push_component_xy_footprint(&mb.vertices, v_start, &mut fp_sets);
 
-    // 3. Stepped radial chuck jaws: 3 jaws @ 120 deg (`ThreeJaw`) or 4 jaws @ 90 deg (`FourJaw`)
+    // 3. Stepped radial chuck jaws auto-opening to clamp outside `stock` (+0.1 mm visual clearance):
+    //    3 jaws @ 120 deg (`ThreeJaw`) or 4 jaws @ 90 deg (`FourJaw`).
     if p.jaw_protrusion > 1e-4 {
         let jaw_count = p.chuck_kind.jaw_count();
         let jaw_width = (p.chuck_diameter * 0.22).clamp(6.0, 18.0);
         let half_jw = 0.5 * jaw_width;
         let jaw_len = p.jaw_protrusion;
         let jaw_mid = 0.5 * jaw_len;
-
-        // Build strictly simple CCW 2D stepped jaw profile in `(u_local, r)` where `u_local = 0`
-        // sits on `chuck_face_u` and `u_local = jaw_len` protrudes toward the workpiece.
-        let jaw_profile_ur: Vec<(f64, f64)> = match p.jaw_orientation {
-            RotaryJawOrientation::Forward => {
-                let r_low = (chuck_r * 0.22).max(2.0).min(chuck_r * 0.60);
-                let step = p.jaw_radial_step.min((chuck_r - r_low - 1.5).max(0.0));
-                if step > 1e-3 {
-                    let r_mid = chuck_r - step;
-                    vec![
-                        (0.0, r_low),
-                        (jaw_len, r_low),
-                        (jaw_len, r_mid),
-                        (jaw_mid, r_mid),
-                        (jaw_mid, chuck_r),
-                        (0.0, chuck_r),
-                    ]
-                } else {
-                    vec![
-                        (0.0, r_low),
-                        (jaw_len, r_low),
-                        (jaw_len, chuck_r),
-                        (0.0, chuck_r),
-                    ]
-                }
-            }
-            RotaryJawOrientation::Reverse => {
-                let r_low = (chuck_r * 0.42).max(3.0).min(chuck_r * 0.78);
-                let step = p.jaw_radial_step.min(chuck_r * 0.65);
-                if step > 1e-3 {
-                    let r_high = chuck_r + step;
-                    vec![
-                        (0.0, r_low),
-                        (jaw_len, r_low),
-                        (jaw_len, r_high),
-                        (jaw_mid, r_high),
-                        (jaw_mid, chuck_r),
-                        (0.0, chuck_r),
-                    ]
-                } else {
-                    vec![
-                        (0.0, r_low),
-                        (jaw_len, r_low),
-                        (jaw_len, chuck_r),
-                        (0.0, chuck_r),
-                    ]
-                }
-            }
-        };
+        let jaw_radial_thickness = p.jaw_radial_step.max(3.0);
 
         // Unit vector pointing FROM chuck face TOWARD workpiece
         let e_ax = if dir_sign > 0.0 { -e_u } else { e_u };
@@ -1189,6 +1126,61 @@ fn build_rotary_module_mesh(
             let e_r = e_v * c + e_w * s;
             // Choose `e_tan` so `(e_ax, e_r, e_tan)` is strictly right-handed (`e_ax x e_r = e_tan`).
             let e_tan = e_ax.cross(e_r);
+
+            let r_stock_k = jaw_stock_radial_extent_mm(stock, p.axis, origin, e_u, e_v, e_w, th);
+            let r_grip = r_stock_k + 0.1;
+
+            // Build strictly simple CCW 2D stepped jaw profile in `(u_local, r)` where `u_local = 0`
+            // sits on `chuck_face_u` and `u_local = jaw_len` reaches `placement.jaw_tip_u_mm`.
+            let jaw_profile_ur: Vec<(f64, f64)> = match p.jaw_orientation {
+                RotaryJawOrientation::Forward => {
+                    let r_outer_base = chuck_r.max(r_grip + jaw_radial_thickness + 2.0);
+                    let step = p
+                        .jaw_radial_step
+                        .min((r_outer_base - r_grip - 2.0).max(0.0));
+                    if step > 1e-3 {
+                        let r_outer_tip = r_outer_base - step;
+                        vec![
+                            (0.0, r_grip),
+                            (jaw_len, r_grip),
+                            (jaw_len, r_outer_tip),
+                            (jaw_mid, r_outer_tip),
+                            (jaw_mid, r_outer_base),
+                            (0.0, r_outer_base),
+                        ]
+                    } else {
+                        vec![
+                            (0.0, r_grip),
+                            (jaw_len, r_grip),
+                            (jaw_len, r_outer_base),
+                            (0.0, r_outer_base),
+                        ]
+                    }
+                }
+                RotaryJawOrientation::Reverse => {
+                    let r_outer_base = chuck_r.max(r_grip + 3.0);
+                    let step = p.jaw_radial_step.min(chuck_r * 0.65);
+                    if step > 1e-3 {
+                        let r_outer_tip = r_outer_base + step;
+                        vec![
+                            (0.0, r_grip),
+                            (jaw_len, r_grip),
+                            (jaw_len, r_outer_tip),
+                            (jaw_mid, r_outer_tip),
+                            (jaw_mid, r_outer_base),
+                            (0.0, r_outer_base),
+                        ]
+                    } else {
+                        vec![
+                            (0.0, r_grip),
+                            (jaw_len, r_grip),
+                            (jaw_len, r_outer_base),
+                            (0.0, r_outer_base),
+                        ]
+                    }
+                }
+            };
+
             let v_start = mb.vertices.len();
             mb.push_extruded_frame_profile(
                 &jaw_profile_ur,
@@ -1207,12 +1199,9 @@ fn build_rotary_module_mesh(
     // 4. Optional opposite-end tailstock housing + live-center tapered cone (face_id = 4, 5)
     let mut base_u_min = chuck_face_u.min(headstock_back_u);
     let mut base_u_max = chuck_face_u.max(headstock_back_u);
-    if p.include_tailstock {
-        let tail_tip_u = p.tailstock_u_offset.unwrap_or(if p.chuck_end_positive {
-            stock_u_min
-        } else {
-            stock_u_max
-        });
+    if p.include_tailstock
+        && let Some(tail_tip_u) = placement.tailstock_tip_u_mm
+    {
         // Tailstock extends away from the stock in the `-dir_sign` direction.
         let tail_face_u = tail_tip_u - dir_sign * p.center_cone_length;
         let tail_back_u = tail_face_u - dir_sign * p.tailstock_length;

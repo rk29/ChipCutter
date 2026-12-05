@@ -12,6 +12,7 @@ use crate::{
 
 use super::{
     ROTARY_CHUCK_GUARD_CLEARANCE_MM, ResolvedRotaryConfig, RotaryAxisKind, rotary_chuck_guard_u,
+    rotary_tailstock_guard_u,
 };
 
 /// Fully resolved 4th-axis rotary axial (`-U`/`+U`), angular (`θ`), and radial (`r_floor..r_ceiling`)
@@ -34,6 +35,10 @@ pub struct ResolvedRotaryWindow {
     pub chuck_guard_u: f64,
     /// Whether the chuck keep-out guard actively clamped `u_start` or `u_end`.
     pub clamped_by_chuck: bool,
+    /// Optional hard tailstock keep-out boundary plane coordinate (`mm`) along the rotary axis.
+    pub tailstock_guard_u: Option<f64>,
+    /// Whether the tailstock keep-out guard actively clamped `u_start` or `u_end`.
+    pub clamped_by_tailstock: bool,
     pub warnings: Vec<String>,
 }
 
@@ -458,6 +463,29 @@ pub fn resolve_rotary_window(
         ));
     }
 
+    // 3b. Enforce optional tailstock live-center keep-out guard on the end opposite the chuck
+    let tailstock_guard_u = rotary_tailstock_guard_u(rot, tool_d);
+    let mut clamped_by_tailstock = false;
+    if let Some(ts_guard_u) = tailstock_guard_u {
+        if rot.chuck_end_positive {
+            if u_start < ts_guard_u - 1e-9 {
+                let requested = u_start;
+                u_start = ts_guard_u;
+                clamped_by_tailstock = true;
+                warnings.push(format!(
+                    "Rotary axial -U limit ({requested:.2} mm) clamped to {ts_guard_u:.2} mm by tailstock keep-out guard (tool radius + {ROTARY_CHUCK_GUARD_CLEARANCE_MM:.1} mm)."
+                ));
+            }
+        } else if u_end > ts_guard_u + 1e-9 {
+            let requested = u_end;
+            u_end = ts_guard_u;
+            clamped_by_tailstock = true;
+            warnings.push(format!(
+                "Rotary axial +U limit ({requested:.2} mm) clamped to {ts_guard_u:.2} mm by tailstock keep-out guard (tool radius + {ROTARY_CHUCK_GUARD_CLEARANCE_MM:.1} mm)."
+            ));
+        }
+    }
+
     if !u_start.is_finite() || !u_end.is_finite() || u_end <= u_start + 1e-3 {
         return Err(CamError::InvalidRotarySetup {
             op_name: input.op_name.to_string(),
@@ -503,6 +531,8 @@ pub fn resolve_rotary_window(
         r_ceiling,
         chuck_guard_u,
         clamped_by_chuck,
+        tailstock_guard_u,
+        clamped_by_tailstock,
         warnings,
     })
 }
