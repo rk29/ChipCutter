@@ -1065,7 +1065,7 @@ fn cli_driver_handles_real_cli_errors_and_exit_codes() {
 
 #[test]
 fn cli_driver_m103_feeds_and_material_preset_json_roundtrip() {
-    use chip_tools::{ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, default_starter_tool_library};
+    use chip_tools::{ALUMINUM_6061_T6_ID, ALUMINUM_7075_T6_ID, default_starter_tool_library};
 
     use crate::driver::{BddDriver as _, CliDriver, DriverFeedsCalcRequest};
 
@@ -1098,7 +1098,7 @@ fn cli_driver_m103_feeds_and_material_preset_json_roundtrip() {
         matches!(exact, Ok(Some(_))),
         "expected matched preset for 6061-T6 via CLI, got: {exact:?}"
     );
-    let fallback = drv.match_material_preset(first_tool, ALUMINUM_6063_T5_ID);
+    let fallback = drv.match_material_preset(first_tool, ALUMINUM_7075_T6_ID);
     assert!(
         matches!(fallback, Ok(Some(_))),
         "expected aluminum family fallback preset via CLI, got: {fallback:?}"
@@ -1413,7 +1413,7 @@ fn gui_driver_m104b_handles_errors_and_not_applicable_cli_build() {
 fn gui_driver_m104b_profile_guards_feeds_and_home_config_isolation() {
     use chip_machines::builtin_machine_definitions;
     use chip_post::builtin_post_profiles;
-    use chip_tools::{ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, default_starter_tool_library};
+    use chip_tools::{ALUMINUM_6061_T6_ID, ALUMINUM_7075_T6_ID, default_starter_tool_library};
 
     use crate::driver::{BddDriver as _, DriverFeedsCalcRequest, GuiDriver};
 
@@ -1454,7 +1454,7 @@ fn gui_driver_m104b_profile_guards_feeds_and_home_config_isolation() {
         Ok(Some(_))
     ));
     assert!(matches!(
-        drv.match_material_preset(first_tool, ALUMINUM_6063_T5_ID),
+        drv.match_material_preset(first_tool, ALUMINUM_7075_T6_ID),
         Ok(Some(_))
     ));
 

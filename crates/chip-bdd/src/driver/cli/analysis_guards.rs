@@ -3,29 +3,34 @@
 
 use chip_cad::{CadDocument, FaceId, MeasurementResult};
 use chip_cam::{
-    Operation, OperationKind, OperationStatus, ReachAnalysisResult, ReachHighlightFace,
+    MachinabilityCheckKind, MachinabilityFix, MachinabilitySeverity, Operation, OperationKind,
+    OperationStatus, ReachAnalysisResult, ReachHighlightFace,
 };
 use chip_cli::CliRunOutput;
-use chip_machines::{CARVERA_MACHINE_ID, MachineDefinition, builtin_carvera_machine};
+use chip_machines::{
+    CARVERA_MACHINE_ID, MachineDefinition, builtin_carvera_machine, builtin_machine_definitions,
+};
 use chip_post::{PostError, PostProfile};
 use chip_project::{ProjectDocument, ProjectMachinabilityReport};
 use chip_tools::{
-    ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, ChipThinningHint, CuttingPreset,
-    ProjectMaterialSelection, Tool,
+    ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, ChipThinningHint, CuttingPreset, PresetMatchQuality,
+    ProjectMaterialSelection, Tool, ToolId,
 };
 
 use crate::{
     driver::{
-        DriverAdvisorFixOutcome, DriverFeedsCalcRequest, DriverFeedsCalcResult,
-        DriverMachineGuardOutcome, DriverMaterialWorkflowOutcome, DriverPostGuardOutcome,
-        TempWorkspacePool,
+        DriverAdvisorFixOutcome, DriverDerivedPresetMismatchOutcome,
+        DriverDerivedPresetMismatchRequest, DriverFeedsCalcRequest, DriverFeedsCalcResult,
+        DriverGlobalToolCatalogOutcome, DriverGlobalToolCatalogRequest, DriverMachineGuardOutcome,
+        DriverMaterialWorkflowOutcome, DriverMaterializePresetOutcome,
+        DriverMaterializePresetRequest, DriverPostGuardOutcome, TempWorkspacePool,
         cli::{
             CliDriver,
             json_dto::{
                 AdvisorFixReportCliJson, MachineCliJson, MatchPresetCliJson, MeasureReportCliJson,
-                PostProfileCliJson, ProjectSetPropsCliJson, ReachReportCliJson, ToolsCalcCliJson,
-                ValidateReportCliJson, measure_payload_to_result, parse_reach_issue_kind,
-                parse_reach_severity,
+                PostProfileCliJson, ProjectInfoCliJson, ProjectSetPropsCliJson, ReachReportCliJson,
+                ToolsAddPresetCliJson, ToolsCalcCliJson, ToolsListCliJson, ValidateReportCliJson,
+                measure_payload_to_result, parse_reach_issue_kind, parse_reach_severity,
             },
             machine_cli_arg, parse_cli_json, reload_project, require_model_bytes,
             require_project_model_bytes, run_cli, run_cli_json, run_cli_ok, setup_id_at,
@@ -763,6 +768,632 @@ impl CliDriver {
             shadow_clone_err: classify_ro(&shadow_bi, &builtin.id),
             reloaded_custom,
             builtin_still_readonly,
+        })
+    }
+
+    pub(super) fn exercise_derived_preset_mismatch_upgrade_impl(
+        &mut self,
+        req: &DriverDerivedPresetMismatchRequest,
+    ) -> Result<DriverDerivedPresetMismatchOutcome, StepError> {
+        let machine = builtin_machine_definitions()
+            .into_iter()
+            .find(|m| m.id.eq_ignore_ascii_case(&req.machine_id))
+            .ok_or_else(|| StepError::Execution(format!("unknown machine '{}'", req.machine_id)))?;
+        let dir = self.alloc_workspace("bdd_cli_m127_mismatch")?;
+        let proj_path = dir.join("mismatch.chip.toml");
+        let applied_path = dir.join("applied.chip.toml");
+        let proj_arg = proj_path.to_string_lossy();
+        let applied_arg = applied_path.to_string_lossy();
+
+        let dia_arg = req.cutter_diameter_mm.to_string();
+        let flutes_arg = req.cutter_flutes.to_string();
+        let flute_len_arg = (req.stickout_mm - 4.0).max(8.0).to_string();
+        let stickout_arg = req.stickout_mm.to_string();
+        let rpm_arg = req.manual_rpm_override.to_string();
+        let tool_id = "bdd_m127_cutter";
+        let initial_preset_id = "bdd_init_preset";
+
+        run_cli_ok(
+            &[
+                "project",
+                "new",
+                &proj_arg,
+                "--machine",
+                &req.machine_id,
+                "--material",
+                &req.initial_material_id,
+                "--pure-2d",
+                "--json",
+            ],
+            "project new",
+        )?;
+        run_cli_ok(
+            &[
+                "tools",
+                "add",
+                "--project",
+                &proj_arg,
+                "--id",
+                tool_id,
+                "--number",
+                "42",
+                "--name",
+                "BDD M127 Flat Endmill",
+                "--type",
+                "flat",
+                "--diameter",
+                &dia_arg,
+                "--flutes",
+                &flutes_arg,
+                "--flute-length",
+                &flute_len_arg,
+                "--stickout",
+                &stickout_arg,
+                "--json",
+            ],
+            "tools add",
+        )?;
+        run_cli_ok(
+            &[
+                "tools",
+                "add-preset",
+                "--project",
+                &proj_arg,
+                "--tool",
+                tool_id,
+                "--id",
+                initial_preset_id,
+                "--material-id",
+                &req.initial_material_id,
+                "--derive",
+                "--json",
+            ],
+            "tools add-preset --derive",
+        )?;
+        run_cli_ok(
+            &[
+                "op",
+                "add",
+                &proj_arg,
+                "--strategy",
+                "pocket-2d",
+                "--id",
+                "op_pocket",
+                "--tool",
+                tool_id,
+                "--preset",
+                initial_preset_id,
+                "--json",
+            ],
+            "op add",
+        )?;
+        run_cli_ok(
+            &[
+                "op",
+                "edit",
+                &proj_arg,
+                "--op",
+                "op_pocket",
+                "--rpm",
+                &rpm_arg,
+                "--json",
+            ],
+            "op edit --rpm",
+        )?;
+
+        // Switch project material to uncovered material (without --apply-presets)
+        let set_uncovered: ProjectSetPropsCliJson = run_cli_json(
+            &[
+                "project",
+                "set-properties",
+                &proj_arg,
+                "--material",
+                &req.uncovered_material_id,
+                "--json",
+            ],
+            "project set-properties --material",
+        )?;
+        let summary_before_apply = set_uncovered
+            .preset_match_summary
+            .ok_or_else(|| StepError::Assertion("missing preset_match_summary".to_string()))?;
+
+        // Inspect Machinability Advisor before applying presets
+        let adv_before: ProjectMachinabilityReport = run_cli_json(
+            &["advisor", "check", &proj_arg, "--json"],
+            "advisor check before apply",
+        )?;
+        let mismatch_finding = adv_before
+            .setups
+            .first()
+            .and_then(|s| s.operations.first())
+            .and_then(|o| {
+                o.findings
+                    .iter()
+                    .find(|f| f.kind == MachinabilityCheckKind::PresetMaterialMismatch)
+            });
+        let advisor_mismatch_warning_before =
+            mismatch_finding.is_some_and(|f| f.severity == MachinabilitySeverity::Warning);
+        let advisor_suggested_preset_id =
+            mismatch_finding.and_then(|f| match f.suggested_fix.as_ref() {
+                Some(MachinabilityFix::SetPresetId { preset_id, .. }) => Some(preset_id.clone()),
+                _ => None,
+            });
+
+        // Apply matching presets into applied_path (keeping proj_path as pre-apply snapshot)
+        let applied_json: ProjectSetPropsCliJson = run_cli_json(
+            &[
+                "project",
+                "set-properties",
+                &proj_arg,
+                "--material",
+                &req.uncovered_material_id,
+                "--apply-presets",
+                "-o",
+                &applied_arg,
+                "--json",
+            ],
+            "project set-properties --apply-presets",
+        )?;
+        let summary_after_apply = applied_json.preset_match_summary.ok_or_else(|| {
+            StepError::Assertion("missing preset_match_summary after".to_string())
+        })?;
+
+        let adv_after: ProjectMachinabilityReport = run_cli_json(
+            &["advisor", "check", &applied_arg, "--json"],
+            "advisor check after apply",
+        )?;
+        let advisor_mismatch_warning_after = adv_after.setups.iter().any(|s| {
+            s.operations.iter().any(|o| {
+                o.findings
+                    .iter()
+                    .any(|f| f.kind == MachinabilityCheckKind::PresetMaterialMismatch)
+            })
+        });
+
+        let match_derived: MatchPresetCliJson = run_cli_json(
+            &[
+                "tools",
+                "match-preset",
+                "--project",
+                &applied_arg,
+                "--tool",
+                tool_id,
+                "--material",
+                &req.uncovered_material_id,
+                "--derive-if-mismatch",
+                "--json",
+            ],
+            "tools match-preset --derive-if-mismatch",
+        )?;
+        let derived_preset_for_uncovered = match_derived.derived_preset.ok_or_else(|| {
+            StepError::Assertion(
+                "tools match-preset --derive-if-mismatch returned no derived_preset".to_string(),
+            )
+        })?;
+
+        let reloaded_applied = reload_project(&applied_path, "applied mismatch project")?;
+        let op_after = reloaded_applied
+            .setups
+            .first()
+            .and_then(|s| s.operations.first())
+            .ok_or_else(|| StepError::MissingState("op_after".to_string()))?;
+        let tool_after = reloaded_applied
+            .tool(&ToolId(tool_id.to_string()))
+            .ok_or_else(|| StepError::MissingState("tool_after".to_string()))?;
+        let uncovered_mat = reloaded_applied.effective_workpiece_material();
+        let preset_id_after_apply = op_after.preset_id.clone();
+        let manual_rpm_override_preserved = op_after.feed_overrides.spindle_rpm;
+        let effective_params_with_override = op_after.effective_cutting_params_with_material(
+            tool_after,
+            &uncovered_mat,
+            Some(machine.spindle.max_rpm),
+        );
+
+        // Rollback to the untouched pre-apply snapshot (`proj_path`, preserved via `-o`) via CLI
+        run_cli_ok(
+            &["project", "save", &proj_arg, "-o", &applied_arg, "--json"],
+            "project save rollback",
+        )?;
+        let reloaded_rb = reload_project(&applied_path, "rolled-back project")?;
+        let preset_id_after_undo = reloaded_rb
+            .setups
+            .first()
+            .and_then(|s| s.operations.first())
+            .and_then(|o| o.preset_id.clone());
+
+        Ok(DriverDerivedPresetMismatchOutcome {
+            initial_preset_id: initial_preset_id.to_string(),
+            machine_max_rpm: machine.spindle.max_rpm,
+            summary_before_apply,
+            advisor_mismatch_warning_before,
+            advisor_suggested_preset_id,
+            updated_count: applied_json.presets_updated,
+            preset_id_after_apply,
+            summary_after_apply,
+            advisor_mismatch_warning_after,
+            manual_rpm_override_preserved,
+            effective_params_with_override,
+            derived_preset_for_uncovered,
+            preset_id_after_undo,
+        })
+    }
+
+    pub(super) fn exercise_materialize_derived_preset_persistence_impl(
+        &mut self,
+        req: &DriverMaterializePresetRequest,
+    ) -> Result<DriverMaterializePresetOutcome, StepError> {
+        let machine = builtin_machine_definitions()
+            .into_iter()
+            .find(|m| m.id.eq_ignore_ascii_case(&req.machine_id))
+            .ok_or_else(|| StepError::Execution(format!("unknown machine '{}'", req.machine_id)))?;
+        let dir = self.alloc_workspace("bdd_cli_m127_materialize")?;
+        let proj_path = dir.join("materialized.chip.toml");
+        let proj_arg = proj_path.to_string_lossy();
+
+        let dia_arg = req.cutter_diameter_mm.to_string();
+        let flutes_arg = req.cutter_flutes.to_string();
+        let flute_len_arg = (req.stickout_mm - 4.0).max(8.0).to_string();
+        let stickout_arg = req.stickout_mm.to_string();
+        let tool_id = "bdd_m127_no_preset_cutter";
+
+        run_cli_ok(
+            &[
+                "project",
+                "new",
+                &proj_arg,
+                "--machine",
+                &req.machine_id,
+                "--material",
+                &req.material_id,
+                "--pure-2d",
+                "--json",
+            ],
+            "project new",
+        )?;
+        run_cli_ok(
+            &[
+                "tools",
+                "add",
+                "--project",
+                &proj_arg,
+                "--id",
+                tool_id,
+                "--number",
+                "55",
+                "--name",
+                "BDD Presetless Endmill",
+                "--type",
+                "flat",
+                "--diameter",
+                &dia_arg,
+                "--flutes",
+                &flutes_arg,
+                "--flute-length",
+                &flute_len_arg,
+                "--stickout",
+                &stickout_arg,
+                "--json",
+            ],
+            "tools add",
+        )?;
+        run_cli_ok(
+            &[
+                "op",
+                "add",
+                &proj_arg,
+                "--strategy",
+                "pocket-2d",
+                "--id",
+                "op_mat",
+                "--tool",
+                tool_id,
+                "--preset",
+                "auto",
+                "--json",
+            ],
+            "op add --preset auto",
+        )?;
+
+        // Materialize physics-derived preset onto the project tool with canonical material_id
+        let added: ToolsAddPresetCliJson = run_cli_json(
+            &[
+                "tools",
+                "add-preset",
+                "--project",
+                &proj_arg,
+                "--tool",
+                tool_id,
+                "--material-id",
+                &req.material_id,
+                "--derive",
+                "--json",
+            ],
+            "tools add-preset --material-id --derive",
+        )?;
+        let saved_preset_id = added.preset.id;
+        run_cli_ok(
+            &[
+                "op",
+                "set",
+                &proj_arg,
+                "--op",
+                "op_mat",
+                "--preset",
+                &saved_preset_id,
+                "--json",
+            ],
+            "op set --preset",
+        )?;
+
+        // Verify via CLI inspect/match-preset + reload from disk
+        let mp: MatchPresetCliJson = run_cli_json(
+            &[
+                "tools",
+                "match-preset",
+                "--project",
+                &proj_arg,
+                "--tool",
+                tool_id,
+                "--material",
+                &req.material_id,
+                "--json",
+            ],
+            "tools match-preset after reload",
+        )?;
+        let match_quality_after_reload = match mp.quality.as_deref() {
+            Some("exact") => PresetMatchQuality::Exact,
+            Some("family_fallback") => PresetMatchQuality::FamilyFallback,
+            _ => PresetMatchQuality::Mismatch,
+        };
+        let info: ProjectInfoCliJson = run_cli_json(
+            &["project", "info", &proj_arg, "--json"],
+            "project info --json",
+        )?;
+
+        let reloaded = reload_project(&proj_path, "materialized project")?;
+        let reloaded_op_preset_id = reloaded
+            .setups
+            .first()
+            .and_then(|s| s.operations.first())
+            .and_then(|o| o.preset_id.clone());
+        let reloaded_preset = reloaded
+            .tool(&ToolId(tool_id.to_string()))
+            .and_then(|t| t.presets.iter().find(|p| p.id == saved_preset_id))
+            .cloned()
+            .ok_or_else(|| {
+                StepError::Assertion(format!(
+                    "reloaded tool missing materialized preset '{saved_preset_id}'"
+                ))
+            })?;
+
+        Ok(DriverMaterializePresetOutcome {
+            machine_max_rpm: machine.spindle.max_rpm,
+            saved_preset_id,
+            reloaded_op_preset_id,
+            reloaded_preset,
+            match_quality_after_reload,
+            summary_after_reload: info.preset_match_summary,
+        })
+    }
+
+    pub(super) fn exercise_global_tool_cross_machine_availability_impl(
+        &mut self,
+        req: &DriverGlobalToolCatalogRequest,
+    ) -> Result<DriverGlobalToolCatalogOutcome, StepError> {
+        let dir = self.alloc_workspace("bdd_cli_m127_global_tools")?;
+        let cfg_dir = dir.join("config");
+        let proj_path = dir.join("global_tools.chip.toml");
+        let cfg_arg = cfg_dir.to_string_lossy();
+        let proj_arg = proj_path.to_string_lossy();
+
+        let num_arg = req.custom_tool_number.to_string();
+        let dia_arg = req.custom_tool_diameter_mm.to_string();
+        let flutes_arg = req.custom_tool_flutes.to_string();
+        let tool_name = format!("Custom Global Flat {}", req.custom_tool_number);
+
+        // 1. Add a user tool to isolated global config dir
+        run_cli_ok(
+            &[
+                "tools",
+                "add",
+                "--config-dir",
+                &cfg_arg,
+                "--id",
+                &req.custom_tool_id,
+                "--number",
+                &num_arg,
+                "--name",
+                &tool_name,
+                "--type",
+                "flat",
+                "--diameter",
+                &dia_arg,
+                "--flutes",
+                &flutes_arg,
+                "--flute-length",
+                "14.0",
+                "--stickout",
+                "20.0",
+                "--json",
+            ],
+            "tools add --config-dir",
+        )?;
+
+        // 2. Inspect global catalog under source_machine and target_machine
+        let source_list: ToolsListCliJson = run_cli_json(
+            &[
+                "tools",
+                "list",
+                "--machine",
+                &req.source_machine_id,
+                "--config-dir",
+                &cfg_arg,
+                "--json",
+            ],
+            "tools list --machine source",
+        )?;
+        let target_list: ToolsListCliJson = run_cli_json(
+            &[
+                "tools",
+                "list",
+                "--machine",
+                &req.target_machine_id,
+                "--config-dir",
+                &cfg_arg,
+                "--json",
+            ],
+            "tools list --machine target",
+        )?;
+
+        let custom_on_source = source_list
+            .tools
+            .iter()
+            .find(|t| t.id == req.custom_tool_id && t.origin == "user");
+        let custom_tool_present_on_source = custom_on_source.is_some();
+        let custom_tool_preferred_on_source = custom_on_source.is_some_and(|t| t.preferred);
+
+        // Pick a flat endmill preferred on target_machine that is NOT preferred on source_machine
+        let foreign_row = target_list
+            .tools
+            .iter()
+            .find(|t| {
+                t.preferred
+                    && t.kind.to_ascii_lowercase().contains("flat")
+                    && source_list
+                        .tools
+                        .iter()
+                        .any(|s| s.id == t.id && !s.preferred)
+            })
+            .ok_or_else(|| {
+                StepError::Execution(format!(
+                    "no flat endmill preferred on '{}' and non-preferred on '{}'",
+                    req.target_machine_id, req.source_machine_id
+                ))
+            })?;
+        let foreign_builtin_tool_id = foreign_row.id.clone();
+        let foreign_on_source = source_list
+            .tools
+            .iter()
+            .find(|t| t.id == foreign_builtin_tool_id);
+        let foreign_builtin_present_on_source = foreign_on_source.is_some();
+        let foreign_builtin_preferred_on_source = foreign_on_source.is_some_and(|t| t.preferred);
+
+        // 3. Create project on source_machine and assign both foreign built-in & custom global tools
+        run_cli_ok(
+            &[
+                "project",
+                "new",
+                &proj_arg,
+                "--machine",
+                &req.source_machine_id,
+                "--pure-2d",
+                "--json",
+            ],
+            "project new source",
+        )?;
+        run_cli_ok(
+            &[
+                "op",
+                "add",
+                &proj_arg,
+                "--strategy",
+                "pocket-2d",
+                "--id",
+                "op_foreign",
+                "--tool",
+                &foreign_builtin_tool_id,
+                "--config-dir",
+                &cfg_arg,
+                "--json",
+            ],
+            "op add foreign tool",
+        )?;
+        run_cli_ok(
+            &[
+                "op",
+                "add",
+                &proj_arg,
+                "--strategy",
+                "contour-2d",
+                "--id",
+                "op_custom",
+                "--tool",
+                &req.custom_tool_id,
+                "--config-dir",
+                &cfg_arg,
+                "--json",
+            ],
+            "op add custom tool",
+        )?;
+        let after_src = reload_project(&proj_path, "after source op assigns")?;
+        let assigned_foreign_tool_id_on_source = after_src.setups[0].operations[0]
+            .tool_id
+            .as_ref()
+            .map(|id| id.0.clone());
+        let assigned_custom_tool_id_on_source = after_src.setups[0].operations[1]
+            .tool_id
+            .as_ref()
+            .map(|id| id.0.clone());
+
+        // 4. Switch project to target_machine and assign custom global tool again
+        run_cli_ok(
+            &[
+                "project",
+                "set-properties",
+                &proj_arg,
+                "--machine",
+                &req.target_machine_id,
+                "--config-dir",
+                &cfg_arg,
+                "--json",
+            ],
+            "project set-properties --machine target",
+        )?;
+        run_cli_ok(
+            &[
+                "op",
+                "add",
+                &proj_arg,
+                "--strategy",
+                "pocket-2d",
+                "--id",
+                "op_after_switch",
+                "--tool",
+                &req.custom_tool_id,
+                "--config-dir",
+                &cfg_arg,
+                "--json",
+            ],
+            "op add custom tool after switch",
+        )?;
+        let after_tgt = reload_project(&proj_path, "after target op assign")?;
+        let assigned_custom_tool_id_after_switch = after_tgt.setups[0]
+            .operations
+            .last()
+            .and_then(|o| o.tool_id.as_ref())
+            .map(|id| id.0.clone());
+
+        let foreign_builtin_preferred_on_target = target_list
+            .tools
+            .iter()
+            .any(|t| t.id == foreign_builtin_tool_id && t.preferred);
+        let custom_tool_present_on_target =
+            target_list.tools.iter().any(|t| t.id == req.custom_tool_id);
+
+        Ok(DriverGlobalToolCatalogOutcome {
+            source_preferred_count: source_list.preferred_count,
+            source_total_count: source_list.tools.len(),
+            custom_tool_present_on_source,
+            custom_tool_preferred_on_source,
+            foreign_builtin_tool_id,
+            foreign_builtin_present_on_source,
+            foreign_builtin_preferred_on_source,
+            assigned_foreign_tool_id_on_source,
+            assigned_custom_tool_id_on_source,
+            target_preferred_count: target_list.preferred_count,
+            foreign_builtin_preferred_on_target,
+            custom_tool_present_on_target,
+            assigned_custom_tool_id_after_switch,
         })
     }
 }

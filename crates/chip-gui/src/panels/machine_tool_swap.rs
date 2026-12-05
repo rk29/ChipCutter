@@ -61,6 +61,28 @@ impl MachineToolSwapModalState {
         self.choices.clear();
     }
 
+    /// Commits the open machine switch keeping every existing operation tool unchanged.
+    pub fn take_commit_keep_tools(&mut self) -> Option<MachineToolSwapCommit> {
+        if !self.open {
+            return None;
+        }
+        let target_machine = self.target_machine.clone()?;
+        let sync_setups = self.sync_setups;
+        let choices = self
+            .choices
+            .keys()
+            .cloned()
+            .map(|id| (id, ToolSwapChoice::KeepExisting))
+            .collect();
+        self.close();
+        Some(MachineToolSwapCommit {
+            target_machine,
+            sync_setups,
+            choices,
+            prune_replaced_unused: false,
+        })
+    }
+
     /// Shows the modal when `self.open == true`, returning `Some(commit)` when confirmed.
     pub fn show(&mut self, ctx: &egui::Context, theme: AppTheme) -> Option<MachineToolSwapCommit> {
         if !self.open {

@@ -30,8 +30,8 @@ use chip_project::{
 };
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::{
-    ACETAL_DELRIN_ID, ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, CutterGeometry,
-    HARDWOOD_PLYWOOD_ID, MILD_STEEL_1018_ID, Tool, default_starter_tool_library,
+    ACETAL_DELRIN_ID, ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, ALUMINUM_7075_T6_ID,
+    CutterGeometry, HARDWOOD_PLYWOOD_ID, MILD_STEEL_1018_ID, Tool, default_starter_tool_library,
 };
 use egui::{Pos2, Rect};
 use monstertruck_io::step::save::{CompleteStepDisplay, StepHeaderDescriptor, StepModels};
@@ -2332,9 +2332,10 @@ fn when_match_presets_for_exact_and_fallback_materials(
         .as_ref()
         .ok_or_else(|| StepError::Execution("missing starter tool".to_string()))?;
 
-    // Check both exact matches and family fallback (6063-T5 -> 6061 aluminum family preset)
+    // Check both exact matches and family fallback (7075-T6 -> 6061 aluminum family preset)
     let mut cases = vec![
-        (ALUMINUM_6063_T5_ID, "al6061_rough"),
+        (ALUMINUM_7075_T6_ID, "al6061_rough"),
+        (ALUMINUM_6063_T5_ID, "al6063_rough"),
         (HARDWOOD_PLYWOOD_ID, "plywood"),
         (ACETAL_DELRIN_ID, "delrin"),
         (MILD_STEEL_1018_ID, "steel1018"),

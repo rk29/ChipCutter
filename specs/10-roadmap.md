@@ -754,7 +754,7 @@ Hardens 4th-axis rotary machining (`Rotary2Linear`, `Rotary4AxisSim`), the Machi
 
 ---
 
-## Phase 33 — Unified Global Material Catalog, Global Tool Library, & Tool Preset Alignment (Planned — M124–M127)
+## Phase 33 — Unified Global Material Catalog, Global Tool Library, & Tool Preset Alignment (Completed — M124–M127)
 
 Makes workpiece materials and cutting tools **globally available** across all machines (with machines designating preferred starter tool sets rather than isolating libraries) and eliminates material naming drift, sparse preset coverage, and silent score-0 preset mismatches across **Project Properties**, **Tool Library Manager**, and **Operation Inspector** while preserving 100% backward compatibility with existing `.chip.toml` projects and golden G-code snapshots:
 

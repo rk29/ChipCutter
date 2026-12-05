@@ -633,4 +633,25 @@ impl BddDriver for CliDriver {
     ) -> Result<DriverPlateFlipOutcome, StepError> {
         self.run_fixture_plate_flip_wizard_impl(project, setup_idx, cad_doc, model_bytes, config)
     }
+
+    fn exercise_derived_preset_mismatch_upgrade(
+        &mut self,
+        req: &super::DriverDerivedPresetMismatchRequest,
+    ) -> Result<super::DriverDerivedPresetMismatchOutcome, StepError> {
+        self.exercise_derived_preset_mismatch_upgrade_impl(req)
+    }
+
+    fn exercise_materialize_derived_preset_persistence(
+        &mut self,
+        req: &super::DriverMaterializePresetRequest,
+    ) -> Result<super::DriverMaterializePresetOutcome, StepError> {
+        self.exercise_materialize_derived_preset_persistence_impl(req)
+    }
+
+    fn exercise_global_tool_cross_machine_availability(
+        &mut self,
+        req: &super::DriverGlobalToolCatalogRequest,
+    ) -> Result<super::DriverGlobalToolCatalogOutcome, StepError> {
+        self.exercise_global_tool_cross_machine_availability_impl(req)
+    }
 }

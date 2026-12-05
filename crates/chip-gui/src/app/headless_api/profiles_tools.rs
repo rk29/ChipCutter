@@ -11,10 +11,12 @@ use chip_post::{
     PostError, PostProfile, clone_post_profile, delete_user_post_profile_in,
     load_available_post_profiles_in, save_user_post_profile_in,
 };
+use chip_project::mark_ops_dirty_with_rest;
 use chip_tools::{
-    ChipThinningHint, CuttingPreset, FusionImportError, FusionImportReport,
-    ProjectMaterialSelection, SurfaceSpeedPresetSpec, Tool, compute_adaptive_thinning_feed,
-    compute_radial_chip_thinning, match_best_preset_for_material, resolve_workpiece_material,
+    AUTO_MATERIAL_PRESET_ID, ChipThinningHint, CuttingPreset, FusionImportError,
+    FusionImportReport, PresetMatchQuality, ProjectMaterialSelection, SurfaceSpeedPresetSpec, Tool,
+    ToolId, compute_adaptive_thinning_feed, compute_radial_chip_thinning,
+    match_best_preset_for_material, match_best_preset_with_quality, resolve_workpiece_material,
 };
 
 use crate::app::ChipCutterApp;
@@ -356,5 +358,133 @@ impl ChipCutterApp {
     pub fn match_tool_preset_headless(&self, tool: &Tool, material_id: &str) -> Option<String> {
         let mat = resolve_workpiece_material(Some(&ProjectMaterialSelection::builtin(material_id)));
         match_best_preset_for_material(tool, &mat).map(|p| p.id.clone())
+    }
+
+    /// Inserts or updates a user tool in the headless app's in-memory global tool library and
+    /// rebuilds `self.global_tool_catalog` / `self.global_tools` without writing to `$HOME`.
+    pub fn add_user_global_tool_headless(&mut self, tool: Tool) -> Result<(), String> {
+        if self.global_tool_catalog.is_builtin(&tool.id) {
+            return Err(format!(
+                "cannot shadow built-in global tool '{}'",
+                tool.id.0
+            ));
+        }
+        if let Some(existing) = self.user_global_tools.tool_mut(&tool.id) {
+            *existing = tool;
+        } else {
+            self.user_global_tools.tools.push(tool);
+        }
+        self.user_global_tools.sort_deterministically();
+        self.sync_active_machine_tools();
+        Ok(())
+    }
+
+    /// Assigns `tool_id` from the unified global tool catalog (or embedded project tools) to
+    /// `project.setups[setup_idx].operations[op_idx]` with atomic Undo, matching the Operation
+    /// Inspector's `Active Cutter` picker behavior.
+    pub fn assign_global_tool_to_op_headless(
+        &mut self,
+        setup_idx: usize,
+        op_idx: usize,
+        tool_id: &ToolId,
+    ) -> Result<(), String> {
+        let tool = self
+            .project
+            .tool(tool_id)
+            .or_else(|| self.global_tools.tool(tool_id))
+            .cloned()
+            .ok_or_else(|| {
+                format!(
+                    "tool '{}' not found in project or global catalog",
+                    tool_id.0
+                )
+            })?;
+
+        if self
+            .project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(op_idx))
+            .is_none()
+        {
+            return Err(format!("operation ({setup_idx}, {op_idx}) out of bounds"));
+        }
+
+        self.history
+            .record_before_edit("Assign Operation Tool", None, &self.project);
+        self.project.ensure_tool_embedded(&tool);
+        let proj_mat = self.project.effective_workpiece_material();
+        let next_preset_id = match match_best_preset_with_quality(&tool, &proj_mat) {
+            Some(m) if m.quality != PresetMatchQuality::Mismatch => m.preset.id.clone(),
+            _ => AUTO_MATERIAL_PRESET_ID.to_string(),
+        };
+        if let Some(op) = self
+            .project
+            .setups
+            .get_mut(setup_idx)
+            .and_then(|s| s.operations.get_mut(op_idx))
+        {
+            op.tool_id = Some(tool.id.clone());
+            op.preset_id = Some(next_preset_id);
+        }
+        if let Some(setup) = self.project.setups.get_mut(setup_idx) {
+            mark_ops_dirty_with_rest(setup, &[op_idx]);
+        }
+        Ok(())
+    }
+
+    /// Materializes the physics-derived cutting preset for
+    /// `project.setups[setup_idx].operations[op_idx]` onto the embedded project tool with atomic
+    /// Undo, mirroring the Operation Inspector `+ Save Preset` action.
+    pub fn materialize_derived_preset_for_op_headless(
+        &mut self,
+        setup_idx: usize,
+        op_idx: usize,
+    ) -> Option<String> {
+        self.project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(op_idx))?;
+
+        self.history
+            .record_before_edit("Save Derived Material Preset", None, &self.project);
+        let maybe_embed = self.project.setups[setup_idx].operations[op_idx]
+            .tool_id
+            .as_ref()
+            .filter(|tid| self.project.tool(tid).is_none())
+            .and_then(|tid| self.global_tools.tool(tid))
+            .cloned();
+        if let Some(gt) = maybe_embed {
+            self.project.ensure_tool_embedded(&gt);
+        }
+        let max_rpm = self.active_machine().map(|m| m.spindle.max_rpm);
+        let new_id = self
+            .project
+            .materialize_derived_preset_for_op(setup_idx, op_idx, max_rpm)?;
+        self.project.setups[setup_idx].operations[op_idx]
+            .feed_overrides
+            .clear_all();
+        mark_ops_dirty_with_rest(&mut self.project.setups[setup_idx], &[op_idx]);
+        Some(new_id)
+    }
+
+    /// Confirms a pending `machine_tool_swap` modal switch while keeping existing global tools
+    /// assigned to operations (equivalent to choosing "Keep Current Tool" for each row and
+    /// confirming the machine switch).
+    pub fn confirm_pending_machine_switch_keep_tools_headless(&mut self) -> bool {
+        let Some(commit) = self.modals.machine_tool_swap.take_commit_keep_tools() else {
+            return false;
+        };
+        self.history
+            .record_before_edit("Switch Machine (Keep Tools)", None, &self.project);
+        let _ = self.project.apply_machine_tool_swap(
+            &commit.target_machine,
+            commit.sync_setups,
+            &commit.choices,
+            commit.prune_replaced_unused,
+        );
+        self.sync_active_machine_tools();
+        self.workers.cached_frame_geo = None;
+        true
     }
 }

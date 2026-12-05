@@ -3,10 +3,11 @@
 ## Overview (`chip-tools`)
 ChipCutter separates **Tool Geometry** (physical dimensions of a cutter) from **Cutting Presets** (feeds, speeds, and engagement targets per workpiece material), and pairs global/project tool libraries with **Machine Definitions** (`*.machine.toml`) that bundle machine envelopes, spindle/kinematics limits, and per-machine tool sets.
 
-### Library Scopes & Storage (`crates/chip-tools/src/storage.rs`)
-1. **Global User Tool Libraries (`.tools.toml`):** Native `ToolLibrary` persistence uses human-readable **`.tools.toml`** (`schema_version = 1`, e.g., `~/.config/chipcutter/default.tools.toml` on Linux, or any user-configured folder synced via Git/Dropbox), deterministically sorted by `(tool_number, id)`. *(Fusion 360 `.json` and zipped `.tools` archives are accepted by the one-way importer below.)*
-2. **Per-Machine Tool Libraries (`.machine.toml`):** Each `MachineDefinition` embeds its own dedicated `tools: Vec<Tool>` set tuned to that machine's spindle, collet/shank sizes, and rigidity.
-3. **Project-Embedded Tools:** Whenever an operation in a project uses a tool, a full snapshot of that `Tool` and its active preset is embedded in `.chip.toml` (including secondary `clearing_tool_id` flat endmills used by two-stage V-Carving). Opening a project on another machine always reproduces identical toolpaths even if the global/machine library changed or is absent, with an explicit "Sync from Global Library" action if desired.
+### Library Scopes, Global Tool Catalog, & Storage (`crates/chip-tools/src/storage.rs`, `crates/chip-machines/src/catalog.rs`)
+1. **Unified Global Tool Library (`GlobalToolCatalog`):** `build_global_tool_catalog` aggregates all read-only compiled-in tool catalogs (`default_starter_tool_library()`, `starter_undercut_tools()`, and every built-in `MachineDefinition::tools`) together with the user's global tool library so **any cutter in the shop is selectable on any CNC machine**. Each `MachineDefinition` designates its `preferred_tool_ids` (prioritized in pickers and default tool selection) rather than hard-isolating tools per machine.
+2. **Upgrade-Safe User Global Tool Library (`.tools.toml`):** User-authored and cloned cutters persist in OS user configuration space (`dirs::config_dir()/chipcutter/default.tools.toml` on Linux/macOS/Windows, or isolated `--config-dir` / `CHIPCUTTER_CONFIG_DIR`) using `schema_version = 1` deterministic TOML sorted by `(tool_number, id)`. `save_user_global_tool_library` / `save_user_global_tool_library_to` strictly filter out `builtin_global_tool_ids()` so built-in catalog tools remain read-only and application upgrades never collide with user customizations. *(Fusion 360 `.json` and zipped `.tools` archives are accepted by the one-way importer below.)*
+3. **Per-Machine Preferred Starter Tool Sets (`.machine.toml`):** Each `MachineDefinition` embeds its preferred `tools: Vec<Tool>` starter set tuned to that machine's spindle, collet/shank sizes, and rigidity (`preferred_tool_ids`), harmonized with canonical `material_id` links.
+4. **Project-Embedded Tools:** Whenever an operation in a project uses a tool, a full snapshot of that `Tool` and its active preset is embedded in `.chip.toml` (including secondary `clearing_tool_id` flat endmills used by two-stage V-Carving). Opening a project on another machine always reproduces identical toolpaths even if the global/machine library changed or is absent, with an explicit "Sync from Global Library" action if desired.
 
 ---
 
@@ -42,7 +43,9 @@ All 10 cutter geometries share a single unified `AnalyticCutterEnvelope` kernel 
 ---
 
 ## Per-Material Cutting Presets (`CuttingPreset` in `crates/chip-tools/src/feeds_speeds.rs`)
-Each tool carries one or more named `CuttingPreset` entries (`id`, `name`, `material`, plus coupled cutting fields):
+Each tool carries zero or more named `CuttingPreset` entries (`id`, `name`, `material`, optional canonical `material_id: Option<String>`, plus coupled cutting fields):
+
+- **Canonical `material_id` Linkage (`M124` / `M126`):** Built-in presets and canonically authored/imported presets persist `material_id: Option<String>` matching a `WorkpieceMaterialProfile::id` (e.g., `"aluminum-6061-t6"`, `"epoxy-tooling-board"`, `"machinable-wax"`) alongside the human-readable `material` label (`WorkpieceMaterialProfile::name`). Legacy `.chip.toml`/`.tools.toml` presets without `material_id` and unambiguous Fusion 360 imported presets are classified deterministically via `infer_material_id_for_preset`, preserving 100% backward compatibility.
 
 | Field | Canonical Unit | Coupled Formula / Default (`CuttingPreset::from_surface_speed`) |
 |---|---|---|
@@ -109,9 +112,15 @@ ChipCutter models complete CNC machines as self-contained `.machine.toml` (`sche
 
 ---
 
-## Workpiece Material Physics Library & Cutting Mechanics *(Phase 26 — M93–M94)*
-- **Workpiece Material Profiles (`crates/chip-tools/src/materials.rs`):**
-  - `WorkpieceMaterialProfile` models physical cutting-mechanics constants per stock alloy/polymer/wood: `specific_cutting_energy_w_s_mm3` ($u_s$), `specific_cutting_force_n_mm2` ($K_c$), `radial_force_ratio` ($k_r$), `min_chip_thickness_mm` ($h_{\min}$), recommended carbide surface-speed & chipload envelopes, `gummy_chip_weld_risk`, and `preferred_coolant`.
-  - Ships with **11 curated built-in materials** (`aluminum-6061-t6`, `aluminum-6063-t5`, `aluminum-7075-t6`, `brass-c360`, `mild-steel-1018`, `stainless-304`, `acrylic-pmma`, `acetal-delrin`, `hdpe-plastic`, `hardwood-maple`, `plywood-mdf`) plus custom project-level overrides via `ProjectMaterialSelection::{builtin, custom}` and deterministic `match_best_preset_for_material(...)` preset matching.
+## Workpiece Material Physics Library, Honest Preset Matching, & Physics-Derived Presets *(Phase 26 — M93–M94; extended Phase 33 — M124–M127)*
+- **Expanded Global Workpiece Material Catalog (`crates/chip-tools/src/materials.rs`):**
+  - `WorkpieceMaterialProfile` models physical cutting-mechanics constants per stock alloy/polymer/wood/composite: `specific_cutting_energy_w_s_mm3` ($u_s$), `specific_cutting_force_n_mm2` ($K_c$), `radial_force_ratio` ($k_r$), `min_chip_thickness_mm` ($h_{\min}$), recommended carbide surface-speed & chipload envelopes, `gummy_chip_weld_risk`, and `preferred_coolant`.
+  - Ships with **13 curated built-in materials** globally available across all machines (`aluminum-6061-t6`, `aluminum-6063-t5`, `aluminum-7075-t6`, `brass-c360`, `acetal-delrin`, `acrylic-pmma`, `hdpe-plastic`, `machinable-wax`, `hardwood-plywood`, `mdf`, `g10-carbon-fiber`, `epoxy-tooling-board`, `mild-steel-1018`) via `builtin_workpiece_materials()` and `builtin_workpiece_material_by_id(id)`, plus custom project-level overrides via `ProjectMaterialSelection::{builtin, custom}`.
+- **Honest Preset Match Quality (`PresetMatchQuality`):**
+  - `evaluate_preset_match(preset, material)` and `match_best_preset_with_quality(tool, material)` classify every preset explicitly as **`Exact`** (canonical `material_id` or unambiguous exact token match), **`FamilyFallback`** (same material family, e.g., `aluminum-6061-t6` preset on an `aluminum-7075-t6` project), or **`Mismatch`** (score `0` / unrelated material family), eliminating silent score-0 mismatches.
+- **Deterministic Physics-Derived Presets & Virtual Auto Mode (`M125`):**
+  - `derive_preset_for_material(tool, material, machine_max_rpm)` synthesizes a safe, coupled `CuttingPreset` (with canonical `material_id`, spindle-ceiling-clamped RPM, anti-rubbing chipload `>= 1.35 * h_min`, L/D stickout-derated `ap`/`ae`, and material-preferred coolant) for any of the 13 built-in materials or Custom material across all 10 `CutterGeometry` variants.
+  - Operations support virtual **`Auto (Derived from Project Material)`** mode via `AUTO_MATERIAL_PRESET_ID` (`"__auto_material__"` / `is_auto_material_preset_id`), dynamically tracking changes to `project.workpiece_material` and the active machine's spindle ceiling while honoring explicit `feed_overrides`.
+  - `ProjectDocument::preset_match_summary()` reports exact/auto, family-fallback, mismatched, and needing-update operation counts; `apply_matching_presets_for_material()` upgrades unmatched operations to matching presets or `AUTO_MATERIAL_PRESET_ID` without overwriting manual overrides; and `materialize_derived_preset_for_op(...)` saves a concrete, editable preset with canonical `material_id` onto the project-embedded tool.
 - **Engagement Physics & Flute-Aware Stepped Cantilever Deflection (`crates/chip-tools/src/machinability.rs`):**
   - `compute_engagement_physics` evaluates `f64` **MRR** (`cm³/min`), torque-curve-derated **Spindle Load** (`W` & `%`), revolution-averaged and peak instantaneous per-tooth **Tangential/Radial Forces** (`N`), effective chip thickness $h_{\max}$ with radial chip thinning, concave internal-bore inner-arc wall feed amplification ($R_{\text{hole}} / r_{\text{orbit}}$), and stepped cantilever **Tip Deflection** (`µm` & `% D`) + extreme-fiber **Bending Safety Factor** using flute-count-aware core diameters (`1FL ≈ 0.54·D`, `2FL ≈ 0.62·D`, `3FL ≈ 0.72·D`, `4+FL ≈ 0.78·D`) and relieved-neck core diameters (`ThreadMill`, `LollipopEndmill`, `SlotMill`, `DovetailCutter`) with interrupted-cut fatigue knockdown.

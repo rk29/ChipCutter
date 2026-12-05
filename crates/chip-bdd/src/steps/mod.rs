@@ -8,6 +8,7 @@ pub mod cam_3d;
 pub mod cam_bounds_mig;
 pub(crate) mod common;
 pub mod fixture_plate;
+pub mod global_tools_derived_presets;
 pub mod gui;
 pub mod gui_domain_mig;
 pub mod gui_ext;
@@ -45,6 +46,7 @@ pub fn build_default_registry() -> StepRegistry {
     gui::register(&mut reg);
     gui_ext::register(&mut reg);
     gui_domain_mig::register(&mut reg);
+    global_tools_derived_presets::register(&mut reg);
     rotary_keepout_mig::register(&mut reg);
     reg
 }

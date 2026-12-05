@@ -20,9 +20,9 @@ use std::{
 
 use chip_cad::{CadDocument, CadError, FaceId, MeasurementResult, MeshUnitKind, ModelTransform};
 use chip_cam::{
-    CamError, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, FixturePlateSlotIssue,
-    GeneratedToolpath, GridCoord, OperationStatus, PinWcsZDatum, ProbedPinDatumSummary,
-    ReachAnalysisResult, ResolvedSetup,
+    CamError, EffectiveCuttingParams, FixturePlateClamp, FixturePlatePin, FixturePlatePreset,
+    FixturePlateSlotIssue, GeneratedToolpath, GridCoord, OperationStatus, PinWcsZDatum,
+    ProbedPinDatumSummary, ReachAnalysisResult, ResolvedSetup,
 };
 use chip_cli::CliRunOutput;
 use chip_machines::MachineDefinition;
@@ -30,15 +30,18 @@ use chip_math::{ArcPolyline2D, DVec2, DVec3};
 use chip_post::{PostError, PostOutputFile, PostProfile};
 use chip_project::{
     CadReloadReport, FixturePlateWorkflowConfig, FlipJigConfig, FlipJigPlan, ProjectDocument,
-    ProjectMachinabilityReport, ProjectValidationReport, SoftJawConfig, SoftJawPlan,
-    TempExtractGuard, ToolpathCache, create_private_temp_extract_dir,
+    ProjectMachinabilityReport, ProjectPresetMatchSummary, ProjectValidationReport, SoftJawConfig,
+    SoftJawPlan, TempExtractGuard, ToolpathCache, create_private_temp_extract_dir,
 };
 use chip_sim::{
     SetupSimulationResult, SimDiagnostic, SimEngineKind, SimResolution, SimVerificationConfig,
 };
 use chip_sketch::{DxfImportReport, SketchTextSpec, SvgImportReport, VectorImportUnits};
 use chip_stock::StockErrorReport;
-use chip_tools::{ChipThinningHint, CuttingPreset, FusionImportError, FusionImportReport, Tool};
+use chip_tools::{
+    ChipThinningHint, CuttingPreset, FusionImportError, FusionImportReport, PresetMatchQuality,
+    Tool,
+};
 
 use crate::registry::StepError;
 
@@ -642,6 +645,89 @@ pub struct DriverPlateFlipOutcome {
     pub emit_probe_macro: bool,
 }
 
+/// Request parameters for verifying mismatch detection, Machinability Advisor warning,
+/// physics-derived preset upgrade, manual override preservation, and Undo/rollback (`M127`).
+#[derive(Debug, Clone)]
+pub struct DriverDerivedPresetMismatchRequest {
+    pub machine_id: String,
+    pub initial_material_id: String,
+    pub uncovered_material_id: String,
+    pub cutter_diameter_mm: f64,
+    pub cutter_flutes: u32,
+    pub stickout_mm: f64,
+    pub manual_rpm_override: f64,
+}
+
+/// Outcome of [`BddDriver::exercise_derived_preset_mismatch_upgrade`].
+#[derive(Debug, Clone)]
+pub struct DriverDerivedPresetMismatchOutcome {
+    pub initial_preset_id: String,
+    pub machine_max_rpm: f64,
+    pub summary_before_apply: ProjectPresetMatchSummary,
+    pub advisor_mismatch_warning_before: bool,
+    pub advisor_suggested_preset_id: Option<String>,
+    pub updated_count: usize,
+    pub preset_id_after_apply: Option<String>,
+    pub summary_after_apply: ProjectPresetMatchSummary,
+    pub advisor_mismatch_warning_after: bool,
+    pub manual_rpm_override_preserved: Option<f64>,
+    pub effective_params_with_override: EffectiveCuttingParams,
+    pub derived_preset_for_uncovered: CuttingPreset,
+    pub preset_id_after_undo: Option<String>,
+}
+
+/// Request parameters for materializing a physics-derived preset onto a project tool and
+/// verifying canonical `material_id` persistence across `.chip.toml` save/reload (`M127`).
+#[derive(Debug, Clone)]
+pub struct DriverMaterializePresetRequest {
+    pub machine_id: String,
+    pub material_id: String,
+    pub cutter_diameter_mm: f64,
+    pub cutter_flutes: u32,
+    pub stickout_mm: f64,
+}
+
+/// Outcome of [`BddDriver::exercise_materialize_derived_preset_persistence`].
+#[derive(Debug, Clone)]
+pub struct DriverMaterializePresetOutcome {
+    pub machine_max_rpm: f64,
+    pub saved_preset_id: String,
+    pub reloaded_op_preset_id: Option<String>,
+    pub reloaded_preset: CuttingPreset,
+    pub match_quality_after_reload: PresetMatchQuality,
+    pub summary_after_reload: ProjectPresetMatchSummary,
+}
+
+/// Request parameters for verifying Global Tool Library cross-machine availability and
+/// machine-preferred prioritization (`M127`).
+#[derive(Debug, Clone)]
+pub struct DriverGlobalToolCatalogRequest {
+    pub source_machine_id: String,
+    pub target_machine_id: String,
+    pub custom_tool_id: String,
+    pub custom_tool_number: u32,
+    pub custom_tool_diameter_mm: f64,
+    pub custom_tool_flutes: u32,
+}
+
+/// Outcome of [`BddDriver::exercise_global_tool_cross_machine_availability`].
+#[derive(Debug, Clone)]
+pub struct DriverGlobalToolCatalogOutcome {
+    pub source_preferred_count: usize,
+    pub source_total_count: usize,
+    pub custom_tool_present_on_source: bool,
+    pub custom_tool_preferred_on_source: bool,
+    pub foreign_builtin_tool_id: String,
+    pub foreign_builtin_present_on_source: bool,
+    pub foreign_builtin_preferred_on_source: bool,
+    pub assigned_foreign_tool_id_on_source: Option<String>,
+    pub assigned_custom_tool_id_on_source: Option<String>,
+    pub target_preferred_count: usize,
+    pub foreign_builtin_preferred_on_target: bool,
+    pub custom_tool_present_on_target: bool,
+    pub assigned_custom_tool_id_after_switch: Option<String>,
+}
+
 /// Outcome of validating/opening a project file on disk (legacy migration vs corrupted/future).
 #[derive(Debug)]
 pub enum DriverProjectOpenOutcome {
@@ -1015,4 +1101,25 @@ pub trait BddDriver {
         model_bytes: Option<(&str, &[u8])>,
         config: &FixturePlateWorkflowConfig,
     ) -> Result<DriverPlateFlipOutcome, StepError>;
+
+    /// Exercises material mismatch detection, Machinability Advisor flagging, physics-derived
+    /// preset upgrade, manual override preservation, and Undo/rollback (`M127`).
+    fn exercise_derived_preset_mismatch_upgrade(
+        &mut self,
+        req: &DriverDerivedPresetMismatchRequest,
+    ) -> Result<DriverDerivedPresetMismatchOutcome, StepError>;
+
+    /// Exercises saving a physics-derived preset onto a project tool with canonical `material_id`
+    /// and verifying exact-match persistence across `.chip.toml` save and reload (`M127`).
+    fn exercise_materialize_derived_preset_persistence(
+        &mut self,
+        req: &DriverMaterializePresetRequest,
+    ) -> Result<DriverMaterializePresetOutcome, StepError>;
+
+    /// Exercises Global Tool Library prioritization of machine-preferred tools while keeping
+    /// non-preferred user and built-in cutters assignable across machine switches (`M127`).
+    fn exercise_global_tool_cross_machine_availability(
+        &mut self,
+        req: &DriverGlobalToolCatalogRequest,
+    ) -> Result<DriverGlobalToolCatalogOutcome, StepError>;
 }
