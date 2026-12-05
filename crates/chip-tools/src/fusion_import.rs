@@ -12,6 +12,7 @@ use crate::{
         CuttingPreset, chipload_from_feed, feed_from_chipload, rpm_from_surface_speed,
         surface_speed_from_rpm,
     },
+    materials::infer_material_id_for_preset,
     model::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId},
     storage::ToolLibrary,
 };
@@ -666,7 +667,7 @@ pub fn import_fusion_library_bytes(
                     format!("preset_{}", p_idx + 1)
                 };
 
-                presets.push(CuttingPreset {
+                let mut preset = CuttingPreset {
                     id: preset_id,
                     name: preset_name.clone(),
                     material: if p.description.trim().is_empty() {
@@ -674,6 +675,7 @@ pub fn import_fusion_library_bytes(
                     } else {
                         p.description.trim().to_string()
                     },
+                    material_id: None,
                     spindle_rpm: rpm,
                     surface_speed_m_min: vc_m_min,
                     cutting_feed_mm_min: vf_mm_min,
@@ -708,7 +710,9 @@ pub fn import_fusion_library_bytes(
                         .filter(|&v| v.is_finite() && v > 0.0)
                         .map(|v| v * len_scale),
                     coolant_override: parse_fusion_coolant(p.tool_coolant.as_deref()),
-                });
+                };
+                preset.material_id = infer_material_id_for_preset(&preset);
+                presets.push(preset);
             }
         }
 
@@ -1008,5 +1012,46 @@ mod tests {
             matches!(res, Ok(ref report) if report.imported_tool_count == 1),
             "safe nested archive should import cleanly, got {res:?}"
         );
+    }
+
+    #[test]
+    fn populates_inferred_material_id_on_unambiguous_fusion_presets() {
+        let json = br#"{
+          "data": [{
+            "type": "flat end mill",
+            "unit": "millimeters",
+            "description": "6mm Flat",
+            "geometry": {"DC": 6.0, "NOF": 2},
+            "start-values": {
+              "presets": [
+                {"guid": "p_6061", "name": "6061 Rough", "n": 12000, "v_f": 1200},
+                {"guid": "p_tb", "name": "Renshape Tooling Board", "n": 16000, "v_f": 2400},
+                {"guid": "p_wax", "name": "Machinable Wax", "n": 18000, "v_f": 3000},
+                {"guid": "p_generic", "name": "Aluminum General", "n": 12000, "v_f": 1000},
+                {"guid": "p_custom", "name": "Inconel 718", "n": 4000, "v_f": 200}
+              ]
+            }
+          }]
+        }"#;
+        let report = match import_fusion_library_bytes(json, "Fusion Material IDs") {
+            Ok(r) => r,
+            Err(err) => panic!("fusion import failed: {err}"),
+        };
+        let presets = &report.library.tools[0].presets;
+        assert_eq!(presets.len(), 5);
+        assert_eq!(
+            presets[0].material_id.as_deref(),
+            Some(crate::materials::ALUMINUM_6061_T6_ID)
+        );
+        assert_eq!(
+            presets[1].material_id.as_deref(),
+            Some(crate::materials::EPOXY_TOOLING_BOARD_ID)
+        );
+        assert_eq!(
+            presets[2].material_id.as_deref(),
+            Some(crate::materials::MACHINABLE_WAX_ID)
+        );
+        assert_eq!(presets[3].material_id, None);
+        assert_eq!(presets[4].material_id, None);
     }
 }

@@ -293,6 +293,7 @@ impl CliDriver {
             id: "cli_calc".to_string(),
             name: "CLI Calc".to_string(),
             material: "Aluminum 6061".to_string(),
+            material_id: None,
             spindle_rpm: c.spindle_rpm,
             surface_speed_m_min: c.surface_speed_m_min,
             chipload_mm_tooth: c.chipload_mm_tooth,

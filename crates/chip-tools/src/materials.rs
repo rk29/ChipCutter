@@ -16,9 +16,11 @@ pub const BRASS_C360_ID: &str = "brass-c360";
 pub const ACETAL_DELRIN_ID: &str = "acetal-delrin";
 pub const ACRYLIC_PMMA_ID: &str = "acrylic-pmma";
 pub const HDPE_PLASTIC_ID: &str = "hdpe-plastic";
+pub const MACHINABLE_WAX_ID: &str = "machinable-wax";
 pub const HARDWOOD_PLYWOOD_ID: &str = "hardwood-plywood";
 pub const MDF_ID: &str = "mdf";
 pub const G10_CARBON_FIBER_ID: &str = "g10-carbon-fiber";
+pub const EPOXY_TOOLING_BOARD_ID: &str = "epoxy-tooling-board";
 pub const MILD_STEEL_1018_ID: &str = "mild-steel-1018";
 
 /// Default fallback workpiece material ID when a project does not specify one.
@@ -71,17 +73,19 @@ impl MaterialCategory {
             Self::NonFerrousMetal => &["brass", "bronze", "copper", "non-ferrous"],
             Self::Steel => &["steel", "stainless", "ferrous", "iron"],
             Self::Plastic => &[
-                "plastic", "acetal", "delrin", "acrylic", "pmma", "hdpe", "polymer", "nylon",
+                "plastic", "acetal", "delrin", "acrylic", "pmma", "hdpe", "polymer", "nylon", "wax",
             ],
-            Self::Wood => &[
-                "wood",
-                "plywood",
-                "birch",
-                "hardwood",
-                "mdf",
+            Self::Wood => &["wood", "plywood", "birch", "hardwood", "mdf"],
+            Self::Composite => &[
+                "composite",
+                "fr4",
+                "pcb",
+                "g10",
+                "carbon",
+                "cfrp",
+                "epoxy",
                 "tooling board",
             ],
-            Self::Composite => &["composite", "fr4", "pcb", "g10", "carbon", "cfrp", "epoxy"],
             Self::Custom => &[],
         }
     }
@@ -172,7 +176,7 @@ impl ProjectMaterialSelection {
     }
 }
 
-/// Returns all 11 read-only built-in workpiece material profiles in deterministic canonical order.
+/// Returns all 13 read-only built-in workpiece material profiles in deterministic canonical order.
 #[allow(clippy::too_many_lines)]
 pub fn builtin_workpiece_materials() -> Vec<WorkpieceMaterialProfile> {
     vec![
@@ -282,6 +286,21 @@ pub fn builtin_workpiece_materials() -> Vec<WorkpieceMaterialProfile> {
             preset_match_keywords: &["hdpe", "uhmw", "polyethylene", "plastic", "acetal"],
         },
         WorkpieceMaterialProfile {
+            id: MACHINABLE_WAX_ID.to_string(),
+            name: "Machinable Wax".to_string(),
+            category: MaterialCategory::Plastic,
+            notes: "Low-force prototyping and jewelry wax; keep chipload brisk with air blast to prevent re-melting and flute packing.".to_string(),
+            specific_cutting_energy_w_s_mm3: 0.08,
+            specific_cutting_force_n_mm2: 80.0,
+            radial_force_ratio: 0.30,
+            min_chip_thickness_mm: 0.015,
+            max_recommended_chipload_factor: 0.035,
+            recommended_sfm_range_m_min: (150.0, 450.0),
+            gummy_chip_weld_risk: true,
+            preferred_coolant: CoolantMode::AirBlast,
+            preset_match_keywords: &["wax", "machinable wax", "ferris"],
+        },
+        WorkpieceMaterialProfile {
             id: HARDWOOD_PLYWOOD_ID.to_string(),
             name: "Hardwood / Baltic Birch Plywood".to_string(),
             category: MaterialCategory::Wood,
@@ -327,6 +346,27 @@ pub fn builtin_workpiece_materials() -> Vec<WorkpieceMaterialProfile> {
             preset_match_keywords: &["carbon", "cfrp", "fr4", "g10", "pcb", "composite"],
         },
         WorkpieceMaterialProfile {
+            id: EPOXY_TOOLING_BOARD_ID.to_string(),
+            name: "Epoxy / Tooling Board".to_string(),
+            category: MaterialCategory::Composite,
+            notes: "Machinable urethane and epoxy tooling board (Renshape, ButterBoard); low cutting force, machine dry with dust extraction.".to_string(),
+            specific_cutting_energy_w_s_mm3: 0.20,
+            specific_cutting_force_n_mm2: 200.0,
+            radial_force_ratio: 0.35,
+            min_chip_thickness_mm: 0.012,
+            max_recommended_chipload_factor: 0.025,
+            recommended_sfm_range_m_min: (140.0, 420.0),
+            gummy_chip_weld_risk: false,
+            preferred_coolant: CoolantMode::Disabled,
+            preset_match_keywords: &[
+                "tooling board",
+                "epoxy board",
+                "epoxy",
+                "renshape",
+                "butterboard",
+            ],
+        },
+        WorkpieceMaterialProfile {
             id: MILD_STEEL_1018_ID.to_string(),
             name: "Mild Steel 1018".to_string(),
             category: MaterialCategory::Steel,
@@ -342,6 +382,47 @@ pub fn builtin_workpiece_materials() -> Vec<WorkpieceMaterialProfile> {
             preset_match_keywords: &["1018", "mild steel", "steel"],
         },
     ]
+}
+
+/// Looks up a read-only built-in [`WorkpieceMaterialProfile`] by its canonical ID (case-insensitive).
+pub fn builtin_workpiece_material_by_id(id: &str) -> Option<WorkpieceMaterialProfile> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    builtin_workpiece_materials()
+        .into_iter()
+        .find(|m| m.id.eq_ignore_ascii_case(trimmed))
+}
+
+fn builtin_material_category_by_id(id: &str) -> Option<MaterialCategory> {
+    let trimmed = id.trim();
+    if trimmed.eq_ignore_ascii_case(ALUMINUM_6061_T6_ID)
+        || trimmed.eq_ignore_ascii_case(ALUMINUM_6063_T5_ID)
+        || trimmed.eq_ignore_ascii_case(ALUMINUM_7075_T6_ID)
+    {
+        Some(MaterialCategory::Aluminum)
+    } else if trimmed.eq_ignore_ascii_case(BRASS_C360_ID) {
+        Some(MaterialCategory::NonFerrousMetal)
+    } else if trimmed.eq_ignore_ascii_case(ACETAL_DELRIN_ID)
+        || trimmed.eq_ignore_ascii_case(ACRYLIC_PMMA_ID)
+        || trimmed.eq_ignore_ascii_case(HDPE_PLASTIC_ID)
+        || trimmed.eq_ignore_ascii_case(MACHINABLE_WAX_ID)
+    {
+        Some(MaterialCategory::Plastic)
+    } else if trimmed.eq_ignore_ascii_case(HARDWOOD_PLYWOOD_ID)
+        || trimmed.eq_ignore_ascii_case(MDF_ID)
+    {
+        Some(MaterialCategory::Wood)
+    } else if trimmed.eq_ignore_ascii_case(G10_CARBON_FIBER_ID)
+        || trimmed.eq_ignore_ascii_case(EPOXY_TOOLING_BOARD_ID)
+    {
+        Some(MaterialCategory::Composite)
+    } else if trimmed.eq_ignore_ascii_case(MILD_STEEL_1018_ID) {
+        Some(MaterialCategory::Steel)
+    } else {
+        None
+    }
 }
 
 fn default_material_profile() -> WorkpieceMaterialProfile {
@@ -395,10 +476,7 @@ pub fn resolve_workpiece_material(
             ..base
         }
     } else {
-        builtin_workpiece_materials()
-            .into_iter()
-            .find(|m| m.id.eq_ignore_ascii_case(trimmed_id))
-            .unwrap_or_else(default_material_profile)
+        builtin_workpiece_material_by_id(trimmed_id).unwrap_or_else(default_material_profile)
     };
 
     if let Some(custom_name) = sel.custom_name.as_deref() {
@@ -429,44 +507,148 @@ pub fn resolve_workpiece_material(
     profile
 }
 
+/// Structured classification of how closely a [`CuttingPreset`] matches a target
+/// [`WorkpieceMaterialProfile`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PresetMatchQuality {
+    /// Explicit `material_id` match, exact material-name match, or specific alloy/material keyword match.
+    Exact,
+    /// Same [`MaterialCategory`] or broad material-family fallback (e.g., 6061 preset for 7075).
+    FamilyFallback,
+    /// No material overlap (`score == 0`); preset belongs to an unrelated material family.
+    Mismatch,
+}
+
+/// Result of matching a [`Tool`]'s [`CuttingPreset`]s against a target [`WorkpieceMaterialProfile`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PresetMatchResult<'a> {
+    pub preset: &'a CuttingPreset,
+    pub quality: PresetMatchQuality,
+    pub score: u32,
+}
+
+const EXACT_MATCH_SCORE_THRESHOLD: u32 = 500;
+
+const fn quality_from_score(score: u32) -> PresetMatchQuality {
+    if score >= EXACT_MATCH_SCORE_THRESHOLD {
+        PresetMatchQuality::Exact
+    } else if score > 0 {
+        PresetMatchQuality::FamilyFallback
+    } else {
+        PresetMatchQuality::Mismatch
+    }
+}
+
+fn specific_keyword_count(material_id: &str) -> usize {
+    match material_id {
+        ALUMINUM_6061_T6_ID | ALUMINUM_7075_T6_ID => 1,
+        ALUMINUM_6063_T5_ID | BRASS_C360_ID | MDF_ID | MILD_STEEL_1018_ID => 2,
+        ACETAL_DELRIN_ID | ACRYLIC_PMMA_ID | HDPE_PLASTIC_ID | MACHINABLE_WAX_ID
+        | HARDWOOD_PLYWOOD_ID => 3,
+        G10_CARBON_FIBER_ID | EPOXY_TOOLING_BOARD_ID => 5,
+        _ => 1,
+    }
+}
+
+fn starts_with_word_boundary(haystack: &str, prefix: &str) -> bool {
+    if !haystack.starts_with(prefix) {
+        return false;
+    }
+    match haystack.as_bytes().get(prefix.len()) {
+        None => true,
+        Some(&b) => !b.is_ascii_alphanumeric(),
+    }
+}
+
 fn score_preset_against_material(
     preset: &CuttingPreset,
     material: &WorkpieceMaterialProfile,
 ) -> u32 {
+    let m_id = material.id.trim().to_ascii_lowercase();
+
+    // Tier 0: Explicit canonical `material_id` match
+    let mut explicit_builtin_category: Option<MaterialCategory> = None;
+    if let Some(raw_pid) = preset.material_id.as_deref() {
+        let p_mid = raw_pid.trim();
+        if !p_mid.is_empty() {
+            if !m_id.is_empty() && p_mid.eq_ignore_ascii_case(&m_id) {
+                return 1500;
+            }
+            if let Some(p_cat) = builtin_material_category_by_id(p_mid)
+                && material.category != MaterialCategory::Custom
+            {
+                if p_cat != material.category {
+                    return 0;
+                }
+                explicit_builtin_category = Some(p_cat);
+            }
+        }
+    }
+
     let p_mat = preset.material.trim().to_ascii_lowercase();
     let p_name = preset.name.trim().to_ascii_lowercase();
     let p_id = preset.id.trim().to_ascii_lowercase();
-    let m_id = material.id.trim().to_ascii_lowercase();
     let m_name = material.name.trim().to_ascii_lowercase();
 
-    let mut score = 0u32;
+    let mut score = if explicit_builtin_category.is_some() {
+        250u32
+    } else {
+        0u32
+    };
+
+    let specific_count = specific_keyword_count(&m_id).min(material.preset_match_keywords.len());
+    let fallback_keywords = &material.preset_match_keywords[specific_count..];
 
     // Tier 1: Exact ID / exact material name / strong name containment
-    if (!m_id.is_empty() && p_id == m_id)
-        || (!m_name.is_empty() && (p_mat == m_name || p_name == m_name))
-    {
-        score = score.max(1200);
-    } else if !p_mat.is_empty()
-        && p_mat.len() >= 4
-        && (m_name.starts_with(&p_mat) || p_mat.contains(&m_name))
-    {
-        score = score.max(1000);
-    } else if !m_name.is_empty() && p_name.contains(&m_name) {
-        score = score.max(950);
+    if explicit_builtin_category.is_none() {
+        let is_broad_family_label = fallback_keywords.contains(&p_mat.as_str());
+        if (!m_id.is_empty() && p_id == m_id)
+            || (!m_name.is_empty() && (p_mat == m_name || p_name == m_name))
+        {
+            score = score.max(1200);
+        } else if !p_mat.is_empty()
+            && p_mat.len() >= 4
+            && !is_broad_family_label
+            && (starts_with_word_boundary(&m_name, &p_mat) || p_mat.contains(&m_name))
+        {
+            score = score.max(1000);
+        } else if !m_name.is_empty() && p_name.contains(&m_name) {
+            score = score.max(950);
+        }
     }
 
     // Tier 2: Ordered material keyword specificity match
+    // Specific primary keywords yield `>= 500` (`Exact`); broader family keywords yield `< 500` (`FamilyFallback`).
     let mut best_kw = 0u32;
     for (kw_idx, &kw) in material.preset_match_keywords.iter().enumerate() {
-        let specificity = 600u32.saturating_sub((kw_idx as u32) * 90).max(120);
-        let kw_score = if p_mat.contains(kw) {
-            specificity + 60
-        } else if p_name.contains(kw) {
-            specificity + 30
-        } else if p_id.contains(kw) {
-            specificity
+        let kw_score = if kw_idx < specific_count {
+            if explicit_builtin_category.is_some() {
+                0
+            } else {
+                let base = 600u32.saturating_sub((kw_idx as u32) * 20).max(500);
+                if p_mat.contains(kw) {
+                    base + 60
+                } else if p_name.contains(kw) {
+                    base + 30
+                } else if p_id.contains(kw) {
+                    base
+                } else {
+                    0
+                }
+            }
         } else {
-            0
+            let fb_idx = (kw_idx - specific_count) as u32;
+            let base = 380u32.saturating_sub(fb_idx * 40).max(120);
+            if p_mat.contains(kw) {
+                base + 40
+            } else if p_name.contains(kw) {
+                base + 20
+            } else if p_id.contains(kw) {
+                base
+            } else {
+                0
+            }
         };
         best_kw = best_kw.max(kw_score);
     }
@@ -489,7 +671,7 @@ fn score_preset_against_material(
     }
     score = score.max(best_kw);
 
-    // Tier 3: Category fallback tokens
+    // Tier 3: Category fallback tokens (`40..=80` → `FamilyFallback`)
     if score == 0 {
         for &tok in material.category.fallback_tokens() {
             if p_mat.contains(tok) {
@@ -505,17 +687,59 @@ fn score_preset_against_material(
     score
 }
 
-/// Deterministically selects the best matching [`CuttingPreset`] on `tool` for `material`.
+/// Evaluates how closely `preset` matches `material`.
+pub fn evaluate_preset_match(
+    preset: &CuttingPreset,
+    material: &WorkpieceMaterialProfile,
+) -> PresetMatchQuality {
+    quality_from_score(score_preset_against_material(preset, material))
+}
+
+/// Infers a canonical built-in workpiece material ID for `preset` when unambiguous.
+///
+/// - Returns `Some(canonical_id)` when `preset.material_id` already names a valid built-in profile.
+/// - Otherwise scores `preset` against every built-in profile and returns `Some(id)` when exactly
+///   one built-in profile achieves a strong exact/specific match (`score >= 500`).
+/// - Returns `None` for generic, multi-material, or custom labels.
+pub fn infer_material_id_for_preset(preset: &CuttingPreset) -> Option<String> {
+    if let Some(raw_id) = preset.material_id.as_deref() {
+        let trimmed = raw_id.trim();
+        if !trimmed.is_empty() {
+            if trimmed.eq_ignore_ascii_case(CUSTOM_WORKPIECE_MATERIAL_ID) {
+                return None;
+            }
+            if let Some(profile) = builtin_workpiece_material_by_id(trimmed) {
+                return Some(profile.id);
+            }
+        }
+    }
+
+    let mut exact_match: Option<String> = None;
+    for material in builtin_workpiece_materials() {
+        let score = score_preset_against_material(preset, &material);
+        if score >= EXACT_MATCH_SCORE_THRESHOLD {
+            if exact_match.is_some() {
+                return None;
+            }
+            exact_match = Some(material.id);
+        }
+    }
+    exact_match
+}
+
+/// Deterministically selects the best matching [`CuttingPreset`] on `tool` for `material`
+/// along with its structured [`PresetMatchQuality`] and raw score.
 ///
 /// Precedence:
-/// 1. Exact ID / material-name match
-/// 2. Specific material keyword match (e.g., `"6063"` beats generic `"aluminum"`)
-/// 3. Category-level fallback match
-/// 4. First preset (`tool.presets.first()`) when no preset matches
-pub fn match_best_preset_for_material<'a>(
+/// 1. Explicit canonical `material_id` match (`1500` → `Exact`)
+/// 2. Exact ID / material-name match (`950..=1200` → `Exact`)
+/// 3. Specific material keyword match (`500..=660` → `Exact`)
+/// 4. Same-category / broad family fallback match (`1..500` → `FamilyFallback`)
+/// 5. First preset (`tool.presets.first()`) reported honestly as `Mismatch` (`score == 0`)
+pub fn match_best_preset_with_quality<'a>(
     tool: &'a Tool,
     material: &WorkpieceMaterialProfile,
-) -> Option<&'a CuttingPreset> {
+) -> Option<PresetMatchResult<'a>> {
     let mut best: Option<(u32, usize, &'a CuttingPreset)> = None;
     for (idx, preset) in tool.presets.iter().enumerate() {
         let s = score_preset_against_material(preset, material);
@@ -527,7 +751,26 @@ pub fn match_best_preset_for_material<'a>(
             best = Some((s, idx, preset));
         }
     }
-    best.map(|(_, _, p)| p)
+    best.map(|(score, _, preset)| PresetMatchResult {
+        preset,
+        quality: quality_from_score(score),
+        score,
+    })
+}
+
+/// Deterministically selects the best matching [`CuttingPreset`] on `tool` for `material`.
+///
+/// Precedence:
+/// 1. Explicit canonical `material_id` match
+/// 2. Exact ID / material-name match
+/// 3. Specific material keyword match (e.g., `"6063"` beats generic `"aluminum"`)
+/// 4. Category-level fallback match
+/// 5. First preset (`tool.presets.first()`) when no preset matches
+pub fn match_best_preset_for_material<'a>(
+    tool: &'a Tool,
+    material: &WorkpieceMaterialProfile,
+) -> Option<&'a CuttingPreset> {
+    match_best_preset_with_quality(tool, material).map(|r| r.preset)
 }
 
 #[cfg(test)]
@@ -540,7 +783,7 @@ mod tests {
     #[test]
     fn builtin_materials_have_valid_physics_deterministic_order_and_6063_profile() {
         let mats = builtin_workpiece_materials();
-        assert_eq!(mats.len(), 11);
+        assert_eq!(mats.len(), 13);
 
         let expected_ids = vec![
             ALUMINUM_6061_T6_ID,
@@ -550,9 +793,11 @@ mod tests {
             ACETAL_DELRIN_ID,
             ACRYLIC_PMMA_ID,
             HDPE_PLASTIC_ID,
+            MACHINABLE_WAX_ID,
             HARDWOOD_PLYWOOD_ID,
             MDF_ID,
             G10_CARBON_FIBER_ID,
+            EPOXY_TOOLING_BOARD_ID,
             MILD_STEEL_1018_ID,
         ];
         let actual_ids: Vec<&str> = mats.iter().map(|m| m.id.as_str()).collect();
@@ -561,6 +806,16 @@ mod tests {
         let mut seen = BTreeSet::new();
         for m in &mats {
             assert!(seen.insert(m.id.as_str()), "duplicate material id {}", m.id);
+            assert_eq!(
+                builtin_material_category_by_id(&m.id),
+                Some(m.category),
+                "category lookup mismatch on {}",
+                m.id
+            );
+            assert_eq!(
+                builtin_workpiece_material_by_id(&m.id.to_ascii_uppercase()).map(|p| p.id),
+                Some(m.id.clone())
+            );
             assert!(!m.name.trim().is_empty());
             assert!(!m.notes.trim().is_empty());
             assert!(
@@ -649,5 +904,298 @@ mod tests {
             resolve_workpiece_material(Some(&bad_custom)).name,
             "Valid Name"
         );
+    }
+
+    fn make_test_preset(id: &str, name: &str, material: &str) -> CuttingPreset {
+        CuttingPreset::from_surface_speed(crate::feeds_speeds::SurfaceSpeedPresetSpec {
+            id,
+            name,
+            material,
+            diameter_mm: 6.0,
+            flutes: 3,
+            surface_speed_m_min: 200.0,
+            chipload_mm_tooth: 0.03,
+            default_stepdown_mm: 2.0,
+            default_stepover_mm: 2.0,
+            coolant_override: None,
+        })
+    }
+
+    fn make_test_tool(presets: Vec<CuttingPreset>) -> Tool {
+        Tool {
+            id: crate::model::ToolId("test_tool".to_string()),
+            tool_number: 1,
+            length_offset_number: 1,
+            diameter_offset_number: 1,
+            name: "6mm Test Flat".to_string(),
+            vendor: None,
+            product_id: None,
+            native_unit: chip_math::DisplayUnit::Millimeter,
+            spindle_direction: crate::model::SpindleDirection::Cw,
+            default_coolant: CoolantMode::AirBlast,
+            stickout_length_mm: 20.0,
+            geometry: crate::model::CutterGeometry::FlatEndmill {
+                diameter_mm: 6.0,
+                flute_length_mm: 15.0,
+                overall_length_mm: 50.0,
+                shank_diameter_mm: 6.0,
+                flutes: 3,
+            },
+            presets,
+        }
+    }
+
+    #[test]
+    fn epoxy_tooling_board_and_machinable_wax_profiles_and_category_routing() {
+        let epoxy = builtin_workpiece_material_by_id(EPOXY_TOOLING_BOARD_ID).unwrap();
+        assert_eq!(epoxy.id, EPOXY_TOOLING_BOARD_ID);
+        assert_eq!(epoxy.name, "Epoxy / Tooling Board");
+        assert_eq!(epoxy.category, MaterialCategory::Composite);
+        assert!((epoxy.specific_cutting_energy_w_s_mm3 - 0.20).abs() < 1e-9);
+        assert!((epoxy.specific_cutting_force_n_mm2 - 200.0).abs() < 1e-9);
+        assert!((epoxy.radial_force_ratio - 0.35).abs() < 1e-9);
+        assert!((epoxy.min_chip_thickness_mm - 0.012).abs() < 1e-9);
+        assert!((epoxy.max_recommended_chipload_factor - 0.025).abs() < 1e-9);
+        assert_eq!(epoxy.recommended_sfm_range_m_min, (140.0, 420.0));
+        assert!(!epoxy.gummy_chip_weld_risk);
+        assert_eq!(epoxy.preferred_coolant, CoolantMode::Disabled);
+        assert_eq!(
+            epoxy.preset_match_keywords,
+            &[
+                "tooling board",
+                "epoxy board",
+                "epoxy",
+                "renshape",
+                "butterboard"
+            ]
+        );
+
+        let wax = builtin_workpiece_material_by_id(MACHINABLE_WAX_ID).unwrap();
+        assert_eq!(wax.id, MACHINABLE_WAX_ID);
+        assert_eq!(wax.name, "Machinable Wax");
+        assert_eq!(wax.category, MaterialCategory::Plastic);
+        assert!((wax.specific_cutting_energy_w_s_mm3 - 0.08).abs() < 1e-9);
+        assert!((wax.specific_cutting_force_n_mm2 - 80.0).abs() < 1e-9);
+        assert!((wax.radial_force_ratio - 0.30).abs() < 1e-9);
+        assert!((wax.min_chip_thickness_mm - 0.015).abs() < 1e-9);
+        assert!((wax.max_recommended_chipload_factor - 0.035).abs() < 1e-9);
+        assert_eq!(wax.recommended_sfm_range_m_min, (150.0, 450.0));
+        assert!(wax.gummy_chip_weld_risk);
+        assert_eq!(wax.preferred_coolant, CoolantMode::AirBlast);
+        assert_eq!(
+            wax.preset_match_keywords,
+            &["wax", "machinable wax", "ferris"]
+        );
+
+        // "tooling board" routes to Composite, NOT Wood
+        let wood = builtin_workpiece_material_by_id(HARDWOOD_PLYWOOD_ID).unwrap();
+        let g10 = builtin_workpiece_material_by_id(G10_CARBON_FIBER_ID).unwrap();
+        let tb_preset = make_test_preset("tb", "Tooling Board", "Tooling Board");
+        assert_eq!(
+            evaluate_preset_match(&tb_preset, &epoxy),
+            PresetMatchQuality::Exact
+        );
+        assert_eq!(
+            evaluate_preset_match(&tb_preset, &g10),
+            PresetMatchQuality::FamilyFallback
+        );
+        assert_eq!(
+            evaluate_preset_match(&tb_preset, &wood),
+            PresetMatchQuality::Mismatch
+        );
+
+        // "wax" routes to Plastic, NOT Metal/Wood
+        let delrin = builtin_workpiece_material_by_id(ACETAL_DELRIN_ID).unwrap();
+        let al6061 = builtin_workpiece_material_by_id(ALUMINUM_6061_T6_ID).unwrap();
+        let wax_preset = make_test_preset("wax", "Ferris Wax", "Machinable Wax");
+        assert_eq!(
+            evaluate_preset_match(&wax_preset, &wax),
+            PresetMatchQuality::Exact
+        );
+        assert_eq!(
+            evaluate_preset_match(&wax_preset, &delrin),
+            PresetMatchQuality::FamilyFallback
+        );
+        assert_eq!(
+            evaluate_preset_match(&wax_preset, &al6061),
+            PresetMatchQuality::Mismatch
+        );
+    }
+
+    #[test]
+    fn preset_match_quality_distinguishes_exact_family_fallback_and_mismatch() {
+        let al6061 = builtin_workpiece_material_by_id(ALUMINUM_6061_T6_ID).unwrap();
+        let al6063 = builtin_workpiece_material_by_id(ALUMINUM_6063_T5_ID).unwrap();
+        let al7075 = builtin_workpiece_material_by_id(ALUMINUM_7075_T6_ID).unwrap();
+        let brass = builtin_workpiece_material_by_id(BRASS_C360_ID).unwrap();
+        let wood = builtin_workpiece_material_by_id(HARDWOOD_PLYWOOD_ID).unwrap();
+
+        // Explicit `material_id` beats exact-name keyword match
+        let kw_exact = make_test_preset("al6061_name", "Aluminum 6061-T6", "Aluminum 6061-T6");
+        let id_linked = make_test_preset("generic_p", "Shop Default", "General")
+            .with_material_id(ALUMINUM_6061_T6_ID);
+        let tool = make_test_tool(vec![kw_exact.clone(), id_linked.clone()]);
+        let res = match_best_preset_with_quality(&tool, &al6061).unwrap();
+        assert_eq!(res.preset.id, "generic_p");
+        assert_eq!(res.quality, PresetMatchQuality::Exact);
+        assert_eq!(res.score, 1500);
+        assert_eq!(
+            match_best_preset_for_material(&tool, &al6061).map(|p| p.id.as_str()),
+            Some("generic_p")
+        );
+
+        // 6061 preset (both with and without `material_id`) evaluated against 7075 -> FamilyFallback
+        let p6061_unlinked = make_test_preset("p6061", "Aluminum 6061", "Aluminum 6061");
+        let p6061_linked = p6061_unlinked.clone().with_material_id(ALUMINUM_6061_T6_ID);
+        let p6063_linked = make_test_preset("p6063", "Aluminum 6063-T5", "Aluminum 6063-T5")
+            .with_material_id(ALUMINUM_6063_T5_ID);
+        assert_eq!(
+            evaluate_preset_match(&p6061_unlinked, &al7075),
+            PresetMatchQuality::FamilyFallback
+        );
+        assert_eq!(
+            evaluate_preset_match(&p6061_linked, &al7075),
+            PresetMatchQuality::FamilyFallback
+        );
+        // Same-category `material_id` with non-keyword text still scores 250 (FamilyFallback)
+        assert_eq!(score_preset_against_material(&id_linked, &al7075), 250);
+        assert_eq!(
+            evaluate_preset_match(&id_linked, &al7075),
+            PresetMatchQuality::FamilyFallback
+        );
+        // Among 6063 and 6061 fallbacks for 7075, 6061 ranks higher while still FamilyFallback
+        let al_tool = make_test_tool(vec![p6063_linked.clone(), p6061_linked.clone()]);
+        let fb7075 = match_best_preset_with_quality(&al_tool, &al7075).unwrap();
+        assert_eq!(fb7075.preset.id, "p6061");
+        assert_eq!(fb7075.quality, PresetMatchQuality::FamilyFallback);
+        assert!(fb7075.score > 0 && fb7075.score < 500);
+
+        // 6063 against 6063 is Exact, while 6061 against 6063 is FamilyFallback
+        assert_eq!(
+            evaluate_preset_match(&p6063_linked, &al6063),
+            PresetMatchQuality::Exact
+        );
+        assert_eq!(
+            evaluate_preset_match(&p6061_unlinked, &al6063),
+            PresetMatchQuality::FamilyFallback
+        );
+        assert_eq!(
+            evaluate_preset_match(&p6061_linked, &al6063),
+            PresetMatchQuality::FamilyFallback
+        );
+
+        // Aluminum 6061 preset against Brass C360 or Hardwood -> Mismatch (score == 0)
+        assert_eq!(score_preset_against_material(&p6061_unlinked, &brass), 0);
+        assert_eq!(
+            evaluate_preset_match(&p6061_unlinked, &brass),
+            PresetMatchQuality::Mismatch
+        );
+        assert_eq!(score_preset_against_material(&p6061_linked, &brass), 0);
+        assert_eq!(score_preset_against_material(&p6061_unlinked, &wood), 0);
+        assert_eq!(score_preset_against_material(&p6061_linked, &wood), 0);
+
+        // Honest mismatch reporting on `match_best_preset_with_quality`
+        let al_only_tool = make_test_tool(vec![p6061_linked]);
+        let mismatch = match_best_preset_with_quality(&al_only_tool, &brass).unwrap();
+        assert_eq!(mismatch.preset.id, "p6061");
+        assert_eq!(mismatch.quality, PresetMatchQuality::Mismatch);
+        assert_eq!(mismatch.score, 0);
+
+        // Empty tool returns None
+        let empty_tool = make_test_tool(Vec::new());
+        assert!(match_best_preset_with_quality(&empty_tool, &al6061).is_none());
+        assert!(match_best_preset_for_material(&empty_tool, &al6061).is_none());
+
+        // Serde snake_case check
+        assert_eq!(
+            serde_json::to_string(&PresetMatchQuality::Exact).unwrap(),
+            "\"exact\""
+        );
+        assert_eq!(
+            serde_json::to_string(&PresetMatchQuality::FamilyFallback).unwrap(),
+            "\"family_fallback\""
+        );
+        assert_eq!(
+            serde_json::to_string(&PresetMatchQuality::Mismatch).unwrap(),
+            "\"mismatch\""
+        );
+    }
+
+    #[test]
+    fn infer_material_id_resolves_unambiguous_and_rejects_ambiguous_presets() {
+        // Explicit valid `material_id` returns normalized canonical ID
+        let explicit =
+            make_test_preset("p", "Custom Label", "Unknown").with_material_id("ALUMINUM-6063-T5");
+        assert_eq!(
+            infer_material_id_for_preset(&explicit).as_deref(),
+            Some(ALUMINUM_6063_T5_ID)
+        );
+
+        // Every built-in profile name infers back to its own canonical ID
+        for mat in builtin_workpiece_materials() {
+            let p = make_test_preset("preset_1", &mat.name, &mat.name);
+            assert_eq!(
+                infer_material_id_for_preset(&p).as_deref(),
+                Some(mat.id.as_str()),
+                "failed to infer canonical ID for built-in material '{}'",
+                mat.name
+            );
+        }
+
+        // Common real-world shorthand labels infer cleanly
+        assert_eq!(
+            infer_material_id_for_preset(&make_test_preset("p1", "6061 Rough", "6061 Rough"))
+                .as_deref(),
+            Some(ALUMINUM_6061_T6_ID)
+        );
+        assert_eq!(
+            infer_material_id_for_preset(&make_test_preset("p2", "7075 Finish", "Aluminum 7075"))
+                .as_deref(),
+            Some(ALUMINUM_7075_T6_ID)
+        );
+        assert_eq!(
+            infer_material_id_for_preset(&make_test_preset("p3", "Renshape", "Tooling Board"))
+                .as_deref(),
+            Some(EPOXY_TOOLING_BOARD_ID)
+        );
+        assert_eq!(
+            infer_material_id_for_preset(&make_test_preset("p4", "Ferris Wax", "Wax")).as_deref(),
+            Some(MACHINABLE_WAX_ID)
+        );
+
+        // Generic / ambiguous / multi-material / custom labels return None
+        for (name, mat) in [
+            ("Aluminum Roughing", "Aluminum"),
+            ("Generic Wood", "Wood"),
+            ("Engineering Plastic", "Plastic"),
+            ("Stainless Steel 304", "Stainless Steel"),
+            ("Hardwood / Acrylic", "Hardwood / Acrylic"),
+            ("6061 & 7075", "Aluminum 6061 / 7075"),
+            ("Titanium Ti-6Al-4V", "Titanium"),
+        ] {
+            let p = make_test_preset("ambig", name, mat);
+            assert_eq!(
+                infer_material_id_for_preset(&p),
+                None,
+                "expected None for ambiguous/custom preset '{name}' / '{mat}'"
+            );
+        }
+
+        // Legacy TOML/JSON without `material_id` round-trips cleanly
+        let legacy_json =
+            serde_json::to_string(&make_test_preset("p", "6061 Rough", "Aluminum 6061")).unwrap();
+        assert!(!legacy_json.contains("material_id"));
+        let decoded: CuttingPreset = serde_json::from_str(&legacy_json).unwrap();
+        assert_eq!(decoded.material_id, None);
+        assert_eq!(
+            infer_material_id_for_preset(&decoded).as_deref(),
+            Some(ALUMINUM_6061_T6_ID)
+        );
+
+        let with_id = decoded.with_material_id(ALUMINUM_6061_T6_ID);
+        let toml_text = toml::to_string(&with_id).unwrap();
+        assert!(toml_text.contains("material_id = \"aluminum-6061-t6\""));
+        let reloaded: CuttingPreset = toml::from_str(&toml_text).unwrap();
+        assert_eq!(reloaded.material_id.as_deref(), Some(ALUMINUM_6061_T6_ID));
     }
 }

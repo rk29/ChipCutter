@@ -31,10 +31,14 @@ pub use fusion_import::{
     import_fusion_library_path,
 };
 pub use materials::{
-    ACETAL_DELRIN_ID, ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, CUSTOM_WORKPIECE_MATERIAL_ID,
-    HARDWOOD_PLYWOOD_ID, MILD_STEEL_1018_ID, MaterialCategory, ProjectMaterialSelection,
-    WorkpieceMaterialProfile, builtin_workpiece_materials, match_best_preset_for_material,
-    resolve_workpiece_material,
+    ACETAL_DELRIN_ID, ACRYLIC_PMMA_ID, ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID,
+    ALUMINUM_7075_T6_ID, BRASS_C360_ID, CUSTOM_WORKPIECE_MATERIAL_ID,
+    DEFAULT_WORKPIECE_MATERIAL_ID, EPOXY_TOOLING_BOARD_ID, G10_CARBON_FIBER_ID,
+    HARDWOOD_PLYWOOD_ID, HDPE_PLASTIC_ID, MACHINABLE_WAX_ID, MDF_ID, MILD_STEEL_1018_ID,
+    MaterialCategory, PresetMatchQuality, PresetMatchResult, ProjectMaterialSelection,
+    WorkpieceMaterialProfile, builtin_workpiece_material_by_id, builtin_workpiece_materials,
+    evaluate_preset_match, infer_material_id_for_preset, match_best_preset_for_material,
+    match_best_preset_with_quality, resolve_workpiece_material,
 };
 pub use model::{
     CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId, ToolValidationError,

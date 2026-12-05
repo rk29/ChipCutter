@@ -108,6 +108,10 @@ fn imports_fusion_360_bare_json_and_deflated_zip_with_ipm_and_tip_angle_eval() {
     assert_eq!(report.imported_tool_count, 2);
 
     let t1 = &report.library.tools[0];
+    assert_eq!(
+        t1.presets[0].material_id.as_deref(),
+        Some(ALUMINUM_6061_T6_ID)
+    );
     assert!(approx_eq(
         t1.presets[0].cutting_feed_mm_min,
         72.0 * 25.4,

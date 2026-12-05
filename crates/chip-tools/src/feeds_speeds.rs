@@ -132,6 +132,8 @@ pub struct CuttingPreset {
     pub id: String,
     pub name: String,
     pub material: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material_id: Option<String>,
     pub spindle_rpm: f64,
     pub surface_speed_m_min: f64,
     pub cutting_feed_mm_min: f64,
@@ -158,6 +160,7 @@ impl CuttingPreset {
             id: spec.id.to_string(),
             name: spec.name.to_string(),
             material: spec.material.to_string(),
+            material_id: None,
             spindle_rpm: rpm,
             surface_speed_m_min: spec.surface_speed_m_min,
             cutting_feed_mm_min: feed,
@@ -176,6 +179,16 @@ impl CuttingPreset {
     pub fn with_optimal_load_mm(mut self, optimal_load_mm: f64) -> Self {
         if optimal_load_mm.is_finite() && optimal_load_mm > 0.0 {
             self.optimal_load_mm = Some(optimal_load_mm);
+        }
+        self
+    }
+
+    /// Builder helper attaching a canonical built-in workpiece material ID (e.g., `"aluminum-6061-t6"`).
+    pub fn with_material_id(mut self, material_id: impl Into<String>) -> Self {
+        let id = material_id.into();
+        let trimmed = id.trim();
+        if !trimmed.is_empty() {
+            self.material_id = Some(trimmed.to_string());
         }
         self
     }

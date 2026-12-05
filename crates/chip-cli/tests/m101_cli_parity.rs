@@ -741,8 +741,10 @@ fn tools_calc_match_preset_and_materials() {
     let mat_out = run_from_args(["chipcutter", "tools", "materials", "--json"]);
     assert!(mat_out.success());
     let mats: Vec<Value> = serde_json::from_str(&mat_out.stdout).unwrap();
-    assert_eq!(mats.len(), 11);
+    assert_eq!(mats.len(), 13);
     assert!(mats.iter().any(|m| m["id"] == "aluminum-6063-t5"));
+    assert!(mats.iter().any(|m| m["id"] == "epoxy-tooling-board"));
+    assert!(mats.iter().any(|m| m["id"] == "machinable-wax"));
 
     // 2. tools calc forward (SFM + chipload + radial chip thinning)
     let calc_out = run_from_args([
