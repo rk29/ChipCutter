@@ -1,17 +1,23 @@
-# Tutorial 15: Machine Definitions, Per-Machine Tool Sets, & Sharing
+# Tutorial 15: Machine Definitions, Global Tool Library, & Sharing
 
 ## 1. Goal & What You'll Learn
 
-Real workshops rarely own just one "generic" CNC. A **Millennium Machines Milo v1.5** uses a 1.5 kW ER16 spindle (`10,000–24,000 RPM`) with 3 mm and 6 mm metric collets and an LDO DLC-coated aluminum endmill kit, whereas a **Makera Carvera Air** uses a compact `1/8"` (`3.175 mm`) lever quick-change spindle (`1,000–13,000 RPM`) with an optional harmonic-drive 4th-axis rotary module and a completely different starter bit set.
+Real workshops rarely own just one "generic" CNC. A **Millennium Machines Milo v1.5** uses a 1.5 kW ER16 spindle (`10,000–24,000 RPM`) with 3 mm and 6 mm metric collets and an LDO DLC-coated aluminum endmill kit, whereas a **Makera Carvera Air** or **Makera Z1** uses a compact `1/8"` (`3.175 mm`) lever quick-change spindle (`1,000–13,000 RPM`) with an optional harmonic-drive 4th-axis rotary module and a completely different preferred bit set.
+
+In ChipCutter's **Unified Global Tool Library** model, every built-in and custom cutter is available across all machines, while each machine profile designates its **preferred starter tool set** (`Preferred (<Active Machine>)` / `Preferred for <Machine>`), spindle RPM limits, travel envelope, 4th-axis capacity, and default post-processor.
 
 In this tutorial you will learn how to:
 
-- Select a target CNC machine for your project (`Generic 3/4-Axis CNC Mill`, **Millennium Machines Milo v1.5 (LDO Kit)**, **Millennium Machines Milo v2.0**, **Voron Cascade**, **Makera Carvera**, **Makera Carvera Air**, or **Makera Z1**) and apply its default post-processor, 4th-axis rotary defaults, and simulation kinematics.
-- Browse **machine-scoped Tool Libraries** via the single **`Tools`** button in the **top toolbar**, manage embedded project cutters directly from the **`Project Tools (N)`** folder in the left **CAM Browser** (**`+`** searchable menu, per-tool usage badges, guarded delete, **`Remove Unused Tools (N)`**, and right-panel **Project Tool Inspector**), and pick cutters quickly in the grouped, searchable **`Tool`** tab picker.
-- Switch machines safely on an existing project using the interactive **`Switch Machine — <Target Machine>`** dialog, which automatically suggests the closest compatible replacement tools from the target machine's library.
-- Understand why **built-in machine definitions are strictly read-only** (so application upgrades keep them up to date) and **clone any built-in machine** into your upgrade-safe user configuration directory (`~/.config/chipcutter/machines/*.machine.toml`).
-- **Export / Share** a single self-contained `.machine.toml` file (containing all machine specs + its entire tool library) and **Import** profiles shared by other machinists.
+- Select a target CNC machine for your project (`Generic 3/4-Axis CNC Mill`, **Millennium Machines Milo v1.5 (LDO Kit)**, **Millennium Machines Milo v2.0**, **Voron Cascade**, **Makera Carvera**, **Makera Carvera Air**, or **Makera Z1** — canonical ID `carvera-z1` with friendly alias `makera-z1`) and apply its default post-processor, 4th-axis rotary defaults, and simulation kinematics.
+- Browse the **Unified Global Tool Library** via the single **`Tools`** button in the **top toolbar** using the **`All Tools`**, **`Preferred (<Active Machine>)`**, and **`My Custom Tools`** (`default.tools.toml`) filter pills and live search, assign canonical **`material_id`** cutting presets across **`13` built-in workpiece materials** (or **`Auto (Derived)`** virtual presets with **`Matches`** / **`Family`** / **`Mismatch`** quality badges), manage embedded cutters in **`Project Tools (N)`**, and pick tools quickly in the grouped **`Tool`** tab picker.
+- Filter machines and post-processors rapidly using live search boxes in **Machine Manager** (`Filter machines…`), **Tool Library**, and **Post Profile Inspector** (`Filter post profiles…`).
+- Switch machines safely on an existing project using the interactive **`Switch Machine — <Target Machine>`** dialog, which automatically suggests the closest compatible replacement tools from the target machine's preferred starter set.
+- Understand why **built-in machine definitions and built-in catalog cutters are strictly read-only** (so application upgrades keep them up to date) and **clone any built-in machine** into `~/.config/chipcutter/machines/*.machine.toml` or **clone any built-in tool** into **`My Custom Tools`** (`~/.config/chipcutter/default.tools.toml`).
+- **Export / Share** a single self-contained `.machine.toml` file (containing all machine specs + its preferred starter tools) and **Import** profiles shared by other machinists.
 - Catch stock-envelope, spindle RPM, feedrate, and 4th-axis limit warnings automatically in both **Diagnostics** and the **`chipcutter`** CLI.
+
+> [!TIP]
+> **Machine-Targeted Built-In Showcases:** Explore non-generic machine setups ready to run out of the box with `chip-gui --sample rotary-crankshaft-fixture` (**Makera Carvera Air**), `--sample rotary-b-axis-fixture` (**Makera Z1**), `--sample aluminum-6063-deep-bore` (**Makera Carvera Air**), `--sample multi-setup-oriented-stock` (**Millennium Machines Milo v1.5**), and `--sample reach-measure-bosses` (**Voron Cascade**). (See also *Tutorial 30 — Unified Global Tool Library, Auto (Derived) Presets, & 13 Materials* for a deep dive into physics-derived presets.)
 
 ---
 
@@ -27,7 +33,7 @@ ChipCutter ships with seven embedded, read-only machine definitions (also mirror
 | `voron-cascade` | **Voron Cascade** | `275 × 220 × 90 mm` | `8,000–24,000 RPM` (1.5 kW, ER16 `3–8 mm`) | Manual Collet + Fixed Toolsetter | 3-Axis only | `grblhal_atc` | 6 aluminum & plastic cutters (`Ø6` 3FL/1FL flats, `Ø3.175` O-flute flat & ball, `Ø6 90°` chamfer/spot, `Ø5` stub drill) |
 | `carvera` | **Makera Carvera** | `360 × 240 × 140 mm` | `1,000–15,000 RPM` (200 W, `1/8"` ATC; opt. `3/4/6/6.35 mm`) | 6-Tool ATC + Fixed Toolsetter | Harmonic `A` (`Ø92 × 240 mm`) | `grblhal_atc` (`grblhal_4axis` for rotary) | 26 Makera `1/8"` Essential Milling Bit Set (Extended) cutters (5 Spiral 'O' flats, 6 ball noses, 3 V-engraving, `90°` chamfer, 4 TiN drills, 4 TiN corn bits, M3/M4/M5 thread mills) |
 | `carvera-air` | **Makera Carvera Air** | `300 × 200 × 130 mm` | `1,000–13,000 RPM` (200 W, `1/8"` / `3.175 mm`) | Lever Quick-Change + Auto Probe | Harmonic `A` (`Ø92 × 200 mm`) | `grblhal_atc` (`grblhal_4axis` for rotary) | 26 Makera `1/8"` Essential Milling Bit Set (Extended) cutters (5 Spiral 'O' flats, 6 ball noses, 3 V-engraving, `90°` chamfer, 4 TiN drills, 4 TiN corn bits, M3/M4/M5 thread mills) |
-| `carvera-z1` | **Makera Z1** | `200 × 200 × 100 mm` | `1,000–13,000 RPM` (150 W, `1/8"` quick-change; opt. `3/4/6/6.35 mm`) | Lever Quick-Change + Auto Probe | Harmonic `A` (`Ø80 × 150 mm`) | `grblhal_atc` (`grblhal_4axis` for rotary) | 26 Makera `1/8"` Essential Milling Bit Set (Extended) cutters with conservative 150 W presets (5 Spiral 'O' flats, 6 ball noses, 3 V-engraving, `90°` chamfer, 4 TiN drills, 4 TiN corn bits, M3/M4/M5 thread mills) |
+| `carvera-z1` *(alias: `makera-z1`)* | **Makera Z1** | `200 × 200 × 100 mm` | `1,000–13,000 RPM` (150 W, `1/8"` quick-change; opt. `3/4/6/6.35 mm`) | Lever Quick-Change + Auto Probe | Harmonic `A` (`Ø80 × 150 mm`) | `grblhal_atc` (`grblhal_4axis` for rotary) | 26 Makera `1/8"` Essential Milling Bit Set (Extended) cutters with conservative 150 W presets (5 Spiral 'O' flats, 6 ball noses, 3 V-engraving, `90°` chamfer, 4 TiN drills, 4 TiN corn bits, M3/M4/M5 thread mills) |
 
 > [!TIP]
 > **Why Built-Ins Are Read-Only:** Upgrading ChipCutter replaces built-in profiles cleanly with improvements or new starter presets without ever clobbering your shop's calibrated settings. Any **cloned** or **imported** custom machine is saved in your OS user configuration folder (`~/.config/chipcutter/machines/` on Linux, `~/Library/Application Support/chipcutter/machines/` on macOS, `%APPDATA%\chipcutter\machines\` on Windows) and is completely safe across upgrades.
@@ -43,9 +49,9 @@ ChipCutter ships with seven embedded, read-only machine definitions (also mirror
 
 ![ChipCutter Machine Manager showing built-in Generic, Milo v1.5 (LDO Kit), and Carvera Air definitions](../images/tutorials/15-machine-definitions-tool-sets/01-machine-manager-modal.png)
 
-3. In the left **`Machines`** column of the **ChipCutter Machine Manager** window, click **`Millennium Machines Milo v1.5 (LDO Kit)`** to inspect its **`Specs & Kinematics`**, **`4th Axis`**, and **`Tools (5)`** tabs in the right column.
+3. In the left **`Machines`** column of the **ChipCutter Machine Manager** window, use the live **`Filter machines…`** search box (matching machine names, manufacturers, or IDs) and click **`Millennium Machines Milo v1.5 (LDO Kit)`** to inspect its **`Specs & Kinematics`**, **`4th Axis`**, and **`Tools (5)`** tabs in the right column. *(The same live search pattern also powers **Tool Library** and **Post Profile Inspector**'s **`Filter post profiles…`** box.)*
 4. Notice the amber **`Built-in preset (read-only)`** banner at the top of the right column, and the action toolbar across the top of the window:
-   - Click **`Use in Current Project`** in the top action bar to bind the active project to this machine (updating its `machine_id`, default post-processor, simulation kinematics, and scoped tool library—or opening the interactive **Switch Machine** replacement dialog if existing operations use tools absent from the new machine).
+   - Click **`Use in Current Project`** in the top action bar to bind the active project to this machine (updating its `machine_id`, default post-processor, simulation kinematics, and preferred starter tool grouping—or opening the interactive **Switch Machine** replacement dialog if existing operations use tools outside the new machine's preferred starter set).
    - Click **`Set as Default`** in the top action bar (or pick **`Default Machine`** under **`Edit → Settings… → Machine Defaults`**) to remember this machine in `prefs.toml` so every new project starts preconfigured for your shop's primary CNC.
 
 ### Step 2 — Clone a Built-In Machine to Customize & Add Your Own Cutters
@@ -55,20 +61,21 @@ ChipCutter ships with seven embedded, read-only machine definitions (also mirror
 3. ChipCutter writes a brand-new, upgrade-safe `~/.config/chipcutter/machines/milo-1.5-shop.machine.toml` containing a full copy of the machine specs **and** all 5 LDO starter tools, and automatically selects your new custom machine in the list.
 4. You can now edit fields directly on the **`Specs & Kinematics`** tab (`Display Name:`, `Travel X / Y / Z (mm):`, `Spindle RPM (Min / Max):`, `Collet / Holder:`, `Tool Change:`, `Toolsetter / Probe:`, `Max Rapid XY / Z (mm/min):`, `Max Cut Feed XY / Z (mm/min):`, `Accel / Tool Change Time:`, `Default Post Profile:`) and the **`4th Axis`** tab (check **`Equipped with 4th-Axis Rotary Module`** first to reveal rotary limits and `Default 4-Axis Post:`)—every change saves automatically to disk immediately as you edit.
 
-### Step 3 — Inspect & Manage Per-Machine & Project Tool Sets
+### Step 3 — Manage the Unified Global Tool Library, Canonical Material Presets, & Project Tools
 
 1. Open the **ChipCutter Tool Library & Cutting Presets** window via the single **`Tools`** button in the **top toolbar** (or click **`Edit…`** next to **`Active Cutter`** on any operation's **`Tool`** tab, or click **`Open in Tool Library →`** inside the **ChipCutter Machine Manager**'s **`Tools`** tab).
 
-![Tool Library modal scoped to the Millennium Machines Milo v1.5 (LDO Kit) LDO DLC starter endmills](../images/tutorials/15-machine-definitions-tool-sets/02-machine-scoped-tool-library.png)
+![Tool Library modal showing unified Global Tool Library with Preferred machine filter and LDO DLC starter endmills](../images/tutorials/15-machine-definitions-tool-sets/02-machine-scoped-tool-library.png)
 
-2. Use the **`Machine:`** dropdown at the top of the **ChipCutter Tool Library & Cutting Presets** window to switch between any installed machine's cutter set:
-   - On a **built-in** machine (**`Read-Only Built-In`**), you can browse every cutter's geometry, cutting presets, and **`2D Cutter Profile Preview`**, and click **`Sync / Embed into Active Project`** (bottom-left) to copy a cutter into your project—or click **`Clone Machine to Edit Tools`** (top bar) to fork an editable custom copy in one click.
-   - On a **custom** machine (**`Custom (Editable)`**), **`+ New Cutter`**, **`+ New Undercut...`**, **`Import Fusion 360 (.json / .tools)…`**, **`Load .tools.toml…`**, and **`Save Machine Tools`** in the top toolbar are all enabled and persist directly inside your custom `.machine.toml` file.
-   - Inside **ChipCutter Machine Manager**'s **`Tools`** tab (when a **custom** machine is selected), you can also choose another machine in the **`Copy tool from:`** dropdown and click **`+ Add Tool`** to copy a single cutter (for example a `30°` V-bit from `Makera Carvera Air`) into your custom machine.
+2. Use the top context bar and scope filter pills inside **ChipCutter Tool Library & Cutting Presets**:
+   - **Three Global Filter Pills:** Switch cleanly between **`All Tools`** (every built-in catalog cutter + your personal custom cutters across all machines), **`Preferred (<Active Machine>)`** (highlighting the active machine's preferred starter set), and **`My Custom Tools`** (editable cutters persisted in your OS user global tool library `~/.config/chipcutter/default.tools.toml`). Use the inline search input to filter by cutter name, diameter, type, or material preset.
+   - **Read-Only Built-Ins vs. Editable `My Custom Tools`:** Built-in catalog tools are strictly read-only so upgrades refresh them safely—click **`Clone to My Custom Tools`** on any built-in cutter to copy it into **`My Custom Tools`** where you can edit geometry, add/edit presets, or create new cutters (**`+ New Cutter`**, **`+ New Undercut...`**, **`Import Fusion 360 (.json / .tools)…`**, **`Load .tools.toml…`**) and save directly to `default.tools.toml`.
+   - **Canonical `material_id` ComboBox & `Auto (Derived)` Presets:** Every cutting preset binds to one of ChipCutter's **`13` built-in workpiece materials** via a structured `material_id` dropdown (or `Custom Material`), eliminating brittle free-text material matching. On any operation's **`Tool`** tab, you can also select **`Auto (Derived from <Material>)`** (`__auto_material__`) to compute physics-derived feeds/speeds for *any* of the 13 materials—even when the cutter has no authored preset for that alloy—and inspect the live **`PresetMatchQuality`** badge (**`Matches`**, **`Family`**, or **`Mismatch`**) alongside 1-click **`Use Derived`** and **`+ Save Preset`** actions.
+   - **Machine-Specific Tool Lists:** Inside **ChipCutter Machine Manager**'s **`Tools`** tab (when a **custom** machine is selected), you can still curate that machine's preferred starter set (using **`Copy tool from:`** → **`+ Add Tool`**) so exporting `.machine.toml` bundles your preferred cutters alongside machine specs.
 3. Manage project-embedded cutters directly from the left **CAM Browser → `Project Tools (N)`** folder without even opening the modal:
-   - Click the **`+`** menu button on **`Project Tools (N)`** (with an inline filter box for diameter or cutter type) to embed any cutter from the active machine into the project, or click **`Remove Unused Tools (N)`** (also in the right-click menu) to clean up unreferenced embedded cutters in one undoable step.
-   - Expand **`Project Tools (N)`** to see every embedded tool's live usage badge (**`1 op`**, **`2 ops`**, or amber **`unused`**); hover an unused tool to click its inline delete icon (or right-click → **`Remove from Project`**), and click any tool row to open its read-only **Project Tool Inspector** (with 2D schematic, clickable operation usage list, and **`Sync from Machine Library`**).
-4. On any operation's **`Tool`** tab, the **`Active Cutter`** dropdown is organized into **`Project Tools`** and **`Machine Library (auto-embeds)`** sections (with an inline **`Search tools…`** filter when more than 6 compatible cutters are available, an optional **`Show incompatible (N)`** toggle at the bottom, and an **`Edit…`** shortcut straight to the Tool Library).
+   - Click the **`+`** menu button on **`Project Tools (N)`** (with an inline filter box for diameter or cutter type, grouped by **`Preferred for <Machine>`** and **`All Tools`**) to embed any global cutter into the project, or click **`Remove Unused Tools (N)`** (also in the right-click menu) to clean up unreferenced embedded cutters in one undoable step.
+   - Expand **`Project Tools (N)`** to see every embedded tool's live usage badge (**`1 op`**, **`2 ops`**, or amber **`unused`**); hover an unused tool to click its inline delete icon (or right-click → **`Remove from Project`**), and click any tool row to open its read-only **Project Tool Inspector** (with 2D schematic, clickable operation usage list, and sync action).
+4. On any operation's **`Tool`** tab, the **`Active Cutter`** dropdown is organized into **`Project Tools`**, **`Preferred for <Machine>`**, and **`All Tools`** sections (with an inline **`Search tools…`** filter, an optional **`Show incompatible (N)`** toggle at the bottom, and an **`Edit…`** shortcut straight to the Tool Library). Selecting a tool from **`Preferred for <Machine>`** or **`All Tools`** auto-embeds a snapshot into the project for portability.
 
 ### Step 4 — Switch Target Machine & Swap Incompatible Tools Automatically
 
@@ -78,12 +85,12 @@ ChipCutter ships with seven embedded, read-only machine definitions (also mirror
 
 2. In the **`Target CNC Machine`** card at the top of the **`WCS & Post`** tab:
    - Pick any built-in or custom machine from the **`Machine`** dropdown (for example **`Makera Carvera Air`**).
-   - **Interactive Machine-Switch Tool Swapping:** If existing operations reference cutters that do not exist in the newly chosen machine's library (for example switching a project from `Generic` or `Milo v1.5`'s `Ø6 mm` cutters to `Makera Carvera Air`'s `1/8"` bit set), ChipCutter automatically opens the **`Switch Machine — <Target Machine>`** dialog:
-     - Each mismatched **`Current Project Tool`** is listed beside the operations (**`Used By`**) that reference it, with the closest compatible cutter from the target machine pre-selected under **`Matching Cutter Type`** (or choose from **`Other Machine Tools`**, or **`Keep current embedded tool`**).
-     - Exact tool matches already present on the target machine remain unchanged automatically.
+   - **Interactive Machine-Switch Tool Swapping:** If existing operations reference cutters outside the newly chosen machine's preferred starter set (for example switching a project from `Generic` or `Milo v1.5`'s `Ø6 mm` cutters to `Makera Carvera Air`'s `1/8"` bit set), ChipCutter automatically opens the **`Switch Machine — <Target Machine>`** dialog:
+     - Each mismatched **`Current Project Tool`** is listed beside the operations (**`Used By`**) that reference it, with the closest compatible cutter from the target machine's preferred set pre-selected under **`Matching Cutter Type`** (or choose from **`Other Machine Tools`**, or **`Keep current embedded tool`**).
+     - Exact tool matches already present in the target machine's preferred set remain unchanged automatically.
      - Keep **`Remove replaced tools that are no longer used by any operation`** and **`Sync setup post-processor & rotary chuck defaults to '<Target Machine>'`** checked as needed, then click **`Switch Machine & Swap Tools`** (recorded as a single `Ctrl+Z` Undo step!).
    - You can also click **`Apply Defaults`** inside **`Target CNC Machine`** at any time to re-sync Setup post-processors and rotary defaults to the active machine.
-   - Every operation's **`Tool`** tab (**`Active Cutter`** dropdown) now offers the new machine's dedicated tool library alongside the project's embedded tools, and **3D Simulation** automatically adopts the machine's rapid feeds, acceleration, and tool-change time for realistic cycle-time estimation.
+   - Every operation's **`Tool`** tab (**`Active Cutter`** dropdown) now highlights the new machine's **`Preferred for <Machine>`** cutters while keeping **`All Tools`** from the Global Tool Library available, and **3D Simulation** automatically adopts the machine's rapid feeds, acceleration, and tool-change time for realistic cycle-time estimation.
 
 ### Step 5 — Export, Share, & Import `.machine.toml` Files
 
@@ -124,6 +131,11 @@ chipcutter machines inspect voron-cascade
 chipcutter machines inspect carvera
 chipcutter machines inspect carvera-air
 chipcutter machines inspect carvera-z1
+chipcutter machines inspect makera-z1   # friendly alias resolving to carvera-z1
+
+# 2b. Browse the Unified Global Tool Library (all built-in + custom tools, or filter to preferred):
+chipcutter tools list --json
+chipcutter tools list --machine carvera-air --preferred-only --json
 
 # 3. Clone a built-in machine into upgrade-safe user config space (~/.config/chipcutter/machines/):
 chipcutter machines clone milo-1.5 my-milo --name "My Shop Milo v1.5"

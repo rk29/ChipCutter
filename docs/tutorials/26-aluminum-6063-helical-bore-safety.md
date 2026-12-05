@@ -6,22 +6,26 @@ Extruded **Aluminum 6063-T5** (such as `2020` T-slot rail or `20 × 20 mm` archi
 
 In this hands-on shop-floor tutorial you will build and audit a complete **Pure-2D** `20 × 20 × 125 mm` 6063 bar-trimming + `Ø5.0 mm × 20 mm` through-hole job from start to finish:
 
-1. **Project-Level `Aluminum 6063-T5 Extrusion` Material:** Set the alloy once in **Project Inspector** (`u_s = 0.85 J/mm^3`, `K_c = 850 N/mm^2`, `h_min = 0.010 mm`, `[Weld Risk]`, `Air Blast`) and use **`Apply Matching Presets to Ops`** so Carvera 1FL O-flutes automatically pick their 6063-T5 cutting presets.
-2. **Catching & Fixing High-`L/D` End-Trim Breakage:** See how an aggressive `ap = 4.04 mm × ae = 0.50 mm` cut triggers a **`[CRITICAL]`** stepped-cantilever snap hazard in **`Machinability & Safety`**, and fix it in one Undoable click (**`Apply Safe Fix`**).
+1. **Project-Level `Aluminum 6063-T5 Extrusion` Material (`13` Built-In Materials) & `Auto (Derived)` Presets:** Set the alloy once in **Project Inspector** (`u_s = 0.85 J/mm^3`, `K_c = 850 N/mm^2`, `h_min = 0.010 mm`, `[Weld Risk]`, `Air Blast`—part of ChipCutter's **`13` built-in workpiece materials**, which also include `Epoxy / Tooling Board` and `Machinable Wax`), use canonical `material_id` matching (`Matches` / `Family` / `Mismatch` badges) or **`Auto (Derived from Aluminum 6063-T5 Extrusion)`** (`__auto_material__`), and click **`Apply Matching Presets to Ops`** so Carvera 1FL O-flutes pick safe 6063-T5 presets automatically.
+2. **Catching & Fixing High-`L/D` End-Trim Breakage & Preset Mismatches:** See how an aggressive `ap = 4.04 mm × ae = 0.50 mm` cut (or an unrelated material preset left on an operation) triggers **`[CRITICAL]`** / **`[WARN]`** findings in **`Machinability & Safety`**, and fix them in one Undoable click (**`Apply Safe Fix`**).
 3. **Eliminating All Three Deep Helical Bore Traps:** Fix `2.74×–2.95×` internal-arc wall feed amplification (`R_hole / r_orbit`), disable hazardous full-depth (`20 mm`) single-lap radial finish passes, and enable **`Chip-Clear Retract`** (`10 mm`) to clear chips out of a `4 × D` deep `Ø5 mm` bore.
 4. **Custom `.post.toml` Profiles, Batch Multi-Setup Export, & CI Validation:** Inspect or clone a custom post profile in the **Post Profile Inspector**, export G-code, and gate jobs headlessly with `chipcutter validate --strict-physics --json`.
 
 ---
 
-## 2. Prerequisites & New Workspace
+## 2. Prerequisites, Quick Launch, & New Workspace
 
-This is a **Pure-2D** workflow (no external CAD file needed—just a built-in `2D Sketch` and `Fixed-Size Box Stock`):
+Inspect the pre-built **Makera Carvera Air** `Aluminum 6063-T5` deep helical bore showcase directly, or build the **Pure-2D** workflow from scratch (no external CAD file needed—just a built-in `2D Sketch` and `Fixed-Size Box Stock`):
 
 ```bash
+# Quick Launch — Built-In Aluminum 6063-T5 Deep Bore Safety Showcase (Makera Carvera Air):
+chip-gui --sample aluminum-6063-deep-bore
+
+# Or launch a blank workspace to build from scratch:
 chip-gui
 ```
 
-1. Select **`New Pure-2D Parametric Sketch`** from the Welcome Overlay (or click **`+ Sketch`** in the top toolbar) to open a fresh Pure-2D workspace with `Setup 1` and `Sketch 1`.
+1. If building from scratch, select **`New Pure-2D Parametric Sketch`** from the Welcome Overlay (or click **`+ Sketch`** in the top toolbar) to open a fresh Pure-2D workspace with `Setup 1` and `Sketch 1`.
 
 ---
 
@@ -31,8 +35,8 @@ chip-gui
 
 1. Click the root **Project** node in the left **Project Tree** (or open **`Edit → Project Properties…`**):
    - Set **`Target CNC Machine`** to **`Makera Carvera Air`** (`200 W` spindle, `1,000–13,000 RPM`).
-   - Under **`Workpiece Material`**, choose **`Aluminum 6063-T5 Extrusion`** and review the live physics summary (`Kc = 850 N/mm^2 | us = 0.85 J/mm^3 | h_min = 0.010 mm | Air Blast [Weld Risk]`).
-   - *(Tip: whenever you later switch materials on an existing project that already has operations, click **`Apply Matching Presets to Ops`** here to update each operation's `preset_id` cleanly without clobbering any custom `feed_overrides`.)*
+   - Under **`Workpiece Material`**, choose **`Aluminum 6063-T5 Extrusion`** from the **`13` built-in materials** and review the live physics summary (`Kc = 850 N/mm^2 | us = 0.85 J/mm^3 | h_min = 0.010 mm | Air Blast [Weld Risk]`).
+   - *(Tip: whenever you later switch materials on an existing project that already has operations, click **`Apply Matching Presets to Ops`** here to update each operation's `preset_id` cleanly—unmatched tools switch automatically to **`Auto (Derived)`** while any explicit user `feed_overrides` stay preserved.)*
 2. Select **`Setup 1`** in the **Project Tree** and configure the workpiece & holding:
    - **`[WCS & Post]`:** Set WCS Origin to **`Stock Box Point → Center-X, Max-Y, Max-Z`** so `(0, 0, 0)` sits at the top-center of the rear bar face and the bar extends forward along `-Y`.
    - **`[Stock]`:** Choose **`Fixed-Size Box Stock`** (`Width X = 20 mm`, `Depth Y = 125 mm`, `Height Z = 20 mm`). In Pure-2D `Fixed-Size Box Stock` mode, the stock stays anchored to Setup WCS while you edit geometry, and sketch `(0, 0)` maps `1:1` to Setup WCS `(0, 0)`.
@@ -50,7 +54,7 @@ chip-gui
 1. Click **`+ Contour`** (or **`+ Op… → 2D Contour`**) under **`Setup 1`** to create **Op 1** and name it **`Trim -Y End to 120mm`**.
 2. Open **`Operation Inspector → [Tool]`**:
    - Confirm the read-only clickable **`Project Material: Aluminum 6063-T5 Extrusion`** pill appears automatically at the top—inherited from Step 1 with no per-operation material picker required.
-   - Assign **`T2 — 3.175mm (1/8") x 25mm 1FL O-Flute Flat`** (`Stickout = 28.0 mm`, `L/D = 8.8x`, core diameter `~1.71 mm`) and verify its matching `Aluminum 6063-T5` cutting preset is selected automatically.
+   - Assign **`T2 — 3.175mm (1/8") x 25mm 1FL O-Flute Flat`** (`Stickout = 28.0 mm`, `L/D = 8.8x`, core diameter `~1.71 mm`) from **`Preferred for Makera Carvera Air`** (or **`All Tools`** in the Global Tool Library) and verify its canonical `material_id` cutting preset shows a **`Matches`** (or **`Family`**) **`PresetMatchQuality`** badge. If a tool lacks an authored `6063-T5` preset, pick **`Auto (Derived from Aluminum 6063-T5 Extrusion)`** (`__auto_material__`)—or click **`+ Save Preset`** to materialize and save it onto the cutter. If an unrelated preset (such as `Machinable Wax`) is ever left assigned, the **Machinability Advisor** flags the **`Mismatch`** and offers a 1-click safe fix! *(See also *Tutorial 30 — Unified Global Tool Library, Auto (Derived) Presets, & 13 Materials*.)*
 3. Open **`[Geometry]`** and select the `(+10, -120) → (-10, -120)` trim line from **`Sketch 1`**, setting **`Open-Chain Extension = 3.0 mm`** so the cutter plunges cleanly in open air off the side of the bar. In **`[Heights]`**, set `Top = Stock Top + 0.0 mm` and `Bottom = Stock Bottom - 0.2 mm` (`-20.2 mm`).
 4. In **`[Passes]`**, first test an aggressive roughing setup (`max_stepdown = 4.1 mm`, `roughing_stepover = 0.50 mm`), then switch back to **`[Tool] → Machinability & Safety`**:
    - The advisor immediately flags **`[CRITICAL]` Tool snap / severe deflection risk**, showing how the thin `1FL` core (`I ∝ d_core^4`, `~4×` less rigid than a 3-flute) plus cubic `L^3` stickout compliance drives tip deflection and carbide bending stress past safe limits in interrupted 6063 cuts.
@@ -86,7 +90,7 @@ chip-gui
    - Op 1 trims the `-Y` end cleanly to `120.0 mm` with zero vise jaw contact.
    - Op 2 bores cleanly through `Z = -20.5 mm` with `0` crashes, `0` gouges, and `0` fixture collisions.
 2. Need custom coolant/air-blast (`M7`/`M8`), spindle warm-up, or ATC headers for your Carvera Air or LinuxCNC mill?
-   - Open **`Post → Post Profile Inspector / Customizer…`** (or click **`Inspect Post…`** in **`G-Code Preview`**).
+   - Open **`Post → Post Profile Inspector / Customizer…`** (or click **`Inspect Post…`** in **`G-Code Preview`**) and use the live **`Filter post profiles…`** search box to find your controller profile immediately.
    - Built-in profiles (`grblhal_atc`, `grbl`, `linuxcnc`) are strictly read-only so upgrades never overwrite your tweaks—click **`Clone to Custom .post.toml`** to save an editable copy in your OS config folder (`~/.config/chipcutter/posts/`) and select it directly in **`Setup → [WCS & Post]`**.
    - For multi-setup jobs, use **`Post → Export All Setups…`** to write sanitized per-Setup `.nc`/`.ngc` files into one output folder.
 

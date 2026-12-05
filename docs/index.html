@@ -42,8 +42,8 @@ layout: null
         </p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="https://github.com/rk29/ChipCutter/releases" target="_blank" rel="noopener">Download Prebuilt Releases</a>
-          <a class="btn" href="{{ '/samples/' | relative_url }}">Explore 26 Sample Projects</a>
-          <a class="btn" href="{{ '/tutorials/' | relative_url }}">Read 27 Illustrated Tutorials</a>
+          <a class="btn" href="{{ '/samples/' | relative_url }}">Explore 34 Sample Projects</a>
+          <a class="btn" href="{{ '/tutorials/' | relative_url }}">Read 34 Illustrated Tutorials</a>
         </div>
 
         <figure class="hero-shot">
@@ -65,28 +65,28 @@ layout: null
         </div>
         <div class="grid-3">
           <div class="card">
-            <h3>STEP B-Rep, Meshes, &amp; Streamlined UX</h3>
-            <p>Imports ISO 10303 STEP solids and watertight STL / OBJ / 3MF meshes with associative <code>Ctrl+R</code> revision re-matching, non-destructive model transforms, Active Setup top-bar operation creation, unified <code>Settings</code> (<code>Ctrl+,</code>), and guided machine-switch tool swapping.</p>
+            <h3>STEP B-Rep, Meshes, &amp; Per-Setup Orientation</h3>
+            <p>Imports ISO 10303 STEP solids and watertight STL / OBJ / 3MF meshes with associative <code>Ctrl+R</code> revision re-matching, independent per-Setup model poses (<code>Setup.model_transform</code>) and rotated stock (<code>Setup.stock_transform</code> with OBB 27-pt WCS &amp; auto Tri-Dexel tilt), unified <code>Settings</code> (<code>Ctrl+,</code>), and live search across all managers.</p>
           </div>
           <div class="card">
             <h3>2.5D Milling, Cutting Areas, &amp; Thread Milling</h3>
             <p>Exact-polygon Facing, 2D Contour + Tabs (with stock clipping &amp; open-chain extension), multi-island &amp; boss-clearing Pockets, 2D Adaptive + Rest Machining, Engagement-Aware Feed Optimization, Drilling/Boring, and ISO Metric &amp; UNC/UNF Helical Thread Milling—all with unified <code>[Geometry]</code> 3D boundary previews.</p>
           </div>
           <div class="card">
-            <h3>3D Workholding, Wizards, &amp; Stock Carryover</h3>
-            <p>Parametric vises, parallels, toe clamps, spoilboards, and imported fixtures with Auto-Avoid Rapids, Rule 6 <code>FixtureCollision</code>, multi-setup <code>G54 → G55</code> Tri-Dexel stock carryover, Flip-Jig Dowel-Pin Wizard, and Auto Soft-Jaw Generator.</p>
+            <h3>3D Workholding, Fixture Plates, &amp; Rotary Modules</h3>
+            <p>Parametric vises, parallels, toe clamps, spoilboards, <strong>SMW Modular Fixture Plates</strong> (<code>20 mm</code> <code>Staggered Combined</code> + opposing balanced clamps &amp; Probed Dowel-Pin WCS), and built-in <strong>4th-Axis Rotary Modules</strong> (Carvera Air &amp; Makera Z1 3/4-jaw chucks + tailstock) with Auto-Avoid Rapids, Rule 6 <code>FixtureCollision</code>, <code>G54 → G55</code> Tri-Dexel stock carryover, Flip-Jig Wizard, and Auto Soft-Jaw Generator.</p>
           </div>
           <div class="card">
             <h3>Undercuts &amp; 3D Edge Deburring</h3>
             <p>Non-planar 3D B-Rep edge deburring (<code>Deburr3D</code>) with automatic <code>FlatBvh</code> inside-corner wall trimming, Lollipop underside back-chamfering, and <code>[Geometry]</code> XY boundary clipping, plus DIN 650 T-Slots, Blind Keyways, Internal/External <code>60°</code> Dovetails, and Lollipop <code>Undercut3D</code>.</p>
           </div>
           <div class="card">
-            <h3>3-Axis Surfacing, 4th-Axis Rotary, &amp; V-Carve</h3>
-            <p>3-Axis Adaptive, Waterline, Parallel, Constant-Scallop, and Pencil cleanup with true projected <code>Model Silhouette</code>; 4th-Axis Wrapping (<code>Z+X+A</code>), Indexed <code>3+1</code>, and Simultaneous <code>X+Y+Z+A</code> (<code>G93</code>) with <code>-U/+U</code> axial boundaries &amp; chuck-guard previews; 3D medial-axis V-Carving + Male V-Inlays, DXF/SVG biarcs, and 7 built-in CNC machine profiles.</p>
+            <h3>3-Axis Surfacing, 4th-Axis Rotary, &amp; Global Tools</h3>
+            <p>3-Axis Adaptive, Waterline, Parallel, Constant-Scallop, and Pencil cleanup with true projected <code>Model Silhouette</code>; 4th-Axis Wrapping (<code>Z+X+A</code>), Indexed <code>3+1</code>, and Simultaneous <code>X+Y+Z+A/B</code> (<code>G93</code>) with off-axis void probing, box-stock corner roughing, &amp; chuck-guard previews; 3D V-Carving + Male V-Inlays, DXF/SVG biarcs, Unified Global Tool Library, and 7 built-in CNC machine profiles (including <strong>Makera Z1</strong>).</p>
           </div>
           <div class="card">
             <h3>Physics Safety, Measure (M), &amp; GPU Simulation</h3>
-            <p>Project-level Workpiece Material library (<code>11</code> alloys/polymers/woods including <code>6063-T5</code>), live <code>Machinability &amp; Safety</code> advisor with 1-click safe fixes, exact-<code>f64</code> <code>Measure (M)</code> &amp; <code>Reach / Min-R</code> heatmap, plus <code>wgpu</code> Compute Heightmap, Cylindrical, and Tri-Dexel volumetric simulation with a mandatory 6-rule crash gate.</p>
+            <p>Project-level Workpiece Material library (<code>13</code> alloys/polymers/woods including <code>6063-T5</code>, <code>Epoxy / Tooling Board</code>, &amp; <code>Machinable Wax</code>), <code>Auto (Derived)</code> presets &amp; <code>PresetMatchQuality</code> badges, live <code>Machinability &amp; Safety</code> advisor with 1-click safe fixes, exact-<code>f64</code> <code>Measure (M)</code> &amp; <code>Reach / Min-R</code> heatmap, plus <code>wgpu</code> Compute Heightmap, Cylindrical, and Tri-Dexel volumetric simulation with a mandatory 6-rule crash gate.</p>
           </div>
         </div>
       </div>
@@ -97,11 +97,19 @@ layout: null
         <div class="section-header">
           <div>
             <h2>Illustrated Sample Projects Gallery</h2>
-            <p class="section-sub">Preview all 26 documented built-in projects—including progressive simulation screenshots after every Setup and Operation.</p>
+            <p class="section-sub">Preview all 34 documented built-in projects—including progressive simulation screenshots after every Setup and Operation.</p>
           </div>
-          <a class="btn" href="{{ '/samples/' | relative_url }}">View All 26 Samples -></a>
+          <a class="btn" href="{{ '/samples/' | relative_url }}">View All 34 Samples -></a>
         </div>
         <div class="grid-3">
+          <a class="card sample-card" href="{{ '/samples/fixture-plate-dowel-flip.html' | relative_url }}">
+            <img src="{{ '/images/samples/fixture-plate-dowel-flip/thumb.png' | relative_url }}" alt="Modular Fixture Plate & Dowel-Pin Flip thumbnail" loading="lazy">
+            <div class="sample-card-body">
+              <span class="sample-tag">Fixture Plate · 3 Setups · 4 Ops</span>
+              <h3>Modular Fixture Plate &amp; Dowel-Pin Flip</h3>
+              <p>SMW <code>20 mm</code> <code>Staggered Combined</code> plate, opposing balanced clamps, probed <code>Pin 1 @ Plate Top</code> WCS, and <code>180°</code> Tri-Dexel flip carryover.</p>
+            </div>
+          </a>
           <a class="card sample-card" href="{{ '/samples/two-sided-vise.html' | relative_url }}">
             <img src="{{ '/images/samples/two-sided-vise/thumb.png' | relative_url }}" alt="Two-Sided Vise & Soft-Jaw Bracket thumbnail" loading="lazy">
             <div class="sample-card-body">
@@ -164,14 +172,6 @@ layout: null
               <span class="sample-tag">4th-Axis · 5 Ops</span>
               <h3>Rotary Indexed Shaft (3+1)</h3>
               <p>Continuous spiral collar &amp; 3-lobe cam surfacing plus 4-sided indexed wrenching flats (0°–270°).</p>
-            </div>
-          </a>
-          <a class="card sample-card" href="{{ '/samples/pure-2d.html' | relative_url }}">
-            <img src="{{ '/images/samples/pure-2d/thumb.png' | relative_url }}" alt="Pure-2D Router Front Panel thumbnail" loading="lazy">
-            <div class="sample-card-body">
-              <span class="sample-tag">Pure-2D DXF · 4 Ops</span>
-              <h3>Pure-2D Router Front Panel</h3>
-              <p>Zero-STEP multi-layer DXF faceplate with mounting holes, island display recess, slot, and tabs.</p>
             </div>
           </a>
         </div>

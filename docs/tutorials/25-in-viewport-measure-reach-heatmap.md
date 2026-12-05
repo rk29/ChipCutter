@@ -14,9 +14,12 @@ In this tutorial you will practice both of ChipCutter's in-viewport geometric in
 
 ## 2. Prerequisites & Starter Assets
 
-This walkthrough uses three minimal STEP starter models bundled in `docs/tutorials/assets/`:
+Quick-launch the dedicated inspection showcase directly (pre-seeded on **Voron Cascade** with varied concave fillet radii, deep pockets, stepped boss heights, and bore grids), or practice on the three minimal STEP starter models bundled in `docs/tutorials/assets/`:
 
 ```bash
+# Quick Launch — Dedicated In-Viewport Measure & Reach / Min-R Inspection Showcase:
+chip-gui --sample reach-measure-bosses
+
 # Starter A: 100 x 70 x 16 mm multi-hole plate (bore-to-bore pitch, hole Ø, & depth)
 chip-gui docs/tutorials/assets/04-drill-bore-plate.step
 
@@ -105,7 +108,7 @@ chip-gui docs/tutorials/assets/05-adaptive-pocket.step
 ## 5. Generate (`Ctrl+G`) & 3D Simulation Verification
 
 1. After confirming `Crimson: 0` in **`Reach / Min-R`** and transferring any critical floor Z heights via **`Set Op Bottom Z`**, press **`Ctrl+G`** to generate toolpaths.
-2. Run **`Simulate`** (`Tri-Dexel` + **Error Heatmap**) to verify leftover corner radii and confirm `0` shank/holder collisions.
+2. Run **`Simulate`** (`Tri-Dexel` + **Error Heatmap**) to verify leftover corner radii and confirm `0` crashes, `0` gouges, and `0` shank/holder/fixture collisions across ChipCutter's **6-rule** verifier.
 
 ---
 

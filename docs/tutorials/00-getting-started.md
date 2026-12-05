@@ -33,7 +33,7 @@ From the **Start or Open a Job** card on the left side of the **Welcome to ChipC
 - **Import 3D Mesh (STL / OBJ / 3MF)…** to preview physical units and watertightness on sculpted triangle meshes.
 - **Import 2D DXF / SVG Artwork…** to preview physical scale, heal micro-gaps, and start a Pure-2D job.
 - **New Pure-2D Parametric Sketch** to design directly on blank sheet stock without an external CAD file.
-- **Browse Sample Projects Gallery…** to explore ready-to-machine 3D STEP, 3D Mesh, Rotary, Adaptive + Rest, Typography, and V-Carve jobs.
+- **Browse Sample Projects Gallery…** to explore `34` ready-to-machine 3D STEP, 3D Mesh, Rotary, Workholding, Adaptive + Rest, Typography, and V-Carve jobs.
 
 > [!TIP]
 > You can switch between **Studio Dark** and **Daylight Light** themes (or change default **`mm`** / **`in`** units) at any time via **`Edit → Settings…`** (**`Ctrl+,`**, or click the far-right **Settings gear** icon on the **top toolbar**) → **`General & Appearance`** → **`Workspace Theme`** (or pass `--theme light` on launch). Your preference persists automatically in `~/.config/chipcutter/prefs.toml`.
@@ -64,7 +64,7 @@ Once **Prismatic Multi-Feature Bracket** (`90 × 70 × 20 mm`) is loaded and gen
    - **`Models (N)` folder:** Lists loaded STEP solids, 3D meshes, and imported fixture models (click any model row to open the **Model Transform Inspector**; use the **`+`** or right-click menu to **Import STEP…**, **Import Mesh…**, **Reload (Ctrl+R)**, **Replace…**, or open the **Sample Gallery…**).
    - **`Sketches (N)` folder:** Parametric or imported 2D vector layers (collapsed when empty; expand any sketch to view and reorder its child entities; use **`+`** or right-click for **New 2D Sketch (Setup XY)**, **New 2D Sketch on 3D Face…**, and **Import DXF / SVG…**).
    - **`Keep-Out Regions (N)` folder:** Project-level reusable **`SharedAvoidRegion`** definitions (collapsed when empty; click any region to edit it in the right Inspector with live coral/red 3D overlays).
-   - **`Project Tools (N)` folder:** Tools embedded in this `.chip.toml` project (collapsed by default with an `N unused` pill; use **`+`** with live filtering to embed tools from the active machine or remove unused tools, and click any tool row to inspect its geometry & operation usages).
+   - **`Project Tools (N)` folder:** Tools embedded in this `.chip.toml` project (collapsed by default with an `N unused` pill; use **`+`** with live filtering to embed tools from the **Global Tool Library**—grouped by **`Preferred for <Machine>`** and **`All Tools`**—or remove unused tools, and click any tool row to inspect its geometry & operation usages).
    - **`Setups (N)` folder:** Lists clamping Setups (e.g., **`Setup 1 — Top Op`** with `G54` and **`Active`** badges; click any Setup row to activate and inspect it, or hover/right-click for **Generate Setup**, **Align View to Setup Top**, **Add Operation**, and **Add Fixture**), nested **`Fixtures (N)`** nodes, and nested **`Operations (N)`** folders (with a `+` quick-add menu) containing ordered machining operations (`1. Center Cavity Pocket`, `2. 4x Ø6mm Mounting Holes`) with procedural strategy icons, status badges, tool/cycle-time pills (`T1 | 1m42s`), and drag-and-drop reordering.
 3. **3D CAD Viewport (Center Pane):**
    - **ViewCube (top-right corner):** Click **`Top`**, **`Front`**, **`Right`**, **`Iso`**, **`Left`**, or **`Bot`** (or the `X`/`Y`/`Z` axis tips) to snap the camera.
@@ -100,12 +100,13 @@ In the left **CAM Browser**, click **`Setup 1 — Top Op`** under **`Setups`** t
 The Setup Inspector has five tabs along the top of the right **Inspector** pane:
 
 - **`WCS & Post`:**
-  - **`Target CNC Machine`** card: Choose the target **`Machine`** profile, click **`Apply Machine Defaults`**, or open **`Manage Machines…`**.
+  - **`Target CNC Machine`** card: Choose the target **`Machine`** profile, click **`Apply Machine Defaults`**, or open **`Manage Machines…`** (with live **`Filter machines…`** search).
+  - **`Model Orientation & Placement (This Setup)`** card: Non-destructively orient and place the CAD/mesh model independently per Setup using arbitrary axis/angle, `Lay Flat on Face…`, `Align Edge -> +X / +Y…`, `Rx/Ry/Rz`, or `Move X/Y/Z` (covered in Tutorial 16).
   - **`Work Offset & Orientation`** card: Choose **`Work Offset`** (`G54 (Offset 1)` through `G59.3 (Offset 9)`), and keep **`Orientation Mode`** on **`Model XYZ`** for upright parts (or switch to **`Z & X`** / **`XY Plane`** to align tilted STEP models directly to B-Rep faces and edges).
-  - **`WCS Origin (X0 Y0 Z0)`** card: Choose **`Origin Reference`** (**`Stock 27-Pt`**, **`Model 27-Pt`**, or **`CAD Feature`**). In 27-point mode, check **`Interactive 27-pt overlay`** (`3D Viewport Dots`) to display clickable anchor dots on the stock or model, or pick directly from **`Z Level:`** (**`Top`**, **`Mid-Z`**, **`Bottom`**) and the 3×3 XY grid (here **`Top Front-Left`**, matching the RGB XYZ triad in the viewport).
-  - **`Post-Processor & Output`** card: Select the Setup's default **`Post Profile`**.
-- **`Stock`:** Under **`Stock Geometry & Dimensions`**, choose **`Stock Mode`** (**`Relative Box Stock`**, **`Fixed-Size Box Stock`**, **`Relative Cylindrical Stock`**, or **`Fixed Cylindrical Stock`**), then tune margins under **`Stock Offsets`**. The translucent gold wireframe in the **3D CAD Viewport** updates live.
-- **`Fixtures`:** Add vises, toe clamps, spoilboards, keep-out zones, or imported 3D fixture meshes and enable automatic rapid-lift avoidance (covered in Tutorial 19).
+  - **`WCS Origin (X0 Y0 Z0)`** card: Choose **`Origin Reference`** (**`Stock 27-Pt`**, **`Model 27-Pt`**, **`CAD Feature`**, or **`Fixture Datum Pin`**). In 27-point mode, check **`Interactive 27-pt overlay`** (`3D Viewport Dots`) to display clickable anchor dots on the stock (including rotated OBB stock) or model, or pick directly from **`Z Level:`** (**`Top`**, **`Mid-Z`**, **`Bottom`**) and the 3×3 XY grid (here **`Top Front-Left`**, matching the RGB XYZ triad in the viewport).
+  - **`Post-Processor & Output`** card: Select the Setup's default **`Post Profile`** (or inspect/clone custom profiles in the searchable **Post Profile Inspector**).
+- **`Stock`:** Under **`Stock Geometry & Dimensions`**, choose **`Stock Mode`** (**`Relative Box Stock`**, **`Fixed-Size Box Stock`** with per-axis X/Y/Z alignment, **`Relative Cylindrical Stock`**, or **`Fixed Cylindrical Stock`**), tune margins under **`Stock Offsets`**, or tilt/offset the blank independently via **`Stock Orientation & Placement`** (automatically promoting tilted stock to volumetric Tri-Dexel simulation). The translucent gold wireframe in the **3D CAD Viewport** updates live.
+- **`Fixtures`:** Add vises, toe clamps, spoilboards, **SMW Modular Fixture Plates**, **4th-Axis Rotary Modules** (Carvera Air / Makera Z1 3-jaw or 4-jaw chucks + tailstock), keep-out zones, or imported 3D fixture meshes and enable automatic rapid-lift avoidance (covered in Tutorials 19 & 27).
 - **`4th Axis`:** Configure **`Rotary Mode`** (**`Disabled (3-Axis)`**, **`2-Linear + Rotary (Z+X / Z+Y)`**, **`Indexed 3+1 Positioning`**, or **`Simultaneous 4-Axis (X+Y+Z+R)`**), rotary axis, chuck keep-out dimensions, and clearance radius (covered in Tutorials 10–12).
 - **`Heights`:** Under **`Safe Z Clearance & Retract`**, define Setup-level **`Clearance Datum`** / **`Clearance Offset`** and **`Retract Datum`** / **`Retract Offset`** planes. ChipCutter enforces the physical safety ordering:
   ```text
@@ -121,9 +122,9 @@ Click **`Tools`** in the **top toolbar** (or click **`Edit…`** next to **`Acti
 
 ![ChipCutter Tool Library and Cutting Presets Modal](../images/tutorials/00-getting-started/05-tool-library.png)
 
-Inside any operation's **`Tool`** tab, the **`Active Cutter`** dropdown automatically groups compatible cutters under **`Project Tools`** and **`Machine Library (auto-embeds)`** (with an inline **`Search tools…`** filter when more than 6 compatible cutters are available). You can also manage embedded project cutters directly under **`Project Tools`** in the left **CAM Browser** (use its **`+`** or right-click menu to add tools or remove unused ones, and click any tool row to inspect it).
+Inside any operation's **`Tool`** tab, the **`Active Cutter`** dropdown automatically groups compatible cutters under **`Project Tools`**, **`Preferred for <Machine>`**, and **`All Tools`** (with an inline **`Search tools…`** filter). You can also manage embedded project cutters directly under **`Project Tools`** in the left **CAM Browser** (use its **`+`** or right-click menu to add tools or remove unused ones, and click any tool row to inspect it).
 
-ChipCutter ships with an 8-cutter **Starter Shop Library** stored in your user config directory (`default.tools.toml`), and you can also import existing **Fusion 360 `.json` / `.tools`** libraries:
+ChipCutter uses a **Unified Global Tool Library** combining all read-only built-in starter catalogs with your editable personal cutters stored in your OS user config directory (`default.tools.toml`, e.g., `~/.config/chipcutter/default.tools.toml` on Linux), and you can also import existing **Fusion 360 `.json` / `.tools`** libraries. Use the filter pills at the top of the Tool Library window—**`All Tools`**, **`Preferred (<Active Machine>)`**, and **`My Custom Tools`**—alongside live search filtering to browse every cutter from one place. The **`Generic 3/4-Axis CNC Mill`** preferred starter set includes 8 general-purpose cutters:
 
 | Tool # | Geometry | Starter Cutter |
 |---|---|---|
@@ -136,7 +137,7 @@ ChipCutter ships with an 8-cutter **Starter Shop Library** stored in your user c
 | `T7` | Face / Fly Cutter | `38mm 3-Insert APKT Face Mill` |
 | `T8` | Chamfer / V-Bit | `6mm 60° Carbide Engraving V-Bit` |
 
-Each tool stores physical geometry (diameter, flute length, overall length, shank diameter, flute count, holder stickout) used by the crash verifier, plus per-material cutting presets (`Aluminum 6061`, `Baltic Birch Plywood`, `Acetal / Delrin`, `Mild Steel 1018`) with **`Lock Chipload when editing RPM / Surface Speed`** coupling between RPM, surface speed (SFM/m/min), and feedrate.
+Each tool stores physical geometry (diameter, flute length, overall length, shank diameter, flute count, holder stickout) used by the **6-rule** crash verifier, plus canonical **`material_id`** cutting presets linked to ChipCutter's **`13` built-in workpiece materials** (including `Aluminum 6061-T6`, `Aluminum 6063-T5 Extrusion`, `Baltic Birch Plywood`, `Acetal / Delrin`, `Epoxy / Tooling Board`, `Machinable Wax`, and `Mild Steel 1018`) with **`Lock Chipload when editing RPM / Surface Speed`** coupling. When a tool does not have an authored preset for your project's material, select **`Auto (Derived)`** (`__auto_material__`) to compute physics-derived feeds and speeds automatically (with live **`Matches`** / **`Family`** / **`Mismatch`** preset quality badges and a 1-click **`+ Save Preset`** button).
 
 ### Parametric Machinist Expressions (`fx`)
 
@@ -202,7 +203,7 @@ chipcutter inspect /tmp/bracket.step
 # 3. Validate Setup/WCS/Heights and generate all 2.5D toolpaths in parallel
 chipcutter validate --generate /tmp/bracket.chip.toml
 
-# 4. Run 2.5D Z-dexel heightmap stock removal & 5-rule crash/gouge verification
+# 4. Run 2.5D Z-dexel heightmap stock removal & 6-rule crash/gouge/fixture verification
 chipcutter simulate /tmp/bracket.chip.toml --resolution standard \
   --report /tmp/sim_report.json
 

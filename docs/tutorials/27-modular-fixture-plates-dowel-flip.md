@@ -29,27 +29,26 @@ Or build the workflow from scratch starting from the built-in blank mounting pla
 
 ## Part 1 — Understanding Modular Fixture Plate Grids & Hardware Snapping
 
-Modular fixture plates (such as Saunders Machine Works / SMW tooling plates) alternate **threaded bolt holes** (for low-profile mod-vise / bolt-down clamps) and **precision reamed dowel holes** (for hardened locating pins) on an exact square pitch:
+Modular fixture plates (such as Saunders Machine Works / SMW tooling plates) provide precision-spaced **threaded bolt holes** (for low-profile mod-vise / bolt-down clamps) and **locating dowel holes** (for hardened locating pins). On the **`SMW Metric 20mm`** (`smw-20mm`) plate, the default **`Staggered Combined`** pattern offsets odd rows by `+½ pitch` in both X and Y (`10 mm` half-pitch stagger) so **every slot accepts both `M6` clamp bolts and `Ø6 mm` threaded locating pin adapters**; the imperial and micro presets default to **`Alternating Checkerboard`**:
 
-| Built-In Preset | Grid Pitch | Threaded Hole | Reamed Dowel Hole | Default Pattern |
+| Built-In Preset | Grid Pitch | Threaded Hole | Reamed / Locating Dowel Hole | Default Pattern |
 |---|---|---|---|---|
-| `SMW Metric 20mm` (`smw-20mm`) | `20.0 mm` | `M6` (`6.0 mm`) | `Ø6.0 mm` | Alternating Checkerboard |
+| `SMW Metric 20mm` (`smw-20mm`) | `20.0 mm` | `M6` (`6.0 mm`) | `Ø6.0 mm` | **Staggered Combined** (`+½ pitch` X & Y) |
 | `SMW Imperial 1/2"` (`smw-half-inch`) | `12.7 mm` (`0.500 in`) | `1/4-20` (`6.35 mm`) | `1/4"` (`6.35 mm`) | Alternating Checkerboard |
 | `SMW Imperial 1"` (`smw-1in`) | `25.4 mm` (`1.000 in`) | `3/8-16` (`9.525 mm`) | `3/8"` (`9.525 mm`) | Alternating Checkerboard |
 | `SMW Micro 10mm` (`smw-10mm`) | `10.0 mm` | `M4` (`4.0 mm`) | `Ø4.0 mm` | Alternating Checkerboard |
 
-On an **Alternating Checkerboard** grid:
-- **Even `(col + row)`** coordinates are **Threaded Bolt Holes** (accepting low-profile bolt-down clamps).
-- **Odd `(col + row)`** coordinates are **Reamed Dowel Holes** (accepting locating dowel pins).
+- On **`Staggered Combined`** (`StaggeredCombined`, default for `SMW Metric 20mm`), every grid slot accepts both `M6` clamp bolts and `Ø6 mm` locating pin adapters, giving dense staggered clearance around compact workpieces. *(Legacy `.chip.toml` files that explicitly serialize `hole_pattern` preserve their saved pattern verbatim.)*
+- On **`Alternating Checkerboard`** (default for `SMW Imperial 1/2"`, `SMW Imperial 1"`, and `SMW Micro 10mm`), **even `(col + row)`** coordinates are **Threaded Bolt Holes** (clamps) and **odd `(col + row)`** coordinates are **Reamed Dowel Holes** (pins).
 
-ChipCutter validates every pin and clamp coordinate automatically—attempting to put a dowel pin in a threaded hole or a clamp bolt in a reamed hole raises a slot validation error unless **Snap to Nearest Valid Hole** (`--snap`) is enabled.
+ChipCutter validates every pin and clamp coordinate against the active pattern automatically—attempting to put a dowel pin in a threaded-only hole or a clamp bolt in a reamed-only hole on checkerboard grids raises a slot validation error unless **Snap to Nearest Valid Hole** (`--snap`) is enabled.
 
 ### Manual Authoring in the Fixtures Tab (Optional)
 
 1. Select **`Setup 1`** in the left **CAM Browser** and open **`Setup Inspector → [Fixtures]`**.
-2. Click **`+ Modular Fixture Plate`** and choose **`SMW Metric 20mm`**.
-3. Click **`+ Add Dowel Pin`** (snaps to an open odd reamed hole and marks **`Pin 1`** as the **Reference Datum Pin**) and **`+ Add Bolt-Down Clamp`** (snaps to an open even threaded hole outside the part).
-4. In the 3D viewport, enable **Fixtures** to inspect the translucent plate slab, color-coded threaded/reamed grid holes, steel dowel pins, low-profile clamps, and the gold **Probed Datum Pin** crosshair gizmo.
+2. Click **`+ Modular Fixture Plate`** and choose **`SMW Metric 20mm`** (defaults to **`Staggered Combined`**).
+3. Click **`+ Add Dowel Pin`** (snaps to an open valid locating slot and marks **`Pin 1`** as the **Reference Datum Pin**) and **`+ Add Bolt-Down Clamp`** (snaps to an open threaded slot outside the part).
+4. In the 3D viewport, enable **Fixtures** to inspect the translucent plate slab, color-coded grid holes, steel dowel pins, low-profile clamps, and the gold **Probed Datum Pin** crosshair gizmo.
 
 ---
 
@@ -62,11 +61,11 @@ Starting from rough stock with **`1.5 mm`** top allowance and **`2.0 mm`** botto
 
 | Parameter | Recommended Value | Why |
 |---|---|---|
-| **Plate Preset** | `SMW Metric 20mm` | `20.0 mm` pitch, `Ø6.0 mm` reamed dowel holes, `M6` threaded clamp holes |
-| **Flip Axis** | `X Axis (Front-to-Back)` | Mirrors `(col, row) -> (col, -row)`, keeping every pin on the exact same physical reamed hole |
+| **Plate Preset** | `SMW Metric 20mm` | `20.0 mm` pitch, **`Staggered Combined`** (`+½ pitch` X & Y), `Ø6.0 mm` locating pin adapters & `M6` clamp bolts |
+| **Flip Axis** | `X Axis (Front-to-Back)` | Mirrors `(col, row) -> (col, -row)`, keeping every pin on the exact same physical locating hole |
 | **Pin Count** | `2 Pins (On Axis)` | Compact footprint with exact `N × 20 mm` spacing along X |
 | **Pin Diameter / Protrusion / Bore Depth** | `6.0 mm` / `6.0 mm` / `8.0 mm` | `2.0 mm` blind bore clearance prevents the stock from bottoming on pin tips |
-| **Low-Profile Clamps** | `2 Clamps` | Auto-placed on clear threaded holes outside the part & tool radius |
+| **Low-Profile Clamps** | `2 Clamps` | Auto-placed on clear **opposite-end or opposite-side** slots outside the part & tool radius (enforcing opposing inward clamp directions `u_0 · u_1 < -0.5` for balanced holding!) |
 | **Include Setup 0 (Vise Dowel-Prep)** | `Checked` | Pre-bores the `N × 20 mm` dowel holes in rough stock before moving to the plate |
 | **Anchor WCS to Reference Pin 1** | `Checked` (`Plate Top`) | Sets `X0 Y0` at probed `Pin 1` and `Z0` on the fixture plate top surface for both Setup 1 and Setup 2 |
 | **Localized Facing Window** | `Checked` | Surfaces the part top cleanly inside a keep-out-safe window clear of pins & clamps |

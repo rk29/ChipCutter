@@ -4,23 +4,26 @@
 
 Real-world 3D CAD and mesh files rarely arrive oriented the way they sit on your CNC table. An **STL** exported from Blender or a 3D-printing slicer often arrives **Y-up** (lying sideways), offset far from the origin, or scaled to the wrong billet size. A **STEP** sub-assembly exported from mechanical CAD may sit at an arbitrary `30°` assembly angle or require machining on both its top (**Op 1 — `G54`**) and flipped underside (**Op 2 — `G55`**).
 
-ChipCutter provides **two complementary, non-destructive workflows**—neither one ever modifies your source `.step`, `.stl`, `.obj`, or `.3mf` file on disk:
+ChipCutter provides **complementary, non-destructive workflows**—none of which ever modify your source `.step`, `.stl`, `.obj`, or `.3mf` file on disk. Starting in Phase 34, **per-Setup rigid pose (`Setup.model_transform`)** and **per-Setup stock pose (`Setup.stock_transform`)** let each Setup orient and place both the part and raw blank independently while **Model Inspector** owns project-level **Scale & Target Dimensions** (plus a 1-click **`Migrate Pose to Active Setup`** helper for legacy projects):
 
 | Goal / Scenario | Recommended Tool | Why? |
 |---|---|---|
-| Fix a **Y-up STL/OBJ/3MF** exported sideways from Blender, Fusion, or a slicer | **Model Transform Inspector** or **Mesh Import Modal** | Permanently converts raw mesh coordinates to CNC `+Z` up across all Setups before toolpathing. |
-| **Lay a part flat** on a clicked planar STEP face or STL triangle and drop it to `Z = 0` | **Model Transform** → `Lay Flat on Clicked Face…` | Orients the model flat onto the table in 1 click without changing the source file on disk. |
-| **Scale** a mesh or STEP model (`0.5×`, `2×`, `×25.4`, `/25.4`, or exact **`Target Size X/Y/Z`**) | **Model Transform** (`Scale & Target Dimensions`) | Fits decorative reliefs, brackets, or unit-mismatched exports cleanly to your exact stock billet while keeping exact `f64` B-Rep/mesh accuracy. |
-| Center an off-origin CAD export at `X=0, Y=0` and `Z=0` (surviving `Ctrl+R` reload) | **Model Transform** (`Center XY`, `Drop Bottom to Z = 0`) | Persists in `.chip.toml` / `.chipz` and is automatically re-applied whenever you press `Ctrl+R` to reload a revised STEP file. |
-| Machine a **tilted STEP solid** without altering global coordinates | **Setup → WCS & Post** (`Z & X` or `XY Plane`) | Aligns the spindle `+Z`, table `+X`, and 27-point stock/model origin directly to B-Rep faces and edges. |
-| Flip a part upside down for **Op 2 (`G55`)** or clock it in an angled vise | **Setup → WCS & Post** (`Flip +Z`, `Clock X 90°`, `Fine Z Rot (°)`) | Lets Setup 1 (`G54`) and Setup 2 (`G55`) share a single untouched CAD file with independent datums and stock. |
+| Orient or **lay a part flat** for a specific Setup (Op 1 vs. Op 2 flip, Y-up STL rescue, arbitrary axis/angle, `Align Edge -> +X / +Y`) | **Setup → `WCS & Post` → `Model Orientation & Placement (This Setup)`** (or **Mesh Import Modal**) | Stores a zero-copy rigid pose on `Setup.model_transform` so Setup 1 (`G54`) and Setup 2 (`G55`) can pose the same model independently without cloning CAD geometry. |
+| **Scale** a mesh or STEP model (`0.5×`, `2×`, `×25.4`, `/25.4`, or exact **`Target Size X/Y/Z`**) | **Model Inspector** (`Scale & Target Dimensions`) | Resizes project-wide physical part dimensions across all Setups while preserving exact `f64` B-Rep/mesh accuracy and `Ctrl+R` associative reload. |
+| Migrate an older project's model-level rotation/translation into the active Setup | **Model Inspector** → **`Migrate Pose to Active Setup`** | Transfers legacy `ModelEntry.transform` rotation/translation cleanly onto `Setup.model_transform` in one Undoable step. |
+| **Tilt, rotate, or offset raw stock** independently (e.g., bandsaw-angled bar stock, mitered blank, per-axis `Fixed-Size Box Stock` alignment) | **Setup → `Stock` → `Stock Orientation & Placement`** (`Setup.stock_transform`) | Supports arbitrary 3D stock orientation with OBB 27-point WCS datums and automatically promotes tilted stock to volumetric **Tri-Dexel** simulation. |
+| Machine a **tilted STEP solid** or align WCS directly to B-Rep faces/edges (`G54` / `G55`) | **Setup → `WCS & Post`** (`Z & X`, `XY Plane`, `Flip +Z`, `Clock X 90°`, `Fine Z Rot (°)`) | Aligns the spindle `+Z`, table `+X`, and 27-point stock/model origin directly to B-Rep faces and edges across multi-setup jobs. |
 
 In this tutorial you will learn how to:
 
-1. Orient, lay flat, **uniformly scale to a target stock width**, center in XY, and drop a **Y-up STL mesh** (`16-yup-bracket.stl`) to `Z = 0` using the **Mesh Import Modal** and the **Model Transform Inspector**.
-2. Apply non-destructive rotation, scaling, and translation to a **STEP B-Rep solid** while keeping exact analytic hole/face picking and **`Ctrl+R` Associative STEP Reload** intact.
-3. Align a tilted `30° X / 25° Z` **STEP bracket** (`16-tilted-bracket.step`) using **Setup WCS (`Z & X` / `XY Plane`, `Flip +Z`, `Clock X 90°`, `Fine Z Rot (°)`, & 27-point Origin)** and add a flipped **Setup 2 (`G55`)** for bottom-side facing.
-4. Generate (`Ctrl+G`), verify `0 Crashes` in 3D Simulation, post-process, and automate model transforms headlessly with **`chipcutter transform-model`**.
+1. Orient, lay flat, **uniformly scale to a target stock width**, center in XY, and drop a **Y-up STL mesh** (`16-yup-bracket.stl`) to `Z = 0` using the **Mesh Import Modal**, **Model Inspector** (scale), and **Setup → `WCS & Post` → `Model Orientation & Placement (This Setup)`**.
+2. Apply non-destructive per-setup rotation, arbitrary axis/angle, `Align Edge -> +X / +Y`, scaling, and translation to a **STEP B-Rep solid** while keeping exact analytic hole/face picking and **`Ctrl+R` Associative STEP Reload** intact.
+3. Orient raw stock independently via **Setup → `Stock` → `Stock Orientation & Placement`** (`Setup.stock_transform`) with per-axis `Fixed-Size Box Stock` alignment, OBB 27-point WCS datums, and automatic **Tri-Dexel** tilt promotion.
+4. Align a tilted `30° X / 25° Z` **STEP bracket** (`16-tilted-bracket.step`) using **Setup WCS (`Z & X` / `XY Plane`, `Flip +Z`, `Clock X 90°`, `Fine Z Rot (°)`, & 27-point Origin)** and add a flipped **Setup 2 (`G55`)** for bottom-side facing.
+5. Generate (`Ctrl+G`), verify `0 Crashes` in 3D Simulation, post-process, and automate per-setup model & stock poses headlessly with **`chipcutter setup set-model-pose`**, **`chipcutter setup set-stock --rot-*`**, and **`chipcutter transform-model`**.
+
+> [!TIP]
+> **Built-In Quick-Launch Showcases:** Inspect finished Phase 34 orientation workflows immediately with `chip-gui --sample yup-stl-rescue` (Y-up STL rescue + scaling) and `chip-gui --sample multi-setup-oriented-stock` (per-setup model poses + tilted oriented stock). For an end-to-end walkthrough of multi-setup poses and rotated OBB stock, see *Tutorial 28 — Per-Setup Model & Stock Orientation / Placement*.
 
 ---
 
@@ -34,6 +37,9 @@ This tutorial uses two minimal, reproducible starter assets included in [`docs/t
 Launch ChipCutter directly with either asset, or regenerate them anytime via the CLI:
 
 ```bash
+# Quick-launch the built-in Y-up STL rescue showcase directly:
+chip-gui --sample yup-stl-rescue
+
 # Launch Part A (Y-up STL) in the desktop GUI:
 chip-gui docs/tutorials/assets/16-yup-bracket.stl
 
@@ -62,34 +68,37 @@ Notice two problems immediately visible in the top card:
 - **`Size (X × Y × Z)`** reads `60.0×18.0×40.0 mm` (the sculpted dome is facing `+Y` instead of `+Z`).
 - **`Z Range`** reads `[-50.0 .. -10.0] mm` (floating off-origin below `Z = 0`).
 
-#### Step 2 — Orient Upright, Scale to Fit Stock (`1.5×`), & Drop to `Z = 0`
+#### Step 2 — Scale in Model Inspector & Pose Per-Setup (`Model Orientation & Placement (This Setup)`)
 
-1. Under **Quick Orientation**, click **`Y-Up -> Z-Up (+90° X)`**.
-   - The mesh rotates cleanly upright so the dome faces `+Z` (`60.0×40.0×18.0 mm`).
-   - *(Tip: If an STL is tilted at an arbitrary unknown angle instead of a clean 90° Y-up export, click **`Lay Flat on Clicked Face…`** and click any flat bottom triangle or planar STEP face in the 3D viewport—ChipCutter rotates that surface normal straight to `-Z` and drops the bottom onto `Z = 0` automatically!)*
-2. Under **Scale & Target Dimensions**, suppose your aluminum stock blank is `96 × 66 × 32 mm` and you want the finished boss scaled up to **`90.0 mm` wide**:
-   - Keep **`Lock Uniform Scale`** checked so X, Y, and Z scale proportionally.
-   - Click inside **`Target Size X`** and enter **`90.0 mm`** (or set **`Uniform Scale`** to **`1.50×`**).
-   - The live bounding box immediately updates to **`90.0×60.0×27.0 mm`** (`150.0%`).
-   - *(Need a quick unit rescue on a mis-exported file? Use the **`×25.4`** or **`/25.4`** preset buttons.)*
-3. Under **Quick Placement**, click **`Center XY on Origin`** and **`Drop Bottom to Z = 0`**.
-   - **`Z Range`** now reads **`[0.0 .. 27.0] mm`** and the model is centered symmetrically around `X = 0, Y = 0`.
+1. **Project-Level Scale (`Models → 16-yup-bracket.stl`):** Suppose your aluminum stock blank is `96 × 66 × 32 mm` and you want the finished boss scaled up to **`90.0 mm` wide**:
+   - In the **Model Inspector** under **`Scale & Target Dimensions`**, keep **`Lock Uniform Scale`** checked so X, Y, and Z scale proportionally.
+   - Click inside **`Target Size X`** and enter **`90.0 mm`** (or set **`Uniform Scale`** to **`1.50×`**). The physical dimensions scale uniformly to `150.0%`.
+   - *(Need a quick unit rescue on a mis-exported file? Use the **`×25.4`** or **`/25.4`** preset buttons. If you open an older project that stored rotation/translation on `ModelEntry.transform`, click **`Migrate Pose to Active Setup`** here to move that rigid pose onto the active Setup cleanly.)*
+2. **Per-Setup Orientation & Placement (`Setup 1 → WCS & Post → Model Orientation & Placement (This Setup)`):**
+   - Select **`Setup 1`** in the left **CAM Browser** and open the **`WCS & Post`** tab.
+   - Expand **`Model Orientation & Placement (This Setup)`** (powered by ChipCutter's shared `OrientationPanel`):
+     - Click **`Y-Up -> Z-Up (+90° X)`** so the sculpted dome faces `+Z` (`90.0×60.0×27.0 mm`).
+     - *(Tip: For arbitrarily tilted parts, use **`Lay Flat on Face…`** to click any flat bottom triangle or planar STEP face and rotate its normal straight to `-Z`, **`Align Edge -> +X…`** / **`Align Edge -> +Y…`** to clock a clicked edge onto a table axis, or enter an **Arbitrary Axis & Angle** or exact **`Rx / Ry / Rz (°)`**!)*
+     - Under quick placement, click **`Center XY`** and **`Drop Bottom to Z = 0`** (or fine-tune **`Move X / Y / Z`**). **`Z Range`** now reads **`[0.0 .. 27.0] mm`** centered symmetrically around `X = 0, Y = 0`.
+3. **Optional — Orient Raw Stock Independently (`Setup 1 → Stock → Stock Orientation & Placement`):**
+   - On **`Setup 1 → Stock`**, **`Fixed-Size Box Stock`** offers independent **per-axis alignment** along `X`, `Y`, and `Z`, and the collapsible **`Stock Orientation & Placement`** card lets you rotate (`Rx/Ry/Rz` or arbitrary axis/angle) or shift the raw blank (`Setup.stock_transform`) without moving the part!
+   - When stock is rotated, **`WCS Origin (Stock 27-Pt)`** automatically anchors to the rotated **Oriented Bounding Box (OBB)** corners, edges, and face centers (with live 3D dots), and any non-zero X/Y stock tilt automatically promotes simulation to **volumetric Tri-Dexel** for accurate sloped-blank verification.
 4. Confirm **Setup 1** is the **Active Setup** (`Active` badge in the left **CAM Browser**), add a **`3D Adaptive Roughing`** operation (`+ Op… → 3D Adaptive Roughing` in the **top toolbar**, `Ø6 mm` Flat Endmill) and a **`3D Parallel Finishing`** operation (`+ Op… → 3D Parallel Finishing`, `Ø6 mm` Ball Endmill), then press **`Ctrl+G`** to generate and verify:
 
 ![Upright 1.5x-scaled STL centered at Z=0 with Model Transform Inspector and verified 3D Adaptive and Parallel toolpaths](../images/tutorials/16-model-orientation-positioning/02-model-transform-inspector.png)
 
-Notice the **`Xf`** badge pill on `16-yup-bracket.stl` in the CAM Browser, indicating an active non-destructive `ModelTransform`, and **`Verified Crash-Free`** in the Simulation bar. Press **`Ctrl+Z`** / **`Ctrl+Y`** at any time—model transforms participate in full 100-step Undo/Redo!
+Notice the **`Xf`** badge pill on `16-yup-bracket.stl` in the CAM Browser (indicating project-level scaling) and **`Verified Crash-Free`** in the Simulation bar. Press **`Ctrl+Z`** / **`Ctrl+Y`** at any time—both project-level scale and per-setup model/stock poses participate in full 100-step Undo/Redo!
 
 ---
 
-### Part B — Rotating, Scaling, & Moving a STEP Solid Non-Destructively
+### Part B — Posing & Scaling a STEP Solid Non-Destructively
 
-Every control in the **Model Transform Inspector** works identically on **STEP B-Rep solids**:
+Every control in **Model Inspector** (project-level scale) and **`Setup → WCS & Post → Model Orientation & Placement (This Setup)`** (per-setup rigid pose) works identically on **STEP B-Rep solids**:
 
-1. Click the STEP model row under **`Models`** (or right-click → **`Inspect / Transform`**).
-2. Rotate (`Y-Up -> Z-Up`, `±90° X/Y/Z`, **`Lay Flat on Clicked Face…`**, or exact **`Rotate X/Y/Z (°)`**), **uniformly scale** (`Scale` or `Target Size X/Y/Z`), and translate (`Center XY`, `Drop Bottom to Z = 0`, `Align Top to Z = 0`, or exact **`Move X/Y/Z`**).
+1. Click the STEP model row under **`Models`** to adjust **`Scale & Target Dimensions`** (`Lock Uniform Scale`, `Target Size X/Y/Z`, `×25.4` / `/25.4`), or click **`Migrate Pose to Active Setup`** if inspecting a legacy file with model-level rotation/translation.
+2. Select any Setup under **`Setups`** and open **`WCS & Post → Model Orientation & Placement (This Setup)`** to apply per-setup rigid rotation (`Y-Up -> Z-Up`, `±90° X/Y/Z`, **`Lay Flat on Face…`**, **`Align Edge -> +X…`**, **`Align Edge -> +Y…`**, **Arbitrary Axis & Angle**, or exact **`Rx / Ry / Rz (°)`**) and translation (`Center XY`, `Drop Bottom to Z = 0`, `Align Top to Z = 0`, or **`Move X / Y / Z`**). Because `Setup.model_transform` composes zero-copy into the Setup WCS frame, different Setups can hold completely independent poses of the exact same STEP solid!
 3. Under **uniform scaling** (with **`Lock Uniform Scale`** checked), ChipCutter transforms all analytic planes, cylinders, cones, circles, and B-Rep loops in exact `f64` math—so drilling `Ø6 mm` holes (or `Ø9 mm` holes after a `1.5×` uniform scale) still picks true cylindrical B-Rep faces and emits `G2`/`G3` arcs!
-4. **Associative Reload (`Ctrl+R`) Preservation:** Because `ModelTransform` is persisted on the `[[models]]` entry in `.chip.toml` (and inside `.chipz` bundles), reloading an edited STEP file from your CAD package (`Ctrl+R`) automatically re-applies your saved orientation, scale, and position before re-matching operations.
+4. **Associative Reload (`Ctrl+R`) Preservation:** Because project-level `ModelTransform` and per-setup `Setup.model_transform` / `Setup.stock_transform` are persisted in `.chip.toml` (and inside `.chipz` bundles), reloading an edited STEP file from your CAD package (`Ctrl+R`) automatically re-applies your saved scale and per-setup poses before re-matching operations.
 
 > [!NOTE]
 > **Non-Uniform Scaling on STEP Solids:** If you uncheck **`Lock Uniform Scale`** on a STEP B-Rep solid to stretch only X or Z, circular cylinders and arcs become elliptical/NURBS surfaces (ChipCutter displays an inline warning banner). Keep **`Lock Uniform Scale`** checked whenever you plan to use 2.5D Drilling or Circular Arc Bore strategies on a STEP part.
@@ -135,17 +144,18 @@ Both **Setup 1 (`G54`)** and **Setup 2 (`G55`)** stay linked to the exact same u
 
 ## 4. Key Parameters Reference
 
-### Model Transform Inspector (`Models → <model>`)
+### Model Inspector (`Models → <model>`) & Per-Setup Orientation Panels (`Setup → WCS & Post` / `Stock`)
 
-| Control | Canonical Order / Behavior | Typical Use |
+| Control | Location & Canonical Behavior | Typical Use |
 |---|---|---|
-| **`Y-Up -> Z-Up (+90° X)`** | Applies `+90°` X rotation around model center/origin | Fixing Blender, Maya, or slicer STL/OBJ exports |
-| **`Lay Flat on Clicked Face…`** | Raycasts any planar STEP face or STL triangle normal → `-Z` + drops bottom to `Z = 0` | Leveling arbitrarily rotated meshes or angled CAD exports in 1 click |
-| **`±90° X / Y / Z`** | World-axis `90°` increments around model bounding center | Fast cardinal re-orientation |
-| **`Lock Uniform Scale`** / **`Scale`** | Proportional `[s, s, s]` (or unlocked `[sx, sy, sz]`) applied *first* before rotation & translation | Resizing meshes/STEP solids (`0.5×`, `2×`, `×25.4`, `/25.4`) |
-| **`Target Size X / Y / Z`** | Auto-computes exact uniform scale so chosen axis equals your desired finished dimension | Fitting a relief or plaque to a specific stock billet |
-| **`Center XY` / `Drop Bottom to Z = 0` / `Align Top to Z = 0`** | Shifts `translate_mm` using live transformed bounds | Zeroing off-origin imports cleanly on the table or stock top |
-| **`Rotate X / Y / Z (°)` & `Move X / Y / Z`** | Exact TRS (`p' = Rz·Ry·Rx·(S·p) + t`) stored in `.chip.toml` | Fine parametric adjustments |
+| **`Lock Uniform Scale`** / **`Target Size X / Y / Z`** | **Model Inspector** — project-level scale `[s, s, s]` (or unlocked `[sx, sy, sz]`) applied before per-setup pose | Resizing meshes/STEP solids (`0.5×`, `2×`, `×25.4`, `/25.4`) to fit a billet |
+| **`Migrate Pose to Active Setup`** | **Model Inspector** — moves legacy `ModelEntry.transform` rotation/translation onto `Setup.model_transform` | Upgrading pre-Phase-34 projects to per-setup poses in 1 click |
+| **`Y-Up -> Z-Up (+90° X)`** / **`±90° X / Y / Z`** | **`Setup → WCS & Post → Model Orientation & Placement (This Setup)`** (`Setup.model_transform`) | Fixing Y-up STL/OBJ exports or flipping parts per Setup |
+| **`Lay Flat on Face…`** | **`Model Orientation & Placement`** — raycasts any planar STEP face or STL triangle normal → `-Z` + drops bottom to `Z = 0` | Leveling arbitrarily rotated meshes or angled CAD exports in 1 click |
+| **`Align Edge -> +X…`** / **`Align Edge -> +Y…`** | **`Model Orientation & Placement`** — rotates around `+Z` so a clicked edge runs parallel to `+X` or `+Y` | Squaring a part edge to vise jaws or fixture plate rails |
+| **Arbitrary Axis & Angle** / **`Rx / Ry / Rz (°)`** | **`Model Orientation & Placement`** & **`Stock Orientation & Placement`** — exact `f64` rigid rotation | Fine angular alignment around any 3D axis or Euler angles |
+| **`Center XY` / `Drop Bottom to Z = 0` / `Align Top to Z = 0` / `Move X/Y/Z`** | **`Model Orientation & Placement`** (`Setup.model_transform`) | Zeroing or offsetting posed models cleanly inside the active Setup |
+| **`Stock Orientation & Placement`** & per-axis **`Fixed-Size Box Stock`** alignment | **`Setup → Stock`** (`Setup.stock_transform`) — independent stock rotation/translation, OBB 27-pt WCS datums, auto **Tri-Dexel** on X/Y tilt | Angled raw bar stock, mitered blanks, or custom blank shifts without moving the model |
 
 ### Setup WCS Alignment (`Setup → WCS & Post`)
 
@@ -163,7 +173,7 @@ Both **Setup 1 (`G54`)** and **Setup 2 (`G55`)** stay linked to the exact same u
 
 1. Press **`Ctrl+G`** to generate all dirty operations in parallel across the active Setup (or hover any Setup row in the CAM Browser and click its **Generate** icon, or right-click → **`Generate Setup`**).
 2. Click **`Simulate`** in the **top toolbar** (or **`Simulate → Run / Refresh Simulation`** in the **top menu bar**)—the compact toolbar progress bar tracks execution and lets you cancel anytime with **`Esc`** (or **`Cancel`**), and **`Diagnostics & Log`** records the wall-clock runtime.
-3. In the bottom **`Simulation Timeline`** tab, confirm the green **`Verified Crash-Free`** badge (checking rapid-into-stock crashes, target B-Rep/mesh gouges `> 0.02 mm`, flute/shank rubs, holder collisions, and non-center-cutting plunges).
+3. In the bottom **`Simulation Timeline`** tab, confirm the green **`Verified Crash-Free`** badge (running ChipCutter's **6-rule** verifier: rapid-into-stock crashes, target B-Rep/mesh gouges `> 0.02 mm`, flute/shank rubs, holder collisions, non-center-cutting plunges, and Rule 6 `FixtureCollision`; setups with X/Y-tilted `Setup.stock_transform` automatically use volumetric **Tri-Dexel** simulation).
 4. Toggle **`3D Stock`** and **`3D Cutter`** and scrub the timeline to verify both Setup 1 (`G54`) and Setup 2 (`G55`) clear cleanly.
 
 ---
@@ -178,7 +188,7 @@ Both **Setup 1 (`G54`)** and **Setup 2 (`G55`)** stay linked to the exact same u
 
 ## 7. Headless CLI Equivalent (`chipcutter`)
 
-Every orientation, scaling, placement, and validation step is scriptable headlessly via **`chipcutter import-mesh`** and **`chipcutter transform-model`**:
+Every orientation, scaling, per-setup model pose, oriented stock placement, and validation step is scriptable headlessly via **`chipcutter import-mesh`**, **`chipcutter setup set-model-pose`**, **`chipcutter setup set-stock`**, and **`chipcutter transform-model`**:
 
 ```bash
 # 1. Regenerate both Tutorial 16 starter assets:
@@ -194,16 +204,30 @@ chipcutter import-mesh /tmp/16-yup-bracket.stl \
   --center-xy \
   --drop-z0
 
-# 3. Or resize any existing STEP or STL project to an exact finished X width (e.g., 120 mm):
+# 3. Apply a per-Setup rigid model pose (Setup.model_transform) via Euler or arbitrary axis/angle:
+chipcutter setup set-model-pose /tmp/boss_job.chip.toml \
+  --setup setup_1 \
+  --rot-x 90 --rot-z 15 \
+  --center-xy --drop-z0 --json
+
+# Or rotate around an arbitrary 3D axis (e.g., 25 deg about [1,1,0]) and orient raw stock independently:
+chipcutter setup set-model-pose /tmp/boss_job.chip.toml \
+  --setup setup_1 --rot-axis 1,1,0 --rot-angle 25 --json
+chipcutter setup set-stock /tmp/boss_job.chip.toml \
+  --setup setup_1 --rot-z 15 --rot-x 5 --move-z 1.0 --json
+
+# 4. Resize any existing STEP or STL project to an exact finished X width (e.g., 120 mm):
 chipcutter transform-model /tmp/boss_job.chip.toml \
   --fit-size-x 120 \
   --center-xy \
   --drop-z0
 
-# 4. Reset a model transform back to raw source coordinates (omitting [models.transform] from TOML):
+# 5. Reset a per-Setup model pose or stock transform back to identity:
+chipcutter setup set-model-pose /tmp/boss_job.chip.toml --setup setup_1 --reset
+chipcutter setup set-stock /tmp/boss_job.chip.toml --setup setup_1 --reset-transform
 chipcutter transform-model /tmp/boss_job.chip.toml --reset
 
-# 5. Validate, simulate, and build G-code for the seeded 2-Setup tilted STEP project:
+# 6. Validate, simulate, and build G-code for the seeded 2-Setup tilted STEP project:
 chipcutter generate-sample-step /tmp/16-tilted-bracket.step \
   --tutorial 16-orient-step \
   --project-out /tmp/tilted_2setup.chip.toml
@@ -217,6 +241,6 @@ chipcutter build /tmp/tilted_2setup.chip.toml -o /tmp/tilted_gcode --post linuxc
 
 ## Navigation
 
-- **Previous:** [Tutorial 15 — Machine Definitions, Per-Machine Tool Sets, & Sharing](15-machine-definitions-tool-sets.md)
+- **Previous:** [Tutorial 15 — Machine Definitions, Global Tool Library, & Sharing](15-machine-definitions-tool-sets.md)
 - **Next:** [Tutorial 17 — Tri-Dexel Volumetric Simulation & Quantitative Error-Volume Analysis](17-tridexel-simulation-error-metrics.md)
 - **Index:** [All Tutorials](README.md)

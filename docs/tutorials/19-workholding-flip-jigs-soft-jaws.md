@@ -13,7 +13,7 @@ Because a finished sample project already has both setups wired together, it is 
 
 By the end of this guide you will be able to:
 1. Build a **Two-Sided Vise & Soft-Jaw** job (`G54` Op 1 → `G55` Op 2) from scratch—explaining every setting behind the built-in `--sample two-sided-vise` project.
-2. Add parametric **Vise Jaws + Parallels**, **Toe Clamps**, **Spoilboards**, **Keep-Out Boxes/Cylinders**, or imported 3D fixture models (`STEP`/`STL`/`OBJ`/`3MF`) in **`Setup → Fixtures`**, and verify **Auto-Avoid on Rapids** and **Rule 6 (`FixtureCollision`)** protection.
+2. Add parametric **Vise Jaws + Parallels**, **Toe Clamps**, **Spoilboards**, **SMW Modular Fixture Plates** (`FixtureKind::FixturePlate`), **4th-Axis Rotary Modules** (`FixtureKind::RotaryModule`), **Keep-Out Boxes/Cylinders**, or imported 3D fixture models (`STEP`/`STL`/`OBJ`/`3MF`) in **`Setup → Fixtures`**, and verify **Auto-Avoid on Rapids** and **Rule 6 (`FixtureCollision`)** protection.
 3. Configure **Multi-Setup Volumetric Stock Carryover** (`Carry Over From: Setup 1`) so Op-2 rest roughing skips material already removed in Op 1 and cuts only the remaining hat stock and flange skirt.
 4. Run the 1-click **Two-Sided Flip-Jig Dowel-Pin Wizard** (including optional **Poka-Yoke** error-proofing) and follow the exact physical shop-floor flip sequence.
 5. Generate both **CNC-machinable aluminum soft jaws** and **3D-printable `.stl` soft jaws** (with Kurt 6", Milo 4", Carvera Mod Vise, or custom bolt patterns) using the **Auto Soft-Jaw Generator Wizard**.
@@ -63,6 +63,11 @@ When milling a billet part in a vise from both sides, you leave extra sacrificia
    - **`Op 1.2 — 3D Adaptive Top Boss & Flange` (`3D Adaptive Roughing`, `T1` Ø6 mm Flat Endmill):** Sets **`Top`** = `ModelTop` and **`Bottom`** = **`ModelBottom + 2.0 mm`**. Stopping `2 mm` above `ModelBottom` guarantees the cutter finishes the top boss and flange cleanly while leaving a `2 mm` skirt + `5 mm` hat stock well clear of the vise jaws below!
 
 ![Setup 1 Fixtures tab showing translucent Machinist Vise with parallels, End Toe Clamps, and Auto-Avoid Rapids status banner](../images/tutorials/19-workholding-flip-jigs-soft-jaws/01-setup1-fixtures-vise-clamps.png)
+
+> [!TIP]
+> **Additional Built-In 3D Fixture Types (`FixturePlate` & `RotaryModule`):** Beyond vises, toe clamps, and spoilboards, **`Setup → Fixtures`** also ships with two specialized parametric fixture builders protected by **Auto-Avoid Rapids** and **Rule 6 (`FixtureCollision`)**:
+> - **Modular Fixture Plates (`FixtureKind::FixturePlate`):** SMW-style metric/imperial tooling plates (`SMW Metric 20mm` defaults to **`Staggered Combined`** with opposite-end/opposite-side balanced 2-clamp placement), grid-snapped dowel pins, and probed-pin WCS — see [Tutorial 27 — Modular Fixture Plates, Dowel-Pin Flips, & Probed-Pin WCS](27-modular-fixture-plates-dowel-flip.md) (`chip-gui --sample fixture-plate-dowel-flip`).
+> - **4th-Axis Rotary Modules (`FixtureKind::RotaryModule`):** `CarveraAir4thAxis` and `MakeraZ14thAxis` presets with selectable **4-jaw (Sanou K02-50)** or **3-jaw** chucks, **`Stock Grip Depth`** auto-opening jaws, optional **Tailstock**, bidirectional **`[4th Axis]` ↔ `[Fixtures]`** sync, and **`Center WCS on Rotary Axis`** — explore `chip-gui --sample rotary-crankshaft-fixture`, `chip-gui --sample rotary-b-axis-fixture`, and *Tutorial 29 — Off-Axis Rotary Machining & 4th-Axis Rotary Module Fixtures*.
 
 ---
 
@@ -195,7 +200,7 @@ For parts with curved, stepped, or irregular outer profiles that flat vise jaws 
    - At `0%`, notice the stock already has **Setup 1's machined top boss and flange carved out on the underside** (resting inside the translucent soft jaws), with only the `5 mm` hat stock and `2 mm` outer skirt remaining on top!
    - At `100%`, inspect the fully machined two-sided bracket, confirm **`Verified Crash-Free`** (`0 Crashes`, `0 Target Gouges`, **`0 Fixture Collisions`**), and toggle **`Error Heatmap`** to check cumulative two-setup surface accuracy (`In-Tol >= 95%`).
 5. **How Rule 6 (`FixtureCollision`) Protects Your Machine:**
-   - Every cutting move, plunge, shank, and tool holder sweep is checked against all enabled 3D fixtures (`ViseJaws`, `ToeClamp`, `Spoilboard`, `BoxKeepOut`, `CylinderKeepOut`, and imported fixture meshes) plus their `Clearance Margin`.
+   - Every cutting move, plunge, shank, and tool holder sweep is checked against all enabled 3D fixtures (`ViseJaws`, `ToeClamp`, `Spoilboard`, `FixturePlate`, `RotaryModule`, `BoxKeepOut`, `CylinderKeepOut`, and imported fixture meshes) plus their `Clearance Margin`.
    - If a toolpath ever grazes a clamp, jaw, or dowel pin (for example, if you lower `Op 1.2` Bottom too deep into the vise jaws or disable `Auto-avoid on rapids`), ChipCutter highlights the colliding fixture **crimson** in the 3D viewport, logs the exact collision position in **`Diagnostics & Log`**, and blocks unsafe G-code export until resolved.
 
 ![Tri-Dexel 3D simulation of Setup 2 showing carried-over Setup 1 stock, translucent Contoured Soft Jaws, finished flipped bracket, and Verified Crash-Free status](../images/tutorials/19-workholding-flip-jigs-soft-jaws/06-tridexel-carryover-sim.png)
@@ -267,4 +272,5 @@ chipcutter build /tmp/19-plate-softjaws.chip.toml -o /tmp/out_softjaws_linuxcnc 
 
 - **Previous:** [Tutorial 18 — Helical Thread Milling (Internal Holes & External Bosses)](18-thread-milling.md)
 - **Next:** [Tutorial 20 — GPU-Accelerated Simulation, Benchmarking, & Feedrate Optimization](20-gpu-simulation-feed-optimization.md)
-- **Index:** [All Tutorials (`00`–`22`)](README.md)
+- **Related:** [Tutorial 27 — Modular Fixture Plates, Dowel-Pin Flips, & Probed-Pin WCS](27-modular-fixture-plates-dowel-flip.md)
+- **Index:** [All Tutorials](README.md)

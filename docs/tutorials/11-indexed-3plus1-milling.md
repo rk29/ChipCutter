@@ -46,6 +46,9 @@ chip-gui --sample rotary-shaft
 
 ![Indexed 3+1 Square Bar Setup — 11-indexed-multiface-block.step with Rotary Centerline, Chuck Cage, and Clearance Envelope](../images/tutorials/11-indexed-3plus1-milling/01-indexed-step-setup.png)
 
+> [!TIP]
+> **Box-Stock Rotary Hardening & Built-In Rotary Module Fixtures:** When chucking rectangular or square bar stock on a 4th axis, ChipCutter resolves rotary `StockTop` from the circumscribed corner radius (`rot.stock_outer_radius_mm`) with stock-aware multi-depth corner roughing and part-window metrology (ignoring unmachined chuck stubs). Use **`Center WCS on Rotary Axis`** on **`[4th Axis]`** for 1-click centerline alignment, and add a full 3D **`FixtureKind::RotaryModule`** on **`[Fixtures]`** (`CarveraAir4thAxis` / `MakeraZ14thAxis`, **4-jaw Sanou K02-50** or **3-jaw** chucks, **`Stock Grip Depth`** auto-opening jaws, optional **Tailstock**, and bidirectional **`[4th Axis]` ↔ `[Fixtures]`** sync). Try `chip-gui --sample rotary-crankshaft-fixture` and `chip-gui --sample rotary-b-axis-fixture` (covered in *Tutorial 29 — Off-Axis Rotary Machining & 4th-Axis Rotary Module Fixtures*).
+
 ### Step 2 — Align an Operation to an Angled `45°` 3D STEP Face (`Align to Selected 3D Face`)
 
 1. With `Setup 1` **`Active`** in the left **CAM Browser**, click **`+ Op… → 2D Pocket`** in the **top toolbar** (or **`Operations → + 2D Pocket`** in the **top menu bar**). In the right **Inspector** **`Tool`** tab (`Active Cutter`), select **`T1 — 6mm 3FL Carbide Flat Endmill`**.
