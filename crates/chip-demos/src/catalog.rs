@@ -5,12 +5,15 @@ use chip_cad::{CadDocument, CadKernel, ModelTransform, MonstertruckKernel, Topol
 use chip_cam::OperationStatus;
 use chip_fixtures::{
     SampleStepError, sample_cam_torture_block_step, sample_curved_deburr_overhang_step_bytes,
-    sample_dovetail_rail_keyway_step_bytes, sample_helical_flute_shaft_stl_bytes,
-    sample_indexed_4sided_bar_step_bytes, sample_keepout_clamp_plate_step_bytes,
-    sample_machined_plate_step, sample_multi_feature_bracket_step, sample_overhang_flange_step,
+    sample_dovetail_rail_keyway_step_bytes, sample_eccentric_crankshaft_stl_bytes,
+    sample_helical_flute_shaft_stl_bytes, sample_indexed_4sided_bar_step_bytes,
+    sample_keepout_clamp_plate_step_bytes, sample_machined_plate_step,
+    sample_multi_feature_bracket_step, sample_multibody_oriented_part_step_bytes,
+    sample_overhang_flange_step, sample_reach_measure_bosses_step_bytes,
     sample_relief_wave_obj_text, sample_revised_part_pair_step, sample_rotary_shaft_stl_bytes,
     sample_router_panel_dxf, sample_sculpted_dome_stl_bytes, sample_sculpted_mount_3mf_bytes,
-    sample_sloped_boss_stepped_pocket_step, sample_svg_badge_bytes, sample_threaded_manifold_step,
+    sample_sloped_boss_stepped_pocket_step, sample_step_stop_fixture_stl_bytes,
+    sample_svg_badge_bytes, sample_threaded_manifold_step, sample_triple_helix_loft_stl_bytes,
     sample_two_sided_vise_part_stl_bytes, sample_undercut_deburr_block_step_bytes,
     tutorial_adaptive_pocket_step, tutorial_chamfer_engrave_block_step,
     tutorial_contour_plate_step, tutorial_drill_bore_plate_step, tutorial_facing_billet_step,
@@ -23,16 +26,19 @@ use chip_project::{
 use chip_tools::Tool;
 
 use crate::{
-    build_adaptive_rest_demo_project, build_cam_torture_project, build_curved_deburr_3d_project,
-    build_dovetail_rail_keyway_project, build_engraved_nameplate_demo_project,
-    build_feed_opt_pocket_project, build_fixture_plate_dowel_flip_project,
-    build_flip_jig_softjaws_project, build_indexed_model_bounds_project,
-    build_keepout_clamps_project, build_mesh_3mf_bracket_project,
-    build_multi_feature_bracket_project, build_pure2d_router_panel_demo_project,
-    build_relief_wave_mesh_project, build_revision_v1_demo_project,
-    build_rotary_helical_flute_project, build_rotary_shaft_preview_project,
-    build_rotary_wrapped_engraving_project, build_sculpted_mesh_dome_project,
-    build_svg_badge_sign_project, build_thread_mill_manifold_project,
+    build_adaptive_rest_demo_project, build_aluminum_6063_deep_bore_project,
+    build_cam_torture_project, build_curved_deburr_3d_project, build_dovetail_rail_keyway_project,
+    build_engraved_nameplate_demo_project, build_feed_opt_pocket_project,
+    build_fixture_plate_dowel_flip_project, build_flip_jig_softjaws_project,
+    build_indexed_model_bounds_project, build_keepout_clamps_project,
+    build_mesh_3mf_bracket_project, build_multi_feature_bracket_project,
+    build_multi_setup_oriented_stock_project, build_pure2d_router_panel_demo_project,
+    build_reach_measure_bosses_project, build_relief_wave_mesh_project,
+    build_revision_v1_demo_project, build_rotary_b_axis_fixture_project,
+    build_rotary_crankshaft_fixture_project, build_rotary_helical_flute_project,
+    build_rotary_shaft_preview_project, build_rotary_wrapped_engraving_project,
+    build_sculpted_mesh_dome_project, build_svg_badge_sign_project,
+    build_thread_mill_manifold_project, build_triple_helix_overhang_project,
     build_tutorial_3d_adaptive_waterline_project, build_tutorial_3d_surface_finishing_project,
     build_tutorial_16_tilted_step_project, build_tutorial_16_yup_stl_project,
     build_tutorial_adaptive_rest_project, build_tutorial_chamfer_trace_project,
@@ -41,7 +47,7 @@ use crate::{
     build_tutorial_pocket_project, build_tutorial_rotary_4axis_flowline_project,
     build_tutorial_rotary_axial_parallel_project, build_tutorial_vcarve_inlay_project,
     build_two_sided_vise_workholding_project, build_undercut_deburr_block_project,
-    build_vcarve_sign_and_inlay_demo_project,
+    build_vcarve_sign_and_inlay_demo_project, build_yup_stl_rescue_project,
 };
 
 /// Asset format produced by a [`SampleId`].
@@ -122,6 +128,12 @@ pub enum SampleId {
     KeepOutClamps,
     IndexedModelBounds,
     FixturePlateDowelFlip,
+    RotaryCrankshaftFixture,
+    RotaryBAxisFixture,
+    MultiSetupOrientedStock,
+    TripleHelixOverhang,
+    ReachMeasureBosses,
+    YupStlRescue,
 
     // Pure-2D / Vector / Procedural Demos
     SvgBadgeSign,
@@ -129,6 +141,7 @@ pub enum SampleId {
     Pure2dRouterPanel,
     EngravedNameplate,
     VCarveSignAndInlay,
+    Aluminum6063DeepBore,
 
     // CLI Tutorial Starters
     TutorialFacing,
@@ -568,6 +581,115 @@ pub const SAMPLE_CATALOG: &[SampleSpec] = &[
         auto_generate_and_sim: true,
     },
     SampleSpec {
+        id: SampleId::RotaryCrankshaftFixture,
+        canonical_slug: "rotary-crankshaft-fixture",
+        aliases: &["29-crankshaft-rotary", "crankshaft"],
+        asset_kind: SampleAssetKind::Stl,
+        default_filename: "29-eccentric-crankshaft.stl",
+        load_status_message: "Generating Eccentric Crankshaft & Carvera Air 4th-Axis Rotary Fixture sample…",
+        focus_hint: SampleFocusHint::SetupFixtures,
+        prefer_tridexel_sim: true,
+        show_fixtures: true,
+        hide_27pt_dots: true,
+        auto_generate_and_sim: true,
+    },
+    SampleSpec {
+        id: SampleId::RotaryBAxisFixture,
+        canonical_slug: "rotary-b-axis-fixture",
+        aliases: &["29-rotary-b-axis", "b-axis-rotary"],
+        asset_kind: SampleAssetKind::Stl,
+        default_filename: "29-rotary-b-axis-shaft.stl",
+        load_status_message: "Generating Makera Z1 Y-Axis (B-Axis) 4th-Axis Rotary Fixture sample…",
+        focus_hint: SampleFocusHint::Operation {
+            op_idx: 0,
+            geometry_tab: false,
+        },
+        prefer_tridexel_sim: false,
+        show_fixtures: true,
+        hide_27pt_dots: true,
+        auto_generate_and_sim: true,
+    },
+    SampleSpec {
+        id: SampleId::MultiSetupOrientedStock,
+        canonical_slug: "multi-setup-oriented-stock",
+        aliases: &["28-oriented-stock", "oriented-stock"],
+        asset_kind: SampleAssetKind::Step,
+        default_filename: "28-multibody-oriented-block.step",
+        load_status_message: "Generating Multi-Setup Oriented Stock & Body Isolation STEP sample…",
+        focus_hint: SampleFocusHint::Operation {
+            op_idx: 0,
+            geometry_tab: false,
+        },
+        prefer_tridexel_sim: true,
+        show_fixtures: false,
+        hide_27pt_dots: false,
+        auto_generate_and_sim: true,
+    },
+    SampleSpec {
+        id: SampleId::Aluminum6063DeepBore,
+        canonical_slug: "aluminum-6063-deep-bore",
+        aliases: &["26-aluminum-6063-bore", "30-auto-presets", "6063-bore"],
+        asset_kind: SampleAssetKind::None,
+        default_filename: "30-aluminum-6063-deep-bore.chip.toml",
+        load_status_message: "Loaded Aluminum 6063-T5 Deep Helical Bore & Bar Trim (Carvera Air, 1FL O-Flute, Exact + Auto Derived Presets).",
+        focus_hint: SampleFocusHint::Operation {
+            op_idx: 1,
+            geometry_tab: false,
+        },
+        prefer_tridexel_sim: false,
+        show_fixtures: false,
+        hide_27pt_dots: false,
+        auto_generate_and_sim: true,
+    },
+    SampleSpec {
+        id: SampleId::TripleHelixOverhang,
+        canonical_slug: "triple-helix-overhang",
+        aliases: &["31-triple-helix", "triple-helix"],
+        asset_kind: SampleAssetKind::Stl,
+        default_filename: "31-triple-helix-loft.stl",
+        load_status_message: "Generating Triple-Helix Overhang Loft (Indexed 3+1 & Overhang Guard) STL sample…",
+        focus_hint: SampleFocusHint::Operation {
+            op_idx: 0,
+            geometry_tab: false,
+        },
+        prefer_tridexel_sim: true,
+        show_fixtures: false,
+        hide_27pt_dots: true,
+        auto_generate_and_sim: true,
+    },
+    SampleSpec {
+        id: SampleId::ReachMeasureBosses,
+        canonical_slug: "reach-measure-bosses",
+        aliases: &["31-reach-measure-bosses", "reach-bosses"],
+        asset_kind: SampleAssetKind::Step,
+        default_filename: "31-reach-measure-bosses.step",
+        load_status_message: "Generating Reach / Measure / Boss Clearing & Imported Stop Block STEP sample…",
+        focus_hint: SampleFocusHint::Operation {
+            op_idx: 1,
+            geometry_tab: false,
+        },
+        prefer_tridexel_sim: false,
+        show_fixtures: true,
+        hide_27pt_dots: false,
+        auto_generate_and_sim: true,
+    },
+    SampleSpec {
+        id: SampleId::YupStlRescue,
+        canonical_slug: "yup-stl-rescue",
+        aliases: &["yup-stl", "orient-stl-rescue"],
+        asset_kind: SampleAssetKind::Stl,
+        default_filename: "16-yup-bracket.stl",
+        load_status_message: "Generating Y-Up STL Orientation & 1.5x Scale Rescue sample…",
+        focus_hint: SampleFocusHint::Operation {
+            op_idx: 0,
+            geometry_tab: false,
+        },
+        prefer_tridexel_sim: false,
+        show_fixtures: false,
+        hide_27pt_dots: true,
+        auto_generate_and_sim: true,
+    },
+    SampleSpec {
         id: SampleId::TutorialFacing,
         canonical_slug: "01-facing",
         aliases: &["facing"],
@@ -889,11 +1011,18 @@ impl SampleId {
             Self::KeepOutClamps => Ok(Some(sample_keepout_clamp_plate_step_bytes()?)),
             Self::IndexedModelBounds => Ok(Some(sample_indexed_4sided_bar_step_bytes()?)),
             Self::FixturePlateDowelFlip => Ok(Some(sample_machined_plate_step()?.into_bytes())),
+            Self::RotaryCrankshaftFixture => Ok(Some(sample_eccentric_crankshaft_stl_bytes())),
+            Self::RotaryBAxisFixture => Ok(Some(sample_rotary_shaft_stl_bytes())),
+            Self::MultiSetupOrientedStock => Ok(Some(sample_multibody_oriented_part_step_bytes()?)),
+            Self::TripleHelixOverhang => Ok(Some(sample_triple_helix_loft_stl_bytes())),
+            Self::ReachMeasureBosses => Ok(Some(sample_reach_measure_bosses_step_bytes()?)),
+            Self::YupStlRescue => Ok(Some(tutorial_yup_bracket_stl_bytes())),
             Self::SvgBadgeSign => Ok(Some(sample_svg_badge_bytes())),
             Self::Pure2dRouterPanel => Ok(Some(sample_router_panel_dxf())),
             Self::RotaryWrappedEngraving
             | Self::EngravedNameplate
             | Self::VCarveSignAndInlay
+            | Self::Aluminum6063DeepBore
             | Self::TutorialVCarveMedial
             | Self::TutorialVCarveInlay => Ok(None),
             Self::TutorialFacing => Ok(Some(tutorial_facing_billet_step()?.into_bytes())),
@@ -910,6 +1039,20 @@ impl SampleId {
                 Ok(Some(sample_sloped_boss_stepped_pocket_step()?.into_bytes()))
             }
             Self::TutorialDeburrFlange => Ok(Some(sample_overhang_flange_step()?.into_bytes())),
+        }
+    }
+
+    /// Generates any companion workholding fixture model assets (`ModelRole::Fixture`) bundled
+    /// with this sample as `(model_id, filename, raw_bytes)` tuples so both GUI (in-memory) and
+    /// CLI (`--project-out` sibling files) resolve `FixtureKind::ImportedModel` deterministically.
+    pub fn generate_fixture_assets(self) -> Result<Vec<(String, String, Vec<u8>)>, String> {
+        match self {
+            Self::ReachMeasureBosses => Ok(vec![(
+                "fixture_stop_1".to_string(),
+                "31-step-stop-fixture.stl".to_string(),
+                sample_step_stop_fixture_stl_bytes(),
+            )]),
+            _ => Ok(Vec::new()),
         }
     }
 
@@ -1122,6 +1265,80 @@ impl SampleId {
                 ctx.sha256_hex,
                 ctx.available_tools,
             ),
+            Self::RotaryCrankshaftFixture => {
+                let mut p = build_rotary_crankshaft_fixture_project(
+                    model_path(),
+                    ctx.sha256_hex,
+                    ctx.available_tools,
+                );
+                if ctx.empty_project {
+                    p.setups[0].operations.clear();
+                }
+                p
+            }
+            Self::RotaryBAxisFixture => {
+                let mut p = build_rotary_b_axis_fixture_project(
+                    model_path(),
+                    ctx.sha256_hex,
+                    ctx.available_tools,
+                );
+                if ctx.empty_project {
+                    p.setups[0].operations.clear();
+                }
+                p
+            }
+            Self::MultiSetupOrientedStock => {
+                let mut p = build_multi_setup_oriented_stock_project(
+                    need_doc()?,
+                    model_path(),
+                    ctx.sha256_hex,
+                    ctx.available_tools,
+                );
+                if ctx.empty_project {
+                    for s in &mut p.setups {
+                        s.operations.clear();
+                    }
+                }
+                p
+            }
+            Self::Aluminum6063DeepBore => {
+                let mut p = build_aluminum_6063_deep_bore_project(ctx.available_tools);
+                if ctx.empty_project {
+                    p.setups[0].operations.clear();
+                }
+                p
+            }
+            Self::TripleHelixOverhang => {
+                let mut p = build_triple_helix_overhang_project(
+                    model_path(),
+                    ctx.sha256_hex,
+                    ctx.available_tools,
+                );
+                if ctx.empty_project {
+                    p.setups[0].operations.clear();
+                }
+                p
+            }
+            Self::ReachMeasureBosses => {
+                let mut p = build_reach_measure_bosses_project(
+                    need_doc()?,
+                    model_path(),
+                    ctx.sha256_hex,
+                    ctx.available_tools,
+                );
+                if ctx.empty_project {
+                    p.setups[0].operations.clear();
+                }
+                p
+            }
+            Self::YupStlRescue => {
+                let mut p =
+                    build_yup_stl_rescue_project(model_path(), ctx.sha256_hex, ctx.available_tools);
+                if ctx.empty_project {
+                    p.setups[0].operations.clear();
+                }
+                p
+            }
             Self::SvgBadgeSign => {
                 let mut p =
                     build_svg_badge_sign_project(ctx.asset_path.clone(), ctx.available_tools);
@@ -1367,5 +1584,55 @@ impl SampleId {
 
         let _ = &mut proj;
         Ok(proj)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    #[test]
+    fn sample_catalog_slugs_and_aliases_are_unique_and_roundtrip() {
+        let mut seen = BTreeSet::new();
+        for spec in SAMPLE_CATALOG {
+            assert!(
+                seen.insert(spec.canonical_slug.to_ascii_lowercase()),
+                "duplicate canonical slug '{}'",
+                spec.canonical_slug
+            );
+            assert_eq!(
+                SampleCatalog::find_by_slug(spec.canonical_slug),
+                Some(spec.id),
+                "canonical slug '{}' did not resolve back to {:?}",
+                spec.canonical_slug,
+                spec.id
+            );
+            for alias in spec.aliases {
+                assert!(
+                    seen.insert(alias.to_ascii_lowercase()),
+                    "duplicate alias '{alias}'"
+                );
+                assert_eq!(
+                    SampleCatalog::find_by_slug(alias),
+                    Some(spec.id),
+                    "alias '{alias}' did not resolve back to {:?}",
+                    spec.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn reach_measure_bosses_exports_companion_fixture_asset() {
+        let assets = SampleId::ReachMeasureBosses
+            .generate_fixture_assets()
+            .unwrap();
+        assert_eq!(assets.len(), 1);
+        assert_eq!(assets[0].0, "fixture_stop_1");
+        assert_eq!(assets[0].1, "31-step-stop-fixture.stl");
+        assert!(assets[0].2.len() > 84);
     }
 }

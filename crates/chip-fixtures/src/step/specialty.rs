@@ -2,9 +2,10 @@ use monstertruck_modeling::*;
 
 use super::SampleStepError;
 use super::builder::{
-    TIMESTAMP_STANDARD, attach_plane, circle_arc, closed_polygon_wire, extrude_into_faces,
-    serialize_solid_step, solid_from_faces, subtract_cylindrical_cavity,
-    subtract_rect_pocket_cavity,
+    TIMESTAMP_STANDARD, add_proud_boss_from_wire, attach_plane, circle_arc, closed_polygon_wire,
+    extrude_into_faces, rect_wire_xy_ccw, rounded_rect_wire_xy_ccw, serialize_solid_step,
+    serialize_solids_step, solid_from_faces, subtract_cylindrical_cavity,
+    subtract_rect_pocket_cavity, subtract_wire_pocket_cavity,
 };
 
 /// Builds a watertight `80 × 50 mm` non-planar 3D test solid for Milestone 65 (`Deburr3D`):
@@ -371,4 +372,173 @@ pub fn sample_indexed_4sided_bar_step() -> std::result::Result<String, SampleSte
 /// Byte-vector convenience wrapper around [`sample_indexed_4sided_bar_step`].
 pub fn sample_indexed_4sided_bar_step_bytes() -> std::result::Result<Vec<u8>, SampleStepError> {
     sample_indexed_4sided_bar_step().map(String::into_bytes)
+}
+
+/// Builds a deterministic 2-body ISO 10303-21 STEP assembly (`BodyId(0)` + `BodyId(1)`) for
+/// Milestone 132 (`multi-setup-oriented-stock`):
+/// - **`BodyId(0)` (Target Housing Block):** `70 × 50 × 20 mm` (`X ∈ [0, 70], Y ∈ [0, 50], Z ∈ [0, 20]`)
+///   with a centered `42 × 30 × 8 mm` rectangular pocket (`X ∈ [14, 56], Y ∈ [10, 40], Z_floor = 12`).
+/// - **`BodyId(1)` (Companion Spacer):** `22 × 22 × 12 mm` (`X ∈ [86, 108], Y ∈ [14, 36], Z ∈ [0, 12]`)
+///   with a central `Ø8 mm × 8 mm` blind bore, deliberately offset along `+X` so `Setup.target_bodies`
+///   selection of `[BodyId(0)]` visibly isolates the housing block from the assembly.
+pub fn sample_multibody_oriented_part_step() -> std::result::Result<String, SampleStepError> {
+    // Body 0: 70 x 50 x 20 mm housing with 42 x 30 x 8 mm pocket on Z = 20 top face
+    let b0_base = attach_plane(vec![rect_wire_xy_ccw(0.0, 0.0, 70.0, 50.0, 0.0)])?;
+    let mut b0_faces = extrude_into_faces(&b0_base, Vector3::new(0.0, 0.0, 20.0), "body0 block")?;
+    let b0_top = b0_faces
+        .pop()
+        .ok_or_else(|| SampleStepError::Modeling("missing body0 top face".to_string()))?;
+    let b0_top_outer = b0_top
+        .boundaries()
+        .into_iter()
+        .next()
+        .ok_or_else(|| SampleStepError::Modeling("missing body0 top outer wire".to_string()))?;
+    let b0_pkt_mouth = subtract_rect_pocket_cavity(
+        &mut b0_faces,
+        (14.0, 10.0, 56.0, 40.0),
+        12.0,
+        8.0,
+        Vec::new(),
+    )?;
+    b0_faces.push(attach_plane(vec![b0_top_outer, b0_pkt_mouth])?);
+    let body0 = solid_from_faces(b0_faces, "multibody housing body0")?;
+
+    // Body 1: 22 x 22 x 12 mm companion spacer offset at X in [86, 108]
+    let b1_base = attach_plane(vec![rect_wire_xy_ccw(86.0, 14.0, 108.0, 36.0, 0.0)])?;
+    let mut b1_faces = extrude_into_faces(&b1_base, Vector3::new(0.0, 0.0, 12.0), "body1 spacer")?;
+    let b1_top = b1_faces
+        .pop()
+        .ok_or_else(|| SampleStepError::Modeling("missing body1 top face".to_string()))?;
+    let b1_top_outer = b1_top
+        .boundaries()
+        .into_iter()
+        .next()
+        .ok_or_else(|| SampleStepError::Modeling("missing body1 top outer wire".to_string()))?;
+    let b1_bore_mouth = subtract_cylindrical_cavity(&mut b1_faces, (97.0, 25.0), 4.0, 4.0, 8.0)?;
+    b1_faces.push(attach_plane(vec![b1_top_outer, b1_bore_mouth])?);
+    let body1 = solid_from_faces(b1_faces, "multibody spacer body1")?;
+
+    serialize_solids_step(
+        &[body0, body1],
+        "28-multibody-oriented-block.step",
+        TIMESTAMP_STANDARD,
+    )
+}
+
+/// Byte-vector convenience wrapper around [`sample_multibody_oriented_part_step`].
+pub fn sample_multibody_oriented_part_step_bytes() -> std::result::Result<Vec<u8>, SampleStepError>
+{
+    sample_multibody_oriented_part_step().map(String::into_bytes)
+}
+
+/// Builds a deterministic `90 × 65 × 22 mm` prismatic STEP inspection & machining block for
+/// Milestone 132 (`reach-measure-bosses`):
+/// - Outer `90 × 65 × 16 mm` deck with a `30°` angled reference chamfer corner (`(78, 0) -> (90, 6.928)`)
+///   for `Measure (M)` dihedral-angle checks.
+/// - Proud central top boss (`30 × 22 × 6 mm`, `X ∈ [28, 58], Y ∈ [22, 44], Z ∈ [16, 22]`) for
+///   `Pocket2D` `ClearOutsideSelectedToStock` boss clearing, leaving a generous front planar deck
+///   at `Z = 16` for anchoring an associative `SketchAnchor::PlanarFace` 2D sketch.
+/// - Main left pocket (`18 × 45 × 7 mm`, `X ∈ [6, 24], Y ∈ [10, 55], Z_floor = 9`) with exact
+///   `R1.5 mm` internal corner fillets (`r < R_tool` for `Ø6 mm` roughers, clean for `Ø3 mm`).
+/// - Narrow `3.5 mm` side slot (`X ∈ [64, 67.5], Y ∈ [12, 40], depth = 6 mm, Z_floor = 10`)
+///   highlighting tight-slot reachability in `Reach / Min-R`.
+/// - Deep upper-right pocket (`13 × 16 × 14 mm`, `X ∈ [72, 85], Y ∈ [42, 58], Z_floor = 2`)
+///   triggering flute/stickout reach depth analysis.
+/// - Twin cylindrical bores (`Ø8 mm` at `(75, 16)` and `Ø10 mm` at `(75, 32)`, `16.0 mm` pitch,
+///   depth `10 mm`) for `Measure (M)` bore-to-bore pitch & wall-thickness checks.
+pub fn sample_reach_measure_bosses_step() -> std::result::Result<String, SampleStepError> {
+    let chamfer_y = 12.0 * 30.0_f64.to_radians().tan(); // 6.928203230275509 mm -> exact 30 deg angle
+    let outer_base_wire = closed_polygon_wire(&[
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(78.0, 0.0, 0.0),
+        Point3::new(90.0, chamfer_y, 0.0),
+        Point3::new(90.0, 65.0, 0.0),
+        Point3::new(0.0, 65.0, 0.0),
+    ]);
+    let base_face = attach_plane(vec![outer_base_wire])?;
+    let mut shell_faces =
+        extrude_into_faces(&base_face, Vector3::new(0.0, 0.0, 16.0), "reach block base")?;
+    let deck_cap = shell_faces
+        .pop()
+        .ok_or_else(|| SampleStepError::Modeling("missing reach block deck cap".to_string()))?;
+    let deck_outer =
+        deck_cap.boundaries().into_iter().next().ok_or_else(|| {
+            SampleStepError::Modeling("missing reach block deck wire".to_string())
+        })?;
+
+    // Proud top central boss: 30 x 22 x 6 mm (Z = 16..22)
+    let boss_wire = rect_wire_xy_ccw(28.0, 22.0, 58.0, 44.0, 16.0);
+    let boss_footprint_cw = add_proud_boss_from_wire(&mut shell_faces, boss_wire, 6.0)?;
+
+    // Main left pocket with exact R1.5 mm fillets (Z_floor = 9, depth = 7)
+    let left_pkt_wire = rounded_rect_wire_xy_ccw(6.0, 10.0, 24.0, 55.0, 1.5, 9.0)?;
+    let left_pkt_mouth =
+        subtract_wire_pocket_cavity(&mut shell_faces, left_pkt_wire, 7.0, "left R1.5 pocket")?;
+
+    // Narrow 3.5 mm side slot (Z_floor = 9, depth = 7 — matches left pocket floor for single-depth Ø3 cleanup)
+    let slot_mouth = subtract_rect_pocket_cavity(
+        &mut shell_faces,
+        (64.0, 12.0, 67.5, 40.0),
+        9.0,
+        7.0,
+        Vec::new(),
+    )?;
+
+    // Deep upper-right pocket (Z_floor = 2, depth = 14)
+    let deep_pkt_mouth = subtract_rect_pocket_cavity(
+        &mut shell_faces,
+        (72.0, 42.0, 85.0, 58.0),
+        2.0,
+        14.0,
+        Vec::new(),
+    )?;
+
+    // Twin cylindrical bores: Ø8 mm at (75, 16) and Ø10 mm at (75, 32), depth 10 mm (Z_floor = 6)
+    let bore_8_mouth = subtract_cylindrical_cavity(&mut shell_faces, (75.0, 16.0), 4.0, 6.0, 10.0)?;
+    let bore_10_mouth =
+        subtract_cylindrical_cavity(&mut shell_faces, (75.0, 32.0), 5.0, 6.0, 10.0)?;
+
+    let deck_face = attach_plane(vec![
+        deck_outer,
+        boss_footprint_cw,
+        left_pkt_mouth,
+        slot_mouth,
+        deep_pkt_mouth,
+        bore_8_mouth,
+        bore_10_mouth,
+    ])?;
+    shell_faces.push(deck_face);
+
+    let solid = solid_from_faces(shell_faces, "reach_measure_bosses")?;
+    serialize_solid_step(solid, "31-reach-measure-bosses.step", TIMESTAMP_STANDARD)
+}
+
+/// Byte-vector convenience wrapper around [`sample_reach_measure_bosses_step`].
+pub fn sample_reach_measure_bosses_step_bytes() -> std::result::Result<Vec<u8>, SampleStepError> {
+    sample_reach_measure_bosses_step().map(String::into_bytes)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phase35_step_fixtures_serialize_deterministically() {
+        let mb_a = sample_multibody_oriented_part_step().unwrap();
+        let mb_b = sample_multibody_oriented_part_step().unwrap();
+        assert_eq!(mb_a, mb_b);
+        assert!(mb_a.contains("ISO-10303-21;"));
+        assert!(
+            mb_a.matches("CLOSED_SHELL(").count() >= 2,
+            "expected >= 2 CLOSED_SHELL bodies in multibody STEP"
+        );
+
+        let rm_a = sample_reach_measure_bosses_step().unwrap();
+        let rm_b = sample_reach_measure_bosses_step().unwrap();
+        assert_eq!(rm_a, rm_b);
+        assert!(rm_a.contains("ISO-10303-21;"));
+        assert!(rm_a.contains("CLOSED_SHELL("));
+        assert!(rm_a.contains("B_SPLINE_CURVE_WITH_KNOTS("));
+    }
 }

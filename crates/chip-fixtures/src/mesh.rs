@@ -996,10 +996,187 @@ pub fn sample_two_sided_vise_part_stl_bytes() -> Vec<u8> {
     encode_binary_stl("ChipCutter Two-Sided Vise Bracket (64x50x16mm)", &d_tris)
 }
 
+/// Generates a deterministic, 100% watertight, outward-oriented, zero-internal-cap 2-manifold
+/// eccentric multi-throw crankshaft binary STL (`X ∈ [-26, +26]`, `52 × 36 × 36 mm` envelope):
+/// - Main journals (`R = 8 mm`), eccentric crank webs (`R = 16 mm`, offset `Z = ±2 mm`,
+///   max radius `18 mm`), and two `180°`-opposed eccentric crankpins (`R = 5 mm` at `Z = ±9 mm`,
+///   leaving centerline voids `r_min = 0 mm` across the throw pockets).
+pub fn sample_eccentric_crankshaft_stl_bytes() -> Vec<u8> {
+    let profile: &[(f64, f64, f64, f64)] = &[
+        (-26.0, 0.0, 0.0, 8.0),  // Main left journal start
+        (-18.0, 0.0, 0.0, 8.0),  // Main left journal end
+        (-18.0, 0.0, 2.0, 16.0), // Left crank web start (max R = 18 mm)
+        (-12.0, 0.0, 2.0, 16.0), // Left crank web end
+        (-12.0, 0.0, 9.0, 5.0),  // Eccentric crankpin #1 start (+Z = 9, R = 5)
+        (-2.0, 0.0, 9.0, 5.0),   // Eccentric crankpin #1 end
+        (-2.0, 0.0, 0.0, 16.0),  // Center crank web start (R = 16 mm)
+        (2.0, 0.0, 0.0, 16.0),   // Center crank web end
+        (2.0, 0.0, -9.0, 5.0),   // Eccentric crankpin #2 start (-Z = -9, R = 5)
+        (12.0, 0.0, -9.0, 5.0),  // Eccentric crankpin #2 end
+        (12.0, 0.0, -2.0, 16.0), // Right crank web start (max R = 18 mm)
+        (18.0, 0.0, -2.0, 16.0), // Right crank web end
+        (18.0, 0.0, 0.0, 8.0),   // Main right journal start
+        (26.0, 0.0, 0.0, 8.0),   // Main right journal end
+    ];
+
+    let n_seg = 48usize;
+    let rings: Vec<Vec<DVec3>> = profile
+        .iter()
+        .map(|&(x, cy, cz, r)| {
+            (0..n_seg)
+                .map(|i| {
+                    let ang = 2.0 * PI * (i as f64) / (n_seg as f64);
+                    DVec3::new(x, cy + r * ang.cos(), cz + r * ang.sin())
+                })
+                .collect()
+        })
+        .collect();
+
+    let mut tris = Vec::with_capacity((rings.len() - 1) * n_seg * 2 + n_seg * 2);
+    for s in 0..(rings.len() - 1) {
+        let ra = &rings[s];
+        let rb = &rings[s + 1];
+        for i in 0..n_seg {
+            let j = (i + 1) % n_seg;
+            tris.push([ra[i], ra[j], rb[j]]);
+            tris.push([ra[i], rb[j], rb[i]]);
+        }
+    }
+    let first = profile[0];
+    let c0 = DVec3::new(first.0, first.1, first.2);
+    let last = profile[profile.len() - 1];
+    let c1 = DVec3::new(last.0, last.1, last.2);
+    let r_first = &rings[0];
+    let r_last = &rings[rings.len() - 1];
+    for i in 0..n_seg {
+        let j = (i + 1) % n_seg;
+        tris.push([c0, r_first[j], r_first[i]]);
+        tris.push([c1, r_last[i], r_last[j]]);
+    }
+
+    encode_binary_stl("ChipCutter Eccentric Multi-Throw Crankshaft (mm)", &tris)
+}
+
+/// Generates a compact, watertight, outward-oriented `L`-shaped machined corner stop block
+/// (`32 × 28 × 14 mm`, 24 triangles, zero T-junctions) for `ModelRole::Fixture` /
+/// `FixtureKind::ImportedModel` workholding showcases.
+pub fn sample_step_stop_fixture_stl_bytes() -> Vec<u8> {
+    let mut tris: Vec<[DVec3; 3]> = Vec::with_capacity(28);
+    let mut push_quad = |a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3]| {
+        let va = DVec3::new(a[0], a[1], a[2]);
+        let vb = DVec3::new(b[0], b[1], b[2]);
+        let vc = DVec3::new(c[0], c[1], c[2]);
+        let vd = DVec3::new(d[0], d[1], d[2]);
+        tris.push([va, vb, vc]);
+        tris.push([va, vc, vd]);
+    };
+
+    // L-shape in XY: [0..32] x [0..10] union [0..10] x [10..28], height Z in [0..14]
+    let (x0, xm, x1) = (0.0, 10.0, 32.0);
+    let (y0, ym, y1) = (0.0, 10.0, 28.0);
+    let (z0, z1) = (0.0, 14.0);
+
+    // Top face (Z = 14, normal +Z): 3 conforming quads sharing exact vertices at (xm, ym)
+    push_quad([x0, y0, z1], [xm, y0, z1], [xm, ym, z1], [x0, ym, z1]);
+    push_quad([xm, y0, z1], [x1, y0, z1], [x1, ym, z1], [xm, ym, z1]);
+    push_quad([x0, ym, z1], [xm, ym, z1], [xm, y1, z1], [x0, y1, z1]);
+
+    // Bottom face (Z = 0, normal -Z): exact mirror of top quads
+    push_quad([x0, y0, z0], [x0, ym, z0], [xm, ym, z0], [xm, y0, z0]);
+    push_quad([xm, y0, z0], [xm, ym, z0], [x1, ym, z0], [x1, y0, z0]);
+    push_quad([x0, ym, z0], [x0, y1, z0], [xm, y1, z0], [xm, ym, z0]);
+
+    // Perimeter walls (split at xm / ym to keep zero T-junctions)
+    // -Y wall (normal -Y)
+    push_quad([x0, y0, z0], [xm, y0, z0], [xm, y0, z1], [x0, y0, z1]);
+    push_quad([xm, y0, z0], [x1, y0, z0], [x1, y0, z1], [xm, y0, z1]);
+    // +X short leg end (normal +X)
+    push_quad([x1, y0, z0], [x1, ym, z0], [x1, ym, z1], [x1, y0, z1]);
+    // Inner +Y shelf wall (normal +Y)
+    push_quad([x1, ym, z0], [xm, ym, z0], [xm, ym, z1], [x1, ym, z1]);
+    // Inner +X leg wall (normal +X)
+    push_quad([xm, ym, z0], [xm, y1, z0], [xm, y1, z1], [xm, ym, z1]);
+    // +Y end wall (normal +Y)
+    push_quad([xm, y1, z0], [x0, y1, z0], [x0, y1, z1], [xm, y1, z1]);
+    // -X wall (normal -X)
+    push_quad([x0, y1, z0], [x0, ym, z0], [x0, ym, z1], [x0, y1, z1]);
+    push_quad([x0, ym, z0], [x0, y0, z0], [x0, y0, z1], [x0, ym, z1]);
+
+    encode_binary_stl("ChipCutter L-Corner Workholding Stop Block (mm)", &tris)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    fn assert_binary_stl_watertight_and_outward(label: &str, bytes: &[u8]) {
+        assert!(bytes.len() >= 84, "{label}: STL shorter than header");
+        let tri_count = u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize;
+        assert!(tri_count >= 12, "{label}: expected >= 12 triangles");
+        assert_eq!(
+            bytes.len(),
+            84 + tri_count * 50,
+            "{label}: unexpected binary STL byte length"
+        );
+        let mut edge_counts: std::collections::BTreeMap<([i32; 3], [i32; 3]), i32> =
+            std::collections::BTreeMap::new();
+        let quant = |v: [f32; 3]| -> [i32; 3] {
+            [
+                (v[0] * 1000.0).round() as i32,
+                (v[1] * 1000.0).round() as i32,
+                (v[2] * 1000.0).round() as i32,
+            ]
+        };
+        let mut signed_vol6 = 0.0_f64;
+        for t in 0..tri_count {
+            let base = 84 + t * 50 + 12;
+            let read_v = |off: usize| -> [f32; 3] {
+                [
+                    f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap()),
+                    f32::from_le_bytes(bytes[off + 4..off + 8].try_into().unwrap()),
+                    f32::from_le_bytes(bytes[off + 8..off + 12].try_into().unwrap()),
+                ]
+            };
+            let v0 = read_v(base);
+            let v1 = read_v(base + 12);
+            let v2 = read_v(base + 24);
+            let p0 = DVec3::new(f64::from(v0[0]), f64::from(v0[1]), f64::from(v0[2]));
+            let p1 = DVec3::new(f64::from(v1[0]), f64::from(v1[1]), f64::from(v1[2]));
+            let p2 = DVec3::new(f64::from(v2[0]), f64::from(v2[1]), f64::from(v2[2]));
+            signed_vol6 += p0.dot(p1.cross(p2));
+            let q = [quant(v0), quant(v1), quant(v2)];
+            for (a, b) in [(q[0], q[1]), (q[1], q[2]), (q[2], q[0])] {
+                if a < b {
+                    *edge_counts.entry((a, b)).or_default() += 1;
+                } else {
+                    *edge_counts.entry((b, a)).or_default() -= 1;
+                }
+            }
+        }
+        assert!(
+            signed_vol6 > 0.0,
+            "{label}: expected positive outward-oriented volume, got {signed_vol6}"
+        );
+        let non_manifold: Vec<_> = edge_counts.into_iter().filter(|&(_, c)| c != 0).collect();
+        assert!(
+            non_manifold.is_empty(),
+            "{label}: found {} non-manifold/open edges",
+            non_manifold.len()
+        );
+    }
+
+    #[test]
+    fn phase35_stl_fixtures_are_watertight_and_outward() {
+        assert_binary_stl_watertight_and_outward(
+            "sample_eccentric_crankshaft_stl_bytes",
+            &sample_eccentric_crankshaft_stl_bytes(),
+        );
+        assert_binary_stl_watertight_and_outward(
+            "sample_step_stop_fixture_stl_bytes",
+            &sample_step_stop_fixture_stl_bytes(),
+        );
+    }
 
     #[test]
     fn sample_3mf_generators_pin_cross_platform_zip_metadata() {

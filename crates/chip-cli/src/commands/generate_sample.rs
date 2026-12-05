@@ -157,6 +157,25 @@ pub fn run_generate_sample_step(
             proj.apply_machine_defaults(m, false);
         }
         ensure_parent_dir(&proj_path)?;
+        // Write any companion workholding fixture assets (`ModelRole::Fixture`) alongside the
+        // project file so CLI validation, simulation, and build resolve `FixtureKind::ImportedModel`.
+        let fixture_assets = project_sample_id.generate_fixture_assets()?;
+        if !fixture_assets.is_empty() {
+            let proj_dir = proj_path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| std::path::Path::new("."));
+            for (_model_id, fname, bytes) in fixture_assets {
+                let fix_path = proj_dir.join(&fname);
+                ensure_parent_dir(&fix_path)?;
+                std::fs::write(&fix_path, &bytes)?;
+                crate::cli_println!(
+                    "Wrote companion fixture asset ({} bytes) to {}",
+                    bytes.len(),
+                    fix_path.display()
+                );
+            }
+        }
         proj.save_to_path(&proj_path)?;
         crate::cli_println!(
             "Wrote seeded CAM project ({} operations) to {}",

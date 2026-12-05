@@ -548,6 +548,7 @@ impl SimulationPanelState {
             cad_revision,
             cache,
             project_dir,
+            preloaded_fixture_models,
             egui_ctx,
             logs,
         } = args;
@@ -619,8 +620,18 @@ impl SimulationPanelState {
             .fixtures
             .iter()
             .any(|f| f.enabled && matches!(f.kind, FixtureKind::ImportedModel { .. }));
-        let fixture_docs: BTreeMap<String, CadDocument> = if needs_imported_fixtures {
-            project.load_fixture_cad_documents(project_dir)
+        let fixture_docs: BTreeMap<String, Arc<CadDocument>> = if needs_imported_fixtures {
+            let mut map: BTreeMap<String, Arc<CadDocument>> = project
+                .load_fixture_cad_documents(project_dir)
+                .into_iter()
+                .map(|(k, v)| (k, Arc::new(v)))
+                .collect();
+            if let Some(preloaded) = preloaded_fixture_models {
+                for (id, doc) in preloaded {
+                    map.entry(id.clone()).or_insert_with(|| Arc::clone(doc));
+                }
+            }
+            map
         } else {
             BTreeMap::new()
         };
@@ -693,7 +704,7 @@ impl SimulationPanelState {
 
             let resolved_fixtures = if setup_for_fixtures.fixtures.iter().any(|f| f.enabled) {
                 match resolve_setup_fixtures(&setup_for_fixtures, &resolved, display_units, |id| {
-                    fixture_docs.get(id)
+                    fixture_docs.get(id).map(Arc::as_ref)
                 }) {
                     Ok(f) => f,
                     Err(e) => {
@@ -756,6 +767,7 @@ impl SimulationPanelState {
             cad_revision,
             cache,
             project_dir,
+            preloaded_fixture_models: _,
             egui_ctx,
             logs,
         } = args;

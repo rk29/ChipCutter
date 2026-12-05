@@ -1418,6 +1418,7 @@ impl PaneBehavior<'_> {
                     cad_revision: cad_rev,
                     cache: &self.app.toolpath_cache,
                     project_dir: proj_dir,
+                    preloaded_fixture_models: Some(&self.app.assets.fixture_models),
                     logs: &mut self.app.logs,
                 },
             );

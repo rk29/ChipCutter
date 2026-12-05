@@ -961,6 +961,27 @@ impl ChipCutterApp {
             SampleProjectId::FixturePlateDowelFlip => {
                 self.spawn_fixture_plate_dowel_flip_load(ctx.clone());
             }
+            SampleProjectId::RotaryCrankshaftFixture => {
+                self.spawn_rotary_crankshaft_fixture_load(ctx.clone());
+            }
+            SampleProjectId::RotaryBAxisFixture => {
+                self.spawn_rotary_b_axis_fixture_load(ctx.clone());
+            }
+            SampleProjectId::MultiSetupOrientedStock => {
+                self.spawn_multi_setup_oriented_stock_load(ctx.clone());
+            }
+            SampleProjectId::Aluminum6063DeepBore => {
+                self.load_aluminum_6063_deep_bore_demo(ctx);
+            }
+            SampleProjectId::TripleHelixOverhang => {
+                self.spawn_triple_helix_overhang_load(ctx.clone());
+            }
+            SampleProjectId::ReachMeasureBosses => {
+                self.spawn_reach_measure_bosses_load(ctx.clone());
+            }
+            SampleProjectId::YupStlRescue => {
+                self.spawn_yup_stl_rescue_load(ctx.clone());
+            }
         }
     }
 
@@ -1373,6 +1394,7 @@ impl ChipCutterApp {
             cad_revision: cad_rev,
             cache: &self.toolpath_cache,
             project_dir: proj_dir,
+            preloaded_fixture_models: Some(&self.assets.fixture_models),
             egui_ctx: egui_ctx.clone(),
             logs: &mut self.logs,
         });

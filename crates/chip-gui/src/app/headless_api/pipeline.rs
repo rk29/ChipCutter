@@ -254,6 +254,7 @@ impl ChipCutterApp {
             cad_revision: cad_rev,
             cache: &self.toolpath_cache,
             project_dir: proj_dir.as_deref(),
+            preloaded_fixture_models: Some(&self.assets.fixture_models),
             egui_ctx: ctx.clone(),
             logs: &mut self.logs,
         });
@@ -453,6 +454,7 @@ impl ChipCutterApp {
             cad_revision: cad_rev,
             cache: &self.toolpath_cache,
             project_dir: proj_dir.as_deref(),
+            preloaded_fixture_models: Some(&self.assets.fixture_models),
             egui_ctx: ctx.clone(),
             logs: &mut self.logs,
         });

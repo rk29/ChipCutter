@@ -214,6 +214,34 @@ impl ChipCutterApp {
         self.spawn_catalog_sample_load(SampleId::FixturePlateDowelFlip, true, egui_ctx);
     }
 
+    pub(crate) fn spawn_rotary_crankshaft_fixture_load(&mut self, egui_ctx: egui::Context) {
+        self.spawn_catalog_sample_load(SampleId::RotaryCrankshaftFixture, true, egui_ctx);
+    }
+
+    pub(crate) fn spawn_rotary_b_axis_fixture_load(&mut self, egui_ctx: egui::Context) {
+        self.spawn_catalog_sample_load(SampleId::RotaryBAxisFixture, true, egui_ctx);
+    }
+
+    pub(crate) fn spawn_multi_setup_oriented_stock_load(&mut self, egui_ctx: egui::Context) {
+        self.spawn_catalog_sample_load(SampleId::MultiSetupOrientedStock, true, egui_ctx);
+    }
+
+    pub fn load_aluminum_6063_deep_bore_demo(&mut self, egui_ctx: &egui::Context) {
+        self.load_catalog_pure2d_demo(SampleId::Aluminum6063DeepBore, egui_ctx);
+    }
+
+    pub(crate) fn spawn_triple_helix_overhang_load(&mut self, egui_ctx: egui::Context) {
+        self.spawn_catalog_sample_load(SampleId::TripleHelixOverhang, true, egui_ctx);
+    }
+
+    pub(crate) fn spawn_reach_measure_bosses_load(&mut self, egui_ctx: egui::Context) {
+        self.spawn_catalog_sample_load(SampleId::ReachMeasureBosses, true, egui_ctx);
+    }
+
+    pub(crate) fn spawn_yup_stl_rescue_load(&mut self, egui_ctx: egui::Context) {
+        self.spawn_catalog_sample_load(SampleId::YupStlRescue, true, egui_ctx);
+    }
+
     pub fn load_svg_badge_sign_demo(&mut self, egui_ctx: &egui::Context) {
         self.load_catalog_pure2d_demo(SampleId::SvgBadgeSign, egui_ctx);
     }

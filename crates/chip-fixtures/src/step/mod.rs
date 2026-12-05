@@ -22,7 +22,9 @@ pub use prismatic::{
 };
 pub use specialty::{
     sample_curved_deburr_overhang_step_bytes, sample_dovetail_rail_keyway_step_bytes,
-    sample_indexed_4sided_bar_step_bytes, sample_overhang_flange_step,
+    sample_indexed_4sided_bar_step_bytes, sample_multibody_oriented_part_step,
+    sample_multibody_oriented_part_step_bytes, sample_overhang_flange_step,
+    sample_reach_measure_bosses_step, sample_reach_measure_bosses_step_bytes,
     sample_sloped_boss_stepped_pocket_step, sample_undercut_deburr_block_step,
     sample_undercut_deburr_block_step_bytes,
 };

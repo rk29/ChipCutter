@@ -8,8 +8,8 @@ use crate::{
     prefs::UserPreferences,
     theme::ThemeTokens,
     widgets::{
-        BadgeTone, IconKind, ModalShell, badge_pill, icon_button, inline_icon, modal_footer,
-        primary_button, primary_icon_button, search_input, static_card,
+        BadgeTone, IconKind, ModalShell, badge_pill, icon_button, inline_icon, modal_body_height,
+        modal_footer, primary_button, primary_icon_button, search_input, static_card,
     },
 };
 
@@ -43,6 +43,13 @@ pub enum SampleProjectId {
     KeepOutClamps,
     IndexedModelBounds,
     FixturePlateDowelFlip,
+    RotaryCrankshaftFixture,
+    RotaryBAxisFixture,
+    MultiSetupOrientedStock,
+    Aluminum6063DeepBore,
+    TripleHelixOverhang,
+    ReachMeasureBosses,
+    YupStlRescue,
 }
 
 impl SampleProjectId {
@@ -76,6 +83,13 @@ impl SampleProjectId {
             Self::KeepOutClamps => "keepout-clamps",
             Self::IndexedModelBounds => "indexed-model-bounds",
             Self::FixturePlateDowelFlip => "fixture-plate-dowel-flip",
+            Self::RotaryCrankshaftFixture => "rotary-crankshaft-fixture",
+            Self::RotaryBAxisFixture => "rotary-b-axis-fixture",
+            Self::MultiSetupOrientedStock => "multi-setup-oriented-stock",
+            Self::Aluminum6063DeepBore => "aluminum-6063-deep-bore",
+            Self::TripleHelixOverhang => "triple-helix-overhang",
+            Self::ReachMeasureBosses => "reach-measure-bosses",
+            Self::YupStlRescue => "yup-stl-rescue",
         }
     }
 
@@ -117,8 +131,27 @@ impl SampleProjectId {
             "fixture-plate-dowel-flip" | "fixture-plate" | "plate-flip" => {
                 Ok(Self::FixturePlateDowelFlip)
             }
+            "rotary-crankshaft-fixture" | "crankshaft-rotary" | "crankshaft" => {
+                Ok(Self::RotaryCrankshaftFixture)
+            }
+            "rotary-b-axis-fixture" | "rotary-b-axis" | "b-axis-rotary" => {
+                Ok(Self::RotaryBAxisFixture)
+            }
+            "multi-setup-oriented-stock" | "oriented-stock" | "multibody-stock" => {
+                Ok(Self::MultiSetupOrientedStock)
+            }
+            "aluminum-6063-deep-bore" | "6063-deep-bore" | "6063-bore" => {
+                Ok(Self::Aluminum6063DeepBore)
+            }
+            "triple-helix-overhang" | "triple-helix" | "helix-overhang" => {
+                Ok(Self::TripleHelixOverhang)
+            }
+            "reach-measure-bosses" | "reach-bosses" | "measure-bosses" => {
+                Ok(Self::ReachMeasureBosses)
+            }
+            "yup-stl-rescue" | "yup-stl" | "orient-stl-rescue" => Ok(Self::YupStlRescue),
             other => Err(format!(
-                "invalid --sample '{other}'; expected one of: cam-torture, adaptive-rest, pure-2d, nameplate, vcarve, multi-feature, tilted-bracket, revision-v1, revision-v2, sample-plate, mesh-dome, mesh-wave, rotary-shaft, rotary-wrap, rotary-4axis, thread-mill, two-sided-vise, undercut-deburr, feed-opt-pocket, flip-jig-softjaws, curved-deburr-3d, dovetail-rail-keyway, svg-badge, mesh-3mf-bracket, keepout-clamps, indexed-model-bounds, fixture-plate-dowel-flip"
+                "invalid --sample '{other}'; expected one of: cam-torture, adaptive-rest, pure-2d, nameplate, vcarve, multi-feature, tilted-bracket, revision-v1, revision-v2, sample-plate, mesh-dome, mesh-wave, rotary-shaft, rotary-wrap, rotary-4axis, thread-mill, two-sided-vise, undercut-deburr, feed-opt-pocket, flip-jig-softjaws, curved-deburr-3d, dovetail-rail-keyway, svg-badge, mesh-3mf-bracket, keepout-clamps, indexed-model-bounds, fixture-plate-dowel-flip, rotary-crankshaft-fixture, rotary-b-axis-fixture, multi-setup-oriented-stock, aluminum-6063-deep-bore, triple-helix-overhang, reach-measure-bosses, yup-stl-rescue"
             )),
         }
     }
@@ -373,6 +406,62 @@ pub const SAMPLE_CATALOG: &[SampleCardSpec] = &[
         title: "Modular Fixture Plate & Dowel-Pin Flip (SMW 20mm)",
         badge: "3 Setups · Probed WCS",
         summary: "Rough-stock 3-setup dowel flip workflow: Vise Dowel-Prep at exact N×20mm pitch -> SMW 20mm Modular Plate Op 1 (probed Pin 1 WCS @ Plate Top, localized facing, perimeter tabs) -> 180° Flipped Plate Op 2 carryover.",
+    },
+    SampleCardSpec {
+        id: SampleProjectId::RotaryCrankshaftFixture,
+        category: SampleCategory::Mesh3D,
+        icon: IconKind::OrthoCube,
+        title: "Eccentric Crankshaft & 4th-Axis Rotary Fixture (Carvera Air)",
+        badge: "4-Jaw Rotary · Box Stock",
+        summary: "Off-axis eccentric crankshaft in 80x40x40mm Epoxy Tooling Board box stock with -X holding stub, Carvera Air 4-jaw rotary chuck + tailstock, Auto (Derived) presets, and Tri-Dexel stub metrology.",
+    },
+    SampleCardSpec {
+        id: SampleProjectId::RotaryBAxisFixture,
+        category: SampleCategory::Mesh3D,
+        icon: IconKind::OrthoCube,
+        title: "4th-Axis B-Axis Rotary Fixture (Makera Z1, Y-Axis)",
+        badge: "B-Axis (Y) · Wax · 3 Ops",
+        summary: "Dedicated Y-axis (B-axis) rotary showcase on Makera Z1 in Machinable Wax using Setup.model_transform (+90° Z), Makera Z1 4-jaw rotary fixture + tailstock, and B-word G-code emission.",
+    },
+    SampleCardSpec {
+        id: SampleProjectId::MultiSetupOrientedStock,
+        category: SampleCategory::Step3D,
+        icon: IconKind::StepModel,
+        title: "Multi-Setup Oriented Stock & Body Isolation (Milo v1.5)",
+        badge: "2 Setups · Tilted OBB",
+        summary: "Two-body STEP assembly isolating Body 0 on Milo v1.5 with independent Op 1 / Op 2 Setup.model_transform, 4°-tilted Setup.stock_transform (auto Tri-Dexel + OBB WCS), and G54 -> G55 carryover.",
+    },
+    SampleCardSpec {
+        id: SampleProjectId::Aluminum6063DeepBore,
+        category: SampleCategory::Pure2dSketch,
+        icon: IconKind::DrillBore,
+        title: "Aluminum 6063-T5 Deep Helical Bore & Bar Trim (Carvera Air)",
+        badge: "Pure-2D · 0 Critical Alerts",
+        summary: "Pure-2D 20x20x125mm 6063-T5 extrusion bar trim + deep Ø5x20mm helical through-bore with preferred 1FL O-flute, exact + Auto (Derived) presets, inner-arc feed comp, and chip-clear retract.",
+    },
+    SampleCardSpec {
+        id: SampleProjectId::TripleHelixOverhang,
+        category: SampleCategory::Mesh3D,
+        icon: IconKind::OrthoCube,
+        title: "Triple-Helix Overhang Loft (Indexed 3+1 & Overhang Guard)",
+        badge: "Overhang Guard · Tri-Dexel",
+        summary: "Ø36x56mm 3-blade twisted overhanging loft + axial shroud undercut machined with avoid_model_overhangs, holder/shank clearance, and cross-angle Indexed 3+1 (0°/120°/240°) Tri-Dexel carryover.",
+    },
+    SampleCardSpec {
+        id: SampleProjectId::ReachMeasureBosses,
+        category: SampleCategory::Step3D,
+        icon: IconKind::Pocket2D,
+        title: "Reach / Measure Block, Boss Clearing & Imported Stop Fixture",
+        badge: "Reach · PlanarFace · STL Stop",
+        summary: "Acetal STEP inspection block on Makera Z1 with R1.5 tight corners, 3.5mm narrow slot, deep pocket, ClearOutsideSelectedToStock boss clearing, PlanarFace associative sketch, and imported STL stop block.",
+    },
+    SampleCardSpec {
+        id: SampleProjectId::YupStlRescue,
+        category: SampleCategory::Mesh3D,
+        icon: IconKind::StepModel,
+        title: "Y-Up STL Orientation & 1.5x Scale Rescue",
+        badge: "Phase 34 Split · 3D STL",
+        summary: "Promotes the Y-Up STL bracket into a 1-click showcase separating project-level uniform 1.5x scale (ModelEntry.transform) from per-setup rigid Y-Up -> Z-Up placement (Setup.model_transform).",
     },
 ];
 
@@ -653,15 +742,16 @@ pub fn show_sample_gallery_modal(
     let match_count = std::cell::Cell::new(0usize);
 
     let _ = ModalShell::new("chipcutter_sample_gallery_modal", "Sample Projects Gallery")
-        .default_size([720.0, 560.0])
-        .min_size([660.0, 400.0])
+        .default_size([760.0, 580.0])
+        .min_size([680.0, 480.0])
         .resizable(true)
         .show(
             ctx,
             &mut keep_open,
             |ui| {
                 let tok = ThemeTokens::from_ui(ui);
-                ui.set_min_width(660.0);
+                let body_w = ui.available_width().max(640.0);
+                ui.set_min_width(body_w);
 
                 ui.horizontal_wrapped(|ui| {
                     for cat in SampleCategory::ALL {
@@ -672,7 +762,7 @@ pub fn show_sample_gallery_modal(
                             ));
                     }
                     ui.separator();
-                    search_input(ui, &mut state.search_query, "Filter samples…", 170.0);
+                    search_input(ui, &mut state.search_query, "Filter samples...", 170.0);
                 });
                 ui.separator();
 
@@ -689,11 +779,37 @@ pub fn show_sample_gallery_modal(
                     .collect();
                 match_count.set(filtered.len());
 
-                let scroll_h = (ui.available_height() - 38.0).clamp(240.0, 430.0);
+                let scroll_h = modal_body_height(ui, 300.0);
                 egui::ScrollArea::vertical()
                     .id_salt("sample_gallery_scroll")
+                    .auto_shrink([false, false])
+                    .min_scrolled_height(scroll_h)
                     .max_height(scroll_h)
                     .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        if filtered.is_empty() {
+                            ui.add_space(48.0);
+                            ui.vertical_centered(|ui| {
+                                ui.label(
+                                    egui::RichText::new(
+                                        "No sample projects match the current filter.",
+                                    )
+                                    .color(tok.text_muted),
+                                );
+                                ui.add_space(8.0);
+                                if ui
+                                    .button("Clear Filter")
+                                    .on_hover_text(
+                                        "Reset category selection and search query to show all samples",
+                                    )
+                                    .clicked()
+                                {
+                                    state.category = SampleCategory::All;
+                                    state.search_query.clear();
+                                }
+                            });
+                            return;
+                        }
                         for pair in filtered.chunks(2) {
                             ui.columns(2, |cols| {
                                 for (col_idx, spec) in pair.iter().enumerate() {
@@ -917,7 +1033,109 @@ mod tests {
             SampleProjectId::from_cli_slug("fixture-plate-dowel-flip"),
             Ok(SampleProjectId::FixturePlateDowelFlip)
         );
-        assert_eq!(SAMPLE_CATALOG.len(), 26);
+        assert_eq!(
+            SampleProjectId::from_cli_slug("rotary-crankshaft-fixture"),
+            Ok(SampleProjectId::RotaryCrankshaftFixture)
+        );
+        assert_eq!(
+            SampleProjectId::from_cli_slug("rotary-b-axis-fixture"),
+            Ok(SampleProjectId::RotaryBAxisFixture)
+        );
+        assert_eq!(
+            SampleProjectId::from_cli_slug("multi-setup-oriented-stock"),
+            Ok(SampleProjectId::MultiSetupOrientedStock)
+        );
+        assert_eq!(
+            SampleProjectId::from_cli_slug("aluminum-6063-deep-bore"),
+            Ok(SampleProjectId::Aluminum6063DeepBore)
+        );
+        assert_eq!(
+            SampleProjectId::from_cli_slug("triple-helix-overhang"),
+            Ok(SampleProjectId::TripleHelixOverhang)
+        );
+        assert_eq!(
+            SampleProjectId::from_cli_slug("reach-measure-bosses"),
+            Ok(SampleProjectId::ReachMeasureBosses)
+        );
+        assert_eq!(
+            SampleProjectId::from_cli_slug("yup-stl-rescue"),
+            Ok(SampleProjectId::YupStlRescue)
+        );
+        assert_eq!(SAMPLE_CATALOG.len(), 33);
         assert!(SampleProjectId::from_cli_slug("nonexistent").is_err());
+    }
+
+    #[test]
+    fn sample_gallery_modal_size_is_stable_across_category_and_search_filters() {
+        use crate::theme::{AppTheme, apply_theme};
+
+        let steps: &[(SampleCategory, &str)] = &[
+            (SampleCategory::All, ""),
+            (SampleCategory::All, ""),
+            (SampleCategory::All, ""),
+            (SampleCategory::Step3D, ""),
+            (SampleCategory::Mesh3D, ""),
+            (SampleCategory::Pure2dSketch, ""),
+            (SampleCategory::VCarveTypography, ""),
+            (SampleCategory::All, "rotary"),
+            (SampleCategory::All, "crankshaft"),
+            (SampleCategory::All, "zzzz_no_match"),
+            (SampleCategory::All, "zzzz_no_match"),
+            (SampleCategory::All, ""),
+            (SampleCategory::All, ""),
+        ];
+
+        for theme in [AppTheme::Dark, AppTheme::Light] {
+            let ctx = egui::Context::default();
+            apply_theme(&ctx, theme);
+            let mut state = SampleGalleryModalState {
+                open: true,
+                category: SampleCategory::All,
+                search_query: String::new(),
+            };
+            let win_id = egui::Id::unique("chipcutter_sample_gallery_modal");
+            let mut rects = Vec::with_capacity(steps.len());
+
+            for (frame, &(cat, query)) in steps.iter().enumerate() {
+                state.category = cat;
+                state.search_query = query.to_string();
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::Vec2::new(1280.0, 900.0),
+                        )),
+                        time: Some(frame as f64 * 0.016),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let _ = show_sample_gallery_modal(ui.ctx(), &mut state);
+                    },
+                );
+                out.textures_delta.clear();
+                let rect = ctx
+                    .memory(|m| m.area_rect(win_id))
+                    .unwrap_or_else(|| panic!("gallery modal rect missing on frame {}", frame + 1));
+                rects.push(rect);
+            }
+
+            // After initial 2-frame settlement, outer modal width & height must vary by <= 1.0 px
+            // across all category pills, partial queries, 1-match, 0-match empty state, and reset!
+            let base = rects[2];
+            for (idx, r) in rects.iter().enumerate().skip(3) {
+                let dw = (r.width() - base.width()).abs();
+                let dh = (r.height() - base.height()).abs();
+                assert!(
+                    dw <= 1.0 && dh <= 1.0,
+                    "theme={theme:?} step={} ({:?}): modal drifted by dw={dw:.2}, dh={dh:.2} ({:.1}x{:.1} vs settled {:.1}x{:.1})",
+                    idx,
+                    steps[idx],
+                    r.width(),
+                    r.height(),
+                    base.width(),
+                    base.height()
+                );
+            }
+        }
     }
 }

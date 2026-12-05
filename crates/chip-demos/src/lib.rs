@@ -4,6 +4,7 @@ pub(crate) mod catalog;
 mod feature_samples;
 mod fixture_plate_flip;
 mod milling_2d;
+mod phase35_samples;
 mod rotary_4axis;
 mod surface_3d;
 mod tutorials_2d;
@@ -17,6 +18,7 @@ pub use catalog::{
 pub use feature_samples::*;
 pub use fixture_plate_flip::*;
 pub use milling_2d::*;
+pub use phase35_samples::*;
 pub use rotary_4axis::*;
 pub use surface_3d::*;
 pub use tutorials_2d::*;

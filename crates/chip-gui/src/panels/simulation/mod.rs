@@ -219,6 +219,7 @@ pub struct SimTriggerArgs<'a> {
     pub cad_revision: u64,
     pub cache: &'a ToolpathCache,
     pub project_dir: Option<&'a std::path::Path>,
+    pub preloaded_fixture_models: Option<&'a std::collections::HashMap<String, Arc<CadDocument>>>,
     pub egui_ctx: egui::Context,
     pub logs: &'a mut Vec<String>,
 }
@@ -242,6 +243,7 @@ pub struct SimPanelCtx<'a> {
     pub cad_revision: u64,
     pub cache: &'a ToolpathCache,
     pub project_dir: Option<&'a std::path::Path>,
+    pub preloaded_fixture_models: Option<&'a std::collections::HashMap<String, Arc<CadDocument>>>,
     pub logs: &'a mut Vec<String>,
 }
 

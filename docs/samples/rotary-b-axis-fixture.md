@@ -1,0 +1,44 @@
+[<- Back to Sample Projects Gallery](README.md)
+
+# 4th-Axis `B`-Axis Rotary Fixture (`Makera Z1`, `Y`-Axis)
+
+**Category:** 4th-Axis Rotary (`B`-Axis) · **Machine:** Makera Z1 (`carvera-z1`) · **Material:** Machinable Wax (`machinable-wax`) · **Setups:** 1 (`G54`) · **Operations:** 3
+
+```bash
+chip-gui --sample rotary-b-axis-fixture
+```
+
+![4th-Axis B-Axis Rotary Fixture — Makera Z1 4-Jaw Chuck along Y-Axis](../images/samples/rotary-b-axis-fixture/hero.png)
+
+## Overview & What It Demonstrates
+
+This dedicated **`Y`-axis (`B`-axis)** rotary milling showcase demonstrates reorienting an `X`-aligned shaft mesh onto the `Y`-axis via per-Setup `Setup.model_transform`, clamping it inside the built-in **Makera Z1** 4-jaw `RotaryModule` fixture aligned along `YAxis`, and posting clean **`B`-word** 4-axis G-code in **Machinable Wax** (`machinable-wax`):
+
+| # | Operation | Strategy & Mode | Cutter & Preset | Highlights |
+|---|---|---|---|---|
+| 1 | **B-Axis Spiral Surfacing (Collar & Cam)** | `Rotary2Linear` (`ContinuousSpiral`, `Z+Y+B`) | `Ø3.175 × 18 mm` 2FL Ball · `Auto (Derived)` | Continuous spiral surfacing across collar groove & 3-lobe cam along `Y ∈ [-4, +30]` |
+| 2 | **B-Axis Indexed Flat (`B0°`)** | `Pocket2D` (`Indexed3Plus1`, `B = 0°`) | `Ø3.175 × 18 mm` 1FL O-Flute · `Auto (Derived)` | Top wrench flat milled cleanly along `Y ∈ [-24.5, -6.5]` clear of the `-Y` chuck jaws |
+| 3 | **B-Axis Indexed Flat (`B180°`)** | `Pocket2D` (`Indexed3Plus1`, `B = 180°`) | `Ø3.175 × 18 mm` 1FL O-Flute · `Auto (Derived)` | Opposing `B180°` wrench flat with automatic rotary indexing and safe radial clearance |
+
+- **Zero-Copy `Setup.model_transform` Axis Realignment:** Rotates the compact `Ø40 × 80 mm` shaft STL `+90°` around `Z` directly on Setup 1 so its axis aligns with `Y` (`B`-axis) without modifying or duplicating the underlying mesh.
+- **Built-In `MakeraZ14thAxis` 4-Jaw Fixture along `YAxis`:** Automatically aligns headstock, 50 mm reversible 4-jaw chuck (`stock_grip_depth = 10 mm`), and tailstock live center along `Y`, verified with `0` Rule 6 fixture collisions.
+- **Native `B`-Word G-Code Emission:** Posts cleanly on both `grblhal_4axis` and `linuxcnc_4axis` emitting verified `B` rotary axis coordinates (`B0`, `B180`, and continuous spiral `B` words).
+
+### Progressive Operation Captures
+
+![Op 1 — B-Axis Continuous Spiral Surfacing over Collar & Cam](../images/samples/rotary-b-axis-fixture/op_01_b_axis_rough.png)
+
+![Op 2 — B-Axis Indexed 3+1 Wrench Flats (B0° / B180°)](../images/samples/rotary-b-axis-fixture/op_02_b_axis_indexed.png)
+
+Related step-by-step guides: [Tutorial 10 (Rotary Wrapping & Surfacing)](../tutorials/10-rotary-wrapping-surfacing.md), [Tutorial 11 (Indexed 3+1 Milling)](../tutorials/11-indexed-3plus1-milling.md).
+
+---
+
+## Headless CLI Equivalent
+
+```bash
+chipcutter generate-sample-step /tmp/b_axis_shaft.stl --tutorial rotary-b-axis-fixture --project-out /tmp/b_axis.chip.toml
+chipcutter validate /tmp/b_axis.chip.toml --json
+chipcutter simulate /tmp/b_axis.chip.toml --engine tri-dexel --json
+chipcutter build /tmp/b_axis.chip.toml -o /tmp/b_axis_gcode --post grblhal_4axis
+```

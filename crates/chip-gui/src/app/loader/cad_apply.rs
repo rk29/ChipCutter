@@ -160,6 +160,29 @@ impl ChipCutterApp {
                     }
                 }
                 self.sync_active_machine_tools();
+                // Preload any bundled workholding fixture assets (`ModelRole::Fixture`) directly
+                // into memory so `FixtureKind::ImportedModel` renders and participates in Rule 6
+                // collision checking without requiring files on disk.
+                if let Ok(fixture_assets) = sample_id.generate_fixture_assets()
+                    && !fixture_assets.is_empty()
+                {
+                    for (model_id, filename, bytes) in fixture_assets {
+                        match chip_cad::load_model_bytes_cad_doc(&filename, &bytes, None) {
+                            Ok(fix_doc) => {
+                                self.assets
+                                    .fixture_models
+                                    .insert(model_id, Arc::new(fix_doc));
+                            }
+                            Err(err) => {
+                                self.logs.push(format!(
+                                    "WARN: failed to preload bundled fixture '{filename}': {err}"
+                                ));
+                            }
+                        }
+                    }
+                    self.assets.fixture_models_revision =
+                        self.assets.fixture_models_revision.wrapping_add(1);
+                }
                 if spec.prefer_tridexel_sim {
                     self.sim_panel.engine = chip_sim::SimEngineKind::TriDexel;
                 }

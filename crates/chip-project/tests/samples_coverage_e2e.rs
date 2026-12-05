@@ -16,17 +16,24 @@ use chip_cam::{
     OperationRotaryMode, SlotUndercutMode, StockConfig, StrategyParams, UndercutEntryMode,
 };
 use chip_demos::{
-    build_curved_deburr_3d_project, build_dovetail_rail_keyway_project,
-    build_feed_opt_pocket_project, build_flip_jig_softjaws_project,
-    build_indexed_model_bounds_project, build_keepout_clamps_project,
-    build_mesh_3mf_bracket_project, build_svg_badge_sign_project,
+    SampleId, build_aluminum_6063_deep_bore_project, build_curved_deburr_3d_project,
+    build_dovetail_rail_keyway_project, build_feed_opt_pocket_project,
+    build_flip_jig_softjaws_project, build_indexed_model_bounds_project,
+    build_keepout_clamps_project, build_mesh_3mf_bracket_project,
+    build_multi_feature_bracket_project, build_multi_setup_oriented_stock_project,
+    build_reach_measure_bosses_project, build_rotary_b_axis_fixture_project,
+    build_rotary_crankshaft_fixture_project, build_svg_badge_sign_project,
+    build_triple_helix_overhang_project, build_yup_stl_rescue_project,
 };
 use chip_fixtures::{
     sample_curved_deburr_overhang_step_bytes, sample_dovetail_rail_keyway_step_bytes,
-    sample_indexed_4sided_bar_step_bytes, sample_keepout_clamp_plate_step_bytes,
-    sample_overhang_flange_step, sample_sculpted_mount_3mf_bytes,
+    sample_eccentric_crankshaft_stl_bytes, sample_indexed_4sided_bar_step_bytes,
+    sample_keepout_clamp_plate_step_bytes, sample_multibody_oriented_part_step_bytes,
+    sample_overhang_flange_step, sample_reach_measure_bosses_step_bytes,
+    sample_rotary_shaft_stl_bytes, sample_sculpted_mount_3mf_bytes,
     sample_sloped_boss_stepped_pocket_step, sample_svg_badge_bytes,
-    sample_undercut_deburr_block_step, tutorial_adaptive_pocket_step, tutorial_contour_plate_step,
+    sample_triple_helix_loft_stl_bytes, sample_undercut_deburr_block_step,
+    tutorial_adaptive_pocket_step, tutorial_contour_plate_step, tutorial_yup_bracket_stl_bytes,
 };
 use chip_math::DEFAULT_TESS_CHORD_TOL_MM;
 use chip_post::builtin_post_profiles;
@@ -1101,4 +1108,648 @@ fn checked_in_m68_tutorial_starter_assets_match_generators_byte_for_byte() {
             path.display()
         );
     }
+}
+
+fn assert_rotary_posts_cleanly(
+    proj: &ProjectDocument,
+    cad_doc: &CadDocument,
+    cache: &ToolpathCache,
+    setup_idx: usize,
+    expected_wcs: &str,
+    expected_axis_word: char,
+    stem: &str,
+) -> (String, String) {
+    let profiles = builtin_post_profiles();
+    let grbl4 = profiles.iter().find(|p| p.id == "grblhal_4axis").unwrap();
+    let linux4 = profiles.iter().find(|p| p.id == "linuxcnc_4axis").unwrap();
+
+    let mut outputs = Vec::new();
+    for profile in [grbl4, linux4] {
+        let files = post_process_project_setup(&SetupPostRequest {
+            project: proj,
+            setup_idx,
+            cad_doc,
+            cad_revision: 1,
+            cache,
+            post_profile: profile,
+            project_label: &proj.project_name,
+            program_stem: stem,
+        })
+        .unwrap_or_else(|e| panic!("{stem} setup {setup_idx} {} post failed: {e}", profile.id));
+        assert!(!files.is_empty());
+        let combined: String = files.iter().map(|f| f.content.as_str()).collect();
+        assert!(
+            combined.contains(expected_wcs),
+            "{stem} {} missing {expected_wcs}",
+            profile.id
+        );
+        assert!(
+            combined.contains("G0") && combined.contains("G1"),
+            "{stem} {} missing G0/G1 motion",
+            profile.id
+        );
+        assert!(
+            !combined.contains("NaN") && !combined.contains("inf") && !combined.contains("INF"),
+            "{stem} {} contains non-finite numeric output",
+            profile.id
+        );
+        let has_axis_word = combined.lines().any(|line| {
+            let trimmed = line.trim();
+            !trimmed.starts_with('(')
+                && !trimmed.starts_with(';')
+                && trimmed.split_whitespace().any(|tok| {
+                    tok.starts_with(expected_axis_word)
+                        && tok[1..]
+                            .chars()
+                            .next()
+                            .is_some_and(|c| c.is_ascii_digit() || c == '-')
+                })
+        });
+        assert!(
+            has_axis_word,
+            "{stem} {} did not emit any '{expected_axis_word}' rotary axis motion words!",
+            profile.id
+        );
+        outputs.push(combined);
+    }
+    (outputs.remove(0), outputs.remove(0))
+}
+
+/// M132 #1 (`rotary-crankshaft-fixture`): Eccentric crankshaft in `80x40x40 mm` box stock with
+/// `-X` holding stub, `CarveraAir4thAxis` 4-jaw `RotaryModule` + tailstock, `epoxy-tooling-board`
+/// + `Auto (Derived)`, Tri-Dexel verification with `0` crashes, `0` gouges, `0` fixture collisions,
+///   and intact `-X` holding stub metrology.
+#[test]
+fn sample_rotary_crankshaft_fixture_e2e_tridexel_and_zero_fixture_collisions() {
+    let _ = build_multi_feature_bracket_project;
+    let stl = sample_eccentric_crankshaft_stl_bytes();
+    let cad_doc = load_mesh_cad_document(
+        "29-eccentric-crankshaft.stl",
+        &stl,
+        &MeshImportOptions::default(),
+    )
+    .unwrap();
+    let sha = compute_sha256_hex(&stl);
+    let starter = default_starter_tool_library();
+
+    let mut proj = build_rotary_crankshaft_fixture_project(
+        "29-eccentric-crankshaft.stl".to_string(),
+        &sha,
+        &starter.tools,
+    );
+    assert_eq!(proj.machine_id.as_deref(), Some("carvera-air"));
+    assert_eq!(proj.setups[0].operations.len(), 2);
+    assert_toml_roundtrip_deterministic(&proj);
+
+    let val = validate_project(&proj, None, Some(&cad_doc));
+    assert!(
+        val.is_valid(),
+        "rotary-crankshaft-fixture validation errors: {:?}",
+        val.diagnostics
+    );
+
+    let mut cache = ToolpathCache::new(32);
+    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    assert!(
+        batch.is_ok(),
+        "rotary-crankshaft-fixture generation errors: {:?}",
+        batch.errors
+    );
+
+    let kin = resolve_kinematics_for_key(&proj.setups[0].post_profile, None);
+    let sim = simulate_project_setup(&SetupSimRequest {
+        project: &proj,
+        setup_idx: 0,
+        cad_doc: &cad_doc,
+        cad_revision: 1,
+        cache: &cache,
+        kinematics: kin,
+        resolution: SimResolution::Standard,
+        engine: SimEngineKind::TriDexel,
+        backend_choice: SimComputeBackendChoice::Cpu,
+        ..SetupSimRequest::new(&proj, 0, &cad_doc, 1, &cache)
+    })
+    .unwrap();
+
+    let fixture_hits = sim
+        .diagnostics
+        .iter()
+        .filter(|d| d.kind == SimIssueKind::FixtureCollision)
+        .count();
+    assert_eq!(
+        fixture_hits, 0,
+        "rotary-crankshaft-fixture fixture collisions: {:#?}",
+        sim.diagnostics
+    );
+    assert_eq!(
+        sim.critical_error_count(),
+        0,
+        "rotary-crankshaft-fixture critical errors: {:#?}",
+        sim.diagnostics
+    );
+    assert!(
+        sim.removed_volume_mm3 > 10_000.0,
+        "expected substantial material removal on box-stock crankshaft, got {:.1} mm^3",
+        sim.removed_volume_mm3
+    );
+    if let Some(err) = sim.error_report.as_ref() {
+        assert!(
+            err.max_gouge_mm <= 0.12,
+            "rotary-crankshaft-fixture max_gouge_mm {:.4} > 0.12",
+            err.max_gouge_mm
+        );
+        assert!(
+            err.holding_stub_volume_mm3.is_some_and(|v| v > 10_000.0),
+            "expected intact -X/+X holding stub volume on box-stock crankshaft, got {:?}",
+            err.holding_stub_volume_mm3
+        );
+    }
+
+    assert_rotary_posts_cleanly(&proj, &cad_doc, &cache, 0, "G54", 'A', "rotary_crankshaft");
+}
+
+/// M132 #2 (`rotary-b-axis-fixture`): Makera Z1 `Y`-axis (`B`-axis) 4th-axis rotary milling in
+/// `machinable-wax` with `Setup.model_transform` rotating the shaft onto `Y`, `MakeraZ14thAxis`
+/// 4-jaw `RotaryModule` + tailstock, `0` crashes/gouges/fixture collisions, and verified `B`-word
+/// G-code emission.
+#[test]
+fn sample_rotary_b_axis_fixture_e2e_b_word_gcode_and_zero_collisions() {
+    let stl = sample_rotary_shaft_stl_bytes();
+    let cad_doc = load_mesh_cad_document(
+        "29-rotary-b-axis-shaft.stl",
+        &stl,
+        &MeshImportOptions::default(),
+    )
+    .unwrap();
+    let sha = compute_sha256_hex(&stl);
+    let starter = default_starter_tool_library();
+
+    let mut proj = build_rotary_b_axis_fixture_project(
+        "29-rotary-b-axis-shaft.stl".to_string(),
+        &sha,
+        &starter.tools,
+    );
+    assert_eq!(proj.machine_id.as_deref(), Some("carvera-z1"));
+    assert_eq!(proj.setups[0].rotary.axis, chip_cam::RotaryAxisKind::YAxis);
+    assert_eq!(proj.setups[0].operations.len(), 3);
+    assert_toml_roundtrip_deterministic(&proj);
+
+    let val = validate_project(&proj, None, Some(&cad_doc));
+    assert!(
+        val.is_valid(),
+        "rotary-b-axis-fixture validation errors: {:?}",
+        val.diagnostics
+    );
+
+    let mut cache = ToolpathCache::new(32);
+    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    assert!(
+        batch.is_ok(),
+        "rotary-b-axis-fixture generation errors: {:?}",
+        batch.errors
+    );
+
+    let kin = resolve_kinematics_for_key(&proj.setups[0].post_profile, None);
+    let sim = simulate_project_setup(&SetupSimRequest {
+        project: &proj,
+        setup_idx: 0,
+        cad_doc: &cad_doc,
+        cad_revision: 1,
+        cache: &cache,
+        kinematics: kin,
+        resolution: SimResolution::Standard,
+        engine: SimEngineKind::TriDexel,
+        backend_choice: SimComputeBackendChoice::Cpu,
+        ..SetupSimRequest::new(&proj, 0, &cad_doc, 1, &cache)
+    })
+    .unwrap();
+
+    let fixture_hits = sim
+        .diagnostics
+        .iter()
+        .filter(|d| d.kind == SimIssueKind::FixtureCollision)
+        .count();
+    assert_eq!(
+        fixture_hits, 0,
+        "rotary-b-axis-fixture fixture collisions: {:#?}",
+        sim.diagnostics
+    );
+    assert_eq!(
+        sim.critical_error_count(),
+        0,
+        "rotary-b-axis-fixture critical errors: {:#?}",
+        sim.diagnostics
+    );
+    assert!(
+        sim.removed_volume_mm3 > 2_000.0,
+        "expected material removal on B-axis wax shaft, got {:.1} mm^3",
+        sim.removed_volume_mm3
+    );
+
+    let (grbl_gcode, linux_gcode) =
+        assert_rotary_posts_cleanly(&proj, &cad_doc, &cache, 0, "G54", 'B', "rotary_b_axis");
+    assert!(
+        grbl_gcode.contains("B180") || linux_gcode.contains("B180"),
+        "expected indexed B180 rotary move in emitted B-axis G-code"
+    );
+}
+
+/// M132 #3 (`multi-setup-oriented-stock`): 2-body STEP assembly isolating `BodyId(0)` on Milo v1.5
+/// with tilted `Setup.stock_transform` (auto Tri-Dexel + OBB WCS), independent Op 1 / Op 2
+/// `Setup.model_transform`, and Op 1 -> Op 2 volumetric carryover.
+#[test]
+fn sample_multi_setup_oriented_stock_e2e_body_isolation_and_carryover() {
+    let step = sample_multibody_oriented_part_step_bytes().unwrap();
+    let cad_doc = MonstertruckKernel
+        .load_step_bytes(
+            "28-multibody-oriented-block.step",
+            &step,
+            DEFAULT_TESS_CHORD_TOL_MM,
+        )
+        .unwrap();
+    assert!(
+        cad_doc.bodies.len() >= 2,
+        "expected 2 bodies in multibody STEP, got {}",
+        cad_doc.bodies.len()
+    );
+    let sha = compute_sha256_hex(&step);
+    let starter = default_starter_tool_library();
+
+    let mut proj = build_multi_setup_oriented_stock_project(
+        &cad_doc,
+        "28-multibody-oriented-block.step".to_string(),
+        &sha,
+        &starter.tools,
+    );
+    assert_eq!(proj.machine_id.as_deref(), Some("milo-1.5"));
+    assert_eq!(proj.setups.len(), 2);
+    assert_eq!(proj.setups[0].target_bodies, vec![chip_cad::BodyId(0)]);
+    assert!(proj.setups[0].stock_transform.has_xy_tilt());
+    assert_eq!(
+        proj.setups[1].carryover_from_setup_id.as_deref(),
+        Some("setup_1")
+    );
+    assert_toml_roundtrip_deterministic(&proj);
+
+    let val = validate_project(&proj, None, Some(&cad_doc));
+    assert!(
+        val.is_valid(),
+        "multi-setup-oriented-stock validation errors: {:?}",
+        val.diagnostics
+    );
+
+    let mut cache = ToolpathCache::new(32);
+    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    assert!(
+        batch.is_ok(),
+        "multi-setup-oriented-stock generation errors: {:?}",
+        batch.errors
+    );
+
+    let sims = simulate_all_setups(&chip_project::AllSetupsSimRequest {
+        project: &proj,
+        project_dir: None,
+        cad_doc: &cad_doc,
+        cad_revision: 1,
+        cache: &cache,
+        resolution: SimResolution::Standard,
+        engine: SimEngineKind::TriDexel,
+        verify_config: chip_sim::SimVerificationConfig::default(),
+        backend_choice: SimComputeBackendChoice::Cpu,
+        cancel: None,
+        progress: None,
+    })
+    .unwrap();
+    assert_eq!(sims.len(), 2);
+    for (idx, sim) in sims.iter().enumerate() {
+        assert_eq!(
+            sim.critical_error_count(),
+            0,
+            "multi-setup-oriented-stock Setup #{idx} critical errors: {:#?}",
+            sim.diagnostics
+        );
+        if let Some(err) = sim.error_report.as_ref() {
+            assert!(
+                err.max_gouge_mm <= 0.12,
+                "multi-setup-oriented-stock Setup #{idx} max_gouge_mm {:.4} > 0.12",
+                err.max_gouge_mm
+            );
+        }
+    }
+
+    assert_posts_cleanly(&proj, &cad_doc, &cache, 0, "G54", "oriented_stock_op1");
+    assert_posts_cleanly(&proj, &cad_doc, &cache, 1, "G55", "oriented_stock_op2");
+}
+
+/// M132 #4 (`aluminum-6063-deep-bore`): Pure-2D 6063-T5 extrusion bar trim + deep Ø5x20mm helical
+/// through-bore on Carvera Air with exact canonical preset + `Auto (Derived)` preset and `0`
+/// critical Machinability Advisor alerts.
+#[test]
+fn sample_aluminum_6063_deep_bore_e2e_zero_critical_advisor_alerts() {
+    let starter = default_starter_tool_library();
+    let mut proj = build_aluminum_6063_deep_bore_project(&starter.tools);
+    assert_eq!(proj.machine_id.as_deref(), Some("carvera-air"));
+    assert_eq!(proj.setups[0].operations.len(), 2);
+    assert_toml_roundtrip_deterministic(&proj);
+
+    let cad_doc = CadDocument::empty();
+    let val = validate_project(&proj, None, Some(&cad_doc));
+    assert!(
+        val.is_valid(),
+        "aluminum-6063-deep-bore validation errors: {:?}",
+        val.diagnostics
+    );
+
+    let carvera_air = chip_machines::resolve_machine_definition("carvera-air", None).unwrap();
+    let mach = chip_project::analyze_project_machinability(&proj, &carvera_air, Some(&cad_doc));
+    assert_eq!(
+        mach.critical_count, 0,
+        "aluminum-6063-deep-bore must have 0 critical Machinability Advisor alerts, got: {:#?}",
+        mach.setups
+    );
+
+    let mut cache = ToolpathCache::new(32);
+    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    assert!(
+        batch.is_ok(),
+        "aluminum-6063-deep-bore generation errors: {:?}",
+        batch.errors
+    );
+
+    let kin = resolve_kinematics_for_key(&proj.setups[0].post_profile, None);
+    let sim = simulate_project_setup(&SetupSimRequest {
+        project: &proj,
+        setup_idx: 0,
+        cad_doc: &cad_doc,
+        cad_revision: 1,
+        cache: &cache,
+        kinematics: kin,
+        resolution: SimResolution::Standard,
+        engine: SimEngineKind::Heightmap,
+        backend_choice: SimComputeBackendChoice::Cpu,
+        ..SetupSimRequest::new(&proj, 0, &cad_doc, 1, &cache)
+    })
+    .unwrap();
+    assert_eq!(
+        sim.critical_error_count(),
+        0,
+        "aluminum-6063-deep-bore critical errors: {:#?}",
+        sim.diagnostics
+    );
+    assert!(sim.removed_volume_mm3 > 300.0);
+
+    assert_posts_cleanly(&proj, &cad_doc, &cache, 0, "G54", "al6063_deep_bore");
+}
+
+/// M132 #5 (`triple-helix-overhang`): Overhanging 3-blade twisted loft + axial shroud undercut
+/// with `avoid_model_overhangs = true` and `Indexed3Plus1` (`0° / 120° / 240°`) Tri-Dexel carryover.
+#[test]
+fn sample_triple_helix_overhang_e2e_indexed_carryover_and_overhang_guard() {
+    let stl = sample_triple_helix_loft_stl_bytes();
+    let cad_doc = load_mesh_cad_document(
+        "31-triple-helix-loft.stl",
+        &stl,
+        &MeshImportOptions::default(),
+    )
+    .unwrap();
+    let sha = compute_sha256_hex(&stl);
+    let starter = default_starter_tool_library();
+
+    let mut proj = build_triple_helix_overhang_project(
+        "31-triple-helix-loft.stl".to_string(),
+        &sha,
+        &starter.tools,
+    );
+    assert_eq!(proj.setups[0].operations.len(), 4);
+    assert!(
+        proj.setups[0]
+            .operations
+            .iter()
+            .all(|op| op.passes.avoid_model_overhangs)
+    );
+    assert_toml_roundtrip_deterministic(&proj);
+
+    let val = validate_project(&proj, None, Some(&cad_doc));
+    assert!(
+        val.is_valid(),
+        "triple-helix-overhang validation errors: {:?}",
+        val.diagnostics
+    );
+
+    let mut cache = ToolpathCache::new(32);
+    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    assert!(
+        batch.is_ok(),
+        "triple-helix-overhang generation errors: {:?}",
+        batch.errors
+    );
+
+    let kin = resolve_kinematics_for_key(&proj.setups[0].post_profile, None);
+    let sim = simulate_project_setup(&SetupSimRequest {
+        project: &proj,
+        setup_idx: 0,
+        cad_doc: &cad_doc,
+        cad_revision: 1,
+        cache: &cache,
+        kinematics: kin,
+        resolution: SimResolution::Standard,
+        engine: SimEngineKind::TriDexel,
+        backend_choice: SimComputeBackendChoice::Cpu,
+        ..SetupSimRequest::new(&proj, 0, &cad_doc, 1, &cache)
+    })
+    .unwrap();
+    assert_eq!(
+        sim.critical_error_count(),
+        0,
+        "triple-helix-overhang critical errors: {:#?}",
+        sim.diagnostics
+    );
+    if let Some(err) = sim.error_report.as_ref() {
+        assert!(
+            err.max_gouge_mm <= 0.10,
+            "triple-helix-overhang max_gouge_mm {:.4} > 0.10",
+            err.max_gouge_mm
+        );
+    }
+
+    assert_rotary_posts_cleanly(&proj, &cad_doc, &cache, 0, "G54", 'A', "triple_helix");
+}
+
+/// M132 #6 (`reach-measure-bosses`): STEP inspection/boss block on Makera Z1 with
+/// `ClearOutsideSelectedToStock` boss clearing, `R1.5` & `3.5 mm` tight reach features,
+/// `SketchAnchor::PlanarFace` associative sketch, and real `FixtureKind::ImportedModel` stop block.
+#[test]
+fn sample_reach_measure_bosses_e2e_boss_clear_planar_sketch_and_imported_fixture() {
+    let step = sample_reach_measure_bosses_step_bytes().unwrap();
+    let cad_doc = MonstertruckKernel
+        .load_step_bytes(
+            "31-reach-measure-bosses.step",
+            &step,
+            DEFAULT_TESS_CHORD_TOL_MM,
+        )
+        .unwrap();
+    let sha = compute_sha256_hex(&step);
+    let starter = default_starter_tool_library();
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "chipcutter_m132_reach_fixture_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    std::fs::write(tmp_dir.join("31-reach-measure-bosses.step"), &step).unwrap();
+    for (_id, fname, bytes) in SampleId::ReachMeasureBosses
+        .generate_fixture_assets()
+        .unwrap()
+    {
+        std::fs::write(tmp_dir.join(fname), bytes).unwrap();
+    }
+
+    let mut proj = build_reach_measure_bosses_project(
+        &cad_doc,
+        "31-reach-measure-bosses.step".to_string(),
+        &sha,
+        &starter.tools,
+    );
+    assert_eq!(proj.machine_id.as_deref(), Some("carvera-z1"));
+    assert_eq!(proj.setups[0].operations.len(), 5);
+    assert!(proj.setups[0].fixtures.iter().any(|f| matches!(
+        f.kind,
+        FixtureKind::ImportedModel { ref model_id, .. } if model_id == "fixture_stop_1"
+    )));
+    assert_toml_roundtrip_deterministic(&proj);
+
+    let val = validate_project(&proj, Some(&tmp_dir), Some(&cad_doc));
+    assert!(
+        val.is_valid(),
+        "reach-measure-bosses validation errors: {:?}",
+        val.diagnostics
+    );
+
+    let mut cache = ToolpathCache::new(32);
+    let batch = chip_project::generate_project_blocking_in_dir(
+        &mut proj,
+        &cad_doc,
+        Some(tmp_dir.as_path()),
+        &mut cache,
+        1,
+    );
+    assert!(
+        batch.is_ok(),
+        "reach-measure-bosses generation errors: {:?}",
+        batch.errors
+    );
+
+    let kin = resolve_kinematics_for_key(&proj.setups[0].post_profile, None);
+    let sim = simulate_project_setup(&SetupSimRequest {
+        project: &proj,
+        setup_idx: 0,
+        cad_doc: &cad_doc,
+        cad_revision: 1,
+        cache: &cache,
+        project_dir: Some(&tmp_dir),
+        kinematics: kin,
+        resolution: SimResolution::Standard,
+        engine: SimEngineKind::Heightmap,
+        backend_choice: SimComputeBackendChoice::Cpu,
+        ..SetupSimRequest::new(&proj, 0, &cad_doc, 1, &cache)
+    })
+    .unwrap();
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+
+    let fixture_hits = sim
+        .diagnostics
+        .iter()
+        .filter(|d| d.kind == SimIssueKind::FixtureCollision)
+        .count();
+    assert_eq!(
+        fixture_hits, 0,
+        "reach-measure-bosses fixture collisions: {:#?}",
+        sim.diagnostics
+    );
+    assert_eq!(
+        sim.critical_error_count(),
+        0,
+        "reach-measure-bosses critical errors: {:#?}",
+        sim.diagnostics
+    );
+    if let Some(err) = sim.error_report.as_ref() {
+        assert!(
+            err.max_gouge_mm <= 0.12 && err.gouge_volume_mm3 <= 0.1,
+            "reach-measure-bosses gouge exceeded tolerance: max={:.4} mm, vol={:.4} mm^3",
+            err.max_gouge_mm,
+            err.gouge_volume_mm3
+        );
+    }
+
+    assert_posts_cleanly(&proj, &cad_doc, &cache, 0, "G54", "reach_measure_bosses");
+}
+
+/// M132 #7 (`yup-stl-rescue`): Clean Phase 34 split between project-level uniform `1.5x` scale
+/// (`ModelEntry.transform.scale`) and per-setup rigid `Y-Up -> Z-Up` placement
+/// (`Setup.model_transform`) with 3D Adaptive Roughing + 3D Parallel Finishing.
+#[test]
+fn sample_yup_stl_rescue_e2e_phase34_scale_pose_split() {
+    let stl = tutorial_yup_bracket_stl_bytes();
+    let raw_doc =
+        load_mesh_cad_document("16-yup-bracket.stl", &stl, &MeshImportOptions::default()).unwrap();
+    let sha = compute_sha256_hex(&stl);
+    let starter = default_starter_tool_library();
+
+    let mut proj =
+        build_yup_stl_rescue_project("16-yup-bracket.stl".to_string(), &sha, &starter.tools);
+    assert_eq!(proj.models[0].transform.scale, [1.5, 1.5, 1.5]);
+    assert_eq!(proj.models[0].transform.rotate_deg, [0.0, 0.0, 0.0]);
+    assert_eq!(proj.models[0].transform.translate_mm, [0.0, 0.0, 0.0]);
+    assert!((proj.setups[0].model_transform.rotate_deg[0] - 90.0).abs() < 1e-6);
+    assert_eq!(proj.setups[0].operations.len(), 2);
+    assert_toml_roundtrip_deterministic(&proj);
+
+    // Apply project-level ModelEntry.transform (uniform 1.5x scale) just like GUI/CLI loaders
+    let cad_doc = raw_doc.transformed(&proj.models[0].transform);
+
+    let val = validate_project(&proj, None, Some(&cad_doc));
+    assert!(
+        val.is_valid(),
+        "yup-stl-rescue validation errors: {:?}",
+        val.diagnostics
+    );
+
+    let mut cache = ToolpathCache::new(32);
+    let batch = generate_project_blocking(&mut proj, &cad_doc, &mut cache, 1);
+    assert!(
+        batch.is_ok(),
+        "yup-stl-rescue generation errors: {:?}",
+        batch.errors
+    );
+
+    let kin = resolve_kinematics_for_key(&proj.setups[0].post_profile, None);
+    let sim = simulate_project_setup(&SetupSimRequest {
+        project: &proj,
+        setup_idx: 0,
+        cad_doc: &cad_doc,
+        cad_revision: 1,
+        cache: &cache,
+        kinematics: kin,
+        resolution: SimResolution::Standard,
+        engine: SimEngineKind::Heightmap,
+        backend_choice: SimComputeBackendChoice::Cpu,
+        ..SetupSimRequest::new(&proj, 0, &cad_doc, 1, &cache)
+    })
+    .unwrap();
+    assert_eq!(
+        sim.critical_error_count(),
+        0,
+        "yup-stl-rescue critical errors: {:#?}",
+        sim.diagnostics
+    );
+    if let Some(err) = sim.error_report.as_ref() {
+        assert!(
+            err.max_gouge_mm <= 0.05,
+            "yup-stl-rescue max_gouge_mm {:.4} > 0.05",
+            err.max_gouge_mm
+        );
+    }
+
+    assert_posts_cleanly(&proj, &cad_doc, &cache, 0, "G54", "yup_stl_rescue");
 }

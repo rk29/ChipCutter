@@ -33,6 +33,7 @@ impl SimulationPanelState {
             cad_revision,
             cache,
             project_dir,
+            preloaded_fixture_models,
             logs,
         } = ctx;
         self.repaint_ctx = Some(ui.ctx().clone());
@@ -381,6 +382,7 @@ impl SimulationPanelState {
                 cad_revision,
                 cache,
                 project_dir,
+                preloaded_fixture_models,
                 egui_ctx: ui.ctx().clone(),
                 logs,
             });
@@ -396,6 +398,7 @@ impl SimulationPanelState {
                 cad_revision,
                 cache,
                 project_dir,
+                preloaded_fixture_models,
                 egui_ctx: ui.ctx().clone(),
                 logs,
             });
@@ -1174,6 +1177,7 @@ mod tests {
                             cad_revision: 1,
                             cache: &cache,
                             project_dir: None,
+                            preloaded_fixture_models: None,
                             logs: &mut logs,
                         },
                     );
@@ -1217,6 +1221,7 @@ mod tests {
             cad_revision: 1,
             cache: &cache,
             project_dir: None,
+            preloaded_fixture_models: None,
             egui_ctx: ctx.clone(),
             logs: &mut logs,
         });

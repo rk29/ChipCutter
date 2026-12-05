@@ -14,8 +14,18 @@ pub(super) fn serialize_solid_step(
     file_name: &str,
     time_stamp: &str,
 ) -> std::result::Result<String, SampleStepError> {
-    let compressed = solid.compress();
-    let models: StepModels<'_, _, _, _> = [&compressed].into_iter().collect();
+    serialize_solids_step(&[solid], file_name, time_stamp)
+}
+
+/// Serializes one or more `monstertruck` B-Rep [`Solid`]s into a multi-body ISO 10303-21 STEP
+/// string with deterministic ChipCutter header metadata.
+pub(super) fn serialize_solids_step(
+    solids: &[Solid],
+    file_name: &str,
+    time_stamp: &str,
+) -> std::result::Result<String, SampleStepError> {
+    let compressed: Vec<_> = solids.iter().map(Solid::compress).collect();
+    let models: StepModels<'_, _, _, _> = compressed.iter().collect();
     let header = StepHeaderDescriptor {
         file_name: file_name.to_string(),
         time_stamp: time_stamp.to_string(),
@@ -98,6 +108,85 @@ pub(super) fn rect_wire_xy_ccw(x0: f64, y0: f64, x1: f64, y1: f64, z: f64) -> Wi
         Point3::new(x1, y1, z),
         Point3::new(x0, y1, z),
     ])
+}
+
+/// Builds a closed CCW rounded-rectangle wire `[x0..x1] × [y0..y1]` with exact circular-arc corner
+/// fillets of radius `r` in the XY plane at height `z`.
+pub(super) fn rounded_rect_wire_xy_ccw(
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    r: f64,
+    z: f64,
+) -> std::result::Result<Wire, SampleStepError> {
+    let inv_s2 = std::f64::consts::FRAC_1_SQRT_2;
+    let v0 = builder::vertex(Point3::new(x0 + r, y0, z));
+    let v1 = builder::vertex(Point3::new(x1 - r, y0, z));
+    let v2 = builder::vertex(Point3::new(x1, y0 + r, z));
+    let v3 = builder::vertex(Point3::new(x1, y1 - r, z));
+    let v4 = builder::vertex(Point3::new(x1 - r, y1, z));
+    let v5 = builder::vertex(Point3::new(x0 + r, y1, z));
+    let v6 = builder::vertex(Point3::new(x0, y1 - r, z));
+    let v7 = builder::vertex(Point3::new(x0, y0 + r, z));
+
+    let a_br = circle_arc(
+        &v1,
+        &v2,
+        Point3::new(x1 - r + r * inv_s2, y0 + r - r * inv_s2, z),
+    )?;
+    let a_tr = circle_arc(
+        &v3,
+        &v4,
+        Point3::new(x1 - r + r * inv_s2, y1 - r + r * inv_s2, z),
+    )?;
+    let a_tl = circle_arc(
+        &v5,
+        &v6,
+        Point3::new(x0 + r - r * inv_s2, y1 - r + r * inv_s2, z),
+    )?;
+    let a_bl = circle_arc(
+        &v7,
+        &v0,
+        Point3::new(x0 + r - r * inv_s2, y0 + r - r * inv_s2, z),
+    )?;
+
+    Ok(vec![
+        builder::line(&v0, &v1),
+        a_br,
+        builder::line(&v2, &v3),
+        a_tr,
+        builder::line(&v4, &v5),
+        a_tl,
+        builder::line(&v6, &v7),
+        a_bl,
+    ]
+    .into())
+}
+
+/// Subtracts a blind pocket cavity bounded by an arbitrary CCW planar wire at `z_floor` extruded
+/// upward by `depth`, pushing the inverted floor and side wall faces into `shell_faces` and
+/// returning the CW mouth wire at `z_floor + depth`.
+pub(super) fn subtract_wire_pocket_cavity(
+    shell_faces: &mut Vec<Face>,
+    outer_wire_ccw: Wire,
+    depth: f64,
+    label: &str,
+) -> std::result::Result<Wire, SampleStepError> {
+    let floor_proto = attach_plane(vec![outer_wire_ccw])?;
+    let mut plug_faces = extrude_into_faces(&floor_proto, Vector3::new(0.0, 0.0, depth), label)?;
+    let top_cap = plug_faces
+        .pop()
+        .ok_or_else(|| SampleStepError::Modeling(format!("empty {label}")))?;
+    for f in plug_faces {
+        shell_faces.push(f.inverse());
+    }
+    let mouth_wire = top_cap
+        .boundaries()
+        .into_iter()
+        .next()
+        .ok_or_else(|| SampleStepError::Modeling(format!("missing {label} mouth wire")))?;
+    Ok(mouth_wire.inverse())
 }
 
 /// Builds the standard CCW `width × height` outer profile on `Z = 0` with a `10 × 10` `45°`
