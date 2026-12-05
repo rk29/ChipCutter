@@ -172,6 +172,28 @@ impl<'a> ModalShell<'a> {
     }
 }
 
+/// Conservative vertical height reserved below the body of a [`ModalShell`] for
+/// inter-item spacing, the horizontal separator, and a single-row footer bar.
+///
+/// Using this helper instead of a hardcoded pixel constant prevents frame-to-frame
+/// vertical expansion creep whenever themed spacing or button padding exceeds a magic number.
+pub fn modal_footer_reserve_height(ui: &Ui) -> f32 {
+    let spacing = ui.spacing();
+    let row_h = spacing
+        .interact_size
+        .y
+        .max(ui.text_style_height(&egui::TextStyle::Button) + 2.0 * spacing.button_padding.y + 2.0);
+    // item_spacing after body + add_space(4) + separator (max(item_spacing.y, 6) + item_spacing.y)
+    // + add_space(2) + footer row + slack (6 px)
+    spacing.item_spacing.y * 2.0 + spacing.item_spacing.y.max(6.0) + 6.0 + row_h + 6.0
+}
+
+/// Computes a creep-safe body height for resizable [`ModalShell`] dialogs that allocate an
+/// inner split pane or scroll area inside `add_body`.
+pub fn modal_body_height(ui: &Ui, min_height: f32) -> f32 {
+    (ui.available_height() - modal_footer_reserve_height(ui)).max(min_height)
+}
+
 /// Renders a standardized horizontal modal footer with optional left-aligned info/secondary controls
 /// and a right-aligned action cluster.
 ///
@@ -399,5 +421,119 @@ mod tests {
         });
         out.textures_delta.clear();
         assert_eq!(observed, ModalFooterAction::Cancel);
+    }
+
+    #[test]
+    fn modal_footer_reserve_height_prevents_vertical_creep_in_dark_and_light_themes() {
+        use crate::widgets::split_pane_layout;
+
+        for theme_opt in [None, Some(AppTheme::Dark), Some(AppTheme::Light)] {
+            let ctx = egui::Context::default();
+            if let Some(theme) = theme_opt {
+                apply_theme(&ctx, theme);
+            }
+            let mut open = true;
+            let win_id = Id::unique("test_modal_no_vertical_creep");
+            let mut rects = Vec::new();
+            let mut observed_reserve = 0.0_f32;
+            let mut observed_actual_footer = 0.0_f32;
+
+            for frame in 0..12 {
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            Pos2::ZERO,
+                            Vec2::new(1280.0, 900.0),
+                        )),
+                        time: Some(frame as f64 * 0.016),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let mut body_bottom = 0.0_f32;
+                        let mut footer_bottom = 0.0_f32;
+                        let _ = ModalShell::new("test_modal_no_vertical_creep", "Creep Test")
+                            .default_size([840.0, 560.0])
+                            .min_size([640.0, 420.0])
+                            .resizable(true)
+                            .show(
+                                ui.ctx(),
+                                &mut open,
+                                |ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        let _ = ui.button("Action A");
+                                        let _ = ui.button("Action B");
+                                    });
+                                    ui.separator();
+                                    observed_reserve = modal_footer_reserve_height(ui);
+                                    let body_w = ui.available_width().max(600.0);
+                                    let body_h = modal_body_height(ui, 240.0);
+                                    let resp = ui.allocate_ui_with_layout(
+                                        Vec2::new(body_w, body_h),
+                                        Layout::top_down(Align::LEFT),
+                                        |ui| {
+                                            split_pane_layout(
+                                                ui,
+                                                "test_creep_split",
+                                                220.0,
+                                                240.0,
+                                                |ui| {
+                                                    for i in 0..20 {
+                                                        ui.label(format!("Row {i}"));
+                                                    }
+                                                },
+                                                |ui| {
+                                                    for i in 0..20 {
+                                                        ui.label(format!("Detail field {i}"));
+                                                    }
+                                                },
+                                            );
+                                        },
+                                    );
+                                    body_bottom = resp.response.rect.bottom();
+                                },
+                                |ui| {
+                                    modal_footer(
+                                        ui,
+                                        |_| {},
+                                        |ui| {
+                                            let _ = ui.button("Close");
+                                        },
+                                    );
+                                    footer_bottom = ui.min_rect().bottom();
+                                },
+                            );
+                        observed_actual_footer = footer_bottom - body_bottom;
+                    },
+                );
+                out.textures_delta.clear();
+                let Some(rect) = ctx.memory(|m| m.area_rect(win_id)) else {
+                    panic!("Modal window rect must exist on frame {}", frame + 1);
+                };
+                rects.push(rect);
+            }
+
+            assert!(
+                observed_reserve >= observed_actual_footer,
+                "theme={theme_opt:?}: modal_footer_reserve_height ({observed_reserve:.1}) must cover actual footer ({observed_actual_footer:.1})"
+            );
+            let base = rects[1];
+            for (idx, r) in rects.iter().enumerate().skip(2) {
+                assert!(
+                    (r.width() - base.width()).abs() <= 1.0
+                        && (r.height() - base.height()).abs() <= 1.0,
+                    "theme={theme_opt:?}: modal crept on frame {}: ({:.2}, {:.2}) vs frame 2 ({:.2}, {:.2})",
+                    idx + 1,
+                    r.width(),
+                    r.height(),
+                    base.width(),
+                    base.height()
+                );
+            }
+            let last_h = rects[rects.len() - 1].height();
+            assert!(
+                last_h < 640.0,
+                "theme={theme_opt:?}: modal must stay near default height, got {last_h:.1}",
+            );
+        }
     }
 }

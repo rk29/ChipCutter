@@ -7,9 +7,13 @@ use chip_post::load_available_post_profiles;
 
 use crate::widgets::{
     BannerKind, COMBO_COL_WIDTH, InlineCloneAction, InlineCloneState, ModalShell, danger_button,
-    grid_row, inline_banner, inline_clone_bar, inspector_grid, modal_footer, optional_text_edit,
-    read_only_builtin_banner, search_input, split_pane_layout,
+    grid_row, inline_banner, inline_clone_bar, inspector_grid, modal_body_height, modal_footer,
+    optional_text_edit, read_only_builtin_banner, search_input, section_card, split_pane_layout,
 };
+
+const MACHINE_MANAGER_WINDOW_ID: &str = "chipcutter_machine_manager_modal";
+const MACHINE_TEXT_WIDTH: f32 = COMBO_COL_WIDTH + 90.0;
+const MACHINE_COMBO_WIDTH: f32 = COMBO_COL_WIDTH + 40.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MachineEditorTab {
@@ -113,14 +117,11 @@ impl MachineManagerModalState {
         let mut close_clicked = false;
         let available_posts = load_available_post_profiles(None);
 
-        let _ = ModalShell::new(
-            "chipcutter_machine_manager_modal",
-            "ChipCutter Machine Manager",
-        )
-        .default_size([940.0, 700.0])
-        .min_size([740.0, 500.0])
-        .resizable(true)
-        .show(
+        let _ = ModalShell::new(MACHINE_MANAGER_WINDOW_ID, "ChipCutter Machine Manager")
+            .default_size([940.0, 700.0])
+            .min_size([740.0, 500.0])
+            .resizable(true)
+            .show(
             ctx,
             &mut keep_open,
             |ui| {
@@ -314,7 +315,7 @@ impl MachineManagerModalState {
 
                 ui.separator();
 
-                let body_h = (ui.available_height() - 38.0).max(340.0);
+                let body_h = modal_body_height(ui, 240.0);
                 let body_w = ui.available_width().max(700.0);
                 let list_rows: Vec<MachineSearchRow> = machines
                     .iter()
@@ -373,7 +374,7 @@ impl MachineManagerModalState {
                                 ui,
                                 "machine_manager_split",
                                 310.0,
-                                340.0,
+                                240.0,
                                 |ui| {
                                     let pre_q = search_query.trim().to_ascii_lowercase();
                                     let pre_count =
@@ -475,764 +476,961 @@ impl MachineManagerModalState {
                                 match self.tab {
                                     MachineEditorTab::SpecsKinematics => {
                                         let m = &mut machines[self.selected_idx];
-                                        right.add_enabled_ui(!is_builtin, |ui| {
-                                            inspector_grid(ui, "machine_specs_grid", |ui| {
-                                                grid_row(ui, "Machine ID", None, |ui| {
-                                                    ui.monospace(&m.id);
-                                                });
 
-                                                grid_row(
-                                                    ui,
-                                                    "Display Name",
-                                                    Some("Human-readable CNC machine name"),
-                                                    |ui| {
-                                                        if ui
-                                                            .text_edit_singleline(&mut m.name)
-                                                            .on_hover_text(
-                                                                "Human-readable CNC machine name",
-                                                            )
-                                                            .changed()
-                                                        {
-                                                            dirty = true;
-                                                        }
-                                                    },
-                                                );
+                                        section_card(
+                                            right,
+                                            "machine_identity_card",
+                                            "Identity",
+                                            true,
+                                            |ui| {
+                                                ui.add_enabled_ui(!is_builtin, |ui| {
+                                                    inspector_grid(
+                                                        ui,
+                                                        "machine_identity_grid",
+                                                        |ui| {
+                                                            grid_row(ui, "Machine ID", None, |ui| {
+                                                                ui.monospace(&m.id);
+                                                            });
 
-                                                grid_row(
-                                                    ui,
-                                                    "Manufacturer",
-                                                    Some("Optional CNC machine builder or vendor name"),
-                                                    |ui| {
-                                                        if optional_text_edit(
-                                                            ui,
-                                                            &mut m.manufacturer,
-                                                            "Builder / vendor",
-                                                            COMBO_COL_WIDTH + 60.0,
-                                                        ) {
-                                                            dirty = true;
-                                                        }
-                                                    },
-                                                );
-
-                                                grid_row(
-                                                    ui,
-                                                    "Description",
-                                                    Some(
-                                                        "Optional multi-line notes or setup remarks saved inside .machine.toml",
-                                                    ),
-                                                    |ui| {
-                                                        let mut desc =
-                                                            m.description.clone().unwrap_or_default();
-                                                        if ui
-                                                            .add(
-                                                                egui::TextEdit::multiline(&mut desc)
-                                                                    .desired_rows(2)
-                                                                    .desired_width(280.0)
-                                                                    .hint_text(
-                                                                        "Optional notes about this CNC machine",
-                                                                    ),
-                                                            )
-                                                            .on_hover_text(
-                                                                "Optional multi-line notes or setup remarks saved inside .machine.toml",
-                                                            )
-                                                            .changed()
-                                                        {
-                                                            m.description =
-                                                                if desc.trim().is_empty() {
-                                                                    None
-                                                                } else {
-                                                                    Some(desc)
-                                                                };
-                                                            dirty = true;
-                                                        }
-                                                    },
-                                                );
-
-                                                grid_row(ui, "Travel X / Y / Z (mm)", None, |ui| {
-                                                    dirty |= ui
-                                                        .add(
-                                                            egui::DragValue::new(&mut m.travel_mm.x_mm)
-                                                                .speed(1.0)
-                                                                .range(10.0..=5000.0)
-                                                                .prefix("X "),
-                                                        )
-                                                        .on_hover_text("Maximum X-axis working envelope travel (mm)")
-                                                        .changed();
-                                                    dirty |= ui
-                                                        .add(
-                                                            egui::DragValue::new(&mut m.travel_mm.y_mm)
-                                                                .speed(1.0)
-                                                                .range(10.0..=5000.0)
-                                                                .prefix("Y "),
-                                                        )
-                                                        .on_hover_text("Maximum Y-axis working envelope travel (mm)")
-                                                        .changed();
-                                                    dirty |= ui
-                                                        .add(
-                                                            egui::DragValue::new(&mut m.travel_mm.z_mm)
-                                                                .speed(1.0)
-                                                                .range(10.0..=2000.0)
-                                                                .prefix("Z "),
-                                                        )
-                                                        .on_hover_text("Maximum Z-axis vertical travel (mm)")
-                                                        .changed();
-                                                });
-
-                                                grid_row(ui, "Spindle RPM (Min / Max)", None, |ui| {
-                                                    dirty |= ui
-                                                        .add(
-                                                            egui::DragValue::new(&mut m.spindle.min_rpm)
-                                                                .speed(100.0)
-                                                                .range(0.0..=60_000.0),
-                                                        )
-                                                        .on_hover_text("Minimum supported spindle speed (RPM)")
-                                                        .changed();
-                                                    ui.label("to");
-                                                    dirty |= ui
-                                                        .add(
-                                                            egui::DragValue::new(&mut m.spindle.max_rpm)
-                                                                .speed(100.0)
-                                                                .range(100.0..=100_000.0),
-                                                        )
-                                                        .on_hover_text("Maximum supported spindle speed (RPM)")
-                                                        .changed();
-                                                });
-
-                                                grid_row(ui, "Spindle Power (W)", None, |ui| {
-                                                    let mut has_power =
-                                                        m.spindle.power_watts.is_some();
-                                                    if ui
-                                                        .checkbox(&mut has_power, "Rated")
-                                                        .on_hover_text(
-                                                            "Specify continuous spindle motor power rating in watts",
-                                                        )
-                                                        .changed()
-                                                    {
-                                                        m.spindle.power_watts =
-                                                            has_power.then_some(1_500.0);
-                                                        dirty = true;
-                                                    }
-                                                    if let Some(watts) = &mut m.spindle.power_watts
-                                                    {
-                                                        if ui
-                                                            .add(
-                                                                egui::DragValue::new(watts)
-                                                                    .speed(50.0)
-                                                                    .range(50.0..=50_000.0)
-                                                                    .max_decimals(0)
-                                                                    .suffix(" W"),
-                                                            )
-                                                            .on_hover_text(
-                                                                "Continuous spindle motor power rating (watts)",
-                                                            )
-                                                            .changed()
-                                                        {
-                                                            dirty = true;
-                                                        }
-                                                    } else {
-                                                        ui.weak("Unspecified");
-                                                    }
-                                                });
-
-                                                grid_row(
-                                                    ui,
-                                                    "Collet / Holder",
-                                                    Some(
-                                                        "Spindle taper or collet system (e.g., ER11, ER20, ISO20, BT30)",
-                                                    ),
-                                                    |ui| {
-                                                        if ui
-                                                            .text_edit_singleline(
-                                                                &mut m.spindle.collet_type,
-                                                            )
-                                                            .on_hover_text("Spindle taper or collet system (e.g., ER11, ER20, ISO20, BT30)")
-                                                            .changed()
-                                                        {
-                                                            dirty = true;
-                                                        }
-                                                    },
-                                                );
-
-                                                grid_row(ui, "Supported Shanks", None, |ui| {
-                                                    ui.vertical(|ui| {
-                                                        let mut remove_shank_idx: Option<usize> =
-                                                            None;
-                                                        ui.horizontal_wrapped(|ui| {
-                                                            if m.spindle
-                                                                .supported_shank_diameters_mm
-                                                                .is_empty()
-                                                            {
-                                                                ui.weak("Any shank diameter (unrestricted)");
-                                                            } else {
-                                                                for (s_idx, &dia) in m
-                                                                    .spindle
-                                                                    .supported_shank_diameters_mm
-                                                                    .iter()
-                                                                    .enumerate()
-                                                                {
+                                                            grid_row(
+                                                                ui,
+                                                                "Display Name",
+                                                                Some(
+                                                                    "Human-readable CNC machine name",
+                                                                ),
+                                                                |ui| {
                                                                     if ui
-                                                                        .small_button(format!(
-                                                                            "{} mm [x]",
-                                                                            format_shank_mm(dia)
-                                                                        ))
-                                                                        .on_hover_text(
-                                                                            "Click to remove this supported collet shank diameter",
+                                                                        .add(
+                                                                            egui::TextEdit::singleline(
+                                                                                &mut m.name,
+                                                                            )
+                                                                            .desired_width(
+                                                                                MACHINE_TEXT_WIDTH,
+                                                                            ),
                                                                         )
-                                                                        .clicked()
+                                                                        .on_hover_text(
+                                                                            "Human-readable CNC machine name",
+                                                                        )
+                                                                        .changed()
                                                                     {
-                                                                        remove_shank_idx =
-                                                                            Some(s_idx);
+                                                                        dirty = true;
                                                                     }
-                                                                }
-                                                            }
-                                                        });
-                                                        if let Some(r_idx) = remove_shank_idx {
-                                                            m.spindle
-                                                                .supported_shank_diameters_mm
-                                                                .remove(r_idx);
-                                                            dirty = true;
-                                                        }
-                                                        ui.horizontal_wrapped(|ui| {
-                                                            ui.add(
-                                                                egui::DragValue::new(
-                                                                    &mut self.new_shank_draft_mm,
-                                                                )
-                                                                .speed(0.1)
-                                                                .range(0.5..=50.0)
-                                                                .max_decimals(3)
-                                                                .suffix(" mm"),
-                                                            )
-                                                            .on_hover_text(
-                                                                "Custom collet shank diameter to add (mm)",
+                                                                },
                                                             );
-                                                            if ui
-                                                                .small_button("+ Add Shank")
-                                                                .on_hover_text(
-                                                                    "Add the specified shank diameter to this spindle's supported collet list",
-                                                                )
-                                                                .clicked()
-                                                                && self.new_shank_draft_mm.is_finite()
-                                                                && self.new_shank_draft_mm > 0.0
+
+                                                            grid_row(
+                                                                ui,
+                                                                "Manufacturer",
+                                                                Some(
+                                                                    "Optional CNC machine builder or vendor name",
+                                                                ),
+                                                                |ui| {
+                                                                    if optional_text_edit(
+                                                                        ui,
+                                                                        &mut m.manufacturer,
+                                                                        "Builder / vendor",
+                                                                        MACHINE_TEXT_WIDTH,
+                                                                    ) {
+                                                                        dirty = true;
+                                                                    }
+                                                                },
+                                                            );
+
+                                                            grid_row(
+                                                                ui,
+                                                                "Description",
+                                                                Some(
+                                                                    "Optional multi-line notes or setup remarks saved inside .machine.toml",
+                                                                ),
+                                                                |ui| {
+                                                                    let mut desc = m
+                                                                        .description
+                                                                        .clone()
+                                                                        .unwrap_or_default();
+                                                                    if ui
+                                                                        .add(
+                                                                            egui::TextEdit::multiline(
+                                                                                &mut desc,
+                                                                            )
+                                                                            .desired_rows(2)
+                                                                            .desired_width(
+                                                                                MACHINE_TEXT_WIDTH
+                                                                                    + 40.0,
+                                                                            )
+                                                                            .hint_text(
+                                                                                "Optional notes about this CNC machine",
+                                                                            ),
+                                                                        )
+                                                                        .on_hover_text(
+                                                                            "Optional multi-line notes or setup remarks saved inside .machine.toml",
+                                                                        )
+                                                                        .changed()
+                                                                    {
+                                                                        m.description = if desc
+                                                                            .trim()
+                                                                            .is_empty()
+                                                                        {
+                                                                            None
+                                                                        } else {
+                                                                            Some(desc)
+                                                                        };
+                                                                        dirty = true;
+                                                                    }
+                                                                },
+                                                            );
+                                                        },
+                                                    );
+                                                });
+                                            },
+                                        );
+
+                                        section_card(
+                                            right,
+                                            "machine_envelope_spindle_card",
+                                            "Work Envelope & Spindle",
+                                            true,
+                                            |ui| {
+                                                ui.add_enabled_ui(!is_builtin, |ui| {
+                                                    inspector_grid(
+                                                        ui,
+                                                        "machine_envelope_spindle_grid",
+                                                        |ui| {
+                                                            grid_row(
+                                                                ui,
+                                                                "Travel X / Y / Z (mm)",
+                                                                None,
+                                                                |ui| {
+                                                                    dirty |= ui
+                                                                        .add(
+                                                                            egui::DragValue::new(
+                                                                                &mut m.travel_mm.x_mm,
+                                                                            )
+                                                                            .speed(1.0)
+                                                                            .range(10.0..=5000.0)
+                                                                            .prefix("X "),
+                                                                        )
+                                                                        .on_hover_text("Maximum X-axis working envelope travel (mm)")
+                                                                        .changed();
+                                                                    dirty |= ui
+                                                                        .add(
+                                                                            egui::DragValue::new(
+                                                                                &mut m.travel_mm.y_mm,
+                                                                            )
+                                                                            .speed(1.0)
+                                                                            .range(10.0..=5000.0)
+                                                                            .prefix("Y "),
+                                                                        )
+                                                                        .on_hover_text("Maximum Y-axis working envelope travel (mm)")
+                                                                        .changed();
+                                                                    dirty |= ui
+                                                                        .add(
+                                                                            egui::DragValue::new(
+                                                                                &mut m.travel_mm.z_mm,
+                                                                            )
+                                                                            .speed(1.0)
+                                                                            .range(10.0..=2000.0)
+                                                                            .prefix("Z "),
+                                                                        )
+                                                                        .on_hover_text("Maximum Z-axis vertical travel (mm)")
+                                                                        .changed();
+                                                                },
+                                                            );
+
+                                                            grid_row(
+                                                                ui,
+                                                                "Spindle RPM (Min / Max)",
+                                                                None,
+                                                                |ui| {
+                                                                    dirty |= ui
+                                                                        .add(
+                                                                            egui::DragValue::new(
+                                                                                &mut m.spindle.min_rpm,
+                                                                            )
+                                                                            .speed(100.0)
+                                                                            .range(0.0..=60_000.0),
+                                                                        )
+                                                                        .on_hover_text("Minimum supported spindle speed (RPM)")
+                                                                        .changed();
+                                                                    ui.label("to");
+                                                                    dirty |= ui
+                                                                        .add(
+                                                                            egui::DragValue::new(
+                                                                                &mut m.spindle.max_rpm,
+                                                                            )
+                                                                            .speed(100.0)
+                                                                            .range(
+                                                                                100.0..=100_000.0,
+                                                                            ),
+                                                                        )
+                                                                        .on_hover_text("Maximum supported spindle speed (RPM)")
+                                                                        .changed();
+                                                                },
+                                                            );
+
+                                                            grid_row(
+                                                                ui,
+                                                                "Spindle Power (W)",
+                                                                None,
+                                                                |ui| {
+                                                                    let mut has_power = m
+                                                                        .spindle
+                                                                        .power_watts
+                                                                        .is_some();
+                                                                    if ui
+                                                                        .checkbox(
+                                                                            &mut has_power,
+                                                                            "Rated",
+                                                                        )
+                                                                        .on_hover_text(
+                                                                            "Specify continuous spindle motor power rating in watts",
+                                                                        )
+                                                                        .changed()
+                                                                    {
+                                                                        m.spindle.power_watts =
+                                                                            has_power
+                                                                                .then_some(1_500.0);
+                                                                        dirty = true;
+                                                                    }
+                                                                    if let Some(watts) =
+                                                                        &mut m.spindle.power_watts
+                                                                    {
+                                                                        if ui
+                                                                            .add(
+                                                                                egui::DragValue::new(
+                                                                                    watts,
+                                                                                )
+                                                                                .speed(50.0)
+                                                                                .range(
+                                                                                    50.0..=50_000.0,
+                                                                                )
+                                                                                .max_decimals(0)
+                                                                                .suffix(" W"),
+                                                                            )
+                                                                            .on_hover_text(
+                                                                                "Continuous spindle motor power rating (watts)",
+                                                                            )
+                                                                            .changed()
+                                                                        {
+                                                                            dirty = true;
+                                                                        }
+                                                                    } else {
+                                                                        ui.weak("Unspecified");
+                                                                    }
+                                                                },
+                                                            );
+
+                                                            grid_row(
+                                                                ui,
+                                                                "Collet / Holder",
+                                                                Some(
+                                                                    "Spindle taper or collet system (e.g., ER11, ER20, ISO20, BT30)",
+                                                                ),
+                                                                |ui| {
+                                                                    if ui
+                                                                        .add(
+                                                                            egui::TextEdit::singleline(
+                                                                                &mut m
+                                                                                    .spindle
+                                                                                    .collet_type,
+                                                                            )
+                                                                            .desired_width(
+                                                                                MACHINE_TEXT_WIDTH,
+                                                                            ),
+                                                                        )
+                                                                        .on_hover_text("Spindle taper or collet system (e.g., ER11, ER20, ISO20, BT30)")
+                                                                        .changed()
+                                                                    {
+                                                                        dirty = true;
+                                                                    }
+                                                                },
+                                                            );
+                                                        },
+                                                    );
+                                                });
+                                            },
+                                        );
+
+                                        section_card(
+                                            right,
+                                            "machine_shanks_card",
+                                            "Supported Shanks",
+                                            true,
+                                            |ui| {
+                                                ui.add_enabled_ui(!is_builtin, |ui| {
+                                                    let mut remove_shank_idx: Option<usize> = None;
+                                                    ui.horizontal_wrapped(|ui| {
+                                                        if m.spindle
+                                                            .supported_shank_diameters_mm
+                                                            .is_empty()
+                                                        {
+                                                            ui.weak(
+                                                                "Any shank diameter (unrestricted)",
+                                                            );
+                                                        } else {
+                                                            for (s_idx, &dia) in m
+                                                                .spindle
+                                                                .supported_shank_diameters_mm
+                                                                .iter()
+                                                                .enumerate()
                                                             {
-                                                                let exists = m
-                                                                    .spindle
-                                                                    .supported_shank_diameters_mm
-                                                                    .iter()
-                                                                    .any(|d| {
-                                                                        (*d - self
-                                                                            .new_shank_draft_mm)
-                                                                            .abs()
-                                                                            < 1e-3
-                                                                    });
-                                                                if !exists {
-                                                                    m.spindle
-                                                                        .supported_shank_diameters_mm
-                                                                        .push(
-                                                                            self.new_shank_draft_mm,
-                                                                        );
-                                                                    m.spindle
-                                                                        .supported_shank_diameters_mm
-                                                                        .sort_by(f64::total_cmp);
-                                                                    dirty = true;
-                                                                }
-                                                            }
-                                                        });
-                                                        ui.horizontal_wrapped(|ui| {
-                                                            ui.weak("Presets:");
-                                                            for preset in [
-                                                                3.175_f64, 4.0, 6.0, 6.35, 8.0,
-                                                                12.0,
-                                                            ] {
-                                                                let present = m
-                                                                    .spindle
-                                                                    .supported_shank_diameters_mm
-                                                                    .iter()
-                                                                    .any(|d| {
-                                                                        (*d - preset).abs() < 1e-3
-                                                                    });
                                                                 if ui
-                                                                    .selectable_label(
-                                                                        present,
-                                                                        format!(
-                                                                            "{} mm",
-                                                                            format_shank_mm(preset)
-                                                                        ),
-                                                                    )
+                                                                    .small_button(format!(
+                                                                        "{} mm [x]",
+                                                                        format_shank_mm(dia)
+                                                                    ))
                                                                     .on_hover_text(
-                                                                        "Toggle this standard collet shank diameter",
+                                                                        "Click to remove this supported collet shank diameter",
                                                                     )
                                                                     .clicked()
                                                                 {
-                                                                    if present {
-                                                                        m.spindle
-                                                                            .supported_shank_diameters_mm
-                                                                            .retain(|d| {
-                                                                                (*d - preset).abs()
-                                                                                    >= 1e-3
-                                                                            });
-                                                                    } else {
-                                                                        m.spindle
-                                                                            .supported_shank_diameters_mm
-                                                                            .push(preset);
-                                                                        m.spindle
-                                                                            .supported_shank_diameters_mm
-                                                                            .sort_by(f64::total_cmp);
-                                                                    }
-                                                                    dirty = true;
+                                                                    remove_shank_idx = Some(s_idx);
                                                                 }
                                                             }
-                                                        });
+                                                        }
                                                     });
-                                                });
-
-                                                grid_row(ui, "Tool Change", None, |ui| {
-                                                    egui::ComboBox::from_id_salt("machine_tc_combo")
-                                                        .selected_text(m.tool_change.label())
-                                                        .show_ui(ui, |ui| {
-                                                            for kind in [
-                                                                MachineToolChangeKind::Manual,
-                                                                MachineToolChangeKind::QuickChange,
-                                                                MachineToolChangeKind::AutomaticAtc,
-                                                            ] {
-                                                                if ui
-                                                                    .selectable_value(
-                                                                        &mut m.tool_change,
-                                                                        kind,
-                                                                        kind.label(),
-                                                                    )
-                                                                    .on_hover_text("Select tool-changing capability of this CNC machine")
-                                                                    .changed()
-                                                                {
-                                                                    dirty = true;
-                                                                }
-                                                            }
-                                                        })
-                                                        .response
-                                                        .on_hover_text("Select manual, quick-change, or automatic tool changer (ATC)");
-                                                });
-
-                                                grid_row(ui, "Toolsetter / Probe", None, |ui| {
-                                                    if ui
-                                                        .checkbox(
-                                                            &mut m.has_toolsetter,
-                                                            "Machine has fixed toolsetter",
-                                                        )
-                                                        .on_hover_text("Enable if the machine automatically probes tool length on tool changes")
-                                                        .changed()
-                                                    {
+                                                    if let Some(r_idx) = remove_shank_idx {
+                                                        m.spindle
+                                                            .supported_shank_diameters_mm
+                                                            .remove(r_idx);
                                                         dirty = true;
                                                     }
-                                                });
 
-                                                grid_row(
-                                                    ui,
-                                                    "Max Rapid XY / Z (mm/min)",
-                                                    None,
-                                                    |ui| {
-                                                        dirty |= ui
-                                                            .add(
-                                                                egui::DragValue::new(
-                                                                    &mut m
-                                                                        .kinematics
-                                                                        .max_rapid_xy_mm_min,
-                                                                )
-                                                                .speed(50.0)
-                                                                .range(100.0..=50_000.0)
-                                                                .prefix("XY "),
+                                                    ui.add_space(4.0);
+                                                    ui.horizontal_wrapped(|ui| {
+                                                        ui.add(
+                                                            egui::DragValue::new(
+                                                                &mut self.new_shank_draft_mm,
                                                             )
-                                                            .on_hover_text("Maximum XY G0 rapid traverse speed used for cycle-time estimation (mm/min)")
-                                                            .changed();
-                                                        dirty |= ui
-                                                            .add(
-                                                                egui::DragValue::new(
-                                                                    &mut m
-                                                                        .kinematics
-                                                                        .max_rapid_z_mm_min,
-                                                                )
-                                                                .speed(50.0)
-                                                                .range(50.0..=30_000.0)
-                                                                .prefix("Z "),
-                                                            )
-                                                            .on_hover_text("Maximum Z G0 rapid traverse speed used for cycle-time estimation (mm/min)")
-                                                            .changed();
-                                                    },
-                                                );
-
-                                                grid_row(
-                                                    ui,
-                                                    "Max Cut Feed XY / Z (mm/min)",
-                                                    None,
-                                                    |ui| {
-                                                        dirty |= ui
-                                                            .add(
-                                                                egui::DragValue::new(
-                                                                    &mut m
-                                                                        .kinematics
-                                                                        .max_cut_feed_xy_mm_min,
-                                                                )
-                                                                .speed(50.0)
-                                                                .range(50.0..=30_000.0)
-                                                                .prefix("XY "),
-                                                            )
-                                                            .on_hover_text("Maximum XY cutting feed rate (mm/min)")
-                                                            .changed();
-                                                        dirty |= ui
-                                                            .add(
-                                                                egui::DragValue::new(
-                                                                    &mut m
-                                                                        .kinematics
-                                                                        .max_cut_feed_z_mm_min,
-                                                                )
-                                                                .speed(25.0)
-                                                                .range(20.0..=15_000.0)
-                                                                .prefix("Z "),
-                                                            )
-                                                            .on_hover_text("Maximum Z plunge cutting feed rate (mm/min)")
-                                                            .changed();
-                                                    },
-                                                );
-
-                                                grid_row(
-                                                    ui,
-                                                    "Accel / Tool Change Time",
-                                                    None,
-                                                    |ui| {
-                                                        dirty |= ui
-                                                            .add(
-                                                                egui::DragValue::new(
-                                                                    &mut m.kinematics.accel_mm_s2,
-                                                                )
-                                                                .speed(10.0)
-                                                                .range(10.0..=20_000.0)
-                                                                .suffix(" mm/s²"),
-                                                            )
-                                                            .on_hover_text("Nominal axis acceleration for trapezoidal cycle-time estimation (mm/s^2)")
-                                                            .changed();
-                                                        dirty |= ui
-                                                            .add(
-                                                                egui::DragValue::new(
-                                                                    &mut m
-                                                                        .kinematics
-                                                                        .tool_change_time_sec,
-                                                                )
-                                                                .speed(1.0)
-                                                                .range(0.0..=300.0)
-                                                                .suffix(" s"),
-                                                            )
-                                                            .on_hover_text("Estimated seconds per tool change added to simulated cycle time")
-                                                            .changed();
-                                                    },
-                                                );
-
-                                                grid_row(
-                                                    ui,
-                                                    "Junction Deviation",
-                                                    Some(
-                                                        "Corner-blending junction deviation used for cycle-time lookahead estimation (mm)",
-                                                    ),
-                                                    |ui| {
-                                                        dirty |= ui
-                                                            .add(
-                                                                egui::DragValue::new(
-                                                                    &mut m
-                                                                        .kinematics
-                                                                        .junction_deviation_mm,
-                                                                )
-                                                                .speed(0.005)
-                                                                .range(0.0..=5.0)
-                                                                .fixed_decimals(3)
-                                                                .suffix(" mm"),
-                                                            )
+                                                            .speed(0.1)
+                                                            .range(0.5..=50.0)
+                                                            .max_decimals(3)
+                                                            .suffix(" mm"),
+                                                        )
+                                                        .on_hover_text(
+                                                            "Custom collet shank diameter to add (mm)",
+                                                        );
+                                                        if ui
+                                                            .small_button("+ Add Shank")
                                                             .on_hover_text(
-                                                                "Corner-blending junction deviation used for cycle-time lookahead estimation (mm)",
+                                                                "Add the specified shank diameter to this spindle's supported collet list",
                                                             )
-                                                            .changed();
-                                                    },
-                                                );
-
-                                                grid_row(ui, "Default Post Profile", None, |ui| {
-                                                    egui::ComboBox::from_id_salt("machine_post_combo")
-                                                        .selected_text(&m.default_post_profile)
-                                                        .show_ui(ui, |ui| {
-                                                            for p in &available_posts {
-                                                                if ui
-                                                                    .selectable_value(
-                                                                        &mut m.default_post_profile,
-                                                                        p.id.clone(),
-                                                                        format!(
-                                                                            "{} ({})",
-                                                                            p.name, p.id
-                                                                        ),
-                                                                    )
-                                                                    .on_hover_text("Assign this post-processor as the machine default")
-                                                                    .changed()
-                                                                {
-                                                                    dirty = true;
-                                                                }
+                                                            .clicked()
+                                                            && self.new_shank_draft_mm.is_finite()
+                                                            && self.new_shank_draft_mm > 0.0
+                                                        {
+                                                            let exists = m
+                                                                .spindle
+                                                                .supported_shank_diameters_mm
+                                                                .iter()
+                                                                .any(|d| {
+                                                                    (*d - self.new_shank_draft_mm)
+                                                                        .abs()
+                                                                        < 1e-3
+                                                                });
+                                                            if !exists {
+                                                                m.spindle
+                                                                    .supported_shank_diameters_mm
+                                                                    .push(self.new_shank_draft_mm);
+                                                                m.spindle
+                                                                    .supported_shank_diameters_mm
+                                                                    .sort_by(f64::total_cmp);
+                                                                dirty = true;
                                                             }
-                                                        })
-                                                        .response
-                                                        .on_hover_text("Default G-code post-processor profile applied to new Setups on this machine");
+                                                        }
+                                                    });
+
+                                                    ui.add_space(4.0);
+                                                    ui.horizontal_wrapped(|ui| {
+                                                        ui.weak("Presets:");
+                                                        for preset in [
+                                                            3.175_f64, 4.0, 6.0, 6.35, 8.0, 12.0,
+                                                        ] {
+                                                            let present = m
+                                                                .spindle
+                                                                .supported_shank_diameters_mm
+                                                                .iter()
+                                                                .any(|d| (*d - preset).abs() < 1e-3);
+                                                            if ui
+                                                                .selectable_label(
+                                                                    present,
+                                                                    format!(
+                                                                        "{} mm",
+                                                                        format_shank_mm(preset)
+                                                                    ),
+                                                                )
+                                                                .on_hover_text(
+                                                                    "Toggle this standard collet shank diameter",
+                                                                )
+                                                                .clicked()
+                                                            {
+                                                                if present {
+                                                                    m.spindle
+                                                                        .supported_shank_diameters_mm
+                                                                        .retain(|d| {
+                                                                            (*d - preset).abs()
+                                                                                >= 1e-3
+                                                                        });
+                                                                } else {
+                                                                    m.spindle
+                                                                        .supported_shank_diameters_mm
+                                                                        .push(preset);
+                                                                    m.spindle
+                                                                        .supported_shank_diameters_mm
+                                                                        .sort_by(f64::total_cmp);
+                                                                }
+                                                                dirty = true;
+                                                            }
+                                                        }
+                                                    });
                                                 });
-                                            });
-                                        });
+                                            },
+                                        );
+
+                                        section_card(
+                                            right,
+                                            "machine_kinematics_post_card",
+                                            "Tool Change, Kinematics & Post",
+                                            true,
+                                            |ui| {
+                                                ui.add_enabled_ui(!is_builtin, |ui| {
+                                                    inspector_grid(
+                                                        ui,
+                                                        "machine_kinematics_post_grid",
+                                                        |ui| {
+                                                            grid_row(
+                                                                ui,
+                                                                "Tool Change",
+                                                                None,
+                                                                |ui| {
+                                                                    egui::ComboBox::from_id_salt(
+                                                                        "machine_tc_combo",
+                                                                    )
+                                                                    .width(MACHINE_COMBO_WIDTH)
+                                                                    .selected_text(
+                                                                        m.tool_change.label(),
+                                                                    )
+                                                                    .show_ui(ui, |ui| {
+                                                                        for kind in [
+                                                                            MachineToolChangeKind::Manual,
+                                                                            MachineToolChangeKind::QuickChange,
+                                                                            MachineToolChangeKind::AutomaticAtc,
+                                                                        ] {
+                                                                            if ui
+                                                                                .selectable_value(
+                                                                                    &mut m
+                                                                                        .tool_change,
+                                                                                    kind,
+                                                                                    kind.label(),
+                                                                                )
+                                                                                .on_hover_text("Select tool-changing capability of this CNC machine")
+                                                                                .changed()
+                                                                            {
+                                                                                dirty = true;
+                                                                            }
+                                                                        }
+                                                                    })
+                                                                    .response
+                                                                    .on_hover_text("Select manual, quick-change, or automatic tool changer (ATC)");
+                                                                },
+                                                            );
+
+                                                            grid_row(
+                                                                ui,
+                                                                "Toolsetter / Probe",
+                                                                None,
+                                                                |ui| {
+                                                                    if ui
+                                                                        .checkbox(
+                                                                            &mut m.has_toolsetter,
+                                                                            "Machine has fixed toolsetter",
+                                                                        )
+                                                                        .on_hover_text("Enable if the machine automatically probes tool length on tool changes")
+                                                                        .changed()
+                                                                    {
+                                                                        dirty = true;
+                                                                    }
+                                                                },
+                                                            );
+
+                                                            grid_row(
+                                                                ui,
+                                                                "Max Rapid XY / Z (mm/min)",
+                                                                None,
+                                                                |ui| {
+                                                                    dirty |= ui
+                                                                        .add(
+                                                                            egui::DragValue::new(
+                                                                                &mut m
+                                                                                    .kinematics
+                                                                                    .max_rapid_xy_mm_min,
+                                                                            )
+                                                                            .speed(50.0)
+                                                                            .range(100.0..=50_000.0)
+                                                                            .prefix("XY "),
+                                                                        )
+                                                                        .on_hover_text("Maximum XY G0 rapid traverse speed used for cycle-time estimation (mm/min)")
+                                                                        .changed();
+                                                                    dirty |= ui
+                                                                        .add(
+                                                                            egui::DragValue::new(
+                                                                                &mut m
+                                                                                    .kinematics
+                                                                                    .max_rapid_z_mm_min,
+                                                                            )
+                                                                            .speed(50.0)
+                                                                            .range(50.0..=30_000.0)
+                                                                            .prefix("Z "),
+                                                                        )
+                                                                        .on_hover_text("Maximum Z G0 rapid traverse speed used for cycle-time estimation (mm/min)")
+                                                                        .changed();
+                                                                },
+                                                            );
+
+                                                            grid_row(
+                                                                ui,
+                                                                "Max Cut Feed XY / Z (mm/min)",
+                                                                None,
+                                                                |ui| {
+                                                                    dirty |= ui
+                                                                        .add(
+                                                                            egui::DragValue::new(
+                                                                                &mut m
+                                                                                    .kinematics
+                                                                                    .max_cut_feed_xy_mm_min,
+                                                                            )
+                                                                            .speed(50.0)
+                                                                            .range(50.0..=30_000.0)
+                                                                            .prefix("XY "),
+                                                                        )
+                                                                        .on_hover_text("Maximum XY cutting feed rate (mm/min)")
+                                                                        .changed();
+                                                                    dirty |= ui
+                                                                        .add(
+                                                                            egui::DragValue::new(
+                                                                                &mut m
+                                                                                    .kinematics
+                                                                                    .max_cut_feed_z_mm_min,
+                                                                            )
+                                                                            .speed(25.0)
+                                                                            .range(20.0..=15_000.0)
+                                                                            .prefix("Z "),
+                                                                        )
+                                                                        .on_hover_text("Maximum Z plunge cutting feed rate (mm/min)")
+                                                                        .changed();
+                                                                },
+                                                            );
+
+                                                            grid_row(
+                                                                ui,
+                                                                "Accel / Tool Change Time",
+                                                                None,
+                                                                |ui| {
+                                                                    dirty |= ui
+                                                                        .add(
+                                                                            egui::DragValue::new(
+                                                                                &mut m
+                                                                                    .kinematics
+                                                                                    .accel_mm_s2,
+                                                                            )
+                                                                            .speed(10.0)
+                                                                            .range(10.0..=20_000.0)
+                                                                            .suffix(" mm/s²"),
+                                                                        )
+                                                                        .on_hover_text("Nominal axis acceleration for trapezoidal cycle-time estimation (mm/s^2)")
+                                                                        .changed();
+                                                                    dirty |= ui
+                                                                        .add(
+                                                                            egui::DragValue::new(
+                                                                                &mut m
+                                                                                    .kinematics
+                                                                                    .tool_change_time_sec,
+                                                                            )
+                                                                            .speed(1.0)
+                                                                            .range(0.0..=300.0)
+                                                                            .suffix(" s"),
+                                                                        )
+                                                                        .on_hover_text("Estimated seconds per tool change added to simulated cycle time")
+                                                                        .changed();
+                                                                },
+                                                            );
+
+                                                            grid_row(
+                                                                ui,
+                                                                "Junction Deviation",
+                                                                Some(
+                                                                    "Corner-blending junction deviation used for cycle-time lookahead estimation (mm)",
+                                                                ),
+                                                                |ui| {
+                                                                    dirty |= ui
+                                                                        .add(
+                                                                            egui::DragValue::new(
+                                                                                &mut m
+                                                                                    .kinematics
+                                                                                    .junction_deviation_mm,
+                                                                            )
+                                                                            .speed(0.005)
+                                                                            .range(0.0..=5.0)
+                                                                            .fixed_decimals(3)
+                                                                            .suffix(" mm"),
+                                                                        )
+                                                                        .on_hover_text(
+                                                                            "Corner-blending junction deviation used for cycle-time lookahead estimation (mm)",
+                                                                        )
+                                                                        .changed();
+                                                                },
+                                                            );
+
+                                                            grid_row(
+                                                                ui,
+                                                                "Default Post Profile",
+                                                                None,
+                                                                |ui| {
+                                                                    egui::ComboBox::from_id_salt(
+                                                                        "machine_post_combo",
+                                                                    )
+                                                                    .width(MACHINE_COMBO_WIDTH)
+                                                                    .selected_text(
+                                                                        &m.default_post_profile,
+                                                                    )
+                                                                    .show_ui(ui, |ui| {
+                                                                        for p in &available_posts {
+                                                                            if ui
+                                                                                .selectable_value(
+                                                                                    &mut m.default_post_profile,
+                                                                                    p.id.clone(),
+                                                                                    format!(
+                                                                                        "{} ({})",
+                                                                                        p.name, p.id
+                                                                                    ),
+                                                                                )
+                                                                                .on_hover_text("Assign this post-processor as the machine default")
+                                                                                .changed()
+                                                                            {
+                                                                                dirty = true;
+                                                                            }
+                                                                        }
+                                                                    })
+                                                                    .response
+                                                                    .on_hover_text("Default G-code post-processor profile applied to new Setups on this machine");
+                                                                },
+                                                            );
+                                                        },
+                                                    );
+                                                });
+                                            },
+                                        );
                                     }
                                     MachineEditorTab::Rotary => {
                                         let m = &mut machines[self.selected_idx];
-                                        right.add_enabled_ui(!is_builtin, |ui| {
-                                            let mut has_rotary = m.rotary.is_some();
-                                            if ui
-                                                .checkbox(
-                                                    &mut has_rotary,
-                                                    "Equipped with 4th-Axis Rotary Module",
-                                                )
-                                                .changed()
-                                            {
-                                                if has_rotary {
-                                                    m.rotary = Some(MachineRotaryDefaults {
-                                                        axis: "A".to_string(),
-                                                        max_stock_diameter_mm: 92.0,
-                                                        max_stock_length_mm: 200.0,
-                                                        chuck_diameter_mm: 50.0,
-                                                        chuck_length_mm: 20.0,
-                                                        default_post_profile_4axis: Some(
-                                                            "grblhal_4axis".to_string(),
-                                                        ),
-                                                    });
-                                                } else {
-                                                    m.rotary = None;
-                                                }
-                                                dirty = true;
-                                            }
-
-                                            if let Some(rot) = &mut m.rotary {
-                                                ui.add_space(6.0);
-                                                inspector_grid(ui, "machine_rotary_grid", |ui| {
-                                                    grid_row(ui, "Rotary Axis", None, |ui| {
-                                                        dirty |= ui
-                                                            .selectable_value(
-                                                                &mut rot.axis,
-                                                                "A".to_string(),
-                                                                "A-Axis (around X)",
-                                                            )
-                                                            .changed();
-                                                        dirty |= ui
-                                                            .selectable_value(
-                                                                &mut rot.axis,
-                                                                "B".to_string(),
-                                                                "B-Axis (around Y)",
-                                                            )
-                                                            .changed();
-                                                    });
-
-                                                    grid_row(
-                                                        ui,
-                                                        "Max Stock Diameter / Length",
-                                                        None,
-                                                        |ui| {
-                                                            dirty |= ui
-                                                                .add(
-                                                                    egui::DragValue::new(
-                                                                        &mut rot
-                                                                            .max_stock_diameter_mm,
-                                                                    )
-                                                                    .speed(1.0)
-                                                                    .range(5.0..=500.0)
-                                                                    .prefix("Ø")
-                                                                    .suffix(" mm"),
-                                                                )
-                                                                .on_hover_text("Maximum stock swing diameter over the rotary bed (mm)")
-                                                                .changed();
-                                                            dirty |= ui
-                                                                .add(
-                                                                    egui::DragValue::new(
-                                                                        &mut rot
-                                                                            .max_stock_length_mm,
-                                                                    )
-                                                                    .speed(1.0)
-                                                                    .range(10.0..=2000.0)
-                                                                    .prefix("L ")
-                                                                    .suffix(" mm"),
-                                                                )
-                                                                .on_hover_text("Maximum cylindrical stock length between chuck and tailstock (mm)")
-                                                                .changed();
-                                                        },
-                                                    );
-
-                                                    grid_row(
-                                                        ui,
-                                                        "Chuck Diameter / Length",
-                                                        None,
-                                                        |ui| {
-                                                            dirty |= ui
-                                                                .add(
-                                                                    egui::DragValue::new(
-                                                                        &mut rot.chuck_diameter_mm,
-                                                                    )
-                                                                    .speed(1.0)
-                                                                    .range(10.0..=300.0)
-                                                                    .prefix("Ø")
-                                                                    .suffix(" mm"),
-                                                                )
-                                                                .on_hover_text("Outer diameter of the rotary chuck jaws used for collision checks (mm)")
-                                                                .changed();
-                                                            dirty |= ui
-                                                                .add(
-                                                                    egui::DragValue::new(
-                                                                        &mut rot.chuck_length_mm,
-                                                                    )
-                                                                    .speed(1.0)
-                                                                    .range(0.0..=200.0)
-                                                                    .prefix("L ")
-                                                                    .suffix(" mm"),
-                                                                )
-                                                                .on_hover_text("Axial length of the rotary chuck body protruding along the rotary axis (mm)")
-                                                                .changed();
-                                                        },
-                                                    );
-
-                                                    grid_row(ui, "Max Rotary Slew", None, |ui| {
-                                                        dirty |= ui
-                                                            .add(
-                                                                egui::DragValue::new(
-                                                                    &mut m
-                                                                        .kinematics
-                                                                        .max_rotary_rate_deg_min,
-                                                                )
-                                                                .speed(100.0)
-                                                                .range(60.0..=36_000.0)
-                                                                .suffix(" deg/min"),
-                                                            )
-                                                            .on_hover_text("Maximum angular slew speed of the 4th-axis rotary table (deg/min)")
-                                                            .changed();
-                                                    });
-
-                                                    grid_row(
-                                                        ui,
-                                                        "Default 4-Axis Post",
-                                                        None,
-                                                        |ui| {
-                                                            let current_p4 = rot
-                                                                .default_post_profile_4axis
-                                                                .clone()
-                                                                .unwrap_or_else(|| {
-                                                                    "linuxcnc_4axis".to_string()
-                                                                });
-                                                            egui::ComboBox::from_id_salt(
-                                                                "machine_4ax_post_combo",
-                                                            )
-                                                            .selected_text(&current_p4)
-                                                            .show_ui(ui, |ui| {
-                                                                for p in available_posts
-                                                                    .iter()
-                                                                    .filter(|p| p.rotary.enabled)
-                                                                {
-                                                                    if ui
-                                                                        .selectable_label(
-                                                                            current_p4 == p.id,
-                                                                            format!(
-                                                                                "{} ({})",
-                                                                                p.name, p.id
-                                                                            ),
-                                                                        )
-                                                                        .on_hover_text("Select default 4-axis post-processor for this machine")
-                                                                        .clicked()
-                                                                    {
-                                                                        rot.default_post_profile_4axis =
-                                                                            Some(p.id.clone());
-                                                                        dirty = true;
-                                                                    }
-                                                                }
-                                                            })
-                                                            .response
-                                                            .on_hover_text("Default 4-axis rotary post-processor profile for Setups using this machine");
-                                                        },
-                                                    );
-                                                });
-                                            }
-                                        });
-                                    }
-                                    MachineEditorTab::Tools => {
-                                        right.horizontal_wrapped(|ui| {
-                                            if ui
-                                                .button("Open in Tool Library ->")
-                                                .on_hover_text("Open the Tool Library Manager focused on this machine's tool set")
-                                                .clicked()
-                                            {
-                                                actions.open_tool_library_for_machine =
-                                                    Some(m_id_copy.clone());
-                                            }
-                                            if !is_builtin && machines.len() > 1 {
-                                                if self.copy_source_machine_idx >= machines.len()
-                                                    || self.copy_source_machine_idx
-                                                        == self.selected_idx
-                                                {
-                                                    self.copy_source_machine_idx =
-                                                        usize::from(self.selected_idx == 0);
-                                                }
-                                                ui.separator();
-                                                ui.label("Copy tool from:");
-                                                egui::ComboBox::from_id_salt("copy_tool_src_machine")
-                                                    .selected_text(
-                                                        &machines[self.copy_source_machine_idx]
-                                                            .name,
-                                                    )
-                                                    .show_ui(ui, |ui| {
-                                                        for (i, other) in
-                                                            machines.iter().enumerate()
-                                                        {
-                                                            if i == self.selected_idx {
-                                                                continue;
-                                                            }
-                                                            ui.selectable_value(
-                                                                &mut self.copy_source_machine_idx,
-                                                                i,
-                                                                &other.name,
-                                                            )
-                                                            .on_hover_text("Choose source machine to copy a cutting tool from");
-                                                        }
-                                                    })
-                                                    .response
-                                                    .on_hover_text("Select another CNC machine profile to copy tools from");
-                                                ui.menu_button("+ Add Tool", |ui| {
-                                                    for (t_idx, tool) in machines
-                                                        [self.copy_source_machine_idx]
-                                                        .tools
-                                                        .iter()
-                                                        .enumerate()
+                                        section_card(
+                                            right,
+                                            "machine_rotary_card",
+                                            "4th-Axis Rotary Module",
+                                            true,
+                                            |ui| {
+                                                ui.add_enabled_ui(!is_builtin, |ui| {
+                                                    let mut has_rotary = m.rotary.is_some();
+                                                    if ui
+                                                        .checkbox(
+                                                            &mut has_rotary,
+                                                            "Equipped with 4th-Axis Rotary Module",
+                                                        )
+                                                        .changed()
                                                     {
-                                                        if ui
-                                                            .button(format!(
-                                                                "T{} {}",
-                                                                tool.tool_number, tool.name
-                                                            ))
-                                                            .on_hover_text("Copy this tool and its presets into the selected custom machine")
-                                                            .clicked()
-                                                        {
-                                                            copy_from_idx_and_tool = Some((
-                                                                self.copy_source_machine_idx,
-                                                                t_idx,
-                                                            ));
-                                                            ui.close();
+                                                        if has_rotary {
+                                                            m.rotary = Some(MachineRotaryDefaults {
+                                                                axis: "A".to_string(),
+                                                                max_stock_diameter_mm: 92.0,
+                                                                max_stock_length_mm: 200.0,
+                                                                chuck_diameter_mm: 50.0,
+                                                                chuck_length_mm: 20.0,
+                                                                default_post_profile_4axis: Some(
+                                                                    "grblhal_4axis".to_string(),
+                                                                ),
+                                                            });
+                                                        } else {
+                                                            m.rotary = None;
                                                         }
+                                                        dirty = true;
+                                                    }
+
+                                                    if let Some(rot) = &mut m.rotary {
+                                                        ui.add_space(6.0);
+                                                        inspector_grid(
+                                                            ui,
+                                                            "machine_rotary_grid",
+                                                            |ui| {
+                                                                grid_row(
+                                                                    ui,
+                                                                    "Rotary Axis",
+                                                                    None,
+                                                                    |ui| {
+                                                                        dirty |= ui
+                                                                            .selectable_value(
+                                                                                &mut rot.axis,
+                                                                                "A".to_string(),
+                                                                                "A-Axis (around X)",
+                                                                            )
+                                                                            .changed();
+                                                                        dirty |= ui
+                                                                            .selectable_value(
+                                                                                &mut rot.axis,
+                                                                                "B".to_string(),
+                                                                                "B-Axis (around Y)",
+                                                                            )
+                                                                            .changed();
+                                                                    },
+                                                                );
+
+                                                                grid_row(
+                                                                    ui,
+                                                                    "Max Stock Diameter / Length",
+                                                                    None,
+                                                                    |ui| {
+                                                                        dirty |= ui
+                                                                            .add(
+                                                                                egui::DragValue::new(
+                                                                                    &mut rot.max_stock_diameter_mm,
+                                                                                )
+                                                                                .speed(1.0)
+                                                                                .range(5.0..=500.0)
+                                                                                .prefix("Ø")
+                                                                                .suffix(" mm"),
+                                                                            )
+                                                                            .on_hover_text("Maximum stock swing diameter over the rotary bed (mm)")
+                                                                            .changed();
+                                                                        dirty |= ui
+                                                                            .add(
+                                                                                egui::DragValue::new(
+                                                                                    &mut rot.max_stock_length_mm,
+                                                                                )
+                                                                                .speed(1.0)
+                                                                                .range(10.0..=2000.0)
+                                                                                .prefix("L ")
+                                                                                .suffix(" mm"),
+                                                                            )
+                                                                            .on_hover_text("Maximum cylindrical stock length between chuck and tailstock (mm)")
+                                                                            .changed();
+                                                                    },
+                                                                );
+
+                                                                grid_row(
+                                                                    ui,
+                                                                    "Chuck Diameter / Length",
+                                                                    None,
+                                                                    |ui| {
+                                                                        dirty |= ui
+                                                                            .add(
+                                                                                egui::DragValue::new(
+                                                                                    &mut rot.chuck_diameter_mm,
+                                                                                )
+                                                                                .speed(1.0)
+                                                                                .range(10.0..=300.0)
+                                                                                .prefix("Ø")
+                                                                                .suffix(" mm"),
+                                                                            )
+                                                                            .on_hover_text("Outer diameter of the rotary chuck jaws used for collision checks (mm)")
+                                                                            .changed();
+                                                                        dirty |= ui
+                                                                            .add(
+                                                                                egui::DragValue::new(
+                                                                                    &mut rot.chuck_length_mm,
+                                                                                )
+                                                                                .speed(1.0)
+                                                                                .range(0.0..=200.0)
+                                                                                .prefix("L ")
+                                                                                .suffix(" mm"),
+                                                                            )
+                                                                            .on_hover_text("Axial length of the rotary chuck body protruding along the rotary axis (mm)")
+                                                                            .changed();
+                                                                    },
+                                                                );
+
+                                                                grid_row(
+                                                                    ui,
+                                                                    "Max Rotary Slew",
+                                                                    None,
+                                                                    |ui| {
+                                                                        dirty |= ui
+                                                                            .add(
+                                                                                egui::DragValue::new(
+                                                                                    &mut m
+                                                                                        .kinematics
+                                                                                        .max_rotary_rate_deg_min,
+                                                                                )
+                                                                                .speed(100.0)
+                                                                                .range(60.0..=36_000.0)
+                                                                                .suffix(" deg/min"),
+                                                                            )
+                                                                            .on_hover_text("Maximum angular slew speed of the 4th-axis rotary table (deg/min)")
+                                                                            .changed();
+                                                                    },
+                                                                );
+
+                                                                grid_row(
+                                                                    ui,
+                                                                    "Default 4-Axis Post",
+                                                                    None,
+                                                                    |ui| {
+                                                                        let current_p4 = rot
+                                                                            .default_post_profile_4axis
+                                                                            .clone()
+                                                                            .unwrap_or_else(|| {
+                                                                                "linuxcnc_4axis"
+                                                                                    .to_string()
+                                                                            });
+                                                                        egui::ComboBox::from_id_salt(
+                                                                            "machine_4ax_post_combo",
+                                                                        )
+                                                                        .width(MACHINE_COMBO_WIDTH)
+                                                                        .selected_text(&current_p4)
+                                                                        .show_ui(ui, |ui| {
+                                                                            for p in available_posts
+                                                                                .iter()
+                                                                                .filter(|p| {
+                                                                                    p.rotary.enabled
+                                                                                })
+                                                                            {
+                                                                                if ui
+                                                                                    .selectable_label(
+                                                                                        current_p4
+                                                                                            == p.id,
+                                                                                        format!(
+                                                                                            "{} ({})",
+                                                                                            p.name,
+                                                                                            p.id
+                                                                                        ),
+                                                                                    )
+                                                                                    .on_hover_text("Select default 4-axis post-processor for this machine")
+                                                                                    .clicked()
+                                                                                {
+                                                                                    rot.default_post_profile_4axis =
+                                                                                        Some(
+                                                                                            p.id.clone(),
+                                                                                        );
+                                                                                    dirty = true;
+                                                                                }
+                                                                            }
+                                                                        })
+                                                                        .response
+                                                                        .on_hover_text("Default 4-axis rotary post-processor profile for Setups using this machine");
+                                                                    },
+                                                                );
+                                                            },
+                                                        );
+                                                    } else {
+                                                        ui.add_space(4.0);
+                                                        ui.weak(
+                                                            "3-axis configuration. Enable above to configure 4th-axis rotary stock envelope, chuck collision geometry, and default 4-axis post profile.",
+                                                        );
                                                     }
                                                 });
-                                            }
-                                        });
-                                        right.add_space(4.0);
-                                        for tool in &machines[self.selected_idx].tools {
-                                            right.label(format!(
-                                                "T{:<2}  {}  —  {} | Ø{:.3} mm | LOC {:.1} mm | Shank Ø{:.3} mm ({} preset{})",
-                                                tool.tool_number,
-                                                tool.name,
-                                                tool.geometry.kind_label(),
-                                                tool.geometry.cutting_diameter_mm(),
-                                                tool.geometry.flute_length_mm(),
-                                                tool.geometry.shank_diameter_mm(),
-                                                tool.presets.len(),
-                                                if tool.presets.len() == 1 { "" } else { "s" }
-                                            ));
-                                        }
+                                            },
+                                        );
+                                    }
+                                    MachineEditorTab::Tools => {
+                                        section_card(
+                                            right,
+                                            "machine_tools_card",
+                                            "Machine Tool Set",
+                                            true,
+                                            |ui| {
+                                                ui.horizontal_wrapped(|ui| {
+                                                    if ui
+                                                        .button("Open in Tool Library ->")
+                                                        .on_hover_text("Open the Tool Library Manager focused on this machine's tool set")
+                                                        .clicked()
+                                                    {
+                                                        actions.open_tool_library_for_machine =
+                                                            Some(m_id_copy.clone());
+                                                    }
+                                                    if !is_builtin && machines.len() > 1 {
+                                                        if self.copy_source_machine_idx
+                                                            >= machines.len()
+                                                            || self.copy_source_machine_idx
+                                                                == self.selected_idx
+                                                        {
+                                                            self.copy_source_machine_idx =
+                                                                usize::from(self.selected_idx == 0);
+                                                        }
+                                                        ui.separator();
+                                                        ui.label("Copy tool from:");
+                                                        egui::ComboBox::from_id_salt(
+                                                            "copy_tool_src_machine",
+                                                        )
+                                                        .selected_text(
+                                                            &machines[self.copy_source_machine_idx]
+                                                                .name,
+                                                        )
+                                                        .show_ui(ui, |ui| {
+                                                            for (i, other) in
+                                                                machines.iter().enumerate()
+                                                            {
+                                                                if i == self.selected_idx {
+                                                                    continue;
+                                                                }
+                                                                ui.selectable_value(
+                                                                    &mut self
+                                                                        .copy_source_machine_idx,
+                                                                    i,
+                                                                    &other.name,
+                                                                )
+                                                                .on_hover_text("Choose source machine to copy a cutting tool from");
+                                                            }
+                                                        })
+                                                        .response
+                                                        .on_hover_text("Select another CNC machine profile to copy tools from");
+                                                        ui.menu_button("+ Add Tool", |ui| {
+                                                            for (t_idx, tool) in machines
+                                                                [self.copy_source_machine_idx]
+                                                                .tools
+                                                                .iter()
+                                                                .enumerate()
+                                                            {
+                                                                if ui
+                                                                    .button(format!(
+                                                                        "T{} {}",
+                                                                        tool.tool_number, tool.name
+                                                                    ))
+                                                                    .on_hover_text("Copy this tool and its presets into the selected custom machine")
+                                                                    .clicked()
+                                                                {
+                                                                    copy_from_idx_and_tool = Some((
+                                                                        self.copy_source_machine_idx,
+                                                                        t_idx,
+                                                                    ));
+                                                                    ui.close();
+                                                                }
+                                                            }
+                                                        });
+                                                    }
+                                                });
+                                                ui.add_space(6.0);
+                                                if machines[self.selected_idx].tools.is_empty() {
+                                                    ui.weak(
+                                                        "No preferred tools assigned to this machine.",
+                                                    );
+                                                } else {
+                                                    for tool in &machines[self.selected_idx].tools {
+                                                        ui.label(format!(
+                                                            "T{:<2}  {}  —  {} | Ø{:.3} mm | LOC {:.1} mm | Shank Ø{:.3} mm ({} preset{})",
+                                                            tool.tool_number,
+                                                            tool.name,
+                                                            tool.geometry.kind_label(),
+                                                            tool.geometry.cutting_diameter_mm(),
+                                                            tool.geometry.flute_length_mm(),
+                                                            tool.geometry.shank_diameter_mm(),
+                                                            tool.presets.len(),
+                                                            if tool.presets.len() == 1 {
+                                                                ""
+                                                            } else {
+                                                                "s"
+                                                            }
+                                                        ));
+                                                    }
+                                                }
+                                            },
+                                        );
                                     }
                                 }
 
@@ -1372,6 +1570,19 @@ mod tests {
         ]
     }
 
+    fn scroll_at(pt: egui::Pos2, delta_y: f32) -> Vec<egui::Event> {
+        vec![
+            egui::Event::PointerMoved(pt),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, delta_y),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    }
+
     fn type_replace_events(text: &str, commit_enter: bool) -> Vec<egui::Event> {
         let mut ev = vec![
             egui::Event::Key {
@@ -1443,8 +1654,17 @@ mod tests {
         state.selected_idx = 0; // Built-in first
         state.custom_save_dir = Some(tmp.clone());
 
+        let right_pane_pt = egui::pos2(720.0, 480.0);
+
         // 1. Built-in machine must remain strictly read-only when clicking "+ Add Shank" or presets
         let _ = run_mm_frame(&ctx, &mut state, &mut machines, &mut logs, Vec::new());
+        let _ = run_mm_frame(
+            &ctx,
+            &mut state,
+            &mut machines,
+            &mut logs,
+            scroll_at(right_pane_pt, -300.0),
+        );
         let (s_bi, _) = run_mm_frame(&ctx, &mut state, &mut machines, &mut logs, Vec::new());
         let add_bi_pt = s_bi
             .iter()
@@ -1464,7 +1684,13 @@ mod tests {
         // 2. Switch to custom machine and edit Description, Spindle Power, Shanks, and Junction Deviation
         state.selected_idx = 1;
         state.new_shank_draft_mm = 5.0;
-        let _ = run_mm_frame(&ctx, &mut state, &mut machines, &mut logs, Vec::new());
+        let _ = run_mm_frame(
+            &ctx,
+            &mut state,
+            &mut machines,
+            &mut logs,
+            scroll_at(right_pane_pt, 400.0),
+        );
         let (s_c1, _) = run_mm_frame(&ctx, &mut state, &mut machines, &mut logs, Vec::new());
 
         // Edit Description
@@ -1508,6 +1734,15 @@ mod tests {
         );
         let _ = run_mm_frame(&ctx, &mut state, &mut machines, &mut logs, Vec::new());
         assert_eq!(machines[1].spindle.power_watts, Some(2200.0));
+
+        // Scroll down to Supported Shanks & Tool Change / Kinematics cards
+        let _ = run_mm_frame(
+            &ctx,
+            &mut state,
+            &mut machines,
+            &mut logs,
+            scroll_at(right_pane_pt, -320.0),
+        );
 
         // Add custom shank 5.0 mm via "+ Add Shank"
         let (s_c3, _) = run_mm_frame(&ctx, &mut state, &mut machines, &mut logs, Vec::new());
@@ -1716,5 +1951,243 @@ mod tests {
             .is_some())
         );
         assert_eq!(state.selected_idx, 2);
+    }
+
+    fn collect_text_shapes(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect)> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+            match shape {
+                egui::Shape::Text(ts) => {
+                    out.push((ts.galley.text().to_string(), ts.visual_bounding_rect()));
+                }
+                egui::Shape::Vec(v) => {
+                    for s in v {
+                        walk(s, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for cs in shapes {
+            walk(&cs.shape, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn machine_manager_modal_opening_stability_12_frames_all_tabs_and_themes() {
+        use super::{MACHINE_MANAGER_WINDOW_ID, MachineEditorTab};
+        use crate::theme::{AppTheme, apply_theme};
+
+        let win_id = egui::Id::unique(MACHINE_MANAGER_WINDOW_ID);
+        let tabs = [
+            MachineEditorTab::SpecsKinematics,
+            MachineEditorTab::Rotary,
+            MachineEditorTab::Tools,
+        ];
+
+        for theme in AppTheme::ALL {
+            for tab in tabs {
+                let ctx = egui::Context::default();
+                apply_theme(&ctx, theme);
+                let mut machines = chip_machines::builtin_machine_definitions();
+                let mut logs = Vec::new();
+                let mut state = MachineManagerModalState::new();
+                state.open = true;
+                state.tab = tab;
+
+                let mut rects = Vec::new();
+                for frame in 0..12 {
+                    let mut out = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(1400.0, 1000.0),
+                            )),
+                            time: Some(frame as f64 * 0.016),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            let _ = state.show(
+                                ui.ctx(),
+                                &mut machines,
+                                "generic",
+                                "generic",
+                                &mut logs,
+                            );
+                        },
+                    );
+                    out.textures_delta.clear();
+                    let rect = ctx
+                        .memory(|m| m.area_rect(win_id))
+                        .expect("Machine Manager window rect must exist on every frame");
+                    rects.push(rect);
+                }
+
+                let base = rects[1];
+                assert!(
+                    base.width() >= 900.0,
+                    "theme={theme:?} tab={tab:?}: modal should open at full width, got {:.1}",
+                    base.width()
+                );
+                assert!(
+                    base.height() < 760.0,
+                    "theme={theme:?} tab={tab:?}: modal must stay near default height (~700 px) and not expand toward viewport height, got {:.1}",
+                    base.height()
+                );
+                for (idx, r) in rects.iter().enumerate().skip(2) {
+                    assert!(
+                        (r.width() - base.width()).abs() <= 1.0
+                            && (r.height() - base.height()).abs() <= 1.0,
+                        "theme={theme:?} tab={tab:?}: Machine Manager modal crept on frame {}: ({:.2}, {:.2}) vs frame 2 ({:.2}, {:.2})",
+                        idx + 1,
+                        r.width(),
+                        r.height(),
+                        base.width(),
+                        base.height()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn machine_manager_supported_shanks_never_overlap_tool_change_or_toolsetter() {
+        use crate::theme::{AppTheme, apply_theme};
+
+        let builtin = builtin_generic_machine();
+        let mut custom =
+            clone_machine_definition(&builtin, "wide-shank-mill", "Wide Shank Mill").unwrap();
+        custom.spindle.supported_shank_diameters_mm =
+            vec![1.5, 2.0, 3.0, 3.175, 4.0, 5.0, 6.0, 6.35, 8.0, 10.0, 12.0];
+
+        for theme in AppTheme::ALL {
+            for selected_idx in [0usize, 1usize] {
+                let ctx = egui::Context::default();
+                apply_theme(&ctx, theme);
+                let mut machines = vec![builtin.clone(), custom.clone()];
+                let mut logs = Vec::new();
+                let mut state = MachineManagerModalState::new();
+                state.open = true;
+                state.selected_idx = selected_idx;
+
+                // Render on a tall viewport and scroll the right detail pane so BOTH the
+                // Supported Shanks card and the Tool Change, Kinematics & Post card are fully
+                // visible inside the ScrollArea clip rect.
+                let mut last_shapes = Vec::new();
+                let mut win_rect = egui::Rect::NOTHING;
+                for frame in 0..6 {
+                    let events = if frame == 2 || frame == 3 {
+                        let right_pt = egui::pos2(
+                            win_rect.left() + win_rect.width() * 0.65,
+                            win_rect.center().y,
+                        );
+                        scroll_at(right_pt, -320.0)
+                    } else {
+                        Vec::new()
+                    };
+                    let mut out = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(1400.0, 1100.0),
+                            )),
+                            time: Some(frame as f64 * 0.016),
+                            events,
+                            ..Default::default()
+                        },
+                        |ui| {
+                            let _ = state.show(
+                                ui.ctx(),
+                                &mut machines,
+                                "generic",
+                                "generic",
+                                &mut logs,
+                            );
+                        },
+                    );
+                    out.textures_delta.clear();
+                    win_rect = ctx
+                        .memory(|m| m.area_rect(egui::Id::unique(super::MACHINE_MANAGER_WINDOW_ID)))
+                        .expect("Machine Manager window rect must exist");
+                    last_shapes = out.shapes;
+                }
+
+                let texts = collect_text_shapes(&last_shapes);
+                let find_rect = |needle: &str| -> egui::Rect {
+                    texts
+                        .iter()
+                        .find(|(t, _)| t == needle)
+                        .unwrap_or_else(|| {
+                            let sample: Vec<&str> = texts.iter().map(|(t, _)| t.as_str()).collect();
+                            panic!(
+                                "theme={theme:?} selected_idx={selected_idx} win_rect={win_rect:?}: missing text '{needle}'; rendered={sample:?}"
+                            )
+                        })
+                        .1
+                };
+
+                let shanks_controls = [
+                    find_rect("Supported Shanks"),
+                    find_rect("3 mm [x]"),
+                    find_rect("12 mm [x]"),
+                    find_rect("+ Add Shank"),
+                    find_rect("Presets:"),
+                    find_rect("3.175 mm"),
+                    find_rect("12 mm"),
+                ];
+                let shanks_max_bottom = shanks_controls
+                    .iter()
+                    .map(|r| r.bottom())
+                    .fold(f32::NEG_INFINITY, f32::max);
+
+                let following_controls = [
+                    find_rect("Tool Change, Kinematics & Post"),
+                    find_rect("Tool Change"),
+                    find_rect("Toolsetter / Probe"),
+                    find_rect("Machine has fixed toolsetter"),
+                ];
+                let following_min_top = following_controls
+                    .iter()
+                    .map(|r| r.top())
+                    .fold(f32::INFINITY, f32::min);
+
+                assert!(
+                    shanks_max_bottom < following_min_top,
+                    "theme={theme:?} selected_idx={selected_idx}: Supported Shanks bottom ({shanks_max_bottom:.1}) must sit strictly above Tool Change / Toolsetter top ({following_min_top:.1})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn machine_manager_contains_no_banned_exotic_unicode_glyphs() {
+        use super::MachineEditorTab;
+        use crate::theme::{AppTheme, apply_theme};
+
+        const BANNED: [char; 6] = ['✓', '☑', '☐', '▾', '▸', '↳'];
+        let ctx = egui::Context::default();
+        apply_theme(&ctx, AppTheme::Dark);
+        let mut machines = chip_machines::builtin_machine_definitions();
+        let mut logs = Vec::new();
+        let mut state = MachineManagerModalState::new();
+        state.open = true;
+
+        for tab in [
+            MachineEditorTab::SpecsKinematics,
+            MachineEditorTab::Rotary,
+            MachineEditorTab::Tools,
+        ] {
+            state.tab = tab;
+            let (shapes, _) = run_mm_frame(&ctx, &mut state, &mut machines, &mut logs, Vec::new());
+            for (text, _) in collect_text_shapes(&shapes) {
+                for ch in BANNED {
+                    assert!(
+                        !text.contains(ch),
+                        "tab={tab:?}: rendered text {text:?} contains banned exotic glyph '{ch}'"
+                    );
+                }
+            }
+        }
     }
 }

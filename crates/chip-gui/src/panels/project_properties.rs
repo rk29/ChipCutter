@@ -12,7 +12,8 @@ use crate::{
     theme::ThemeTokens,
     widgets::{
         BadgeTone, INPUT_COL_WIDTH, InspectorForm, ModalShell, badge_pill, grid_row,
-        inspector_grid, inspector_scroll_area, modal_footer, section_card, static_card,
+        inspector_grid, inspector_scroll_area, modal_body_height, modal_footer, section_card,
+        static_card,
     },
 };
 
@@ -609,9 +610,7 @@ pub fn show_project_properties_modal(
             &mut keep_open,
             |ui| {
                 let total_w = ui.available_width().max(440.0);
-                let total_h = ui.available_height().max(260.0);
-                let footer_h = 38.0_f32;
-                let body_h = (total_h - footer_h).max(180.0);
+                let body_h = modal_body_height(ui, 180.0);
                 ui.set_min_width(total_w);
 
                 ui.allocate_ui_with_layout(

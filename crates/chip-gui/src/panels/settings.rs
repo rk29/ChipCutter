@@ -11,8 +11,8 @@ use crate::{
     prefs::UserPreferences,
     theme::{AppTheme, ThemeTokens},
     widgets::{
-        INPUT_COL_WIDTH, ModalShell, grid_row, inspector_grid, modal_footer, section_card,
-        split_pane_layout,
+        INPUT_COL_WIDTH, ModalShell, grid_row, inspector_grid, modal_body_height, modal_footer,
+        section_card, split_pane_layout,
     },
 };
 
@@ -117,7 +117,7 @@ pub fn show_settings_modal(
             &mut keep_open,
             |ui| {
                 let total_w = ui.available_width().max(660.0);
-                let body_h = (ui.available_height() - 38.0).max(340.0);
+                let body_h = modal_body_height(ui, 300.0);
                 let current_section = state.active_section;
                 let picked_section = ui
                     .allocate_ui_with_layout(
@@ -131,7 +131,7 @@ pub fn show_settings_modal(
                                 ui,
                                 ("settings_split", current_section as u8),
                                 rail_w,
-                                340.0,
+                                300.0,
                                 |ui| {
                                     let mut next_sec = None;
                                     egui::Frame::NONE
@@ -791,79 +791,82 @@ mod tests {
         let machines = chip_machines::builtin_machine_definitions();
         let win_id = egui::Id::unique(super::APPLICATION_SETTINGS_WINDOW_ID);
 
-        for section in SettingsSection::ALL {
-            let ctx = egui::Context::default();
-            let mut state = SettingsModalState::default();
-            state.open_section(section);
+        for theme in AppTheme::ALL {
+            for section in SettingsSection::ALL {
+                let ctx = egui::Context::default();
+                crate::theme::apply_theme(&ctx, theme);
+                let mut state = SettingsModalState::default();
+                state.open_section(section);
 
-            let mut prefs = UserPreferences::default();
-            let mut mouse_preset = MousePreset::Fusion360;
-            let mut orbit_mode = OrbitMode::TurntableZUp;
-            let mut show_z_planes = true;
-            let mut show_all_setup_toolpaths = true;
-            let mut show_grid = true;
-            let mut sim_engine = SimEngineKind::TriDexel;
-            let mut sim_resolution = SimResolution::Standard;
-            let mut sim_backend = SimComputeBackendChoice::Auto;
-            let mut sim_mesh_skinning = true;
+                let mut prefs = UserPreferences::default();
+                let mut mouse_preset = MousePreset::Fusion360;
+                let mut orbit_mode = OrbitMode::TurntableZUp;
+                let mut show_z_planes = true;
+                let mut show_all_setup_toolpaths = true;
+                let mut show_grid = true;
+                let mut sim_engine = SimEngineKind::TriDexel;
+                let mut sim_resolution = SimResolution::Standard;
+                let mut sim_backend = SimComputeBackendChoice::Auto;
+                let mut sim_mesh_skinning = true;
 
-            let mut rects = Vec::new();
-            for frame in 0..30 {
-                let input = egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::Vec2::new(1400.0, 900.0),
-                    )),
-                    time: Some(frame as f64 * 0.016),
-                    ..Default::default()
-                };
-                let mut out = ctx.run_ui(input, |ui| {
-                    let _ = show_settings_modal(
-                        ui.ctx(),
-                        &mut state,
-                        SettingsModalCtx {
-                            theme: AppTheme::Dark,
-                            project_units: DisplayUnit::Millimeter,
-                            prefs: &mut prefs,
-                            mouse_preset: &mut mouse_preset,
-                            orbit_mode: &mut orbit_mode,
-                            orthographic: true,
-                            show_z_planes: &mut show_z_planes,
-                            show_all_setup_toolpaths: &mut show_all_setup_toolpaths,
-                            show_grid: &mut show_grid,
-                            sim_engine: &mut sim_engine,
-                            sim_resolution: &mut sim_resolution,
-                            sim_backend: &mut sim_backend,
-                            sim_mesh_skinning: &mut sim_mesh_skinning,
-                            gpu_adapter_info: None,
-                            machines: &machines,
-                        },
-                    );
-                });
-                out.textures_delta.clear();
-                let rect = ctx
-                    .memory(|m| m.area_rect(win_id))
-                    .expect("Application Settings window rect must exist");
-                rects.push(rect);
-            }
+                let mut rects = Vec::new();
+                for frame in 0..30 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::Vec2::new(1400.0, 900.0),
+                        )),
+                        time: Some(frame as f64 * 0.016),
+                        ..Default::default()
+                    };
+                    let mut out = ctx.run_ui(input, |ui| {
+                        let _ = show_settings_modal(
+                            ui.ctx(),
+                            &mut state,
+                            SettingsModalCtx {
+                                theme,
+                                project_units: DisplayUnit::Millimeter,
+                                prefs: &mut prefs,
+                                mouse_preset: &mut mouse_preset,
+                                orbit_mode: &mut orbit_mode,
+                                orthographic: true,
+                                show_z_planes: &mut show_z_planes,
+                                show_all_setup_toolpaths: &mut show_all_setup_toolpaths,
+                                show_grid: &mut show_grid,
+                                sim_engine: &mut sim_engine,
+                                sim_resolution: &mut sim_resolution,
+                                sim_backend: &mut sim_backend,
+                                sim_mesh_skinning: &mut sim_mesh_skinning,
+                                gpu_adapter_info: None,
+                                machines: &machines,
+                            },
+                        );
+                    });
+                    out.textures_delta.clear();
+                    let rect = ctx
+                        .memory(|m| m.area_rect(win_id))
+                        .expect("Application Settings window rect must exist");
+                    rects.push(rect);
+                }
 
-            assert!(
-                rects[0].width() >= 720.0,
-                "section {section:?}: Frame 1 Application Settings window must open at full width (>= 720 px), got {:.1} px",
-                rects[0].width()
-            );
-            let base_w = rects[1].width();
-            let base_h = rects[1].height();
-            for (idx, r) in rects.iter().enumerate().skip(2) {
                 assert!(
-                    (r.width() - base_w).abs() < 1.0 && (r.height() - base_h).abs() < 1.0,
-                    "section {section:?}: Application Settings window crept on frame {}: ({:.2}, {:.2}) vs frame 2 ({:.2}, {:.2})",
-                    idx + 1,
-                    r.width(),
-                    r.height(),
-                    base_w,
-                    base_h
+                    rects[0].width() >= 720.0,
+                    "theme {theme:?} section {section:?}: Frame 1 Application Settings window must open at full width (>= 720 px), got {:.1} px",
+                    rects[0].width()
                 );
+                let base_w = rects[1].width();
+                let base_h = rects[1].height();
+                for (idx, r) in rects.iter().enumerate().skip(2) {
+                    assert!(
+                        (r.width() - base_w).abs() < 1.0 && (r.height() - base_h).abs() < 1.0,
+                        "theme {theme:?} section {section:?}: Application Settings window crept on frame {}: ({:.2}, {:.2}) vs frame 2 ({:.2}, {:.2})",
+                        idx + 1,
+                        r.width(),
+                        r.height(),
+                        base_w,
+                        base_h
+                    );
+                }
             }
         }
     }

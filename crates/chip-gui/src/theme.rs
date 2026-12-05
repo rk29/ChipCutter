@@ -326,7 +326,10 @@ pub fn apply_theme(ctx: &egui::Context, theme: AppTheme) {
         AppTheme::Dark => Color32::from_rgba_unmultiplied(36, 134, 226, 92),
         AppTheme::Light => Color32::from_rgba_unmultiplied(16, 104, 198, 52),
     };
-    visuals.selection.stroke = Stroke::new(1.2, tok.accent);
+    visuals.selection.stroke = match theme {
+        AppTheme::Dark => Stroke::new(1.2, Color32::from_rgb(232, 242, 255)),
+        AppTheme::Light => Stroke::new(1.2, Color32::from_rgb(8, 46, 102)),
+    };
 
     visuals.warn_fg_color = tok.warn_fg;
     visuals.error_fg_color = tok.error_fg;
@@ -413,6 +416,30 @@ mod tests {
                 body_ratio >= 7.0,
                 "{theme:?} egui text_color vs panel_bg contrast {body_ratio:.2} < 7.0"
             );
+
+            // Alpha-composite premultiplied visuals.selection.bg_fill over panel_bg and card_bg
+            // and verify selected rows/tabs/chips (which render text using
+            // visuals.selection.stroke.color) satisfy WCAG AAA readability in both themes.
+            let sel_fg = style.visuals.selection.stroke.color;
+            let sel_bg = style.visuals.selection.bg_fill;
+            let inv_a = 1.0 - f32::from(sel_bg.a()) / 255.0;
+            for (bg_name, base_bg) in [("panel_bg", tok.panel_bg), ("card_bg", tok.card_bg)] {
+                let blend = |premul_fg: u8, bg: u8| -> u8 {
+                    (f32::from(premul_fg) + f32::from(bg) * inv_a)
+                        .round()
+                        .clamp(0.0, 255.0) as u8
+                };
+                let comp = Color32::from_rgb(
+                    blend(sel_bg.r(), base_bg.r()),
+                    blend(sel_bg.g(), base_bg.g()),
+                    blend(sel_bg.b(), base_bg.b()),
+                );
+                let sel_ratio = wcag_contrast_ratio(sel_fg, comp);
+                assert!(
+                    sel_ratio >= 7.0,
+                    "{theme:?} selection text {sel_fg:?} vs composited {bg_name} {comp:?} contrast {sel_ratio:.2} < 7.0"
+                );
+            }
         }
     }
 }

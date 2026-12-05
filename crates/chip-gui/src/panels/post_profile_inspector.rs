@@ -10,8 +10,8 @@ use chip_post::{
 
 use crate::widgets::{
     BannerKind, InlineCloneAction, InlineCloneState, ModalShell, callout_banner, danger_button,
-    grid_row, inline_banner, inline_clone_bar, inspector_grid, inspector_tab_bar, modal_footer,
-    read_only_builtin_banner, search_input, split_pane_layout,
+    grid_row, inline_banner, inline_clone_bar, inspector_grid, inspector_tab_bar,
+    modal_body_height, modal_footer, read_only_builtin_banner, search_input, split_pane_layout,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -309,7 +309,7 @@ impl PostProfileInspectorModalState {
                 ui.separator();
 
                 // Creep-safe split layout: left profile list, right tabbed inspector/editor
-                let body_h = (ui.available_height() - 38.0).max(320.0);
+                let body_h = modal_body_height(ui, 240.0);
                 let body_w = ui.available_width().max(680.0);
                 let list_rows: Vec<PostProfileSearchRow> = profiles
                     .iter()
@@ -361,7 +361,7 @@ impl PostProfileInspectorModalState {
                                 ui,
                                 "post_inspector_split",
                                 300.0,
-                                320.0,
+                                240.0,
                                 |ui| {
                                     let pre_q = search_query.trim().to_ascii_lowercase();
                                     let pre_count =

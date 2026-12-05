@@ -23,7 +23,9 @@ pub use master_detail::{
     InlineCloneAction, InlineCloneState, inline_clone_bar, read_only_builtin_banner, search_input,
     split_pane_layout,
 };
-pub use modal::{ModalFooterAction, ModalShell, modal_footer, modal_standard_footer};
+pub use modal::{
+    ModalFooterAction, ModalShell, modal_body_height, modal_footer, modal_standard_footer,
+};
 pub use numeric::{
     drag_angle_deg, drag_angle_deg_with_step90, drag_feed_mm_min, drag_length_mm,
     optional_text_edit,
