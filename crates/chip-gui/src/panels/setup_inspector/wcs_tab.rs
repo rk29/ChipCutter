@@ -277,6 +277,7 @@ fn render_setup_model_pose_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
             translate_mm: ctx.setup.model_transform.translate_mm,
             display_unit: ctx.display_unit,
             is_identity: ctx.setup.model_transform.is_identity(),
+            show_translation: true,
             reset_label: "Reset Orientation & Placement",
             reset_tooltip: "Restore this Setup's model orientation and placement to identity",
             pick_buttons: Some(OrientationPickButtons {
@@ -340,6 +341,17 @@ fn render_setup_model_pose_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
             ctx.setup.model_transform = SetupModelTransform::IDENTITY;
             *ctx.mutated_label = Some("Reset Setup Model Pose");
         }
+    }
+
+    if matches!(
+        ctx.setup.wcs.origin,
+        WcsOriginMode::ModelBoxPoint { .. } | WcsOriginMode::StockBoxPoint { .. }
+    ) {
+        ui.add_space(4.0);
+        ui.colored_label(
+            tok.text_muted,
+            "Note: Rigid model translation moves with model-anchored WCS/stock -- use Stock -> Stock Offsets to shift the part inside a fixed blank, or WCS Origin Offset to shift the datum.",
+        );
     }
 }
 

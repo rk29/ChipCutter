@@ -1,5 +1,5 @@
 use chip_cad::{MeasureSnapTarget, MeasurementResult};
-use chip_cam::{BoxAnchor27, ReachAnalysisResult};
+use chip_cam::{BoxAnchor27, ReachAnalysisResult, ResolvedStockGeometry};
 use chip_math::{Aabb3, DisplayUnit, RigidFrame3};
 
 use crate::{
@@ -34,6 +34,15 @@ pub enum GuidanceHudAction {
     Cancel,
 }
 
+/// Geometry target for the interactive 27-point 3D WCS origin dot overlay.
+#[derive(Clone, Copy)]
+pub enum Wcs27PtOverlayTarget<'a> {
+    /// True stock geometry (evaluates OBB corners for rotated box stock via `eval_on_stock`).
+    Stock(&'a ResolvedStockGeometry),
+    /// Axis-aligned model bounding box in Setup WCS.
+    ModelAabb(&'a Aabb3),
+}
+
 /// Interactive 27-point 3D anchor dot overlay for picking a Stock or Model WCS Origin directly
 /// inside the 3D viewport (`03-setups-wcs.md`).
 pub fn draw_wcs_origin_27pt_overlay(
@@ -41,10 +50,14 @@ pub fn draw_wcs_origin_27pt_overlay(
     viewport_rect: egui::Rect,
     camera: &CadCamera,
     wcs_frame: &RigidFrame3,
-    box_wcs: &Aabb3,
+    target: Wcs27PtOverlayTarget<'_>,
     active_anchor: BoxAnchor27,
 ) -> Option<BoxAnchor27> {
-    if !box_wcs.is_valid() {
+    let valid = match target {
+        Wcs27PtOverlayTarget::Stock(stock) => stock.aabb_wcs().is_valid(),
+        Wcs27PtOverlayTarget::ModelAabb(box_wcs) => box_wcs.is_valid(),
+    };
+    if !valid {
         return None;
     }
     let tok = ThemeTokens::from_ui(ui);
@@ -52,7 +65,10 @@ pub fn draw_wcs_origin_27pt_overlay(
     let mut picked = None;
 
     for (idx, anchor) in BoxAnchor27::all_27().into_iter().enumerate() {
-        let p_wcs = anchor.eval_on_aabb(box_wcs);
+        let p_wcs = match target {
+            Wcs27PtOverlayTarget::Stock(stock) => anchor.eval_on_stock(stock),
+            Wcs27PtOverlayTarget::ModelAabb(box_wcs) => anchor.eval_on_aabb(box_wcs),
+        };
         let p_world = wcs_frame.local_to_world_point(p_wcs);
         let Some(screen_pt) = camera.project_world_to_screen(p_world, viewport_rect) else {
             continue;
@@ -1087,4 +1103,110 @@ pub fn draw_probed_pin_callout_overlay(
         egui::StrokeKind::Inside,
     );
     painter.galley(pos + egui::vec2(5.0, 2.5), galley, tok.text_primary);
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use chip_cam::{BoxAnchor27, ResolvedStockGeometry, StockTransform};
+    use chip_math::{Aabb3, DVec3, RigidFrame3};
+
+    use super::{Wcs27PtOverlayTarget, draw_wcs_origin_27pt_overlay};
+    use crate::camera::{CadCamera, StandardView};
+
+    #[test]
+    fn phase34_27pt_stock_overlay_projects_rotated_obb_corners() {
+        let base = ResolvedStockGeometry::axis_aligned_box(Aabb3::new(
+            DVec3::new(-40.0, -20.0, -10.0),
+            DVec3::new(40.0, 20.0, 10.0),
+        ));
+        let tf = StockTransform::with_euler_deg([0.0, 0.0, 45.0], [0.0; 3]);
+        let rotated = base.apply_stock_transform(tf);
+        assert!(!rotated.is_axis_aligned());
+
+        let obb_pt = BoxAnchor27::TOP_FRONT_LEFT.eval_on_stock(&rotated);
+        let aabb_pt = BoxAnchor27::TOP_FRONT_LEFT.eval_on_aabb(&rotated.aabb_wcs());
+        assert!(
+            (obb_pt - aabb_pt).length() > 10.0,
+            "45 deg rotated box OBB corner must differ significantly from inflated WCS AABB corner"
+        );
+
+        let mut cam = CadCamera::default();
+        cam.set_standard_view(StandardView::Isometric);
+        cam.fit_aabb(&rotated.aabb_wcs());
+        let vp_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let expected_screen = cam
+            .project_world_to_screen(obb_pt, vp_rect)
+            .expect("OBB corner must project inside viewport");
+        let wrong_aabb_screen = cam
+            .project_world_to_screen(aabb_pt, vp_rect)
+            .expect("AABB corner must project inside viewport");
+        assert!(
+            expected_screen.distance(wrong_aabb_screen) > 20.0,
+            "projected OBB vs AABB corner must be separated on screen"
+        );
+
+        let ctx = egui::Context::default();
+        let click_events = vec![
+            egui::Event::PointerMoved(expected_screen),
+            egui::Event::PointerButton {
+                pos: expected_screen,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos: expected_screen,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        // Prime one frame then click the exact rotated OBB corner screen position
+        let mut out0 = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(vp_rect),
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = draw_wcs_origin_27pt_overlay(
+                        ui,
+                        vp_rect,
+                        &cam,
+                        &RigidFrame3::IDENTITY,
+                        Wcs27PtOverlayTarget::Stock(&rotated),
+                        BoxAnchor27::TOP_CENTER,
+                    );
+                });
+            },
+        );
+        out0.textures_delta.clear();
+        let mut picked = None;
+        let mut out1 = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(vp_rect),
+                events: click_events,
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    picked = draw_wcs_origin_27pt_overlay(
+                        ui,
+                        vp_rect,
+                        &cam,
+                        &RigidFrame3::IDENTITY,
+                        Wcs27PtOverlayTarget::Stock(&rotated),
+                        BoxAnchor27::TOP_CENTER,
+                    );
+                });
+            },
+        );
+        out1.textures_delta.clear();
+        assert_eq!(
+            picked,
+            Some(BoxAnchor27::TOP_FRONT_LEFT),
+            "clicking the projected rotated OBB corner must pick TOP_FRONT_LEFT"
+        );
+    }
 }

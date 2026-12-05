@@ -92,10 +92,12 @@ pub(crate) fn build_edge_and_scene_instances(
 
     // 2b. 4th-Axis Rotary Centerline, Chuck Collar, Direction Ring, & Clearance Cylinder Gizmo
     if let Some(rot) = &highlight.rotary {
+        let draw_chuck_collar = !(highlight.show_fixtures && highlight.has_rotary_module_fixture);
         emit_rotary_gizmo_visuals(
             rot,
             &highlight.wcs_frame,
             highlight.theme.is_light(),
+            draw_chuck_collar,
             overlay_tris,
             &mut out,
         );

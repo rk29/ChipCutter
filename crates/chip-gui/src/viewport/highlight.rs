@@ -204,6 +204,9 @@ pub struct HighlightState {
     pub wcs_frame: RigidFrame3,
     pub stock: Option<ResolvedStockGeometry>,
     pub rotary: Option<ResolvedRotaryConfig>,
+    /// `true` when the active Setup has an enabled `FixtureKind::RotaryModule` fixture so the
+    /// duplicate abstract grey 3-jaw wireframe chuck collar is suppressed while fixtures are visible.
+    pub has_rotary_module_fixture: bool,
     pub show_stock: bool,
     pub show_fixtures: bool,
     pub fixture_meshes: Vec<FixtureVisualMesh>,
@@ -258,6 +261,7 @@ impl Default for HighlightState {
             wcs_frame: RigidFrame3::IDENTITY,
             stock: None,
             rotary: None,
+            has_rotary_module_fixture: false,
             show_stock: true,
             show_fixtures: true,
             fixture_meshes: Vec::new(),
@@ -302,6 +306,7 @@ impl HighlightState {
         self.wcs_frame = RigidFrame3::IDENTITY;
         self.stock = None;
         self.rotary = None;
+        self.has_rotary_module_fixture = false;
         self.fixture_meshes.clear();
         self.probed_pin_datum = None;
         self.z_planes_wcs.clear();

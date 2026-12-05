@@ -25,6 +25,14 @@ pub(super) fn show_rotary_tab(
     show_fixtures: &mut bool,
     mutated_label: &mut Option<&'static str>,
 ) {
+    let prev_rot_sync = (
+        setup.rotary.axis,
+        setup.rotary.chuck_end_positive,
+        setup.rotary.center_offset_wcs.clone(),
+        setup.rotary.chuck_diameter.clone(),
+        setup.rotary.chuck_length.clone(),
+    );
+
     section_card(
         ui,
         ("setup_rotary_kinematics", setup_idx),
@@ -132,12 +140,43 @@ pub(super) fn show_rotary_tab(
 
     ui.add_space(5.0);
     let (off0_lbl, off1_lbl) = setup.rotary.axis.offset_axis_labels();
+    let off_center_mm = resolved.and_then(Result::ok).and_then(|rs| {
+        let aabb = if rs.stock.aabb_wcs().is_valid() {
+            rs.stock.aabb_wcs()
+        } else if rs.model_aabb_wcs.is_valid() {
+            rs.model_aabb_wcs
+        } else {
+            return None;
+        };
+        let c = aabb.center();
+        let (cv, cw) = match setup.rotary.axis {
+            RotaryAxisKind::XAxis => (c.y, c.z),
+            RotaryAxisKind::YAxis => (c.x, c.z),
+            RotaryAxisKind::ZAxis => (c.x, c.y),
+        };
+        let rv = setup.rotary.center_offset_wcs[0].value_mm;
+        let rw = setup.rotary.center_offset_wcs[1].value_mm;
+        Some((cv - rv).hypot(cw - rw))
+    });
     section_card(
         ui,
         ("setup_rotary_chuck_card", setup_idx),
         "Centerline, Clearance & Chuck",
         true,
         |ui| {
+            if let Some(dist_mm) = off_center_mm
+                && dist_mm > 0.05
+            {
+                inline_banner(
+                    ui,
+                    BannerKind::Warn,
+                    format!(
+                        "Stock/model is off the rotary centerline by {} -- click 'Center WCS on Rotary Axis' below to align.",
+                        display_unit.format_length(dist_mm),
+                    ),
+                );
+                ui.add_space(4.0);
+            }
             inspector_grid(ui, ("setup_rotary_chuck_grid", setup_idx), |ui| {
                 let mut f =
                     InspectorForm::new(ui, ("setup_rotary_chuck_form", setup_idx), eval_ctx);
@@ -188,8 +227,75 @@ pub(super) fn show_rotary_tab(
                 }
             });
 
+            if prev_rot_sync.0 != setup.rotary.axis
+                || prev_rot_sync.1 != setup.rotary.chuck_end_positive
+                || prev_rot_sync.2 != setup.rotary.center_offset_wcs
+                || prev_rot_sync.3 != setup.rotary.chuck_diameter
+                || prev_rot_sync.4 != setup.rotary.chuck_length
+            {
+                setup.sync_rotary_fixtures_from_rotary();
+            }
+
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
+                if ui
+                    .button("Center WCS on Rotary Axis")
+                    .on_hover_text(
+                        "Center the two transverse WCS axes on the stock/model centerline and zero transverse WCS & rotary centerline offsets",
+                    )
+                    .clicked()
+                {
+                    let axis = setup.rotary.axis;
+                    let center_transverse = |anchor: &mut BoxAnchor27| match axis {
+                        RotaryAxisKind::XAxis => {
+                            anchor.y = AxisAnchor::Center;
+                            anchor.z = AxisAnchor::Center;
+                        }
+                        RotaryAxisKind::YAxis => {
+                            anchor.x = AxisAnchor::Center;
+                            anchor.z = AxisAnchor::Center;
+                        }
+                        RotaryAxisKind::ZAxis => {
+                            anchor.x = AxisAnchor::Center;
+                            anchor.y = AxisAnchor::Center;
+                        }
+                    };
+                    match &mut setup.wcs.origin {
+                        WcsOriginMode::StockBoxPoint { anchor }
+                        | WcsOriginMode::ModelBoxPoint { anchor } => {
+                            center_transverse(anchor);
+                        }
+                        WcsOriginMode::SelectedCadFeature { .. }
+                        | WcsOriginMode::FixtureDatumPin { .. } => {
+                            setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+                                anchor: BoxAnchor27 {
+                                    x: AxisAnchor::Center,
+                                    y: AxisAnchor::Center,
+                                    z: AxisAnchor::Center,
+                                },
+                            };
+                        }
+                    }
+                    match axis {
+                        RotaryAxisKind::XAxis => {
+                            setup.wcs.additional_offset_wcs[1] = ParamLength::from_mm(0.0);
+                            setup.wcs.additional_offset_wcs[2] = ParamLength::from_mm(0.0);
+                        }
+                        RotaryAxisKind::YAxis => {
+                            setup.wcs.additional_offset_wcs[0] = ParamLength::from_mm(0.0);
+                            setup.wcs.additional_offset_wcs[2] = ParamLength::from_mm(0.0);
+                        }
+                        RotaryAxisKind::ZAxis => {
+                            setup.wcs.additional_offset_wcs[0] = ParamLength::from_mm(0.0);
+                            setup.wcs.additional_offset_wcs[1] = ParamLength::from_mm(0.0);
+                        }
+                    }
+                    setup.rotary.center_offset_wcs =
+                        [ParamLength::from_mm(0.0), ParamLength::from_mm(0.0)];
+                    setup.sync_rotary_fixtures_from_rotary();
+                    *mutated_label = Some("Center WCS on Rotary Axis");
+                }
+
                 if ui
                     .button("Align Cylindrical Stock to Rotary Axis")
                     .on_hover_text(
@@ -241,7 +347,9 @@ pub(super) fn show_rotary_tab(
                         rot.center_offset_wcs = setup.rotary.center_offset_wcs.clone();
                     }
                     setup.fixtures.push(body);
-                    *selected_fixture_idx = Some(setup.fixtures.len() - 1);
+                    let new_idx = setup.fixtures.len() - 1;
+                    setup.sync_rotary_from_fixture(new_idx);
+                    *selected_fixture_idx = Some(new_idx);
                     *show_fixtures = true;
                     *mutated_label = Some("Add 4th-Axis Rotary Fixture");
                 }
@@ -252,6 +360,11 @@ pub(super) fn show_rotary_tab(
     if let Some(Ok(rs)) = resolved
         && let Some(rot) = rs.rotary
     {
+        let ax_char = match rot.axis {
+            RotaryAxisKind::XAxis => 'X',
+            RotaryAxisKind::YAxis => 'Y',
+            RotaryAxisKind::ZAxis => 'Z',
+        };
         ui.add_space(5.0);
         static_card(ui, Some("Resolved Rotary Envelope"), |ui| {
             ui.monospace(format!(
@@ -265,12 +378,12 @@ pub(super) fn show_rotary_tab(
                 display_unit.format_length(rot.clearance_radius_mm)
             ));
             ui.monospace(format!(
-                "Axial U:   {} .. {}",
+                "Axial {ax_char}:   {} .. {}",
                 display_unit.format_length(rot.stock_u_min),
                 display_unit.format_length(rot.stock_u_max)
             ));
             ui.monospace(format!(
-                "Chuck:     {} .. {} (Ø{})",
+                "Chuck:     {} .. {} (Dia {})",
                 display_unit.format_length(rot.chuck_u_min),
                 display_unit.format_length(rot.chuck_u_max),
                 display_unit.format_length(2.0 * rot.chuck_radius_mm)

@@ -8,6 +8,7 @@ use chip_project::ModelEntry;
 
 use crate::{
     panels::{FixturePlaceKind, ViewportPickMode, setup_inspector::FixtureSafetySummary},
+    theme::ThemeTokens,
     widgets::{
         BannerKind, COMBO_COL_WIDTH, CrudRowAction, INPUT_COL_WIDTH, InspectorForm,
         drag_angle_deg_with_step90, inline_banner, inspector_grid, section_card,
@@ -229,7 +230,9 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                                 rot.center_offset_wcs = setup.rotary.center_offset_wcs.clone();
                             }
                             setup.fixtures.push(body);
-                            *selected_fixture_idx = Some(setup.fixtures.len() - 1);
+                            let new_idx = setup.fixtures.len() - 1;
+                            setup.sync_rotary_from_fixture(new_idx);
+                            *selected_fixture_idx = Some(new_idx);
                             *show_fixtures = true;
                             *mutated_label = Some("Add 4th-Axis Rotary Fixture");
                             ui.close();
@@ -513,6 +516,9 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
     let Some(sel_idx) = *selected_fixture_idx else {
         return;
     };
+    let rotary_enabled = setup.rotary.is_enabled();
+    let resolved_ok = resolved.and_then(Result::ok);
+    let mut sync_rotary_after_edit = false;
     let Some(fix) = setup.fixtures.get_mut(sel_idx) else {
         return;
     };
@@ -605,6 +611,31 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
             kind_title,
             true,
             |ui| {
+                if let FixtureKind::RotaryModule(rot) = &fix.kind {
+                    if rotary_enabled {
+                        let tok = ThemeTokens::from_ui(ui);
+                        ui.colored_label(
+                            tok.text_muted,
+                            "Synced with Setup 4th Axis (axis, chuck side, centerline, chuck diameter & length).",
+                        );
+                        ui.add_space(3.0);
+                    }
+                    if let Some(rs) = resolved_ok {
+                        let placement = rot.resolve_placement(&rs.stock);
+                        if !placement.stock_radial_clearance_ok {
+                            inline_banner(
+                                ui,
+                                BannerKind::Warn,
+                                format!(
+                                    "Stock radius {} exceeds chuck jaw capacity {} -- try Reverse jaws or a larger chuck.",
+                                    display_unit.format_length(placement.required_grip_radius_mm),
+                                    display_unit.format_length(placement.max_jaw_grip_radius_mm),
+                                ),
+                            );
+                            ui.add_space(4.0);
+                        }
+                    }
+                }
                 inspector_grid(ui, ("setup_fix_geom_grid", setup_idx, sel_idx), |ui| {
                     let mut f = InspectorForm::new(
                         ui,
@@ -948,6 +979,13 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                         }
                         FixtureKind::FixturePlate { .. } => {}
                         FixtureKind::RotaryModule(rot) => {
+                            let prev_rot_sync = (
+                                rot.axis,
+                                rot.chuck_end_positive,
+                                rot.center_offset_wcs.clone(),
+                                rot.chuck_diameter.clone(),
+                                rot.chuck_length.clone(),
+                            );
                             let prev_preset = rot.preset;
                             f.set_tip("Built-in 4th-axis rotary module preset envelope")
                                 .combo(
@@ -968,6 +1006,12 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                                     RotaryAxisKind::label,
                                     "Change Rotary Fixture Axis",
                                 );
+
+                            let ax_char = match rot.axis {
+                                RotaryAxisKind::XAxis => 'X',
+                                RotaryAxisKind::YAxis => 'Y',
+                                RotaryAxisKind::ZAxis => 'Z',
+                            };
 
                             let prev_end = rot.chuck_end_positive;
                             f.set_tip("Place headstock and chuck at the -End or +End of the stock")
@@ -1005,6 +1049,53 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                                 "Change Rotary Jaw Orientation",
                             );
 
+                            f.set_tip(
+                                "Depth of raw stock blank gripped axially inside the chuck jaws",
+                            )
+                            .len(
+                                "Stock Grip Depth",
+                                &mut rot.stock_grip_depth,
+                                "Edit Rotary Stock Grip Depth",
+                            );
+
+                            let chuck_off_lbl = format!("Chuck Offset ({ax_char})");
+                            f.set_tip(
+                                "Stock-relative axial shift of the chuck & jaws along the rotary axis",
+                            )
+                            .len(
+                                &chuck_off_lbl,
+                                &mut rot.chuck_axial_offset,
+                                "Edit Rotary Chuck Axial Offset",
+                            );
+
+                            let mut reset_chuck_override = false;
+                            if let Some(u_val) = rot.chuck_face_u.as_mut() {
+                                let legacy_lbl = format!("Legacy Chuck Face ({ax_char})");
+                                f.set_tip(
+                                    "Legacy absolute WCS coordinate override for chuck face (reset to use Stock Grip Depth + Chuck Offset)",
+                                )
+                                .len(
+                                    &legacy_lbl,
+                                    u_val,
+                                    "Edit Rotary Chuck Face Position",
+                                );
+                                f.row("Chuck Mode", |ui| {
+                                    if ui
+                                        .small_button("Reset to Stock-Relative")
+                                        .on_hover_text(
+                                            "Clear legacy absolute chuck face override and clamp automatically via Stock Grip Depth",
+                                        )
+                                        .clicked()
+                                    {
+                                        reset_chuck_override = true;
+                                    }
+                                });
+                            }
+                            if reset_chuck_override {
+                                rot.chuck_face_u = None;
+                                f.mark_changed("Reset Chuck to Stock-Relative");
+                            }
+
                             let (off0_lbl, off1_lbl) = rot.axis.offset_axis_labels();
                             f.set_tip("Rotary centerline offset in Setup WCS").len(
                                 off0_lbl,
@@ -1016,52 +1107,6 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                                 &mut rot.center_offset_wcs[1],
                                 "Edit Rotary Fixture Center Offset",
                             );
-
-                            let mut has_explicit_chuck_u = rot.chuck_face_u.is_some();
-                            let prev_chuck_u = has_explicit_chuck_u;
-                            f.set_tip(
-                                "Override chuck face position along rotary axis (unchecked aligns automatically to stock end)",
-                            )
-                            .check(
-                                "Chuck Face U",
-                                &mut has_explicit_chuck_u,
-                                "Explicit axial override",
-                                "Toggle Explicit Chuck Face U",
-                            );
-                            if has_explicit_chuck_u != prev_chuck_u {
-                                rot.chuck_face_u = if has_explicit_chuck_u {
-                                    let default_u = match stock_aabb {
-                                        Some(b) if b.is_valid() => {
-                                            match (rot.axis, rot.chuck_end_positive) {
-                                                (RotaryAxisKind::XAxis, false) => b.min.x,
-                                                (RotaryAxisKind::XAxis, true) => b.max.x,
-                                                (RotaryAxisKind::YAxis, false) => b.min.y,
-                                                (RotaryAxisKind::YAxis, true) => b.max.y,
-                                                (RotaryAxisKind::ZAxis, false) => b.min.z,
-                                                (RotaryAxisKind::ZAxis, true) => b.max.z,
-                                            }
-                                        }
-                                        _ => {
-                                            if rot.chuck_end_positive {
-                                                50.0
-                                            } else {
-                                                -50.0
-                                            }
-                                        }
-                                    };
-                                    Some(ParamLength::from_mm(default_u))
-                                } else {
-                                    None
-                                };
-                            }
-                            if let Some(u_val) = rot.chuck_face_u.as_mut() {
-                                f.set_tip("Axial WCS coordinate of chuck face along rotary axis")
-                                    .len(
-                                        "Chuck Face Pos.",
-                                        u_val,
-                                        "Edit Rotary Chuck Face Position",
-                                    );
-                            }
 
                             f.set_tip("Outer diameter of cylindrical chuck body").len(
                                 "Chuck Diameter",
@@ -1114,50 +1159,42 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                                 "Toggle Rotary Tailstock",
                             );
                             if rot.include_tailstock {
-                                let mut has_explicit_tail_u = rot.tailstock_u_offset.is_some();
-                                let prev_tail_u = has_explicit_tail_u;
+                                let tail_off_lbl = format!("Tailstock Offset ({ax_char})");
                                 f.set_tip(
-                                    "Override tailstock center tip along rotary axis (unchecked aligns automatically to opposite stock end)",
+                                    "Stock-relative axial shift of the tailstock live-center tip along the rotary axis",
                                 )
-                                .check(
-                                    "Tailstock Tip U",
-                                    &mut has_explicit_tail_u,
-                                    "Explicit axial override",
-                                    "Toggle Explicit Tailstock Tip U",
+                                .len(
+                                    &tail_off_lbl,
+                                    &mut rot.tailstock_axial_offset,
+                                    "Edit Rotary Tailstock Axial Offset",
                                 );
-                                if has_explicit_tail_u != prev_tail_u {
-                                    rot.tailstock_u_offset = if has_explicit_tail_u {
-                                        let default_u = match stock_aabb {
-                                            Some(b) if b.is_valid() => {
-                                                match (rot.axis, rot.chuck_end_positive) {
-                                                    (RotaryAxisKind::XAxis, false) => b.max.x,
-                                                    (RotaryAxisKind::XAxis, true) => b.min.x,
-                                                    (RotaryAxisKind::YAxis, false) => b.max.y,
-                                                    (RotaryAxisKind::YAxis, true) => b.min.y,
-                                                    (RotaryAxisKind::ZAxis, false) => b.max.z,
-                                                    (RotaryAxisKind::ZAxis, true) => b.min.z,
-                                                }
-                                            }
-                                            _ => {
-                                                if rot.chuck_end_positive {
-                                                    -50.0
-                                                } else {
-                                                    50.0
-                                                }
-                                            }
-                                        };
-                                        Some(ParamLength::from_mm(default_u))
-                                    } else {
-                                        None
-                                    };
-                                }
+                                let mut reset_tail_override = false;
                                 if let Some(u_val) = rot.tailstock_u_offset.as_mut() {
-                                    f.set_tip("Axial WCS coordinate of tailstock live-center tip")
-                                        .len(
-                                            "Tailstock Tip Pos.",
-                                            u_val,
-                                            "Edit Rotary Tailstock Tip Position",
-                                        );
+                                    let legacy_tail_lbl =
+                                        format!("Legacy Tailstock Tip ({ax_char})");
+                                    f.set_tip(
+                                        "Legacy absolute WCS coordinate override for tailstock tip (reset to auto-align to stock end)",
+                                    )
+                                    .len(
+                                        &legacy_tail_lbl,
+                                        u_val,
+                                        "Edit Rotary Tailstock Tip Position",
+                                    );
+                                    f.row("Tailstock Mode", |ui| {
+                                        if ui
+                                            .small_button("Reset to Stock-Relative")
+                                            .on_hover_text(
+                                                "Clear legacy absolute tailstock override and auto-align to the opposite stock end",
+                                            )
+                                            .clicked()
+                                        {
+                                            reset_tail_override = true;
+                                        }
+                                    });
+                                }
+                                if reset_tail_override {
+                                    rot.tailstock_u_offset = None;
+                                    f.mark_changed("Reset Tailstock to Stock-Relative");
                                 }
                                 f.set_tip("Axial length of tailstock housing").len(
                                     "Tailstock Length",
@@ -1208,6 +1245,15 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                             if preset_changed {
                                 rot.apply_preset(new_preset);
                             }
+
+                            if prev_rot_sync.0 != rot.axis
+                                || prev_rot_sync.1 != rot.chuck_end_positive
+                                || prev_rot_sync.2 != rot.center_offset_wcs
+                                || prev_rot_sync.3 != rot.chuck_diameter
+                                || prev_rot_sync.4 != rot.chuck_length
+                            {
+                                sync_rotary_after_edit = true;
+                            }
                         }
                     }
                     if let Some(lbl) = f.take_undo_label() {
@@ -1218,8 +1264,63 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
         );
     }
 
+    let fix_id = fix.id.clone();
+    if sync_rotary_after_edit {
+        setup.sync_rotary_from_fixture(sel_idx);
+    }
+
+    // 4b. Actionable Resolved Rotary Placement Callout (axis-aware Chuck Face / Jaw Tips / Tailstock / Safe Cut Span)
+    if let Some(rs) = resolved_ok
+        && let Some(FixtureKind::RotaryModule(rot)) = setup.fixtures.get(sel_idx).map(|f| &f.kind)
+    {
+        let placement = rot.resolve_placement(&rs.stock);
+        let sa = rs.stock.aabb_wcs();
+        let (ax_char, stock_u_min, stock_u_max) = match rot.axis {
+            RotaryAxisKind::XAxis => ('X', sa.min.x, sa.max.x),
+            RotaryAxisKind::YAxis => ('Y', sa.min.y, sa.max.y),
+            RotaryAxisKind::ZAxis => ('Z', sa.min.z, sa.max.z),
+        };
+        let (safe_lo, safe_hi) = if rot.chuck_end_positive {
+            (
+                placement.tailstock_tip_u_mm.unwrap_or(stock_u_min),
+                placement.jaw_tip_u_mm,
+            )
+        } else {
+            (
+                placement.jaw_tip_u_mm,
+                placement.tailstock_tip_u_mm.unwrap_or(stock_u_max),
+            )
+        };
+        let fmt = |v| display_unit.format_length(v);
+        ui.add_space(5.0);
+        static_card(ui, Some("Resolved Rotary Placement"), |ui| {
+            ui.monospace(format!(
+                "Chuck Face ({ax_char}):    {}",
+                fmt(placement.chuck_face_u_mm),
+            ));
+            ui.monospace(format!(
+                "Jaw Tips ({ax_char}):      {}",
+                fmt(placement.jaw_tip_u_mm),
+            ));
+            if let Some(tail_u) = placement.tailstock_tip_u_mm {
+                ui.monospace(format!("Tailstock Tip ({ax_char}): {}", fmt(tail_u)));
+            }
+            ui.monospace(format!(
+                "Safe Cut Span ({ax_char}): {} .. {} (len {})",
+                fmt(safe_lo),
+                fmt(safe_hi),
+                fmt((safe_hi - safe_lo).max(0.0)),
+            ));
+            ui.monospace(format!(
+                "Grip Radius:       {} / {} max",
+                fmt(placement.required_grip_radius_mm),
+                fmt(placement.max_jaw_grip_radius_mm),
+            ));
+        });
+    }
+
     // 5. Resolved WCS Bounding Box & Collision Mesh Summary
-    if let Some(sol) = resolved_fixtures.iter().find(|s| s.fixture_id == fix.id) {
+    if let Some(sol) = resolved_fixtures.iter().find(|s| s.fixture_id == fix_id) {
         ui.add_space(5.0);
         let fmt = |v| display_unit.format_length(v);
         let b = sol.aabb_wcs;

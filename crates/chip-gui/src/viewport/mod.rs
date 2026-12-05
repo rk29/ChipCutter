@@ -14,10 +14,10 @@ pub use highlight::{
     SimStockRenderSource, SketchLayerVisual, ToolpathRenderEntry, ZPlaneVisual,
 };
 pub use overlays::{
-    GuidanceHudAction, MeasureCardAction, ViewportHudAction, draw_measure_hover_label,
-    draw_measure_readout_card, draw_probed_pin_callout_overlay, draw_reach_legend_overlay,
-    draw_view_cube_overlay, draw_viewport_bottom_hud, draw_viewport_guidance_hud,
-    draw_wcs_origin_27pt_overlay,
+    GuidanceHudAction, MeasureCardAction, ViewportHudAction, Wcs27PtOverlayTarget,
+    draw_measure_hover_label, draw_measure_readout_card, draw_probed_pin_callout_overlay,
+    draw_reach_legend_overlay, draw_view_cube_overlay, draw_viewport_bottom_hud,
+    draw_viewport_guidance_hud, draw_wcs_origin_27pt_overlay,
 };
 pub use pipeline::ViewportRenderer;
 #[cfg(test)]

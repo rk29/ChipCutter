@@ -26,10 +26,10 @@ use crate::{
         sketch_inspector::{SketchInspectorAction, SketchInspectorCtx, show_sketch_inspector},
     },
     viewport::{
-        GuidanceHudAction, MeasureCardAction, ViewportHudAction, draw_measure_hover_label,
-        draw_measure_readout_card, draw_probed_pin_callout_overlay, draw_reach_legend_overlay,
-        draw_view_cube_overlay, draw_viewport_bottom_hud, draw_viewport_guidance_hud,
-        draw_wcs_origin_27pt_overlay,
+        GuidanceHudAction, MeasureCardAction, ViewportHudAction, Wcs27PtOverlayTarget,
+        draw_measure_hover_label, draw_measure_readout_card, draw_probed_pin_callout_overlay,
+        draw_reach_legend_overlay, draw_view_cube_overlay, draw_viewport_bottom_hud,
+        draw_viewport_guidance_hud, draw_wcs_origin_27pt_overlay,
     },
 };
 
@@ -416,21 +416,25 @@ impl PaneBehavior<'_> {
             && let Some(Ok(rs)) = self.app.active_resolved_setup()
             && let Some(setup) = self.app.project.setups.get(setup_idx)
         {
-            let target_box_and_anchor = match setup.wcs.origin {
+            let target_and_anchor = match setup.wcs.origin {
                 WcsOriginMode::StockBoxPoint { anchor } => {
-                    Some((rs.stock.aabb_wcs(), anchor, true))
+                    Some((Wcs27PtOverlayTarget::Stock(&rs.stock), anchor, true))
                 }
-                WcsOriginMode::ModelBoxPoint { anchor } => Some((rs.model_aabb_wcs, anchor, false)),
+                WcsOriginMode::ModelBoxPoint { anchor } => Some((
+                    Wcs27PtOverlayTarget::ModelAabb(&rs.model_aabb_wcs),
+                    anchor,
+                    false,
+                )),
                 WcsOriginMode::SelectedCadFeature { .. }
                 | WcsOriginMode::FixtureDatumPin { .. } => None,
             };
-            if let Some((box_wcs, active_anc, is_stock)) = target_box_and_anchor
+            if let Some((target, active_anc, is_stock)) = target_and_anchor
                 && let Some(new_anchor) = draw_wcs_origin_27pt_overlay(
                     ui,
                     avail,
                     &self.app.camera,
                     &self.app.highlight.wcs_frame,
-                    &box_wcs,
+                    target,
                     active_anc,
                 )
             {

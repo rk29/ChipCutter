@@ -122,6 +122,9 @@ pub struct OrientationPanelParams<'a> {
     pub translate_mm: [f64; 3],
     pub display_unit: DisplayUnit,
     pub is_identity: bool,
+    /// When `false`, hides the `Move X` / `Move Y` / `Move Z` rows (used by Stock Orientation
+    /// when `translate_mm` is zero so `Stock Offsets` remains the single positioning surface).
+    pub show_translation: bool,
     pub reset_label: &'a str,
     pub reset_tooltip: &'a str,
     pub pick_buttons: Option<OrientationPickButtons<'a>>,
@@ -349,27 +352,29 @@ pub fn render_orientation_panel(
             );
         }
 
-        // 5. Explicit Move X / Y / Z
-        for (axis_idx, lbl) in [(0, "Move X"), (1, "Move Y"), (2, "Move Z")] {
-            grid_row(
-                ui,
-                lbl,
-                Some("Explicit linear translation offset in active display units"),
-                |ui| {
-                    if drag_length_mm(
-                        ui,
-                        (id_salt, "move", axis_idx),
-                        &mut translate[axis_idx],
-                        params.display_unit,
-                        -100_000.0,
-                        100_000.0,
-                        0.5,
-                        INPUT_COL_WIDTH,
-                    ) {
-                        translate_changed = true;
-                    }
-                },
-            );
+        // 5. Explicit Move X / Y / Z (optional)
+        if params.show_translation {
+            for (axis_idx, lbl) in [(0, "Move X"), (1, "Move Y"), (2, "Move Z")] {
+                grid_row(
+                    ui,
+                    lbl,
+                    Some("Explicit linear translation offset in active display units"),
+                    |ui| {
+                        if drag_length_mm(
+                            ui,
+                            (id_salt, "move", axis_idx),
+                            &mut translate[axis_idx],
+                            params.display_unit,
+                            -100_000.0,
+                            100_000.0,
+                            0.5,
+                            INPUT_COL_WIDTH,
+                        ) {
+                            translate_changed = true;
+                        }
+                    },
+                );
+            }
         }
     });
 
@@ -481,6 +486,7 @@ mod tests {
                                 translate_mm,
                                 display_unit: DisplayUnit::Millimeter,
                                 is_identity,
+                                show_translation: true,
                                 reset_label: "Reset Orientation & Placement",
                                 reset_tooltip: "Reset to identity",
                                 pick_buttons: Some(OrientationPickButtons {

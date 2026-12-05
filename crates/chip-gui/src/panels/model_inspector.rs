@@ -397,6 +397,7 @@ pub fn show_model_inspector(ui: &mut egui::Ui, ctx: ModelInspectorCtx<'_>) -> Mo
                             translate_mm: new_setup_pose.translate_mm,
                             display_unit: unit,
                             is_identity: new_setup_pose.is_identity(),
+                            show_translation: true,
                             reset_label: "Reset Orientation & Placement",
                             reset_tooltip: "Restore active Setup model orientation and placement to identity",
                             pick_buttons: Some(OrientationPickButtons {

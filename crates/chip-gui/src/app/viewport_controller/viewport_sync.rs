@@ -87,6 +87,15 @@ impl ChipCutterApp {
             self.camera.turntable_frame = posed_wcs;
             self.highlight.stock = Some(rs.stock);
             self.highlight.rotary = rs.rotary;
+            self.highlight.has_rotary_module_fixture = self
+                .project
+                .setups
+                .get(self.selection.active_setup_idx)
+                .is_some_and(|s| {
+                    s.fixtures
+                        .iter()
+                        .any(|f| f.enabled && matches!(f.kind, FixtureKind::RotaryModule(_)))
+                });
 
             let (eff_rotary_deg, _) = resolve_effective_viewport_rotary(
                 sim_active,
@@ -252,6 +261,7 @@ impl ChipCutterApp {
             self.highlight.wcs_frame = RigidFrame3::IDENTITY;
             self.highlight.stock = None;
             self.highlight.rotary = None;
+            self.highlight.has_rotary_module_fixture = false;
             self.highlight.sim_rotary_deg = 0.0;
         }
 

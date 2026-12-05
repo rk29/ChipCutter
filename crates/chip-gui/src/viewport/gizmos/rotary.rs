@@ -16,6 +16,7 @@ pub(super) fn emit_rotary_gizmo_visuals(
     rot: &ResolvedRotaryConfig,
     frame: &RigidFrame3,
     is_light: bool,
+    draw_chuck_collar: bool,
     overlay_tris: &mut Vec<OverlayVertexGpu>,
     edges: &mut Vec<EdgeInstanceGpu>,
 ) {
@@ -68,10 +69,11 @@ pub(super) fn emit_rotary_gizmo_visuals(
         u_cur += dash + gap;
     }
 
-    // 2. Rotary Chuck collar cylinder + 3-jaw radial markers
+    // 2. Rotary Chuck collar cylinder + 3-jaw radial markers (suppressed when an enabled
+    //    3D `FixtureKind::RotaryModule` fixture is already visible to avoid duplicate chucks)
     let segs = 36usize;
     let chuck_len = rot.chuck_u_max - rot.chuck_u_min;
-    if chuck_len > 0.5 && rot.chuck_radius_mm > 1.0 {
+    if draw_chuck_collar && chuck_len > 0.5 && rot.chuck_radius_mm > 1.0 {
         let r_ch = rot.chuck_radius_mm;
         let mut ring0 = Vec::with_capacity(segs);
         let mut ring1 = Vec::with_capacity(segs);
@@ -205,4 +207,74 @@ pub(super) fn emit_rotary_gizmo_visuals(
         color: arrow_col,
         width_px: 2.6,
     });
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use chip_cam::{ResolvedStockGeometry, RotaryConfig, RotaryDriveMode};
+    use chip_math::{Aabb3, DVec3, EvalContext};
+
+    use crate::{
+        camera::CadCamera,
+        viewport::{HighlightState, gizmos::build_edge_and_scene_instances},
+    };
+
+    #[test]
+    fn phase34_rotary_gizmo_suppresses_duplicate_chuck_when_rotary_fixture_visible() {
+        let stock = ResolvedStockGeometry::axis_aligned_box(Aabb3::new(
+            DVec3::new(-40.0, -15.0, -15.0),
+            DVec3::new(40.0, 15.0, 15.0),
+        ));
+        let rot_cfg = RotaryConfig {
+            mode: RotaryDriveMode::Simultaneous4Axis,
+            ..RotaryConfig::default()
+        };
+        let resolved_rot = rot_cfg
+            .resolve(&stock, &EvalContext::default())
+            .expect("enabled rotary must resolve");
+
+        let cam = CadCamera::default();
+        let mut hl = HighlightState {
+            show_stock: false,
+            rotary: Some(resolved_rot),
+            show_fixtures: true,
+            has_rotary_module_fixture: false,
+            ..HighlightState::default()
+        };
+
+        // 1. Without a RotaryModule fixture -> chuck collar quads & jaw bars are drawn
+        let mut tris_no_fix = Vec::new();
+        let edges_no_fix = build_edge_and_scene_instances(None, &hl, &cam, &mut tris_no_fix);
+        assert!(
+            !tris_no_fix.is_empty(),
+            "rotary gizmo must draw chuck collar triangles when no RotaryModule fixture is present"
+        );
+
+        // 2. With an enabled RotaryModule fixture & show_fixtures = true -> chuck collar suppressed,
+        //    while centerline, clearance cylinder, and direction arrow edges remain!
+        hl.has_rotary_module_fixture = true;
+        let mut tris_with_fix = Vec::new();
+        let edges_with_fix = build_edge_and_scene_instances(None, &hl, &cam, &mut tris_with_fix);
+        assert!(
+            tris_with_fix.is_empty(),
+            "abstract grey chuck collar triangles must be suppressed when an enabled RotaryModule fixture is visible"
+        );
+        assert!(
+            edges_with_fix.len() < edges_no_fix.len() && edges_with_fix.len() > 80,
+            "rotary centerline, clearance cylinder, and polarity arrow edges must remain visible (got {} vs {})",
+            edges_with_fix.len(),
+            edges_no_fix.len()
+        );
+
+        // 3. When user hides fixtures (show_fixtures = false) -> abstract chuck collar reappears
+        hl.show_fixtures = false;
+        let mut tris_hidden_fix = Vec::new();
+        let _ = build_edge_and_scene_instances(None, &hl, &cam, &mut tris_hidden_fix);
+        assert_eq!(
+            tris_hidden_fix.len(),
+            tris_no_fix.len(),
+            "hiding fixtures must restore the fallback rotary chuck collar gizmo"
+        );
+    }
 }
