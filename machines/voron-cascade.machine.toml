@@ -61,7 +61,8 @@ flutes = 3
 [[tools.presets]]
 id = "cascade_al6061_rough"
 name = "Aluminum 6061 - Adaptive Roughing"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 14854.461355243566
 surface_speed_m_min = 280.0
 cutting_feed_mm_min = 1782.535362629228
@@ -76,7 +77,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "cascade_al6061_finish"
 name = "Aluminum 6061 - Wall Finishing"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 18037.56021708147
 surface_speed_m_min = 340.0
 cutting_feed_mm_min = 1515.1550582348436
@@ -86,6 +88,38 @@ ramp_feed_mm_min = 757.5775291174218
 plunge_feed_mm_min = 505.0516860782812
 default_stepdown_mm = 8.0
 default_stepover_mm = 0.5
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "cascade_al6063_rough"
+name = "Aluminum 6063-T5 - Adaptive Roughing"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
+spindle_rpm = 11671.362493405659
+surface_speed_m_min = 220.0
+cutting_feed_mm_min = 1050.4226244065094
+chipload_mm_tooth = 0.03
+lead_feed_mm_min = 840.3380995252076
+ramp_feed_mm_min = 525.2113122032547
+plunge_feed_mm_min = 350.1408748021698
+default_stepdown_mm = 1.6
+default_stepover_mm = 1.3
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "cascade_brass_c360"
+name = "Brass C360 - Roughing"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 9284.038347027228
+surface_speed_m_min = 175.0
+cutting_feed_mm_min = 891.2676813146139
+chipload_mm_tooth = 0.032
+lead_feed_mm_min = 713.0141450516912
+ramp_feed_mm_min = 445.63384065730696
+plunge_feed_mm_min = 297.0892271048713
+default_stepdown_mm = 2.0
+default_stepover_mm = 1.5
 coolant_override = "air_blast"
 
 [[tools]]
@@ -112,7 +146,8 @@ flutes = 1
 [[tools.presets]]
 id = "cascade_1fl_al6061"
 name = "Aluminum 6061 - Slotting / Finishing"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 15915.494309189535
 surface_speed_m_min = 300.0
 cutting_feed_mm_min = 875.3521870054244
@@ -127,7 +162,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "cascade_1fl_plastic"
 name = "Acetal / POM / ABS"
-material = "Engineering Plastic"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 16976.527263135504
 surface_speed_m_min = 320.0
 cutting_feed_mm_min = 1222.309962945756
@@ -137,6 +173,38 @@ ramp_feed_mm_min = 611.154981472878
 plunge_feed_mm_min = 407.43665431525204
 default_stepdown_mm = 3.5
 default_stepover_mm = 2.5
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "cascade_1fl_al6063"
+name = "Aluminum 6063-T5 - Slotting / Finishing"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
+spindle_rpm = 12732.395447351628
+surface_speed_m_min = 240.0
+cutting_feed_mm_min = 560.2253996834716
+chipload_mm_tooth = 0.044
+lead_feed_mm_min = 448.1803197467773
+ramp_feed_mm_min = 280.1126998417358
+plunge_feed_mm_min = 186.74179989449053
+default_stepdown_mm = 1.3
+default_stepover_mm = 1.5
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "cascade_1fl_brass_c360"
+name = "Brass C360 - Slotting / Finishing"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 9814.554824000214
+surface_speed_m_min = 185.0
+cutting_feed_mm_min = 412.211302608009
+chipload_mm_tooth = 0.042
+lead_feed_mm_min = 329.76904208640724
+ramp_feed_mm_min = 206.1056513040045
+plunge_feed_mm_min = 137.40376753600302
+default_stepdown_mm = 1.5
+default_stepover_mm = 1.6
 coolant_override = "air_blast"
 
 [[tools]]
@@ -163,7 +231,8 @@ flutes = 1
 [[tools.presets]]
 id = "cascade_3175_al6061"
 name = "Aluminum 6061 - Fine Clearing"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 19048.465629896134
 surface_speed_m_min = 190.0
 cutting_feed_mm_min = 609.5509001566763
@@ -178,7 +247,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "cascade_3175_plastic"
 name = "Acetal / Acrylic"
-material = "Engineering Plastic"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 21053.56727514836
 surface_speed_m_min = 210.0
 cutting_feed_mm_min = 1157.94620013316
@@ -188,6 +258,38 @@ ramp_feed_mm_min = 578.97310006658
 plunge_feed_mm_min = 385.9820667110533
 default_stepdown_mm = 2.0
 default_stepover_mm = 1.5
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "cascade_3175_al6063"
+name = "Aluminum 6063-T5 - Fine Clearing"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
+spindle_rpm = 16040.8131620178
+surface_speed_m_min = 160.0
+cutting_feed_mm_min = 401.020329050445
+chipload_mm_tooth = 0.025
+lead_feed_mm_min = 320.816263240356
+ramp_feed_mm_min = 200.5101645252225
+plunge_feed_mm_min = 133.673443016815
+default_stepdown_mm = 0.65
+default_stepover_mm = 0.8
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "cascade_3175_brass_c360"
+name = "Brass C360 - Fine Clearing"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 13534.436105452518
+surface_speed_m_min = 135.0
+cutting_feed_mm_min = 324.82646653086044
+chipload_mm_tooth = 0.024
+lead_feed_mm_min = 259.86117322468834
+ramp_feed_mm_min = 162.41323326543022
+plunge_feed_mm_min = 108.27548884362015
+default_stepdown_mm = 0.75
+default_stepover_mm = 0.9
 coolant_override = "air_blast"
 
 [[tools]]
@@ -214,7 +316,8 @@ flutes = 2
 [[tools.presets]]
 id = "cascade_ball_al6061"
 name = "Aluminum 6061 - 3D Finishing"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 19549.741041209192
 surface_speed_m_min = 195.0
 cutting_feed_mm_min = 860.1886058132044
@@ -229,7 +332,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "cascade_ball_plastic"
 name = "Acetal / Engineering Plastic - 3D"
-material = "Engineering Plastic"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 21053.56727514836
 surface_speed_m_min = 210.0
 cutting_feed_mm_min = 1263.2140365089017
@@ -267,7 +371,8 @@ flutes = 2
 [[tools.presets]]
 id = "cascade_chamfer_al6061"
 name = "Aluminum 6061 - Chamfer / Spot"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 11671.362493405659
 surface_speed_m_min = 220.0
 cutting_feed_mm_min = 653.5962996307169
@@ -282,7 +387,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "cascade_chamfer_plastic"
 name = "Acetal / Engineering Plastic - Chamfer"
-material = "Engineering Plastic"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 13793.428401297597
 surface_speed_m_min = 260.0
 cutting_feed_mm_min = 965.5399880908319
@@ -319,7 +425,8 @@ flutes = 2
 [[tools.presets]]
 id = "cascade_drill_al6061"
 name = "Aluminum 6061 - Peck Drill"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 8594.366926962348
 surface_speed_m_min = 135.0
 cutting_feed_mm_min = 601.6056848873644
@@ -334,7 +441,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "cascade_drill_plastic"
 name = "Acetal / Engineering Plastic - Peck Drill"
-material = "Engineering Plastic"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 9549.29658551372
 surface_speed_m_min = 150.0
 cutting_feed_mm_min = 859.4366926962349
@@ -375,7 +483,8 @@ flutes = 3
 [[tools.presets]]
 id = "cascade_tm475_al6061"
 name = "Aluminum 6061 - Helical Threading"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 12062.269371175227
 surface_speed_m_min = 180.0
 cutting_feed_mm_min = 723.7361622705137
@@ -390,7 +499,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "cascade_tm475_plastic"
 name = "Acetal / Engineering Plastic - Helical Threading"
-material = "Engineering Plastic"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 13402.52152352803
 surface_speed_m_min = 200.0
 cutting_feed_mm_min = 1005.1891142646023
@@ -431,7 +541,8 @@ flutes = 3
 [[tools.presets]]
 id = "cascade_tm310_al6061"
 name = "Aluminum 6061 - Micro Threading"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 13348.479098029931
 surface_speed_m_min = 130.0
 cutting_feed_mm_min = 600.6815594113469
@@ -446,7 +557,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "cascade_tm310_plastic"
 name = "Acetal / Engineering Plastic - Micro Threading"
-material = "Engineering Plastic"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 14888.688224725693
 surface_speed_m_min = 145.0
 cutting_feed_mm_min = 893.3212934835416

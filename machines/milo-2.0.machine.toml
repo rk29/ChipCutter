@@ -61,7 +61,8 @@ flutes = 1
 [[tools.presets]]
 id = "milo2_al6061_slot"
 name = "Aluminum 6061 - Slotting / Adaptive"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 15915.494309189535
 surface_speed_m_min = 300.0
 cutting_feed_mm_min = 954.9296585513721
@@ -76,7 +77,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "milo2_delrin"
 name = "Acetal / Delrin"
-material = "Engineering Plastic"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 16976.527263135504
 surface_speed_m_min = 320.0
 cutting_feed_mm_min = 1188.3569084194853
@@ -91,7 +93,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "milo2_hardwood"
 name = "Hardwood / Plywood"
-material = "Hardwood / Plywood"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
 spindle_rpm = 19098.59317102744
 surface_speed_m_min = 360.0
 cutting_feed_mm_min = 1241.4085561167838
@@ -102,6 +105,38 @@ plunge_feed_mm_min = 413.80285203892794
 default_stepdown_mm = 4.5
 default_stepover_mm = 3.0
 coolant_override = "disabled"
+
+[[tools.presets]]
+id = "milo2_al6063_slot"
+name = "Aluminum 6063-T5 - Slotting / Adaptive"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
+spindle_rpm = 12732.395447351628
+surface_speed_m_min = 240.0
+cutting_feed_mm_min = 611.1549814728781
+chipload_mm_tooth = 0.048
+lead_feed_mm_min = 488.92398517830253
+ramp_feed_mm_min = 305.5774907364391
+plunge_feed_mm_min = 203.71832715762605
+default_stepdown_mm = 1.4
+default_stepover_mm = 1.6
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "milo2_brass_c360"
+name = "Brass C360 - Slotting / Adaptive"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 10610.32953945969
+surface_speed_m_min = 200.0
+cutting_feed_mm_min = 477.46482927568604
+chipload_mm_tooth = 0.045
+lead_feed_mm_min = 381.97186342054886
+ramp_feed_mm_min = 238.73241463784302
+plunge_feed_mm_min = 159.15494309189535
+default_stepdown_mm = 1.6
+default_stepover_mm = 1.8
+coolant_override = "air_blast"
 
 [[tools]]
 id = "milo2_t2_6mm_18loc_3fl_dlc"
@@ -127,7 +162,8 @@ flutes = 3
 [[tools.presets]]
 id = "milo2_3fl_al6061_rough"
 name = "Aluminum 6061 - High-Speed Roughing"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 14854.461355243566
 surface_speed_m_min = 280.0
 cutting_feed_mm_min = 1693.4085944977667
@@ -142,7 +178,8 @@ coolant_override = "mist"
 [[tools.presets]]
 id = "milo2_3fl_al6061_finish"
 name = "Aluminum 6061 - Wall Finishing"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 18037.56021708147
 surface_speed_m_min = 340.0
 cutting_feed_mm_min = 1515.1550582348436
@@ -153,6 +190,38 @@ plunge_feed_mm_min = 505.0516860782812
 default_stepdown_mm = 8.0
 default_stepover_mm = 0.5
 coolant_override = "mist"
+
+[[tools.presets]]
+id = "milo2_3fl_al6063_rough"
+name = "Aluminum 6063-T5 - Roughing"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
+spindle_rpm = 11936.620731892152
+surface_speed_m_min = 225.0
+cutting_feed_mm_min = 1074.2958658702937
+chipload_mm_tooth = 0.03
+lead_feed_mm_min = 859.436692696235
+ramp_feed_mm_min = 537.1479329351469
+plunge_feed_mm_min = 358.0986219567646
+default_stepdown_mm = 1.6
+default_stepover_mm = 1.3
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "milo2_3fl_brass_c360"
+name = "Brass C360 - Roughing"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 10345.071300973197
+surface_speed_m_min = 195.0
+cutting_feed_mm_min = 993.1268448934269
+chipload_mm_tooth = 0.032
+lead_feed_mm_min = 794.5014759147416
+ramp_feed_mm_min = 496.56342244671345
+plunge_feed_mm_min = 331.0422816311423
+default_stepdown_mm = 2.0
+default_stepover_mm = 1.5
+coolant_override = "air_blast"
 
 [[tools]]
 id = "milo2_t3_3mm_12loc_1fl_dlc"
@@ -178,7 +247,8 @@ flutes = 1
 [[tools.presets]]
 id = "milo2_3mm_al6061"
 name = "Aluminum 6061 - Fine Clearing"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 20159.62612497341
 surface_speed_m_min = 190.0
 cutting_feed_mm_min = 705.5869143740694
@@ -193,7 +263,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "milo2_3mm_delrin"
 name = "Acetal / Delrin - Fine"
-material = "Engineering Plastic"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 22281.692032865347
 surface_speed_m_min = 210.0
 cutting_feed_mm_min = 1002.6761414789406
@@ -203,6 +274,38 @@ ramp_feed_mm_min = 501.3380707394703
 plunge_feed_mm_min = 334.2253804929802
 default_stepdown_mm = 1.8
 default_stepover_mm = 1.2
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "milo2_3mm_al6063"
+name = "Aluminum 6063-T5 - Fine Clearing"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
+spindle_rpm = 16976.527263135504
+surface_speed_m_min = 160.0
+cutting_feed_mm_min = 475.34276336779413
+chipload_mm_tooth = 0.028
+lead_feed_mm_min = 380.2742106942353
+ramp_feed_mm_min = 237.67138168389707
+plunge_feed_mm_min = 158.4475877892647
+default_stepdown_mm = 0.7
+default_stepover_mm = 0.8
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "milo2_3mm_brass_c360"
+name = "Brass C360 - Fine Clearing"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 14323.94487827058
+surface_speed_m_min = 135.0
+cutting_feed_mm_min = 372.42256683503507
+chipload_mm_tooth = 0.026
+lead_feed_mm_min = 297.93805346802804
+ramp_feed_mm_min = 186.21128341751754
+plunge_feed_mm_min = 124.14085561167836
+default_stepdown_mm = 0.8
+default_stepover_mm = 0.9
 coolant_override = "air_blast"
 
 [[tools]]
@@ -229,7 +332,8 @@ flutes = 2
 [[tools.presets]]
 id = "milo2_6mm_ball_al"
 name = "Aluminum 6061 - 3D Surfacing"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 14854.461355243566
 surface_speed_m_min = 280.0
 cutting_feed_mm_min = 950.6855267355883
@@ -244,7 +348,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "milo2_6mm_ball_delrin"
 name = "Acetal / Delrin - 3D Surfacing"
-material = "Engineering Plastic"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 16976.527263135504
 surface_speed_m_min = 320.0
 cutting_feed_mm_min = 1358.1221810508403
@@ -280,7 +385,8 @@ flutes = 2
 [[tools.presets]]
 id = "milo2_3mm_ball_al"
 name = "Aluminum 6061 - 3D Fine Finishing"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 21220.65907891938
 surface_speed_m_min = 200.0
 cutting_feed_mm_min = 1018.5916357881302
@@ -295,7 +401,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "milo2_3mm_ball_delrin"
 name = "Acetal / Delrin - 3D Fine Finishing"
-material = "Engineering Plastic"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 22281.692032865347
 surface_speed_m_min = 210.0
 cutting_feed_mm_min = 1247.7747538404594
@@ -333,7 +440,8 @@ flutes = 2
 [[tools.presets]]
 id = "milo2_al6061_chamfer"
 name = "Aluminum 6061 - Edge Break"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 12732.395447351628
 surface_speed_m_min = 240.0
 cutting_feed_mm_min = 763.9437268410976
@@ -348,7 +456,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "milo2_delrin_chamfer"
 name = "Acetal / Delrin - Chamfer"
-material = "Engineering Plastic"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 14854.461355243566
 surface_speed_m_min = 280.0
 cutting_feed_mm_min = 1039.8122948670498
@@ -385,7 +494,8 @@ flutes = 2
 [[tools.presets]]
 id = "milo2_drill_al6061"
 name = "Aluminum 6061 - Peck Drill"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 10504.226244065092
 surface_speed_m_min = 165.0
 cutting_feed_mm_min = 630.2535746439055
@@ -400,7 +510,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "milo2_drill_delrin"
 name = "Acetal / Delrin - Peck Drill"
-material = "Engineering Plastic"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 11140.846016432673
 surface_speed_m_min = 175.0
 cutting_feed_mm_min = 891.2676813146139
@@ -441,7 +552,8 @@ flutes = 3
 [[tools.presets]]
 id = "milo2_tm475_al6061"
 name = "Aluminum 6061 - Helical Threading"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 12062.269371175227
 surface_speed_m_min = 180.0
 cutting_feed_mm_min = 723.7361622705137
@@ -456,7 +568,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "milo2_tm475_delrin"
 name = "Acetal / Delrin - Helical Threading"
-material = "Engineering Plastic"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 13402.52152352803
 surface_speed_m_min = 200.0
 cutting_feed_mm_min = 1005.1891142646023
@@ -497,7 +610,8 @@ flutes = 3
 [[tools.presets]]
 id = "milo2_tm310_al6061"
 name = "Aluminum 6061 - Micro Threading"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 13348.479098029931
 surface_speed_m_min = 130.0
 cutting_feed_mm_min = 600.6815594113469
@@ -512,7 +626,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "milo2_tm310_delrin"
 name = "Acetal / Delrin - Micro Threading"
-material = "Engineering Plastic"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 14888.688224725693
 surface_speed_m_min = 145.0
 cutting_feed_mm_min = 893.3212934835416

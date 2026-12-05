@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use chip_tools::{
@@ -271,6 +272,11 @@ impl MachineDefinition {
         };
         lib.sort_deterministically();
         lib
+    }
+
+    /// Returns the deterministic set of preferred starter [`ToolId`]s defined on this machine.
+    pub fn preferred_tool_ids(&self) -> BTreeSet<ToolId> {
+        self.tools.iter().map(|t| t.id.clone()).collect()
     }
 
     pub fn tool(&self, id: &ToolId) -> Option<&Tool> {

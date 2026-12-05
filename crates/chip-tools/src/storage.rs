@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 #[cfg(feature = "user-config")]
 use std::path::PathBuf;
@@ -117,6 +118,43 @@ impl ToolLibrary {
     }
 }
 
+/// Loads the user's global `.tools.toml` from `path`, returning an empty user library when the
+/// file does not exist yet.
+pub fn load_user_global_tool_library_from(path: &Path) -> Result<ToolLibrary, ToolStorageError> {
+    if !path.exists() {
+        return Ok(ToolLibrary {
+            schema_version: ToolLibrary::CURRENT_SCHEMA_VERSION,
+            name: "User Global Tools".to_string(),
+            tools: Vec::new(),
+        });
+    }
+    ToolLibrary::load_from_path(path)
+}
+
+/// Persists only user-owned tools (excluding any tool IDs in `builtin_ids`) to `path` so
+/// compiled-in built-in tools stay read-only and upgrade-safe (`AGENTS.md` §2.8).
+pub fn save_user_global_tool_library_to(
+    lib: &ToolLibrary,
+    path: &Path,
+    builtin_ids: &BTreeSet<ToolId>,
+) -> Result<(), ToolStorageError> {
+    let user_only = ToolLibrary {
+        schema_version: ToolLibrary::CURRENT_SCHEMA_VERSION,
+        name: if lib.name.trim().is_empty() {
+            "User Global Tools".to_string()
+        } else {
+            lib.name.clone()
+        },
+        tools: lib
+            .tools
+            .iter()
+            .filter(|t| !builtin_ids.contains(&t.id))
+            .cloned()
+            .collect(),
+    };
+    user_only.save_to_path(path)
+}
+
 /// Returns the default OS user configuration path for the global ChipCutter tool library
 /// (e.g., `~/.config/chipcutter/default.tools.toml` on Linux).
 #[cfg(feature = "user-config")]
@@ -124,14 +162,40 @@ pub fn default_global_tool_library_path() -> Option<PathBuf> {
     chipcutter_config_dir().map(|base| base.join("default.tools.toml"))
 }
 
+/// Loads the user's persisted global `.tools.toml` if present on disk, returning `None` when no
+/// user library file exists yet or if it cannot be parsed.
+#[cfg(feature = "user-config")]
+pub fn load_user_global_tool_library() -> Option<ToolLibrary> {
+    let path = default_global_tool_library_path()?;
+    if !path.exists() {
+        return None;
+    }
+    ToolLibrary::load_from_path(&path).ok()
+}
+
+/// Persists only user-owned tools (excluding any tool IDs in `builtin_ids`) to the default OS
+/// user global tool library path (`default.tools.toml`).
+#[cfg(feature = "user-config")]
+pub fn save_user_global_tool_library(
+    lib: &ToolLibrary,
+    builtin_ids: &BTreeSet<ToolId>,
+) -> Result<PathBuf, ToolStorageError> {
+    let path = default_global_tool_library_path().ok_or_else(|| ToolStorageError::Io {
+        path: "default.tools.toml".to_string(),
+        source: std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "could not determine OS user configuration directory for global tool library",
+        ),
+    })?;
+    save_user_global_tool_library_to(lib, &path, builtin_ids)?;
+    Ok(path)
+}
+
 /// Loads the user's global `.tools.toml` if present, otherwise initializes and returns the
 /// built-in starter library.
 #[cfg(feature = "user-config")]
 pub fn load_or_default_global_library() -> ToolLibrary {
-    if let Some(path) = default_global_tool_library_path()
-        && path.exists()
-        && let Ok(lib) = ToolLibrary::load_from_path(&path)
-    {
+    if let Some(lib) = load_user_global_tool_library() {
         return lib;
     }
     default_starter_tool_library()

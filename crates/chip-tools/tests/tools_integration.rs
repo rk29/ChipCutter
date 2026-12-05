@@ -510,3 +510,124 @@ fn undercut_cutters_validate_roundtrip_toml_and_import_from_fusion() {
                 && approx_eq(cutting_height_mm, 5.0, 1e-6)
     ));
 }
+
+#[test]
+fn starter_and_undercut_presets_have_canonical_material_ids_names_and_consistent_feeds() {
+    let mut all_tools = default_starter_tool_library().tools;
+    all_tools.extend(starter_undercut_tools());
+
+    for tool in &all_tools {
+        tool.validate().unwrap();
+        let flutes = tool.geometry.flutes();
+        assert!(
+            !tool.presets.is_empty(),
+            "built-in tool '{}' must have at least one preset",
+            tool.id.0
+        );
+        for preset in &tool.presets {
+            let mat_id = preset.material_id.as_deref().unwrap_or_else(|| {
+                panic!(
+                    "built-in tool '{}' preset '{}' is missing canonical material_id",
+                    tool.id.0, preset.id
+                )
+            });
+            let profile = builtin_workpiece_material_by_id(mat_id).unwrap_or_else(|| {
+                panic!(
+                    "built-in tool '{}' preset '{}' has unknown material_id '{}'",
+                    tool.id.0, preset.id, mat_id
+                )
+            });
+            assert_eq!(
+                preset.material, profile.name,
+                "built-in tool '{}' preset '{}' material name '{}' must match canonical '{}'",
+                tool.id.0, preset.id, preset.material, profile.name
+            );
+            let expected_feed =
+                feed_from_chipload(preset.spindle_rpm, flutes, preset.chipload_mm_tooth);
+            assert!(
+                (preset.cutting_feed_mm_min - expected_feed).abs() <= 1e-3,
+                "built-in tool '{}' preset '{}' feed {:.4} != rpm*flutes*fz {:.4}",
+                tool.id.0,
+                preset.id,
+                preset.cutting_feed_mm_min,
+                expected_feed
+            );
+        }
+    }
+
+    // Verify high-value material coverage on T1..T8 & T13..T15
+    let t1 = all_tools.iter().find(|t| t.tool_number == 1).unwrap();
+    for mat_id in [
+        ALUMINUM_6061_T6_ID,
+        ALUMINUM_6063_T5_ID,
+        BRASS_C360_ID,
+        ACETAL_DELRIN_ID,
+        ACRYLIC_PMMA_ID,
+        HARDWOOD_PLYWOOD_ID,
+        MACHINABLE_WAX_ID,
+        MILD_STEEL_1018_ID,
+    ] {
+        let profile = builtin_workpiece_material_by_id(mat_id).unwrap();
+        let matched = match_best_preset_with_quality(t1, &profile).unwrap();
+        assert_eq!(
+            matched.quality,
+            PresetMatchQuality::Exact,
+            "starter T1 must have Exact preset for '{mat_id}'"
+        );
+    }
+
+    for tnum in [13, 14, 15] {
+        let tool = all_tools.iter().find(|t| t.tool_number == tnum).unwrap();
+        for mat_id in [
+            ALUMINUM_6061_T6_ID,
+            ALUMINUM_6063_T5_ID,
+            BRASS_C360_ID,
+            ACETAL_DELRIN_ID,
+        ] {
+            let profile = builtin_workpiece_material_by_id(mat_id).unwrap();
+            let matched = match_best_preset_with_quality(tool, &profile).unwrap();
+            assert_eq!(
+                matched.quality,
+                PresetMatchQuality::Exact,
+                "starter T{tnum} must have Exact preset for '{mat_id}'"
+            );
+        }
+    }
+}
+
+#[test]
+fn user_global_tool_library_filters_builtin_ids_on_save_and_loads_empty_when_missing() {
+    use std::collections::BTreeSet;
+
+    let tmp = std::env::temp_dir().join(format!(
+        "chipcutter_user_global_tools_test_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let path = tmp.join("default.tools.toml");
+
+    // Missing file loads cleanly as an empty user library
+    let missing = load_user_global_tool_library_from(&path).unwrap();
+    assert!(missing.tools.is_empty());
+
+    let starter = default_starter_tool_library();
+    let builtin_ids: BTreeSet<ToolId> = starter.tools.iter().map(|t| t.id.clone()).collect();
+
+    let mut custom = starter.tools[0].clone();
+    custom.id = ToolId("custom_shop_tool".to_string());
+    custom.tool_number = 99;
+    custom.name = "Custom Shop Tool".to_string();
+
+    let combined = ToolLibrary {
+        schema_version: ToolLibrary::CURRENT_SCHEMA_VERSION,
+        name: "User Global Tools".to_string(),
+        tools: vec![starter.tools[0].clone(), custom.clone()],
+    };
+    save_user_global_tool_library_to(&combined, &path, &builtin_ids).unwrap();
+
+    let reloaded = load_user_global_tool_library_from(&path).unwrap();
+    assert_eq!(reloaded.tools.len(), 1);
+    assert_eq!(reloaded.tools[0].id, custom.id);
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

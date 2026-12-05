@@ -44,9 +44,15 @@ pub use model::{
     CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId, ToolValidationError,
     is_exact_tool_match, rank_replacement_tools,
 };
-pub use storage::ToolLibrary;
+pub use storage::{
+    ToolLibrary, ToolStorageError, load_user_global_tool_library_from,
+    save_user_global_tool_library_to,
+};
 #[cfg(feature = "user-config")]
-pub use storage::{default_global_tool_library_path, load_or_default_global_library};
+pub use storage::{
+    default_global_tool_library_path, load_or_default_global_library,
+    load_user_global_tool_library, save_user_global_tool_library,
+};
 pub use thread_tables::{
     ThreadSpecEntry, ThreadStandardKind, find_thread_spec, iso60_pitch_diameter_mm,
     thread_specs_for_standard,

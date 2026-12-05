@@ -3,12 +3,14 @@
 //! user configuration storage (`chip-machines`).
 
 pub(crate) mod builtin_machines;
+pub(crate) mod catalog;
 pub(crate) mod machine;
 
 pub use builtin_machines::{
     CARVERA_MACHINE_ID, builtin_carvera_air_machine, builtin_carvera_machine,
     builtin_carvera_z1_machine, builtin_milo_1_5_machine,
 };
+pub use catalog::{GlobalToolCatalog, build_global_tool_catalog, builtin_global_tool_ids};
 pub use machine::{
     DEFAULT_MACHINE_ID, MachineDefinition, MachineKinematicsSpec, MachineRotaryDefaults,
     MachineSpindleSpec, MachineStorageError, MachineToolChangeKind,
@@ -448,5 +450,224 @@ mod tests {
             let t1_wood = match_best_preset_for_material(t1, &wood).unwrap();
             assert!(t1_wood.id.ends_with("_wood"));
         }
+    }
+
+    #[test]
+    fn all_builtin_machine_presets_have_canonical_material_ids_names_and_consistent_feeds() {
+        use chip_tools::{
+            ACETAL_DELRIN_ID, ACRYLIC_PMMA_ID, ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID,
+            BRASS_C360_ID, EPOXY_TOOLING_BOARD_ID, HARDWOOD_PLYWOOD_ID, MACHINABLE_WAX_ID,
+            PresetMatchQuality, builtin_workpiece_material_by_id, feed_from_chipload,
+            match_best_preset_with_quality,
+        };
+
+        for machine in builtin_machine_definitions() {
+            for tool in &machine.tools {
+                let flutes = tool.geometry.flutes();
+                assert!(
+                    !tool.presets.is_empty(),
+                    "machine '{}' tool '{}' must have at least one preset",
+                    machine.id,
+                    tool.id.0
+                );
+                for preset in &tool.presets {
+                    let mat_id = preset.material_id.as_deref().unwrap_or_else(|| {
+                        panic!(
+                            "machine '{}' tool '{}' preset '{}' is missing canonical material_id",
+                            machine.id, tool.id.0, preset.id
+                        )
+                    });
+                    let profile = builtin_workpiece_material_by_id(mat_id).unwrap_or_else(|| {
+                        panic!(
+                            "machine '{}' tool '{}' preset '{}' has unknown material_id '{}'",
+                            machine.id, tool.id.0, preset.id, mat_id
+                        )
+                    });
+                    assert_eq!(
+                        preset.material, profile.name,
+                        "machine '{}' tool '{}' preset '{}' material name '{}' must match canonical '{}'",
+                        machine.id, tool.id.0, preset.id, preset.material, profile.name
+                    );
+                    let expected_feed =
+                        feed_from_chipload(preset.spindle_rpm, flutes, preset.chipload_mm_tooth);
+                    assert!(
+                        (preset.cutting_feed_mm_min - expected_feed).abs() <= 1e-3,
+                        "machine '{}' tool '{}' preset '{}' feed {:.4} != rpm*flutes*fz {:.4}",
+                        machine.id,
+                        tool.id.0,
+                        preset.id,
+                        preset.cutting_feed_mm_min,
+                        expected_feed
+                    );
+                    assert!(
+                        preset.spindle_rpm >= machine.spindle.min_rpm - 0.5
+                            && preset.spindle_rpm <= machine.spindle.max_rpm + 0.5,
+                        "machine '{}' tool '{}' preset '{}' RPM {:.1} outside [{}, {}]",
+                        machine.id,
+                        tool.id.0,
+                        preset.id,
+                        preset.spindle_rpm,
+                        machine.spindle.min_rpm,
+                        machine.spindle.max_rpm
+                    );
+                }
+            }
+        }
+
+        // Verify high-value material coverage on Carvera primary cutters (T1 & T5)
+        for carvera in [
+            builtin_carvera_machine(),
+            builtin_carvera_air_machine(),
+            builtin_carvera_z1_machine(),
+        ] {
+            for tnum in [1, 5] {
+                let tool = carvera
+                    .tools
+                    .iter()
+                    .find(|t| t.tool_number == tnum)
+                    .unwrap();
+                for mat_id in [
+                    ALUMINUM_6061_T6_ID,
+                    ALUMINUM_6063_T5_ID,
+                    BRASS_C360_ID,
+                    ACETAL_DELRIN_ID,
+                    ACRYLIC_PMMA_ID,
+                    HARDWOOD_PLYWOOD_ID,
+                    EPOXY_TOOLING_BOARD_ID,
+                    MACHINABLE_WAX_ID,
+                ] {
+                    let profile = builtin_workpiece_material_by_id(mat_id).unwrap();
+                    let matched = match_best_preset_with_quality(tool, &profile).unwrap();
+                    assert_eq!(
+                        matched.quality,
+                        PresetMatchQuality::Exact,
+                        "machine '{}' T{} must have Exact preset for '{}'",
+                        carvera.id,
+                        tnum,
+                        mat_id
+                    );
+                }
+            }
+        }
+
+        // Verify Milo & Voron Cascade primary endmills cover 6061, 6063-T5, and Brass C360
+        for machine in [
+            builtin_milo_1_5_machine(),
+            builtin_machines::builtin_milo_2_0_machine(),
+            builtin_machines::builtin_voron_cascade_machine(),
+        ] {
+            for tnum in [1, 2, 3] {
+                let tool = machine
+                    .tools
+                    .iter()
+                    .find(|t| t.tool_number == tnum)
+                    .unwrap();
+                for mat_id in [ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, BRASS_C360_ID] {
+                    let profile = builtin_workpiece_material_by_id(mat_id).unwrap();
+                    let matched = match_best_preset_with_quality(tool, &profile).unwrap();
+                    assert_eq!(
+                        matched.quality,
+                        PresetMatchQuality::Exact,
+                        "machine '{}' T{} must have Exact preset for '{}'",
+                        machine.id,
+                        tnum,
+                        mat_id
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn global_tool_catalog_aggregates_all_builtins_and_user_tools_across_machine_switches() {
+        use chip_tools::{
+            ToolId, ToolLibrary, default_starter_tool_library, starter_undercut_tools,
+        };
+
+        let machines = builtin_machine_definitions();
+        let starter = default_starter_tool_library();
+        let undercuts = starter_undercut_tools();
+
+        // Build a user global library with one custom tool AND one attempted built-in shadow
+        let mut custom_tool = starter.tools[0].clone();
+        custom_tool.id = ToolId("user_custom_8mm_3fl".to_string());
+        custom_tool.tool_number = 42;
+        custom_tool.name = "User Custom 8mm 3FL Endmill".to_string();
+
+        let mut shadow_attempt = starter.tools[0].clone();
+        shadow_attempt.name = "TAMPERED BUILTIN".to_string();
+
+        let user_lib = ToolLibrary {
+            schema_version: ToolLibrary::CURRENT_SCHEMA_VERSION,
+            name: "User Global Tools".to_string(),
+            tools: vec![custom_tool.clone(), shadow_attempt],
+        };
+
+        let cat_generic = build_global_tool_catalog(Some(&user_lib), &machines, Some("generic"));
+        let cat_carvera = build_global_tool_catalog(Some(&user_lib), &machines, Some("CARVERA"));
+        let cat_milo = build_global_tool_catalog(Some(&user_lib), &machines, Some("milo-1.5"));
+        let cat_default = build_global_tool_catalog(Some(&user_lib), &machines, None);
+        let cat_unknown =
+            build_global_tool_catalog(Some(&user_lib), &machines, Some("nonexistent-machine"));
+
+        // Switching machines never drops any tool from the global catalog
+        assert_eq!(cat_generic.library.tools, cat_carvera.library.tools);
+        assert_eq!(cat_generic.library.tools, cat_milo.library.tools);
+        assert_eq!(cat_generic.library.tools, cat_default.library.tools);
+        assert_eq!(cat_generic.library.tools, cat_unknown.library.tools);
+
+        // User tool is present and tagged as user-owned (not built-in)
+        assert!(cat_carvera.library.tool(&custom_tool.id).is_some());
+        assert!(cat_carvera.is_user_tool(&custom_tool.id));
+        assert!(!cat_carvera.is_builtin(&custom_tool.id));
+        assert!(!cat_carvera.is_preferred(&custom_tool.id));
+
+        // Built-in tool is strictly read-only and was NOT shadowed by `shadow_attempt`
+        let t1_id = &starter.tools[0].id;
+        assert_eq!(
+            cat_carvera.library.tool(t1_id).unwrap().name,
+            starter.tools[0].name
+        );
+        assert!(cat_carvera.is_builtin(t1_id));
+        assert!(!cat_carvera.is_user_tool(t1_id));
+
+        // Undercut starters and all machines' starter tools are always present
+        for u in &undercuts {
+            assert!(cat_carvera.library.tool(&u.id).is_some());
+            assert!(cat_carvera.is_builtin(&u.id));
+        }
+        let all_builtin_ids = builtin_global_tool_ids();
+        assert_eq!(cat_carvera.builtin_tool_ids, all_builtin_ids);
+        for m in &machines {
+            for t in &m.tools {
+                assert!(cat_carvera.library.tool(&t.id).is_some());
+                assert!(cat_carvera.is_builtin(&t.id));
+            }
+        }
+
+        // Preferred tool sets match each active machine accurately
+        let generic_m = builtin_generic_machine();
+        let carvera_m = builtin_carvera_machine();
+        let milo_m = builtin_milo_1_5_machine();
+        assert_eq!(
+            cat_generic.preferred_tool_ids,
+            generic_m.preferred_tool_ids()
+        );
+        assert_eq!(
+            cat_default.preferred_tool_ids,
+            generic_m.preferred_tool_ids()
+        );
+        assert_eq!(
+            cat_carvera.preferred_tool_ids,
+            carvera_m.preferred_tool_ids()
+        );
+        assert_eq!(cat_milo.preferred_tool_ids, milo_m.preferred_tool_ids());
+        assert!(cat_unknown.preferred_tool_ids.is_empty());
+
+        assert_eq!(cat_carvera.preferred_tools().len(), carvera_m.tools.len());
+        assert_eq!(
+            cat_carvera.preferred_tools().len() + cat_carvera.other_tools().len(),
+            cat_carvera.library.tools.len()
+        );
     }
 }

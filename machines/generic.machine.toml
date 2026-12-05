@@ -69,7 +69,8 @@ flutes = 3
 [[tools.presets]]
 id = "al6061_rough"
 name = "Aluminum 6061 - Roughing"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 13793.428401297597
 surface_speed_m_min = 260.0
 cutting_feed_mm_min = 1737.9719785634973
@@ -84,7 +85,8 @@ coolant_override = "mist"
 [[tools.presets]]
 id = "al6061_finish"
 name = "Aluminum 6061 - Finishing"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 16976.527263135504
 surface_speed_m_min = 320.0
 cutting_feed_mm_min = 1527.8874536821952
@@ -99,7 +101,8 @@ coolant_override = "mist"
 [[tools.presets]]
 id = "plywood"
 name = "Baltic Birch Plywood"
-material = "Hardwood / Plywood"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
 spindle_rpm = 18037.56021708147
 surface_speed_m_min = 340.0
 cutting_feed_mm_min = 3517.324242330887
@@ -114,7 +117,8 @@ coolant_override = "disabled"
 [[tools.presets]]
 id = "delrin"
 name = "Acetal / Delrin"
-material = "Engineering Plastic"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 14854.461355243566
 surface_speed_m_min = 280.0
 cutting_feed_mm_min = 2673.803043943842
@@ -129,7 +133,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "steel1018"
 name = "Mild Steel 1018"
-material = "Mild Steel"
+material = "Mild Steel 1018"
+material_id = "mild-steel-1018"
 spindle_rpm = 5039.906531243352
 surface_speed_m_min = 95.0
 cutting_feed_mm_min = 377.99298984325145
@@ -140,6 +145,70 @@ plunge_feed_mm_min = 125.99766328108382
 default_stepdown_mm = 1.5
 default_stepover_mm = 1.2
 coolant_override = "flood"
+
+[[tools.presets]]
+id = "al6063_rough"
+name = "Aluminum 6063-T5 - Roughing"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
+spindle_rpm = 11140.846016432673
+surface_speed_m_min = 210.0
+cutting_feed_mm_min = 1069.5212175775366
+chipload_mm_tooth = 0.032
+lead_feed_mm_min = 855.6169740620294
+ramp_feed_mm_min = 534.7606087887683
+plunge_feed_mm_min = 356.50707252584556
+default_stepdown_mm = 2.0
+default_stepover_mm = 1.5
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "brass_c360"
+name = "Brass C360 - Roughing"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 9284.038347027228
+surface_speed_m_min = 175.0
+cutting_feed_mm_min = 1058.380371561104
+chipload_mm_tooth = 0.038
+lead_feed_mm_min = 846.7042972488833
+ramp_feed_mm_min = 529.190185780552
+plunge_feed_mm_min = 352.7934571870347
+default_stepdown_mm = 2.5
+default_stepover_mm = 2.0
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "acrylic"
+name = "Acrylic (PMMA) - General"
+material = "Acrylic (PMMA)"
+material_id = "acrylic-pmma"
+spindle_rpm = 12732.395447351628
+surface_speed_m_min = 240.0
+cutting_feed_mm_min = 2100.8452488130188
+chipload_mm_tooth = 0.055
+lead_feed_mm_min = 1680.676199050415
+ramp_feed_mm_min = 1050.4226244065094
+plunge_feed_mm_min = 700.2817496043396
+default_stepdown_mm = 3.0
+default_stepover_mm = 2.4
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "wax"
+name = "Machinable Wax - Prototyping"
+material = "Machinable Wax"
+material_id = "machinable-wax"
+spindle_rpm = 16976.527263135504
+surface_speed_m_min = 320.0
+cutting_feed_mm_min = 3819.7186342054883
+chipload_mm_tooth = 0.075
+lead_feed_mm_min = 3055.774907364391
+ramp_feed_mm_min = 1909.8593171027442
+plunge_feed_mm_min = 1273.2395447351628
+default_stepdown_mm = 6.0
+default_stepover_mm = 3.0
+coolant_override = "air_blast"
 
 [[tools]]
 id = "t2_1_4in_bull_3fl"
@@ -165,7 +234,8 @@ flutes = 3
 [[tools.presets]]
 id = "al6061_rough"
 name = "Aluminum 6061 - Roughing"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 12531.885282826406
 surface_speed_m_min = 250.0
 cutting_feed_mm_min = 1691.8045131815647
@@ -180,7 +250,8 @@ coolant_override = "flood"
 [[tools.presets]]
 id = "steel1018"
 name = "Mild Steel 1018"
-material = "Mild Steel"
+material = "Mild Steel 1018"
+material_id = "mild-steel-1018"
 spindle_rpm = 4511.478701817506
 surface_speed_m_min = 90.0
 cutting_feed_mm_min = 338.36090263631297
@@ -191,6 +262,86 @@ plunge_feed_mm_min = 112.78696754543766
 default_stepdown_mm = 1.5
 default_stepover_mm = 1.27
 coolant_override = "flood"
+
+[[tools.presets]]
+id = "al6063_rough"
+name = "Aluminum 6063-T5 - Roughing"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
+spindle_rpm = 10025.508226261125
+surface_speed_m_min = 200.0
+cutting_feed_mm_min = 1022.6018390786348
+chipload_mm_tooth = 0.034
+lead_feed_mm_min = 818.0814712629079
+ramp_feed_mm_min = 511.3009195393174
+plunge_feed_mm_min = 340.8672796928783
+default_stepdown_mm = 2.0
+default_stepover_mm = 1.6
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "brass_c360"
+name = "Brass C360 - Roughing"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 8521.681992321955
+surface_speed_m_min = 170.0
+cutting_feed_mm_min = 1022.6018390786347
+chipload_mm_tooth = 0.04
+lead_feed_mm_min = 818.0814712629078
+ramp_feed_mm_min = 511.30091953931736
+plunge_feed_mm_min = 340.86727969287824
+default_stepdown_mm = 2.5
+default_stepover_mm = 2.2
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "delrin"
+name = "Acetal / Delrin"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 13534.436105452518
+surface_speed_m_min = 270.0
+cutting_feed_mm_min = 2436.1984989814528
+chipload_mm_tooth = 0.06
+lead_feed_mm_min = 1948.9587991851622
+ramp_feed_mm_min = 1218.0992494907264
+plunge_feed_mm_min = 812.0661663271509
+default_stepdown_mm = 4.0
+default_stepover_mm = 3.0
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "acrylic"
+name = "Acrylic (PMMA)"
+material = "Acrylic (PMMA)"
+material_id = "acrylic-pmma"
+spindle_rpm = 11779.972165856821
+surface_speed_m_min = 235.0
+cutting_feed_mm_min = 1837.675657873664
+chipload_mm_tooth = 0.052
+lead_feed_mm_min = 1470.1405262989313
+ramp_feed_mm_min = 918.837828936832
+plunge_feed_mm_min = 612.5585526245546
+default_stepdown_mm = 3.0
+default_stepover_mm = 2.5
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "plywood"
+name = "Hardwood / Baltic Birch Plywood"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
+spindle_rpm = 16040.8131620178
+surface_speed_m_min = 320.0
+cutting_feed_mm_min = 3127.9585665934706
+chipload_mm_tooth = 0.065
+lead_feed_mm_min = 2502.3668532747765
+ramp_feed_mm_min = 1563.9792832967353
+plunge_feed_mm_min = 1042.6528555311568
+default_stepdown_mm = 5.0
+default_stepover_mm = 3.0
+coolant_override = "disabled"
 
 [[tools]]
 id = "t3_1_8in_flat_2fl"
@@ -214,7 +365,8 @@ flutes = 2
 [[tools.presets]]
 id = "al6061_slot"
 name = "Aluminum 6061 - Fine Pocket"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 18045.914807270023
 surface_speed_m_min = 180.0
 cutting_feed_mm_min = 794.020251519881
@@ -229,7 +381,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "plywood"
 name = "Baltic Birch Plywood"
-material = "Hardwood / Plywood"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
 spindle_rpm = 22056.118097774473
 surface_speed_m_min = 220.0
 cutting_feed_mm_min = 1985.0506287997025
@@ -240,6 +393,86 @@ plunge_feed_mm_min = 661.6835429332342
 default_stepdown_mm = 3.175
 default_stepover_mm = 1.5
 coolant_override = "disabled"
+
+[[tools.presets]]
+id = "al6063_slot"
+name = "Aluminum 6063-T5 - Fine Pocket"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
+spindle_rpm = 15038.262339391687
+surface_speed_m_min = 150.0
+cutting_feed_mm_min = 541.3774442181007
+chipload_mm_tooth = 0.018
+lead_feed_mm_min = 433.10195537448055
+ramp_feed_mm_min = 270.68872210905033
+plunge_feed_mm_min = 180.45914807270023
+default_stepdown_mm = 0.8
+default_stepover_mm = 0.9
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "brass_c360"
+name = "Brass C360 - Fine Pocket"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 13534.436105452518
+surface_speed_m_min = 135.0
+cutting_feed_mm_min = 595.5151886399108
+chipload_mm_tooth = 0.022
+lead_feed_mm_min = 476.4121509119286
+ramp_feed_mm_min = 297.7575943199554
+plunge_feed_mm_min = 198.50506287997027
+default_stepdown_mm = 1.0
+default_stepover_mm = 1.1
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "delrin"
+name = "Acetal / Delrin"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 19048.465629896134
+surface_speed_m_min = 190.0
+cutting_feed_mm_min = 1523.8772503916907
+chipload_mm_tooth = 0.04
+lead_feed_mm_min = 1219.1018003133527
+ramp_feed_mm_min = 761.9386251958454
+plunge_feed_mm_min = 507.9590834638969
+default_stepdown_mm = 2.0
+default_stepover_mm = 1.4
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "acrylic"
+name = "Acrylic (PMMA)"
+material = "Acrylic (PMMA)"
+material_id = "acrylic-pmma"
+spindle_rpm = 17544.63939595697
+surface_speed_m_min = 175.0
+cutting_feed_mm_min = 1263.2140365089017
+chipload_mm_tooth = 0.036
+lead_feed_mm_min = 1010.5712292071214
+ramp_feed_mm_min = 631.6070182544508
+plunge_feed_mm_min = 421.07134550296723
+default_stepdown_mm = 1.5
+default_stepover_mm = 1.3
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "wax"
+name = "Machinable Wax"
+material = "Machinable Wax"
+material_id = "machinable-wax"
+spindle_rpm = 21053.56727514836
+surface_speed_m_min = 210.0
+cutting_feed_mm_min = 2315.89240026632
+chipload_mm_tooth = 0.055
+lead_feed_mm_min = 1852.7139202130559
+ramp_feed_mm_min = 1157.94620013316
+plunge_feed_mm_min = 771.9641334221066
+default_stepdown_mm = 3.0
+default_stepover_mm = 1.6
+coolant_override = "air_blast"
 
 [[tools]]
 id = "t4_6mm_ball_2fl"
@@ -263,7 +496,8 @@ flutes = 2
 [[tools.presets]]
 id = "al6061_groove"
 name = "Aluminum 6061 - Groove/Contour"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 12732.395447351628
 surface_speed_m_min = 240.0
 cutting_feed_mm_min = 814.8733086305042
@@ -274,6 +508,102 @@ plunge_feed_mm_min = 271.6244362101681
 default_stepdown_mm = 1.5
 default_stepover_mm = 1.2
 coolant_override = "mist"
+
+[[tools.presets]]
+id = "al6063_groove"
+name = "Aluminum 6063-T5 - Groove/Contour"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
+spindle_rpm = 10610.32953945969
+surface_speed_m_min = 200.0
+cutting_feed_mm_min = 551.7371360519038
+chipload_mm_tooth = 0.026
+lead_feed_mm_min = 441.3897088415231
+ramp_feed_mm_min = 275.8685680259519
+plunge_feed_mm_min = 183.91237868396794
+default_stepdown_mm = 1.0
+default_stepover_mm = 0.9
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "brass_c360_groove"
+name = "Brass C360 - 3D Contour"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 8753.521870054245
+surface_speed_m_min = 165.0
+cutting_feed_mm_min = 490.1972247230377
+chipload_mm_tooth = 0.028
+lead_feed_mm_min = 392.1577797784302
+ramp_feed_mm_min = 245.09861236151886
+plunge_feed_mm_min = 163.39907490767925
+default_stepdown_mm = 1.2
+default_stepover_mm = 1.0
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "delrin_groove"
+name = "Acetal / Delrin - 3D Contour"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 13793.428401297597
+surface_speed_m_min = 260.0
+cutting_feed_mm_min = 1324.1691265245693
+chipload_mm_tooth = 0.048
+lead_feed_mm_min = 1059.3353012196555
+ramp_feed_mm_min = 662.0845632622846
+plunge_feed_mm_min = 441.3897088415231
+default_stepdown_mm = 2.0
+default_stepover_mm = 1.2
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "acrylic_groove"
+name = "Acrylic (PMMA) - 3D Contour"
+material = "Acrylic (PMMA)"
+material_id = "acrylic-pmma"
+spindle_rpm = 12201.878970378642
+surface_speed_m_min = 230.0
+cutting_feed_mm_min = 1024.957833511806
+chipload_mm_tooth = 0.042
+lead_feed_mm_min = 819.9662668094448
+ramp_feed_mm_min = 512.478916755903
+plunge_feed_mm_min = 341.65261117060203
+default_stepdown_mm = 1.5
+default_stepover_mm = 1.0
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "plywood_groove"
+name = "Hardwood / Baltic Birch - 3D Contour"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
+spindle_rpm = 16976.527263135504
+surface_speed_m_min = 320.0
+cutting_feed_mm_min = 1867.4179989449053
+chipload_mm_tooth = 0.055
+lead_feed_mm_min = 1493.9343991559244
+ramp_feed_mm_min = 933.7089994724527
+plunge_feed_mm_min = 622.4726663149685
+default_stepdown_mm = 3.0
+default_stepover_mm = 1.5
+coolant_override = "disabled"
+
+[[tools.presets]]
+id = "wax_groove"
+name = "Machinable Wax - 3D Carving"
+material = "Machinable Wax"
+material_id = "machinable-wax"
+spindle_rpm = 18037.56021708147
+surface_speed_m_min = 340.0
+cutting_feed_mm_min = 2344.8828282205914
+chipload_mm_tooth = 0.065
+lead_feed_mm_min = 1875.9062625764732
+ramp_feed_mm_min = 1172.4414141102957
+plunge_feed_mm_min = 781.6276094068638
+default_stepdown_mm = 4.0
+default_stepover_mm = 1.8
+coolant_override = "air_blast"
 
 [[tools]]
 id = "t5_6mm_90deg_chamfer"
@@ -299,7 +629,8 @@ flutes = 2
 [[tools.presets]]
 id = "al6061_chamfer"
 name = "Aluminum 6061 - Deburr/Spot"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 9549.29658551372
 surface_speed_m_min = 180.0
 cutting_feed_mm_min = 534.7606087887684
@@ -310,6 +641,86 @@ plunge_feed_mm_min = 178.2535362629228
 default_stepdown_mm = 1.0
 default_stepover_mm = 0.5
 coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "al6063_chamfer"
+name = "Aluminum 6063-T5 - Deburr/Spot"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
+spindle_rpm = 8488.263631567752
+surface_speed_m_min = 160.0
+cutting_feed_mm_min = 407.4366543152521
+chipload_mm_tooth = 0.024
+lead_feed_mm_min = 325.9493234522017
+ramp_feed_mm_min = 203.71832715762605
+plunge_feed_mm_min = 135.81221810508404
+default_stepdown_mm = 0.8
+default_stepover_mm = 0.4
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "brass_c360_chamfer"
+name = "Brass C360 - Deburr/Spot"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 7692.488916108275
+surface_speed_m_min = 145.0
+cutting_feed_mm_min = 384.62444580541376
+chipload_mm_tooth = 0.025
+lead_feed_mm_min = 307.69955664433104
+ramp_feed_mm_min = 192.31222290270688
+plunge_feed_mm_min = 128.2081486018046
+default_stepdown_mm = 0.8
+default_stepover_mm = 0.5
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "delrin_chamfer"
+name = "Acetal / Delrin - Chamfer"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 11671.362493405659
+surface_speed_m_min = 220.0
+cutting_feed_mm_min = 887.02354949883
+chipload_mm_tooth = 0.038
+lead_feed_mm_min = 709.618839599064
+ramp_feed_mm_min = 443.511774749415
+plunge_feed_mm_min = 295.67451649961
+default_stepdown_mm = 1.2
+default_stepover_mm = 0.8
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "acrylic_chamfer"
+name = "Acrylic (PMMA) - Chamfer"
+material = "Acrylic (PMMA)"
+material_id = "acrylic-pmma"
+spindle_rpm = 10610.32953945969
+surface_speed_m_min = 200.0
+cutting_feed_mm_min = 742.7230677621784
+chipload_mm_tooth = 0.035
+lead_feed_mm_min = 594.1784542097428
+ramp_feed_mm_min = 371.3615338810892
+plunge_feed_mm_min = 247.57435592072613
+default_stepdown_mm = 1.0
+default_stepover_mm = 0.6
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "plywood_chamfer"
+name = "Hardwood / Baltic Birch - Chamfer"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
+spindle_rpm = 13793.428401297597
+surface_speed_m_min = 260.0
+cutting_feed_mm_min = 1241.4085561167838
+chipload_mm_tooth = 0.045
+lead_feed_mm_min = 993.126844893427
+ramp_feed_mm_min = 620.7042780583919
+plunge_feed_mm_min = 413.80285203892794
+default_stepdown_mm = 1.5
+default_stepover_mm = 1.0
+coolant_override = "disabled"
 
 [[tools]]
 id = "t6_6mm_118deg_drill"
@@ -334,7 +745,8 @@ flutes = 2
 [[tools.presets]]
 id = "al6061_drill"
 name = "Aluminum 6061 - Peck Drill"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 4774.64829275686
 surface_speed_m_min = 90.0
 cutting_feed_mm_min = 525.2113122032547
@@ -345,6 +757,86 @@ plunge_feed_mm_min = 175.0704374010849
 default_stepdown_mm = 6.0
 default_stepover_mm = 6.0
 coolant_override = "flood"
+
+[[tools.presets]]
+id = "al6063_drill"
+name = "Aluminum 6063-T5 - Peck Drill"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
+spindle_rpm = 4244.131815783876
+surface_speed_m_min = 80.0
+cutting_feed_mm_min = 381.9718634205488
+chipload_mm_tooth = 0.045
+lead_feed_mm_min = 305.5774907364391
+ramp_feed_mm_min = 190.9859317102744
+plunge_feed_mm_min = 127.32395447351627
+default_stepdown_mm = 4.0
+default_stepover_mm = 6.0
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "brass_c360_drill"
+name = "Brass C360 - Peck Drill"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 3978.8735772973837
+surface_speed_m_min = 75.0
+cutting_feed_mm_min = 397.88735772973837
+chipload_mm_tooth = 0.05
+lead_feed_mm_min = 318.3098861837907
+ramp_feed_mm_min = 198.94367886486918
+plunge_feed_mm_min = 132.62911924324612
+default_stepdown_mm = 5.0
+default_stepover_mm = 6.0
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "delrin_drill"
+name = "Acetal / Delrin - Peck Drill"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 5835.681246702829
+surface_speed_m_min = 110.0
+cutting_feed_mm_min = 758.6385620713678
+chipload_mm_tooth = 0.065
+lead_feed_mm_min = 606.9108496570942
+ramp_feed_mm_min = 379.3192810356839
+plunge_feed_mm_min = 252.87952069045593
+default_stepdown_mm = 6.0
+default_stepover_mm = 6.0
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "acrylic_drill"
+name = "Acrylic (PMMA) - Peck Drill"
+material = "Acrylic (PMMA)"
+material_id = "acrylic-pmma"
+spindle_rpm = 5039.906531243352
+surface_speed_m_min = 95.0
+cutting_feed_mm_min = 503.99065312433527
+chipload_mm_tooth = 0.05
+lead_feed_mm_min = 403.1925224994682
+ramp_feed_mm_min = 251.99532656216763
+plunge_feed_mm_min = 167.99688437477843
+default_stepdown_mm = 3.0
+default_stepover_mm = 6.0
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "plywood_drill"
+name = "Hardwood / Baltic Birch - Drill"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
+spindle_rpm = 6366.197723675814
+surface_speed_m_min = 120.0
+cutting_feed_mm_min = 954.9296585513721
+chipload_mm_tooth = 0.075
+lead_feed_mm_min = 763.9437268410977
+ramp_feed_mm_min = 477.46482927568604
+plunge_feed_mm_min = 318.3098861837907
+default_stepdown_mm = 6.0
+default_stepover_mm = 6.0
+coolant_override = "disabled"
 
 [[tools]]
 id = "t7_38mm_facemill_3fl"
@@ -370,7 +862,8 @@ flutes = 3
 [[tools.presets]]
 id = "al6061_face"
 name = "Aluminum 6061 - Decking"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 2931.8015832717565
 surface_speed_m_min = 350.0
 cutting_feed_mm_min = 703.6323799852215
@@ -381,6 +874,70 @@ plunge_feed_mm_min = 234.5441266617405
 default_stepdown_mm = 1.0
 default_stepover_mm = 26.0
 coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "al6063_face"
+name = "Aluminum 6063-T5 - Decking"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
+spindle_rpm = 2177.9097475733047
+surface_speed_m_min = 260.0
+cutting_feed_mm_min = 424.6924007767944
+chipload_mm_tooth = 0.065
+lead_feed_mm_min = 339.75392062143555
+ramp_feed_mm_min = 212.3462003883972
+plunge_feed_mm_min = 141.5641335922648
+default_stepdown_mm = 0.75
+default_stepover_mm = 24.0
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "brass_c360_face"
+name = "Brass C360 - Decking"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 1675.3151904410038
+surface_speed_m_min = 200.0
+cutting_feed_mm_min = 351.8161899926108
+chipload_mm_tooth = 0.07
+lead_feed_mm_min = 281.45295199408866
+ramp_feed_mm_min = 175.9080949963054
+plunge_feed_mm_min = 117.27206333087027
+default_stepdown_mm = 0.8
+default_stepover_mm = 24.0
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "delrin_face"
+name = "Acetal / Delrin - Decking"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 2680.504304705606
+surface_speed_m_min = 320.0
+cutting_feed_mm_min = 804.1512914116819
+chipload_mm_tooth = 0.1
+lead_feed_mm_min = 643.3210331293456
+ramp_feed_mm_min = 402.07564570584094
+plunge_feed_mm_min = 268.0504304705606
+default_stepdown_mm = 1.5
+default_stepover_mm = 26.0
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "plywood_face"
+name = "Hardwood / Baltic Birch - Surfacing"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
+spindle_rpm = 3183.098861837907
+surface_speed_m_min = 380.0
+cutting_feed_mm_min = 1050.4226244065094
+chipload_mm_tooth = 0.11
+lead_feed_mm_min = 840.3380995252076
+ramp_feed_mm_min = 525.2113122032547
+plunge_feed_mm_min = 350.1408748021698
+default_stepdown_mm = 2.0
+default_stepover_mm = 28.0
+coolant_override = "disabled"
 
 [[tools]]
 id = "t8_6mm_60deg_vbit"
@@ -405,8 +962,9 @@ flutes = 2
 
 [[tools.presets]]
 id = "hardwood_vcarve"
-name = "Hardwood / Acrylic - V-Carve & Inlay"
-material = "Hardwood / Acrylic"
+name = "Hardwood / Baltic Birch - V-Carve & Inlay"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
 spindle_rpm = 15915.494309189535
 surface_speed_m_min = 300.0
 cutting_feed_mm_min = 1432.3944878270581
@@ -421,7 +979,8 @@ coolant_override = "disabled"
 [[tools.presets]]
 id = "al6061_vcarve"
 name = "Aluminum 6061 - Fine V-Engrave"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 9549.29658551372
 surface_speed_m_min = 180.0
 cutting_feed_mm_min = 381.97186342054886
@@ -431,6 +990,70 @@ ramp_feed_mm_min = 190.98593171027443
 plunge_feed_mm_min = 127.32395447351628
 default_stepdown_mm = 0.8
 default_stepover_mm = 0.35
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "acrylic_vcarve"
+name = "Acrylic (PMMA) - V-Carve & Inlay"
+material = "Acrylic (PMMA)"
+material_id = "acrylic-pmma"
+spindle_rpm = 12732.395447351628
+surface_speed_m_min = 240.0
+cutting_feed_mm_min = 916.7324722093172
+chipload_mm_tooth = 0.036
+lead_feed_mm_min = 733.3859777674538
+ramp_feed_mm_min = 458.3662361046586
+plunge_feed_mm_min = 305.5774907364391
+default_stepdown_mm = 2.0
+default_stepover_mm = 0.45
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "delrin_vcarve"
+name = "Acetal / Delrin - V-Engrave"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 13793.428401297597
+surface_speed_m_min = 260.0
+cutting_feed_mm_min = 1158.6479857089982
+chipload_mm_tooth = 0.042
+lead_feed_mm_min = 926.9183885671987
+ramp_feed_mm_min = 579.3239928544991
+plunge_feed_mm_min = 386.21599523633273
+default_stepdown_mm = 2.5
+default_stepover_mm = 0.5
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "brass_c360_vcarve"
+name = "Brass C360 - Fine V-Engrave"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 8223.00539308126
+surface_speed_m_min = 155.0
+cutting_feed_mm_min = 361.81223729557536
+chipload_mm_tooth = 0.022
+lead_feed_mm_min = 289.4497898364603
+ramp_feed_mm_min = 180.90611864778768
+plunge_feed_mm_min = 120.60407909852512
+default_stepdown_mm = 0.6
+default_stepover_mm = 0.3
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "wax_vcarve"
+name = "Machinable Wax - V-Carve"
+material = "Machinable Wax"
+material_id = "machinable-wax"
+spindle_rpm = 15915.494309189535
+surface_speed_m_min = 300.0
+cutting_feed_mm_min = 1750.7043740108488
+chipload_mm_tooth = 0.055
+lead_feed_mm_min = 1400.563499208679
+ramp_feed_mm_min = 875.3521870054244
+plunge_feed_mm_min = 583.5681246702829
+default_stepdown_mm = 3.0
+default_stepover_mm = 0.6
 coolant_override = "air_blast"
 
 [[tools]]
@@ -461,7 +1084,8 @@ flutes = 3
 [[tools.presets]]
 id = "al6061_thread"
 name = "Aluminum 6061 - Helical Threading"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 12062.269371175227
 surface_speed_m_min = 180.0
 cutting_feed_mm_min = 723.7361622705137
@@ -476,7 +1100,8 @@ coolant_override = "mist"
 [[tools.presets]]
 id = "delrin_thread"
 name = "Acetal / Delrin - Helical Threading"
-material = "Engineering Plastic"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 13402.52152352803
 surface_speed_m_min = 200.0
 cutting_feed_mm_min = 1005.1891142646023
@@ -491,7 +1116,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "steel1018_thread"
 name = "Mild Steel 1018 - Helical Threading"
-material = "Mild Steel"
+material = "Mild Steel 1018"
+material_id = "mild-steel-1018"
 spindle_rpm = 5025.945571323011
 surface_speed_m_min = 75.0
 cutting_feed_mm_min = 180.9340405676284
@@ -502,6 +1128,38 @@ plunge_feed_mm_min = 60.31134685587613
 default_stepdown_mm = 1.0
 default_stepover_mm = 0.35
 coolant_override = "flood"
+
+[[tools.presets]]
+id = "brass_c360_thread"
+name = "Brass C360 - Helical Threading"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 9716.82810455782
+surface_speed_m_min = 145.0
+cutting_feed_mm_min = 524.7087176461223
+chipload_mm_tooth = 0.018
+lead_feed_mm_min = 419.76697411689787
+ramp_feed_mm_min = 262.35435882306115
+plunge_feed_mm_min = 174.90290588204076
+default_stepdown_mm = 1.0
+default_stepover_mm = 0.45
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "al6063_thread"
+name = "Aluminum 6063-T5 - Helical Threading"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
+spindle_rpm = 10386.954180734223
+surface_speed_m_min = 155.0
+cutting_feed_mm_min = 498.5738006752427
+chipload_mm_tooth = 0.016
+lead_feed_mm_min = 398.8590405401942
+ramp_feed_mm_min = 249.28690033762135
+plunge_feed_mm_min = 166.19126689174757
+default_stepdown_mm = 1.0
+default_stepover_mm = 0.4
+coolant_override = "air_blast"
 
 [[tools]]
 id = "t10_310mm_micro_thread_mill"
@@ -531,7 +1189,8 @@ flutes = 3
 [[tools.presets]]
 id = "al6061_micro_thread"
 name = "Aluminum 6061 - Micro Threading"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 13348.479098029931
 surface_speed_m_min = 130.0
 cutting_feed_mm_min = 600.6815594113469
@@ -546,7 +1205,8 @@ coolant_override = "mist"
 [[tools.presets]]
 id = "delrin_micro_thread"
 name = "Acetal / Delrin - Micro Threading"
-material = "Engineering Plastic"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 14888.688224725693
 surface_speed_m_min = 145.0
 cutting_feed_mm_min = 893.3212934835416
@@ -556,4 +1216,36 @@ ramp_feed_mm_min = 446.6606467417708
 plunge_feed_mm_min = 297.77376449451384
 default_stepdown_mm = 0.7
 default_stepover_mm = 0.4
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "brass_c360_micro_thread"
+name = "Brass C360 - Micro Threading"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 11294.86692910225
+surface_speed_m_min = 110.0
+cutting_feed_mm_min = 474.3844110222945
+chipload_mm_tooth = 0.014
+lead_feed_mm_min = 379.50752881783563
+ramp_feed_mm_min = 237.19220551114725
+plunge_feed_mm_min = 158.1281370074315
+default_stepdown_mm = 0.7
+default_stepover_mm = 0.3
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "al6063_micro_thread"
+name = "Aluminum 6063-T5 - Micro Threading"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
+spindle_rpm = 11808.26997133417
+surface_speed_m_min = 115.0
+cutting_feed_mm_min = 425.0977189680301
+chipload_mm_tooth = 0.012
+lead_feed_mm_min = 340.07817517442413
+ramp_feed_mm_min = 212.54885948401505
+plunge_feed_mm_min = 141.69923965601004
+default_stepdown_mm = 0.7
+default_stepover_mm = 0.28
 coolant_override = "air_blast"

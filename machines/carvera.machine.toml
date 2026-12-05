@@ -67,7 +67,8 @@ flutes = 1
 [[tools.presets]]
 id = "carvera_atc_al6061"
 name = "Aluminum 6061"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 13033.160694139462
 surface_speed_m_min = 130.0
 cutting_feed_mm_min = 469.19378498902057
@@ -82,7 +83,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "carvera_atc_al6063"
 name = "Aluminum 6063-T5"
-material = "Aluminum 6063-T5"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
 spindle_rpm = 11028.059048887237
 surface_speed_m_min = 110.0
 cutting_feed_mm_min = 330.8417714666171
@@ -96,8 +98,9 @@ coolant_override = "air_blast"
 
 [[tools.presets]]
 id = "carvera_atc_plastic"
-name = "Acetal / Acrylic"
-material = "Engineering Plastic"
+name = "Acetal / Delrin"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 13534.436105452518
 surface_speed_m_min = 135.0
 cutting_feed_mm_min = 920.3416551707713
@@ -111,8 +114,9 @@ coolant_override = "air_blast"
 
 [[tools.presets]]
 id = "carvera_atc_wood"
-name = "Hardwood / Epoxy Board"
-material = "Hardwood / Tooling Board"
+name = "Hardwood / Baltic Birch"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
 spindle_rpm = 14035.711516765574
 surface_speed_m_min = 140.0
 cutting_feed_mm_min = 1193.035478925074
@@ -123,6 +127,70 @@ plunge_feed_mm_min = 397.67849297502465
 default_stepdown_mm = 2.2
 default_stepover_mm = 1.6
 coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_brass_c360"
+name = "Brass C360"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 11529.334460200293
+surface_speed_m_min = 115.0
+cutting_feed_mm_min = 345.8800338060088
+chipload_mm_tooth = 0.03
+lead_feed_mm_min = 276.70402704480705
+ramp_feed_mm_min = 172.9400169030044
+plunge_feed_mm_min = 115.29334460200293
+default_stepdown_mm = 0.45
+default_stepover_mm = 0.9
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_acrylic"
+name = "Acrylic (PMMA)"
+material = "Acrylic (PMMA)"
+material_id = "acrylic-pmma"
+spindle_rpm = 13033.160694139462
+surface_speed_m_min = 130.0
+cutting_feed_mm_min = 781.9896416483678
+chipload_mm_tooth = 0.06
+lead_feed_mm_min = 625.5917133186942
+ramp_feed_mm_min = 390.9948208241839
+plunge_feed_mm_min = 260.66321388278925
+default_stepdown_mm = 1.2
+default_stepover_mm = 1.3
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_epoxy"
+name = "Epoxy / Tooling Board"
+material = "Epoxy / Tooling Board"
+material_id = "epoxy-tooling-board"
+spindle_rpm = 14035.711516765574
+surface_speed_m_min = 140.0
+cutting_feed_mm_min = 1122.8569213412459
+chipload_mm_tooth = 0.08
+lead_feed_mm_min = 898.2855370729967
+ramp_feed_mm_min = 561.4284606706229
+plunge_feed_mm_min = 374.28564044708196
+default_stepdown_mm = 2.2
+default_stepover_mm = 1.6
+coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_wax"
+name = "Machinable Wax"
+material = "Machinable Wax"
+material_id = "machinable-wax"
+spindle_rpm = 14035.711516765574
+surface_speed_m_min = 140.0
+cutting_feed_mm_min = 1333.3925940927295
+chipload_mm_tooth = 0.095
+lead_feed_mm_min = 1066.7140752741836
+ramp_feed_mm_min = 666.6962970463647
+plunge_feed_mm_min = 444.4641980309098
+default_stepdown_mm = 3.0
+default_stepover_mm = 1.8
+coolant_override = "air_blast"
 
 [[tools]]
 id = "carvera_atc_t2_3175mm_25loc_1fl"
@@ -148,7 +216,8 @@ flutes = 1
 [[tools.presets]]
 id = "carvera_atc_al6061_deep"
 name = "Aluminum 6061 - Deep"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 12531.885282826406
 surface_speed_m_min = 125.0
 cutting_feed_mm_min = 350.8927879191394
@@ -163,7 +232,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "carvera_atc_al6063_deep"
 name = "Aluminum 6063-T5 - Deep (Safe)"
-material = "Aluminum 6063-T5"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
 spindle_rpm = 10526.78363757418
 surface_speed_m_min = 105.0
 cutting_feed_mm_min = 252.64280730178035
@@ -177,8 +247,73 @@ coolant_override = "air_blast"
 
 [[tools.presets]]
 id = "carvera_atc_wood_deep"
-name = "Hardwood / Epoxy Board - Deep"
-material = "Hardwood / Tooling Board"
+name = "Hardwood / Baltic Birch - Deep"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
+spindle_rpm = 13534.436105452518
+surface_speed_m_min = 135.0
+cutting_feed_mm_min = 920.3416551707713
+chipload_mm_tooth = 0.068
+lead_feed_mm_min = 736.2733241366171
+ramp_feed_mm_min = 460.17082758538567
+plunge_feed_mm_min = 306.78055172359046
+default_stepdown_mm = 1.6
+default_stepover_mm = 1.2
+coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_brass_c360_deep"
+name = "Brass C360 - Deep"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 11028.059048887237
+surface_speed_m_min = 110.0
+cutting_feed_mm_min = 264.67341717329367
+chipload_mm_tooth = 0.024
+lead_feed_mm_min = 211.73873373863495
+ramp_feed_mm_min = 132.33670858664684
+plunge_feed_mm_min = 88.22447239109789
+default_stepdown_mm = 0.35
+default_stepover_mm = 0.7
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_delrin_deep"
+name = "Acetal / Delrin - Deep"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 13033.160694139462
+surface_speed_m_min = 130.0
+cutting_feed_mm_min = 716.8238381776704
+chipload_mm_tooth = 0.055
+lead_feed_mm_min = 573.4590705421364
+ramp_feed_mm_min = 358.4119190888352
+plunge_feed_mm_min = 238.9412793925568
+default_stepdown_mm = 1.2
+default_stepover_mm = 1.2
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_acrylic_deep"
+name = "Acrylic (PMMA) - Deep"
+material = "Acrylic (PMMA)"
+material_id = "acrylic-pmma"
+spindle_rpm = 12531.885282826406
+surface_speed_m_min = 125.0
+cutting_feed_mm_min = 601.5304935756675
+chipload_mm_tooth = 0.048
+lead_feed_mm_min = 481.224394860534
+ramp_feed_mm_min = 300.76524678783375
+plunge_feed_mm_min = 200.5101645252225
+default_stepdown_mm = 1.0
+default_stepover_mm = 1.1
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_epoxy_deep"
+name = "Epoxy / Tooling Board - Deep"
+material = "Epoxy / Tooling Board"
+material_id = "epoxy-tooling-board"
 spindle_rpm = 13534.436105452518
 surface_speed_m_min = 135.0
 cutting_feed_mm_min = 920.3416551707713
@@ -214,7 +349,8 @@ flutes = 1
 [[tools.presets]]
 id = "carvera_atc_2mm_al"
 name = "Aluminum 6061 - Fine"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 13528.170162811104
 surface_speed_m_min = 85.0
 cutting_feed_mm_min = 297.61974358184426
@@ -229,7 +365,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "carvera_atc_2mm_al6063"
 name = "Aluminum 6063-T5 - Fine"
-material = "Aluminum 6063-T5"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
 spindle_rpm = 11936.620731892152
 surface_speed_m_min = 75.0
 cutting_feed_mm_min = 238.73241463784302
@@ -243,8 +380,73 @@ coolant_override = "air_blast"
 
 [[tools.presets]]
 id = "carvera_atc_2mm_plastic"
-name = "Acetal / Hardwood - Fine"
-material = "Plastic / Hardwood"
+name = "Acetal / Delrin - Fine"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 14323.94487827058
+surface_speed_m_min = 90.0
+cutting_feed_mm_min = 644.5775195221761
+chipload_mm_tooth = 0.045
+lead_feed_mm_min = 515.6620156177408
+ramp_feed_mm_min = 322.28875976108804
+plunge_feed_mm_min = 214.8591731740587
+default_stepdown_mm = 1.0
+default_stepover_mm = 0.9
+coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_2mm_brass"
+name = "Brass C360 - Fine"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 12095.775674984046
+surface_speed_m_min = 76.0
+cutting_feed_mm_min = 217.72396214971283
+chipload_mm_tooth = 0.018
+lead_feed_mm_min = 174.17916971977027
+ramp_feed_mm_min = 108.86198107485642
+plunge_feed_mm_min = 72.57465404990428
+default_stepdown_mm = 0.3
+default_stepover_mm = 0.6
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_2mm_acrylic"
+name = "Acrylic (PMMA) - Fine"
+material = "Acrylic (PMMA)"
+material_id = "acrylic-pmma"
+spindle_rpm = 13528.170162811104
+surface_speed_m_min = 85.0
+cutting_feed_mm_min = 514.0704661868219
+chipload_mm_tooth = 0.038
+lead_feed_mm_min = 411.25637294945756
+ramp_feed_mm_min = 257.03523309341097
+plunge_feed_mm_min = 171.35682206227398
+default_stepdown_mm = 0.8
+default_stepover_mm = 0.85
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_2mm_wood"
+name = "Hardwood / Baltic Birch - Fine"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
+spindle_rpm = 14323.94487827058
+surface_speed_m_min = 90.0
+cutting_feed_mm_min = 644.5775195221761
+chipload_mm_tooth = 0.045
+lead_feed_mm_min = 515.6620156177408
+ramp_feed_mm_min = 322.28875976108804
+plunge_feed_mm_min = 214.8591731740587
+default_stepdown_mm = 1.0
+default_stepover_mm = 0.9
+coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_2mm_epoxy"
+name = "Epoxy / Tooling Board - Fine"
+material = "Epoxy / Tooling Board"
+material_id = "epoxy-tooling-board"
 spindle_rpm = 14323.94487827058
 surface_speed_m_min = 90.0
 cutting_feed_mm_min = 644.5775195221761
@@ -280,7 +482,8 @@ flutes = 1
 [[tools.presets]]
 id = "carvera_atc_1mm_al"
 name = "Aluminum 6061 - Micro"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 13369.01521971921
 surface_speed_m_min = 42.0
 cutting_feed_mm_min = 160.4281826366305
@@ -295,7 +498,8 @@ coolant_override = "air_blast"
 [[tools.presets]]
 id = "carvera_atc_1mm_al6063"
 name = "Aluminum 6063-T5 - Micro"
-material = "Aluminum 6063-T5"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
 spindle_rpm = 12095.775674984046
 surface_speed_m_min = 38.0
 cutting_feed_mm_min = 145.14930809980856
@@ -309,8 +513,9 @@ coolant_override = "air_blast"
 
 [[tools.presets]]
 id = "carvera_atc_1mm_pcb"
-name = "PCB / Plastic - Micro"
-material = "FR4 PCB / Plastic"
+name = "FR4 PCB / G10 - Micro"
+material = "G10 / FR4 / Carbon Fiber"
+material_id = "g10-carbon-fiber"
 spindle_rpm = 14323.94487827058
 surface_speed_m_min = 45.0
 cutting_feed_mm_min = 286.4788975654116
@@ -321,6 +526,54 @@ plunge_feed_mm_min = 95.4929658551372
 default_stepdown_mm = 0.4
 default_stepover_mm = 0.4
 coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_1mm_brass"
+name = "Brass C360 - Micro"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 12095.775674984046
+surface_speed_m_min = 38.0
+cutting_feed_mm_min = 120.95775674984047
+chipload_mm_tooth = 0.01
+lead_feed_mm_min = 96.76620539987238
+ramp_feed_mm_min = 60.478878374920235
+plunge_feed_mm_min = 40.31925224994682
+default_stepdown_mm = 0.12
+default_stepover_mm = 0.3
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_1mm_delrin"
+name = "Acetal / Delrin - Micro"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 14005.63499208679
+surface_speed_m_min = 44.0
+cutting_feed_mm_min = 280.11269984173583
+chipload_mm_tooth = 0.02
+lead_feed_mm_min = 224.09015987338867
+ramp_feed_mm_min = 140.05634992086792
+plunge_feed_mm_min = 93.37089994724528
+default_stepdown_mm = 0.35
+default_stepover_mm = 0.4
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_1mm_acrylic"
+name = "Acrylic (PMMA) - Micro"
+material = "Acrylic (PMMA)"
+material_id = "acrylic-pmma"
+spindle_rpm = 13369.01521971921
+surface_speed_m_min = 42.0
+cutting_feed_mm_min = 240.64227395494575
+chipload_mm_tooth = 0.018
+lead_feed_mm_min = 192.5138191639566
+ramp_feed_mm_min = 120.32113697747288
+plunge_feed_mm_min = 80.21409131831525
+default_stepdown_mm = 0.3
+default_stepover_mm = 0.35
+coolant_override = "air_blast"
 
 [[tools]]
 id = "carvera_atc_t5_3175mm_2fl_ball"
@@ -346,7 +599,8 @@ flutes = 2
 [[tools.presets]]
 id = "carvera_atc_ball_al"
 name = "Aluminum 6061 - 3D / 4-Axis"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 13033.160694139462
 surface_speed_m_min = 130.0
 cutting_feed_mm_min = 521.3264277655785
@@ -360,8 +614,9 @@ coolant_override = "air_blast"
 
 [[tools.presets]]
 id = "carvera_atc_ball_wood"
-name = "Hardwood / Epoxy - 3D / 4-Axis"
-material = "Hardwood / Tooling Board"
+name = "Hardwood / Baltic Birch - 3D / 4-Axis"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
 spindle_rpm = 14035.711516765574
 surface_speed_m_min = 140.0
 cutting_feed_mm_min = 1178.9997674083083
@@ -372,6 +627,102 @@ plunge_feed_mm_min = 392.9999224694361
 default_stepdown_mm = 1.0
 default_stepover_mm = 0.4
 coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_ball_al6063"
+name = "Aluminum 6063-T5 - 3D / 4-Axis"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
+spindle_rpm = 11028.059048887237
+surface_speed_m_min = 110.0
+cutting_feed_mm_min = 352.89788956439156
+chipload_mm_tooth = 0.016
+lead_feed_mm_min = 282.3183116515133
+ramp_feed_mm_min = 176.44894478219578
+plunge_feed_mm_min = 117.63262985479719
+default_stepdown_mm = 0.3
+default_stepover_mm = 0.25
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_ball_brass"
+name = "Brass C360 - 3D / 4-Axis"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 11529.334460200293
+surface_speed_m_min = 115.0
+cutting_feed_mm_min = 415.0560405672105
+chipload_mm_tooth = 0.018
+lead_feed_mm_min = 332.04483245376844
+ramp_feed_mm_min = 207.52802028360526
+plunge_feed_mm_min = 138.3520135224035
+default_stepdown_mm = 0.35
+default_stepover_mm = 0.28
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_ball_delrin"
+name = "Acetal / Delrin - 3D / 4-Axis"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 13233.670858664684
+surface_speed_m_min = 132.0
+cutting_feed_mm_min = 846.9549349545398
+chipload_mm_tooth = 0.032
+lead_feed_mm_min = 677.5639479636319
+ramp_feed_mm_min = 423.4774674772699
+plunge_feed_mm_min = 282.3183116515133
+default_stepdown_mm = 0.8
+default_stepover_mm = 0.35
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_ball_acrylic"
+name = "Acrylic (PMMA) - 3D / 4-Axis"
+material = "Acrylic (PMMA)"
+material_id = "acrylic-pmma"
+spindle_rpm = 12531.885282826406
+surface_speed_m_min = 125.0
+cutting_feed_mm_min = 701.7855758382788
+chipload_mm_tooth = 0.028
+lead_feed_mm_min = 561.428460670623
+ramp_feed_mm_min = 350.8927879191394
+plunge_feed_mm_min = 233.92852527942625
+default_stepdown_mm = 0.7
+default_stepover_mm = 0.32
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_ball_epoxy"
+name = "Epoxy / Tooling Board - 3D / 4-Axis"
+material = "Epoxy / Tooling Board"
+material_id = "epoxy-tooling-board"
+spindle_rpm = 14035.711516765574
+surface_speed_m_min = 140.0
+cutting_feed_mm_min = 1178.9997674083083
+chipload_mm_tooth = 0.042
+lead_feed_mm_min = 943.1998139266467
+ramp_feed_mm_min = 589.4998837041542
+plunge_feed_mm_min = 392.9999224694361
+default_stepdown_mm = 1.0
+default_stepover_mm = 0.4
+coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_ball_wax"
+name = "Machinable Wax - 3D / 4-Axis"
+material = "Machinable Wax"
+material_id = "machinable-wax"
+spindle_rpm = 14035.711516765574
+surface_speed_m_min = 140.0
+cutting_feed_mm_min = 1459.7139977436195
+chipload_mm_tooth = 0.052
+lead_feed_mm_min = 1167.7711981948958
+ramp_feed_mm_min = 729.8569988718098
+plunge_feed_mm_min = 486.5713325812065
+default_stepdown_mm = 1.5
+default_stepover_mm = 0.5
+coolant_override = "air_blast"
 
 [[tools]]
 id = "carvera_atc_t6_30deg_02mm_engrave"
@@ -398,8 +749,9 @@ flutes = 1
 
 [[tools.presets]]
 id = "carvera_atc_v30_metal"
-name = "Aluminum / Brass - Fine Engraving"
-material = "Aluminum / Brass"
+name = "Aluminum 6061 - Fine Engraving"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 12531.885282826406
 surface_speed_m_min = 125.0
 cutting_feed_mm_min = 313.29713207066015
@@ -413,8 +765,9 @@ coolant_override = "air_blast"
 
 [[tools.presets]]
 id = "carvera_atc_v30_pcb"
-name = "PCB Isolation / Plastic"
-material = "FR4 PCB / Plastic"
+name = "FR4 PCB / G10 Isolation"
+material = "G10 / FR4 / Carbon Fiber"
+material_id = "g10-carbon-fiber"
 spindle_rpm = 13534.436105452518
 surface_speed_m_min = 135.0
 cutting_feed_mm_min = 473.7052636908382
@@ -425,6 +778,54 @@ plunge_feed_mm_min = 157.90175456361274
 default_stepdown_mm = 0.15
 default_stepover_mm = 0.2
 coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_v30_brass"
+name = "Brass C360 - Fine Engraving"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 11529.334460200293
+surface_speed_m_min = 115.0
+cutting_feed_mm_min = 253.6453581244064
+chipload_mm_tooth = 0.022
+lead_feed_mm_min = 202.91628649952514
+ramp_feed_mm_min = 126.8226790622032
+plunge_feed_mm_min = 84.54845270813547
+default_stepdown_mm = 0.18
+default_stepover_mm = 0.18
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_v30_delrin"
+name = "Acetal / Delrin - Fine Engraving"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 13534.436105452518
+surface_speed_m_min = 135.0
+cutting_feed_mm_min = 473.7052636908382
+chipload_mm_tooth = 0.035
+lead_feed_mm_min = 378.96421095267056
+ramp_feed_mm_min = 236.8526318454191
+plunge_feed_mm_min = 157.90175456361274
+default_stepdown_mm = 0.3
+default_stepover_mm = 0.25
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_v30_acrylic"
+name = "Acrylic (PMMA) - Fine Engraving"
+material = "Acrylic (PMMA)"
+material_id = "acrylic-pmma"
+spindle_rpm = 12832.650529614239
+surface_speed_m_min = 128.0
+cutting_feed_mm_min = 384.97951588842716
+chipload_mm_tooth = 0.03
+lead_feed_mm_min = 307.98361271074174
+ramp_feed_mm_min = 192.48975794421358
+plunge_feed_mm_min = 128.3265052961424
+default_stepdown_mm = 0.25
+default_stepover_mm = 0.22
+coolant_override = "air_blast"
 
 [[tools]]
 id = "carvera_atc_t7_60deg_01mm_vcarve"
@@ -451,8 +852,9 @@ flutes = 1
 
 [[tools.presets]]
 id = "carvera_atc_v60_wood"
-name = "Hardwood / Epoxy V-Carve"
-material = "Hardwood / Tooling Board"
+name = "Hardwood / Baltic Birch V-Carve"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
 spindle_rpm = 13534.436105452518
 surface_speed_m_min = 135.0
 cutting_feed_mm_min = 609.0496247453633
@@ -466,8 +868,9 @@ coolant_override = "disabled"
 
 [[tools.presets]]
 id = "carvera_atc_v60_metal"
-name = "Aluminum / Brass - Fine V-Engraving"
-material = "Aluminum / Brass"
+name = "Aluminum 6061 - Fine V-Engraving"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 12531.885282826406
 surface_speed_m_min = 125.0
 cutting_feed_mm_min = 275.70147622218093
@@ -478,6 +881,70 @@ plunge_feed_mm_min = 91.90049207406031
 default_stepdown_mm = 0.2
 default_stepover_mm = 0.15
 coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_v60_brass"
+name = "Brass C360 - Fine V-Engraving"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 11529.334460200293
+surface_speed_m_min = 115.0
+cutting_feed_mm_min = 230.58668920400586
+chipload_mm_tooth = 0.02
+lead_feed_mm_min = 184.4693513632047
+ramp_feed_mm_min = 115.29334460200293
+plunge_feed_mm_min = 76.86222973466862
+default_stepdown_mm = 0.18
+default_stepover_mm = 0.15
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_v60_delrin"
+name = "Acetal / Delrin - V-Carve"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 13233.670858664684
+surface_speed_m_min = 132.0
+cutting_feed_mm_min = 529.3468343465873
+chipload_mm_tooth = 0.04
+lead_feed_mm_min = 423.4774674772699
+ramp_feed_mm_min = 264.67341717329367
+plunge_feed_mm_min = 176.44894478219578
+default_stepdown_mm = 1.0
+default_stepover_mm = 0.4
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_v60_acrylic"
+name = "Acrylic (PMMA) - V-Carve"
+material = "Acrylic (PMMA)"
+material_id = "acrylic-pmma"
+spindle_rpm = 12632.140365089017
+surface_speed_m_min = 126.0
+cutting_feed_mm_min = 429.4927724130266
+chipload_mm_tooth = 0.034
+lead_feed_mm_min = 343.59421793042134
+ramp_feed_mm_min = 214.7463862065133
+plunge_feed_mm_min = 143.16425747100888
+default_stepdown_mm = 0.8
+default_stepover_mm = 0.35
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_v60_epoxy"
+name = "Epoxy / Tooling Board V-Carve"
+material = "Epoxy / Tooling Board"
+material_id = "epoxy-tooling-board"
+spindle_rpm = 13534.436105452518
+surface_speed_m_min = 135.0
+cutting_feed_mm_min = 609.0496247453633
+chipload_mm_tooth = 0.045
+lead_feed_mm_min = 487.23969979629067
+ramp_feed_mm_min = 304.52481237268165
+plunge_feed_mm_min = 203.01654158178778
+default_stepdown_mm = 1.5
+default_stepover_mm = 0.5
+coolant_override = "disabled"
 
 [[tools]]
 id = "carvera_atc_t8_3175mm_90deg_chamfer"
@@ -505,7 +972,8 @@ flutes = 2
 [[tools.presets]]
 id = "carvera_atc_chamfer_al"
 name = "Aluminum 6061 - Edge Break / Spot"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 12531.885282826406
 surface_speed_m_min = 125.0
 cutting_feed_mm_min = 501.2754113130563
@@ -519,8 +987,9 @@ coolant_override = "air_blast"
 
 [[tools.presets]]
 id = "carvera_atc_chamfer_wood"
-name = "Hardwood / Plastic - Edge Break"
-material = "Hardwood / Plastic"
+name = "Hardwood / Baltic Birch - Edge Break"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
 spindle_rpm = 13033.160694139462
 surface_speed_m_min = 130.0
 cutting_feed_mm_min = 1042.652855531157
@@ -531,6 +1000,70 @@ plunge_feed_mm_min = 347.550951843719
 default_stepdown_mm = 1.0
 default_stepover_mm = 1.0
 coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_chamfer_al6063"
+name = "Aluminum 6063-T5 - Edge Break / Spot"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
+spindle_rpm = 11028.059048887237
+surface_speed_m_min = 110.0
+cutting_feed_mm_min = 352.89788956439156
+chipload_mm_tooth = 0.016
+lead_feed_mm_min = 282.3183116515133
+ramp_feed_mm_min = 176.44894478219578
+plunge_feed_mm_min = 117.63262985479719
+default_stepdown_mm = 0.3
+default_stepover_mm = 0.3
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_chamfer_brass"
+name = "Brass C360 - Edge Break / Spot"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 11529.334460200293
+surface_speed_m_min = 115.0
+cutting_feed_mm_min = 415.0560405672105
+chipload_mm_tooth = 0.018
+lead_feed_mm_min = 332.04483245376844
+ramp_feed_mm_min = 207.52802028360526
+plunge_feed_mm_min = 138.3520135224035
+default_stepdown_mm = 0.35
+default_stepover_mm = 0.35
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_chamfer_delrin"
+name = "Acetal / Delrin - Edge Break"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 13033.160694139462
+surface_speed_m_min = 130.0
+cutting_feed_mm_min = 938.3875699780411
+chipload_mm_tooth = 0.036
+lead_feed_mm_min = 750.710055982433
+ramp_feed_mm_min = 469.19378498902057
+plunge_feed_mm_min = 312.79585665934707
+default_stepdown_mm = 0.9
+default_stepover_mm = 0.9
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_chamfer_acrylic"
+name = "Acrylic (PMMA) - Edge Break"
+material = "Acrylic (PMMA)"
+material_id = "acrylic-pmma"
+spindle_rpm = 12431.630200563794
+surface_speed_m_min = 124.0
+cutting_feed_mm_min = 745.8978120338276
+chipload_mm_tooth = 0.03
+lead_feed_mm_min = 596.718249627062
+ramp_feed_mm_min = 372.9489060169138
+plunge_feed_mm_min = 248.63260401127584
+default_stepdown_mm = 0.75
+default_stepover_mm = 0.75
+coolant_override = "air_blast"
 
 [[tools]]
 id = "carvera_atc_t9_3175mm_42loc_1fl"
@@ -555,8 +1088,9 @@ flutes = 1
 
 [[tools.presets]]
 id = "carvera_atc_42loc_wood"
-name = "Hardwood / Epoxy Board - Extra Deep"
-material = "Hardwood / Tooling Board"
+name = "Hardwood / Baltic Birch - Extra Deep"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
 spindle_rpm = 11529.334460200293
 surface_speed_m_min = 115.0
 cutting_feed_mm_min = 634.1133953110161
@@ -570,8 +1104,9 @@ coolant_override = "disabled"
 
 [[tools.presets]]
 id = "carvera_atc_42loc_plastic"
-name = "Acetal / Acrylic - Extra Deep"
-material = "Engineering Plastic"
+name = "Acetal / Delrin - Extra Deep"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 11028.059048887237
 surface_speed_m_min = 110.0
 cutting_feed_mm_min = 496.2626571999256
@@ -581,6 +1116,38 @@ ramp_feed_mm_min = 248.1313285999628
 plunge_feed_mm_min = 165.42088573330855
 default_stepdown_mm = 0.8
 default_stepover_mm = 0.9
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_42loc_epoxy"
+name = "Epoxy / Tooling Board - Extra Deep"
+material = "Epoxy / Tooling Board"
+material_id = "epoxy-tooling-board"
+spindle_rpm = 11529.334460200293
+surface_speed_m_min = 115.0
+cutting_feed_mm_min = 634.1133953110161
+chipload_mm_tooth = 0.055
+lead_feed_mm_min = 507.29071624881294
+ramp_feed_mm_min = 317.05669765550806
+plunge_feed_mm_min = 211.3711317703387
+default_stepdown_mm = 1.2
+default_stepover_mm = 1.0
+coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_42loc_acrylic"
+name = "Acrylic (PMMA) - Extra Deep"
+material = "Acrylic (PMMA)"
+material_id = "acrylic-pmma"
+spindle_rpm = 10827.548884362015
+surface_speed_m_min = 108.0
+cutting_feed_mm_min = 433.1019553744806
+chipload_mm_tooth = 0.04
+lead_feed_mm_min = 346.48156429958453
+ramp_feed_mm_min = 216.5509776872403
+plunge_feed_mm_min = 144.3673184581602
+default_stepdown_mm = 0.7
+default_stepover_mm = 0.8
 coolant_override = "air_blast"
 
 [[tools]]
@@ -608,8 +1175,9 @@ flutes = 1
 
 [[tools.presets]]
 id = "carvera_atc_v30_03_metal"
-name = "Aluminum / Brass - Engraving"
-material = "Aluminum / Brass"
+name = "Aluminum 6061 - Engraving"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 12531.885282826406
 surface_speed_m_min = 125.0
 cutting_feed_mm_min = 350.8927879191394
@@ -623,8 +1191,9 @@ coolant_override = "air_blast"
 
 [[tools.presets]]
 id = "carvera_atc_v30_03_pcb"
-name = "PCB Isolation / Plastic"
-material = "FR4 PCB / Plastic"
+name = "FR4 PCB / G10 Isolation"
+material = "G10 / FR4 / Carbon Fiber"
+material_id = "g10-carbon-fiber"
 spindle_rpm = 13534.436105452518
 surface_speed_m_min = 135.0
 cutting_feed_mm_min = 541.3774442181008
@@ -638,8 +1207,41 @@ coolant_override = "disabled"
 
 [[tools.presets]]
 id = "carvera_atc_v30_03_wood"
-name = "Hardwood / Epoxy Engraving"
-material = "Hardwood / Tooling Board"
+name = "Hardwood / Baltic Birch Engraving"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
+spindle_rpm = 13534.436105452518
+surface_speed_m_min = 135.0
+cutting_feed_mm_min = 676.7218052726259
+chipload_mm_tooth = 0.05
+lead_feed_mm_min = 541.3774442181008
+ramp_feed_mm_min = 338.36090263631297
+plunge_feed_mm_min = 225.57393509087532
+default_stepdown_mm = 1.0
+default_stepover_mm = 0.3
+coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_v30_03_brass"
+name = "Brass C360 - Engraving"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 11529.334460200293
+surface_speed_m_min = 115.0
+cutting_feed_mm_min = 276.70402704480705
+chipload_mm_tooth = 0.024
+lead_feed_mm_min = 221.36322163584566
+ramp_feed_mm_min = 138.35201352240352
+plunge_feed_mm_min = 92.23467568160235
+default_stepdown_mm = 0.2
+default_stepover_mm = 0.22
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_v30_03_epoxy"
+name = "Epoxy / Tooling Board Engraving"
+material = "Epoxy / Tooling Board"
+material_id = "epoxy-tooling-board"
 spindle_rpm = 13534.436105452518
 surface_speed_m_min = 135.0
 cutting_feed_mm_min = 676.7218052726259
@@ -675,7 +1277,8 @@ flutes = 2
 [[tools.presets]]
 id = "carvera_atc_2mm_ball_al"
 name = "Aluminum 6061 - 3D / 4-Axis"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 13050.705333535418
 surface_speed_m_min = 82.0
 cutting_feed_mm_min = 417.6225706731334
@@ -689,8 +1292,9 @@ coolant_override = "air_blast"
 
 [[tools.presets]]
 id = "carvera_atc_2mm_ball_wood"
-name = "Hardwood / Plastic - 3D / 4-Axis"
-material = "Hardwood / Plastic"
+name = "Hardwood / Baltic Birch - 3D / 4-Axis"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
 spindle_rpm = 14005.63499208679
 surface_speed_m_min = 88.0
 cutting_feed_mm_min = 896.3606394935546
@@ -701,6 +1305,54 @@ plunge_feed_mm_min = 298.7868798311849
 default_stepdown_mm = 0.8
 default_stepover_mm = 0.3
 coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_2mm_ball_al6063"
+name = "Aluminum 6063-T5 - 3D / 4-Axis"
+material = "Aluminum 6063-T5 Extrusion"
+material_id = "aluminum-6063-t5"
+spindle_rpm = 11777.465788800255
+surface_speed_m_min = 74.0
+cutting_feed_mm_min = 329.7690420864071
+chipload_mm_tooth = 0.014
+lead_feed_mm_min = 263.8152336691257
+ramp_feed_mm_min = 164.88452104320356
+plunge_feed_mm_min = 109.92301402880237
+default_stepdown_mm = 0.2
+default_stepover_mm = 0.2
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_2mm_ball_brass"
+name = "Brass C360 - 3D / 4-Axis"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 12095.775674984046
+surface_speed_m_min = 76.0
+cutting_feed_mm_min = 362.8732702495214
+chipload_mm_tooth = 0.015
+lead_feed_mm_min = 290.29861619961713
+ramp_feed_mm_min = 181.4366351247607
+plunge_feed_mm_min = 120.95775674984047
+default_stepdown_mm = 0.22
+default_stepover_mm = 0.22
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_2mm_ball_delrin"
+name = "Acetal / Delrin - 3D / 4-Axis"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 13687.325105902999
+surface_speed_m_min = 86.0
+cutting_feed_mm_min = 766.490205930568
+chipload_mm_tooth = 0.028
+lead_feed_mm_min = 613.1921647444544
+ramp_feed_mm_min = 383.245102965284
+plunge_feed_mm_min = 255.49673531018934
+default_stepdown_mm = 0.65
+default_stepover_mm = 0.28
+coolant_override = "air_blast"
 
 [[tools]]
 id = "carvera_atc_t12_1mm_3loc_2fl_ball_metal"
@@ -726,7 +1378,8 @@ flutes = 2
 [[tools.presets]]
 id = "carvera_atc_1mm_ball_al"
 name = "Aluminum 6061 - Micro 3D"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 12732.395447351628
 surface_speed_m_min = 40.0
 cutting_feed_mm_min = 254.64790894703256
@@ -740,8 +1393,9 @@ coolant_override = "air_blast"
 
 [[tools.presets]]
 id = "carvera_atc_1mm_ball_wood"
-name = "Hardwood / Plastic - Micro 3D"
-material = "Hardwood / Plastic"
+name = "Hardwood / Baltic Birch - Micro 3D"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
 spindle_rpm = 14005.63499208679
 surface_speed_m_min = 44.0
 cutting_feed_mm_min = 560.2253996834717
@@ -752,6 +1406,38 @@ plunge_feed_mm_min = 186.74179989449055
 default_stepdown_mm = 0.4
 default_stepover_mm = 0.18
 coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_1mm_ball_brass"
+name = "Brass C360 - Micro 3D"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 11459.155902616465
+surface_speed_m_min = 36.0
+cutting_feed_mm_min = 206.26480624709635
+chipload_mm_tooth = 0.009
+lead_feed_mm_min = 165.0118449976771
+ramp_feed_mm_min = 103.13240312354817
+plunge_feed_mm_min = 68.75493541569878
+default_stepdown_mm = 0.12
+default_stepover_mm = 0.14
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_1mm_ball_delrin"
+name = "Acetal / Delrin - Micro 3D"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 13369.01521971921
+surface_speed_m_min = 42.0
+cutting_feed_mm_min = 481.2845479098915
+chipload_mm_tooth = 0.018
+lead_feed_mm_min = 385.0276383279132
+ramp_feed_mm_min = 240.64227395494575
+plunge_feed_mm_min = 160.4281826366305
+default_stepdown_mm = 0.35
+default_stepover_mm = 0.16
+coolant_override = "air_blast"
 
 [[tools]]
 id = "carvera_atc_t13_3175mm_22loc_2fl_ball"
@@ -776,8 +1462,9 @@ flutes = 2
 
 [[tools.presets]]
 id = "carvera_atc_ball22_wood"
-name = "Hardwood / Epoxy - Deep 3D"
-material = "Hardwood / Tooling Board"
+name = "Hardwood / Baltic Birch - Deep 3D"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
 spindle_rpm = 13033.160694139462
 surface_speed_m_min = 130.0
 cutting_feed_mm_min = 938.3875699780411
@@ -791,8 +1478,9 @@ coolant_override = "disabled"
 
 [[tools.presets]]
 id = "carvera_atc_ball22_plastic"
-name = "Acetal / Acrylic - Deep 3D"
-material = "Engineering Plastic"
+name = "Acetal / Delrin - Deep 3D"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 12030.609871513348
 surface_speed_m_min = 120.0
 cutting_feed_mm_min = 673.7141528047475
@@ -802,6 +1490,54 @@ ramp_feed_mm_min = 336.85707640237376
 plunge_feed_mm_min = 224.57138426824918
 default_stepdown_mm = 0.8
 default_stepover_mm = 0.4
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_ball22_epoxy"
+name = "Epoxy / Tooling Board - Deep 3D"
+material = "Epoxy / Tooling Board"
+material_id = "epoxy-tooling-board"
+spindle_rpm = 13033.160694139462
+surface_speed_m_min = 130.0
+cutting_feed_mm_min = 938.3875699780411
+chipload_mm_tooth = 0.036
+lead_feed_mm_min = 750.710055982433
+ramp_feed_mm_min = 469.19378498902057
+plunge_feed_mm_min = 312.79585665934707
+default_stepdown_mm = 1.0
+default_stepover_mm = 0.45
+coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_ball22_acrylic"
+name = "Acrylic (PMMA) - Deep 3D"
+material = "Acrylic (PMMA)"
+material_id = "acrylic-pmma"
+spindle_rpm = 11830.099706988127
+surface_speed_m_min = 118.0
+cutting_feed_mm_min = 591.5049853494064
+chipload_mm_tooth = 0.025
+lead_feed_mm_min = 473.20398827952516
+ramp_feed_mm_min = 295.7524926747032
+plunge_feed_mm_min = 197.16832844980215
+default_stepdown_mm = 0.7
+default_stepover_mm = 0.38
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_ball22_wax"
+name = "Machinable Wax - Deep 3D"
+material = "Machinable Wax"
+material_id = "machinable-wax"
+spindle_rpm = 13233.670858664684
+surface_speed_m_min = 132.0
+cutting_feed_mm_min = 1191.0303772798216
+chipload_mm_tooth = 0.045
+lead_feed_mm_min = 952.8243018238572
+ramp_feed_mm_min = 595.5151886399108
+plunge_feed_mm_min = 397.01012575994054
+default_stepdown_mm = 1.4
+default_stepover_mm = 0.5
 coolant_override = "air_blast"
 
 [[tools]]
@@ -827,8 +1563,9 @@ flutes = 2
 
 [[tools.presets]]
 id = "carvera_atc_ball12_wood"
-name = "Hardwood / Epoxy - Fine 3D"
-material = "Hardwood / Tooling Board"
+name = "Hardwood / Baltic Birch - Fine 3D"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
 spindle_rpm = 13050.705333535418
 surface_speed_m_min = 82.0
 cutting_feed_mm_min = 730.8394986779834
@@ -842,8 +1579,9 @@ coolant_override = "disabled"
 
 [[tools.presets]]
 id = "carvera_atc_ball12_plastic"
-name = "Acetal / Acrylic - Fine 3D"
-material = "Engineering Plastic"
+name = "Acetal / Delrin - Fine 3D"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 12414.085561167836
 surface_speed_m_min = 78.0
 cutting_feed_mm_min = 546.2197646913847
@@ -853,6 +1591,38 @@ ramp_feed_mm_min = 273.10988234569237
 plunge_feed_mm_min = 182.07325489712824
 default_stepdown_mm = 0.6
 default_stepover_mm = 0.28
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_ball12_epoxy"
+name = "Epoxy / Tooling Board - Fine 3D"
+material = "Epoxy / Tooling Board"
+material_id = "epoxy-tooling-board"
+spindle_rpm = 13050.705333535418
+surface_speed_m_min = 82.0
+cutting_feed_mm_min = 730.8394986779834
+chipload_mm_tooth = 0.028
+lead_feed_mm_min = 584.6715989423868
+ramp_feed_mm_min = 365.4197493389917
+plunge_feed_mm_min = 243.6131662259945
+default_stepdown_mm = 0.75
+default_stepover_mm = 0.3
+coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_ball12_acrylic"
+name = "Acrylic (PMMA) - Fine 3D"
+material = "Acrylic (PMMA)"
+material_id = "acrylic-pmma"
+spindle_rpm = 12095.775674984046
+surface_speed_m_min = 76.0
+cutting_feed_mm_min = 483.8310269993619
+chipload_mm_tooth = 0.02
+lead_feed_mm_min = 387.0648215994895
+ramp_feed_mm_min = 241.91551349968094
+plunge_feed_mm_min = 161.27700899978728
+default_stepdown_mm = 0.55
+default_stepover_mm = 0.26
 coolant_override = "air_blast"
 
 [[tools]]
@@ -878,8 +1648,9 @@ flutes = 2
 
 [[tools.presets]]
 id = "carvera_atc_ball4_wood"
-name = "Hardwood / Epoxy - Micro 3D"
-material = "Hardwood / Tooling Board"
+name = "Hardwood / Baltic Birch - Micro 3D"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
 spindle_rpm = 13369.01521971921
 surface_speed_m_min = 42.0
 cutting_feed_mm_min = 481.2845479098915
@@ -893,8 +1664,9 @@ coolant_override = "disabled"
 
 [[tools.presets]]
 id = "carvera_atc_ball4_plastic"
-name = "Acetal / Acrylic - Micro 3D"
-material = "Engineering Plastic"
+name = "Acetal / Delrin - Micro 3D"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 12732.395447351628
 surface_speed_m_min = 40.0
 cutting_feed_mm_min = 381.9718634205488
@@ -905,6 +1677,22 @@ plunge_feed_mm_min = 127.32395447351627
 default_stepdown_mm = 0.35
 default_stepover_mm = 0.15
 coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_ball4_epoxy"
+name = "Epoxy / Tooling Board - Micro 3D"
+material = "Epoxy / Tooling Board"
+material_id = "epoxy-tooling-board"
+spindle_rpm = 13369.01521971921
+surface_speed_m_min = 42.0
+cutting_feed_mm_min = 481.2845479098915
+chipload_mm_tooth = 0.018
+lead_feed_mm_min = 385.0276383279132
+ramp_feed_mm_min = 240.64227395494575
+plunge_feed_mm_min = 160.4281826366305
+default_stepdown_mm = 0.4
+default_stepover_mm = 0.16
+coolant_override = "disabled"
 
 [[tools]]
 id = "carvera_atc_t16_1mm_tin_drill"
@@ -931,7 +1719,8 @@ flutes = 2
 [[tools.presets]]
 id = "carvera_atc_drill1_al"
 name = "Aluminum 6061 - Peck Drill"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 10185.916357881302
 surface_speed_m_min = 32.0
 cutting_feed_mm_min = 203.71832715762605
@@ -945,8 +1734,9 @@ coolant_override = "air_blast"
 
 [[tools.presets]]
 id = "carvera_atc_drill1_pcb"
-name = "PCB / Plastic / Hardwood - Drill"
-material = "FR4 PCB / Plastic / Wood"
+name = "FR4 PCB / G10 - Drill"
+material = "G10 / FR4 / Carbon Fiber"
+material_id = "g10-carbon-fiber"
 spindle_rpm = 11459.155902616465
 surface_speed_m_min = 36.0
 cutting_feed_mm_min = 366.6929888837269
@@ -957,6 +1747,38 @@ plunge_feed_mm_min = 122.23099629457563
 default_stepdown_mm = 1.0
 default_stepover_mm = 1.0
 coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_drill1_brass"
+name = "Brass C360 - Peck Drill"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 9549.29658551372
+surface_speed_m_min = 30.0
+cutting_feed_mm_min = 171.88733853924697
+chipload_mm_tooth = 0.009
+lead_feed_mm_min = 137.5098708313976
+ramp_feed_mm_min = 85.94366926962348
+plunge_feed_mm_min = 57.29577951308232
+default_stepdown_mm = 0.5
+default_stepover_mm = 1.0
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_drill1_delrin"
+name = "Acetal / Delrin - Peck Drill"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 11140.846016432673
+surface_speed_m_min = 35.0
+cutting_feed_mm_min = 334.2253804929802
+chipload_mm_tooth = 0.015
+lead_feed_mm_min = 267.38030439438415
+ramp_feed_mm_min = 167.1126902464901
+plunge_feed_mm_min = 111.40846016432674
+default_stepdown_mm = 1.0
+default_stepover_mm = 1.0
+coolant_override = "air_blast"
 
 [[tools]]
 id = "carvera_atc_t17_2mm_tin_drill"
@@ -983,7 +1805,8 @@ flutes = 2
 [[tools.presets]]
 id = "carvera_atc_drill2_al"
 name = "Aluminum 6061 - Peck Drill"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 10345.071300973197
 surface_speed_m_min = 65.0
 cutting_feed_mm_min = 289.6619964272495
@@ -997,8 +1820,9 @@ coolant_override = "air_blast"
 
 [[tools.presets]]
 id = "carvera_atc_drill2_pcb"
-name = "PCB / Plastic / Hardwood - Drill"
-material = "FR4 PCB / Plastic / Wood"
+name = "FR4 PCB / G10 - Drill"
+material = "G10 / FR4 / Carbon Fiber"
+material_id = "g10-carbon-fiber"
 spindle_rpm = 11459.155902616465
 surface_speed_m_min = 72.0
 cutting_feed_mm_min = 458.3662361046586
@@ -1009,6 +1833,38 @@ plunge_feed_mm_min = 152.78874536821954
 default_stepdown_mm = 2.0
 default_stepover_mm = 2.0
 coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_drill2_brass"
+name = "Brass C360 - Peck Drill"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 9549.29658551372
+surface_speed_m_min = 60.0
+cutting_feed_mm_min = 229.1831180523293
+chipload_mm_tooth = 0.012
+lead_feed_mm_min = 183.34649444186346
+ramp_feed_mm_min = 114.59155902616465
+plunge_feed_mm_min = 76.39437268410977
+default_stepdown_mm = 1.0
+default_stepover_mm = 2.0
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_drill2_delrin"
+name = "Acetal / Delrin - Peck Drill"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 11140.846016432673
+surface_speed_m_min = 70.0
+cutting_feed_mm_min = 401.0704565915762
+chipload_mm_tooth = 0.018
+lead_feed_mm_min = 320.85636527326096
+ramp_feed_mm_min = 200.5352282957881
+plunge_feed_mm_min = 133.69015219719208
+default_stepdown_mm = 2.0
+default_stepover_mm = 2.0
+coolant_override = "air_blast"
 
 [[tools]]
 id = "carvera_atc_t18_25mm_tin_drill"
@@ -1035,7 +1891,8 @@ flutes = 2
 [[tools.presets]]
 id = "carvera_atc_drill25_al"
 name = "Aluminum 6061 - Peck Drill"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 10185.916357881302
 surface_speed_m_min = 80.0
 cutting_feed_mm_min = 305.5774907364391
@@ -1049,8 +1906,9 @@ coolant_override = "air_blast"
 
 [[tools.presets]]
 id = "carvera_atc_drill25_pcb"
-name = "PCB / Plastic / Hardwood - Drill"
-material = "FR4 PCB / Plastic / Wood"
+name = "FR4 PCB / G10 - Drill"
+material = "G10 / FR4 / Carbon Fiber"
+material_id = "g10-carbon-fiber"
 spindle_rpm = 11204.507993669433
 surface_speed_m_min = 88.0
 cutting_feed_mm_min = 492.99835172145504
@@ -1061,6 +1919,38 @@ plunge_feed_mm_min = 164.33278390715168
 default_stepdown_mm = 2.5
 default_stepover_mm = 2.5
 coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_drill25_brass"
+name = "Brass C360 - Peck Drill"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 9421.972631040204
+surface_speed_m_min = 74.0
+cutting_feed_mm_min = 263.8152336691257
+chipload_mm_tooth = 0.014
+lead_feed_mm_min = 211.05218693530057
+ramp_feed_mm_min = 131.90761683456284
+plunge_feed_mm_min = 87.9384112230419
+default_stepdown_mm = 1.2
+default_stepover_mm = 2.5
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_drill25_delrin"
+name = "Acetal / Delrin - Peck Drill"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 10949.860084722399
+surface_speed_m_min = 86.0
+cutting_feed_mm_min = 437.994403388896
+chipload_mm_tooth = 0.02
+lead_feed_mm_min = 350.3955227111168
+ramp_feed_mm_min = 218.997201694448
+plunge_feed_mm_min = 145.99813446296534
+default_stepdown_mm = 2.5
+default_stepover_mm = 2.5
+coolant_override = "air_blast"
 
 [[tools]]
 id = "carvera_atc_t19_3mm_tin_drill"
@@ -1087,7 +1977,8 @@ flutes = 2
 [[tools.presets]]
 id = "carvera_atc_drill3_al"
 name = "Aluminum 6061 - Peck Drill"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 10079.813062486704
 surface_speed_m_min = 95.0
 cutting_feed_mm_min = 322.55401799957457
@@ -1101,8 +1992,9 @@ coolant_override = "air_blast"
 
 [[tools.presets]]
 id = "carvera_atc_drill3_pcb"
-name = "PCB / Plastic / Hardwood - Drill"
-material = "FR4 PCB / Plastic / Wood"
+name = "FR4 PCB / G10 - Drill"
+material = "G10 / FR4 / Carbon Fiber"
+material_id = "g10-carbon-fiber"
 spindle_rpm = 11140.846016432673
 surface_speed_m_min = 105.0
 cutting_feed_mm_min = 534.7606087887683
@@ -1113,6 +2005,38 @@ plunge_feed_mm_min = 178.25353626292278
 default_stepdown_mm = 3.0
 default_stepover_mm = 3.0
 coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_drill3_brass"
+name = "Brass C360 - Peck Drill"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 9337.089994724527
+surface_speed_m_min = 88.0
+cutting_feed_mm_min = 280.1126998417358
+chipload_mm_tooth = 0.015
+lead_feed_mm_min = 224.09015987338864
+ramp_feed_mm_min = 140.0563499208679
+plunge_feed_mm_min = 93.37089994724526
+default_stepdown_mm = 1.5
+default_stepover_mm = 3.0
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_drill3_delrin"
+name = "Acetal / Delrin - Peck Drill"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 10822.536130248884
+surface_speed_m_min = 102.0
+cutting_feed_mm_min = 476.19158973095085
+chipload_mm_tooth = 0.022
+lead_feed_mm_min = 380.9532717847607
+ramp_feed_mm_min = 238.09579486547543
+plunge_feed_mm_min = 158.73052991031696
+default_stepdown_mm = 3.0
+default_stepover_mm = 3.0
+coolant_override = "air_blast"
 
 [[tools]]
 id = "carvera_atc_t20_06mm_tin_corn"
@@ -1138,7 +2062,8 @@ flutes = 2
 [[tools.presets]]
 id = "carvera_atc_corn06_pcb"
 name = "FR4 PCB / Carbon Fiber - Micro Contour"
-material = "FR4 PCB / Carbon Fiber"
+material = "G10 / FR4 / Carbon Fiber"
+material_id = "g10-carbon-fiber"
 spindle_rpm = 12732.395447351628
 surface_speed_m_min = 24.0
 cutting_feed_mm_min = 305.5774907364391
@@ -1152,8 +2077,9 @@ coolant_override = "disabled"
 
 [[tools.presets]]
 id = "carvera_atc_corn06_wood"
-name = "Hardwood / Plastic - Micro Contour"
-material = "Hardwood / Plastic"
+name = "Hardwood / Baltic Birch - Micro Contour"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
 spindle_rpm = 12732.395447351628
 surface_speed_m_min = 24.0
 cutting_feed_mm_min = 381.9718634205488
@@ -1189,7 +2115,8 @@ flutes = 2
 [[tools.presets]]
 id = "carvera_atc_corn1_pcb"
 name = "FR4 PCB / Carbon Fiber"
-material = "FR4 PCB / Carbon Fiber"
+material = "G10 / FR4 / Carbon Fiber"
+material_id = "g10-carbon-fiber"
 spindle_rpm = 12732.395447351628
 surface_speed_m_min = 40.0
 cutting_feed_mm_min = 407.4366543152521
@@ -1203,8 +2130,9 @@ coolant_override = "disabled"
 
 [[tools.presets]]
 id = "carvera_atc_corn1_wood"
-name = "Hardwood / Plastic"
-material = "Hardwood / Plastic"
+name = "Hardwood / Baltic Birch"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
 spindle_rpm = 13369.01521971921
 surface_speed_m_min = 42.0
 cutting_feed_mm_min = 534.7606087887684
@@ -1240,7 +2168,8 @@ flutes = 2
 [[tools.presets]]
 id = "carvera_atc_corn2_pcb"
 name = "FR4 PCB / Carbon Fiber"
-material = "FR4 PCB / Carbon Fiber"
+material = "G10 / FR4 / Carbon Fiber"
+material_id = "g10-carbon-fiber"
 spindle_rpm = 12732.395447351628
 surface_speed_m_min = 80.0
 cutting_feed_mm_min = 509.2958178940651
@@ -1254,8 +2183,9 @@ coolant_override = "disabled"
 
 [[tools.presets]]
 id = "carvera_atc_corn2_wood"
-name = "Hardwood / Plastic"
-material = "Hardwood / Plastic"
+name = "Hardwood / Baltic Birch"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
 spindle_rpm = 13369.01521971921
 surface_speed_m_min = 84.0
 cutting_feed_mm_min = 748.6648523042758
@@ -1291,7 +2221,8 @@ flutes = 2
 [[tools.presets]]
 id = "carvera_atc_corn3_pcb"
 name = "FR4 PCB / Carbon Fiber"
-material = "FR4 PCB / Carbon Fiber"
+material = "G10 / FR4 / Carbon Fiber"
+material_id = "g10-carbon-fiber"
 spindle_rpm = 12732.395447351628
 surface_speed_m_min = 120.0
 cutting_feed_mm_min = 560.2253996834716
@@ -1305,8 +2236,9 @@ coolant_override = "disabled"
 
 [[tools.presets]]
 id = "carvera_atc_corn3_wood"
-name = "Hardwood / Plastic"
-material = "Hardwood / Plastic"
+name = "Hardwood / Baltic Birch"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
 spindle_rpm = 13262.911924324611
 surface_speed_m_min = 125.0
 cutting_feed_mm_min = 848.8263631567752
@@ -1347,7 +2279,8 @@ flutes = 3
 [[tools.presets]]
 id = "carvera_atc_tm_m3_al"
 name = "Aluminum 6061 - M3 Threading"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 13153.301081974821
 surface_speed_m_min = 100.0
 cutting_feed_mm_min = 197.29951622962233
@@ -1361,8 +2294,9 @@ coolant_override = "air_blast"
 
 [[tools.presets]]
 id = "carvera_atc_tm_m3_plastic"
-name = "Acetal / Hardwood - M3 Threading"
-material = "Engineering Plastic / Hardwood"
+name = "Acetal / Delrin - M3 Threading"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 11180.3059196786
 surface_speed_m_min = 85.0
 cutting_feed_mm_min = 368.9500953493938
@@ -1373,6 +2307,22 @@ plunge_feed_mm_min = 122.9833651164646
 default_stepdown_mm = 0.5
 default_stepover_mm = 0.72
 coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_tm_m3_brass"
+name = "Brass C360 - M3 Threading"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 11574.904952137844
+surface_speed_m_min = 88.0
+cutting_feed_mm_min = 173.62357428206764
+chipload_mm_tooth = 0.005
+lead_feed_mm_min = 138.8988594256541
+ramp_feed_mm_min = 86.81178714103382
+plunge_feed_mm_min = 57.87452476068921
+default_stepdown_mm = 0.5
+default_stepover_mm = 0.45
+coolant_override = "air_blast"
 
 [[tools]]
 id = "carvera_atc_t25_m4_thread_mill"
@@ -1403,7 +2353,8 @@ flutes = 3
 [[tools.presets]]
 id = "carvera_atc_tm_m4_al"
 name = "Aluminum 6061 - M4 Threading"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 13136.598477426283
 surface_speed_m_min = 130.0
 cutting_feed_mm_min = 197.04897716139425
@@ -1417,8 +2368,9 @@ coolant_override = "air_blast"
 
 [[tools.presets]]
 id = "carvera_atc_tm_m4_plastic"
-name = "Acetal / Hardwood - M4 Threading"
-material = "Engineering Plastic / Hardwood"
+name = "Acetal / Delrin - M4 Threading"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 11115.58332705301
 surface_speed_m_min = 110.0
 cutting_feed_mm_min = 366.81424979274925
@@ -1429,6 +2381,22 @@ plunge_feed_mm_min = 122.27141659758308
 default_stepdown_mm = 0.7
 default_stepover_mm = 0.94
 coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_tm_m4_brass"
+name = "Brass C360 - M4 Threading"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 11620.837114646327
+surface_speed_m_min = 115.0
+cutting_feed_mm_min = 174.31255671969492
+chipload_mm_tooth = 0.005
+lead_feed_mm_min = 139.45004537575593
+ramp_feed_mm_min = 87.15627835984746
+plunge_feed_mm_min = 58.10418557323164
+default_stepdown_mm = 0.7
+default_stepover_mm = 0.58
+coolant_override = "air_blast"
 
 [[tools]]
 id = "carvera_atc_t26_m5_thread_mill"
@@ -1459,7 +2427,8 @@ flutes = 3
 [[tools.presets]]
 id = "carvera_atc_tm_m5_al"
 name = "Aluminum 6061 - M5 Threading"
-material = "Aluminum 6061"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
 spindle_rpm = 13130.282805081366
 surface_speed_m_min = 165.0
 cutting_feed_mm_min = 196.95424207622048
@@ -1473,8 +2442,9 @@ coolant_override = "air_blast"
 
 [[tools.presets]]
 id = "carvera_atc_tm_m5_plastic"
-name = "Acetal / Hardwood - M5 Threading"
-material = "Engineering Plastic / Hardwood"
+name = "Acetal / Delrin - M5 Threading"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
 spindle_rpm = 11140.846016432673
 surface_speed_m_min = 140.0
 cutting_feed_mm_min = 367.6479185422782
@@ -1485,3 +2455,19 @@ plunge_feed_mm_min = 122.5493061807594
 default_stepdown_mm = 0.8
 default_stepover_mm = 1.2
 coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_tm_m5_brass"
+name = "Brass C360 - M5 Threading"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 11538.733374162412
+surface_speed_m_min = 145.0
+cutting_feed_mm_min = 173.08100061243618
+chipload_mm_tooth = 0.005
+lead_feed_mm_min = 138.46480048994894
+ramp_feed_mm_min = 86.54050030621809
+plunge_feed_mm_min = 57.69366687081206
+default_stepdown_mm = 0.8
+default_stepover_mm = 0.75
+coolant_override = "air_blast"
