@@ -32,7 +32,7 @@ This rotary overhang showcase wires ChipCutter's `Ø36 × 56 mm` **Triple-Helix 
 
 ![Op 3 — Indexed 3+1 Cross-Angle Carryover at A = 240°](../images/samples/triple-helix-overhang/op_03_idx_240deg.png)
 
-Related step-by-step guides: [Tutorial 11 (Indexed 3+1 Milling)](../tutorials/11-indexed-3plus1-milling.md), [Tutorial 17 (Tri-Dexel Simulation & Error Metrics)](../tutorials/17-tridexel-simulation-error-metrics.md).
+Related step-by-step guides: [Tutorial 31 (Overhang-Safe Milling & Advanced CAD/Fixtures)](../tutorials/31-overhang-safe-milling-and-advanced-cad.md), [Tutorial 11 (Indexed 3+1 Milling)](../tutorials/11-indexed-3plus1-milling.md), [Tutorial 17 (Tri-Dexel Simulation & Error Metrics)](../tutorials/17-tridexel-simulation-error-metrics.md).
 
 ---
 

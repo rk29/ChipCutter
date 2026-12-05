@@ -37,7 +37,7 @@ This `90 × 65 × 22 mm` Acetal / Delrin STEP inspection and machining block com
 
 ![Op 5 — Helical Bore Twin Ø8 / Ø10 Datum Holes](../images/samples/reach-measure-bosses/op_05_bores.png)
 
-Related step-by-step guides: [Tutorial 25 (In-Viewport Measure & Reach Heatmap)](../tutorials/25-in-viewport-measure-reach-heatmap.md), [Tutorial 24 (Keep-Out Regions & Cutting Boundaries)](../tutorials/24-keepout-regions-cutting-boundaries.md).
+Related step-by-step guides: [Tutorial 31 (Overhang-Safe Milling, Face-Anchored Sketches, Boss Clearing, & Imported Fixtures)](../tutorials/31-overhang-safe-milling-and-advanced-cad.md), [Tutorial 25 (In-Viewport Measure & Reach Heatmap)](../tutorials/25-in-viewport-measure-reach-heatmap.md), [Tutorial 24 (Keep-Out Regions & Cutting Boundaries)](../tutorials/24-keepout-regions-cutting-boundaries.md).
 
 ---
 

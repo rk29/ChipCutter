@@ -28,7 +28,7 @@ This Pure-2D CNC bar-stock job demonstrates ChipCutter's Phase 26 & Phase 33 **M
 
 ![Op 2 — Deep Ø5x20mm Helical Through-Bore (Auto Derived + Inner-Arc Feed Comp)](../images/samples/aluminum-6063-deep-bore/op_02_deep_helical_bore.png)
 
-Related step-by-step guides: [Tutorial 26 (Aluminum 6063-T5 Helical Bore Safety)](../tutorials/26-aluminum-6063-helical-bore-safety.md), [Tutorial 23 (Physics Machinability & Measurement)](../tutorials/23-physics-machinability-measurement.md).
+Related step-by-step guides: [Tutorial 30 (Global Tool Library, 13 Materials, & Auto Derived Presets)](../tutorials/30-global-tool-library-auto-presets.md), [Tutorial 26 (Aluminum 6063-T5 Helical Bore Safety)](../tutorials/26-aluminum-6063-helical-bore-safety.md), [Tutorial 23 (Physics Machinability & Measurement)](../tutorials/23-physics-machinability-measurement.md).
 
 ---
 

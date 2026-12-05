@@ -23,7 +23,7 @@ In this tutorial you will learn how to:
 5. Generate (`Ctrl+G`), verify `0 Crashes` in 3D Simulation, post-process, and automate per-setup model & stock poses headlessly with **`chipcutter setup set-model-pose`**, **`chipcutter setup set-stock --rot-*`**, and **`chipcutter transform-model`**.
 
 > [!TIP]
-> **Built-In Quick-Launch Showcases:** Inspect finished Phase 34 orientation workflows immediately with `chip-gui --sample yup-stl-rescue` (Y-up STL rescue + scaling) and `chip-gui --sample multi-setup-oriented-stock` (per-setup model poses + tilted oriented stock). For an end-to-end walkthrough of multi-setup poses and rotated OBB stock, see *Tutorial 28 — Per-Setup Model & Stock Orientation / Placement*.
+> **Built-In Quick-Launch Showcases:** Inspect finished Phase 34 orientation workflows immediately with `chip-gui --sample yup-stl-rescue` (Y-up STL rescue + scaling) and `chip-gui --sample multi-setup-oriented-stock` (per-setup model poses + tilted oriented stock). For an end-to-end walkthrough of multi-setup poses and rotated OBB stock, see [Tutorial 28 — Per-Setup Model Orientation, Oriented Stock, & Multi-Setup Carryover](28-per-setup-orientation-oriented-stock.md).
 
 ---
 

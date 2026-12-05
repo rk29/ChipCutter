@@ -29,7 +29,7 @@ This off-axis 4th-axis rotary showcase machines a multi-throw eccentric cranksha
 
 ![Op 2 — Off-Axis Void-Probing 4-Axis Ball-Nose Finishing](../images/samples/rotary-crankshaft-fixture/op_02_offaxis_finish.png)
 
-Related step-by-step guides: [Tutorial 12 (Simultaneous 4-Axis Milling)](../tutorials/12-simultaneous-4axis-milling.md), [Tutorial 17 (Tri-Dexel Simulation & Error Metrics)](../tutorials/17-tridexel-simulation-error-metrics.md).
+Related step-by-step guides: [Tutorial 29 (Off-Axis 4th-Axis Rotary Machining & Built-In Rotary Fixtures)](../tutorials/29-off-axis-rotary-and-rotary-fixtures.md), [Tutorial 30 (Global Tool Library, 13 Materials, & Auto Derived Presets)](../tutorials/30-global-tool-library-auto-presets.md), [Tutorial 12 (Simultaneous 4-Axis Milling)](../tutorials/12-simultaneous-4axis-milling.md), [Tutorial 17 (Tri-Dexel Simulation & Error Metrics)](../tutorials/17-tridexel-simulation-error-metrics.md).
 
 ---
 

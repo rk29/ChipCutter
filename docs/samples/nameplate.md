@@ -18,7 +18,7 @@ This Pure-2D sample exercises ChipCutter's **parametric 2D sketch engine** and *
 - **TrueType outline typography (`DejaVu Sans Bold`):** Converts `"CHIP"` into closed vector outlines with counter-islands (e.g., inside `P`) for crisp shallow pocketing.
 - **Hershey single-stroke engraving:** Converts `"S/N 2026-08"` into open centerline strokes machined in a single fast trace pass.
 
-Related step-by-step guide: [Tutorial 06 (Edge Chamfering & 2D Curve Trace / Engraving)](../tutorials/06-chamfer-curve-trace.md).
+Related step-by-step guides: [Tutorial 32 (Parametric 2D Sketching, Unit-Aware .3mf Meshes, & Cubic-Bézier .svg Import)](../tutorials/32-parametric-sketching-3mf-svg.md), [Tutorial 06 (Edge Chamfering & 2D Curve Trace / Engraving)](../tutorials/06-chamfer-curve-trace.md).
 
 ---
 

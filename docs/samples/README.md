@@ -102,4 +102,4 @@ Every full-resolution screenshot, `480 px` thumbnail, and per-operation completi
 ./scripts/capture_sample_gallery.sh
 ```
 
-See also the step-by-step [**ChipCutter Tutorials (`00`–`27`)**](../tutorials/README.md) if you want to build each strategy from scratch.
+See also the step-by-step [**ChipCutter Tutorials (`00`–`33`)**](../tutorials/README.md) if you want to build each strategy from scratch.

@@ -30,7 +30,7 @@ This dedicated **`Y`-axis (`B`-axis)** rotary milling showcase demonstrates reor
 
 ![Op 2 — B-Axis Indexed 3+1 Wrench Flats (B0° / B180°)](../images/samples/rotary-b-axis-fixture/op_02_b_axis_indexed.png)
 
-Related step-by-step guides: [Tutorial 10 (Rotary Wrapping & Surfacing)](../tutorials/10-rotary-wrapping-surfacing.md), [Tutorial 11 (Indexed 3+1 Milling)](../tutorials/11-indexed-3plus1-milling.md).
+Related step-by-step guides: [Tutorial 29 (Off-Axis 4th-Axis Rotary Machining & Built-In Rotary Fixtures)](../tutorials/29-off-axis-rotary-and-rotary-fixtures.md), [Tutorial 30 (Global Tool Library, 13 Materials, & Auto Derived Presets)](../tutorials/30-global-tool-library-auto-presets.md), [Tutorial 10 (Rotary Wrapping & Surfacing)](../tutorials/10-rotary-wrapping-surfacing.md), [Tutorial 11 (Indexed 3+1 Milling)](../tutorials/11-indexed-3plus1-milling.md).
 
 ---
 

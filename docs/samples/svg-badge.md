@@ -24,7 +24,7 @@ This zero-STEP Pure-2D router/engraving project imports W3C **SVG** vector artwo
 - **Sub-Layer Batch Mapping:** Maps imported SVG groups (`EMBLEM_POCKET`, `VCARVE_ACCENT`, `OUTLINE`) straight to 2D Pocket, 3D V-Carve, and 2D Contour + Tabs operations with zero manual contour re-selection.
 - **Smooth `G2`/`G3` Biarcs:** Both the annular badge ring pocket and the `R10`-filleted outer badge contour emit native circular arc moves on GRBL and LinuxCNC posts.
 
-Related step-by-step guide: [Tutorial 13 (Pure-2D DXF / SVG Vector Import & Portable `.chipz` Bundles)](../tutorials/13-pure2d-dxf-svg-workflow.md).
+Related step-by-step guides: [Tutorial 32 (Parametric 2D Sketching, Unit-Aware .3mf Meshes, & Cubic-Bézier .svg Import)](../tutorials/32-parametric-sketching-3mf-svg.md), [Tutorial 13 (Pure-2D DXF / SVG Vector Import & Portable `.chipz` Bundles)](../tutorials/13-pure2d-dxf-svg-workflow.md).
 
 ---
 

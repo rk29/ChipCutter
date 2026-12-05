@@ -166,4 +166,4 @@ chipcutter validate job.chip.toml --strict-physics --machine carvera-air
 - [**Tutorial 24 — Avoid / Keep-Out Regions, Model Bounds, & Indexed 3+1 Auto-Rotate**](24-keepout-regions-cutting-boundaries.md)
 - [**Tutorial 25 — In-Viewport Click-to-Measure (`M`) & Minimum-Radius / Reach Heatmap**](25-in-viewport-measure-reach-heatmap.md)
 - [**Tutorial 26 — Aluminum 6063-T5 Extrusions, Deep Helical Bore Safety, & Custom Post Profiles**](26-aluminum-6063-helical-bore-safety.md)
-- *Tutorial 30 — Unified Global Tool Library, Auto (Derived) Presets, & 13 Materials* (deep dive into canonical `material_id` presets, `__auto_material__`, and `+ Save Preset`)
+- [Tutorial 30 — Unified Global Tool Library, 13 Built-In Materials, & `Auto (Derived)` Presets](30-global-tool-library-auto-presets.md) (deep dive into canonical `material_id` presets, `__auto_material__`, and `+ Save Preset`)

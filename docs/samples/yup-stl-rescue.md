@@ -28,7 +28,7 @@ This one-click mesh rescue sample promotes the Y-Up off-origin bracket STL (`16-
 
 ![Op 2 — 3D Parallel 45° Surface Finishing](../images/samples/yup-stl-rescue/op_02_parallel_3d.png)
 
-Related step-by-step guides: [Tutorial 16 (Model Orientation & Positioning)](../tutorials/16-model-orientation-positioning.md), [Tutorial 09 (3D Surface Finishing)](../tutorials/09-3d-surface-finishing.md).
+Related step-by-step guides: [Tutorial 28 (Per-Setup Model Orientation, Oriented Stock, & Multi-Setup Carryover)](../tutorials/28-per-setup-orientation-oriented-stock.md), [Tutorial 16 (Model Orientation & Positioning)](../tutorials/16-model-orientation-positioning.md), [Tutorial 09 (3D Surface Finishing)](../tutorials/09-3d-surface-finishing.md).
 
 ---
 

@@ -17,7 +17,7 @@ In this tutorial you will learn how to:
 - Catch stock-envelope, spindle RPM, feedrate, and 4th-axis limit warnings automatically in both **Diagnostics** and the **`chipcutter`** CLI.
 
 > [!TIP]
-> **Machine-Targeted Built-In Showcases:** Explore non-generic machine setups ready to run out of the box with `chip-gui --sample rotary-crankshaft-fixture` (**Makera Carvera Air**), `--sample rotary-b-axis-fixture` (**Makera Z1**), `--sample aluminum-6063-deep-bore` (**Makera Carvera Air**), `--sample multi-setup-oriented-stock` (**Millennium Machines Milo v1.5**), and `--sample reach-measure-bosses` (**Voron Cascade**). (See also *Tutorial 30 — Unified Global Tool Library, Auto (Derived) Presets, & 13 Materials* for a deep dive into physics-derived presets.)
+> **Machine-Targeted Built-In Showcases:** Explore non-generic machine setups ready to run out of the box with `chip-gui --sample rotary-crankshaft-fixture` (**Makera Carvera Air**), `--sample rotary-b-axis-fixture` (**Makera Z1**), `--sample aluminum-6063-deep-bore` (**Makera Carvera Air**), `--sample multi-setup-oriented-stock` (**Millennium Machines Milo v1.5**), and `--sample reach-measure-bosses` (**Voron Cascade**). (See also [Tutorial 30 — Unified Global Tool Library, 13 Built-In Materials, & `Auto (Derived)` Presets](30-global-tool-library-auto-presets.md) for a deep dive into physics-derived presets.)
 
 ---
 

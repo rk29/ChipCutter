@@ -33,7 +33,7 @@ This two-setup STEP assembly showcase demonstrates Phase 34's **multi-body targe
 
 ![Setup 2, Op 1 — 180° Flipped Underside Hat Facing with Tri-Dexel Carryover](../images/samples/multi-setup-oriented-stock/setup_02_op_01_flipped_carryover.png)
 
-Related step-by-step guides: [Tutorial 16 (Model Orientation & Positioning)](../tutorials/16-model-orientation-positioning.md), [Tutorial 17 (Tri-Dexel Simulation & Error Metrics)](../tutorials/17-tridexel-simulation-error-metrics.md).
+Related step-by-step guides: [Tutorial 28 (Per-Setup Model Orientation, Oriented Stock, & Multi-Setup Carryover)](../tutorials/28-per-setup-orientation-oriented-stock.md), [Tutorial 16 (Model Orientation & Positioning)](../tutorials/16-model-orientation-positioning.md), [Tutorial 17 (Tri-Dexel Simulation & Error Metrics)](../tutorials/17-tridexel-simulation-error-metrics.md).
 
 ---
 
