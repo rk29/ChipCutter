@@ -50,6 +50,18 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.33.0" date="2026-12-05">
+      <description>
+        <p>Feature release completing Phase 33 unified material and global tool library architecture (M124–M127), rotary simulation visibility separation, and ModalShell/Machine Manager UI fixes:</p>
+        <ul>
+          <li>Unified global workpiece material catalog (13 built-ins including Epoxy / Tooling Board and Machinable Wax) with canonical material_id on CuttingPreset and honest PresetMatchQuality classification (Exact, FamilyFallback, Mismatch).</li>
+          <li>Added deterministic physics-derived Auto (Derived from Project Material) cutting presets with one-click materialization, plus a unified GlobalToolCatalog with per-machine preferred tool sets and upgrade-safe global user tools.toml storage.</li>
+          <li>Aligned Operation Inspector, Project Properties, Tool Library Manager, Machinability Advisor preset-mismatch diagnostics, and CLI global tool/derived-preset commands with 3-driver BDD coverage across 172 scenarios.</li>
+          <li>Split rotary simulation visibility (Show Simulation vs. Remaining Stock) so the simulated rotary A angle remains applied to the target model and ghost even while remaining stock is hidden.</li>
+          <li>Eliminated vertical height creep across ModalShell dialogs via theme-aware modal_body_height, refactored Machine Manager into standard two-column section_card + inspector_grid cards fixing Supported Shanks text overlap, and raised Dark/Light selected-item text contrast to WCAG AAA.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.32.0" date="2026-12-04">
       <description>
         <p>Feature release completing Phase 32 4th-axis rotary safety, off-axis reach, roughing efficiency, and metrology hardening (M120–M123):</p>
