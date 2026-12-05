@@ -2,7 +2,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 //! Automated parity and Markdown link/image audit for the Sample Projects Gallery (`docs/samples/`),
-//! Tutorials library (`docs/tutorials/`), and root `README.md` (Milestone 71).
+//! Tutorials library (`docs/tutorials/`), website landing page (`docs/index.html`),
+//! progression dashboard (`docs/progression.html`), and root `README.md` (M71, extended M135).
 
 use std::{
     collections::BTreeSet,
@@ -210,8 +211,8 @@ fn all_markdown_links_and_images_resolve_on_disk() {
     md_files.extend(collect_markdown_files_in_dir(&root.join("docs/samples")));
 
     assert!(
-        md_files.len() >= 45,
-        "expected README.md + tutorials + 24 sample docs, found only {} markdown files",
+        md_files.len() >= 68,
+        "expected README.md + 35 tutorial docs + 35 sample docs, found only {} markdown files",
         md_files.len()
     );
 
@@ -241,6 +242,8 @@ fn all_markdown_links_and_images_resolve_on_disk() {
                     "{rel_doc}:{line_no} -> '{local_rel}' (resolved: {})",
                     resolved.display()
                 ));
+            } else if resolved.extension().and_then(|s| s.to_str()) == Some("png") {
+                assert_valid_png(&resolved);
             }
         }
     }
@@ -303,4 +306,167 @@ fn all_tutorial_starter_assets_are_documented_in_tutorials_readme() {
         "the following starter assets in docs/tutorials/assets/ are not documented in docs/tutorials/README.md:\n  {}",
         missing.join("\n  ")
     );
+}
+
+#[test]
+fn all_tutorials_are_indexed_with_valid_numbered_files() {
+    let root = repo_root();
+    let tutorials_dir = root.join("docs/tutorials");
+    let readme_path = tutorials_dir.join("README.md");
+    let readme = fs::read_to_string(&readme_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", readme_path.display()));
+
+    let mut numbered_files = Vec::new();
+    for path in collect_markdown_files_in_dir(&tutorials_dir) {
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .expect("tutorial filename must be valid UTF-8");
+        if name == "README.md" {
+            continue;
+        }
+        numbered_files.push(name.to_string());
+    }
+
+    const EXPECTED_TUTORIAL_COUNT: usize = 34;
+    assert_eq!(
+        numbered_files.len(),
+        EXPECTED_TUTORIAL_COUNT,
+        "expected {EXPECTED_TUTORIAL_COUNT} numbered tutorials (00..=33) under {}, found {}",
+        tutorials_dir.display(),
+        numbered_files.len()
+    );
+
+    for idx in 0..EXPECTED_TUTORIAL_COUNT {
+        let prefix = format!("{idx:02}-");
+        let matches: Vec<&String> = numbered_files
+            .iter()
+            .filter(|name| name.starts_with(&prefix))
+            .collect();
+        assert_eq!(
+            matches.len(),
+            1,
+            "expected exactly one tutorial file starting with '{prefix}' under {}, found {:?}",
+            tutorials_dir.display(),
+            matches
+        );
+        let filename = matches[0];
+        let body = fs::read_to_string(tutorials_dir.join(filename))
+            .unwrap_or_else(|e| panic!("failed to read {filename}: {e}"));
+        assert!(
+            !body.trim().is_empty(),
+            "tutorial file {filename} must not be empty"
+        );
+        let link_needle = format!("]({filename})");
+        assert!(
+            readme.contains(&link_needle),
+            "{} must link to '{filename}' via '{link_needle}'",
+            readme_path.display()
+        );
+    }
+}
+
+#[test]
+fn landing_page_and_progression_dashboard_stay_synchronized() {
+    let root = repo_root();
+    let expected_samples = SAMPLE_CATALOG.len() + 1;
+    let expected_tutorials = 34usize;
+
+    // 1. docs/index.html sample/tutorial counts & local thumbnail images
+    let index_path = root.join("docs/index.html");
+    let index_html = fs::read_to_string(&index_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", index_path.display()));
+
+    let samples_phrase = format!("Explore {expected_samples} Sample Projects");
+    assert!(
+        index_html.contains(&samples_phrase),
+        "{} must contain '{samples_phrase}'",
+        index_path.display()
+    );
+    let view_all_samples = format!("View All {expected_samples} Samples");
+    assert!(
+        index_html.contains(&view_all_samples),
+        "{} must contain '{view_all_samples}'",
+        index_path.display()
+    );
+    let tutorials_phrase = format!("Read {expected_tutorials} Illustrated Tutorials");
+    assert!(
+        index_html.contains(&tutorials_phrase),
+        "{} must contain '{tutorials_phrase}'",
+        index_path.display()
+    );
+
+    let mut thumb_count = 0usize;
+    let mut cursor = index_html.as_str();
+    while let Some(pos) = cursor.find("images/samples/") {
+        let rest = &cursor[pos..];
+        let end = rest.find(['\'', '"', ' ', '}']).unwrap_or(rest.len());
+        let rel = &rest[..end];
+        assert!(
+            rel.ends_with("/thumb.png"),
+            "unexpected sample image reference '{rel}' in {}",
+            index_path.display()
+        );
+        assert_valid_png(&root.join("docs").join(rel));
+        thumb_count += 1;
+        cursor = &rest[end..];
+    }
+    assert!(
+        thumb_count >= 9,
+        "expected >= 9 featured sample thumbnails in {}, found {thumb_count}",
+        index_path.display()
+    );
+
+    // 2. docs/progression.html embeds valid parseable `const DATA = {...};` JSON with v0.32.0..v0.34.0
+    let prog_path = root.join("docs/progression.html");
+    let prog_html = fs::read_to_string(&prog_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", prog_path.display()));
+    let data_line = prog_html
+        .lines()
+        .find(|line| line.starts_with("const DATA = ") && line.ends_with(';'))
+        .unwrap_or_else(|| {
+            panic!(
+                "{} must contain a complete `const DATA = {{...}};` line",
+                prog_path.display()
+            )
+        });
+    let json_str = data_line
+        .strip_prefix("const DATA = ")
+        .and_then(|s| s.strip_suffix(';'))
+        .expect("const DATA line prefix/suffix");
+    let data: serde_json::Value = serde_json::from_str(json_str).unwrap_or_else(|e| {
+        panic!(
+            "failed to parse embedded `const DATA` JSON in {}: {e}",
+            prog_path.display()
+        )
+    });
+
+    assert!(
+        data.get("meta").and_then(|v| v.as_object()).is_some(),
+        "progression DATA JSON missing 'meta' object"
+    );
+    let series = data
+        .get("series")
+        .and_then(|v| v.as_array())
+        .expect("progression DATA JSON missing 'series' array");
+    assert!(
+        !series.is_empty(),
+        "progression DATA JSON 'series' must not be empty"
+    );
+    let releases = data
+        .get("releases")
+        .and_then(|v| v.as_array())
+        .expect("progression DATA JSON missing 'releases' array");
+    let release_tags: BTreeSet<&str> = releases
+        .iter()
+        .filter_map(|r| r.get("tag").and_then(|t| t.as_str()))
+        .collect();
+    for required_tag in ["v0.32.0", "v0.33.0", "v0.34.0"] {
+        assert!(
+            release_tags.contains(required_tag),
+            "{} DATA.releases must include '{required_tag}' (found {:?})",
+            prog_path.display(),
+            release_tags
+        );
+    }
 }

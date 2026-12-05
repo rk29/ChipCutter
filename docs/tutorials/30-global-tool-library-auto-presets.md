@@ -47,6 +47,8 @@ You can also inspect the two new soft-material built-in showcases to see `Epoxy 
 4. Select any built-in cutter and click **`Clone to My Custom Tools`** to create an editable copy (`T<n>`) in `My Custom Tools`, then open its **Cutting Presets** tab:
    - Click **`+ Add Preset`** and pick a target alloy from the categorized **13-material `ComboBox`**. ChipCutter stores both the canonical `material_id` (e.g. `aluminum-6063-t5`) and display name so matching never depends on fragile free-text parsing.
 
+![Unified Global Tool Library Modal — All Tools, Preferred for Machine, & My Custom Tools](../images/tutorials/30-global-tool-library-auto-presets/01-global-tool-library.png)
+
 ### Step 2 — Inspect Project Material & Honest `PresetMatchQuality` Summary
 
 1. Click the root **Project** node in the **CAM Browser** (or open **`Edit -> Project Properties...`**).
@@ -56,6 +58,8 @@ You can also inspect the two new soft-material built-in showcases to see `Epoxy 
    - **`Family` (`FamilyFallback`):** Operation uses a preset from the same material category (e.g. `6061-T6` preset on a `6063-T5` project).
    - **`Mismatch`:** Operation uses a preset from an unrelated material family (e.g. `Machinable Wax` on an `Aluminum` project).
 4. Try temporarily switching **Workpiece Material** to **`Epoxy / Tooling Board`** (`epoxy-tooling-board`) and observe how the summary updates immediately. Clicking **`Apply Matching Presets to Ops`** updates every operation's `preset_id` to the best match — switching unmatched tools cleanly to **`Auto (Derived)`** while **never clobbering** explicit user `feed_overrides`! Press **`Ctrl+Z`** to undo back to `Aluminum 6063-T5 Extrusion`.
+
+![Project Inspector — Aluminum 6063-T5 Extrusion & Honest Preset Match Summary](../images/tutorials/30-global-tool-library-auto-presets/02-project-material-summary.png)
 
 ### Step 3 — Compare Exact Canonical Preset vs. `Auto (Derived)` & `+ Save Preset`
 
@@ -70,7 +74,7 @@ You can also inspect the two new soft-material built-in showcases to see `Epoxy 
    - ChipCutter dynamically computes RPM (clamped to Carvera Air's `13,000 RPM` ceiling — or up to `24,000 RPM` if you switch to **Milo v1.5**!), chipload, feedrate, axial stepdown, radial stepover, and recommended coolant straight from the tool geometry and material physics profile.
    - Click **`+ Save Preset`** next to the preset dropdown whenever you want to freeze and materialize an `Auto (Derived)` recipe into a permanent authored preset on that cutter (reversible via `Ctrl+Z`).
 
-![Op 2 — Deep Ø5x20mm Helical Through-Bore (Auto Derived + Inner-Arc Feed Comp)](../images/samples/aluminum-6063-deep-bore/op_02_deep_helical_bore.png)
+![Op 2 — Deep Ø5x20mm Helical Through-Bore (Auto Derived + Inner-Arc Feed Comp)](../images/tutorials/30-global-tool-library-auto-presets/03-auto-derived-preset-op2.png)
 
 ### Step 4 — Trigger & Fix a Material-Preset Mismatch with the Machinability Advisor
 
@@ -113,6 +117,8 @@ You can also inspect the two new soft-material built-in showcases to see `Epoxy 
 1. Press **`Ctrl+G`** to regenerate Op 1 and Op 2 on `aluminum-6063-deep-bore`.
 2. Open the **`Diagnostics & Log`** dock and confirm **`0 Critical`** Machinability Advisor alerts across both the bar-end trim and the deep `Ø5 × 20 mm` helical through-bore (with **`Inner-Arc Feed Comp`** and **`Chip-Clear Retract`** active).
 3. Run 3D Simulation and verify **`0 Crashes`** and **`0 Gouges`**.
+
+![Diagnostics & Log Setup-Wide Machinability Table & Tri-Dexel Simulation](../images/tutorials/30-global-tool-library-auto-presets/04-advisor-and-simulation.png)
 
 ---
 

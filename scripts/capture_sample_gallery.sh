@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deterministic headless screenshot capture for the ChipCutter Sample Projects Gallery (`docs/samples/`).
 # Builds `chip-gui` in release mode and captures hero images, 480px Lanczos3 thumbnails, and
-# per-Setup / per-Operation completion simulation frames for all 27 documented sample projects.
+# per-Setup / per-Operation completion simulation frames for all 34 documented sample projects.
 
 set -euo pipefail
 
@@ -46,12 +46,12 @@ run_capture() {
     disp="$(pick_free_x_display)"
     echo "  -> [$slug] $filename (display :$disp)"
     WAYLAND_DISPLAY= WINIT_UNIX_BACKEND=x11 WGPU_BACKEND=vulkan \
-        timeout --foreground "$CAPTURE_TIMEOUT_SEC" \
+        timeout --foreground -k 5 "$CAPTURE_TIMEOUT_SEC" \
         xvfb-run -n "$disp" -s "-screen 0 1440x900x24" "$BIN" \
         --sample "$slug" \
         --theme dark \
         --self-test-screenshot "$dest" \
-        "$@"
+        "$@" </dev/null
 }
 
 capture_hero_sim() {
@@ -86,7 +86,7 @@ capture_op_done() {
 }
 
 if should_capture "cam-torture"; then
-echo "==> 1/26: cam-torture (8 operations)"
+echo "==> 1/34: cam-torture (8 operations)"
 capture_hero_sim "cam-torture" "iso"
 capture_op_done "cam-torture" 0 0 "op_01_face.png"
 capture_op_done "cam-torture" 0 1 "op_02_plateau.png"
@@ -99,7 +99,7 @@ capture_op_done "cam-torture" 0 7 "op_08_step_chamfer.png"
 fi
 
 if should_capture "adaptive-rest"; then
-echo "==> 2/26: adaptive-rest (5 operations)"
+echo "==> 2/34: adaptive-rest (5 operations)"
 capture_hero_sim "adaptive-rest" "iso"
 capture_op_done "adaptive-rest" 0 0 "op_01_face.png"
 capture_op_done "adaptive-rest" 0 1 "op_02_plateau_adaptive.png"
@@ -109,7 +109,7 @@ capture_op_done "adaptive-rest" 0 4 "op_05_open_shoulder.png"
 fi
 
 if should_capture "pure-2d"; then
-echo "==> 3/26: pure-2d (4 operations)"
+echo "==> 3/34: pure-2d (4 operations)"
 capture_hero_sim "pure-2d" "iso"
 capture_op_done "pure-2d" 0 0 "op_01_mounting_holes.png"
 capture_op_done "pure-2d" 0 1 "op_02_display_pocket.png"
@@ -118,7 +118,7 @@ capture_op_done "pure-2d" 0 3 "op_04_outer_profile.png"
 fi
 
 if should_capture "nameplate"; then
-echo "==> 4/26: nameplate (5 operations)"
+echo "==> 4/34: nameplate (5 operations)"
 capture_hero_sim "nameplate" "iso"
 capture_op_done "nameplate" 0 0 "op_01_bolt_circle.png"
 capture_op_done "nameplate" 0 1 "op_02_gauge_window.png"
@@ -128,7 +128,7 @@ capture_op_done "nameplate" 0 4 "op_05_plaque_profile.png"
 fi
 
 if should_capture "vcarve"; then
-echo "==> 5/26: vcarve (2 setups, 4 operations)"
+echo "==> 5/34: vcarve (2 setups, 4 operations)"
 capture_hero_sim "vcarve" "iso"
 capture_op_done "vcarve" 0 0 "setup_01_op_01_female_vcarve.png"
 capture_op_done "vcarve" 0 1 "setup_01_op_02_subtitle.png"
@@ -137,14 +137,14 @@ capture_op_done "vcarve" 1 0 "setup_02_op_01_male_plug.png"
 fi
 
 if should_capture "multi-feature"; then
-echo "==> 6/26: multi-feature (2 operations)"
+echo "==> 6/34: multi-feature (2 operations)"
 capture_hero_sim "multi-feature" "iso"
 capture_op_done "multi-feature" 0 0 "op_01_center_pocket.png"
 capture_op_done "multi-feature" 0 1 "op_02_mounting_holes.png"
 fi
 
 if should_capture "tilted-bracket"; then
-echo "==> 7/26: tilted-bracket (WCS alignment sandbox)"
+echo "==> 7/34: tilted-bracket (WCS alignment sandbox)"
 run_capture "tilted-bracket" "hero.png" \
     --capture-thumb "$OUT_ROOT/tilted-bracket/thumb.png" \
     --capture-view iso \
@@ -153,7 +153,7 @@ run_capture "tilted-bracket" "hero.png" \
 fi
 
 if should_capture "revision-v1"; then
-echo "==> 8/26: revision-v1 (6 operations)"
+echo "==> 8/34: revision-v1 (6 operations)"
 capture_hero_sim "revision-v1" "iso"
 capture_op_done "revision-v1" 0 0 "op_01_face.png"
 capture_op_done "revision-v1" 0 1 "op_02_blind_pocket.png"
@@ -164,7 +164,7 @@ capture_op_done "revision-v1" 0 5 "op_06_front_chamfer.png"
 fi
 
 if should_capture "revision-v2"; then
-echo "==> 9/26: revision-v2 (associative reload, 5 surviving + 1 NeedsRepick)"
+echo "==> 9/34: revision-v2 (associative reload, 5 surviving + 1 NeedsRepick)"
 capture_hero_sim "revision-v2" "iso"
 capture_op_done "revision-v2" 0 0 "op_01_face.png"
 capture_op_done "revision-v2" 0 1 "op_02_resized_pocket.png"
@@ -183,7 +183,7 @@ capture_op_done "revision-v2" 0 5 "op_06_front_chamfer.png"
 fi
 
 if should_capture "sample-plate"; then
-echo "==> 10/26: sample-plate (blank STEP sandbox)"
+echo "==> 10/34: sample-plate (blank STEP sandbox)"
 run_capture "sample-plate" "hero.png" \
     --capture-thumb "$OUT_ROOT/sample-plate/thumb.png" \
     --capture-view iso \
@@ -192,7 +192,7 @@ run_capture "sample-plate" "hero.png" \
 fi
 
 if should_capture "mesh-dome"; then
-echo "==> 11/26: mesh-dome (3 operations)"
+echo "==> 11/34: mesh-dome (3 operations)"
 capture_hero_sim "mesh-dome" "iso"
 capture_op_done "mesh-dome" 0 0 "op_01_adaptive_3d.png"
 capture_op_done "mesh-dome" 0 1 "op_02_waterline_3d.png"
@@ -200,7 +200,7 @@ capture_op_done "mesh-dome" 0 2 "op_03_pencil_3d.png"
 fi
 
 if should_capture "mesh-wave"; then
-echo "==> 12/26: mesh-wave (3 operations)"
+echo "==> 12/34: mesh-wave (3 operations)"
 capture_hero_sim "mesh-wave" "iso"
 capture_op_done "mesh-wave" 0 0 "op_01_adaptive_3d.png"
 capture_op_done "mesh-wave" 0 1 "op_02_parallel_3d.png"
@@ -208,7 +208,7 @@ capture_op_done "mesh-wave" 0 2 "op_03_scallop_3d.png"
 fi
 
 if should_capture "rotary-shaft"; then
-echo "==> 13/26: rotary-shaft (5 operations)"
+echo "==> 13/34: rotary-shaft (5 operations)"
 capture_hero_sim "rotary-shaft" "iso"
 capture_op_done "rotary-shaft" 0 0 "op_01_rotary_spiral.png"
 capture_op_done "rotary-shaft" 0 1 "op_02_flat_0deg.png"
@@ -218,21 +218,21 @@ capture_op_done "rotary-shaft" 0 4 "op_05_flat_270deg.png"
 fi
 
 if should_capture "rotary-wrap"; then
-echo "==> 14/26: rotary-wrap (2 operations)"
+echo "==> 14/34: rotary-wrap (2 operations)"
 capture_hero_sim "rotary-wrap" "iso"
 capture_op_done "rotary-wrap" 0 0 "op_01_wrap_vcarve.png"
 capture_op_done "rotary-wrap" 0 1 "op_02_wrap_flute.png"
 fi
 
 if should_capture "rotary-4axis"; then
-echo "==> 15/26: rotary-4axis (2 operations)"
+echo "==> 15/34: rotary-4axis (2 operations)"
 capture_hero_sim "rotary-4axis" "iso"
 capture_op_done "rotary-4axis" 0 0 "op_01_4ax_rough.png"
 capture_op_done "rotary-4axis" 0 1 "op_02_4ax_finish.png"
 fi
 
 if should_capture "thread-mill"; then
-echo "==> 16/26: thread-mill (6 operations, Tri-Dexel volumetric undercuts)"
+echo "==> 16/34: thread-mill (6 operations, Tri-Dexel volumetric undercuts)"
 run_capture "thread-mill" "hero.png" \
     --capture-thumb "$OUT_ROOT/thread-mill/thumb.png" \
     --capture-generate \
@@ -266,7 +266,7 @@ done
 fi
 
 if should_capture "two-sided-vise"; then
-echo "==> 17/26: two-sided-vise (2 setups, 4 operations, Tri-Dexel carryover + fixtures)"
+echo "==> 17/34: two-sided-vise (2 setups, 4 operations, Tri-Dexel carryover + fixtures)"
 run_capture "two-sided-vise" "hero.png" \
     --capture-thumb "$OUT_ROOT/two-sided-vise/thumb.png" \
     --capture-generate \
@@ -327,7 +327,7 @@ done
 fi
 
 if should_capture "undercut-deburr"; then
-echo "==> 18/26: undercut-deburr (6 operations, Tri-Dexel volumetric undercuts & 3D deburr)"
+echo "==> 18/34: undercut-deburr (6 operations, Tri-Dexel volumetric undercuts & 3D deburr)"
 run_capture "undercut-deburr" "hero.png" \
     --capture-thumb "$OUT_ROOT/undercut-deburr/thumb.png" \
     --capture-generate \
@@ -362,7 +362,7 @@ done
 fi
 
 if should_capture "feed-opt-pocket"; then
-echo "==> 19/26: feed-opt-pocket (2 operations, engagement-aware feedrate telemetry)"
+echo "==> 19/34: feed-opt-pocket (2 operations, engagement-aware feedrate telemetry)"
 run_capture "feed-opt-pocket" "hero.png" \
     --capture-thumb "$OUT_ROOT/feed-opt-pocket/thumb.png" \
     --capture-generate \
@@ -392,7 +392,7 @@ done
 fi
 
 if should_capture "flip-jig-softjaws"; then
-echo "==> 20/26: flip-jig-softjaws (3 setups, 8 operations, Flip-Jig + Carryover + Auto Soft Jaws)"
+echo "==> 20/34: flip-jig-softjaws (3 setups, 8 operations, Flip-Jig + Carryover + Auto Soft Jaws)"
 run_capture "flip-jig-softjaws" "hero.png" \
     --capture-thumb "$OUT_ROOT/flip-jig-softjaws/thumb.png" \
     --capture-generate \
@@ -470,7 +470,7 @@ done
 fi
 
 if should_capture "curved-deburr-3d"; then
-echo "==> 21/26: curved-deburr-3d (6 operations, Tri-Dexel curved & underside 3D deburring)"
+echo "==> 21/34: curved-deburr-3d (6 operations, Tri-Dexel curved & underside 3D deburring)"
 run_capture "curved-deburr-3d" "hero.png" \
     --capture-thumb "$OUT_ROOT/curved-deburr-3d/thumb.png" \
     --capture-generate \
@@ -506,7 +506,7 @@ done
 fi
 
 if should_capture "dovetail-rail-keyway"; then
-echo "==> 22/26: dovetail-rail-keyway (4 operations, Tri-Dexel blind keyway & external 60° dovetail rail)"
+echo "==> 22/34: dovetail-rail-keyway (4 operations, Tri-Dexel blind keyway & external 60° dovetail rail)"
 run_capture "dovetail-rail-keyway" "hero.png" \
     --capture-thumb "$OUT_ROOT/dovetail-rail-keyway/thumb.png" \
     --capture-generate \
@@ -540,7 +540,7 @@ done
 fi
 
 if should_capture "svg-badge"; then
-echo "==> 23/26: svg-badge (3 operations, Pure-2D 96 DPI SVG biarc pocket, V-carve, & tabs)"
+echo "==> 23/34: svg-badge (3 operations, Pure-2D 96 DPI SVG biarc pocket, V-carve, & tabs)"
 capture_hero_sim "svg-badge" "iso"
 capture_op_done "svg-badge" 0 0 "op_01_emblem_pocket.png"
 capture_op_done "svg-badge" 0 1 "op_02_vcarve_accents.png"
@@ -548,14 +548,14 @@ capture_op_done "svg-badge" 0 2 "op_03_outer_contour.png"
 fi
 
 if should_capture "mesh-3mf-bracket"; then
-echo "==> 24/26: mesh-3mf-bracket (2 operations, unit-aware 3MF 3D Adaptive + Constant-Scallop)"
+echo "==> 24/34: mesh-3mf-bracket (2 operations, unit-aware 3MF 3D Adaptive + Constant-Scallop)"
 capture_hero_sim "mesh-3mf-bracket" "iso"
 capture_op_done "mesh-3mf-bracket" 0 0 "op_01_adaptive_3d.png"
 capture_op_done "mesh-3mf-bracket" 0 1 "op_02_scallop_3d.png"
 fi
 
 if should_capture "keepout-clamps"; then
-echo "==> 25/26: keepout-clamps (4 operations, Shared Avoid / Keep-Out Region + Toe Clamps + Boss)"
+echo "==> 25/34: keepout-clamps (4 operations, Shared Avoid / Keep-Out Region + Toe Clamps + Boss)"
 run_capture "keepout-clamps" "hero.png" \
     --capture-thumb "$OUT_ROOT/keepout-clamps/thumb.png" \
     --capture-generate \
@@ -596,7 +596,7 @@ done
 fi
 
 if should_capture "indexed-model-bounds"; then
-echo "==> 26/26: indexed-model-bounds (4 operations, Fixed-Box Center-Z + Model Bounds & Auto-Rotate 3+1)"
+echo "==> 26/34: indexed-model-bounds (4 operations, Fixed-Box Center-Z + Model Bounds & Auto-Rotate 3+1)"
 run_capture "indexed-model-bounds" "hero.png" \
     --capture-thumb "$OUT_ROOT/indexed-model-bounds/thumb.png" \
     --capture-generate \
@@ -634,11 +634,12 @@ done
 fi
 
 if should_capture "fixture-plate-dowel-flip"; then
-echo "==> 27/27: fixture-plate-dowel-flip (3 setups, SMW 20mm Modular Fixture Plate + Probed Pin WCS)"
+echo "==> 27/34: fixture-plate-dowel-flip (3 setups, SMW 20mm Staggered Combined Modular Fixture Plate + Opposing Clamps + Probed Pin WCS)"
 run_capture "fixture-plate-dowel-flip" "hero.png" \
     --capture-thumb "$OUT_ROOT/fixture-plate-dowel-flip/thumb.png" \
     --capture-generate \
     --capture-setup 1 \
+    --capture-sim-engine tri-dexel \
     --capture-sim-progress 1.0 \
     --capture-sim-stock true \
     --capture-sim-cutter true \
@@ -649,6 +650,7 @@ run_capture "fixture-plate-dowel-flip" "hero.png" \
 run_capture "fixture-plate-dowel-flip" "setup_02_flipped_plate.png" \
     --capture-generate \
     --capture-setup 2 \
+    --capture-sim-engine tri-dexel \
     --capture-sim-progress 1.0 \
     --capture-sim-stock true \
     --capture-sim-cutter true \
@@ -656,6 +658,233 @@ run_capture "fixture-plate-dowel-flip" "setup_02_flipped_plate.png" \
     --capture-pane sim \
     --capture-view iso \
     --capture-focus "setup:2:wcs"
+fi
+
+if should_capture "rotary-crankshaft-fixture"; then
+echo "==> 28/34: rotary-crankshaft-fixture (2 operations, Carvera Air 4-Jaw Chuck + Off-Axis Crankshaft + Epoxy Tooling Board)"
+run_capture "rotary-crankshaft-fixture" "hero.png" \
+    --capture-thumb "$OUT_ROOT/rotary-crankshaft-fixture/thumb.png" \
+    --capture-generate \
+    --capture-setup 0 \
+    --capture-sim-engine tri-dexel \
+    --capture-sim-progress 1.0 \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-fixtures true \
+    --capture-pane sim \
+    --capture-view iso \
+    --capture-focus "setup:0:fixtures"
+for op_pair in \
+    "0:op_01_box_rough.png" \
+    "1:op_02_offaxis_finish.png"; do
+    op_idx="${op_pair%%:*}"
+    op_file="${op_pair#*:}"
+    run_capture "rotary-crankshaft-fixture" "$op_file" \
+        --capture-generate \
+        --capture-setup 0 \
+        --capture-sim-engine tri-dexel \
+        --capture-sim-after-op "$op_idx" \
+        --capture-sim-stock true \
+        --capture-sim-cutter true \
+        --capture-fixtures true \
+        --capture-pane sim \
+        --capture-view iso \
+        --capture-focus "op:0:${op_idx}:passes"
+done
+fi
+
+if should_capture "rotary-b-axis-fixture"; then
+echo "==> 29/34: rotary-b-axis-fixture (3 operations, Makera Z1 Y/B-Axis 4-Jaw Chuck + Tailstock + Machinable Wax)"
+run_capture "rotary-b-axis-fixture" "hero.png" \
+    --capture-thumb "$OUT_ROOT/rotary-b-axis-fixture/thumb.png" \
+    --capture-generate \
+    --capture-setup 0 \
+    --capture-sim-engine tri-dexel \
+    --capture-sim-progress 1.0 \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-fixtures true \
+    --capture-pane sim \
+    --capture-view iso \
+    --capture-focus "setup:0:rotary"
+for op_pair in \
+    "0:op_01_b_axis_rough.png" \
+    "1:op_02_b_axis_indexed.png"; do
+    op_idx="${op_pair%%:*}"
+    op_file="${op_pair#*:}"
+    run_capture "rotary-b-axis-fixture" "$op_file" \
+        --capture-generate \
+        --capture-setup 0 \
+        --capture-sim-engine tri-dexel \
+        --capture-sim-after-op "$op_idx" \
+        --capture-sim-stock true \
+        --capture-sim-cutter true \
+        --capture-fixtures true \
+        --capture-pane sim \
+        --capture-view iso \
+        --capture-focus "op:0:${op_idx}:passes"
+done
+fi
+
+if should_capture "multi-setup-oriented-stock"; then
+echo "==> 30/34: multi-setup-oriented-stock (2 setups, 3 operations, Per-Setup Model Pose + Tilted Stock OBB + Tri-Dexel Carryover)"
+run_capture "multi-setup-oriented-stock" "hero.png" \
+    --capture-thumb "$OUT_ROOT/multi-setup-oriented-stock/thumb.png" \
+    --capture-generate \
+    --capture-setup 1 \
+    --capture-sim-engine tri-dexel \
+    --capture-sim-progress 1.0 \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-pane sim \
+    --capture-view iso \
+    --capture-focus "setup:1:wcs"
+run_capture "multi-setup-oriented-stock" "setup_01_oriented_stock.png" \
+    --capture-setup 0 \
+    --capture-sim-stock false \
+    --capture-sim-cutter false \
+    --capture-27pt-dots true \
+    --capture-view iso \
+    --capture-focus "setup:0:stock"
+for op_pair in \
+    "0:setup_01_op_01_face.png" \
+    "1:setup_01_op_02_pocket.png"; do
+    op_idx="${op_pair%%:*}"
+    op_file="${op_pair#*:}"
+    run_capture "multi-setup-oriented-stock" "$op_file" \
+        --capture-generate \
+        --capture-setup 0 \
+        --capture-sim-engine tri-dexel \
+        --capture-sim-after-op "$op_idx" \
+        --capture-sim-stock true \
+        --capture-sim-cutter true \
+        --capture-pane sim \
+        --capture-view iso \
+        --capture-focus "op:0:${op_idx}:passes"
+done
+run_capture "multi-setup-oriented-stock" "setup_02_op_01_flipped_carryover.png" \
+    --capture-generate \
+    --capture-setup 1 \
+    --capture-sim-engine tri-dexel \
+    --capture-sim-after-op 0 \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-pane sim \
+    --capture-view iso \
+    --capture-focus "op:1:0:passes"
+fi
+
+if should_capture "aluminum-6063-deep-bore"; then
+echo "==> 31/34: aluminum-6063-deep-bore (2 operations, 6063-T5 Extrusion Bar Trim + Auto Derived Deep Helical Bore)"
+run_capture "aluminum-6063-deep-bore" "hero.png" \
+    --capture-thumb "$OUT_ROOT/aluminum-6063-deep-bore/thumb.png" \
+    --capture-generate \
+    --capture-sim-engine tri-dexel \
+    --capture-sim-progress 1.0 \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-fixtures true \
+    --capture-pane sim \
+    --capture-view iso \
+    --capture-focus "op:0:1:tool" \
+    --capture-expand-machinability
+run_capture "aluminum-6063-deep-bore" "op_01_bar_trim.png" \
+    --capture-generate \
+    --capture-setup 0 \
+    --capture-sim-engine tri-dexel \
+    --capture-sim-after-op 0 \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-fixtures true \
+    --capture-pane sim \
+    --capture-view iso \
+    --capture-focus "op:0:0:tool" \
+    --capture-expand-machinability
+run_capture "aluminum-6063-deep-bore" "op_02_deep_helical_bore.png" \
+    --capture-generate \
+    --capture-setup 0 \
+    --capture-sim-engine tri-dexel \
+    --capture-sim-after-op 1 \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-fixtures true \
+    --capture-pane sim \
+    --capture-view iso \
+    --capture-focus "op:0:1:tool" \
+    --capture-expand-machinability
+fi
+
+if should_capture "triple-helix-overhang"; then
+echo "==> 32/34: triple-helix-overhang (4 operations, Overhang-Safe Indexed 3+1 Cross-Angle Tri-Dexel Carryover)"
+run_capture "triple-helix-overhang" "hero.png" \
+    --capture-thumb "$OUT_ROOT/triple-helix-overhang/thumb.png" \
+    --capture-generate \
+    --capture-setup 0 \
+    --capture-sim-engine tri-dexel \
+    --capture-sim-progress 1.0 \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-pane sim \
+    --capture-view iso \
+    --capture-focus "op:0:3:passes"
+for op_pair in \
+    "0:op_01_idx_0deg.png" \
+    "1:op_02_idx_120deg.png" \
+    "2:op_03_idx_240deg.png"; do
+    op_idx="${op_pair%%:*}"
+    op_file="${op_pair#*:}"
+    run_capture "triple-helix-overhang" "$op_file" \
+        --capture-generate \
+        --capture-setup 0 \
+        --capture-sim-engine tri-dexel \
+        --capture-sim-after-op "$op_idx" \
+        --capture-sim-stock true \
+        --capture-sim-cutter true \
+        --capture-pane sim \
+        --capture-view iso \
+        --capture-focus "op:0:${op_idx}:passes"
+done
+fi
+
+if should_capture "reach-measure-bosses"; then
+echo "==> 33/34: reach-measure-bosses (5 operations, Makera Z1 Boss Clearing + Planar-Face Sketch + Imported Stop Block)"
+run_capture "reach-measure-bosses" "hero.png" \
+    --capture-thumb "$OUT_ROOT/reach-measure-bosses/thumb.png" \
+    --capture-generate \
+    --capture-setup 0 \
+    --capture-sim-progress 1.0 \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-fixtures true \
+    --capture-pane sim \
+    --capture-view iso \
+    --capture-focus "setup:0:fixtures"
+for op_pair in \
+    "0:op_01_boss_clear.png" \
+    "1:op_02_rough_reach.png" \
+    "2:op_03_rest_slot.png" \
+    "3:op_04_face_sketch_trace.png" \
+    "4:op_05_bores.png"; do
+    op_idx="${op_pair%%:*}"
+    op_file="${op_pair#*:}"
+    run_capture "reach-measure-bosses" "$op_file" \
+        --capture-generate \
+        --capture-setup 0 \
+        --capture-sim-after-op "$op_idx" \
+        --capture-sim-stock true \
+        --capture-sim-cutter true \
+        --capture-fixtures true \
+        --capture-pane sim \
+        --capture-view iso \
+        --capture-focus "op:0:${op_idx}:passes"
+done
+fi
+
+if should_capture "yup-stl-rescue"; then
+echo "==> 34/34: yup-stl-rescue (2 operations, Phase 34 Project-Level 1.5x Scale + Per-Setup Y-Up Rescue)"
+capture_hero_sim "yup-stl-rescue" "iso"
+capture_op_done "yup-stl-rescue" 0 0 "op_01_adaptive_3d.png"
+capture_op_done "yup-stl-rescue" 0 1 "op_02_parallel_3d.png"
 fi
 
 echo "==> Done! Captured $(find "$OUT_ROOT" -name '*.png' | wc -l) PNG images under $OUT_ROOT"

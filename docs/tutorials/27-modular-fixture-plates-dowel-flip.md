@@ -50,6 +50,8 @@ ChipCutter validates every pin and clamp coordinate against the active pattern a
 3. Click **`+ Add Dowel Pin`** (snaps to an open valid locating slot and marks **`Pin 1`** as the **Reference Datum Pin**) and **`+ Add Bolt-Down Clamp`** (snaps to an open threaded slot outside the part).
 4. In the 3D viewport, enable **Fixtures** to inspect the translucent plate slab, color-coded grid holes, steel dowel pins, low-profile clamps, and the gold **Probed Datum Pin** crosshair gizmo.
 
+![Setup 1 Fixtures Tab — SMW Metric 20mm Staggered Combined Plate & Opposing Clamps](../images/tutorials/27-modular-fixture-plates-dowel-flip/01-smw-staggered-plate-fixtures.png)
+
 ---
 
 ## Part 2 — Running the Vise-to-Fixture-Plate Dowel Flip Wizard
@@ -79,7 +81,7 @@ ChipCutter atomically creates all three setups (reversible with a single **`Ctrl
 - **`Setup 1 — Fixture Plate Op 1 (G54)`**: SMW `20 mm` plate, 2 dowel pins, 2 bolt-down clamps, shared fixture keep-out region, localized facing pass, and tabbed perimeter contour.
 - **`Setup 2 — 180° Flipped Plate Op 2 (G55)`**: `180°` flipped WCS anchored to `Pin 1 @ Plate Top`, `FromPrecedingSetup` Tri-Dexel stock carryover from Setup 1, and bottom hat-stock facing.
 
-![Setup 2 — 180° Flipped Plate Op 2 with Tri-Dexel Carryover & Probed Pin WCS](../images/samples/fixture-plate-dowel-flip/setup_02_flipped_plate.png)
+![Setup 2 — 180° Flipped Plate Op 2 with Tri-Dexel Carryover & Probed Pin WCS](../images/tutorials/27-modular-fixture-plates-dowel-flip/02-probed-pin-wcs-setup2-carryover.png)
 
 ---
 
@@ -110,6 +112,8 @@ Press **`Ctrl+G`** to generate all setups, run **3D Simulation** (`Tri-Dexel`, v
 ```
 
 Every GRBL header line stays strictly within the **`<= 80` character** controller line limit, and the opt-in probe macro block is emitted only when **`Emit Probe Datum Macro`** is enabled.
+
+![G-Code Preview — Datum Pin Setup Header & Opt-In GRBL Probe Macro](../images/tutorials/27-modular-fixture-plates-dowel-flip/03-fixture-plate-gcode-probe-header.png)
 
 ---
 

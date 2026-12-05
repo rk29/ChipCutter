@@ -129,8 +129,8 @@ To verify the **exact same `behavior/**/*.feature` scenarios** across every user
 - **Validation, Simulation, Posting, & Bundles (6):** `validate_project`, `simulate_setup`, `simulate_all_setups`, `post_project_setup`, `pack_and_unpack_bundle`, `attempt_unpack_bundle`.
 - **CLI-only Disk Build (1):** `run_cli_build_on_disk` (`InProcess` & `Cli`; `NotApplicableToDriver` on `Gui`).
 
-#### Multi-Driver Parity Scoreboard (Phase 34)
-Every applicable scenario across the full 176-scenario catalog runs and passes across all three drivers with **0 `Not Yet Supported`**:
+#### Multi-Driver Parity Scoreboard (Phases 34–35)
+Every applicable scenario across the full 176-scenario catalog runs and passes across all three drivers with **0 `Not Yet Supported`** (Phase 35 preserved zero modifications to existing `.feature` files under Rule 5, pairing the 3-driver BDD suite with expanded `docs_samples_parity` and `samples_coverage_e2e` gates covering all 34 samples and 34 tutorials):
 
 | Driver | Total | Applicable | Supported | Passed | Failed | Ignored | Disabled | Not Yet Supported | Not Applicable |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

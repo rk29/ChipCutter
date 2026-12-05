@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Repeatable headless tutorial screenshot capture pipeline for ChipCutter Phases 4 & 6.
+# Repeatable headless tutorial screenshot capture pipeline for ChipCutter Tutorials 00–33.
 #
 # Usage:
-#   ./scripts/capture_tutorial_screenshots.sh [--milestone 13|14|15|22|23|24|47|63|69|70|all] [--tutorial <slug>] [--theme dark|light] [--debug]
+#   ./scripts/capture_tutorial_screenshots.sh [--milestone 13|14|15|22|23|24|47|63|69|70|96|135|all] [--tutorial <slug>] [--theme dark|light] [--debug]
 #
 # Renders offscreen inside Xvfb using Vulkan Lavapipe (never opens windows on a host Wayland session).
 
@@ -81,9 +81,9 @@ capture_shot() {
   disp="$(pick_free_x_display)"
   echo "[capture] -> $out_rel (display :$disp)"
   WAYLAND_DISPLAY= WINIT_UNIX_BACKEND=x11 WGPU_BACKEND=vulkan \
-    timeout --foreground "$CAPTURE_TIMEOUT_SEC" \
+    timeout --foreground -k 5 "$CAPTURE_TIMEOUT_SEC" \
     xvfb-run -n "$disp" -s "-screen 0 1440x900x24" \
-    "$BIN" --theme "$THEME" --self-test-screenshot "$out_abs" "$@"
+    "$BIN" --theme "$THEME" --self-test-screenshot "$out_abs" "$@" </dev/null
 }
 
 capture_00_getting_started() {
@@ -2281,6 +2281,412 @@ EOF
     --capture-expand-machinability
 }
 
+capture_27_fixture_plate_flip() {
+  local dir="docs/images/tutorials/27-modular-fixture-plates-dowel-flip"
+
+  # 1. Setup 1 Fixtures tab showing SMW Metric 20mm Staggered Combined plate & opposing clamps
+  capture_shot "$dir/01-smw-staggered-plate-fixtures.png" \
+    --sample fixture-plate-dowel-flip \
+    --capture-generate \
+    --capture-setup 1 \
+    --capture-view iso \
+    --capture-focus setup:1:fixtures \
+    --capture-fixtures true \
+    --capture-sim-stock false \
+    --capture-sim-cutter false
+
+  # 2. Setup 2 180-deg Flipped Plate with Probed Pin WCS & Tri-Dexel carryover
+  capture_shot "$dir/02-probed-pin-wcs-setup2-carryover.png" \
+    --sample fixture-plate-dowel-flip \
+    --capture-generate \
+    --capture-setup 2 \
+    --capture-view iso \
+    --capture-focus setup:2:wcs \
+    --capture-fixtures true \
+    --capture-pane sim \
+    --capture-sim-engine tri-dexel \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-sim-progress 1.0
+
+  # 3. Posted GRBL G-Code Preview showing Datum Pin header & opt-in probe macro
+  capture_shot "$dir/03-fixture-plate-gcode-probe-header.png" \
+    --sample fixture-plate-dowel-flip \
+    --capture-generate \
+    --capture-setup 1 \
+    --capture-view iso \
+    --capture-focus setup:1:wcs \
+    --capture-fixtures true \
+    --capture-pane gcode \
+    --capture-post grbl \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-sim-progress 1.0
+}
+
+capture_28_per_setup_orientation() {
+  local dir="docs/images/tutorials/28-per-setup-orientation-oriented-stock"
+
+  # 1. Setup 1 WCS & Post tab showing Target Bodies (Body 0) & Model Orientation & Placement (This Setup)
+  capture_shot "$dir/01-setup-model-orientation.png" \
+    --sample multi-setup-oriented-stock \
+    --capture-setup 0 \
+    --capture-view iso \
+    --capture-focus setup:0:wcs \
+    --capture-sim-stock false \
+    --capture-sim-cutter false
+
+  # 2. Setup 1 Stock tab showing tilted 4-deg oriented stock, OBB 27-pt dots, & auto Tri-Dexel notice
+  capture_shot "$dir/02-tilted-stock-obb-tridexel.png" \
+    --sample multi-setup-oriented-stock \
+    --capture-setup 0 \
+    --capture-view iso \
+    --capture-focus setup:0:stock \
+    --capture-27pt-dots true \
+    --capture-sim-stock false \
+    --capture-sim-cutter false
+
+  # 3. Setup 1 Op 1+2 completed volumetric Tri-Dexel simulation on tilted blank
+  capture_shot "$dir/03-op1-tilted-facing-pocket.png" \
+    --sample multi-setup-oriented-stock \
+    --capture-generate \
+    --capture-setup 0 \
+    --capture-view iso \
+    --capture-focus op:0:1:passes \
+    --capture-pane sim \
+    --capture-sim-engine tri-dexel \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-sim-progress 1.0
+
+  # 4. Setup 2 180-deg flipped underside hat facing with volumetric Tri-Dexel carryover
+  capture_shot "$dir/04-op2-flipped-carryover.png" \
+    --sample multi-setup-oriented-stock \
+    --capture-generate \
+    --capture-setup 1 \
+    --capture-view iso \
+    --capture-focus setup:1:wcs \
+    --capture-pane sim \
+    --capture-sim-engine tri-dexel \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-sim-progress 1.0
+}
+
+capture_29_offaxis_rotary_fixtures() {
+  local dir="docs/images/tutorials/29-off-axis-rotary-and-rotary-fixtures"
+
+  # 1. Carvera Air 4-Jaw Rotary Module fixture setup & tailstock
+  capture_shot "$dir/01-rotary-fixture-setup.png" \
+    --sample rotary-crankshaft-fixture \
+    --capture-setup 0 \
+    --capture-view iso \
+    --capture-focus setup:0:fixtures \
+    --capture-fixtures true \
+    --capture-sim-stock false \
+    --capture-sim-cutter false
+
+  # 2. Setup 4th Axis tab showing Simultaneous 4-Axis (X/A) & Center WCS on Rotary Axis
+  capture_shot "$dir/02-rotary-axis-tab.png" \
+    --sample rotary-crankshaft-fixture \
+    --capture-setup 0 \
+    --capture-view iso \
+    --capture-focus setup:0:rotary \
+    --capture-fixtures true \
+    --capture-sim-stock false \
+    --capture-sim-cutter false
+
+  # 3. Op 1 Box-stock circumscribed StockTop multi-depth roughing (Tri-Dexel)
+  capture_shot "$dir/03-crankshaft-box-rough.png" \
+    --sample rotary-crankshaft-fixture \
+    --capture-generate \
+    --capture-setup 0 \
+    --capture-view iso \
+    --capture-focus op:0:0:passes \
+    --capture-fixtures true \
+    --capture-pane sim \
+    --capture-sim-engine tri-dexel \
+    --capture-sim-after-op 0 \
+    --capture-sim-stock true \
+    --capture-sim-cutter true
+
+  # 4. Op 2 Off-axis void-probing simultaneous 4-axis finishing (Tri-Dexel)
+  capture_shot "$dir/04-crankshaft-offaxis-finish.png" \
+    --sample rotary-crankshaft-fixture \
+    --capture-generate \
+    --capture-setup 0 \
+    --capture-view iso \
+    --capture-focus op:0:1:passes \
+    --capture-fixtures true \
+    --capture-pane sim \
+    --capture-sim-engine tri-dexel \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-sim-progress 1.0
+
+  # 5. Makera Z1 Y/B-Axis 4-Jaw Rotary Module fixture & Machinable Wax simulation
+  capture_shot "$dir/05-b-axis-makera-z1-fixture.png" \
+    --sample rotary-b-axis-fixture \
+    --capture-generate \
+    --capture-setup 0 \
+    --capture-view iso \
+    --capture-focus setup:0:rotary \
+    --capture-fixtures true \
+    --capture-pane sim \
+    --capture-sim-engine tri-dexel \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-sim-progress 1.0
+}
+
+capture_30_global_tools_auto_presets() {
+  local dir="docs/images/tutorials/30-global-tool-library-auto-presets"
+
+  # 1. Unified Global Tool Library modal (All Tools | Preferred for Makera Carvera Air | My Custom Tools)
+  capture_shot "$dir/01-global-tool-library.png" \
+    --sample aluminum-6063-deep-bore \
+    --capture-modal tools
+
+  # 2. Project Inspector showing Aluminum 6063-T5 Extrusion & honest Preset Match Summary
+  capture_shot "$dir/02-project-material-summary.png" \
+    --sample aluminum-6063-deep-bore \
+    --capture-view iso \
+    --capture-focus project \
+    --capture-sim-stock false \
+    --capture-sim-cutter false
+
+  # 3. Op 2 Tool tab showing Auto (Derived from Aluminum 6063-T5 Extrusion), + Save Preset, & Machinability OK
+  capture_shot "$dir/03-auto-derived-preset-op2.png" \
+    --sample aluminum-6063-deep-bore \
+    --capture-generate \
+    --capture-view iso \
+    --capture-focus op:0:1:tool \
+    --capture-expand-machinability \
+    --capture-sim-stock false \
+    --capture-sim-cutter false
+
+  # 4. Diagnostics & Log Setup-wide Machinability table + completed Tri-Dexel simulation
+  capture_shot "$dir/04-advisor-and-simulation.png" \
+    --sample aluminum-6063-deep-bore \
+    --capture-generate \
+    --capture-view iso \
+    --capture-focus op:0:1:tool \
+    --capture-pane diagnostics \
+    --capture-expand-machinability \
+    --capture-sim-engine tri-dexel \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-sim-progress 1.0
+}
+
+capture_31_overhang_advanced_cad() {
+  local dir="docs/images/tutorials/31-overhang-safe-milling-and-advanced-cad"
+
+  # 1. Triple-Helix Overhang Loft — Avoid Model Overhangs + Cross-Angle Indexed 3+1 Tri-Dexel simulation
+  capture_shot "$dir/01-triple-helix-overhang-sim.png" \
+    --sample triple-helix-overhang \
+    --capture-generate \
+    --capture-view iso \
+    --capture-focus op:0:0:passes \
+    --capture-pane sim \
+    --capture-sim-engine tri-dexel \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-sim-progress 1.0
+
+  # 2. Boss Clearing (Outside Selected Bosses to Stock) Geometry tab & 3D boundary preview
+  capture_shot "$dir/02-boss-clearing-geometry.png" \
+    --sample reach-measure-bosses \
+    --capture-generate \
+    --capture-view iso \
+    --capture-focus op:0:0:geometry \
+    --capture-isolate-op \
+    --capture-fixtures true \
+    --capture-sim-stock false \
+    --capture-sim-cutter false
+
+  # 3. Associative Planar-Face Sketch Inspector anchored to stepped STEP deck face
+  capture_shot "$dir/03-planar-face-sketch-inspector.png" \
+    --sample reach-measure-bosses \
+    --capture-view iso \
+    --capture-focus sketch:0 \
+    --capture-fixtures true \
+    --capture-sim-stock false \
+    --capture-sim-cutter false
+
+  # 4. Imported 3D STL Stop Block Fixture collision-clear verification
+  capture_shot "$dir/04-imported-fixture-collision-clear.png" \
+    --sample reach-measure-bosses \
+    --capture-generate \
+    --capture-view iso \
+    --capture-focus setup:0:fixtures \
+    --capture-fixtures true \
+    --capture-pane sim \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-sim-progress 1.0
+}
+
+capture_32_parametric_sketch_3mf_svg() {
+  local dir="docs/images/tutorials/32-parametric-sketching-3mf-svg"
+
+  # 1. Parametric 2D Sketch Inspector & orthographic sketch view on Engraved Nameplate
+  capture_shot "$dir/01-parametric-sketch-editor.png" \
+    --sample nameplate \
+    --capture-view sketch \
+    --capture-focus sketch:0 \
+    --capture-sim-stock false \
+    --capture-sim-cutter false
+
+  # 2. Dual-mode TrueType outline + Hershey single-line typography simulation
+  capture_shot "$dir/02-nameplate-typography-sim.png" \
+    --sample nameplate \
+    --capture-generate \
+    --capture-view iso \
+    --capture-focus op:0:2:passes \
+    --capture-pane sim \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-sim-progress 1.0
+
+  # 3. Unit-aware .3mf sculpted bracket with Model Silhouette boundary & Scallop3D simulation
+  capture_shot "$dir/03-3mf-bracket-silhouette-sim.png" \
+    --sample mesh-3mf-bracket \
+    --capture-generate \
+    --capture-view iso \
+    --capture-focus op:0:1:geometry \
+    --capture-pane sim \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-sim-progress 1.0
+
+  # 4. 96 DPI SVG Badge Sign with G2/G3 circular biarc G-Code Preview
+  capture_shot "$dir/04-svg-badge-biarcs.png" \
+    --sample svg-badge \
+    --capture-generate \
+    --capture-view iso \
+    --capture-focus op:0:2:passes \
+    --capture-pane gcode \
+    --capture-post grbl \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-sim-progress 1.0
+}
+
+capture_33_cli_authoring() {
+  local dir="docs/images/tutorials/33-scriptable-cli-project-authoring"
+  local t33_work="$TMP_PROJ_DIR/t33_work"
+  local t33_cfg="$t33_work/config"
+  local proj="$t33_work/job/bracket_2d.chip.toml"
+  rm -rf "$t33_work"
+  mkdir -p "$t33_cfg" "$t33_work/job"
+
+  # Run the exact Tutorial 33 CLI authoring workflow into $t33_work
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" posts clone grbl shop_grbl_t33 \
+    --name "Shop GRBL T33" --config-dir "$t33_cfg" --json > /dev/null
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" posts edit shop_grbl_t33 \
+    --max-line-length 72 --config-dir "$t33_cfg" --json > /dev/null
+
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" project new "$proj" \
+    --name "CLI Batch Bracket" \
+    --pure-2d --machine voron-cascade --material aluminum-6061-t6 \
+    --stock-x 130 --stock-y 80 --stock-z 8 --json > /dev/null
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" project set-properties "$proj" \
+    --name "CLI Batch Bracket Rev A" --material aluminum-6061-t6 --apply-presets --json > /dev/null
+
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" tools add --project "$proj" \
+    --id t_flat_3mm --number 10 --name "3mm 3FL AlTiN Flat" \
+    --type flat --diameter 3.0 --flutes 3 --flute-length 12 --stickout 16 --json > /dev/null
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" tools preset add --project "$proj" \
+    --tool t_flat_3mm --material-id aluminum-6061-t6 --derive --machine voron-cascade --json > /dev/null
+
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" tools add --project "$proj" \
+    --id t_engrave_60 --number 11 --name "6mm 60deg V-Engraver" \
+    --type chamfer --diameter 6.0 --flutes 2 --included-angle 60 --tip-diameter 0.2 \
+    --flute-length 8 --stickout 14 --json > /dev/null
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" tools preset add --project "$proj" \
+    --tool t_engrave_60 --material-id aluminum-6061-t6 --derive --machine voron-cascade --json > /dev/null
+
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" setup set-wcs "$proj" \
+    --setup 0 --origin stock-box-point --anchor top-center --slot g54 --json > /dev/null
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" setup set-post "$proj" \
+    --setup 0 --post shop_grbl_t33 --json > /dev/null
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" workholding add-spoilboard "$proj" \
+    --setup 0 --name "MDF Spoilboard" --json > /dev/null
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" workholding add-clamp "$proj" \
+    --setup 0 --name "Left Clamp" --x -65 --y 0 --yaw 180 --nose-overhang 5 --json > /dev/null
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" workholding add-clamp "$proj" \
+    --setup 0 --name "Right Clamp" --x 65 --y 0 --yaw 0 --nose-overhang 5 --json > /dev/null
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" keepout add "$proj" \
+    --id ko_clamps --name "Outer Clamp Zones" \
+    --box "-62,0,4,10,20,14" --setup 0 --radial-clearance 2.0 --json > /dev/null
+
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" sketch create "$proj" \
+    --setup 0 --id sk_main --name "Main Layout" --plane-ref stock-top --cut-depth 8.0 --json > /dev/null
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" sketch add-rect "$proj" \
+    --sketch sk_main --id e_outer --sub-layer OUTER --width 90 --height 54 --corner-radius 6 --json > /dev/null
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" sketch add-circle "$proj" \
+    --sketch sk_main --id e_pocket --sub-layer POCKET --x -18 --y 0 --diameter 18 --json > /dev/null
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" sketch add-slot "$proj" \
+    --sketch sk_main --id e_slot --sub-layer SLOT --x 20 --y 6 --length 16 --width 6 --json > /dev/null
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" sketch add-bolt-circle "$proj" \
+    --sketch sk_main --id e_bolts --sub-layer BOLTS --x -18 --y 0 --bcd 28 --hole-diameter 4.5 --count 4 --start-angle 45 --json > /dev/null
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" sketch add-text "$proj" \
+    --sketch sk_main --id e_label --sub-layer ENGRAVE --text "REV-A" --font hershey --height 5.5 --x 20 --y -12 --json > /dev/null
+
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" op add "$proj" --setup 0 --id op_pocket --name "Central Bore Pocket" \
+    --strategy pocket-2d --tool t_flat_3mm --preset auto \
+    --top stock_top --bottom stock_top-4 --stepdown 1.5 --multiple-depths true --json > /dev/null
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" op select "$proj" --op op_pocket --sketches "sk_main:POCKET" --json > /dev/null
+
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" op add "$proj" --setup 0 --id op_slot --name "Adjustment Slot" \
+    --strategy pocket-2d --tool t_flat_3mm --preset auto \
+    --top stock_top --bottom stock_top-4 --stepdown 1.5 --multiple-depths true --json > /dev/null
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" op select "$proj" --op op_slot --sketches "sk_main:SLOT" --json > /dev/null
+
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" op add "$proj" --setup 0 --id op_engrave --name "Engrave REV-A" \
+    --strategy chamfer-trace --tool t_engrave_60 --preset auto \
+    --params-json '{"mode": "curve_trace"}' \
+    --top stock_top --bottom stock_top-0.3 --json > /dev/null
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" op select "$proj" --op op_engrave --sketches "sk_main:ENGRAVE" --json > /dev/null
+
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" op add "$proj" --setup 0 --id op_profile --name "Outer Profile + Tabs" \
+    --strategy contour-2d --tool t_flat_3mm --preset auto \
+    --top stock_top --bottom stock_bottom --stepdown 2.0 --multiple-depths true \
+    --tabs-count 4 --tabs-width 8.0 --tabs-height 2.5 --tabs-shape rectangular --json > /dev/null
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" op select "$proj" --op op_profile --sketches "sk_main:OUTER" --json > /dev/null
+
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" op reorder "$proj" --op op_engrave --to 0 --json > /dev/null
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" "$CLI_BIN" keepout apply-to-setup "$proj" \
+    --setup 0 --id ko_clamps --avoid-all-fixtures true --json > /dev/null
+
+  # 1. CLI-authored bracket_2d.chip.toml opened & simulated in ChipCutter GUI (Tri-Dexel + fixtures)
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" capture_shot "$dir/01-cli-generated-project-in-gui.png" \
+    "$proj" \
+    --capture-generate \
+    --capture-fixtures true \
+    --capture-view iso \
+    --capture-focus setup:0:fixtures \
+    --capture-pane sim \
+    --capture-sim-engine tri-dexel \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-sim-progress 1.0
+
+  # 2. CLI-authored project G-Code Preview showing custom shop_grbl_t33 post output
+  CHIPCUTTER_CONFIG_DIR="$t33_cfg" capture_shot "$dir/02-cli-generated-gcode-preview.png" \
+    "$proj" \
+    --capture-generate \
+    --capture-fixtures true \
+    --capture-view iso \
+    --capture-focus op:0:3:passes \
+    --capture-pane gcode \
+    --capture-sim-engine tri-dexel \
+    --capture-sim-stock true \
+    --capture-sim-cutter true \
+    --capture-sim-progress 1.0
+}
+
 if [[ -n "$TUTORIAL" ]]; then
   case "$TUTORIAL" in
     00-getting-started)
@@ -2364,6 +2770,27 @@ if [[ -n "$TUTORIAL" ]]; then
     26-aluminum-6063-helical-bore-safety)
       capture_26_al6063_helical_bore
       ;;
+    27-modular-fixture-plates-dowel-flip)
+      capture_27_fixture_plate_flip
+      ;;
+    28-per-setup-orientation-oriented-stock)
+      capture_28_per_setup_orientation
+      ;;
+    29-off-axis-rotary-and-rotary-fixtures)
+      capture_29_offaxis_rotary_fixtures
+      ;;
+    30-global-tool-library-auto-presets)
+      capture_30_global_tools_auto_presets
+      ;;
+    31-overhang-safe-milling-and-advanced-cad)
+      capture_31_overhang_advanced_cad
+      ;;
+    32-parametric-sketching-3mf-svg)
+      capture_32_parametric_sketch_3mf_svg
+      ;;
+    33-scriptable-cli-project-authoring)
+      capture_33_cli_authoring
+      ;;
     *)
       echo "Unknown tutorial slug: $TUTORIAL" >&2
       exit 2
@@ -2417,6 +2844,21 @@ else
       capture_25_measure_reach
       capture_26_al6063_helical_bore
       ;;
+    135)
+      capture_00_getting_started
+      capture_15_machine_definitions
+      capture_16_model_orientation
+      capture_23_physics_machinability
+      capture_25_measure_reach
+      capture_26_al6063_helical_bore
+      capture_27_fixture_plate_flip
+      capture_28_per_setup_orientation
+      capture_29_offaxis_rotary_fixtures
+      capture_30_global_tools_auto_presets
+      capture_31_overhang_advanced_cad
+      capture_32_parametric_sketch_3mf_svg
+      capture_33_cli_authoring
+      ;;
     all)
       capture_00_getting_started
       capture_01_facing
@@ -2445,9 +2887,16 @@ else
       capture_24_keepout_boundaries
       capture_25_measure_reach
       capture_26_al6063_helical_bore
+      capture_27_fixture_plate_flip
+      capture_28_per_setup_orientation
+      capture_29_offaxis_rotary_fixtures
+      capture_30_global_tools_auto_presets
+      capture_31_overhang_advanced_cad
+      capture_32_parametric_sketch_3mf_svg
+      capture_33_cli_authoring
       ;;
     *)
-      echo "Unsupported milestone: $MILESTONE (available: 13, 14, 15, 22, 23, 24, 47, 63, 69, 70, 96, all)" >&2
+      echo "Unsupported milestone: $MILESTONE (available: 13, 14, 15, 22, 23, 24, 47, 63, 69, 70, 96, 135, all)" >&2
       exit 2
       ;;
   esac

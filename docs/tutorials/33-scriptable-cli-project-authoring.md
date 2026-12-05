@@ -14,7 +14,7 @@ In this tutorial you will build an end-to-end headless CAM pipeline exercising e
 4. **Headless Metrology, Reach, & Physics Gating (`inspect`, `measure`, `reach`, `advisor`, `validate --strict-physics --json`):** Enforce automated safety gates with structured `--json` outputs and deterministic exit codes.
 5. **CL-Data Export, Volumetric Tri-Dexel Simulation, `.chipz` Bundling, & G-Code `build` (`generate --emit-cl`, `simulate --engine tri-dexel`, `bundle pack`, `build`):** Verify `0 Crashes` / `0 Gouges` / `0 Fixture Collisions` and emit shop-ready `.nc`/`.ngc` files + `build_summary.json`.
 
-![Clamp & Boss Keep-Out Plate — Example Schema v3 Project Opened & Simulated in ChipCutter GUI](../images/samples/keepout-clamps/hero.png)
+![CLI-Authored Pure-2D Bracket Project Opened & Verified in ChipCutter GUI](../images/tutorials/33-scriptable-cli-project-authoring/01-cli-generated-project-in-gui.png)
 
 ---
 
@@ -207,6 +207,8 @@ chip-gui "$WORK/job/bracket_2d.chipz"
 ```
 
 Inspect the **CAM Browser**, **3D Viewport**, **Simulation Timeline**, and **Diagnostics & Log**: every fixture, keep-out box, parametric sketch sub-layer, custom tool, derived preset, and generated toolpath loads identically with zero manual fixups.
+
+![CLI-Authored Project G-Code Preview — Custom shop_grbl_t33 Post Output](../images/tutorials/33-scriptable-cli-project-authoring/02-cli-generated-gcode-preview.png)
 
 ---
 

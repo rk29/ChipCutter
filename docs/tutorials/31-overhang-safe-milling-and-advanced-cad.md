@@ -12,7 +12,7 @@ Once you move beyond simple single-body prismatic blocks, real shop assemblies q
 4. **Multi-Body STEP Target Filtering (`Setup.target_bodies`):** Isolating one or more `CLOSED_SHELL` solid bodies inside a multi-body STEP assembly without splitting CAD files (`--sample multi-setup-oriented-stock`).
 5. **Imported 3D Fixture Collision Bodies (`ModelRole::Fixture` + `FixtureKind::ImportedModel`):** Attaching an external `.stl` or `.step` stop block, soft jaw, or custom jig so it is excluded from raw stock bounds and part gouge checks while strictly enforced by Rule 6 `FixtureCollision` and `Auto-Avoid Fixtures on Rapids`.
 
-![Triple-Helix Overhang Loft — Indexed 3+1 Volumetric Tri-Dexel Carryover](../images/samples/triple-helix-overhang/hero.png)
+![Triple-Helix Overhang Loft — Indexed 3+1 Volumetric Tri-Dexel Carryover](../images/tutorials/31-overhang-safe-milling-and-advanced-cad/01-triple-helix-overhang-sim.png)
 
 ---
 
@@ -69,7 +69,7 @@ chip-gui --sample multi-setup-oriented-stock
 
 ![Reach / Measure Block, Boss Clearing & Imported Stop Fixture — Makera Z1](../images/samples/reach-measure-bosses/hero.png)
 
-![Op 1 — Clear Outside Top Boss to Stock](../images/samples/reach-measure-bosses/op_01_boss_clear.png)
+![Op 1 — Clear Outside Top Boss to Stock (Geometry Tab & 3D Boundary Preview)](../images/tutorials/31-overhang-safe-milling-and-advanced-cad/02-boss-clearing-geometry.png)
 
 ---
 
@@ -80,6 +80,8 @@ chip-gui --sample multi-setup-oriented-stock
    - Confirm **`Anchor Mode`** is **`Planar 3D Face`** (`SketchAnchor::PlanarFace`), bound directly to the stepped `Z = 16 mm` STEP deck face (`Origin Mode = Face Centroid` or `Setup WCS Projected`, optional in-plane **`Clocking (°)`**).
    - To create a new face-anchored sketch yourself: select any planar 3D face on a STEP model, click **`+ Sketch`** in the top toolbar, and choose **`Anchor to Selected Planar Face`**.
    - Because the sketch stores the face's `GeometricSignature`, reloading a revised STEP file (`Ctrl+R`) where the stepped deck moves from `Z = 16 mm` to `Z = 14 mm` automatically re-anchors the sketch plane and updates downstream toolpaths without manual Z edits!
+
+![Sketch Inspector — Associative Planar-Face Sketch Anchored to Stepped STEP Deck](../images/tutorials/31-overhang-safe-milling-and-advanced-cad/03-planar-face-sketch-inspector.png)
 
 ![Op 4 — Trace Associative Planar-Face Sketch on Stepped Deck](../images/samples/reach-measure-bosses/op_04_face_sketch_trace.png)
 
@@ -100,6 +102,8 @@ chip-gui --sample multi-setup-oriented-stock
    - Under **`Models`** in the **CAM Browser**, click **`31-step-stop-fixture.stl`**: its **`Model Role`** is set to **`Fixture`** (`ModelRole::Fixture`), so it is automatically **excluded** from target part stock bounds and target part gouge checking.
    - Under **`Setup 1 -> Setup Inspector -> [Fixtures]`**, inspect **`L-Corner Machined Stop Block (STL)`** (`FixtureKind::ImportedModel`): positioned cleanly outside the `-X / -Y` stock corner with a `1.0 mm` safety clearance halo.
 2. Confirm **`Auto-Avoid Fixtures on Rapids`** is enabled on `[Fixtures]` (and optionally **`Avoid All Setup Fixtures`** on individual operations). Any rapid or cutting move entering the imported stop block's 3D triangle mesh + clearance halo triggers **Rule 6 `FixtureCollision`** immediately!
+
+![Setup Fixtures Tab — Imported L-Corner STL Stop Block Verified Collision-Free](../images/tutorials/31-overhang-safe-milling-and-advanced-cad/04-imported-fixture-collision-clear.png)
 
 ---
 

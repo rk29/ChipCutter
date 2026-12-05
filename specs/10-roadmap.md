@@ -799,7 +799,7 @@ Moves rigid 3D model orientation/placement to **per-setup** (`Setup.model_transf
 
 ---
 
-## Phase 35 — Sample Gallery Expansion, Missing Feature Tutorials, & Docs/Screenshot Catch-Up (Planned — M132–M135)
+## Phase 35 — Sample Gallery Expansion, Missing Feature Tutorials, & Docs/Screenshot Catch-Up (Completed — M132–M135)
 
 Closes every Sample Gallery, tutorial, screenshot, and documentation gap accumulated across Phases 20–34, delivers **Sample Projects Gallery Modal Sizing Stability**, expands `SAMPLE_CATALOG` from `26` → **`33` cards** (**`34` documented built-in sample projects** including `revision-v2`) and the illustrated curriculum from `00`–`27` to **`00`–`33` (`34` tutorials)**, refreshes outdated tutorials/indexes/screenshots, and keeps the progression dashboard repeatable for post-release updates (`AGENTS.md` §1) while preserving 100% golden G-code parity and zero edits to existing `.feature` files:
 

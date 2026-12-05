@@ -57,6 +57,10 @@ chip-gui --sample rotary-b-axis-fixture
    - **Optional Hardware:** Toggle **`Include Tailstock`** (live center at `+X`) and **`Include Base Plate`**, and confirm **`Auto-Avoid Fixtures on Rapids`** is checked.
    - **Bidirectional Sync:** Changing **`Rotary Axis`** (`X`/`Y`/`Z`), **`Chuck Side`** (`-`/`+`), or chuck dimensions in **`[4th Axis]`** automatically updates the `RotaryModule` in **`[Fixtures]`** — and vice versa!
 
+![Setup 1 Fixtures Tab — Carvera Air 4-Jaw Rotary Module & Tailstock](../images/tutorials/29-off-axis-rotary-and-rotary-fixtures/01-rotary-fixture-setup.png)
+
+![Setup 1 4th Axis Tab — Simultaneous 4-Axis (X/A) & Center WCS on Rotary Axis](../images/tutorials/29-off-axis-rotary-and-rotary-fixtures/02-rotary-axis-tab.png)
+
 #### Step 2 — Box-Stock Holding Stub & Per-Axis `FixedBox` Alignment
 
 1. Open **`Setup Inspector -> [Stock]`**:
@@ -73,13 +77,13 @@ chip-gui --sample rotary-b-axis-fixture
    - Because the stock is a `40 × 40 mm` square blank, ChipCutter resolves rotary **`StockTop`** automatically from the **circumscribed corner radius** (`R = sqrt(20² + 20²) = 28.28 mm`), stepping down in controlled `2.0 mm` radial passes so the cutter never slams full-depth into square corners.
    - In **`[Geometry]` -> `4th-Axis Rotary Cutting Area (-U / +U)`**, notice the axial window stays strictly inside `[-26, +26]` so the `-X` chuck stub and `+X` tailstock end remain untouched.
 
-![Op 1 — Box-Stock Circumscribed StockTop Multi-Depth Roughing](../images/samples/rotary-crankshaft-fixture/op_01_box_rough.png)
+![Op 1 — Box-Stock Circumscribed StockTop Multi-Depth Roughing](../images/tutorials/29-off-axis-rotary-and-rotary-fixtures/03-crankshaft-box-rough.png)
 
 2. Select **Op 2 — Off-Axis Crankshaft Finishing (`Rotary4AxisSim`, `SimultaneousSpiral`, `SurfaceNormalAutoTilt`)**:
    - Cutter: `Ø3.175 × 24 mm` 2FL Ball using **`Auto (Derived)`**.
    - As the `A`-axis rotates across the open gaps between eccentric crank webs, ChipCutter's off-axis kernel performs **centerline-void lateral probing** and negative-Z equator clearance (`r_min = 0 mm`), cleanly finishing both `180°`-opposed `R = 5 mm` crankpins at `Z = ±9 mm` with `0` gouges.
 
-![Op 2 — Off-Axis Void-Probing 4-Axis Ball-Nose Finishing](../images/samples/rotary-crankshaft-fixture/op_02_offaxis_finish.png)
+![Op 2 — Off-Axis Void-Probing 4-Axis Ball-Nose Finishing](../images/tutorials/29-off-axis-rotary-and-rotary-fixtures/04-crankshaft-offaxis-finish.png)
 
 ---
 
@@ -97,7 +101,7 @@ chip-gui --sample rotary-b-axis-fixture
      2. **Op 2 & Op 3 (`Pocket2D`, `Indexed 3+1` at `B = 0°` and `B = 180°`):** Opposing wrench flats along `Y ∈ [-24.5, -6.5]` safely clear of the `-Y` chuck jaws.
    - **Vertical Rotary Tables (`Z/C`-Axis):** For tombstone or horizontal rotary table jobs where the platter spins around machine `Z`, select **`Rotary Axis = Z Axis (C-Axis)`** on `[4th Axis]`; ChipCutter automatically emits **`C`** rotary words and resolves radial clearance in the XY plane.
 
-![4th-Axis B-Axis Rotary Fixture — Makera Z1 4-Jaw Chuck along Y-Axis](../images/samples/rotary-b-axis-fixture/hero.png)
+![4th-Axis B-Axis Rotary Fixture — Makera Z1 4-Jaw Chuck along Y-Axis](../images/tutorials/29-off-axis-rotary-and-rotary-fixtures/05-b-axis-makera-z1-fixture.png)
 
 ![Op 1 — B-Axis Continuous Spiral Surfacing over Collar & Cam](../images/samples/rotary-b-axis-fixture/op_01_b_axis_rough.png)
 

@@ -61,6 +61,8 @@ chip-gui /tmp/oriented_starter.chip.toml
    - Inspect the direct numeric controls: quick **`±90°`** buttons, Euler **`Rx / Ry / Rz`** (`0°, 0°, 15°` in Setup 1), arbitrary **Axis + Angle** rotation, **`Move X / Y / Z`**, and 1-click placement (**`Center XY`**, **`Drop Bottom to Z=0`**, **`Align Top to Z=0`**).
    - Notice the muted hint reminding you that WCS origin anchoring and stock framing automatically track the posed solid — you only need `Move X / Y / Z` when you want an explicit datum offset relative to WCS.
 
+![Setup 1 — Target Bodies (Body 0) & Per-Setup Model Orientation Panel](../images/tutorials/28-per-setup-orientation-oriented-stock/01-setup-model-orientation.png)
+
 ### Step 3 — Tilt & Rotate Raw Stock (`Setup.stock_transform`) & Observe OBB WCS
 
 1. Switch to **`Setup Inspector -> [Stock]`** on **Setup 1**.
@@ -73,7 +75,7 @@ chip-gui /tmp/oriented_starter.chip.toml
      - **Automatic Tri-Dexel Promotion Banner:** Because `stock_transform` has non-zero X/Y tilt (`|Ry| = 4° > 0`), a 2.5D Z-heightmap cannot represent tilted top/bottom faces accurately. ChipCutter displays an inline notice and automatically promotes simulation to volumetric **Tri-Dexel**!
    - *(Tip: Click **`Reset Stock Orientation & Placement`** anytime to return `Setup.stock_transform` to identity.)*
 
-![Setup 1 — Tilted Oriented Stock & Body 0 Isolation](../images/samples/multi-setup-oriented-stock/setup_01_oriented_stock.png)
+![Setup 1 — Tilted Oriented Stock, OBB 27-Point WCS, & Body 0 Isolation](../images/tutorials/28-per-setup-orientation-oriented-stock/02-tilted-stock-obb-tridexel.png)
 
 ### Step 4 — Review Op 1 Operations on the Tilted Blank
 
@@ -83,7 +85,7 @@ chip-gui /tmp/oriented_starter.chip.toml
 
 ![Setup 1, Op 1 — Face Tilted Blank Top](../images/samples/multi-setup-oriented-stock/setup_01_op_01_face.png)
 
-![Setup 1, Op 2 — Clear Body 0 Housing Pocket](../images/samples/multi-setup-oriented-stock/setup_01_op_02_pocket.png)
+![Setup 1, Op 1 & Op 2 — Tilted Blank Facing & Housing Pocket Tri-Dexel Simulation](../images/tutorials/28-per-setup-orientation-oriented-stock/03-op1-tilted-facing-pocket.png)
 
 ### Step 5 — Independent Op 2 (`G55`) `180°` Flip & Tri-Dexel Carryover
 
@@ -96,7 +98,7 @@ chip-gui /tmp/oriented_starter.chip.toml
    - Confirm **`Stock Source`** / **`Carryover From Setup`** is linked to **`Setup 1 — Op 1 Tilted Blank & Body 0`**.
    - When Setup 2 simulates, ChipCutter transforms Setup 1's exact final Tri-Dexel solid into Setup 2's flipped frame (`T_setup2 * T_setup1^-1`) so **Op 3 — Face Underside Hat Stock** cuts only the actual remaining bottom material (with Setup 1's machined pocket preserved on the underside).
 
-![Setup 2, Op 1 — 180° Flipped Underside Hat Facing with Tri-Dexel Carryover](../images/samples/multi-setup-oriented-stock/setup_02_op_01_flipped_carryover.png)
+![Setup 2, Op 1 — 180° Flipped Underside Hat Facing with Tri-Dexel Carryover](../images/tutorials/28-per-setup-orientation-oriented-stock/04-op2-flipped-carryover.png)
 
 ---
 

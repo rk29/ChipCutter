@@ -56,6 +56,10 @@ Starter assets on disk:
    - **Hershey Single-Line Engraving (`SERIAL`):** Text `"S/N 2026-08"` rendered with a Hershey vector stroke font (`Simplex`, `Duplex`, `Mono`, or `Script`) emits open centerline strokes machined in one crisp pass by **Op 4 (`Chamfer / Curve Trace` in `Curve Trace` mode)**.
 4. Edit any entity value live (for example change `"S/N 2026-08"` or adjust the bolt-circle hole count) and watch the planar regions rebuild immediately and mark only dependent operations `Dirty`.
 
+![Parametric 2D Sketch Inspector & Orthographic Sketch View — Nameplate Layout](../images/tutorials/32-parametric-sketching-3mf-svg/01-parametric-sketch-editor.png)
+
+![Dual-Mode TrueType Outline & Hershey Single-Line Typography Simulation](../images/tutorials/32-parametric-sketching-3mf-svg/02-nameplate-typography-sim.png)
+
 ![Operation 3 — Outline Text 'CHIP' Pocket](../images/samples/nameplate/op_03_logo_text.png)
 
 ![Operation 4 — 1-Pass Serial 'S/N 2026-08' Trace](../images/samples/nameplate/op_04_serial_trace.png)
@@ -73,7 +77,7 @@ Starter assets on disk:
 
 ![Sculpted Mount Bracket (3MF Mesh) — Finished Simulation](../images/samples/mesh-3mf-bracket/hero.png)
 
-![Operation 2 — 3D Constant-Scallop Finish](../images/samples/mesh-3mf-bracket/op_02_scallop_3d.png)
+![Operation 2 — 3D Constant-Scallop Finish & Model Silhouette Boundary](../images/tutorials/32-parametric-sketching-3mf-svg/03-3mf-bracket-silhouette-sim.png)
 
 ---
 
@@ -91,7 +95,7 @@ Starter assets on disk:
 
 ![Pure-2D SVG Badge Sign — Finished Simulation](../images/samples/svg-badge/hero.png)
 
-![Operation 3 — Outer Badge Contour + Tabs](../images/samples/svg-badge/op_03_outer_contour.png)
+![Operation 3 — Outer Badge Contour + Tabs & G2/G3 Biarc G-Code Preview](../images/tutorials/32-parametric-sketching-3mf-svg/04-svg-badge-biarcs.png)
 
 ---
 
