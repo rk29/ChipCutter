@@ -5,15 +5,20 @@
 
 use std::path::{Path, PathBuf};
 
-use chip_machines::resolve_machine_definition_cli_override_in;
+use chip_machines::{
+    GlobalToolCatalog, build_global_tool_catalog, load_available_machines,
+    load_available_machines_in, resolve_machine_definition_cli_override_in,
+    resolve_machine_definition_in,
+};
 use chip_project::ProjectDocument;
 use chip_tools::{
-    CoolantMode, CutterGeometry, CuttingPreset, ProjectMaterialSelection, SpindleDirection,
-    SurfaceSpeedPresetSpec, Tool, ToolId, ToolLibrary, WorkpieceMaterialProfile,
-    builtin_workpiece_materials, chipload_from_feed, compute_adaptive_thinning_feed,
-    compute_radial_chip_thinning, default_global_tool_library_path, default_starter_tool_library,
-    feed_from_chipload, match_best_preset_for_material, resolve_workpiece_material,
-    rpm_from_surface_speed, surface_speed_from_rpm,
+    CoolantMode, CutterGeometry, CuttingPreset, PresetMatchQuality, ProjectMaterialSelection,
+    SpindleDirection, SurfaceSpeedPresetSpec, Tool, ToolId, ToolLibrary, WorkpieceMaterialProfile,
+    builtin_workpiece_material_by_id, builtin_workpiece_materials, chipload_from_feed,
+    compute_adaptive_thinning_feed, compute_radial_chip_thinning, default_global_tool_library_path,
+    default_starter_tool_library, derive_preset_for_material, feed_from_chipload,
+    match_best_preset_with_quality, resolve_workpiece_material, rpm_from_surface_speed,
+    surface_speed_from_rpm,
 };
 use clap::{Args, Subcommand};
 use serde::Serialize;
@@ -57,6 +62,9 @@ pub enum ToolCommands {
         #[command(subcommand)]
         action: Box<ToolPresetCommands>,
     },
+    /// Add (or replace) a per-material cutting preset on a tool (shorthand for `tools preset add`).
+    #[command(name = "add-preset")]
+    AddPreset(Box<ToolsPresetAddArgs>),
     /// Convert a Fusion 360 `.json` or `.tools` (ZIP) library into a native `.tools.toml` file.
     ImportFusion(Box<ToolsImportFusionArgs>),
     /// Coupled SFM/RPM/chipload/feed and radial chip-thinning calculator.
@@ -65,6 +73,7 @@ pub enum ToolCommands {
     #[command(name = "match-preset")]
     MatchPreset(Box<ToolsMatchPresetArgs>),
     /// List the curated built-in workpiece material physics catalog.
+    #[command(alias = "list-materials")]
     Materials(Box<ToolsMaterialsArgs>),
 }
 
@@ -81,9 +90,12 @@ pub struct ToolsListArgs {
     /// Optional `.chip.toml` or `.chipz` project providing the tool library.
     #[arg(long, conflicts_with = "machine")]
     pub project: Option<PathBuf>,
-    /// Optional machine ID or `.machine.toml` path providing the tool library.
+    /// Optional active machine ID or `.machine.toml` path (tags preferred tools in the unified global catalog).
     #[arg(long, conflicts_with = "project")]
     pub machine: Option<String>,
+    /// Show only tools preferred for the active machine.
+    #[arg(long)]
+    pub preferred_only: bool,
     /// Override user configuration root directory (`<dir>/default.tools.toml`).
     #[arg(long)]
     pub config_dir: Option<PathBuf>,
@@ -370,12 +382,21 @@ pub struct ToolsPresetAddArgs {
     /// Optional explicit preset ID (auto-derived from name/material if omitted).
     #[arg(long)]
     pub id: Option<String>,
-    /// Preset display name (e.g. `Alu 6061 Roughing`).
+    /// Preset display name (e.g. `Alu 6061 Roughing`; optional when `--material-id` or `--derive` is set).
     #[arg(long)]
-    pub name: String,
-    /// Target material label/ID (e.g. `aluminum-6061-t6` or `Aluminum 6061-T6`).
+    pub name: Option<String>,
+    /// Target material label (optional when `--material-id` is set, which populates the canonical material name).
     #[arg(long)]
-    pub material: String,
+    pub material: Option<String>,
+    /// Canonical built-in workpiece material ID (validated against built-in catalog; populates both `material_id` and `material`).
+    #[arg(long)]
+    pub material_id: Option<String>,
+    /// Auto-populate physics-derived defaults (RPM/SFM/chipload/feed/ap/ae/coolant) from `--material-id`; explicit flags override.
+    #[arg(long)]
+    pub derive: bool,
+    /// Optional machine ID or `.machine.toml` path providing the spindle RPM ceiling when `--derive` is set.
+    #[arg(long)]
+    pub machine: Option<String>,
     /// Surface cutting speed `Vc` in `m/min` (mutually exclusive with `--rpm`).
     #[arg(long, alias = "vc", conflicts_with = "rpm")]
     pub sfm: Option<f64>,
@@ -388,12 +409,12 @@ pub struct ToolsPresetAddArgs {
     /// Linear cutting feedrate `Vf` in `mm/min` (mutually exclusive with `--chipload`).
     #[arg(long, conflicts_with = "chipload")]
     pub feed: Option<f64>,
-    /// Default axial stepdown (`mm`).
-    #[arg(long, default_value_t = 2.0)]
-    pub stepdown: f64,
-    /// Default radial stepover (`mm`).
-    #[arg(long, default_value_t = 2.4)]
-    pub stepover: f64,
+    /// Default axial stepdown (`mm`; defaults to derived value with `--derive`, otherwise `2.0`).
+    #[arg(long)]
+    pub stepdown: Option<f64>,
+    /// Default radial stepover (`mm`; defaults to derived value with `--derive`, otherwise `2.4`).
+    #[arg(long)]
+    pub stepover: Option<f64>,
     /// Optional Adaptive Clearing optimal radial load (`mm`).
     #[arg(long)]
     pub optimal_load: Option<f64>,
@@ -478,15 +499,21 @@ pub struct ToolsMatchPresetArgs {
     /// Optional `.chip.toml` or `.chipz` project providing the tool library.
     #[arg(long, conflicts_with = "machine")]
     pub project: Option<PathBuf>,
-    /// Optional machine ID or `.machine.toml` path providing the tool library.
+    /// Optional machine ID or `.machine.toml` path providing the active machine context.
     #[arg(long, conflicts_with = "project")]
     pub machine: Option<String>,
+    /// Override user configuration root directory for global tool/machine lookup.
+    #[arg(long)]
+    pub config_dir: Option<PathBuf>,
     /// Tool ID, tool number (`1` or `T1`), or tool name to inspect.
     #[arg(long)]
     pub tool: String,
     /// Target workpiece material ID (e.g. `aluminum-6063-t5`, `brass-c360`, `mild-steel-1018`).
     #[arg(long)]
     pub material: String,
+    /// Synthesize a physics-derived preset when no authored preset matches (`quality == mismatch`).
+    #[arg(long)]
+    pub derive_if_mismatch: bool,
     /// Emit structured JSON output to stdout.
     #[arg(long)]
     pub json: bool,
@@ -534,13 +561,18 @@ struct MatchPresetJson {
     tool_number: u32,
     tool_name: String,
     requested_material: String,
+    material_id: String,
     resolved_material_id: String,
     resolved_material_name: String,
     material_category: String,
     exact_builtin_material: bool,
+    quality: PresetMatchQuality,
+    score: u32,
     preset_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     matched_preset: Option<CuttingPreset>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    derived_preset: Option<CuttingPreset>,
 }
 
 enum ToolStore {
@@ -639,28 +671,131 @@ fn resolve_global_library_path(config_dir: Option<&Path>) -> Result<PathBuf, Str
     }
 }
 
-fn load_tools_readonly(
-    project: Option<&Path>,
-    machine: Option<&str>,
-    config_dir: Option<&Path>,
-) -> Result<(String, Vec<Tool>), Box<dyn std::error::Error>> {
-    if let Some(proj_path) = project {
-        let loaded = load_project_or_chipz(proj_path)?;
-        Ok((
-            format!("project:{}", loaded.proj.project_name),
-            loaded.proj.tools,
-        ))
-    } else if let Some(machine_id) = machine {
-        let m = resolve_machine_definition_cli_override_in(machine_id, None, config_dir)?;
-        Ok((format!("machine:{}", m.id), m.tools))
+fn load_user_tool_library_for_cli(config_dir: Option<&Path>) -> Option<ToolLibrary> {
+    if let Some(dir) = config_dir {
+        let default_path = dir.join("default.tools.toml");
+        if default_path.exists() {
+            return ToolLibrary::load_from_path(&default_path).ok();
+        }
+        let alt_path = dir.join("tools.toml");
+        if alt_path.exists() {
+            return ToolLibrary::load_from_path(&alt_path).ok();
+        }
+        None
     } else {
-        let path = resolve_global_library_path(config_dir)?;
-        let lib = if path.exists() {
-            ToolLibrary::load_from_path(&path)?
+        default_global_tool_library_path()
+            .filter(|p| p.exists())
+            .and_then(|p| ToolLibrary::load_from_path(&p).ok())
+    }
+}
+
+/// Loads the unified [`GlobalToolCatalog`] (user global library + all built-in tools across starter
+/// libraries and built-in machines), tagging preferred tools for `active_machine_id`.
+pub(crate) fn load_cli_global_tool_catalog(
+    config_dir: Option<&Path>,
+    active_machine_id: Option<&str>,
+    project_dir: Option<&Path>,
+) -> GlobalToolCatalog {
+    let user_lib = load_user_tool_library_for_cli(config_dir);
+    let machines = if let Some(dir) = config_dir {
+        let user_machines = dir.join("machines");
+        load_available_machines_in(Some(&user_machines), project_dir.or(Some(dir)))
+    } else {
+        load_available_machines(project_dir)
+    };
+    build_global_tool_catalog(user_lib.as_ref(), &machines, active_machine_id)
+}
+
+/// Loads the unified [`GlobalToolCatalog`] anchored on an explicit `--machine` ID or `.machine.toml`
+/// path (returning an error if the machine specification cannot be resolved).
+fn load_cli_global_tool_catalog_for_machine(
+    machine_spec: Option<&str>,
+    config_dir: Option<&Path>,
+    project_dir: Option<&Path>,
+) -> Result<(GlobalToolCatalog, Option<chip_machines::MachineDefinition>), Box<dyn std::error::Error>>
+{
+    let user_lib = load_user_tool_library_for_cli(config_dir);
+    let user_machines_dir = config_dir.map(|d| d.join("machines"));
+    let mut machines = if let Some(ref udir) = user_machines_dir {
+        load_available_machines_in(Some(udir.as_path()), project_dir.or(config_dir))
+    } else {
+        load_available_machines(project_dir)
+    };
+
+    let resolved_machine = if let Some(spec) = machine_spec {
+        let m = resolve_machine_definition_cli_override_in(
+            spec,
+            user_machines_dir.as_deref(),
+            project_dir.or(config_dir),
+        )?;
+        if let Some(slot) = machines
+            .iter_mut()
+            .find(|existing| existing.id.eq_ignore_ascii_case(&m.id))
+        {
+            *slot = m.clone();
         } else {
-            default_starter_tool_library()
-        };
-        Ok((format!("global:{}", path.display()), lib.tools))
+            machines.push(m.clone());
+        }
+        Some(m)
+    } else {
+        None
+    };
+
+    let active_id = resolved_machine.as_ref().map(|m| m.id.as_str());
+    let catalog = build_global_tool_catalog(user_lib.as_ref(), &machines, active_id);
+    Ok((catalog, resolved_machine))
+}
+
+/// Resolves a tool inside a [`GlobalToolCatalog`] by exact ID first, then by tool number or display
+/// name preferring the active machine's preferred tools before falling back to all global tools.
+pub(crate) fn find_tool_in_global_catalog<'a>(
+    catalog: &'a GlobalToolCatalog,
+    filter: &str,
+) -> Option<&'a Tool> {
+    let f = filter.trim();
+    if f.is_empty() {
+        return None;
+    }
+    if let Some(t) = catalog
+        .library
+        .tools
+        .iter()
+        .find(|t| t.id.0.eq_ignore_ascii_case(f))
+    {
+        return Some(t);
+    }
+    let preferred = catalog.preferred_tools();
+    let num_str = f
+        .strip_prefix('T')
+        .or_else(|| f.strip_prefix('t'))
+        .unwrap_or(f);
+    if let Ok(num) = num_str.parse::<u32>() {
+        if let Some(t) = preferred.iter().copied().find(|t| t.tool_number == num) {
+            return Some(t);
+        }
+        if let Some(t) = catalog.library.tools.iter().find(|t| t.tool_number == num) {
+            return Some(t);
+        }
+    }
+    if let Some(t) = preferred
+        .iter()
+        .copied()
+        .find(|t| t.name.eq_ignore_ascii_case(f))
+    {
+        return Some(t);
+    }
+    catalog
+        .library
+        .tools
+        .iter()
+        .find(|t| t.name.eq_ignore_ascii_case(f))
+}
+
+fn preset_match_quality_str(quality: PresetMatchQuality) -> &'static str {
+    match quality {
+        PresetMatchQuality::Exact => "exact",
+        PresetMatchQuality::FamilyFallback => "family_fallback",
+        PresetMatchQuality::Mismatch => "mismatch",
     }
 }
 
@@ -742,6 +877,7 @@ pub fn dispatch_tools(cmd: ToolCommands) -> Result<CliExitCode, Box<dyn std::err
             ToolPresetCommands::Add(args) => run_tools_preset_add(*args),
             ToolPresetCommands::Delete(args) => run_tools_preset_delete(*args),
         },
+        ToolCommands::AddPreset(args) => run_tools_preset_add(*args),
         ToolCommands::ImportFusion(args) => run_tools_import_fusion(*args),
         ToolCommands::Calc(args) => run_tools_calc(*args),
         ToolCommands::MatchPreset(args) => run_tools_match_preset(*args),
@@ -751,12 +887,6 @@ pub fn dispatch_tools(cmd: ToolCommands) -> Result<CliExitCode, Box<dyn std::err
 
 #[inline(never)]
 pub fn run_tools_list(args: ToolsListArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let (source, tools) = load_tools_readonly(
-        args.project.as_deref(),
-        args.machine.as_deref(),
-        args.config_dir.as_deref(),
-    )?;
-
     #[derive(Serialize)]
     struct Row {
         id: String,
@@ -768,40 +898,118 @@ pub fn run_tools_list(args: ToolsListArgs) -> Result<CliExitCode, Box<dyn std::e
         flute_length_mm: f64,
         stickout_length_mm: f64,
         preset_count: usize,
+        preferred: bool,
+        origin: String,
     }
 
-    let rows: Vec<Row> = tools
-        .iter()
-        .map(|t| Row {
-            id: t.id.0.clone(),
-            tool_number: t.tool_number,
-            name: t.name.clone(),
-            kind: t.geometry.kind_label().to_string(),
-            diameter_mm: t.geometry.cutting_diameter_mm(),
-            flutes: t.geometry.flutes(),
-            flute_length_mm: t.geometry.flute_length_mm(),
-            stickout_length_mm: t.stickout_length_mm,
-            preset_count: t.presets.len(),
-        })
-        .collect();
+    let (source, active_machine, mut rows): (String, Option<String>, Vec<Row>) =
+        if let Some(proj_path) = args.project.as_deref() {
+            let loaded = load_project_or_chipz(proj_path)?;
+            let eff_machine = loaded.proj.effective_machine_id().to_string();
+            let catalog = load_cli_global_tool_catalog(
+                args.config_dir.as_deref(),
+                Some(&eff_machine),
+                loaded.dir.as_deref(),
+            );
+            let rows = loaded
+                .proj
+                .tools
+                .iter()
+                .map(|t| Row {
+                    id: t.id.0.clone(),
+                    tool_number: t.tool_number,
+                    name: t.name.clone(),
+                    kind: t.geometry.kind_label().to_string(),
+                    diameter_mm: t.geometry.cutting_diameter_mm(),
+                    flutes: t.geometry.flutes(),
+                    flute_length_mm: t.geometry.flute_length_mm(),
+                    stickout_length_mm: t.stickout_length_mm,
+                    preset_count: t.presets.len(),
+                    preferred: catalog.is_preferred(&t.id),
+                    origin: "project".to_string(),
+                })
+                .collect();
+            (
+                format!("project:{}", loaded.proj.project_name),
+                Some(eff_machine),
+                rows,
+            )
+        } else {
+            let (catalog, resolved_machine) = load_cli_global_tool_catalog_for_machine(
+                args.machine.as_deref(),
+                args.config_dir.as_deref(),
+                None,
+            )?;
+            let active_id = resolved_machine
+                .as_ref()
+                .map(|m| m.id.clone())
+                .or_else(|| Some(chip_machines::DEFAULT_MACHINE_ID.to_string()));
+            let src = match resolved_machine {
+                Some(ref m) => format!("global:machine:{}", m.id),
+                None => "global".to_string(),
+            };
+            let rows = catalog
+                .library
+                .tools
+                .iter()
+                .map(|t| {
+                    let origin = if catalog.is_user_tool(&t.id) {
+                        "user"
+                    } else if catalog.is_builtin(&t.id) {
+                        "builtin"
+                    } else {
+                        "machine"
+                    };
+                    Row {
+                        id: t.id.0.clone(),
+                        tool_number: t.tool_number,
+                        name: t.name.clone(),
+                        kind: t.geometry.kind_label().to_string(),
+                        diameter_mm: t.geometry.cutting_diameter_mm(),
+                        flutes: t.geometry.flutes(),
+                        flute_length_mm: t.geometry.flute_length_mm(),
+                        stickout_length_mm: t.stickout_length_mm,
+                        preset_count: t.presets.len(),
+                        preferred: catalog.is_preferred(&t.id),
+                        origin: origin.to_string(),
+                    }
+                })
+                .collect();
+            (src, active_id, rows)
+        };
+
+    if args.preferred_only {
+        rows.retain(|r| r.preferred);
+    }
+    let preferred_count = rows.iter().filter(|r| r.preferred).count();
 
     if args.json {
         #[derive(Serialize)]
         struct Resp {
             source: String,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            active_machine: Option<String>,
             count: usize,
+            preferred_count: usize,
             tools: Vec<Row>,
         }
         print_json(&Resp {
             source,
+            active_machine,
             count: rows.len(),
+            preferred_count,
             tools: rows,
         })?;
     } else {
-        crate::cli_println!("=== Tool Library ({source}, {} tool(s)) ===", rows.len());
+        crate::cli_println!(
+            "=== Tool Library ({source}, {} tool(s), {preferred_count} preferred) ===",
+            rows.len()
+        );
         for r in &rows {
+            let pref_tag = if r.preferred { " [preferred]" } else { "" };
+            let origin_tag = if r.origin == "user" { " [user]" } else { "" };
             crate::cli_println!(
-                "  T{:<3} [{}] {:<28} | {:<18} | Ø{:.3} mm | {}F | LOC={:.1} | stickout={:.1} | {} preset(s)",
+                "  T{:<3} [{}] {:<28} | {:<18} | Ø{:.3} mm | {}F | LOC={:.1} | stickout={:.1} | {} preset(s){pref_tag}{origin_tag}",
                 r.tool_number,
                 r.id,
                 r.name,
@@ -821,16 +1029,29 @@ pub fn run_tools_list(args: ToolsListArgs) -> Result<CliExitCode, Box<dyn std::e
 pub fn run_tools_inspect(
     args: ToolsInspectArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let (source, tools) = load_tools_readonly(
-        args.project.as_deref(),
-        args.machine.as_deref(),
-        args.config_dir.as_deref(),
-    )?;
-    let tool = find_tool_by_filter(&tools, &args.tool)
-        .ok_or_else(|| format!("no tool matched '{}' in {source}", args.tool))?;
+    let tool = if let Some(proj_path) = args.project.as_deref() {
+        let loaded = load_project_or_chipz(proj_path)?;
+        find_tool_by_filter(&loaded.proj.tools, &args.tool)
+            .cloned()
+            .ok_or_else(|| {
+                format!(
+                    "no tool matched '{}' in project:{}",
+                    args.tool, loaded.proj.project_name
+                )
+            })?
+    } else {
+        let (catalog, _) = load_cli_global_tool_catalog_for_machine(
+            args.machine.as_deref(),
+            args.config_dir.as_deref(),
+            None,
+        )?;
+        find_tool_in_global_catalog(&catalog, &args.tool)
+            .cloned()
+            .ok_or_else(|| format!("no tool matched '{}' in global tool catalog", args.tool))?
+    };
 
     if args.json {
-        print_json(tool)?;
+        print_json(&tool)?;
     } else {
         crate::cli_println!(
             "=== Tool T{}: {} [{}] ({}) ===",
@@ -855,8 +1076,13 @@ pub fn run_tools_inspect(
             tool.presets.len()
         );
         for p in &tool.presets {
+            let mat_id_note = p
+                .material_id
+                .as_deref()
+                .map(|id| format!(", material_id={id}"))
+                .unwrap_or_default();
             crate::cli_println!(
-                "  Preset [{}] {} ({}) — {:.0} RPM, {:.0} mm/min, fz={:.4} mm, ap={:.2}, ae={:.2}",
+                "  Preset [{}] {} ({}{mat_id_note}) — {:.0} RPM, {:.0} mm/min, fz={:.4} mm, ap={:.2}, ae={:.2}",
                 p.id,
                 p.name,
                 p.material,
@@ -1628,52 +1854,130 @@ pub fn run_tools_sync_from_machine(
 pub fn run_tools_preset_add(
     args: ToolsPresetAddArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let config_dir = args.config_dir.clone();
+    let project_path = args.project.clone();
     let mut store = ToolStore::open_for_write(args.project, args.config_dir, args.output)?;
     let idx = find_tool_index(store.tools(), &args.tool)?;
-    let dia = store.tools()[idx].geometry.cutting_diameter_mm();
-    let flutes = store.tools()[idx].geometry.flutes();
+    let tool_snapshot = store.tools()[idx].clone();
+    let dia = tool_snapshot.geometry.cutting_diameter_mm();
+    let flutes = tool_snapshot.geometry.flutes();
 
-    let (vc_m_min, rpm) = match (args.sfm, args.rpm) {
-        (Some(vc), None) => {
-            let r = rpm_from_surface_speed(vc, dia)
-                .ok_or("invalid --sfm: must be finite and > 0 m/min")?;
-            (vc, r)
+    // 1. Resolve canonical `--material-id` (validated against built-in catalog) and display label.
+    let (resolved_profile, canonical_material_id, material_label): (
+        Option<WorkpieceMaterialProfile>,
+        Option<String>,
+        String,
+    ) = if let Some(ref raw_mid) = args.material_id {
+        let trimmed = raw_mid.trim();
+        let profile = builtin_workpiece_material_by_id(trimmed).ok_or_else(|| {
+            format!(
+                "unknown --material-id '{trimmed}'; run `chipcutter tools materials` to list valid built-in material IDs"
+            )
+        })?;
+        let label = args
+            .material
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| profile.name.clone());
+        let mid = profile.id.clone();
+        (Some(profile), Some(mid), label)
+    } else if let Some(ref raw_mat) = args.material {
+        let trimmed = raw_mat.trim();
+        if trimmed.is_empty() {
+            return Err("--material must not be empty".into());
         }
-        (None, Some(r)) => {
-            let vc =
-                surface_speed_from_rpm(r, dia).ok_or("invalid --rpm: must be finite and > 0")?;
-            (vc, r)
+        if args.derive {
+            let builtins = builtin_workpiece_materials();
+            let profile = builtins
+                .into_iter()
+                .find(|m| {
+                    m.id.eq_ignore_ascii_case(trimmed) || m.name.eq_ignore_ascii_case(trimmed)
+                })
+                .ok_or_else(|| {
+                    format!(
+                        "--derive requires a built-in material via --material-id <id> (could not match '{trimmed}')"
+                    )
+                })?;
+            let mid = profile.id.clone();
+            let label = profile.name.clone();
+            (Some(profile), Some(mid), label)
+        } else {
+            (None, None, trimmed.to_string())
         }
-        (None, None) => {
-            let vc = 180.0;
-            let r = rpm_from_surface_speed(vc, dia).unwrap_or(10_000.0);
-            (vc, r)
-        }
-        (Some(_), Some(_)) => return Err("provide either --sfm or --rpm, not both".into()),
+    } else if args.derive {
+        return Err(
+            "--derive requires --material-id <id> (valid built-in workpiece material ID)".into(),
+        );
+    } else {
+        return Err("provide --material <label> or --material-id <id>".into());
     };
 
-    let fz = match (args.chipload, args.feed) {
-        (Some(c), None) => {
-            if !c.is_finite() || c <= 0.0 {
-                return Err("invalid --chipload: must be finite and > 0".into());
+    if let Some(sd) = args.stepdown
+        && (!sd.is_finite() || sd <= 0.0)
+    {
+        return Err("invalid --stepdown: must be finite and > 0 mm".into());
+    }
+    if let Some(so) = args.stepover
+        && (!so.is_finite() || so <= 0.0)
+    {
+        return Err("invalid --stepover: must be finite and > 0 mm".into());
+    }
+
+    let derived_baseline = if args.derive {
+        let profile = resolved_profile
+            .as_ref()
+            .ok_or("--derive requires a valid built-in material profile")?;
+        let user_machines_dir = config_dir.as_deref().map(|d| d.join("machines"));
+        let machine_max_rpm = if let Some(ref m_spec) = args.machine {
+            let m = resolve_machine_definition_cli_override_in(
+                m_spec,
+                user_machines_dir.as_deref(),
+                project_path.as_deref().and_then(Path::parent),
+            )?;
+            Some(m.spindle.max_rpm)
+        } else if let ToolStore::Project { doc, .. } = &store {
+            resolve_machine_definition_in(
+                doc.effective_machine_id(),
+                user_machines_dir.as_deref(),
+                project_path.as_deref().and_then(Path::parent),
+            )
+            .ok()
+            .map(|m| m.spindle.max_rpm)
+        } else {
+            None
+        };
+        Some(derive_preset_for_material(
+            &tool_snapshot,
+            profile,
+            machine_max_rpm,
+        ))
+    } else {
+        None
+    };
+
+    let preset_name = match args.name {
+        Some(n) if !n.trim().is_empty() => n,
+        Some(_) => return Err("--name must not be empty".into()),
+        None => {
+            if let Some(ref derived) = derived_baseline {
+                derived.name.clone()
+            } else if let Some(ref profile) = resolved_profile {
+                profile.name.clone()
+            } else {
+                return Err("--name is required unless --derive or --material-id is set".into());
             }
-            c
         }
-        (None, Some(vf)) => {
-            chipload_from_feed(rpm, flutes, vf).ok_or("invalid --feed: must be finite and > 0")?
-        }
-        (None, None) => (dia * 0.005).max(0.01),
-        (Some(_), Some(_)) => return Err("provide either --chipload or --feed, not both".into()),
-    };
-
-    let coolant_override = match &args.coolant {
-        Some(c) => Some(parse_coolant_mode(c)?),
-        None => None,
     };
 
     let preset_id = args.id.unwrap_or_else(|| {
-        let slug: String = args
-            .name
+        if let Some(ref derived) = derived_baseline
+            && preset_name == derived.name
+        {
+            return derived.id.clone();
+        }
+        let slug: String = preset_name
             .chars()
             .map(|c| {
                 if c.is_ascii_alphanumeric() {
@@ -1685,26 +1989,138 @@ pub fn run_tools_preset_add(
             .collect();
         let trimmed = slug.trim_matches('_').to_string();
         if trimmed.is_empty() {
-            format!("preset_{}", store.tools()[idx].presets.len() + 1)
+            format!("preset_{}", tool_snapshot.presets.len() + 1)
         } else {
             trimmed
         }
     });
 
-    let mut preset = CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
-        id: &preset_id,
-        name: &args.name,
-        material: &args.material,
-        diameter_mm: dia,
-        flutes,
-        surface_speed_m_min: vc_m_min,
-        chipload_mm_tooth: fz,
-        default_stepdown_mm: args.stepdown,
-        default_stepover_mm: args.stepover,
-        coolant_override,
-    });
-    if let Some(opt) = args.optimal_load {
-        preset = preset.with_optimal_load_mm(opt);
+    let explicit_coolant = match &args.coolant {
+        Some(c) => Some(parse_coolant_mode(c)?),
+        None => None,
+    };
+
+    let mut preset = if let Some(mut derived) = derived_baseline {
+        derived.id = preset_id;
+        derived.name = preset_name;
+        derived.material = material_label;
+        derived.material_id = canonical_material_id.clone();
+        if let Some(sd) = args.stepdown {
+            derived.default_stepdown_mm = sd;
+        }
+        if let Some(so) = args.stepover {
+            derived.default_stepover_mm = so;
+        }
+        if let Some(opt) = args.optimal_load {
+            derived = derived.with_optimal_load_mm(opt);
+        }
+        if let Some(cl) = explicit_coolant {
+            derived.coolant_override = Some(cl);
+        }
+        let speed_overridden = args.sfm.is_some() || args.rpm.is_some();
+        let feed_overridden = args.chipload.is_some() || args.feed.is_some();
+        if speed_overridden || feed_overridden {
+            let (vc_m_min, rpm) = match (args.sfm, args.rpm) {
+                (Some(vc), None) => {
+                    let r = rpm_from_surface_speed(vc, dia)
+                        .ok_or("invalid --sfm: must be finite and > 0 m/min")?;
+                    (vc, r)
+                }
+                (None, Some(r)) => {
+                    let vc = surface_speed_from_rpm(r, dia)
+                        .ok_or("invalid --rpm: must be finite and > 0")?;
+                    (vc, r)
+                }
+                (None, None) => (derived.surface_speed_m_min, derived.spindle_rpm),
+                (Some(_), Some(_)) => return Err("provide either --sfm or --rpm, not both".into()),
+            };
+            let fz = match (args.chipload, args.feed) {
+                (Some(c), None) => {
+                    if !c.is_finite() || c <= 0.0 {
+                        return Err("invalid --chipload: must be finite and > 0".into());
+                    }
+                    c
+                }
+                (None, Some(vf)) => chipload_from_feed(rpm, flutes, vf)
+                    .ok_or("invalid --feed: must be finite and > 0")?,
+                (None, None) => derived.chipload_mm_tooth,
+                (Some(_), Some(_)) => {
+                    return Err("provide either --chipload or --feed, not both".into());
+                }
+            };
+            let mut rebuilt = CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+                id: &derived.id,
+                name: &derived.name,
+                material: &derived.material,
+                diameter_mm: dia,
+                flutes,
+                surface_speed_m_min: vc_m_min,
+                chipload_mm_tooth: fz,
+                default_stepdown_mm: derived.default_stepdown_mm,
+                default_stepover_mm: derived.default_stepover_mm,
+                coolant_override: derived.coolant_override,
+            });
+            rebuilt.material_id = derived.material_id;
+            rebuilt.optimal_load_mm = derived.optimal_load_mm;
+            rebuilt
+        } else {
+            derived
+        }
+    } else {
+        let (vc_m_min, rpm) = match (args.sfm, args.rpm) {
+            (Some(vc), None) => {
+                let r = rpm_from_surface_speed(vc, dia)
+                    .ok_or("invalid --sfm: must be finite and > 0 m/min")?;
+                (vc, r)
+            }
+            (None, Some(r)) => {
+                let vc = surface_speed_from_rpm(r, dia)
+                    .ok_or("invalid --rpm: must be finite and > 0")?;
+                (vc, r)
+            }
+            (None, None) => {
+                let vc = 180.0;
+                let r = rpm_from_surface_speed(vc, dia).unwrap_or(10_000.0);
+                (vc, r)
+            }
+            (Some(_), Some(_)) => return Err("provide either --sfm or --rpm, not both".into()),
+        };
+
+        let fz = match (args.chipload, args.feed) {
+            (Some(c), None) => {
+                if !c.is_finite() || c <= 0.0 {
+                    return Err("invalid --chipload: must be finite and > 0".into());
+                }
+                c
+            }
+            (None, Some(vf)) => chipload_from_feed(rpm, flutes, vf)
+                .ok_or("invalid --feed: must be finite and > 0")?,
+            (None, None) => (dia * 0.005).max(0.01),
+            (Some(_), Some(_)) => {
+                return Err("provide either --chipload or --feed, not both".into());
+            }
+        };
+
+        let mut p = CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+            id: &preset_id,
+            name: &preset_name,
+            material: &material_label,
+            diameter_mm: dia,
+            flutes,
+            surface_speed_m_min: vc_m_min,
+            chipload_mm_tooth: fz,
+            default_stepdown_mm: args.stepdown.unwrap_or(2.0),
+            default_stepover_mm: args.stepover.unwrap_or(2.4),
+            coolant_override: explicit_coolant,
+        });
+        if let Some(opt) = args.optimal_load {
+            p = p.with_optimal_load_mm(opt);
+        }
+        p
+    };
+
+    if let Some(mid) = canonical_material_id {
+        preset = preset.with_material_id(mid);
     }
 
     let tool_id = store.tools()[idx].id.clone();
@@ -1732,8 +2148,13 @@ pub fn run_tools_preset_add(
             preset,
         })?;
     } else {
+        let mid_note = preset
+            .material_id
+            .as_deref()
+            .map(|id| format!(" [{id}]"))
+            .unwrap_or_default();
         crate::cli_println!(
-            "Saved preset '{}' ({}, {:.0} RPM, {:.0} mm/min) on tool '{}' -> {}",
+            "Saved preset '{}' ({}{mid_note}, {:.0} RPM, {:.0} mm/min) on tool '{}' -> {}",
             preset.id,
             preset.material,
             preset.spindle_rpm,
@@ -1951,60 +2372,117 @@ pub fn run_tools_calc(args: ToolsCalcArgs) -> Result<CliExitCode, Box<dyn std::e
 pub fn run_tools_match_preset(
     args: ToolsMatchPresetArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    let tools = if let Some(proj_path) = &args.project {
+    let (tool, machine_max_rpm): (Tool, Option<f64>) = if let Some(proj_path) = &args.project {
         let loaded = load_project_or_chipz(proj_path)?;
-        loaded.proj.tools
-    } else if let Some(machine_id) = &args.machine {
-        resolve_machine_definition_cli_override_in(machine_id, None, None)?.tools
+        let eff_machine = loaded.proj.effective_machine_id().to_string();
+        let user_machines_dir = args.config_dir.as_deref().map(|d| d.join("machines"));
+        let max_rpm = resolve_machine_definition_in(
+            &eff_machine,
+            user_machines_dir.as_deref(),
+            loaded.dir.as_deref(),
+        )
+        .ok()
+        .map(|m| m.spindle.max_rpm);
+        let found = find_tool_by_filter(&loaded.proj.tools, &args.tool)
+            .cloned()
+            .or_else(|| {
+                let catalog = load_cli_global_tool_catalog(
+                    args.config_dir.as_deref(),
+                    Some(&eff_machine),
+                    loaded.dir.as_deref(),
+                );
+                find_tool_in_global_catalog(&catalog, &args.tool).cloned()
+            })
+            .ok_or_else(|| {
+                format!(
+                    "No tool matched '{}' in project or global tool library",
+                    args.tool
+                )
+            })?;
+        (found, max_rpm)
     } else {
-        default_starter_tool_library().tools
+        let (catalog, resolved_machine) = load_cli_global_tool_catalog_for_machine(
+            args.machine.as_deref(),
+            args.config_dir.as_deref(),
+            None,
+        )?;
+        let max_rpm = resolved_machine.as_ref().map(|m| m.spindle.max_rpm);
+        let found = find_tool_in_global_catalog(&catalog, &args.tool)
+            .cloned()
+            .ok_or_else(|| format!("No tool matched '{}' in global tool catalog", args.tool))?;
+        (found, max_rpm)
     };
 
-    let tool = find_tool_by_filter(&tools, &args.tool)
-        .ok_or_else(|| format!("No tool matched '{}' in tool library", args.tool))?;
-
+    let mat_raw = args.material.trim();
     let builtins = builtin_workpiece_materials();
-    let exact_builtin_material = builtins
+    let matched_builtin = builtins
         .iter()
-        .any(|m| m.id.eq_ignore_ascii_case(args.material.trim()));
-    let sel = if exact_builtin_material {
-        ProjectMaterialSelection::builtin(args.material.trim())
+        .find(|m| m.id.eq_ignore_ascii_case(mat_raw) || m.name.eq_ignore_ascii_case(mat_raw));
+    let exact_builtin_material = matched_builtin.is_some();
+    let sel = if let Some(bm) = matched_builtin {
+        ProjectMaterialSelection::builtin(bm.id.clone())
     } else {
         let mut s = ProjectMaterialSelection::builtin("custom");
-        s.custom_name = Some(args.material.trim().to_string());
+        s.custom_name = Some(mat_raw.to_string());
         s
     };
     let material = resolve_workpiece_material(Some(&sel));
-    let matched = match_best_preset_for_material(tool, &material).cloned();
+    let match_result = match_best_preset_with_quality(&tool, &material);
+    let (matched_preset, quality, score) = match match_result {
+        Some(res) => (Some(res.preset.clone()), res.quality, res.score),
+        None => (None, PresetMatchQuality::Mismatch, 0),
+    };
+    let derived_preset = if args.derive_if_mismatch && quality == PresetMatchQuality::Mismatch {
+        Some(derive_preset_for_material(
+            &tool,
+            &material,
+            machine_max_rpm,
+        ))
+    } else {
+        None
+    };
 
     let payload = MatchPresetJson {
         tool_id: tool.id.0.clone(),
         tool_number: tool.tool_number,
         tool_name: tool.name.clone(),
         requested_material: args.material,
+        material_id: material.id.clone(),
         resolved_material_id: material.id,
         resolved_material_name: material.name,
         material_category: material.category.label().to_string(),
         exact_builtin_material,
+        quality,
+        score,
         preset_count: tool.presets.len(),
-        matched_preset: matched,
+        matched_preset,
+        derived_preset,
     };
 
     if args.json {
         print_json(&payload)?;
     } else {
         crate::cli_println!(
-            "=== Preset Match: T{} '{}' for '{}' ===",
+            "=== Preset Match: T{} '{}' for '{}' ({}) ===",
             payload.tool_number,
             payload.tool_name,
-            payload.resolved_material_name
+            payload.resolved_material_name,
+            payload.material_id
+        );
+        crate::cli_println!(
+            "Quality: {} (score={}) | Material ID: {}",
+            preset_match_quality_str(payload.quality),
+            payload.score,
+            payload.material_id
         );
         if let Some(p) = &payload.matched_preset {
+            let p_mid = p.material_id.as_deref().unwrap_or("none");
             crate::cli_println!(
-                "Matched: {} ({}) [material='{}'] | RPM={:.0} | Vc={:.1} m/min | fz={:.4} mm | Vf={:.0} mm/min | ap={:.2} mm | ae={:.2} mm",
+                "Matched: {} ({}) [material='{}', material_id='{}'] | RPM={:.0} | Vc={:.1} m/min | fz={:.4} mm | Vf={:.0} mm/min | ap={:.2} mm | ae={:.2} mm",
                 p.name,
                 p.id,
                 p.material,
+                p_mid,
                 p.spindle_rpm,
                 p.surface_speed_m_min,
                 p.chipload_mm_tooth,
@@ -2014,6 +2492,21 @@ pub fn run_tools_match_preset(
             );
         } else {
             crate::cli_println!("No cutting presets defined on tool '{}'.", payload.tool_id);
+        }
+        if let Some(dp) = &payload.derived_preset {
+            crate::cli_println!(
+                "Derived: {} ({}) [material='{}', material_id='{}'] | RPM={:.0} | Vc={:.1} m/min | fz={:.4} mm | Vf={:.0} mm/min | ap={:.2} mm | ae={:.2} mm",
+                dp.name,
+                dp.id,
+                dp.material,
+                dp.material_id.as_deref().unwrap_or("none"),
+                dp.spindle_rpm,
+                dp.surface_speed_m_min,
+                dp.chipload_mm_tooth,
+                dp.cutting_feed_mm_min,
+                dp.default_stepdown_mm,
+                dp.default_stepover_mm
+            );
         }
     }
     Ok(CliExitCode::SUCCESS)

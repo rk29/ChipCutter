@@ -8,7 +8,8 @@ use chip_cam::{BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, StockConfig, WcsOri
 use chip_machines::resolve_machine_definition_cli_override_in;
 use chip_math::ParamLength;
 use chip_project::{
-    ModelEntry, ModelRole, ProjectDocument, ToolSwapChoice, compute_sha256_hex, portable_model_path,
+    ModelEntry, ModelRole, ProjectDocument, ProjectPresetMatchSummary, ToolSwapChoice,
+    compute_sha256_hex, portable_model_path,
 };
 use chip_tools::{ToolId, default_starter_tool_library};
 use clap::{Args, Subcommand};
@@ -267,6 +268,7 @@ struct ProjectInfoJson {
     effective_machine_id: String,
     workpiece_material_id: String,
     workpiece_material_name: String,
+    preset_match_summary: ProjectPresetMatchSummary,
     pure_2d: bool,
     models: Vec<ModelSummaryJson>,
     sketches: Vec<SketchSummaryJson>,
@@ -326,6 +328,7 @@ fn build_project_info(proj: &ProjectDocument) -> ProjectInfoJson {
         effective_machine_id: proj.effective_machine_id().to_string(),
         workpiece_material_id: mat.id,
         workpiece_material_name: mat.name,
+        preset_match_summary: proj.preset_match_summary(),
         pure_2d: proj.primary_part_model().is_none(),
         models: proj
             .models
@@ -538,6 +541,17 @@ pub fn run_project_info(args: ProjectInfoArgs) -> Result<CliExitCode, Box<dyn st
             info.tools.len(),
             info.setups.len()
         );
+        let pm = info.preset_match_summary;
+        if pm.ops_with_tools > 0 {
+            crate::cli_println!(
+                "Presets ({} op(s)): {} exact/auto, {} family, {} mismatched (needing update: {})",
+                pm.ops_with_tools,
+                pm.exact_or_auto_count,
+                pm.family_fallback_count,
+                pm.mismatched_count,
+                pm.needing_update_count
+            );
+        }
         for m in &info.models {
             crate::cli_println!("  Model [{}] ({:?}): {}", m.id, m.role, m.path);
         }
@@ -584,6 +598,7 @@ pub fn run_project_set_properties(
         0
     };
 
+    let preset_match_summary = proj.preset_match_summary();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
 
     if args.json {
@@ -591,19 +606,24 @@ pub fn run_project_set_properties(
         struct SetPropsJson {
             output_path: String,
             presets_updated: usize,
+            preset_match_summary: ProjectPresetMatchSummary,
             info: ProjectInfoJson,
         }
         print_json(&SetPropsJson {
             output_path: dest.display().to_string(),
             presets_updated: updated_presets,
+            preset_match_summary,
             info: build_project_info(&proj),
         })?;
     } else {
         crate::cli_println!(
-            "Updated project properties for '{}' -> {} (presets updated: {}).",
+            "Updated project properties for '{}' -> {} (presets updated: {}; presets: {} exact/auto, {} family, {} mismatched).",
             proj.project_name,
             dest.display(),
-            updated_presets
+            updated_presets,
+            preset_match_summary.exact_or_auto_count,
+            preset_match_summary.family_fallback_count,
+            preset_match_summary.mismatched_count
         );
     }
     Ok(CliExitCode::SUCCESS)

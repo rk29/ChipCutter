@@ -12,7 +12,9 @@ use chip_machines::MachineDefinition;
 use chip_math::{DisplayUnit, EvalContext, ParamLength};
 use chip_sketch::SketchLayer;
 use chip_tools::{
-    CoolantMode, CutterGeometry, Tool, WorkpieceMaterialProfile, compute_adaptive_thinning_feed,
+    AUTO_MATERIAL_PRESET_ID, CoolantMode, CutterGeometry, PresetMatchQuality, Tool,
+    WorkpieceMaterialProfile, compute_adaptive_thinning_feed, evaluate_preset_match,
+    is_auto_material_preset_id, match_best_preset_with_quality,
 };
 use serde::{Deserialize, Serialize};
 
@@ -69,6 +71,7 @@ pub enum MachinabilityCheckKind {
     DeepBoreFullDepthFinish,
     DeepHoleChipEvacuation,
     SlowOpenAirPlunge,
+    PresetMaterialMismatch,
 }
 
 /// Deterministic, typed 1-click fix applicable to an [`Operation`] via [`apply_machinability_fix`].
@@ -83,12 +86,13 @@ pub enum MachinabilityFix {
     EnableHelicalInnerArcComp,
     DisableDeepBoreFinishPass,
     EnableBorePeckRetract { clear_depth_mm: f64 },
+    SetPresetId { preset_id: String, label: String },
 }
 
 impl MachinabilityFix {
     /// Concise operator-facing label for GUI buttons and CLI reports.
     pub fn label(&self) -> String {
-        match *self {
+        match self {
             Self::SetMaxStepdown { stepdown_mm } => {
                 format!("Set max stepdown to {stepdown_mm:.2} mm")
             }
@@ -112,6 +116,14 @@ impl MachinabilityFix {
             }
             Self::EnableBorePeckRetract { clear_depth_mm } => {
                 format!("Enable {clear_depth_mm:.1} mm bore chip-clear retract")
+            }
+            Self::SetPresetId { preset_id, label } => {
+                let display = label.trim();
+                if display.is_empty() {
+                    format!("Switch preset to {preset_id}")
+                } else {
+                    format!("Switch preset to {display}")
+                }
             }
         }
     }
@@ -1367,6 +1379,48 @@ pub fn analyze_operation_machinability(
         });
     }
 
+    // 8. Preset Material Mismatch Advisory (`Warning`)
+    let has_full_manual_feed_override = op_eval.feed_overrides.spindle_rpm.is_some()
+        && op_eval.feed_overrides.cutting_feed_mm_min.is_some();
+    if !has_full_manual_feed_override && !is_auto_material_preset_id(op_eval.preset_id.as_deref()) {
+        let active_preset = op_eval
+            .preset_id
+            .as_deref()
+            .and_then(|pid| tool.presets.iter().find(|p| p.id == pid))
+            .or_else(|| tool.presets.first());
+        if let Some(preset) = active_preset
+            && evaluate_preset_match(preset, ctx.material) == PresetMatchQuality::Mismatch
+        {
+            let (fix_preset_id, fix_label) =
+                match match_best_preset_with_quality(tool, ctx.material) {
+                    Some(best) if best.quality != PresetMatchQuality::Mismatch => (
+                        best.preset.id.clone(),
+                        format!("{} ({})", best.preset.name, best.preset.material),
+                    ),
+                    _ => (
+                        AUTO_MATERIAL_PRESET_ID.to_string(),
+                        format!("Auto (Derived from {})", ctx.material.name),
+                    ),
+                };
+            findings.push(MachinabilityFinding {
+                severity: MachinabilitySeverity::Warning,
+                kind: MachinabilityCheckKind::PresetMaterialMismatch,
+                title: format!(
+                    "Preset material mismatch ({} vs {})",
+                    preset.material, ctx.material.name
+                ),
+                detail: format!(
+                    "Operation uses preset '{}' ({}) on tool '{}', which does not match project workpiece material '{}'.",
+                    preset.name, preset.material, tool.name, ctx.material.name
+                ),
+                suggested_fix: Some(MachinabilityFix::SetPresetId {
+                    preset_id: fix_preset_id,
+                    label: fix_label,
+                }),
+            });
+        }
+    }
+
     let severity = findings
         .iter()
         .map(|f| f.severity)
@@ -1479,8 +1533,8 @@ pub fn analyze_setup_machinability(
 /// Returns `true` when the operation was mutated, or `false` if the fix is invalid or does not
 /// apply to `op.kind`.
 pub fn apply_machinability_fix(op: &mut Operation, fix: &MachinabilityFix) -> bool {
-    match *fix {
-        MachinabilityFix::SetMaxStepdown { stepdown_mm } => {
+    match fix {
+        &MachinabilityFix::SetMaxStepdown { stepdown_mm } => {
             if !stepdown_mm.is_finite() || stepdown_mm <= 0.0 {
                 return false;
             }
@@ -1492,7 +1546,7 @@ pub fn apply_machinability_fix(op: &mut Operation, fix: &MachinabilityFix) -> bo
             op.mark_dirty();
             true
         }
-        MachinabilityFix::SetStepover { stepover_mm } => {
+        &MachinabilityFix::SetStepover { stepover_mm } => {
             if !stepover_mm.is_finite() || stepover_mm <= 0.0 {
                 return false;
             }
@@ -1539,7 +1593,7 @@ pub fn apply_machinability_fix(op: &mut Operation, fix: &MachinabilityFix) -> bo
             op.mark_dirty();
             true
         }
-        MachinabilityFix::SetCuttingFeed { feed_mm_min } => {
+        &MachinabilityFix::SetCuttingFeed { feed_mm_min } => {
             if !feed_mm_min.is_finite() || feed_mm_min <= 0.0 {
                 return false;
             }
@@ -1547,7 +1601,7 @@ pub fn apply_machinability_fix(op: &mut Operation, fix: &MachinabilityFix) -> bo
             op.mark_dirty();
             true
         }
-        MachinabilityFix::SetRampFeed { feed_mm_min } => {
+        &MachinabilityFix::SetRampFeed { feed_mm_min } => {
             if !feed_mm_min.is_finite() || feed_mm_min <= 0.0 {
                 return false;
             }
@@ -1555,7 +1609,7 @@ pub fn apply_machinability_fix(op: &mut Operation, fix: &MachinabilityFix) -> bo
             op.mark_dirty();
             true
         }
-        MachinabilityFix::SetPlungeFeed { feed_mm_min } => {
+        &MachinabilityFix::SetPlungeFeed { feed_mm_min } => {
             if !feed_mm_min.is_finite() || feed_mm_min <= 0.0 {
                 return false;
             }
@@ -1587,7 +1641,7 @@ pub fn apply_machinability_fix(op: &mut Operation, fix: &MachinabilityFix) -> bo
                 false
             }
         }
-        MachinabilityFix::EnableBorePeckRetract { clear_depth_mm } => {
+        &MachinabilityFix::EnableBorePeckRetract { clear_depth_mm } => {
             if op.kind != OperationKind::DrillBore
                 || !clear_depth_mm.is_finite()
                 || clear_depth_mm <= 0.5
@@ -1601,6 +1655,15 @@ pub fn apply_machinability_fix(op: &mut Operation, fix: &MachinabilityFix) -> bo
             } else {
                 false
             }
+        }
+        MachinabilityFix::SetPresetId { preset_id, .. } => {
+            let trimmed = preset_id.trim();
+            if trimmed.is_empty() {
+                return false;
+            }
+            op.preset_id = Some(trimmed.to_string());
+            op.mark_dirty();
+            true
         }
     }
 }
@@ -2183,6 +2246,201 @@ mod tests {
                 .any(|f| f.kind == MachinabilityCheckKind::ToolDeflectionSnap),
             "1-click SetMaxStepdown fix must clear deflection alert on standalone rotary op, got {:?}",
             fixed_rep.operations[0].findings
+        );
+    }
+
+    #[test]
+    fn preset_material_mismatch_emits_warning_fix_and_respects_overrides_and_non_mismatches() {
+        use chip_tools::{
+            ALUMINUM_7075_T6_ID, BRASS_C360_ID, CuttingPreset, MACHINABLE_WAX_ID,
+            SurfaceSpeedPresetSpec,
+        };
+
+        let milo = builtin_milo_1_5_machine();
+        let al6061 = resolve_workpiece_material(Some(&ProjectMaterialSelection::builtin(
+            ALUMINUM_6061_T6_ID,
+        )));
+        let al7075 = resolve_workpiece_material(Some(&ProjectMaterialSelection::builtin(
+            ALUMINUM_7075_T6_ID,
+        )));
+        let brass =
+            resolve_workpiece_material(Some(&ProjectMaterialSelection::builtin(BRASS_C360_ID)));
+        let wax =
+            resolve_workpiece_material(Some(&ProjectMaterialSelection::builtin(MACHINABLE_WAX_ID)));
+
+        let al_preset = CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+            id: "al6061_rough",
+            name: "Aluminum 6061 Rough",
+            material: "Aluminum 6061-T6",
+            diameter_mm: 6.0,
+            flutes: 3,
+            surface_speed_m_min: 200.0,
+            chipload_mm_tooth: 0.035,
+            default_stepdown_mm: 1.5,
+            default_stepover_mm: 2.0,
+            coolant_override: Some(CoolantMode::AirBlast),
+        })
+        .with_material_id(ALUMINUM_6061_T6_ID);
+
+        let brass_preset = CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+            id: "brass_c360_rough",
+            name: "Brass C360 Rough",
+            material: "Brass C360",
+            diameter_mm: 6.0,
+            flutes: 3,
+            surface_speed_m_min: 140.0,
+            chipload_mm_tooth: 0.030,
+            default_stepdown_mm: 1.2,
+            default_stepover_mm: 2.0,
+            coolant_override: Some(CoolantMode::AirBlast),
+        })
+        .with_material_id(BRASS_C360_ID);
+
+        let tool = Tool {
+            id: ToolId("t_mismatch_test".to_string()),
+            tool_number: 1,
+            length_offset_number: 1,
+            diameter_offset_number: 1,
+            name: "Ø6mm 3FL Flat".to_string(),
+            vendor: None,
+            product_id: None,
+            native_unit: DisplayUnit::Millimeter,
+            spindle_direction: SpindleDirection::Cw,
+            default_coolant: CoolantMode::AirBlast,
+            stickout_length_mm: 20.0,
+            geometry: CutterGeometry::FlatEndmill {
+                diameter_mm: 6.0,
+                flute_length_mm: 16.0,
+                overall_length_mm: 50.0,
+                shank_diameter_mm: 6.0,
+                flutes: 3,
+            },
+            presets: vec![al_preset, brass_preset],
+        };
+
+        let make_op = |preset_id: &str| {
+            let mut op = Operation::new("op_1", "Pocket 1", OperationKind::Pocket2D);
+            op.tool_id = Some(tool.id.clone());
+            op.preset_id = Some(preset_id.to_string());
+            op.passes.multiple_depths = true;
+            op.passes.max_stepdown = ParamLength::from_mm(1.0);
+            op
+        };
+
+        let analyze = |op: &Operation, mat: &WorkpieceMaterialProfile| {
+            let mut setup = test_setup_with_box_stock(100.0, 100.0, 20.0);
+            setup.operations = vec![op.clone()];
+            analyze_setup_machinability(
+                &setup,
+                std::slice::from_ref(&tool),
+                mat,
+                &milo,
+                None,
+                &[],
+                DisplayUnit::Millimeter,
+            )
+            .operations
+            .remove(0)
+        };
+
+        // 1. Exact, FamilyFallback, and AUTO_MATERIAL_PRESET_ID must NOT emit mismatch warning
+        for (label, op, mat) in [
+            ("Exact", make_op("al6061_rough"), &al6061),
+            ("FamilyFallback", make_op("al6061_rough"), &al7075),
+            ("AutoDerived", make_op(AUTO_MATERIAL_PRESET_ID), &wax),
+        ] {
+            let rep = analyze(&op, mat);
+            assert!(
+                !rep.findings
+                    .iter()
+                    .any(|f| f.kind == MachinabilityCheckKind::PresetMaterialMismatch),
+                "{label} must not emit PresetMaterialMismatch: {:?}",
+                rep.findings
+            );
+        }
+
+        // 2. Mismatched preset when tool HAS a matching preset -> offers authored preset fix
+        let mut op_brass = make_op("al6061_rough");
+        let rep_brass = analyze(&op_brass, &brass);
+        let finding_brass = rep_brass
+            .findings
+            .iter()
+            .find(|f| f.kind == MachinabilityCheckKind::PresetMaterialMismatch)
+            .expect("aluminum preset on brass project must emit PresetMaterialMismatch");
+        assert_eq!(finding_brass.severity, MachinabilitySeverity::Warning);
+        let fix_brass = finding_brass
+            .suggested_fix
+            .clone()
+            .expect("PresetMaterialMismatch must attach SetPresetId fix");
+        assert!(
+            matches!(
+                &fix_brass,
+                MachinabilityFix::SetPresetId { preset_id, .. } if preset_id == "brass_c360_rough"
+            ),
+            "expected fix to switch to brass_c360_rough, got {fix_brass:?}"
+        );
+        assert!(apply_machinability_fix(&mut op_brass, &fix_brass));
+        assert_eq!(op_brass.preset_id.as_deref(), Some("brass_c360_rough"));
+        let rep_brass_fixed = analyze(&op_brass, &brass);
+        assert!(
+            !rep_brass_fixed
+                .findings
+                .iter()
+                .any(|f| f.kind == MachinabilityCheckKind::PresetMaterialMismatch),
+            "applying SetPresetId fix must clear PresetMaterialMismatch"
+        );
+
+        // 3. Mismatched preset when tool has NO matching preset -> offers AUTO_MATERIAL_PRESET_ID
+        let mut op_wax = make_op("al6061_rough");
+        let rep_wax = analyze(&op_wax, &wax);
+        let finding_wax = rep_wax
+            .findings
+            .iter()
+            .find(|f| f.kind == MachinabilityCheckKind::PresetMaterialMismatch)
+            .expect("aluminum preset on machinable wax project must emit PresetMaterialMismatch");
+        let fix_wax = finding_wax
+            .suggested_fix
+            .clone()
+            .expect("mismatch without authored match must offer AUTO_MATERIAL_PRESET_ID fix");
+        assert!(
+            matches!(
+                &fix_wax,
+                MachinabilityFix::SetPresetId { preset_id, .. } if preset_id == AUTO_MATERIAL_PRESET_ID
+            ),
+            "expected fix to switch to AUTO_MATERIAL_PRESET_ID, got {fix_wax:?}"
+        );
+        assert!(apply_machinability_fix(&mut op_wax, &fix_wax));
+        assert_eq!(op_wax.preset_id.as_deref(), Some(AUTO_MATERIAL_PRESET_ID));
+        let rep_wax_fixed = analyze(&op_wax, &wax);
+        assert!(
+            !rep_wax_fixed
+                .findings
+                .iter()
+                .any(|f| f.kind == MachinabilityCheckKind::PresetMaterialMismatch),
+            "switching to AUTO_MATERIAL_PRESET_ID must clear PresetMaterialMismatch"
+        );
+
+        // 4. Manual RPM + cutting feed override suppresses mismatch warning; partial override does NOT
+        let mut op_partial_override = make_op("al6061_rough");
+        op_partial_override.feed_overrides.spindle_rpm = Some(10_000.0);
+        let rep_partial = analyze(&op_partial_override, &wax);
+        assert!(
+            rep_partial
+                .findings
+                .iter()
+                .any(|f| f.kind == MachinabilityCheckKind::PresetMaterialMismatch),
+            "RPM-only override without cutting feed override must still emit PresetMaterialMismatch"
+        );
+
+        let mut op_full_override = op_partial_override;
+        op_full_override.feed_overrides.cutting_feed_mm_min = Some(1_200.0);
+        let rep_full = analyze(&op_full_override, &wax);
+        assert!(
+            !rep_full
+                .findings
+                .iter()
+                .any(|f| f.kind == MachinabilityCheckKind::PresetMaterialMismatch),
+            "explicit manual RPM + cutting feed overrides must suppress PresetMaterialMismatch"
         );
     }
 }

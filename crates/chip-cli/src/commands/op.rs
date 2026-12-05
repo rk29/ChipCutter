@@ -14,7 +14,10 @@ use chip_project::{
     delete_operation_in_setup, duplicate_operation_in_setup, invalidate_changed_rest_dependents,
     mark_ops_dirty_with_rest, move_operation_to_slot, snapshot_rest_upstream_ids,
 };
-use chip_tools::{ToolLibrary, match_best_preset_for_material};
+use chip_tools::{
+    AUTO_MATERIAL_PRESET_ID, PresetMatchQuality, Tool, WorkpieceMaterialProfile,
+    is_auto_material_preset_id, match_best_preset_with_quality,
+};
 use clap::{Args, Subcommand};
 use serde::Serialize;
 
@@ -27,6 +30,7 @@ use crate::{
         },
         load_primary_cad_for_project, load_project_or_chipz,
         reach::find_tool_by_filter,
+        tools::{find_tool_in_global_catalog, load_cli_global_tool_catalog},
     },
     io::CliExitCode,
 };
@@ -39,7 +43,8 @@ pub enum OpCommands {
     Inspect(Box<OpInspectArgs>),
     /// Add a new CAM operation of any of the 18 strategies (plus `adaptive-2d`) to a Setup.
     Add(Box<OpAddArgs>),
-    /// Edit an existing operation's tool, heights, passes, strategy params, rest, or feed-opt (propagating Rest DAG dirty flags).
+    /// Edit an existing operation's tool, preset, heights, passes, strategy params, rest, or feed-opt (propagating Rest DAG dirty flags).
+    #[command(alias = "set", alias = "set-tool")]
     Edit(Box<OpEditArgs>),
     /// Bind 3D B-Rep faces/edges/holes or 2D sketch regions/entities/layers to an operation.
     Select(Box<OpSelectArgs>),
@@ -85,7 +90,7 @@ pub struct OpInspectArgs {
 /// Shared ergonomic cutting/height/boundary/tabs/rest/feed-opt/JSON flags for `op add` and `op edit`.
 #[derive(Debug, Args)]
 pub struct OpParamFlags {
-    /// Optional preset ID override on the assigned tool.
+    /// Optional preset ID override on the assigned tool (`auto` / `__auto_material__` selects dynamic physics-derived feeds/speeds; `none` clears).
     #[arg(long)]
     pub preset: Option<String>,
     /// Clearance Z height spec (e.g. `setup_clearance`, `stock_top+10`).
@@ -202,9 +207,12 @@ pub struct OpAddArgs {
     /// Operation strategy kind (all 18 strategies + `adaptive-2d`: `facing`, `contour-2d`, `pocket-2d`, `adaptive-2d`, `drill-bore`, `chamfer-trace`, `vcarve`, `waterline-3d`, `adaptive-3d`, `parallel-3d`, `scallop-3d`, `pencil-3d`, `deburr-3d`, `rotary-2linear`, `rotary-4axis-sim`, `thread-mill`, `slot-undercut`, `dovetail`, `undercut-3d`).
     #[arg(long)]
     pub strategy: String,
-    /// Optional cutting tool ID, number (`T1` / `1`), or name (auto-selects first compatible tool if omitted).
+    /// Optional cutting tool ID, number (`T1` / `1`), or name from project or unified global tool library (auto-selects first compatible tool if omitted).
     #[arg(long)]
     pub tool: Option<String>,
+    /// Override user configuration root directory for global tool/machine lookup.
+    #[arg(long)]
+    pub config_dir: Option<PathBuf>,
     /// Optional explicit operation ID.
     #[arg(long)]
     pub id: Option<String>,
@@ -234,9 +242,12 @@ pub struct OpEditArgs {
     /// Rename operation.
     #[arg(long)]
     pub name: Option<String>,
-    /// Change assigned cutting tool (ID, number `T1`/`1`, or name).
+    /// Change assigned cutting tool (ID, number `T1`/`1`, or name from project or unified global tool library).
     #[arg(long)]
     pub tool: Option<String>,
+    /// Override user configuration root directory for global tool/machine lookup.
+    #[arg(long)]
+    pub config_dir: Option<PathBuf>,
     /// Clear all per-operation feed/speed overrides so preset values are inherited.
     #[arg(long)]
     pub clear_overrides: bool,
@@ -447,16 +458,28 @@ fn apply_stepover_to_strategy(strategy: &mut StrategyParams, val: ParamLength) {
     }
 }
 
+fn initial_preset_id_for_tool(tool: &Tool, material: &WorkpieceMaterialProfile) -> String {
+    match match_best_preset_with_quality(tool, material) {
+        Some(best) if best.quality != PresetMatchQuality::Mismatch => best.preset.id.clone(),
+        _ => AUTO_MATERIAL_PRESET_ID.to_string(),
+    }
+}
+
 fn apply_op_param_flags(
     op: &mut Operation,
     flags: &OpParamFlags,
     ctx: &EvalContext,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(ref pid) = flags.preset {
-        op.preset_id = if pid.trim().is_empty() || pid.eq_ignore_ascii_case("none") {
+        let trimmed = pid.trim();
+        op.preset_id = if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
             None
+        } else if trimmed.eq_ignore_ascii_case("auto")
+            || trimmed.eq_ignore_ascii_case(AUTO_MATERIAL_PRESET_ID)
+        {
+            Some(AUTO_MATERIAL_PRESET_ID.to_string())
         } else {
-            Some(pid.trim().to_string())
+            Some(trimmed.to_string())
         };
     }
 
@@ -874,12 +897,19 @@ pub fn run_op_inspect(args: OpInspectArgs) -> Result<CliExitCode, Box<dyn std::e
             op.name,
             setup.id
         );
+        let preset_display = match op.preset_id.as_deref() {
+            None => "<default>",
+            Some(pid) if is_auto_material_preset_id(Some(pid)) => {
+                "Auto (Derived from Project Material)"
+            }
+            Some(pid) => pid,
+        };
         crate::cli_println!(
             "Kind: {} | Suppressed: {} | Tool: {} | Preset: {}",
             op.kind.label(),
             op.suppressed,
             op.tool_id.as_ref().map_or("<none>", |t| t.0.as_str()),
-            op.preset_id.as_deref().unwrap_or("<auto>")
+            preset_display
         );
         crate::cli_println!(
             "Selections ({}): {}",
@@ -907,15 +937,19 @@ pub fn run_op_add(args: OpAddArgs) -> Result<CliExitCode, Box<dyn std::error::Er
     let mut proj = ProjectDocument::load_from_path(&args.project)?;
     let si = find_setup_index(&proj, args.setup.as_deref())?;
     let parsed_kind = parse_strategy_kind(&args.strategy)?;
-    let global_tools = ToolLibrary::default();
+    let catalog = load_cli_global_tool_catalog(
+        args.config_dir.as_deref(),
+        Some(proj.effective_machine_id()),
+        args.project.parent(),
+    );
 
     let op_idx = match parsed_kind {
         ParsedStrategyKind::Kind(kind) => {
-            create_default_operation_in_setup(&mut proj, &global_tools, si, kind)
+            create_default_operation_in_setup(&mut proj, &catalog.library, si, kind)
                 .ok_or("failed to create operation")?
         }
         ParsedStrategyKind::Adaptive2D => {
-            create_adaptive_2d_operation_in_setup(&mut proj, &global_tools, si)
+            create_adaptive_2d_operation_in_setup(&mut proj, &catalog.library, si)
                 .ok_or("failed to create 2D adaptive operation")?
         }
     };
@@ -941,9 +975,9 @@ pub fn run_op_add(args: OpAddArgs) -> Result<CliExitCode, Box<dyn std::error::Er
     if let Some(ref tool_filter) = args.tool {
         let found = find_tool_by_filter(&proj.tools, tool_filter)
             .cloned()
-            .or_else(|| find_tool_by_filter(&global_tools.tools, tool_filter).cloned())
+            .or_else(|| find_tool_in_global_catalog(&catalog, tool_filter).cloned())
             .ok_or_else(|| {
-                format!("tool '{tool_filter}' not found in project or starter library")
+                format!("tool '{tool_filter}' not found in project or global tool library")
             })?;
         let op_kind = proj.setups[si].operations[op_idx].kind;
         if !op_kind.is_compatible_with_tool(&found) {
@@ -959,7 +993,7 @@ pub fn run_op_add(args: OpAddArgs) -> Result<CliExitCode, Box<dyn std::error::Er
         proj.ensure_tool_embedded(&found);
         let op = &mut proj.setups[si].operations[op_idx];
         op.tool_id = Some(found.id.clone());
-        op.preset_id = match_best_preset_for_material(&found, &mat).map(|p| p.id.clone());
+        op.preset_id = Some(initial_preset_id_for_tool(&found, &mat));
     }
 
     let ctx = EvalContext::new(proj.display_units);
@@ -1009,7 +1043,17 @@ pub fn run_op_edit(args: OpEditArgs) -> Result<CliExitCode, Box<dyn std::error::
     if let Some(ref tool_filter) = args.tool {
         let found = find_tool_by_filter(&proj.tools, tool_filter)
             .cloned()
-            .ok_or_else(|| format!("tool '{tool_filter}' not found in project tool library"))?;
+            .or_else(|| {
+                let catalog = load_cli_global_tool_catalog(
+                    args.config_dir.as_deref(),
+                    Some(proj.effective_machine_id()),
+                    args.project.parent(),
+                );
+                find_tool_in_global_catalog(&catalog, tool_filter).cloned()
+            })
+            .ok_or_else(|| {
+                format!("tool '{tool_filter}' not found in project or global tool library")
+            })?;
         let op_kind = proj.setups[si].operations[oi].kind;
         if !op_kind.is_compatible_with_tool(&found) {
             return Err(format!(
@@ -1021,9 +1065,10 @@ pub fn run_op_edit(args: OpEditArgs) -> Result<CliExitCode, Box<dyn std::error::
             .into());
         }
         let mat = proj.effective_workpiece_material();
+        proj.ensure_tool_embedded(&found);
         let op = &mut proj.setups[si].operations[oi];
         op.tool_id = Some(found.id.clone());
-        op.preset_id = match_best_preset_for_material(&found, &mat).map(|p| p.id.clone());
+        op.preset_id = Some(initial_preset_id_for_tool(&found, &mat));
     }
     if args.clear_overrides {
         proj.setups[si].operations[oi].feed_overrides.clear_all();
