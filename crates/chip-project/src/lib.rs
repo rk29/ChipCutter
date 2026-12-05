@@ -36,9 +36,9 @@ pub use document::{
 pub use history::UndoHistory;
 pub use mutations::{
     QuickFixturePreset, add_fixture_plate_in_setup, add_fixture_preset_in_setup, add_plate_clamp,
-    add_plate_dowel_pin, add_setup_in_project, add_sketch_entity_preset_in_project,
-    apply_fixture_plate_workflow_plan, apply_flip_jig_plan, apply_soft_jaw_plan,
-    create_adaptive_2d_operation_in_setup, create_and_link_shared_avoid,
+    add_plate_dowel_pin, add_rotary_module_fixture_in_setup, add_setup_in_project,
+    add_sketch_entity_preset_in_project, apply_fixture_plate_workflow_plan, apply_flip_jig_plan,
+    apply_soft_jaw_plan, create_adaptive_2d_operation_in_setup, create_and_link_shared_avoid,
     create_default_operation_in_setup, delete_operation_in_setup, detach_shared_avoid_to_local,
     duplicate_fixture_in_setup, duplicate_operation_in_setup, duplicate_setup_in_project,
     duplicate_sketch_entity_in_sketch, duplicate_sketch_in_project,

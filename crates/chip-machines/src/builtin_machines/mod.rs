@@ -44,5 +44,5 @@ pub const CARVERA_MACHINE_ID: &str = "carvera";
 /// Built-in read-only machine ID for the Makera Carvera Air.
 pub const CARVERA_AIR_MACHINE_ID: &str = "carvera-air";
 
-/// Built-in read-only machine ID for the Makera Carvera Z1.
+/// Built-in read-only machine ID for the Makera Z1.
 pub const CARVERA_Z1_MACHINE_ID: &str = "carvera-z1";

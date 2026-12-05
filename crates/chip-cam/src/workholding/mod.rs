@@ -18,7 +18,8 @@ pub use mesh_gen::{
 pub use model::{
     FixtureBody, FixtureGridHoleKind, FixtureGridPattern, FixtureKind, FixturePlateClamp,
     FixturePlateGridOverlay, FixturePlatePin, FixturePlatePreset, FixtureZRef, GridCoord,
-    ResolvedFixtureSolid, ViseClampAxis, ViseFixedSide,
+    ResolvedFixtureSolid, RotaryChuckKind, RotaryFixturePreset, RotaryJawOrientation,
+    RotaryModuleSpec, RotaryPresetDims, ViseClampAxis, ViseFixedSide,
 };
 pub use plate_grid::{
     FixturePlateSlotIssue, FixturePlateSlotIssueKind, grid_coord_to_xy_mm, hole_kind_at,
@@ -632,17 +633,18 @@ mod tests {
             ));
             // Two bolt-down clamps (default StockTop = 0):
             // stud shaft Z = -20 .. 0, strap Z = 0 .. 10, bolt head Z = 10 .. 16
+            // On StaggeredCombined (row_step = 10 mm), (0, -6) = (0, -60) and (0, 6) = (0, +60).
             clamps.push(FixturePlateClamp::default_at(
                 "clamp_1",
                 "Front Clamp",
-                GridCoord::new(0, -3),
+                GridCoord::new(0, -6),
                 90.0,
                 6.0,
             ));
             clamps.push(FixturePlateClamp::default_at(
                 "clamp_2",
                 "Rear Clamp",
-                GridCoord::new(0, 3),
+                GridCoord::new(0, 6),
                 270.0,
                 6.0,
             ));
@@ -747,7 +749,7 @@ mod tests {
             let mut clamp = FixturePlateClamp::default_at(
                 "clamp_1",
                 "Front Clamp",
-                GridCoord::new(0, -3),
+                GridCoord::new(0, -6),
                 90.0,
                 6.0,
             );
@@ -977,7 +979,7 @@ mod tests {
             let mut clamp = FixturePlateClamp::default_at(
                 "clamp_top",
                 "Stock-Top Clamp",
-                GridCoord::new(0, -3), // bolt at (0, -60), strap nose extends toward +Y (-42)
+                GridCoord::new(0, -6), // bolt at (0, -60) on StaggeredCombined, strap nose extends toward +Y (-42)
                 90.0,
                 6.0, // bolt_diameter = 9.0 mm (radius 4.5 mm)
             );
@@ -1220,7 +1222,7 @@ mod tests {
                 pins.push(FixturePlatePin::new(
                     "pin_ref",
                     "Pin A",
-                    GridCoord::new(-3, 2),
+                    GridCoord::new(-3, 4),
                     6.0,
                     12.0,
                     true,
@@ -1228,7 +1230,7 @@ mod tests {
                 pins.push(FixturePlatePin::new(
                     "pin_sec",
                     "Pin B",
-                    GridCoord::new(1, 2),
+                    GridCoord::new(1, 4),
                     6.0,
                     12.0,
                     false,
@@ -1274,7 +1276,7 @@ mod tests {
                 assert_eq!(datum.fixture_id, "plate_1");
                 assert_eq!(datum.pin_id, "pin_ref");
                 assert_eq!(datum.pin_name, "Pin A");
-                assert_eq!(datum.grid_coord, GridCoord::new(-3, 2));
+                assert_eq!(datum.grid_coord, GridCoord::new(-3, 4));
                 assert_eq!(datum.z_datum, z_datum);
                 assert!(approx_eq(datum.pin_xy_wcs_mm[0], 0.0, 1e-9));
                 assert!(approx_eq(datum.pin_xy_wcs_mm[1], 0.0, 1e-9));
@@ -1359,11 +1361,11 @@ mod tests {
                 assert!(sol.footprint_2d.contains_point(DVec2::ZERO));
                 assert!(!sol.footprint_2d.contains_point(DVec2::new(4.5, 0.0)));
 
-                // Overlay grid hole for (-3, 2) must sit at exact (0.0, 0.0)!
+                // Overlay grid hole for (-3, 4) must sit at exact (0.0, 0.0)!
                 let ref_hole = overlay
                     .holes
                     .iter()
-                    .find(|h| h.coord == GridCoord::new(-3, 2))
+                    .find(|h| h.coord == GridCoord::new(-3, 4))
                     .expect("reference grid hole present in overlay");
                 assert!(approx_eq(ref_hole.xy_wcs.x, 0.0, 1e-9));
                 assert!(approx_eq(ref_hole.xy_wcs.y, 0.0, 1e-9));
@@ -1371,7 +1373,7 @@ mod tests {
                 // Description helpers include pin name + grid coord when fixtures are passed, clean fallback otherwise
                 let rich_desc = describe_wcs_origin_with_fixtures(&setup.wcs, &setup.fixtures);
                 assert!(rich_desc.contains("Pin A"));
-                assert!(rich_desc.contains("col=-3, row=2"));
+                assert!(rich_desc.contains("col=-3, row=4"));
                 assert!(rich_desc.contains(z_datum.label()));
                 let fallback_desc = describe_wcs_origin(&setup.wcs);
                 assert!(fallback_desc.contains("pin_ref"));
@@ -1413,7 +1415,7 @@ mod tests {
             pins.push(FixturePlatePin::new(
                 "pin_b",
                 "Upper Pin",
-                GridCoord::new(-3, 3), // (-60, 60) -> +60 mm in +Y (90 deg) from pin_a
+                GridCoord::new(-3, 6), // (-60, 60) on StaggeredCombined -> +60 mm in +Y (90 deg) from pin_a
                 6.0,
                 10.0,
                 false,
@@ -1738,5 +1740,237 @@ mod tests {
             .raycast(DVec3::new(0.0, 0.0, 20.0), DVec3::NEG_Z, f64::INFINITY)
             .expect("raycast hits odd-row datum pin shifted to WCS origin (0, 0)");
         assert!(approx_eq(hit.point.z, 10.0, 1e-6));
+    }
+
+    #[test]
+    fn smw_metric_20mm_defaults_to_staggered_combined_and_accepts_both_pins_and_clamps() {
+        assert_eq!(
+            FixturePlatePreset::SmwMetric20mm.default_pattern(),
+            FixtureGridPattern::StaggeredCombined
+        );
+        let fresh = FixtureBody::default_fixture_plate(
+            "plate_smw20",
+            FixturePlatePreset::SmwMetric20mm.short_name(),
+            FixturePlatePreset::SmwMetric20mm,
+        );
+        match &fresh.kind {
+            FixtureKind::FixturePlate {
+                preset,
+                hole_pattern,
+                ..
+            } => {
+                assert_eq!(*preset, FixturePlatePreset::SmwMetric20mm);
+                assert_eq!(*hole_pattern, FixtureGridPattern::StaggeredCombined);
+                for coord in [
+                    GridCoord::new(0, 0),
+                    GridCoord::new(1, 0),
+                    GridCoord::new(0, 1),
+                    GridCoord::new(-1, 1),
+                ] {
+                    let hk = hole_kind_at(*hole_pattern, coord);
+                    assert!(hk.accepts_dowel_pin());
+                    assert!(hk.accepts_clamp_bolt());
+                }
+            }
+            other => panic!("expected FixturePlate, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn rotary_module_presets_chucks_orientations_axes_are_watertight_and_trigger_rule6_and_rapid_lift()
+     {
+        use crate::{
+            MotionRole, RotaryAxisKind, SegmentMotion3D, ToolAssemblyProfile, ToolpathBuilder,
+            ToolpathSegment3D, check_segments_fixture_collisions_par,
+            route_toolpath_around_fixtures,
+        };
+        use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId};
+
+        let (mut setup, resolved) = make_box_setup(100.0, 40.0, 40.0);
+        // Stock spans X: [-50, 50], Y: [-20, 20], Z: [-40, 0]
+
+        // 1. Default presets: CarveraAir4thAxis & MakeraZ14thAxis default to FourJaw + Reverse
+        for preset in [
+            RotaryFixturePreset::CarveraAir4thAxis,
+            RotaryFixturePreset::MakeraZ14thAxis,
+        ] {
+            let body = FixtureBody::default_rotary_module("rot_def", preset.short_name(), preset);
+            assert_eq!(body.kind.short_badge(), "Rotary");
+            match &body.kind {
+                FixtureKind::RotaryModule(rot) => {
+                    assert_eq!(rot.chuck_kind, RotaryChuckKind::FourJaw);
+                    assert_eq!(rot.jaw_orientation, RotaryJawOrientation::Reverse);
+                    assert!(approx_eq(rot.chuck_diameter.value_mm, 50.0, 1e-6));
+                }
+                other => panic!("expected RotaryModule, got {other:?}"),
+            }
+        }
+
+        // 2. Watertight manifold check across all presets, chuck kinds, jaw orientations, axes, and sides
+        for preset in RotaryFixturePreset::ALL {
+            for chuck_kind in RotaryChuckKind::ALL {
+                for jaw_orientation in RotaryJawOrientation::ALL {
+                    for axis in RotaryAxisKind::ALL {
+                        for chuck_end_positive in [false, true] {
+                            let mut body = FixtureBody::default_rotary_module(
+                                "rot_test",
+                                preset.short_name(),
+                                preset,
+                            );
+                            if let FixtureKind::RotaryModule(rot) = &mut body.kind {
+                                rot.axis = axis;
+                                rot.chuck_end_positive = chuck_end_positive;
+                                rot.chuck_kind = chuck_kind;
+                                rot.jaw_orientation = jaw_orientation;
+                            }
+                            setup.fixtures = vec![body];
+                            let solids = resolve_setup_fixtures_parametric(
+                                &setup,
+                                &resolved,
+                                DisplayUnit::Millimeter,
+                            )
+                            .unwrap();
+                            assert_eq!(solids.len(), 1);
+                            assert_watertight_outward_solid(
+                                &solids[0].mesh_wcs,
+                                &format!(
+                                    "{preset:?}/{chuck_kind:?}/{jaw_orientation:?}/{axis:?}/pos={chuck_end_positive}"
+                                ),
+                            );
+                            assert!(!solids[0].footprint_2d.is_empty());
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Reverse jaws protrude radially farther than Forward jaws; 4-jaw has more triangles than 3-jaw
+        let mut rot_rev = FixtureBody::default_rotary_module(
+            "rot_rev",
+            "Carvera Air Reverse",
+            RotaryFixturePreset::CarveraAir4thAxis,
+        );
+        if let FixtureKind::RotaryModule(rot) = &mut rot_rev.kind {
+            rot.include_tailstock = false;
+            rot.include_base_plate = false;
+            rot.headstock_height = ParamLength::from_mm(40.0);
+            rot.headstock_width = ParamLength::from_mm(40.0);
+        }
+        let mut rot_fwd = rot_rev.clone();
+        if let FixtureKind::RotaryModule(rot) = &mut rot_fwd.kind {
+            rot.jaw_orientation = RotaryJawOrientation::Forward;
+        }
+        let mut rot_3jaw = rot_rev.clone();
+        if let FixtureKind::RotaryModule(rot) = &mut rot_3jaw.kind {
+            rot.chuck_kind = RotaryChuckKind::ThreeJaw;
+        }
+        setup.fixtures = vec![rot_rev, rot_fwd, rot_3jaw];
+        let cmp =
+            resolve_setup_fixtures_parametric(&setup, &resolved, DisplayUnit::Millimeter).unwrap();
+        // Reverse 4-jaw extends to chuck_r (25) + jaw_radial_step (6) = 31 mm, Forward stays at 25 mm
+        assert!(
+            cmp[0].aabb_wcs.max.z > cmp[1].aabb_wcs.max.z + 4.0,
+            "Reverse jaw max Z ({:.2}) should exceed Forward jaw max Z ({:.2})",
+            cmp[0].aabb_wcs.max.z,
+            cmp[1].aabb_wcs.max.z
+        );
+        assert!(
+            cmp[0].mesh_wcs.len() > cmp[2].mesh_wcs.len(),
+            "4-jaw chuck ({} tris) should have more triangles than 3-jaw chuck ({} tris)",
+            cmp[0].mesh_wcs.len(),
+            cmp[2].mesh_wcs.len()
+        );
+
+        // 4. Rule 6 FixtureCollision & auto_avoid_fixtures_on_rapids on Carvera Air 4th-Axis + tailstock
+        let rot_full = FixtureBody::default_rotary_module(
+            "rot_air",
+            "Carvera Air 4th-Axis",
+            RotaryFixturePreset::CarveraAir4thAxis,
+        );
+
+        setup.fixtures = vec![rot_full];
+        let fixtures =
+            resolve_setup_fixtures_parametric(&setup, &resolved, DisplayUnit::Millimeter).unwrap();
+        let tool = Tool {
+            id: ToolId("t_3mm".to_string()),
+            tool_number: 1,
+            length_offset_number: 1,
+            diameter_offset_number: 1,
+            name: "3.175mm Flat Endmill".to_string(),
+            vendor: None,
+            product_id: None,
+            native_unit: DisplayUnit::Millimeter,
+            spindle_direction: SpindleDirection::Cw,
+            default_coolant: CoolantMode::AirBlast,
+            stickout_length_mm: 24.0,
+            geometry: CutterGeometry::FlatEndmill {
+                diameter_mm: 3.175,
+                flute_length_mm: 12.0,
+                overall_length_mm: 40.0,
+                shank_diameter_mm: 3.175,
+                flutes: 1,
+            },
+            presets: Vec::new(),
+        };
+        let profile = ToolAssemblyProfile::from_tool(&tool);
+        let make_cut = |start: DVec3, end: DVec3| ToolpathSegment3D {
+            start_wcs: start,
+            end_wcs: end,
+            motion: SegmentMotion3D::Linear {
+                feed_mm_min: 600.0,
+                role: MotionRole::Cut,
+            },
+            start_rotary_deg: 0.0,
+            end_rotary_deg: 0.0,
+        };
+        // Chuck face sits at X = -50 (jaws reach X = -36), headstock X in [-132, -70],
+        // tailstock cone/housing X in [+50, +110]; open stock center X in [-25, +35], Z = 25 is clear.
+        let segs = vec![
+            (
+                0usize,
+                0usize,
+                make_cut(
+                    DVec3::new(-60.0, -10.0, 10.0),
+                    DVec3::new(-60.0, 10.0, 10.0),
+                ), // Hits chuck body
+            ),
+            (
+                1,
+                0,
+                make_cut(DVec3::new(80.0, -10.0, 10.0), DVec3::new(80.0, 10.0, 10.0)), // Hits tailstock
+            ),
+            (
+                2,
+                0,
+                make_cut(DVec3::new(-10.0, 0.0, 20.0), DVec3::new(20.0, 0.0, 20.0)), // Open machining zone -> clear
+            ),
+        ];
+        let hits = check_segments_fixture_collisions_par(&segs, &[profile], &fixtures, false);
+        let hit_indices: Vec<usize> = hits.iter().map(|(i, _)| *i).collect();
+        assert_eq!(hit_indices, vec![0, 1]);
+
+        // Rapid routing lifts G0 move crossing headstock (Y in [-41, +41]) cleanly above headstock top!
+        let head_top_z = fixtures[0].aabb_wcs.max.z;
+        let mut tb = ToolpathBuilder::new("op_rotary_rapid");
+        tb.rapid_to(DVec3::new(-100.0, -60.0, 10.0));
+        tb.rapid_to(DVec3::new(-100.0, 60.0, 10.0));
+        let mut tp = tb.finish();
+        let summary =
+            route_toolpath_around_fixtures(&mut tp, &tool, &resolved, &fixtures, true, None);
+        assert!(summary.rapid_lifts_inserted >= 1);
+        assert!(summary.max_lifted_z_wcs > head_top_z);
+        let routed_items: Vec<(usize, usize, ToolpathSegment3D)> = tp
+            .segments_wcs
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(i, s)| (i, 0, s))
+            .collect();
+        let post_hits =
+            check_segments_fixture_collisions_par(&routed_items, &[profile], &fixtures, false);
+        assert!(
+            post_hits.is_empty(),
+            "expected zero post-routing rotary fixture hits, got {post_hits:?}"
+        );
     }
 }

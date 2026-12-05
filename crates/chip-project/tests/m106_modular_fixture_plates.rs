@@ -1,15 +1,16 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use chip_cam::{
-    FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, FixtureZRef, GridCoord,
-    Operation, OperationKind, OperationStatus,
+    FixtureGridPattern, FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset,
+    FixtureZRef, GridCoord, Operation, OperationKind, OperationStatus, RotaryChuckKind,
+    RotaryFixturePreset, RotaryJawOrientation,
 };
 use chip_math::ParamLength;
 use chip_project::{
     DiagnosticSeverity, ProjectDocument, QuickFixturePreset, add_fixture_plate_in_setup,
     add_fixture_preset_in_setup, add_plate_clamp, add_plate_dowel_pin,
-    compute_operation_input_hash, remove_plate_hardware, update_plate_clamp,
-    update_plate_dowel_pin, validate_project,
+    add_rotary_module_fixture_in_setup, compute_operation_input_hash, remove_plate_hardware,
+    update_plate_clamp, update_plate_dowel_pin, validate_project,
 };
 
 #[test]
@@ -73,6 +74,7 @@ fn fixture_plate_toml_roundtrip_preserves_schema_v3_and_zero_diff_on_plain_proje
     assert!(toml_text.contains("schema_version = 3"));
     assert!(toml_text.contains("type = \"fixture_plate\""));
     assert!(toml_text.contains("preset = \"smw_metric20mm\""));
+    assert!(toml_text.contains("hole_pattern = \"staggered_combined\""));
     assert!(toml_text.contains("z_reference = \"stock_top\""));
     assert!(toml_text.contains("z_reference = \"stock_bottom\""));
 
@@ -82,13 +84,47 @@ fn fixture_plate_toml_roundtrip_preserves_schema_v3_and_zero_diff_on_plain_proje
     assert_eq!(reparsed.to_toml_string().unwrap(), toml_text);
 
     // 3. Backward compatibility: legacy v3 TOML omitting `z_reference` and `z_offset` defaults to StockTop + 0.0 mm
-    let legacy_toml = toml_text.replace("z_reference = \"stock_top\"\n", "");
+    //    AND legacy explicit `hole_pattern = "alternating_checkerboard"` on `smw_metric20mm` deserializes verbatim!
+    let legacy_toml = toml_text
+        .replace("z_reference = \"stock_top\"\n", "")
+        .replace(
+            "hole_pattern = \"staggered_combined\"",
+            "hole_pattern = \"alternating_checkerboard\"",
+        );
     let legacy_reparsed = ProjectDocument::from_toml_str(&legacy_toml).unwrap();
-    if let FixtureKind::FixturePlate { clamps, .. } = &legacy_reparsed.setups[0].fixtures[0].kind {
+    if let FixtureKind::FixturePlate {
+        hole_pattern,
+        clamps,
+        ..
+    } = &legacy_reparsed.setups[0].fixtures[0].kind
+    {
+        assert_eq!(*hole_pattern, FixtureGridPattern::AlternatingCheckerboard);
         assert_eq!(clamps[0].z_reference, FixtureZRef::StockTop);
         assert!((clamps[0].z_offset.value_mm).abs() < 1e-9);
     } else {
         panic!("expected FixturePlate");
+    }
+
+    // 4. Built-in 4th-axis RotaryModule fixture TOML roundtrip (default 4-jaw reverse + 3-jaw forward)
+    let rot_idx =
+        add_rotary_module_fixture_in_setup(&mut proj, 0, RotaryFixturePreset::MakeraZ14thAxis)
+            .unwrap();
+    assert_eq!(rot_idx, 1);
+    let rot_toml = proj.to_toml_string().unwrap();
+    assert!(rot_toml.contains("type = \"rotary_module\""));
+    assert!(rot_toml.contains("preset = \"makera_z1_4th_axis\""));
+    assert!(rot_toml.contains("chuck_kind = \"four_jaw\""));
+    assert!(rot_toml.contains("jaw_orientation = \"reverse\""));
+    let rot_reparsed = ProjectDocument::from_toml_str(&rot_toml).unwrap();
+    assert_eq!(
+        rot_reparsed.setups[0].fixtures[rot_idx],
+        proj.setups[0].fixtures[rot_idx]
+    );
+    if let FixtureKind::RotaryModule(rot) = &rot_reparsed.setups[0].fixtures[rot_idx].kind {
+        assert_eq!(rot.chuck_kind, RotaryChuckKind::FourJaw);
+        assert_eq!(rot.jaw_orientation, RotaryJawOrientation::Reverse);
+    } else {
+        panic!("expected RotaryModule");
     }
 }
 
@@ -219,8 +255,10 @@ fn plate_mutations_snap_slots_enforce_single_datum_and_invalidate_cache_hashes()
 #[test]
 fn validate_project_reports_errors_and_warnings_for_invalid_fixture_plate_slots() {
     let mut proj = ProjectDocument::new("Plate Validation");
+    // Use an alternating-checkerboard preset (`SmwImperialHalfInch`) to verify strict pin/clamp
+    // hole-kind mismatch diagnostics alongside duplicate-slot and out-of-bounds checks.
     let fix_idx =
-        add_fixture_plate_in_setup(&mut proj, 0, FixturePlatePreset::SmwMetric20mm).unwrap();
+        add_fixture_plate_in_setup(&mut proj, 0, FixturePlatePreset::SmwImperialHalfInch).unwrap();
 
     // Insert intentionally invalid placements (snap_to_nearest_valid = false):
     // 1. Valid pin at (-1, 0)

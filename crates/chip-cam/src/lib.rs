@@ -121,7 +121,8 @@ pub use wcs::{
 pub use workholding::{
     FixtureBody, FixtureGridHoleKind, FixtureGridPattern, FixtureKind, FixturePlateClamp,
     FixturePlateGridOverlay, FixturePlatePin, FixturePlatePreset, FixturePlateSlotIssue,
-    FixturePlateSlotIssueKind, FixtureZRef, GridCoord, ResolvedFixtureSolid, ViseClampAxis,
+    FixturePlateSlotIssueKind, FixtureZRef, GridCoord, ResolvedFixtureSolid, RotaryChuckKind,
+    RotaryFixturePreset, RotaryJawOrientation, RotaryModuleSpec, RotaryPresetDims, ViseClampAxis,
     ViseFixedSide, grid_coord_to_xy_mm, hole_kind_at, nearest_grid_coord_of_kind,
     resolve_fixture_body_with_plate_shift, resolve_setup_fixtures,
     resolve_setup_fixtures_parametric, validate_fixture_plate_slots,

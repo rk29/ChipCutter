@@ -2162,7 +2162,7 @@ pub fn builtin_carvera_air_machine() -> MachineDefinition {
     def
 }
 
-/// Read-only built-in profile for the **Makera Carvera Z1** compact desktop smart CNC
+/// Read-only built-in profile for the **Makera Z1** compact desktop smart CNC
 /// with 150 W lever quick-change spindle, optional 4th-axis rotary module, and the Makera 1/8"
 /// (3.175 mm) Essential Milling Bit Set (Extended, 52-piece pack / 26 unique cutters) with
 /// conservative 150 W presets.
@@ -2170,7 +2170,7 @@ pub fn builtin_carvera_z1_machine() -> MachineDefinition {
     let mut def = MachineDefinition {
         schema_version: MachineDefinition::CURRENT_SCHEMA_VERSION,
         id: CARVERA_Z1_MACHINE_ID.to_string(),
-        name: "Makera Carvera Z1".to_string(),
+        name: "Makera Z1".to_string(),
         manufacturer: Some("Makera".to_string()),
         description: Some(
             "Compact desktop smart CNC with 150 W lever quick-change 1/8\" spindle, auto tool-height probe, optional 4th-axis rotary module, and Makera 1/8\" Essential Milling Bit Set (Extended) with conservative 150 W presets."

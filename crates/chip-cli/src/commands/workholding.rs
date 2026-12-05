@@ -4,7 +4,8 @@ use crate::io::CliExitCode;
 
 use chip_cad::load_model_bytes_cad_doc;
 use chip_cam::{
-    FixtureBody, FixtureKind, FixtureZRef, Setup, ViseClampAxis, ViseFixedSide, WorkOffsetSlot,
+    FixtureBody, FixtureKind, FixtureZRef, RotaryAxisKind, RotaryChuckKind, RotaryFixturePreset,
+    RotaryJawOrientation, Setup, ViseClampAxis, ViseFixedSide, WorkOffsetSlot,
     resolve_fixture_body_with_plate_shift, resolve_setup_fixtures,
 };
 use chip_math::{DVec2, EvalContext, ParamLength};
@@ -204,6 +205,54 @@ pub struct AddFixtureModelArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct AddRotaryArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Optional display name for the 4th-axis rotary module fixture.
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Built-in rotary module preset (`carvera-air`, `makera-z1`, `custom`).
+    #[arg(long, default_value = "carvera-air")]
+    pub preset: String,
+    /// Chuck type (`3-jaw` or `4-jaw`; defaults to the preset's chuck kind).
+    #[arg(long)]
+    pub chuck: Option<String>,
+    /// Stepped jaw orientation (`forward` or `reverse`; defaults to the preset's orientation).
+    #[arg(long)]
+    pub jaws: Option<String>,
+    /// Rotary centerline axis (`x`, `y`, `z`; defaults to Setup rotary axis if enabled, else `x`).
+    #[arg(long)]
+    pub axis: Option<String>,
+    /// Chuck side along rotary axis (`negative` or `positive`; defaults to Setup rotary side).
+    #[arg(long)]
+    pub chuck_end: Option<String>,
+    /// Include opposite-end live-center tailstock (overrides preset default).
+    #[arg(long, conflicts_with = "no_tailstock")]
+    pub tailstock: bool,
+    /// Omit opposite-end live-center tailstock (overrides preset default).
+    #[arg(long, conflicts_with = "tailstock")]
+    pub no_tailstock: bool,
+    /// Include mounting base plate underneath headstock/tailstock (overrides preset default).
+    #[arg(long, conflicts_with = "no_base_plate")]
+    pub base_plate: bool,
+    /// Omit mounting base plate (overrides preset default).
+    #[arg(long, conflicts_with = "base_plate")]
+    pub no_base_plate: bool,
+    /// Safety clearance margin halo (`mm`).
+    #[arg(long, default_value_t = 1.0)]
+    pub clearance: f64,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
 pub struct RemoveFixtureArgs {
     /// Path to `.chip.toml` project file.
     pub project: PathBuf,
@@ -257,6 +306,62 @@ pub(crate) fn parse_z_ref(raw: &str) -> Result<FixtureZRef, String> {
         "wcs_origin" | "wcs-origin" | "wcs" | "origin" => Ok(FixtureZRef::WcsOrigin),
         other => Err(format!(
             "invalid --z-ref '{other}'; expected 'stock_top', 'stock_bottom', or 'wcs_origin'"
+        )),
+    }
+}
+
+fn parse_rotary_preset(raw: &str) -> Result<RotaryFixturePreset, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "carvera-air" | "carvera_air" | "carvera-air-4th-axis" | "carvera" => {
+            Ok(RotaryFixturePreset::CarveraAir4thAxis)
+        }
+        "makera-z1" | "makera_z1" | "carvera-z1" | "carvera_z1" | "makera-z1-4th-axis" | "z1" => {
+            Ok(RotaryFixturePreset::MakeraZ14thAxis)
+        }
+        "custom" => Ok(RotaryFixturePreset::Custom),
+        other => Err(format!(
+            "invalid --preset '{other}'; expected 'carvera-air', 'makera-z1', or 'custom'"
+        )),
+    }
+}
+
+fn parse_rotary_chuck_kind(raw: &str) -> Result<RotaryChuckKind, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "3-jaw" | "3_jaw" | "three_jaw" | "three-jaw" | "3" => Ok(RotaryChuckKind::ThreeJaw),
+        "4-jaw" | "4_jaw" | "four_jaw" | "four-jaw" | "4" => Ok(RotaryChuckKind::FourJaw),
+        other => Err(format!(
+            "invalid --chuck '{other}'; expected '3-jaw' or '4-jaw'"
+        )),
+    }
+}
+
+fn parse_rotary_jaw_orientation(raw: &str) -> Result<RotaryJawOrientation, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "forward" | "fwd" | "standard" => Ok(RotaryJawOrientation::Forward),
+        "reverse" | "rev" | "reversed" => Ok(RotaryJawOrientation::Reverse),
+        other => Err(format!(
+            "invalid --jaws '{other}'; expected 'forward' or 'reverse'"
+        )),
+    }
+}
+
+fn parse_rotary_axis(raw: &str) -> Result<RotaryAxisKind, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "x" | "x-axis" | "a" | "a-axis" => Ok(RotaryAxisKind::XAxis),
+        "y" | "y-axis" | "b" | "b-axis" => Ok(RotaryAxisKind::YAxis),
+        "z" | "z-axis" | "c" | "c-axis" => Ok(RotaryAxisKind::ZAxis),
+        other => Err(format!(
+            "invalid --axis '{other}'; expected 'x', 'y', or 'z'"
+        )),
+    }
+}
+
+fn parse_rotary_chuck_end(raw: &str) -> Result<bool, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "negative" | "neg" | "-" | "-u" => Ok(false),
+        "positive" | "pos" | "+" | "+u" => Ok(true),
+        other => Err(format!(
+            "invalid --chuck-end '{other}'; expected 'negative' or 'positive'"
         )),
     }
 }
@@ -710,6 +815,96 @@ pub fn run_workholding_add_model(
         print_json(&added)?;
     } else {
         crate::cli_println!("Added ImportedModel fixture '{id}' ({name}) to setup #{s_idx}.");
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
+pub fn run_workholding_add_rotary(
+    args: AddRotaryArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let s_idx = find_setup_index(&proj, args.setup.as_deref())?;
+    let preset = parse_rotary_preset(&args.preset)?;
+    let chuck_override = args
+        .chuck
+        .as_deref()
+        .map(parse_rotary_chuck_kind)
+        .transpose()?;
+    let jaws_override = args
+        .jaws
+        .as_deref()
+        .map(parse_rotary_jaw_orientation)
+        .transpose()?;
+    let axis_override = args.axis.as_deref().map(parse_rotary_axis).transpose()?;
+    let chuck_end_override = args
+        .chuck_end
+        .as_deref()
+        .map(parse_rotary_chuck_end)
+        .transpose()?;
+
+    let id = next_fixture_id(&proj.setups[s_idx], "rotary");
+    let count = proj.setups[s_idx]
+        .fixtures
+        .iter()
+        .filter(|f| matches!(f.kind, FixtureKind::RotaryModule(_)))
+        .count()
+        + 1;
+    let name = args.name.unwrap_or_else(|| {
+        if count == 1 {
+            preset.short_name().to_string()
+        } else {
+            format!("{} {count}", preset.short_name())
+        }
+    });
+
+    let mut fixture = FixtureBody::default_rotary_module(id.clone(), name.clone(), preset);
+    fixture.clearance_margin = ParamLength::from_mm(args.clearance);
+
+    let setup_rot = &proj.setups[s_idx].rotary;
+    if let FixtureKind::RotaryModule(rot) = &mut fixture.kind {
+        if setup_rot.is_enabled() {
+            rot.axis = setup_rot.axis;
+            rot.chuck_end_positive = setup_rot.chuck_end_positive;
+            rot.center_offset_wcs = setup_rot.center_offset_wcs.clone();
+        }
+        if let Some(ax) = axis_override {
+            rot.axis = ax;
+        }
+        if let Some(pos) = chuck_end_override {
+            rot.chuck_end_positive = pos;
+        }
+        if let Some(ck) = chuck_override {
+            rot.chuck_kind = ck;
+        }
+        if let Some(jo) = jaws_override {
+            rot.jaw_orientation = jo;
+        }
+        if args.tailstock {
+            rot.include_tailstock = true;
+        } else if args.no_tailstock {
+            rot.include_tailstock = false;
+        }
+        if args.base_plate {
+            rot.include_base_plate = true;
+        } else if args.no_base_plate {
+            rot.include_base_plate = false;
+        }
+    }
+
+    let added = validate_and_save_fixture(
+        &mut proj,
+        &args.project,
+        args.output,
+        s_idx,
+        fixture,
+        None,
+        args.json,
+    )?;
+    if args.json {
+        print_json(&added)?;
+    } else {
+        crate::cli_println!("Added RotaryModule fixture '{id}' ({name}) to setup #{s_idx}.");
     }
     Ok(CliExitCode::SUCCESS)
 }

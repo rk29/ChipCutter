@@ -944,6 +944,50 @@ fn sample_fixture_plate_dowel_flip_validates_generates_simulates_and_posts_clean
         "expected Vise Prep + Plate Op 1 + Flipped Plate Op 2"
     );
 
+    // Verify SMW 20 mm plate defaults to StaggeredCombined AND Setup 1 & Setup 2 clamps sit on
+    // opposite ends / opposite sides (u_0 · u_1 < -0.5) rather than both on the same end.
+    for setup_idx in [1usize, 2usize] {
+        let plate = proj.setups[setup_idx]
+            .fixtures
+            .iter()
+            .find_map(|f| match &f.kind {
+                chip_cam::FixtureKind::FixturePlate {
+                    hole_pattern,
+                    clamps,
+                    ..
+                } => Some((*hole_pattern, clamps)),
+                _ => None,
+            })
+            .expect("fixture-plate sample setup must include FixturePlate");
+        assert_eq!(
+            plate.0,
+            chip_cam::FixtureGridPattern::StaggeredCombined,
+            "Setup #{setup_idx} SMW 20mm plate must default to StaggeredCombined"
+        );
+        assert_eq!(
+            plate.1.len(),
+            2,
+            "Setup #{setup_idx} sample should place 2 balanced clamps"
+        );
+        let u0 = chip_math::DVec2::new(
+            plate.1[0].yaw_deg.to_radians().cos(),
+            plate.1[0].yaw_deg.to_radians().sin(),
+        );
+        let u1 = chip_math::DVec2::new(
+            plate.1[1].yaw_deg.to_radians().cos(),
+            plate.1[1].yaw_deg.to_radians().sin(),
+        );
+        let dot = u0.dot(u1);
+        assert!(
+            dot < -0.5,
+            "Setup #{setup_idx} sample clamps must sit on opposite ends/sides (u0·u1 = {dot:.3}, yaws = [{:.1}°, {:.1}°], grids = [{:?}, {:?}])",
+            plate.1[0].yaw_deg,
+            plate.1[1].yaw_deg,
+            plate.1[0].bolt_grid,
+            plate.1[1].bolt_grid,
+        );
+    }
+
     let val = validate_project(&proj, None, Some(&cad_doc));
     assert_eq!(
         val.error_count(),

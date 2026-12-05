@@ -505,13 +505,25 @@ pub fn load_available_machines(extra_search_dir: Option<&Path>) -> Vec<MachineDe
 }
 
 /// Resolves a machine definition strictly by ID without probing arbitrary filesystem paths.
+///
+/// Accepts the friendly alias `"makera-z1"` (case-insensitive) for the canonical built-in
+/// `"carvera-z1"` profile unless an explicit custom user machine with ID `"makera-z1"` already
+/// exists in `user_dir` or `extra_search_dir`.
 pub fn resolve_machine_definition_in(
     id: &str,
     user_dir: Option<&Path>,
     extra_search_dir: Option<&Path>,
 ) -> Result<MachineDefinition, MachineStorageError> {
     let available = load_available_machines_in(user_dir, extra_search_dir);
-    resolve_preset_in(id, available, |m| &m.id).ok_or_else(|| MachineStorageError::UnknownMachine {
+    if let Some(found) = resolve_preset_in(id, available.clone(), |m| &m.id) {
+        return Ok(found);
+    }
+    if id.trim().eq_ignore_ascii_case("makera-z1")
+        && let Some(found) = resolve_preset_in(CARVERA_Z1_MACHINE_ID, available, |m| &m.id)
+    {
+        return Ok(found);
+    }
+    Err(MachineStorageError::UnknownMachine {
         id_or_path: id.to_string(),
     })
 }

@@ -1,6 +1,6 @@
 schema_version = 1
 id = "carvera-z1"
-name = "Makera Carvera Z1"
+name = "Makera Z1"
 manufacturer = "Makera"
 description = 'Compact desktop smart CNC with 150 W lever quick-change 1/8" spindle, auto tool-height probe, optional 4th-axis rotary module, and Makera 1/8" Essential Milling Bit Set (Extended) with conservative 150 W presets.'
 tool_change = "quick_change"

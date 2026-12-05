@@ -1,6 +1,7 @@
 use chip_cam::{
-    FixtureBody, FixtureKind, FixtureZRef, ResolvedFixtureSolid, ResolvedSetup, Setup,
-    ViseClampAxis, ViseFixedSide,
+    FixtureBody, FixtureKind, FixtureZRef, ResolvedFixtureSolid, ResolvedSetup, RotaryAxisKind,
+    RotaryChuckKind, RotaryFixturePreset, RotaryJawOrientation, Setup, ViseClampAxis,
+    ViseFixedSide,
 };
 use chip_math::{DVec2, DVec3, DisplayUnit, EvalContext, ParamLength};
 use chip_project::ModelEntry;
@@ -195,6 +196,49 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                     selected_fixture_idx,
                     show_fixtures,
                     mutated_label,
+                );
+
+                ui.menu_button("+ Rotary Module", |ui| {
+                    for preset in RotaryFixturePreset::ALL {
+                        if ui
+                            .button(preset.label())
+                            .on_hover_text(format!(
+                                "Add a built-in {} 4th-axis rotary workholding assembly to this Setup",
+                                preset.short_name()
+                            ))
+                            .clicked()
+                        {
+                            let id = next_fixture_id(setup, "rotary");
+                            let count = setup
+                                .fixtures
+                                .iter()
+                                .filter(|f| matches!(f.kind, FixtureKind::RotaryModule(_)))
+                                .count()
+                                + 1;
+                            let name = if count == 1 {
+                                preset.short_name().to_string()
+                            } else {
+                                format!("{} {count}", preset.short_name())
+                            };
+                            let mut body = FixtureBody::default_rotary_module(id, name, preset);
+                            if setup.rotary.is_enabled()
+                                && let FixtureKind::RotaryModule(rot) = &mut body.kind
+                            {
+                                rot.axis = setup.rotary.axis;
+                                rot.chuck_end_positive = setup.rotary.chuck_end_positive;
+                                rot.center_offset_wcs = setup.rotary.center_offset_wcs.clone();
+                            }
+                            setup.fixtures.push(body);
+                            *selected_fixture_idx = Some(setup.fixtures.len() - 1);
+                            *show_fixtures = true;
+                            *mutated_label = Some("Add 4th-Axis Rotary Fixture");
+                            ui.close();
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "Add a built-in 4th-axis rotary module fixture (Carvera Air, Makera Z1, or Custom) with 3-jaw or 4-jaw chuck and optional tailstock",
                 );
 
                 if ui
@@ -903,6 +947,268 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                             }
                         }
                         FixtureKind::FixturePlate { .. } => {}
+                        FixtureKind::RotaryModule(rot) => {
+                            let prev_preset = rot.preset;
+                            f.set_tip("Built-in 4th-axis rotary module preset envelope")
+                                .combo(
+                                    "Rotary Preset",
+                                    &mut rot.preset,
+                                    &RotaryFixturePreset::ALL,
+                                    RotaryFixturePreset::label,
+                                    "Change Rotary Fixture Preset",
+                                );
+                            let preset_changed = rot.preset != prev_preset;
+                            let new_preset = rot.preset;
+
+                            f.set_tip("Principal Setup WCS axis aligned with the rotary chuck")
+                                .combo(
+                                    "Rotary Axis",
+                                    &mut rot.axis,
+                                    &RotaryAxisKind::ALL,
+                                    RotaryAxisKind::label,
+                                    "Change Rotary Fixture Axis",
+                                );
+
+                            let prev_end = rot.chuck_end_positive;
+                            f.set_tip("Place headstock and chuck at the -End or +End of the stock")
+                                .row("Chuck Side", |ui| {
+                                    ui.selectable_value(&mut rot.chuck_end_positive, false, "-End")
+                                        .on_hover_text(
+                                            "Place headstock & chuck at the negative stock end",
+                                        );
+                                    ui.selectable_value(&mut rot.chuck_end_positive, true, "+End")
+                                        .on_hover_text(
+                                            "Place headstock & chuck at the positive stock end",
+                                        );
+                                });
+                            if rot.chuck_end_positive != prev_end {
+                                f.mark_changed("Flip Rotary Fixture Chuck Side");
+                            }
+
+                            f.set_tip("Select 3-jaw (120 deg) or 4-jaw (90 deg) chuck geometry")
+                                .combo(
+                                    "Chuck Type",
+                                    &mut rot.chuck_kind,
+                                    &RotaryChuckKind::ALL,
+                                    RotaryChuckKind::label,
+                                    "Change Rotary Chuck Type",
+                                );
+
+                            f.set_tip(
+                                "Select forward inward-stepped jaws (small stock) or reverse outward-stepped jaws (large stock)",
+                            )
+                            .combo(
+                                "Jaw Orientation",
+                                &mut rot.jaw_orientation,
+                                &RotaryJawOrientation::ALL,
+                                RotaryJawOrientation::label,
+                                "Change Rotary Jaw Orientation",
+                            );
+
+                            let (off0_lbl, off1_lbl) = rot.axis.offset_axis_labels();
+                            f.set_tip("Rotary centerline offset in Setup WCS").len(
+                                off0_lbl,
+                                &mut rot.center_offset_wcs[0],
+                                "Edit Rotary Fixture Center Offset",
+                            );
+                            f.set_tip("Rotary centerline offset in Setup WCS").len(
+                                off1_lbl,
+                                &mut rot.center_offset_wcs[1],
+                                "Edit Rotary Fixture Center Offset",
+                            );
+
+                            let mut has_explicit_chuck_u = rot.chuck_face_u.is_some();
+                            let prev_chuck_u = has_explicit_chuck_u;
+                            f.set_tip(
+                                "Override chuck face position along rotary axis (unchecked aligns automatically to stock end)",
+                            )
+                            .check(
+                                "Chuck Face U",
+                                &mut has_explicit_chuck_u,
+                                "Explicit axial override",
+                                "Toggle Explicit Chuck Face U",
+                            );
+                            if has_explicit_chuck_u != prev_chuck_u {
+                                rot.chuck_face_u = if has_explicit_chuck_u {
+                                    let default_u = match stock_aabb {
+                                        Some(b) if b.is_valid() => {
+                                            match (rot.axis, rot.chuck_end_positive) {
+                                                (RotaryAxisKind::XAxis, false) => b.min.x,
+                                                (RotaryAxisKind::XAxis, true) => b.max.x,
+                                                (RotaryAxisKind::YAxis, false) => b.min.y,
+                                                (RotaryAxisKind::YAxis, true) => b.max.y,
+                                                (RotaryAxisKind::ZAxis, false) => b.min.z,
+                                                (RotaryAxisKind::ZAxis, true) => b.max.z,
+                                            }
+                                        }
+                                        _ => {
+                                            if rot.chuck_end_positive {
+                                                50.0
+                                            } else {
+                                                -50.0
+                                            }
+                                        }
+                                    };
+                                    Some(ParamLength::from_mm(default_u))
+                                } else {
+                                    None
+                                };
+                            }
+                            if let Some(u_val) = rot.chuck_face_u.as_mut() {
+                                f.set_tip("Axial WCS coordinate of chuck face along rotary axis")
+                                    .len(
+                                        "Chuck Face Pos.",
+                                        u_val,
+                                        "Edit Rotary Chuck Face Position",
+                                    );
+                            }
+
+                            f.set_tip("Outer diameter of cylindrical chuck body").len(
+                                "Chuck Diameter",
+                                &mut rot.chuck_diameter,
+                                "Edit Rotary Chuck Diameter",
+                            );
+                            f.set_tip("Axial length of chuck body behind chuck face")
+                                .len(
+                                    "Chuck Length",
+                                    &mut rot.chuck_length,
+                                    "Edit Rotary Chuck Length",
+                                );
+                            f.set_tip("Axial protrusion of jaws forward from chuck face")
+                                .len(
+                                    "Jaw Protrusion",
+                                    &mut rot.jaw_protrusion,
+                                    "Edit Rotary Jaw Protrusion",
+                                );
+                            f.set_tip("Radial step height of forward/reverse stepped jaws")
+                                .len(
+                                    "Jaw Radial Step",
+                                    &mut rot.jaw_radial_step,
+                                    "Edit Rotary Jaw Radial Step",
+                                );
+                            f.set_tip("Axial length of rotary headstock housing").len(
+                                "Headstock Length",
+                                &mut rot.headstock_length,
+                                "Edit Rotary Headstock Length",
+                            );
+                            f.set_tip("Transverse width of rotary headstock housing")
+                                .len(
+                                    "Headstock Width",
+                                    &mut rot.headstock_width,
+                                    "Edit Rotary Headstock Width",
+                                );
+                            f.set_tip("Total vertical height of rotary headstock housing")
+                                .len(
+                                    "Headstock Height",
+                                    &mut rot.headstock_height,
+                                    "Edit Rotary Headstock Height",
+                                );
+
+                            f.set_tip(
+                                "Include opposite-end tailstock housing and live-center cone",
+                            )
+                            .check(
+                                "Tailstock",
+                                &mut rot.include_tailstock,
+                                "Include live-center tailstock",
+                                "Toggle Rotary Tailstock",
+                            );
+                            if rot.include_tailstock {
+                                let mut has_explicit_tail_u = rot.tailstock_u_offset.is_some();
+                                let prev_tail_u = has_explicit_tail_u;
+                                f.set_tip(
+                                    "Override tailstock center tip along rotary axis (unchecked aligns automatically to opposite stock end)",
+                                )
+                                .check(
+                                    "Tailstock Tip U",
+                                    &mut has_explicit_tail_u,
+                                    "Explicit axial override",
+                                    "Toggle Explicit Tailstock Tip U",
+                                );
+                                if has_explicit_tail_u != prev_tail_u {
+                                    rot.tailstock_u_offset = if has_explicit_tail_u {
+                                        let default_u = match stock_aabb {
+                                            Some(b) if b.is_valid() => {
+                                                match (rot.axis, rot.chuck_end_positive) {
+                                                    (RotaryAxisKind::XAxis, false) => b.max.x,
+                                                    (RotaryAxisKind::XAxis, true) => b.min.x,
+                                                    (RotaryAxisKind::YAxis, false) => b.max.y,
+                                                    (RotaryAxisKind::YAxis, true) => b.min.y,
+                                                    (RotaryAxisKind::ZAxis, false) => b.max.z,
+                                                    (RotaryAxisKind::ZAxis, true) => b.min.z,
+                                                }
+                                            }
+                                            _ => {
+                                                if rot.chuck_end_positive {
+                                                    -50.0
+                                                } else {
+                                                    50.0
+                                                }
+                                            }
+                                        };
+                                        Some(ParamLength::from_mm(default_u))
+                                    } else {
+                                        None
+                                    };
+                                }
+                                if let Some(u_val) = rot.tailstock_u_offset.as_mut() {
+                                    f.set_tip("Axial WCS coordinate of tailstock live-center tip")
+                                        .len(
+                                            "Tailstock Tip Pos.",
+                                            u_val,
+                                            "Edit Rotary Tailstock Tip Position",
+                                        );
+                                }
+                                f.set_tip("Axial length of tailstock housing").len(
+                                    "Tailstock Length",
+                                    &mut rot.tailstock_length,
+                                    "Edit Rotary Tailstock Length",
+                                );
+                                f.set_tip("Transverse width of tailstock housing").len(
+                                    "Tailstock Width",
+                                    &mut rot.tailstock_width,
+                                    "Edit Rotary Tailstock Width",
+                                );
+                                f.set_tip("Vertical height of tailstock housing").len(
+                                    "Tailstock Height",
+                                    &mut rot.tailstock_height,
+                                    "Edit Rotary Tailstock Height",
+                                );
+                                f.set_tip("Axial length of tapered live-center cone").len(
+                                    "Live Center Len.",
+                                    &mut rot.center_cone_length,
+                                    "Edit Rotary Live Center Length",
+                                );
+                            }
+
+                            f.set_tip(
+                                "Include mounting base plate beneath headstock and tailstock",
+                            )
+                            .check(
+                                "Base Plate",
+                                &mut rot.include_base_plate,
+                                "Include mounting base plate",
+                                "Toggle Rotary Base Plate",
+                            );
+                            if rot.include_base_plate {
+                                f.set_tip("Vertical thickness of rotary mounting base plate")
+                                    .len(
+                                        "Base Thickness",
+                                        &mut rot.base_plate_thickness,
+                                        "Edit Rotary Base Thickness",
+                                    );
+                                f.set_tip("Transverse width of rotary mounting base plate")
+                                    .len(
+                                        "Base Width",
+                                        &mut rot.base_plate_width,
+                                        "Edit Rotary Base Width",
+                                    );
+                            }
+
+                            if preset_changed {
+                                rot.apply_preset(new_preset);
+                            }
+                        }
                     }
                     if let Some(lbl) = f.take_undo_label() {
                         *mutated_label = Some(lbl);

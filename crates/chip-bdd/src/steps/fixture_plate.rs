@@ -5,10 +5,11 @@ use std::{collections::HashSet, sync::Arc};
 
 use chip_cad::{CadDocument, CadKernel, MonstertruckKernel};
 use chip_cam::{
-    BoxAnchor27, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, GeneratedToolpath,
-    GridCoord, Operation, OperationKind, PinWcsZDatum, ProbedPinDatumSummary, ResolvedFixtureSolid,
-    ResolvedSetup, Setup, StockConfig, StrategyParams, WcsOriginMode, WorkOffsetSlot,
-    check_segment_fixture_collision, resolve_setup_fixtures_parametric,
+    BoxAnchor27, FixtureGridPattern, FixtureKind, FixturePlateClamp, FixturePlatePin,
+    FixturePlatePreset, GeneratedToolpath, GridCoord, Operation, OperationKind, PinWcsZDatum,
+    ProbedPinDatumSummary, ResolvedFixtureSolid, ResolvedSetup, Setup, StockConfig, StrategyParams,
+    WcsOriginMode, WorkOffsetSlot, check_segment_fixture_collision, grid_coord_to_xy_mm,
+    hole_kind_at, resolve_setup_fixtures_parametric,
 };
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, DisplayUnit, ParamLength};
 use chip_post::{PostOutputFile, PostProfile, resolve_post_profile};
@@ -381,12 +382,15 @@ fn given_setup_with_plate_and_named_ref_pin(world: &mut BddWorld) -> Result<(), 
 // ── When Steps ───────────────────────────────────────────────────────────────────────────────
 
 fn when_add_plate_hardware_and_test_invalid_slots(world: &mut BddWorld) -> Result<(), StepError> {
+    // Select alternating-grid presets so invalid pin-on-threaded and clamp-on-reamed placements
+    // are strictly rejected (`SmwMetric20mm` now defaults to `StaggeredCombined` where every slot
+    // accepts both bolts and locating pin adapters).
     let preset = pick_one(
         &mut world.rng,
         "fp_s1_preset",
         &[
-            FixturePlatePreset::SmwMetric20mm,
             FixturePlatePreset::SmwImperialHalfInch,
+            FixturePlatePreset::SmwImperialOneInch,
         ],
     )?;
     let (_, dowel_d) = preset.default_hole_diameters_mm();
@@ -748,6 +752,44 @@ fn then_valid_plate_hardware_protected_by_cam_and_sim(
     Ok(())
 }
 
+fn active_plate_pattern(setup: &Setup) -> FixtureGridPattern {
+    setup
+        .fixtures
+        .iter()
+        .find_map(|f| match &f.kind {
+            FixtureKind::FixturePlate { hole_pattern, .. } => Some(*hole_pattern),
+            _ => None,
+        })
+        .unwrap_or(FixtureGridPattern::AlternatingCheckerboard)
+}
+
+fn verify_plate_holes_for_pattern(
+    pattern: FixtureGridPattern,
+    pins: &[GridCoord],
+    clamps: &[GridCoord],
+) -> Result<(), String> {
+    if pins.is_empty() || clamps.is_empty() {
+        return Err("expected at least one pin and one clamp".to_string());
+    }
+    for &g in pins {
+        if !hole_kind_at(pattern, g).accepts_dowel_pin() {
+            return Err(format!(
+                "pin ({}, {}) is incompatible with pattern {:?}",
+                g.col, g.row, pattern
+            ));
+        }
+    }
+    for &g in clamps {
+        if !hole_kind_at(pattern, g).accepts_clamp_bolt() {
+            return Err(format!(
+                "clamp ({}, {}) is incompatible with pattern {:?}",
+                g.col, g.row, pattern
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn then_wizard_prepares_grid_spaced_vise_prep_facing_and_tabs(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
@@ -763,9 +805,11 @@ fn then_wizard_prepares_grid_spaced_vise_prep_facing_and_tabs(
             project.setups.len()
         ),
     )?;
+    let pattern = active_plate_pattern(&project.setups[1]);
+    let min_pitches = if pattern.is_staggered() { 1.0 } else { 2.0 };
     let ratio = out.pin_spacing_mm / out.grid_pitch_mm;
     ensure(
-        ratio.round() >= 2.0 && (ratio - ratio.round()).abs() <= 1e-6,
+        ratio.round() >= min_pitches && (ratio - ratio.round()).abs() <= 1e-6,
         format!(
             "pin spacing {:.4} not integer multiple of pitch {:.4}",
             out.pin_spacing_mm, out.grid_pitch_mm
@@ -784,7 +828,7 @@ fn then_wizard_prepares_grid_spaced_vise_prep_facing_and_tabs(
         s1_set == s2_set,
         format!("Setup 2 pins {s2_set:?} != Setup 1 pins {s1_set:?}"),
     )?;
-    verify_plate_grid_parity(&out.pin_grid_coords, &out.clamp_grid_coords)
+    verify_plate_holes_for_pattern(pattern, &out.pin_grid_coords, &out.clamp_grid_coords)
         .map_err(StepError::Assertion)?;
 
     let has_dowel = project.setups[0]
@@ -861,8 +905,11 @@ fn then_probed_pin_wcs_places_pin_at_zero_and_shifts_part(
     verify_probed_pin_at_wcs_zero(&st.datum).map_err(StepError::Assertion)?;
     verify_probed_pin_at_wcs_zero(&pt.datum).map_err(StepError::Assertion)?;
 
+    let project = need(world.project.as_ref(), "project")?;
+    let pattern = active_plate_pattern(&project.setups[0]);
     let pitch = st.datum.grid_pitch_mm;
-    let shift = DVec2::new(-(grid.col as f64) * pitch, -(grid.row as f64) * pitch);
+    let pin_xy = grid_coord_to_xy_mm(DVec2::ZERO, pitch, pattern, grid);
+    let shift = -pin_xy;
     let base_c = base.model_aabb_wcs.center();
     let exp_xy = [base_c.x + shift.x, base_c.y + shift.y];
     for (label, d) in [("StockTop", st), ("PlateTop", pt)] {
@@ -934,8 +981,11 @@ fn then_setup_inspect_reports_exact_pin_to_origin_offset(
         "expected unanchored WCS with probe macro",
     )?;
 
+    let project = need(world.project.as_ref(), "project")?;
+    let pattern = active_plate_pattern(&project.setups[0]);
     let pitch = center.datum.grid_pitch_mm;
-    let exp_pin = [(grid.col as f64) * pitch, (grid.row as f64) * pitch];
+    let pin_xy = grid_coord_to_xy_mm(DVec2::ZERO, pitch, pattern, grid);
+    let exp_pin = [pin_xy.x, pin_xy.y];
     let part_c = center.resolved_setup.model_aabb_wcs.center();
     assert_xy_near("pin_xy_wcs_mm", center.datum.pin_xy_wcs_mm, exp_pin, 1e-3)?;
     assert_xy_near(

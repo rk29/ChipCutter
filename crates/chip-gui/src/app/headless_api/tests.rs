@@ -587,9 +587,9 @@ fn headless_m104b_op_edit_suppress_feeds_typography_and_filtered_generate() {
 fn m109_headless_fixture_plate_pins_clamps_probed_wcs_and_wizard() {
     let (mut app, _tmp, step_path) = headless_app_with_sample_step("chipcutter_m109_headless");
 
-    // 1. Add SMW 20 mm plate headlessly
+    // 1. Add SMW 1/2" alternating-checkerboard plate headlessly to verify odd/even slot snapping
     let f_idx = app
-        .add_fixture_plate_headless(0, FixturePlatePreset::SmwMetric20mm)
+        .add_fixture_plate_headless(0, FixturePlatePreset::SmwImperialHalfInch)
         .unwrap();
     let plate_id = app.project.setups[0].fixtures[f_idx].id.clone();
 
@@ -666,4 +666,31 @@ fn m109_headless_fixture_plate_pins_clamps_probed_wcs_and_wizard() {
     // Atomic undo reverts wizard cleanly
     assert!(app2.undo_headless());
     assert_eq!(app2.project.setups.len(), 1);
+}
+
+#[test]
+fn m128_headless_add_rotary_module_fixture_syncs_viewport_and_supports_undo() {
+    use chip_cam::{RotaryChuckKind, RotaryFixturePreset, RotaryJawOrientation};
+
+    let (mut app, _tmp, _step_path) = headless_app_with_sample_step("chipcutter_m128_rotary");
+    let f_idx = app
+        .add_rotary_module_fixture_headless(0, RotaryFixturePreset::MakeraZ14thAxis, true)
+        .unwrap();
+    assert_eq!(f_idx, 0);
+    match &app.project.setups[0].fixtures[f_idx].kind {
+        FixtureKind::RotaryModule(rot) => {
+            assert_eq!(rot.preset, RotaryFixturePreset::MakeraZ14thAxis);
+            assert_eq!(rot.chuck_kind, RotaryChuckKind::FourJaw);
+            assert_eq!(rot.jaw_orientation, RotaryJawOrientation::Reverse);
+            assert!(rot.include_tailstock);
+        }
+        other => panic!("expected RotaryModule, got {other:?}"),
+    }
+
+    app.sync_viewport_scene_state();
+    assert_eq!(app.highlight.fixture_meshes.len(), 1);
+    assert!(app.highlight.fixture_meshes[0].mesh.vertices.len() > 20);
+
+    assert!(app.undo_headless());
+    assert!(app.project.setups[0].fixtures.is_empty());
 }

@@ -5,8 +5,8 @@
 use chip_cam::{
     CamError, FixtureBody, FixtureGridHoleKind, FixtureKind, FixturePlateClamp, FixturePlatePin,
     FixturePlatePreset, GeometrySelectionItem, GridCoord, Operation, OperationKind,
-    RestMachiningMode, Setup, SharedAvoidRegion, WcsOriginMode, WorkOffsetSlot,
-    grid_coord_to_xy_mm, hole_kind_at, nearest_grid_coord_of_kind,
+    RestMachiningMode, RotaryFixturePreset, Setup, SharedAvoidRegion, WcsOriginMode,
+    WorkOffsetSlot, grid_coord_to_xy_mm, hole_kind_at, nearest_grid_coord_of_kind,
 };
 use chip_math::{DVec2, DVec3, ParamLength};
 use chip_sketch::create_default_sketch_entity;
@@ -28,14 +28,16 @@ pub enum QuickFixturePreset {
     BoxKeepOut,
     CylinderKeepOut,
     FixturePlate(FixturePlatePreset),
+    RotaryModule(RotaryFixturePreset),
 }
 
 impl QuickFixturePreset {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::ViseJaws,
         Self::ToeClamp,
         Self::Spoilboard,
         Self::FixturePlate(FixturePlatePreset::SmwMetric20mm),
+        Self::RotaryModule(RotaryFixturePreset::CarveraAir4thAxis),
         Self::BoxKeepOut,
         Self::CylinderKeepOut,
     ];
@@ -57,6 +59,13 @@ impl QuickFixturePreset {
             Self::FixturePlate(FixturePlatePreset::SmwImperialOneInch) => "Fixture Plate (SMW 1\")",
             Self::FixturePlate(FixturePlatePreset::SmwMicro10mm) => "Fixture Plate (Micro 10 mm)",
             Self::FixturePlate(FixturePlatePreset::Custom) => "Fixture Plate (Custom)",
+            Self::RotaryModule(RotaryFixturePreset::CarveraAir4thAxis) => {
+                "Rotary Module (Carvera Air 4th-Axis)"
+            }
+            Self::RotaryModule(RotaryFixturePreset::MakeraZ14thAxis) => {
+                "Rotary Module (Makera Z1 4th-Axis)"
+            }
+            Self::RotaryModule(RotaryFixturePreset::Custom) => "Rotary Module (Custom)",
         }
     }
 }
@@ -669,6 +678,29 @@ pub fn add_fixture_preset_in_setup(
             };
             FixtureBody::default_fixture_plate(id, name, plate_preset)
         }
+        QuickFixturePreset::RotaryModule(rotary_preset) => {
+            let id = next_unique_fixture_id(setup, "rotary");
+            let n = setup
+                .fixtures
+                .iter()
+                .filter(|f| matches!(f.kind, FixtureKind::RotaryModule(_)))
+                .count()
+                + 1;
+            let name = if n == 1 {
+                rotary_preset.short_name().to_string()
+            } else {
+                format!("{} {n}", rotary_preset.short_name())
+            };
+            let mut body = FixtureBody::default_rotary_module(id, name, rotary_preset);
+            if setup.rotary.is_enabled()
+                && let FixtureKind::RotaryModule(rot) = &mut body.kind
+            {
+                rot.axis = setup.rotary.axis;
+                rot.chuck_end_positive = setup.rotary.chuck_end_positive;
+                rot.center_offset_wcs = setup.rotary.center_offset_wcs.clone();
+            }
+            body
+        }
     };
     setup.fixtures.push(body);
     for op in &mut setup.operations {
@@ -685,6 +717,17 @@ pub fn add_fixture_plate_in_setup(
     preset: FixturePlatePreset,
 ) -> Option<usize> {
     add_fixture_preset_in_setup(project, setup_idx, QuickFixturePreset::FixturePlate(preset))
+}
+
+/// Inserts a built-in 4th-axis [`FixtureKind::RotaryModule`] from `preset` into
+/// `project.setups[setup_idx]`, auto-syncing axis, chuck end, and centerline offset from
+/// `setup.rotary` when enabled, marking setup operations Dirty, and returning the new fixture index.
+pub fn add_rotary_module_fixture_in_setup(
+    project: &mut ProjectDocument,
+    setup_idx: usize,
+    preset: RotaryFixturePreset,
+) -> Option<usize> {
+    add_fixture_preset_in_setup(project, setup_idx, QuickFixturePreset::RotaryModule(preset))
 }
 
 fn next_unique_plate_hw_id(

@@ -337,26 +337,51 @@ fn clamp_placement_uses_valid_threaded_holes_avoids_pins_and_clears_part_silhoue
                         ));
                     }
 
-                    // Verify clamp yaw points inward toward plate center
-                    if let FixtureKind::FixturePlate { clamps, .. } =
-                        &plan.setup1_plate_fixture.kind
-                    {
-                        for cl in clamps {
-                            let bolt_dir = grid_coord_to_xy_mm(
-                                DVec2::ZERO,
-                                plan.grid_pitch_mm,
-                                plan.hole_pattern,
-                                cl.bolt_grid,
-                            );
-                            let yaw_rad = cl.yaw_deg.to_radians();
-                            let nose_dir = DVec2::new(yaw_rad.cos(), yaw_rad.sin());
-                            assert!(
-                                nose_dir.dot(-bolt_dir) > 0.0,
-                                "clamp {} at {:?} yaw={:.1}° should point inward toward stock",
-                                cl.id,
-                                cl.bolt_grid,
-                                cl.yaw_deg
-                            );
+                    // Verify clamp yaw points inward toward plate center, AND for 2-clamp layouts
+                    // clamps always sit on genuinely opposing ends or opposing sides (`u_0 · u_1 < -0.5`).
+                    for plate_fix in [
+                        &plan.setup1_plate_fixture,
+                        &plan.setup2_flip_setup.fixtures[0],
+                    ] {
+                        if let FixtureKind::FixturePlate { clamps, .. } = &plate_fix.kind {
+                            for cl in clamps {
+                                let bolt_dir = grid_coord_to_xy_mm(
+                                    DVec2::ZERO,
+                                    plan.grid_pitch_mm,
+                                    plan.hole_pattern,
+                                    cl.bolt_grid,
+                                );
+                                let yaw_rad = cl.yaw_deg.to_radians();
+                                let nose_dir = DVec2::new(yaw_rad.cos(), yaw_rad.sin());
+                                assert!(
+                                    nose_dir.dot(-bolt_dir) > 0.0,
+                                    "clamp {} at {:?} yaw={:.1}° should point inward toward stock",
+                                    cl.id,
+                                    cl.bolt_grid,
+                                    cl.yaw_deg
+                                );
+                            }
+                            if clamp_count == 2 {
+                                assert_eq!(clamps.len(), 2);
+                                let u0 = DVec2::new(
+                                    clamps[0].yaw_deg.to_radians().cos(),
+                                    clamps[0].yaw_deg.to_radians().sin(),
+                                );
+                                let u1 = DVec2::new(
+                                    clamps[1].yaw_deg.to_radians().cos(),
+                                    clamps[1].yaw_deg.to_radians().sin(),
+                                );
+                                let dot = u0.dot(u1);
+                                assert!(
+                                    dot < -0.5,
+                                    "preset={preset:?} axis={axis:?} pins={pin_count:?}: 2-clamp layout on '{}' must place clamps on opposite ends/sides (u0·u1 = {dot:.3}, yaws = [{:.1}°, {:.1}°], grids = [{:?}, {:?}])",
+                                    plate_fix.name,
+                                    clamps[0].yaw_deg,
+                                    clamps[1].yaw_deg,
+                                    clamps[0].bolt_grid,
+                                    clamps[1].bolt_grid,
+                                );
+                            }
                         }
                     }
                 }

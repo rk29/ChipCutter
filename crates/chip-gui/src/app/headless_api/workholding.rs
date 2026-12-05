@@ -4,12 +4,12 @@
 use std::sync::Arc;
 
 use chip_cad::load_model_entry_cad_doc_transformed;
-use chip_cam::FixtureBody;
 #[cfg(test)]
 use chip_cam::SharedAvoidRegion;
+use chip_cam::{FixtureBody, FixtureKind, RotaryFixturePreset};
 use chip_project::{
-    FlipJigConfig, FlipJigPlan, ModelEntry, SoftJawConfig, SoftJawPlan, mark_ops_dirty_with_rest,
-    resolve_model_path,
+    FlipJigConfig, FlipJigPlan, ModelEntry, SoftJawConfig, SoftJawPlan,
+    add_rotary_module_fixture_in_setup, mark_ops_dirty_with_rest, resolve_model_path,
 };
 
 use crate::app::ChipCutterApp;
@@ -35,6 +35,31 @@ impl ChipCutterApp {
         self.highlight.show_fixtures = true;
         self.workers.cached_frame_geo = None;
         Ok(())
+    }
+
+    /// Adds a built-in 4th-axis [`FixtureKind::RotaryModule`] preset to
+    /// `self.project.setups[setup_idx]` with atomic Undo, configuring tailstock inclusion and
+    /// returning the new fixture index.
+    pub fn add_rotary_module_fixture_headless(
+        &mut self,
+        setup_idx: usize,
+        preset: RotaryFixturePreset,
+        include_tailstock: bool,
+    ) -> Result<usize, String> {
+        self.validate_setup_idx(setup_idx)?;
+        self.history
+            .record_before_edit("Add 4th-Axis Rotary Fixture", None, &self.project);
+        let f_idx = add_rotary_module_fixture_in_setup(&mut self.project, setup_idx, preset)
+            .ok_or_else(|| format!("setup index {setup_idx} out of range"))?;
+        if let Some(fix) = self.project.setups[setup_idx].fixtures.get_mut(f_idx)
+            && let FixtureKind::RotaryModule(rot) = &mut fix.kind
+        {
+            rot.include_tailstock = include_tailstock;
+        }
+        self.selection.selected_fixture_idx = Some(f_idx);
+        self.highlight.show_fixtures = true;
+        self.workers.cached_frame_geo = None;
+        Ok(f_idx)
     }
 
     /// Registers a fixture-role [`ModelEntry`] on `self.project.models` with atomic Undo and

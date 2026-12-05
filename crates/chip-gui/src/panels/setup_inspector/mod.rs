@@ -344,6 +344,7 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> bo
                 } else {
                     Vec::new()
                 };
+            let active_machine_id = project.effective_machine_id().to_string();
             let setup = &mut project.setups[setup_idx];
             match *tab {
                 SetupTab::Wcs => show_wcs_tab(
@@ -400,9 +401,12 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> bo
                     ui,
                     setup,
                     setup_idx,
+                    &active_machine_id,
                     &eval_ctx,
                     display_unit,
                     resolved,
+                    selected_fixture_idx,
+                    show_fixtures,
                     &mut mutated_label,
                 ),
                 SetupTab::Heights => show_heights_tab(
@@ -1742,5 +1746,99 @@ mod tests {
             settled_y >= 100.0,
             "Fixtures tab ScrollArea snapped back to top after release (scrolled={scrolled_y:.1}, settled={settled_y:.1}); expected >= 100.0"
         );
+    }
+
+    #[test]
+    fn m128_fixtures_and_rotary_tabs_render_rotary_module_editor_and_quick_add() {
+        use chip_cam::{FixtureKind, RotaryDriveMode, RotaryFixturePreset};
+
+        let mut proj = ProjectDocument::new("m128_rotary_ui");
+        proj.machine_id = Some("carvera-z1".to_string());
+        proj.setups[0].rotary.mode = RotaryDriveMode::Simultaneous4Axis;
+
+        let ctx = egui::Context::default();
+        let mut hist = UndoHistory::default();
+        let mut pick_mode = ViewportPickMode::InspectEntity;
+
+        // 1. Rotary tab renders "Add 4th-Axis Rotary Fixture..." and adds MakeraZ14thAxis on click
+        let mut tab = SetupTab::Rotary;
+        let _ = run_setup_frame(
+            &ctx,
+            &mut proj,
+            &mut hist,
+            &mut tab,
+            &mut pick_mode,
+            None,
+            None,
+            Vec::new(),
+        );
+        let shapes = run_setup_frame(
+            &ctx,
+            &mut proj,
+            &mut hist,
+            &mut tab,
+            &mut pick_mode,
+            None,
+            None,
+            Vec::new(),
+        );
+        let add_btn = shapes
+            .iter()
+            .find_map(|cs| find_text_center(&cs.shape, "Add 4th-Axis Rotary Fixture..."))
+            .expect("Rotary tab must render 'Add 4th-Axis Rotary Fixture...' button");
+        let _ = run_setup_frame(
+            &ctx,
+            &mut proj,
+            &mut hist,
+            &mut tab,
+            &mut pick_mode,
+            None,
+            None,
+            click_at(add_btn),
+        );
+        assert_eq!(proj.setups[0].fixtures.len(), 1);
+        assert!(matches!(
+            &proj.setups[0].fixtures[0].kind,
+            FixtureKind::RotaryModule(rot) if rot.preset == RotaryFixturePreset::MakeraZ14thAxis
+        ));
+
+        // 2. Fixtures tab renders "+ Rotary Module" and the RotaryModule 2-column inspector editor
+        tab = SetupTab::Fixtures;
+        let _ = run_setup_frame(
+            &ctx,
+            &mut proj,
+            &mut hist,
+            &mut tab,
+            &mut pick_mode,
+            None,
+            None,
+            Vec::new(),
+        );
+        let fix_shapes = run_setup_frame(
+            &ctx,
+            &mut proj,
+            &mut hist,
+            &mut tab,
+            &mut pick_mode,
+            None,
+            None,
+            Vec::new(),
+        );
+        let mut texts = Vec::new();
+        collect_texts(&fix_shapes, &mut texts);
+        for expected in [
+            "+ Rotary Module",
+            "Rotary Preset",
+            "Chuck Type",
+            "Jaw Orientation",
+            "Headstock Length",
+            "Tailstock",
+            "Base Plate",
+        ] {
+            assert!(
+                texts.iter().any(|t| t.contains(expected)),
+                "Fixtures tab missing '{expected}' in rendered labels"
+            );
+        }
     }
 }

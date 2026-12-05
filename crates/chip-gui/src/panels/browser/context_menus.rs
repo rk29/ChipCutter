@@ -1,7 +1,7 @@
 //! Consistent right-click context menus (`response.context_menu`) and inline node rename for every
 //! node in the Project Tree (`browser/mod.rs`).
 
-use chip_cam::{FixturePlatePreset, OperationKind};
+use chip_cam::{FixturePlatePreset, OperationKind, RotaryFixturePreset};
 use chip_project::ProjectDocument;
 use chip_tools::ToolId;
 use egui::{Color32, Pos2, Rect, Ui, Vec2};
@@ -766,7 +766,10 @@ fn show_add_fixture_submenu(
 ) {
     ui.menu_button("Add Fixture", |ui| {
         for preset in QuickFixturePreset::ALL {
-            if matches!(preset, QuickFixturePreset::FixturePlate(_)) {
+            if matches!(
+                preset,
+                QuickFixturePreset::FixturePlate(_) | QuickFixturePreset::RotaryModule(_)
+            ) {
                 continue;
             }
             if ui.button(preset.menu_label()).clicked() {
@@ -779,6 +782,15 @@ fn show_add_fixture_submenu(
                 if ui.button(plate_preset.label()).clicked() {
                     pending.setup_add_fixture =
                         Some((setup_idx, QuickFixturePreset::FixturePlate(plate_preset)));
+                    ui.close();
+                }
+            }
+        });
+        ui.menu_button("Add Rotary Module", |ui| {
+            for rot_preset in RotaryFixturePreset::ALL {
+                if ui.button(rot_preset.label()).clicked() {
+                    pending.setup_add_fixture =
+                        Some((setup_idx, QuickFixturePreset::RotaryModule(rot_preset)));
                     ui.close();
                 }
             }
@@ -876,6 +888,15 @@ pub(super) fn show_fixtures_folder_context_menu(
             if ui.button(plate_preset.label()).clicked() {
                 pending.setup_add_fixture =
                     Some((setup_idx, QuickFixturePreset::FixturePlate(plate_preset)));
+                ui.close();
+            }
+        }
+    });
+    ui.menu_button("Add Rotary Module", |ui| {
+        for rot_preset in RotaryFixturePreset::ALL {
+            if ui.button(rot_preset.label()).clicked() {
+                pending.setup_add_fixture =
+                    Some((setup_idx, QuickFixturePreset::RotaryModule(rot_preset)));
                 ui.close();
             }
         }

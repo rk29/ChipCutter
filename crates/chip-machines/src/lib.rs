@@ -670,4 +670,46 @@ mod tests {
             cat_carvera.library.tools.len()
         );
     }
+
+    #[test]
+    fn makera_z1_display_name_and_alias_resolution_without_shadowing_custom_user_machine() {
+        let z1 = builtin_carvera_z1_machine();
+        assert_eq!(z1.id, CARVERA_Z1_MACHINE_ID);
+        assert_eq!(z1.name, "Makera Z1");
+
+        let tmp = std::env::temp_dir().join(format!(
+            "chipcutter_makera_z1_alias_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let user_dir = tmp.join("machines");
+        std::fs::create_dir_all(&user_dir).unwrap();
+
+        // Friendly alias resolves to canonical built-in `"carvera-z1"` (case-insensitive)
+        for alias in ["makera-z1", "MAKERA-Z1", " Makera-Z1 "] {
+            let resolved = resolve_machine_definition_in(alias, Some(&user_dir), None).unwrap();
+            assert_eq!(resolved.id, CARVERA_Z1_MACHINE_ID);
+            assert_eq!(resolved.name, "Makera Z1");
+            assert!(resolved.is_builtin);
+        }
+
+        // Explicit custom user machine with id = "makera-z1" is NEVER shadowed by the alias
+        let custom = clone_machine_definition(&z1, "makera-z1", "My Custom Makera Z1").unwrap();
+        save_user_machine_in(&custom, &user_dir).unwrap();
+
+        let resolved_custom =
+            resolve_machine_definition_in("makera-z1", Some(&user_dir), None).unwrap();
+        assert_eq!(resolved_custom.id, "makera-z1");
+        assert_eq!(resolved_custom.name, "My Custom Makera Z1");
+        assert!(!resolved_custom.is_builtin);
+
+        // Canonical `"carvera-z1"` still resolves the read-only built-in
+        let resolved_builtin =
+            resolve_machine_definition_in(CARVERA_Z1_MACHINE_ID, Some(&user_dir), None).unwrap();
+        assert_eq!(resolved_builtin.id, CARVERA_Z1_MACHINE_ID);
+        assert_eq!(resolved_builtin.name, "Makera Z1");
+        assert!(resolved_builtin.is_builtin);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

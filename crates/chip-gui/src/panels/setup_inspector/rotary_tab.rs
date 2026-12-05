@@ -1,6 +1,7 @@
 use chip_cam::{
-    AxisAnchor, BoxAnchor27, ResolvedSetup, RotaryAxisKind, RotaryDirection, RotaryDriveMode,
-    RotaryUnwindMode, Setup, StockConfig, WcsOriginMode,
+    AxisAnchor, BoxAnchor27, FixtureBody, FixtureKind, ResolvedSetup, RotaryAxisKind,
+    RotaryDirection, RotaryDriveMode, RotaryFixturePreset, RotaryUnwindMode, Setup, StockConfig,
+    WcsOriginMode,
 };
 use chip_math::{DisplayUnit, EvalContext, ParamLength};
 
@@ -9,13 +10,19 @@ use crate::widgets::{
     static_card,
 };
 
+use super::fixtures_tab::next_fixture_id;
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn show_rotary_tab(
     ui: &mut egui::Ui,
     setup: &mut Setup,
     setup_idx: usize,
+    active_machine_id: &str,
     eval_ctx: &EvalContext,
     display_unit: DisplayUnit,
     resolved: Option<Result<&ResolvedSetup, &str>>,
+    selected_fixture_idx: &mut Option<usize>,
+    show_fixtures: &mut bool,
     mutated_label: &mut Option<&'static str>,
 ) {
     section_card(
@@ -182,28 +189,63 @@ pub(super) fn show_rotary_tab(
             });
 
             ui.add_space(4.0);
-            if ui
-                .button("Align Cylindrical Stock to Rotary Axis")
-                .on_hover_text(
-                    "Switch Setup stock to a Relative Cylinder concentric with the configured rotary axis and WCS center",
-                )
-                .clicked()
-            {
-                setup.stock = StockConfig::RelativeCylinder {
-                    axis: setup.rotary.axis.to_stock_axis(),
-                    radial_offset: ParamLength::from_mm(2.0),
-                    top_offset: ParamLength::from_mm(2.0),
-                    bottom_offset: ParamLength::from_mm(2.0),
-                };
-                setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-                    anchor: BoxAnchor27 {
-                        x: AxisAnchor::Center,
-                        y: AxisAnchor::Center,
-                        z: AxisAnchor::Center,
-                    },
-                };
-                *mutated_label = Some("Align Cylindrical Stock to Rotary Axis");
-            }
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .button("Align Cylindrical Stock to Rotary Axis")
+                    .on_hover_text(
+                        "Switch Setup stock to a Relative Cylinder concentric with the configured rotary axis and WCS center",
+                    )
+                    .clicked()
+                {
+                    setup.stock = StockConfig::RelativeCylinder {
+                        axis: setup.rotary.axis.to_stock_axis(),
+                        radial_offset: ParamLength::from_mm(2.0),
+                        top_offset: ParamLength::from_mm(2.0),
+                        bottom_offset: ParamLength::from_mm(2.0),
+                    };
+                    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
+                        anchor: BoxAnchor27 {
+                            x: AxisAnchor::Center,
+                            y: AxisAnchor::Center,
+                            z: AxisAnchor::Center,
+                        },
+                    };
+                    *mutated_label = Some("Align Cylindrical Stock to Rotary Axis");
+                }
+
+                let default_preset = RotaryFixturePreset::default_for_machine_id(active_machine_id);
+                if ui
+                    .button("Add 4th-Axis Rotary Fixture...")
+                    .on_hover_text(format!(
+                        "Add a {} 3D workholding collision fixture synced to this Setup's rotary axis and chuck end",
+                        default_preset.label()
+                    ))
+                    .clicked()
+                {
+                    let id = next_fixture_id(setup, "rotary");
+                    let count = setup
+                        .fixtures
+                        .iter()
+                        .filter(|f| matches!(f.kind, FixtureKind::RotaryModule(_)))
+                        .count()
+                        + 1;
+                    let name = if count == 1 {
+                        default_preset.short_name().to_string()
+                    } else {
+                        format!("{} {count}", default_preset.short_name())
+                    };
+                    let mut body = FixtureBody::default_rotary_module(id, name, default_preset);
+                    if let FixtureKind::RotaryModule(rot) = &mut body.kind {
+                        rot.axis = setup.rotary.axis;
+                        rot.chuck_end_positive = setup.rotary.chuck_end_positive;
+                        rot.center_offset_wcs = setup.rotary.center_offset_wcs.clone();
+                    }
+                    setup.fixtures.push(body);
+                    *selected_fixture_idx = Some(setup.fixtures.len() - 1);
+                    *show_fixtures = true;
+                    *mutated_label = Some("Add 4th-Axis Rotary Fixture");
+                }
+            });
         },
     );
 

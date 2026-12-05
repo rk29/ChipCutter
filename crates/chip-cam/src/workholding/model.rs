@@ -3,6 +3,8 @@ use chip_geom2d::RegionSet2D;
 use chip_math::{Aabb3, DVec2, DVec3, EvalContext, ParamLength};
 use serde::{Deserialize, Serialize};
 
+use crate::rotary::RotaryAxisKind;
+
 fn default_true() -> bool {
     true
 }
@@ -138,16 +140,16 @@ use super::plate_grid::FixturePlateGridHole;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FixturePlatePreset {
-    /// SMW metric `20.0 mm` pitch alternating M6 threaded + `Ø6.0 mm` reamed dowel grid (`300 × 200 × 12.7 mm`).
+    /// SMW metric `20.0 mm` pitch staggered-row (`+1/2 pitch X & Y`) combined M6 threaded + `6.0 mm` locating dowel grid (`300 x 200 x 12.7 mm`).
     #[default]
     SmwMetric20mm,
-    /// SMW Makera Carvera Air `20.0 mm` pitch staggered-row (`+½ pitch X & Y`) M6 threaded grid (`306 × 222 × 17.8 mm`).
+    /// SMW Makera Carvera Air `20.0 mm` pitch staggered-row (`+1/2 pitch X & Y`) M6 threaded grid (`306 x 222 x 17.8 mm`).
     SmwCarveraAir20mm,
-    /// SMW imperial `0.500"` (`12.7 mm`) pitch alternating `1/4-20` threaded + `Ø1/4"` (`6.35 mm`) reamed dowel grid.
+    /// SMW imperial `0.500"` (`12.7 mm`) pitch alternating `1/4-20` threaded + `1/4"` (`6.35 mm`) reamed dowel grid.
     SmwImperialHalfInch,
-    /// SMW imperial `1.000"` (`25.4 mm`) pitch alternating `1/4-20` / `3/8-16` threaded + `Ø1/4"` (`6.35 mm`) reamed dowel grid.
+    /// SMW imperial `1.000"` (`25.4 mm`) pitch alternating `1/4-20` / `3/8-16` threaded + `1/4"` (`6.35 mm`) reamed dowel grid.
     SmwImperialOneInch,
-    /// SMW micro `10.0 mm` pitch alternating M4 threaded + `Ø3.0 mm` reamed dowel grid (`150 × 100 × 10.0 mm`).
+    /// SMW micro `10.0 mm` pitch alternating M4 threaded + `3.0 mm` reamed dowel grid (`150 x 100 x 10.0 mm`).
     SmwMicro10mm,
     /// User-specified grid pitch, hole pattern, hole diameters, and plate dimensions.
     Custom,
@@ -165,11 +167,11 @@ impl FixturePlatePreset {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::SmwMetric20mm => "SMW Metric 20 mm (M6 / Ø6 Dowel)",
+            Self::SmwMetric20mm => "SMW Metric 20 mm (Staggered M6 / 6mm Dowel)",
             Self::SmwCarveraAir20mm => "SMW Carvera Air 20 mm (Staggered M6)",
-            Self::SmwImperialHalfInch => "SMW Imperial 1/2\" (1/4-20 / Ø1/4\" Dowel)",
-            Self::SmwImperialOneInch => "SMW Imperial 1\" (1/4-20 / Ø1/4\" Dowel)",
-            Self::SmwMicro10mm => "SMW Micro 10 mm (M4 / Ø3 Dowel)",
+            Self::SmwImperialHalfInch => "SMW Imperial 1/2\" (1/4-20 / 1/4\" Dowel)",
+            Self::SmwImperialOneInch => "SMW Imperial 1\" (1/4-20 / 1/4\" Dowel)",
+            Self::SmwMicro10mm => "SMW Micro 10 mm (M4 / 3mm Dowel)",
             Self::Custom => "Custom Modular Grid Plate",
         }
     }
@@ -215,12 +217,193 @@ impl FixturePlatePreset {
 
     pub const fn default_pattern(self) -> FixtureGridPattern {
         match self {
-            Self::SmwCarveraAir20mm => FixtureGridPattern::StaggeredCombined,
-            Self::SmwMetric20mm
-            | Self::SmwImperialHalfInch
+            Self::SmwMetric20mm | Self::SmwCarveraAir20mm => FixtureGridPattern::StaggeredCombined,
+            Self::SmwImperialHalfInch
             | Self::SmwImperialOneInch
             | Self::SmwMicro10mm
             | Self::Custom => FixtureGridPattern::AlternatingCheckerboard,
+        }
+    }
+}
+
+/// Number of chuck jaws on a [`FixtureKind::RotaryModule`] workholding fixture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RotaryChuckKind {
+    /// 3-jaw self-centering chuck with jaws spaced `120 deg` apart.
+    ThreeJaw,
+    /// 4-jaw chuck with jaws spaced `90 deg` apart (default for Makera 50 mm Sanou K02-50 chucks).
+    #[default]
+    FourJaw,
+}
+
+impl RotaryChuckKind {
+    pub const ALL: [Self; 2] = [Self::FourJaw, Self::ThreeJaw];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ThreeJaw => "3-Jaw Chuck (120 deg)",
+            Self::FourJaw => "4-Jaw Chuck (90 deg)",
+        }
+    }
+
+    pub const fn jaw_count(self) -> usize {
+        match self {
+            Self::ThreeJaw => 3,
+            Self::FourJaw => 4,
+        }
+    }
+}
+
+/// Stepped jaw mounting orientation on a [`FixtureKind::RotaryModule`] chuck.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RotaryJawOrientation {
+    /// Standard inward-stepped jaws for clamping smaller-diameter round or square bar stock.
+    Forward,
+    /// Reversed outward-stepped jaws for clamping larger-diameter workpieces (Makera K02-50 default).
+    #[default]
+    Reverse,
+}
+
+impl RotaryJawOrientation {
+    pub const ALL: [Self; 2] = [Self::Reverse, Self::Forward];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Forward => "Forward Jaws (Small Stock)",
+            Self::Reverse => "Reverse Jaws (Large Stock)",
+        }
+    }
+}
+
+/// Built-in 4th-axis rotary module catalog presets for [`FixtureKind::RotaryModule`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RotaryFixturePreset {
+    /// Makera Carvera Air harmonic-drive 4th-axis rotary module (50 mm 4-jaw Sanou K02-50 reversible chuck + tailstock).
+    #[default]
+    #[serde(rename = "carvera_air_4th_axis")]
+    CarveraAir4thAxis,
+    /// Makera Z1 compact 4th-axis rotary module (50 mm 4-jaw reversible chuck + compact headstock/tailstock).
+    #[serde(rename = "makera_z1_4th_axis")]
+    MakeraZ14thAxis,
+    /// User-parameterized custom 4th-axis rotary headstock, 3-jaw or 4-jaw chuck, and optional tailstock.
+    Custom,
+}
+
+/// Dimensional specification for a built-in [`RotaryFixturePreset`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RotaryPresetDims {
+    pub chuck_kind: RotaryChuckKind,
+    pub jaw_orientation: RotaryJawOrientation,
+    pub headstock_length_mm: f64,
+    pub headstock_width_mm: f64,
+    pub headstock_height_mm: f64,
+    pub chuck_diameter_mm: f64,
+    pub chuck_length_mm: f64,
+    pub jaw_protrusion_mm: f64,
+    pub jaw_radial_step_mm: f64,
+    pub include_tailstock: bool,
+    pub tailstock_length_mm: f64,
+    pub tailstock_width_mm: f64,
+    pub tailstock_height_mm: f64,
+    pub center_cone_length_mm: f64,
+    pub include_base_plate: bool,
+    pub base_plate_thickness_mm: f64,
+    pub base_plate_width_mm: f64,
+}
+
+impl RotaryFixturePreset {
+    pub const ALL: [Self; 3] = [Self::CarveraAir4thAxis, Self::MakeraZ14thAxis, Self::Custom];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::CarveraAir4thAxis => "Carvera Air 4th-Axis (4-Jaw 50 mm)",
+            Self::MakeraZ14thAxis => "Makera Z1 4th-Axis (4-Jaw 50 mm)",
+            Self::Custom => "Custom 4th-Axis Rotary Module",
+        }
+    }
+
+    pub const fn short_name(self) -> &'static str {
+        match self {
+            Self::CarveraAir4thAxis => "Carvera Air 4th-Axis",
+            Self::MakeraZ14thAxis => "Makera Z1 4th-Axis",
+            Self::Custom => "Custom Rotary Module",
+        }
+    }
+
+    /// Selects the most appropriate built-in rotary preset for a target CNC machine ID.
+    pub fn default_for_machine_id(machine_id: &str) -> Self {
+        let norm = machine_id.trim();
+        if norm.eq_ignore_ascii_case("carvera-z1") || norm.eq_ignore_ascii_case("makera-z1") {
+            Self::MakeraZ14thAxis
+        } else if norm.eq_ignore_ascii_case("carvera-air") || norm.eq_ignore_ascii_case("carvera") {
+            Self::CarveraAir4thAxis
+        } else {
+            Self::Custom
+        }
+    }
+
+    pub const fn default_dims(self) -> RotaryPresetDims {
+        match self {
+            Self::CarveraAir4thAxis => RotaryPresetDims {
+                chuck_kind: RotaryChuckKind::FourJaw,
+                jaw_orientation: RotaryJawOrientation::Reverse,
+                headstock_length_mm: 62.0,
+                headstock_width_mm: 82.0,
+                headstock_height_mm: 86.0,
+                chuck_diameter_mm: 50.0,
+                chuck_length_mm: 20.0,
+                jaw_protrusion_mm: 14.0,
+                jaw_radial_step_mm: 6.0,
+                include_tailstock: true,
+                tailstock_length_mm: 44.0,
+                tailstock_width_mm: 68.0,
+                tailstock_height_mm: 82.0,
+                center_cone_length_mm: 16.0,
+                include_base_plate: true,
+                base_plate_thickness_mm: 12.0,
+                base_plate_width_mm: 90.0,
+            },
+            Self::MakeraZ14thAxis => RotaryPresetDims {
+                chuck_kind: RotaryChuckKind::FourJaw,
+                jaw_orientation: RotaryJawOrientation::Reverse,
+                headstock_length_mm: 52.0,
+                headstock_width_mm: 72.0,
+                headstock_height_mm: 76.0,
+                chuck_diameter_mm: 50.0,
+                chuck_length_mm: 20.0,
+                jaw_protrusion_mm: 12.0,
+                jaw_radial_step_mm: 5.0,
+                include_tailstock: true,
+                tailstock_length_mm: 36.0,
+                tailstock_width_mm: 60.0,
+                tailstock_height_mm: 72.0,
+                center_cone_length_mm: 14.0,
+                include_base_plate: true,
+                base_plate_thickness_mm: 10.0,
+                base_plate_width_mm: 78.0,
+            },
+            Self::Custom => RotaryPresetDims {
+                chuck_kind: RotaryChuckKind::ThreeJaw,
+                jaw_orientation: RotaryJawOrientation::Forward,
+                headstock_length_mm: 70.0,
+                headstock_width_mm: 90.0,
+                headstock_height_mm: 95.0,
+                chuck_diameter_mm: 65.0,
+                chuck_length_mm: 28.0,
+                jaw_protrusion_mm: 16.0,
+                jaw_radial_step_mm: 7.0,
+                include_tailstock: false,
+                tailstock_length_mm: 48.0,
+                tailstock_width_mm: 74.0,
+                tailstock_height_mm: 90.0,
+                center_cone_length_mm: 18.0,
+                include_base_plate: true,
+                base_plate_thickness_mm: 12.0,
+                base_plate_width_mm: 96.0,
+            },
         }
     }
 }
@@ -443,6 +626,126 @@ pub struct FixturePlateGridOverlay {
     pub holes: Vec<FixturePlateGridHole>,
 }
 
+/// Parametric geometry specification for a [`FixtureKind::RotaryModule`] workholding assembly.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RotaryModuleSpec {
+    #[serde(default)]
+    pub preset: RotaryFixturePreset,
+    #[serde(default)]
+    pub axis: RotaryAxisKind,
+    /// When `false` (default), headstock & chuck sit at the `-u` stock end; when `true`, at `+u`.
+    #[serde(default)]
+    pub chuck_end_positive: bool,
+    /// Perpendicular WCS centerline offset matching `RotaryConfig::center_offset_wcs`.
+    #[serde(default = "default_zero_xy", skip_serializing_if = "is_zero_xy")]
+    pub center_offset_wcs: [ParamLength; 2],
+    /// Optional explicit axial coordinate of the chuck face along `axis`; `None` auto-aligns to stock end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chuck_face_u: Option<ParamLength>,
+    pub headstock_length: ParamLength,
+    pub headstock_width: ParamLength,
+    pub headstock_height: ParamLength,
+    #[serde(default)]
+    pub chuck_kind: RotaryChuckKind,
+    #[serde(default)]
+    pub jaw_orientation: RotaryJawOrientation,
+    pub chuck_diameter: ParamLength,
+    pub chuck_length: ParamLength,
+    pub jaw_protrusion: ParamLength,
+    pub jaw_radial_step: ParamLength,
+    #[serde(default = "default_true")]
+    pub include_tailstock: bool,
+    /// Optional explicit axial coordinate of the tailstock live-center tip; `None` auto-aligns to opposite stock end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tailstock_u_offset: Option<ParamLength>,
+    pub tailstock_length: ParamLength,
+    pub tailstock_width: ParamLength,
+    pub tailstock_height: ParamLength,
+    pub center_cone_length: ParamLength,
+    #[serde(default = "default_true")]
+    pub include_base_plate: bool,
+    pub base_plate_thickness: ParamLength,
+    pub base_plate_width: ParamLength,
+}
+
+impl RotaryModuleSpec {
+    pub fn from_preset(preset: RotaryFixturePreset) -> Self {
+        let d = preset.default_dims();
+        Self {
+            preset,
+            axis: RotaryAxisKind::XAxis,
+            chuck_end_positive: false,
+            center_offset_wcs: default_zero_xy(),
+            chuck_face_u: None,
+            headstock_length: ParamLength::from_mm(d.headstock_length_mm),
+            headstock_width: ParamLength::from_mm(d.headstock_width_mm),
+            headstock_height: ParamLength::from_mm(d.headstock_height_mm),
+            chuck_kind: d.chuck_kind,
+            jaw_orientation: d.jaw_orientation,
+            chuck_diameter: ParamLength::from_mm(d.chuck_diameter_mm),
+            chuck_length: ParamLength::from_mm(d.chuck_length_mm),
+            jaw_protrusion: ParamLength::from_mm(d.jaw_protrusion_mm),
+            jaw_radial_step: ParamLength::from_mm(d.jaw_radial_step_mm),
+            include_tailstock: d.include_tailstock,
+            tailstock_u_offset: None,
+            tailstock_length: ParamLength::from_mm(d.tailstock_length_mm),
+            tailstock_width: ParamLength::from_mm(d.tailstock_width_mm),
+            tailstock_height: ParamLength::from_mm(d.tailstock_height_mm),
+            center_cone_length: ParamLength::from_mm(d.center_cone_length_mm),
+            include_base_plate: d.include_base_plate,
+            base_plate_thickness: ParamLength::from_mm(d.base_plate_thickness_mm),
+            base_plate_width: ParamLength::from_mm(d.base_plate_width_mm),
+        }
+    }
+
+    pub fn apply_preset(&mut self, new_preset: RotaryFixturePreset) {
+        let d = new_preset.default_dims();
+        self.preset = new_preset;
+        self.headstock_length = ParamLength::from_mm(d.headstock_length_mm);
+        self.headstock_width = ParamLength::from_mm(d.headstock_width_mm);
+        self.headstock_height = ParamLength::from_mm(d.headstock_height_mm);
+        self.chuck_kind = d.chuck_kind;
+        self.jaw_orientation = d.jaw_orientation;
+        self.chuck_diameter = ParamLength::from_mm(d.chuck_diameter_mm);
+        self.chuck_length = ParamLength::from_mm(d.chuck_length_mm);
+        self.jaw_protrusion = ParamLength::from_mm(d.jaw_protrusion_mm);
+        self.jaw_radial_step = ParamLength::from_mm(d.jaw_radial_step_mm);
+        self.include_tailstock = d.include_tailstock;
+        self.tailstock_length = ParamLength::from_mm(d.tailstock_length_mm);
+        self.tailstock_width = ParamLength::from_mm(d.tailstock_width_mm);
+        self.tailstock_height = ParamLength::from_mm(d.tailstock_height_mm);
+        self.center_cone_length = ParamLength::from_mm(d.center_cone_length_mm);
+        self.include_base_plate = d.include_base_plate;
+        self.base_plate_thickness = ParamLength::from_mm(d.base_plate_thickness_mm);
+        self.base_plate_width = ParamLength::from_mm(d.base_plate_width_mm);
+    }
+
+    pub fn reevaluate(&mut self, ctx: &EvalContext) {
+        for v in &mut self.center_offset_wcs {
+            let _ = v.reevaluate(ctx);
+        }
+        if let Some(v) = &mut self.chuck_face_u {
+            let _ = v.reevaluate(ctx);
+        }
+        let _ = self.headstock_length.reevaluate(ctx);
+        let _ = self.headstock_width.reevaluate(ctx);
+        let _ = self.headstock_height.reevaluate(ctx);
+        let _ = self.chuck_diameter.reevaluate(ctx);
+        let _ = self.chuck_length.reevaluate(ctx);
+        let _ = self.jaw_protrusion.reevaluate(ctx);
+        let _ = self.jaw_radial_step.reevaluate(ctx);
+        if let Some(v) = &mut self.tailstock_u_offset {
+            let _ = v.reevaluate(ctx);
+        }
+        let _ = self.tailstock_length.reevaluate(ctx);
+        let _ = self.tailstock_width.reevaluate(ctx);
+        let _ = self.tailstock_height.reevaluate(ctx);
+        let _ = self.center_cone_length.reevaluate(ctx);
+        let _ = self.base_plate_thickness.reevaluate(ctx);
+        let _ = self.base_plate_width.reevaluate(ctx);
+    }
+}
+
 /// Parametric or imported 3D workholding hardware specification attached to a [`Setup`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -569,6 +872,9 @@ pub enum FixtureKind {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         clamps: Vec<FixturePlateClamp>,
     },
+    /// Built-in 4th-axis rotary module workholding assembly (headstock, 3-jaw or 4-jaw chuck
+    /// with forward/reverse stepped jaws, optional live-center tailstock, and mounting base plate).
+    RotaryModule(Box<RotaryModuleSpec>),
 }
 
 fn default_parallel_thickness() -> ParamLength {
@@ -585,6 +891,7 @@ impl FixtureKind {
             Self::CylinderKeepOut { .. } => "Cylinder",
             Self::ImportedModel { .. } => "Model",
             Self::FixturePlate { .. } => "Plate",
+            Self::RotaryModule(_) => "Rotary",
         }
     }
 
@@ -597,6 +904,7 @@ impl FixtureKind {
             Self::CylinderKeepOut { .. } => "Cylinder Keep-Out Pin",
             Self::ImportedModel { .. } => "Imported 3D Fixture Model",
             Self::FixturePlate { .. } => "Modular Fixture Plate",
+            Self::RotaryModule(_) => "4th-Axis Rotary Module",
         }
     }
 
@@ -614,6 +922,16 @@ impl FixtureKind {
             Self::ImportedModel { .. } => [0.40, 0.58, 0.82, 0.40],
             // Anodized aluminum slate for modular fixture plates
             Self::FixturePlate { .. } => [0.42, 0.50, 0.60, 0.42],
+            // Anodized gunmetal blue-slate for 4th-axis rotary modules
+            Self::RotaryModule(_) => [0.34, 0.44, 0.56, 0.42],
+        }
+    }
+
+    /// Updates a [`FixtureKind::RotaryModule`]'s parametric dimensions to match `new_preset`
+    /// while preserving axis, chuck side, and centerline offset.
+    pub fn apply_rotary_preset(&mut self, new_preset: RotaryFixturePreset) {
+        if let Self::RotaryModule(spec) = self {
+            spec.apply_preset(new_preset);
         }
     }
 
@@ -731,6 +1049,7 @@ impl FixtureKind {
                     clamp.reevaluate(ctx);
                 }
             }
+            Self::RotaryModule(spec) => spec.reevaluate(ctx),
         }
     }
 }
@@ -940,6 +1259,23 @@ impl FixtureBody {
                 pins: Vec::new(),
                 clamps: Vec::new(),
             },
+            color_rgba: None,
+        }
+    }
+
+    /// Creates a built-in 4th-axis rotary module workholding fixture from a [`RotaryFixturePreset`].
+    pub fn default_rotary_module(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        preset: RotaryFixturePreset,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            enabled: true,
+            clearance_margin: default_clearance_margin(),
+            allowed_overcut: default_zero_length(),
+            kind: FixtureKind::RotaryModule(Box::new(RotaryModuleSpec::from_preset(preset))),
             color_rgba: None,
         }
     }

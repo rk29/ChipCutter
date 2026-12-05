@@ -8,6 +8,7 @@ use chip_math::{
 };
 
 use crate::{
+    rotary::RotaryAxisKind,
     setup::{ResolvedSetup, Setup},
     wcs::CamError,
 };
@@ -15,8 +16,8 @@ use crate::{
 use super::{
     model::{
         FixtureBody, FixtureGridPattern, FixtureKind, FixturePlateClamp, FixturePlateGridOverlay,
-        FixturePlatePin, FixturePlatePreset, FixtureZRef, ResolvedFixtureSolid, ViseClampAxis,
-        ViseFixedSide,
+        FixturePlatePin, FixturePlatePreset, FixtureZRef, ResolvedFixtureSolid, RotaryChuckKind,
+        RotaryJawOrientation, ViseClampAxis, ViseFixedSide,
     },
     plate_grid::{enumerate_plate_grid_holes, grid_coord_to_xy_mm},
 };
@@ -340,6 +341,107 @@ where
             )?;
             plate_grid_overlay = Some(overlay);
             (mesh, fp)
+        }
+        FixtureKind::RotaryModule(rot) => {
+            let chuck_face_override = match &rot.chuck_face_u {
+                Some(v) => Some(validate_finite(fname, "chuck_face_u", v.value_mm)?),
+                None => None,
+            };
+            let tailstock_tip_override = match &rot.tailstock_u_offset {
+                Some(v) => Some(validate_finite(fname, "tailstock_u_offset", v.value_mm)?),
+                None => None,
+            };
+            build_rotary_module_mesh(
+                fname,
+                stock_aabb,
+                RotaryModuleBuildParams {
+                    axis: rot.axis,
+                    chuck_end_positive: rot.chuck_end_positive,
+                    center_offset_wcs: [
+                        validate_finite(
+                            fname,
+                            "center_offset_wcs[0]",
+                            rot.center_offset_wcs[0].value_mm,
+                        )?,
+                        validate_finite(
+                            fname,
+                            "center_offset_wcs[1]",
+                            rot.center_offset_wcs[1].value_mm,
+                        )?,
+                    ],
+                    chuck_face_u: chuck_face_override,
+                    headstock_length: validate_positive(
+                        fname,
+                        "headstock_length",
+                        rot.headstock_length.value_mm,
+                    )?,
+                    headstock_width: validate_positive(
+                        fname,
+                        "headstock_width",
+                        rot.headstock_width.value_mm,
+                    )?,
+                    headstock_height: validate_positive(
+                        fname,
+                        "headstock_height",
+                        rot.headstock_height.value_mm,
+                    )?,
+                    chuck_kind: rot.chuck_kind,
+                    jaw_orientation: rot.jaw_orientation,
+                    chuck_diameter: validate_positive(
+                        fname,
+                        "chuck_diameter",
+                        rot.chuck_diameter.value_mm,
+                    )?,
+                    chuck_length: validate_positive(
+                        fname,
+                        "chuck_length",
+                        rot.chuck_length.value_mm,
+                    )?,
+                    jaw_protrusion: validate_non_negative(
+                        fname,
+                        "jaw_protrusion",
+                        rot.jaw_protrusion.value_mm,
+                    )?,
+                    jaw_radial_step: validate_non_negative(
+                        fname,
+                        "jaw_radial_step",
+                        rot.jaw_radial_step.value_mm,
+                    )?,
+                    include_tailstock: rot.include_tailstock,
+                    tailstock_u_offset: tailstock_tip_override,
+                    tailstock_length: validate_positive(
+                        fname,
+                        "tailstock_length",
+                        rot.tailstock_length.value_mm,
+                    )?,
+                    tailstock_width: validate_positive(
+                        fname,
+                        "tailstock_width",
+                        rot.tailstock_width.value_mm,
+                    )?,
+                    tailstock_height: validate_positive(
+                        fname,
+                        "tailstock_height",
+                        rot.tailstock_height.value_mm,
+                    )?,
+                    center_cone_length: validate_non_negative(
+                        fname,
+                        "center_cone_length",
+                        rot.center_cone_length.value_mm,
+                    )?,
+                    include_base_plate: rot.include_base_plate,
+                    base_plate_thickness: validate_positive(
+                        fname,
+                        "base_plate_thickness",
+                        rot.base_plate_thickness.value_mm,
+                    )?,
+                    base_plate_width: validate_positive(
+                        fname,
+                        "base_plate_width",
+                        rot.base_plate_width.value_mm,
+                    )?,
+                },
+            )?
         }
     };
 
@@ -879,6 +981,306 @@ fn build_cylinder_keepout_geometry(
     (mb.finish(), fp)
 }
 
+struct RotaryModuleBuildParams {
+    axis: RotaryAxisKind,
+    chuck_end_positive: bool,
+    center_offset_wcs: [f64; 2],
+    chuck_face_u: Option<f64>,
+    headstock_length: f64,
+    headstock_width: f64,
+    headstock_height: f64,
+    chuck_kind: RotaryChuckKind,
+    jaw_orientation: RotaryJawOrientation,
+    chuck_diameter: f64,
+    chuck_length: f64,
+    jaw_protrusion: f64,
+    jaw_radial_step: f64,
+    include_tailstock: bool,
+    tailstock_u_offset: Option<f64>,
+    tailstock_length: f64,
+    tailstock_width: f64,
+    tailstock_height: f64,
+    center_cone_length: f64,
+    include_base_plate: bool,
+    base_plate_thickness: f64,
+    base_plate_width: f64,
+}
+
+/// Right-handed orthonormal frame `(origin, e_u, e_v, e_w)` aligned to `axis` with `+e_w` pointing
+/// toward `+Z` for horizontal rotary axes (`XAxis` / `YAxis`).
+fn rotary_module_frame(
+    axis: RotaryAxisKind,
+    center_offset_wcs: [f64; 2],
+) -> (DVec3, DVec3, DVec3, DVec3) {
+    match axis {
+        RotaryAxisKind::XAxis => (
+            DVec3::new(0.0, center_offset_wcs[0], center_offset_wcs[1]),
+            DVec3::X,
+            DVec3::Y,
+            DVec3::Z,
+        ),
+        RotaryAxisKind::YAxis => (
+            DVec3::new(center_offset_wcs[0], 0.0, center_offset_wcs[1]),
+            DVec3::Y,
+            DVec3::NEG_X,
+            DVec3::Z,
+        ),
+        RotaryAxisKind::ZAxis => (
+            DVec3::new(center_offset_wcs[0], center_offset_wcs[1], 0.0),
+            DVec3::Z,
+            DVec3::X,
+            DVec3::Y,
+        ),
+    }
+}
+
+fn push_component_xy_footprint(
+    vertices: &[DVec3],
+    start_idx: usize,
+    fp_sets: &mut Vec<RegionSet2D>,
+) {
+    let pts: Vec<DVec2> = vertices[start_idx..]
+        .iter()
+        .filter(|v| v.is_finite())
+        .map(|v| DVec2::new(v.x, v.y))
+        .collect();
+    if let Some(reg) = region_from_convex_hull_2d(&pts)
+        && !reg.is_empty()
+    {
+        fp_sets.push(reg);
+    }
+}
+
+/// Builds a strictly watertight, closed-manifold 3D collision mesh and exact 2D XY keep-out
+/// footprint for a [`FixtureKind::RotaryModule`] assembly (headstock housing, cylindrical chuck,
+/// 3-jaw at `120 deg` or 4-jaw at `90 deg` stepped jaws in forward/reverse orientation, optional
+/// live-center tailstock, and optional mounting base plate).
+fn build_rotary_module_mesh(
+    _fixture_name: &str,
+    stock_aabb: &Aabb3,
+    p: RotaryModuleBuildParams,
+) -> Result<(TriMesh3D, RegionSet2D), CamError> {
+    let (origin, e_u, e_v, e_w) = rotary_module_frame(p.axis, p.center_offset_wcs);
+
+    let (stock_u_min, stock_u_max) = if stock_aabb.is_valid() {
+        match p.axis {
+            RotaryAxisKind::XAxis => (stock_aabb.min.x, stock_aabb.max.x),
+            RotaryAxisKind::YAxis => (stock_aabb.min.y, stock_aabb.max.y),
+            RotaryAxisKind::ZAxis => (stock_aabb.min.z, stock_aabb.max.z),
+        }
+    } else {
+        (-50.0, 50.0)
+    };
+
+    // `+dir_sign` moves outward from the workpiece into the chuck body & headstock housing.
+    let dir_sign = if p.chuck_end_positive { 1.0 } else { -1.0 };
+    let chuck_face_u = p.chuck_face_u.unwrap_or(if p.chuck_end_positive {
+        stock_u_max
+    } else {
+        stock_u_min
+    });
+    let chuck_back_u = chuck_face_u + dir_sign * p.chuck_length;
+    let headstock_back_u = chuck_back_u + dir_sign * p.headstock_length;
+
+    let chuck_r = 0.5 * p.chuck_diameter;
+    // Centerline sits at 58% of headstock height above the mounting base so the chuck clears the base plate.
+    let w_base = -(0.58 * p.headstock_height);
+    let w_head_top = w_base + p.headstock_height;
+
+    let mut mb = MeshBuilder::new();
+    let mut fp_sets: Vec<RegionSet2D> = Vec::new();
+
+    // 1. Headstock housing block (face_id = 1)
+    let v_start = mb.vertices.len();
+    mb.push_frame_box(
+        origin,
+        e_u,
+        e_v,
+        e_w,
+        chuck_back_u.min(headstock_back_u),
+        chuck_back_u.max(headstock_back_u),
+        -0.5 * p.headstock_width,
+        0.5 * p.headstock_width,
+        w_base,
+        w_head_top,
+        1,
+    );
+    push_component_xy_footprint(&mb.vertices, v_start, &mut fp_sets);
+
+    // 2. Cylindrical chuck body (face_id = 2)
+    let v_start = mb.vertices.len();
+    mb.push_frame_cylinder(
+        origin,
+        e_u,
+        e_v,
+        e_w,
+        chuck_face_u.min(chuck_back_u),
+        chuck_face_u.max(chuck_back_u),
+        chuck_r,
+        32,
+        2,
+    );
+    push_component_xy_footprint(&mb.vertices, v_start, &mut fp_sets);
+
+    // 3. Stepped radial chuck jaws: 3 jaws @ 120 deg (`ThreeJaw`) or 4 jaws @ 90 deg (`FourJaw`)
+    if p.jaw_protrusion > 1e-4 {
+        let jaw_count = p.chuck_kind.jaw_count();
+        let jaw_width = (p.chuck_diameter * 0.22).clamp(6.0, 18.0);
+        let half_jw = 0.5 * jaw_width;
+        let jaw_len = p.jaw_protrusion;
+        let jaw_mid = 0.5 * jaw_len;
+
+        // Build strictly simple CCW 2D stepped jaw profile in `(u_local, r)` where `u_local = 0`
+        // sits on `chuck_face_u` and `u_local = jaw_len` protrudes toward the workpiece.
+        let jaw_profile_ur: Vec<(f64, f64)> = match p.jaw_orientation {
+            RotaryJawOrientation::Forward => {
+                let r_low = (chuck_r * 0.22).max(2.0).min(chuck_r * 0.60);
+                let step = p.jaw_radial_step.min((chuck_r - r_low - 1.5).max(0.0));
+                if step > 1e-3 {
+                    let r_mid = chuck_r - step;
+                    vec![
+                        (0.0, r_low),
+                        (jaw_len, r_low),
+                        (jaw_len, r_mid),
+                        (jaw_mid, r_mid),
+                        (jaw_mid, chuck_r),
+                        (0.0, chuck_r),
+                    ]
+                } else {
+                    vec![
+                        (0.0, r_low),
+                        (jaw_len, r_low),
+                        (jaw_len, chuck_r),
+                        (0.0, chuck_r),
+                    ]
+                }
+            }
+            RotaryJawOrientation::Reverse => {
+                let r_low = (chuck_r * 0.42).max(3.0).min(chuck_r * 0.78);
+                let step = p.jaw_radial_step.min(chuck_r * 0.65);
+                if step > 1e-3 {
+                    let r_high = chuck_r + step;
+                    vec![
+                        (0.0, r_low),
+                        (jaw_len, r_low),
+                        (jaw_len, r_high),
+                        (jaw_mid, r_high),
+                        (jaw_mid, chuck_r),
+                        (0.0, chuck_r),
+                    ]
+                } else {
+                    vec![
+                        (0.0, r_low),
+                        (jaw_len, r_low),
+                        (jaw_len, chuck_r),
+                        (0.0, chuck_r),
+                    ]
+                }
+            }
+        };
+
+        // Unit vector pointing FROM chuck face TOWARD workpiece
+        let e_ax = if dir_sign > 0.0 { -e_u } else { e_u };
+        let jaw_origin = origin + e_u * chuck_face_u;
+
+        for k in 0..jaw_count {
+            let th = TAU * (k as f64) / (jaw_count as f64);
+            let (s, c) = th.sin_cos();
+            let e_r = e_v * c + e_w * s;
+            // Choose `e_tan` so `(e_ax, e_r, e_tan)` is strictly right-handed (`e_ax x e_r = e_tan`).
+            let e_tan = e_ax.cross(e_r);
+            let v_start = mb.vertices.len();
+            mb.push_extruded_frame_profile(
+                &jaw_profile_ur,
+                jaw_origin,
+                e_ax,
+                e_r,
+                e_tan,
+                -half_jw,
+                half_jw,
+                3,
+            );
+            push_component_xy_footprint(&mb.vertices, v_start, &mut fp_sets);
+        }
+    }
+
+    // 4. Optional opposite-end tailstock housing + live-center tapered cone (face_id = 4, 5)
+    let mut base_u_min = chuck_face_u.min(headstock_back_u);
+    let mut base_u_max = chuck_face_u.max(headstock_back_u);
+    if p.include_tailstock {
+        let tail_tip_u = p.tailstock_u_offset.unwrap_or(if p.chuck_end_positive {
+            stock_u_min
+        } else {
+            stock_u_max
+        });
+        // Tailstock extends away from the stock in the `-dir_sign` direction.
+        let tail_face_u = tail_tip_u - dir_sign * p.center_cone_length;
+        let tail_back_u = tail_face_u - dir_sign * p.tailstock_length;
+
+        if p.center_cone_length > 1e-4 {
+            let cone_r = (0.18 * p.chuck_diameter).clamp(4.0, 12.0);
+            let v_start = mb.vertices.len();
+            mb.push_frame_cone(
+                origin,
+                e_u,
+                e_v,
+                e_w,
+                tail_face_u,
+                tail_tip_u,
+                cone_r,
+                24,
+                4,
+            );
+            push_component_xy_footprint(&mb.vertices, v_start, &mut fp_sets);
+        }
+
+        let v_start = mb.vertices.len();
+        mb.push_frame_box(
+            origin,
+            e_u,
+            e_v,
+            e_w,
+            tail_face_u.min(tail_back_u),
+            tail_face_u.max(tail_back_u),
+            -0.5 * p.tailstock_width,
+            0.5 * p.tailstock_width,
+            w_base,
+            w_base + p.tailstock_height,
+            5,
+        );
+        push_component_xy_footprint(&mb.vertices, v_start, &mut fp_sets);
+
+        base_u_min = base_u_min.min(tail_face_u.min(tail_back_u));
+        base_u_max = base_u_max.max(tail_face_u.max(tail_back_u));
+    }
+
+    // 5. Optional mounting base plate slab underneath headstock (& spanning to tailstock when enabled)
+    if p.include_base_plate {
+        mb.push_frame_box(
+            origin,
+            e_u,
+            e_v,
+            e_w,
+            base_u_min,
+            base_u_max,
+            -0.5 * p.base_plate_width,
+            0.5 * p.base_plate_width,
+            w_base - p.base_plate_thickness,
+            w_base,
+            6,
+        );
+    }
+
+    let footprint = if fp_sets.is_empty() {
+        let b = TriMesh3D::from_indexed_with_faces(mb.vertices.clone(), &mb.indexed_faces).bounds();
+        region_from_rect(b.min.x, b.min.y, b.max.x, b.max.y)
+    } else {
+        RegionSet2D::union_many(&mut fp_sets)
+    };
+
+    Ok((mb.finish(), footprint))
+}
+
 fn build_imported_model_geometry(
     fixture_name: &str,
     cad_doc: &CadDocument,
@@ -1200,6 +1602,215 @@ impl MeshBuilder {
             self.indexed_faces.push(([c_bot, b1, b0], face_id));
             // Top cap (+Z normal)
             self.indexed_faces.push(([c_top, t0, t1], face_id));
+        }
+    }
+
+    /// Pushes an axis-aligned box expressed in a right-handed orthonormal frame `(e_u, e_v, e_w)`.
+    #[allow(clippy::too_many_arguments)]
+    fn push_frame_box(
+        &mut self,
+        origin: DVec3,
+        e_u: DVec3,
+        e_v: DVec3,
+        e_w: DVec3,
+        u_min: f64,
+        u_max: f64,
+        v_min: f64,
+        v_max: f64,
+        w_min: f64,
+        w_max: f64,
+        face_id: u32,
+    ) {
+        if u_max <= u_min + 1e-6 || v_max <= v_min + 1e-6 || w_max <= w_min + 1e-6 {
+            return;
+        }
+        let Ok(base) = u32::try_from(self.vertices.len()) else {
+            return;
+        };
+        let p = |u: f64, v: f64, w: f64| origin + e_u * u + e_v * v + e_w * w;
+        let corners = [
+            p(u_min, v_min, w_min), // 0
+            p(u_max, v_min, w_min), // 1
+            p(u_max, v_max, w_min), // 2
+            p(u_min, v_max, w_min), // 3
+            p(u_min, v_min, w_max), // 4
+            p(u_max, v_min, w_max), // 5
+            p(u_max, v_max, w_max), // 6
+            p(u_min, v_max, w_max), // 7
+        ];
+        self.vertices.extend_from_slice(&corners);
+        let tris: [[u32; 3]; 12] = [
+            [0, 2, 1],
+            [0, 3, 2],
+            [4, 5, 6],
+            [4, 6, 7],
+            [0, 1, 5],
+            [0, 5, 4],
+            [3, 7, 6],
+            [3, 6, 2],
+            [0, 4, 7],
+            [0, 7, 3],
+            [1, 2, 6],
+            [1, 6, 5],
+        ];
+        for [a, b, c] in tris {
+            self.indexed_faces
+                .push(([base + a, base + b, base + c], face_id));
+        }
+    }
+
+    /// Pushes a watertight closed cylinder aligned along `e_u` from `u_min` to `u_max` in a
+    /// right-handed orthonormal frame `(e_u, e_v, e_w)`.
+    #[allow(clippy::too_many_arguments)]
+    fn push_frame_cylinder(
+        &mut self,
+        origin: DVec3,
+        e_u: DVec3,
+        e_v: DVec3,
+        e_w: DVec3,
+        u_min: f64,
+        u_max: f64,
+        radius: f64,
+        segs: usize,
+        face_id: u32,
+    ) {
+        if u_max <= u_min + 1e-6 || radius <= 1e-6 {
+            return;
+        }
+        let segs = segs.max(8);
+        let Ok(base) = u32::try_from(self.vertices.len()) else {
+            return;
+        };
+        let n = segs as u32;
+        for u in [u_min, u_max] {
+            for k in 0..segs {
+                let th = TAU * (k as f64) / (segs as f64);
+                let (s, c) = th.sin_cos();
+                self.vertices
+                    .push(origin + e_u * u + e_v * (radius * c) + e_w * (radius * s));
+            }
+        }
+        let c_min = base + 2 * n;
+        let c_max = base + 2 * n + 1;
+        self.vertices.push(origin + e_u * u_min);
+        self.vertices.push(origin + e_u * u_max);
+
+        for k in 0..n {
+            let kn = (k + 1) % n;
+            let b0 = base + k;
+            let b1 = base + kn;
+            let t0 = base + n + k;
+            let t1 = base + n + kn;
+            // Side wall (outward radial normal: e_th x e_u = +e_r)
+            self.indexed_faces.push(([b0, b1, t1], face_id));
+            self.indexed_faces.push(([b0, t1, t0], face_id));
+            // End caps (-e_u at u_min, +e_u at u_max)
+            self.indexed_faces.push(([c_min, b1, b0], face_id));
+            self.indexed_faces.push(([c_max, t0, t1], face_id));
+        }
+    }
+
+    /// Pushes a watertight closed circular cone aligned along `e_u` from `u_base` (`base_radius`)
+    /// tapering to a point at `u_tip` in a right-handed orthonormal frame `(e_u, e_v, e_w)`.
+    #[allow(clippy::too_many_arguments)]
+    fn push_frame_cone(
+        &mut self,
+        origin: DVec3,
+        e_u: DVec3,
+        e_v: DVec3,
+        e_w: DVec3,
+        u_base: f64,
+        u_tip: f64,
+        base_radius: f64,
+        segs: usize,
+        face_id: u32,
+    ) {
+        if (u_tip - u_base).abs() <= 1e-6 || base_radius <= 1e-6 {
+            return;
+        }
+        let segs = segs.max(8);
+        let Ok(base) = u32::try_from(self.vertices.len()) else {
+            return;
+        };
+        let n = segs as u32;
+        for k in 0..segs {
+            let th = TAU * (k as f64) / (segs as f64);
+            let (s, c) = th.sin_cos();
+            self.vertices
+                .push(origin + e_u * u_base + e_v * (base_radius * c) + e_w * (base_radius * s));
+        }
+        let c_base = base + n;
+        let tip = base + n + 1;
+        self.vertices.push(origin + e_u * u_base);
+        self.vertices.push(origin + e_u * u_tip);
+
+        let tip_positive = u_tip > u_base;
+        for k in 0..n {
+            let kn = (k + 1) % n;
+            let b0 = base + k;
+            let b1 = base + kn;
+            if tip_positive {
+                self.indexed_faces.push(([b0, b1, tip], face_id));
+                self.indexed_faces.push(([c_base, b1, b0], face_id));
+            } else {
+                self.indexed_faces.push(([tip, b1, b0], face_id));
+                self.indexed_faces.push(([c_base, b0, b1], face_id));
+            }
+        }
+    }
+
+    /// Extrudes a simple CCW 2D polygon `profile` in the `(e_a, e_b)` plane along `e_c`
+    /// from `c_min` to `c_max` where `(e_a, e_b, e_c)` is strictly right-handed.
+    #[allow(clippy::too_many_arguments)]
+    fn push_extruded_frame_profile(
+        &mut self,
+        profile: &[(f64, f64)],
+        origin: DVec3,
+        e_a: DVec3,
+        e_b: DVec3,
+        e_c: DVec3,
+        c_min: f64,
+        c_max: f64,
+        face_id: u32,
+    ) {
+        let n = profile.len();
+        if n < 3 || c_max <= c_min + 1e-6 {
+            return;
+        }
+        let Ok(base) = u32::try_from(self.vertices.len()) else {
+            return;
+        };
+        for &(a, b) in profile {
+            self.vertices.push(origin + e_a * a + e_b * b + e_c * c_min);
+        }
+        for &(a, b) in profile {
+            self.vertices.push(origin + e_a * a + e_b * b + e_c * c_max);
+        }
+
+        let n_u32 = n as u32;
+        for i in 0..n_u32 {
+            let j = (i + 1) % n_u32;
+            let f0 = base + i;
+            let f1 = base + j;
+            let b0 = base + n_u32 + i;
+            let b1 = base + n_u32 + j;
+            self.indexed_faces.push(([f0, f1, b1], face_id));
+            self.indexed_faces.push(([f0, b1, b0], face_id));
+        }
+
+        let pts: Vec<DVec2> = profile.iter().map(|&(a, b)| DVec2::new(a, b)).collect();
+        for [i0, i1, i2] in chip_geom2d::ear_clip_ccw_2d(&pts) {
+            let a = i0 as u32;
+            let b = i1 as u32;
+            let c = i2 as u32;
+            // Front cap at c_min (-e_c outward)
+            self.indexed_faces
+                .push(([base + a, base + c, base + b], face_id));
+            // Back cap at c_max (+e_c outward)
+            self.indexed_faces.push((
+                [base + n_u32 + a, base + n_u32 + b, base + n_u32 + c],
+                face_id,
+            ));
         }
     }
 

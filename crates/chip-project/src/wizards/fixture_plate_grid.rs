@@ -518,6 +518,61 @@ fn clamps_are_mutually_clear(
     a.bolt_xy_centered.distance(b.bolt_xy_centered) >= min_sep
 }
 
+#[inline]
+fn clamp_inward_dir(yaw_deg: f64) -> DVec2 {
+    let rad = yaw_deg.to_radians();
+    DVec2::new(rad.cos(), rad.sin())
+}
+
+/// Returns `true` when two clamps push inward from genuinely opposing ends or sides of the stock
+/// (`u_a · u_b < -0.5`, i.e., `> 120°` apart), preventing same-end double clamping.
+#[inline]
+fn clamps_are_opposing(a: &PlacedClampCandidate, b: &PlacedClampCandidate) -> bool {
+    clamp_inward_dir(a.yaw_deg).dot(clamp_inward_dir(b.yaw_deg)) < -0.5
+}
+
+fn score_opposing_clamp_pair(a: &PlacedClampCandidate, b: &PlacedClampCandidate) -> f64 {
+    let u_a = clamp_inward_dir(a.yaw_deg);
+    let u_b = clamp_inward_dir(b.yaw_deg);
+    let clamp_axis = (u_a - u_b).normalize_or_zero();
+    let perp_axis = DVec2::new(-clamp_axis.y, clamp_axis.x);
+    let lateral_offset =
+        0.5 * (a.bolt_xy_centered.dot(perp_axis).abs() + b.bolt_xy_centered.dot(perp_axis).abs());
+    let midpoint_offset = (0.5 * (a.bolt_xy_centered + b.bolt_xy_centered)).length();
+    a.dist_to_stock_edge_mm
+        + b.dist_to_stock_edge_mm
+        + 0.15 * lateral_offset
+        + 0.25 * midpoint_offset
+}
+
+fn consider_opposing_pair(
+    best_pair: &mut Option<(f64, Vec<PlacedClampCandidate>)>,
+    a: PlacedClampCandidate,
+    b: PlacedClampCandidate,
+    dims: &ClampDims,
+) {
+    if !clamps_are_mutually_clear(&a, &b, dims) || !clamps_are_opposing(&a, &b) {
+        return;
+    }
+    let score = score_opposing_clamp_pair(&a, &b);
+    let ordered = if a.grid <= b.grid {
+        vec![a, b]
+    } else {
+        vec![b, a]
+    };
+    let is_better = match best_pair {
+        None => true,
+        Some((bs, best_ord)) => {
+            score < *bs - 1e-6
+                || ((score - *bs).abs() <= 1e-6
+                    && (ordered[0].grid, ordered[1].grid) < (best_ord[0].grid, best_ord[1].grid))
+        }
+    };
+    if is_better {
+        *best_pair = Some((score, ordered));
+    }
+}
+
 fn select_balanced_clamps(
     pool: &[PlacedClampCandidate],
     pattern: FixtureGridPattern,
@@ -533,53 +588,40 @@ fn select_balanced_clamps(
     };
 
     if clamp_count == 2 {
+        // Evaluate BOTH flip-axis mirrored opposing pairs AND 180° point-reflected opposing pairs,
+        // strictly requiring opposing inward clamp directions (`u_a · u_b < -0.5`) so 2-clamp
+        // layouts always hold the workpiece from opposite ends or opposite sides.
         let mut best_pair: Option<(f64, Vec<PlacedClampCandidate>)> = None;
+
         for &a in pool {
-            let b_coord = mirror_grid_coord(pattern, flip_axis, a.grid);
-            if b_coord == a.grid {
-                continue;
-            }
-            if let Some(b) = lookup(b_coord)
-                && clamps_are_mutually_clear(&a, &b, dims)
+            // 1. Flip-axis mirrored opposing pair (e.g. -Y vs +Y sides for FlipAxis::XAxis)
+            let b_mirror = mirror_grid_coord(pattern, flip_axis, a.grid);
+            if b_mirror != a.grid
+                && let Some(b) = lookup(b_mirror)
             {
-                let off_axis = match flip_axis {
-                    FlipAxis::XAxis => a.bolt_xy_centered.x.abs(),
-                    FlipAxis::YAxis => a.bolt_xy_centered.y.abs(),
-                };
-                let score = a.dist_to_stock_edge_mm + b.dist_to_stock_edge_mm + 0.15 * off_axis;
-                if best_pair.as_ref().is_none_or(|(bs, _)| score < *bs - 1e-6) {
-                    let ordered = if a.grid <= b.grid {
-                        vec![a, b]
-                    } else {
-                        vec![b, a]
-                    };
-                    best_pair = Some((score, ordered));
-                }
+                consider_opposing_pair(&mut best_pair, a, b, dims);
+            }
+            // 2. 180° point-reflected opposing pair (e.g. -X vs +X ends or opposing corners)
+            let b_point = mirror_grid_coord(
+                pattern,
+                FlipAxis::YAxis,
+                mirror_grid_coord(pattern, FlipAxis::XAxis, a.grid),
+            );
+            if b_point != a.grid
+                && b_point != b_mirror
+                && let Some(b) = lookup(b_point)
+            {
+                consider_opposing_pair(&mut best_pair, a, b, dims);
             }
         }
         if let Some((_, pair)) = best_pair {
             return Some(pair);
         }
 
-        for &a in pool {
-            let b_coord = mirror_grid_coord(
-                pattern,
-                FlipAxis::YAxis,
-                mirror_grid_coord(pattern, FlipAxis::XAxis, a.grid),
-            );
-            if b_coord != a.grid
-                && let Some(b) = lookup(b_coord)
-                && clamps_are_mutually_clear(&a, &b, dims)
-            {
-                let score = a.dist_to_stock_edge_mm + b.dist_to_stock_edge_mm;
-                if best_pair.as_ref().is_none_or(|(bs, _)| score < *bs - 1e-6) {
-                    let ordered = if a.grid <= b.grid {
-                        vec![a, b]
-                    } else {
-                        vec![b, a]
-                    };
-                    best_pair = Some((score, ordered));
-                }
+        // 3. General opposing fallback when an asymmetric part blocks exact symmetric mirrors
+        for i in 0..pool.len() {
+            for j in (i + 1)..pool.len() {
+                consider_opposing_pair(&mut best_pair, pool[i], pool[j], dims);
             }
         }
         if let Some((_, pair)) = best_pair {

@@ -439,3 +439,61 @@ fn m109_cli_plate_flip_wizard_end_to_end_validate_generate_simulate_build() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn m128_cli_workholding_add_rotary_and_makera_z1_machine_alias() {
+    let dir = fresh_temp_dir("m128_rotary_and_z1");
+    let proj_path = seed_sample_3d_project(&dir);
+    let p = proj_path.to_str().unwrap();
+
+    // 1. Friendly machine alias "makera-z1" resolves to canonical "carvera-z1" named "Makera Z1"
+    let z1 = run_json(&["machines", "inspect", "makera-z1", "--json"]);
+    assert_eq!(z1["id"], "carvera-z1");
+    assert_eq!(z1["name"], "Makera Z1");
+
+    // 2. Add Carvera Air 4th-axis rotary module (default 4-jaw reverse + tailstock)
+    let rot1 = run_json(&[
+        "workholding",
+        "add-rotary",
+        p,
+        "--preset",
+        "carvera-air",
+        "--json",
+    ]);
+    assert_eq!(rot1["kind"], "Rotary");
+    assert!(rot1["triangle_count"].as_u64().unwrap() > 100);
+
+    // 3. Add Makera Z1 4th-axis rotary module customized to 3-jaw forward, +end, no tailstock
+    let rot2 = run_json(&[
+        "workholding",
+        "add-rotary",
+        p,
+        "--preset",
+        "makera-z1",
+        "--chuck",
+        "3-jaw",
+        "--jaws",
+        "forward",
+        "--axis",
+        "y",
+        "--chuck-end",
+        "positive",
+        "--no-tailstock",
+        "--no-base-plate",
+        "--clearance",
+        "1.5",
+        "--json",
+    ]);
+    assert_eq!(rot2["kind"], "Rotary");
+    assert!(rot2["triangle_count"].as_u64().unwrap() > 50);
+
+    // 4. workholding list --json reports both Rotary fixtures cleanly with valid bounds
+    let listed = run_json(&["workholding", "list", p, "--json"]);
+    let fixtures = listed["setups"][0]["fixtures"].as_array().unwrap();
+    assert_eq!(fixtures.len(), 2);
+    assert_eq!(fixtures[0]["kind"], "Rotary");
+    assert_eq!(fixtures[1]["kind"], "Rotary");
+    assert!((fixtures[1]["clearance_margin_mm"].as_f64().unwrap() - 1.5).abs() < 1e-6);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

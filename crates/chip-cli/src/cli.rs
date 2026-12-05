@@ -41,10 +41,11 @@ use crate::{
             BuildArgs, SimulateArgs, ValidateOptions, run_build, run_simulate, run_validate,
         },
         workholding::{
-            AddClampArgs, AddFixtureModelArgs, AddSpoilboardArgs, AddViseArgs, FlipJigArgs,
-            RemoveFixtureArgs, SoftJawsArgs, run_workholding_add_clamp, run_workholding_add_model,
-            run_workholding_add_spoilboard, run_workholding_add_vise, run_workholding_flip_jig,
-            run_workholding_list, run_workholding_remove, run_workholding_soft_jaws,
+            AddClampArgs, AddFixtureModelArgs, AddRotaryArgs, AddSpoilboardArgs, AddViseArgs,
+            FlipJigArgs, RemoveFixtureArgs, SoftJawsArgs, run_workholding_add_clamp,
+            run_workholding_add_model, run_workholding_add_rotary, run_workholding_add_spoilboard,
+            run_workholding_add_vise, run_workholding_flip_jig, run_workholding_list,
+            run_workholding_remove, run_workholding_soft_jaws,
         },
         workholding_plate::{
             AddPinArgs, AddPlateArgs, AddPlateClampArgs, PlateFlipWizardArgs,
@@ -217,7 +218,7 @@ pub enum Commands {
         #[command(subcommand)]
         action: Box<PostCommands>,
     },
-    /// 3D workholding fixture & wizard utilities (`list`, `add-vise`, `add-clamp`, `add-spoilboard`, `add-plate`, `add-pin`, `add-plate-clamp`, `add-model`, `remove`, `flip-jig`, `plate-flip-wizard`, `soft-jaws`).
+    /// 3D workholding fixture & wizard utilities (`list`, `add-vise`, `add-clamp`, `add-spoilboard`, `add-plate`, `add-pin`, `add-plate-clamp`, `add-rotary`, `add-model`, `remove`, `flip-jig`, `plate-flip-wizard`, `soft-jaws`).
     Workholding {
         #[command(subcommand)]
         action: Box<WorkholdingCommands>,
@@ -248,6 +249,9 @@ pub enum WorkholdingCommands {
     /// Add a grid-snapped low-profile bolt-down clamp to an existing modular fixture plate.
     #[command(name = "add-plate-clamp")]
     AddPlateClamp(Box<AddPlateClampArgs>),
+    /// Add a built-in 4th-axis rotary module fixture (headstock, 3-jaw/4-jaw chuck, optional tailstock & base plate) to a Setup.
+    #[command(name = "add-rotary")]
+    AddRotary(Box<AddRotaryArgs>),
     /// Attach an imported 3D fixture model (STEP/STL/OBJ/3MF) to a Setup as an `ImportedModel` fixture.
     #[command(name = "add-model")]
     AddModel(Box<AddFixtureModelArgs>),
@@ -286,6 +290,7 @@ fn dispatch_workholding(
         WorkholdingCommands::AddPlate(args) => run_workholding_add_plate(*args),
         WorkholdingCommands::AddPin(args) => run_workholding_add_pin(*args),
         WorkholdingCommands::AddPlateClamp(args) => run_workholding_add_plate_clamp(*args),
+        WorkholdingCommands::AddRotary(args) => run_workholding_add_rotary(*args),
         WorkholdingCommands::AddModel(args) => run_workholding_add_model(*args),
         WorkholdingCommands::Remove(args) => run_workholding_remove(*args),
         WorkholdingCommands::FlipJig(args) => run_workholding_flip_jig(*args),
