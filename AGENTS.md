@@ -7,16 +7,21 @@
 ## 1. Spec-First Workflow
 - **Authoritative Source of Truth:** All product, algorithmic, and architectural decisions live in `specs/`. Before proposing changes or writing code for any subsystem, read its corresponding spec document below.
 - **Build & Environment Setup:** Contributor toolchain, native dependencies, and headless test setup live in `DEVELOPMENT.md`.
-- **Implementation Plans Location:** Store milestone and feature implementation plans in `plans/` (`<nn>-milestone-<nn>-plan.md`, numbered sequentially across phases).
+- **Implementation Plans & Roadmap Sync:** Store milestone and feature implementation plans in `plans/` (`<nn>-milestone-<nn>-plan.md`, numbered sequentially across phases). Whenever asked to **plan** a phase or milestone, always create the `plans/` files **and** add matching phase/milestone entries to `specs/10-roadmap.md` (plus any affected subsystem `specs/*.md`) together so `plans/` and `specs/10-roadmap.md` never drift out of sync.
 - **Phase Git & Delivery Workflow (Normal Mode of Operation):**
   - **Rebase-First Linear History:** Always prefer `git rebase` over `git merge` to keep a linear commit history without merge commits (`--no-ff` or worktree/branch merges) unless explicitly requested. When updating any branch with new upstream commits, run `git fetch origin` + `git rebase`. If the main working tree has unrelated local user edits, perform rebases in an isolated temporary `git worktree` and always stage explicit paths instead of `git add -A`.
-  1. Commit and push roadmap (`specs/10-roadmap.md`) and milestone plans (`plans/`) on `main` first.
+  - **Commit Attribution (`Co-Authored-By:`):** Every agent-authored or agent-assisted commit must end with a blank line followed by a standard Git `Co-Authored-By:` trailer naming the agentic tool with its vendor `noreply` email address (e.g., `Co-Authored-By: Antigravity <noreply@google.com>`, `Co-Authored-By: Claude <noreply@anthropic.com>`, `Co-Authored-By: Codex <noreply@openai.com>`, or `Co-Authored-By: GitHub Copilot <noreply@github.com>`).
+  - **Commit vs. Push vs. Release:** "Commit" means local commit only—never `git push` unless explicitly asked to push (or release), and never cut a release (version bump + tag) unless explicitly asked to release (`push` implies `commit`; `release` implies `push`).
+  1. Commit roadmap (`specs/10-roadmap.md`) and milestone plans (`plans/`) on `main` first (push only when asked).
   2. Create a local phase branch from `main` (e.g., `phase-<N>-<slug>`) for implementation—do not push the temporary phase branch.
   3. **Subagent & Isolated Git Worktree Execution:** Delegate milestone implementation to subagents running inside isolated `git worktree` checkouts branched off the local phase branch (e.g., `/workspace/ChipCutter-wt-m<NN>` on branch `phase-<N>-m<NN>`, sharing `CARGO_TARGET_DIR=/workspace/ChipCutter/target` for fast incremental builds). When a milestone or adjacent tasks partition cleanly across disjoint files or crates, spawn parallel subagents in separate worktrees with explicit crate/file ownership. Review, verify, land **each milestone linearly via rebase/cherry-pick (never merge commits)** on the local phase branch, and remove each temporary worktree and branch as soon as its work lands.
   4. When ready to publish (after user confirmation), `git fetch origin`, rebase the phase branch cleanly onto `origin/main`, fast-forward `main` (`git merge --ff-only`, never `--no-ff`), delete the local phase branch, and push `main`.
 - **Phase-Matched Versioning:** Workspace minor versions track the completed phase number (`0.<phase>.0`, tag `v0.<phase>.0`). When bumping versions, synchronize `Cargo.toml`, `Cargo.lock`, `docs/index.html`, golden G-code header comments (`crates/chip-cli/tests/golden/`), and `packaging/flatpak/io.github.rk29.ChipCutter.metainfo.xml` in a dedicated commit before tagging (stage explicit paths so unrelated local working-tree files are never included).
 - **No Unsolicited Code Generation:** While iterating on specifications or plans, do **not** scaffold `Cargo.toml` or `.rs` files until the user explicitly asks to begin implementation.
 - **Keep Specs Synchronized:** Whenever an architectural decision, file schema, or scope boundary changes during implementation, update the relevant `specs/*.md` file in the same task.
+- **Behavior-Driven Testing (BDD) Authoring & Change Review (`behavior/` & `chip-bdd`):**
+  - Every new user-facing feature or newly covered error path must include Gherkin scenario(s) under `behavior/<domain>/*.feature` following `behavior/RULES.md` (Rules 1–7) and `specs/12-behavior-testing.md`, with step bindings wired across all applicable `BddDriver`s (`InProcess`, `CLI`, `GUI`), and every milestone plan must list the BDD scenarios it introduces.
+  - **Additions vs. Changes:** Adding **new** `.feature` scenarios for new behaviors is encouraged and may proceed directly during implementation; **modifying or removing existing `.feature` scenarios** (changing established behavior) **requires explicit user review and approval before editing** (per `behavior/RULES.md` Rule 5).
 
 ### Specification Map
 | File | Subsystem |
@@ -33,6 +38,7 @@
 | `specs/09-persistence-cli.md` | `.chip.toml` (`schema_version = 1 / 2`) & `.chipz` formats, headless CLI subcommands, testing |
 | `specs/10-roadmap.md` | Completed phases/milestones (`M1`+), active phase plans, and future phases |
 | `specs/11-sketches-vectors.md` | `chip-sketch` 2D Sketch Layers, parametric shapes, DXF/SVG importers, TrueType & Hershey text |
+| `specs/12-behavior-testing.md` | 3-driver Gherkin BDD harness (`chip-bdd`: `InProcess`, `CLI`, `GUI`), scenario authoring, and behavioral test governance |
 
 ---
 
@@ -81,10 +87,12 @@
   - `cargo clippy --locked --workspace --all-targets -- -D warnings`
   - `cargo clippy --locked -p chip-gui --no-default-features --features flatpak-portal --all-targets -- -D warnings`
   - `WGPU_BACKEND=vulkan cargo test --locked --workspace`
+  - All 3 BDD drivers: `CHIP_BDD_DRIVER=in-process cargo test --locked -p chip-bdd`, `CHIP_BDD_DRIVER=cli cargo test --locked -p chip-bdd`, and `CHIP_BDD_DRIVER=gui WGPU_BACKEND=vulkan cargo test --locked -p chip-bdd`
   - `cargo deny check` and `cargo deny --no-default-features --features chip-gui/flatpak-portal check`
   - Every new or modified toolpath strategy must include integration tests verified against `chip-sim`'s heightmap oracle asserting **zero `G0` rapid-into-stock collisions** and **zero target B-Rep gouges** beyond tolerance.
   - When capturing headless GUI screenshots via `xvfb-run` on Linux, always pass `WAYLAND_DISPLAY= WINIT_UNIX_BACKEND=x11 WGPU_BACKEND=vulkan timeout --foreground -k 5 <sec>s xvfb-run -a ... </dev/null` so `winit` renders strictly inside Xvfb without host Wayland windows or `SIGTTOU` hangs.
 - **`chip-gui` (`egui`) UI Guardrails:**
   - **No Exotic Unicode Glyphs:** Bundled `egui` fonts lack symbols like `☑`, `☐`, `▾`, `▸`, `↳`, and `✓` (they render as tofu boxes). Always use procedural vector icons (`widgets::paint_icon` / `IconKind`) or plain ASCII (`[x]`, `[ ]`, `+`, `-`).
-  - **Zero Frame-to-Frame Resize Creep:** Never pair `ui.horizontal_top` + `ui.add_space(gap)` against `available_width()` inside modals or panels (extra `item_spacing.x` causes runaway per-frame growth); set `ui.spacing_mut().item_spacing.x = gap` and bound inner column widths strictly below total width, verified by multi-frame headless `egui` layout stability tests.
-  - **Respect Local User Shop Files:** Never stage, commit, revert, or delete untracked user projects/assets under `torture/` unless explicitly requested.
+  - **Zero Frame-to-Frame Resize Creep & Dialog Opening Stability:**
+    - Never pair `ui.horizontal_top` + `ui.add_space(gap)` against `available_width()` inside modals or panels (extra `item_spacing.x` causes runaway per-frame growth); set `ui.spacing_mut().item_spacing.x = gap` and bound inner column widths strictly below total width.
+    - When creating or modifying **any dialog or modal** (`ModalShell` / `egui::Window`), explicitly bound its initial/maximum size (avoiding `available_width()` feedback loops with `ScrollArea`, `Grid`, `ComboBox`, or `TextEdit` inside auto-sized windows) and **add or run a multi-frame headless `egui` stability test** (e.g., 8–10 consecutive frames from open) asserting the dialog's outer rect width and height do not creep or expand as it opens (`<= 1.0 px` drift after layout settles).

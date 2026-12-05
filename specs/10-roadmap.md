@@ -754,6 +754,28 @@ Hardens 4th-axis rotary machining (`Rotary2Linear`, `Rotary4AxisSim`), the Machi
 
 ---
 
+## Phase 33 — Unified Global Material Catalog, Global Tool Library, & Tool Preset Alignment (Planned — M124–M127)
+
+Makes workpiece materials and cutting tools **globally available** across all machines (with machines designating preferred starter tool sets rather than isolating libraries) and eliminates material naming drift, sparse preset coverage, and silent score-0 preset mismatches across **Project Properties**, **Tool Library Manager**, and **Operation Inspector** while preserving 100% backward compatibility with existing `.chip.toml` projects and golden G-code snapshots:
+
+### Milestone 124 — Canonical Material Linkage, Match Quality Diagnostics, & Expanded Built-In Material Catalog (`plans/124-milestone-124-plan.md`)
+- **Expanded Global Material Catalog (`chip-tools`):** Add `epoxy-tooling-board` (**Epoxy / Tooling Board**) and `machinable-wax` (**Machinable Wax**) to `builtin_workpiece_materials()` (11 → 13 profiles) so all materials referenced by built-in tool libraries are first-class global project materials.
+- **Canonical `material_id` & Honest Match Quality (`chip-tools`):** Add backward-compatible `material_id: Option<String>` to `CuttingPreset` (with keyword inference for legacy TOML and Fusion 360 imports) and introduce `PresetMatchQuality` (`Exact`, `FamilyFallback`, `Mismatch`) + `match_best_preset_with_quality` so score-0 fallbacks are explicitly classified as `Mismatch`.
+
+### Milestone 125 — Physics-Derived Presets for Any Workpiece Material (`plans/125-milestone-125-plan.md`)
+- **Deterministic Physics Synthesis (`chip-tools`):** Add `derive_preset_for_material(tool, material, machine_max_rpm)` computing safe RPM, SFM, chipload (`>= 1.35 * h_min`), stickout-derated `ap`/`ae`, and coolant for any of the 13 built-in or custom materials across all cutter geometries while respecting the active machine's spindle envelope dynamically.
+- **Dynamic Virtual Preset & One-Click Materialization (`chip-cam`, `chip-project`):** Support virtual `Auto (Derived from Project Material)` mode (`__auto_material__`) that tracks project material and machine spindle limits dynamically, add `ProjectDocument::preset_match_summary()` and `materialize_derived_preset_for_op()`, and switch unmatched ops to `Auto (Derived)` during `apply_matching_presets_for_material` while preserving explicit user `feed_overrides`.
+
+### Milestone 126 — Global Tool Library Model & Harmonized Built-In Presets (`plans/126-milestone-126-plan.md`)
+- **Global Tool Library + Machine Preferred Sets (`chip-tools`, `chip-machines`):** Aggregate user global tools (`tools.toml`) and all built-in tool catalogs (`default_starter_tool_library()`, `starter_undercut_tools()`, and built-in machine libraries) into a unified Global Tool Library where any tool is usable on any machine, while each `MachineDefinition` designates its preferred starter tool set.
+- **Canonical Linkage & Coverage Parity (`chip-tools`, `chip-machines`):** Attach canonical `material_id` and matching `WorkpieceMaterialProfile::name` to all built-in presets while preserving existing preset IDs, `presets[0]` ordering, and numeric values for golden parity; fill high-value material gaps and enforce library-wide invariants via unit tests.
+
+### Milestone 127 — Unified Material & Global Tool UX Across GUI, CLI, Machinability Advisor, & 3-Driver BDD (`plans/127-milestone-127-plan.md`)
+- **GUI & Advisor Alignment (`chip-gui`, `chip-cam`):** Keep `app.global_tools` globally populated across machine switches with `Project Tools` / `Preferred for <Machine>` / `Global Tool Library` grouping in Operation Inspector, Project Browser, and Tool Library Manager (`All Tools` | `Preferred for <Machine>` | `My Custom Tools`, editable user tools in `tools.toml`); expose `Auto (Derived from <Project Material>)`, grouped presets, live `Matches`/`Family`/`Mismatch` badges, and inline `Use Derived` / `+ Save Preset` actions; report accurate exact/family/mismatched counts in Project Properties; replace the Tool Library free-text material box with a categorized canonical Material `ComboBox` + `+ Generate for Material…`; and add a Machinability Advisor mismatch advisory with one-click fix.
+- **CLI, 3-Driver BDD, & Spec Sync (`chip-cli`, `chip-bdd`, `specs/`):** Add match quality, global tool access, `--material-id`, `--derive`, and `--preset auto` parity in `chipcutter`, verify end-to-end across all 3 BDD drivers (`in_process`, `cli`, `gui`), and synchronize `specs/04-tool-library.md`, `specs/08-ui-viewport.md`, `specs/09-persistence-cli.md`, and `specs/10-roadmap.md`.
+
+---
+
 ## Future Phases
 
 ChipCutter's long-term roadmap focuses on bringing pro-grade CAM capabilities to hobby and benchtop machinists—making everyday job setup faster, safer, and easier to use without commercial CAM complexity or licensing cost.
