@@ -384,7 +384,7 @@ impl PaneBehavior<'_> {
                     ui,
                     avail,
                     &self.app.camera,
-                    &rs.frame,
+                    &self.app.highlight.wcs_frame,
                     &box_wcs,
                     active_anc,
                 )

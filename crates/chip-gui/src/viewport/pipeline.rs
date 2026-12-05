@@ -1030,7 +1030,9 @@ fn compute_scene_edges_signature(
     highlight.is_sim_active().hash(&mut h);
     highlight.sim_stock_source.is_some().hash(&mut h);
     highlight.ghost_part.hash(&mut h);
+    highlight.has_active_cad_world_transform().hash(&mut h);
     highlight.has_active_cad_rotary_transform().hash(&mut h);
+    hash_rigid_frame(&mut h, &highlight.cad_model_pose);
     highlight.sim_rotary_deg.to_bits().hash(&mut h);
     camera.scene_radius_mm.to_bits().hash(&mut h);
 

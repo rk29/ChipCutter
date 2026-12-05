@@ -518,6 +518,7 @@ fn generate_operation_toolpath_with_rest_and_context(
             let flat_retract = 3.0_f64.min(flat_clearance);
             let flat_setup = ResolvedSetup {
                 frame: req.setup.frame,
+                model_pose: req.setup.model_pose,
                 model_aabb_wcs: flat_aabb,
                 stock: ResolvedStockGeometry::Box {
                     aabb_wcs: flat_aabb,

@@ -1067,14 +1067,37 @@ impl ChipCutterApp {
 
     pub(crate) fn fit_scene_to_viewport(&mut self) {
         if let Some(m) = &self.assets.model {
-            self.camera.fit_aabb(&m.doc.aabb_mm);
+            let b = m.doc.aabb_mm;
+            let pose = self
+                .project
+                .setups
+                .get(self.selection.active_setup_idx)
+                .map(|s| s.model_transform)
+                .unwrap_or_default();
+            if !pose.is_identity() && b.is_valid() {
+                let mut posed_aabb = Aabb3::EMPTY;
+                for x in [b.min.x, b.max.x] {
+                    for y in [b.min.y, b.max.y] {
+                        for z in [b.min.z, b.max.z] {
+                            posed_aabb.extend_point(pose.transform_point(DVec3::new(x, y, z)));
+                        }
+                    }
+                }
+                if posed_aabb.is_valid() {
+                    self.camera.fit_aabb(&posed_aabb);
+                    return;
+                }
+            }
+            self.camera.fit_aabb(&b);
         } else if let Some(Ok(rs)) = self.active_resolved_setup() {
             let b = rs.stock.aabb_wcs();
+            let wcs_posed = rs.wcs_frame_posed();
             let mut world_aabb = Aabb3::EMPTY;
             for x in [b.min.x, b.max.x] {
                 for y in [b.min.y, b.max.y] {
                     for z in [b.min.z, b.max.z] {
-                        world_aabb.extend_point(rs.frame.local_to_world_point(DVec3::new(x, y, z)));
+                        world_aabb
+                            .extend_point(wcs_posed.local_to_world_point(DVec3::new(x, y, z)));
                     }
                 }
             }
@@ -1133,6 +1156,7 @@ impl ChipCutterApp {
             for b in &setup.target_bodies {
                 b.0.hash(&mut h);
             }
+            hash_serde(&setup.model_transform, &mut h);
             hash_serde(&setup.wcs, &mut h);
             hash_serde(&setup.stock, &mut h);
             hash_serde(&setup.heights, &mut h);

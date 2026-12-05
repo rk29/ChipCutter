@@ -66,9 +66,15 @@ impl ChipCutterApp {
         let mut best_t = f64::INFINITY;
         let mut best_hit: Option<SketchPickHit> = None;
 
-        let has_cad_rot = self.highlight.has_active_cad_rotary_transform();
-        let cad_xf = if has_cad_rot {
+        let has_cad_xf = self.highlight.has_active_cad_world_transform();
+        let cad_xf = if has_cad_xf {
             self.highlight.cad_world_transform()
+        } else {
+            DMat4::IDENTITY
+        };
+        let has_cad_pose = self.highlight.has_active_cad_model_pose();
+        let pose_xf = if has_cad_pose {
+            self.highlight.cad_model_pose.to_dmat4_local_to_world()
         } else {
             DMat4::IDENTITY
         };
@@ -81,8 +87,14 @@ impl ChipCutterApp {
             } else {
                 resolve_sketch_world_frame(doc_has_bodies, sk, &rs)
             };
-            if has_cad_rot && matches!(sk.anchor, SketchAnchor::PlanarFace { .. }) {
-                wf = wf.transformed_by(&cad_xf);
+            match sk.anchor {
+                SketchAnchor::PlanarFace { .. } if has_cad_xf => {
+                    wf = wf.transformed_by(&cad_xf);
+                }
+                SketchAnchor::SetupXy { .. } if has_cad_pose => {
+                    wf = wf.transformed_by(&pose_xf);
+                }
+                _ => {}
             }
             let denom = ray.dir.dot(wf.z_axis);
             if denom.abs() <= 1e-6 {

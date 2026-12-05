@@ -198,6 +198,9 @@ pub struct HighlightState {
     pub sketch_preview_polys: Vec<(RigidFrame3, ArcPolyline2D)>,
     pub sketch_snap_marker: Option<(DVec3, &'static str, DVec2)>,
     pub chain_arrows: Vec<ChainDirectionArrow3D>,
+    /// Per-Setup rigid model pose (`canonical CadDocument -> posed setup world`) synced from
+    /// `ResolvedSetup.model_pose`.
+    pub cad_model_pose: RigidFrame3,
     pub wcs_frame: RigidFrame3,
     pub stock: Option<ResolvedStockGeometry>,
     pub rotary: Option<ResolvedRotaryConfig>,
@@ -251,6 +254,7 @@ impl Default for HighlightState {
             sketch_preview_polys: Vec::new(),
             sketch_snap_marker: None,
             chain_arrows: Vec::new(),
+            cad_model_pose: RigidFrame3::IDENTITY,
             wcs_frame: RigidFrame3::IDENTITY,
             stock: None,
             rotary: None,
@@ -294,6 +298,7 @@ impl HighlightState {
         self.sketch_preview_polys.clear();
         self.sketch_snap_marker = None;
         self.chain_arrows.clear();
+        self.cad_model_pose = RigidFrame3::IDENTITY;
         self.wcs_frame = RigidFrame3::IDENTITY;
         self.stock = None;
         self.rotary = None;
@@ -319,11 +324,24 @@ impl HighlightState {
         self.sim_active || self.sim_stock_source.is_some() || self.sim_tool_mesh.is_some()
     }
 
+    /// Returns `true` when the active Setup poses the CAD model away from identity.
+    #[inline]
+    pub fn has_active_cad_model_pose(&self) -> bool {
+        self.cad_model_pose != RigidFrame3::IDENTITY
+    }
+
     /// Returns `true` when 4th-axis simulation playback is currently rotating the workpiece
     /// (and therefore the CAD/ghost model and its B-Rep edges) away from `0°`.
     #[inline]
     pub fn has_active_cad_rotary_transform(&self) -> bool {
         self.rotary.is_some() && self.sim_rotary_deg.abs() > 1e-6
+    }
+
+    /// Returns `true` when the CAD solid / B-Rep edges need a non-identity world transform
+    /// (from per-Setup `model_transform` pose, 4th-axis rotary playback, or both).
+    #[inline]
+    pub fn has_active_cad_world_transform(&self) -> bool {
+        self.has_active_cad_model_pose() || self.has_active_cad_rotary_transform()
     }
 
     /// Rigid Setup-WCS transform applied to the Pass #6 machined stock mesh on the GPU
@@ -347,38 +365,60 @@ impl HighlightState {
     }
 
     /// Rigid World-space transform applied to the CAD solid / ghost model and its B-Rep edges
-    /// so they rotate in exact lockstep with the 4th-axis rotary simulation stock and toolpaths.
+    /// (`T_rotary_world * cad_model_pose`), keeping them in exact lockstep with the active Setup's
+    /// rigid model pose and any 4th-axis rotary simulation stock/toolpath rotation.
     pub fn cad_world_transform(&self) -> DMat4 {
-        if self.has_active_cad_rotary_transform() {
-            self.wcs_frame.to_dmat4_local_to_world()
-                * self.stock_model_wcs_transform()
-                * self.wcs_frame.to_dmat4_world_to_local()
-        } else {
-            DMat4::IDENTITY
+        let has_pose = self.has_active_cad_model_pose();
+        let has_rot = self.has_active_cad_rotary_transform();
+        match (has_rot, has_pose) {
+            (false, false) => DMat4::IDENTITY,
+            (false, true) => self.cad_model_pose.to_dmat4_local_to_world(),
+            (true, false) => {
+                self.wcs_frame.to_dmat4_local_to_world()
+                    * self.stock_model_wcs_transform()
+                    * self.wcs_frame.to_dmat4_world_to_local()
+            }
+            (true, true) => {
+                self.wcs_frame.to_dmat4_local_to_world()
+                    * self.stock_model_wcs_transform()
+                    * self.wcs_frame.to_dmat4_world_to_local()
+                    * self.cad_model_pose.to_dmat4_local_to_world()
+            }
         }
     }
 
-    /// Maps a World-space picking ray into unrotated CAD model space by applying the inverse of
-    /// [`Self::cad_world_transform`], keeping hover/click raycasts aligned with a rotated ghost model.
+    /// Maps a World-space picking ray into canonical unposed/unrotated CAD model space by applying
+    /// the exact rigid inverse of [`Self::cad_world_transform`], keeping hover/click raycasts
+    /// aligned with both per-Setup model poses and 4th-axis rotary playback.
     pub fn world_ray_to_cad_model_space(&self, ray: &Ray3) -> Ray3 {
-        if let Some(rot) = self.rotary
-            && self.sim_rotary_deg.abs() > 1e-6
+        let has_pose = self.has_active_cad_model_pose();
+        let has_rot = self.has_active_cad_rotary_transform();
+        if !has_pose && !has_rot {
+            return *ray;
+        }
+        let inv_world = if let Some(rot) = self.rotary
+            && has_rot
         {
             let inv_angle_rad = (-self.sim_rotary_deg * rot.direction.sign()).to_radians();
             let inv_rot_wcs = DMat4::from_translation(rot.center_wcs)
                 * DMat4::from_axis_angle(rot.axis.axis_unit(), inv_angle_rad)
                 * DMat4::from_translation(-rot.center_wcs);
-            let inv_world = self.wcs_frame.to_dmat4_local_to_world()
+            let inv_rot_world = self.wcs_frame.to_dmat4_local_to_world()
                 * inv_rot_wcs
                 * self.wcs_frame.to_dmat4_world_to_local();
-            Ray3::new(
-                inv_world.transform_point3(ray.origin),
-                inv_world.transform_vector3(ray.dir),
-            )
-            .unwrap_or(*ray)
+            if has_pose {
+                self.cad_model_pose.to_dmat4_world_to_local() * inv_rot_world
+            } else {
+                inv_rot_world
+            }
         } else {
-            *ray
-        }
+            self.cad_model_pose.to_dmat4_world_to_local()
+        };
+        Ray3::new(
+            inv_world.transform_point3(ray.origin),
+            inv_world.transform_vector3(ray.dir),
+        )
+        .unwrap_or(*ray)
     }
 
     pub(crate) fn build_face_states(&self, doc: Option<&CadDocument>) -> (u32, Vec<u32>) {
@@ -486,6 +526,99 @@ pub(crate) fn adaptive_grid_steps(
             let minor_mm = minor_in * MM_PER_INCH;
             let major_mm = minor_mm * 10.0;
             (minor_mm as f32, major_mm as f32)
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use chip_cad::{CadKernel, MonstertruckKernel};
+    use chip_cam::{
+        ResolvedRotaryConfig, RotaryAxisKind, RotaryDirection, RotaryDriveMode, RotaryUnwindMode,
+        Setup, SetupModelTransform, WorkOffsetSlot,
+    };
+    use chip_fixtures::sample_multi_feature_bracket_step;
+    use chip_math::DEFAULT_TESS_CHORD_TOL_MM;
+
+    use super::*;
+
+    #[test]
+    fn cad_world_transform_wcs_frame_and_ray_picking_align_with_pose_and_rotary() {
+        let step = sample_multi_feature_bracket_step(false).unwrap();
+        let doc = MonstertruckKernel
+            .load_step_bytes("bracket.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+            .unwrap();
+
+        let mut setup = Setup::new("s_pose", "Oblique Pose", WorkOffsetSlot::G54);
+        setup.model_transform =
+            SetupModelTransform::with_euler_deg([35.0, -22.5, 48.0], [15.0, -8.0, 12.5]);
+        let rs = setup
+            .resolve_immutable(&doc, DisplayUnit::Millimeter)
+            .unwrap();
+
+        let rot = ResolvedRotaryConfig {
+            mode: RotaryDriveMode::Simultaneous4Axis,
+            axis: RotaryAxisKind::XAxis,
+            direction: RotaryDirection::RightHandCcw,
+            center_wcs: DVec3::new(0.0, 5.0, -10.0),
+            stock_outer_radius_mm: 30.0,
+            stock_u_min: -50.0,
+            stock_u_max: 50.0,
+            clearance_radius_mm: 40.0,
+            chuck_end_positive: false,
+            chuck_u_min: -70.0,
+            chuck_u_max: -50.0,
+            chuck_radius_mm: 35.0,
+            axis_letter: 'A',
+            unwind_mode: RotaryUnwindMode::ContinuousMultiTurn,
+        };
+
+        let sample_cad_pts = [
+            DVec3::new(0.0, 0.0, 0.0),
+            DVec3::new(45.0, 22.0, 12.0),
+            DVec3::new(90.0, 60.0, 20.0),
+        ];
+
+        for (rot_opt, deg) in [(None, 0.0), (Some(rot), 0.0), (Some(rot), 127.5)] {
+            let hl = HighlightState {
+                cad_model_pose: rs.model_pose,
+                wcs_frame: rs.wcs_frame_posed(),
+                rotary: rot_opt,
+                sim_rotary_deg: deg,
+                ..Default::default()
+            };
+            assert!(hl.has_active_cad_model_pose());
+            assert!(hl.has_active_cad_world_transform());
+
+            let cad_mat = hl.cad_world_transform();
+            for &p_cad in &sample_cad_pts {
+                // 1. Direct CAD -> viewport world transform MUST match WCS -> posed world transform!
+                let p_world_from_cad = cad_mat.transform_point3(p_cad);
+                let p_wcs = rs.frame.world_to_local_point(p_cad);
+                let p_wcs_rot = if let Some(r) = rot_opt {
+                    r.rotate_point_wcs(p_wcs, deg)
+                } else {
+                    p_wcs
+                };
+                let p_world_from_wcs = hl.wcs_frame.local_to_world_point(p_wcs_rot);
+                assert!(
+                    (p_world_from_cad - p_world_from_wcs).length() < 1e-6,
+                    "CAD/WCS viewport mismatch at deg={deg}: cad={p_world_from_cad:?} vs wcs={p_world_from_wcs:?}"
+                );
+
+                // 2. Inverse picking ray from viewport world -> CAD model space MUST pass through `p_cad`!
+                let ray_origin = p_world_from_cad + DVec3::new(30.0, -40.0, 80.0);
+                let ray_world = Ray3::new(ray_origin, p_world_from_cad - ray_origin).unwrap();
+                let ray_cad = hl.world_ray_to_cad_model_space(&ray_world);
+                let t = (p_cad - ray_cad.origin).dot(ray_cad.dir);
+                assert!(t > 0.0);
+                let closest = ray_cad.origin + ray_cad.dir * t;
+                assert!(
+                    (closest - p_cad).length() < 1e-6,
+                    "ray pick roundtrip error at deg={deg}: closest={closest:?} vs p_cad={p_cad:?}"
+                );
+            }
         }
     }
 }

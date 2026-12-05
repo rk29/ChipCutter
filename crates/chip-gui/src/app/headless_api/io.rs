@@ -416,4 +416,24 @@ impl ChipCutterApp {
             self.reload_fixture_models_from_disk();
         }
     }
+
+    /// Updates `model_transform` on `self.project.setups[setup_idx]` with atomic Undo, invalidates
+    /// dependent operation/carryover/preview caches, and syncs viewport pose state.
+    pub fn set_setup_model_transform_headless(
+        &mut self,
+        setup_idx: usize,
+        transform: chip_cam::SetupModelTransform,
+    ) -> Result<(), String> {
+        transform.validate().map_err(|e| e.to_string())?;
+        if setup_idx >= self.project.setups.len() {
+            return Err(format!("invalid setup index {setup_idx}"));
+        }
+        self.history
+            .record_before_edit("Set Setup Model Pose", None, &self.project);
+        self.project
+            .apply_setup_model_transform(setup_idx, transform);
+        self.invalidate_headless_preview_caches();
+        self.sync_viewport_scene_state();
+        Ok(())
+    }
 }

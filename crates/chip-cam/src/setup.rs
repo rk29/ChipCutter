@@ -1,8 +1,10 @@
 use chip_cad::{
     BodyId, CadDocument, EntitySignatureKind, FaceId, GeometricSignature, SelectionBinding,
-    SurfaceKind,
+    SurfaceKind, align_edge_rotation_matrix, axis_angle_rotation_matrix,
+    euler_xyz_deg_to_rotation_matrix, rotation_matrix_to_xyz_euler_deg,
+    shortest_arc_rotation_to_neg_z,
 };
-use chip_math::{Aabb2, Aabb3, DVec2, DVec3, DisplayUnit, EvalContext, RigidFrame3};
+use chip_math::{Aabb2, Aabb3, DMat3, DMat4, DVec2, DVec3, DisplayUnit, EvalContext, RigidFrame3};
 use chip_sketch::{
     FaceSketchOriginMode, SketchAnchor, SketchFaceBinding, SketchLayer, SketchPlaneRef,
 };
@@ -40,6 +42,319 @@ fn clean_zero(v: f64) -> f64 {
     if v.abs() <= 1e-12 { 0.0 } else { v }
 }
 
+#[inline]
+fn clean_pose_scalar(v: f64) -> f64 {
+    if v.abs() <= 1e-9 { 0.0 } else { v }
+}
+
+#[inline]
+fn clean_pose_vec3(v: DVec3) -> [f64; 3] {
+    [
+        clean_pose_scalar(v.x),
+        clean_pose_scalar(v.y),
+        clean_pose_scalar(v.z),
+    ]
+}
+
+fn is_zero_vec3(v: &[f64; 3]) -> bool {
+    v.iter().all(|x| x.abs() <= 1e-9)
+}
+
+/// Rigid per-Setup 3D model orientation & placement (`SE(3)`, no scale).
+///
+/// Maps canonical [`CadDocument`] coordinates (`p_cad`) into Setup-posed world coordinates
+/// (`p_posed = Rz(rz) * Ry(ry) * Rx(rx) * p_cad + translate_mm`) without cloning or
+/// re-tessellating the shared `CadDocument`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SetupModelTransform {
+    #[serde(default, skip_serializing_if = "is_zero_vec3")]
+    pub rotate_deg: [f64; 3],
+    #[serde(default, skip_serializing_if = "is_zero_vec3")]
+    pub translate_mm: [f64; 3],
+}
+
+impl Default for SetupModelTransform {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+impl SetupModelTransform {
+    /// Identity rigid pose (`rotate_deg = [0, 0, 0]`, `translate_mm = [0, 0, 0]`).
+    pub const IDENTITY: Self = Self {
+        rotate_deg: [0.0, 0.0, 0.0],
+        translate_mm: [0.0, 0.0, 0.0],
+    };
+
+    /// Direct Euler `Rx/Ry/Rz` (degrees) + XYZ translation (`mm`) constructor.
+    pub const fn with_euler_deg(rotate_deg: [f64; 3], translate_mm: [f64; 3]) -> Self {
+        Self {
+            rotate_deg,
+            translate_mm,
+        }
+    }
+
+    /// Standard `Y-Up -> Z-Up` preset (`+90°` around `+X`).
+    pub const fn y_up_to_z_up() -> Self {
+        Self {
+            rotate_deg: [90.0, 0.0, 0.0],
+            translate_mm: [0.0, 0.0, 0.0],
+        }
+    }
+
+    /// Returns `true` when rotation and translation are zero within `1e-9`.
+    #[inline]
+    pub fn is_identity(&self) -> bool {
+        is_zero_vec3(&self.rotate_deg) && is_zero_vec3(&self.translate_mm)
+    }
+
+    /// Validates that all rotation and translation components are finite.
+    pub fn validate(&self) -> Result<(), CamError> {
+        for (name, v) in [
+            ("model_transform.rotate_deg[0]", self.rotate_deg[0]),
+            ("model_transform.rotate_deg[1]", self.rotate_deg[1]),
+            ("model_transform.rotate_deg[2]", self.rotate_deg[2]),
+            ("model_transform.translate_mm[0]", self.translate_mm[0]),
+            ("model_transform.translate_mm[1]", self.translate_mm[1]),
+            ("model_transform.translate_mm[2]", self.translate_mm[2]),
+        ] {
+            if !v.is_finite() {
+                return Err(CamError::InvalidParameter {
+                    param: name,
+                    value: v,
+                    reason: "must be finite (not NaN or Inf)",
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Exact `f64` rotation matrix `R = Rz(rz) * Ry(ry) * Rx(rx)`.
+    #[inline]
+    pub fn rotation_matrix(&self) -> DMat3 {
+        if is_zero_vec3(&self.rotate_deg) {
+            DMat3::IDENTITY
+        } else {
+            euler_xyz_deg_to_rotation_matrix(self.rotate_deg)
+        }
+    }
+
+    /// Canonical `SE(3)` [`RigidFrame3`] mapping canonical `CadDocument` coordinates (`local`)
+    /// into Setup-posed world coordinates (`world`: `p_posed = R * p_cad + t`).
+    #[inline]
+    pub fn to_rigid_frame(&self) -> RigidFrame3 {
+        if self.is_identity() {
+            RigidFrame3::IDENTITY
+        } else {
+            let r = self.rotation_matrix();
+            RigidFrame3 {
+                origin_mm: DVec3::from_array(self.translate_mm),
+                x_axis: r.x_axis,
+                y_axis: r.y_axis,
+                z_axis: r.z_axis,
+            }
+        }
+    }
+
+    /// Homogeneous `4x4` matrix mapping canonical `CadDocument` points to Setup-posed world space.
+    #[inline]
+    pub fn to_dmat4(&self) -> DMat4 {
+        self.to_rigid_frame().to_dmat4_local_to_world()
+    }
+
+    /// Exact rigid inverse `4x4` matrix mapping Setup-posed world points to canonical `CadDocument` space.
+    #[inline]
+    pub fn inverse_dmat4(&self) -> DMat4 {
+        self.to_rigid_frame().to_dmat4_world_to_local()
+    }
+
+    /// Maps a canonical `CadDocument` point into Setup-posed world space.
+    #[inline]
+    pub fn transform_point(&self, p_cad: DVec3) -> DVec3 {
+        self.rotation_matrix() * p_cad + DVec3::from_array(self.translate_mm)
+    }
+
+    /// Maps a canonical `CadDocument` direction vector into Setup-posed world space.
+    #[inline]
+    pub fn transform_dir(&self, d_cad: DVec3) -> DVec3 {
+        self.rotation_matrix() * d_cad
+    }
+
+    /// Composes a posed-world-space rotation `delta_rot` about `pivot_world`:
+    /// `R' = delta_rot * R`, `t' = delta_rot * (t - pivot_world) + pivot_world`.
+    pub fn rotated_world(&self, delta_rot: DMat3, pivot_world: DVec3) -> Self {
+        let new_r = delta_rot * self.rotation_matrix();
+        let t = DVec3::from_array(self.translate_mm);
+        let new_t = delta_rot * (t - pivot_world) + pivot_world;
+        Self {
+            rotate_deg: rotation_matrix_to_xyz_euler_deg(new_r),
+            translate_mm: clean_pose_vec3(new_t),
+        }
+    }
+
+    /// Rotates around an arbitrary finite non-zero 3D `axis` by `angle_deg` about `pivot_world`.
+    pub fn rotated_axis_angle_deg(
+        &self,
+        axis: DVec3,
+        angle_deg: f64,
+        pivot_world: DVec3,
+    ) -> Result<Self, CamError> {
+        self.validate()?;
+        if !angle_deg.is_finite() {
+            return Err(CamError::InvalidParameter {
+                param: "angle_deg",
+                value: angle_deg,
+                reason: "must be finite",
+            });
+        }
+        if !pivot_world.is_finite() {
+            return Err(CamError::InvalidParameter {
+                param: "pivot_world",
+                value: f64::NAN,
+                reason: "must contain finite coordinates",
+            });
+        }
+        if !axis.is_finite() || axis.length_squared() <= 1e-12 {
+            return Err(CamError::InvalidParameter {
+                param: "axis",
+                value: axis.length(),
+                reason: "must be finite and non-zero length",
+            });
+        }
+        let delta = axis_angle_rotation_matrix(axis, angle_deg).map_err(|_| {
+            CamError::InvalidParameter {
+                param: "axis",
+                value: axis.length(),
+                reason: "must be finite and non-zero length",
+            }
+        })?;
+        Ok(self.rotated_world(delta, pivot_world))
+    }
+
+    /// Rotates about `pivot_world` by the shortest arc mapping `face_normal_posed` to `-Z`
+    /// so the picked planar face rests flat on the CNC table/spoilboard.
+    pub fn laid_flat_normal_to_neg_z(&self, face_normal_posed: DVec3, pivot_world: DVec3) -> Self {
+        if !pivot_world.is_finite() {
+            return *self;
+        }
+        let Ok(delta) = shortest_arc_rotation_to_neg_z(face_normal_posed) else {
+            return *self;
+        };
+        self.rotated_world(delta, pivot_world)
+    }
+
+    /// Rotates about `pivot_world` to align `edge_dir_posed` with `target_axis`.
+    ///
+    /// When `target_axis` lies in the XY plane (e.g. `+X` or `+Y`), rotates strictly around `+Z`
+    /// so any previously flattened Z orientation is preserved. Rejects zero/non-finite inputs or
+    /// vertical edges aligned to an XY target axis.
+    pub fn aligned_edge_to_axis(
+        &self,
+        edge_dir_posed: DVec3,
+        target_axis: DVec3,
+        pivot_world: DVec3,
+    ) -> Result<Self, CamError> {
+        self.validate()?;
+        if !pivot_world.is_finite() {
+            return Err(CamError::InvalidParameter {
+                param: "pivot_world",
+                value: f64::NAN,
+                reason: "must contain finite coordinates",
+            });
+        }
+        if !edge_dir_posed.is_finite() || edge_dir_posed.length_squared() <= 1e-12 {
+            return Err(CamError::InvalidParameter {
+                param: "edge_dir",
+                value: edge_dir_posed.length(),
+                reason: "must be finite and non-zero length",
+            });
+        }
+        if !target_axis.is_finite() || target_axis.length_squared() <= 1e-12 {
+            return Err(CamError::InvalidParameter {
+                param: "target_axis",
+                value: target_axis.length(),
+                reason: "must be finite and non-zero length",
+            });
+        }
+        let delta = align_edge_rotation_matrix(edge_dir_posed, target_axis).map_err(|_| {
+            CamError::InvalidParameter {
+                param: "edge_dir",
+                value: edge_dir_posed.z,
+                reason: "edge direction has no XY projection to align around Z",
+            }
+        })?;
+        Ok(self.rotated_world(delta, pivot_world))
+    }
+
+    /// Adds an incremental world-space translation `delta_mm`.
+    pub fn translated_by(&self, delta_mm: DVec3) -> Self {
+        if !delta_mm.is_finite() {
+            return *self;
+        }
+        Self {
+            rotate_deg: self.rotate_deg,
+            translate_mm: [
+                clean_pose_scalar(self.translate_mm[0] + delta_mm.x),
+                clean_pose_scalar(self.translate_mm[1] + delta_mm.y),
+                clean_pose_scalar(self.translate_mm[2] + delta_mm.z),
+            ],
+        }
+    }
+
+    /// Translates in XY so `posed_aabb`'s center lies at `(0, 0)`.
+    pub fn centered_xy_for_aabb(&self, posed_aabb: Aabb3) -> Self {
+        if !posed_aabb.is_valid() {
+            return *self;
+        }
+        let c = posed_aabb.center();
+        let mut out = *self;
+        out.translate_mm[0] = clean_pose_scalar(out.translate_mm[0] - c.x);
+        out.translate_mm[1] = clean_pose_scalar(out.translate_mm[1] - c.y);
+        out
+    }
+
+    /// Translates in Z so `posed_aabb.min.z == 0.0` (rests on spoilboard `Z = 0`).
+    pub fn dropped_bottom_to_z0_for_aabb(&self, posed_aabb: Aabb3) -> Self {
+        if !posed_aabb.is_valid() {
+            return *self;
+        }
+        let mut out = *self;
+        out.translate_mm[2] = clean_pose_scalar(out.translate_mm[2] - posed_aabb.min.z);
+        out
+    }
+
+    /// Translates in Z so `posed_aabb.max.z == 0.0` (top face sits at `Z = 0`).
+    pub fn aligned_top_to_z0_for_aabb(&self, posed_aabb: Aabb3) -> Self {
+        if !posed_aabb.is_valid() {
+            return *self;
+        }
+        let mut out = *self;
+        out.translate_mm[2] = clean_pose_scalar(out.translate_mm[2] - posed_aabb.max.z);
+        out
+    }
+
+    /// Computes the tight axis-aligned bounding box of `doc` (filtered by `target_bodies`)
+    /// in Setup-posed world coordinates without cloning `doc`.
+    pub fn posed_aabb_for_doc(&self, doc: &CadDocument, target_bodies: &[BodyId]) -> Aabb3 {
+        if !doc.has_3d_geometry() {
+            return Aabb3::EMPTY;
+        }
+        let pose = self.to_rigid_frame();
+        // Frame `F_inv` such that `F_inv.world_to_local_point(p_cad) == pose.local_to_world_point(p_cad)`.
+        let inv_frame = if pose == RigidFrame3::IDENTITY {
+            RigidFrame3::IDENTITY
+        } else {
+            RigidFrame3 {
+                origin_mm: pose.world_to_local_point(DVec3::ZERO),
+                x_axis: pose.world_to_local_dir(DVec3::X),
+                y_axis: pose.world_to_local_dir(DVec3::Y),
+                z_axis: pose.world_to_local_dir(DVec3::Z),
+            }
+        };
+        compute_tight_oriented_model_aabb(doc, target_bodies, &inv_frame).unwrap_or(Aabb3::EMPTY)
+    }
+}
+
 /// Single physical CNC clamping setup (`03-setups-wcs.md`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Setup {
@@ -47,6 +362,8 @@ pub struct Setup {
     pub name: String,
     #[serde(default)]
     pub target_bodies: Vec<BodyId>,
+    #[serde(default, skip_serializing_if = "SetupModelTransform::is_identity")]
+    pub model_transform: SetupModelTransform,
     #[serde(default)]
     pub wcs_slot: WorkOffsetSlot,
     #[serde(default = "default_post_profile")]
@@ -77,6 +394,7 @@ impl Setup {
             id: id.into(),
             name: name.into(),
             target_bodies: Vec::new(),
+            model_transform: SetupModelTransform::IDENTITY,
             wcs_slot,
             post_profile: default_post_profile(),
             wcs: WcsConfig::default(),
@@ -150,11 +468,36 @@ impl Setup {
         sketches: &[SketchLayer],
         display_unit: DisplayUnit,
     ) -> Result<ResolvedSetup, CamError> {
-        // 1. Orthonormal rotation frame at world origin (0, 0, 0)
-        let rot_frame = match self.wcs.orientation.resolve_rotation(doc) {
+        self.model_transform.validate()?;
+        let model_pose = if doc.has_3d_geometry() && !self.model_transform.is_identity() {
+            self.model_transform.to_rigid_frame()
+        } else {
+            RigidFrame3::IDENTITY
+        };
+
+        // 1. Orthonormal WCS rotation basis in posed setup world space (`origin == ZERO`)
+        let rot_frame_posed = match self
+            .wcs
+            .orientation
+            .resolve_rotation_with_pose(doc, &model_pose)
+        {
             Ok(f) => f,
             Err(_) if !doc.has_3d_geometry() => return Err(CamError::Pure2dRequiresBoxWcs),
             Err(e) => return Err(e),
+        };
+
+        // Compose `rot_frame_cad` (`W_rot -> canonical CadDocument`) so zero-copy CAD queries
+        // (`compute_tight_oriented_model_aabb`, `SelectedCadFeature`, and final `ResolvedSetup.frame`)
+        // map directly between unmodified `CadDocument` coordinates and rotated Setup WCS!
+        let rot_frame = if model_pose == RigidFrame3::IDENTITY {
+            rot_frame_posed
+        } else {
+            RigidFrame3 {
+                origin_mm: model_pose.world_to_local_point(rot_frame_posed.origin_mm),
+                x_axis: model_pose.world_to_local_dir(rot_frame_posed.x_axis),
+                y_axis: model_pose.world_to_local_dir(rot_frame_posed.y_axis),
+                z_axis: model_pose.world_to_local_dir(rot_frame_posed.z_axis),
+            }
         };
 
         // 2–3. Resolve model bounds & oriented stock bounds in rotated axes.
@@ -304,6 +647,7 @@ impl Setup {
 
         Ok(ResolvedSetup {
             frame,
+            model_pose,
             model_aabb_wcs,
             stock,
             rotary,
@@ -354,7 +698,11 @@ pub struct ProbedPinDatumSummary {
 /// Concrete evaluated Setup WCS frame, bounds, stock geometry, optional rotary axis, and Z planes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedSetup {
+    /// Composed orthonormal frame mapping Setup WCS (`local`) <-> canonical `CadDocument` (`world`).
     pub frame: RigidFrame3,
+    /// Per-Setup rigid model pose mapping canonical `CadDocument` (`local`) -> Setup-posed world
+    /// space (`world`). [`RigidFrame3::IDENTITY`] when `Setup.model_transform` is identity.
+    pub model_pose: RigidFrame3,
     pub model_aabb_wcs: Aabb3,
     pub stock: ResolvedStockGeometry,
     pub rotary: Option<ResolvedRotaryConfig>,
@@ -370,6 +718,23 @@ pub struct ResolvedSetup {
 }
 
 impl ResolvedSetup {
+    /// Returns the Setup WCS frame expressed in Setup-posed world space (`model_pose * frame`),
+    /// matching the 3D viewport's posed CAD solid. Identical to `self.frame` when `model_pose`
+    /// is [`RigidFrame3::IDENTITY`].
+    #[inline]
+    pub fn wcs_frame_posed(&self) -> RigidFrame3 {
+        if self.model_pose == RigidFrame3::IDENTITY {
+            self.frame
+        } else {
+            RigidFrame3 {
+                origin_mm: self.model_pose.local_to_world_point(self.frame.origin_mm),
+                x_axis: self.model_pose.local_to_world_dir(self.frame.x_axis),
+                y_axis: self.model_pose.local_to_world_dir(self.frame.y_axis),
+                z_axis: self.model_pose.local_to_world_dir(self.frame.z_axis),
+            }
+        }
+    }
+
     /// Builds an [`EvalContext`] populated with Setup-scoped variables (`stock_x`, `stock_y`,
     /// `stock_z`, `model_top_z`, `model_bottom_z`, plus `rotary_radius` when rotary is active).
     pub fn eval_context(&self, display_unit: DisplayUnit) -> EvalContext {
@@ -837,5 +1202,235 @@ pub fn cad_binding_to_sketch_face(b: &SelectionBinding) -> SketchFaceBinding {
         centroid_world_mm: b.signature.centroid_mm,
         area_mm2: b.signature.characteristic_measure,
         aabb_mm: b.signature.aabb_mm,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use chip_cad::{CadKernel, ModelTransform, MonstertruckKernel, SurfaceKind};
+    use chip_fixtures::sample_multi_feature_bracket_step;
+    use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, approx_eq};
+
+    use super::*;
+    use crate::{
+        selection::{GeometrySelectionItem, extract_selection_features},
+        wcs::{WcsAxisRef, WcsFeaturePointRef, WcsOrientationMode},
+    };
+
+    #[test]
+    fn setup_model_transform_math_invariants_and_validation() {
+        // Identity defaults
+        let default_setup = Setup::new("s1", "Op 1", WorkOffsetSlot::G54);
+        assert!(default_setup.model_transform.is_identity());
+        assert_eq!(
+            default_setup.model_transform.to_rigid_frame(),
+            RigidFrame3::IDENTITY
+        );
+
+        // Non-finite and zero-axis inputs are rejected with `CamError::InvalidParameter`
+        let nan_pose = SetupModelTransform::with_euler_deg([f64::NAN, 0.0, 0.0], [0.0; 3]);
+        assert!(matches!(
+            nan_pose.validate(),
+            Err(CamError::InvalidParameter { .. })
+        ));
+        assert!(matches!(
+            SetupModelTransform::IDENTITY.rotated_axis_angle_deg(DVec3::ZERO, 45.0, DVec3::ZERO),
+            Err(CamError::InvalidParameter { .. })
+        ));
+        assert!(matches!(
+            SetupModelTransform::IDENTITY.rotated_axis_angle_deg(
+                DVec3::X,
+                f64::INFINITY,
+                DVec3::ZERO
+            ),
+            Err(CamError::InvalidParameter { .. })
+        ));
+        assert!(matches!(
+            SetupModelTransform::IDENTITY.aligned_edge_to_axis(DVec3::Z, DVec3::X, DVec3::ZERO),
+            Err(CamError::InvalidParameter { .. })
+        ));
+
+        // Arbitrary diagonal axis-angle preserves orthonormality, pivot invariance, and Euler roundtrip
+        let pivot = DVec3::new(12.5, -7.25, 4.0);
+        let diag = SetupModelTransform::IDENTITY
+            .rotated_axis_angle_deg(DVec3::new(1.0, 1.0, 1.0), 37.5, pivot)
+            .unwrap();
+        let r = diag.rotation_matrix();
+        assert!((r.determinant() - 1.0).abs() < 1e-12);
+        assert!((r.transpose() * r - DMat3::IDENTITY).abs_diff_eq(DMat3::ZERO, 1e-12));
+        assert!(diag.to_rigid_frame().is_orthonormal_right_handed(1e-12));
+        assert!((diag.transform_point(pivot) - pivot).length() < 1e-9);
+        assert!(
+            (diag.to_dmat4() * diag.inverse_dmat4() - DMat4::IDENTITY)
+                .abs_diff_eq(DMat4::ZERO, 1e-12)
+        );
+
+        let rebuilt = SetupModelTransform::with_euler_deg(diag.rotate_deg, diag.translate_mm);
+        let r2 = rebuilt.rotation_matrix();
+        assert!((r2 - r).abs_diff_eq(DMat3::ZERO, 1e-12));
+
+        // Lay flat maps tilted & +Z normals to -Z
+        for n in [DVec3::Z, DVec3::Y, DVec3::new(0.4, -0.7, 0.59).normalize()] {
+            let flat = SetupModelTransform::IDENTITY.laid_flat_normal_to_neg_z(n, pivot);
+            assert!(flat.transform_dir(n).dot(DVec3::NEG_Z) > 1.0 - 1e-9);
+        }
+
+        // Edge alignment to +X / +Y preserves +Z
+        let edge_dir = DVec3::new(0.6, 0.8, 0.2);
+        let aligned_x = SetupModelTransform::IDENTITY
+            .aligned_edge_to_axis(edge_dir, DVec3::X, pivot)
+            .unwrap();
+        let mapped_x = aligned_x.transform_dir(edge_dir);
+        assert!(mapped_x.x > 0.0 && mapped_x.y.abs() < 1e-12);
+        assert!(approx_eq(mapped_x.z, edge_dir.z, 1e-12));
+        assert!((aligned_x.transform_dir(DVec3::Z) - DVec3::Z).length() < 1e-12);
+
+        let aligned_y = SetupModelTransform::IDENTITY
+            .aligned_edge_to_axis(edge_dir, DVec3::Y, pivot)
+            .unwrap();
+        let mapped_y = aligned_y.transform_dir(edge_dir);
+        assert!(mapped_y.y > 0.0 && mapped_y.x.abs() < 1e-12);
+        assert!(approx_eq(mapped_y.z, edge_dir.z, 1e-12));
+
+        // Quick AABB placement helpers
+        let box_aabb = Aabb3::new(DVec3::new(10.0, -30.0, 5.0), DVec3::new(50.0, 10.0, 25.0));
+        let centered = SetupModelTransform::IDENTITY.centered_xy_for_aabb(box_aabb);
+        assert!(approx_eq(centered.translate_mm[0], -30.0, 1e-9));
+        assert!(approx_eq(centered.translate_mm[1], 10.0, 1e-9));
+        let dropped = centered.dropped_bottom_to_z0_for_aabb(box_aabb);
+        assert!(approx_eq(dropped.translate_mm[2], -5.0, 1e-9));
+        let top_z0 = centered.aligned_top_to_z0_for_aabb(box_aabb);
+        assert!(approx_eq(top_z0.translate_mm[2], -25.0, 1e-9));
+    }
+
+    #[test]
+    fn zero_copy_setup_model_transform_matches_cloned_transformed_cad_document() {
+        let step = sample_multi_feature_bracket_step(false).unwrap();
+        let raw_doc = MonstertruckKernel
+            .load_step_bytes("bracket.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+            .unwrap();
+
+        let rot_deg = [45.0, 30.0, 15.0];
+        let move_mm = [20.0, -10.0, 5.0];
+        let pose = SetupModelTransform::with_euler_deg(rot_deg, move_mm);
+
+        // Reference: physically transform a cloned CadDocument by the same rigid SE(3) matrix
+        let transformed_doc = raw_doc.transformed(&ModelTransform {
+            translate_mm: move_mm,
+            rotate_deg: rot_deg,
+            scale: [1.0, 1.0, 1.0],
+        });
+
+        // 1. ModelOrientation + StockBoxPoint
+        let mut s_pose = Setup::new("s_pose", "Posed Zero-Copy", WorkOffsetSlot::G54);
+        s_pose.model_transform = pose;
+        let rs_pose = s_pose
+            .resolve_immutable(&raw_doc, DisplayUnit::Millimeter)
+            .unwrap();
+
+        let s_ref = Setup::new("s_ref", "Reference Transformed", WorkOffsetSlot::G54);
+        let rs_ref = s_ref
+            .resolve_immutable(&transformed_doc, DisplayUnit::Millimeter)
+            .unwrap();
+
+        assert!((rs_pose.model_aabb_wcs.min - rs_ref.model_aabb_wcs.min).length() < 1e-5);
+        assert!((rs_pose.model_aabb_wcs.max - rs_ref.model_aabb_wcs.max).length() < 1e-5);
+        assert!((rs_pose.stock.aabb_wcs().min - rs_ref.stock.aabb_wcs().min).length() < 1e-5);
+        assert!((rs_pose.stock.aabb_wcs().max - rs_ref.stock.aabb_wcs().max).length() < 1e-5);
+        let wcs_posed = rs_pose.wcs_frame_posed();
+        assert!((wcs_posed.origin_mm - rs_ref.frame.origin_mm).length() < 1e-5);
+        assert!((wcs_posed.x_axis - rs_ref.frame.x_axis).length() < 1e-9);
+        assert!((wcs_posed.y_axis - rs_ref.frame.y_axis).length() < 1e-9);
+        assert!((wcs_posed.z_axis - rs_ref.frame.z_axis).length() < 1e-9);
+
+        // 2. SelectXYPlane + SelectedCadFeature(HoleAxisCenter) + feature extraction equivalence
+        let top_face = raw_doc
+            .faces
+            .iter()
+            .find(|f| matches!(f.surface, SurfaceKind::Plane { normal, origin_mm } if normal.z > 0.99 && origin_mm.z > 19.5))
+            .unwrap();
+        let hole_face = raw_doc
+            .faces
+            .iter()
+            .find(|f| {
+                matches!(
+                    f.surface,
+                    SurfaceKind::Cylinder {
+                        is_internal: true,
+                        ..
+                    }
+                )
+            })
+            .unwrap();
+
+        let mut s_feat_pose = Setup::new("s_feat_pose", "Feat Pose", WorkOffsetSlot::G55);
+        s_feat_pose.model_transform = pose;
+        s_feat_pose.wcs.orientation = WcsOrientationMode::SelectZAndX {
+            z_ref: WcsAxisRef::FaceAxis(raw_doc.bind_face(top_face.id).unwrap()),
+            flip_z: false,
+            x_ref: None,
+            flip_x: false,
+            clock_90: 0,
+            extra_z_rot_deg: 0.0,
+        };
+        s_feat_pose.wcs.origin = WcsOriginMode::SelectedCadFeature {
+            feature: WcsFeaturePointRef::HoleAxisCenter {
+                hole_face: raw_doc.bind_face(hole_face.id).unwrap(),
+                top_rim: true,
+            },
+        };
+        let rs_feat_pose = s_feat_pose
+            .resolve_immutable(&raw_doc, DisplayUnit::Millimeter)
+            .unwrap();
+
+        let mut s_feat_ref = Setup::new("s_feat_ref", "Feat Ref", WorkOffsetSlot::G55);
+        s_feat_ref.wcs.orientation = WcsOrientationMode::SelectZAndX {
+            z_ref: WcsAxisRef::FaceAxis(transformed_doc.bind_face(top_face.id).unwrap()),
+            flip_z: false,
+            x_ref: None,
+            flip_x: false,
+            clock_90: 0,
+            extra_z_rot_deg: 0.0,
+        };
+        s_feat_ref.wcs.origin = WcsOriginMode::SelectedCadFeature {
+            feature: WcsFeaturePointRef::HoleAxisCenter {
+                hole_face: transformed_doc.bind_face(hole_face.id).unwrap(),
+                top_rim: true,
+            },
+        };
+        let rs_feat_ref = s_feat_ref
+            .resolve_immutable(&transformed_doc, DisplayUnit::Millimeter)
+            .unwrap();
+
+        assert!((rs_feat_pose.model_aabb_wcs.min - rs_feat_ref.model_aabb_wcs.min).length() < 1e-4);
+        assert!((rs_feat_pose.model_aabb_wcs.max - rs_feat_ref.model_aabb_wcs.max).length() < 1e-4);
+
+        let sum_pose = extract_selection_features(
+            &raw_doc,
+            &rs_feat_pose,
+            &[GeometrySelectionItem::PlanarFace {
+                binding: raw_doc.bind_face(top_face.id).unwrap(),
+            }],
+        )
+        .unwrap();
+        let sum_ref = extract_selection_features(
+            &transformed_doc,
+            &rs_feat_ref,
+            &[GeometrySelectionItem::PlanarFace {
+                binding: transformed_doc.bind_face(top_face.id).unwrap(),
+            }],
+        )
+        .unwrap();
+        assert!(approx_eq(
+            sum_pose.inferred_top_z_wcs,
+            sum_ref.inferred_top_z_wcs,
+            1e-4
+        ));
+        assert!(approx_eq(
+            sum_pose.inferred_bottom_z_wcs,
+            sum_ref.inferred_bottom_z_wcs,
+            1e-4
+        ));
     }
 }

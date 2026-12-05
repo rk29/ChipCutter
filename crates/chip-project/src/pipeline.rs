@@ -1204,4 +1204,224 @@ mod tests {
             other => panic!("expected RelativeBox stock, got {other:?}"),
         }
     }
+
+    #[test]
+    fn multi_setup_per_setup_model_pose_isolation_cache_and_tridexel_carryover() {
+        use std::sync::atomic::AtomicBool;
+
+        use chip_cad::{CadKernel, MonstertruckKernel, SurfaceKind, TopologyGraph};
+        use chip_cam::{
+            GeometrySelectionItem, HeightReference, HeightSpec, Operation, OperationKind,
+            OperationStatus, Setup, SetupModelTransform, StockConfig, WcsOriginMode,
+            WorkOffsetSlot, generate_operation_toolpath,
+        };
+        use chip_fixtures::sample_multi_feature_bracket_step;
+        use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DisplayUnit, ParamLength, RigidFrame3};
+        use chip_sim::{SimEngineKind, SimResolution, SimSeverity};
+
+        use super::{AllSetupsSimRequest, simulate_all_setups};
+        use crate::{
+            cache::compute_operation_input_hash,
+            document::{ModelEntry, ModelRole},
+            reload::rebind_project_to_reloaded_cad,
+        };
+
+        let step = sample_multi_feature_bracket_step(false).unwrap();
+        let doc = MonstertruckKernel
+            .load_step_bytes("bracket.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+            .unwrap();
+        let topo = TopologyGraph::build(&doc);
+
+        let lib = default_starter_tool_library();
+        let flat_6 = lib
+            .tools
+            .iter()
+            .find(|t| {
+                matches!(
+                    t.geometry,
+                    chip_tools::CutterGeometry::FlatEndmill { diameter_mm, .. }
+                        if (diameter_mm - 6.0).abs() < 0.5
+                )
+            })
+            .cloned()
+            .unwrap_or_else(|| lib.tools[0].clone());
+
+        let mut proj = ProjectDocument::new("M129 Multi-Setup Pose & Carryover");
+        proj.models.push(ModelEntry {
+            id: "part_1".to_string(),
+            path: "bracket.step".to_string(),
+            sha256: "abc123".to_string(),
+            role: ModelRole::Part,
+            unit_override: None,
+            transform: chip_cad::ModelTransform::IDENTITY,
+        });
+        proj.ensure_tool_embedded(&flat_6);
+
+        // Setup 1: unrotated (0°), top facing operation removing 1.0 mm top stock allowance
+        let mut s1 = Setup::new("setup_1", "Op 1 Top", WorkOffsetSlot::G54);
+        let s1_toml = toml::to_string(&s1).unwrap();
+        assert!(
+            !s1_toml.contains("model_transform"),
+            "identity model_transform must be omitted from TOML:\n{s1_toml}"
+        );
+        s1.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        };
+        s1.stock = StockConfig::RelativeBox {
+            side_pos_x: ParamLength::from_mm(2.0),
+            side_neg_x: ParamLength::from_mm(2.0),
+            side_pos_y: ParamLength::from_mm(2.0),
+            side_neg_y: ParamLength::from_mm(2.0),
+            symmetric_xy: true,
+            top_offset_z: ParamLength::from_mm(1.0),
+            bottom_offset_z: ParamLength::from_mm(1.0),
+            sheet_thickness_z: ParamLength::from_mm(12.0),
+            round_increment_mm: None,
+        };
+        let mut op1 = Operation::new("op1_face", "Top Face", OperationKind::Facing);
+        op1.tool_id = Some(flat_6.id.clone());
+        s1.operations.push(op1);
+
+        // Setup 2: flipped 180° around X + translated via `Setup.model_transform` (zero CAD clone!),
+        // carrying over machined volumetric stock from Setup 1 and facing the bottom face!
+        let mut s2 = Setup::new("setup_2", "Op 2 Bottom Flip", WorkOffsetSlot::G55);
+        s2.model_transform =
+            SetupModelTransform::with_euler_deg([180.0, 0.0, 0.0], [20.0, -10.0, 5.0]);
+        s2.carryover_from_setup_id = Some("setup_1".to_string());
+        s2.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        };
+        s2.stock = s1.stock.clone();
+        let bottom_face = doc
+            .faces
+            .iter()
+            .find(|f| {
+                matches!(
+                    f.surface,
+                    SurfaceKind::Plane { normal, origin_mm }
+                        if normal.z < -0.99 && origin_mm.z.abs() < 0.05
+                )
+            })
+            .unwrap();
+        let mut op2 = Operation::new("op2_face_flip", "Bottom Face", OperationKind::Facing);
+        op2.tool_id = Some(flat_6.id.clone());
+        op2.selections.push(GeometrySelectionItem::PlanarFace {
+            binding: doc.bind_face(bottom_face.id).unwrap(),
+        });
+        op2.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+        op2.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
+        s2.operations.push(op2);
+
+        proj.setups = vec![s1, s2];
+
+        // 1. Resolve both setups against the SINGLE shared unmodified `doc`
+        let rs1 = proj.setups[0]
+            .resolve_with_sketches(&doc, &proj.sketches, proj.display_units)
+            .unwrap();
+        let rs2 = proj.setups[1]
+            .resolve_with_sketches(&doc, &proj.sketches, proj.display_units)
+            .unwrap();
+        assert_eq!(rs1.model_pose, RigidFrame3::IDENTITY);
+        assert_ne!(rs2.model_pose, RigidFrame3::IDENTITY);
+        // Setup 2's WCS +Z in CAD space points along -Z (180° flip)
+        assert!(rs1.frame.z_axis.dot(chip_math::DVec3::Z) > 0.999);
+        assert!(rs2.frame.z_axis.dot(chip_math::DVec3::NEG_Z) > 0.999);
+
+        // 2. Generate toolpaths for both setups and populate ToolpathCache
+        let mut cache = ToolpathCache::new(32);
+        let h1_before = compute_operation_input_hash(&proj, 0, 0, 1).unwrap();
+        let h2_before = compute_operation_input_hash(&proj, 1, 0, 1).unwrap();
+        let cancel = AtomicBool::new(false);
+
+        let tp1 = generate_operation_toolpath(
+            &doc,
+            &rs1,
+            &proj.setups[0].operations[0],
+            &flat_6,
+            DisplayUnit::Millimeter,
+            false,
+            &cancel,
+        )
+        .unwrap();
+        let tp2 = generate_operation_toolpath(
+            &doc,
+            &rs2,
+            &proj.setups[1].operations[0],
+            &flat_6,
+            DisplayUnit::Millimeter,
+            false,
+            &cancel,
+        )
+        .unwrap();
+        cache.insert("op1_face", h1_before, Arc::new(tp1));
+        cache.insert("op2_face_flip", h2_before, Arc::new(tp2));
+        proj.setups[0].operations[0].runtime_status = OperationStatus::Clean;
+        proj.setups[1].operations[0].runtime_status = OperationStatus::Clean;
+
+        // 3. Simulate BOTH setups sequentially in TriDexel mode with cross-setup carryover!
+        let mut sim_req = AllSetupsSimRequest::new(&proj, &doc, 1, &cache);
+        sim_req.engine = SimEngineKind::TriDexel;
+        sim_req.resolution = SimResolution::Standard;
+        let sim_results = simulate_all_setups(&sim_req).unwrap();
+        assert_eq!(sim_results.len(), 2);
+        for (idx, res) in sim_results.iter().enumerate() {
+            let criticals: Vec<_> = res
+                .diagnostics
+                .iter()
+                .filter(|d| d.severity == SimSeverity::CriticalError)
+                .collect();
+            assert!(
+                criticals.is_empty(),
+                "Setup {idx} had critical sim errors under per-setup model pose: {criticals:#?}"
+            );
+        }
+        assert!(
+            sim_results[1].remaining_stock_volume_mm3 < sim_results[0].remaining_stock_volume_mm3,
+            "Op 2 flipped facing must remove additional material from Op 1's carried-over stock ({:.1} vs {:.1} mm³)",
+            sim_results[1].remaining_stock_volume_mm3,
+            sim_results[0].remaining_stock_volume_mm3
+        );
+
+        // 4. Mutating Setup 2's model_transform invalidates ONLY Setup 2 — Setup 1 stays Clean & hash-identical!
+        let mut proj_edit = proj.clone();
+        proj_edit.apply_setup_model_transform(
+            1,
+            SetupModelTransform::with_euler_deg([45.0, 30.0, 15.0], [20.0, -10.0, 5.0]),
+        );
+        let h1_after = compute_operation_input_hash(&proj_edit, 0, 0, 1).unwrap();
+        let h2_after = compute_operation_input_hash(&proj_edit, 1, 0, 1).unwrap();
+        assert_eq!(h1_before, h1_after);
+        assert_ne!(h2_before, h2_after);
+        assert_eq!(
+            proj_edit.setups[0].operations[0].runtime_status,
+            OperationStatus::Clean
+        );
+        assert_eq!(
+            proj_edit.setups[1].operations[0].runtime_status,
+            OperationStatus::Dirty
+        );
+        assert!(cache.get_for_operation(&proj_edit, 0, 0, 1).is_some());
+        assert!(cache.get_for_operation(&proj_edit, 1, 0, 1).is_none());
+
+        // 5. Associative STEP reload and TOML round-trip preserve independent per-setup poses!
+        let _report = rebind_project_to_reloaded_cad(&mut proj, 0, &doc, &topo, "def456", None);
+        assert_eq!(
+            proj.setups[0].model_transform,
+            SetupModelTransform::IDENTITY
+        );
+        assert_eq!(
+            proj.setups[1].model_transform,
+            SetupModelTransform::with_euler_deg([180.0, 0.0, 0.0], [20.0, -10.0, 5.0])
+        );
+        let saved_toml = proj.to_toml_string().unwrap();
+        let reloaded = ProjectDocument::from_toml_str(&saved_toml).unwrap();
+        assert_eq!(
+            reloaded.setups[0].model_transform,
+            SetupModelTransform::IDENTITY
+        );
+        assert_eq!(
+            reloaded.setups[1].model_transform,
+            proj.setups[1].model_transform
+        );
+    }
 }

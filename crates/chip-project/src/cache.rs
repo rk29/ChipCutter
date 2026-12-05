@@ -588,6 +588,7 @@ fn fingerprint_project_inputs(project: &ProjectDocument, cad_revision: u64) -> (
         for b in &setup.target_bodies {
             b.0.hash(&mut h);
         }
+        hash_serde(&setup.model_transform, &mut h);
         hash_serde(&setup.wcs, &mut h);
         hash_serde(&setup.stock, &mut h);
         hash_serde(&setup.heights, &mut h);
@@ -680,6 +681,18 @@ impl HashMemo {
             let mut buf = Vec::new();
             for b in &setup.target_bodies {
                 buf.extend_from_slice(&b.0.to_le_bytes());
+            }
+            if !setup.model_transform.is_identity() {
+                buf.extend_from_slice(b"|model_pose_v1:");
+                for v in setup
+                    .model_transform
+                    .rotate_deg
+                    .iter()
+                    .chain(setup.model_transform.translate_mm.iter())
+                {
+                    let canon = if v.abs() <= 1e-12 { 0.0_f64 } else { *v };
+                    buf.extend_from_slice(&canon.to_bits().to_le_bytes());
+                }
             }
             if let Ok(s) = toml::to_string(&setup.wcs) {
                 buf.extend_from_slice(s.as_bytes());

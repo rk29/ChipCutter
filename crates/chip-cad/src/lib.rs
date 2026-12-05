@@ -46,5 +46,7 @@ pub use topology::{
     find_same_diameter_holes, group_coaxial_holes,
 };
 pub use transform::{
-    MAX_MODEL_SCALE, MIN_MODEL_SCALE, ModelTransform, rotation_matrix_to_xyz_euler_deg,
+    MAX_MODEL_SCALE, MIN_MODEL_SCALE, ModelTransform, align_edge_rotation_matrix,
+    axis_angle_rotation_matrix, euler_xyz_deg_to_rotation_matrix, rotation_matrix_to_xyz_euler_deg,
+    shortest_arc_rotation_to_neg_z,
 };

@@ -283,6 +283,7 @@ mod tests {
         let aabb = Aabb3::new(DVec3::new(0.0, 0.0, -10.0), DVec3::new(20.0, 20.0, 0.0));
         let resolved = ResolvedSetup {
             frame: RigidFrame3::IDENTITY,
+            model_pose: RigidFrame3::IDENTITY,
             model_aabb_wcs: aabb,
             stock: ResolvedStockGeometry::Box { aabb_wcs: aabb },
             rotary: None,

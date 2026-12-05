@@ -130,6 +130,7 @@ pub fn build_indexed_virtual_setup(
     let safe_r_z = rotary.center_wcs.z + rotary.clearance_radius_mm;
     ResolvedSetup {
         frame: virtual_frame,
+        model_pose: setup.model_pose,
         model_aabb_wcs: rot_model_aabb,
         stock: rot_stock,
         rotary: Some(*rotary),

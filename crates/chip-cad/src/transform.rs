@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chip_math::{Aabb3, DMat3, DQuat, DVec3};
+use chip_math::{Aabb3, DMat3, DQuat, DVec2, DVec3};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -100,10 +100,7 @@ impl ModelTransform {
 
     /// Canonical rotation matrix `R = Rz(rz) * Ry(ry) * Rx(rx)`.
     pub fn rotation_matrix(&self) -> DMat3 {
-        let rx = self.rotate_deg[0].to_radians();
-        let ry = self.rotate_deg[1].to_radians();
-        let rz = self.rotate_deg[2].to_radians();
-        DMat3::from_rotation_z(rz) * DMat3::from_rotation_y(ry) * DMat3::from_rotation_x(rx)
+        euler_xyz_deg_to_rotation_matrix(self.rotate_deg)
     }
 
     /// Linear part `L = R * diag(sx, sy, sz)`.
@@ -222,6 +219,24 @@ impl ModelTransform {
         }
     }
 
+    /// Rotates around an arbitrary finite non-zero 3D axis by `angle_deg` about `pivot_mm`.
+    ///
+    /// Returns [`CadError::InvalidTransform`] if `axis` is zero-length or any input is non-finite.
+    pub fn rotated_axis_angle_deg(
+        &self,
+        axis: DVec3,
+        angle_deg: f64,
+        pivot_mm: DVec3,
+    ) -> Result<Self, CadError> {
+        if !pivot_mm.is_finite() {
+            return Err(CadError::InvalidTransform(
+                "rotation pivot contains non-finite component".to_string(),
+            ));
+        }
+        let delta = axis_angle_rotation_matrix(axis, angle_deg)?;
+        Ok(self.rotated_world(delta, pivot_mm))
+    }
+
     /// Rotates around a world axis (`DVec3::X`, `Y`, `Z`, or arbitrary unit axis) by `angle_deg`
     /// about `pivot_mm`.
     pub fn rotated_world_axis_deg(&self, axis: DVec3, angle_deg: f64, pivot_mm: DVec3) -> Self {
@@ -237,24 +252,30 @@ impl ModelTransform {
     /// Rotates the model about `pivot_mm` by the shortest arc mapping `world_face_normal` to `-Z`
     /// so the clicked face sits flat on the CNC table/spoilboard.
     pub fn laid_flat_normal_to_neg_z(&self, world_face_normal: DVec3, pivot_mm: DVec3) -> Self {
-        let n = if world_face_normal.length_squared() > 1e-12 {
-            world_face_normal.normalize()
-        } else {
+        let Ok(delta) = shortest_arc_rotation_to_neg_z(world_face_normal) else {
             return *self;
-        };
-        let target = DVec3::NEG_Z;
-        let dot = n.dot(target).clamp(-1.0, 1.0);
-        if dot > 1.0 - 1e-9 {
-            return *self;
-        }
-        let delta = if dot < -1.0 + 1e-9 {
-            // Antiparallel (+Z -> -Z): rotate 180° around +X
-            DMat3::from_rotation_x(std::f64::consts::PI)
-        } else {
-            let q = DQuat::from_rotation_arc(n, target);
-            DMat3::from_quat(q)
         };
         self.rotated_world(delta, pivot_mm)
+    }
+
+    /// Rotates the model about `pivot_mm` so `edge_dir` aligns with `target_axis`.
+    ///
+    /// When `target_axis` lies in the XY plane (e.g. `+X` or `+Y`), rotates strictly around `+Z`
+    /// so a previously flattened Z normal is preserved. For general 3D `target_axis`, applies the
+    /// shortest-arc 3D rotation.
+    pub fn aligned_edge_to_axis(
+        &self,
+        edge_dir: DVec3,
+        target_axis: DVec3,
+        pivot_mm: DVec3,
+    ) -> Result<Self, CadError> {
+        if !pivot_mm.is_finite() {
+            return Err(CadError::InvalidTransform(
+                "alignment pivot contains non-finite component".to_string(),
+            ));
+        }
+        let delta = align_edge_rotation_matrix(edge_dir, target_axis)?;
+        Ok(self.rotated_world(delta, pivot_mm))
     }
 
     /// Sets a uniform scale factor across X, Y, and Z (clamped to valid range).
@@ -340,6 +361,117 @@ fn clean_vec3_array(v: DVec3) -> [f64; 3] {
 }
 
 pub use chip_math::rotation_matrix_to_xyz_euler_deg;
+
+/// Exact `f64` Euler rotation matrix `R = Rz(rz) * Ry(ry) * Rx(rx)` from degrees.
+#[inline]
+pub fn euler_xyz_deg_to_rotation_matrix(rotate_deg: [f64; 3]) -> DMat3 {
+    let rx = rotate_deg[0].to_radians();
+    let ry = rotate_deg[1].to_radians();
+    let rz = rotate_deg[2].to_radians();
+    DMat3::from_rotation_z(rz) * DMat3::from_rotation_y(ry) * DMat3::from_rotation_x(rx)
+}
+
+/// Exact `f64` Rodrigues rotation matrix around an arbitrary finite non-zero 3D `axis` by `angle_deg`.
+pub fn axis_angle_rotation_matrix(axis: DVec3, angle_deg: f64) -> Result<DMat3, CadError> {
+    if !axis.is_finite() || !angle_deg.is_finite() {
+        return Err(CadError::InvalidTransform(
+            "axis-angle rotation contains non-finite (NaN or Inf) input".to_string(),
+        ));
+    }
+    let len_sq = axis.length_squared();
+    if len_sq <= 1e-12 {
+        return Err(CadError::InvalidTransform(
+            "axis-angle rotation axis must have non-zero length".to_string(),
+        ));
+    }
+    let unit = axis / len_sq.sqrt();
+    Ok(DMat3::from_axis_angle(unit, angle_deg.to_radians()))
+}
+
+/// Shortest-arc exact `f64` rotation matrix mapping `face_normal` to `-Z` (`DVec3::NEG_Z`).
+pub fn shortest_arc_rotation_to_neg_z(face_normal: DVec3) -> Result<DMat3, CadError> {
+    if !face_normal.is_finite() {
+        return Err(CadError::InvalidTransform(
+            "face normal contains non-finite component".to_string(),
+        ));
+    }
+    let len_sq = face_normal.length_squared();
+    if len_sq <= 1e-12 {
+        return Err(CadError::InvalidTransform(
+            "face normal must have non-zero length".to_string(),
+        ));
+    }
+    let n = face_normal / len_sq.sqrt();
+    let target = DVec3::NEG_Z;
+    let dot = n.dot(target).clamp(-1.0, 1.0);
+    if dot > 1.0 - 1e-9 {
+        Ok(DMat3::IDENTITY)
+    } else if dot < -1.0 + 1e-9 {
+        // Antiparallel (+Z -> -Z): rotate 180° around +X
+        Ok(DMat3::from_rotation_x(std::f64::consts::PI))
+    } else {
+        let q = DQuat::from_rotation_arc(n, target);
+        Ok(DMat3::from_quat(q))
+    }
+}
+
+/// Exact `f64` rotation matrix aligning `edge_dir` with `target_axis`.
+///
+/// - When `target_axis` lies in the XY plane (`|target_unit.z| <= 1e-6`, e.g. `+X` or `+Y`),
+///   computes an exact signed rotation around `+Z` so the part's horizontal Z plane is preserved.
+///   Rejects vertical edges (`hypot(dx, dy) <= 1e-6`) that have no XY projection.
+/// - For general 3D `target_axis`, computes the exact shortest-arc 3D rotation mapping
+///   `edge_dir.normalize()` to `target_axis.normalize()`.
+pub fn align_edge_rotation_matrix(edge_dir: DVec3, target_axis: DVec3) -> Result<DMat3, CadError> {
+    if !edge_dir.is_finite() || !target_axis.is_finite() {
+        return Err(CadError::InvalidTransform(
+            "edge alignment input contains non-finite component".to_string(),
+        ));
+    }
+    let e_len_sq = edge_dir.length_squared();
+    if e_len_sq <= 1e-12 {
+        return Err(CadError::InvalidTransform(
+            "edge direction must have non-zero length".to_string(),
+        ));
+    }
+    let t_len_sq = target_axis.length_squared();
+    if t_len_sq <= 1e-12 {
+        return Err(CadError::InvalidTransform(
+            "target alignment axis must have non-zero length".to_string(),
+        ));
+    }
+    let e_unit = edge_dir / e_len_sq.sqrt();
+    let t_unit = target_axis / t_len_sq.sqrt();
+
+    if t_unit.z.abs() <= 1e-6 {
+        let e_xy = DVec2::new(e_unit.x, e_unit.y);
+        let e_xy_len = e_xy.length();
+        if e_xy_len <= 1e-6 {
+            return Err(CadError::InvalidTransform(
+                "edge direction is parallel to Z axis and cannot be aligned in XY".to_string(),
+            ));
+        }
+        let e_xy_u = e_xy / e_xy_len;
+        let t_xy_u = DVec2::new(t_unit.x, t_unit.y).normalize();
+        let yaw_rad = e_xy_u.perp_dot(t_xy_u).atan2(e_xy_u.dot(t_xy_u));
+        Ok(DMat3::from_rotation_z(yaw_rad))
+    } else {
+        let dot = e_unit.dot(t_unit).clamp(-1.0, 1.0);
+        if dot > 1.0 - 1e-9 {
+            Ok(DMat3::IDENTITY)
+        } else if dot < -1.0 + 1e-9 {
+            let perp = if e_unit.dot(DVec3::X).abs() < 0.9 {
+                e_unit.cross(DVec3::X).normalize()
+            } else {
+                e_unit.cross(DVec3::Y).normalize()
+            };
+            Ok(DMat3::from_axis_angle(perp, std::f64::consts::PI))
+        } else {
+            let q = DQuat::from_rotation_arc(e_unit, t_unit);
+            Ok(DMat3::from_quat(q))
+        }
+    }
+}
 
 fn transform_aabb_corners(aabb: Aabb3, xf: &ModelTransform) -> Aabb3 {
     if !aabb.is_valid() {
@@ -912,6 +1044,45 @@ mod tests {
         let aabb = Aabb3::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(50.0, 25.0, 10.0));
         let fit = ModelTransform::IDENTITY.scaled_uniformly_to_fit_axis(aabb, 0, 150.0);
         assert!(approx_eq(fit.uniform_scale().unwrap(), 3.0, 1e-9));
+
+        // Arbitrary axis-angle rotation & zero/non-finite rejection
+        assert!(
+            ModelTransform::IDENTITY
+                .rotated_axis_angle_deg(DVec3::ZERO, 30.0, DVec3::ZERO)
+                .is_err()
+        );
+        assert!(
+            ModelTransform::IDENTITY
+                .rotated_axis_angle_deg(DVec3::X, f64::NAN, DVec3::ZERO)
+                .is_err()
+        );
+        let diag = ModelTransform::IDENTITY
+            .rotated_axis_angle_deg(DVec3::new(1.0, 1.0, 1.0), 37.5, pivot)
+            .unwrap();
+        let r_diag = diag.rotation_matrix();
+        assert!((r_diag.determinant() - 1.0).abs() < 1e-12);
+        assert!((r_diag.transpose() * r_diag - DMat3::IDENTITY).abs_diff_eq(DMat3::ZERO, 1e-12));
+        // Pivot remains invariant under rotation about itself
+        assert!((diag.transform_point(pivot) - pivot).length() < 1e-9);
+
+        // Edge-to-axis alignment preserves +Z when aligning to +X / +Y and rejects vertical edge
+        let edge_30 = DVec3::new(
+            30.0_f64.to_radians().cos(),
+            30.0_f64.to_radians().sin(),
+            0.25,
+        );
+        let aligned_x = ModelTransform::IDENTITY
+            .aligned_edge_to_axis(edge_30, DVec3::X, DVec3::ZERO)
+            .unwrap();
+        let mapped_edge = aligned_x.rotation_matrix() * edge_30;
+        assert!(mapped_edge.x > 0.0);
+        assert!(mapped_edge.y.abs() < 1e-12);
+        assert!(approx_eq(mapped_edge.z, edge_30.z, 1e-12));
+        assert!(
+            ModelTransform::IDENTITY
+                .aligned_edge_to_axis(DVec3::Z, DVec3::X, DVec3::ZERO)
+                .is_err()
+        );
     }
 
     #[test]

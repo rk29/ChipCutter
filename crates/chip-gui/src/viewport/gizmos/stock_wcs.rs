@@ -335,7 +335,7 @@ pub(super) fn emit_chain_arrows_visuals(
     out: &mut Vec<EdgeInstanceGpu>,
 ) {
     let arrow_scale = (camera.scene_radius_mm * 0.14).clamp(4.0, 18.0);
-    let has_arrow_xf = highlight.has_active_cad_rotary_transform();
+    let has_arrow_xf = highlight.has_active_cad_world_transform();
     let arrow_xf = if has_arrow_xf {
         highlight.cad_world_transform()
     } else {

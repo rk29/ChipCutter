@@ -427,6 +427,7 @@ mod tests {
 
         let setup = ResolvedSetup {
             frame: RigidFrame3::IDENTITY,
+            model_pose: RigidFrame3::IDENTITY,
             model_aabb_wcs: full_aabb,
             stock: ResolvedStockGeometry::Box {
                 aabb_wcs: full_aabb,

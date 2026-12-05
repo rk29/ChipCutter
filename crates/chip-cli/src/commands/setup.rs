@@ -1,6 +1,6 @@
-//! `chipcutter setup` — Setup creation, inspection, stock, WCS, rotary, post, and target body authoring
-//! (`list`, `inspect`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-rotary`,
-//! `set-post`, `set-target-bodies`).
+//! `chipcutter setup` — Setup creation, inspection, stock, WCS, model pose, rotary, post, and target body authoring
+//! (`list`, `inspect`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`,
+//! `set-rotary`, `set-post`, `set-target-bodies`).
 
 use std::path::PathBuf;
 
@@ -8,10 +8,10 @@ use chip_cad::{BodyId, EdgeId, FaceId};
 use chip_cam::{
     BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, FixtureKind, PinWcsZDatum, ProbedPinDatumSummary,
     ResolvedRotaryConfig, ResolvedSetup, ResolvedStockGeometry, RotaryAxisKind, RotaryDirection,
-    RotaryDriveMode, RotaryUnwindMode, StockAxis, StockConfig, WcsAxisRef, WcsFeaturePointRef,
-    WcsOrientationMode, WcsOriginMode,
+    RotaryDriveMode, RotaryUnwindMode, SetupModelTransform, StockAxis, StockConfig, WcsAxisRef,
+    WcsFeaturePointRef, WcsOrientationMode, WcsOriginMode,
 };
-use chip_math::{EvalContext, ParamLength};
+use chip_math::{DVec3, EvalContext, ParamLength};
 use chip_project::{
     ProjectDocument, add_setup_in_project, duplicate_setup_in_project,
     move_setup_to_slot_in_project,
@@ -55,6 +55,9 @@ pub enum SetupCommands {
     /// Configure Setup WCS orientation, origin anchor, offsets, axis flips, and Z clocking.
     #[command(name = "set-wcs")]
     SetWcs(Box<SetupSetWcsArgs>),
+    /// Orient and position the 3D CAD model independently for a single Setup (rigid SE(3) pose).
+    #[command(name = "set-model-pose")]
+    SetModelPose(Box<SetupSetModelPoseArgs>),
     /// Configure 4th-axis rotary kinematics (drive mode, axis, chuck dimensions, clearance, unwind).
     #[command(name = "set-rotary")]
     SetRotary(Box<SetupSetRotaryArgs>),
@@ -316,6 +319,60 @@ pub struct SetupSetWcsArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct SetupSetModelPoseArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Set X Euler rotation angle (`deg`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_x: Option<f64>,
+    /// Set Y Euler rotation angle (`deg`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_y: Option<f64>,
+    /// Set Z Euler rotation angle (`deg`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_z: Option<f64>,
+    /// Arbitrary 3D rotation axis `x,y,z` (used together with `--rot-angle`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_axis: Option<String>,
+    /// Rotation angle in degrees around `--rot-axis`.
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_angle: Option<f64>,
+    /// Set X translation (`mm`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub move_x: Option<f64>,
+    /// Set Y translation (`mm`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub move_y: Option<f64>,
+    /// Set Z translation (`mm`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub move_z: Option<f64>,
+    /// Apply `+90° X` (`Y-Up -> Z-Up`) world rotation around posed model center.
+    #[arg(long)]
+    pub y_up_to_z_up: bool,
+    /// Center posed XY bounds on `(0, 0)`.
+    #[arg(long)]
+    pub center_xy: bool,
+    /// Drop posed bottom (`min Z`) to `Z = 0`.
+    #[arg(long, conflicts_with = "align_top_z0")]
+    pub drop_z0: bool,
+    /// Align posed top (`max Z`) to `Z = 0`.
+    #[arg(long, conflicts_with = "drop_z0")]
+    pub align_top_z0: bool,
+    /// Reset per-Setup model pose to identity before applying any other flags.
+    #[arg(long)]
+    pub reset: bool,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
 pub struct SetupSetRotaryArgs {
     /// Path to `.chip.toml` project file.
     pub project: PathBuf,
@@ -480,6 +537,21 @@ struct SetupPlateSummaryJson {
 }
 
 #[derive(Debug, Serialize)]
+struct SetupModelTransformJson {
+    rotate_deg: [f64; 3],
+    translate_mm: [f64; 3],
+}
+
+impl From<SetupModelTransform> for SetupModelTransformJson {
+    fn from(t: SetupModelTransform) -> Self {
+        Self {
+            rotate_deg: t.rotate_deg,
+            translate_mm: t.translate_mm,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
 struct SetupInspectJson {
     index: usize,
     id: String,
@@ -487,6 +559,7 @@ struct SetupInspectJson {
     wcs_slot: String,
     post_profile: String,
     target_bodies: Vec<u32>,
+    model_transform: SetupModelTransformJson,
     wcs_description: String,
     wcs_frame: FrameJson,
     stock_kind: String,
@@ -554,6 +627,7 @@ fn build_setup_inspect_json(
         wcs_slot: s.wcs_slot.short_code().to_string(),
         post_profile: s.post_profile.clone(),
         target_bodies: s.target_bodies.iter().map(|b| b.0).collect(),
+        model_transform: s.model_transform.into(),
         wcs_description: s.wcs.describe_origin_with_fixtures(&s.fixtures),
         wcs_frame: FrameJson {
             origin_world_mm: [f.origin_mm.x, f.origin_mm.y, f.origin_mm.z],
@@ -602,6 +676,7 @@ pub fn dispatch_setup(cmd: SetupCommands) -> Result<CliExitCode, Box<dyn std::er
         SetupCommands::Reorder(args) => run_setup_reorder(*args),
         SetupCommands::SetStock(args) => run_setup_set_stock(*args),
         SetupCommands::SetWcs(args) => run_setup_set_wcs(*args),
+        SetupCommands::SetModelPose(args) => run_setup_set_model_pose(*args),
         SetupCommands::SetRotary(args) => run_setup_set_rotary(*args),
         SetupCommands::SetPost(args) => run_setup_set_post(*args),
         SetupCommands::SetTargetBodies(args) => run_setup_set_target_bodies(*args),
@@ -690,6 +765,17 @@ pub fn run_setup_inspect(
             info.wcs_slot
         );
         crate::cli_println!("Post:         {}", info.post_profile);
+        if !proj.setups[idx].model_transform.is_identity() {
+            crate::cli_println!(
+                "Model Pose:   rot=({:.2}°, {:.2}°, {:.2}°)  move=({:.3}, {:.3}, {:.3}) mm",
+                info.model_transform.rotate_deg[0],
+                info.model_transform.rotate_deg[1],
+                info.model_transform.rotate_deg[2],
+                info.model_transform.translate_mm[0],
+                info.model_transform.translate_mm[1],
+                info.model_transform.translate_mm[2],
+            );
+        }
         crate::cli_println!("WCS Zero:     {}", info.wcs_description);
         crate::cli_println!(
             "WCS Origin:   ({:.3}, {:.3}, {:.3}) mm",
@@ -1789,6 +1875,135 @@ pub fn run_setup_set_post(
     Ok(CliExitCode::SUCCESS)
 }
 
+fn parse_vec3_csv(raw: &str, flag_name: &str) -> Result<DVec3, Box<dyn std::error::Error>> {
+    let parts: Vec<&str> = raw.split(',').map(str::trim).collect();
+    if parts.len() != 3 {
+        return Err(format!("invalid {flag_name} '{raw}'; expected 'x,y,z'").into());
+    }
+    let x: f64 = parts[0]
+        .parse()
+        .map_err(|_| format!("invalid X component '{}' in {flag_name}", parts[0]))?;
+    let y: f64 = parts[1]
+        .parse()
+        .map_err(|_| format!("invalid Y component '{}' in {flag_name}", parts[1]))?;
+    let z: f64 = parts[2]
+        .parse()
+        .map_err(|_| format!("invalid Z component '{}' in {flag_name}", parts[2]))?;
+    let v = DVec3::new(x, y, z);
+    if !v.is_finite() {
+        return Err(format!("{flag_name} components must be finite").into());
+    }
+    Ok(v)
+}
+
+#[inline(never)]
+pub fn run_setup_set_model_pose(
+    args: SetupSetModelPoseArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let idx = find_setup_index(&proj, args.setup.as_deref())?;
+    let cad_doc = load_primary_cad_for_project(&proj, args.project.parent())?;
+
+    if args.rot_axis.is_some() != args.rot_angle.is_some() {
+        return Err("--rot-axis and --rot-angle must be specified together".into());
+    }
+
+    let target_bodies = proj.setups[idx].target_bodies.clone();
+    let mut pose = if args.reset {
+        SetupModelTransform::IDENTITY
+    } else {
+        proj.setups[idx].model_transform
+    };
+
+    if args.y_up_to_z_up {
+        let cur_aabb = pose.posed_aabb_for_doc(&cad_doc, &target_bodies);
+        let pivot = if cur_aabb.is_valid() {
+            cur_aabb.center()
+        } else {
+            DVec3::ZERO
+        };
+        pose = pose.rotated_axis_angle_deg(DVec3::X, 90.0, pivot)?;
+    }
+
+    if let (Some(axis_raw), Some(angle_deg)) = (&args.rot_axis, args.rot_angle) {
+        let axis = parse_vec3_csv(axis_raw, "--rot-axis")?;
+        let cur_aabb = pose.posed_aabb_for_doc(&cad_doc, &target_bodies);
+        let pivot = if cur_aabb.is_valid() {
+            cur_aabb.center()
+        } else {
+            DVec3::ZERO
+        };
+        pose = pose.rotated_axis_angle_deg(axis, angle_deg, pivot)?;
+    }
+
+    if let Some(rx) = args.rot_x {
+        pose.rotate_deg[0] = rx;
+    }
+    if let Some(ry) = args.rot_y {
+        pose.rotate_deg[1] = ry;
+    }
+    if let Some(rz) = args.rot_z {
+        pose.rotate_deg[2] = rz;
+    }
+    if let Some(tx) = args.move_x {
+        pose.translate_mm[0] = tx;
+    }
+    if let Some(ty) = args.move_y {
+        pose.translate_mm[1] = ty;
+    }
+    if let Some(tz) = args.move_z {
+        pose.translate_mm[2] = tz;
+    }
+    pose.validate()?;
+
+    if args.center_xy {
+        let aabb = pose.posed_aabb_for_doc(&cad_doc, &target_bodies);
+        pose = pose.centered_xy_for_aabb(aabb);
+    }
+    if args.drop_z0 {
+        let aabb = pose.posed_aabb_for_doc(&cad_doc, &target_bodies);
+        pose = pose.dropped_bottom_to_z0_for_aabb(aabb);
+    } else if args.align_top_z0 {
+        let aabb = pose.posed_aabb_for_doc(&cad_doc, &target_bodies);
+        pose = pose.aligned_top_to_z0_for_aabb(aabb);
+    }
+    pose.validate()?;
+
+    proj.apply_setup_model_transform(idx, pose);
+    let resolved =
+        proj.setups[idx].resolve_with_sketches(&cad_doc, &proj.sketches, proj.display_units)?;
+    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+    let info = build_setup_inspect_json(&proj, idx, &resolved);
+
+    if args.json {
+        #[derive(Serialize)]
+        struct Resp {
+            output_path: String,
+            setup: SetupInspectJson,
+        }
+        print_json(&Resp {
+            output_path: dest.display().to_string(),
+            setup: info,
+        })?;
+    } else {
+        crate::cli_println!(
+            "Updated model pose for setup '{}' -> {}",
+            info.id,
+            dest.display()
+        );
+        crate::cli_println!(
+            "  Pose: rot=({:.2}°, {:.2}°, {:.2}°)  move=({:.3}, {:.3}, {:.3}) mm",
+            pose.rotate_deg[0],
+            pose.rotate_deg[1],
+            pose.rotate_deg[2],
+            pose.translate_mm[0],
+            pose.translate_mm[1],
+            pose.translate_mm[2],
+        );
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
 #[inline(never)]
 pub fn run_setup_set_target_bodies(
     args: SetupSetTargetBodiesArgs,
@@ -1833,4 +2048,179 @@ pub fn run_setup_set_target_bodies(
         );
     }
     Ok(CliExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use chip_cam::{Setup, WorkOffsetSlot};
+    use chip_fixtures::sample_multi_feature_bracket_step;
+    use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
+
+    use super::*;
+    use crate::commands::transform_model::{TransformModelArgs, run_transform_model};
+
+    fn make_two_setup_temp_project(tag: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "chipcutter_m129_cli_{}_{}",
+            tag,
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let step_text = sample_multi_feature_bracket_step(false).unwrap();
+        let step_path = dir.join("bracket.step");
+        std::fs::write(&step_path, step_text.as_bytes()).unwrap();
+
+        let mut proj = ProjectDocument::new("M129 CLI Pose Test");
+        proj.models.push(ModelEntry {
+            id: "part_1".to_string(),
+            path: "bracket.step".to_string(),
+            sha256: compute_sha256_hex(step_text.as_bytes()),
+            role: chip_project::ModelRole::Part,
+            unit_override: None,
+            transform: chip_cad::ModelTransform::IDENTITY,
+        });
+        proj.setups = vec![
+            Setup::new("setup_1", "Op 1", WorkOffsetSlot::G54),
+            Setup::new("setup_2", "Op 2", WorkOffsetSlot::G55),
+        ];
+        let proj_path = dir.join("job.chip.toml");
+        proj.save_to_path(&proj_path).unwrap();
+        (dir, proj_path)
+    }
+
+    #[test]
+    fn cli_setup_set_model_pose_and_transform_model_with_setup_work_independently() {
+        let (dir, proj_path) = make_two_setup_temp_project("set_pose");
+
+        // 1. Set arbitrary axis-angle + drop-z0 + center-xy on Setup 2 ONLY
+        let code = run_setup_set_model_pose(SetupSetModelPoseArgs {
+            project: proj_path.clone(),
+            setup: Some("setup_2".to_string()),
+            rot_x: None,
+            rot_y: None,
+            rot_z: None,
+            rot_axis: Some("1,0,0".to_string()),
+            rot_angle: Some(180.0),
+            move_x: None,
+            move_y: None,
+            move_z: None,
+            y_up_to_z_up: false,
+            center_xy: true,
+            drop_z0: true,
+            align_top_z0: false,
+            reset: false,
+            output: None,
+            json: false,
+        })
+        .unwrap();
+        assert_eq!(code, CliExitCode::SUCCESS);
+
+        let loaded = ProjectDocument::load_from_path(&proj_path).unwrap();
+        assert!(loaded.setups[0].model_transform.is_identity());
+        assert!(!loaded.setups[1].model_transform.is_identity());
+        assert!(loaded.models[0].transform.is_identity());
+
+        // Inspect JSON emits `model_transform`
+        let cad_doc = load_primary_cad_for_project(&loaded, Some(&dir)).unwrap();
+        let rs2 = loaded.setups[1]
+            .resolve_with_sketches(&cad_doc, &loaded.sketches, loaded.display_units)
+            .unwrap();
+        let inspect_json =
+            serde_json::to_value(build_setup_inspect_json(&loaded, 1, &rs2)).unwrap();
+        assert!(inspect_json.get("model_transform").is_some());
+        let posed_aabb = loaded.setups[1]
+            .model_transform
+            .posed_aabb_for_doc(&cad_doc, &[]);
+        assert!(posed_aabb.min.z.abs() < 1e-5);
+        assert!(posed_aabb.center().x.abs() < 1e-5);
+        assert!(posed_aabb.center().y.abs() < 1e-5);
+
+        // 2. `transform-model --setup setup_1` updates Setup 1 without mutating ModelEntry.transform
+        let code2 = run_transform_model(TransformModelArgs {
+            project: proj_path.clone(),
+            setup: Some("setup_1".to_string()),
+            output: None,
+            rot_x: Some(0.0),
+            rot_y: Some(0.0),
+            rot_z: Some(90.0),
+            scale: None,
+            scale_x: None,
+            scale_y: None,
+            scale_z: None,
+            fit_size_x: None,
+            fit_size_y: None,
+            fit_size_z: None,
+            move_x: Some(12.5),
+            move_y: Some(-4.0),
+            move_z: Some(0.0),
+            y_up_to_z_up: false,
+            center_xy: false,
+            drop_z0: false,
+            align_top_z0: false,
+            reset: false,
+        })
+        .unwrap();
+        assert_eq!(code2, CliExitCode::SUCCESS);
+        let loaded2 = ProjectDocument::load_from_path(&proj_path).unwrap();
+        assert!((loaded2.setups[0].model_transform.rotate_deg[2] - 90.0).abs() < 1e-9);
+        assert!((loaded2.setups[0].model_transform.translate_mm[0] - 12.5).abs() < 1e-9);
+        assert!(loaded2.models[0].transform.is_identity());
+
+        // 3. Combining non-rigid `--scale` with `--setup` returns a clear validation error
+        let err = run_transform_model(TransformModelArgs {
+            project: proj_path.clone(),
+            setup: Some("setup_1".to_string()),
+            output: None,
+            rot_x: None,
+            rot_y: None,
+            rot_z: None,
+            scale: Some(2.0),
+            scale_x: None,
+            scale_y: None,
+            scale_z: None,
+            fit_size_x: None,
+            fit_size_y: None,
+            fit_size_z: None,
+            move_x: None,
+            move_y: None,
+            move_z: None,
+            y_up_to_z_up: false,
+            center_xy: false,
+            drop_z0: false,
+            align_top_z0: false,
+            reset: false,
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("non-rigid"));
+
+        // 4. `--reset` restores identity
+        let code3 = run_setup_set_model_pose(SetupSetModelPoseArgs {
+            project: proj_path.clone(),
+            setup: Some("setup_2".to_string()),
+            rot_x: None,
+            rot_y: None,
+            rot_z: None,
+            rot_axis: None,
+            rot_angle: None,
+            move_x: None,
+            move_y: None,
+            move_z: None,
+            y_up_to_z_up: false,
+            center_xy: false,
+            drop_z0: false,
+            align_top_z0: false,
+            reset: true,
+            output: None,
+            json: false,
+        })
+        .unwrap();
+        assert_eq!(code3, CliExitCode::SUCCESS);
+        let loaded3 = ProjectDocument::load_from_path(&proj_path).unwrap();
+        assert!(loaded3.setups[1].model_transform.is_identity());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

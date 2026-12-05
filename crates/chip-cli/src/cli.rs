@@ -145,7 +145,7 @@ pub enum Commands {
         #[command(subcommand)]
         action: Box<ProjectCommands>,
     },
-    /// Clamping Setup authoring (`list`, `inspect`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-rotary`, `set-post`, `set-target-bodies`).
+    /// Clamping Setup authoring (`list`, `inspect`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`, `set-rotary`, `set-post`, `set-target-bodies`).
     Setup {
         #[command(subcommand)]
         action: Box<SetupCommands>,

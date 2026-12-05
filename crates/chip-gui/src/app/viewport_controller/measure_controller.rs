@@ -164,12 +164,19 @@ impl ChipCutterApp {
         // 2. Exact 2D Sketch vertex / circle center snap (wins if closer along camera ray)
         if let Some(rs) = &resolved_opt {
             let doc_has_bodies = self.assets.model.is_some();
-            let has_cad_rot = self.highlight.has_active_cad_rotary_transform();
-            let cad_xf = if has_cad_rot {
+            let has_cad_xf = self.highlight.has_active_cad_world_transform();
+            let cad_xf = if has_cad_xf {
                 self.highlight.cad_world_transform()
             } else {
                 DMat4::IDENTITY
             };
+            let has_cad_pose = self.highlight.has_active_cad_model_pose();
+            let pose_xf = if has_cad_pose {
+                self.highlight.cad_model_pose.to_dmat4_local_to_world()
+            } else {
+                DMat4::IDENTITY
+            };
+            let posed_wcs_frame = rs.wcs_frame_posed();
             for sk in &self.project.sketches {
                 if !sk.visible {
                     continue;
@@ -179,8 +186,14 @@ impl ChipCutterApp {
                 } else {
                     resolve_sketch_world_frame(doc_has_bodies, sk, rs)
                 };
-                if has_cad_rot && matches!(sk.anchor, SketchAnchor::PlanarFace { .. }) {
-                    wf = wf.transformed_by(&cad_xf);
+                match sk.anchor {
+                    SketchAnchor::PlanarFace { .. } if has_cad_xf => {
+                        wf = wf.transformed_by(&cad_xf);
+                    }
+                    SketchAnchor::SetupXy { .. } if has_cad_pose => {
+                        wf = wf.transformed_by(&pose_xf);
+                    }
+                    _ => {}
                 }
                 let denom = ray.dir.dot(wf.z_axis);
                 if denom.abs() <= 1e-6 {
@@ -195,7 +208,7 @@ impl ChipCutterApp {
                 if let Some(sk_target) = snap_sketch_to_measure_target(
                     sk,
                     &wf,
-                    &setup_frame,
+                    &posed_wcs_frame,
                     DVec2::new(hit_local.x, hit_local.y),
                     snap_radius_mm,
                 ) {

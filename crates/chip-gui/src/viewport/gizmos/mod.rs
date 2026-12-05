@@ -38,7 +38,7 @@ pub(crate) fn build_edge_and_scene_instances(
     if (highlight.sim_stock_source.is_none() || highlight.ghost_part)
         && let Some(cad_doc) = doc
     {
-        let has_cad_xf = highlight.has_active_cad_rotary_transform();
+        let has_cad_xf = highlight.has_active_cad_world_transform();
         let cad_xf = if has_cad_xf {
             highlight.cad_world_transform()
         } else {
@@ -176,8 +176,8 @@ pub(crate) fn build_edge_and_scene_instances(
     {
         emit_reach_heatmap_visuals(
             reach,
-            highlight.has_active_cad_rotary_transform(),
-            if highlight.has_active_cad_rotary_transform() {
+            highlight.has_active_cad_world_transform(),
+            if highlight.has_active_cad_world_transform() {
                 highlight.cad_world_transform()
             } else {
                 DMat4::IDENTITY

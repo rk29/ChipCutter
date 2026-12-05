@@ -355,6 +355,25 @@ impl Default for WcsOrientationMode {
 impl WcsOrientationMode {
     /// Resolves the pure rotational basis (`origin == ZERO`) in world coordinates.
     pub fn resolve_rotation(&self, doc: &CadDocument) -> Result<RigidFrame3, CamError> {
+        self.resolve_rotation_with_pose(doc, &RigidFrame3::IDENTITY)
+    }
+
+    /// Resolves the pure rotational basis (`origin == ZERO`) in posed setup world coordinates,
+    /// transforming CAD face normals and edge directions through `model_pose`
+    /// (`canonical CadDocument -> posed setup world`).
+    pub fn resolve_rotation_with_pose(
+        &self,
+        doc: &CadDocument,
+        model_pose: &RigidFrame3,
+    ) -> Result<RigidFrame3, CamError> {
+        let is_identity_pose = *model_pose == RigidFrame3::IDENTITY;
+        let map_dir = |v: DVec3| {
+            if is_identity_pose {
+                v
+            } else {
+                model_pose.local_to_world_dir(v)
+            }
+        };
         match self {
             Self::ModelOrientation {
                 flip_z,
@@ -380,9 +399,9 @@ impl WcsOrientationMode {
                 clock_90,
                 extra_z_rot_deg,
             } => {
-                let raw_z = z_ref.resolve_world_dir(doc)?;
+                let raw_z = map_dir(z_ref.resolve_world_dir(doc)?);
                 let raw_x = match x_ref {
-                    Some(xr) => Some(xr.resolve_world_dir(doc)?),
+                    Some(xr) => Some(map_dir(xr.resolve_world_dir(doc)?)),
                     None => None,
                 };
                 Ok(apply_extra_z_rot(
@@ -422,7 +441,9 @@ impl WcsOrientationMode {
                                     index: eb.last_index,
                                 })?;
                         match edge.curve {
-                            CurveKind::Line { start_mm, end_mm } => Some(end_mm - start_mm),
+                            CurveKind::Line { start_mm, end_mm } => {
+                                Some(map_dir(end_mm - start_mm))
+                            }
                             _ => {
                                 return Err(CamError::InvalidWcsAxisRef {
                                     index: eb.last_index,
@@ -435,7 +456,7 @@ impl WcsOrientationMode {
                 Ok(apply_extra_z_rot(
                     RigidFrame3::from_z_and_x_hint(
                         DVec3::ZERO,
-                        normal,
+                        map_dir(normal),
                         x_hint,
                         *flip_z,
                         false,

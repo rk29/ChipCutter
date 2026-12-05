@@ -81,8 +81,10 @@ impl ChipCutterApp {
         };
 
         if let Some(rs) = resolved_opt {
-            self.highlight.wcs_frame = rs.frame;
-            self.camera.turntable_frame = rs.frame;
+            let posed_wcs = rs.wcs_frame_posed();
+            self.highlight.cad_model_pose = rs.model_pose;
+            self.highlight.wcs_frame = posed_wcs;
+            self.camera.turntable_frame = posed_wcs;
             self.highlight.stock = Some(rs.stock);
             self.highlight.rotary = rs.rotary;
 
@@ -180,9 +182,15 @@ impl ChipCutterApp {
                     pin_top_z_wcs: plate_top_z_wcs + pin_protrusion_mm.max(0.0),
                 });
             }
-            let has_cad_rot = self.highlight.has_active_cad_rotary_transform();
-            let cad_xf = if has_cad_rot {
+            let has_cad_xf = self.highlight.has_active_cad_world_transform();
+            let cad_xf = if has_cad_xf {
                 self.highlight.cad_world_transform()
+            } else {
+                DMat4::IDENTITY
+            };
+            let has_cad_pose = self.highlight.has_active_cad_model_pose();
+            let pose_xf = if has_cad_pose {
+                self.highlight.cad_model_pose.to_dmat4_local_to_world()
             } else {
                 DMat4::IDENTITY
             };
@@ -213,8 +221,14 @@ impl ChipCutterApp {
                     } else {
                         resolve_sketch_world_frame(false, sk, rs_for_sk)
                     };
-                    if has_cad_rot && matches!(sk.anchor, SketchAnchor::PlanarFace { .. }) {
-                        wf = wf.transformed_by(&cad_xf);
+                    match sk.anchor {
+                        SketchAnchor::PlanarFace { .. } if has_cad_xf => {
+                            wf = wf.transformed_by(&cad_xf);
+                        }
+                        SketchAnchor::SetupXy { .. } if has_cad_pose => {
+                            wf = wf.transformed_by(&pose_xf);
+                        }
+                        _ => {}
                     }
                     if matches!(self.selection.inspector_focus, InspectorFocus::Sketch { sketch_idx } if sketch_idx == si)
                         && matches!(sk.anchor, SketchAnchor::PlanarFace { .. })
@@ -234,6 +248,7 @@ impl ChipCutterApp {
                 }
             }
         } else {
+            self.highlight.cad_model_pose = RigidFrame3::IDENTITY;
             self.highlight.wcs_frame = RigidFrame3::IDENTITY;
             self.highlight.stock = None;
             self.highlight.rotary = None;

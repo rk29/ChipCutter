@@ -87,7 +87,7 @@ pub use selection::{
     extract_selection_features_with_sketches,
 };
 pub use setup::{
-    ProbedPinDatumSummary, ResolvedSetup, Setup, cad_binding_to_sketch_face,
+    ProbedPinDatumSummary, ResolvedSetup, Setup, SetupModelTransform, cad_binding_to_sketch_face,
     resolve_sketch_world_frame, resolve_sketch_world_frame_with_doc, sketch_face_to_cad_binding,
 };
 pub use stock::{FixedBoxXyAlign, FixedBoxZAlign, ResolvedStockGeometry, StockAxis, StockConfig};

@@ -650,6 +650,7 @@ fn tridexel_internal_m8_helical_thread_mill_carves_real_undercut_grooves_with_ze
     let aabb = Aabb3::new(DVec3::new(-10.0, -10.0, -12.0), DVec3::new(10.0, 10.0, 0.0));
     let resolved = ResolvedSetup {
         frame: RigidFrame3::IDENTITY,
+        model_pose: RigidFrame3::IDENTITY,
         model_aabb_wcs: aabb,
         stock: ResolvedStockGeometry::Box { aabb_wcs: aabb },
         rotary: None,
@@ -830,6 +831,7 @@ fn tridexel_external_m12_boss_thread_mill_carves_helical_grooves_with_zero_crash
     );
     let resolved = ResolvedSetup {
         frame: RigidFrame3::IDENTITY,
+        model_pose: RigidFrame3::IDENTITY,
         model_aabb_wcs: boss_aabb,
         stock: ResolvedStockGeometry::Cylinder {
             axis: StockAxis::Z,

@@ -326,6 +326,7 @@ impl CliDriver {
                 y_axis: v3(parsed.wcs_frame.y_axis),
                 z_axis: v3(parsed.wcs_frame.z_axis),
             },
+            model_pose: RigidFrame3::IDENTITY,
             model_aabb_wcs: model_aabb,
             stock,
             rotary,
