@@ -16,7 +16,10 @@ use chip_cam::{
 use chip_machines::MachineDefinition;
 use chip_math::{DVec3, EvalContext};
 use chip_project::{ProjectDocument, UndoHistory};
-use chip_tools::ToolLibrary;
+use chip_tools::{
+    AUTO_MATERIAL_PRESET_ID, PresetMatchQuality, ToolLibrary, evaluate_preset_match,
+    match_best_preset_with_quality,
+};
 
 use self::avoid_card::{
     AvoidCardAction, AvoidCardSetupView, create_and_link_shared_avoid,
@@ -123,6 +126,7 @@ pub fn show_operation_inspector(
     let mut switch_to_tool_tab = false;
     let mut create_sketch_requested = false;
     let mut open_project_material_requested = false;
+    let mut materialize_derived_preset_requested = false;
 
     let op_kind = project.setups[setup_idx].operations[op_idx].kind;
     let op_is_adaptive = project.setups[setup_idx].operations[op_idx].is_adaptive_2d();
@@ -284,10 +288,12 @@ pub fn show_operation_inspector(
                         setup_idx,
                         op_idx,
                         global_tools,
+                        active_machine,
                         display_unit,
                         lock_chipload,
                         open_tool_manager,
                         open_project_material: &mut open_project_material_requested,
+                        materialize_derived_preset: &mut materialize_derived_preset_requested,
                         machinability_report: machinability_report.as_ref(),
                         machine_name,
                         show_reach_heatmap,
@@ -358,13 +364,19 @@ pub fn show_operation_inspector(
                         .as_ref()
                         .and_then(|tid| project.tool(tid).or_else(|| global_tools.tool(tid)))
                         .map(|t| t.geometry.clone());
+                    let proj_mat = project.effective_workpiece_material();
+                    let active_machine_max_rpm = active_machine.map(|m| m.spindle.max_rpm);
                     let tool_feed_preview = project.setups[setup_idx].operations[op_idx]
                         .tool_id
                         .as_ref()
                         .and_then(|tid| project.tool(tid).or_else(|| global_tools.tool(tid)))
                         .map(|t| {
                             let eff = project.setups[setup_idx].operations[op_idx]
-                                .effective_cutting_params(t);
+                                .effective_cutting_params_with_material(
+                                    t,
+                                    &proj_mat,
+                                    active_machine_max_rpm,
+                                );
                             (t.geometry.cutting_diameter_mm(), eff.cutting_feed_mm_min)
                         });
                     let resolved_thread_depth_mm = resolved_heights
@@ -388,9 +400,27 @@ pub fn show_operation_inspector(
                                 })
                             })
                         });
+                    let preferred_ids = active_machine
+                        .map(MachineDefinition::preferred_tool_ids)
+                        .unwrap_or_default();
                     let mut clearing_tool_candidates: Vec<passes_tab::ClearingToolCandidate> =
                         Vec::new();
-                    for t in project.tools.iter().chain(global_tools.tools.iter()) {
+                    let ordered_clearing_sources = project
+                        .tools
+                        .iter()
+                        .chain(
+                            global_tools
+                                .tools
+                                .iter()
+                                .filter(|t| preferred_ids.contains(&t.id)),
+                        )
+                        .chain(
+                            global_tools
+                                .tools
+                                .iter()
+                                .filter(|t| !preferred_ids.contains(&t.id)),
+                        );
+                    for t in ordered_clearing_sources {
                         if cutter_supports_operation(
                             &t.geometry,
                             ToolOperationClass::VCarveFlatClearance,
@@ -399,17 +429,37 @@ pub fn show_operation_inspector(
                             let presets = t
                                 .presets
                                 .iter()
-                                .map(|p| (p.id.clone(), p.name.clone()))
+                                .map(|p| passes_tab::ClearingPresetOption {
+                                    id: p.id.clone(),
+                                    name: p.name.clone(),
+                                    material: p.material.clone(),
+                                    quality: evaluate_preset_match(p, &proj_mat),
+                                })
                                 .collect();
+                            let best_preset_id = match match_best_preset_with_quality(t, &proj_mat)
+                            {
+                                Some(res)
+                                    if matches!(
+                                        res.quality,
+                                        PresetMatchQuality::Exact
+                                            | PresetMatchQuality::FamilyFallback
+                                    ) =>
+                                {
+                                    res.preset.id.clone()
+                                }
+                                _ => AUTO_MATERIAL_PRESET_ID.to_string(),
+                            };
                             clearing_tool_candidates.push(passes_tab::ClearingToolCandidate {
                                 id: t.id.clone(),
                                 label: format!(
-                                    "T{} — {} (Ø{:.2} mm)",
+                                    "T{} - {} (D {:.2} mm)",
                                     t.tool_number,
                                     t.name,
                                     t.geometry.cutting_diameter_mm()
                                 ),
+                                tool: t.clone(),
                                 presets,
+                                best_preset_id,
                             });
                         }
                     }
@@ -420,6 +470,8 @@ pub fn show_operation_inspector(
                             has_3d_model: cad_doc.is_some_and(CadDocument::has_3d_geometry),
                             preceding_ops: &preceding_ops,
                             clearing_tool_candidates: &clearing_tool_candidates,
+                            proj_mat: &proj_mat,
+                            active_machine_max_rpm,
                             assigned_tool_geom: assigned_tool_geom.as_ref(),
                             tool_feed_preview,
                             primary_hole_diameter_mm,
@@ -472,7 +524,28 @@ pub fn show_operation_inspector(
         *tab = OperationTab::Tool;
     }
 
-    if let Some(action) = mutated_label {
+    if materialize_derived_preset_requested {
+        history.record_before_edit("Save Derived Material Preset", None, project);
+        let maybe_embed = project.setups[setup_idx].operations[op_idx]
+            .tool_id
+            .as_ref()
+            .filter(|tid| project.tool(tid).is_none())
+            .and_then(|tid| global_tools.tool(tid))
+            .cloned();
+        if let Some(gt) = maybe_embed {
+            project.ensure_tool_embedded(&gt);
+        }
+        let max_rpm = active_machine.map(|m| m.spindle.max_rpm);
+        if project
+            .materialize_derived_preset_for_op(setup_idx, op_idx, max_rpm)
+            .is_some()
+        {
+            project.setups[setup_idx].operations[op_idx]
+                .feed_overrides
+                .clear_all();
+            mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[op_idx]);
+        }
+    } else if let Some(action) = mutated_label {
         let maybe_embed = project.setups[setup_idx].operations[op_idx]
             .clearing_tool_id()
             .filter(|ctid| project.tool(ctid).is_none())

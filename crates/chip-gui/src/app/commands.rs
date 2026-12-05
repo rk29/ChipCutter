@@ -127,14 +127,25 @@ impl ChipCutterApp {
             .project
             .tools
             .iter()
-            .chain(self.global_tools.tools.iter())
+            .chain(self.global_tool_catalog.preferred_tools())
+            .chain(self.global_tool_catalog.other_tools())
             .find(|t| OperationKind::Pocket2D.is_compatible_with_tool(t))
             .cloned()
         {
             let material = self.project.effective_workpiece_material();
             self.project.ensure_tool_embedded(&t);
-            op.preset_id =
-                chip_tools::match_best_preset_for_material(&t, &material).map(|p| p.id.clone());
+            op.preset_id = match chip_tools::match_best_preset_with_quality(&t, &material) {
+                Some(res)
+                    if matches!(
+                        res.quality,
+                        chip_tools::PresetMatchQuality::Exact
+                            | chip_tools::PresetMatchQuality::FamilyFallback
+                    ) =>
+                {
+                    Some(res.preset.id.clone())
+                }
+                _ => Some(chip_tools::AUTO_MATERIAL_PRESET_ID.to_string()),
+            };
             op.tool_id = Some(t.id);
         }
         self.project.setups[s_idx].operations.push(op);
@@ -176,8 +187,9 @@ impl ChipCutterApp {
         self.history
             .record_before_edit(format!("Add {}", kind.label()), None, &self.project);
         let s_idx = self.selection.active_setup_idx;
+        let ordered_tools = self.global_tools_preferred_first();
         if let Some(o_idx) =
-            create_default_operation_in_setup(&mut self.project, &self.global_tools, s_idx, kind)
+            create_default_operation_in_setup(&mut self.project, &ordered_tools, s_idx, kind)
         {
             self.selection.inspector_focus = InspectorFocus::Operation {
                 setup_idx: s_idx,
@@ -374,14 +386,25 @@ impl ChipCutterApp {
             .project
             .tools
             .iter()
-            .chain(self.global_tools.tools.iter())
+            .chain(self.global_tool_catalog.preferred_tools())
+            .chain(self.global_tool_catalog.other_tools())
             .find(|t| OperationKind::VCarve.is_compatible_with_tool(t))
             .cloned()
         {
             let material = self.project.effective_workpiece_material();
             self.project.ensure_tool_embedded(&t);
-            op.preset_id =
-                chip_tools::match_best_preset_for_material(&t, &material).map(|p| p.id.clone());
+            op.preset_id = match chip_tools::match_best_preset_with_quality(&t, &material) {
+                Some(res)
+                    if matches!(
+                        res.quality,
+                        chip_tools::PresetMatchQuality::Exact
+                            | chip_tools::PresetMatchQuality::FamilyFallback
+                    ) =>
+                {
+                    Some(res.preset.id.clone())
+                }
+                _ => Some(chip_tools::AUTO_MATERIAL_PRESET_ID.to_string()),
+            };
             op.tool_id = Some(t.id);
         }
         self.project.setups[s_idx].operations.push(op);

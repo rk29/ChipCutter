@@ -5,7 +5,7 @@ use std::path::Path;
 
 use chip_machines::MachineDefinition;
 use chip_math::{DisplayUnit, EvalContext};
-use chip_project::ProjectDocument;
+use chip_project::{ProjectDocument, ProjectPresetMatchSummary};
 use chip_tools::{MaterialCategory, ProjectMaterialSelection, builtin_workpiece_materials};
 
 use crate::{
@@ -406,32 +406,31 @@ pub fn show_project_properties_cards(
                 );
             }
 
-            let (needing_update, ops_with_tools) =
-                pctx.project.count_operations_needing_preset_match();
+            let summary = pctx.project.preset_match_summary();
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                let apply_tip = "Update each operation's material preset to the best match for this workpiece material (preserves explicit user feed/speed overrides)";
+            ui.horizontal_wrapped(|ui| {
+                let apply_tip = "Update each operation's material preset to the best match for this workpiece material; unmatched tools switch to Auto (Derived) while explicit user feed/speed overrides are preserved";
                 let btn = ui
                     .add_enabled(
-                        needing_update > 0,
+                        summary.needing_update_count > 0,
                         egui::Button::new("Apply Matching Presets to Ops").small(),
                     )
                     .on_hover_text(apply_tip)
-                    .on_disabled_hover_text(if ops_with_tools == 0 {
+                    .on_disabled_hover_text(if summary.ops_with_tools == 0 {
                         "Add operations with assigned tools first"
                     } else {
-                        "All operations already use the best matching preset for this material"
+                        "All operations already use the best matching or derived preset for this material"
                     });
                 if btn.clicked() {
                     actions.apply_matching_presets_to_ops = true;
                 }
-                let status_str = if ops_with_tools == 0 {
-                    "No ops with tools".to_string()
-                } else if needing_update == 0 {
-                    format!("All {ops_with_tools} op(s) matched")
-                } else {
-                    format!("{needing_update} of {ops_with_tools} op(s) to update")
-                };
+                if summary.mismatched_count > 0 {
+                    badge_pill(ui, "[Mismatch]", BadgeTone::Warn).on_hover_text(format!(
+                        "{} operation(s) use a preset from an unrelated material family; click 'Apply Matching Presets to Ops' to switch unmatched tools to Auto (Derived)",
+                        summary.mismatched_count
+                    ));
+                }
+                let status_str = format_preset_match_summary(&summary);
                 ui.label(
                     egui::RichText::new(status_str)
                         .small()
@@ -502,6 +501,23 @@ pub fn show_project_properties_cards(
     );
 
     actions
+}
+
+fn format_preset_match_summary(summary: &ProjectPresetMatchSummary) -> String {
+    if summary.ops_with_tools == 0 {
+        return "No ops with tools".to_string();
+    }
+    let mut parts = Vec::new();
+    if summary.exact_or_auto_count > 0 {
+        parts.push(format!("{} exact/auto", summary.exact_or_auto_count));
+    }
+    if summary.family_fallback_count > 0 {
+        parts.push(format!("{} family", summary.family_fallback_count));
+    }
+    if summary.mismatched_count > 0 {
+        parts.push(format!("{} mismatched", summary.mismatched_count));
+    }
+    parts.join(", ")
 }
 
 /// Renders the right-hand **Project Inspector** pane (`InspectorFocus::Project`), sharing the exact
@@ -1144,5 +1160,118 @@ mod tests {
                 "expected '{expected}' in right-hand Project Inspector"
             );
         }
+    }
+
+    #[test]
+    fn m127_project_properties_honest_match_mismatch_summary_and_auto_upgrade() {
+        use chip_machines::builtin_carvera_machine;
+        use chip_tools::{
+            ALUMINUM_6061_T6_ID, AUTO_MATERIAL_PRESET_ID, MACHINABLE_WAX_ID,
+            ProjectMaterialSelection, ToolId,
+        };
+
+        let ctx = egui::Context::default();
+        let machines = chip_machines::builtin_machine_definitions();
+        let carvera = builtin_carvera_machine();
+
+        // Create a tool that only has an Aluminum 6061-T6 preset
+        let mut al_only = carvera.tools[0].clone();
+        al_only.id = ToolId("pp_al_only".to_string());
+        al_only
+            .presets
+            .retain(|p| p.material_id.as_deref() == Some(ALUMINUM_6061_T6_ID));
+
+        let mut project = ProjectDocument::new("M127 Mismatch Summary Test");
+        project.workpiece_material = Some(ProjectMaterialSelection::builtin(MACHINABLE_WAX_ID));
+        project.ensure_tool_embedded(&al_only);
+
+        let mut op = Operation::new("op1", "Wax Pocket", OperationKind::Pocket2D);
+        op.tool_id = Some(al_only.id.clone());
+        op.preset_id = Some(al_only.presets[0].id.clone());
+        op.feed_overrides.spindle_rpm = Some(14_000.0);
+        project.setups[0].operations.push(op);
+
+        let mut state = ProjectPropertiesModalState::default();
+        state.open_for_project(&project.project_name);
+        let mut time = 1.0;
+
+        let run_modal = |events: Vec<egui::Event>,
+                         state: &mut ProjectPropertiesModalState,
+                         project: &ProjectDocument,
+                         t: &mut f64| {
+            *t += 0.25;
+            let mut acts = ProjectPropertiesActions::default();
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 900.0),
+                    )),
+                    time: Some(*t),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    acts = show_project_properties_modal(
+                        ui.ctx(),
+                        state,
+                        ProjectPropertiesCtx {
+                            project,
+                            project_file_path: None,
+                            machines: &machines,
+                        },
+                    );
+                },
+            );
+            out.textures_delta.clear();
+            (collect_text_shapes(&out.shapes), acts)
+        };
+
+        let _ = run_modal(Vec::new(), &mut state, &project, &mut time);
+        let (texts_before, _) = run_modal(Vec::new(), &mut state, &project, &mut time);
+        assert!(
+            texts_before.iter().any(|(t, _)| t == "[Mismatch]"),
+            "mismatched preset must display [Mismatch] badge"
+        );
+        assert!(
+            texts_before.iter().any(|(t, _)| t == "1 mismatched"),
+            "honest summary must display '1 mismatched', got: {:?}",
+            texts_before
+                .iter()
+                .map(|(t, _)| t.as_str())
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            !texts_before
+                .iter()
+                .any(|(t, _)| t.contains("op(s) matched")),
+            "must never claim 'op(s) matched' when op is mismatched"
+        );
+
+        let apply_pos = texts_before
+            .iter()
+            .find(|(t, _)| t == "Apply Matching Presets to Ops")
+            .expect("Apply Matching Presets to Ops button must render")
+            .1
+            .center();
+        let (_, acts) = run_modal(click_at(apply_pos), &mut state, &project, &mut time);
+        assert!(acts.apply_matching_presets_to_ops);
+
+        assert_eq!(project.apply_matching_presets_for_material(), 1);
+        assert_eq!(
+            project.setups[0].operations[0].preset_id.as_deref(),
+            Some(AUTO_MATERIAL_PRESET_ID)
+        );
+        assert_eq!(
+            project.setups[0].operations[0].feed_overrides.spindle_rpm,
+            Some(14_000.0)
+        );
+
+        let (texts_after, _) = run_modal(Vec::new(), &mut state, &project, &mut time);
+        assert!(!texts_after.iter().any(|(t, _)| t == "[Mismatch]"));
+        assert!(
+            texts_after.iter().any(|(t, _)| t == "1 exact/auto"),
+            "post-apply summary must show '1 exact/auto'"
+        );
     }
 }

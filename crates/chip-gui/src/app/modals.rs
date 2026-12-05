@@ -163,6 +163,8 @@ impl ChipCutterApp {
                 self.global_tools.tools.push(pt);
             }
             if let Some(idx) = self.global_tools.tools.iter().position(|t| &t.id == tid) {
+                self.modals.tool_library.filter =
+                    crate::panels::tool_library::ToolLibraryFilter::All;
                 self.modals.tool_library.selected_tool_idx = idx;
                 self.modals.tool_library.selected_preset_idx = 0;
                 self.modals.tool_library.scroll_to_selected = true;
@@ -229,8 +231,43 @@ impl ChipCutterApp {
             Some(ToolLibraryMachineContext {
                 machines: &self.machines,
                 active_machine_id: &active_mid,
+                preferred_tool_ids: &self.global_tool_catalog.preferred_tool_ids,
+                user_tool_ids: &mut self.global_tool_catalog.user_tool_ids,
+                builtin_tool_ids: &self.global_tool_catalog.builtin_tool_ids,
             }),
         );
+        if tl_actions.save_user_global_tools {
+            let selected_id = self
+                .global_tools
+                .tools
+                .get(self.modals.tool_library.selected_tool_idx)
+                .map(|t| t.id.clone());
+            self.user_global_tools.tools = self
+                .global_tools
+                .tools
+                .iter()
+                .filter(|t| self.global_tool_catalog.is_user_tool(&t.id))
+                .cloned()
+                .collect();
+            self.user_global_tools.sort_deterministically();
+            if !self.session.suppress_prefs_save
+                && self.self_test.is_none()
+                && !cfg!(test)
+                && let Err(err) = chip_tools::save_user_global_tool_library(
+                    &self.user_global_tools,
+                    &self.global_tool_catalog.builtin_tool_ids,
+                )
+            {
+                self.modals.tool_library.status_banner =
+                    Some(format!("Save global tool library failed: {err}"));
+            }
+            self.sync_active_machine_tools();
+            if let Some(sel_id) = selected_id
+                && let Some(new_idx) = self.global_tools.tools.iter().position(|t| t.id == sel_id)
+            {
+                self.modals.tool_library.selected_tool_idx = new_idx;
+            }
+        }
         if let Some(new_mid) = tl_actions.switch_machine_id {
             self.request_machine_switch(new_mid, false);
         }

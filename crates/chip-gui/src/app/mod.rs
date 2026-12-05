@@ -31,7 +31,7 @@ use chip_project::{
     is_chipz_path, portable_model_path,
 };
 use chip_sim::SimDiagnostic;
-use chip_tools::{ToolLibrary, load_or_default_global_library};
+use chip_tools::{ToolLibrary, load_user_global_tool_library};
 use crossbeam_channel::{Receiver, Sender};
 
 use crate::{
@@ -264,6 +264,8 @@ pub struct ChipCutterApp {
     pub(crate) history: UndoHistory,
     pub(crate) toolpath_cache: ToolpathCache,
     pub(crate) machines: Vec<chip_machines::MachineDefinition>,
+    pub(crate) user_global_tools: ToolLibrary,
+    pub(crate) global_tool_catalog: chip_machines::GlobalToolCatalog,
     pub(crate) global_tools: ToolLibrary,
 
     pub(crate) modals: ModalStates,
@@ -332,9 +334,26 @@ impl ChipCutterApp {
             .iter()
             .find(|m| m.id.eq_ignore_ascii_case(&default_mid))
             .or_else(|| machines.first());
-        let global_tools = initial_machine
-            .map(chip_machines::MachineDefinition::to_tool_library)
-            .unwrap_or_else(load_or_default_global_library);
+        let user_global_tools = if self_test.is_some() || cfg!(test) {
+            ToolLibrary {
+                schema_version: ToolLibrary::CURRENT_SCHEMA_VERSION,
+                name: "User Global Tools".to_string(),
+                tools: Vec::new(),
+            }
+        } else {
+            load_user_global_tool_library().unwrap_or_else(|| ToolLibrary {
+                schema_version: ToolLibrary::CURRENT_SCHEMA_VERSION,
+                name: "User Global Tools".to_string(),
+                tools: Vec::new(),
+            })
+        };
+        let active_mid_str = initial_machine.map(|m| m.id.as_str());
+        let global_tool_catalog = chip_machines::build_global_tool_catalog(
+            Some(&user_global_tools),
+            &machines,
+            active_mid_str,
+        );
+        let global_tools = global_tool_catalog.library.clone();
         let repaint_ctx = cc.egui_ctx.clone();
         let dispatcher = JobDispatcher::new(Some(Arc::new(move || {
             repaint_ctx.request_repaint();
@@ -375,6 +394,8 @@ impl ChipCutterApp {
             history: UndoHistory::new(100),
             toolpath_cache: ToolpathCache::new(128),
             machines,
+            user_global_tools,
+            global_tool_catalog,
             global_tools,
             modals: ModalStates::new(),
             #[cfg(feature = "gpu-compute")]
@@ -518,10 +539,17 @@ impl ChipCutterApp {
         let (job_tx, job_rx) = crossbeam_channel::unbounded();
         let (reach_job_tx, reach_job_rx) = crossbeam_channel::unbounded();
         let machines = chip_machines::load_available_machines(None);
-        let global_tools = machines
-            .first()
-            .map(chip_machines::MachineDefinition::to_tool_library)
-            .unwrap_or_else(load_or_default_global_library);
+        let user_global_tools = ToolLibrary {
+            schema_version: ToolLibrary::CURRENT_SCHEMA_VERSION,
+            name: "User Global Tools".to_string(),
+            tools: Vec::new(),
+        };
+        let global_tool_catalog = chip_machines::build_global_tool_catalog(
+            Some(&user_global_tools),
+            &machines,
+            machines.first().map(|m| m.id.as_str()),
+        );
+        let global_tools = global_tool_catalog.library.clone();
         let repaint_ctx = egui_ctx.clone();
         let dispatcher = JobDispatcher::new(Some(Arc::new(move || {
             repaint_ctx.request_repaint();
@@ -545,6 +573,8 @@ impl ChipCutterApp {
             history: UndoHistory::new(100),
             toolpath_cache: ToolpathCache::new(128),
             machines,
+            user_global_tools,
+            global_tool_catalog,
             global_tools,
             modals: ModalStates::new(),
             sim_panel: SimulationPanelState::with_prefs(prefs.sim_engine, prefs.sim_backend),
@@ -1381,9 +1411,52 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn sync_active_machine_tools(&mut self) {
-        if let Some(m) = self.active_machine().cloned() {
-            self.global_tools = m.to_tool_library();
+        let active_mid = self.project.effective_machine_id().to_string();
+        self.global_tool_catalog = chip_machines::build_global_tool_catalog(
+            Some(&self.user_global_tools),
+            &self.machines,
+            Some(&active_mid),
+        );
+        self.global_tools = self.global_tool_catalog.library.clone();
+    }
+
+    /// Returns the active machine's preferred starter tools (falling back to the starter shop
+    /// library), used for seeding demo projects without embedding every machine's full catalog.
+    pub(crate) fn active_machine_preferred_tools(&self) -> Vec<chip_tools::Tool> {
+        let preferred: Vec<chip_tools::Tool> = self
+            .global_tool_catalog
+            .preferred_tools()
+            .into_iter()
+            .cloned()
+            .collect();
+        if !preferred.is_empty() {
+            preferred
+        } else {
+            chip_tools::default_starter_tool_library().tools
         }
+    }
+
+    /// Returns a [`ToolLibrary`] ordered with the active machine's preferred tools first, followed
+    /// by all other global catalog tools, so automatic default tool selection prefers the active
+    /// machine while retaining full global tool fallback.
+    pub(crate) fn global_tools_preferred_first(&self) -> ToolLibrary {
+        let mut tools: Vec<chip_tools::Tool> = self
+            .global_tool_catalog
+            .preferred_tools()
+            .into_iter()
+            .cloned()
+            .collect();
+        tools.extend(self.global_tool_catalog.other_tools().into_iter().cloned());
+        ToolLibrary {
+            schema_version: ToolLibrary::CURRENT_SCHEMA_VERSION,
+            name: self.global_tools.name.clone(),
+            tools,
+        }
+    }
+
+    /// Read-only access to the aggregated [`chip_machines::GlobalToolCatalog`] for headless testing.
+    pub fn global_tool_catalog(&self) -> &chip_machines::GlobalToolCatalog {
+        &self.global_tool_catalog
     }
 
     pub(crate) fn reload_fixture_models_from_disk(&mut self) {

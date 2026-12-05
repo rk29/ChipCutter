@@ -1,21 +1,40 @@
-use chip_cam::{VCarveClearingKind, VCarveInlayMode, VCarveParams};
+use chip_cam::{Operation, OperationKind, VCarveClearingKind, VCarveInlayMode, VCarveParams};
 use chip_math::ParamLength;
-use chip_tools::ToolId;
+use chip_tools::{
+    AUTO_MATERIAL_PRESET_ID, PresetMatchQuality, Tool, ToolId, WorkpieceMaterialProfile,
+    is_auto_material_preset_id,
+};
 
 use super::PassItemCtx;
-use crate::widgets::{BannerKind, COMBO_COL_WIDTH, inline_banner, section_card};
+use crate::{
+    theme::ThemeTokens,
+    widgets::{BadgeTone, BannerKind, COMBO_COL_WIDTH, badge_pill, inline_banner, section_card},
+};
+
+/// Authored preset entry for a Stage 1 flat-clearing cutter candidate.
+#[derive(Debug, Clone)]
+pub struct ClearingPresetOption {
+    pub id: String,
+    pub name: String,
+    pub material: String,
+    pub quality: PresetMatchQuality,
+}
 
 /// Stage 1 flat-clearing cutter candidate and its available cutting presets.
 #[derive(Debug, Clone)]
 pub struct ClearingToolCandidate {
     pub id: ToolId,
     pub label: String,
-    pub presets: Vec<(String, String)>,
+    pub tool: Tool,
+    pub presets: Vec<ClearingPresetOption>,
+    pub best_preset_id: String,
 }
 
 pub(super) struct VCarveParamsUiCtx<'a> {
     pub p: &'a mut VCarveParams,
     pub clearing_tool_candidates: &'a [ClearingToolCandidate],
+    pub proj_mat: &'a WorkpieceMaterialProfile,
+    pub active_machine_max_rpm: Option<f64>,
     pub item: PassItemCtx<'a>,
 }
 
@@ -23,9 +42,12 @@ pub(super) fn show_vcarve_params(ui: &mut egui::Ui, ctx: VCarveParamsUiCtx<'_>) 
     let VCarveParamsUiCtx {
         p,
         clearing_tool_candidates,
+        proj_mat,
+        active_machine_max_rpm,
         mut item,
     } = ctx;
     let (setup_idx, op_idx) = item.ids();
+    let tok = ThemeTokens::from_ui(ui);
 
     section_card(
         ui,
@@ -115,7 +137,7 @@ pub(super) fn show_vcarve_params(ui: &mut egui::Ui, ctx: VCarveParamsUiCtx<'_>) 
                                         {
                                             p.clearing_tool_id = Some(cand.id.clone());
                                             p.clearing_preset_id =
-                                                cand.presets.first().map(|(pid, _)| pid.clone());
+                                                Some(cand.best_preset_id.clone());
                                             changed = Some("Select V-Carve Secondary Clearing Tool");
                                         }
                                     }
@@ -129,60 +151,213 @@ pub(super) fn show_vcarve_params(ui: &mut egui::Ui, ctx: VCarveParamsUiCtx<'_>) 
                     }
 
                     if let Some(cid) = p.clearing_tool_id.as_ref() {
-                        let tool_presets = clearing_tool_candidates
+                        let clearing_cand = clearing_tool_candidates
                             .iter()
-                            .find(|cand| &cand.id == cid)
+                            .find(|cand| &cand.id == cid);
+                        let tool_presets = clearing_cand
                             .map(|cand| cand.presets.as_slice())
                             .unwrap_or(&[]);
-                        let cur_preset_lbl = match &p.clearing_preset_id {
-                            None => "Auto (First Preset)".to_string(),
-                            Some(pid) => tool_presets
-                                .iter()
-                                .find(|(id, _)| id == pid)
-                                .map_or_else(|| pid.clone(), |(_, name)| name.clone()),
+                        let is_auto_clearing = p.clearing_preset_id.is_none()
+                            || is_auto_material_preset_id(p.clearing_preset_id.as_deref());
+                        let active_clearing_preset = if is_auto_clearing {
+                            None
+                        } else {
+                            p.clearing_preset_id
+                                .as_deref()
+                                .and_then(|pid| tool_presets.iter().find(|opt| opt.id == pid))
                         };
+                        let auto_lbl = format!("Auto - Derived from {}", proj_mat.name);
+                        let cur_preset_lbl = if is_auto_clearing {
+                            auto_lbl.clone()
+                        } else if let Some(opt) = active_clearing_preset {
+                            opt.name.clone()
+                        } else {
+                            p.clearing_preset_id
+                                .clone()
+                                .unwrap_or_else(|| auto_lbl.clone())
+                        };
+                        let matching_presets: Vec<&ClearingPresetOption> = tool_presets
+                            .iter()
+                            .filter(|opt| {
+                                matches!(
+                                    opt.quality,
+                                    PresetMatchQuality::Exact | PresetMatchQuality::FamilyFallback
+                                )
+                            })
+                            .collect();
+                        let other_presets: Vec<&ClearingPresetOption> = tool_presets
+                            .iter()
+                            .filter(|opt| opt.quality == PresetMatchQuality::Mismatch)
+                            .collect();
+
                         if f.set_tip(
                             "Material cutting preset used for Stage 1 flat-clearing tool RPM, feedrates, stepdown, and coolant",
                         )
                         .row("Clearing Preset", |ui| {
                             let mut changed = false;
                             egui::ComboBox::from_id_salt(("vc_clear_preset", setup_idx, op_idx))
-                                .selected_text(cur_preset_lbl)
+                                .selected_text(&cur_preset_lbl)
                                 .width(COMBO_COL_WIDTH)
+                                .height(340.0)
                                 .truncate()
                                 .show_ui(ui, |ui| {
-                                    let is_auto = p.clearing_preset_id.is_none();
                                     if ui
-                                        .selectable_label(is_auto, "Auto (First Preset)")
+                                        .selectable_label(is_auto_clearing, &auto_lbl)
                                         .on_hover_text(
-                                            "Automatically use the clearing tool's first cutting preset",
+                                            "Synthesize physics-derived Stage 1 cutting parameters from the project workpiece material",
                                         )
                                         .clicked()
-                                        && !is_auto
+                                        && !is_auto_clearing
                                     {
-                                        p.clearing_preset_id = None;
+                                        p.clearing_preset_id =
+                                            Some(AUTO_MATERIAL_PRESET_ID.to_string());
                                         changed = true;
                                     }
-                                    for (pid, pname) in tool_presets {
-                                        let is_sel = p.clearing_preset_id.as_deref() == Some(pid.as_str());
-                                        if ui
-                                            .selectable_label(is_sel, pname)
-                                            .on_hover_text(
-                                                "Use this material preset for Stage 1 flat-area clearance",
-                                            )
-                                            .clicked()
-                                            && !is_sel
-                                        {
-                                            p.clearing_preset_id = Some(pid.clone());
-                                            changed = true;
+                                    if !matching_presets.is_empty() {
+                                        ui.separator();
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "Matching {}",
+                                                proj_mat.name
+                                            ))
+                                            .small()
+                                            .strong()
+                                            .color(tok.text_muted),
+                                        );
+                                        for opt in &matching_presets {
+                                            let is_sel = !is_auto_clearing
+                                                && p.clearing_preset_id.as_deref()
+                                                    == Some(opt.id.as_str());
+                                            let tag = if opt.quality == PresetMatchQuality::Exact {
+                                                "[Exact]"
+                                            } else {
+                                                "[Family]"
+                                            };
+                                            let lbl = format!(
+                                                "{} {} ({})",
+                                                opt.name, tag, opt.material
+                                            );
+                                            if ui
+                                                .selectable_label(is_sel, lbl)
+                                                .on_hover_text(
+                                                    "Use this matching material preset for Stage 1 flat-area clearance",
+                                                )
+                                                .clicked()
+                                                && !is_sel
+                                            {
+                                                p.clearing_preset_id = Some(opt.id.clone());
+                                                changed = true;
+                                            }
+                                        }
+                                    }
+                                    if !other_presets.is_empty() {
+                                        ui.separator();
+                                        ui.label(
+                                            egui::RichText::new("Other Materials")
+                                                .small()
+                                                .strong()
+                                                .color(tok.text_muted),
+                                        );
+                                        for opt in &other_presets {
+                                            let is_sel = !is_auto_clearing
+                                                && p.clearing_preset_id.as_deref()
+                                                    == Some(opt.id.as_str());
+                                            let lbl = format!("{} [{}]", opt.name, opt.material);
+                                            if ui
+                                                .selectable_label(is_sel, lbl)
+                                                .on_hover_text(format!(
+                                                    "Warning: targets '{}' rather than project material '{}'",
+                                                    opt.material, proj_mat.name
+                                                ))
+                                                .clicked()
+                                                && !is_sel
+                                            {
+                                                p.clearing_preset_id = Some(opt.id.clone());
+                                                changed = true;
+                                            }
                                         }
                                     }
                                 })
                                 .response
-                                .on_hover_text("Select material cutting preset for the Stage 1 flat-clearing tool");
+                                .on_hover_text(
+                                    "Select Auto (Derived) or an authored material cutting preset for the Stage 1 flat-clearing tool",
+                                );
+
+                            match active_clearing_preset.map(|opt| opt.quality) {
+                                None => {
+                                    badge_pill(ui, "Auto", BadgeTone::Info).on_hover_text(format!(
+                                        "Stage 1 clearing feeds derived from '{}'",
+                                        proj_mat.name
+                                    ));
+                                }
+                                Some(PresetMatchQuality::Exact) => {
+                                    badge_pill(ui, "Matches", BadgeTone::Clean).on_hover_text(
+                                        format!(
+                                            "Clearing preset matches '{}'",
+                                            proj_mat.name
+                                        ),
+                                    );
+                                }
+                                Some(PresetMatchQuality::FamilyFallback) => {
+                                    badge_pill(ui, "Family", BadgeTone::Info).on_hover_text(
+                                        format!(
+                                            "Material-family fallback preset for '{}'",
+                                            proj_mat.name
+                                        ),
+                                    );
+                                }
+                                Some(PresetMatchQuality::Mismatch) => {
+                                    badge_pill(ui, "Mismatch", BadgeTone::Warn).on_hover_text(
+                                        format!(
+                                            "Clearing preset does not match '{}'",
+                                            proj_mat.name
+                                        ),
+                                    );
+                                }
+                            }
                             changed
                         }) {
                             f.mark_changed("Change V-Carve Clearing Preset");
+                        }
+
+                        if let Some(cand) = clearing_cand {
+                            let mut eval_op =
+                                Operation::new("_vc_stage1_eval", "Stage 1", OperationKind::Pocket2D);
+                            eval_op.tool_id = Some(cand.id.clone());
+                            eval_op.preset_id = Some(if is_auto_clearing {
+                                AUTO_MATERIAL_PRESET_ID.to_string()
+                            } else {
+                                p.clearing_preset_id
+                                    .clone()
+                                    .unwrap_or_else(|| AUTO_MATERIAL_PRESET_ID.to_string())
+                            });
+                            let eff = eval_op.effective_cutting_params_with_material(
+                                &cand.tool,
+                                proj_mat,
+                                active_machine_max_rpm,
+                            );
+                            let u = item.eval_ctx.default_unit;
+                            let summary = format!(
+                                "{:.0} RPM | {:.0} {} | ap {} | ae {} | {}",
+                                eff.spindle_rpm,
+                                u.feed_from_mm_min(eff.cutting_feed_mm_min),
+                                u.feed_suffix(),
+                                u.format_length(eff.stepdown_mm),
+                                u.format_length(eff.stepover_mm),
+                                eff.coolant.label(),
+                            );
+                            f.set_tip(
+                                "Live effective Stage 1 clearing RPM, cutting feed, stepdown, stepover, and coolant",
+                            )
+                            .row("Clearing Feeds", |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(summary).small().color(tok.text_muted),
+                                    )
+                                    .truncate(),
+                                );
+                                false
+                            });
                         }
 
                         if f.set_tip("Clearing toolpath pattern for flat interior regions")

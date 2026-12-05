@@ -18,11 +18,17 @@ pub(super) fn show_tools_section(
     let CamBrowserCtx {
         project,
         global_tools,
+        active_machine,
         focus,
         pick_mode,
         ..
     } = ctx;
     let global_tools = *global_tools;
+    let active_machine = *active_machine;
+    let preferred_ids = active_machine
+        .map(chip_machines::MachineDefinition::preferred_tool_ids)
+        .unwrap_or_default();
+    let active_machine_name = active_machine.map_or("Active Machine", |m| m.name.as_str());
     let focus: &mut InspectorFocus = focus;
     let pick_mode: &mut ViewportPickMode = pick_mode;
     let TreeRenderState {
@@ -72,7 +78,7 @@ pub(super) fn show_tools_section(
             tree_folder_menu_button(
                 ui,
                 "tree_tools_add_menu",
-                "Add a tool from the active machine or prune unused tools",
+                "Add a tool from the Global Tool Library or prune unused tools",
                 |ui| {
                     let filter_id = ui.make_persistent_id("browser_add_tool_filter");
                     let mut filter_text = ui
@@ -90,41 +96,94 @@ pub(super) fn show_tools_section(
                     ui.separator();
 
                     let needle = filter_text.trim().to_ascii_lowercase();
+                    let matches_needle = |gt: &chip_tools::Tool| -> bool {
+                        needle.is_empty()
+                            || gt.summary_label().to_ascii_lowercase().contains(&needle)
+                    };
+                    let preferred_list: Vec<&chip_tools::Tool> = global_tools
+                        .tools
+                        .iter()
+                        .filter(|gt| preferred_ids.contains(&gt.id) && matches_needle(gt))
+                        .collect();
+                    let other_list: Vec<&chip_tools::Tool> = global_tools
+                        .tools
+                        .iter()
+                        .filter(|gt| !preferred_ids.contains(&gt.id) && matches_needle(gt))
+                        .collect();
+
                     egui::ScrollArea::vertical()
                         .id_salt("browser_add_tool_list")
-                        .max_height(220.0)
+                        .max_height(260.0)
                         .show(ui, |ui| {
-                            let mut shown_any = false;
-                            for gt in &global_tools.tools {
-                                let lbl = gt.summary_label();
-                                if !needle.is_empty()
-                                    && !lbl.to_ascii_lowercase().contains(&needle)
-                                {
-                                    continue;
-                                }
-                                shown_any = true;
-                                let already_in = project.tool(&gt.id).is_some();
-                                let row_lbl = if already_in {
-                                    format!("{lbl} (in project)")
-                                } else {
-                                    lbl
-                                };
-                                if ui
-                                    .add_enabled(!already_in, egui::Button::new(row_lbl))
-                                    .on_hover_text(
-                                        "Embed this cutter from the active machine into Project Tools",
-                                    )
-                                    .on_disabled_hover_text(
-                                        "Already embedded in Project Tools",
-                                    )
-                                    .clicked()
-                                {
-                                    pending.add_tool = Some(gt.clone());
-                                    ui.close();
+                            if !preferred_list.is_empty() {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "Preferred for {active_machine_name}"
+                                    ))
+                                    .small()
+                                    .strong()
+                                    .color(tok.text_muted),
+                                );
+                                for gt in &preferred_list {
+                                    let lbl = gt.summary_label();
+                                    let already_in = project.tool(&gt.id).is_some();
+                                    let row_lbl = if already_in {
+                                        format!("{lbl} (in project)")
+                                    } else {
+                                        lbl
+                                    };
+                                    if ui
+                                        .add_enabled(!already_in, egui::Button::new(row_lbl))
+                                        .on_hover_text(
+                                            "Embed this preferred cutter into Project Tools",
+                                        )
+                                        .on_disabled_hover_text(
+                                            "Already embedded in Project Tools",
+                                        )
+                                        .clicked()
+                                    {
+                                        pending.add_tool = Some((*gt).clone());
+                                        ui.close();
+                                    }
                                 }
                             }
-                            if !shown_any {
-                                ui.weak("No matching tools in active machine library.");
+
+                            if !other_list.is_empty() {
+                                if !preferred_list.is_empty() {
+                                    ui.separator();
+                                }
+                                ui.label(
+                                    egui::RichText::new("Global Tool Library")
+                                        .small()
+                                        .strong()
+                                        .color(tok.text_muted),
+                                );
+                                for gt in &other_list {
+                                    let lbl = gt.summary_label();
+                                    let already_in = project.tool(&gt.id).is_some();
+                                    let row_lbl = if already_in {
+                                        format!("{lbl} (in project)")
+                                    } else {
+                                        lbl
+                                    };
+                                    if ui
+                                        .add_enabled(!already_in, egui::Button::new(row_lbl))
+                                        .on_hover_text(
+                                            "Embed this cutter from the Global Tool Library into Project Tools",
+                                        )
+                                        .on_disabled_hover_text(
+                                            "Already embedded in Project Tools",
+                                        )
+                                        .clicked()
+                                    {
+                                        pending.add_tool = Some((*gt).clone());
+                                        ui.close();
+                                    }
+                                }
+                            }
+
+                            if preferred_list.is_empty() && other_list.is_empty() {
+                                ui.weak("No matching tools in Global Tool Library.");
                             }
                         });
 

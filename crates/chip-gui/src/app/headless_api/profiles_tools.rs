@@ -84,12 +84,25 @@ impl ChipCutterApp {
         bytes: &[u8],
         lib_name: &str,
     ) -> Result<FusionImportReport, FusionImportError> {
-        self.modals.tool_library.import_fusion_bytes_headless(
+        let rep = self.modals.tool_library.import_fusion_bytes_headless(
             bytes,
             lib_name,
             &mut self.global_tools,
             &mut self.logs,
-        )
+        )?;
+        for t in &rep.library.tools {
+            if self.global_tool_catalog.is_builtin(&t.id) {
+                continue;
+            }
+            if let Some(existing) = self.user_global_tools.tool_mut(&t.id) {
+                *existing = t.clone();
+            } else {
+                self.user_global_tools.tools.push(t.clone());
+            }
+        }
+        self.user_global_tools.sort_deterministically();
+        self.sync_active_machine_tools();
+        Ok(rep)
     }
 
     /// Clones machine `source_id` into `new_id` / `new_name` and persists the custom `.machine.toml`

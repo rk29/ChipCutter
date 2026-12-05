@@ -11,9 +11,9 @@ use chip_cam::{
     RestMachiningMode, StrategyParams, compute_index_angle_for_normal,
 };
 use chip_math::{DVec3, DisplayUnit, EvalContext, ParamLength};
-use chip_tools::CutterGeometry;
+use chip_tools::{CutterGeometry, WorkpieceMaterialProfile};
 
-pub use self::vcarve::ClearingToolCandidate;
+pub use self::vcarve::{ClearingPresetOption, ClearingToolCandidate};
 
 use super::machinability_card::{
     PassesMachinabilityBannerAction, show_passes_machinability_banner,
@@ -72,6 +72,8 @@ pub struct PassesTabCtx<'a> {
     pub has_3d_model: bool,
     pub preceding_ops: &'a [(String, String)],
     pub clearing_tool_candidates: &'a [ClearingToolCandidate],
+    pub proj_mat: &'a WorkpieceMaterialProfile,
+    pub active_machine_max_rpm: Option<f64>,
     pub assigned_tool_geom: Option<&'a CutterGeometry>,
     pub tool_feed_preview: Option<(f64, f64)>,
     pub primary_hole_diameter_mm: Option<f64>,
@@ -152,6 +154,8 @@ pub fn show_passes_tab(ui: &mut egui::Ui, ctx: PassesTabCtx<'_>) {
         has_3d_model,
         preceding_ops,
         clearing_tool_candidates,
+        proj_mat,
+        active_machine_max_rpm,
         assigned_tool_geom,
         tool_feed_preview,
         primary_hole_diameter_mm,
@@ -351,6 +355,8 @@ pub fn show_passes_tab(ui: &mut egui::Ui, ctx: PassesTabCtx<'_>) {
             vcarve::VCarveParamsUiCtx {
                 p,
                 clearing_tool_candidates,
+                proj_mat,
+                active_machine_max_rpm,
                 item,
             },
         ),

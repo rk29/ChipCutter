@@ -1,7 +1,13 @@
 use chip_math::DisplayUnit;
-use chip_tools::{CoolantMode, CuttingPreset, SurfaceSpeedPresetSpec, Tool};
+use chip_tools::{
+    CoolantMode, CuttingPreset, MaterialCategory, SurfaceSpeedPresetSpec, Tool,
+    builtin_workpiece_material_by_id, builtin_workpiece_materials, derive_preset_for_material,
+};
 
-use crate::widgets::{drag_feed_mm_min, drag_length_mm, grid_row, inspector_grid};
+use crate::{
+    theme::ThemeTokens,
+    widgets::{drag_feed_mm_min, drag_length_mm, grid_row, inspector_grid},
+};
 
 use super::geometry_editor::{TOOL_COMBO_W, TOOL_NUM_W, edit_mm_grid_row};
 
@@ -11,12 +17,15 @@ pub(super) fn show_presets_editor(
     unit: DisplayUnit,
     selected_preset_idx: &mut usize,
     lock_chipload: &mut bool,
+    active_machine_max_rpm: Option<f64>,
 ) -> bool {
+    let tok = ThemeTokens::from_ui(ui);
+    let builtin_mats = builtin_workpiece_materials();
     let mut presets_list_changed = false;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui
             .small_button("+ Preset")
-            .on_hover_text("Add a new material feeds-and-speeds preset for this cutter")
+            .on_hover_text("Add a new custom material feeds-and-speeds preset for this cutter")
             .clicked()
         {
             let d = tool.geometry.cutting_diameter_mm();
@@ -43,6 +52,56 @@ pub(super) fn show_presets_editor(
             *selected_preset_idx = tool.presets.len() - 1;
             presets_list_changed = true;
         }
+
+        egui::ComboBox::from_id_salt("tool_lib_generate_preset_cb")
+            .width(178.0)
+            .height(440.0)
+            .selected_text("+ Generate for Material...")
+            .show_ui(ui, |ui| {
+                let mut chosen_profile = None;
+                for (cat_idx, &cat) in MaterialCategory::BUILTIN_ORDER.iter().enumerate() {
+                    if cat_idx > 0 {
+                        ui.separator();
+                    }
+                    ui.label(
+                        egui::RichText::new(cat.label())
+                            .small()
+                            .strong()
+                            .color(tok.text_muted),
+                    );
+                    for profile in builtin_mats.iter().filter(|m| m.category == cat) {
+                        if ui
+                            .selectable_label(false, &profile.name)
+                            .on_hover_text(&profile.notes)
+                            .clicked()
+                        {
+                            chosen_profile = Some(profile.clone());
+                        }
+                    }
+                }
+                if let Some(profile) = chosen_profile {
+                    let mut derived =
+                        derive_preset_for_material(tool, &profile, active_machine_max_rpm);
+                    let base_id = derived.id.clone();
+                    if tool.presets.iter().any(|p| p.id == base_id) {
+                        let mut suffix = 2usize;
+                        derived.id = loop {
+                            let cand = format!("{base_id}_{suffix}");
+                            if !tool.presets.iter().any(|p| p.id == cand) {
+                                break cand;
+                            }
+                            suffix += 1;
+                        };
+                    }
+                    tool.presets.push(derived);
+                    *selected_preset_idx = tool.presets.len() - 1;
+                    presets_list_changed = true;
+                }
+            })
+            .response
+            .on_hover_text(
+                "Append a physics-derived cutting preset for any of the 13 built-in workpiece materials",
+            );
 
         let can_delete = tool.presets.len() > 1;
         if ui
@@ -99,13 +158,87 @@ pub(super) fn show_presets_editor(
                     .on_hover_text(name_tip);
             });
 
-            let mat_tip = "Workpiece material targeted by this preset (e.g., Aluminum 6061, Hardwood, Mild Steel)";
+            let mat_tip = "Canonical workpiece material targeted by this preset for automatic preset matching";
+            let matched_builtin = preset
+                .material_id
+                .as_deref()
+                .and_then(builtin_workpiece_material_by_id);
+            let is_custom_mat = matched_builtin.is_none();
+            let selected_mat_label = matched_builtin
+                .as_ref()
+                .map_or("Custom Material...", |p| p.name.as_str());
             grid_row(ui, "Material", Some(mat_tip), |ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut preset.material).desired_width(TOOL_COMBO_W),
-                )
-                .on_hover_text(mat_tip);
+                egui::ComboBox::from_id_salt(("preset_material_cb", *selected_preset_idx))
+                    .width(TOOL_COMBO_W)
+                    .height(380.0)
+                    .truncate()
+                    .selected_text(selected_mat_label)
+                    .show_ui(ui, |ui| {
+                        for (cat_idx, &cat) in MaterialCategory::BUILTIN_ORDER.iter().enumerate() {
+                            if cat_idx > 0 {
+                                ui.separator();
+                            }
+                            ui.label(
+                                egui::RichText::new(cat.label())
+                                    .small()
+                                    .strong()
+                                    .color(tok.text_muted),
+                            );
+                            for profile in builtin_mats.iter().filter(|m| m.category == cat) {
+                                let is_cur = !is_custom_mat
+                                    && matched_builtin.as_ref().is_some_and(|b| b.id == profile.id);
+                                if ui
+                                    .selectable_label(is_cur, &profile.name)
+                                    .on_hover_text(&profile.notes)
+                                    .clicked()
+                                    && !is_cur
+                                {
+                                    preset.material_id = Some(profile.id.clone());
+                                    preset.material = profile.name.clone();
+                                    presets_list_changed = true;
+                                }
+                            }
+                        }
+                        ui.separator();
+                        ui.label(
+                            egui::RichText::new(MaterialCategory::Custom.label())
+                                .small()
+                                .strong()
+                                .color(tok.text_muted),
+                        );
+                        if ui
+                            .selectable_label(is_custom_mat, "Custom Material...")
+                            .on_hover_text("Use a custom free-text material label")
+                            .clicked()
+                            && !is_custom_mat
+                        {
+                            preset.material_id = None;
+                            if preset.material.trim().is_empty() {
+                                preset.material = "Custom".to_string();
+                            }
+                            presets_list_changed = true;
+                        }
+                    })
+                    .response
+                    .on_hover_text(mat_tip);
             });
+
+            if is_custom_mat {
+                let custom_tip = "Custom workpiece material label for this preset";
+                grid_row(ui, "Custom Material", Some(custom_tip), |ui| {
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut preset.material)
+                                .id_salt(("preset_custom_material_edit", *selected_preset_idx))
+                                .desired_width(TOOL_COMBO_W),
+                        )
+                        .on_hover_text(custom_tip)
+                        .changed()
+                    {
+                        presets_list_changed = true;
+                    }
+                });
+            }
 
             let cool_tip =
                 "Optional per-material coolant override (defaults to the cutter's default coolant)";

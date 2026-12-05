@@ -1,12 +1,14 @@
 mod geometry_editor;
 mod presets_editor;
 
+use std::collections::BTreeSet;
+
 use chip_machines::MachineDefinition;
 use chip_math::DisplayUnit;
 use chip_project::{ProjectDocument, UndoHistory};
 use chip_tools::{
-    CoolantMode, CutterGeometry, CuttingPreset, FusionImportError, FusionImportReport,
-    SpindleDirection, SurfaceSpeedPresetSpec, Tool, ToolId, ToolLibrary,
+    ALUMINUM_6061_T6_ID, CoolantMode, CutterGeometry, CuttingPreset, FusionImportError,
+    FusionImportReport, SpindleDirection, SurfaceSpeedPresetSpec, Tool, ToolId, ToolLibrary,
     default_global_tool_library_path, import_fusion_library_bytes, import_fusion_library_path,
     starter_dovetail_60deg_12mm, starter_lollipop_6mm, starter_tslot_12mm,
 };
@@ -23,10 +25,22 @@ use self::{
     presets_editor::show_presets_editor,
 };
 
-/// Borrowed machine context for machine-scoped Tool Library display and read-only built-in protection.
+/// Scope filter pill for the Global Tool Library list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToolLibraryFilter {
+    #[default]
+    All,
+    Preferred,
+    Custom,
+}
+
+/// Borrowed global-catalog & active-machine context for the Tool Library Manager.
 pub struct ToolLibraryMachineContext<'a> {
     pub machines: &'a [MachineDefinition],
     pub active_machine_id: &'a str,
+    pub preferred_tool_ids: &'a BTreeSet<ToolId>,
+    pub user_tool_ids: &'a mut BTreeSet<ToolId>,
+    pub builtin_tool_ids: &'a BTreeSet<ToolId>,
 }
 
 /// Actions emitted by [`ToolLibraryModalState::show_with_machine`] back to the app.
@@ -36,6 +50,7 @@ pub struct ToolLibraryMachineActions {
     pub clone_active_machine: bool,
     pub open_machine_manager: bool,
     pub save_active_machine_tools: bool,
+    pub save_user_global_tools: bool,
 }
 
 const TOOL_NUMBER_LABEL: &str = "Tool Number (T)";
@@ -61,6 +76,7 @@ pub struct ToolLibraryModalState {
     pub scroll_to_selected: bool,
     pub pending_delete_tool_id: Option<ToolId>,
     pub search_query: String,
+    pub filter: ToolLibraryFilter,
 }
 
 impl ToolLibraryModalState {
@@ -74,6 +90,7 @@ impl ToolLibraryModalState {
             scroll_to_selected: false,
             pending_delete_tool_id: None,
             search_query: String::new(),
+            filter: ToolLibraryFilter::All,
         }
     }
 
@@ -120,7 +137,8 @@ impl ToolLibraryModalState {
         Ok(rep)
     }
 
-    /// Shows the floating **Tool Library Manager** scoped to the active [`MachineDefinition`].
+    /// Shows the floating **Tool Library Manager** over the unified Global Tool Library, with
+    /// active-machine preferred grouping and per-tool read-only built-in protection.
     pub fn show_with_machine(
         &mut self,
         ctx: &egui::Context,
@@ -128,7 +146,7 @@ impl ToolLibraryModalState {
         project: &mut ProjectDocument,
         history: &mut UndoHistory,
         logs: &mut Vec<String>,
-        machine_ctx: Option<ToolLibraryMachineContext<'_>>,
+        mut machine_ctx: Option<ToolLibraryMachineContext<'_>>,
     ) -> ToolLibraryMachineActions {
         let mut actions = ToolLibraryMachineActions::default();
         if !self.open {
@@ -142,28 +160,37 @@ impl ToolLibraryModalState {
                 .find(|m| m.id.eq_ignore_ascii_case(mc.active_machine_id))
                 .or_else(|| mc.machines.first())
         });
-        let is_readonly_builtin = active_machine_opt.is_some_and(|m| m.is_builtin);
+        let active_machine_max_rpm = active_machine_opt.map(|m| m.spindle.max_rpm);
+        let active_machine_label = machine_ctx
+            .as_ref()
+            .map(|mc| {
+                active_machine_opt
+                    .map_or(mc.active_machine_id, |m| m.name.as_str())
+                    .to_string()
+            })
+            .unwrap_or_else(|| "Active Machine".to_string());
 
         let _ = ModalShell::new(
             "chipcutter_tool_library_modal",
-            "ChipCutter Tool Library & Cutting Presets",
+            "ChipCutter Global Tool Library & Cutting Presets",
         )
-        .default_size([920.0, 680.0])
-        .min_size([740.0, 480.0])
+        .default_size([940.0, 680.0])
+        .min_size([760.0, 500.0])
         .resizable(true)
         .show(
             ctx,
             &mut keep_open,
             |ui| {
-                ui.set_min_width(ui.available_width().max(720.0));
-                // Machine Scope Bar
-                if let Some(mc) = &machine_ctx {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.strong("Machine:");
-                        let active_label = active_machine_opt
-                            .map_or(mc.active_machine_id, |m| m.name.as_str());
+                ui.set_min_width(ui.available_width().max(740.0));
+
+                // Top context bar: Active Machine selector + Global Scope Filter Pills
+                ui.horizontal_wrapped(|ui| {
+                    if let Some(mc) = machine_ctx.as_ref() {
+                        ui.strong("Active Machine:");
                         egui::ComboBox::from_id_salt("tool_lib_machine_scope")
-                            .selected_text(active_label)
+                            .width(210.0)
+                            .truncate()
+                            .selected_text(&active_machine_label)
                             .show_ui(ui, |ui| {
                                 for m in mc.machines {
                                     let tag = if m.is_builtin {
@@ -174,52 +201,78 @@ impl ToolLibraryModalState {
                                     if ui
                                         .selectable_label(
                                             m.id.eq_ignore_ascii_case(mc.active_machine_id),
-                                            format!("{}  {} ({} tools)", m.name, tag, m.tools.len()),
+                                            format!("{} {} ({} preferred)", m.name, tag, m.tools.len()),
                                         )
-                                        .on_hover_text("Switch active project machine and view its tool library")
+                                        .on_hover_text(
+                                            "Switch active project machine (updates Preferred tools; all Global tools stay available)",
+                                        )
                                         .clicked()
                                     {
                                         actions.switch_machine_id = Some(m.id.clone());
-                                        self.selected_tool_idx = 0;
-                                        self.selected_preset_idx = 0;
                                         self.pending_delete_tool_id = None;
                                     }
                                 }
                             })
                             .response
-                            .on_hover_text("Select which CNC machine's tool library is shown and edited");
-                        if is_readonly_builtin {
-                            badge_pill(ui, "Read-Only Built-In", BadgeTone::Warn);
-                        } else {
-                            badge_pill(ui, "Custom (Editable)", BadgeTone::Info);
-                        }
+                            .on_hover_text(
+                                "Active CNC machine profile used for Preferred tool grouping and spindle RPM clamping",
+                            );
                         if ui
                             .button("Manage Machines...")
-                            .on_hover_text("Open Machine Manager to configure machine travels, spindle limits, and custom profiles")
+                            .on_hover_text(
+                                "Open Machine Manager to configure machine travels, spindle limits, and custom profiles",
+                            )
                             .clicked()
                         {
                             actions.open_machine_manager = true;
                         }
-                    });
-                    if is_readonly_builtin {
-                        ui.add_space(4.0);
-                        if read_only_builtin_banner(
-                            ui,
-                            "machine tool library",
-                            "Clone Machine to Edit Tools",
-                        ) {
-                            actions.clone_active_machine = true;
-                        }
+                        ui.separator();
                     }
-                    ui.separator();
+
+                    ui.selectable_value(&mut self.filter, ToolLibraryFilter::All, "All Tools")
+                        .on_hover_text("Show all built-in catalog tools and user custom tools");
+                    if machine_ctx.is_some() {
+                        let pref_lbl = format!("Preferred ({active_machine_label})");
+                        ui.selectable_value(
+                            &mut self.filter,
+                            ToolLibraryFilter::Preferred,
+                            pref_lbl,
+                        )
+                        .on_hover_text(
+                            "Show starter cutters preferred for the active CNC machine",
+                        );
+                    }
+                    ui.selectable_value(
+                        &mut self.filter,
+                        ToolLibraryFilter::Custom,
+                        "My Custom Tools",
+                    )
+                    .on_hover_text(
+                        "Show editable custom cutters persisted in your user global tool library",
+                    );
+                });
+                ui.separator();
+
+                if !global_lib.tools.is_empty() && self.selected_tool_idx >= global_lib.tools.len()
+                {
+                    self.selected_tool_idx = global_lib.tools.len() - 1;
                 }
 
-                // Top toolbar: Import Fusion 360, Load/Save `.tools.toml`, Add Tool
+                let is_selected_builtin = !global_lib.tools.is_empty()
+                    && machine_ctx.as_ref().is_some_and(|mc| {
+                        mc.builtin_tool_ids
+                            .contains(&global_lib.tools[self.selected_tool_idx].id)
+                    });
+
+                let mut clone_selected_requested = false;
+
+                // Top toolbar: Global user tool creation, cloning, import, and persistence
                 ui.horizontal_wrapped(|ui| {
                     if ui
-                        .add_enabled(!is_readonly_builtin, egui::Button::new("+ New Cutter"))
-                        .on_hover_text("Create a new cutting tool in the active machine's library")
-                        .on_disabled_hover_text("Clone the built-in machine first to add custom cutters")
+                        .button("+ New Cutter")
+                        .on_hover_text(
+                            "Create a new editable cutting tool in My Custom Tools (Global Tool Library)",
+                        )
                         .clicked()
                     {
                         let next_n = global_lib
@@ -229,8 +282,27 @@ impl ToolLibraryModalState {
                             .max()
                             .unwrap_or(0)
                             + 1;
+                        let new_id = allocate_unique_user_tool_id(
+                            global_lib,
+                            machine_ctx.as_ref().map(|mc| mc.builtin_tool_ids),
+                            &format!("user_t{next_n}"),
+                        );
+                        let mut starter_preset =
+                            CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+                                id: "default_al",
+                                name: "Aluminum 6061-T6",
+                                material: "Aluminum 6061-T6",
+                                diameter_mm: 6.0,
+                                flutes: 3,
+                                surface_speed_m_min: 240.0,
+                                chipload_mm_tooth: 0.04,
+                                default_stepdown_mm: 3.0,
+                                default_stepover_mm: 2.4,
+                                coolant_override: None,
+                            });
+                        starter_preset.material_id = Some(ALUMINUM_6061_T6_ID.to_string());
                         global_lib.tools.push(Tool {
-                            id: ToolId(format!("user_t{next_n}")),
+                            id: new_id.clone(),
                             tool_number: next_n,
                             length_offset_number: next_n,
                             diameter_offset_number: next_n,
@@ -248,142 +320,117 @@ impl ToolLibraryModalState {
                                 shank_diameter_mm: 6.0,
                                 flutes: 3,
                             },
-                            presets: vec![CuttingPreset::from_surface_speed(
-                                SurfaceSpeedPresetSpec {
-                                    id: "default_al",
-                                    name: "Aluminum 6061",
-                                    material: "Aluminum 6061",
-                                    diameter_mm: 6.0,
-                                    flutes: 3,
-                                    surface_speed_m_min: 240.0,
-                                    chipload_mm_tooth: 0.04,
-                                    default_stepdown_mm: 3.0,
-                                    default_stepover_mm: 2.4,
-                                    coolant_override: None,
-                                },
-                            )],
+                            presets: vec![starter_preset],
                         });
-                        self.selected_tool_idx = global_lib.tools.len() - 1;
-                        self.selected_preset_idx = 0;
-                        self.pending_delete_tool_id = None;
-                        actions.save_active_machine_tools = true;
-                    }
-
-                    ui.add_enabled_ui(!is_readonly_builtin, |ui| {
-                        ui.menu_button("+ New Undercut...", |ui| {
-                            let mut picked: Option<(Tool, &'static str)> = None;
-                            if ui
-                                .button("Lollipop Endmill (Ø6 mm)")
-                                .on_hover_text(
-                                    "Create a relieved-neck spherical lollipop cutter for 3D underside deburring and concave undercuts",
-                                )
-                                .clicked()
-                            {
-                                picked = Some((starter_lollipop_6mm(), "lollipop"));
-                            }
-                            if ui
-                                .button("Slot / T-Slot Mill (Ø12 × 4 mm)")
-                                .on_hover_text(
-                                    "Create a relieved-neck horizontal T-slot / keyway disc cutter",
-                                )
-                                .clicked()
-                            {
-                                picked = Some((starter_tslot_12mm(), "slot"));
-                            }
-                            if ui
-                                .button("Dovetail Cutter (Ø12 mm 60°)")
-                                .on_hover_text(
-                                    "Create a relieved-neck 60° inverted-cone dovetail cutter",
-                                )
-                                .clicked()
-                            {
-                                picked = Some((starter_dovetail_60deg_12mm(), "dovetail"));
-                            }
-                            if let Some((mut tool, slug)) = picked {
-                                let next_n = global_lib
-                                    .tools
-                                    .iter()
-                                    .map(|t| t.tool_number)
-                                    .max()
-                                    .unwrap_or(0)
-                                    + 1;
-                                tool.id = ToolId(format!("user_{slug}_t{next_n}"));
-                                tool.tool_number = next_n;
-                                tool.length_offset_number = next_n;
-                                tool.diameter_offset_number = next_n;
-                                global_lib.tools.push(tool);
-                                self.selected_tool_idx = global_lib.tools.len() - 1;
-                                self.selected_preset_idx = 0;
-                                self.pending_delete_tool_id = None;
-                                actions.save_active_machine_tools = true;
-                                ui.close();
-                            }
-                        })
-                        .response
-                        .on_hover_text(
-                            "Create a starter Lollipop, Slot/T-Slot, or Dovetail undercut cutter",
-                        )
-                        .on_disabled_hover_text(
-                            "Clone the built-in machine first to add custom cutters",
-                        );
-                    });
-
-                    let has_selected_tool = !global_lib.tools.is_empty();
-                    if ui
-                        .add_enabled(
-                            !is_readonly_builtin && has_selected_tool,
-                            egui::Button::new("Duplicate Tool"),
-                        )
-                        .on_hover_text(
-                            "Clone the selected cutter with a new unique tool number and ID",
-                        )
-                        .on_disabled_hover_text(if is_readonly_builtin {
-                            "Clone the built-in machine first to duplicate cutters"
-                        } else {
-                            "Select a cutter first to duplicate it"
-                        })
-                        .clicked()
-                    {
-                        let sel_idx = self.selected_tool_idx.min(global_lib.tools.len() - 1);
-                        let mut dup = global_lib.tools[sel_idx].clone();
-                        let next_n = global_lib
-                            .tools
-                            .iter()
-                            .map(|t| t.tool_number)
-                            .max()
-                            .unwrap_or(0)
-                            + 1;
-                        let mut copy_idx = 1usize;
-                        let mut new_id = ToolId(format!("{}_copy_t{next_n}", dup.id.0));
-                        while global_lib.tools.iter().any(|t| t.id == new_id) {
-                            copy_idx += 1;
-                            new_id = ToolId(format!("{}_copy{copy_idx}_t{next_n}", dup.id.0));
+                        if let Some(mc) = machine_ctx.as_mut() {
+                            mc.user_tool_ids.insert(new_id);
                         }
-                        dup.id = new_id;
-                        dup.tool_number = next_n;
-                        dup.length_offset_number = next_n;
-                        dup.diameter_offset_number = next_n;
-                        dup.name = format!("{} (Copy)", dup.name);
-                        let dup_name = dup.name.clone();
-                        global_lib.tools.push(dup);
+                        if self.filter == ToolLibraryFilter::Preferred {
+                            self.filter = ToolLibraryFilter::All;
+                        }
                         self.selected_tool_idx = global_lib.tools.len() - 1;
                         self.selected_preset_idx = 0;
                         self.scroll_to_selected = true;
                         self.pending_delete_tool_id = None;
-                        actions.save_active_machine_tools = true;
-                        self.status_banner = Some(format!(
-                            "Duplicated tool as T{next_n} ('{dup_name}')."
-                        ));
+                        actions.save_user_global_tools = true;
+                    }
+
+                    ui.menu_button("+ New Undercut...", |ui| {
+                        let mut picked: Option<(Tool, &'static str)> = None;
+                        if ui
+                            .button("Lollipop Endmill (D 6 mm)")
+                            .on_hover_text(
+                                "Create a relieved-neck spherical lollipop cutter for 3D underside deburring and concave undercuts",
+                            )
+                            .clicked()
+                        {
+                            picked = Some((starter_lollipop_6mm(), "lollipop"));
+                        }
+                        if ui
+                            .button("Slot / T-Slot Mill (D 12 x 4 mm)")
+                            .on_hover_text(
+                                "Create a relieved-neck horizontal T-slot / keyway disc cutter",
+                            )
+                            .clicked()
+                        {
+                            picked = Some((starter_tslot_12mm(), "slot"));
+                        }
+                        if ui
+                            .button("Dovetail Cutter (D 12 mm 60 deg)")
+                            .on_hover_text(
+                                "Create a relieved-neck 60 deg inverted-cone dovetail cutter",
+                            )
+                            .clicked()
+                        {
+                            picked = Some((starter_dovetail_60deg_12mm(), "dovetail"));
+                        }
+                        if let Some((mut tool, slug)) = picked {
+                            let next_n = global_lib
+                                .tools
+                                .iter()
+                                .map(|t| t.tool_number)
+                                .max()
+                                .unwrap_or(0)
+                                + 1;
+                            let new_id = allocate_unique_user_tool_id(
+                                global_lib,
+                                machine_ctx.as_ref().map(|mc| mc.builtin_tool_ids),
+                                &format!("user_{slug}_t{next_n}"),
+                            );
+                            tool.id = new_id.clone();
+                            tool.tool_number = next_n;
+                            tool.length_offset_number = next_n;
+                            tool.diameter_offset_number = next_n;
+                            global_lib.tools.push(tool);
+                            if let Some(mc) = machine_ctx.as_mut() {
+                                mc.user_tool_ids.insert(new_id);
+                            }
+                            if self.filter == ToolLibraryFilter::Preferred {
+                                self.filter = ToolLibraryFilter::All;
+                            }
+                            self.selected_tool_idx = global_lib.tools.len() - 1;
+                            self.selected_preset_idx = 0;
+                            self.scroll_to_selected = true;
+                            self.pending_delete_tool_id = None;
+                            actions.save_user_global_tools = true;
+                            ui.close();
+                        }
+                    })
+                    .response
+                    .on_hover_text(
+                        "Create a starter Lollipop, Slot/T-Slot, or Dovetail undercut cutter in My Custom Tools",
+                    );
+
+                    let has_selected_tool = !global_lib.tools.is_empty();
+                    if is_selected_builtin {
+                        if ui
+                            .add_enabled(has_selected_tool, egui::Button::new("Clone to My Tools"))
+                            .on_hover_text(
+                                "Copy this read-only built-in cutter into My Custom Tools so you can customize its geometry and material presets",
+                            )
+                            .clicked()
+                        {
+                            clone_selected_requested = true;
+                        }
+                    } else if ui
+                        .add_enabled(has_selected_tool, egui::Button::new("Duplicate Tool"))
+                        .on_hover_text(
+                            "Clone the selected custom cutter with a new unique tool number and ID",
+                        )
+                        .on_disabled_hover_text("Select a cutter first to duplicate it")
+                        .clicked()
+                    {
+                        clone_selected_requested = true;
                     }
 
                     if ui
                         .add_enabled(
-                            !is_readonly_builtin && has_selected_tool,
+                            !is_selected_builtin && has_selected_tool,
                             egui::Button::new("Delete Tool"),
                         )
-                        .on_hover_text("Remove the selected cutter from this tool library")
-                        .on_disabled_hover_text(if is_readonly_builtin {
-                            "Clone the built-in machine first to delete cutters"
+                        .on_hover_text("Remove the selected custom cutter from My Custom Tools")
+                        .on_disabled_hover_text(if is_selected_builtin {
+                            "Built-in catalog cutters are read-only; clone to My Custom Tools to customize"
                         } else {
                             "No cutter selected to delete"
                         })
@@ -397,6 +444,9 @@ impl ToolLibraryModalState {
                             .unwrap_or_default();
                         if refs.is_empty() {
                             let removed = global_lib.tools.remove(sel_idx);
+                            if let Some(mc) = machine_ctx.as_mut() {
+                                mc.user_tool_ids.remove(&removed.id);
+                            }
                             if !global_lib.tools.is_empty() {
                                 self.selected_tool_idx = sel_idx.min(global_lib.tools.len() - 1);
                             } else {
@@ -404,7 +454,7 @@ impl ToolLibraryModalState {
                             }
                             self.selected_preset_idx = 0;
                             self.pending_delete_tool_id = None;
-                            actions.save_active_machine_tools = true;
+                            actions.save_user_global_tools = true;
                             self.status_banner = Some(format!(
                                 "Deleted T{} ('{}') from library.",
                                 removed.tool_number, removed.name
@@ -415,12 +465,10 @@ impl ToolLibraryModalState {
                     }
 
                     if ui
-                        .add_enabled(
-                            !is_readonly_builtin,
-                            egui::Button::new("Import Fusion 360 (.json / .tools)…"),
+                        .button("Import Fusion 360 (.json / .tools)...")
+                        .on_hover_text(
+                            "Import cutters and cutting presets from an Autodesk Fusion 360 JSON or .tools archive into My Custom Tools",
                         )
-                        .on_hover_text("Import cutters and cutting presets from an Autodesk Fusion 360 JSON or .tools archive")
-                        .on_disabled_hover_text("Clone the built-in machine first to import tools")
                         .clicked()
                         && let Some(path) = rfd::FileDialog::new()
                             .add_filter("Fusion 360 Tool Library", &["json", "tools"])
@@ -428,15 +476,29 @@ impl ToolLibraryModalState {
                     {
                         match import_fusion_library_path(&path, None) {
                             Ok(rep) => {
-                                for t in rep.library.tools {
-                                    if let Some(existing) = global_lib.tool_mut(&t.id) {
+                                for mut t in rep.library.tools {
+                                    if machine_ctx
+                                        .as_ref()
+                                        .is_some_and(|mc| mc.builtin_tool_ids.contains(&t.id))
+                                    {
+                                        t.id = allocate_unique_user_tool_id(
+                                            global_lib,
+                                            machine_ctx.as_ref().map(|mc| mc.builtin_tool_ids),
+                                            &format!("user_{}", t.id.0),
+                                        );
+                                    }
+                                    let tid = t.id.clone();
+                                    if let Some(existing) = global_lib.tool_mut(&tid) {
                                         *existing = t;
                                     } else {
                                         global_lib.tools.push(t);
                                     }
+                                    if let Some(mc) = machine_ctx.as_mut() {
+                                        mc.user_tool_ids.insert(tid);
+                                    }
                                 }
                                 global_lib.sort_deterministically();
-                                actions.save_active_machine_tools = true;
+                                actions.save_user_global_tools = true;
                                 let msg = format!(
                                     "Imported {} tool(s) & {} preset(s) from '{}' ({} warning(s)).",
                                     rep.imported_tool_count,
@@ -454,12 +516,10 @@ impl ToolLibraryModalState {
                     }
 
                     if ui
-                        .add_enabled(
-                            !is_readonly_builtin,
-                            egui::Button::new("Load .tools.toml…"),
+                        .button("Load .tools.toml...")
+                        .on_hover_text(
+                            "Merge cutters from a .tools.toml file into My Custom Tools (Global Tool Library)",
                         )
-                        .on_hover_text("Replace the active library with tools loaded from a .tools.toml file")
-                        .on_disabled_hover_text("Clone the built-in machine first to load a custom tool library")
                         .clicked()
                         && let Some(path) = rfd::FileDialog::new()
                             .add_filter("ChipCutter Tool Library", &["toml"])
@@ -467,11 +527,39 @@ impl ToolLibraryModalState {
                     {
                         match ToolLibrary::load_from_path(&path) {
                             Ok(loaded) => {
-                                *global_lib = loaded;
-                                self.selected_tool_idx = 0;
-                                actions.save_active_machine_tools = true;
-                                self.status_banner =
-                                    Some(format!("Loaded library '{}'.", path.display()));
+                                if machine_ctx.is_some() {
+                                    let mut added = 0usize;
+                                    for mut t in loaded.tools {
+                                        if machine_ctx
+                                            .as_ref()
+                                            .is_some_and(|mc| mc.builtin_tool_ids.contains(&t.id))
+                                        {
+                                            continue;
+                                        }
+                                        let tid = t.id.clone();
+                                        if let Some(existing) = global_lib.tool_mut(&tid) {
+                                            *existing = t;
+                                        } else {
+                                            t.id = tid.clone();
+                                            global_lib.tools.push(t);
+                                        }
+                                        if let Some(mc) = machine_ctx.as_mut() {
+                                            mc.user_tool_ids.insert(tid);
+                                        }
+                                        added += 1;
+                                    }
+                                    global_lib.sort_deterministically();
+                                    actions.save_user_global_tools = true;
+                                    self.status_banner = Some(format!(
+                                        "Merged {added} custom tool(s) from '{}'.",
+                                        path.display()
+                                    ));
+                                } else {
+                                    *global_lib = loaded;
+                                    self.selected_tool_idx = 0;
+                                    self.status_banner =
+                                        Some(format!("Loaded library '{}'.", path.display()));
+                                }
                             }
                             Err(e) => {
                                 self.status_banner = Some(format!("Load failed: {e}"));
@@ -481,18 +569,15 @@ impl ToolLibraryModalState {
 
                     if machine_ctx.is_some() {
                         if ui
-                            .add_enabled(
-                                !is_readonly_builtin,
-                                egui::Button::new("Save Machine Tools"),
+                            .button("Save My Tools")
+                            .on_hover_text(
+                                "Persist all editable tools in My Custom Tools to your OS user global tool library",
                             )
-                            .on_hover_text("Persist changes to the active custom machine's tool library on disk")
-                            .on_disabled_hover_text("Built-in machines are read-only; clone the machine first to save edits")
                             .clicked()
                         {
-                            actions.save_active_machine_tools = true;
+                            actions.save_user_global_tools = true;
                             self.status_banner = Some(
-                                "Saved updated tool library to custom machine definition."
-                                    .to_string(),
+                                "Saved custom tools to Global Tool Library.".to_string(),
                             );
                         }
                     } else if ui
@@ -515,8 +600,10 @@ impl ToolLibraryModalState {
                     }
 
                     if ui
-                        .button("Export .tools.toml As…")
-                        .on_hover_text("Export the current tool library to a portable .tools.toml file")
+                        .button("Export .tools.toml As...")
+                        .on_hover_text(
+                            "Export the current tool library to a portable .tools.toml file",
+                        )
                         .clicked()
                         && let Some(path) = rfd::FileDialog::new()
                             .set_file_name("shop_tools.tools.toml")
@@ -534,6 +621,58 @@ impl ToolLibraryModalState {
                     }
                 });
 
+                if is_selected_builtin {
+                    ui.add_space(4.0);
+                    if read_only_builtin_banner(ui, "built-in catalog tool", "Clone to My Tools") {
+                        clone_selected_requested = true;
+                    }
+                }
+
+                if clone_selected_requested && !global_lib.tools.is_empty() {
+                    let sel_idx = self.selected_tool_idx.min(global_lib.tools.len() - 1);
+                    let mut dup = global_lib.tools[sel_idx].clone();
+                    let next_n = global_lib
+                        .tools
+                        .iter()
+                        .map(|t| t.tool_number)
+                        .max()
+                        .unwrap_or(0)
+                        + 1;
+                    let base_slug = format!("user_{}_copy_t{next_n}", dup.id.0);
+                    let new_id = allocate_unique_user_tool_id(
+                        global_lib,
+                        machine_ctx.as_ref().map(|mc| mc.builtin_tool_ids),
+                        &base_slug,
+                    );
+                    dup.id = new_id.clone();
+                    dup.tool_number = next_n;
+                    dup.length_offset_number = next_n;
+                    dup.diameter_offset_number = next_n;
+                    dup.name = if is_selected_builtin {
+                        format!("{} (Custom)", dup.name)
+                    } else {
+                        format!("{} (Copy)", dup.name)
+                    };
+                    let dup_name = dup.name.clone();
+                    global_lib.tools.push(dup);
+                    if let Some(mc) = machine_ctx.as_mut() {
+                        mc.user_tool_ids.insert(new_id);
+                    }
+                    if self.filter == ToolLibraryFilter::Preferred {
+                        self.filter = ToolLibraryFilter::All;
+                    }
+                    self.selected_tool_idx = global_lib.tools.len() - 1;
+                    self.selected_preset_idx = 0;
+                    self.scroll_to_selected = true;
+                    self.pending_delete_tool_id = None;
+                    actions.save_user_global_tools = true;
+                    self.status_banner = Some(if is_selected_builtin {
+                        format!("Cloned built-in tool to My Custom Tools as T{next_n} ('{dup_name}').")
+                    } else {
+                        format!("Duplicated tool as T{next_n} ('{dup_name}').")
+                    });
+                }
+
                 if let Some(banner) = &self.status_banner {
                     inline_banner(ui, BannerKind::Info, banner);
                 }
@@ -547,6 +686,11 @@ impl ToolLibraryModalState {
                 if self.selected_tool_idx >= global_lib.tools.len() {
                     self.selected_tool_idx = global_lib.tools.len() - 1;
                 }
+
+                let is_selected_builtin = machine_ctx.as_ref().is_some_and(|mc| {
+                    mc.builtin_tool_ids
+                        .contains(&global_lib.tools[self.selected_tool_idx].id)
+                });
 
                 // Active-operation usage warning & confirmation guard for in-use tool deletion.
                 let selected_id = global_lib.tools[self.selected_tool_idx].id.clone();
@@ -572,24 +716,27 @@ impl ToolLibraryModalState {
                         )
                     };
                     let pending_this = self.pending_delete_tool_id.as_ref() == Some(&selected_id);
-                    if pending_this && !is_readonly_builtin {
+                    if pending_this && !is_selected_builtin {
                         callout_banner(
                             ui,
                             BannerKind::Warn,
                             Some("Confirm Removal of In-Use Cutter"),
                             |ui| {
                                 ui.label(format!(
-                                    "Referenced by {} active operation(s) ({preview_refs}). Removing deletes it from this machine library only (project-embedded copy remains intact).",
+                                    "Referenced by {} active operation(s) ({preview_refs}). Removing deletes it from My Custom Tools only (project-embedded copy remains intact).",
                                     active_refs.len()
                                 ));
                                 ui.add_space(4.0);
                                 ui.horizontal(|ui| {
                                     if danger_button(ui, "Confirm Delete Tool")
-                                        .on_hover_text("Remove this cutter from the library while keeping any project-embedded copy")
+                                        .on_hover_text("Remove this cutter from My Custom Tools while keeping any project-embedded copy")
                                         .clicked()
                                     {
                                         let removed =
                                             global_lib.tools.remove(self.selected_tool_idx);
+                                        if let Some(mc) = machine_ctx.as_mut() {
+                                            mc.user_tool_ids.remove(&removed.id);
+                                        }
                                         if !global_lib.tools.is_empty() {
                                             self.selected_tool_idx = self
                                                 .selected_tool_idx
@@ -599,7 +746,7 @@ impl ToolLibraryModalState {
                                         }
                                         self.selected_preset_idx = 0;
                                         self.pending_delete_tool_id = None;
-                                        actions.save_active_machine_tools = true;
+                                        actions.save_user_global_tools = true;
                                         self.status_banner = Some(format!(
                                             "Deleted in-use T{} ('{}') from library.",
                                             removed.tool_number, removed.name
@@ -632,12 +779,12 @@ impl ToolLibraryModalState {
                     self.pending_delete_tool_id = None;
                 }
 
-                let body_w = ui.available_width().max(700.0);
-                let body_h = (ui.available_height() - 38.0).max(280.0);
-                let left_w = (body_w * 0.36).clamp(276.0, 340.0);
+                let body_w = ui.available_width().max(720.0);
+                let body_h = (ui.available_height() - 56.0).max(200.0);
+                let left_w = (body_w * 0.36).clamp(276.0, 336.0);
                 let gap_w = 10.0_f32;
-                let right_w = (body_w - left_w - gap_w - 2.0).max(380.0);
-                let list_h = (body_h - 238.0).clamp(130.0, 292.0);
+                let right_w = (body_w - left_w - gap_w - 4.0).max(380.0);
+                let list_h = (body_h - 260.0).clamp(100.0, 320.0);
 
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = gap_w;
@@ -648,16 +795,29 @@ impl ToolLibraryModalState {
                         egui::Layout::top_down(egui::Align::LEFT),
                         |ui| {
                             ui.set_max_width(left_w);
-                            let pre_filtered_count = if self.search_query.trim().is_empty() {
-                                global_lib.tools.len()
-                            } else {
-                                global_lib
-                                    .tools
-                                    .iter()
-                                    .filter(|t| tool_matches_search(t, &self.search_query))
-                                    .count()
+                            let matches_scope = |t: &Tool| -> bool {
+                                match self.filter {
+                                    ToolLibraryFilter::All => true,
+                                    ToolLibraryFilter::Preferred => machine_ctx
+                                        .as_ref()
+                                        .is_none_or(|mc| mc.preferred_tool_ids.contains(&t.id)),
+                                    ToolLibraryFilter::Custom => machine_ctx
+                                        .as_ref()
+                                        .is_none_or(|mc| mc.user_tool_ids.contains(&t.id)),
+                                }
                             };
-                            if self.search_query.trim().is_empty() {
+                            let filtered_indices: Vec<usize> = global_lib
+                                .tools
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(idx, t)| {
+                                    (matches_scope(t) && tool_matches_search(t, &self.search_query))
+                                        .then_some(idx)
+                                })
+                                .collect();
+                            if self.search_query.trim().is_empty()
+                                && self.filter == ToolLibraryFilter::All
+                            {
                                 ui.strong(format!(
                                     "{} ({} tools)",
                                     global_lib.name,
@@ -667,7 +827,7 @@ impl ToolLibraryModalState {
                                 ui.strong(format!(
                                     "{} ({} / {} tools)",
                                     global_lib.name,
-                                    pre_filtered_count,
+                                    filtered_indices.len(),
                                     global_lib.tools.len()
                                 ));
                             }
@@ -675,18 +835,10 @@ impl ToolLibraryModalState {
                             search_input(
                                 ui,
                                 &mut self.search_query,
-                                "Filter tools…",
+                                "Filter tools...",
                                 (left_w - 16.0).max(160.0),
                             );
                             ui.add_space(2.0);
-                            let filtered_indices: Vec<usize> = global_lib
-                                .tools
-                                .iter()
-                                .enumerate()
-                                .filter_map(|(idx, t)| {
-                                    tool_matches_search(t, &self.search_query).then_some(idx)
-                                })
-                                .collect();
                             egui::ScrollArea::vertical()
                                 .id_salt("tool_lib_left_list")
                                 .max_height(list_h)
@@ -696,23 +848,62 @@ impl ToolLibraryModalState {
                                     let scroll_now = std::mem::take(&mut self.scroll_to_selected);
                                     if filtered_indices.is_empty() {
                                         ui.add_space(6.0);
-                                        ui.weak("No matching tools.");
-                                        if ui
-                                            .small_button("Clear filter")
-                                            .on_hover_text(
-                                                "Reset the tool filter to show all cutters",
-                                            )
-                                            .clicked()
+                                        if self.filter == ToolLibraryFilter::Custom
+                                            && self.search_query.trim().is_empty()
                                         {
-                                            self.search_query.clear();
+                                            ui.weak(
+                                                "No custom tools yet. Click '+ New Cutter' or 'Clone to My Tools'.",
+                                            );
+                                        } else {
+                                            ui.weak("No matching tools.");
                                         }
+                                        ui.horizontal(|ui| {
+                                            if !self.search_query.trim().is_empty()
+                                                && ui
+                                                    .small_button("Clear filter")
+                                                    .on_hover_text(
+                                                        "Reset the search query to show matching tools",
+                                                    )
+                                                    .clicked()
+                                            {
+                                                self.search_query.clear();
+                                            }
+                                            if self.filter != ToolLibraryFilter::All
+                                                && ui
+                                                    .small_button("Show All Tools")
+                                                    .on_hover_text(
+                                                        "Switch filter pill back to All Tools",
+                                                    )
+                                                    .clicked()
+                                            {
+                                                self.filter = ToolLibraryFilter::All;
+                                            }
+                                        });
                                     } else {
                                         for idx in filtered_indices {
                                             let t = &global_lib.tools[idx];
                                             let sel = idx == self.selected_tool_idx;
+                                            let item_tip = if let Some(mc) = machine_ctx.as_ref() {
+                                                let origin = if mc.builtin_tool_ids.contains(&t.id)
+                                                {
+                                                    "Built-In (Read-Only)"
+                                                } else {
+                                                    "My Custom Tool (Editable)"
+                                                };
+                                                if mc.preferred_tool_ids.contains(&t.id) {
+                                                    format!(
+                                                        "{origin} | Preferred for {active_machine_label}"
+                                                    )
+                                                } else {
+                                                    origin.to_string()
+                                                }
+                                            } else {
+                                                "Inspect or edit this cutting tool's geometry and material presets"
+                                                    .to_string()
+                                            };
                                             let resp = ui
                                                 .selectable_label(sel, t.summary_label())
-                                                .on_hover_text("Inspect or edit this cutting tool's geometry and material presets");
+                                                .on_hover_text(item_tip);
                                             if sel && scroll_now {
                                                 resp.scroll_to_me(Some(egui::Align::Center));
                                             }
@@ -733,7 +924,9 @@ impl ToolLibraryModalState {
                             ui.horizontal(|ui| {
                                 if ui
                                     .button("Sync / Embed into Active Project")
-                                    .on_hover_text("Copy/update this tool inside `.chip.toml` and mark dependent operations Dirty")
+                                    .on_hover_text(
+                                        "Copy/update this tool inside `.chip.toml` and mark dependent operations Dirty",
+                                    )
                                     .clicked()
                                 {
                                     history.record_before_edit("Sync Tool into Project", None, project);
@@ -749,6 +942,7 @@ impl ToolLibraryModalState {
 
                     // Right column: Aligned two-column collapsible property cards
                     let tool = &mut global_lib.tools[self.selected_tool_idx];
+                    let pre_tool_snapshot = (!is_selected_builtin).then(|| tool.clone());
                     ui.allocate_ui_with_layout(
                         egui::vec2(right_w, body_h),
                         egui::Layout::top_down(egui::Align::LEFT),
@@ -759,6 +953,25 @@ impl ToolLibraryModalState {
                                 .show(ui, |ui| {
                                     ui.set_width((right_w - 14.0).max(340.0));
 
+                                    if machine_ctx.is_some() {
+                                        ui.horizontal(|ui| {
+                                            if is_selected_builtin {
+                                                badge_pill(
+                                                    ui,
+                                                    "Built-In (Read-Only)",
+                                                    BadgeTone::Warn,
+                                                );
+                                            } else {
+                                                badge_pill(
+                                                    ui,
+                                                    "My Custom Tool (Editable)",
+                                                    BadgeTone::Info,
+                                                );
+                                            }
+                                        });
+                                        ui.add_space(4.0);
+                                    }
+
                                     // 1. Tool Identity (expanded by default)
                                     section_card(
                                         ui,
@@ -766,7 +979,7 @@ impl ToolLibraryModalState {
                                         "Tool Identity",
                                         true,
                                         |ui| {
-                                            ui.add_enabled_ui(!is_readonly_builtin, |ui| {
+                                            ui.add_enabled_ui(!is_selected_builtin, |ui| {
                                                 inspector_grid(ui, "tool_identity_grid", |ui| {
                                                     let name_tip = "Descriptive name for this cutting tool (shown in Toolpath Browser and G-code comments)";
                                                     grid_row(ui, "Name", Some(name_tip), |ui| {
@@ -879,7 +1092,7 @@ impl ToolLibraryModalState {
                                                 ),
                                             }
                                             ui.add_space(4.0);
-                                            ui.add_enabled_ui(!is_readonly_builtin, |ui| {
+                                            ui.add_enabled_ui(!is_selected_builtin, |ui| {
                                                 show_cutter_geometry_editor(ui, tool, unit);
                                             });
                                         },
@@ -892,15 +1105,16 @@ impl ToolLibraryModalState {
                                         "Material Cutting Presets",
                                         true,
                                         |ui| {
-                                            ui.add_enabled_ui(!is_readonly_builtin, |ui| {
+                                            ui.add_enabled_ui(!is_selected_builtin, |ui| {
                                                 if show_presets_editor(
                                                     ui,
                                                     tool,
                                                     unit,
                                                     &mut self.selected_preset_idx,
                                                     &mut self.lock_chipload,
+                                                    active_machine_max_rpm,
                                                 ) {
-                                                    actions.save_active_machine_tools = true;
+                                                    actions.save_user_global_tools = true;
                                                 }
                                             });
                                         },
@@ -913,7 +1127,7 @@ impl ToolLibraryModalState {
                                         "Controller Offsets (H / D)",
                                         false,
                                         |ui| {
-                                            ui.add_enabled_ui(!is_readonly_builtin, |ui| {
+                                            ui.add_enabled_ui(!is_selected_builtin, |ui| {
                                                 inspector_grid(ui, "tool_offsets_grid", |ui| {
                                                     edit_offset_number_row(
                                                         ui,
@@ -939,7 +1153,7 @@ impl ToolLibraryModalState {
                                         "Vendor & Catalog Info",
                                         false,
                                         |ui| {
-                                            ui.add_enabled_ui(!is_readonly_builtin, |ui| {
+                                            ui.add_enabled_ui(!is_selected_builtin, |ui| {
                                                 inspector_grid(ui, "tool_vendor_grid", |ui| {
                                                     let vendor_tip = "Optional cutter manufacturer or supplier name (e.g., Harvey Tool, Datron, Lakeshore Carbide)";
                                                     grid_row(ui, "Vendor", Some(vendor_tip), |ui| {
@@ -967,6 +1181,11 @@ impl ToolLibraryModalState {
                                 });
                         },
                     );
+                    if let Some(pre_snap) = pre_tool_snapshot
+                        && *tool != pre_snap
+                    {
+                        actions.save_user_global_tools = true;
+                    }
                 });
             },
             |ui| {
@@ -989,6 +1208,22 @@ impl ToolLibraryModalState {
         self.open = keep_open && !close_clicked;
         actions
     }
+}
+
+fn allocate_unique_user_tool_id(
+    global_lib: &ToolLibrary,
+    builtin_ids: Option<&BTreeSet<ToolId>>,
+    base_slug: &str,
+) -> ToolId {
+    let mut cand = ToolId(base_slug.to_string());
+    let mut suffix = 2usize;
+    while global_lib.tools.iter().any(|t| t.id == cand)
+        || builtin_ids.is_some_and(|b| b.contains(&cand))
+    {
+        cand = ToolId(format!("{base_slug}_{suffix}"));
+        suffix += 1;
+    }
+    cand
 }
 
 fn tool_matches_search(tool: &Tool, query: &str) -> bool {
@@ -1832,55 +2067,66 @@ mod tests {
             "project-embedded copy must remain intact after removing from machine library"
         );
 
-        // 8. Built-in read-only machine disables Duplicate Tool & Delete Tool.
+        // 8. Built-in catalog tools are read-only templates (Delete disabled), with one-click Clone to My Tools.
         let builtin_machines = builtin_machine_definitions();
         let builtin_id = builtin_machines[0].id.clone();
-        let count_before_ro = global_lib.tools.len();
+        let mut ro_catalog =
+            chip_machines::build_global_tool_catalog(None, &builtin_machines, Some(&builtin_id));
+        let mut ro_lib = ro_catalog.library.clone();
+        modal.selected_tool_idx = 0;
+        let count_before_ro = ro_lib.tools.len();
         let mut ro_out = ctx.run_ui(base_input(Vec::new(), &mut time), |ui| {
             let _ = modal.show_with_machine(
                 ui.ctx(),
-                &mut global_lib,
+                &mut ro_lib,
                 &mut project,
                 &mut history,
                 &mut logs,
                 Some(ToolLibraryMachineContext {
                     machines: &builtin_machines,
                     active_machine_id: &builtin_id,
+                    preferred_tool_ids: &ro_catalog.preferred_tool_ids,
+                    user_tool_ids: &mut ro_catalog.user_tool_ids,
+                    builtin_tool_ids: &ro_catalog.builtin_tool_ids,
                 }),
             );
         });
         ro_out.textures_delta.clear();
-        let ro_dup_pos = collect_text_shapes(&ro_out.shapes)
+        let ro_del_pos = collect_text_shapes(&ro_out.shapes)
             .into_iter()
-            .find(|(t, _)| t == "Duplicate Tool")
-            .expect("Duplicate Tool button must render")
+            .find(|(t, _)| t == "Delete Tool")
+            .expect("Delete Tool button must render")
             .1
             .center();
-        let mut ro_click = ctx.run_ui(base_input(click_at(ro_dup_pos), &mut time), |ui| {
+        let mut ro_click = ctx.run_ui(base_input(click_at(ro_del_pos), &mut time), |ui| {
             let _ = modal.show_with_machine(
                 ui.ctx(),
-                &mut global_lib,
+                &mut ro_lib,
                 &mut project,
                 &mut history,
                 &mut logs,
                 Some(ToolLibraryMachineContext {
                     machines: &builtin_machines,
                     active_machine_id: &builtin_id,
+                    preferred_tool_ids: &ro_catalog.preferred_tool_ids,
+                    user_tool_ids: &mut ro_catalog.user_tool_ids,
+                    builtin_tool_ids: &ro_catalog.builtin_tool_ids,
                 }),
             );
         });
         ro_click.textures_delta.clear();
         assert_eq!(
-            global_lib.tools.len(),
+            ro_lib.tools.len(),
             count_before_ro,
-            "Duplicate Tool must be disabled on read-only built-in machines"
+            "Delete Tool must be disabled on read-only built-in catalog tools"
         );
 
-        // 9. Presets Editor: Material, Coolant Override, Lead/Ramp/Plunge feeds (in Inch), + Preset & - Delete Preset.
+        // 9. Presets Editor: Canonical Material ComboBox, Coolant Override, Lead/Ramp/Plunge feeds (in Inch), + Preset & - Delete Preset.
         let preset_ctx = egui::Context::default();
         let mut preset_tool = t0;
         preset_tool.presets.truncate(1);
-        preset_tool.presets[0].material = "Aluminum 6061".to_string();
+        preset_tool.presets[0].material_id = Some(ALUMINUM_6061_T6_ID.to_string());
+        preset_tool.presets[0].material = "Aluminum 6061-T6".to_string();
         preset_tool.presets[0].coolant_override = None;
         preset_tool.presets[0].lead_feed_mm_min = 600.0;
         preset_tool.presets[0].ramp_feed_mm_min = 400.0;
@@ -1895,7 +2141,7 @@ mod tests {
                            t: &mut f64| {
             let mut out = preset_ctx.run_ui(base_input(events, t), |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
-                    show_presets_editor(ui, tool, DisplayUnit::Inch, sel, lock);
+                    show_presets_editor(ui, tool, DisplayUnit::Inch, sel, lock, Some(24_000.0));
                 });
             });
             out.textures_delta.clear();
@@ -2017,7 +2263,7 @@ mod tests {
         assert_ne!(preset_tool.presets[0].ramp_feed_mm_min, ramp_orig);
         assert_ne!(preset_tool.presets[0].plunge_feed_mm_min, plunge_orig);
 
-        // Edit preset Material text and Coolant Override ComboBox.
+        // Edit preset canonical Material ComboBox and Coolant Override ComboBox.
         let p_mat = run_presets(
             Vec::new(),
             &mut preset_tool,
@@ -2027,8 +2273,8 @@ mod tests {
         );
         let mat_val_pos = p_mat
             .iter()
-            .find(|(t, _)| t == "Aluminum 6061")
-            .expect("Material text edit must render")
+            .find(|(t, _)| t == "Aluminum 6061-T6")
+            .expect("Canonical Material ComboBox must render")
             .1
             .center();
         let _ = run_presets(
@@ -2038,16 +2284,43 @@ mod tests {
             &mut lock_cl,
             &mut time,
         );
-        let _ = run_presets(
-            vec![egui::Event::Text(" T6".to_string())],
+        let opened_mat = run_presets(
+            Vec::new(),
             &mut preset_tool,
             &mut sel_preset,
             &mut lock_cl,
             &mut time,
         );
-        assert!(preset_tool.presets[0].material.contains("T6"));
+        let brass_pos = opened_mat
+            .iter()
+            .find(|(t, _)| t == "Brass C360 (Free-Machining)")
+            .expect("Brass C360 option must render in canonical Material ComboBox")
+            .1
+            .center();
+        let _ = run_presets(
+            click_at(brass_pos),
+            &mut preset_tool,
+            &mut sel_preset,
+            &mut lock_cl,
+            &mut time,
+        );
+        assert_eq!(
+            preset_tool.presets[0].material_id.as_deref(),
+            Some(chip_tools::BRASS_C360_ID)
+        );
+        assert_eq!(
+            preset_tool.presets[0].material,
+            "Brass C360 (Free-Machining)"
+        );
 
-        let cool_ovr_pos = p_mat
+        let p_after_mat = run_presets(
+            Vec::new(),
+            &mut preset_tool,
+            &mut sel_preset,
+            &mut lock_cl,
+            &mut time,
+        );
+        let cool_ovr_pos = p_after_mat
             .iter()
             .find(|(t, _)| t.starts_with("Tool Default"))
             .expect("Coolant Override combo must render")
@@ -2301,5 +2574,466 @@ mod tests {
         assert!(restored_texts.iter().any(|(t, _)| t == &t0_label));
         assert!(restored_texts.iter().any(|(t, _)| t == &t2_label));
         assert_eq!(modal.selected_tool_idx, 2);
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used, clippy::expect_used)]
+    fn m127_tool_library_modal_with_machine_opening_stability_10_frames() {
+        let ctx = egui::Context::default();
+        let machines = chip_machines::builtin_machine_definitions();
+        let active_mid = chip_machines::CARVERA_MACHINE_ID.to_string();
+        let mut catalog =
+            chip_machines::build_global_tool_catalog(None, &machines, Some(&active_mid));
+        let mut global_lib = catalog.library.clone();
+        let mut modal = ToolLibraryModalState::new();
+        modal.open = true;
+        let mut project = ProjectDocument::new("m127_stability");
+        let mut history = UndoHistory::new(8);
+        let mut logs = Vec::new();
+        let win_id = egui::Id::unique("chipcutter_tool_library_modal");
+
+        let mut rects = Vec::new();
+        for frame in 0..10 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1400.0, 900.0),
+                )),
+                time: Some(frame as f64 * 0.016),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let _ = modal.show_with_machine(
+                    ui.ctx(),
+                    &mut global_lib,
+                    &mut project,
+                    &mut history,
+                    &mut logs,
+                    Some(ToolLibraryMachineContext {
+                        machines: &machines,
+                        active_machine_id: &active_mid,
+                        preferred_tool_ids: &catalog.preferred_tool_ids,
+                        user_tool_ids: &mut catalog.user_tool_ids,
+                        builtin_tool_ids: &catalog.builtin_tool_ids,
+                    }),
+                );
+            });
+            out.textures_delta.clear();
+            let rect = ctx
+                .memory(|m| m.area_rect(win_id))
+                .expect("Tool Library window rect must exist on every opening frame");
+            rects.push(rect);
+        }
+
+        assert!(
+            rects[0].width() >= 860.0,
+            "Opening frame must render at full width (>= 860 px), got {:.1} px",
+            rects[0].width()
+        );
+        let settled_w = rects[1].width();
+        let settled_h = rects[1].height();
+        assert!(
+            (rects[0].width() - settled_w).abs() <= 1.0,
+            "Tool Library width expanded on open: frame 1 {:.2} vs frame 2 {:.2}",
+            rects[0].width(),
+            settled_w
+        );
+        for (idx, r) in rects.iter().enumerate().skip(2) {
+            assert!(
+                (r.width() - settled_w).abs() <= 1.0 && (r.height() - settled_h).abs() <= 1.0,
+                "Tool Library window drifted on frame {}: ({:.2}, {:.2}) vs settled ({:.2}, {:.2})",
+                idx + 1,
+                r.width(),
+                r.height(),
+                settled_w,
+                settled_h
+            );
+        }
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used, clippy::expect_used)]
+    fn m127_global_tool_library_filters_clone_canonical_material_and_generate() {
+        let ctx = egui::Context::default();
+        let machines = chip_machines::builtin_machine_definitions();
+        let carvera = chip_machines::builtin_carvera_machine();
+        let active_mid = carvera.id.clone();
+        let mut catalog =
+            chip_machines::build_global_tool_catalog(None, &machines, Some(&active_mid));
+        let mut global_lib = catalog.library.clone();
+        let mut modal = ToolLibraryModalState::new();
+        modal.open = true;
+        modal.selected_tool_idx = 0;
+        let mut project = ProjectDocument::new("m127_global_tl");
+        let mut history = UndoHistory::new(8);
+        let mut logs = Vec::new();
+        let mut time = 1.0;
+
+        let run_frame = |events: Vec<egui::Event>,
+                         modal: &mut ToolLibraryModalState,
+                         global_lib: &mut ToolLibrary,
+                         catalog: &mut chip_machines::GlobalToolCatalog,
+                         project: &mut ProjectDocument,
+                         history: &mut UndoHistory,
+                         logs: &mut Vec<String>,
+                         t: &mut f64| {
+            *t += 0.2;
+            let mut acts = ToolLibraryMachineActions::default();
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1400.0, 900.0),
+                    )),
+                    time: Some(*t),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    acts = modal.show_with_machine(
+                        ui.ctx(),
+                        global_lib,
+                        project,
+                        history,
+                        logs,
+                        Some(ToolLibraryMachineContext {
+                            machines: &machines,
+                            active_machine_id: &active_mid,
+                            preferred_tool_ids: &catalog.preferred_tool_ids,
+                            user_tool_ids: &mut catalog.user_tool_ids,
+                            builtin_tool_ids: &catalog.builtin_tool_ids,
+                        }),
+                    );
+                },
+            );
+            out.textures_delta.clear();
+            (collect_text_shapes(&out.shapes), acts)
+        };
+
+        // 1. Verify filter pills render cleanly: All Tools, Preferred (<Active Machine>), My Custom Tools
+        let _ = run_frame(
+            Vec::new(),
+            &mut modal,
+            &mut global_lib,
+            &mut catalog,
+            &mut project,
+            &mut history,
+            &mut logs,
+            &mut time,
+        );
+        let (texts, _) = run_frame(
+            Vec::new(),
+            &mut modal,
+            &mut global_lib,
+            &mut catalog,
+            &mut project,
+            &mut history,
+            &mut logs,
+            &mut time,
+        );
+        let pref_pill = format!("Preferred ({})", carvera.name);
+        for expected in [
+            "All Tools",
+            pref_pill.as_str(),
+            "My Custom Tools",
+            "Clone to My Tools",
+        ] {
+            assert!(
+                texts.iter().any(|(t, _)| t == expected),
+                "expected '{expected}' in Tool Library Manager"
+            );
+        }
+
+        // 2. Click Preferred filter pill -> switches filter to Preferred
+        let pref_pos = texts
+            .iter()
+            .find(|(t, _)| t == &pref_pill)
+            .expect("Preferred pill must exist")
+            .1
+            .center();
+        let _ = run_frame(
+            click_at(pref_pos),
+            &mut modal,
+            &mut global_lib,
+            &mut catalog,
+            &mut project,
+            &mut history,
+            &mut logs,
+            &mut time,
+        );
+        assert_eq!(modal.filter, ToolLibraryFilter::Preferred);
+
+        // 3. Click Clone to My Tools on built-in tool while built-in machine is active -> creates editable user tool
+        let count_before = global_lib.tools.len();
+        let (pref_texts, _) = run_frame(
+            Vec::new(),
+            &mut modal,
+            &mut global_lib,
+            &mut catalog,
+            &mut project,
+            &mut history,
+            &mut logs,
+            &mut time,
+        );
+        let clone_pos = pref_texts
+            .iter()
+            .find(|(t, _)| t == "Clone to My Tools")
+            .expect("Clone to My Tools button must render")
+            .1
+            .center();
+        let (_, clone_acts) = run_frame(
+            click_at(clone_pos),
+            &mut modal,
+            &mut global_lib,
+            &mut catalog,
+            &mut project,
+            &mut history,
+            &mut logs,
+            &mut time,
+        );
+        assert!(clone_acts.save_user_global_tools);
+        assert_eq!(global_lib.tools.len(), count_before + 1);
+        let cloned_tool = &global_lib.tools[modal.selected_tool_idx];
+        assert!(catalog.user_tool_ids.contains(&cloned_tool.id));
+        assert!(!catalog.builtin_tool_ids.contains(&cloned_tool.id));
+
+        // 4. Switch to My Custom Tools filter pill -> cloned tool is visible and editable
+        let (after_clone_texts, _) = run_frame(
+            Vec::new(),
+            &mut modal,
+            &mut global_lib,
+            &mut catalog,
+            &mut project,
+            &mut history,
+            &mut logs,
+            &mut time,
+        );
+        let custom_pos = after_clone_texts
+            .iter()
+            .find(|(t, _)| t == "My Custom Tools")
+            .expect("My Custom Tools pill must render")
+            .1
+            .center();
+        let _ = run_frame(
+            click_at(custom_pos),
+            &mut modal,
+            &mut global_lib,
+            &mut catalog,
+            &mut project,
+            &mut history,
+            &mut logs,
+            &mut time,
+        );
+        assert_eq!(modal.filter, ToolLibraryFilter::Custom);
+        let (custom_texts, _) = run_frame(
+            Vec::new(),
+            &mut modal,
+            &mut global_lib,
+            &mut catalog,
+            &mut project,
+            &mut history,
+            &mut logs,
+            &mut time,
+        );
+        assert!(
+            custom_texts
+                .iter()
+                .any(|(t, _)| t == "My Custom Tool (Editable)"),
+            "cloned tool must show editable badge"
+        );
+
+        // 5. Presets Editor: + Generate for Material... appends physics-derived Machinable Wax preset
+        //    and switching Material ComboBox to Custom Material... reveals Custom Material TextEdit
+        let p_ctx = egui::Context::default();
+        let mut editable_tool = global_lib.tools[modal.selected_tool_idx].clone();
+        editable_tool.presets.truncate(1);
+        let mut sel_p = 0usize;
+        let mut lock_cl = true;
+        let run_p = |events: Vec<egui::Event>,
+                     tool: &mut Tool,
+                     sel: &mut usize,
+                     lock: &mut bool,
+                     t: &mut f64| {
+            *t += 0.2;
+            let mut changed = false;
+            let mut out = p_ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(700.0, 900.0),
+                    )),
+                    time: Some(*t),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        changed |= show_presets_editor(
+                            ui,
+                            tool,
+                            DisplayUnit::Millimeter,
+                            sel,
+                            lock,
+                            Some(carvera.spindle.max_rpm),
+                        );
+                    });
+                },
+            );
+            out.textures_delta.clear();
+            (collect_text_shapes(&out.shapes), changed)
+        };
+
+        let _ = run_p(
+            Vec::new(),
+            &mut editable_tool,
+            &mut sel_p,
+            &mut lock_cl,
+            &mut time,
+        );
+        let (p_texts, _) = run_p(
+            Vec::new(),
+            &mut editable_tool,
+            &mut sel_p,
+            &mut lock_cl,
+            &mut time,
+        );
+        let gen_pos = p_texts
+            .iter()
+            .find(|(t, _)| t == "+ Generate for Material...")
+            .expect("+ Generate for Material... menu button must render")
+            .1
+            .center();
+        let _ = run_p(
+            click_at(gen_pos),
+            &mut editable_tool,
+            &mut sel_p,
+            &mut lock_cl,
+            &mut time,
+        );
+        let _ = run_p(
+            Vec::new(),
+            &mut editable_tool,
+            &mut sel_p,
+            &mut lock_cl,
+            &mut time,
+        );
+        let (menu_texts, _) = run_p(
+            Vec::new(),
+            &mut editable_tool,
+            &mut sel_p,
+            &mut lock_cl,
+            &mut time,
+        );
+        let wax_pos = menu_texts
+            .iter()
+            .find(|(t, _)| t == "Machinable Wax")
+            .expect("Machinable Wax must appear in + Generate for Material... menu")
+            .1
+            .center();
+        let (_, gen_changed) = run_p(
+            click_at(wax_pos),
+            &mut editable_tool,
+            &mut sel_p,
+            &mut lock_cl,
+            &mut time,
+        );
+        assert!(gen_changed);
+        assert_eq!(editable_tool.presets.len(), 2);
+        assert_eq!(sel_p, 1);
+        assert_eq!(
+            editable_tool.presets[1].material_id.as_deref(),
+            Some(chip_tools::MACHINABLE_WAX_ID)
+        );
+        assert!(editable_tool.presets[1].spindle_rpm <= carvera.spindle.max_rpm + 1.0);
+
+        // Switch canonical Material ComboBox to Custom Material... -> reveals Custom Material TextEdit
+        let (wax_texts, _) = run_p(
+            Vec::new(),
+            &mut editable_tool,
+            &mut sel_p,
+            &mut lock_cl,
+            &mut time,
+        );
+        let mat_row_y = wax_texts
+            .iter()
+            .find(|(t, _)| t == "Material")
+            .expect("Material row label must render")
+            .1
+            .center()
+            .y;
+        let mat_cb_pos = wax_texts
+            .iter()
+            .find(|(t, r)| t == "Machinable Wax" && (r.center().y - mat_row_y).abs() < 12.0)
+            .expect("Machinable Wax selected in Material ComboBox")
+            .1
+            .center();
+        let _ = run_p(
+            click_at(mat_cb_pos),
+            &mut editable_tool,
+            &mut sel_p,
+            &mut lock_cl,
+            &mut time,
+        );
+        // Let the popup open for one frame, then hover & scroll down to Custom Material...
+        let _ = run_p(
+            Vec::new(),
+            &mut editable_tool,
+            &mut sel_p,
+            &mut lock_cl,
+            &mut time,
+        );
+        let popup_hover = egui::pos2(mat_cb_pos.x, mat_cb_pos.y + 80.0);
+        let _ = run_p(
+            vec![egui::Event::PointerMoved(popup_hover)],
+            &mut editable_tool,
+            &mut sel_p,
+            &mut lock_cl,
+            &mut time,
+        );
+        let _ = run_p(
+            vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -400.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            &mut editable_tool,
+            &mut sel_p,
+            &mut lock_cl,
+            &mut time,
+        );
+        let (mat_popup, _) = run_p(
+            Vec::new(),
+            &mut editable_tool,
+            &mut sel_p,
+            &mut lock_cl,
+            &mut time,
+        );
+        let custom_opt_pos = mat_popup
+            .iter()
+            .find(|(t, _)| t == "Custom Material...")
+            .expect("Custom Material... option must appear in Material ComboBox")
+            .1
+            .center();
+        let _ = run_p(
+            click_at(custom_opt_pos),
+            &mut editable_tool,
+            &mut sel_p,
+            &mut lock_cl,
+            &mut time,
+        );
+        assert_eq!(editable_tool.presets[1].material_id, None);
+        let (custom_row_texts, _) = run_p(
+            Vec::new(),
+            &mut editable_tool,
+            &mut sel_p,
+            &mut lock_cl,
+            &mut time,
+        );
+        assert!(
+            custom_row_texts.iter().any(|(t, _)| t == "Custom Material"),
+            "Custom Material TextEdit row must render when Custom Material... is selected"
+        );
     }
 }

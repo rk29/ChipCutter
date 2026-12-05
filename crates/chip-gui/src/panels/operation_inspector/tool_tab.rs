@@ -1,9 +1,11 @@
 use chip_cam::{MachinabilityFix, OperationMachinabilityReport};
+use chip_machines::MachineDefinition;
 use chip_math::DisplayUnit;
 use chip_project::ProjectDocument;
 use chip_tools::{
-    CoolantMode, Tool, ToolLibrary, chipload_from_feed, compute_radial_chip_thinning,
-    feed_from_chipload, match_best_preset_for_material, rpm_from_surface_speed,
+    AUTO_MATERIAL_PRESET_ID, CoolantMode, CuttingPreset, PresetMatchQuality, Tool, ToolLibrary,
+    chipload_from_feed, compute_radial_chip_thinning, evaluate_preset_match, feed_from_chipload,
+    is_auto_material_preset_id, match_best_preset_with_quality, rpm_from_surface_speed,
     surface_speed_from_rpm,
 };
 
@@ -11,8 +13,9 @@ use super::machinability_card::{MachinabilityCardCtx, show_machinability_card};
 use crate::{
     theme::ThemeTokens,
     widgets::{
-        BannerKind, COMBO_COL_WIDTH, INPUT_COL_WIDTH, drag_feed_mm_min, drag_length_mm, grid_row,
-        inline_banner, inspector_grid, preset_reset_controls, section_card,
+        BadgeTone, BannerKind, COMBO_COL_WIDTH, INPUT_COL_WIDTH, badge_pill, drag_feed_mm_min,
+        drag_length_mm, grid_row, inline_banner, inspector_grid, preset_reset_controls,
+        section_card,
     },
 };
 
@@ -21,10 +24,12 @@ pub struct ToolTabCtx<'a> {
     pub setup_idx: usize,
     pub op_idx: usize,
     pub global_tools: &'a ToolLibrary,
+    pub active_machine: Option<&'a MachineDefinition>,
     pub display_unit: DisplayUnit,
     pub lock_chipload: &'a mut bool,
     pub open_tool_manager: &'a mut bool,
     pub open_project_material: &'a mut bool,
+    pub materialize_derived_preset: &'a mut bool,
     pub machinability_report: Option<&'a OperationMachinabilityReport>,
     pub machine_name: &'a str,
     pub show_reach_heatmap: &'a mut bool,
@@ -39,10 +44,12 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
         setup_idx,
         op_idx,
         global_tools,
+        active_machine,
         display_unit,
         lock_chipload,
         open_tool_manager,
         open_project_material,
+        materialize_derived_preset,
         machinability_report,
         machine_name,
         show_reach_heatmap,
@@ -53,6 +60,10 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
 
     let op_kind = project.setups[setup_idx].operations[op_idx].kind;
     let tok = ThemeTokens::from_ui(ui);
+    let preferred_ids = active_machine
+        .map(MachineDefinition::preferred_tool_ids)
+        .unwrap_or_default();
+    let active_machine_max_rpm = active_machine.map(|m| m.spindle.max_rpm);
 
     section_card(
         ui,
@@ -90,10 +101,13 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                 grid_row(
                     ui,
                     "Active Cutter",
-                    Some("Select a compatible cutter from Project Tools or Active Machine Library"),
+                    Some(
+                        "Select a compatible cutter from Project Tools, Preferred Machine Tools, or the Global Tool Library",
+                    ),
                     |ui| {
                         let mut project_compat: Vec<&Tool> = Vec::new();
-                        let mut machine_compat: Vec<&Tool> = Vec::new();
+                        let mut preferred_compat: Vec<&Tool> = Vec::new();
+                        let mut global_other_compat: Vec<&Tool> = Vec::new();
                         let mut incompat_tools: Vec<&Tool> = Vec::new();
                         for pt in &project.tools {
                             if op_kind.is_compatible_with_tool(pt) {
@@ -107,7 +121,11 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                                 continue;
                             }
                             if op_kind.is_compatible_with_tool(gt) {
-                                machine_compat.push(gt);
+                                if preferred_ids.contains(&gt.id) {
+                                    preferred_compat.push(gt);
+                                } else {
+                                    global_other_compat.push(gt);
+                                }
                             } else {
                                 incompat_tools.push(gt);
                             }
@@ -123,9 +141,11 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                                     .find(|t| &t.id == id)
                             })
                             .map(|t| t.summary_label())
-                            .unwrap_or_else(|| "Select a Tool…".to_string());
+                            .unwrap_or_else(|| "Select a Tool...".to_string());
 
-                        let total_compat = project_compat.len() + machine_compat.len();
+                        let total_compat = project_compat.len()
+                            + preferred_compat.len()
+                            + global_other_compat.len();
                         let filter_id =
                             ui.make_persistent_id(("op_tool_filter", setup_idx, op_idx));
                         let show_incompat_id =
@@ -143,7 +163,7 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                                     ui.add(
                                         egui::TextEdit::singleline(&mut txt)
                                             .desired_width(COMBO_COL_WIDTH - 12.0)
-                                            .hint_text("Search tools…"),
+                                            .hint_text("Search tools..."),
                                     );
                                     ui.data_mut(|d| d.insert_temp(filter_id, txt.clone()));
                                     ui.separator();
@@ -159,7 +179,9 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                                             .contains(&filter_txt)
                                 };
 
+                                let mut rendered_section = false;
                                 if !project_compat.is_empty() {
+                                    rendered_section = true;
                                     ui.label(
                                         egui::RichText::new("Project Tools")
                                             .small()
@@ -184,17 +206,20 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                                     }
                                 }
 
-                                if !machine_compat.is_empty() {
-                                    if !project_compat.is_empty() {
+                                if !preferred_compat.is_empty() {
+                                    if rendered_section {
                                         ui.separator();
                                     }
+                                    rendered_section = true;
                                     ui.label(
-                                        egui::RichText::new("Machine Library (auto-embeds)")
-                                            .small()
-                                            .strong()
-                                            .color(tok.text_muted),
+                                        egui::RichText::new(format!(
+                                            "Preferred for {machine_name}"
+                                        ))
+                                        .small()
+                                        .strong()
+                                        .color(tok.text_muted),
                                     );
-                                    for &candidate in &machine_compat {
+                                    for &candidate in &preferred_compat {
                                         if !matches_filter(candidate) {
                                             continue;
                                         }
@@ -202,7 +227,35 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                                         if ui
                                             .selectable_label(is_sel, candidate.summary_label())
                                             .on_hover_text(
-                                                "Embed from active machine library and assign to this operation",
+                                                "Embed from preferred machine starter set and assign to this operation",
+                                            )
+                                            .clicked()
+                                            && !is_sel
+                                        {
+                                            selected_candidate = Some(candidate.clone());
+                                        }
+                                    }
+                                }
+
+                                if !global_other_compat.is_empty() {
+                                    if rendered_section {
+                                        ui.separator();
+                                    }
+                                    ui.label(
+                                        egui::RichText::new("Global Tool Library")
+                                            .small()
+                                            .strong()
+                                            .color(tok.text_muted),
+                                    );
+                                    for &candidate in &global_other_compat {
+                                        if !matches_filter(candidate) {
+                                            continue;
+                                        }
+                                        let is_sel = cur_tid.as_ref() == Some(&candidate.id);
+                                        if ui
+                                            .selectable_label(is_sel, candidate.summary_label())
+                                            .on_hover_text(
+                                                "Embed from Global Tool Library and assign to this operation",
                                             )
                                             .clicked()
                                             && !is_sel
@@ -213,7 +266,7 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                                 }
 
                                 if total_compat == 0 {
-                                    ui.weak("No compatible cutters found in current machine library.");
+                                    ui.weak("No compatible cutters found in Global Tool Library.");
                                 }
 
                                 if !incompat_tools.is_empty() {
@@ -254,7 +307,7 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                             .response
                             .on_hover_text("Select cutting tool assigned to this CAM operation");
                         if ui
-                            .small_button("Edit…")
+                            .small_button("Edit...")
                             .on_hover_text(
                                 "Open Tool Library Manager to edit cutter geometry or presets",
                             )
@@ -267,8 +320,18 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
 
                 if let Some(chosen) = selected_candidate.take() {
                     let material = project.effective_workpiece_material();
-                    let matched_preset_id =
-                        match_best_preset_for_material(&chosen, &material).map(|p| p.id.clone());
+                    let matched_preset_id = match match_best_preset_with_quality(&chosen, &material)
+                    {
+                        Some(res)
+                            if matches!(
+                                res.quality,
+                                PresetMatchQuality::Exact | PresetMatchQuality::FamilyFallback
+                            ) =>
+                        {
+                            Some(res.preset.id.clone())
+                        }
+                        _ => Some(AUTO_MATERIAL_PRESET_ID.to_string()),
+                    };
                     project.ensure_tool_embedded(&chosen);
                     let op = &mut project.setups[setup_idx].operations[op_idx];
                     op.tool_id = Some(chosen.id.clone());
@@ -283,47 +346,232 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                     .and_then(|id| project.tool(id).cloned());
 
                 if let Some(ref active_tool) = active_tool_opt {
-                    if !active_tool.presets.is_empty() {
-                        let cur_pid = project.setups[setup_idx].operations[op_idx]
-                            .preset_id
-                            .clone()
-                            .unwrap_or_else(|| active_tool.presets[0].id.clone());
-                        let cur_pname = active_tool
-                            .presets
-                            .iter()
-                            .find(|p| p.id == cur_pid)
-                            .map_or("Default", |p| p.name.as_str());
+                    let raw_pid = project.setups[setup_idx].operations[op_idx]
+                        .preset_id
+                        .clone();
+                    let is_auto_selected = is_auto_material_preset_id(raw_pid.as_deref())
+                        || (raw_pid.is_none() && active_tool.presets.is_empty());
+                    let active_authored: Option<&CuttingPreset> = if is_auto_selected {
+                        None
+                    } else {
+                        raw_pid
+                            .as_deref()
+                            .and_then(|pid| active_tool.presets.iter().find(|p| p.id == pid))
+                            .or_else(|| active_tool.presets.first())
+                    };
+                    let current_quality: Option<PresetMatchQuality> =
+                        active_authored.map(|p| evaluate_preset_match(p, &proj_mat));
 
-                        grid_row(
-                            ui,
-                            "Material Preset",
-                            Some("Load manufacturer/material SFM, chipload, and stepover baseline"),
-                            |ui| {
-                                egui::ComboBox::from_id_salt(("op_preset_cb", setup_idx, op_idx))
-                                    .width(COMBO_COL_WIDTH)
-                                    .truncate()
-                                    .selected_text(cur_pname)
-                                    .show_ui(ui, |ui| {
-                                        for p in &active_tool.presets {
-                                            let is_p = cur_pid == p.id;
+                    let mut matching_presets: Vec<(&CuttingPreset, PresetMatchQuality)> =
+                        Vec::new();
+                    let mut other_presets: Vec<&CuttingPreset> = Vec::new();
+                    for p in &active_tool.presets {
+                        let q = evaluate_preset_match(p, &proj_mat);
+                        match q {
+                            PresetMatchQuality::Exact | PresetMatchQuality::FamilyFallback => {
+                                matching_presets.push((p, q));
+                            }
+                            PresetMatchQuality::Mismatch => other_presets.push(p),
+                        }
+                    }
+                    let has_exact_authored = matching_presets
+                        .iter()
+                        .any(|(_, q)| *q == PresetMatchQuality::Exact);
+
+                    let auto_label = format!("Auto - Derived from {}", proj_mat.name);
+                    let cur_preset_text = if is_auto_selected {
+                        auto_label.clone()
+                    } else if let Some(p) = active_authored {
+                        p.name.clone()
+                    } else {
+                        auto_label.clone()
+                    };
+
+                    grid_row(
+                        ui,
+                        "Material Preset",
+                        Some(
+                            "Choose Auto (physics-derived from project material) or an authored cutter preset",
+                        ),
+                        |ui| {
+                            egui::ComboBox::from_id_salt(("op_preset_cb", setup_idx, op_idx))
+                                .width(COMBO_COL_WIDTH)
+                                .height(340.0)
+                                .truncate()
+                                .selected_text(&cur_preset_text)
+                                .show_ui(ui, |ui| {
+                                    if ui
+                                        .selectable_label(is_auto_selected, &auto_label)
+                                        .on_hover_text(
+                                            "Synthesize physics-based RPM, chipload, feedrates, ap, ae, and coolant from the project workpiece material",
+                                        )
+                                        .clicked()
+                                        && !is_auto_selected
+                                    {
+                                        let op =
+                                            &mut project.setups[setup_idx].operations[op_idx];
+                                        op.preset_id =
+                                            Some(AUTO_MATERIAL_PRESET_ID.to_string());
+                                        op.feed_overrides.clear_all();
+                                        *mutated_label = Some("Use Derived Material Preset");
+                                    }
+
+                                    if !matching_presets.is_empty() {
+                                        ui.separator();
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "Matching {}",
+                                                proj_mat.name
+                                            ))
+                                            .small()
+                                            .strong()
+                                            .color(tok.text_muted),
+                                        );
+                                        for (p, q) in &matching_presets {
+                                            let is_p = !is_auto_selected
+                                                && active_authored
+                                                    .is_some_and(|ap| ap.id == p.id);
+                                            let tag = if *q == PresetMatchQuality::Exact {
+                                                "[Exact]"
+                                            } else {
+                                                "[Family]"
+                                            };
+                                            let item_lbl =
+                                                format!("{} {} ({})", p.name, tag, p.material);
                                             if ui
-                                                .selectable_label(is_p, &p.name)
-                                                .on_hover_text("Load feeds, speeds, and stepover defaults from this material preset")
+                                                .selectable_label(is_p, item_lbl)
+                                                .on_hover_text(
+                                                    "Load feeds, speeds, and stepover defaults from this matching material preset",
+                                                )
                                                 .clicked()
                                                 && !is_p
                                             {
-                                                let op = &mut project.setups[setup_idx].operations
-                                                    [op_idx];
+                                                let op = &mut project.setups[setup_idx]
+                                                    .operations[op_idx];
                                                 op.preset_id = Some(p.id.clone());
                                                 op.feed_overrides.clear_all();
                                                 *mutated_label = Some("Change Material Preset");
                                             }
                                         }
-                                    })
-                                    .response
-                                    .on_hover_text("Choose material cutting preset for RPM, feedrate, and coolant defaults");
-                            },
-                        );
+                                    }
+
+                                    if !other_presets.is_empty() {
+                                        ui.separator();
+                                        ui.label(
+                                            egui::RichText::new("Other Materials")
+                                                .small()
+                                                .strong()
+                                                .color(tok.text_muted),
+                                        );
+                                        for p in &other_presets {
+                                            let is_p = !is_auto_selected
+                                                && active_authored
+                                                    .is_some_and(|ap| ap.id == p.id);
+                                            let item_lbl =
+                                                format!("{} [{}]", p.name, p.material);
+                                            if ui
+                                                .selectable_label(is_p, item_lbl)
+                                                .on_hover_text(format!(
+                                                    "Warning: targets '{}' rather than project material '{}'",
+                                                    p.material, proj_mat.name
+                                                ))
+                                                .clicked()
+                                                && !is_p
+                                            {
+                                                let op = &mut project.setups[setup_idx]
+                                                    .operations[op_idx];
+                                                op.preset_id = Some(p.id.clone());
+                                                op.feed_overrides.clear_all();
+                                                *mutated_label = Some("Change Material Preset");
+                                            }
+                                        }
+                                    }
+                                })
+                                .response
+                                .on_hover_text(
+                                    "Choose Auto (Derived) or an authored material cutting preset",
+                                );
+
+                            match current_quality {
+                                None => {
+                                    badge_pill(ui, "Auto", BadgeTone::Info).on_hover_text(format!(
+                                        "Dynamically derived from '{}' cutting physics",
+                                        proj_mat.name
+                                    ));
+                                }
+                                Some(PresetMatchQuality::Exact) => {
+                                    badge_pill(ui, "Matches", BadgeTone::Clean).on_hover_text(
+                                        format!(
+                                            "Preset matches project material '{}'",
+                                            proj_mat.name
+                                        ),
+                                    );
+                                }
+                                Some(PresetMatchQuality::FamilyFallback) => {
+                                    let p_mat =
+                                        active_authored.map_or("Unknown", |p| p.material.as_str());
+                                    badge_pill(ui, "Family", BadgeTone::Info).on_hover_text(
+                                        format!(
+                                            "Using '{p_mat}' preset as a material-family fallback for '{}'",
+                                            proj_mat.name
+                                        ),
+                                    );
+                                }
+                                Some(PresetMatchQuality::Mismatch) => {
+                                    let p_mat =
+                                        active_authored.map_or("Unknown", |p| p.material.as_str());
+                                    badge_pill(ui, "Mismatch", BadgeTone::Warn).on_hover_text(
+                                        format!(
+                                            "Preset targets '{p_mat}' which does not match project material '{}'",
+                                            proj_mat.name
+                                        ),
+                                    );
+                                }
+                            }
+                        },
+                    );
+
+                    let show_use_derived = matches!(
+                        current_quality,
+                        Some(PresetMatchQuality::Mismatch | PresetMatchQuality::FamilyFallback)
+                    );
+                    let show_save_preset = !has_exact_authored
+                        && (is_auto_selected
+                            || matches!(
+                                current_quality,
+                                Some(
+                                    PresetMatchQuality::Mismatch
+                                        | PresetMatchQuality::FamilyFallback
+                                )
+                            ));
+                    if show_use_derived || show_save_preset {
+                        grid_row(ui, "", None, |ui| {
+                            if show_use_derived
+                                && ui
+                                    .small_button("Use Derived")
+                                    .on_hover_text(format!(
+                                        "Switch this operation to Auto (Derived from {}) and clear local feed overrides",
+                                        proj_mat.name
+                                    ))
+                                    .clicked()
+                            {
+                                let op = &mut project.setups[setup_idx].operations[op_idx];
+                                op.preset_id = Some(AUTO_MATERIAL_PRESET_ID.to_string());
+                                op.feed_overrides.clear_all();
+                                *mutated_label = Some("Use Derived Material Preset");
+                            }
+                            if show_save_preset
+                                && ui
+                                    .small_button("+ Save Preset")
+                                    .on_hover_text(format!(
+                                        "Materialize a physics-derived '{}' preset onto this cutter and assign it (undoable)",
+                                        proj_mat.name
+                                    ))
+                                    .clicked()
+                            {
+                                *materialize_derived_preset = true;
+                            }
+                        });
                     }
 
                     grid_row(
@@ -390,12 +638,18 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
         return;
     };
 
+    let proj_mat = project.effective_workpiece_material();
     let op = &mut project.setups[setup_idx].operations[op_idx];
-    let eff = op.effective_cutting_params(&active_tool);
+    let eff =
+        op.effective_cutting_params_with_material(&active_tool, &proj_mat, active_machine_max_rpm);
     let preset_baseline = {
         let mut base_op = op.clone();
         base_op.feed_overrides.clear_all();
-        base_op.effective_cutting_params(&active_tool)
+        base_op.effective_cutting_params_with_material(
+            &active_tool,
+            &proj_mat,
+            active_machine_max_rpm,
+        )
     };
     let dia_mm = active_tool.geometry.cutting_diameter_mm();
     let flutes = active_tool.geometry.flutes();
@@ -489,7 +743,8 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
         },
     );
 
-    let eff2 = op.effective_cutting_params(&active_tool);
+    let eff2 =
+        op.effective_cutting_params_with_material(&active_tool, &proj_mat, active_machine_max_rpm);
     let cur_fz_mm =
         chipload_from_feed(eff2.spindle_rpm, flutes, eff2.cutting_feed_mm_min).unwrap_or(0.0);
 

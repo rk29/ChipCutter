@@ -142,12 +142,13 @@ impl ChipCutterApp {
                 self.session.project_file_path = None;
                 self.project.machine_id = None;
                 self.sync_active_machine_tools();
+                let seed_tools = self.active_machine_preferred_tools();
                 match sample_id.build_project(&SampleBuildContext {
                     doc: Some(&doc),
                     topo: Some(&topo),
                     asset_path: Some(doc.source_name.clone()),
                     sha256_hex: &sha256_hex,
-                    available_tools: &self.global_tools.tools,
+                    available_tools: &seed_tools,
                     empty_project: false,
                 }) {
                     Ok(proj) => self.project = proj,
