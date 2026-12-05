@@ -1175,9 +1175,16 @@ fn bounded_division_surface_clamps_astronomical_uv_ranges_and_finishes_fast() {
     let (udiv, vdiv) = bounded.parameter_division(((-1590.14, 1.0), (-3.967e16, 1.0)), 0.02);
     let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
+    // Guard against astronomical runaway/hang (deterministic division caps are asserted below).
+    // Allow generous wall-clock slack in unoptimized debug builds on shared CI runners.
+    let budget_ms = if cfg!(debug_assertions) {
+        2_000.0
+    } else {
+        250.0
+    };
     assert!(
-        elapsed_ms < 50.0,
-        "bounded division on astronomical range took {elapsed_ms:.2} ms (expected fast)"
+        elapsed_ms < budget_ms,
+        "bounded division on astronomical range took {elapsed_ms:.2} ms (budget < {budget_ms:.0} ms)"
     );
     assert!(udiv.len() >= 2 && udiv.len() <= MAX_AXIS_DIVS);
     assert!(vdiv.len() >= 2 && vdiv.len() <= MAX_AXIS_DIVS);

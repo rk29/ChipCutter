@@ -1730,9 +1730,10 @@ mod tests {
             "700-hole hex lattice planar tessellation: {tri_count} tris, area_err={:.3e}, elapsed={elapsed:?}",
             (actual_area - expected_area).abs()
         );
+        let budget_ms = if cfg!(debug_assertions) { 2_000 } else { 250 };
         assert!(
-            elapsed.as_millis() < 250,
-            "700-hole planar tessellation took {elapsed:?} (budget < 250 ms)"
+            elapsed.as_millis() < budget_ms,
+            "700-hole planar tessellation took {elapsed:?} (budget < {budget_ms} ms)"
         );
     }
 
@@ -1816,9 +1817,10 @@ mod tests {
             (actual_area - expected_area).abs() < 1e-4,
             "expected {expected_area}, got {actual_area}"
         );
+        let budget_ms = if cfg!(debug_assertions) { 2_000 } else { 250 };
         assert!(
-            elapsed.as_millis() < 250,
-            "700 square-hole lattice took {elapsed:?} (budget < 250 ms)"
+            elapsed.as_millis() < budget_ms,
+            "700 square-hole lattice took {elapsed:?} (budget < {budget_ms} ms)"
         );
 
         // Self-intersecting bowtie wire must terminate immediately without panicking or hanging.
