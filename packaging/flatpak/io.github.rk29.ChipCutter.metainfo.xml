@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.35.0" date="2026-12-06">
+      <description>
+        <p>Feature release completing Phase 35 showcase samples, illustrated tutorials, Sample Projects Gallery stability, and Phases 30–34 documentation refresh (M132–M135):</p>
+        <ul>
+          <li>Added seven new built-in showcase samples expanding the gallery to 33 cards / 34 documented samples: rotary-crankshaft-fixture (89.3% in-tolerance HelicalFlowline finish), rotary-b-axis-fixture (cutting all 4 cardinal B0/90/180/270 wrench flats on Makera Z1), multi-setup-oriented-stock, aluminum-6063-deep-bore, triple-helix-overhang (6-index overhang-guarded finishing), reach-measure-bosses, and yup-stl-rescue.</li>
+          <li>Stabilized Sample Projects Gallery modal sizing with resizable(true), locked scroll-body allocation, and &lt;= 1.0 px drift across category and search filters.</li>
+          <li>Published six new illustrated tutorials (28–33, expanding the curriculum to 34 guides 00–33) covering per-setup orientation and oriented stock, off-axis and B-axis rotary fixtures, unified Global Tool Library and Auto-Derived presets, overhang-safe 3D milling and advanced CAD workflows, parametric 2D sketching / .3mf / .svg, and scriptable CLI authoring.</li>
+          <li>Refreshed Phases 30–34 documentation and headless Vulkan screenshots across existing tutorials and sample pages, and extended automated docs, samples, tutorials, landing, and progression parity checks.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.34.0" date="2026-12-05">
       <description>
         <p>Feature release completing Phase 34 arbitrary model and stock orientation, 4th-axis rotary workholding fixtures, and unified desktop setup placement UX (M128–M131):</p>
