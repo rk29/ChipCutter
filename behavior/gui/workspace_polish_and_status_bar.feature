@@ -4,7 +4,6 @@ Feature: Workspace Polish, Sample Gallery Previews, Camera Framing, and Status B
   I want the Sample Projects Gallery to display crisp preview thumbnails stably, opening projects to frame the full workspace cleanly, and the bottom status bar to toggle the local automation server safely
   So that I can browse samples visually, inspect newly opened setups immediately, and control local automation without risking unauthenticated network exposure
 
-  @ignore
   Scenario: Sample Projects Gallery displays preview thumbnails for every built-in sample while keeping dialog dimensions stable across filters
     Given an open desktop workspace
     When I open the Sample Projects Gallery dialog
@@ -22,7 +21,6 @@ Feature: Workspace Polish, Sample Gallery Previews, Camera Framing, and Status B
     Then the 3D viewport camera resets to an isometric view without carrying over the prior view
     And the 3D viewport camera frames the model, raw stock, and enabled fixtures
 
-  @ignore
   Scenario: Clicking the bottom status bar automation control toggles the local automation server cleanly while keeping status bar layout stable
     Given an open desktop workspace
     And the local automation server is configured for local mode
@@ -31,7 +29,6 @@ Feature: Workspace Polish, Sample Gallery Previews, Camera Framing, and Status B
     Then the local automation server starts and stops cleanly with matching status bar indicators
     And the bottom status bar maintains a stable height and layout across active and idle states
 
-  @ignore
   Scenario: Clicking the bottom status bar automation control in network mode without an access token opens server settings instead of starting unauthenticated
     Given an open desktop workspace
     And the local automation server is configured for network mode without an access token

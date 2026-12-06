@@ -12,6 +12,7 @@ pub mod operation_inspector;
 pub mod post_profile_inspector;
 pub mod project_properties;
 pub mod project_tool_inspector;
+pub mod sample_thumbs;
 pub mod settings;
 pub mod setup_inspector;
 pub mod simulation;

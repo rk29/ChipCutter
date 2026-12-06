@@ -12,7 +12,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chip_gui::panels::welcome_gallery::{SAMPLE_CATALOG, SampleProjectId};
+use chip_gui::panels::{
+    sample_thumbs::{
+        SAMPLE_THUMB_HEIGHT, SAMPLE_THUMB_WIDTH, decode_sample_thumb_rgba,
+        embedded_sample_thumb_jpeg,
+    },
+    welcome_gallery::{SAMPLE_CATALOG, SampleProjectId},
+};
 
 const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 
@@ -566,4 +572,81 @@ fn mcp_guide_and_cli_skill_exist_and_are_linked_across_site_and_docs() {
             "{rel_path} must link to MCP & Agents guide via '{needle}'"
         );
     }
+}
+
+#[test]
+fn all_catalog_samples_have_compact_embedded_jpeg_thumbnails() {
+    const JPEG_SOI: &[u8; 2] = b"\xFF\xD8";
+    const MAX_TOTAL_EMBEDDED_BYTES: usize = 750 * 1024;
+
+    let root = repo_root();
+    let assets_dir = root.join("crates/chip-gui/assets/sample_thumbs");
+    let docs_images_dir = root.join("docs/images/samples");
+    let mut total_bytes = 0usize;
+
+    for spec in SAMPLE_CATALOG {
+        let slug = spec.id.cli_slug();
+        let embedded = embedded_sample_thumb_jpeg(spec.id).unwrap_or_else(|| {
+            panic!(
+                "missing embedded JPEG thumbnail for sample '{slug}' ({:?})",
+                spec.id
+            )
+        });
+        assert!(
+            embedded.len() > 2 && embedded.starts_with(JPEG_SOI),
+            "embedded thumbnail for '{slug}' must be a valid non-empty JPEG (len={})",
+            embedded.len()
+        );
+        total_bytes += embedded.len();
+
+        let disk_path = assets_dir.join(format!("{slug}.jpg"));
+        let disk_bytes = fs::read(&disk_path).unwrap_or_else(|e| {
+            panic!(
+                "missing checked-in thumbnail asset {}: {e}",
+                disk_path.display()
+            )
+        });
+        assert_eq!(
+            embedded,
+            disk_bytes.as_slice(),
+            "embedded bytes for '{slug}' diverged from {}",
+            disk_path.display()
+        );
+
+        let (w, h, rgba) = decode_sample_thumb_rgba(spec.id)
+            .unwrap_or_else(|| panic!("failed to decode embedded JPEG thumbnail for '{slug}'"));
+        assert_eq!(
+            (w, h),
+            (SAMPLE_THUMB_WIDTH, SAMPLE_THUMB_HEIGHT),
+            "embedded thumbnail for '{slug}' must be {}x{} (got {w}x{h})",
+            SAMPLE_THUMB_WIDTH,
+            SAMPLE_THUMB_HEIGHT
+        );
+        assert_eq!(
+            rgba.len(),
+            (SAMPLE_THUMB_WIDTH * SAMPLE_THUMB_HEIGHT * 4) as usize,
+            "decoded RGBA buffer length mismatch for '{slug}'"
+        );
+
+        let docs_png = docs_images_dir.join(slug).join("thumb.png");
+        let (png_w, png_h) = image::image_dimensions(&docs_png).unwrap_or_else(|e| {
+            panic!(
+                "failed to read PNG dimensions from {}: {e}",
+                docs_png.display()
+            )
+        });
+        let jpg_aspect = f64::from(w) / f64::from(h);
+        let png_aspect = f64::from(png_w) / f64::from(png_h);
+        assert!(
+            (jpg_aspect - png_aspect).abs() <= 0.02,
+            "aspect ratio mismatch for '{slug}': JPEG {w}x{h} ({jpg_aspect:.4}) vs docs PNG {png_w}x{png_h} ({png_aspect:.4})"
+        );
+    }
+
+    assert!(
+        total_bytes <= MAX_TOTAL_EMBEDDED_BYTES,
+        "total embedded sample thumbnail payload ({:.1} KB) exceeds compact budget ({:.1} KB)",
+        total_bytes as f64 / 1024.0,
+        MAX_TOTAL_EMBEDDED_BYTES as f64 / 1024.0
+    );
 }

@@ -7,6 +7,7 @@ pub mod modals;
 pub mod pane_behavior;
 mod self_test;
 pub mod shortcuts;
+pub mod status_bar;
 pub mod toolbar;
 pub mod viewport_controller;
 
@@ -1860,6 +1861,7 @@ impl eframe::App for ChipCutterApp {
         self.sim_panel.update_playback_and_shortcuts(&ctx);
         self.sync_viewport_scene_state();
         self.draw_top_bars(ui);
+        self.draw_bottom_status_bar(ui);
         self.show_primary_modals(&ctx);
 
         let tok = ThemeTokens::for_theme(self.theme);

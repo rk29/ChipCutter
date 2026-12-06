@@ -7,6 +7,7 @@ mod extended;
 mod session_and_viewport;
 mod state;
 mod viewport_and_hover;
+mod workspace_polish;
 
 use crate::registry::StepRegistry;
 
@@ -16,6 +17,7 @@ pub use viewport_and_hover::{
     verify_delete_control_no_overlap, verify_viewport_responsiveness,
     verify_visibility_icon_stationary,
 };
+pub use workspace_polish::WorkspacePolishCapture;
 
 /// Registers all GUI interaction, Project Browser, session, and viewport BDD steps on `reg`.
 pub fn register(reg: &mut StepRegistry) {
@@ -23,4 +25,5 @@ pub fn register(reg: &mut StepRegistry) {
     extended::register(reg);
     browser_controls::register(reg);
     session_and_viewport::register(reg);
+    workspace_polish::register(reg);
 }

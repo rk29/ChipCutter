@@ -2,19 +2,26 @@
 
 use std::path::{Path, PathBuf};
 
-use egui::{CornerRadius, Margin, Stroke};
+use egui::{CornerRadius, Margin, Sense, Stroke, StrokeKind};
 
 use crate::{
+    panels::sample_thumbs::{SAMPLE_THUMB_ASPECT_H_OVER_W, SampleThumbCache},
     prefs::UserPreferences,
     theme::ThemeTokens,
     widgets::{
         BadgeTone, IconKind, ModalShell, badge_pill, icon_button, inline_icon, modal_body_height,
-        modal_footer, primary_button, primary_icon_button, search_input, static_card,
+        modal_footer, paint_icon, primary_button, primary_icon_button, search_input, static_card,
     },
 };
 
+/// Stable `egui::Id` salt used by the Sample Projects Gallery modal window.
+pub const SAMPLE_GALLERY_WINDOW_ID: &str = "chipcutter_sample_gallery_modal";
+
+/// Maximum newly-visible thumbnails decoded per frame to avoid UI hitching while scrolling.
+const MAX_THUMBS_DECODED_PER_FRAME: usize = 12;
+
 /// Identifiers for all built-in showcase and workflow demo projects.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SampleProjectId {
     CamTortureBlock,
     AdaptiveRest,
@@ -184,6 +191,16 @@ impl SampleCategory {
             Self::Mesh3D => "3D Meshes",
             Self::Pure2dSketch => "Pure-2D & DXF",
             Self::VCarveTypography => "V-Carve & Text",
+        }
+    }
+
+    pub const fn short_tag(self) -> &'static str {
+        match self {
+            Self::All => "Sample",
+            Self::Step3D => "3D STEP",
+            Self::Mesh3D => "3D Mesh",
+            Self::Pure2dSketch => "Pure-2D",
+            Self::VCarveTypography => "V-Carve",
         }
     }
 }
@@ -490,6 +507,7 @@ pub struct SampleGalleryModalState {
     pub open: bool,
     pub category: SampleCategory,
     pub search_query: String,
+    pub thumbs: SampleThumbCache,
 }
 
 /// Renders the **Welcome / Quick-Start Overlay** modal.
@@ -741,8 +759,10 @@ pub fn show_sample_gallery_modal(
     let mut close_clicked = false;
     let match_count = std::cell::Cell::new(0usize);
 
-    let _ = ModalShell::new("chipcutter_sample_gallery_modal", "Sample Projects Gallery")
-        .default_size([760.0, 580.0])
+    let mut decode_budget = MAX_THUMBS_DECODED_PER_FRAME;
+
+    let _ = ModalShell::new(SAMPLE_GALLERY_WINDOW_ID, "Sample Projects Gallery")
+        .default_size([880.0, 620.0])
         .min_size([680.0, 480.0])
         .resizable(true)
         .show(
@@ -762,7 +782,7 @@ pub fn show_sample_gallery_modal(
                             ));
                     }
                     ui.separator();
-                    search_input(ui, &mut state.search_query, "Filter samples...", 170.0);
+                    search_input(ui, &mut state.search_query, "Filter samples...", 180.0);
                 });
                 ui.separator();
 
@@ -774,7 +794,8 @@ pub fn show_sample_gallery_modal(
                             && (q.is_empty()
                                 || s.title.to_ascii_lowercase().contains(&q)
                                 || s.summary.to_ascii_lowercase().contains(&q)
-                                || s.badge.to_ascii_lowercase().contains(&q))
+                                || s.badge.to_ascii_lowercase().contains(&q)
+                                || s.id.cli_slug().contains(&q))
                     })
                     .collect();
                 match_count.set(filtered.len());
@@ -786,7 +807,8 @@ pub fn show_sample_gallery_modal(
                     .min_scrolled_height(scroll_h)
                     .max_height(scroll_h)
                     .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
+                        let inner_w = ui.available_width().max(600.0);
+                        ui.set_min_width(inner_w);
                         if filtered.is_empty() {
                             ui.add_space(48.0);
                             ui.vertical_centered(|ui| {
@@ -810,51 +832,35 @@ pub fn show_sample_gallery_modal(
                             });
                             return;
                         }
-                        for pair in filtered.chunks(2) {
-                            ui.columns(2, |cols| {
-                                for (col_idx, spec) in pair.iter().enumerate() {
-                                    egui::Frame::NONE
-                                        .fill(tok.card_bg)
-                                        .stroke(Stroke::new(1.0, tok.border))
-                                        .corner_radius(CornerRadius::same(6))
-                                        .inner_margin(Margin::symmetric(10, 8))
-                                        .show(&mut cols[col_idx], |ui| {
-                                            ui.horizontal(|ui| {
-                                                inline_icon(ui, spec.icon, tok.accent, 15.0);
-                                                ui.strong(spec.title);
-                                            });
-                                            ui.add_space(2.0);
-                                            badge_pill(ui, spec.badge, BadgeTone::Info);
-                                            ui.add_space(3.0);
-                                            ui.label(spec.summary);
-                                            ui.add_space(5.0);
-                                            ui.horizontal(|ui| {
-                                                if primary_icon_button(
-                                                    ui,
-                                                    IconKind::FolderOpen,
-                                                    "Open Sample",
-                                                    "Load this sample job into the workspace",
-                                                )
-                                                .clicked()
-                                                {
-                                                    picked = Some(spec.id);
-                                                }
-                                                if spec.id == SampleProjectId::CadRevisionV1
-                                                    && ui
-                                                        .button("Reload Rev v2")
-                                                        .on_hover_text(
-                                                            "Associatively reload CAD Revision v2 onto the active v1 project",
-                                                        )
-                                                        .clicked()
-                                                {
-                                                    picked =
-                                                        Some(SampleProjectId::CadRevisionV2Reload);
-                                                }
-                                            });
-                                        });
+                        let col_count = if inner_w >= 860.0 { 3 } else { 2 };
+                        let col_gap = ui.spacing().item_spacing.x;
+                        let col_w = ((inner_w - col_gap * (col_count as f32 - 1.0))
+                            / col_count as f32)
+                            .floor()
+                            .max(240.0);
+                        let thumb_w = (col_w - 20.0).max(160.0);
+                        let thumb_h = (thumb_w * SAMPLE_THUMB_ASPECT_H_OVER_W).round().max(98.0);
+
+                        let thumb_size = egui::vec2(thumb_w, thumb_h);
+
+                        for row in filtered.chunks(col_count) {
+                            ui.columns(col_count, |cols| {
+                                for (col_idx, spec) in row.iter().enumerate() {
+                                    let card_clicked = render_sample_gallery_card(
+                                        &mut cols[col_idx],
+                                        ctx,
+                                        &tok,
+                                        spec,
+                                        thumb_size,
+                                        &mut state.thumbs,
+                                        &mut decode_budget,
+                                    );
+                                    if let Some(id) = card_clicked {
+                                        picked = Some(id);
+                                    }
                                 }
                             });
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
                         }
                     });
             },
@@ -885,6 +891,170 @@ pub fn show_sample_gallery_modal(
         keep_open = false;
     }
     state.open = keep_open;
+    picked
+}
+
+fn render_sample_gallery_card(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    tok: &ThemeTokens,
+    spec: &SampleCardSpec,
+    thumb_size: egui::Vec2,
+    thumbs: &mut SampleThumbCache,
+    decode_budget: &mut usize,
+) -> Option<SampleProjectId> {
+    let mut picked = None;
+    let thumb_w = thumb_size.x;
+    let card_hover_id = ui.scope_id().with(("sample_card_hover", spec.id));
+    let was_hovered = ui.data(|d| d.get_temp::<bool>(card_hover_id).unwrap_or(false));
+    let card_stroke = if was_hovered {
+        Stroke::new(1.25, tok.accent)
+    } else {
+        Stroke::new(1.0, tok.border)
+    };
+
+    let frame_resp = egui::Frame::NONE
+        .fill(tok.card_bg)
+        .stroke(card_stroke)
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(9, 8))
+        .show(ui, |ui| {
+            ui.set_min_width(thumb_w);
+            ui.set_max_width(thumb_w);
+
+            // 1. Fixed-aspect (320:198) thumbnail slot with lazy per-card texture decode
+            let (thumb_rect, thumb_resp) = ui.allocate_exact_size(thumb_size, Sense::click());
+            let thumb_visible = ui.is_rect_visible(thumb_rect);
+            if thumb_visible {
+                let thumb_radius = CornerRadius::same(4);
+                let painter = ui.painter();
+                painter.rect_filled(thumb_rect, thumb_radius, tok.panel_bg);
+
+                if let Some(tex) = thumbs.texture_for(ctx, spec.id, decode_budget) {
+                    egui::Image::from_texture((tex.id(), thumb_rect.size()))
+                        .corner_radius(thumb_radius)
+                        .paint_at(ui, thumb_rect);
+                } else {
+                    let icon_rect =
+                        egui::Rect::from_center_size(thumb_rect.center(), egui::vec2(28.0, 28.0));
+                    paint_icon(painter, icon_rect, spec.icon, tok.text_muted);
+                }
+
+                let thumb_border = if thumb_resp.hovered() {
+                    Stroke::new(1.5, tok.accent)
+                } else {
+                    Stroke::new(1.0, tok.border)
+                };
+                painter.rect_stroke(thumb_rect, thumb_radius, thumb_border, StrokeKind::Inside);
+
+                // Subtle top-right category pill over thumbnail corner
+                let tag_text = spec.category.short_tag();
+                let galley = painter.layout_no_wrap(
+                    tag_text.to_owned(),
+                    egui::FontId::proportional(10.0),
+                    tok.text_primary,
+                );
+                let pill_size = egui::vec2(galley.size().x + 10.0, 16.0);
+                let pill_rect = egui::Rect::from_min_size(
+                    egui::pos2(
+                        thumb_rect.right() - pill_size.x - 5.0,
+                        thumb_rect.top() + 5.0,
+                    ),
+                    pill_size,
+                );
+                painter.rect(
+                    pill_rect,
+                    CornerRadius::same(4),
+                    tok.hud_bg,
+                    Stroke::new(1.0, tok.hud_border),
+                    StrokeKind::Inside,
+                );
+                painter.galley(
+                    egui::pos2(
+                        pill_rect.center().x - galley.size().x * 0.5,
+                        pill_rect.center().y - galley.size().y * 0.5,
+                    ),
+                    galley,
+                    tok.text_primary,
+                );
+            }
+
+            let thumb_resp = thumb_resp
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(format!("Click to open '{}'", spec.title));
+            if thumb_resp.clicked() {
+                picked = Some(spec.id);
+            }
+
+            ui.add_space(6.0);
+
+            // 2. Single-line truncated title with icon
+            ui.horizontal(|ui| {
+                inline_icon(ui, spec.icon, tok.accent, 14.0);
+                ui.add(egui::Label::new(egui::RichText::new(spec.title).strong()).truncate())
+                    .on_hover_text(spec.title);
+            });
+
+            ui.add_space(3.0);
+
+            // 3. Technical metadata badge
+            badge_pill(ui, spec.badge, BadgeTone::Info);
+
+            ui.add_space(4.0);
+
+            // 4. Bounded uniform-height summary box (clipped so all row cards align evenly)
+            let summary_h = 44.0_f32;
+            let (summary_rect, summary_resp) =
+                ui.allocate_exact_size(egui::vec2(thumb_w, summary_h), Sense::hover());
+            if ui.is_rect_visible(summary_rect) {
+                let mut child = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(summary_rect)
+                        .layout(egui::Layout::top_down(egui::Align::LEFT)),
+                );
+                child.set_clip_rect(summary_rect.intersect(ui.clip_rect()));
+                child.add(
+                    egui::Label::new(
+                        egui::RichText::new(spec.summary)
+                            .small()
+                            .color(tok.text_secondary),
+                    )
+                    .wrap(),
+                );
+            }
+            summary_resp.on_hover_text(spec.summary);
+
+            ui.add_space(6.0);
+
+            // 5. Action footer row
+            ui.horizontal(|ui| {
+                if primary_icon_button(
+                    ui,
+                    IconKind::FolderOpen,
+                    "Open Sample",
+                    "Load this sample job into the workspace",
+                )
+                .clicked()
+                {
+                    picked = Some(spec.id);
+                }
+                if spec.id == SampleProjectId::CadRevisionV1
+                    && ui
+                        .button("Reload Rev v2")
+                        .on_hover_text(
+                            "Associatively reload CAD Revision v2 onto the active v1 project",
+                        )
+                        .clicked()
+                {
+                    picked = Some(SampleProjectId::CadRevisionV2Reload);
+                }
+            });
+        });
+
+    let hovered_now =
+        frame_resp.response.hovered() || ui.rect_contains_pointer(frame_resp.response.rect);
+    ui.data_mut(|d| d.insert_temp(card_hover_id, hovered_now));
+
     picked
 }
 
@@ -1092,8 +1262,9 @@ mod tests {
                 open: true,
                 category: SampleCategory::All,
                 search_query: String::new(),
+                thumbs: SampleThumbCache::default(),
             };
-            let win_id = egui::Id::unique("chipcutter_sample_gallery_modal");
+            let win_id = egui::Id::unique(SAMPLE_GALLERY_WINDOW_ID);
             let mut rects = Vec::with_capacity(steps.len());
 
             for (frame, &(cat, query)) in steps.iter().enumerate() {
