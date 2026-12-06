@@ -1,0 +1,204 @@
+use chip_mcp::{ResourceDefinition, ToolAnnotations, ToolDefinition};
+use serde_json::json;
+
+use super::URI_GUI_STATE;
+
+/// Returns the 6 live desktop GUI extension tool definitions exposed exclusively by [`super::GuiMcpBackend`].
+#[must_use]
+pub fn gui_tool_definitions() -> Vec<ToolDefinition> {
+    let ro = Some(ToolAnnotations {
+        read_only_hint: Some(true),
+        destructive_hint: Some(false),
+        idempotent_hint: Some(true),
+        open_world_hint: Some(false),
+    });
+    let ui_edit = Some(ToolAnnotations {
+        read_only_hint: Some(false),
+        destructive_hint: Some(false),
+        idempotent_hint: Some(true),
+        open_world_hint: Some(false),
+    });
+    let doc_edit = Some(ToolAnnotations {
+        read_only_hint: Some(false),
+        destructive_hint: Some(false),
+        idempotent_hint: Some(false),
+        open_world_hint: Some(false),
+    });
+
+    vec![
+        ToolDefinition {
+            name: "gui_get_session_state".to_string(),
+            description: "Inspect live ChipCutter desktop GUI state: active project path, unsaved dirty flag, active setup/op/inspector focus, 3D viewport camera pose, layer visibility toggles, simulation status, and undo/redo depths.".to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }),
+            annotations: ro.clone(),
+        },
+        ToolDefinition {
+            name: "gui_set_camera".to_string(),
+            description: "Set the live 3D viewport camera using a standard view preset ('iso', 'top', 'bottom', 'front', 'back', 'right', 'left', 'setup_top', 'sketch', 'fit'), explicit eye_mm/target_mm coordinates, distance_mm, or orthographic projection toggle.".to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "view": {
+                        "type": "string",
+                        "description": "Named view preset: iso, top, bottom, front, back, right, left, setup_top, sketch, or fit."
+                    },
+                    "fit": {
+                        "type": "boolean",
+                        "description": "When true, frames the active part/stock cleanly inside the 3D viewport."
+                    },
+                    "eye_mm": {
+                        "type": "array",
+                        "items": { "type": "number" },
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "description": "Explicit camera eye position [x, y, z] in world mm."
+                    },
+                    "target_mm": {
+                        "type": "array",
+                        "items": { "type": "number" },
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "description": "Explicit camera look-at target [x, y, z] in world mm."
+                    },
+                    "eye": {
+                        "type": "array",
+                        "items": { "type": "number" },
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "description": "Alias for eye_mm."
+                    },
+                    "target": {
+                        "type": "array",
+                        "items": { "type": "number" },
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "description": "Alias for target_mm."
+                    },
+                    "distance_mm": {
+                        "type": "number",
+                        "description": "Camera orbit distance from target_mm in mm."
+                    },
+                    "orthographic": {
+                        "type": "boolean",
+                        "description": "true for parallel orthographic projection, false for perspective."
+                    }
+                },
+                "additionalProperties": false
+            }),
+            annotations: ui_edit.clone(),
+        },
+        ToolDefinition {
+            name: "gui_set_visibility".to_string(),
+            description: "Selectively toggle live 3D viewport visibility layers (toolpaths/paths, rapids, stock, fixtures, ghost_part/ghost, sim_stock/sim, sim_cutter, sim_heatmap/heatmap, reach_heatmap, z_planes, grid). Only keys supplied in arguments are modified.".to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "toolpaths": { "type": "boolean" },
+                    "paths": { "type": "boolean" },
+                    "rapids": { "type": "boolean" },
+                    "stock": { "type": "boolean" },
+                    "fixtures": { "type": "boolean" },
+                    "ghost_part": { "type": "boolean" },
+                    "ghost": { "type": "boolean" },
+                    "sim_stock": { "type": "boolean" },
+                    "sim": { "type": "boolean" },
+                    "sim_cutter": { "type": "boolean" },
+                    "sim_heatmap": { "type": "boolean" },
+                    "heatmap": { "type": "boolean" },
+                    "reach_heatmap": { "type": "boolean" },
+                    "z_planes": { "type": "boolean" },
+                    "grid": { "type": "boolean" }
+                },
+                "additionalProperties": false
+            }),
+            annotations: ui_edit.clone(),
+        },
+        ToolDefinition {
+            name: "gui_focus_item".to_string(),
+            description: "Focus a Project, Setup, Operation, Sketch, Model, Fixture, Keep-Out, or Tool node in the desktop Project Tree and right-hand Inspector, optionally switching the active sub-tab.".to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": ["project", "setup", "operation", "op", "sketch", "model", "fixture", "keepout", "tool"],
+                        "description": "Item category to focus."
+                    },
+                    "setup": {
+                        "description": "Optional Setup ID, name, or 0-based index (defaults to active setup)."
+                    },
+                    "id": {
+                        "description": "Target item ID, name, tool number, or 0-based index."
+                    },
+                    "index": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Optional explicit 0-based item index."
+                    },
+                    "tab": {
+                        "type": "string",
+                        "description": "Optional sub-tab ('wcs'|'stock'|'fixtures'|'rotary'|'heights' for setup; 'tool'|'geometry'|'heights'|'passes'|'linking' for operation)."
+                    }
+                },
+                "required": ["kind"],
+                "additionalProperties": false
+            }),
+            annotations: ui_edit,
+        },
+        ToolDefinition {
+            name: "gui_capture_viewport".to_string(),
+            description: "Render the current live 3D CAD/CAM viewport offscreen via wgpu and return a base64 PNG image content block alongside camera and dimension metadata.".to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "width": {
+                        "type": "integer",
+                        "minimum": 64,
+                        "maximum": 1920,
+                        "description": "Output image width in pixels (default 800, clamped 64..=1920)."
+                    },
+                    "height": {
+                        "type": "integer",
+                        "minimum": 64,
+                        "maximum": 1080,
+                        "description": "Output image height in pixels (default 600, clamped 64..=1080)."
+                    }
+                },
+                "additionalProperties": false
+            }),
+            annotations: ro,
+        },
+        ToolDefinition {
+            name: "gui_undo_redo".to_string(),
+            description: "Invoke atomic Undo or Redo against the live desktop GUI UndoHistory stack and return updated history depths and dirty status.".to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["undo", "redo"],
+                        "description": "History action to perform ('undo' or 'redo')."
+                    }
+                },
+                "required": ["action"],
+                "additionalProperties": false
+            }),
+            annotations: doc_edit,
+        },
+    ]
+}
+
+/// Static resource metadata for `chipcutter://gui/state`.
+#[must_use]
+pub fn gui_state_resource_definition() -> ResourceDefinition {
+    ResourceDefinition {
+        uri: URI_GUI_STATE.to_string(),
+        name: "Live Desktop GUI Session State".to_string(),
+        description: "Live JSON snapshot of the open ChipCutter desktop workspace (project path, dirty flag, active setup/inspector focus, camera pose, visibility toggles, simulation state, and undo/redo depths).".to_string(),
+        mime_type: "application/json".to_string(),
+    }
+}
