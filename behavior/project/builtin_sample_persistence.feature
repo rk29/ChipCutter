@@ -6,15 +6,18 @@ Feature: Built-In Sample Project Persistence and Portable Archiving
 
   @ignore
   Scenario: Saving a built-in sample project with synthetic part and fixture geometry as a standalone project file reloads cleanly
-    Given a built-in sample project opened with its built-in part and fixture geometry
+    Given a built-in sample project with synthetic part and fixture geometry
     When I save the project file to disk and reload it
     And I validate the project
+    And I generate toolpaths for the setup
     Then the reloaded project restores both the part and fixture geometry without missing file errors
-    And toolpath generation succeeds on the reloaded sample project
+    And project validation succeeds with zero errors
+    And every setup operation produces a valid toolpath
 
   @ignore
   Scenario: Exporting a built-in sample project as a portable archive packages its geometry files and reloads cleanly after unpacking
-    Given a built-in sample project opened with its built-in part and fixture geometry
-    When I export the built-in sample project as a portable .chipz bundle and unpack it into a new directory
+    Given a built-in sample project with synthetic part and fixture geometry
+    When I pack the project into a portable .chipz bundle and unpack it into a new directory
+    And I validate the project
     Then the unpacked portable .chipz bundle contains concrete geometry files on disk for the part and fixtures
-    And opening and validating the unpacked project succeeds cleanly
+    And project validation succeeds with zero errors
