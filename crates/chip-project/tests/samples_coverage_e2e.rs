@@ -1252,18 +1252,44 @@ fn sample_rotary_crankshaft_fixture_e2e_tridexel_and_zero_fixture_collisions() {
         "expected substantial material removal on box-stock crankshaft, got {:.1} mm^3",
         sim.removed_volume_mm3
     );
-    if let Some(err) = sim.error_report.as_ref() {
-        assert!(
-            err.max_gouge_mm <= 0.12,
-            "rotary-crankshaft-fixture max_gouge_mm {:.4} > 0.12",
-            err.max_gouge_mm
-        );
-        assert!(
-            err.holding_stub_volume_mm3.is_some_and(|v| v > 10_000.0),
-            "expected intact -X/+X holding stub volume on box-stock crankshaft, got {:?}",
-            err.holding_stub_volume_mm3
-        );
-    }
+    let err = sim
+        .error_report
+        .as_ref()
+        .expect("rotary-crankshaft-fixture TriDexel error report");
+    let part_err_vol =
+        err.part_excess_volume_mm3.unwrap_or(err.excess_volume_mm3) + err.gouge_volume_mm3;
+    let part_err_pct = 100.0 * part_err_vol / err.target_volume_mm3.max(1e-6);
+    assert!(
+        err.max_gouge_mm <= 0.05,
+        "rotary-crankshaft-fixture max_gouge_mm {:.4} > 0.05",
+        err.max_gouge_mm
+    );
+    assert!(
+        err.gouge_volume_mm3 <= 0.1,
+        "rotary-crankshaft-fixture gouge_volume_mm3 {:.4} > 0.1",
+        err.gouge_volume_mm3
+    );
+    assert!(
+        err.in_tolerance_surface_pct >= 85.0,
+        "rotary-crankshaft-fixture In-Tol {:.2}% < 85.0% (expected cleanly finished journals, webs, & crankpins)",
+        err.in_tolerance_surface_pct
+    );
+    assert!(
+        part_err_pct <= 2.0,
+        "rotary-crankshaft-fixture Part Err Vol {:.2}% ({:.1} mm^3) > 2.0%",
+        part_err_pct,
+        part_err_vol
+    );
+    assert!(
+        err.max_excess_mm <= 9.5,
+        "rotary-crankshaft-fixture max_excess_mm {:.3} > 9.5 (no leftover end collars)",
+        err.max_excess_mm
+    );
+    assert!(
+        err.holding_stub_volume_mm3.is_some_and(|v| v > 10_000.0),
+        "expected intact -X/+X holding stub volume on box-stock crankshaft, got {:?}",
+        err.holding_stub_volume_mm3
+    );
 
     assert_rotary_posts_cleanly(&proj, &cad_doc, &cache, 0, "G54", 'A', "rotary_crankshaft");
 }

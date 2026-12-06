@@ -274,22 +274,26 @@ pub fn build_rotary_crankshaft_fixture_project(
     op_rough.tool_id = Some(rough_tool.id.clone());
     op_rough.preset_id = Some(AUTO_MATERIAL_PRESET_ID.to_string());
     op_rough.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_rough.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, 0.0);
+    op_rough.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
     op_rough.passes.multiple_depths = true;
-    op_rough.passes.max_stepdown = ParamLength::from_mm(2.0);
+    op_rough.passes.max_stepdown = ParamLength::from_mm(3.0);
     op_rough.passes.even_stepdowns = false;
-    op_rough.passes.stock_to_leave_radial = ParamLength::from_mm(0.35);
+    op_rough.passes.stock_to_leave_radial = ParamLength::from_mm(0.25);
+    op_rough.passes.stock_to_leave_axial = ParamLength::from_mm(0.20);
     if let StrategyParams::Rotary2Linear(p) = op_rough.strategy_mut() {
         p.pattern = RotaryPatternMode::ContinuousSpiral;
         p.axial_boundary.axial_boundary_mode = RotaryAxialBoundaryMode::ModelBounds;
-        p.axial_boundary.axial_containment = ToolContainmentMode::ToolInsideBoundary;
+        p.axial_boundary.axial_containment = ToolContainmentMode::ToolCenterOnBoundary;
         p.use_cusp_height = false;
-        p.stepover = ParamLength::from_mm(2.2);
-        p.angular_sample_deg = 3.0;
-        p.smoothing_tolerance = ParamLength::from_mm(0.01);
+        p.stepover = ParamLength::from_mm(2.4);
+        p.angular_sample_deg = 1.5;
+        p.smoothing_tolerance = ParamLength::from_mm(0.02);
     }
 
     // Op 2: Off-Axis Void-Probing 4-Axis Ball-Nose Finishing (Rotary4AxisSim)
+    // Uses HelicalFlowline (axial sweeps stepped around A) + ModelBottom under-axis dipping
+    // + ToolCenterOnBoundary so vertical crank web cheeks, eccentric crankpin undersides,
+    // and both journal ends at X = ±26 mm finish cleanly without leaving end collars.
     let mut op_finish = Operation::new(
         "op_2_offaxis_finish",
         "Off-Axis Crankshaft Finishing (4-Axis)",
@@ -298,18 +302,19 @@ pub fn build_rotary_crankshaft_fixture_project(
     op_finish.tool_id = Some(finish_tool.id.clone());
     op_finish.preset_id = Some(AUTO_MATERIAL_PRESET_ID.to_string());
     op_finish.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_finish.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, 0.0);
+    op_finish.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
     op_finish.passes.multiple_depths = false;
     if let StrategyParams::Rotary4AxisSim(p) = op_finish.strategy_mut() {
-        p.pattern = Rotary4AxisPattern::SimultaneousSpiral;
+        p.pattern = Rotary4AxisPattern::HelicalFlowline;
         p.tilt_mode = RotaryTiltMode::SurfaceNormalAutoTilt;
-        p.max_tilt_deg = 22.0;
+        p.max_tilt_deg = 20.0;
         p.axial_boundary.axial_boundary_mode = RotaryAxialBoundaryMode::ModelBounds;
-        p.axial_boundary.axial_containment = ToolContainmentMode::ToolInsideBoundary;
+        p.axial_boundary.axial_containment = ToolContainmentMode::ToolCenterOnBoundary;
         p.use_cusp_height = false;
-        p.stepover = ParamLength::from_mm(1.8);
-        p.angular_sample_deg = 3.5;
-        p.axial_sample_step = ParamLength::from_mm(0.5);
+        p.stepover = ParamLength::from_mm(1.0);
+        p.angular_sample_deg = 1.5;
+        p.axial_sample_step = ParamLength::from_mm(0.25);
+        p.smoothing_tolerance = ParamLength::from_mm(0.012);
     }
 
     setup.operations = vec![op_rough, op_finish];

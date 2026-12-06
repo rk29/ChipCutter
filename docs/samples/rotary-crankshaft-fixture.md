@@ -16,12 +16,12 @@ This off-axis 4th-axis rotary showcase machines a multi-throw eccentric cranksha
 
 | # | Operation | Strategy | Cutter & Preset | Highlights |
 |---|---|---|---|---|
-| 1 | **Box-Stock Crankshaft Roughing** | `Rotary2Linear` (`ContinuousSpiral`) | `Ø3.175 × 24 mm` 1FL O-Flute · `Auto (Derived)` | Starts at circumscribed box corner radius (`R = 28.28 mm`), stock-aware multi-depth `2.0 mm` stepdown |
-| 2 | **Off-Axis Crankshaft Finishing** | `Rotary4AxisSim` (`SimultaneousSpiral`, `SurfaceNormalAutoTilt`) | `Ø3.175 × 24 mm` 2FL Ball · `Auto (Derived)` | Off-axis void-probing finishing across centerline throw pockets (`r_min = 0 mm`) with `0` gouges |
+| 1 | **Box-Stock Crankshaft Roughing** | `Rotary2Linear` (`ContinuousSpiral`) | `Ø3.175 × 24 mm` 1FL O-Flute · `Auto (Derived)` | Starts at circumscribed box corner radius (`R = 28.28 mm`), stock-aware multi-depth `3.0 mm` stepdown, `ToolCenterOnBoundary` across `X ∈ [-26, +26]` (`0.25 mm` radial / `0.20 mm` axial stock-to-leave) |
+| 2 | **Off-Axis Crankshaft Finishing** | `Rotary4AxisSim` (`HelicalFlowline`, `SurfaceNormalAutoTilt`) | `Ø3.175 × 24 mm` 2FL Ball · `Auto (Derived)` | Axial/helical flowline sweeps (`1.0 mm` stepover, `20°` max auto-tilt, `Bottom = ModelBottom` under-axis dipping, `ToolCenterOnBoundary`) finishing journals, vertical crank webs, and crankpins to **`89.3%` In-Tol** (`1.27%` error volume, `0.003 mm` max gouge) |
 
-- **Per-Axis `FixedBox` Stock Alignment & Holding Stub:** Uses `FixedBoxXyAlign::PerAxis` (`X = OffsetFromMin(14 mm)`, `Y = Center`) with `CenterZ`, positioning the `80 × 40 × 40 mm` blank across `X ∈ [-40, +40]` so `X ∈ [-40, -26]` forms a clean `14 mm` `-X` chuck stub and `X ∈ [+26, +40]` clears the tailstock live center.
+- **Per-Axis `FixedBox` Stock Alignment & Holding Stub:** Uses `FixedBoxXyAlign::PerAxis` (`X = OffsetFromMin(14 mm)`, `Y = Center`) with `CenterZ`, positioning the `80 × 40 × 40 mm` blank across `X ∈ [-40, +40]` so `X ∈ [-40, -26]` forms a clean `14 mm` `-X` chuck stub and `X ∈ [+26, +40]` clears the tailstock live center. Both operations use `ModelBounds` + `ToolCenterOnBoundary` so both journal ends finish flush to `X = ±26 mm` with zero leftover end collars while preserving `2.41 mm` axial clearance to the chuck jaws (`X = -30 mm`) and an intact `40,165 mm³` holding stub.
 - **Built-In `CarveraAir4thAxis` 4-Jaw `RotaryModule` Fixture:** Clamps the `-X` stub with `stock_grip_depth = 10.0 mm` auto-opening reversible 4-jaw chuck + tailstock and `auto_avoid_fixtures_on_rapids = true`, verified with `0` Rule 6 `FixtureCollision` issues.
-- **Per-Setup `Setup.model_transform` Clocking & Tri-Dexel Metrology:** Clocks the crankshaft `15°` around `X` directly on the Setup without mutating the source STL, and runs volumetric `Tri-Dexel` verification separating part-window accuracy from the intact `-X` holding stub.
+- **Per-Setup `Setup.model_transform` Clocking & Tri-Dexel Metrology:** Clocks the crankshaft `15°` around `X` directly on the Setup without mutating the source STL, and runs volumetric `Tri-Dexel` verification separating part-window accuracy (**`89.3%` In-Tol (`±0.050 mm`)**, **`223.2 mm³` (`1.27%`)** part error volume, **`0.188 mm` RMS**, **`0.261 mm` P95**, **`0.003 mm`** max gouge) from the intact **`40,165 mm³`** holding stub.
 
 ### Progressive Operation Captures
 

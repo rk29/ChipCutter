@@ -74,14 +74,14 @@ chip-gui --sample rotary-b-axis-fixture
 
 1. Select **Op 1 — Box-Stock Crankshaft Roughing (`Rotary2Linear`, `ContinuousSpiral`)**:
    - Cutter: `Ø3.175 × 24 mm` 1FL O-Flute using **`Auto (Derived from Epoxy / Tooling Board)`** (`__auto_material__`).
-   - Because the stock is a `40 × 40 mm` square blank, ChipCutter resolves rotary **`StockTop`** automatically from the **circumscribed corner radius** (`R = sqrt(20² + 20²) = 28.28 mm`), stepping down in controlled `2.0 mm` radial passes so the cutter never slams full-depth into square corners.
-   - In **`[Geometry]` -> `4th-Axis Rotary Cutting Area (-U / +U)`**, notice the axial window stays strictly inside `[-26, +26]` so the `-X` chuck stub and `+X` tailstock end remain untouched.
+   - Because the stock is a `40 × 40 mm` square blank, ChipCutter resolves rotary **`StockTop`** automatically from the **circumscribed corner radius** (`R = sqrt(20² + 20²) = 28.28 mm`), stepping down in controlled `3.0 mm` radial passes (`2.4 mm` stepover, `0.25 mm` radial / `0.20 mm` axial stock-to-leave) so the cutter never slams full-depth into square corners.
+   - In **`[Geometry]` -> `4th-Axis Rotary Cutting Area (-U / +U)`**, the axial boundary uses **`Model Bounds`** with **`Tool Center on Boundary`** across `X ∈ [-26, +26]`: the cutter trims both journal end faces cleanly without leaving unmachined end collars while maintaining `2.41 mm` clearance from the `-X` chuck jaws (`X = -30 mm`) and leaving the `-X` chuck stub and `+X` tailstock stub intact.
 
 ![Op 1 — Box-Stock Circumscribed StockTop Multi-Depth Roughing](../images/tutorials/29-off-axis-rotary-and-rotary-fixtures/03-crankshaft-box-rough.png)
 
-2. Select **Op 2 — Off-Axis Crankshaft Finishing (`Rotary4AxisSim`, `SimultaneousSpiral`, `SurfaceNormalAutoTilt`)**:
-   - Cutter: `Ø3.175 × 24 mm` 2FL Ball using **`Auto (Derived)`**.
-   - As the `A`-axis rotates across the open gaps between eccentric crank webs, ChipCutter's off-axis kernel performs **centerline-void lateral probing** and negative-Z equator clearance (`r_min = 0 mm`), cleanly finishing both `180°`-opposed `R = 5 mm` crankpins at `Z = ±9 mm` with `0` gouges.
+2. Select **Op 2 — Off-Axis Crankshaft Finishing (`Rotary4AxisSim`, `HelicalFlowline`, `SurfaceNormalAutoTilt`)**:
+   - Cutter: `Ø3.175 × 24 mm` 2FL Ball using **`Auto (Derived)`**, **`Bottom Height = Model Bottom`** (enabling safe under-axis ball-tip dipping below centerline), **`Model Bounds` + `Tool Center on Boundary`**, **`1.0 mm`** circumferential stepover, and **`20°`** max auto-tilt.
+   - Using **`Axial / Helical Flowline`** (`HelicalFlowline`) sweeps axially along `X` at `0.25 mm` sample pitch so the cutter climbs every vertical `90°` crank web cheek cleanly instead of bridging across step transitions, while ChipCutter's off-axis kernel performs **centerline-void lateral probing** and under-axis equator clearance to finish both `180°`-opposed `R = 5 mm` crankpins at `Z = ±9 mm` to **`89.3%` In-Tol (`±0.050 mm`)**, **`1.27%` (`223.2 mm³`)** part error volume, and **`0.003 mm`** max gouge.
 
 ![Op 2 — Off-Axis Void-Probing 4-Axis Ball-Nose Finishing](../images/tutorials/29-off-axis-rotary-and-rotary-fixtures/04-crankshaft-offaxis-finish.png)
 
@@ -127,8 +127,8 @@ chip-gui --sample rotary-b-axis-fixture
 1. Press **`Ctrl+G`** on `rotary-crankshaft-fixture` (and then on `rotary-b-axis-fixture`).
 2. Note that if you run fast polar `CylindricalStock` heightmap simulation on the eccentric crankshaft, ChipCutter emits a clear advisory warning explaining that polar heightmaps cannot model under-axis voids (`Off-Axis Rotary Geometry (Polar Limitation)`).
 3. Switch **`Settings -> Simulation`** (`Ctrl+,`) to **`Tri-Dexel (Volumetric 3D)`** and run simulation:
-   - Verify **`0 Crashes`**, **`0 Gouges`**, and **`0 Fixture Collisions`** (Rule 6 confirms the tool, shank, and holder clear the 4-jaw chuck and tailstock on every pass and rapid).
-   - Inspect the **Error Volume / Metrology** panel: ChipCutter reports **scoped part-window `RMS` and `In-Tol %`** separately from the unmachined `-X` holding stub, so your intentional chuck stub never pollutes surface-accuracy metrics!
+   - Verify **`0 Crashes`**, **`0 Gouges`** (`0.003 mm` max gouge), and **`0 Fixture Collisions`** (Rule 6 confirms the tool, shank, and holder clear the 4-jaw chuck and tailstock on every pass and rapid).
+   - Inspect the **Error Volume / Metrology** panel: ChipCutter reports **scoped part-window `RMS` (`0.188 mm`), `Part Err Vol` (`223.2 mm³` / `1.27%`), and `In-Tol %` (`89.3%` at `±0.050 mm`)** separately from the intact **`40,165 mm³`** holding stub, so your intentional chuck stub never pollutes surface-accuracy metrics!
 
 ---
 
