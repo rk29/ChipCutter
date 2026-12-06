@@ -420,8 +420,8 @@ pub const SAMPLE_CATALOG: &[SampleCardSpec] = &[
         category: SampleCategory::Mesh3D,
         icon: IconKind::OrthoCube,
         title: "4th-Axis B-Axis Rotary Fixture (Makera Z1, Y-Axis)",
-        badge: "B-Axis (Y) · Wax · 3 Ops",
-        summary: "Dedicated Y-axis (B-axis) rotary showcase on Makera Z1 in Machinable Wax using Setup.model_transform (+90° Z), Makera Z1 4-jaw rotary fixture + tailstock, and B-word G-code emission.",
+        badge: "B-Axis (Y) · Wax · 5 Ops",
+        summary: "Dedicated Y-axis (B-axis) rotary showcase on Makera Z1 in Machinable Wax using Setup.model_transform (+90° Z), Makera Z1 4-jaw rotary fixture + tailstock, 4-sided indexed wrench flats (B0°/90°/180°/270°), and B-word G-code emission.",
     },
     SampleCardSpec {
         id: SampleProjectId::MultiSetupOrientedStock,

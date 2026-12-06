@@ -694,7 +694,7 @@ done
 fi
 
 if should_capture "rotary-b-axis-fixture"; then
-echo "==> 29/34: rotary-b-axis-fixture (3 operations, Makera Z1 Y/B-Axis 4-Jaw Chuck + Tailstock + Machinable Wax)"
+echo "==> 29/34: rotary-b-axis-fixture (5 operations, Makera Z1 Y/B-Axis 4-Jaw Chuck + Tailstock + Machinable Wax)"
 run_capture "rotary-b-axis-fixture" "hero.png" \
     --capture-thumb "$OUT_ROOT/rotary-b-axis-fixture/thumb.png" \
     --capture-generate \
@@ -709,7 +709,7 @@ run_capture "rotary-b-axis-fixture" "hero.png" \
     --capture-focus "setup:0:rotary"
 for op_pair in \
     "0:op_01_b_axis_rough.png" \
-    "1:op_02_b_axis_indexed.png"; do
+    "4:op_02_b_axis_indexed.png"; do
     op_idx="${op_pair%%:*}"
     op_file="${op_pair#*:}"
     run_capture "rotary-b-axis-fixture" "$op_file" \

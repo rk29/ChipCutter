@@ -96,16 +96,16 @@ chip-gui --sample rotary-b-axis-fixture
 2. Inspect how **`Makera Z1` (`carvera-z1`)** runs its 4th axis along **`Y` (`B`-axis)** in **Machinable Wax** (`machinable-wax`):
    - **`[WCS & Post]` -> Model Orientation & Placement (This Setup):** Rotates the standard `X`-aligned `Ø40 × 80 mm` shaft STL **`+90°` around `Z`** directly on Setup 1 so the shaft axis aligns with `Y` without modifying the source STL.
    - **`[4th Axis]` & `[Fixtures]`:** **`Rotary Axis = Y Axis (B-Axis)`** and **`MakeraZ14thAxis`** 4-jaw chuck + tailstock are aligned along `Y` (`stock_grip_depth = 10 mm`).
-   - **Operations:**
-     1. **Op 1 (`Rotary2Linear`, `Z+Y+B`):** Continuous spiral surfacing across the collar groove & 3-lobe cam (`Y ∈ [-4, +30]`).
-     2. **Op 2 & Op 3 (`Pocket2D`, `Indexed 3+1` at `B = 0°` and `B = 180°`):** Opposing wrench flats along `Y ∈ [-24.5, -6.5]` safely clear of the `-Y` chuck jaws.
+   - **Operations (5 total):**
+     1. **Op 1 (`Rotary2Linear`, `Z+Y+B`):** Continuous `0.7 mm` spiral surfacing across the collar groove, 3-lobe cam, and right journal (`Y ∈ [-5, +36]`).
+     2. **Ops 2–5 (`Pocket2D`, `Indexed 3+1` at `B = 0°`, `90°`, `180°`, and `270°`):** All four cardinal wrench flats along `Y ∈ [-25, -6]` safely clear of the `-Y` chuck jaws (`0` crashes, `0` fixture collisions, `0.010 mm` max gouge, `60.2%` In-Tol, `3.95%` error volume).
    - **Vertical Rotary Tables (`Z/C`-Axis):** For tombstone or horizontal rotary table jobs where the platter spins around machine `Z`, select **`Rotary Axis = Z Axis (C-Axis)`** on `[4th Axis]`; ChipCutter automatically emits **`C`** rotary words and resolves radial clearance in the XY plane.
 
 ![4th-Axis B-Axis Rotary Fixture — Makera Z1 4-Jaw Chuck along Y-Axis](../images/tutorials/29-off-axis-rotary-and-rotary-fixtures/05-b-axis-makera-z1-fixture.png)
 
 ![Op 1 — B-Axis Continuous Spiral Surfacing over Collar & Cam](../images/samples/rotary-b-axis-fixture/op_01_b_axis_rough.png)
 
-![Op 2 — B-Axis Indexed 3+1 Wrench Flats (B0° / B180°)](../images/samples/rotary-b-axis-fixture/op_02_b_axis_indexed.png)
+![Ops 2–5 — B-Axis Indexed 3+1 Cardinal Wrench Flats (B0° / B90° / B180° / B270°)](../images/samples/rotary-b-axis-fixture/op_02_b_axis_indexed.png)
 
 ---
 
@@ -135,7 +135,7 @@ chip-gui --sample rotary-b-axis-fixture
 ## 6. Post-Processing (`A`-Word & `B`-Word G-Code) & Troubleshooting
 
 1. Post **`rotary-crankshaft-fixture`** with **`grblhal_4axis`** (or **`linuxcnc_4axis`**) and inspect `[G-Code Preview]`: you will see `G93` inverse-time feeds and smooth simultaneous `X Y Z A` blocks within the `<= 80` char controller line limit.
-2. Post **`rotary-b-axis-fixture`** with **`grblhal_4axis`** (or **`linuxcnc_4axis`**) and verify native **`B`-word** emission (`B0`, `B180`, and continuous `Y Z B` spiral blocks).
+2. Post **`rotary-b-axis-fixture`** with **`grblhal_4axis`** (or **`linuxcnc_4axis`**) and verify native **`B`-word** emission (`B0`, `B90`, `B180`, `B270`, and continuous `Y Z B` spiral blocks).
 
 ### Troubleshooting
 

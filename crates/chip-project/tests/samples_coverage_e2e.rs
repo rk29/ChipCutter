@@ -1291,7 +1291,7 @@ fn sample_rotary_b_axis_fixture_e2e_b_word_gcode_and_zero_collisions() {
     );
     assert_eq!(proj.machine_id.as_deref(), Some("carvera-z1"));
     assert_eq!(proj.setups[0].rotary.axis, chip_cam::RotaryAxisKind::YAxis);
-    assert_eq!(proj.setups[0].operations.len(), 3);
+    assert_eq!(proj.setups[0].operations.len(), 5);
     assert_toml_roundtrip_deterministic(&proj);
 
     let val = validate_project(&proj, None, Some(&cad_doc));
@@ -1341,17 +1341,42 @@ fn sample_rotary_b_axis_fixture_e2e_b_word_gcode_and_zero_collisions() {
         sim.diagnostics
     );
     assert!(
-        sim.removed_volume_mm3 > 2_000.0,
+        sim.removed_volume_mm3 > 25_000.0,
         "expected material removal on B-axis wax shaft, got {:.1} mm^3",
         sim.removed_volume_mm3
+    );
+    let err = sim
+        .error_report
+        .as_ref()
+        .expect("rotary-b-axis-fixture TriDexel error report");
+    let part_err_vol =
+        err.part_excess_volume_mm3.unwrap_or(err.excess_volume_mm3) + err.gouge_volume_mm3;
+    let part_err_pct = 100.0 * part_err_vol / err.target_volume_mm3.max(1e-6);
+    assert!(
+        err.max_gouge_mm <= 0.05,
+        "rotary-b-axis-fixture max_gouge_mm {:.4} > 0.05",
+        err.max_gouge_mm
+    );
+    assert!(
+        err.in_tolerance_surface_pct >= 55.0,
+        "rotary-b-axis-fixture In-Tol {:.2}% < 55.0% (expected all 4 cardinal flats + collar/cam finished)",
+        err.in_tolerance_surface_pct
+    );
+    assert!(
+        part_err_pct <= 4.5,
+        "rotary-b-axis-fixture Part Err Vol {:.2}% ({:.1} mm^3) > 4.5%",
+        part_err_pct,
+        part_err_vol
     );
 
     let (grbl_gcode, linux_gcode) =
         assert_rotary_posts_cleanly(&proj, &cad_doc, &cache, 0, "G54", 'B', "rotary_b_axis");
-    assert!(
-        grbl_gcode.contains("B180") || linux_gcode.contains("B180"),
-        "expected indexed B180 rotary move in emitted B-axis G-code"
-    );
+    for angle_word in ["B90", "B180", "B270"] {
+        assert!(
+            grbl_gcode.contains(angle_word) && linux_gcode.contains(angle_word),
+            "expected indexed {angle_word} rotary move in emitted B-axis G-code"
+        );
+    }
 }
 
 /// M132 #3 (`multi-setup-oriented-stock`): 2-body STEP assembly isolating `BodyId(0)` on Milo v1.5

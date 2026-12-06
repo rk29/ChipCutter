@@ -376,7 +376,7 @@ pub fn build_rotary_b_axis_fixture_project(
 
     let setup_id = proj.setups[0].id.clone();
 
-    // 2D SetupXy sketch window isolating the B-axis wrench-flat span (Y in [-24.5, -6.5])
+    // 2D SetupXy sketch window isolating the B-axis wrench-flat span (Y in [-25.0, -6.0])
     let mut sk_flats = SketchLayer::new("sk_baxis_flats", "B-Axis Wrench Flat Window", setup_id);
     sk_flats.entities.push(SketchEntityEntry {
         id: "ent_baxis_flat_win".to_string(),
@@ -388,7 +388,7 @@ pub fn build_rotary_b_axis_fixture_project(
             x: ParamLength::from_mm(0.0),
             y: ParamLength::from_mm(-15.5),
             width: ParamLength::from_mm(34.0),
-            height: ParamLength::from_mm(17.5),
+            height: ParamLength::from_mm(19.0),
             corner_radius: ParamLength::from_mm(0.0),
             rotation_deg: 0.0,
         },
@@ -431,7 +431,7 @@ pub fn build_rotary_b_axis_fixture_project(
     }
     setup.fixtures.push(rotary_fix);
 
-    // Op 1: Continuous Z+Y+B Rotary Spiral Surfacing over collar & 3-lobe cam (Y in [-4, +30])
+    // Op 1: Continuous Z+Y+B Rotary Spiral Surfacing over collar & 3-lobe cam (Y in [-5, +36])
     let mut op_spiral = Operation::new(
         "op_1_b_axis_spiral",
         "B-Axis Spiral Surfacing (Collar & Cam)",
@@ -444,16 +444,16 @@ pub fn build_rotary_b_axis_fixture_project(
     if let StrategyParams::Rotary2Linear(p) = op_spiral.strategy_mut() {
         p.pattern = RotaryPatternMode::ContinuousSpiral;
         p.use_cusp_height = false;
-        p.stepover = ParamLength::from_mm(1.8);
-        p.axial_boundary.axial_margin_start = ParamLength::from_mm(36.0);
-        p.axial_boundary.axial_margin_end = ParamLength::from_mm(10.0);
+        p.stepover = ParamLength::from_mm(0.7);
+        p.axial_boundary.axial_margin_start = ParamLength::from_mm(35.0);
+        p.axial_boundary.axial_margin_end = ParamLength::from_mm(4.0);
         p.angular_sample_deg = 2.0;
         p.axial_sample_step = ParamLength::from_mm(0.35);
     }
 
-    // Ops 2 & 3: Indexed 3+1 Cardinal Wrench Flats at B = 0 deg and B = 180 deg
+    // Ops 2..5: Indexed 3+1 Cardinal Wrench Flats at B = 0, 90, 180, 270 deg
     let mut ops = vec![op_spiral];
-    for (idx, &angle_deg) in [0.0_f64, 180.0].iter().enumerate() {
+    for (idx, &angle_deg) in [0.0_f64, 90.0, 180.0, 270.0].iter().enumerate() {
         let mut op_flat = Operation::new(
             format!("op_{}_b_axis_flat_{}", idx + 2, angle_deg as i32),
             format!("B-Axis Indexed Flat (B{angle_deg:.0} deg)"),
