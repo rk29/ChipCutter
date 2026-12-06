@@ -990,6 +990,17 @@ fn show_mcp_server_section(
 
     ui.add_space(6.0);
 
+    let active_host_port = match &sctx.mcp_telemetry.status {
+        GuiMcpStatus::Running { bound_addr, .. } => {
+            (bound_addr.ip().to_string(), bound_addr.port())
+        }
+        _ => (sctx.prefs.mcp_bind_host.clone(), sctx.prefs.mcp_port),
+    };
+    let copy_token = sctx
+        .mcp_launch_override
+        .and_then(|o| o.auth_token.as_deref())
+        .or(sctx.prefs.mcp_auth_token.as_deref());
+
     section_card(
         ui,
         "settings_mcp_status_card",
@@ -1050,17 +1061,6 @@ fn show_mcp_server_section(
             }
 
             ui.add_space(6.0);
-            let active_host_port = match &sctx.mcp_telemetry.status {
-                GuiMcpStatus::Running { bound_addr, .. } => {
-                    (bound_addr.ip().to_string(), bound_addr.port())
-                }
-                _ => (sctx.prefs.mcp_bind_host.clone(), sctx.prefs.mcp_port),
-            };
-            let copy_token = sctx
-                .mcp_launch_override
-                .and_then(|o| o.auth_token.as_deref())
-                .or(sctx.prefs.mcp_auth_token.as_deref());
-
             ui.horizontal(|ui| {
                 if ui
                     .button("Copy MCP Client JSON")
@@ -1125,6 +1125,131 @@ fn show_mcp_server_section(
             }
         },
     );
+
+    ui.add_space(6.0);
+
+    section_card(
+        ui,
+        "settings_mcp_connect_guide_card",
+        "How to Connect an AI Client",
+        false,
+        |ui| {
+            let live_json =
+                format_mcp_client_config_json(&active_host_port.0, active_host_port.1, copy_token);
+
+            ui.label(
+                egui::RichText::new(
+                    "1. Enable Embedded MCP Server, choose Listen Scope (generate a Bearer Token if using Network mode), and click Apply / Restart.",
+                )
+                .small()
+                .color(tok.text_secondary),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(
+                    "2. Click Copy MCP Client JSON above (or copy from the live preview below):",
+                )
+                .small()
+                .color(tok.text_secondary),
+            );
+            ui.add_space(4.0);
+
+            egui::Frame::NONE
+                .fill(tok.code_bg)
+                .stroke(Stroke::new(1.0, tok.border))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(egui::Margin::symmetric(8, 6))
+                .show(ui, |ui| {
+                    ui.set_min_width((ui.available_width() - 2.0).max(120.0));
+                    egui::ScrollArea::horizontal()
+                        .id_salt("settings_mcp_live_json_scroll")
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(&live_json)
+                                        .small()
+                                        .monospace()
+                                        .color(tok.text_primary),
+                                )
+                                .selectable(true)
+                                .extend(),
+                            );
+                        });
+                });
+
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new(
+                    "3. Paste into your AI client's MCP configuration file (or run its CLI add command) and reload/restart MCP in your client:",
+                )
+                .small()
+                .color(tok.text_secondary),
+            );
+            ui.add_space(4.0);
+
+            let client_entries: [(&str, &str); 6] = [
+                (
+                    "Antigravity",
+                    "~/.gemini/config/mcp_config.json (global) or <project>/.agents/plugins/<name>/mcp_config.json (workspace-scoped)",
+                ),
+                (
+                    "Cursor",
+                    "~/.cursor/mcp.json (global) or <project>/.cursor/mcp.json (workspace-scoped)",
+                ),
+                (
+                    "VS Code",
+                    ".vscode/mcp.json (uses top-level \"servers\" key instead of \"mcpServers\")",
+                ),
+                (
+                    "Claude Code",
+                    "claude mcp add --transport http chipcutter-gui <url> (plus --header \"Authorization: Bearer <token>\" when token is set)",
+                ),
+                ("Claude Desktop", "claude_desktop_config.json"),
+                (
+                    "Codex",
+                    "~/.codex/config.toml ([mcp_servers.chipcutter-gui])",
+                ),
+            ];
+            for (client, detail) in client_entries {
+                append_mcp_client_guide_row(ui, tok, client, detail);
+            }
+
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new(
+                    "Note: When ChipCutter is closed or Embedded MCP is off, nothing listens on the port and offline clients do not inject tools. See docs/mcp-and-agents.md for standalone chipcutter mcp (stdio) setup.",
+                )
+                .small()
+                .color(tok.text_muted),
+            );
+        },
+    );
+}
+
+fn append_mcp_client_guide_row(ui: &mut egui::Ui, tok: &ThemeTokens, client: &str, detail: &str) {
+    let mut job = egui::text::LayoutJob::default();
+    let label_font = egui::TextStyle::Small.resolve(ui.style());
+    let mono_font = egui::FontId::monospace(label_font.size);
+    job.append(
+        &format!("- {client}: "),
+        0.0,
+        egui::TextFormat {
+            font_id: label_font,
+            color: tok.text_primary,
+            ..Default::default()
+        },
+    );
+    job.append(
+        detail,
+        0.0,
+        egui::TextFormat {
+            font_id: mono_font,
+            color: tok.text_secondary,
+            ..Default::default()
+        },
+    );
+    ui.add(egui::Label::new(job).wrap());
 }
 
 #[cfg(test)]
@@ -1270,10 +1395,11 @@ mod tests {
 
         for theme in AppTheme::ALL {
             for section in SettingsSection::ALL {
-                let variants: Vec<(&str, UserPreferences)> =
-                    if section == SettingsSection::McpServer {
-                        vec![
-                            ("localhost", UserPreferences::default()),
+                let variants: Vec<(&str, UserPreferences, bool)> = if section
+                    == SettingsSection::McpServer
+                {
+                    vec![
+                            ("localhost_collapsed", UserPreferences::default(), false),
                             (
                                 "network_warning",
                                 UserPreferences {
@@ -1283,13 +1409,33 @@ mod tests {
                                     mcp_auth_token: None,
                                     ..UserPreferences::default()
                                 },
+                                false,
+                            ),
+                            (
+                                "localhost_guide_expanded",
+                                UserPreferences::default(),
+                                true,
+                            ),
+                            (
+                                "network_token_guide_expanded",
+                                UserPreferences {
+                                    mcp_enabled: true,
+                                    mcp_bind_host: "0.0.0.0".to_string(),
+                                    mcp_port: 7849,
+                                    mcp_auth_token: Some(
+                                        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                                            .to_string(),
+                                    ),
+                                    ..UserPreferences::default()
+                                },
+                                true,
                             ),
                         ]
-                    } else {
-                        vec![("default", UserPreferences::default())]
-                    };
+                } else {
+                    vec![("default", UserPreferences::default(), false)]
+                };
 
-                for (variant_name, mut prefs) in variants {
+                for (variant_name, mut prefs, expand_connect_guide) in variants {
                     let ctx = egui::Context::default();
                     crate::theme::apply_theme(&ctx, theme);
                     let mut state = SettingsModalState::default();
@@ -1305,15 +1451,14 @@ mod tests {
                     let mut sim_backend = SimComputeBackendChoice::Auto;
                     let mut sim_mesh_skinning = true;
 
-                    let mut rects = Vec::new();
-                    let mut last_shapes = Vec::new();
-                    for frame in 0..30 {
+                    let mut run_frame = |time_s: f64, events: Vec<egui::Event>| {
                         let input = egui::RawInput {
                             screen_rect: Some(egui::Rect::from_min_size(
                                 egui::Pos2::ZERO,
                                 egui::Vec2::new(1400.0, 900.0),
                             )),
-                            time: Some(frame as f64 * 0.016),
+                            time: Some(time_s),
+                            events,
                             ..Default::default()
                         };
                         let mut out = ctx.run_ui(input, |ui| {
@@ -1342,30 +1487,154 @@ mod tests {
                             );
                         });
                         out.textures_delta.clear();
-                        last_shapes = out.shapes;
                         let rect = ctx
                             .memory(|m| m.area_rect(win_id))
                             .expect("Application Settings window rect must exist");
+                        (out.shapes, rect)
+                    };
+
+                    if expand_connect_guide {
+                        let _ = run_frame(0.0, Vec::new());
+                        let (seed_shapes, _) = run_frame(0.016, Vec::new());
+                        let seed_texts = collect_text_shapes(&seed_shapes);
+                        let (_, header_rect) = seed_texts
+                            .iter()
+                            .find(|(t, _)| t == "How to Connect an AI Client")
+                            .expect(
+                                "How to Connect an AI Client card header must render in MCP Server settings",
+                            );
+                        let click_pos = header_rect.center();
+                        let _ = run_frame(
+                            0.032,
+                            vec![
+                                egui::Event::PointerMoved(click_pos),
+                                egui::Event::PointerButton {
+                                    pos: click_pos,
+                                    button: egui::PointerButton::Primary,
+                                    pressed: true,
+                                    modifiers: egui::Modifiers::NONE,
+                                },
+                            ],
+                        );
+                        let _ = run_frame(
+                            0.048,
+                            vec![
+                                egui::Event::PointerMoved(click_pos),
+                                egui::Event::PointerButton {
+                                    pos: click_pos,
+                                    button: egui::PointerButton::Primary,
+                                    pressed: false,
+                                    modifiers: egui::Modifiers::NONE,
+                                },
+                            ],
+                        );
+                    }
+
+                    let mut rects = Vec::new();
+                    let mut collected_texts: Vec<(String, egui::Rect)> = Vec::new();
+                    let time_offset = if expand_connect_guide { 0.064 } else { 0.0 };
+                    for frame in 0..30 {
+                        let (shapes, rect) =
+                            run_frame(time_offset + frame as f64 * 0.016, Vec::new());
+                        if frame == 29 {
+                            collected_texts.extend(collect_text_shapes(&shapes));
+                        }
                         rects.push(rect);
                     }
 
+                    if expand_connect_guide {
+                        let scroll_pos =
+                            egui::pos2(rects[29].right() - 120.0, rects[29].center().y);
+                        for step in 0..6 {
+                            let (shapes, rect) = run_frame(
+                                time_offset + (30 + step) as f64 * 0.016,
+                                vec![
+                                    egui::Event::PointerMoved(scroll_pos),
+                                    egui::Event::MouseWheel {
+                                        unit: egui::MouseWheelUnit::Point,
+                                        delta: egui::vec2(0.0, -140.0),
+                                        phase: egui::TouchPhase::Move,
+                                        source: egui::MouseWheelSource::Unknown,
+                                        modifiers: egui::Modifiers::NONE,
+                                    },
+                                ],
+                            );
+                            collected_texts.extend(collect_text_shapes(&shapes));
+                            rects.push(rect);
+                        }
+                    }
+
                     if section == SettingsSection::McpServer {
-                        let texts = collect_text_shapes(&last_shapes);
-                        for (t, _) in &texts {
+                        if variant_name == "localhost_collapsed" || expand_connect_guide {
+                            assert!(
+                                collected_texts
+                                    .iter()
+                                    .any(|(t, _)| t == "How to Connect an AI Client"),
+                                "theme {theme:?} variant {variant_name}: missing 'How to Connect an AI Client' card header"
+                            );
+                        }
+                        for (t, _) in &collected_texts {
                             for banned in BANNED_EXOTIC_GLYPHS {
                                 assert!(
                                     !t.contains(*banned),
                                     "theme {theme:?} variant {variant_name}: banned glyph '{banned}' in '{t}'"
                                 );
                             }
+                            let is_egui_password_mask =
+                                !t.is_empty() && t.chars().all(|c| c == '\u{2022}');
+                            assert!(
+                                t.is_ascii() || is_egui_password_mask,
+                                "theme {theme:?} variant {variant_name}: MCP Server section must render plain ASCII only, got '{t}'"
+                            );
                         }
                         if variant_name == "network_warning" {
                             assert!(
-                                texts
+                                collected_texts
                                     .iter()
                                     .any(|(t, _)| t.contains("requires a non-empty bearer token")),
                                 "theme {theme:?}: network_warning state must show mandatory bearer-token warning banner"
                             );
+                        }
+                        if expand_connect_guide {
+                            let combined: String = collected_texts
+                                .iter()
+                                .map(|(t, _)| t.as_str())
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            for required in [
+                                "1. Enable Embedded MCP Server",
+                                "2. Click Copy MCP Client JSON",
+                                "chipcutter-gui",
+                                "3. Paste into your AI client's MCP configuration file",
+                                "~/.gemini/config/mcp_config.json",
+                                ".agents/plugins/<name>/mcp_config.json",
+                                "~/.cursor/mcp.json",
+                                ".vscode/mcp.json",
+                                "claude mcp add --transport http chipcutter-gui",
+                                "claude_desktop_config.json",
+                                "~/.codex/config.toml",
+                                "docs/mcp-and-agents.md",
+                            ] {
+                                assert!(
+                                    combined.contains(required),
+                                    "theme {theme:?} variant {variant_name}: expanded connect guide missing '{required}'"
+                                );
+                            }
+                            if variant_name == "localhost_guide_expanded" {
+                                assert!(
+                                    combined.contains("http://127.0.0.1:7843/mcp"),
+                                    "theme {theme:?} variant {variant_name}: live preview must show localhost URL"
+                                );
+                            } else if variant_name == "network_token_guide_expanded" {
+                                assert!(
+                                    combined.contains("http://<this-machine-ip>:7849/mcp"),
+                                    "theme {theme:?} variant {variant_name}: live preview must show network URL with custom port"
+                                );
+                                assert!(
+                                    combined.contains("Bearer 0123456789abcdef"),
+                                    "theme {theme:?} variant {variant_name}: live preview must include live bearer token"
+                                );
+                            }
                         }
                     }
 

@@ -80,7 +80,9 @@ chipcutter mcp --transport http --host 0.0.0.0 --port 7842 --allow-write
 
 > Remove `"--allow-write"` from `args` if you want a strictly read-only inspection & verification assistant.
 
-#### Antigravity (`~/.gemini/antigravity/mcp_config.json`) & Claude Desktop (`claude_desktop_config.json`)
+#### Antigravity (`~/.gemini/config/mcp_config.json`) & Claude Desktop (`claude_desktop_config.json`)
+
+*(To scope an MCP server to a single Antigravity workspace instead of globally, place this config in `<project>/.agents/plugins/<name>/mcp_config.json`.)*
 
 ```json
 {
@@ -167,7 +169,11 @@ chip-gui --mcp-host 0.0.0.0 --mcp-port 7843 --mcp-token "$(openssl rand -hex 32)
 
 ### Ready-to-Paste MCP Client Config (Embedded Desktop GUI HTTP)
 
-#### Antigravity / Cursor / Generic Streamable HTTP Client
+> **Offline behavior:** When ChipCutter is closed or **Embedded MCP Server** is disabled, nothing listens on port `7843` and offline MCP clients do not inject ChipCutter tools into your session.
+
+#### Antigravity (`~/.gemini/config/mcp_config.json`), Cursor (`~/.cursor/mcp.json` or `.cursor/mcp.json`), & Generic Streamable HTTP Clients
+
+*(For workspace-scoped Antigravity isolation, put this config in `<project>/.agents/plugins/<name>/mcp_config.json`; for workspace-scoped Cursor isolation, put it in `<project>/.cursor/mcp.json`. You can also click **Copy MCP Client JSON** or expand **How to Connect an AI Client** in **Settings -> MCP Server** for a live pre-filled snippet.)*
 
 ```json
 {
@@ -198,7 +204,27 @@ chip-gui --mcp-host 0.0.0.0 --mcp-port 7843 --mcp-token "$(openssl rand -hex 32)
 }
 ```
 
-*(Omit the `"headers"` object if you are running in `Localhost Only (127.0.0.1)` mode without a bearer token.)*
+#### Claude Code (CLI)
+
+```bash
+# Localhost without bearer token:
+claude mcp add --transport http chipcutter-gui http://127.0.0.1:7843/mcp
+
+# With bearer token (optional on localhost; mandatory for network bind):
+claude mcp add --transport http chipcutter-gui http://127.0.0.1:7843/mcp \
+  --header "Authorization: Bearer <YOUR_GENERATED_TOKEN>"
+```
+
+#### Codex (`~/.codex/config.toml`)
+
+```toml
+[mcp_servers.chipcutter-gui]
+url = "http://127.0.0.1:7843/mcp"
+# Omit http_headers when running Localhost Only without a bearer token:
+http_headers = { Authorization = "Bearer <YOUR_GENERATED_TOKEN>" }
+```
+
+*(Omit the `"headers"` / `--header` / `http_headers` entries if you are running in `Localhost Only (127.0.0.1)` mode without a bearer token.)*
 
 ### Live Desktop GUI Extension Tools (`+6` Tools & `+1` Resource)
 
