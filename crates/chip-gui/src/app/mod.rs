@@ -503,12 +503,12 @@ impl ChipCutterApp {
             }
         }
 
+        // Embedded MCP always starts Stopped on launch; only explicit `--mcp-*` CLI launch
+        // flags start an ephemeral listener for automated sessions.
         if let Some(override_cfg) = mcp_override {
             let http_cfg = override_cfg.to_http_config();
             app.mcp.launch_override = Some(override_cfg);
             let _ = app.start_embedded_mcp_server(&cc.egui_ctx, http_cfg);
-        } else if app.self_test.is_none() && app.session.prefs.mcp_enabled {
-            let _ = app.apply_mcp_settings_from_prefs(&cc.egui_ctx);
         }
 
         app

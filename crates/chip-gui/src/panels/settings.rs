@@ -92,6 +92,7 @@ pub struct SettingsModalState {
     pub mcp_show_token: bool,
     pub mcp_custom_ip_selected: bool,
     pub mcp_copied_json: bool,
+    pub mcp_saved_settings: bool,
 }
 
 impl SettingsModalState {
@@ -122,6 +123,17 @@ pub struct SettingsModalCtx<'a> {
     pub mcp_launch_override: Option<&'a McpLaunchOverride>,
 }
 
+/// Explicit lifecycle/persistence actions emitted by `SettingsSection::McpServer`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpSettingsAction {
+    /// Start the embedded MCP server (or restart with updated settings if already running) and persist settings.
+    StartOrRestart,
+    /// Stop the running embedded MCP server.
+    Stop,
+    /// Persist bind host, port, and bearer token to `prefs.toml` without starting the server.
+    SaveSettings,
+}
+
 /// Side-effect actions emitted by [`show_settings_modal`] back to `ChipCutterApp`.
 #[derive(Debug, Default)]
 pub struct SettingsModalActions {
@@ -133,7 +145,7 @@ pub struct SettingsModalActions {
     pub sim_rerun_requested: bool,
     pub sim_skinning_changed: bool,
     pub open_machine_manager: bool,
-    pub mcp_apply_requested: bool,
+    pub mcp_action: Option<McpSettingsAction>,
 }
 
 /// Renders the unified **Application Settings** dialog when `state.open == true`.
@@ -718,6 +730,21 @@ fn show_machine_section(
     );
 }
 
+fn build_mcp_http_config(prefs: &UserPreferences) -> HttpServerConfig {
+    let normalized_token = prefs
+        .mcp_auth_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string);
+    HttpServerConfig {
+        host: prefs.mcp_bind_host.clone(),
+        port: prefs.mcp_port,
+        auth_token: normalized_token,
+        ..HttpServerConfig::default()
+    }
+}
+
 fn show_mcp_server_section(
     ui: &mut egui::Ui,
     tok: &ThemeTokens,
@@ -725,26 +752,12 @@ fn show_mcp_server_section(
     sctx: &mut SettingsModalCtx<'_>,
     actions: &mut SettingsModalActions,
 ) {
-    let normalized_token = sctx
-        .prefs
-        .mcp_auth_token
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map(str::to_string);
-    let candidate_cfg = HttpServerConfig {
-        host: sctx.prefs.mcp_bind_host.clone(),
-        port: sctx.prefs.mcp_port,
-        auth_token: normalized_token.clone(),
-        ..HttpServerConfig::default()
-    };
-    let validation = candidate_cfg.validate();
     let is_running = matches!(sctx.mcp_telemetry.status, GuiMcpStatus::Running { .. });
 
     section_card(
         ui,
         "settings_mcp_config_card",
-        "Embedded MCP Server (Opt-In)",
+        "Embedded MCP Server",
         true,
         |ui| {
             if let Some(ov) = sctx.mcp_launch_override {
@@ -767,17 +780,6 @@ fn show_mcp_server_section(
             }
 
             inspector_grid(ui, "settings_mcp_config_grid", |ui| {
-                grid_row(
-                    ui,
-                    "Embedded Server",
-                    Some(
-                        "Disabled by default. Enable to expose Streamable HTTP MCP for live desktop collaboration.",
-                    ),
-                    |ui| {
-                        ui.checkbox(&mut sctx.prefs.mcp_enabled, "Enable Embedded MCP Server");
-                    },
-                );
-
                 let current_scope = McpListenScope::from_host(
                     &sctx.prefs.mcp_bind_host,
                     state.mcp_custom_ip_selected,
@@ -814,6 +816,8 @@ fn show_mcp_server_section(
                             state.mcp_custom_ip_selected = true;
                         }
                     }
+                    state.mcp_copied_json = false;
+                    state.mcp_saved_settings = false;
                 }
 
                 if next_scope == McpListenScope::CustomIp {
@@ -824,11 +828,17 @@ fn show_mcp_server_section(
                             "Explicit IPv4 or IPv6 interface address (e.g. 127.0.0.1, ::1, 192.168.1.25).",
                         ),
                         |ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut sctx.prefs.mcp_bind_host)
-                                    .desired_width(SETTINGS_COMBO_W)
-                                    .hint_text("127.0.0.1"),
-                            );
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut sctx.prefs.mcp_bind_host)
+                                        .desired_width(SETTINGS_COMBO_W)
+                                        .hint_text("127.0.0.1"),
+                                )
+                                .changed()
+                            {
+                                state.mcp_copied_json = false;
+                                state.mcp_saved_settings = false;
+                            }
                         },
                     );
                 }
@@ -839,11 +849,17 @@ fn show_mcp_server_section(
                     Some("Configurable TCP port for Streamable HTTP POST /mcp (default 7843)."),
                     |ui| {
                         ui.horizontal(|ui| {
-                            ui.add(
-                                egui::DragValue::new(&mut sctx.prefs.mcp_port)
-                                    .range(1024..=65535)
-                                    .speed(1),
-                            );
+                            if ui
+                                .add(
+                                    egui::DragValue::new(&mut sctx.prefs.mcp_port)
+                                        .range(1024..=65535)
+                                        .speed(1),
+                                )
+                                .changed()
+                            {
+                                state.mcp_copied_json = false;
+                                state.mcp_saved_settings = false;
+                            }
                             ui.label(
                                 egui::RichText::new("(default 7843)")
                                     .small()
@@ -873,6 +889,7 @@ fn show_mcp_server_section(
                                 Some(trimmed)
                             };
                             state.mcp_copied_json = false;
+                            state.mcp_saved_settings = false;
                         }
                     },
                 );
@@ -890,6 +907,7 @@ fn show_mcp_server_section(
                         {
                             sctx.prefs.mcp_auth_token = Some(generate_bearer_token());
                             state.mcp_copied_json = false;
+                            state.mcp_saved_settings = false;
                         }
                         if ui
                             .button("Clear")
@@ -898,26 +916,15 @@ fn show_mcp_server_section(
                         {
                             sctx.prefs.mcp_auth_token = None;
                             state.mcp_copied_json = false;
+                            state.mcp_saved_settings = false;
                         }
                     });
                 });
             });
 
-            // Re-evaluate validation after any token/scope button click this frame.
-            let fresh_token = sctx
-                .prefs
-                .mcp_auth_token
-                .as_deref()
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-                .map(str::to_string);
-            let fresh_cfg = HttpServerConfig {
-                host: sctx.prefs.mcp_bind_host.clone(),
-                port: sctx.prefs.mcp_port,
-                auth_token: fresh_token.clone(),
-                ..HttpServerConfig::default()
-            };
-            let fresh_validation = fresh_cfg.validate();
+            // Re-evaluate validation after any token/scope/port edit this frame.
+            let mut fresh_cfg = build_mcp_http_config(sctx.prefs);
+            let mut fresh_validation = fresh_cfg.validate();
 
             if let Err(err) = &fresh_validation {
                 ui.add_space(6.0);
@@ -930,6 +937,7 @@ fn show_mcp_server_section(
                 } else {
                     (tok.error_bg, tok.error_border, tok.error_fg)
                 };
+                let mut generated_now = false;
                 egui::Frame::NONE
                     .fill(bg)
                     .stroke(Stroke::new(1.0, border))
@@ -939,7 +947,7 @@ fn show_mcp_server_section(
                         if is_non_loopback_missing_tok {
                             ui.label(
                                 egui::RichText::new(
-                                    "[!] Network bind requires a non-empty bearer token before Start / Apply.",
+                                    "[!] Network bind requires a non-empty bearer token before starting.",
                                 )
                                 .small()
                                 .color(fg),
@@ -948,6 +956,8 @@ fn show_mcp_server_section(
                             if ui.button("Generate Token Now").clicked() {
                                 sctx.prefs.mcp_auth_token = Some(generate_bearer_token());
                                 state.mcp_copied_json = false;
+                                state.mcp_saved_settings = false;
+                                generated_now = true;
                             }
                         } else {
                             ui.label(
@@ -957,32 +967,79 @@ fn show_mcp_server_section(
                             );
                         }
                     });
+                if generated_now {
+                    fresh_cfg = build_mcp_http_config(sctx.prefs);
+                    fresh_validation = fresh_cfg.validate();
+                }
             }
 
             ui.add_space(6.0);
-            let can_apply = !sctx.prefs.mcp_enabled || fresh_validation.is_ok();
-            let apply_label = match (sctx.prefs.mcp_enabled, is_running) {
-                (true, true) => "Apply / Restart",
-                (true, false) => "Start / Apply",
-                (false, true) => "Stop Server",
-                (false, false) => "Apply",
-            };
+            let can_start = fresh_validation.is_ok();
+            let config_differs_from_running =
+                is_running && sctx.mcp_telemetry.active_config.as_ref() != Some(&fresh_cfg);
             ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(can_apply, egui::Button::new(apply_label))
-                    .on_hover_text(
-                        "Apply MCP server enable/bind/port/token changes to the running listener",
-                    )
-                    .clicked()
-                {
-                    actions.mcp_apply_requested = true;
-                }
-                if validation.is_err() && sctx.prefs.mcp_enabled {
-                    ui.label(
-                        egui::RichText::new("Resolve warning above to start.")
-                            .small()
-                            .color(tok.text_muted),
-                    );
+                if is_running {
+                    if ui
+                        .button("Stop Server")
+                        .on_hover_text("Stop the running embedded MCP HTTP server")
+                        .clicked()
+                    {
+                        actions.mcp_action = Some(McpSettingsAction::Stop);
+                        state.mcp_saved_settings = false;
+                    }
+                    if config_differs_from_running {
+                        if ui
+                            .add_enabled(can_start, egui::Button::new("Apply & Restart"))
+                            .on_hover_text(
+                                "Restart the embedded MCP HTTP server with updated host, port, and token settings",
+                            )
+                            .clicked()
+                        {
+                            actions.mcp_action = Some(McpSettingsAction::StartOrRestart);
+                            state.mcp_saved_settings = false;
+                        }
+                        if !can_start {
+                            ui.label(
+                                egui::RichText::new("Resolve warning above to restart.")
+                                    .small()
+                                    .color(tok.text_muted),
+                            );
+                        }
+                    }
+                } else {
+                    if ui
+                        .add_enabled(can_start, egui::Button::new("Start Server"))
+                        .on_hover_text(
+                            "Start the embedded MCP HTTP server with the configured host, port, and token",
+                        )
+                        .clicked()
+                    {
+                        actions.mcp_action = Some(McpSettingsAction::StartOrRestart);
+                        state.mcp_saved_settings = false;
+                    }
+                    if ui
+                        .button("Save Settings")
+                        .on_hover_text(
+                            "Save bind host, port, and bearer token to prefs.toml without starting the server",
+                        )
+                        .clicked()
+                    {
+                        actions.mcp_action = Some(McpSettingsAction::SaveSettings);
+                        state.mcp_saved_settings = true;
+                    }
+                    if !can_start {
+                        ui.label(
+                            egui::RichText::new("Resolve warning above to start.")
+                                .small()
+                                .color(tok.text_muted),
+                        );
+                    } else if state.mcp_saved_settings {
+                        ui.label(
+                            egui::RichText::new("[Saved]")
+                                .small()
+                                .color(tok.clean_fg),
+                        );
+                    }
                 }
             });
         },
@@ -1009,12 +1066,12 @@ fn show_mcp_server_section(
         |ui| {
             match &sctx.mcp_telemetry.status {
                 GuiMcpStatus::Stopped => {
-                    let msg = if sctx.prefs.mcp_enabled {
-                        "Status: Stopped (click Start / Apply to bind listener)"
-                    } else {
-                        "Status: Stopped (disabled)"
-                    };
-                    ui.label(egui::RichText::new(msg).color(tok.text_secondary));
+                    ui.label(
+                        egui::RichText::new(
+                            "Status: Stopped (click Start Server above or the MCP pill in the status bar)",
+                        )
+                        .color(tok.text_secondary),
+                    );
                 }
                 GuiMcpStatus::Running {
                     endpoint_url,
@@ -1139,7 +1196,7 @@ fn show_mcp_server_section(
 
             ui.label(
                 egui::RichText::new(
-                    "1. Enable Embedded MCP Server, choose Listen Scope (generate a Bearer Token if using Network mode), and click Apply / Restart.",
+                    "1. Choose Listen Scope (generate a Bearer Token if using Network mode) and click Start Server above (or click the MCP pill in the bottom status bar).",
                 )
                 .small()
                 .color(tok.text_secondary),
@@ -1218,7 +1275,7 @@ fn show_mcp_server_section(
             ui.add_space(6.0);
             ui.label(
                 egui::RichText::new(
-                    "Note: When ChipCutter is closed or Embedded MCP is off, nothing listens on the port and offline clients do not inject tools. See docs/mcp-and-agents.md for standalone chipcutter mcp (stdio) setup.",
+                    "Note: ChipCutter starts with Embedded MCP stopped by default. When ChipCutter is closed or Embedded MCP is stopped, nothing listens on the port and offline clients do not inject tools. See docs/mcp-and-agents.md for standalone chipcutter mcp (stdio) setup.",
                 )
                 .small()
                 .color(tok.text_muted),
@@ -1255,11 +1312,15 @@ fn append_mcp_client_guide_row(ui: &mut egui::Ui, tok: &ThemeTokens, client: &st
 #[cfg(test)]
 mod tests {
     use chip_math::DisplayUnit;
+    use chip_mcp::HttpServerConfig;
     use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution};
 
-    use super::{SettingsModalCtx, SettingsModalState, SettingsSection, show_settings_modal};
+    use super::{
+        McpSettingsAction, SettingsModalCtx, SettingsModalState, SettingsSection,
+        show_settings_modal,
+    };
     use crate::{
-        app::GuiMcpTelemetry,
+        app::{GuiMcpStatus, GuiMcpTelemetry},
         camera::{MousePreset, OrbitMode},
         prefs::UserPreferences,
         theme::AppTheme,
@@ -1306,7 +1367,7 @@ mod tests {
                 "Smooth Skinned Surfaces (Mesh Skinning)",
             ),
             (SettingsSection::Machine, "Default Machine"),
-            (SettingsSection::McpServer, "Enable Embedded MCP Server"),
+            (SettingsSection::McpServer, "Start Server"),
         ];
 
         for (section, needle) in expected {
@@ -1375,6 +1436,14 @@ mod tests {
                 texts.iter().any(|(t, _)| t == "Application Settings"),
                 "dialog title must be 'Application Settings'"
             );
+            if section == SettingsSection::McpServer {
+                assert!(
+                    !texts
+                        .iter()
+                        .any(|(t, _)| t.contains("Enable Embedded MCP Server")),
+                    "MCP Server settings must no longer render an Enable/Disable checkbox"
+                );
+            }
             for (t, _) in &texts {
                 for banned in BANNED_EXOTIC_GLYPHS {
                     assert!(
@@ -1390,52 +1459,88 @@ mod tests {
     #[allow(clippy::expect_used)]
     fn application_settings_window_opens_full_width_with_zero_creep_for_30_frames() {
         let machines = chip_machines::builtin_machine_definitions();
-        let telemetry = GuiMcpTelemetry::default();
         let win_id = egui::Id::unique(super::APPLICATION_SETTINGS_WINDOW_ID);
+        let running_localhost_telemetry = GuiMcpTelemetry {
+            status: GuiMcpStatus::Running {
+                bound_addr: std::net::SocketAddr::from(([127, 0, 0, 1], 7843)),
+                endpoint_url: "http://127.0.0.1:7843/mcp".to_string(),
+                requires_bearer_auth: false,
+                is_network_bind: false,
+            },
+            active_config: Some(HttpServerConfig::loopback(7843)),
+            total_calls: 0,
+            recent_calls: Default::default(),
+        };
 
         for theme in AppTheme::ALL {
             for section in SettingsSection::ALL {
-                let variants: Vec<(&str, UserPreferences, bool)> = if section
+                let variants: Vec<(&str, UserPreferences, GuiMcpTelemetry, bool)> = if section
                     == SettingsSection::McpServer
                 {
                     vec![
-                            ("localhost_collapsed", UserPreferences::default(), false),
-                            (
-                                "network_warning",
-                                UserPreferences {
-                                    mcp_enabled: true,
-                                    mcp_bind_host: "0.0.0.0".to_string(),
-                                    mcp_port: 7843,
-                                    mcp_auth_token: None,
-                                    ..UserPreferences::default()
-                                },
-                                false,
-                            ),
-                            (
-                                "localhost_guide_expanded",
-                                UserPreferences::default(),
-                                true,
-                            ),
-                            (
-                                "network_token_guide_expanded",
-                                UserPreferences {
-                                    mcp_enabled: true,
-                                    mcp_bind_host: "0.0.0.0".to_string(),
-                                    mcp_port: 7849,
-                                    mcp_auth_token: Some(
-                                        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-                                            .to_string(),
-                                    ),
-                                    ..UserPreferences::default()
-                                },
-                                true,
-                            ),
-                        ]
+                        (
+                            "localhost_stopped_collapsed",
+                            UserPreferences::default(),
+                            GuiMcpTelemetry::default(),
+                            false,
+                        ),
+                        (
+                            "network_warning_stopped",
+                            UserPreferences {
+                                mcp_bind_host: "0.0.0.0".to_string(),
+                                mcp_port: 7843,
+                                mcp_auth_token: None,
+                                ..UserPreferences::default()
+                            },
+                            GuiMcpTelemetry::default(),
+                            false,
+                        ),
+                        (
+                            "running_matching_config",
+                            UserPreferences::default(),
+                            running_localhost_telemetry.clone(),
+                            false,
+                        ),
+                        (
+                            "running_edited_port",
+                            UserPreferences {
+                                mcp_port: 7855,
+                                ..UserPreferences::default()
+                            },
+                            running_localhost_telemetry.clone(),
+                            false,
+                        ),
+                        (
+                            "localhost_guide_expanded",
+                            UserPreferences::default(),
+                            GuiMcpTelemetry::default(),
+                            true,
+                        ),
+                        (
+                            "network_token_guide_expanded",
+                            UserPreferences {
+                                mcp_bind_host: "0.0.0.0".to_string(),
+                                mcp_port: 7849,
+                                mcp_auth_token: Some(
+                                    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                                        .to_string(),
+                                ),
+                                ..UserPreferences::default()
+                            },
+                            GuiMcpTelemetry::default(),
+                            true,
+                        ),
+                    ]
                 } else {
-                    vec![("default", UserPreferences::default(), false)]
+                    vec![(
+                        "default",
+                        UserPreferences::default(),
+                        GuiMcpTelemetry::default(),
+                        false,
+                    )]
                 };
 
-                for (variant_name, mut prefs, expand_connect_guide) in variants {
+                for (variant_name, mut prefs, telemetry, expand_connect_guide) in variants {
                     let ctx = egui::Context::default();
                     crate::theme::apply_theme(&ctx, theme);
                     let mut state = SettingsModalState::default();
@@ -1565,7 +1670,7 @@ mod tests {
                     }
 
                     if section == SettingsSection::McpServer {
-                        if variant_name == "localhost_collapsed" || expand_connect_guide {
+                        if variant_name == "localhost_stopped_collapsed" || expand_connect_guide {
                             assert!(
                                 collected_texts
                                     .iter()
@@ -1573,6 +1678,12 @@ mod tests {
                                 "theme {theme:?} variant {variant_name}: missing 'How to Connect an AI Client' card header"
                             );
                         }
+                        assert!(
+                            !collected_texts
+                                .iter()
+                                .any(|(t, _)| t.contains("Enable Embedded MCP Server")),
+                            "theme {theme:?} variant {variant_name}: obsolete Enable checkbox must not render"
+                        );
                         for (t, _) in &collected_texts {
                             for banned in BANNED_EXOTIC_GLYPHS {
                                 assert!(
@@ -1587,12 +1698,42 @@ mod tests {
                                 "theme {theme:?} variant {variant_name}: MCP Server section must render plain ASCII only, got '{t}'"
                             );
                         }
-                        if variant_name == "network_warning" {
+                        if variant_name == "localhost_stopped_collapsed" {
+                            assert!(
+                                collected_texts.iter().any(|(t, _)| t == "Start Server"),
+                                "theme {theme:?}: stopped state must show Start Server button"
+                            );
+                            assert!(
+                                collected_texts.iter().any(|(t, _)| t == "Save Settings"),
+                                "theme {theme:?}: stopped state must show Save Settings button"
+                            );
+                        }
+                        if variant_name == "network_warning_stopped" {
                             assert!(
                                 collected_texts
                                     .iter()
                                     .any(|(t, _)| t.contains("requires a non-empty bearer token")),
-                                "theme {theme:?}: network_warning state must show mandatory bearer-token warning banner"
+                                "theme {theme:?}: network_warning_stopped state must show mandatory bearer-token warning banner"
+                            );
+                        }
+                        if variant_name == "running_matching_config" {
+                            assert!(
+                                collected_texts.iter().any(|(t, _)| t == "Stop Server"),
+                                "theme {theme:?}: running state must show Stop Server button"
+                            );
+                            assert!(
+                                !collected_texts.iter().any(|(t, _)| t == "Apply & Restart"),
+                                "theme {theme:?}: unchanged running config should not show Apply & Restart"
+                            );
+                        }
+                        if variant_name == "running_edited_port" {
+                            assert!(
+                                collected_texts.iter().any(|(t, _)| t == "Stop Server"),
+                                "theme {theme:?}: edited running state must show Stop Server button"
+                            );
+                            assert!(
+                                collected_texts.iter().any(|(t, _)| t == "Apply & Restart"),
+                                "theme {theme:?}: edited running state must show Apply & Restart button"
                             );
                         }
                         if expand_connect_guide {
@@ -1602,7 +1743,8 @@ mod tests {
                                 .collect::<Vec<_>>()
                                 .join("\n");
                             for required in [
-                                "1. Enable Embedded MCP Server",
+                                "1. Choose Listen Scope",
+                                "click Start Server above",
                                 "2. Click Copy MCP Client JSON",
                                 "chipcutter-gui",
                                 "3. Paste into your AI client's MCP configuration file",
@@ -1659,5 +1801,173 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn mcp_settings_start_stop_restart_save_and_network_gate_actions() {
+        let machines = chip_machines::builtin_machine_definitions();
+
+        let click_button = |prefs: &mut UserPreferences,
+                            telemetry: &GuiMcpTelemetry,
+                            label: &str|
+         -> Option<McpSettingsAction> {
+            let ctx = egui::Context::default();
+            let mut state = SettingsModalState::default();
+            state.open_section(SettingsSection::McpServer);
+            let mut mouse_preset = MousePreset::Fusion360;
+            let mut orbit_mode = OrbitMode::TurntableZUp;
+            let mut show_z_planes = true;
+            let mut show_all_setup_toolpaths = true;
+            let mut show_grid = true;
+            let mut sim_engine = SimEngineKind::TriDexel;
+            let mut sim_resolution = SimResolution::Standard;
+            let mut sim_backend = SimComputeBackendChoice::Auto;
+            let mut sim_mesh_skinning = true;
+
+            let mut run = |t: f64, events: Vec<egui::Event>| {
+                let mut action = None;
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::Vec2::new(1400.0, 900.0),
+                        )),
+                        time: Some(t),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let acts = show_settings_modal(
+                            ui.ctx(),
+                            &mut state,
+                            SettingsModalCtx {
+                                theme: AppTheme::Dark,
+                                project_units: DisplayUnit::Millimeter,
+                                prefs,
+                                mouse_preset: &mut mouse_preset,
+                                orbit_mode: &mut orbit_mode,
+                                orthographic: true,
+                                show_z_planes: &mut show_z_planes,
+                                show_all_setup_toolpaths: &mut show_all_setup_toolpaths,
+                                show_grid: &mut show_grid,
+                                sim_engine: &mut sim_engine,
+                                sim_resolution: &mut sim_resolution,
+                                sim_backend: &mut sim_backend,
+                                sim_mesh_skinning: &mut sim_mesh_skinning,
+                                gpu_adapter_info: None,
+                                machines: &machines,
+                                mcp_telemetry: telemetry,
+                                mcp_launch_override: None,
+                            },
+                        );
+                        action = acts.mcp_action;
+                    },
+                );
+                out.textures_delta.clear();
+                (collect_text_shapes(&out.shapes), action)
+            };
+
+            let _ = run(0.0, Vec::new());
+            let (texts, _) = run(0.05, Vec::new());
+            let btn_pos = texts
+                .iter()
+                .find(|(t, _)| t == label)
+                .unwrap_or_else(|| panic!("expected button '{label}' to render"))
+                .1
+                .center();
+            let _ = run(
+                0.10,
+                vec![
+                    egui::Event::PointerMoved(btn_pos),
+                    egui::Event::PointerButton {
+                        pos: btn_pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            let (_, action) = run(
+                0.15,
+                vec![
+                    egui::Event::PointerMoved(btn_pos),
+                    egui::Event::PointerButton {
+                        pos: btn_pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            action
+        };
+
+        // 1. Stopped + localhost -> Start Server & Save Settings both work.
+        let mut local_prefs = UserPreferences::default();
+        let stopped = GuiMcpTelemetry::default();
+        assert_eq!(
+            click_button(&mut local_prefs, &stopped, "Start Server"),
+            Some(McpSettingsAction::StartOrRestart)
+        );
+        assert_eq!(
+            click_button(&mut local_prefs, &stopped, "Save Settings"),
+            Some(McpSettingsAction::SaveSettings)
+        );
+
+        // 2. Stopped + network without bearer token -> Start Server is disabled; Save Settings works.
+        let mut net_no_tok = UserPreferences {
+            mcp_bind_host: "0.0.0.0".to_string(),
+            mcp_port: 7843,
+            mcp_auth_token: None,
+            ..UserPreferences::default()
+        };
+        assert_eq!(
+            click_button(&mut net_no_tok, &stopped, "Start Server"),
+            None,
+            "Start Server must be disabled when network bind lacks a bearer token"
+        );
+        assert_eq!(
+            click_button(&mut net_no_tok, &stopped, "Save Settings"),
+            Some(McpSettingsAction::SaveSettings)
+        );
+
+        // 3. Running + matching config -> Stop Server emits Stop.
+        let running = GuiMcpTelemetry {
+            status: GuiMcpStatus::Running {
+                bound_addr: std::net::SocketAddr::from(([127, 0, 0, 1], 7843)),
+                endpoint_url: "http://127.0.0.1:7843/mcp".to_string(),
+                requires_bearer_auth: false,
+                is_network_bind: false,
+            },
+            active_config: Some(HttpServerConfig::loopback(7843)),
+            total_calls: 0,
+            recent_calls: Default::default(),
+        };
+        assert_eq!(
+            click_button(&mut local_prefs, &running, "Stop Server"),
+            Some(McpSettingsAction::Stop)
+        );
+
+        // 4. Running + edited port -> Apply & Restart emits StartOrRestart.
+        let mut edited_port = UserPreferences {
+            mcp_port: 7899,
+            ..UserPreferences::default()
+        };
+        assert_eq!(
+            click_button(&mut edited_port, &running, "Apply & Restart"),
+            Some(McpSettingsAction::StartOrRestart)
+        );
+
+        // 5. Running + edited to network without token -> Apply & Restart disabled, Stop still works.
+        assert_eq!(
+            click_button(&mut net_no_tok, &running, "Apply & Restart"),
+            None,
+            "Apply & Restart must be disabled when network bind lacks a bearer token"
+        );
+        assert_eq!(
+            click_button(&mut net_no_tok, &running, "Stop Server"),
+            Some(McpSettingsAction::Stop)
+        );
     }
 }

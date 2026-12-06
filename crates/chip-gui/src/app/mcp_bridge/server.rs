@@ -266,6 +266,7 @@ impl ChipCutterApp {
         self.mcp.pending_jobs.clear();
         if let Ok(mut guard) = self.mcp.telemetry.lock() {
             guard.status = GuiMcpStatus::Stopped;
+            guard.active_config = None;
         }
     }
 
@@ -283,6 +284,7 @@ impl ChipCutterApp {
                 let msg = err.to_string();
                 if let Ok(mut guard) = self.mcp.telemetry.lock() {
                     guard.status = GuiMcpStatus::Error(msg.clone());
+                    guard.active_config = None;
                 }
                 self.logs
                     .push(format!("[MCP] Security validation error: {msg}"));
@@ -309,6 +311,7 @@ impl ChipCutterApp {
                         requires_bearer_auth,
                         is_network_bind,
                     };
+                    guard.active_config = Some(config.clone());
                 }
                 self.logs.push(format!(
                     "[MCP] Embedded GUI MCP server listening on {endpoint_url}{}",
@@ -329,6 +332,7 @@ impl ChipCutterApp {
                 let msg = err.to_string();
                 if let Ok(mut guard) = self.mcp.telemetry.lock() {
                     guard.status = GuiMcpStatus::Error(msg.clone());
+                    guard.active_config = None;
                 }
                 self.logs
                     .push(format!("[MCP] Failed to start server: {msg}"));
@@ -337,14 +341,10 @@ impl ChipCutterApp {
         }
     }
 
-    /// Applies the current `self.session.prefs` MCP settings (starting, restarting, or stopping
-    /// the embedded HTTP listener).
-    pub fn apply_mcp_settings_from_prefs(&mut self, ctx: &egui::Context) -> Result<(), String> {
-        if !self.session.prefs.mcp_enabled {
-            self.stop_embedded_mcp_server();
-            return Ok(());
-        }
-        let cfg = HttpServerConfig {
+    /// Builds the normalized [`HttpServerConfig`] corresponding to current `self.session.prefs`.
+    #[must_use]
+    pub fn mcp_http_config_from_prefs(&self) -> HttpServerConfig {
+        HttpServerConfig {
             host: self.session.prefs.mcp_bind_host.clone(),
             port: self.session.prefs.mcp_port,
             auth_token: self
@@ -356,13 +356,22 @@ impl ChipCutterApp {
                 .filter(|s| !s.is_empty())
                 .map(str::to_string),
             ..HttpServerConfig::default()
-        };
+        }
+    }
+
+    /// Starts (or restarts if settings changed) the embedded HTTP MCP listener using the current
+    /// `self.session.prefs` bind host, port, and bearer token.
+    pub fn start_mcp_server_from_prefs(
+        &mut self,
+        ctx: &egui::Context,
+    ) -> Result<SocketAddr, String> {
+        let cfg = self.mcp_http_config_from_prefs();
         if let Some(existing) = &self.mcp.handle
             && existing.active_config == cfg
         {
-            return Ok(());
+            return Ok(existing.bound_addr());
         }
-        self.start_embedded_mcp_server(ctx, cfg).map(|_| ())
+        self.start_embedded_mcp_server(ctx, cfg)
     }
 
     /// Headless test helper that advances background workers, drains pending MCP requests, and

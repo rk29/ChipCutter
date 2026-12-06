@@ -4,7 +4,7 @@
 //! End-to-End Embedded Desktop GUI MCP Collaboration Test Suite (`Milestone 140`).
 //!
 //! Verifies live headless `ChipCutterApp` + embedded Streamable HTTP MCP collaboration:
-//! - Disabled-by-default startup and non-loopback `0.0.0.0` refusal without bearer token
+//! - Stopped-by-default startup on launch and non-loopback `0.0.0.0` refusal without bearer token
 //! - Authenticated `0.0.0.0` & `127.0.0.1` Bearer enforcement (`401` on missing/wrong token, `403` on cross-origin)
 //! - Configurable port & `AddrInUse` diagnostics
 //! - Live Pure-2D authoring -> validate -> non-blocking `generate` -> non-blocking `simulate` -> `build_gcode`
@@ -147,10 +147,11 @@ fn gui_mcp_e2e_security_non_loopback_bearer_origin_host_and_port_in_use() {
     let ctx = egui::Context::default();
     let mut app = ChipCutterApp::new_headless(&ctx);
 
-    // 1. Disabled by default
+    // 1. Stopped by default on launch
     assert!(!app.is_mcp_server_running());
     assert_eq!(app.mcp_bound_addr(), None);
     assert_eq!(app.mcp_telemetry_snapshot().status, GuiMcpStatus::Stopped);
+    assert_eq!(app.mcp_telemetry_snapshot().active_config, None);
 
     // 2. Non-loopback 0.0.0.0 refused without bearer token
     let err = app
@@ -243,6 +244,7 @@ fn gui_mcp_e2e_security_non_loopback_bearer_origin_host_and_port_in_use() {
 
     app.stop_embedded_mcp_server();
     assert!(!app.is_mcp_server_running());
+    assert_eq!(app.mcp_telemetry_snapshot().active_config, None);
 }
 
 #[test]

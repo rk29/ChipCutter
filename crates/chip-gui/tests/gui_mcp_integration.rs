@@ -2,7 +2,7 @@
 //!
 //! Exercises real Streamable HTTP/1.1 requests over loopback and `0.0.0.0` against
 //! `ChipCutterApp::new_headless`, verifying:
-//! - Disabled-by-default startup and `--mcp-*` CLI launch validation
+//! - Stopped-by-default startup (even with legacy `mcp_enabled = true` in `prefs.toml`) and `--mcp-*` CLI launch validation
 //! - Mandatory bearer token guard for non-loopback binds (`0.0.0.0`)
 //! - Constant-time bearer auth (`401`), DNS-rebinding `Host` (`403`), cross-origin `Origin` (`403`)
 //! - Configurable port & `AddrInUse` diagnostics
@@ -31,6 +31,7 @@ use chip_gui::{
         parse_mcp_launch_override,
     },
     panels::InspectorFocus,
+    prefs::UserPreferences,
 };
 use chip_mcp::HttpServerConfig;
 use serde_json::{Value, json};
@@ -144,17 +145,61 @@ fn post_mcp_json(
 }
 
 #[test]
-fn embedded_gui_mcp_disabled_by_default_and_cli_override_validation() {
+fn embedded_gui_mcp_stopped_by_default_legacy_prefs_and_cli_override_validation() {
     let ctx = egui::Context::default();
-    let app = ChipCutterApp::new_headless(&ctx);
+    let mut app = ChipCutterApp::new_headless(&ctx);
     assert!(
         !app.is_mcp_server_running(),
-        "embedded MCP server must be disabled by default"
+        "embedded MCP server must start stopped by default on launch"
     );
     assert_eq!(app.mcp_bound_addr(), None);
     assert_eq!(app.mcp_telemetry_snapshot().status, GuiMcpStatus::Stopped);
+    assert_eq!(app.mcp_telemetry_snapshot().active_config, None);
 
-    // No CLI flags -> disabled by default
+    // Even if a legacy prefs.toml on disk contained `mcp_enabled = true`, deserializing it must
+    // succeed cleanly without error, preserve host/port/token, and NEVER auto-start MCP on launch.
+    let legacy_toml = r#"
+        schema_version = 1
+        theme = "dark"
+        mcp_enabled = true
+        mcp_bind_host = "127.0.0.1"
+        mcp_port = 0
+        mcp_auth_token = "legacy-test-token-123"
+    "#;
+    let legacy_prefs = UserPreferences::from_toml_str(legacy_toml)
+        .expect("legacy prefs.toml with mcp_enabled = true must deserialize cleanly");
+    assert_eq!(legacy_prefs.mcp_bind_host, "127.0.0.1");
+    assert_eq!(legacy_prefs.mcp_port, 0);
+    assert_eq!(
+        legacy_prefs.mcp_auth_token.as_deref(),
+        Some("legacy-test-token-123")
+    );
+    app.configure_mcp_prefs_headless(
+        legacy_prefs.mcp_bind_host.clone(),
+        legacy_prefs.mcp_port,
+        legacy_prefs.mcp_auth_token.clone(),
+    );
+    assert!(
+        !app.is_mcp_server_running(),
+        "configuring prefs parsed from legacy mcp_enabled = true must keep MCP stopped until explicitly started"
+    );
+
+    // Explicit Start -> Running with active_config populated -> Explicit Stop -> Stopped.
+    let bound = app
+        .start_mcp_server_from_prefs(&ctx)
+        .expect("explicit start_mcp_server_from_prefs must succeed");
+    assert!(app.is_mcp_server_running());
+    assert_eq!(app.mcp_bound_addr(), Some(bound));
+    assert_eq!(
+        app.mcp_telemetry_snapshot().active_config,
+        Some(app.mcp_http_config_from_prefs())
+    );
+    app.stop_embedded_mcp_server();
+    assert!(!app.is_mcp_server_running());
+    assert_eq!(app.mcp_telemetry_snapshot().status, GuiMcpStatus::Stopped);
+    assert_eq!(app.mcp_telemetry_snapshot().active_config, None);
+
+    // No CLI flags -> stopped by default
     assert_eq!(parse_mcp_launch_override(None, None, None, None), Ok(None));
 
     // Non-loopback host without bearer token MUST be rejected

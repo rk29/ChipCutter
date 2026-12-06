@@ -190,6 +190,13 @@ fn given_open_desktop_workspace(world: &mut BddWorld) -> Result<(), StepError> {
     };
     apply_theme(&ctx, theme);
     let app = ChipCutterApp::new_headless(&ctx);
+    if app.is_mcp_server_running()
+        || app.status_bar_snapshot().mcp_state != StatusBarMcpPillState::Off
+    {
+        return Err(StepError::Assertion(
+            "fresh desktop workspace must launch with embedded MCP server stopped".to_string(),
+        ));
+    }
     world.gui_state.app_ctx = Some(ctx);
     world.gui_state.app = Some(app);
     world.gui_state.workspace_polish = WorkspacePolishCapture {

@@ -14,7 +14,7 @@ use crate::{
         project_properties::{
             ProjectPropertiesCtx, ProjectPropertiesModalState, show_project_properties_modal,
         },
-        settings::{SettingsModalCtx, SettingsModalState, show_settings_modal},
+        settings::{McpSettingsAction, SettingsModalCtx, SettingsModalState, show_settings_modal},
         tool_library::{ToolLibraryMachineContext, ToolLibraryModalState},
         vector_import_modal::{VectorImportModalState, VectorModalAction, VectorModalCtx},
         welcome_gallery::{
@@ -473,12 +473,28 @@ impl ChipCutterApp {
                 .machine_manager
                 .open_selecting(&self.machines, &cur_id);
         }
-        if settings_actions.mcp_apply_requested {
-            self.mcp.launch_override = None;
-            let _ = self.apply_mcp_settings_from_prefs(ctx);
-            if !self.session.suppress_prefs_save && self.self_test.is_none() && !cfg!(test) {
-                let _ = save_prefs(&self.session.prefs);
-                self.session.last_saved_prefs = self.session.prefs.clone();
+        if let Some(mcp_action) = settings_actions.mcp_action {
+            match mcp_action {
+                McpSettingsAction::StartOrRestart => {
+                    self.mcp.launch_override = None;
+                    let _ = self.start_mcp_server_from_prefs(ctx);
+                    if !self.session.suppress_prefs_save && self.self_test.is_none() && !cfg!(test)
+                    {
+                        let _ = save_prefs(&self.session.prefs);
+                        self.session.last_saved_prefs = self.session.prefs.clone();
+                    }
+                }
+                McpSettingsAction::Stop => {
+                    self.mcp.launch_override = None;
+                    self.stop_embedded_mcp_server();
+                }
+                McpSettingsAction::SaveSettings => {
+                    if !self.session.suppress_prefs_save && self.self_test.is_none() && !cfg!(test)
+                    {
+                        let _ = save_prefs(&self.session.prefs);
+                        self.session.last_saved_prefs = self.session.prefs.clone();
+                    }
+                }
             }
             ctx.request_repaint();
         }

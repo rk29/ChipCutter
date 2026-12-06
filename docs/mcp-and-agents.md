@@ -1,6 +1,6 @@
 # AI Agents, CLI Skill, & MCP Automation Guide
 
-ChipCutter exposes its entire UI-agnostic CAM engine and live desktop workspace to AI coding/manufacturing assistants and automated pipelines—**100% offline**, with **read-only-by-default standalone MCP execution**, **disabled-by-default embedded GUI networking**, **loopback-by-default HTTP security with mandatory bearer-token authentication for any network bind**, and **atomic `Ctrl+Z` Undo** on live desktop edits.
+ChipCutter exposes its entire UI-agnostic CAM engine and live desktop workspace to AI coding/manufacturing assistants and automated pipelines—**100% offline**, with **read-only-by-default standalone MCP execution**, **stopped-by-default embedded GUI networking on launch**, **loopback-by-default HTTP security with mandatory bearer-token authentication for any network bind**, and **atomic `Ctrl+Z` Undo** on live desktop edits.
 
 > **Related References:** [CLI Reference (`docs/cli-reference.md`)](cli-reference.md) ([Searchable Web Edition](https://rk29.github.io/ChipCutter/cli-reference.html)) · [ChipCutter CLI Agent Skill (`skills/chipcutter-cli/SKILL.md`)](../skills/chipcutter-cli/SKILL.md) · [Tutorial 33: Scriptable Headless CLI Authoring](tutorials/33-scriptable-cli-project-authoring.md) · [MCP Architecture Spec (`specs/13-mcp-automation.md`)](../specs/13-mcp-automation.md)
 
@@ -12,7 +12,7 @@ ChipCutter exposes its entire UI-agnostic CAM engine and live desktop workspace 
 |---|---|---|---|---|
 | **`chipcutter` CLI + Agent Skill (`skills/chipcutter-cli/`)** | Shell-capable coding agents (Antigravity, Claude Code, Codex, CI runners), batch scripts, reproducible `--json` pipelines | Full CLI mutations on target project paths (isolate config with `CHIPCUTTER_CONFIG_DIR`) | Local process (`chipcutter <cmd> --json`) | Headless (interoperable `.chip.toml` / `.chipz`) |
 | **Standalone `chipcutter mcp`** | MCP clients operating headlessly without opening a GUI window (batch verification, CAD/toolpath inspection, automated CAM authoring) | **Read-only by default** (`allow_write = false`); pass **`--allow-write`** to enable edits and file exports | **`stdio`** (default) or Streamable HTTP **`http://127.0.0.1:7842/mcp`** (configurable `--port`) | Headless (47 core CAM tools, 7 static resources, 2 templates, 4 prompts) |
-| **Embedded Desktop GUI MCP Server (`chip-gui`)** | Live human + AI pair-machining in the open desktop window (inspecting selections, capturing 3D viewport PNGs, switching cameras, Undo-backed edits) | Live document edits backed by **atomic `Ctrl+Z` Undo** (**server disabled by default** until enabled) | Streamable HTTP **`http://127.0.0.1:7843/mcp`** (configurable port; optional `0.0.0.0` requiring bearer token) | **Yes** (`53` tools = `47` core + `6` GUI tools, `8` static resources incl. `chipcutter://gui/state`, `2` templates, `4` prompts) |
+| **Embedded Desktop GUI MCP Server (`chip-gui`)** | Live human + AI pair-machining in the open desktop window (inspecting selections, capturing 3D viewport PNGs, switching cameras, Undo-backed edits) | Live document edits backed by **atomic `Ctrl+Z` Undo** (**always starts stopped on launch** until explicitly started) | Streamable HTTP **`http://127.0.0.1:7843/mcp`** (configurable port; optional `0.0.0.0` requiring bearer token) | **Yes** (`53` tools = `47` core + `6` GUI tools, `8` static resources incl. `chipcutter://gui/state`, `2` templates, `4` prompts) |
 
 ---
 
@@ -139,23 +139,23 @@ chipcutter mcp --transport http --host 0.0.0.0 --port 7842 --allow-write
 
 ---
 
-## 4. Enabling the Embedded Desktop GUI MCP Server
+## 4. Starting & Stopping the Embedded Desktop GUI MCP Server
 
 ChipCutter's desktop app (`chip-gui`) embeds the exact same `chip-mcp` Streamable HTTP server so an AI assistant can collaborate live with your open workspace—inspecting the active selection, capturing rendered 3D viewport PNG screenshots, adjusting camera views and visibility layers, running non-blocking background toolpath generation/simulation, and applying edits that appear immediately in your **`Ctrl+Z` Undo** stack.
 
-### Enable via Application Settings (`Ctrl+,`)
+### Start or Stop via Application Settings (`Ctrl+,`) or Bottom Status Bar
 
-The embedded server is **disabled by default (`mcp_enabled = false`)**—no socket is opened until you opt in:
+The embedded server **always starts stopped when ChipCutter launches**—no socket is opened until you start it explicitly (your bind host, port, and optional bearer token are saved in `prefs.toml`, without auto-starting on launch):
 
 1. Open **Edit -> Settings...** (or press **`Ctrl+,`**) and choose **`MCP Server`** in the left navigation rail.
-2. Check **`Enable Embedded MCP Server (opt-in)`**.
-3. Choose **Listen Scope**:
-   - **`Localhost Only (127.0.0.1)`** *(default & recommended)*: accepts requests only from this machine. Bearer token is optional (click **`Generate`** if you still want token auth).
-   - **`Network (0.0.0.0)`** or custom non-loopback IP: exposes the endpoint on your LAN. **Requires a non-empty bearer token**—an inline warning banner appears and **`Apply / Restart`** stays disabled until you click **`Generate Token`** or enter a token.
-4. Adjust **Port** if desired (default **`7843`**; any free port works, and `AddrInUse` conflicts surface cleanly in the live status badge).
-5. Click **`Apply / Restart`**, then click **`Copy MCP Client JSON`** to copy a ready-to-paste client snippet with the exact URL and `Authorization: Bearer <token>` header (when configured).
+2. Choose **Listen Scope**:
+   - **`Localhost Only (127.0.0.1)`** *(default & recommended)*: accepts requests only from this machine. Bearer token is optional (click **`Generate Token`** if you still want token auth).
+   - **`Network (0.0.0.0)`** or custom non-loopback IP: exposes the endpoint on your LAN. **Requires a non-empty bearer token**—an inline warning banner appears and **`Start Server`** / **`Apply & Restart`** stay disabled until you click **`Generate Token Now`** or enter a token.
+3. Adjust **HTTP Port** if desired (default **`7843`**; any free port works, and `AddrInUse` conflicts surface cleanly in the live status badge).
+4. Click **`Start Server`** to bind the listener immediately (or **`Save Settings`** to persist host/port/token without starting). While running, click **`Stop Server`** to shut down the listener cleanly, or **`Apply & Restart`** after editing host, port, or token. You can also click the **`MCP: Off`** / **`MCP: 127.0.0.1:7843`** pill in the bottom status bar for 1-click Start/Stop.
+5. Click **`Copy MCP Client JSON`** to copy a ready-to-paste client snippet with the exact URL and `Authorization: Bearer <token>` header (when configured).
 
-### Enable Ephemerally via Launch Flags
+### Start Ephemerally via Launch Flags
 
 Launch `chip-gui` with temporary MCP overrides (without modifying `prefs.toml`):
 
@@ -169,7 +169,7 @@ chip-gui --mcp-host 0.0.0.0 --mcp-port 7843 --mcp-token "$(openssl rand -hex 32)
 
 ### Ready-to-Paste MCP Client Config (Embedded Desktop GUI HTTP)
 
-> **Offline behavior:** When ChipCutter is closed or **Embedded MCP Server** is disabled, nothing listens on port `7843` and offline MCP clients do not inject ChipCutter tools into your session.
+> **Offline behavior:** When ChipCutter is closed or **Embedded MCP Server** is stopped, nothing listens on port `7843` and offline MCP clients do not inject ChipCutter tools into your session.
 
 #### Antigravity (`~/.gemini/config/mcp_config.json`), Cursor (`~/.cursor/mcp.json` or `.cursor/mcp.json`), & Generic Streamable HTTP Clients
 
@@ -249,7 +249,7 @@ Every mutating MCP tool executed against the desktop app records a labeled snaps
 ChipCutter enforces defense-in-depth across both standalone and embedded HTTP servers:
 
 1. **Read-Only Default (Standalone CLI):** `chipcutter mcp` blocks all mutating and file-writing tools unless `--allow-write` is explicitly passed.
-2. **Disabled by Default (Desktop GUI):** `chip-gui` never opens a listening port unless explicitly enabled in **Settings -> MCP Server** or via `--mcp-port`.
+2. **Stopped by Default on Launch (Desktop GUI):** `chip-gui` always launches with the embedded MCP server stopped and never opens a listening port unless explicitly started via **Settings -> MCP Server**, the bottom status bar **MCP** pill, or `--mcp-port` / `--mcp-host` CLI launch flags.
 3. **Loopback Default & Mandatory Network Bearer Token:** Both standalone HTTP (`127.0.0.1:7842`) and embedded GUI HTTP (`127.0.0.1:7843`) bind strictly to loopback by default. Binding to **any non-loopback address** (`0.0.0.0`, `::`, or a LAN IP) without a non-empty bearer token is **unconditionally refused** before opening a socket.
 4. **Constant-Time Auth & `0o600` Token Storage:** Configured bearer tokens are checked on every `/mcp` request using constant-time byte comparison (`401 Unauthorized` + `WWW-Authenticate: Bearer` on mismatch/absence). On Unix systems, saving a non-empty MCP token writes `prefs.toml` with owner-only `0o600` permissions.
 5. **Mode-Aware `Host` DNS-Rebinding & `Origin` Cross-Origin Defenses:**

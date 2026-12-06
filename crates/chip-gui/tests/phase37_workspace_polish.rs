@@ -237,6 +237,15 @@ fn bottom_status_bar_is_stable_across_30_frames_in_dark_and_light_themes() {
 fn clicking_bottom_status_bar_mcp_pill_toggles_local_server_cleanly() {
     let ctx = egui::Context::default();
     let mut app = ChipCutterApp::new_headless(&ctx);
+    assert!(
+        !app.is_mcp_server_running(),
+        "fresh app must launch with MCP server stopped by default"
+    );
+    assert_eq!(
+        app.status_bar_snapshot().mcp_state,
+        StatusBarMcpPillState::Off
+    );
+    assert_eq!(app.mcp_telemetry_snapshot().active_config, None);
     app.configure_mcp_prefs_headless("127.0.0.1", 0, None);
     let mut time = 1.0_f64;
 

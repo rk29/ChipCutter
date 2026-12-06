@@ -1,8 +1,9 @@
 //! Embedded opt-in Desktop GUI MCP Server bridge (`M139`, `specs/13-mcp-automation.md` §5–§7).
 //!
 //! Architecture invariants:
-//! - Disabled by default: zero TCP sockets are opened unless `prefs.mcp_enabled == true` or
-//!   explicit CLI launch flags (`--mcp-host` / `--mcp-port` / `--mcp-token`) are passed.
+//! - Stopped by default on launch: zero TCP sockets are opened unless the user explicitly starts
+//!   the server (via `Application Settings -> MCP Server` or the bottom status bar pill) or passes
+//!   explicit CLI launch flags (`--mcp-host` / `--mcp-port` / `--mcp-token`).
 //! - Zero off-thread document mutation: the background `chip-mcp` HTTP worker sends
 //!   [`GuiMcpEnvelope`] requests over a bounded `crossbeam_channel` (`capacity = 32`) and wakes
 //!   the UI thread via `egui_ctx.request_repaint()`. [`crate::app::ChipCutterApp::poll_mcp_requests`]
@@ -131,6 +132,7 @@ pub struct GuiMcpActivityEntry {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GuiMcpTelemetry {
     pub status: GuiMcpStatus,
+    pub active_config: Option<HttpServerConfig>,
     pub total_calls: u64,
     pub recent_calls: VecDeque<GuiMcpActivityEntry>,
 }

@@ -2,7 +2,6 @@
 //! and clickable **MCP Server** toggle pill (`M144`, Backlog 7.4, `specs/13-mcp-automation.md` §8).
 
 use chip_math::DisplayUnit;
-use chip_mcp::HttpServerConfig;
 use chip_sim::{SimComputeBackendChoice, SimEngineKind};
 use egui::{CornerRadius, FontId, Margin, Pos2, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
 
@@ -143,57 +142,37 @@ impl ChipCutterApp {
 
     /// Handles a click on the bottom status bar's **MCP Server** toggle pill.
     ///
-    /// - When running: stops the embedded MCP server and sets `prefs.mcp_enabled = false`.
-    /// - When stopped or in error: builds a candidate [`HttpServerConfig`] from `prefs` and
-    ///   validates it via [`HttpServerConfig::validate`]:
-    ///   - If valid: sets `prefs.mcp_enabled = true` and starts the server.
-    ///   - If invalid (e.g., non-loopback bind without a bearer token): refuses to bind, keeps
-    ///     `prefs.mcp_enabled = false`, and opens `Application Settings -> MCP Server` so the
-    ///     user can configure or generate a bearer token safely.
+    /// - When running: stops the embedded MCP server.
+    /// - When stopped or in error: builds a candidate [`chip_mcp::HttpServerConfig`] from `prefs`
+    ///   and validates it via [`chip_mcp::HttpServerConfig::validate`]:
+    ///   - If valid: starts the server immediately.
+    ///   - If invalid (e.g., non-loopback bind without a bearer token): refuses to bind and opens
+    ///     `Application Settings -> MCP Server` so the user can configure or generate a bearer
+    ///     token safely.
     ///
     /// Returns `true` if the embedded MCP server is running after handling the click.
     pub fn toggle_mcp_server_from_status_bar(&mut self, ctx: &egui::Context) -> bool {
         if self.is_mcp_server_running() {
             self.stop_embedded_mcp_server();
-            self.session.prefs.mcp_enabled = false;
             return false;
         }
 
         let was_error = matches!(self.mcp_telemetry_snapshot().status, GuiMcpStatus::Error(_));
-
-        let normalized_token = self
-            .session
-            .prefs
-            .mcp_auth_token
-            .as_deref()
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .map(str::to_string);
-        let candidate_cfg = HttpServerConfig {
-            host: self.session.prefs.mcp_bind_host.clone(),
-            port: self.session.prefs.mcp_port,
-            auth_token: normalized_token,
-            ..HttpServerConfig::default()
-        };
+        let candidate_cfg = self.mcp_http_config_from_prefs();
 
         match candidate_cfg.validate() {
-            Ok(_) => {
-                self.session.prefs.mcp_enabled = true;
-                match self.apply_mcp_settings_from_prefs(ctx) {
-                    Ok(()) => self.is_mcp_server_running(),
-                    Err(_) => {
-                        self.session.prefs.mcp_enabled = false;
-                        if was_error {
-                            self.modals
-                                .settings
-                                .open_section(SettingsSection::McpServer);
-                        }
-                        false
+            Ok(_) => match self.start_mcp_server_from_prefs(ctx) {
+                Ok(_) => self.is_mcp_server_running(),
+                Err(_) => {
+                    if was_error {
+                        self.modals
+                            .settings
+                            .open_section(SettingsSection::McpServer);
                     }
+                    false
                 }
-            }
+            },
             Err(err) => {
-                self.session.prefs.mcp_enabled = false;
                 self.modals
                     .settings
                     .open_section(SettingsSection::McpServer);
@@ -213,7 +192,6 @@ impl ChipCutterApp {
         auth_token: Option<String>,
     ) {
         self.stop_embedded_mcp_server();
-        self.session.prefs.mcp_enabled = false;
         self.session.prefs.mcp_bind_host = bind_host.into();
         self.session.prefs.mcp_port = port;
         self.session.prefs.mcp_auth_token = auth_token;

@@ -74,9 +74,6 @@ pub struct UserPreferences {
     #[serde(default = "default_true")]
     pub show_welcome_on_startup: bool,
     pub recent_files: Vec<PathBuf>,
-    /// Opt-in flag enabling the embedded desktop GUI MCP HTTP server (`false` by default).
-    #[serde(default)]
-    pub mcp_enabled: bool,
     /// Bind host IP for the embedded MCP server (`"127.0.0.1"` by default).
     #[serde(default = "default_mcp_bind_host")]
     pub mcp_bind_host: String,
@@ -111,7 +108,6 @@ impl Default for UserPreferences {
             layout_shares: WorkspaceLayoutShares::default(),
             show_welcome_on_startup: true,
             recent_files: Vec::new(),
-            mcp_enabled: false,
             mcp_bind_host: default_mcp_bind_host(),
             mcp_port: default_mcp_port(),
             mcp_auth_token: None,
@@ -355,21 +351,42 @@ mod tests {
 
     #[test]
     fn mcp_preferences_legacy_compat_roundtrip_and_unix_0600_permissions() {
-        // Legacy prefs.toml without any MCP keys must default to disabled, 127.0.0.1:7843, no token.
+        // Legacy prefs.toml without any MCP keys must default to 127.0.0.1:7843, no token.
         let legacy = r#"
             schema_version = 1
             theme = "dark"
             default_units = "mm"
         "#;
         let decoded = UserPreferences::from_toml_str(legacy).unwrap();
-        assert!(!decoded.mcp_enabled);
         assert_eq!(decoded.mcp_bind_host, "127.0.0.1");
         assert_eq!(decoded.mcp_port, 7843);
         assert_eq!(decoded.mcp_auth_token, None);
 
+        // Legacy prefs.toml that still carries `mcp_enabled = true` must load cleanly without
+        // error while preserving host/port/token and dropping the obsolete auto-start flag.
+        let legacy_with_enabled = r#"
+            schema_version = 1
+            theme = "dark"
+            mcp_enabled = true
+            mcp_bind_host = "127.0.0.1"
+            mcp_port = 7915
+            mcp_auth_token = "legacy-token-abcdef"
+        "#;
+        let decoded_legacy = UserPreferences::from_toml_str(legacy_with_enabled).unwrap();
+        assert_eq!(decoded_legacy.mcp_bind_host, "127.0.0.1");
+        assert_eq!(decoded_legacy.mcp_port, 7915);
+        assert_eq!(
+            decoded_legacy.mcp_auth_token.as_deref(),
+            Some("legacy-token-abcdef")
+        );
+        let reserialized = decoded_legacy.to_toml_string().unwrap();
+        assert!(
+            !reserialized.contains("mcp_enabled"),
+            "serialized prefs.toml must no longer emit obsolete mcp_enabled key:\n{reserialized}"
+        );
+
         // Full MCP preferences round-trip cleanly.
         let custom = UserPreferences {
-            mcp_enabled: true,
             mcp_bind_host: "0.0.0.0".to_string(),
             mcp_port: 7901,
             mcp_auth_token: Some("test-bearer-token-0123456789abcdef".to_string()),
