@@ -37,7 +37,8 @@ use chip_project::{
     SoftJawPlan, TempExtractGuard, ToolpathCache, create_private_temp_extract_dir,
 };
 use chip_sim::{
-    SetupSimulationResult, SimDiagnostic, SimEngineKind, SimResolution, SimVerificationConfig,
+    SetupSimulationResult, SimDiagnostic, SimDiagnosticCounts, SimEngineKind, SimResolution,
+    SimVerificationConfig,
 };
 use chip_sketch::{DxfImportReport, SketchTextSpec, SvgImportReport, VectorImportUnits};
 use chip_stock::StockErrorReport;
@@ -320,6 +321,7 @@ impl DriverSimResult {
             chip_sim::StockModelKind::Cylindrical4Axis(_) => "cylindrical",
         }
         .to_string();
+        let counts = sim.diagnostic_counts();
         Self {
             carried_over_from_setup: sim.carried_over_from_setup.clone(),
             stock_kind,
@@ -328,8 +330,8 @@ impl DriverSimResult {
             remaining_stock_volume_mm3: sim.remaining_stock_volume_mm3,
             removed_volume_mm3: sim.removed_volume_mm3,
             total_time_sec: sim.timeline.total_time_sec,
-            critical_error_count: sim.critical_error_count(),
-            warning_count: sim.warning_count(),
+            critical_error_count: counts.critical_errors,
+            warning_count: counts.warnings,
             diagnostics: sim.diagnostics.clone(),
             error_report: sim.error_report.clone(),
             smooth_preview: None,
@@ -338,6 +340,12 @@ impl DriverSimResult {
             rotary_zone_metrics: None,
             full_result: Some(sim),
         }
+    }
+
+    /// Returns a single-pass canonical tally of all simulation diagnostics.
+    #[must_use]
+    pub fn diagnostic_counts(&self) -> SimDiagnosticCounts {
+        SimDiagnosticCounts::from_diagnostics(&self.diagnostics)
     }
 
     /// Returns `true` when this simulation used rotary cylindrical stock.

@@ -10,7 +10,10 @@ use chip_project::{
     build_fixture_plate_workflow, create_private_temp_extract_dir, generate_project_blocking,
     resolve_setup_kinematics, simulate_all_setups, simulate_project_setup,
 };
-use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution, SimVerificationConfig};
+use chip_sim::{
+    SetupSimulationResult, SimComputeBackendChoice, SimDiagnosticCounts, SimEngineKind,
+    SimResolution, SimVerificationConfig,
+};
 
 use crate::{
     driver::{
@@ -21,8 +24,8 @@ use crate::{
         phase34_shared::{
             build_oriented_stock_project, build_rotary_fixture_project,
             build_smw_plate_flip_project, build_two_setup_model_pose_project,
-            compute_per_setup_poses, count_fixture_collisions, count_rapid_crashes,
-            inspect_plate_opposing_clamps, inspect_rotary_fixture_geometry,
+            compute_per_setup_poses, inspect_plate_opposing_clamps,
+            inspect_rotary_fixture_geometry,
         },
     },
     registry::StepError,
@@ -82,7 +85,7 @@ impl InProcessDriver {
             progress: None,
         })
         .map_err(|e| StepError::Execution(format!("simulate encroaching rotary setup: {e}")))?;
-        let encroaching_fixture_collisions = count_fixture_collisions(&enc_sim.diagnostics);
+        let encroaching_fixture_collisions = enc_sim.diagnostic_counts().fixture_collision;
 
         let (mut safe_proj, _, _) = build_rotary_fixture_project(req, false)?;
         let safe_f_idx = add_rotary_module_fixture_in_setup(&mut safe_proj, 0, req.preset)
@@ -116,7 +119,7 @@ impl InProcessDriver {
             progress: None,
         })
         .map_err(|e| StepError::Execution(format!("simulate safe rotary setup: {e}")))?;
-        let safe_fixture_collisions = count_fixture_collisions(&safe_sim.diagnostics);
+        let safe_fixture_collisions = safe_sim.diagnostic_counts().fixture_collision;
 
         Ok(DriverRotaryFixtureOutcome {
             default_chuck_is_four_jaw,
@@ -181,14 +184,12 @@ impl InProcessDriver {
             progress: None,
         })
         .map_err(|e| StepError::Execution(format!("simulate SMW plate flip setups: {e}")))?;
-        let sim_fixture_collisions: usize = sims
+        let sim_counts: SimDiagnosticCounts = sims
             .iter()
-            .map(|s| count_fixture_collisions(&s.diagnostics))
+            .map(SetupSimulationResult::diagnostic_counts)
             .sum();
-        let sim_rapid_crashes: usize = sims
-            .iter()
-            .map(|s| count_rapid_crashes(&s.diagnostics))
-            .sum();
+        let sim_fixture_collisions = sim_counts.fixture_collision;
+        let sim_rapid_crashes = sim_counts.rapid_into_stock;
 
         Ok(DriverSmwAliasClampsOutcome {
             smw_default_pattern,

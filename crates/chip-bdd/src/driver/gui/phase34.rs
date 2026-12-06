@@ -5,7 +5,9 @@
 use chip_cam::{FixtureKind, FixturePlatePreset, OperationStatus, RotaryChuckKind};
 use chip_machines::resolve_machine_definition_in;
 use chip_project::{ProjectDocument, ToolpathCache};
-use chip_sim::{SimEngineKind, SimResolution, SimVerificationConfig};
+use chip_sim::{
+    SetupSimulationResult, SimDiagnosticCounts, SimEngineKind, SimResolution, SimVerificationConfig,
+};
 
 use crate::{
     driver::{
@@ -16,8 +18,8 @@ use crate::{
         phase34_shared::{
             build_oriented_stock_project, build_rotary_fixture_project,
             build_smw_plate_flip_project, build_two_setup_model_pose_project,
-            compute_per_setup_poses, count_fixture_collisions, count_rapid_crashes,
-            inspect_plate_opposing_clamps, inspect_rotary_fixture_geometry,
+            compute_per_setup_poses, inspect_plate_opposing_clamps,
+            inspect_rotary_fixture_geometry,
         },
     },
     registry::StepError,
@@ -77,7 +79,7 @@ impl GuiDriver {
                 HEADLESS_GUI_TIMEOUT,
             )
             .map_err(StepError::Execution)?;
-        let encroaching_fixture_collisions = count_fixture_collisions(&enc_sim.diagnostics);
+        let encroaching_fixture_collisions = enc_sim.diagnostic_counts().fixture_collision;
 
         // 2. Safe-clearance rotary setup through ChipCutterApp headless API.
         let (safe_proj, _, _) = build_rotary_fixture_project(req, false)?;
@@ -107,7 +109,7 @@ impl GuiDriver {
                 HEADLESS_GUI_TIMEOUT,
             )
             .map_err(StepError::Execution)?;
-        let safe_fixture_collisions = count_fixture_collisions(&safe_sim.diagnostics);
+        let safe_fixture_collisions = safe_sim.diagnostic_counts().fixture_collision;
 
         Ok(DriverRotaryFixtureOutcome {
             default_chuck_is_four_jaw,
@@ -166,14 +168,12 @@ impl GuiDriver {
             .app
             .simulate_all_setups_and_wait_headless(&self.ctx, HEADLESS_GUI_TIMEOUT)
             .map_err(StepError::Execution)?;
-        let sim_fixture_collisions: usize = sims
+        let sim_counts: SimDiagnosticCounts = sims
             .iter()
-            .map(|s| count_fixture_collisions(&s.diagnostics))
+            .map(SetupSimulationResult::diagnostic_counts)
             .sum();
-        let sim_rapid_crashes: usize = sims
-            .iter()
-            .map(|s| count_rapid_crashes(&s.diagnostics))
-            .sum();
+        let sim_fixture_collisions = sim_counts.fixture_collision;
+        let sim_rapid_crashes = sim_counts.rapid_into_stock;
 
         Ok(DriverSmwAliasClampsOutcome {
             smw_default_pattern,

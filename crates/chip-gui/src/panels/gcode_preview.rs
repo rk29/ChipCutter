@@ -16,7 +16,7 @@ use chip_project::{
     ProjectDocument, SetupPostRequest, ToolpathCache, UndoHistory, build_post_fixture_datum,
     collect_ready_setup_operations, post_process_project_setup,
 };
-use chip_sim::{SimDiagnostic, SimSeverity};
+use chip_sim::SimDiagnostic;
 
 use crate::{
     panels::simulation::SimulationPanelState,
@@ -381,12 +381,10 @@ impl GCodePreviewPanelState {
         let mut action: Option<GCodeUiAction> = None;
         let proj_dir = project_file_path.and_then(|p| p.parent());
         self.ensure_profiles_loaded(proj_dir);
-        let first_crit = sim_state.active_result.as_ref().and_then(|r| {
-            r.diagnostics
-                .iter()
-                .find(|d| d.severity == SimSeverity::CriticalError)
-                .cloned()
-        });
+        let first_crit = sim_state
+            .active_result
+            .as_ref()
+            .and_then(|r| r.critical_diagnostics().next().cloned());
 
         // Top Bar: Post-Processor Profile Selector, Load Custom .post.toml, Safety Status, & Export Button
         ui.horizontal_wrapped(|ui| {
@@ -573,11 +571,7 @@ impl GCodePreviewPanelState {
                             ui.add_space(4.0);
                             if let Some(res) = &sim_state.active_result {
                                 code_frame(ui, |ui| {
-                                    for d in res
-                                        .diagnostics
-                                        .iter()
-                                        .filter(|d| d.severity == SimSeverity::CriticalError)
-                                    {
+                                    for d in res.critical_diagnostics() {
                                         ui.monospace(format!(
                                             "• [{}] {}: {}",
                                             d.kind.label(),

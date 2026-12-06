@@ -1221,7 +1221,7 @@ mod tests {
         };
         use chip_fixtures::sample_multi_feature_bracket_step;
         use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DisplayUnit, ParamLength, RigidFrame3};
-        use chip_sim::{SimEngineKind, SimResolution, SimSeverity};
+        use chip_sim::{SimEngineKind, SimResolution};
 
         use super::{AllSetupsSimRequest, simulate_all_setups};
         use crate::{
@@ -1369,14 +1369,10 @@ mod tests {
         let sim_results = simulate_all_setups(&sim_req).unwrap();
         assert_eq!(sim_results.len(), 2);
         for (idx, res) in sim_results.iter().enumerate() {
-            let criticals: Vec<_> = res
-                .diagnostics
-                .iter()
-                .filter(|d| d.severity == SimSeverity::CriticalError)
-                .collect();
             assert!(
-                criticals.is_empty(),
-                "Setup {idx} had critical sim errors under per-setup model pose: {criticals:#?}"
+                res.passed(),
+                "Setup {idx} had critical sim errors under per-setup model pose: {:#?}",
+                res.critical_diagnostics().collect::<Vec<_>>()
             );
         }
         assert!(

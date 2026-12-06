@@ -791,13 +791,7 @@ impl PaneBehavior<'_> {
                             .active_result
                             .as_ref()
                             .filter(|_| self.app.sim_panel.active_setup_idx == setup_idx)
-                            .map(|res| {
-                                res.diagnostics
-                                    .iter()
-                                    .filter(|d| d.kind == chip_sim::SimIssueKind::FixtureCollision)
-                                    .filter_map(|d| d.fixture_id.as_deref())
-                                    .collect()
-                            })
+                            .map(|res| res.colliding_fixture_ids().collect())
                             .unwrap_or_default();
                         FixtureSafetySummary {
                             rapid_lifts_inserted: lifts,

@@ -26,9 +26,7 @@ use chip_project::{
     simulate_project_setup, snapshot_rest_upstream_ids, unpack_chipz_bundle,
     validate_project_with_machine,
 };
-use chip_sim::{
-    SimComputeBackendChoice, SimEngineKind, SimResolution, SimSeverity, SimVerificationConfig,
-};
+use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution, SimVerificationConfig};
 use chip_tools::{AUTO_MATERIAL_PRESET_ID, builtin_workpiece_materials};
 use serde_json::{Value, json};
 
@@ -693,23 +691,23 @@ pub(crate) fn tool_simulate(
             .iter()
             .enumerate()
             .map(|(si, res)| {
-                let crit = res
-                    .diagnostics
-                    .iter()
-                    .filter(|d| d.severity == SimSeverity::CriticalError)
-                    .count();
-                if crit > 0 {
+                let counts = res.diagnostic_counts();
+                if !counts.passed() {
                     passed = false;
                 }
                 let setup_ref = project.setups.get(si);
                 json!({
                     "setup_id": setup_ref.map(|s| s.id.as_str()).unwrap_or(""),
                     "setup_name": setup_ref.map(|s| s.name.as_str()).unwrap_or(""),
+                    "engine": res.engine,
+                    "passed": counts.passed(),
                     "total_time_sec": res.timeline.total_time_sec,
                     "initial_stock_volume_mm3": res.initial_stock_volume_mm3,
                     "remaining_stock_volume_mm3": res.remaining_stock_volume_mm3,
-                    "critical_error_count": crit,
-                    "diagnostic_count": res.diagnostics.len(),
+                    "critical_error_count": counts.critical_errors,
+                    "warning_count": counts.warnings,
+                    "diagnostic_count": counts.total,
+                    "issue_counts": counts,
                     "diagnostics": res.diagnostics,
                 })
             })
@@ -737,16 +735,7 @@ pub(crate) fn tool_simulate(
         req.verify_config = verify_config;
 
         let res = simulate_project_setup(&req)?;
-        let crit = res
-            .diagnostics
-            .iter()
-            .filter(|d| d.severity == SimSeverity::CriticalError)
-            .count();
-        let warns = res
-            .diagnostics
-            .iter()
-            .filter(|d| d.severity == SimSeverity::Warning)
-            .count();
+        let counts = res.diagnostic_counts();
 
         let exported_stl = if let Some(stl_path) = arg_str(args, "export_stock_stl") {
             let p = PathBuf::from(stl_path);
@@ -791,16 +780,19 @@ pub(crate) fn tool_simulate(
 
         json!({
             "project_name": project.project_name,
-            "passed": crit == 0,
+            "passed": counts.passed(),
             "setups": [{
                 "setup_id": project.setups[si].id,
                 "setup_name": project.setups[si].name,
-                "engine": eff_engine,
+                "engine": res.engine,
+                "passed": counts.passed(),
                 "total_time_sec": res.timeline.total_time_sec,
                 "initial_stock_volume_mm3": res.initial_stock_volume_mm3,
                 "remaining_stock_volume_mm3": res.remaining_stock_volume_mm3,
-                "critical_error_count": crit,
-                "warning_count": warns,
+                "critical_error_count": counts.critical_errors,
+                "warning_count": counts.warnings,
+                "diagnostic_count": counts.total,
+                "issue_counts": counts,
                 "diagnostics": res.diagnostics,
                 "exported_stock_stl": exported_stl,
             }],
@@ -888,29 +880,19 @@ pub(crate) fn tool_build_gcode(
         sim_req.backend_choice = SimComputeBackendChoice::Cpu;
 
         let sim = simulate_project_setup(&sim_req)?;
-        let criticals: Vec<_> = sim
-            .diagnostics
-            .iter()
-            .filter(|d| d.severity == SimSeverity::CriticalError)
-            .collect();
-        if !criticals.is_empty() {
+        let counts = sim.diagnostic_counts();
+        if counts.has_critical_errors() {
+            let criticals: Vec<_> = sim.critical_diagnostics().collect();
             return Err(format!(
                 "build blocked on setup '{}': {} critical simulation crash/gouge(s) detected: {:?}",
-                project.setups[si].name,
-                criticals.len(),
-                criticals
+                project.setups[si].name, counts.critical_errors, criticals
             ));
         }
-        let warnings: Vec<_> = sim
-            .diagnostics
-            .iter()
-            .filter(|d| d.severity == SimSeverity::Warning)
-            .collect();
-        if !warnings.is_empty() && !allow_warnings {
+        if counts.has_warnings() && !allow_warnings {
+            let warnings: Vec<_> = sim.warning_diagnostics().collect();
             return Err(format!(
-                "build blocked on setup '{}': {} simulation warning(s) detected (pass allow_warnings=true to override non-critical warnings)",
-                project.setups[si].name,
-                warnings.len()
+                "build blocked on setup '{}': {} simulation warning(s) detected (pass allow_warnings=true to override non-critical warnings): {:?}",
+                project.setups[si].name, counts.warnings, warnings
             ));
         }
 

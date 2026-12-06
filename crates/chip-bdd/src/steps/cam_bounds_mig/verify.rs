@@ -6,7 +6,13 @@ use chip_cam::{GeneratedToolpath, SegmentMotion3D};
 use chip_sim::SetupSimulationResult;
 use chip_sim::{SimIssueKind, SimSeverity};
 
-use crate::{registry::StepError, steps::common::is_cut_or_finish_motion};
+use crate::{
+    registry::StepError,
+    steps::{
+        common::is_cut_or_finish_motion,
+        sim_ext::{verify_diagnostics_contain, verify_diagnostics_lack_kinds},
+    },
+};
 
 /// Verifies every non-rapid segment stays within radial bound `max_r_mm` (eliminating corner air-cuts).
 pub fn verify_toolpath_within_radius(
@@ -125,17 +131,7 @@ pub fn verify_diagnostics_have_none_of_kinds(
     forbidden_kinds: &[SimIssueKind],
     label: &str,
 ) -> Result<(), StepError> {
-    let bad: Vec<_> = diagnostics
-        .iter()
-        .filter(|d| forbidden_kinds.contains(&d.kind))
-        .collect();
-    if !bad.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "{label}: unexpected simulation diagnostics ({} found): {bad:#?}",
-            bad.len()
-        )));
-    }
-    Ok(())
+    verify_diagnostics_lack_kinds(diagnostics, forbidden_kinds, label)
 }
 
 /// Verifies `sim` contains zero diagnostics of any kind in `forbidden_kinds`.
@@ -156,17 +152,7 @@ pub fn verify_diagnostics_report_issue(
     op_id: Option<&str>,
     label: &str,
 ) -> Result<(), StepError> {
-    let found = diagnostics.iter().any(|d| {
-        d.kind == kind
-            && severity.is_none_or(|s| d.severity == s)
-            && op_id.is_none_or(|id| d.op_id == id)
-    });
-    if !found {
-        return Err(StepError::Assertion(format!(
-            "{label}: expected diagnostic kind={kind:?} severity={severity:?} op_id={op_id:?}, got: {diagnostics:#?}"
-        )));
-    }
-    Ok(())
+    verify_diagnostics_contain(diagnostics, kind, severity, op_id, false, label)
 }
 
 /// Verifies `sim` reports a diagnostic of `kind` (and optional `severity` and `op_id`).

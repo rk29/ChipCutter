@@ -1261,3 +1261,140 @@ fn cli_m68_tutorial_starter_generators_match_checked_in_assets_byte_for_byte() {
         }
     }
 }
+
+#[test]
+fn cli_build_blocks_on_simulation_warnings_unless_allow_warnings_is_passed() {
+    use chip_cam::{
+        BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, HeightReference, HeightSpec, Operation,
+        OperationKind, Setup, StockConfig, WcsOriginMode, WorkOffsetSlot,
+    };
+    use chip_math::{DisplayUnit, ParamLength};
+    use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId};
+
+    let tmp = TempTestDir::new("cli_build_warning_gate");
+    let mut proj = ProjectDocument::new("Warning Gate Job");
+    // Short-flute flat endmill: flute_length = 4.0 mm, stickout = 30.0 mm -> single-depth 6 mm
+    // facing cut triggers FluteLengthExceeded (Warning) with 0 critical errors.
+    let short_flute = Tool {
+        id: ToolId("t_short_flute".to_string()),
+        tool_number: 1,
+        length_offset_number: 1,
+        diameter_offset_number: 1,
+        name: "6mm Short-Flute Endmill".to_string(),
+        vendor: None,
+        product_id: None,
+        native_unit: DisplayUnit::Millimeter,
+        spindle_direction: SpindleDirection::Cw,
+        default_coolant: CoolantMode::Mist,
+        stickout_length_mm: 30.0,
+        geometry: CutterGeometry::FlatEndmill {
+            diameter_mm: 6.0,
+            flute_length_mm: 4.0,
+            overall_length_mm: 50.0,
+            shank_diameter_mm: 6.0,
+            flutes: 3,
+        },
+        presets: Vec::new(),
+    };
+    proj.tools = vec![short_flute];
+
+    let mut setup = Setup::new("setup_1", "Setup 1", WorkOffsetSlot::G54);
+    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+        anchor: BoxAnchor27::TOP_CENTER,
+    };
+    setup.stock = StockConfig::FixedBox {
+        width_x: ParamLength::from_mm(60.0),
+        depth_y: ParamLength::from_mm(40.0),
+        height_z: ParamLength::from_mm(20.0),
+        xy_align: FixedBoxXyAlign::CenterXy,
+        z_align: FixedBoxZAlign::CenterZ,
+    };
+
+    let mut op = Operation::new("op_deep_face", "Deep Face", OperationKind::Facing);
+    op.tool_id = Some(ToolId("t_short_flute".to_string()));
+    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -6.0);
+    op.passes.multiple_depths = false;
+    setup.operations = vec![op];
+    proj.setups = vec![setup];
+
+    let proj_path = tmp.path().join("warn_gate.chip.toml");
+    proj.save_to_path(&proj_path).unwrap();
+
+    // 1. Confirm simulation reports >= 1 warning and 0 critical errors.
+    let sim_out = Command::new(cli_bin())
+        .args(["simulate", proj_path.to_str().unwrap(), "--json"])
+        .output()
+        .expect("run simulate");
+    assert!(
+        sim_out.status.success(),
+        "simulate should pass with 0 critical errors"
+    );
+    let sim_json: serde_json::Value = serde_json::from_slice(&sim_out.stdout).unwrap();
+    assert_eq!(sim_json["setups"][0]["critical_error_count"], 0);
+    assert!(
+        sim_json["setups"][0]["warning_count"].as_u64().unwrap_or(0) >= 1,
+        "expected >= 1 simulation warning, got: {sim_json}"
+    );
+
+    // 2. Without --allow-warnings, `chipcutter build` MUST block G-code emission.
+    let blocked_dir = tmp.path().join("out_blocked");
+    let blocked_res = Command::new(cli_bin())
+        .args([
+            "build",
+            proj_path.to_str().unwrap(),
+            "-o",
+            blocked_dir.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run build without --allow-warnings");
+    assert!(
+        !blocked_res.status.success(),
+        "chipcutter build must fail when warnings exist without --allow-warnings"
+    );
+    let blocked_stderr = String::from_utf8_lossy(&blocked_res.stderr);
+    assert!(
+        blocked_stderr.contains("--allow-warnings"),
+        "blocked build stderr must instruct --allow-warnings, got:\n{blocked_stderr}"
+    );
+    if blocked_dir.exists() {
+        let entries: Vec<_> = std::fs::read_dir(&blocked_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert!(
+            entries.is_empty(),
+            "blocked build must emit zero files, found: {entries:?}"
+        );
+    }
+
+    // 3. With --allow-warnings, `chipcutter build` MUST succeed and emit G-code + build_summary.json.
+    let allowed_dir = tmp.path().join("out_allowed");
+    let allowed_res = Command::new(cli_bin())
+        .args([
+            "build",
+            proj_path.to_str().unwrap(),
+            "-o",
+            allowed_dir.to_str().unwrap(),
+            "--allow-warnings",
+        ])
+        .output()
+        .expect("run build with --allow-warnings");
+    assert!(
+        allowed_res.status.success(),
+        "chipcutter build --allow-warnings must succeed:\nstderr: {}",
+        String::from_utf8_lossy(&allowed_res.stderr)
+    );
+    assert!(allowed_dir.join("build_summary.json").is_file());
+    assert!(
+        std::fs::read_dir(&allowed_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                name.ends_with(".nc") || name.ends_with(".ngc")
+            }),
+        "expected emitted G-code file in {}",
+        allowed_dir.display()
+    );
+}

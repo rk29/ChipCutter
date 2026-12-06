@@ -753,23 +753,21 @@ fn sample_keepout_clamps_e2e_shared_avoid_and_zero_fixture_collisions() {
     })
     .unwrap();
 
-    assert_eq!(
-        sim.critical_error_count(),
-        0,
+    let counts = sim.diagnostic_counts();
+    assert!(
+        counts.passed(),
         "keepout-clamps critical errors: {:#?}",
         sim.diagnostics
     );
-    for kind in [
-        SimIssueKind::FixtureCollision,
-        SimIssueKind::TargetModelGouge,
-        SimIssueKind::RapidIntoStock,
-    ] {
-        assert!(
-            !sim.diagnostics.iter().any(|d| d.kind == kind),
-            "keepout-clamps reported unexpected {kind:?}: {:#?}",
-            sim.diagnostics
-        );
-    }
+    assert!(
+        !counts.has_any_kind(&[
+            SimIssueKind::FixtureCollision,
+            SimIssueKind::TargetModelGouge,
+            SimIssueKind::RapidIntoStock,
+        ]),
+        "keepout-clamps reported unexpected collision/gouge/crash ({counts:?}): {:#?}",
+        sim.diagnostics
+    );
 
     let err = sim.error_report.as_ref().unwrap();
     assert!(
@@ -877,23 +875,21 @@ fn sample_indexed_model_bounds_e2e_center_z_offsets_and_zero_errors() {
     })
     .unwrap();
 
-    assert_eq!(
-        sim.critical_error_count(),
-        0,
+    let counts = sim.diagnostic_counts();
+    assert!(
+        counts.passed(),
         "indexed-model-bounds critical errors: {:#?}",
         sim.diagnostics
     );
-    for kind in [
-        SimIssueKind::FixtureCollision,
-        SimIssueKind::TargetModelGouge,
-        SimIssueKind::RapidIntoStock,
-    ] {
-        assert!(
-            !sim.diagnostics.iter().any(|d| d.kind == kind),
-            "indexed-model-bounds reported unexpected {kind:?}: {:#?}",
-            sim.diagnostics
-        );
-    }
+    assert!(
+        !counts.has_any_kind(&[
+            SimIssueKind::FixtureCollision,
+            SimIssueKind::TargetModelGouge,
+            SimIssueKind::RapidIntoStock,
+        ]),
+        "indexed-model-bounds reported unexpected collision/gouge/crash ({counts:?}): {:#?}",
+        sim.diagnostics
+    );
 
     let err = sim.error_report.as_ref().unwrap();
     assert!(
@@ -1251,19 +1247,14 @@ fn sample_rotary_crankshaft_fixture_e2e_tridexel_and_zero_fixture_collisions() {
     })
     .unwrap();
 
-    let fixture_hits = sim
-        .diagnostics
-        .iter()
-        .filter(|d| d.kind == SimIssueKind::FixtureCollision)
-        .count();
+    let counts = sim.diagnostic_counts();
     assert_eq!(
-        fixture_hits, 0,
+        counts.fixture_collision, 0,
         "rotary-crankshaft-fixture fixture collisions: {:#?}",
         sim.diagnostics
     );
-    assert_eq!(
-        sim.critical_error_count(),
-        0,
+    assert!(
+        counts.passed(),
         "rotary-crankshaft-fixture critical errors: {:#?}",
         sim.diagnostics
     );
@@ -1417,19 +1408,14 @@ fn sample_rotary_b_axis_fixture_e2e_b_word_gcode_and_zero_collisions() {
     })
     .unwrap();
 
-    let fixture_hits = sim
-        .diagnostics
-        .iter()
-        .filter(|d| d.kind == SimIssueKind::FixtureCollision)
-        .count();
+    let counts = sim.diagnostic_counts();
     assert_eq!(
-        fixture_hits, 0,
+        counts.fixture_collision, 0,
         "rotary-b-axis-fixture fixture collisions: {:#?}",
         sim.diagnostics
     );
-    assert_eq!(
-        sim.critical_error_count(),
-        0,
+    assert!(
+        counts.passed(),
         "rotary-b-axis-fixture critical errors: {:#?}",
         sim.diagnostics
     );
@@ -1819,19 +1805,14 @@ fn sample_reach_measure_bosses_e2e_boss_clear_planar_sketch_and_imported_fixture
     .unwrap();
     let _ = std::fs::remove_dir_all(&tmp_dir);
 
-    let fixture_hits = sim
-        .diagnostics
-        .iter()
-        .filter(|d| d.kind == SimIssueKind::FixtureCollision)
-        .count();
+    let counts = sim.diagnostic_counts();
     assert_eq!(
-        fixture_hits, 0,
+        counts.fixture_collision, 0,
         "reach-measure-bosses fixture collisions: {:#?}",
         sim.diagnostics
     );
-    assert_eq!(
-        sim.critical_error_count(),
-        0,
+    assert!(
+        counts.passed(),
         "reach-measure-bosses critical errors: {:#?}",
         sim.diagnostics
     );

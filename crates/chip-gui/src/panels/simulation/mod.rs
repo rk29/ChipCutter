@@ -620,6 +620,7 @@ impl SimulationPanelState {
                 StockModelKind::TriDexel3D => "tri_dexel",
                 StockModelKind::Cylindrical4Axis(_) => "cylindrical",
             };
+            let counts = sim.diagnostic_counts();
             SetupMetrologyReportJson {
                 setup_id: setup_id.to_string(),
                 setup_name: setup_name.to_string(),
@@ -637,8 +638,8 @@ impl SimulationPanelState {
                 initial_stock_volume_mm3: sim.initial_stock_volume_mm3,
                 remaining_stock_volume_mm3: sim.remaining_stock_volume_mm3,
                 removed_volume_mm3: sim.removed_volume_mm3,
-                critical_error_count: sim.critical_error_count(),
-                warning_count: sim.warning_count(),
+                critical_error_count: counts.critical_errors,
+                warning_count: counts.warnings,
                 diagnostics: sim.diagnostics.clone(),
                 error_report: err_report,
             }

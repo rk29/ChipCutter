@@ -14,10 +14,10 @@ use chip_project::{
 #[cfg(feature = "gpu-compute")]
 use chip_sim::{GpuSimContext, WgpuComputeBackend};
 use chip_sim::{
-    ScrubSnapshot, SetupSimulationInput, SetupSimulationResult, SimEngineKind, SimError,
-    SimMeshOptions, SimOperationInput, SimProgressTracker, SimStockColorMode, SimStockMesh,
-    SimulatedStock, SimulatedStockPlaybackExt, StockPlaybackCursor, format_cycle_time_hms,
-    run_setup_simulation,
+    ScrubSnapshot, SetupSimulationInput, SetupSimulationResult, SimDiagnosticCounts, SimEngineKind,
+    SimError, SimMeshOptions, SimOperationInput, SimProgressTracker, SimStockColorMode,
+    SimStockMesh, SimulatedStock, SimulatedStockPlaybackExt, StockPlaybackCursor,
+    format_cycle_time_hms, run_setup_simulation,
 };
 #[cfg(feature = "gpu-compute")]
 use chip_stock::GpuCheckpointCache;
@@ -890,8 +890,9 @@ impl SimulationPanelState {
                     let wall = format_exec_duration(elapsed);
                     match result {
                         Ok(sim) => {
-                            let crit = sim.critical_error_count();
-                            let warn = sim.warning_count();
+                            let counts = sim.diagnostic_counts();
+                            let crit = counts.critical_errors;
+                            let warn = counts.warnings;
                             let backend_tag = if sim.active_backend.is_gpu {
                                 format!(
                                     "GPU/{} · {}",
@@ -947,12 +948,10 @@ impl SimulationPanelState {
                     let wall = format_exec_duration(elapsed);
                     match result {
                         Ok(entries) => {
-                            let total_crit: usize = entries
-                                .iter()
-                                .map(|e| e.result.critical_error_count())
-                                .sum();
-                            let total_warn: usize =
-                                entries.iter().map(|e| e.result.warning_count()).sum();
+                            let total_counts: SimDiagnosticCounts =
+                                entries.iter().map(|e| e.result.diagnostic_counts()).sum();
+                            let total_crit = total_counts.critical_errors;
+                            let total_warn = total_counts.warnings;
                             let total_time: f64 = entries
                                 .iter()
                                 .map(|e| e.result.timeline.total_time_sec)

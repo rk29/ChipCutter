@@ -1555,15 +1555,16 @@ fn m64_undercut_sim_fault_detection() {
             ..SetupSimulationInput::new(&doc, &resolved, &[])
         })
         .unwrap();
+        let bad_counts = res_bad.diagnostic_counts();
         assert!(
-            res_bad.has_critical_errors(),
+            bad_counts.has_critical_errors(),
             "vertical dovetail plunge into uncut solid must trigger critical error ({backend:?})"
         );
         assert!(
-            res_bad.diagnostics.iter().any(|d| matches!(
-                d.kind,
-                SimIssueKind::FluteLengthExceeded | SimIssueKind::UnsafeVerticalPlunge
-            )),
+            bad_counts.has_any_kind(&[
+                SimIssueKind::FluteLengthExceeded,
+                SimIssueKind::UnsafeVerticalPlunge,
+            ]),
             "expected FluteLengthExceeded / UnsafeVerticalPlunge diagnostic ({backend:?}), got {:#?}",
             res_bad.diagnostics
         );

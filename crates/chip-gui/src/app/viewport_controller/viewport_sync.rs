@@ -128,13 +128,7 @@ impl ChipCutterApp {
                 .active_result
                 .as_ref()
                 .filter(|_| self.sim_panel.active_setup_idx == self.selection.active_setup_idx)
-                .map(|res| {
-                    res.diagnostics
-                        .iter()
-                        .filter(|d| d.kind == chip_sim::SimIssueKind::FixtureCollision)
-                        .filter_map(|d| d.fixture_id.as_deref())
-                        .collect()
-                })
+                .map(|res| res.colliding_fixture_ids().collect())
                 .unwrap_or_default();
             let keepout_fixture_ids: &[String] = match self.selection.inspector_focus {
                 InspectorFocus::KeepOutRegion { region_idx } => self

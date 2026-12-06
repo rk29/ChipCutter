@@ -15,7 +15,6 @@ use chip_project::{
     FixturePlateWorkflowConfig, FlipAxis, FlipJigPinCount, ModelEntry, ProjectDocument,
     compute_sha256_hex,
 };
-use chip_sim::{SimDiagnostic, SimIssueKind};
 use chip_tools::{CutterGeometry, ToolId, default_starter_tool_library};
 
 use crate::{
@@ -137,22 +136,6 @@ pub(crate) fn build_rotary_fixture_project(
     setup.operations.push(face_op);
 
     Ok((project, cad_doc, stl_bytes))
-}
-
-/// Counts `SimIssueKind::FixtureCollision` diagnostics.
-pub(crate) fn count_fixture_collisions(diags: &[SimDiagnostic]) -> usize {
-    diags
-        .iter()
-        .filter(|d| matches!(d.kind, SimIssueKind::FixtureCollision))
-        .count()
-}
-
-/// Counts `SimIssueKind::RapidIntoStock` diagnostics.
-pub(crate) fn count_rapid_crashes(diags: &[SimDiagnostic]) -> usize {
-    diags
-        .iter()
-        .filter(|d| matches!(d.kind, SimIssueKind::RapidIntoStock))
-        .count()
 }
 
 /// Computes the resolved triangle count and axial U span of the first `RotaryModule` fixture in `setup`.

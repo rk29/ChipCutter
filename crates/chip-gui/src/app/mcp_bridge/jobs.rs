@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 use chip_cam::OperationStatus;
 use chip_math::DVec3;
 use chip_mcp::{CallToolResult, McpError, McpSessionExecutor};
-use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution, SimSeverity};
+use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution};
 use crossbeam_channel::{Receiver, Sender, bounded};
 use serde_json::{Value, json};
 
@@ -502,16 +502,7 @@ impl ChipCutterApp {
             .get(setup_idx)
             .ok_or_else(|| McpError::Internal(format!("invalid setup index {setup_idx}")))?;
 
-        let crit = res
-            .diagnostics
-            .iter()
-            .filter(|d| d.severity == SimSeverity::CriticalError)
-            .count();
-        let warns = res
-            .diagnostics
-            .iter()
-            .filter(|d| d.severity == SimSeverity::Warning)
-            .count();
+        let counts = res.diagnostic_counts();
 
         let exported_stl = if let Some(stl_path) = export_stock_stl {
             let p = PathBuf::from(stl_path);
@@ -560,16 +551,19 @@ impl ChipCutterApp {
 
         let report = json!({
             "project_name": self.project.project_name,
-            "passed": crit == 0,
+            "passed": counts.passed(),
             "setups": [{
                 "setup_id": setup.id,
                 "setup_name": setup.name,
-                "engine": self.sim_panel.engine,
+                "engine": res.engine,
+                "passed": counts.passed(),
                 "total_time_sec": res.timeline.total_time_sec,
                 "initial_stock_volume_mm3": res.initial_stock_volume_mm3,
                 "remaining_stock_volume_mm3": res.remaining_stock_volume_mm3,
-                "critical_error_count": crit,
-                "warning_count": warns,
+                "critical_error_count": counts.critical_errors,
+                "warning_count": counts.warnings,
+                "diagnostic_count": counts.total,
+                "issue_counts": counts,
                 "diagnostics": res.diagnostics,
                 "exported_stock_stl": exported_stl,
             }],

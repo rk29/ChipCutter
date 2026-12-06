@@ -163,21 +163,15 @@ fn then_rotary_axial_keepout_ok(world: &mut BddWorld) -> Result<(), StepError> {
         ));
     }
     for (idx, sim) in world.driver_sim_results.iter().enumerate() {
-        let bad: Vec<_> = sim
-            .diagnostics
-            .iter()
-            .filter(|d| {
-                matches!(
-                    d.kind,
-                    SimIssueKind::RapidIntoStock
-                        | SimIssueKind::TargetModelGouge
-                        | SimIssueKind::FixtureCollision
-                )
-            })
-            .collect();
-        if !bad.is_empty() {
+        let counts = sim.diagnostic_counts();
+        if counts.has_any_kind(&[
+            SimIssueKind::RapidIntoStock,
+            SimIssueKind::TargetModelGouge,
+            SimIssueKind::FixtureCollision,
+        ]) {
             return Err(StepError::Assertion(format!(
-                "rotary axial keep-out sim #{idx} reported crashes/gouges: {bad:?}"
+                "rotary axial keep-out sim #{idx} reported crashes/gouges ({counts:?}): {:?}",
+                sim.diagnostics
             )));
         }
     }

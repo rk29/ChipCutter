@@ -12,7 +12,7 @@ use chip_stock::{GpuCheckpointCache, SimStockBackend as _, WgpuComputeBackend};
 
 use crate::{
     timeline::{ScrubSnapshot, SimulationTimeline},
-    verifier::{SimDiagnostic, SimSeverity},
+    verifier::{SimDiagnostic, SimDiagnosticCounts, SimIssueKind, SimSeverity},
     verify_common::{push_segment_sweep_chords, slice_segment_range},
 };
 
@@ -106,22 +106,62 @@ impl SetupSimulationResult {
         self.final_stock.as_cylindrical()
     }
 
+    /// Returns a single-pass canonical tally of all diagnostics by severity and [`SimIssueKind`].
+    #[must_use]
+    pub fn diagnostic_counts(&self) -> SimDiagnosticCounts {
+        SimDiagnosticCounts::from_diagnostics(&self.diagnostics)
+    }
+
     pub fn critical_error_count(&self) -> usize {
-        self.diagnostics
-            .iter()
-            .filter(|d| d.severity == SimSeverity::CriticalError)
-            .count()
+        self.critical_diagnostics().count()
     }
 
     pub fn warning_count(&self) -> usize {
-        self.diagnostics
-            .iter()
-            .filter(|d| d.severity == SimSeverity::Warning)
-            .count()
+        self.warning_diagnostics().count()
     }
 
     pub fn has_critical_errors(&self) -> bool {
-        self.critical_error_count() > 0
+        self.critical_diagnostics().next().is_some()
+    }
+
+    /// Returns `true` when zero critical errors were detected.
+    #[must_use]
+    pub fn passed(&self) -> bool {
+        !self.has_critical_errors()
+    }
+
+    /// Returns the count of diagnostics matching `kind`.
+    #[must_use]
+    pub fn count_kind(&self, kind: SimIssueKind) -> usize {
+        self.diagnostic_counts().count_of(kind)
+    }
+
+    /// Returns `true` when at least one diagnostic matches `kind`.
+    #[must_use]
+    pub fn has_issue(&self, kind: SimIssueKind) -> bool {
+        self.diagnostics.iter().any(|d| d.kind == kind)
+    }
+
+    /// Iterates over all critical-error diagnostics.
+    pub fn critical_diagnostics(&self) -> impl Iterator<Item = &SimDiagnostic> {
+        self.diagnostics
+            .iter()
+            .filter(|d| d.severity == SimSeverity::CriticalError)
+    }
+
+    /// Iterates over all warning diagnostics.
+    pub fn warning_diagnostics(&self) -> impl Iterator<Item = &SimDiagnostic> {
+        self.diagnostics
+            .iter()
+            .filter(|d| d.severity == SimSeverity::Warning)
+    }
+
+    /// Iterates over offending fixture IDs reported by `FixtureCollision` diagnostics.
+    pub fn colliding_fixture_ids(&self) -> impl Iterator<Item = &str> {
+        self.diagnostics
+            .iter()
+            .filter(|d| d.kind == SimIssueKind::FixtureCollision)
+            .filter_map(|d| d.fixture_id.as_deref())
     }
 
     /// Recomputes [`StockErrorReport`] for an arbitrary `tolerance_mm` band (`in_tolerance_surface_pct`)
@@ -484,5 +524,117 @@ pub(crate) fn target_cursor_from_snap(
             seg_idx: snap.global_seg_idx,
             seg_u: u,
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use chip_math::{Aabb3, DVec3};
+    use chip_stock::{
+        ActiveSimBackendInfo, HeightfieldStock, SimEngineKind, SimResolution, SimulatedStock,
+        StockShapeSpec,
+    };
+
+    use super::*;
+
+    fn dummy_result(diagnostics: Vec<SimDiagnostic>) -> SetupSimulationResult {
+        let hf = HeightfieldStock::from_stock_spec(
+            &StockShapeSpec::Box {
+                aabb_wcs: Aabb3::new(DVec3::new(-10.0, -10.0, -10.0), DVec3::new(10.0, 10.0, 0.0)),
+            },
+            SimResolution::Standard,
+        )
+        .unwrap();
+        SetupSimulationResult {
+            engine: SimEngineKind::Heightmap,
+            resolution: SimResolution::Standard,
+            active_backend: ActiveSimBackendInfo::default(),
+            timing: SimTimingBreakdown::default(),
+            timeline: SimulationTimeline::default(),
+            initial_stock_volume_mm3: 0.0,
+            remaining_stock_volume_mm3: 0.0,
+            removed_volume_mm3: 0.0,
+            final_stock: SimulatedStock::Heightfield(hf),
+            target_tridexel_stock: None,
+            checkpoints: Vec::new(),
+            operation_profiles: Vec::new(),
+            diagnostics,
+            error_report: None,
+            carried_over_from_setup: None,
+        }
+    }
+
+    fn diag(kind: SimIssueKind, severity: SimSeverity, fixture_id: Option<&str>) -> SimDiagnostic {
+        SimDiagnostic {
+            severity,
+            kind,
+            op_idx: 0,
+            op_id: "op_1".to_string(),
+            op_name: "Op 1".to_string(),
+            tool_number: 1,
+            global_seg_idx: 0,
+            timeline_time_sec: 0.0,
+            location_wcs: DVec3::ZERO,
+            max_excess_mm: 0.5,
+            message: format!("{kind:?}"),
+            fixture_id: fixture_id.map(str::to_string),
+            fixture_name: fixture_id.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn setup_simulation_result_diagnostic_helpers_and_colliding_fixtures() {
+        let clean = dummy_result(vec![SimDiagnostic::polar_rotary_centerline_void(
+            DVec3::ZERO,
+        )]);
+        assert!(clean.passed());
+        assert!(!clean.has_critical_errors());
+        assert_eq!(clean.critical_error_count(), 0);
+        assert_eq!(clean.warning_count(), 1);
+        assert!(clean.has_issue(SimIssueKind::PolarRotaryCenterlineVoid));
+        assert!(!clean.has_issue(SimIssueKind::FixtureCollision));
+        assert_eq!(clean.count_kind(SimIssueKind::PolarRotaryCenterlineVoid), 1);
+        assert_eq!(clean.critical_diagnostics().count(), 0);
+        assert_eq!(clean.warning_diagnostics().count(), 1);
+        assert_eq!(clean.colliding_fixture_ids().count(), 0);
+
+        let failed = dummy_result(vec![
+            diag(
+                SimIssueKind::FixtureCollision,
+                SimSeverity::CriticalError,
+                Some("clamp_east"),
+            ),
+            diag(
+                SimIssueKind::FixtureCollision,
+                SimSeverity::CriticalError,
+                None,
+            ),
+            diag(
+                SimIssueKind::FixtureCollision,
+                SimSeverity::CriticalError,
+                Some("vise_jaw"),
+            ),
+            diag(
+                SimIssueKind::FluteLengthExceeded,
+                SimSeverity::CriticalError,
+                None,
+            ),
+            diag(
+                SimIssueKind::UnsafeVerticalPlunge,
+                SimSeverity::Warning,
+                None,
+            ),
+        ]);
+        assert!(!failed.passed());
+        assert!(failed.has_critical_errors());
+        assert_eq!(failed.critical_error_count(), 4);
+        assert_eq!(failed.warning_count(), 1);
+        assert_eq!(failed.count_kind(SimIssueKind::FixtureCollision), 3);
+        assert_eq!(failed.diagnostic_counts().flute_length_exceeded, 1);
+        assert_eq!(failed.critical_diagnostics().count(), 4);
+        assert_eq!(failed.warning_diagnostics().count(), 1);
+        let ids: Vec<&str> = failed.colliding_fixture_ids().collect();
+        assert_eq!(ids, vec!["clamp_east", "vise_jaw"]);
     }
 }

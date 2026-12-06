@@ -1533,20 +1533,22 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
                 d.message
             );
         }
-        if sim.has_critical_errors() {
+        let counts = sim.diagnostic_counts();
+        if counts.has_critical_errors() {
             crate::cli_eprintln!(
                 "Build ABORTED for Setup '{}': {} critical crash/gouge error(s) detected!",
                 setup.name,
-                sim.critical_error_count()
+                counts.critical_errors
             );
             return Ok(CliExitCode::FAILURE);
         }
-        if sim.warning_count() > 0 && !args.allow_warnings {
-            crate::cli_println!(
-                "  [NOTE] Setup '{}' has {} simulation advisory warning(s) (continuing; pass --allow-warnings to acknowledge).",
+        if counts.has_warnings() && !args.allow_warnings {
+            crate::cli_eprintln!(
+                "Build ABORTED for Setup '{}': {} simulation warning(s) detected! Inspect warnings or pass --allow-warnings to override non-critical warnings.",
                 setup.name,
-                sim.warning_count()
+                counts.warnings
             );
+            return Ok(CliExitCode::FAILURE);
         }
 
         let setup_stem = if proj_doc.setups.len() > 1 {
@@ -1631,8 +1633,9 @@ fn build_sim_report_json(
     sim: SetupSimulationResult,
 ) -> SetupSimReportJson {
     let hms = format_cycle_time_hms(sim.timeline.total_time_sec);
-    let crit = sim.critical_error_count();
-    let warn = sim.warning_count();
+    let counts = sim.diagnostic_counts();
+    let crit = counts.critical_errors;
+    let warn = counts.warnings;
     let stock_kind = stock_kind_slug(sim.stock_kind()).to_string();
     let starting_stock_volume_mm3 = sim.reconstruct_stock_at_time(0.0).compute_volume_mm3();
     SetupSimReportJson {

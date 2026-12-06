@@ -5,6 +5,7 @@
 
 use chip_cam::{FixtureKind, RotaryChuckKind, RotaryFixturePreset, RotaryJawOrientation};
 use chip_project::FlipAxis;
+use chip_sim::SimDiagnosticCounts;
 
 use crate::{
     driver::{
@@ -21,8 +22,7 @@ use crate::{
         phase34_shared::{
             build_oriented_stock_project, build_rotary_fixture_project,
             build_smw_plate_flip_project, build_two_setup_model_pose_project,
-            count_fixture_collisions, count_rapid_crashes, inspect_plate_opposing_clamps,
-            inspect_rotary_fixture_geometry,
+            inspect_plate_opposing_clamps, inspect_rotary_fixture_geometry,
         },
     },
     registry::StepError,
@@ -146,11 +146,12 @@ impl CliDriver {
         ]);
         let enc_report: ProjectSimReportCliJson =
             parse_cli_json(&enc_sim_out, "simulate (encroaching rotary)")?;
-        let encroaching_fixture_collisions: usize = enc_report
+        let encroaching_fixture_collisions = enc_report
             .setups
             .iter()
-            .map(|s| count_fixture_collisions(&s.diagnostics))
-            .sum();
+            .map(|s| SimDiagnosticCounts::from_diagnostics(&s.diagnostics))
+            .sum::<SimDiagnosticCounts>()
+            .fixture_collision;
 
         // 3. Safe-clearance setup: same rotary fixture, safe facing pass over middle of bar.
         let (safe_proj, _, _) = build_rotary_fixture_project(req, false)?;
@@ -188,11 +189,12 @@ impl CliDriver {
             ],
             "simulate (safe rotary)",
         )?;
-        let safe_fixture_collisions: usize = safe_report
+        let safe_fixture_collisions = safe_report
             .setups
             .iter()
-            .map(|s| count_fixture_collisions(&s.diagnostics))
-            .sum();
+            .map(|s| SimDiagnosticCounts::from_diagnostics(&s.diagnostics))
+            .sum::<SimDiagnosticCounts>()
+            .fixture_collision;
 
         Ok(DriverRotaryFixtureOutcome {
             default_chuck_is_four_jaw,
@@ -317,16 +319,13 @@ impl CliDriver {
             ],
             "simulate (SMW flip)",
         )?;
-        let sim_fixture_collisions: usize = sim_report
+        let sim_counts: SimDiagnosticCounts = sim_report
             .setups
             .iter()
-            .map(|s| count_fixture_collisions(&s.diagnostics))
+            .map(|s| SimDiagnosticCounts::from_diagnostics(&s.diagnostics))
             .sum();
-        let sim_rapid_crashes: usize = sim_report
-            .setups
-            .iter()
-            .map(|s| count_rapid_crashes(&s.diagnostics))
-            .sum();
+        let sim_fixture_collisions = sim_counts.fixture_collision;
+        let sim_rapid_crashes = sim_counts.rapid_into_stock;
 
         Ok(DriverSmwAliasClampsOutcome {
             smw_default_pattern,

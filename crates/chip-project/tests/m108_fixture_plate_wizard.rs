@@ -19,7 +19,7 @@ use chip_project::{
     extract_part_silhouette_2d, generate_project_blocking, is_valid_dowel_hole, mirror_grid_coord,
     simulate_all_setups, validate_project,
 };
-use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimIssueKind, SimResolution};
+use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution};
 use chip_tools::{CutterGeometry, default_starter_tool_library};
 
 fn load_two_sided_part_cad() -> chip_cad::CadDocument {
@@ -622,28 +622,19 @@ fn full_three_setup_e2e_cam_and_tridexel_carryover_simulation() {
     assert_eq!(sims.len(), 3);
 
     for (idx, sim) in sims.iter().enumerate() {
-        let fix_collisions = sim
-            .diagnostics
-            .iter()
-            .filter(|d| d.kind == SimIssueKind::FixtureCollision)
-            .count();
-        let rapid_crashes = sim
-            .diagnostics
-            .iter()
-            .filter(|d| d.kind == SimIssueKind::RapidIntoStock)
-            .count();
+        let counts = sim.diagnostic_counts();
         assert_eq!(
-            fix_collisions, 0,
+            counts.fixture_collision, 0,
             "Setup {idx} had FixtureCollision(s): {:#?}",
             sim.diagnostics
         );
         assert_eq!(
-            rapid_crashes, 0,
+            counts.rapid_into_stock, 0,
             "Setup {idx} had RapidIntoStock crash(es): {:#?}",
             sim.diagnostics
         );
         assert!(
-            !sim.has_critical_errors(),
+            counts.passed(),
             "Setup {idx} had critical simulation error(s): {:#?}",
             sim.diagnostics
         );
@@ -893,28 +884,19 @@ fn smw_carvera_air_staggered_three_setup_vise_to_plate_flip_e2e_zero_collisions(
     .unwrap();
     assert_eq!(sims.len(), 3);
     for (idx, sim) in sims.iter().enumerate() {
-        let fix_collisions = sim
-            .diagnostics
-            .iter()
-            .filter(|d| d.kind == SimIssueKind::FixtureCollision)
-            .count();
-        let rapid_crashes = sim
-            .diagnostics
-            .iter()
-            .filter(|d| d.kind == SimIssueKind::RapidIntoStock)
-            .count();
+        let counts = sim.diagnostic_counts();
         assert_eq!(
-            fix_collisions, 0,
+            counts.fixture_collision, 0,
             "Carvera Air Setup {idx} had FixtureCollision(s): {:#?}",
             sim.diagnostics
         );
         assert_eq!(
-            rapid_crashes, 0,
+            counts.rapid_into_stock, 0,
             "Carvera Air Setup {idx} had RapidIntoStock crash(es): {:#?}",
             sim.diagnostics
         );
         assert!(
-            !sim.has_critical_errors(),
+            counts.passed(),
             "Carvera Air Setup {idx} ({}) had critical errors: {:#?}",
             proj.setups[idx].name,
             sim.diagnostics

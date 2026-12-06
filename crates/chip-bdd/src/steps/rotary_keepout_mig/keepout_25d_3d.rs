@@ -334,9 +334,8 @@ fn when_gen_sim_rapid_avoid_off_vs_on(world: &mut BddWorld) -> Result<(), StepEr
         SimEngineKind::Heightmap,
     )?;
     st.collision_on = sim_on
-        .diagnostics
-        .iter()
-        .any(|d| d.kind == SimIssueKind::FixtureCollision);
+        .diagnostic_counts()
+        .has_kind(SimIssueKind::FixtureCollision);
     world.rotary_keepout_mig.rapid_avoid = Some(st);
     Ok(())
 }
@@ -602,26 +601,12 @@ fn when_gen_sim_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(), S
         }
         for engine in [SimEngineKind::Heightmap, SimEngineKind::TriDexel] {
             let sim = simulate_project_setup(world, proj, cad, &cache, model_ref, engine)?;
-            let fixture_collisions = sim
-                .diagnostics
-                .iter()
-                .filter(|d| d.kind == SimIssueKind::FixtureCollision)
-                .count();
-            let rapid_hits = sim
-                .diagnostics
-                .iter()
-                .filter(|d| d.kind == SimIssueKind::RapidIntoStock)
-                .count();
-            let target_gouges = sim
-                .diagnostics
-                .iter()
-                .filter(|d| d.kind == SimIssueKind::TargetModelGouge)
-                .count();
+            let counts = sim.diagnostic_counts();
             st.checks.push(FixtureTrimSimCheck {
                 label: format!("{label} ({engine:?})"),
-                fixture_collisions,
-                rapid_hits,
-                target_gouges,
+                fixture_collisions: counts.fixture_collision,
+                rapid_hits: counts.rapid_into_stock,
+                target_gouges: counts.target_model_gouge,
                 check_target_gouges,
                 removed_volume_mm3: sim.removed_volume_mm3,
                 min_expected_removed_mm3: min_removed,

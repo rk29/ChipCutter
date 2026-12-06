@@ -113,8 +113,275 @@ impl SimDiagnostic {
     }
 }
 
+/// Single-pass canonical tally of simulation diagnostics by severity and [`SimIssueKind`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SimDiagnosticCounts {
+    pub total: usize,
+    pub critical_errors: usize,
+    pub warnings: usize,
+    pub rapid_into_stock: usize,
+    pub target_model_gouge: usize,
+    pub flute_length_exceeded: usize,
+    pub holder_collision: usize,
+    pub unsafe_vertical_plunge: usize,
+    pub fixture_collision: usize,
+    pub polar_rotary_centerline_void: usize,
+}
+
+impl SimDiagnosticCounts {
+    /// Tallies every diagnostic in a single pass.
+    ///
+    /// Severity counts (`critical_errors`, `warnings`) are derived strictly from `d.severity`
+    /// so runtime escalations (e.g., `FluteLengthExceeded` or `UnsafeVerticalPlunge` elevated
+    /// to `CriticalError`) are preserved accurately.
+    #[must_use]
+    pub fn from_diagnostics(diagnostics: &[SimDiagnostic]) -> Self {
+        let mut counts = Self::default();
+        for d in diagnostics {
+            counts.total += 1;
+            match d.severity {
+                SimSeverity::CriticalError => counts.critical_errors += 1,
+                SimSeverity::Warning => counts.warnings += 1,
+            }
+            match d.kind {
+                SimIssueKind::RapidIntoStock => counts.rapid_into_stock += 1,
+                SimIssueKind::TargetModelGouge => counts.target_model_gouge += 1,
+                SimIssueKind::FluteLengthExceeded => counts.flute_length_exceeded += 1,
+                SimIssueKind::HolderCollision => counts.holder_collision += 1,
+                SimIssueKind::UnsafeVerticalPlunge => counts.unsafe_vertical_plunge += 1,
+                SimIssueKind::FixtureCollision => counts.fixture_collision += 1,
+                SimIssueKind::PolarRotaryCenterlineVoid => counts.polar_rotary_centerline_void += 1,
+            }
+        }
+        counts
+    }
+
+    /// Returns `true` when zero critical errors were reported (warnings alone do not fail `passed`).
+    #[must_use]
+    pub const fn passed(&self) -> bool {
+        self.critical_errors == 0
+    }
+
+    /// Returns `true` when at least one critical error was reported.
+    #[must_use]
+    pub const fn has_critical_errors(&self) -> bool {
+        self.critical_errors > 0
+    }
+
+    /// Returns `true` when at least one warning was reported.
+    #[must_use]
+    pub const fn has_warnings(&self) -> bool {
+        self.warnings > 0
+    }
+
+    /// Returns the number of diagnostics recorded for a specific [`SimIssueKind`].
+    #[must_use]
+    pub const fn count_of(&self, kind: SimIssueKind) -> usize {
+        match kind {
+            SimIssueKind::RapidIntoStock => self.rapid_into_stock,
+            SimIssueKind::TargetModelGouge => self.target_model_gouge,
+            SimIssueKind::FluteLengthExceeded => self.flute_length_exceeded,
+            SimIssueKind::HolderCollision => self.holder_collision,
+            SimIssueKind::UnsafeVerticalPlunge => self.unsafe_vertical_plunge,
+            SimIssueKind::FixtureCollision => self.fixture_collision,
+            SimIssueKind::PolarRotaryCenterlineVoid => self.polar_rotary_centerline_void,
+        }
+    }
+
+    /// Returns `true` when at least one diagnostic of `kind` was recorded.
+    #[must_use]
+    pub const fn has_kind(&self, kind: SimIssueKind) -> bool {
+        self.count_of(kind) > 0
+    }
+
+    /// Returns `true` when at least one diagnostic matching any entry in `kinds` was recorded.
+    #[must_use]
+    pub fn has_any_kind(&self, kinds: &[SimIssueKind]) -> bool {
+        kinds.iter().any(|&k| self.has_kind(k))
+    }
+
+    /// Accumulates `other` into `self`.
+    pub const fn merge(&mut self, other: Self) {
+        self.total += other.total;
+        self.critical_errors += other.critical_errors;
+        self.warnings += other.warnings;
+        self.rapid_into_stock += other.rapid_into_stock;
+        self.target_model_gouge += other.target_model_gouge;
+        self.flute_length_exceeded += other.flute_length_exceeded;
+        self.holder_collision += other.holder_collision;
+        self.unsafe_vertical_plunge += other.unsafe_vertical_plunge;
+        self.fixture_collision += other.fixture_collision;
+        self.polar_rotary_centerline_void += other.polar_rotary_centerline_void;
+    }
+}
+
+impl std::ops::AddAssign for SimDiagnosticCounts {
+    fn add_assign(&mut self, rhs: Self) {
+        self.merge(rhs);
+    }
+}
+
+impl std::iter::Sum for SimDiagnosticCounts {
+    fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
+        let mut acc = Self::default();
+        for item in iter {
+            acc.merge(item);
+        }
+        acc
+    }
+}
+
+impl<'a> std::iter::Sum<&'a Self> for SimDiagnosticCounts {
+    fn sum<I: Iterator<Item = &'a Self>>(iter: I) -> Self {
+        let mut acc = Self::default();
+        for &item in iter {
+            acc.merge(item);
+        }
+        acc
+    }
+}
+
 /// Tolerances governing automated crash & gouge detection (`06-simulation.md`).
 ///
 /// Unified with [`chip_stock::StockVerifyTolerances`] so verification thresholds have a single
 /// canonical definition across `chip-stock`, `chip-sim`, `chip-project`, and `chip-gui`.
 pub type SimVerificationConfig = chip_stock::StockVerifyTolerances;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_diag(
+        kind: SimIssueKind,
+        severity: SimSeverity,
+        fixture_id: Option<&str>,
+    ) -> SimDiagnostic {
+        SimDiagnostic {
+            severity,
+            kind,
+            op_idx: 0,
+            op_id: "op_1".to_string(),
+            op_name: "Op 1".to_string(),
+            tool_number: 1,
+            global_seg_idx: 0,
+            timeline_time_sec: 0.0,
+            location_wcs: DVec3::ZERO,
+            max_excess_mm: 1.0,
+            message: format!("{kind:?}"),
+            fixture_id: fixture_id.map(str::to_string),
+            fixture_name: fixture_id.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn counts_all_kinds_and_preserves_escalated_severities() {
+        let diags = vec![
+            make_diag(
+                SimIssueKind::RapidIntoStock,
+                SimSeverity::CriticalError,
+                None,
+            ),
+            make_diag(
+                SimIssueKind::TargetModelGouge,
+                SimSeverity::CriticalError,
+                None,
+            ),
+            make_diag(
+                SimIssueKind::HolderCollision,
+                SimSeverity::CriticalError,
+                None,
+            ),
+            make_diag(
+                SimIssueKind::FixtureCollision,
+                SimSeverity::CriticalError,
+                Some("clamp_a"),
+            ),
+            // Runtime-escalated warnings -> CriticalError!
+            make_diag(
+                SimIssueKind::FluteLengthExceeded,
+                SimSeverity::CriticalError,
+                None,
+            ),
+            make_diag(
+                SimIssueKind::UnsafeVerticalPlunge,
+                SimSeverity::CriticalError,
+                None,
+            ),
+            // Regular advisory warnings
+            make_diag(
+                SimIssueKind::FluteLengthExceeded,
+                SimSeverity::Warning,
+                None,
+            ),
+            make_diag(
+                SimIssueKind::UnsafeVerticalPlunge,
+                SimSeverity::Warning,
+                None,
+            ),
+            SimDiagnostic::polar_rotary_centerline_void(DVec3::ZERO),
+        ];
+
+        let counts = SimDiagnosticCounts::from_diagnostics(&diags);
+        assert_eq!(counts.total, 9);
+        assert_eq!(counts.critical_errors, 6);
+        assert_eq!(counts.warnings, 3);
+        assert_eq!(counts.rapid_into_stock, 1);
+        assert_eq!(counts.target_model_gouge, 1);
+        assert_eq!(counts.flute_length_exceeded, 2);
+        assert_eq!(counts.holder_collision, 1);
+        assert_eq!(counts.unsafe_vertical_plunge, 2);
+        assert_eq!(counts.fixture_collision, 1);
+        assert_eq!(counts.polar_rotary_centerline_void, 1);
+
+        assert!(!counts.passed());
+        assert!(counts.has_critical_errors());
+        assert!(counts.has_warnings());
+        assert_eq!(counts.count_of(SimIssueKind::FluteLengthExceeded), 2);
+        assert!(counts.has_kind(SimIssueKind::PolarRotaryCenterlineVoid));
+        assert!(
+            counts.has_any_kind(&[SimIssueKind::HolderCollision, SimIssueKind::RapidIntoStock,])
+        );
+    }
+
+    #[test]
+    fn passed_merge_add_assign_and_sum_behave_canonically() {
+        let warn_only = SimDiagnosticCounts::from_diagnostics(&[
+            make_diag(
+                SimIssueKind::UnsafeVerticalPlunge,
+                SimSeverity::Warning,
+                None,
+            ),
+            SimDiagnostic::polar_rotary_centerline_void(DVec3::ZERO),
+        ]);
+        assert!(warn_only.passed());
+        assert!(!warn_only.has_critical_errors());
+        assert!(warn_only.has_warnings());
+        assert!(
+            !warn_only
+                .has_any_kind(&[SimIssueKind::FixtureCollision, SimIssueKind::RapidIntoStock,])
+        );
+
+        let crit_only = SimDiagnosticCounts::from_diagnostics(&[make_diag(
+            SimIssueKind::FixtureCollision,
+            SimSeverity::CriticalError,
+            Some("jaw_1"),
+        )]);
+        assert!(!crit_only.passed());
+        assert!(crit_only.has_critical_errors());
+        assert!(!crit_only.has_warnings());
+
+        let mut merged = warn_only;
+        merged += crit_only;
+        let summed: SimDiagnosticCounts = [warn_only, crit_only].into_iter().sum();
+        let summed_ref: SimDiagnosticCounts = [warn_only, crit_only].iter().sum();
+        assert_eq!(merged, summed);
+        assert_eq!(merged, summed_ref);
+        assert_eq!(summed.total, 3);
+        assert_eq!(summed.critical_errors, 1);
+        assert_eq!(summed.warnings, 2);
+        assert_eq!(summed.fixture_collision, 1);
+        assert_eq!(summed.unsafe_vertical_plunge, 1);
+        assert_eq!(summed.polar_rotary_centerline_void, 1);
+        assert!(!summed.passed());
+    }
+}

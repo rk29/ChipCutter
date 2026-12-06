@@ -15,7 +15,10 @@ use chip_math::{
 use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex, generate_project_blocking};
 #[cfg(test)]
 use chip_sim::SetupSimulationResult;
-use chip_sim::{SimEngineKind, SimIssueKind, SimResolution, SimSeverity, SimVerificationConfig};
+use chip_sim::{
+    SimDiagnostic, SimDiagnosticCounts, SimEngineKind, SimIssueKind, SimResolution, SimSeverity,
+    SimVerificationConfig,
+};
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
 use chip_stock::{Axis3, SimMeshOptions, SimStockColorMode, StockErrorReport, TriDexelStock};
 use chip_tools::{
@@ -272,28 +275,72 @@ fn make_custom_flat_endmill(
     }
 }
 
-/// Verifies `diagnostics` contains at least one diagnostic with `expected_kind` and optional `required_severity`.
-pub fn verify_diagnostics_have(
-    diagnostics: &[chip_sim::SimDiagnostic],
+/// Canonical shared BDD assertion verifying `diagnostics` contains at least one entry matching
+/// `expected_kind`, optional `required_severity`, optional `op_id`, and optional positive
+/// `max_excess_mm` check (set `require_positive_excess = false` for zero-excess advisories such as
+/// `PolarRotaryCenterlineVoid`).
+pub fn verify_diagnostics_contain(
+    diagnostics: &[SimDiagnostic],
     expected_kind: SimIssueKind,
     required_severity: Option<SimSeverity>,
+    op_id: Option<&str>,
+    require_positive_excess: bool,
+    label: &str,
 ) -> Result<(), StepError> {
     let found = diagnostics.iter().any(|d| {
         d.kind == expected_kind
             && required_severity.is_none_or(|sev| d.severity == sev)
-            && d.max_excess_mm.is_finite()
-            && d.max_excess_mm > 0.0
+            && op_id.is_none_or(|id| d.op_id == id)
+            && (!require_positive_excess || (d.max_excess_mm.is_finite() && d.max_excess_mm > 0.0))
     });
     if !found {
-        let kinds: Vec<(SimIssueKind, SimSeverity, f64)> = diagnostics
+        let summary: Vec<(SimIssueKind, SimSeverity, &str, f64)> = diagnostics
             .iter()
-            .map(|d| (d.kind, d.severity, d.max_excess_mm))
+            .map(|d| (d.kind, d.severity, d.op_id.as_str(), d.max_excess_mm))
             .collect();
         return Err(StepError::Assertion(format!(
-            "expected diagnostic {expected_kind:?} (severity={required_severity:?}), but got diagnostics: {kinds:?}"
+            "{label}: expected diagnostic {expected_kind:?} (severity={required_severity:?}, op_id={op_id:?}), but got: {summary:?}"
         )));
     }
     Ok(())
+}
+
+/// Canonical shared BDD assertion verifying `diagnostics` contains ZERO entries of any kind in
+/// `forbidden_kinds`.
+pub fn verify_diagnostics_lack_kinds(
+    diagnostics: &[SimDiagnostic],
+    forbidden_kinds: &[SimIssueKind],
+    label: &str,
+) -> Result<(), StepError> {
+    let counts = SimDiagnosticCounts::from_diagnostics(diagnostics);
+    if counts.has_any_kind(forbidden_kinds) {
+        let offending: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| forbidden_kinds.contains(&d.kind))
+            .collect();
+        return Err(StepError::Assertion(format!(
+            "{label}: expected zero {forbidden_kinds:?} diagnostics, but found {}: {offending:#?}",
+            offending.len()
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies `diagnostics` contains at least one diagnostic with `expected_kind`, optional
+/// `required_severity`, and finite positive `max_excess_mm`.
+pub fn verify_diagnostics_have(
+    diagnostics: &[SimDiagnostic],
+    expected_kind: SimIssueKind,
+    required_severity: Option<SimSeverity>,
+) -> Result<(), StepError> {
+    verify_diagnostics_contain(
+        diagnostics,
+        expected_kind,
+        required_severity,
+        None,
+        true,
+        "simulation",
+    )
 }
 
 /// Verifies `sim` contains at least one diagnostic with `expected_kind` and optional `required_severity`.
@@ -309,21 +356,10 @@ pub fn verify_sim_has_diagnostic(
 
 /// Verifies `diagnostics` contains ZERO diagnostics of `forbidden_kind`.
 pub fn verify_diagnostics_lack(
-    diagnostics: &[chip_sim::SimDiagnostic],
+    diagnostics: &[SimDiagnostic],
     forbidden_kind: SimIssueKind,
 ) -> Result<(), StepError> {
-    let offending: Vec<&str> = diagnostics
-        .iter()
-        .filter(|d| d.kind == forbidden_kind)
-        .map(|d| d.message.as_str())
-        .collect();
-    if !offending.is_empty() {
-        return Err(StepError::Assertion(format!(
-            "expected zero {forbidden_kind:?} diagnostics, but found {}: {offending:?}",
-            offending.len()
-        )));
-    }
-    Ok(())
+    verify_diagnostics_lack_kinds(diagnostics, &[forbidden_kind], "simulation")
 }
 
 /// Verifies `sim` contains ZERO diagnostics of `forbidden_kind`.

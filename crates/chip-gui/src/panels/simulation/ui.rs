@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use chip_math::{DisplayUnit, MM_PER_INCH};
 use chip_sim::{
-    ScrubSnapshot, SimComputeBackendChoice, SimEngineKind, SimIssueKind, SimVerificationConfig,
-    format_cycle_time_hms,
+    ScrubSnapshot, SimComputeBackendChoice, SimDiagnosticCounts, SimEngineKind, SimIssueKind,
+    SimVerificationConfig, format_cycle_time_hms,
 };
 
 use crate::{
@@ -293,8 +293,9 @@ impl SimulationPanelState {
             if let Some(res) = &self.active_result
                 && self.active_setup_idx == setup_idx
             {
-                let crit = res.critical_error_count();
-                let warn = res.warning_count();
+                let counts = res.diagnostic_counts();
+                let crit = counts.critical_errors;
+                let warn = counts.warnings;
                 let badge_tip = if crit > 0 {
                     "Click to inspect critical crashes and gouges in Diagnostics"
                 } else if !up_to_date {
@@ -351,11 +352,7 @@ impl SimulationPanelState {
                 .active_result
                 .as_ref()
                 .filter(|_| self.active_setup_idx == setup_idx)
-                .is_some_and(|res| {
-                    res.diagnostics
-                        .iter()
-                        .any(|d| d.kind == SimIssueKind::PolarRotaryCenterlineVoid)
-                })
+                .is_some_and(|res| res.has_issue(SimIssueKind::PolarRotaryCenterlineVoid))
         {
             callout_banner(ui, BannerKind::Warn, None, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -877,16 +874,13 @@ fn show_multi_setup_summary_card(
     display_unit: DisplayUnit,
 ) {
     let tok = ThemeTokens::from_ui(ui);
-    let total_crit: usize = summary
+    let total_counts: SimDiagnosticCounts = summary
         .setups
         .iter()
-        .map(|s| s.result.critical_error_count())
+        .map(|s| s.result.diagnostic_counts())
         .sum();
-    let total_warn: usize = summary
-        .setups
-        .iter()
-        .map(|s| s.result.warning_count())
-        .sum();
+    let total_crit = total_counts.critical_errors;
+    let total_warn = total_counts.warnings;
     let total_time: f64 = summary
         .setups
         .iter()
@@ -942,13 +936,13 @@ fn show_multi_setup_summary_card(
                         ui.label(&entry.setup_name);
                         ui.monospace(format_cycle_time_hms(r.timeline.total_time_sec));
                         ui.monospace(format!("{:.1}", r.removed_volume_mm3));
-                        let c = r.critical_error_count();
-                        if c > 0 {
-                            ui.colored_label(tok.error_fg, format!("{c}"));
+                        let counts = r.diagnostic_counts();
+                        if counts.has_critical_errors() {
+                            ui.colored_label(tok.error_fg, format!("{}", counts.critical_errors));
                         } else {
                             ui.monospace("0");
                         }
-                        ui.monospace(format!("{}", r.warning_count()));
+                        ui.monospace(format!("{}", counts.warnings));
                         if let Some(er) = &r.error_report {
                             ui.monospace(format!("{:.4}", er.rms_error_mm));
                             ui.monospace(format!("{:.1}%", er.in_tolerance_surface_pct));

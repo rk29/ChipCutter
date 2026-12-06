@@ -780,3 +780,129 @@ fn stdio_transport_and_end_to_end_headless_cam_workflow_with_allow_write() {
         assert!(!res["messages"].as_array().unwrap().is_empty());
     }
 }
+
+#[test]
+fn mcp_simulate_schema_harmonized_and_build_gcode_warning_gate() {
+    let tmp = ScopedTempDir::new("mcp_warning_gate");
+    let cfg_dir = tmp.0.join("cfg");
+    let blocked_dir = tmp.0.join("gcode_blocked");
+    let allowed_dir = tmp.0.join("gcode_allowed");
+    let mut server = new_server(true, Some(cfg_dir));
+
+    let (err, _) = call_tool_json(
+        &mut server,
+        "project_new",
+        json!({ "name": "MCP Warning Gate", "machine_id": "carvera-air", "material_id": "al-6061" }),
+    );
+    assert!(!err);
+
+    // Add a short-flute 6mm flat endmill (flute_length = 4 mm, stickout = 30 mm) so a 6 mm pocket
+    // triggers FluteLengthExceeded (Warning) with 0 critical errors.
+    let (err, tool_res) = call_tool_json(
+        &mut server,
+        "tools_manage",
+        json!({
+            "action": "add",
+            "tool": "t_short_flute",
+            "tool_number": 99,
+            "name": "6mm Short Flute",
+            "cutter_type": "flat",
+            "diameter_mm": 6.0,
+            "flute_length_mm": 4.0,
+            "overall_length_mm": 50.0,
+            "stickout_mm": 30.0,
+            "flutes": 3
+        }),
+    );
+    assert!(!err, "tools_manage add failed: {tool_res}");
+
+    let (err, _) = call_tool_json(
+        &mut server,
+        "setup_set_stock",
+        json!({ "mode": "fixed_box", "width_x": 60.0, "depth_y": 40.0, "height_z": 20.0 }),
+    );
+    assert!(!err);
+
+    let (err, res) = call_tool_json(
+        &mut server,
+        "op_add",
+        json!({
+            "strategy": "facing",
+            "id": "op_deep_face",
+            "name": "Deep Face",
+            "tool": "t_short_flute",
+            "top": "stock_top",
+            "bottom": "stock_top-6",
+            "multiple_depths": false
+        }),
+    );
+    assert!(!err, "op_add failed: {res}");
+
+    let (err, gen_res) = call_tool_json(&mut server, "generate", json!({}));
+    assert!(!err, "generate failed: {gen_res}");
+
+    // 1. Verify harmonized simulate JSON schema for BOTH single-setup and all_setups=true
+    for all_setups in [false, true] {
+        let (err, sim) = call_tool_json(
+            &mut server,
+            "simulate",
+            json!({ "engine": "heightmap", "backend": "cpu", "all_setups": all_setups }),
+        );
+        assert!(!err, "simulate(all_setups={all_setups}) failed: {sim}");
+        assert_eq!(sim["passed"], json!(true));
+        let setup_entry = &sim["setups"][0];
+        assert_eq!(setup_entry["passed"], json!(true));
+        assert_eq!(setup_entry["critical_error_count"], json!(0));
+        assert!(
+            setup_entry["warning_count"].as_u64().unwrap_or(0) >= 1,
+            "expected >= 1 warning for all_setups={all_setups}: {sim}"
+        );
+        assert_eq!(
+            setup_entry["diagnostic_count"],
+            setup_entry["issue_counts"]["total"]
+        );
+        assert!(setup_entry["engine"].is_string());
+        assert!(
+            setup_entry["issue_counts"]["flute_length_exceeded"]
+                .as_u64()
+                .unwrap_or(0)
+                >= 1,
+            "expected issue_counts.flute_length_exceeded >= 1: {sim}"
+        );
+    }
+
+    // 2. Without allow_warnings=true, build_gcode MUST block and emit zero files
+    let (err, blocked) = call_tool_json(
+        &mut server,
+        "build_gcode",
+        json!({ "output_dir": blocked_dir.display().to_string() }),
+    );
+    assert!(
+        err,
+        "build_gcode must block on simulation warnings: {blocked}"
+    );
+    assert!(
+        blocked
+            .as_str()
+            .unwrap_or("")
+            .contains("allow_warnings=true"),
+        "expected allow_warnings=true hint, got: {blocked}"
+    );
+    if blocked_dir.exists() {
+        let count = std::fs::read_dir(&blocked_dir).unwrap().count();
+        assert_eq!(count, 0, "blocked build_gcode must not emit G-code files");
+    }
+
+    // 3. With allow_warnings=true, build_gcode MUST succeed and emit G-code + build_summary.json
+    let (err, allowed) = call_tool_json(
+        &mut server,
+        "build_gcode",
+        json!({ "output_dir": allowed_dir.display().to_string(), "allow_warnings": true }),
+    );
+    assert!(
+        !err,
+        "build_gcode with allow_warnings=true failed: {allowed}"
+    );
+    assert!(allowed["file_count"].as_u64().unwrap_or(0) >= 1);
+    assert!(allowed_dir.join("build_summary.json").is_file());
+}

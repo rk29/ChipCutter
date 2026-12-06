@@ -719,9 +719,8 @@ fn then_valid_plate_hardware_protected_by_cam_and_sim(
 
     let sim = need(world.driver_sim_results.first(), "simulation result")?;
     ensure(
-        !sim.diagnostics
-            .iter()
-            .any(|d| d.kind == SimIssueKind::FixtureCollision),
+        !sim.diagnostic_counts()
+            .has_kind(SimIssueKind::FixtureCollision),
         format!("unexpected FixtureCollision: {:?}", sim.diagnostics),
     )?;
 
@@ -868,17 +867,16 @@ fn then_simulating_three_setups_has_zero_collisions(world: &mut BddWorld) -> Res
         ),
     )?;
     for (idx, sim) in world.driver_sim_results.iter().enumerate() {
-        for d in &sim.diagnostics {
-            ensure(
-                !matches!(
-                    d.kind,
-                    SimIssueKind::FixtureCollision | SimIssueKind::RapidIntoStock
-                ),
-                format!("Setup #{idx} reported {:?}: {}", d.kind, d.message),
-            )?;
-        }
+        let counts = sim.diagnostic_counts();
         ensure(
-            !sim.has_critical_errors(),
+            !counts.has_any_kind(&[SimIssueKind::FixtureCollision, SimIssueKind::RapidIntoStock]),
+            format!(
+                "Setup #{idx} reported collision/crash ({counts:?}): {:?}",
+                sim.diagnostics
+            ),
+        )?;
+        ensure(
+            counts.passed(),
             format!("Setup #{idx} critical errors: {:?}", sim.diagnostics),
         )?;
     }

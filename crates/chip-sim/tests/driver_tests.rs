@@ -191,18 +191,15 @@ fn tridexel_fault_injection_catches_rapid_crash_and_vertical_wall_target_gouge()
     })
     .unwrap();
 
-    assert!(sim.has_critical_errors());
+    let counts = sim.diagnostic_counts();
+    assert!(counts.has_critical_errors());
     assert!(
-        sim.diagnostics
-            .iter()
-            .any(|d| d.kind == SimIssueKind::RapidIntoStock),
+        counts.has_kind(SimIssueKind::RapidIntoStock),
         "expected RapidIntoStock diagnostic: {:?}",
         sim.diagnostics
     );
     assert!(
-        sim.diagnostics
-            .iter()
-            .any(|d| d.kind == SimIssueKind::TargetModelGouge),
+        counts.has_kind(SimIssueKind::TargetModelGouge),
         "expected TargetModelGouge diagnostic: {:?}",
         sim.diagnostics
     );
@@ -394,17 +391,14 @@ fn fault_injection_catches_rotary_rapid_crash_and_target_gouge() {
     })
     .unwrap();
 
+    let counts = sim.diagnostic_counts();
     assert!(
-        sim.diagnostics
-            .iter()
-            .any(|d| d.kind == SimIssueKind::RapidIntoStock),
+        counts.has_kind(SimIssueKind::RapidIntoStock),
         "Must detect rotary RapidIntoStock, got: {:#?}",
         sim.diagnostics
     );
     assert!(
-        sim.diagnostics
-            .iter()
-            .any(|d| d.kind == SimIssueKind::TargetModelGouge),
+        counts.has_kind(SimIssueKind::TargetModelGouge),
         "Must detect rotary TargetModelGouge on shaft STL, got: {:#?}",
         sim.diagnostics
     );
@@ -482,17 +476,14 @@ fn off_centerline_simultaneous_4axis_fault_injection_catches_flank_gouge_and_hol
     })
     .unwrap();
 
+    let counts = sim.diagnostic_counts();
     assert!(
-        sim.diagnostics
-            .iter()
-            .any(|d| d.kind == SimIssueKind::TargetModelGouge),
+        counts.has_kind(SimIssueKind::TargetModelGouge),
         "Off-centerline 4-axis verifier must catch helical flank gouge, got: {:#?}",
         sim.diagnostics
     );
     assert!(
-        sim.diagnostics
-            .iter()
-            .any(|d| d.kind == SimIssueKind::HolderCollision),
+        counts.has_kind(SimIssueKind::HolderCollision),
         "Off-centerline 4-axis verifier must catch deep holder crash, got: {:#?}",
         sim.diagnostics
     );
@@ -943,10 +934,7 @@ fn gpu_vs_cpu_heightfield_end_to_end_parity_all_rules_and_cutters() {
         assert_eq!(dc.op_idx, dg.op_idx);
     }
     assert!(
-        sim_gpu
-            .diagnostics
-            .iter()
-            .any(|d| d.kind == SimIssueKind::UnsafeVerticalPlunge),
+        sim_gpu.has_issue(SimIssueKind::UnsafeVerticalPlunge),
         "Rule 5 must fire identically on GPU backend"
     );
 }
@@ -2159,11 +2147,9 @@ fn indexed_step_cylindrical_target_metrics_non_zero_rms_and_cpu_gpu_parity() {
         ..input
     })
     .unwrap();
-    assert_eq!(cpu.critical_error_count(), 0);
+    assert!(cpu.passed());
     assert!(
-        !cpu.diagnostics
-            .iter()
-            .any(|d| d.kind == SimIssueKind::PolarRotaryCenterlineVoid),
+        !cpu.has_issue(SimIssueKind::PolarRotaryCenterlineVoid),
         "centered indexed bar must not trigger off-axis centerline void warning"
     );
     let rc = cpu

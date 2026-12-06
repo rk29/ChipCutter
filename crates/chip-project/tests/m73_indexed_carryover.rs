@@ -30,7 +30,7 @@ use chip_project::{
     generate_project_blocking_in_dir, op_needs_in_setup_rotary_carryover,
     resolve_kinematics_for_key, simulate_project_setup,
 };
-use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimIssueKind, SimResolution};
+use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution};
 use chip_tools::{CutterGeometry, Tool, ToolId, default_starter_tool_library};
 
 /// Builds binary STL bytes for a watertight 3-flute twisted helical loft along X ∈ `[-25, +25]`
@@ -267,23 +267,16 @@ fn three_angle_indexed_carryover_isolates_2d_rest_verifies_tridexel_invalidates_
     })
     .unwrap();
 
-    let rapid_crashes: Vec<_> = sim
-        .diagnostics
-        .iter()
-        .filter(|d| d.kind == SimIssueKind::RapidIntoStock)
-        .collect();
-    let gouges: Vec<_> = sim
-        .diagnostics
-        .iter()
-        .filter(|d| d.kind == SimIssueKind::TargetModelGouge)
-        .collect();
-    assert!(
-        rapid_crashes.is_empty(),
-        "Expected 0 RapidIntoStock crashes: {rapid_crashes:#?}"
+    let counts = sim.diagnostic_counts();
+    assert_eq!(
+        counts.rapid_into_stock, 0,
+        "Expected 0 RapidIntoStock crashes: {:#?}",
+        sim.diagnostics
     );
-    assert!(
-        gouges.is_empty(),
-        "Expected 0 TargetModelGouge: {gouges:#?}"
+    assert_eq!(
+        counts.target_model_gouge, 0,
+        "Expected 0 TargetModelGouge: {:#?}",
+        sim.diagnostics
     );
     if let Some(err_rep) = &sim.error_report {
         assert!(
@@ -541,25 +534,16 @@ fn torture_triple_and_double_helix_indexed_projects_sanity_check() {
         })
         .unwrap();
 
-        let rapid_crashes: Vec<_> = sim
-            .diagnostics
-            .iter()
-            .filter(|d| d.kind == SimIssueKind::RapidIntoStock)
-            .collect();
-        let gouges: Vec<_> = sim
-            .diagnostics
-            .iter()
-            .filter(|d| d.kind == SimIssueKind::TargetModelGouge)
-            .collect();
-        assert!(
-            rapid_crashes.is_empty(),
-            "{file_name}: expected 0 RapidIntoStock crashes, got {}: {rapid_crashes:#?}",
-            rapid_crashes.len()
+        let counts = sim.diagnostic_counts();
+        assert_eq!(
+            counts.rapid_into_stock, 0,
+            "{file_name}: expected 0 RapidIntoStock crashes, got {}: {:#?}",
+            counts.rapid_into_stock, sim.diagnostics
         );
-        assert!(
-            gouges.is_empty(),
-            "{file_name}: expected 0 TargetModelGouge diagnostics, got {}: {gouges:#?}",
-            gouges.len()
+        assert_eq!(
+            counts.target_model_gouge, 0,
+            "{file_name}: expected 0 TargetModelGouge diagnostics, got {}: {:#?}",
+            counts.target_model_gouge, sim.diagnostics
         );
     }
 }
@@ -616,16 +600,13 @@ fn torture_triple_helix_full_4angle_indexed_carryover() {
     })
     .unwrap();
 
-    assert!(
-        !sim.diagnostics
-            .iter()
-            .any(|d| d.kind == SimIssueKind::RapidIntoStock),
+    let counts = sim.diagnostic_counts();
+    assert_eq!(
+        counts.rapid_into_stock, 0,
         "TripleHelix full 4-angle must have 0 RapidIntoStock crashes"
     );
-    assert!(
-        !sim.diagnostics
-            .iter()
-            .any(|d| d.kind == SimIssueKind::TargetModelGouge),
+    assert_eq!(
+        counts.target_model_gouge, 0,
         "TripleHelix full 4-angle must have 0 TargetModelGouge diagnostics"
     );
 }

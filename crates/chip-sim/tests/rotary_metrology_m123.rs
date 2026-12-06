@@ -140,12 +140,9 @@ fn polar_heightmap_warns_on_off_axis_crankshaft_and_passes_without_blocking() {
         ..SetupSimulationInput::new(&doc, &resolved, &sim_ops)
     })
     .unwrap();
-    assert_eq!(td_res.critical_error_count(), 0);
+    assert!(td_res.passed());
     assert!(
-        !td_res
-            .diagnostics
-            .iter()
-            .any(|d| d.kind == SimIssueKind::PolarRotaryCenterlineVoid),
+        !td_res.has_issue(SimIssueKind::PolarRotaryCenterlineVoid),
         "Tri-Dexel handles off-axis voids natively and must not emit Polar warning"
     );
 }
@@ -233,12 +230,9 @@ fn rotary_part_with_8mm_holding_stub_excludes_stub_from_surface_metrics_cpu_and_
         ..SetupSimulationInput::new(&doc, &resolved, &sim_ops)
     })
     .unwrap();
-    assert_eq!(cyl_cpu.critical_error_count(), 0);
+    assert!(cyl_cpu.passed());
     assert!(
-        !cyl_cpu
-            .diagnostics
-            .iter()
-            .any(|d| d.kind == SimIssueKind::PolarRotaryCenterlineVoid),
+        !cyl_cpu.has_issue(SimIssueKind::PolarRotaryCenterlineVoid),
         "centered shaft must emit zero PolarRotaryCenterlineVoid warnings"
     );
     let rep_cyl = cyl_cpu
@@ -411,11 +405,9 @@ fn full_length_centered_rotary_shaft_without_stub_keeps_stub_fields_none_and_zer
             ..SetupSimulationInput::new(&doc, &resolved, &sim_ops)
         })
         .unwrap();
-        assert_eq!(res.critical_error_count(), 0);
+        assert!(res.passed());
         assert!(
-            !res.diagnostics
-                .iter()
-                .any(|d| d.kind == SimIssueKind::PolarRotaryCenterlineVoid),
+            !res.has_issue(SimIssueKind::PolarRotaryCenterlineVoid),
             "centered rotary shaft must never emit PolarRotaryCenterlineVoid"
         );
         let rep = res.error_report.as_ref().unwrap();
