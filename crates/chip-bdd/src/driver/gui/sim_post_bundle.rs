@@ -1,0 +1,267 @@
+//! Validation, project open, volumetric simulation, post-processing, and `.chipz` bundle
+//! roundtrip headless GUI actions.
+
+use std::path::Path;
+
+use chip_cad::CadDocument;
+use chip_cli::CliRunOutput;
+use chip_gui::app::headless_api::HeadlessSimOptions;
+use chip_machines::MachineDefinition;
+use chip_post::PostOutputFile;
+use chip_project::{
+    BundleError, ProjectDocument, ProjectIoError, ProjectValidationReport, ToolpathCache,
+};
+use chip_sim::{SimComputeBackendChoice, SimResolution};
+
+use crate::{
+    driver::{
+        DriverBundleRoundtripOutcome, DriverKind, DriverPostRequest, DriverProjectOpenOutcome,
+        DriverRayProbeResult, DriverSimResult, DriverSimSetupRequest, DriverSmoothPreviewSummary,
+        DriverUnsafeBundleError,
+        gui::{GuiDriver, GuiWorkerPermit, HEADLESS_GUI_TIMEOUT},
+        in_process::{
+            in_process_count_non_flat_quads, in_process_probe_ray, in_process_verify_tabs,
+        },
+        not_applicable,
+    },
+    registry::StepError,
+};
+
+impl GuiDriver {
+    pub(super) fn validate_project_impl(
+        &mut self,
+        project: &ProjectDocument,
+        project_dir: Option<&Path>,
+        cad_doc: Option<&CadDocument>,
+        _model_bytes: Option<(&str, &[u8])>,
+        machine_override: Option<&MachineDefinition>,
+    ) -> Result<ProjectValidationReport, StepError> {
+        if let Some(doc) = cad_doc {
+            self.install_scene_for_driver(project, doc, 1, &ToolpathCache::new(16), 0);
+            self.app.set_project_dir_headless(project_dir);
+        } else {
+            self.app
+                .install_headless_project_only(project.clone(), project_dir, 0);
+        }
+        Ok(self
+            .app
+            .validate_active_project_headless(project_dir, machine_override))
+    }
+
+    pub(super) fn open_project_file_impl(
+        &mut self,
+        path: &Path,
+    ) -> Result<DriverProjectOpenOutcome, StepError> {
+        match self.app.open_project_headless(path) {
+            Ok(doc) => Ok(DriverProjectOpenOutcome::Loaded(Box::new(doc))),
+            Err(ProjectIoError::TomlParse(e)) => {
+                Ok(DriverProjectOpenOutcome::ParseError(e.to_string()))
+            }
+            Err(ProjectIoError::UnsupportedSchema { found, supported }) => {
+                Ok(DriverProjectOpenOutcome::UnsupportedVersion {
+                    found: Some(found),
+                    message: format!(
+                        "unsupported `.chip.toml` schema version {found} (max supported: {supported})"
+                    ),
+                })
+            }
+            Err(other) => Ok(DriverProjectOpenOutcome::OtherError(other.to_string())),
+        }
+    }
+
+    pub(super) fn simulate_setup_impl(
+        &mut self,
+        req: DriverSimSetupRequest<'_>,
+    ) -> Result<DriverSimResult, StepError> {
+        self.install_scene_for_driver(
+            req.project,
+            req.cad_doc,
+            req.cad_revision,
+            req.cache,
+            req.setup_idx,
+        );
+
+        let opts = HeadlessSimOptions {
+            engine: req.engine,
+            resolution: req.resolution,
+            backend_choice: SimComputeBackendChoice::Cpu,
+            verify_config: req.verify_config,
+            initial_stock_from_part: req.initial_stock_from_part,
+            tolerance_mm: req.tolerance_mm,
+            cl_override: req.cl_override,
+            auto_generate_if_needed: true,
+        };
+        let _permit = GuiWorkerPermit::acquire();
+        let sim = self
+            .app
+            .simulate_setup_with_options_headless(
+                &self.ctx,
+                req.setup_idx,
+                &opts,
+                HEADLESS_GUI_TIMEOUT,
+            )
+            .map_err(|e| StepError::Execution(format!("GUI simulate_setup failed: {e}")))?;
+
+        let tol_mm = req.tolerance_mm.unwrap_or(req.verify_config.gouge_tol_mm);
+        let smooth_preview = if req.smooth_preview {
+            let volume_before_mm3 = sim.final_stock.compute_volume_mm3();
+            let err_before = sim.compute_error_report_at_tolerance(tol_mm);
+            let raw_mesh = self
+                .app
+                .extract_preview_stock_mesh_headless(false)
+                .map_err(|e| StepError::Execution(format!("GUI raw preview mesh: {e}")))?;
+            let smooth_mesh = self
+                .app
+                .extract_preview_stock_mesh_headless(true)
+                .map_err(|e| StepError::Execution(format!("GUI smooth preview mesh: {e}")))?;
+            let volume_after_mm3 = sim.final_stock.compute_volume_mm3();
+            let volume_delta_mm3 = (volume_after_mm3 - volume_before_mm3).abs();
+            let err_after = sim.compute_error_report_at_tolerance(tol_mm);
+            Some(DriverSmoothPreviewSummary {
+                raw_vertex_count: raw_mesh.vertices.len(),
+                raw_triangle_count: raw_mesh.indices.len() / 3,
+                raw_non_flat_quad_count: in_process_count_non_flat_quads(&raw_mesh),
+                smoothed_vertex_count: smooth_mesh.vertices.len(),
+                smoothed_triangle_count: smooth_mesh.indices.len() / 3,
+                smoothed_non_flat_quad_count: in_process_count_non_flat_quads(&smooth_mesh),
+                volume_before_mm3,
+                volume_after_mm3,
+                volume_delta_mm3,
+                metrology_invariant: volume_delta_mm3 <= 1e-9 && err_before == err_after,
+            })
+        } else {
+            None
+        };
+
+        let ray_probes: Vec<DriverRayProbeResult> = req
+            .probe_rays
+            .iter()
+            .map(|&(origin, dir)| {
+                let d = dir.normalize_or_zero();
+                in_process_probe_ray(&sim.final_stock, origin, d)
+            })
+            .collect();
+
+        let tab_verification = if req.verify_tabs {
+            Some(in_process_verify_tabs(
+                self.app.project(),
+                req.setup_idx,
+                self.app.toolpath_cache(),
+                req.cad_revision,
+                &sim,
+            ))
+        } else {
+            None
+        };
+
+        let mut out = DriverSimResult::from_in_process(sim);
+        out.smooth_preview = smooth_preview;
+        out.ray_probes = ray_probes;
+        out.tab_verification = tab_verification;
+        Ok(out)
+    }
+
+    pub(super) fn simulate_all_setups_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        cad_doc: &CadDocument,
+        cad_revision: u64,
+        cache: &mut ToolpathCache,
+        _model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<Vec<DriverSimResult>, StepError> {
+        self.install_scene_for_driver(project, cad_doc, cad_revision, cache, 0);
+        self.app.sim_panel_mut().resolution = SimResolution::Standard;
+        self.app.sim_panel_mut().backend_choice = SimComputeBackendChoice::Cpu;
+
+        let _permit = GuiWorkerPermit::acquire();
+        let gen_out = self
+            .app
+            .generate_filtered_and_wait_headless(&self.ctx, None, None, HEADLESS_GUI_TIMEOUT)
+            .map_err(|e| {
+                StepError::Execution(format!("GUI generate before multi-setup sim failed: {e}"))
+            })?;
+        if !gen_out.errors.is_empty() {
+            return Err(StepError::Execution(format!(
+                "GUI toolpath generation errors before multi-setup sim: {:?}",
+                gen_out.errors
+            )));
+        }
+        *project = self.app.project().clone();
+        *cache = self.app.toolpath_cache().clone();
+
+        let sims = self
+            .app
+            .simulate_all_setups_and_wait_headless(&self.ctx, HEADLESS_GUI_TIMEOUT)
+            .map_err(|e| StepError::Execution(format!("GUI simulate_all_setups failed: {e}")))?;
+
+        Ok(sims
+            .into_iter()
+            .map(DriverSimResult::from_in_process)
+            .collect())
+    }
+
+    pub(super) fn post_project_setup_impl(
+        &mut self,
+        req: DriverPostRequest<'_>,
+    ) -> Result<Result<Vec<PostOutputFile>, String>, StepError> {
+        self.install_scene_for_driver(
+            req.project,
+            req.cad_doc,
+            req.cad_revision,
+            req.cache,
+            req.setup_idx,
+        );
+        Ok(self
+            .app
+            .post_setup_headless(req.setup_idx, Some(req.post_profile), req.program_stem)
+            .map_err(|e| e.to_string()))
+    }
+
+    pub(super) fn run_cli_build_on_disk_impl(
+        &mut self,
+        _project_path: &Path,
+        _output_dir: &Path,
+    ) -> Result<CliRunOutput, StepError> {
+        Err(not_applicable(DriverKind::Gui, "run_cli_build_on_disk"))
+    }
+
+    pub(super) fn pack_and_unpack_bundle_impl(
+        &mut self,
+        project: &ProjectDocument,
+        src_dir: &Path,
+        archive_path: &Path,
+        extract_dir: &Path,
+    ) -> Result<DriverBundleRoundtripOutcome, StepError> {
+        self.app
+            .install_headless_project_only(project.clone(), Some(src_dir), 0);
+        let summary = self
+            .app
+            .export_chipz_summary_headless(archive_path, false)
+            .map_err(|e| StepError::Execution(format!("GUI export_chipz failed: {e}")))?;
+        let unpacked_project = self
+            .app
+            .open_chipz_headless(archive_path, extract_dir)
+            .map_err(|e| StepError::Execution(format!("GUI open_chipz failed: {e}")))?;
+        Ok(DriverBundleRoundtripOutcome {
+            model_count: summary.model_files.len(),
+            custom_post_count: summary.custom_post_files.len(),
+            custom_machine_count: summary.custom_machine_files.len(),
+            unpacked_project,
+            extract_dir: extract_dir.to_path_buf(),
+        })
+    }
+
+    pub(super) fn attempt_unpack_bundle_impl(
+        &mut self,
+        archive_path: &Path,
+        extract_dir: &Path,
+    ) -> Result<Result<(), DriverUnsafeBundleError>, StepError> {
+        match self.app.open_chipz_headless(archive_path, extract_dir) {
+            Ok(_) => Ok(Ok(())),
+            Err(err) => Ok(Err(DriverUnsafeBundleError {
+                is_unsafe_path: matches!(err, BundleError::UnsafeEntryPath { .. }),
+                message: err.to_string(),
+            })),
+        }
+    }
+}
