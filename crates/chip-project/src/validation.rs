@@ -2,11 +2,11 @@ use std::{borrow::Cow, path::Path};
 
 use chip_cad::CadDocument;
 use chip_cam::{
-    CamError, CamValidationIssue, CamValidationSeverity, FixtureKind, MachinabilitySeverity,
-    OperationMachinabilityContext, OperationMachinabilityReport, OperationRotaryMode,
-    ResolvedHeights, ResolvedSetup, RestMachiningMode, Setup, SetupMachinabilityReport,
-    WcsOriginMode, analyze_operation_machinability, analyze_setup_machinability,
-    build_indexed_virtual_setup, extract_rotary_selection_features,
+    Block123Layout, CamError, CamValidationIssue, CamValidationSeverity, FixtureKind,
+    MachinabilitySeverity, OperationMachinabilityContext, OperationMachinabilityReport,
+    OperationRotaryMode, ResolvedHeights, ResolvedSetup, RestMachiningMode, Setup,
+    SetupMachinabilityReport, ViseClampAxis, WcsOriginMode, analyze_operation_machinability,
+    analyze_setup_machinability, build_indexed_virtual_setup, extract_rotary_selection_features,
     extract_selection_features_with_sketches, resolve_fixture_body_for_stock,
     validate_fixture_plate_slots, validate_operation_extracted_geometry,
     validate_operation_strategy_and_rotary, validate_operation_undercut_depth,
@@ -449,8 +449,17 @@ pub fn validate_project_with_machine(
                         );
                     }
 
+                    let mut skip_mesh_resolve = false;
                     match &eval_fix.kind {
-                        FixtureKind::ViseJaws { grip_depth, .. } => {
+                        FixtureKind::ViseJaws {
+                            clamp_axis,
+                            jaw_height,
+                            grip_depth,
+                            include_vise_body,
+                            body_height,
+                            max_jaw_opening,
+                            ..
+                        } => {
                             if grip_depth.value_mm > stock_size.z + 1e-4 {
                                 report.push_warning(
                                     &fix_scope,
@@ -459,6 +468,183 @@ pub fn validate_project_with_machine(
                                         grip_depth.value_mm, stock_size.z
                                     ),
                                 );
+                            }
+                            if max_jaw_opening.value_mm.is_finite()
+                                && max_jaw_opening.value_mm > 1e-4
+                            {
+                                let stock_clamp_span = match clamp_axis {
+                                    ViseClampAxis::Y => stock_size.y,
+                                    ViseClampAxis::X => stock_size.x,
+                                };
+                                if stock_clamp_span > max_jaw_opening.value_mm + 1e-4 {
+                                    report.push_error(
+                                        &fix_scope,
+                                        format!(
+                                            "stock span along clamp axis ({stock_clamp_span:.2} mm) exceeds vise max jaw opening ({:.2} mm).",
+                                            max_jaw_opening.value_mm
+                                        ),
+                                    );
+                                }
+                            }
+                            if *include_vise_body
+                                && body_height.value_mm > 1e-4
+                                && body_height.value_mm <= jaw_height.value_mm + 1e-4
+                            {
+                                report.push_error(
+                                    &fix_scope,
+                                    format!(
+                                        "vise body_height ({:.2} mm) must exceed jaw_height ({:.2} mm) when vise body is enabled.",
+                                        body_height.value_mm, jaw_height.value_mm
+                                    ),
+                                );
+                                skip_mesh_resolve = true;
+                            }
+                        }
+                        FixtureKind::VBlock(spec) => {
+                            if !spec.v_angle_deg.is_finite()
+                                || !(30.0..=150.0).contains(&spec.v_angle_deg)
+                            {
+                                report.push_error(
+                                    &fix_scope,
+                                    format!(
+                                        "V-block v_angle_deg ({:.2} deg) must lie within [30.0, 150.0] degrees.",
+                                        spec.v_angle_deg
+                                    ),
+                                );
+                                skip_mesh_resolve = true;
+                            }
+                            let bw = spec.block_width.value_mm;
+                            let bl = spec.block_length.value_mm;
+                            let bh = spec.block_height.value_mm;
+                            let gd = spec.groove_depth.value_mm;
+                            if !bw.is_finite()
+                                || bw <= 1e-6
+                                || !bl.is_finite()
+                                || bl <= 1e-6
+                                || !bh.is_finite()
+                                || bh <= 1e-6
+                                || !gd.is_finite()
+                                || gd <= 1e-6
+                            {
+                                report.push_error(
+                                    &fix_scope,
+                                    "V-block dimensions (block_width, block_length, block_height, groove_depth) must be finite and > 0.",
+                                );
+                                skip_mesh_resolve = true;
+                            } else {
+                                if gd >= bh - 1.0 {
+                                    report.push_error(
+                                        &fix_scope,
+                                        format!(
+                                            "V-block groove_depth ({gd:.2} mm) must be strictly less than block_height - 1.0 mm ({:.2} mm).",
+                                            bh - 1.0
+                                        ),
+                                    );
+                                    skip_mesh_resolve = true;
+                                }
+                                if spec.v_angle_deg.is_finite()
+                                    && (30.0..=150.0).contains(&spec.v_angle_deg)
+                                {
+                                    let mouth =
+                                        2.0 * gd * (0.5 * spec.v_angle_deg.to_radians()).tan();
+                                    if mouth >= bw - 0.5 {
+                                        report.push_error(
+                                            &fix_scope,
+                                            format!(
+                                                "V-block V-groove mouth width ({mouth:.2} mm) exceeds usable block_width ({bw:.2} mm)."
+                                            ),
+                                        );
+                                        skip_mesh_resolve = true;
+                                    }
+                                }
+                            }
+                            if spec.pair_count == 0 || spec.pair_count > 2 {
+                                report.push_error(
+                                    &fix_scope,
+                                    format!(
+                                        "V-block pair_count ({}) must be 1 or 2.",
+                                        spec.pair_count
+                                    ),
+                                );
+                                skip_mesh_resolve = true;
+                            } else if spec.pair_count == 2
+                                && spec.pair_spacing.value_mm > 1e-4
+                                && spec.pair_spacing.value_mm < bl - 1e-4
+                            {
+                                report.push_warning(
+                                    &fix_scope,
+                                    format!(
+                                        "V-block pair_spacing ({:.2} mm) is smaller than block_length ({bl:.2} mm); twin V-blocks overlap.",
+                                        spec.pair_spacing.value_mm
+                                    ),
+                                );
+                            }
+                        }
+                        FixtureKind::ParallelsPair(spec) => {
+                            let pw = spec.parallel_width.value_mm;
+                            let ph = spec.parallel_height.value_mm;
+                            let pl = spec.parallel_length.value_mm;
+                            if !pw.is_finite()
+                                || pw <= 1e-6
+                                || !ph.is_finite()
+                                || ph <= 1e-6
+                                || !pl.is_finite()
+                                || pl <= 1e-6
+                            {
+                                report.push_error(
+                                    &fix_scope,
+                                    "parallels dimensions (parallel_width, parallel_height, parallel_length) must be finite and > 0.",
+                                );
+                                skip_mesh_resolve = true;
+                            } else if !spec.auto_space_to_stock
+                                && (!spec.explicit_spacing.value_mm.is_finite()
+                                    || spec.explicit_spacing.value_mm <= 1e-4)
+                            {
+                                report.push_error(
+                                    &fix_scope,
+                                    "parallels explicit_spacing must be finite and > 0 when auto_space_to_stock is disabled.",
+                                );
+                                skip_mesh_resolve = true;
+                            } else {
+                                let sum = spec.resolved_elevation_summary(&resolved_setup.stock);
+                                if sum.clear_channel_width_mm <= 0.0 {
+                                    report.push_warning(
+                                        &fix_scope,
+                                        format!(
+                                            "twin parallel bars overlap (2 x {pw:.2} mm >= span {:.2} mm), blocking the central through-cut channel.",
+                                            sum.outer_span_mm
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                        FixtureKind::SetupBlock123(spec) => {
+                            if !spec.yaw_deg.is_finite() {
+                                report.push_error(
+                                    &fix_scope,
+                                    "1-2-3 setup block yaw_deg must be finite.",
+                                );
+                                skip_mesh_resolve = true;
+                            }
+                            if spec.layout == Block123Layout::RiserPair {
+                                let sp = spec.pair_spacing.value_mm;
+                                if !sp.is_finite() || sp <= 1e-4 {
+                                    report.push_error(
+                                        &fix_scope,
+                                        "1-2-3 setup block pair_spacing must be finite and > 0 when layout is RiserPair.",
+                                    );
+                                    skip_mesh_resolve = true;
+                                } else {
+                                    let [_, dy, _] = spec.block_dimensions_mm();
+                                    if sp < dy - 1e-4 {
+                                        report.push_warning(
+                                            &fix_scope,
+                                            format!(
+                                                "1-2-3 setup block pair_spacing ({sp:.2} mm) is less than block depth ({dy:.2} mm); riser blocks overlap."
+                                            ),
+                                        );
+                                    }
+                                }
                             }
                         }
                         FixtureKind::ImportedModel { model_id, .. } => {
@@ -528,7 +714,7 @@ pub fn validate_project_with_machine(
                         _ => {}
                     }
 
-                    if eval_fix.enabled {
+                    if eval_fix.enabled && !skip_mesh_resolve {
                         match resolve_fixture_body_for_stock(
                             &eval_fix,
                             &resolved_setup.stock,

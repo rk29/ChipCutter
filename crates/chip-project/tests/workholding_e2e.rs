@@ -631,3 +631,594 @@ fn soft_jaw_wizard_90deg_twisted_helical_loft_zero_scalloping_interference() {
         assert_eq!(reloaded.diagnostics.non_manifold_edges, 0);
     }
 }
+
+/// 5. Phase 37 (M141): `schema_version = 3` deterministic `.chip.toml` round-trip for all four new
+///    fixture types + backward-compatible deserialization of legacy `ViseJaws` TOML.
+#[test]
+fn phase37_schema_v3_roundtrip_and_legacy_vise_compat() {
+    use chip_cam::{
+        Block123Layout, Block123Orientation, Block123Standard, FixtureBody, FixtureKind,
+        InceptionJawMode, ParallelsPreset, ParallelsSpec, SetupBlock123Spec, VBlockAxis,
+        VBlockSpec, VisePreset,
+    };
+    use chip_project::{
+        QuickFixturePreset, add_block123_fixture_in_setup, add_fixture_preset_in_setup,
+        add_parallels_fixture_in_setup, add_vblock_fixture_in_setup, add_vise_preset_in_setup,
+    };
+
+    let mut proj = ProjectDocument::new("Phase 37 Workholding Catalog");
+    assert_eq!(proj.schema_version, 3);
+    let mut setup = Setup::new("setup_1", "Catalog Test", WorkOffsetSlot::G54);
+    setup.stock = StockConfig::FixedBox {
+        width_x: ParamLength::from_mm(80.0),
+        depth_y: ParamLength::from_mm(60.0),
+        height_z: ParamLength::from_mm(20.0),
+        xy_align: chip_cam::FixedBoxXyAlign::CenterXy,
+        z_align: chip_cam::FixedBoxZAlign::CenterZ,
+    };
+    proj.setups = vec![setup];
+
+    // Add via convenience helpers & QuickFixturePreset
+    assert_eq!(
+        add_vise_preset_in_setup(
+            &mut proj,
+            0,
+            VisePreset::InceptionLowProfile,
+            InceptionJawMode::StepSmooth3mm
+        ),
+        Some(0)
+    );
+    let vb_spec = VBlockSpec {
+        axis: VBlockAxis::X,
+        include_bridge_clamp: true,
+        pair_count: 2,
+        pair_spacing: ParamLength::from_mm(90.0),
+        ..VBlockSpec::default()
+    };
+    assert_eq!(add_vblock_fixture_in_setup(&mut proj, 0, vb_spec), Some(1));
+
+    let par_spec = ParallelsSpec::from_preset(ParallelsPreset::Thin3mm);
+    assert_eq!(
+        add_parallels_fixture_in_setup(&mut proj, 0, par_spec),
+        Some(2)
+    );
+
+    let b123_spec = SetupBlock123Spec {
+        standard: Block123Standard::Metric255075,
+        orientation: Block123Orientation::Standing3Up,
+        layout: Block123Layout::EndStop,
+        yaw_deg: 15.0,
+        ..SetupBlock123Spec::default()
+    };
+    assert_eq!(
+        add_block123_fixture_in_setup(&mut proj, 0, b123_spec),
+        Some(3)
+    );
+
+    // Also exercise QuickFixturePreset variants
+    assert_eq!(
+        add_fixture_preset_in_setup(
+            &mut proj,
+            0,
+            QuickFixturePreset::VisePreset(VisePreset::InceptionLowProfile)
+        ),
+        Some(4)
+    );
+    assert_eq!(
+        add_fixture_preset_in_setup(&mut proj, 0, QuickFixturePreset::VBlock),
+        Some(5)
+    );
+    assert_eq!(
+        add_fixture_preset_in_setup(&mut proj, 0, QuickFixturePreset::ParallelsPair),
+        Some(6)
+    );
+    assert_eq!(
+        add_fixture_preset_in_setup(&mut proj, 0, QuickFixturePreset::SetupBlock123),
+        Some(7)
+    );
+    assert_eq!(proj.setups[0].fixtures.len(), 8);
+
+    // Deterministic TOML round-trip
+    let toml_a = proj.to_toml_string().unwrap();
+    let reparsed = ProjectDocument::from_toml_str(&toml_a).unwrap();
+    assert_eq!(reparsed.setups[0].fixtures, proj.setups[0].fixtures);
+    assert_eq!(toml_a, reparsed.to_toml_string().unwrap());
+
+    // Legacy ViseJaws TOML (no Phase 37 fields) deserializes cleanly & omits new fields on re-save
+    let legacy_vise = r#"
+id = "vise_legacy"
+name = "Legacy 4in Vise"
+
+[kind]
+type = "vise_jaws"
+clamp_axis = "y"
+jaw_width = { value_mm = 100.0 }
+jaw_thickness = { value_mm = 18.0 }
+jaw_height = { value_mm = 38.0 }
+grip_depth = { value_mm = 5.0 }
+include_parallels = true
+parallel_thickness = { value_mm = 3.175 }
+fixed_jaw_side = "positive"
+"#;
+    let parsed_fix: FixtureBody = toml::from_str(legacy_vise).unwrap();
+    match &parsed_fix.kind {
+        FixtureKind::ViseJaws {
+            preset,
+            jaw_mode,
+            include_vise_body,
+            body_length,
+            body_height,
+            max_jaw_opening,
+            ..
+        } => {
+            assert_eq!(*preset, VisePreset::Generic);
+            assert_eq!(*jaw_mode, InceptionJawMode::Serrated);
+            assert!(!*include_vise_body);
+            assert_eq!(body_length.value_mm, 0.0);
+            assert_eq!(body_height.value_mm, 0.0);
+            assert_eq!(max_jaw_opening.value_mm, 0.0);
+        }
+        other => panic!("expected ViseJaws, got {other:?}"),
+    }
+    let reserialized = toml::to_string(&parsed_fix).unwrap();
+    assert!(!reserialized.contains("preset"));
+    assert!(!reserialized.contains("jaw_mode"));
+    assert!(!reserialized.contains("include_vise_body"));
+    assert!(!reserialized.contains("body_length"));
+    assert!(!reserialized.contains("body_height"));
+    assert!(!reserialized.contains("max_jaw_opening"));
+}
+
+/// 6. Phase 37 (M141): Validation rules catch oversized stock on Inception Low Profile Vise
+///    (`128 mm` max opening) plus invalid V-block, parallels, and 1-2-3 setup block parameters.
+#[test]
+fn phase37_validation_catches_inception_jaw_capacity_and_invalid_fixture_params() {
+    use chip_cam::{
+        Block123Layout, FixtureKind, InceptionJawMode, ParallelsSpec, SetupBlock123Spec,
+        VBlockSpec, VisePreset,
+    };
+    use chip_project::{
+        DiagnosticSeverity, add_block123_fixture_in_setup, add_parallels_fixture_in_setup,
+        add_vblock_fixture_in_setup, add_vise_preset_in_setup,
+    };
+
+    let make_proj = |wx: f64, wy: f64, wz: f64| -> ProjectDocument {
+        let mut proj = ProjectDocument::new("Validation Test");
+        let mut setup = Setup::new("s1", "Setup 1", WorkOffsetSlot::G54);
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(wx),
+            depth_y: ParamLength::from_mm(wy),
+            height_z: ParamLength::from_mm(wz),
+            xy_align: chip_cam::FixedBoxXyAlign::CenterXy,
+            z_align: chip_cam::FixedBoxZAlign::CenterZ,
+        };
+        proj.setups = vec![setup];
+        proj
+    };
+
+    // 1. Stock 140 mm along Y > 128 mm Inception max jaw opening -> Error!
+    let mut proj_wide = make_proj(100.0, 140.0, 20.0);
+    add_vise_preset_in_setup(
+        &mut proj_wide,
+        0,
+        VisePreset::InceptionLowProfile,
+        InceptionJawMode::StepSmooth3mm,
+    );
+    let rep_wide = validate_project(&proj_wide, None, None);
+    assert!(
+        rep_wide.diagnostics.iter().any(|d| {
+            d.severity == DiagnosticSeverity::Error && d.message.contains("max jaw opening")
+        }),
+        "expected jaw opening capacity error, got: {:?}",
+        rep_wide.diagnostics
+    );
+
+    // 2. Stock 100 mm along Y <= 128 mm Inception max jaw opening -> Valid!
+    let mut proj_ok = make_proj(100.0, 100.0, 20.0);
+    add_vise_preset_in_setup(
+        &mut proj_ok,
+        0,
+        VisePreset::InceptionLowProfile,
+        InceptionJawMode::StepSmooth3mm,
+    );
+    let rep_ok = validate_project(&proj_ok, None, None);
+    assert!(
+        rep_ok.is_valid(),
+        "expected valid Inception vise setup, got: {:?}",
+        rep_ok.diagnostics
+    );
+
+    // 3. Invalid V-block parameters (bad angle + groove too deep) -> Errors!
+    let mut proj_vb = make_proj(80.0, 40.0, 30.0);
+    let bad_vb = VBlockSpec {
+        v_angle_deg: 20.0,
+        groove_depth: ParamLength::from_mm(39.5),
+        block_height: ParamLength::from_mm(40.0),
+        ..VBlockSpec::default()
+    };
+    add_vblock_fixture_in_setup(&mut proj_vb, 0, bad_vb);
+    let rep_vb = validate_project(&proj_vb, None, None);
+    assert!(
+        rep_vb.diagnostics.iter().any(|d| {
+            d.severity == DiagnosticSeverity::Error && d.message.contains("v_angle_deg")
+        }),
+        "expected v_angle_deg error, got: {:?}",
+        rep_vb.diagnostics
+    );
+    assert!(
+        rep_vb.diagnostics.iter().any(|d| {
+            d.severity == DiagnosticSeverity::Error && d.message.contains("groove_depth")
+        }),
+        "expected groove_depth error, got: {:?}",
+        rep_vb.diagnostics
+    );
+
+    // 4. Overlapping parallels (2 * 25 mm >= 40 mm stock width) -> Warning!
+    let mut proj_par = make_proj(100.0, 40.0, 15.0);
+    let wide_par = ParallelsSpec {
+        parallel_width: ParamLength::from_mm(25.0),
+        ..ParallelsSpec::default()
+    };
+    add_parallels_fixture_in_setup(&mut proj_par, 0, wide_par);
+    let rep_par = validate_project(&proj_par, None, None);
+    assert!(
+        rep_par.diagnostics.iter().any(|d| {
+            d.severity == DiagnosticSeverity::Warning && d.message.contains("parallel bars overlap")
+        }),
+        "expected overlapping parallels warning, got: {:?}",
+        rep_par.diagnostics
+    );
+
+    // 5. Invalid 1-2-3 setup block pair_spacing <= 0 when RiserPair -> Error!
+    let mut proj_123 = make_proj(100.0, 80.0, 20.0);
+    let bad_123 = SetupBlock123Spec {
+        layout: Block123Layout::RiserPair,
+        pair_spacing: ParamLength::from_mm(0.0),
+        ..SetupBlock123Spec::default()
+    };
+    add_block123_fixture_in_setup(&mut proj_123, 0, bad_123);
+    let rep_123 = validate_project(&proj_123, None, None);
+    assert!(
+        rep_123.diagnostics.iter().any(|d| {
+            d.severity == DiagnosticSeverity::Error && d.message.contains("pair_spacing")
+        }),
+        "expected 1-2-3 pair_spacing error, got: {:?}",
+        rep_123.diagnostics
+    );
+
+    // Ensure non-zero pair_spacing still succeeds when valid
+    if let FixtureKind::SetupBlock123(spec) = &mut proj_123.setups[0].fixtures[0].kind {
+        spec.pair_spacing = ParamLength::from_mm(80.0);
+    }
+    let rep_123_ok = validate_project(&proj_123, None, None);
+    assert!(
+        rep_123_ok.is_valid(),
+        "expected valid 1-2-3 setup, got: {:?}",
+        rep_123_ok.diagnostics
+    );
+}
+
+/// 7. Phase 37 (M141): `SoftJawBoltPattern::InceptionLowProfile` generates strictly watertight
+///    counterbored soft-jaw STL meshes sized for the 75 mm Inception Low Profile Vise.
+#[test]
+fn phase37_soft_jaw_inception_low_profile_bolt_pattern_is_watertight() {
+    let step = sample_multi_feature_bracket_step(false).unwrap();
+    let doc = MonstertruckKernel
+        .load_step_bytes("bracket.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+        .unwrap();
+    let setup = Setup::new("setup_inc_sj", "Op 1", WorkOffsetSlot::G54);
+    let cfg = SoftJawConfig {
+        clamp_axis: ViseClampAxis::Y,
+        jaw_width_mm: 75.0,
+        jaw_depth_mm: 16.0,
+        jaw_height_mm: 20.0,
+        jaw_gap_mm: 4.0,
+        grip_depth_mm: 3.0,
+        part_clearance_mm: 0.05,
+        corner_relief_radius_mm: 1.5,
+        mounting_bolt_pattern: SoftJawBoltPattern::InceptionLowProfile,
+        output_mode: SoftJawOutputMode::Both,
+        ..SoftJawConfig::default()
+    };
+
+    let plan = build_soft_jaw_plan(&doc, &setup, &[], DisplayUnit::Millimeter, &cfg).unwrap();
+    assert!(plan.fixed_jaw_triangle_count > 100);
+    assert!(plan.movable_jaw_triangle_count > 100);
+
+    for (label, bytes) in [
+        ("inception_fixed.stl", plan.fixed_jaw_stl.as_ref().unwrap()),
+        (
+            "inception_movable.stl",
+            plan.movable_jaw_stl.as_ref().unwrap(),
+        ),
+    ] {
+        let reloaded = load_mesh_bytes(label, bytes, &MeshImportOptions::default()).unwrap();
+        assert!(
+            reloaded.diagnostics.is_watertight,
+            "{label} must be watertight: {:?}",
+            reloaded.diagnostics
+        );
+        assert_eq!(reloaded.diagnostics.open_boundary_edges, 0);
+        assert_eq!(reloaded.diagnostics.non_manifold_edges, 0);
+    }
+}
+
+/// 8. Phase 37 (M141): End-to-end `auto_avoid_fixtures_on_rapids` safe-rapid lifting AND
+///    `chip-sim` Rule 6 `FixtureCollision` positive & negative tests across all four new fixtures:
+///    Inception Low Profile Vise, V-Block (+ bridge clamp), Machinist Parallels Pair, & 1-2-3 Blocks.
+#[test]
+fn phase37_rule6_fixture_collision_and_rapid_avoidance_across_all_four_new_fixtures() {
+    use chip_cam::{
+        Block123Layout, Block123Orientation, Block123Standard, BoxAnchor27, FixedBoxXyAlign,
+        FixedBoxZAlign, FixtureBody, FixtureKind, InceptionJawMode, MotionRole, ParallelsPreset,
+        SetupBlock123Spec, StockAxis, ToolpathBuilder, WcsOriginMode,
+        resolve_setup_fixtures_parametric, route_toolpath_around_fixtures,
+    };
+    use chip_math::DVec3;
+    use chip_sim::{
+        MachineKinematicsConfig, SetupSimulationInput, SimIssueKind, SimOperationInput,
+        SimVerificationConfig, run_setup_simulation,
+    };
+
+    let empty_doc = chip_cad::CadDocument::empty();
+    let lib = default_starter_tool_library();
+    let flat_6mm = &lib.tools[0];
+
+    let run_sim = |res: &chip_cam::ResolvedSetup,
+                   fixtures: &[chip_cam::ResolvedFixtureSolid],
+                   tp: &chip_cam::GeneratedToolpath| {
+        run_setup_simulation(&SetupSimulationInput {
+            setup: res,
+            target_bodies: &[],
+            fixtures,
+            operations: &[SimOperationInput {
+                op_id: "op_test",
+                op_name: "Test Op",
+                tool: flat_6mm,
+                fallback_spindle_rpm: 15_000.0,
+                intentional_edge_break_mm: 0.0,
+                toolpath: tp,
+            }],
+            resolution: SimResolution::Standard,
+            kinematics: MachineKinematicsConfig::default(),
+            verify_config: SimVerificationConfig::default(),
+            initial_stock: None,
+            initial_raw_volume_mm3: None,
+            carried_over_from_setup: None,
+            cancel: None,
+            ..SetupSimulationInput::new(&empty_doc, res, &[])
+        })
+        .unwrap()
+    };
+
+    let count_fixture_collisions = |sim: &chip_sim::SetupSimulationResult| -> usize {
+        sim.diagnostics
+            .iter()
+            .filter(|d| d.kind == SimIssueKind::FixtureCollision)
+            .count()
+    };
+
+    // --- A. Inception Machines Low Profile Vise (StepSmooth3mm) ---
+    {
+        let mut setup = Setup::new("s_inc", "Inception Vise Setup", WorkOffsetSlot::G54);
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(80.0),
+            depth_y: ParamLength::from_mm(60.0),
+            height_z: ParamLength::from_mm(20.0),
+            xy_align: FixedBoxXyAlign::CenterXy,
+            z_align: FixedBoxZAlign::CenterZ,
+        };
+        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        };
+        setup
+            .fixtures
+            .push(FixtureBody::default_inception_low_profile_vise(
+                "fix_inc",
+                "Inception Vise",
+                InceptionJawMode::StepSmooth3mm,
+            ));
+        let res = setup
+            .resolve_immutable(&empty_doc, DisplayUnit::Millimeter)
+            .unwrap();
+        let fixes =
+            resolve_setup_fixtures_parametric(&setup, &res, DisplayUnit::Millimeter).unwrap();
+
+        // Safe pass over stock top + rapid transition routed cleanly over jaws
+        let mut tb_safe = ToolpathBuilder::new("op_inc_safe");
+        tb_safe.rapid_to(DVec3::new(-30.0, 0.0, 5.0));
+        tb_safe.linear_to(DVec3::new(-30.0, 0.0, -2.0), 300.0, MotionRole::Plunge);
+        tb_safe.linear_to(DVec3::new(30.0, 0.0, -2.0), 800.0, MotionRole::Cut);
+        tb_safe.rapid_to(DVec3::new(30.0, 0.0, -18.0));
+        tb_safe.rapid_to(DVec3::new(30.0, 48.0, -18.0)); // low rapid across +Y jaw -> lifted!
+        tb_safe.rapid_to(DVec3::new(30.0, 48.0, 5.0));
+        let mut tp_routed = tb_safe.finish();
+        let routing =
+            route_toolpath_around_fixtures(&mut tp_routed, flat_6mm, &res, &fixes, true, None);
+        assert!(
+            routing.rapid_lifts_inserted > 0,
+            "expected rapid lift over Inception vise jaw"
+        );
+        assert_eq!(
+            count_fixture_collisions(&run_sim(&res, &fixes, &tp_routed)),
+            0
+        );
+
+        // Encroaching cut directly into +Y vise jaw (`Y = +36 mm`, `Z = -19 mm` < jaw top `-17 mm`)
+        let mut tb_crash = ToolpathBuilder::new("op_inc_crash");
+        tb_crash.rapid_to(DVec3::new(-10.0, 36.0, 5.0));
+        tb_crash.linear_to(DVec3::new(-10.0, 36.0, -19.0), 300.0, MotionRole::Plunge);
+        tb_crash.linear_to(DVec3::new(10.0, 36.0, -19.0), 600.0, MotionRole::Cut);
+        tb_crash.rapid_to(DVec3::new(10.0, 36.0, 5.0));
+        assert!(
+            count_fixture_collisions(&run_sim(&res, &fixes, &tb_crash.finish())) > 0,
+            "encroaching cut into Inception vise jaw must trigger Rule 6 FixtureCollision"
+        );
+    }
+
+    // --- B. V-Block with Overhead Bridge Clamp on Cylindrical Stock ---
+    {
+        let mut setup = Setup::new("s_vb", "V-Block Setup", WorkOffsetSlot::G54);
+        setup.stock = StockConfig::FixedCylinder {
+            axis: StockAxis::X,
+            diameter: ParamLength::from_mm(30.0),
+            length: ParamLength::from_mm(120.0),
+            axial_top_offset: ParamLength::from_mm(0.0),
+        };
+        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        };
+        let mut vb = FixtureBody::default_vblock("fix_vb", "V-Block + Clamp");
+        if let FixtureKind::VBlock(spec) = &mut vb.kind {
+            spec.include_bridge_clamp = true;
+        }
+        setup.fixtures.push(vb);
+        let res = setup
+            .resolve_immutable(&empty_doc, DisplayUnit::Millimeter)
+            .unwrap();
+        let fixes =
+            resolve_setup_fixtures_parametric(&setup, &res, DisplayUnit::Millimeter).unwrap();
+
+        // Low rapid crossing bridge clamp at Z = +10 mm -> auto_avoid lifts over screw tower (+32 mm)!
+        let mut tb_safe = ToolpathBuilder::new("op_vb_safe");
+        tb_safe.rapid_to(DVec3::new(-45.0, 0.0, 10.0));
+        tb_safe.linear_to(DVec3::new(-45.0, 0.0, -2.0), 300.0, MotionRole::Plunge);
+        tb_safe.linear_to(DVec3::new(-35.0, 0.0, -2.0), 600.0, MotionRole::Cut);
+        tb_safe.rapid_to(DVec3::new(-35.0, 0.0, 10.0));
+        tb_safe.rapid_to(DVec3::new(35.0, 0.0, 10.0)); // crosses bridge clamp at x=0 -> lifted!
+        tb_safe.linear_to(DVec3::new(35.0, 0.0, -2.0), 300.0, MotionRole::Plunge);
+        tb_safe.linear_to(DVec3::new(45.0, 0.0, -2.0), 600.0, MotionRole::Cut);
+        tb_safe.rapid_to(DVec3::new(45.0, 0.0, 40.0));
+        let mut tp_routed = tb_safe.finish();
+        let routing =
+            route_toolpath_around_fixtures(&mut tp_routed, flat_6mm, &res, &fixes, true, None);
+        assert!(
+            routing.rapid_lifts_inserted > 0 && routing.max_lifted_z_wcs > 32.0,
+            "rapid crossing V-block bridge clamp must lift above screw tower (+32 mm), got {:?}",
+            routing
+        );
+        assert_eq!(
+            count_fixture_collisions(&run_sim(&res, &fixes, &tp_routed)),
+            0
+        );
+
+        // Encroaching linear cut straight through the overhead bridge clamp at Z = +12 mm
+        let mut tb_crash = ToolpathBuilder::new("op_vb_crash");
+        tb_crash.rapid_to(DVec3::new(-25.0, 0.0, 40.0));
+        tb_crash.linear_to(DVec3::new(-25.0, 0.0, 12.0), 300.0, MotionRole::Plunge);
+        tb_crash.linear_to(DVec3::new(25.0, 0.0, 12.0), 600.0, MotionRole::Cut);
+        tb_crash.rapid_to(DVec3::new(25.0, 0.0, 40.0));
+        assert!(
+            count_fixture_collisions(&run_sim(&res, &fixes, &tb_crash.finish())) > 0,
+            "cutting pass through V-block bridge clamp must trigger Rule 6 FixtureCollision"
+        );
+    }
+
+    // --- C. Machinist Parallels Pair (Open Central Through-Cut Channel vs. Encroachment) ---
+    {
+        let mut setup = Setup::new("s_par", "Parallels Setup", WorkOffsetSlot::G54);
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(100.0),
+            depth_y: ParamLength::from_mm(60.0),
+            height_z: ParamLength::from_mm(15.0),
+            xy_align: FixedBoxXyAlign::CenterXy,
+            z_align: FixedBoxZAlign::CenterZ,
+        };
+        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        };
+        setup.fixtures.push(FixtureBody::default_parallels_pair(
+            "fix_par",
+            "1/8in Parallels",
+            ParallelsPreset::ThinEighthInch,
+        ));
+        let res = setup
+            .resolve_immutable(&empty_doc, DisplayUnit::Millimeter)
+            .unwrap();
+        let fixes =
+            resolve_setup_fixtures_parametric(&setup, &res, DisplayUnit::Millimeter).unwrap();
+
+        // Safe through-cut down the open central channel (`Y = 0`, `Z = -17 mm` = 2 mm below stock bottom!)
+        let mut tb_safe = ToolpathBuilder::new("op_par_safe");
+        tb_safe.rapid_to(DVec3::new(-20.0, 0.0, 5.0));
+        tb_safe.linear_to(DVec3::new(-20.0, 0.0, -17.0), 300.0, MotionRole::Plunge);
+        tb_safe.linear_to(DVec3::new(20.0, 0.0, -17.0), 700.0, MotionRole::Cut);
+        tb_safe.rapid_to(DVec3::new(20.0, 0.0, 5.0));
+        assert_eq!(
+            count_fixture_collisions(&run_sim(&res, &fixes, &tb_safe.finish())),
+            0,
+            "central through-cut in open channel between parallels must have 0 fixture collisions"
+        );
+
+        // Encroaching pass directly into the +Y parallel bar (`Y = +28.5 mm`, `Z = -18 mm`)
+        let mut tb_crash = ToolpathBuilder::new("op_par_crash");
+        tb_crash.rapid_to(DVec3::new(-20.0, 28.5, 5.0));
+        tb_crash.linear_to(DVec3::new(-20.0, 28.5, -18.0), 300.0, MotionRole::Plunge);
+        tb_crash.linear_to(DVec3::new(20.0, 28.5, -18.0), 700.0, MotionRole::Cut);
+        tb_crash.rapid_to(DVec3::new(20.0, 28.5, 5.0));
+        assert!(
+            count_fixture_collisions(&run_sim(&res, &fixes, &tb_crash.finish())) > 0,
+            "encroaching pass into machinist parallel bar must trigger Rule 6 FixtureCollision"
+        );
+    }
+
+    // --- D. 1-2-3 Setup Block End Stop (Rapid Avoidance vs. Encroachment) ---
+    {
+        let mut setup = Setup::new("s_123", "1-2-3 End Stop Setup", WorkOffsetSlot::G54);
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(80.0),
+            depth_y: ParamLength::from_mm(60.0),
+            height_z: ParamLength::from_mm(20.0),
+            xy_align: FixedBoxXyAlign::CenterXy,
+            z_align: FixedBoxZAlign::CenterZ,
+        };
+        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        };
+        // EndStop with OnEdge2Up (50.8 mm tall) rises from Z = -20 to Z = +30.8 mm flush at X = -40!
+        let mut blk = FixtureBody::default_setup_block_123("fix_123_stop", "1-2-3 End Stop");
+        blk.kind = FixtureKind::SetupBlock123(Box::new(SetupBlock123Spec {
+            standard: Block123Standard::Imperial123,
+            orientation: Block123Orientation::OnEdge2Up,
+            layout: Block123Layout::EndStop,
+            ..SetupBlock123Spec::default()
+        }));
+        setup.fixtures.push(blk);
+        let res = setup
+            .resolve_immutable(&empty_doc, DisplayUnit::Millimeter)
+            .unwrap();
+        let fixes =
+            resolve_setup_fixtures_parametric(&setup, &res, DisplayUnit::Millimeter).unwrap();
+
+        // Low rapid crossing over the tall 1-2-3 end stop at Z = +10 mm -> lifted above +30.8 mm!
+        let mut tb_safe = ToolpathBuilder::new("op_123_safe");
+        tb_safe.rapid_to(DVec3::new(-125.0, 0.0, 10.0));
+        tb_safe.rapid_to(DVec3::new(0.0, 0.0, 10.0));
+        tb_safe.linear_to(DVec3::new(0.0, 0.0, -3.0), 300.0, MotionRole::Plunge);
+        tb_safe.linear_to(DVec3::new(20.0, 0.0, -3.0), 700.0, MotionRole::Cut);
+        tb_safe.rapid_to(DVec3::new(20.0, 0.0, 40.0));
+        let mut tp_routed = tb_safe.finish();
+        let routing =
+            route_toolpath_around_fixtures(&mut tp_routed, flat_6mm, &res, &fixes, true, None);
+        assert!(
+            routing.rapid_lifts_inserted > 0 && routing.max_lifted_z_wcs > 30.8,
+            "rapid crossing 1-2-3 end stop must lift above +30.8 mm, got {:?}",
+            routing
+        );
+        assert_eq!(
+            count_fixture_collisions(&run_sim(&res, &fixes, &tp_routed)),
+            0
+        );
+
+        // Encroaching cut straight into the 1-2-3 end stop at X = -60 mm, Z = +5 mm
+        let mut tb_crash = ToolpathBuilder::new("op_123_crash");
+        tb_crash.rapid_to(DVec3::new(-20.0, 0.0, 40.0));
+        tb_crash.linear_to(DVec3::new(-20.0, 0.0, 5.0), 300.0, MotionRole::Plunge);
+        tb_crash.linear_to(DVec3::new(-60.0, 0.0, 5.0), 600.0, MotionRole::Cut);
+        tb_crash.rapid_to(DVec3::new(-60.0, 0.0, 40.0));
+        assert!(
+            count_fixture_collisions(&run_sim(&res, &fixes, &tb_crash.finish())) > 0,
+            "encroaching cut into 1-2-3 setup block end stop must trigger Rule 6 FixtureCollision"
+        );
+    }
+}

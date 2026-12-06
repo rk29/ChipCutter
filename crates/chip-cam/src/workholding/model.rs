@@ -5,7 +5,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::{rotary::RotaryAxisKind, stock::ResolvedStockGeometry};
 
-fn default_true() -> bool {
+use super::{
+    catalog_model::{
+        InceptionJawMode, ParallelsPreset, ParallelsSpec, SetupBlock123Spec, VBlockSpec, VisePreset,
+    },
+    plate_grid::FixturePlateGridHole,
+};
+
+pub(super) fn default_true() -> bool {
     true
 }
 
@@ -13,11 +20,11 @@ fn default_clearance_margin() -> ParamLength {
     ParamLength::from_mm(1.0)
 }
 
-fn default_zero_length() -> ParamLength {
+pub(super) fn default_zero_length() -> ParamLength {
     ParamLength::from_mm(0.0)
 }
 
-fn default_zero_xy() -> [ParamLength; 2] {
+pub(super) fn default_zero_xy() -> [ParamLength; 2] {
     [ParamLength::from_mm(0.0), ParamLength::from_mm(0.0)]
 }
 
@@ -29,11 +36,11 @@ fn default_zero_xyz() -> [ParamLength; 3] {
     ]
 }
 
-fn is_zero_param_length(p: &ParamLength) -> bool {
+pub(super) fn is_zero_param_length(p: &ParamLength) -> bool {
     p.expr.as_deref().is_none_or(|s| s.trim().is_empty()) && p.value_mm.abs() <= 1e-9
 }
 
-fn is_zero_xy(v: &[ParamLength; 2]) -> bool {
+pub(super) fn is_zero_xy(v: &[ParamLength; 2]) -> bool {
     v.iter().all(is_zero_param_length)
 }
 
@@ -45,7 +52,7 @@ fn is_zero_angles(a: &[f64; 3]) -> bool {
     a.iter().all(|v| v.abs() <= 1e-12)
 }
 
-fn is_zero_angle(v: &f64) -> bool {
+pub(super) fn is_zero_angle(v: &f64) -> bool {
     v.abs() <= 1e-12
 }
 
@@ -53,7 +60,7 @@ fn default_z_ref_stock_top() -> FixtureZRef {
     FixtureZRef::StockTop
 }
 
-fn default_z_ref_stock_bottom() -> FixtureZRef {
+pub(super) fn default_z_ref_stock_bottom() -> FixtureZRef {
     FixtureZRef::StockBottom
 }
 
@@ -133,8 +140,6 @@ impl FixtureZRef {
         }
     }
 }
-
-use super::plate_grid::FixturePlateGridHole;
 
 /// Standard modular fixture plate catalog presets (SMW metric, Carvera Air, imperial, micro, and custom).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -1052,6 +1057,33 @@ pub enum FixtureKind {
         center_offset_along_jaw: ParamLength,
         #[serde(default)]
         fixed_jaw_side: ViseFixedSide,
+        /// Optional catalog vise preset (`Generic` default preserves legacy behavior).
+        #[serde(default, skip_serializing_if = "VisePreset::is_generic")]
+        preset: VisePreset,
+        /// Reversible jaw face mode for presets such as `InceptionLowProfile`.
+        #[serde(default, skip_serializing_if = "InceptionJawMode::is_default")]
+        jaw_mode: InceptionJawMode,
+        /// Include watertight vise base body beneath the jaws (default `true` for `InceptionLowProfile`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        include_vise_body: bool,
+        /// Overall vise base body length along `clamp_axis` (`0` = omitted / jaw-only).
+        #[serde(
+            default = "default_zero_length",
+            skip_serializing_if = "is_zero_param_length"
+        )]
+        body_length: ParamLength,
+        /// Overall vise height from base bottom to jaw top (`0` = jaw-only; e.g. `35.0 mm` on Inception).
+        #[serde(
+            default = "default_zero_length",
+            skip_serializing_if = "is_zero_param_length"
+        )]
+        body_height: ParamLength,
+        /// Rated maximum jaw opening (`0` = unchecked; e.g. `128.0 mm` on Inception Low Profile Vise).
+        #[serde(
+            default = "default_zero_length",
+            skip_serializing_if = "is_zero_param_length"
+        )]
+        max_jaw_opening: ParamLength,
     },
     /// Toe / strap clamp with nose overhang, heel riser block, and vertical T-slot stud + nut tower.
     ToeClamp {
@@ -1142,6 +1174,12 @@ pub enum FixtureKind {
     /// Built-in 4th-axis rotary module workholding assembly (headstock, 3-jaw or 4-jaw chuck
     /// with forward/reverse stepped jaws, optional live-center tailstock, and mounting base plate).
     RotaryModule(Box<RotaryModuleSpec>),
+    /// Parametric precision V-block cradle with analytic round/square-bar seating and optional bridge clamp.
+    VBlock(Box<VBlockSpec>),
+    /// Matched twin machinist parallels elevating stock with an open central through-cut channel.
+    ParallelsPair(Box<ParallelsSpec>),
+    /// Precision 1-2-3 imperial (`25.4x50.8x76.2 mm`) or metric (`25x50x75 mm`) setup blocks.
+    SetupBlock123(Box<SetupBlock123Spec>),
 }
 
 fn default_parallel_thickness() -> ParamLength {
@@ -1151,6 +1189,10 @@ fn default_parallel_thickness() -> ParamLength {
 impl FixtureKind {
     pub const fn short_badge(&self) -> &'static str {
         match self {
+            Self::ViseJaws {
+                preset: VisePreset::InceptionLowProfile,
+                ..
+            } => "Low-Pro Vise",
             Self::ViseJaws { .. } => "Vise",
             Self::ToeClamp { .. } => "Clamp",
             Self::Spoilboard { .. } => "Spoilboard",
@@ -1159,11 +1201,18 @@ impl FixtureKind {
             Self::ImportedModel { .. } => "Model",
             Self::FixturePlate { .. } => "Plate",
             Self::RotaryModule(_) => "Rotary",
+            Self::VBlock(_) => "V-Block",
+            Self::ParallelsPair(_) => "Parallels",
+            Self::SetupBlock123(_) => "1-2-3 Block",
         }
     }
 
     pub const fn label(&self) -> &'static str {
         match self {
+            Self::ViseJaws {
+                preset: VisePreset::InceptionLowProfile,
+                ..
+            } => "Inception Low Profile Vise",
             Self::ViseJaws { .. } => "Vise Jaws + Parallels",
             Self::ToeClamp { .. } => "Toe / Strap Clamp",
             Self::Spoilboard { .. } => "Spoilboard / Tooling Plate",
@@ -1172,11 +1221,19 @@ impl FixtureKind {
             Self::ImportedModel { .. } => "Imported 3D Fixture Model",
             Self::FixturePlate { .. } => "Modular Fixture Plate",
             Self::RotaryModule(_) => "4th-Axis Rotary Module",
+            Self::VBlock(_) => "Precision V-Block",
+            Self::ParallelsPair(_) => "Machinist Parallels Pair",
+            Self::SetupBlock123(_) => "1-2-3 Setup Block",
         }
     }
 
     pub const fn default_color_rgba(&self) -> [f32; 4] {
         match self {
+            // Anodized dark slate for Inception Low Profile Vise
+            Self::ViseJaws {
+                preset: VisePreset::InceptionLowProfile,
+                ..
+            } => [0.36, 0.44, 0.54, 0.42],
             // Machined steel gray for vise jaws
             Self::ViseJaws { .. } => [0.50, 0.56, 0.64, 0.38],
             // Anodized shop red for toe clamps
@@ -1191,6 +1248,56 @@ impl FixtureKind {
             Self::FixturePlate { .. } => [0.42, 0.50, 0.60, 0.42],
             // Anodized gunmetal blue-slate for 4th-axis rotary modules
             Self::RotaryModule(_) => [0.34, 0.44, 0.56, 0.42],
+            // Ground tool-steel blue-gray for V-blocks
+            Self::VBlock(_) => [0.46, 0.54, 0.62, 0.44],
+            // Bright precision ground steel for machinist parallels
+            Self::ParallelsPair(_) => [0.62, 0.68, 0.75, 0.44],
+            // Hardened steel charcoal-blue for 1-2-3 setup blocks
+            Self::SetupBlock123(_) => [0.44, 0.50, 0.58, 0.44],
+        }
+    }
+
+    /// Updates a [`FixtureKind::ViseJaws`]'s parametric dimensions to match `new_preset` and `new_jaw_mode`
+    /// while preserving `clamp_axis`, `fixed_jaw_side`, and `center_offset_along_jaw`.
+    pub fn apply_vise_preset(&mut self, new_preset: VisePreset, new_jaw_mode: InceptionJawMode) {
+        if let Self::ViseJaws {
+            jaw_width,
+            jaw_thickness,
+            jaw_height,
+            grip_depth,
+            step_shelf_depth,
+            step_shelf_height,
+            include_parallels,
+            preset,
+            jaw_mode,
+            include_vise_body,
+            body_length,
+            body_height,
+            max_jaw_opening,
+            ..
+        } = self
+        {
+            let d = new_preset.default_dims();
+            *preset = new_preset;
+            *jaw_mode = new_jaw_mode;
+            *jaw_width = ParamLength::from_mm(d.jaw_width_mm);
+            *jaw_thickness = ParamLength::from_mm(d.jaw_thickness_mm);
+            *jaw_height = ParamLength::from_mm(d.jaw_height_mm);
+            *include_parallels = d.include_parallels;
+            *include_vise_body = d.include_vise_body;
+            *body_length = ParamLength::from_mm(d.body_length_mm);
+            *body_height = ParamLength::from_mm(d.body_height_mm);
+            *max_jaw_opening = ParamLength::from_mm(d.max_jaw_opening_mm);
+            if new_preset == VisePreset::InceptionLowProfile {
+                let (sd, sh, gd) = new_jaw_mode.default_step_and_grip_mm();
+                *step_shelf_depth = ParamLength::from_mm(sd);
+                *step_shelf_height = ParamLength::from_mm(sh);
+                *grip_depth = ParamLength::from_mm(gd);
+            } else {
+                *step_shelf_depth = ParamLength::from_mm(0.0);
+                *step_shelf_height = ParamLength::from_mm(0.0);
+                *grip_depth = ParamLength::from_mm(d.grip_depth_mm);
+            }
         }
     }
 
@@ -1213,6 +1320,9 @@ impl FixtureKind {
                 step_shelf_height,
                 parallel_thickness,
                 center_offset_along_jaw,
+                body_length,
+                body_height,
+                max_jaw_opening,
                 ..
             } => {
                 let _ = jaw_width.reevaluate(ctx);
@@ -1223,6 +1333,9 @@ impl FixtureKind {
                 let _ = step_shelf_height.reevaluate(ctx);
                 let _ = parallel_thickness.reevaluate(ctx);
                 let _ = center_offset_along_jaw.reevaluate(ctx);
+                let _ = body_length.reevaluate(ctx);
+                let _ = body_height.reevaluate(ctx);
+                let _ = max_jaw_opening.reevaluate(ctx);
             }
             Self::ToeClamp {
                 anchor_xy,
@@ -1317,6 +1430,9 @@ impl FixtureKind {
                 }
             }
             Self::RotaryModule(spec) => spec.reevaluate(ctx),
+            Self::VBlock(spec) => spec.reevaluate(ctx),
+            Self::ParallelsPair(spec) => spec.reevaluate(ctx),
+            Self::SetupBlock123(spec) => spec.reevaluate(ctx),
         }
     }
 }
@@ -1346,6 +1462,22 @@ pub struct FixtureBody {
 impl FixtureBody {
     /// Creates a standard 100 mm (4 in) Kurt-style mill vise clamping along WCS Y with parallels.
     pub fn default_vise(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self::default_vise_preset(id, name, VisePreset::Generic, InceptionJawMode::Serrated)
+    }
+
+    /// Creates a machinist vise from a catalog [`VisePreset`] and [`InceptionJawMode`].
+    pub fn default_vise_preset(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        preset: VisePreset,
+        jaw_mode: InceptionJawMode,
+    ) -> Self {
+        let d = preset.default_dims();
+        let (step_d, step_h, grip_d) = if preset == VisePreset::InceptionLowProfile {
+            jaw_mode.default_step_and_grip_mm()
+        } else {
+            (0.0, 0.0, d.grip_depth_mm)
+        };
         Self {
             id: id.into(),
             name: name.into(),
@@ -1354,19 +1486,34 @@ impl FixtureBody {
             allowed_overcut: default_zero_length(),
             kind: FixtureKind::ViseJaws {
                 clamp_axis: ViseClampAxis::Y,
-                jaw_width: ParamLength::from_mm(100.0),
-                jaw_thickness: ParamLength::from_mm(18.0),
-                jaw_height: ParamLength::from_mm(38.0),
-                grip_depth: ParamLength::from_mm(5.0),
-                step_shelf_depth: ParamLength::from_mm(0.0),
-                step_shelf_height: ParamLength::from_mm(0.0),
-                include_parallels: true,
+                jaw_width: ParamLength::from_mm(d.jaw_width_mm),
+                jaw_thickness: ParamLength::from_mm(d.jaw_thickness_mm),
+                jaw_height: ParamLength::from_mm(d.jaw_height_mm),
+                grip_depth: ParamLength::from_mm(grip_d),
+                step_shelf_depth: ParamLength::from_mm(step_d),
+                step_shelf_height: ParamLength::from_mm(step_h),
+                include_parallels: d.include_parallels,
                 parallel_thickness: default_parallel_thickness(),
                 center_offset_along_jaw: ParamLength::from_mm(0.0),
                 fixed_jaw_side: ViseFixedSide::Positive,
+                preset,
+                jaw_mode,
+                include_vise_body: d.include_vise_body,
+                body_length: ParamLength::from_mm(d.body_length_mm),
+                body_height: ParamLength::from_mm(d.body_height_mm),
+                max_jaw_opening: ParamLength::from_mm(d.max_jaw_opening_mm),
             },
             color_rgba: None,
         }
+    }
+
+    /// Creates an Inception Machines Low Profile Vise (`210 x 75 x 35 mm`, `128 mm` jaw opening).
+    pub fn default_inception_low_profile_vise(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        jaw_mode: InceptionJawMode,
+    ) -> Self {
+        Self::default_vise_preset(id, name, VisePreset::InceptionLowProfile, jaw_mode)
     }
 
     /// Creates a standard toe/strap clamp anchored at `anchor_xy_mm` pointing outward along `yaw_deg`.
@@ -1545,6 +1692,59 @@ impl FixtureBody {
             kind: FixtureKind::RotaryModule(Box::new(RotaryModuleSpec::from_preset(preset))),
             color_rgba: None,
         }
+    }
+
+    /// Creates a default precision 90-degree V-block fixture (`50 x 60 x 40 mm`).
+    pub fn default_vblock(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            enabled: true,
+            clearance_margin: default_clearance_margin(),
+            allowed_overcut: default_zero_length(),
+            kind: FixtureKind::VBlock(Box::default()),
+            color_rgba: None,
+        }
+    }
+
+    /// Creates a matched pair of machinist parallels from a [`ParallelsPreset`].
+    pub fn default_parallels_pair(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        preset: ParallelsPreset,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            enabled: true,
+            clearance_margin: default_clearance_margin(),
+            allowed_overcut: default_zero_length(),
+            kind: FixtureKind::ParallelsPair(Box::new(ParallelsSpec::from_preset(preset))),
+            color_rgba: None,
+        }
+    }
+
+    /// Alias for [`Self::default_parallels_pair`] using the default `1/8"` thin parallels preset.
+    pub fn default_parallels(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self::default_parallels_pair(id, name, ParallelsPreset::ThinEighthInch)
+    }
+
+    /// Creates a default pair of imperial 1-2-3 setup blocks (`Flat1Up`, `RiserPair`).
+    pub fn default_setup_block_123(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            enabled: true,
+            clearance_margin: default_clearance_margin(),
+            allowed_overcut: default_zero_length(),
+            kind: FixtureKind::SetupBlock123(Box::default()),
+            color_rgba: None,
+        }
+    }
+
+    /// Alias for [`Self::default_setup_block_123`].
+    pub fn default_block_123(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self::default_setup_block_123(id, name)
     }
 
     pub fn effective_color_rgba(&self) -> [f32; 4] {

@@ -595,6 +595,12 @@ pub fn run_workholding_add_vise(
             parallel_thickness: ParamLength::from_mm(args.parallel_thickness),
             center_offset_along_jaw: ParamLength::from_mm(0.0),
             fixed_jaw_side,
+            preset: chip_cam::VisePreset::Generic,
+            jaw_mode: chip_cam::InceptionJawMode::Serrated,
+            include_vise_body: false,
+            body_length: ParamLength::from_mm(0.0),
+            body_height: ParamLength::from_mm(0.0),
+            max_jaw_opening: ParamLength::from_mm(0.0),
         },
         color_rgba: None,
     };
@@ -1160,6 +1166,7 @@ fn parse_bolt_pattern(raw: &str) -> Result<SoftJawBoltPattern, String> {
         "kurt6" | "kurt-6" | "kurt" | "6in" => Ok(SoftJawBoltPattern::Kurt6Inch),
         "milo4" | "milo-4" | "milo" | "4in" => Ok(SoftJawBoltPattern::Milo4Inch),
         "carvera" | "carvera-mod" => Ok(SoftJawBoltPattern::CarveraModVise),
+        "inception" | "inception-low-profile" => Ok(SoftJawBoltPattern::InceptionLowProfile),
         other => Err(format!(
             "invalid --bolt-pattern '{other}'; expected 'none', 'kurt6', 'milo4', or 'carvera'"
         )),

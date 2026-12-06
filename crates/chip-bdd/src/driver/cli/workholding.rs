@@ -320,6 +320,7 @@ impl CliDriver {
             SoftJawBoltPattern::Kurt6Inch => "kurt6",
             SoftJawBoltPattern::Milo4Inch => "milo4",
             SoftJawBoltPattern::CarveraModVise => "carvera",
+            SoftJawBoltPattern::InceptionLowProfile => "inception",
             SoftJawBoltPattern::Custom { .. } => {
                 return Err(unsupported(
                     DriverKind::Cli,

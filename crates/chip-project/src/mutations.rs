@@ -4,9 +4,10 @@
 
 use chip_cam::{
     CamError, FixtureBody, FixtureGridHoleKind, FixtureKind, FixturePlateClamp, FixturePlatePin,
-    FixturePlatePreset, GeometrySelectionItem, GridCoord, Operation, OperationKind,
-    RestMachiningMode, RotaryFixturePreset, Setup, SharedAvoidRegion, WcsOriginMode,
-    WorkOffsetSlot, grid_coord_to_xy_mm, hole_kind_at, nearest_grid_coord_of_kind,
+    FixturePlatePreset, GeometrySelectionItem, GridCoord, InceptionJawMode, Operation,
+    OperationKind, ParallelsPreset, ParallelsSpec, RestMachiningMode, RotaryFixturePreset, Setup,
+    SetupBlock123Spec, SharedAvoidRegion, VBlockSpec, VisePreset, WcsOriginMode, WorkOffsetSlot,
+    grid_coord_to_xy_mm, hole_kind_at, nearest_grid_coord_of_kind,
 };
 use chip_math::{DVec2, DVec3, ParamLength};
 use chip_sketch::create_default_sketch_entity;
@@ -23,6 +24,10 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuickFixturePreset {
     ViseJaws,
+    VisePreset(VisePreset),
+    VBlock,
+    ParallelsPair,
+    SetupBlock123,
     ToeClamp,
     Spoilboard,
     BoxKeepOut,
@@ -32,8 +37,12 @@ pub enum QuickFixturePreset {
 }
 
 impl QuickFixturePreset {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 11] = [
         Self::ViseJaws,
+        Self::VisePreset(VisePreset::InceptionLowProfile),
+        Self::VBlock,
+        Self::ParallelsPair,
+        Self::SetupBlock123,
         Self::ToeClamp,
         Self::Spoilboard,
         Self::FixturePlate(FixturePlatePreset::SmwMetric20mm),
@@ -44,7 +53,11 @@ impl QuickFixturePreset {
 
     pub const fn menu_label(self) -> &'static str {
         match self {
-            Self::ViseJaws => "Vise Jaws",
+            Self::ViseJaws | Self::VisePreset(VisePreset::Generic) => "Vise Jaws",
+            Self::VisePreset(VisePreset::InceptionLowProfile) => "Inception Low Profile Vise",
+            Self::VBlock => "Precision V-Block",
+            Self::ParallelsPair => "Machinist Parallels Pair",
+            Self::SetupBlock123 => "1-2-3 Setup Blocks",
             Self::ToeClamp => "Toe Clamp",
             Self::Spoilboard => "Spoilboard",
             Self::BoxKeepOut => "Box Keep-Out",
@@ -608,7 +621,7 @@ pub fn add_fixture_preset_in_setup(
 ) -> Option<usize> {
     let setup = project.setups.get_mut(setup_idx)?;
     let body = match preset {
-        QuickFixturePreset::ViseJaws => {
+        QuickFixturePreset::ViseJaws | QuickFixturePreset::VisePreset(VisePreset::Generic) => {
             let id = next_unique_fixture_id(setup, "vise");
             let n = setup
                 .fixtures
@@ -617,6 +630,66 @@ pub fn add_fixture_preset_in_setup(
                 .count()
                 + 1;
             FixtureBody::default_vise(id, format!("Machinist Vise {n}"))
+        }
+        QuickFixturePreset::VisePreset(vise_preset) => {
+            let id = next_unique_fixture_id(setup, "vise");
+            let n = setup
+                .fixtures
+                .iter()
+                .filter(|f| matches!(f.kind, FixtureKind::ViseJaws { .. }))
+                .count()
+                + 1;
+            let name = if n == 1 {
+                vise_preset.short_name().to_string()
+            } else {
+                format!("{} {n}", vise_preset.short_name())
+            };
+            FixtureBody::default_vise_preset(id, name, vise_preset, InceptionJawMode::Serrated)
+        }
+        QuickFixturePreset::VBlock => {
+            let id = next_unique_fixture_id(setup, "vblock");
+            let n = setup
+                .fixtures
+                .iter()
+                .filter(|f| matches!(f.kind, FixtureKind::VBlock(_)))
+                .count()
+                + 1;
+            let name = if n == 1 {
+                "Precision V-Block".to_string()
+            } else {
+                format!("Precision V-Block {n}")
+            };
+            FixtureBody::default_vblock(id, name)
+        }
+        QuickFixturePreset::ParallelsPair => {
+            let id = next_unique_fixture_id(setup, "parallels");
+            let n = setup
+                .fixtures
+                .iter()
+                .filter(|f| matches!(f.kind, FixtureKind::ParallelsPair(_)))
+                .count()
+                + 1;
+            let name = if n == 1 {
+                "Machinist Parallels Pair".to_string()
+            } else {
+                format!("Machinist Parallels Pair {n}")
+            };
+            FixtureBody::default_parallels_pair(id, name, ParallelsPreset::ThinEighthInch)
+        }
+        QuickFixturePreset::SetupBlock123 => {
+            let id = next_unique_fixture_id(setup, "block123");
+            let n = setup
+                .fixtures
+                .iter()
+                .filter(|f| matches!(f.kind, FixtureKind::SetupBlock123(_)))
+                .count()
+                + 1;
+            let name = if n == 1 {
+                "1-2-3 Setup Blocks".to_string()
+            } else {
+                format!("1-2-3 Setup Blocks {n}")
+            };
+            FixtureBody::default_setup_block_123(id, name)
         }
         QuickFixturePreset::ToeClamp => {
             let id = next_unique_fixture_id(setup, "clamp");
@@ -730,6 +803,123 @@ pub fn add_rotary_module_fixture_in_setup(
     preset: RotaryFixturePreset,
 ) -> Option<usize> {
     add_fixture_preset_in_setup(project, setup_idx, QuickFixturePreset::RotaryModule(preset))
+}
+
+/// Inserts a [`FixtureKind::ViseJaws`] from `preset` and `jaw_mode` into `project.setups[setup_idx]`,
+/// marking setup operations Dirty and returning the new fixture index.
+pub fn add_vise_preset_in_setup(
+    project: &mut ProjectDocument,
+    setup_idx: usize,
+    preset: VisePreset,
+    jaw_mode: InceptionJawMode,
+) -> Option<usize> {
+    let setup = project.setups.get_mut(setup_idx)?;
+    let id = next_unique_fixture_id(setup, "vise");
+    let n = setup
+        .fixtures
+        .iter()
+        .filter(|f| matches!(f.kind, FixtureKind::ViseJaws { .. }))
+        .count()
+        + 1;
+    let name = if n == 1 {
+        preset.short_name().to_string()
+    } else {
+        format!("{} {n}", preset.short_name())
+    };
+    setup
+        .fixtures
+        .push(FixtureBody::default_vise_preset(id, name, preset, jaw_mode));
+    for op in &mut setup.operations {
+        op.mark_dirty();
+    }
+    Some(setup.fixtures.len() - 1)
+}
+
+/// Inserts a configured [`FixtureKind::VBlock`] into `project.setups[setup_idx]`,
+/// marking setup operations Dirty and returning the new fixture index.
+pub fn add_vblock_fixture_in_setup(
+    project: &mut ProjectDocument,
+    setup_idx: usize,
+    spec: VBlockSpec,
+) -> Option<usize> {
+    let setup = project.setups.get_mut(setup_idx)?;
+    let id = next_unique_fixture_id(setup, "vblock");
+    let n = setup
+        .fixtures
+        .iter()
+        .filter(|f| matches!(f.kind, FixtureKind::VBlock(_)))
+        .count()
+        + 1;
+    let name = if n == 1 {
+        "Precision V-Block".to_string()
+    } else {
+        format!("Precision V-Block {n}")
+    };
+    let mut body = FixtureBody::default_vblock(id, name);
+    body.kind = FixtureKind::VBlock(Box::new(spec));
+    setup.fixtures.push(body);
+    for op in &mut setup.operations {
+        op.mark_dirty();
+    }
+    Some(setup.fixtures.len() - 1)
+}
+
+/// Inserts a configured [`FixtureKind::ParallelsPair`] into `project.setups[setup_idx]`,
+/// marking setup operations Dirty and returning the new fixture index.
+pub fn add_parallels_fixture_in_setup(
+    project: &mut ProjectDocument,
+    setup_idx: usize,
+    spec: ParallelsSpec,
+) -> Option<usize> {
+    let setup = project.setups.get_mut(setup_idx)?;
+    let id = next_unique_fixture_id(setup, "parallels");
+    let n = setup
+        .fixtures
+        .iter()
+        .filter(|f| matches!(f.kind, FixtureKind::ParallelsPair(_)))
+        .count()
+        + 1;
+    let name = if n == 1 {
+        spec.preset.short_name().to_string()
+    } else {
+        format!("{} {n}", spec.preset.short_name())
+    };
+    let mut body = FixtureBody::default_parallels_pair(id, name, spec.preset);
+    body.kind = FixtureKind::ParallelsPair(Box::new(spec));
+    setup.fixtures.push(body);
+    for op in &mut setup.operations {
+        op.mark_dirty();
+    }
+    Some(setup.fixtures.len() - 1)
+}
+
+/// Inserts a configured [`FixtureKind::SetupBlock123`] into `project.setups[setup_idx]`,
+/// marking setup operations Dirty and returning the new fixture index.
+pub fn add_block123_fixture_in_setup(
+    project: &mut ProjectDocument,
+    setup_idx: usize,
+    spec: SetupBlock123Spec,
+) -> Option<usize> {
+    let setup = project.setups.get_mut(setup_idx)?;
+    let id = next_unique_fixture_id(setup, "block123");
+    let n = setup
+        .fixtures
+        .iter()
+        .filter(|f| matches!(f.kind, FixtureKind::SetupBlock123(_)))
+        .count()
+        + 1;
+    let name = if n == 1 {
+        "1-2-3 Setup Blocks".to_string()
+    } else {
+        format!("1-2-3 Setup Blocks {n}")
+    };
+    let mut body = FixtureBody::default_setup_block_123(id, name);
+    body.kind = FixtureKind::SetupBlock123(Box::new(spec));
+    setup.fixtures.push(body);
+    for op in &mut setup.operations {
+        op.mark_dirty();
+    }
+    Some(setup.fixtures.len() - 1)
 }
 
 fn next_unique_plate_hw_id(

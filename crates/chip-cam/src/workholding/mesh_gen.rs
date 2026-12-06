@@ -15,6 +15,9 @@ use crate::{
 };
 
 use super::{
+    catalog_mesh::{
+        build_parallels_pair_geometry, build_setup_block_123_geometry, build_vblock_geometry,
+    },
     model::{
         FixtureBody, FixtureGridPattern, FixtureKind, FixturePlateClamp, FixturePlateGridOverlay,
         FixturePlatePin, FixturePlatePreset, FixtureZRef, ResolvedFixtureSolid, RotaryChuckKind,
@@ -138,6 +141,10 @@ where
             parallel_thickness,
             center_offset_along_jaw,
             fixed_jaw_side,
+            include_vise_body,
+            body_length,
+            body_height,
+            ..
         } => build_vise_jaws_geometry(
             fname,
             stock_aabb,
@@ -169,6 +176,9 @@ where
                     center_offset_along_jaw.value_mm,
                 )?,
                 fixed_jaw_side: *fixed_jaw_side,
+                include_vise_body: *include_vise_body,
+                body_length: validate_non_negative(fname, "body_length", body_length.value_mm)?,
+                body_height: validate_non_negative(fname, "body_height", body_height.value_mm)?,
             },
         )?,
         FixtureKind::ToeClamp {
@@ -469,6 +479,9 @@ where
                 },
             )?
         }
+        FixtureKind::VBlock(spec) => build_vblock_geometry(fname, stock, spec)?,
+        FixtureKind::ParallelsPair(spec) => build_parallels_pair_geometry(fname, stock, spec)?,
+        FixtureKind::SetupBlock123(spec) => build_setup_block_123_geometry(fname, stock, spec)?,
     };
 
     if mesh_wcs.is_empty() || !mesh_wcs.bounds().is_valid() {
@@ -495,7 +508,11 @@ where
     })
 }
 
-fn validate_finite(fixture_name: &str, field: &'static str, v: f64) -> Result<f64, CamError> {
+pub(super) fn validate_finite(
+    fixture_name: &str,
+    field: &'static str,
+    v: f64,
+) -> Result<f64, CamError> {
     if v.is_finite() {
         Ok(v)
     } else {
@@ -506,7 +523,11 @@ fn validate_finite(fixture_name: &str, field: &'static str, v: f64) -> Result<f6
     }
 }
 
-fn validate_positive(fixture_name: &str, field: &'static str, v: f64) -> Result<f64, CamError> {
+pub(super) fn validate_positive(
+    fixture_name: &str,
+    field: &'static str,
+    v: f64,
+) -> Result<f64, CamError> {
     if v.is_finite() && v > 1e-6 {
         Ok(v)
     } else {
@@ -517,7 +538,11 @@ fn validate_positive(fixture_name: &str, field: &'static str, v: f64) -> Result<
     }
 }
 
-fn validate_non_negative(fixture_name: &str, field: &'static str, v: f64) -> Result<f64, CamError> {
+pub(super) fn validate_non_negative(
+    fixture_name: &str,
+    field: &'static str,
+    v: f64,
+) -> Result<f64, CamError> {
     if v.is_finite() && v >= -1e-9 {
         Ok(v.max(0.0))
     } else {
@@ -540,6 +565,9 @@ struct ViseBuildParams {
     parallel_thickness: f64,
     center_offset_along_jaw: f64,
     fixed_jaw_side: ViseFixedSide,
+    include_vise_body: bool,
+    body_length: f64,
+    body_height: f64,
 }
 
 fn build_vise_jaws_geometry(
@@ -684,6 +712,27 @@ fn build_vise_jaws_geometry(
                 fp_sets.push(rect_fp(par_u0, par_u1, along_min, along_max));
             }
         }
+    }
+
+    // Optional low-profile vise base body seated cleanly beneath the fixed and movable jaws.
+    if p.include_vise_body {
+        let base_thickness = if p.body_height > p.jaw_height + 1e-4 {
+            p.body_height - p.jaw_height
+        } else {
+            15.0
+        };
+        let eff_body_len = p.body_length.max(clamp_span + 2.0 * p.jaw_thickness);
+        let clamp_center = 0.5 * (clamp_min + clamp_max);
+        let u_body_min = clamp_center - 0.5 * eff_body_len;
+        let u_body_max = clamp_center + 0.5 * eff_body_len;
+        let z_base_top = z_jaw_bot;
+        let z_base_bot = z_jaw_bot - base_thickness;
+        mb.push_aabb_box(
+            to_wcs(u_body_min, along_min, z_base_bot),
+            to_wcs(u_body_max, along_max, z_base_top),
+            4,
+        );
+        fp_sets.push(rect_fp(u_body_min, u_body_max, along_min, along_max));
     }
 
     Ok((mb.finish(), RegionSet2D::union_many(&mut fp_sets)))
@@ -1350,20 +1399,20 @@ fn build_imported_model_geometry(
 // Exact Watertight Parametric Mesh Builder
 // ============================================================================
 
-struct MeshBuilder {
+pub(super) struct MeshBuilder {
     vertices: Vec<DVec3>,
     indexed_faces: Vec<([u32; 3], u32)>,
 }
 
 impl MeshBuilder {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             vertices: Vec::new(),
             indexed_faces: Vec::new(),
         }
     }
 
-    fn push_aabb_box(&mut self, min: DVec3, max: DVec3, face_id: u32) {
+    pub(super) fn push_aabb_box(&mut self, min: DVec3, max: DVec3, face_id: u32) {
         let Ok(base) = u32::try_from(self.vertices.len()) else {
             return;
         };
@@ -1405,7 +1454,13 @@ impl MeshBuilder {
         }
     }
 
-    fn push_oriented_box(&mut self, center: DVec3, size: DVec3, yaw_rad: f64, face_id: u32) {
+    pub(super) fn push_oriented_box(
+        &mut self,
+        center: DVec3,
+        size: DVec3,
+        yaw_rad: f64,
+        face_id: u32,
+    ) {
         let Ok(base) = u32::try_from(self.vertices.len()) else {
             return;
         };
@@ -1541,7 +1596,7 @@ impl MeshBuilder {
         }
     }
 
-    fn push_cylinder_z(
+    pub(super) fn push_cylinder_z(
         &mut self,
         center_xy: DVec2,
         z_min: f64,
@@ -1596,7 +1651,7 @@ impl MeshBuilder {
 
     /// Pushes an axis-aligned box expressed in a right-handed orthonormal frame `(e_u, e_v, e_w)`.
     #[allow(clippy::too_many_arguments)]
-    fn push_frame_box(
+    pub(super) fn push_frame_box(
         &mut self,
         origin: DVec3,
         e_u: DVec3,
@@ -1751,7 +1806,7 @@ impl MeshBuilder {
     /// Extrudes a simple CCW 2D polygon `profile` in the `(e_a, e_b)` plane along `e_c`
     /// from `c_min` to `c_max` where `(e_a, e_b, e_c)` is strictly right-handed.
     #[allow(clippy::too_many_arguments)]
-    fn push_extruded_frame_profile(
+    pub(super) fn push_extruded_frame_profile(
         &mut self,
         profile: &[(f64, f64)],
         origin: DVec3,
@@ -1803,7 +1858,7 @@ impl MeshBuilder {
         }
     }
 
-    fn finish(self) -> TriMesh3D {
+    pub(super) fn finish(self) -> TriMesh3D {
         TriMesh3D::from_indexed_with_faces(self.vertices, &self.indexed_faces)
     }
 }
@@ -1812,7 +1867,7 @@ impl MeshBuilder {
 // Exact 2D Keep-Out Footprint Helpers (`RegionSet2D`)
 // ============================================================================
 
-fn region_from_rect(x0: f64, y0: f64, x1: f64, y1: f64) -> RegionSet2D {
+pub(super) fn region_from_rect(x0: f64, y0: f64, x1: f64, y1: f64) -> RegionSet2D {
     let min_x = x0.min(x1);
     let max_x = x0.max(x1);
     let min_y = y0.min(y1);
@@ -1828,7 +1883,12 @@ fn region_from_rect(x0: f64, y0: f64, x1: f64, y1: f64) -> RegionSet2D {
     ])
 }
 
-fn region_from_oriented_rect(center: DVec2, size_x: f64, size_y: f64, yaw_rad: f64) -> RegionSet2D {
+pub(super) fn region_from_oriented_rect(
+    center: DVec2,
+    size_x: f64,
+    size_y: f64,
+    yaw_rad: f64,
+) -> RegionSet2D {
     let (s, c) = yaw_rad.sin_cos();
     let hx = 0.5 * size_x;
     let hy = 0.5 * size_y;

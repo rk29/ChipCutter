@@ -203,6 +203,8 @@ pub enum SoftJawBoltPattern {
     Milo4Inch,
     /// Carvera modular vise (`50.0 mm` spacing, M5 SHCS).
     CarveraModVise,
+    /// Inception Machines Low Profile Vise (`50.0 mm` spacing, M6 SHCS, `75 mm` jaw width).
+    InceptionLowProfile,
     /// Custom 2-bolt pattern.
     Custom {
         spacing_mm: f64,
@@ -219,6 +221,7 @@ impl SoftJawBoltPattern {
             Self::Kurt6Inch => "Kurt 6\" Vise (98.425 mm · 1/2\")",
             Self::Milo4Inch => "4\" Mill / Milo Vise (63.5 mm · M8)",
             Self::CarveraModVise => "Carvera Mod Vise (50.0 mm · M5)",
+            Self::InceptionLowProfile => "Inception Low Profile Vise (50.0 mm · M6)",
             Self::Custom { .. } => "Custom Bolt Pattern",
         }
     }
@@ -230,6 +233,7 @@ impl SoftJawBoltPattern {
             Self::Kurt6Inch => Some((98.425, 13.5, 20.5, 13.0, 23.8125)),
             Self::Milo4Inch => Some((63.5, 8.5, 14.0, 8.5, 16.0)),
             Self::CarveraModVise => Some((50.0, 5.5, 10.0, 6.0, 12.0)),
+            Self::InceptionLowProfile => Some((50.0, 6.5, 11.0, 6.0, 10.0)),
             Self::Custom {
                 spacing_mm,
                 bolt_dia_mm,

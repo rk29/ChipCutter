@@ -5,9 +5,20 @@
 //! watertight [`TriMesh3D`] meshes with [`chip_bvh::FlatBvh`] spatial indexes and exact 2D XY
 //! [`RegionSet2D`] keep-out footprints—strictly UI-agnostic with zero `egui`/`wgpu` dependencies.
 
+mod catalog_mesh;
+mod catalog_model;
 mod mesh_gen;
 mod model;
 mod plate_grid;
+#[cfg(test)]
+mod tests_catalog;
+
+pub use catalog_model::{
+    Block123Layout, Block123Orientation, Block123Standard, InceptionJawMode,
+    ParallelsElevationSummary, ParallelsPreset, ParallelsSpec, SetupBlock123Spec, VBlockAxis,
+    VBlockSeatMode, VBlockSeatingSummary, VBlockSpec, VBlockStockProfile, VisePreset,
+    VisePresetDims,
+};
 
 #[cfg(test)]
 pub use mesh_gen::resolve_fixture_body;
@@ -49,7 +60,7 @@ mod tests {
 
     /// Asserts that `mesh` is a strictly watertight, manifold, consistently outward-oriented solid:
     /// every undirected edge has exactly 2 opposite half-edges, and signed volume > 0.
-    fn assert_watertight_outward_solid(mesh: &TriMesh3D, label: &str) {
+    pub(super) fn assert_watertight_outward_solid(mesh: &TriMesh3D, label: &str) {
         assert!(!mesh.is_empty(), "{label}: mesh is empty");
         let mut half_edges: HashMap<(u32, u32), usize> = HashMap::new();
         let mut undir_edges: HashMap<(u32, u32), usize> = HashMap::new();
@@ -93,7 +104,7 @@ mod tests {
         );
     }
 
-    fn make_box_setup(wx: f64, wy: f64, wz: f64) -> (Setup, ResolvedSetup) {
+    pub(super) fn make_box_setup(wx: f64, wy: f64, wz: f64) -> (Setup, ResolvedSetup) {
         let mut setup = Setup::new("s1", "Test Setup", WorkOffsetSlot::G54);
         setup.stock = StockConfig::FixedBox {
             width_x: ParamLength::from_mm(wx),

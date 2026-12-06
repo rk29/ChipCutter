@@ -1129,7 +1129,7 @@ fn m61_clamp_in_rapid_path_avoidance_and_cpu_gpu_parity_across_engines() {
 fn holder_vs_tall_vise_jaw_triggers_fixture_collision_with_penetration() {
     use chip_cam::{
         BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, FixtureBody, FixtureKind, MotionRole, Setup,
-        StockConfig, ToolpathBuilder, ViseClampAxis, ViseFixedSide, WcsOriginMode, WorkOffsetSlot,
+        StockConfig, ToolpathBuilder, WcsOriginMode, WorkOffsetSlot,
         resolve_setup_fixtures_parametric,
     };
     use chip_math::{DVec3, DisplayUnit, ParamLength};
@@ -1170,27 +1170,19 @@ fn holder_vs_tall_vise_jaw_triggers_fixture_collision_with_penetration() {
         z_align: FixedBoxZAlign::CenterZ,
     };
     // Vise jaws grip 28 mm up from stock bottom -> jaw top is at Z = -2.0 mm, inner face at Y = ±50 mm
-    vise_setup.fixtures.push(FixtureBody {
-        id: "vise_tall".to_string(),
-        name: "Tall Soft Jaws".to_string(),
-        enabled: true,
-        clearance_margin: ParamLength::from_mm(1.0),
-        allowed_overcut: ParamLength::from_mm(0.0),
-        kind: FixtureKind::ViseJaws {
-            clamp_axis: ViseClampAxis::Y,
-            jaw_width: ParamLength::from_mm(100.0),
-            jaw_thickness: ParamLength::from_mm(18.0),
-            jaw_height: ParamLength::from_mm(40.0),
-            grip_depth: ParamLength::from_mm(28.0),
-            step_shelf_depth: ParamLength::from_mm(0.0),
-            step_shelf_height: ParamLength::from_mm(0.0),
-            include_parallels: false,
-            parallel_thickness: ParamLength::from_mm(3.175),
-            center_offset_along_jaw: ParamLength::from_mm(0.0),
-            fixed_jaw_side: ViseFixedSide::Positive,
-        },
-        color_rgba: None,
-    });
+    let mut vise_tall = FixtureBody::default_vise("vise_tall", "Tall Soft Jaws");
+    if let FixtureKind::ViseJaws {
+        jaw_height,
+        grip_depth,
+        include_parallels,
+        ..
+    } = &mut vise_tall.kind
+    {
+        *jaw_height = ParamLength::from_mm(40.0);
+        *grip_depth = ParamLength::from_mm(28.0);
+        *include_parallels = false;
+    }
+    vise_setup.fixtures.push(vise_tall);
     let res_vise = vise_setup.resolve(&doc, DisplayUnit::Millimeter).unwrap();
     let vise_fix =
         resolve_setup_fixtures_parametric(&vise_setup, &res_vise, DisplayUnit::Millimeter).unwrap();

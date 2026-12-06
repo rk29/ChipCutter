@@ -655,6 +655,7 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                             parallel_thickness,
                             center_offset_along_jaw,
                             fixed_jaw_side,
+                            ..
                         } => {
                             f.set_tip("WCS axis along which the vise jaws close on the stock")
                                 .combo(
@@ -1255,6 +1256,9 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                                 sync_rotary_after_edit = true;
                             }
                         }
+                        FixtureKind::VBlock(_)
+                        | FixtureKind::ParallelsPair(_)
+                        | FixtureKind::SetupBlock123(_) => {}
                     }
                     if let Some(lbl) = f.take_undo_label() {
                         *mutated_label = Some(lbl);
