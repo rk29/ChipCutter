@@ -71,6 +71,16 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "tools, Undo-backed edits & in-app setup guide (M139), MCP E2E suites, docs/mcp-and-agents.md, rotary unwind & DX12/FXC WGSL "
         "TriDexel fixes (+10 WGSL), 1,003 distinct tests (824 #[test] + 179 BDD scenarios, 520/520 3-driver parity, 0 NYS)"
     ),
+    "v0.37.0": (
+        "Phase 37 (M141\u2013M145) + Sawtooth #4 & Waves 1\u20135 Hardening: Expanded Shop Workholding, Workspace Polish, & Composable BDD "
+        "\u2014 Sawtooth #4 monolith refactor (0 shipped & 0 chip-bdd files >2.5k, max 3,039 -> 2,219, 9-job CI BDD matrix, 5 ui_hygiene_guards) "
+        "& Waves 1\u20135 (planning-time @ignore + --fail-on-ignored, centralized SimDiagnosticCounts warning gate, domain-renamed chip-bdd + builders/ + workflows/), "
+        "V-blocks/Inception low-profile vise/matched parallels/individual 1-2-3 setup blocks + model-less fixture rendering across CLI/MCP/GUI/BDD (M141\u2013M142), "
+        "builtin:// sample persistence & isometric camera fit (M143), 33 embedded 320\u00d7198 JPEG gallery thumbnails (607.5 KB, docs_samples_parity 8/8) & "
+        "24 px status bar with Start/Stop-only MCP control defaulting to stopped (M144), Phase 37 spec sync + CODEBASE_AUDIT_INSTRUCTIONS.md (M145), "
+        "15 legacy BDD mega-scenarios decomposed, 1,055 distinct tests (865 #[test] + 190 BDD scenarios, 549/549 3-driver parity, 0 NYS, 0 @ignore), "
+        "all-time low avg_fn_cx 4.84"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -149,18 +159,22 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "kind": "refactor",
     },
     {
-        "ts": 1796570336,
-        "label": "Phase 37 \u00b7 M141\u2013M145",
-        "detail": "v0.37.0-rc (M141\u2013M145 + legacy BDD split): V-blocks/Inception vise/parallels/1-2-3 blocks, builtin:// persistence, iso camera fit, 33 JPEG thumbs (607.5 KB), 24 px status bar + MCP toggle, 15 legacy scenarios decomposed; 190 BDD (549/549, 0 @ignore), 1,051 tests, Cx -> 4.84, 0 >2.5k",
+        "ts": 1796594020,
+        "label": "Phase 37 \u00b7 v0.37.0 Workholding",
+        "detail": "M141\u2013M145 + legacy BDD split + polish: V-blocks/Inception vise/parallels/single 1-2-3 blocks + model-less fixture render, builtin:// persistence, iso fit, 33 JPEG thumbs (607.5 KB), 24 px status bar + Start/Stop MCP (stopped default), CODEBASE_AUDIT_INSTRUCTIONS.md; 190 BDD (549/549, 0 @ignore), 1,055 tests, Cx -> 4.84, 0 >2.5k",
         "kind": "milestone",
     },
 ]
+
+# Superseded pre-tag annotation timestamps removed when merging existing progression.html data
+RETIRED_ANNOTATION_TS: set[int] = {
+    1796570336,  # Pre-tag Phase 37 snapshot (superseded by tagged v0.37.0 at 5c981d6)
+}
 
 # Explicit post-tag maintenance/cleanup labels for known HEAD snapshots
 HEAD_TAG_LABELS: dict[str, str] = {
     "74a6340": "v0.31.0+cln",
     "efd8e81": "v0.36.0+cln",
-    "7b6af2d": "v0.37.0-rc",
 }
 
 
@@ -628,7 +642,7 @@ def build_progression_data(repo_dir: Path, ref: str, html_path: Path) -> tuple[d
         for k in range(prev_rel_idx + 1, idx + 1):
             ms_in_rel.extend(series[k]["ms_new"])
         commits_in_rel = idx - prev_rel_idx
-        summary = old_rel_summaries.get(tag) or NEW_RELEASE_SUMMARIES.get(tag) or pt["subj"]
+        summary = NEW_RELEASE_SUMMARIES.get(tag) or old_rel_summaries.get(tag) or pt["subj"]
         rel = {
             "tag": tag,
             "idx": idx,
@@ -657,8 +671,8 @@ def build_progression_data(repo_dir: Path, ref: str, html_path: Path) -> tuple[d
         prev_rel_idx = idx
         prev_pt = pt
 
-    # Merge annotations (avoid duplicates by ts)
-    ann_by_ts = {a["ts"]: a for a in old_annotations}
+    # Merge annotations (avoid duplicates by ts; drop retired pre-tag snapshots)
+    ann_by_ts = {a["ts"]: a for a in old_annotations if a["ts"] not in RETIRED_ANNOTATION_TS}
     for a in NEW_ANNOTATIONS:
         if a["ts"] <= series[-1]["ts"]:
             ann_by_ts[a["ts"]] = a
