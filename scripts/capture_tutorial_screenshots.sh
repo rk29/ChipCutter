@@ -2488,10 +2488,12 @@ capture_31_overhang_advanced_cad() {
     --capture-generate \
     --capture-view iso \
     --capture-focus op:0:0:passes \
+    --capture-isolate-op \
     --capture-pane sim \
     --capture-sim-engine tri-dexel \
     --capture-sim-stock true \
     --capture-sim-cutter true \
+    --capture-sim-heatmap \
     --capture-sim-progress 1.0
 
   # 2. Boss Clearing (Outside Selected Bosses to Stock) Geometry tab & 3D boundary preview

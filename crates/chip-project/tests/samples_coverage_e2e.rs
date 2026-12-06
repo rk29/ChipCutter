@@ -1502,7 +1502,9 @@ fn sample_aluminum_6063_deep_bore_e2e_zero_critical_advisor_alerts() {
 }
 
 /// M132 #5 (`triple-helix-overhang`): Overhanging 3-blade twisted loft + axial shroud undercut
-/// with `avoid_model_overhangs = true` and `Indexed3Plus1` (`0° / 120° / 240°`) Tri-Dexel carryover.
+/// with `avoid_model_overhangs = true`, `Indexed3Plus1` (`0° / 120° / 240°`) Tri-Dexel carryover
+/// roughing, and full-circumference 6-index (`0° / 60° / 120° / 180° / 240° / 300°`) `Waterline3D`
+/// ball finishing.
 #[test]
 fn sample_triple_helix_overhang_e2e_indexed_carryover_and_overhang_guard() {
     let stl = sample_triple_helix_loft_stl_bytes();
@@ -1520,7 +1522,7 @@ fn sample_triple_helix_overhang_e2e_indexed_carryover_and_overhang_guard() {
         &sha,
         &starter.tools,
     );
-    assert_eq!(proj.setups[0].operations.len(), 4);
+    assert_eq!(proj.setups[0].operations.len(), 9);
     assert!(
         proj.setups[0]
             .operations
@@ -1543,6 +1545,7 @@ fn sample_triple_helix_overhang_e2e_indexed_carryover_and_overhang_guard() {
         "triple-helix-overhang generation errors: {:?}",
         batch.errors
     );
+    assert_eq!(batch.generated.len(), 9);
 
     let kin = resolve_kinematics_for_key(&proj.setups[0].post_profile, None);
     let sim = simulate_project_setup(&SetupSimRequest {
@@ -1554,7 +1557,7 @@ fn sample_triple_helix_overhang_e2e_indexed_carryover_and_overhang_guard() {
         kinematics: kin,
         resolution: SimResolution::Standard,
         engine: SimEngineKind::TriDexel,
-        backend_choice: SimComputeBackendChoice::Cpu,
+        backend_choice: SimComputeBackendChoice::Auto,
         ..SetupSimRequest::new(&proj, 0, &cad_doc, 1, &cache)
     })
     .unwrap();
@@ -1564,15 +1567,39 @@ fn sample_triple_helix_overhang_e2e_indexed_carryover_and_overhang_guard() {
         "triple-helix-overhang critical errors: {:#?}",
         sim.diagnostics
     );
-    if let Some(err) = sim.error_report.as_ref() {
+    let err = sim
+        .error_report
+        .as_ref()
+        .expect("triple-helix-overhang TriDexel error report");
+    let part_err_vol =
+        err.part_excess_volume_mm3.unwrap_or(err.excess_volume_mm3) + err.gouge_volume_mm3;
+    let part_err_pct = 100.0 * part_err_vol / err.target_volume_mm3.max(1e-6);
+    assert!(
+        err.max_gouge_mm <= 0.05 && err.gouge_volume_mm3 <= 0.1,
+        "triple-helix-overhang gouge exceeded tolerance: max={:.4} mm, vol={:.4} mm^3",
+        err.max_gouge_mm,
+        err.gouge_volume_mm3
+    );
+    assert!(
+        err.in_tolerance_surface_pct >= 65.0,
+        "triple-helix-overhang In-Tol {:.2}% < 65.0% (expected full-circumference blade & journal finishing)",
+        err.in_tolerance_surface_pct
+    );
+    assert!(
+        part_err_pct <= 7.5,
+        "triple-helix-overhang Part Err Vol {:.2}% ({:.1} mm^3) > 7.5% (only unreachable axial shroud cavity should remain)",
+        part_err_pct,
+        part_err_vol
+    );
+
+    let (grbl_gcode, linux_gcode) =
+        assert_rotary_posts_cleanly(&proj, &cad_doc, &cache, 0, "G54", 'A', "triple_helix");
+    for angle_word in ["A60", "A120", "A180", "A240", "A300"] {
         assert!(
-            err.max_gouge_mm <= 0.10,
-            "triple-helix-overhang max_gouge_mm {:.4} > 0.10",
-            err.max_gouge_mm
+            grbl_gcode.contains(angle_word) && linux_gcode.contains(angle_word),
+            "triple-helix-overhang G-code missing indexed angle {angle_word}"
         );
     }
-
-    assert_rotary_posts_cleanly(&proj, &cad_doc, &cache, 0, "G54", 'A', "triple_helix");
 }
 
 /// M132 #6 (`reach-measure-bosses`): STEP inspection/boss block on Makera Z1 with

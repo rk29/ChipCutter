@@ -49,7 +49,7 @@ chip-gui --sample multi-setup-oriented-stock
 4. Select **Op 2 (`120°`)** and **Op 3 (`240°`)** and open **`[Passes] -> Rest Machining`** and **`[Geometry]`**:
    - Both operations run **`Indexed 3+1`** at `A = 120°` and `A = 240°` with **`Rest Source = From Preceding Operations`** and **`Avoid Model Overhangs`** enabled.
    - During toolpath generation and simulation, ChipCutter carries the live volumetric **Tri-Dexel** remaining stock across rotary index angles — skipping material already cleared at `0°` and `120°` so air cutting drops dramatically!
-5. Select **Op 4 — 3D Parallel Finish (`0°`)** (`Ø4.0 mm` Ball): confirm **`Avoid Model Overhangs`** prevents cliff-dive gouges across the overhanging blade crests.
+5. Select **Ops 4–9 — 3D Waterline Finish (`0° / 60° / 120° / 180° / 240° / 300°`)** (`Ø3.0 mm` Ball): confirm **`Avoid Model Overhangs`** and adaptive cusp-limited Z-levels finish all three curled overhanging blades, hub valleys, retaining shroud exterior, and both journals cleanly while leaving only the intentional `-X` chuck-side holding stub and the physically unreachable axial shroud undercut cavity.
 
 ![Op 1 — Indexed 3+1 Adaptive Roughing at A = 0°](../images/samples/triple-helix-overhang/op_01_idx_0deg.png)
 
@@ -123,8 +123,8 @@ chip-gui --sample multi-setup-oriented-stock
 ## 5. Generate (`Ctrl+G`) & 3D Simulation Verification
 
 1. On **`triple-helix-overhang`**, press **`Ctrl+G`** and run **`Tri-Dexel (Volumetric 3D)`** simulation:
-   - Verify **`0 Crashes`**, **`0 Gouges`**, and **`0 Shank/Holder Collisions`** across all 4 operations (`0°`, `120°`, `240°`, and `0°` ball finish).
-   - Enable the signed **Error Heatmap** to inspect blade thickness and retaining shroud integrity.
+   - Verify **`0 Crashes`**, **`0 Gouges`** (`max_gouge <= 0.001 mm`, `0.000 mm³` gouge volume), and **`0 Shank/Holder Collisions`** across all 9 operations (`0°/120°/240°` adaptive roughing + `0°/60°/120°/180°/240°/300°` waterline ball finishing).
+   - Enable the signed **Error Heatmap** to confirm crisp green/in-tolerance coverage across both journals and all three helical blades (`~67.8%` In-Tol, `~5.9%` Part Err Vol leaving only the unreachable axial shroud undercut cavity and the `-X` chuck stub).
 2. On **`reach-measure-bosses`**, press **`Ctrl+G`** and run **3D Simulation**:
    - Verify **`0 Crashes`**, **`0 Gouges`**, and **`0 Fixture Collisions`** against the imported `L`-corner STL stop block.
    - Try pressing **`M`** (`Measure`) to inspect the `16.0 mm` twin bore pitch and `30°` angled front-right chamfer face, and toggle **`Reach / Min-R`** on Op 2 (`Ø6 mm` -> `26` amber warnings on the `R1.5` corners & `3.5 mm` slot) vs. Op 3 (`Ø3 mm` -> clean!).
@@ -133,7 +133,7 @@ chip-gui --sample multi-setup-oriented-stock
 
 ## 6. Post-Processing & Troubleshooting
 
-1. Post **`triple-helix-overhang`** with **`linuxcnc_4axis`** (or **`grblhal_4axis`**) to emit indexed `A0`, `A120`, and `A240` blocks with safe clearance-radius retracts between index angles.
+1. Post **`triple-helix-overhang`** with **`linuxcnc_4axis`** (or **`grblhal_4axis`**) to emit indexed `A0`, `A60`, `A120`, `A180`, `A240`, and `A300` blocks with safe clearance-radius retracts between index angles.
 2. Post **`reach-measure-bosses`** with **`grbl`** (split by tool: `T1 Ø6 mm` and `T2 Ø3 mm`) or **`grblhal_atc`** (`M6` single file).
 
 ### Troubleshooting

@@ -776,9 +776,10 @@ pub fn build_aluminum_6063_deep_bore_project(available_tools: &[Tool]) -> Projec
 }
 
 /// Builds the **`triple-helix-overhang`** sample project: wires `sample_triple_helix_loft_stl_bytes()` into the Sample
-/// Gallery demonstrating `avoid_model_overhangs = true`, holder/shank clearance, and cross-angle
-/// `Indexed3Plus1` (`0° / 120° / 240°`) volumetric Tri-Dexel stock carryover over overhanging
-/// helical blades and an axial retaining shroud undercut.
+/// Gallery demonstrating `avoid_model_overhangs = true`, holder/shank clearance, cross-angle
+/// `Indexed3Plus1` (`0° / 120° / 240°`) volumetric Tri-Dexel stock carryover roughing, and
+/// full-circumference 6-index (`0° / 60° / 120° / 180° / 240° / 300°`) `Waterline3D` ball
+/// finishing over overhanging helical blades and an axial retaining shroud undercut.
 pub fn build_triple_helix_overhang_project(
     model_path: String,
     sha256_hex: &str,
@@ -807,21 +808,30 @@ pub fn build_triple_helix_overhang_project(
         ALUMINUM_6061_T6_ID,
         "Aluminum 6061-T6",
     );
-    let ball_4 = make_ball_tool(
-        "helix_t2_4mm_ball",
+    let ball_3 = make_ball_tool(
+        "helix_t2_3mm_ball",
         2,
-        "4.0mm x 24mm 2FL Ball Endmill",
-        4.0,
-        24.0,
-        32.0,
-        58.0,
+        "3.0mm x 22mm 2FL Ball Endmill",
+        3.0,
+        22.0,
+        28.0,
+        55.0,
     );
     proj.ensure_tool_embedded(&flat_6);
-    proj.ensure_tool_embedded(&ball_4);
+    proj.ensure_tool_embedded(&ball_3);
 
     let setup_id = proj.setups[0].id.clone();
 
-    // Chuck-cleared machining window (X in [-20.5, +25.5], clear of chuck at X <= -28)
+    // Chuck-cleared machining windows in Setup WCS (`StockBoxPoint::VOLUMETRIC_CENTER`):
+    // Stock is Ø40 × 62 mm (`X ∈ [-31, +31]`), chuck sits at `X ≤ -31`, holding stub is
+    // `X ∈ [-31, -25]`, and the target triple-helix spans `X ∈ [-25, +31]` (left journal
+    // `[-25, -18]`, helical blades `[-17, +18]`, shroud `[+19.5, +25]`, right journal `[+25, +31]`).
+    // - `ent_helix_win` (`X ∈ [-24.5, +32.0], Y ∈ [-21.5, +21.5]`): full Ø40 roughing envelope
+    //   for 3-index `Adaptive3D` (`0° / 120° / 240°`) keeping `T1 (Ø6)` ≥ 3.5 mm clear of the
+    //   chuck while cleanly machining both journals and walking past the `+X` free end.
+    // - `ent_helix_fin` (`X ∈ [-24.5, +31.2], Y ∈ [-16.0, +16.0]`): full-blade overhang finishing
+    //   envelope for 6-index `Waterline3D` (`0°..300°` every `60°`), reaching deep beneath all
+    //   three `~41°`-curled helical blade overhangs while protecting the axial shroud lip.
     let mut sk_win = SketchLayer::new("sk_helix_window", "Chuck-Cleared Window", setup_id.clone());
     sk_win.anchor = SketchAnchor::SetupXy {
         setup_id,
@@ -830,15 +840,30 @@ pub fn build_triple_helix_overhang_project(
     };
     sk_win.entities.push(SketchEntityEntry {
         id: "ent_helix_win".to_string(),
-        name: "Helix Machining Window".to_string(),
+        name: "Helix Roughing Window".to_string(),
         sub_layer: None,
         is_construction: false,
         entity: SketchEntity::Rectangle {
             anchor: RectAnchorMode::Center,
-            x: ParamLength::from_mm(2.5),
+            x: ParamLength::from_mm(3.75),
             y: ParamLength::from_mm(0.0),
-            width: ParamLength::from_mm(46.0),
-            height: ParamLength::from_mm(40.0),
+            width: ParamLength::from_mm(56.5),
+            height: ParamLength::from_mm(43.0),
+            corner_radius: ParamLength::from_mm(0.0),
+            rotation_deg: 0.0,
+        },
+    });
+    sk_win.entities.push(SketchEntityEntry {
+        id: "ent_helix_fin".to_string(),
+        name: "Helix Finishing Window".to_string(),
+        sub_layer: None,
+        is_construction: false,
+        entity: SketchEntity::Rectangle {
+            anchor: RectAnchorMode::Center,
+            x: ParamLength::from_mm(3.35),
+            y: ParamLength::from_mm(0.0),
+            width: ParamLength::from_mm(55.7),
+            height: ParamLength::from_mm(32.0),
             corner_radius: ParamLength::from_mm(0.0),
             rotation_deg: 0.0,
         },
@@ -865,7 +890,9 @@ pub fn build_triple_helix_overhang_project(
     setup.rotary.chuck_length = ParamLength::from_mm(16.0);
     setup.rotary.chuck_diameter = ParamLength::from_mm(58.0);
 
-    let mut ops = Vec::with_capacity(4);
+    let mut ops = Vec::with_capacity(9);
+    // Ops 1–3: Indexed 3+1 3D Adaptive Roughing at 0° / 120° / 240° with cross-angle Tri-Dexel
+    // volumetric rest carryover and strict overhang protection.
     for (idx, angle_deg) in [0.0_f64, 120.0, 240.0].into_iter().enumerate() {
         let mut op = Operation::new(
             format!("op_{}_idx_{}deg", idx + 1, angle_deg as i32),
@@ -885,54 +912,66 @@ pub fn build_triple_helix_overhang_project(
             side_flip: false,
         });
         op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-        op.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, -2.0);
+        op.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, -1.0);
         op.passes.avoid_model_overhangs = true;
-        op.passes.stock_to_leave_radial = ParamLength::from_mm(0.4);
-        op.passes.stock_to_leave_axial = ParamLength::from_mm(0.3);
+        op.passes.stock_to_leave_radial = ParamLength::from_mm(0.25);
+        op.passes.stock_to_leave_axial = ParamLength::from_mm(0.20);
         if idx > 0 {
             op.passes.rest_machining = RestMachiningConfig {
                 mode: RestMachiningMode::FromPrecedingOperations {
                     source_op_ids: Vec::new(),
                 },
                 rest_overlap: ParamLength::from_mm(0.25),
-                min_rest_thickness: ParamLength::from_mm(0.05),
+                min_rest_thickness: ParamLength::from_mm(0.10),
             };
         }
         if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
             p.boundary.boundary_mode = MachiningBoundaryMode::SelectedRegions;
-            p.boundary.tool_containment = ToolContainmentMode::ToolInsideBoundary;
-            p.max_roughing_stepdown = ParamLength::from_mm(6.0);
+            p.boundary.tool_containment = ToolContainmentMode::ToolCenterOnBoundary;
+            p.max_roughing_stepdown = ParamLength::from_mm(5.0);
             p.fine_stepdown = ParamLength::from_mm(0.0);
-            p.adaptive.optimal_load = ParamLength::from_mm(2.2);
+            p.adaptive.optimal_load = ParamLength::from_mm(2.6);
         }
         ops.push(op);
     }
 
-    // Op 4: Ball-Nose 3D Parallel Finishing at 0 deg with overhang guard
-    let mut op_fin = Operation::new(
-        "op_4_parallel_0deg",
-        "3D Parallel Finish (0 deg, Overhang Guard)",
-        OperationKind::Parallel3D,
-    );
-    op_fin.tool_id = Some(ball_4.id.clone());
-    op_fin.preset_id = Some(AUTO_MATERIAL_PRESET_ID.to_string());
-    op_fin.rotary = OperationRotaryMode::Indexed3Plus1 { angle_deg: 0.0 };
-    op_fin.selections.push(GeometrySelectionItem::SketchEntity {
-        sketch_id: "sk_helix_window".to_string(),
-        entity_id: "ent_helix_win".to_string(),
-        reverse: false,
-        side_flip: false,
-    });
-    op_fin.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_fin.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, -1.0);
-    op_fin.passes.avoid_model_overhangs = true;
-    if let StrategyParams::Parallel3D(p) = op_fin.strategy_mut() {
-        p.boundary.boundary_mode = MachiningBoundaryMode::SelectedRegions;
-        p.boundary.tool_containment = ToolContainmentMode::ToolInsideBoundary;
-        p.stepover = ParamLength::from_mm(1.5);
-        p.pass_angle_deg = 0.0;
+    // Ops 4–9: Full-circumference 6-index 3D Waterline Ball Finishing (0°..300° every 60°)
+    // with overhang guard and adaptive cusp-limited Z slices so all 3 curled helical blades,
+    // hub valleys, retaining shroud exterior, and both journals finish clean with 0 gouges.
+    for (idx, angle_deg) in [0.0_f64, 60.0, 120.0, 180.0, 240.0, 300.0]
+        .into_iter()
+        .enumerate()
+    {
+        let mut op_fin = Operation::new(
+            format!("op_{}_waterline_{}deg", idx + 4, angle_deg as i32),
+            format!(
+                "3D Waterline Finish ({} deg, Overhang Guard)",
+                angle_deg as i32
+            ),
+            OperationKind::Waterline3D,
+        );
+        op_fin.tool_id = Some(ball_3.id.clone());
+        op_fin.preset_id = Some(AUTO_MATERIAL_PRESET_ID.to_string());
+        op_fin.rotary = OperationRotaryMode::Indexed3Plus1 { angle_deg };
+        op_fin.selections.push(GeometrySelectionItem::SketchEntity {
+            sketch_id: "sk_helix_window".to_string(),
+            entity_id: "ent_helix_fin".to_string(),
+            reverse: false,
+            side_flip: false,
+        });
+        op_fin.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+        op_fin.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, 0.0);
+        op_fin.passes.avoid_model_overhangs = true;
+        op_fin.passes.max_stepdown = ParamLength::from_mm(0.85);
+        if let StrategyParams::Waterline3D(p) = op_fin.strategy_mut() {
+            p.boundary.boundary_mode = MachiningBoundaryMode::SelectedRegions;
+            p.boundary.tool_containment = ToolContainmentMode::ToolCenterOnBoundary;
+            p.adaptive_stepdown = true;
+            p.min_stepdown = ParamLength::from_mm(0.40);
+            p.max_cusp_height = ParamLength::from_mm(0.050);
+        }
+        ops.push(op_fin);
     }
-    ops.push(op_fin);
 
     setup.operations = ops;
     proj

@@ -815,7 +815,7 @@ run_capture "aluminum-6063-deep-bore" "op_02_deep_helical_bore.png" \
 fi
 
 if should_capture "triple-helix-overhang"; then
-echo "==> 32/34: triple-helix-overhang (4 operations, Overhang-Safe Indexed 3+1 Cross-Angle Tri-Dexel Carryover)"
+echo "==> 32/34: triple-helix-overhang (9 operations, Overhang-Safe Indexed 3+1 Carryover Roughing & 6-Index Waterline Finishing)"
 run_capture "triple-helix-overhang" "hero.png" \
     --capture-thumb "$OUT_ROOT/triple-helix-overhang/thumb.png" \
     --capture-generate \
@@ -824,9 +824,11 @@ run_capture "triple-helix-overhang" "hero.png" \
     --capture-sim-progress 1.0 \
     --capture-sim-stock true \
     --capture-sim-cutter true \
+    --capture-sim-heatmap \
+    --capture-isolate-op \
     --capture-pane sim \
     --capture-view iso \
-    --capture-focus "op:0:3:passes"
+    --capture-focus "op:0:8:passes"
 for op_pair in \
     "0:op_01_idx_0deg.png" \
     "1:op_02_idx_120deg.png" \
@@ -840,6 +842,7 @@ for op_pair in \
         --capture-sim-after-op "$op_idx" \
         --capture-sim-stock true \
         --capture-sim-cutter true \
+        --capture-isolate-op \
         --capture-pane sim \
         --capture-view iso \
         --capture-focus "op:0:${op_idx}:passes"
