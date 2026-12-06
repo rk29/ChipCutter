@@ -176,3 +176,20 @@ Every crate in the 19-crate workspace enforces layered automated verification:
    - `chipcutter transform-model <project> [--setup <sel>] ...` (targets `Setup.model_transform` when `--setup` is given; retains project-level `ModelEntry.transform` behavior when omitted).
    - `chipcutter setup set-stock <project> ... [--rot-x/--rot-y/--rot-z <deg>] [--rot-axis <x,y,z> --rot-angle <deg>] [--move-x/--move-y/--move-z <mm>] [--reset-transform]`
    - `chipcutter setup inspect --json` emits `model_transform` and `stock_transform` alongside oriented stock geometry metadata.
+
+---
+
+## Phase 36 (Planned — M136–M140) — CLI Reference Parity, Agent Skill, & Standalone MCP Server
+
+See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protocol, security, and parity specification:
+
+1. **Auto-Generated Website CLI Reference (`chip_cli::docgen`, M136):**
+   - Pure-Rust `Cli::command()` introspection emits deterministic, searchable `docs/cli-reference.html` and companion `docs/cli-reference.md` via `cargo run --locked -p chip-cli --example generate_cli_docs`, locked in by `crates/chip-cli/tests/cli_docs_parity.rs` (zero drift on subcommands, flags, defaults, and value enums).
+2. **Full-Parity CLI Agent Skill (`skills/chipcutter-cli/`, M137):**
+   - Ships `SKILL.md` + 7 modular domain `references/*.md` sheets verified by `crates/chip-cli/tests/cli_skill_parity.rs` asserting 100% non-hidden `Cli::command()` subcommand coverage, link integrity, and an executed Pure-2D recipe smoke test.
+3. **Standalone Headless MCP Server (`chipcutter mcp`, M138):**
+   - Adds boxed `Commands::Mcp(Box<McpArgs>)` (bringing `chipcutter` from `24` → `25` top-level subcommands while preserving `size_of::<Cli>() <= 64`, `size_of::<Commands>() <= 32`, and the Windows `768 KiB` stack guard):
+     - `chipcutter mcp [--transport stdio|http] [--host 127.0.0.1] [--port 7842] [--project <path>] [--config-dir <dir>] [--token <tok>] [--allow-write]`
+   - **Read-Only by Default (`allow_write = false`):** Read-only inspection, CAD/mesh/2D inspect, measurement, reach, validation, advisor check, in-memory simulation (without writing files), tool/machine/post listing, and all resources/prompts work out of the box; mutating or file-writing tools require explicit `--allow-write` (returning a structured MCP `isError: true` message instructing the client to restart with `--allow-write` when omitted).
+   - **Configurable Port & Network-Bind Auth Guard:** Standalone HTTP defaults to `127.0.0.1` on configurable port `7842` (with clear port-in-use diagnostics). Binding `--host` to any non-loopback IP (`!ip.is_loopback()`, e.g., `0.0.0.0`) strictly requires a non-empty bearer token (`--token` / `CHIPCUTTER_MCP_TOKEN`), enforced in `chip-mcp`'s `HttpServerConfig::validate()` and CLI validation.
+   - Shares 100% of `chip-mcp`'s JSON-RPC 2.0 protocol, transport security guards, tool/resource/prompt catalog, and `McpSessionExecutor` with `chip-gui`'s opt-in embedded MCP server (M139, default port `7843`).

@@ -181,3 +181,18 @@ Integrated into the central `egui` panel via an offscreen **`4x MSAA` `ViewportR
    - `emit_stock_visuals` (`viewport/gizmos/stock_wcs.rs`) renders oriented box OBB corners and oriented cylinder bases, and `viewport/pipeline.rs` includes stock orientation in its scene signature hash.
 5. **4th-Axis Rotary Module Fixture Controls (`fixtures_tab.rs`, `rotary_tab.rs`, M128):**
    - Adds `+ Rotary Module` (`Carvera Air 4th-Axis`, `Makera Z1 4th-Axis`, `Custom`) in the Fixtures tab, Setup context menu, and a quick-add button in the Rotary tab, with two-column parameter editing for headstock, 3-jaw / 4-jaw chuck (`Forward` / `Reverse` jaws), optional tailstock, and base plate.
+
+---
+
+## Phase 36 (Planned — M139) — Opt-In Embedded Desktop MCP Server & Live Viewport Collaboration
+
+See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protocol, security, and tool catalog specification:
+
+1. **Application Settings `MCP Server` Section (`panels/settings.rs`, `prefs.rs`):**
+   - Adds a 5th `SettingsSection::McpServer` (`"MCP Server"`) panel using strict `section_card` + `inspector_grid` + plain ASCII (preserving `<= 1.0 px` 30-frame `ModalShell` opening stability in Studio Dark & Daylight Light).
+   - **Disabled by default (`prefs.mcp_enabled = false`), localhost-only (`prefs.mcp_bind_host = "127.0.0.1"`), configurable port (`prefs.mcp_port = 7843`), optional bearer token (`prefs.mcp_auth_token = None`):** exposes `Enable Embedded MCP Server (opt-in)`, **Listen Scope / Bind Address** (`Localhost Only (127.0.0.1)` vs. `Network (0.0.0.0)` / custom bind IP), configurable port selector (default `7843`, with clear port-in-use diagnostics), masked bearer token (`Generate` / `Clear`, persisted in `prefs.toml` with `0o600` Unix permissions when non-empty), `"Apply / Restart"`, `"Copy MCP Client JSON"` snippet action, live running status, and recent tool-call activity log.
+   - **Hard Non-Loopback Auth Guard:** Switching Listen Scope to `Network (0.0.0.0)` or any non-loopback IP (`!ip.is_loopback()`) displays an inline warning banner requiring a non-empty bearer token, offers 1-click `"Generate Token"`, and disables `Start` / `Apply / Restart` (and refuses to apply/bind) until a non-empty token is present (enforced both in GUI Settings and centrally in `chip-mcp`'s `HttpServerConfig::validate()`).
+   - CLI launch overrides `--mcp-host <addr>` (default `127.0.0.1`), `--mcp-port <port>` (default `7843`), and `--mcp-token <tok>` on `chip-gui` enable the embedded server ephemerally for automated sessions without mutating `prefs.toml` (likewise rejecting any non-loopback `--mcp-host` without `--mcp-token`).
+2. **UI-Thread Atomic Undo Marshaling & Live Viewport Capture (`app/mcp_bridge.rs`, `viewport/pipeline.rs`):**
+   - Inbound Streamable HTTP requests arrive on `chip-mcp`'s background thread, pass mode-aware `Host`/`Origin` and constant-time bearer-token guards (loopback mode enforces loopback `Host` & `Origin` with optional token; network mode requires constant-time `Authorization: Bearer <token>` on every `/mcp` request and still rejects cross-origin `Origin` headers), and enqueue onto a bounded `crossbeam_channel` followed by `ctx.request_repaint()`.
+   - `ChipCutterApp::poll_mcp_requests()` executes fast reads/mutations atomically on the UI thread with `UndoHistory::record_before_edit("MCP: <tool>", ...)`, `Dirty` invalidation, and live viewport refresh; heavy `generate`/`simulate` calls dispatch non-blockingly via existing background workers; and `gui_capture_viewport` renders live 3D PNG screenshots via `render_offscreen_rgba_on_device` returned as base64 MCP `image/png` content blocks.

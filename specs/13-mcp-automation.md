@@ -1,0 +1,179 @@
+# 13 — CLI Reference Parity, Agent Skills, & MCP Automation (`chip-mcp`)
+
+> **Status:** Planned for **Phase 36 (Milestones 136–140)** — covering Backlog items `9.1–9.4`.
+
+---
+
+## 1. Overview & Goals
+
+Phase 36 makes ChipCutter's full UI-agnostic CAM engine and live desktop workspace **first-class, self-documenting, and machine-operable** for both human machinists and AI coding/CAM assistants—with **zero new third-party dependencies**, **read-only-by-default standalone CLI execution**, **loopback-by-default transport security (with mandatory bearer-token authentication for any network bind)**, and **automated parity guarantees**:
+
+1. **Website CLI Reference (`docs/cli-reference.html` + `docs/cli-reference.md`, M136):** Deterministic, searchable, `clap`-introspected reference documentation for every `chipcutter` top-level command, nested noun/verb subcommand, argument, flag, default, value enum, environment variable, exit code, and JSON output schema—guarded by a workspace test so documentation never drifts from `Cli::command()`.
+2. **Full-Parity CLI Agent Skill (`skills/chipcutter-cli/`, M137):** A portable `SKILL.md` + modular `references/` skill package enabling external AI agents (Antigravity, Claude Code, Codex, Cursor, generic harnesses) to execute every project, CAD/mesh/sketch, setup/WCS/stock, workholding, tool/material/post, strategy, physics-advisor, simulation/metrology, and build workflow via `chipcutter`—guarded by an automated 100% subcommand-coverage parity test.
+3. **Standalone Headless MCP Server (`crates/chip-mcp` + `chipcutter mcp`, M138):** A pure-Rust Model Context Protocol (**MCP `2025-03-26`** with **`2024-11-05`** fallback negotiation) JSON-RPC 2.0 server supporting both **`stdio`** and **Streamable HTTP (`127.0.0.1:7842/mcp` by default, configurable `--port` and optional network `--host` requiring a bearer token)** over a shared `McpBackend` trait, defaulting to **read-only (`allow_write = false`)** unless `--allow-write` is explicitly passed.
+4. **Embedded Opt-In Desktop GUI MCP Server (`chip-gui`, M139):** Embeds the exact same `chip-mcp` protocol core inside `chip-gui` (**disabled by default** for security, loopback `127.0.0.1` on configurable default port **`7843`**, with an optional `Network (0.0.0.0)` / `--mcp-host` bind mode strictly gated on a non-empty bearer token, enabled via `Application Settings -> MCP Server` or `--mcp-port`) so an assistant can collaborate live with the open desktop session—inspecting active selections and 3D viewport screenshots, applying atomic Undo-backed edits, running non-blocking background toolpath generation and simulation, and switching cameras/visibility in real time.
+
+---
+
+## 2. Crate Boundary & Zero-Bloat Dependency Strategy
+
+### Workspace Placement
+- **`crates/chip-mcp`** sits in **Layer 6 (MCP Protocol & Headless Automation)**, strictly **above** Layer 5/5.5 (`chip-project`, `chip-demos`) and strictly **below** Layer 7 Applications (`chip-cli`, `chip-gui`).
+- **UI-Agnostic Invariant:** `chip-mcp` MUST NEVER depend on `egui`, `eframe`, `egui_tiles`, `wgpu` (except optional `gpu-compute = ["chip-sim/gpu-compute", "chip-project/gpu-compute"]`), `chip-cli`, or `chip-gui`.
+- **Workspace Lints:** Inherits `unsafe_code = "deny"`, `clippy::unwrap_used = "deny"`, and `clippy::expect_used = "deny"`.
+
+### Zero New Third-Party Dependencies
+`chip-mcp` introduces **zero new external crates** to `Cargo.toml` or `Cargo.lock` (preserving spotless `cargo deny check` and fast incremental builds):
+- **JSON-RPC 2.0 & Schemas:** Existing workspace `serde` + `serde_json`.
+- **Stdio Transport:** Rust `std::io::{BufRead, Write}` newline-delimited UTF-8 JSON-RPC (all tracing/diagnostics routed strictly to `stderr`).
+- **Streamable HTTP Transport:** Minimal, hardened pure-Rust HTTP/1.1 server built directly on `std::net::TcpListener` (`~250–350 LOC`) handling `POST /mcp`, `DELETE /mcp`, `GET /mcp` (`405 Method Not Allowed`, `Allow: POST, DELETE` per MCP `2025-03-26` §2.1.2 for request/response servers), and `GET /health` (`200 OK` JSON readiness). Avoids pulling `tokio`, `hyper`, `axum`, or `tiny_http`.
+- **Base64 Image Encoding:** Compact pure-Rust RFC 4648 base64 encoder/decoder (`chip_mcp::base64`, ~40 LOC, zero `unsafe`) for returning PNG viewport captures as MCP `image` content blocks.
+- **Channel & Token Primitives:** Existing workspace `crossbeam-channel`, `sha2` (256-bit bearer token generation seeded from OS CSPRNG via `std::collections::hash_map::RandomState` + high-res timestamp + process ID), `thiserror`, and `tracing`.
+
+---
+
+## 3. Auto-Generated Website CLI Reference Contract (M136)
+
+### Deterministic Introspection (`crates/chip-cli/src/docgen/`)
+- `chip_cli::docgen::extract_cli_schema()` walks `Cli::command()` (`clap::CommandFactory`) recursively in deterministic order and emits a typed `CliSchemaDoc` (`serde::Serialize`):
+  - Binary metadata (`name`, `version`, `about`)
+  - Every top-level command and nested subcommand path (e.g., `setup set-model-pose`, `tools preset add`, `workholding add-rotary`, `mcp`)
+  - Every positional argument and option flag (`id`, `long`, `short`, `value_name`, `required`, `default_values`, `possible_values`, `help`, `action`)
+  - Curated metadata catalog: category grouping (`Authoring`, `Analysis & Import`, `Pipeline`, `Libraries & Profiles`, `Automation`), exit codes (`0` success, `1` error / validation / crash / strict-physics failure, `2` CLI usage error), environment variables (`CHIPCUTTER_CONFIG_DIR`, `WGPU_BACKEND`, `RUST_LOG`), representative `--json` output schema snippets, and end-to-end copy-pasteable workflow examples.
+- Pure-Rust renderers (`render_cli_reference_html(&CliSchemaDoc)` and `render_cli_reference_markdown(&CliSchemaDoc)`) emit:
+  - **`docs/cli-reference.html`**: Jekyll-compatible standalone page (`layout: null`, matching `docs/index.html` header/footer and `docs/assets/site.css` tokens) with client-side live search, category filter pills, collapsible subcommand cards, copyable command snippets, and stable `#cmd-<slug>` anchor links.
+  - **`docs/cli-reference.md`**: Clean GitHub-Flavored Markdown companion for offline/repository reading and terminal viewing.
+- Regenerated deterministically via `cargo run --locked -p chip-cli --example generate_cli_docs` (no extra release binary added to Flatpak/MSI/DMG installers; no Python dependency required for parity verification).
+
+### Automated Parity Gate
+- `crates/chip-cli/tests/cli_docs_parity.rs` verifies on every `cargo test --workspace`:
+  1. Every non-hidden command and nested subcommand path in `Cli::command()` appears in both `docs/cli-reference.html` and `docs/cli-reference.md`.
+  2. Every public `--long` flag and value enum variant for every subcommand appears in the generated reference.
+  3. Re-rendering `docs/cli-reference.html` and `docs/cli-reference.md` in memory matches the checked-in files **byte-for-byte** (zero drift whenever flags or subcommands change, including when `chipcutter mcp` lands in M138).
+
+---
+
+## 4. Full-Parity CLI Agent Skill Contract (M137)
+
+### Directory Structure (`skills/chipcutter-cli/`)
+Follows portable agent-skill conventions compatible with Antigravity (`~/.gemini/config/skills/`), `.agents/skills/`, Claude Code, and Codex:
+```text
+skills/chipcutter-cli/
+├── SKILL.md                               # Frontmatter (name, description), safety invariants, routing table, install & workflow discipline
+└── references/
+    ├── project-and-cad.md                 # project, inspect, import-mesh, import-2d, transform-model, reload-step, bundle, generate-sample-step
+    ├── setups-wcs-stock.md                # setup (list..set-target-bodies, set-model-pose, set-stock, set-wcs, set-rotary)
+    ├── workholding.md                     # workholding (vise, clamp, spoilboard, plate/pin/plate-clamp, rotary, model, flip-jig, plate-flip-wizard, soft-jaws) & keepout
+    ├── tools-materials-posts.md           # tools (CRUD, preset, calc, match-preset, materials, import-fusion), machines, posts, list-posts
+    ├── operations-and-strategies.md       # op (CRUD, select, suppress, reorder) & all 18 strategies + sketch (15 subcommands)
+    ├── analysis-simulation-build.md       # measure, reach, advisor, generate, validate, simulate, build, mcp
+    └── json-schemas-and-recipes.md        # --json output fields, exit codes, CHIPCUTTER_CONFIG_DIR isolation, end-to-end recipes
+```
+
+### Skill Safety & Parity Invariants
+- `SKILL.md` mandates ChipCutter's CNC safety discipline: always isolate config with `CHIPCUTTER_CONFIG_DIR` / `--config-dir`, inspect with `--json`, validate `Clearance >= Retract >= Feed >= Top >= Bottom`, run `advisor check` + `validate --strict-physics --json`, verify `0 Crashes` / `0 Gouges` / `0 Fixture Collisions` via `simulate` (preferring `--engine tri-dexel` for undercuts, 4th-axis off-axis parts, tilted stock, and multi-setup carryover), and never emit G-code without passing verification.
+- `crates/chip-cli/tests/cli_skill_parity.rs` walks `Cli::command()` and asserts that **100% of user-facing `chipcutter` top-level commands and nested noun/verb subcommands** are explicitly documented in `skills/chipcutter-cli/SKILL.md` or `skills/chipcutter-cli/references/*.md`, and that all relative Markdown links inside `skills/chipcutter-cli/` resolve cleanly.
+
+---
+
+## 5. MCP Protocol & Security Architecture (`crates/chip-mcp`)
+
+### Protocol Support
+- **JSON-RPC 2.0:** Strict parsing of `jsonrpc: "2.0"`, `id` (`String | Number | Null`), `method`, `params`. Notifications (omitted `id`) produce no JSON-RPC response body (`202 Accepted` over HTTP; no output line over stdio).
+- **MCP Lifecycle & Negotiation:**
+  - `initialize`: Negotiates `protocolVersion` (`"2025-03-26"` preferred; cleanly accepts `"2024-11-05"`), returns `serverInfo { name, version }`, `capabilities { tools, resources, prompts }`, and concise machinist `instructions`.
+  - `notifications/initialized`, `ping`
+  - `tools/list`, `tools/call` (returns structured `content` blocks plus `isError: true` for recoverable domain/validation errors instead of JSON-RPC transport failures)
+  - `resources/list`, `resources/templates/list`, `resources/read`
+  - `prompts/list`, `prompts/get`
+- **Standard JSON-RPC Error Codes:** `-32700` Parse error, `-32600` Invalid Request, `-32601` Method not found, `-32602` Invalid params, `-32603` Internal error.
+
+### Transport, Network-Listen, & Write-Gate Security Model (Mandatory)
+1. **Disabled by Default in Desktop GUI:** The embedded GUI MCP server (`chip-gui`) defaults to **`mcp_enabled = false`**, **`mcp_bind_host = "127.0.0.1"`** (localhost-only), configurable **`mcp_port = 7843`**, and **`mcp_auth_token = None`** (optional while loopback-only, with 1-click `"Generate"` button). No listening socket is opened unless the user explicitly enables it in `Application Settings -> MCP Server` or passes `--mcp-port <port>`.
+2. **Configurable Default Ports & Port-In-Use Diagnostics:** Standalone HTTP (`chipcutter mcp --transport http`) defaults to port **`7842`** (`--port <u16>`) and embedded GUI HTTP defaults to port **`7843`** (`--mcp-port <u16>` and `Settings -> MCP Server` port field). Both ports are fully user-configurable (`0` also supported for OS-assigned ephemeral ports in tests), and `AddrInUse` bind failures emit clear port-in-use diagnostics guiding the user to choose another port or stop the conflicting listener.
+3. **Loopback Default & Mandatory Bearer Token for Non-Loopback Binds (`HttpServerConfig::validate()`):** Both standalone HTTP (`--host <addr>`, default `127.0.0.1`) and embedded GUI HTTP (`Settings -> MCP Server` Listen Scope: `Localhost Only (127.0.0.1)` vs. `Network (0.0.0.0)` / custom bind IP, plus `--mcp-host <addr>`, default `127.0.0.1`) default to loopback. **Hard Security Invariant (enforced centrally in `chip-mcp`'s `HttpServerConfig::validate()` AND in GUI/CLI validation):** Binding to ANY non-loopback address (`!ip.is_loopback()`, e.g., `0.0.0.0`, `::`, or a LAN interface IP) **strictly REQUIRES a non-empty bearer token** (`auth_token` / `--token` / `--mcp-token` / `CHIPCUTTER_MCP_TOKEN`). Attempting to start a non-loopback HTTP listener without a non-empty token is rejected before `TcpListener::bind` with a clear error; in the GUI `Settings -> MCP Server` tab, selecting `Network (0.0.0.0)` (or any non-loopback IP) displays an inline warning banner requiring a token, offers a 1-click `"Generate Token"` action, and disables `Start` / `Apply / Restart` (refusing to apply) until a non-empty token is present.
+4. **Mode-Aware `Host` & `Origin` Defenses:**
+   - **Loopback Mode (`ip.is_loopback()`):** Every HTTP request MUST carry a `Host` header whose host portion is `127.0.0.1`, `localhost`, or `[::1]` (with optional `:port`; `403 Forbidden` otherwise — blocks DNS rebinding). If an `Origin` header is present, it MUST have an exact loopback origin (`http://127.0.0.1[:port]`, `http://localhost[:port]`, or `http://[::1][:port]`; e.g., `http://localhost.evil.com` returns `403 Forbidden` — blocks malicious web pages calling local MCP). Bearer token auth is optional in loopback mode (`None` allowed).
+   - **Network Mode (`!ip.is_loopback()`):** Every `/mcp` request MUST present a valid `Authorization: Bearer <token>` verified via constant-time comparison (`401 Unauthorized` otherwise). `Host` is checked for valid HTTP syntax rather than restricted to loopback (so LAN clients can connect via IP or hostname), while browser cross-origin `Origin` headers are **still strictly rejected** (`403 Forbidden` whenever a cross-origin `Origin` header is sent). No wildcard `Access-Control-Allow-Origin: *` is ever emitted in either mode.
+5. **Constant-Time Bearer Token Auth:** Whenever an auth token is configured (`--token` / `--mcp-token` / `CHIPCUTTER_MCP_TOKEN` / `prefs.mcp_auth_token` — optional on loopback, mandatory on non-loopback), every `/mcp` request MUST present `Authorization: Bearer <token>` verified via constant-time byte comparison; missing or invalid tokens return **`401 Unauthorized`**.
+6. **DoS & Resource Bounds:** Cap HTTP headers at `16 KiB`, request body at `16 MiB` (`413 Payload Too Large`), socket read timeout at `30 s`, and bounded concurrency/queue depth (`32` pending requests in GUI bridge, returning `503 Service Unavailable` if saturated).
+7. **Read-Only by Default in Standalone `chipcutter mcp` (`allow_write = false`):** Standalone `chipcutter mcp` defaults to **READ-ONLY (`allow_write = false`)**. Read-only inspection, CAD/mesh/2D inspect, measurement, reach analysis, validation, advisor check, in-memory simulation (without writing files), tool/material/machine/post listing, built-in sample listing, and all `resources/*` and `prompts/*` work out of the box. Calling any mutating or file-writing tool (`project_new`, `project_save`, `project_set_properties`, `project_swap_machine`, `project_models`, `cad_import_*`, `sketch_manage`, `setup_manage`/`setup_set_*`, `workholding_add`/`workholding_remove`/`workholding_wizard`, `keepout_manage`, `tools_manage`, `machines_manage`/`posts_manage` mutations, `op_add`/`op_edit`/`op_select`/`op_manage`, `advisor_fix`, `build_gcode`, `bundle_manage(pack/unpack)`, etc.) requires explicit **`--allow-write`**. When `--allow-write` is NOT passed, calling any mutating/writing tool returns a clear structured MCP tool error (`CallToolResult { is_error: true, ... }`) instructing the user/client to restart `chipcutter mcp` with `--allow-write`. All G-code and archive outputs reuse `chip-post`'s `validate_safe_output_filename` and `chip-project`'s zip-slip/external-asset protections.
+
+---
+
+## 6. Shared `McpBackend` Trait & Complete Tool / Resource / Prompt Catalog
+
+### Trait Boundary (`crates/chip-mcp/src/backend.rs`)
+```rust
+pub trait McpBackend: Send {
+    fn capabilities(&self) -> BackendCapabilities;
+    fn list_tools(&self) -> Vec<ToolDefinition>;
+    fn call_tool(&mut self, name: &str, args: serde_json::Value) -> Result<CallToolResult, McpError>;
+    fn list_resources(&self) -> Vec<ResourceDefinition>;
+    fn list_resource_templates(&self) -> Vec<ResourceTemplate>;
+    fn read_resource(&mut self, uri: &str) -> Result<ResourceContent, McpError>;
+    fn list_prompts(&self) -> Vec<PromptDefinition>;
+    fn get_prompt(&self, name: &str, args: serde_json::Value) -> Result<Vec<PromptMessage>, McpError>;
+}
+```
+Both **`HeadlessMcpBackend`** (M138) and **`GuiMcpBackend`** (M139) delegate core CAM domain operations to a shared **`McpSessionExecutor`** operating on `(&mut ProjectDocument, &mut LoadedCadAssets, &mut ToolpathCache, &McpSessionContext)` so schemas, validation, JSON responses, and error diagnostics stay 100% identical across standalone and embedded modes.
+
+### Core CAM Tools (Shared Across Headless & Desktop GUI)
+| Domain | Tools | Capabilities |
+|---|---|---|
+| **Project & Models** | `project_new`, `project_open`, `project_save`, `project_info`, `project_set_properties`, `project_swap_machine`, `project_models` | Create/open/save `.chip.toml`/`.chipz`, inspect summary + `preset_match_summary`, edit name/units/workpiece material (`apply_presets`), swap machines with tool remapping, add/remove/transform/reload STEP/mesh models. |
+| **CAD, Mesh, Sketch, & Analysis** | `cad_inspect`, `cad_import_mesh`, `cad_import_2d`, `measure`, `reach_analyze`, `sketch_list`, `sketch_manage` | Inspect STEP/STL/OBJ/3MF/DXF/SVG, import meshes/vectors, exact `f64` bore/face/entity measurement, min-R & stickout reach analysis, full parametric 2D sketch & typography CRUD + feature extraction. |
+| **Setups, WCS, Stock, & Rotary** | `setup_list`, `setup_inspect`, `setup_manage`, `setup_set_stock`, `setup_set_wcs`, `setup_set_model_pose`, `setup_set_rotary` | Setup CRUD/reorder, post & `target_bodies`, oriented stock (`Setup.stock_transform`), WCS (including `FixtureDatumPin` & probe macro), per-setup rigid model pose (`Setup.model_transform`), and 4th-axis rotary config (`X`/`Y`/`Z`). |
+| **Workholding & Keep-Outs** | `workholding_list`, `workholding_add`, `workholding_remove`, `workholding_wizard`, `keepout_manage` | Vises, toe clamps, spoilboards, SMW modular plates/pins/clamps, Carvera Air & Makera Z1 4th-axis rotary modules, imported fixture models, Flip-Jig / Plate-Flip / Soft-Jaw wizards, and shared keep-out regions. |
+| **Tools, Materials, Machines, & Posts** | `tools_list`, `tools_manage`, `tools_calc`, `tools_match_preset`, `materials_list`, `machines_manage`, `posts_manage` | Unified Global Tool Library + project tool CRUD, physics preset synthesis (`--derive`), `Auto (Derived)` matching, SFM/chipload/chip-thinning calc, 13 built-in + custom materials, read-only-protected machine & post CRUD/clone/import/export. |
+| **Operations** | `op_list`, `op_inspect`, `op_add`, `op_edit`, `op_select`, `op_manage` | Full CRUD across all 18 machining strategies, geometry/avoid selection binding, tool & `auto` preset assignment, heights/passes/linking/strategy edits, suppress/unsuppress/duplicate/remove/reorder with Rest DAG invalidation. |
+| **Advisor, Pipeline, Bundles, & Samples** | `advisor_check`, `advisor_fix`, `validate`, `generate`, `simulate`, `build_gcode`, `bundle_manage`, `samples_manage` | Physics machinability diagnostics & 1-click fixes, project/physics validation, parallel DAG toolpath generation (`emit_cl`), Heightmap/Tri-Dexel/Cylindrical 6-rule simulation & metrology, verified G-code posting, `.chipz` pack/unpack, and built-in sample listing/loading. |
+
+### Live Desktop GUI Extension Tools (M139 — Exposed Only by `GuiMcpBackend`)
+| Tool | Behavior |
+|---|---|
+| `gui_get_session_state` | Returns active project path, dirty flag, active setup/op/inspector focus, camera pose & projection, visibility toggles, simulation cursor/engine/status, and undo/redo depths. |
+| `gui_set_camera` | Switches viewport camera to standard presets (`iso`, `top`, `bottom`, `front`, `back`, `right`, `left`, `setup_top`, `sketch`, `fit`) or explicit `(eye_mm, target_mm, orthographic)` coordinates. |
+| `gui_set_visibility` | Toggles viewport layers (`toolpaths`, `rapids`, `stock`, `fixtures`, `ghost_part`, `sim_stock`, `sim_cutter`, `sim_heatmap`, `reach_heatmap`, `z_planes`, `grid`). |
+| `gui_focus_item` | Focuses Project, Setup (+ tab), Operation (+ tab), Sketch, Model, Fixture, Keep-Out, or Tool in the Project Tree & right Inspector. |
+| `gui_capture_viewport` | Renders the live 3D viewport via `render_offscreen_rgba_on_device` (using the active `wgpu` device or headless fallback), encodes PNG + base64, and returns an MCP `Image` (`image/png`) content block alongside camera/dimension metadata. |
+| `gui_undo_redo` | Invokes `ChipCutterApp::perform_undo()` or `perform_redo()` and reports the updated history depths. |
+
+### Resources, Resource Templates, & Prompts
+- **Static Resources:** `chipcutter://project/manifest`, `chipcutter://project/summary`, `chipcutter://materials`, `chipcutter://machines`, `chipcutter://posts`, `chipcutter://tools/global`, `chipcutter://samples`, plus `chipcutter://gui/state` *(GUI only)*.
+- **Resource Templates:** `chipcutter://setup/{setup_id}`, `chipcutter://operation/{setup_id}/{op_id}`.
+- **Prompts:** `setup-new-part`, `diagnose-machinability`, `verify-and-post`, `two-sided-flip-setup`.
+
+---
+
+## 7. Embedded Desktop GUI Thread-Marshaling Model (M139)
+
+```mermaid
+sequenceDiagram
+    participant Client as External MCP Client
+    participant HTTP as chip-mcp HTTP Thread (default 127.0.0.1:7843)
+    participant Chan as Bounded crossbeam Channel + ctx.request_repaint()
+    participant UI as ChipCutterApp::ui() (Main egui Thread)
+    participant Workers as rayon JobDispatcher / Sim Worker
+
+    Client->>HTTP: POST /mcp (Host + Origin + Bearer Auth verified)
+    HTTP->>Chan: Send GuiMcpEnvelope(request, oneshot_tx)
+    HTTP->>UI: ctx.request_repaint()
+    UI->>Chan: poll_mcp_requests() drains envelope
+    alt Fast Read / Mutation / Camera / Capture
+        UI->>UI: Undo snapshot + atomic edit + Dirty invalidation + viewport sync
+        UI-->>HTTP: oneshot_tx.send(GuiMcpResponse)
+    else Heavy Job (generate / simulate / cad_import)
+        UI->>Workers: Dispatch existing non-blocking background worker
+        UI->>UI: Track pending reply in mcp_pending_jobs (60 FPS UI stays fluid)
+        Workers-->>UI: Completion observed in poll_background_jobs()
+        UI-->>HTTP: oneshot_tx.send(GuiMcpResponse)
+    end
+    HTTP-->>Client: 200 OK JSON-RPC 2.0 response
+```
+
+### Non-Negotiable GUI Integration Rules
+1. **Zero Off-Thread Document Mutation:** `ProjectDocument`, `UndoHistory`, `CadAssetsState`, `SelectionAndPickState`, and `CadCamera` are mutated **exclusively** on the `egui` UI thread inside `ChipCutterApp::poll_mcp_requests()`.
+2. **Atomic Undo & Dirty Propagation:** Every mutating MCP tool records a labeled snapshot (`self.history.record_before_edit("MCP: <tool>", None, &self.project)`), marks affected and downstream Rest/carryover operations `Dirty`, and invalidates scene/preview caches—so a human operator can press `Ctrl+Z` immediately to revert any assistant change cleanly.
+3. **Zero UI Freeze:** Heavy `generate` and `simulate` calls dispatch through existing `JobDispatcher` and simulation workers rather than blocking the `egui` thread.
+4. **Settings Stability & Plain ASCII:** The `MCP Server` section in `Application Settings` (`SettingsSection::McpServer`) uses `ModalShell` + `section_card` + `inspector_grid`, plain ASCII labels/icons only, and preserves `<= 1.0 px` outer-rect stability across 30 consecutive headless frames in both Dark and Light themes.

@@ -36,16 +36,17 @@
 | `specs/07-post-processor.md` | Typed `ClEvent` IR, `.post.toml` profiles, ATC vs split-by-tool, GRBL & LinuxCNC dialects |
 | `specs/08-ui-viewport.md` | `eframe` + `wgpu` + `egui_tiles` shell, Dark/Light design system, Viewport HUDs, Command Palette, Undo/Redo |
 | `specs/09-persistence-cli.md` | `.chip.toml` (`schema_version = 1 / 2`) & `.chipz` formats, headless CLI subcommands, testing |
-| `specs/10-roadmap.md` | Completed phases/milestones (`M1`+), active phase plans, and future phases |
+| `specs/10-roadmap.md` | Completed phases/milestones (`M1`+), active phase plans, and backlog |
 | `specs/11-sketches-vectors.md` | `chip-sketch` 2D Sketch Layers, parametric shapes, DXF/SVG importers, TrueType & Hershey text |
 | `specs/12-behavior-testing.md` | 3-driver Gherkin BDD harness (`chip-bdd`: `InProcess`, `CLI`, `GUI`), scenario authoring, and behavioral test governance |
+| `specs/13-mcp-automation.md` | Website CLI reference parity, `chipcutter-cli` Agent Skill, `chip-mcp` standalone & embedded GUI MCP servers *(Phase 36)* |
 
 ---
 
 ## 2. Non-Negotiable Architectural Invariants
 
 1. **UI-Agnostic Core Crates:**
-   `chip-math`, `chip-mesh-io`, `chip-bvh`, `chip-geom2d`, `chip-tools`, `chip-machines`, `chip-cl`, `chip-fixtures`, `chip-cad`, `chip-sketch`, `chip-stock`, `chip-cam`, `chip-sim`, `chip-post`, `chip-project`, and `chip-demos` must **never** depend on `egui`, `eframe`, `egui_tiles`, or `wgpu` (except optional headless GPU compute behind `chip-stock`'s `gpu-compute` feature flag). Every core capability must work identically from `chip-cli` and `chip-gui`.
+   `chip-math`, `chip-mesh-io`, `chip-bvh`, `chip-geom2d`, `chip-tools`, `chip-machines`, `chip-cl`, `chip-fixtures`, `chip-cad`, `chip-sketch`, `chip-stock`, `chip-cam`, `chip-sim`, `chip-post`, `chip-project`, `chip-demos`, and `chip-mcp` *(planned Phase 36)* must **never** depend on `egui`, `eframe`, `egui_tiles`, or `wgpu` (except optional headless GPU compute behind `chip-stock`'s `gpu-compute` feature flag). Every core capability must work identically from `chip-cli` and `chip-gui`.
 2. **Canonical `f64` Millimeter Kernel:**
    Store and compute all internal coordinates, radii, tolerances, and linear feedrates (`mm/min`) in `f64` millimeters. Convert units (`in`, `ipm`, `sfm`, SVG `DPI`) **only** at UI display/expression boundaries, DXF/SVG import boundaries, and inside `chip-post` when emitting `G20` vs `G21`.
 3. **Exact Geometry for Toolpaths (Never Viewport Meshes):**
