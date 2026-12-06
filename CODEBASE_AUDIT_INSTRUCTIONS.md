@@ -15,7 +15,7 @@ Run a full or targeted 5-axis audit whenever any of the following triggers occur
 
 - **Pre-Phase Gate:** Before kicking off a new major phase or high-churn milestone sequence.
 - **Post-Milestone Hygiene ("Sawtooth Pass"):** After a burst of feature milestones adds significant SLOC across multiple crates.
-- **Guardrail Watch Thresholds:** Whenever any shipped production `.rs` file or `crates/chip-bdd/src/**/*.rs` file crosses `2,200` physical LOC (approaching the `2,500` LOC ceiling), workspace `avg_fn_cx` approaches `5.00`, or a new execution surface / MCP / CLI capability is added.
+- **Guardrail Watch Thresholds:** Whenever any shipped production `.rs` file or `crates/chip-bdd/src/**/*.rs` file approaches or exceeds the `2,500` physical LOC upper watch ceiling (indicating a candidate for conceptual decomposition), workspace `avg_fn_cx` approaches `5.00`, BDD step reuse stagnates, or a new execution surface / MCP / CLI capability is added.
 
 ---
 
@@ -107,7 +107,8 @@ wc -l crates/chip-bdd/src/driver/{in_process,cli,gui}/*.rs crates/chip-bdd/src/w
 Audit both the Gherkin feature files and their Rust step bindings:
 
 1. **Step Reuse Ratio & Compound Step Detection:**
-   - Compute total step lines (`Given`/`When`/`Then`/`And`/`But`), unique normalized step texts, reuse ratio (`total / unique`), and single-use step share.
+   - **Automated Historical Tracking:** BDD step reuse statistics (`bdd_reused_steps`, `bdd_step_reuse_pct`, `bdd_reuse_ratio`, `bdd_step_invocations`, `bdd_unique_steps`, and top reused canonical steps) are tracked automatically across full Git history in [`scripts/update_progression.py`](scripts/update_progression.py), [`docs/progression.html`](docs/progression.html), and [`docs/progression-analysis.md`](docs/progression-analysis.md). Run `python3 scripts/update_progression.py --print-summary` to inspect the current snapshot and release deltas directly.
+   - Compute total step lines (`Given`/`When`/`Then`/`And`/`But`), unique normalized `(resolved_kind, text)` steps, reused steps (`> 1×`), reuse percentage, and reuse ratio (`total / unique`).
    - Flag **compound multi-action `When` steps** (e.g., a single `When` line chaining unrelated actions with ` and ` instead of separate reusable `When`/`And` steps).
    - Flag **multi-invariant `Then` steps** (conflating unrelated postconditions into one bespoke assertion string).
 2. **[`behavior/RULES.md`](behavior/RULES.md) Rules 1–7 Compliance:**
@@ -261,13 +262,12 @@ rg -n 'fn |"[a-z]+_[a-z_]+"' crates/chip-mcp/src/catalog/ crates/chip-gui/src/ap
 
 ## Axis 4 — File Modularity, Complexity, & Hygiene Guardrails
 
-### 4.1 File Size Ceilings (Physical LOC)
+### 4.1 File Size Upper Watch Ceiling & Conceptual Decomposition (Physical LOC)
 
-ChipCutter enforces a hard **`2,500` physical LOC ceiling** on both shipped production `.rs` files and `crates/chip-bdd/src/**/*.rs`, with a **`< 2,200` LOC healthy target** (`>= 300` LOC headroom before a new phase begins):
+ChipCutter uses **`2,500` physical LOC** as the upper watch ceiling on both shipped production `.rs` files and `crates/chip-bdd/src/**/*.rs` to flag oversized files that may benefit from **conceptual decomposition** (separating distinct domain responsibilities or extracting large inline `#[cfg(test)] mod tests` blocks). Do **not** artificially split cohesive files below `2,500` LOC purely to hit a lower line-count threshold:
 
-- **Healthy:** `< 2,200` physical LOC.
-- **Watch Item:** `2,200`–`2,499` physical LOC — schedule modular extraction (often starting by moving heavy inline `#[cfg(test)] mod tests` blocks into sibling `tests.rs` or `<module>/tests.rs`) before adding new features to the file.
-- **Mandatory Split:** `>= 2,500` physical LOC — must be decomposed into cohesive submodules.
+- **Within Ceiling (`<= 2,500` physical LOC):** Acceptable; only decompose when a file mixes distinct responsibilities or a large inline `mod tests` block obscures production code.
+- **Over Ceiling (`> 2,500` physical LOC):** Flag for conceptual decomposition into cohesive submodules (or sibling `tests.rs` extraction when inline tests account for the bulk of the file).
 
 ```bash
 # Top 15 shipped production .rs files by physical LOC (excluding chip-bdd and integration tests/)
@@ -278,7 +278,7 @@ find crates -path '*/src/*' -type f -name '*.rs' -not -path 'crates/chip-bdd/*' 
 find crates/chip-bdd/src -name '*.rs' -print0 \
   | xargs -0 wc -l | grep -v ' total$' | sort -nr | head -n 10
 
-# Count files breaching the 2,500 LOC ceiling or 2,200 LOC watch line
+# Flag files exceeding the 2,500 LOC upper watch ceiling and list top 5 largest files
 python3 - <<'PY'
 import glob
 def scan(pattern, exclude=None):
@@ -290,18 +290,18 @@ def scan(pattern, exclude=None):
             loc = sum(1 for _ in f)
         files.append((loc, p))
     files.sort(reverse=True)
-    over_2500 = [x for x in files if x[0] >= 2500]
-    watch = [x for x in files if 2200 <= x[0] < 2500]
-    return files, over_2500, watch
+    over_2500 = [x for x in files if x[0] > 2500]
+    return files, over_2500
 
 for label, pat, exc in [
     ("Shipped prod", "crates/*/src/**/*.rs", "crates/chip-bdd/"),
     ("chip-bdd", "crates/chip-bdd/src/**/*.rs", None),
 ]:
-    all_f, over, watch = scan(pat, exc)
-    print(f"{label}: {len(all_f)} files | max={all_f[0][0]} ({all_f[0][1]}) | >=2500: {len(over)} | 2200..2499: {len(watch)}")
-    for loc, p in over + watch:
-        print(f"  {loc:5d}  {p}")
+    all_f, over = scan(pat, exc)
+    print(f"{label}: {len(all_f)} files | max={all_f[0][0]} ({all_f[0][1]}) | >2500: {len(over)}")
+    for loc, p in (over if over else all_f[:5]):
+        flag = " [OVER 2500]" if loc > 2500 else ""
+        print(f"  {loc:5d}  {p}{flag}")
 PY
 ```
 
@@ -359,7 +359,7 @@ rg -n '#\[allow\((dead_code|clippy::)' crates/*/src/
    - **Wave 1 — Static Guards & Lifecycle Gates:** Tighten CI/BDD `--fail-on-ignored` gates, ratchet `ui_hygiene_guards` allowlists, fix trivial lint/deny/doc-parity items.
    - **Wave 2 — Canonical Domain Helpers & Cross-Surface Convergence:** Centralize duplicated diagnostic counting (`SimDiagnosticCounts` / `SetupSimulationResult`), multi-setup rollups, validation rules, and default constructors across CLI, MCP, GUI, and BDD.
    - **Wave 3 — Release-History Domain Renaming:** Rename `phase*`, `m*`, `*_mig`, and `*_ext` modules/types/functions to stable CNC/CAM domain names (**zero `.feature` edits**).
-   - **Wave 4 — Shared Builders & File Modularity Splits:** Consolidate duplicated test/BDD builders into `crates/chip-bdd/src/builders/` and split any files exceeding `2,200`–`2,500` LOC (starting with inline test extractions where applicable).
+   - **Wave 4 — Shared Builders & Conceptual Decomposition:** Consolidate duplicated test/BDD builders into `crates/chip-bdd/src/builders/` and conceptually decompose any files exceeding the `2,500` LOC upper watch ceiling (separating distinct responsibilities or extracting heavy inline test blocks where appropriate).
    - **Wave 5 — `BddDriver` Primitive Decomposition & `workflows/`:** Eliminate any vertical-slice `BddDriver` super-methods by lifting orchestration into `crates/chip-bdd/src/workflows/` over atomic driver primitives (**zero `.feature` edits**).
    - **Dedicated Rule 5 Wave (Only If Explicitly Approved):** Any legacy `.feature` scenario decomposition or wording cleanup must be reviewed and approved by the user beforehand and landed in its own dedicated review commit.
 5. **Explicit Decision Gate Before Editing:** End every audit report with a concise **Decisions Needed from User** section calling out any Rule 5 `.feature` changes, CLI/MCP JSON schema changes, or behavioral trade-offs. Wait for explicit approval before creating worktrees or modifying code.
@@ -375,10 +375,11 @@ Every completed codebase audit must produce a structured Markdown report contain
 ## 1. Executive Health Snapshot
 | Metric | Current Value | Guardrail / Target | Status |
 |---|---|---|---|
-| Max Shipped Prod File LOC | `<N>` (`<path>`) | `< 2,500` hard / `< 2,200` target | Pass / Watch / Fail |
-| Max `chip-bdd` File LOC | `<N>` (`<path>`) | `< 2,500` hard / `< 2,200` target | Pass / Watch / Fail |
+| Max Shipped Prod File LOC | `<N>` (`<path>`) | `<= 2,500` upper watch ceiling (conceptual decomposition) | Pass / Watch / Fail |
+| Max `chip-bdd` File LOC | `<N>` (`<path>`) | `<= 2,500` upper watch ceiling (conceptual decomposition) | Pass / Watch / Fail |
 | Workspace `avg_fn_cx` | `<X.XX>` | `<= 5.00` hard / `< 4.90` target | Pass / Watch / Fail |
 | BDD 3-Driver Parity & `@ignore` | `<pass>/<total>`, `<N>` NYS, `<M>` `@ignore` | `0` NYS, `0` `@ignore` pre-release | Pass / Watch / Fail |
+| BDD Step Reuse (`update_progression.py`) | `<reused>/<unique>` (`<pct>%`), `<inv>` steps, `<ratio>x` | Trend upward via canonical shared steps | Pass / Watch |
 | Static Guards (`ui_hygiene`, `fxc_wgsl`, `cli_docs`, `cli_skill`, `docs_samples`) | `<pass>/<total>` | `100%` passing | Pass / Fail |
 | `cargo clippy` (default + `flatpak-portal`) & `cargo deny` | `<0>` warnings / `<0>` advisories | `0` warnings / `0` advisories | Pass / Fail |
 

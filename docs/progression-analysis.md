@@ -22,6 +22,7 @@
 | **Design Surface** | `9` traits · `1,484` types · `7,836` fns | `±0` · `+38` · `+434` | `±0` · `+38` · `+570` | Expanded workholding catalog types, `SimDiagnosticCounts`, `builtin://` persistence helpers, Start/Stop MCP controls, model-less fixture viewport sync, & atomic `chip-bdd` primitives/workflows (`+434` fns, shorter avg length) |
 | **Automated Tests** | `865` `#[test]` + `190` BDD scenarios | **`+36`** / **`+11`** | **`+41`** / **`+11`** | **`1,055`** distinct tests (`782` shipped `#[test]` + `83` `chip-bdd` meta-tests + `190` BDD scenarios; `1,054` passing + `1` ignored); `docs_samples_parity` expanded to **`8/8`** (embedded JPEG thumb parity) |
 | **3-Driver BDD Parity** | **`549 / 549`** (`0` NYS · `0` `@ignore`) | **`+29`** runs | **`+29`** runs | `190/190` in-process · `170/170` CLI (`20` `@gui` N/A) · `189/189` GUI (`1` CLI-only N/A); enforced in 9-job CI matrix with `--fail-on-unsupported` & new **`--fail-on-ignored`** release gate |
+| **BDD Step Reuse** | **`30 / 623` (`4.8%`)** · `757` steps · **`1.22x`** | **`+12`** reused (**`+1.4 pp`** · `+0.04x`) | **`+12`** reused (**`+1.4 pp`** · `+0.04x`) | Up from `18 / 534` (`3.4%`, `631` steps, `1.18x`) pre-Wave 1 (`v0.36.0` / `v0.36.0+cln`) & `18 / 489` (`3.7%`, `586` steps, `1.20x`) at `v0.31.0+cln` — Waves 1–5 (`+8` reused) + legacy BDD split (`+4` reused) grew reused canonical steps **`+66.7%`** (`164 / 757` = `21.7%` of all invocations) |
 | **Verification SLOC** | `144,687` (`38.5%` of Rust) | **`+6,192`** (`+0.4 pp`) | **`+8,199`** (`+0.7 pp`) | `82,295` unit/integration test SLOC (`22.1%`, `+2,738`) + `61,089` `chip-bdd` (`+3,302`) + `1,303` `.feature` (`+152`) — **`0.63:1`** verification-to-production ratio |
 | **Cyclomatic Complexity** | `37,923` total · **`4.84`** avg/fn | `+1,361` · **`-0.10`** | `+1,619` · **`-0.16`** | **All-time workspace low (`4.84` vs `4.94` S#4 / `5.00` `v0.36.0`)** — Waves 1–5 drove `4.94 → 4.88`, Phase 37 + legacy split + final hardening drove `4.88 → 4.84`; avg fn length shrank `48.6 → 47.5` SLOC (`-1.1`) |
 | **Max Prod File LOC (shipped)** | **`2,219`** (`carvera.rs`) | **`±0`** | **`-820`** (`-27.0%`) | **`-49.6%` below historical peak (`4,399`)**; **`0` shipped files exceed `2,500` LOC** across all `440` shipped prod files (`281` LOC headroom preserved across all 5 Phase 37 milestones & release polish!) |
@@ -141,6 +142,38 @@
 | **`chip-bdd`** | 5 | `crates/chip-bdd/src/steps/gui/extended.rs` | **1,583** | 1,396 | `28` fns — domain-renamed & slimmed `-413` LOC from `steps/gui_ext.rs` (`1,996 → 1,583`) |
 | **`chip-bdd`** | 6 | `crates/chip-bdd/src/steps/simulation/extended.rs` | **1,565** | 1,384 | `37` fns — domain-renamed & slimmed `-152` LOC from `steps/sim_ext.rs` (`1,717 → 1,565`) |
 
+### BDD Step Reuse Breakdown (Phase 28 Launch → `v0.37.0`)
+
+Tracked deterministically across every commit in [`scripts/update_progression.py`](../scripts/update_progression.py) and [`docs/progression.html`](./progression.html) by extracting normalized `(resolved_kind, step_text)` tuples across all `behavior/**/*.feature` blobs (resolving `And`/`But` to the preceding `Given`/`When`/`Then` keyword within each scenario/background block):
+
+#### Historical Step Reuse Trajectory
+
+| Milestone / Commit | Invocations | Unique Steps | Reused (`> 1×`) | Reuse % | Reuse Ratio | Engineering Context |
+|---|---:|---:|---:|---:|---:|---|
+| `4f0ef1a` (`#297`, BDD Launch) | `46` | `42` | `2` | `4.8%` | `1.10x` | Initial Option C compile-time Gherkin BDD harness |
+| `9cc1c88` (`v0.27.5`, `#310`) | `370` | `318` | `14` | `4.4%` | `1.16x` | Initial Rule 3 scenario sweep across core CAM/CAD/Sim domains |
+| `e99a012` (`v0.28.0`, `#326`) | `570` | `474` | `17` | `3.6%` | `1.20x` | Phase 28 full 3-driver BDD migration (`161` scenarios) |
+| `74a6340` (`v0.31.0+cln`, `#372`) | `586` | `489` | `18` | `3.7%` | `1.20x` | Fixture-plate 3-driver BDD expansion (`+1` reused step) |
+| `2c98f4f` / `efd8e81` (`v0.36.0` / `v0.36.0+cln`) | `631` | `534` | `18` | `3.4%` | `1.18x` | **Pre-Wave 1 trough:** `114` commits (`c53c1b5..efd8e81`) added `+45` single-use steps with `0` newly reused steps |
+| `184bc73` (`#443`, Wave 1) | `682` | `572` | `21` | `3.7%` | `1.19x` | Planning-time `@ignore` Phase 37 scenarios (`+3` reused steps) |
+| `96fbe51` / `a3b3838` (`#445`/`#448`, Waves 3a–5) | `698` | `577` | `26` | `4.5%` | `1.21x` | Composable-step refinement of Phase 37 scenarios (`+5` reused steps, `+0.8 pp`) |
+| **`7b6af2d` / `5c981d6` (`v0.37.0`)** | **`757`** | **`623`** | **`30`** | **`4.8%`** | **`1.22x`** | **Legacy BDD split of `15` mega-scenarios (`+4` reused steps; `+12` / `+1.4 pp` vs `v0.36.0`)** |
+
+#### Top 10 Reused Canonical BDD Steps at `v0.37.0` (`5c981d6` · `30` Reused Steps = `164 / 757` = `21.7%` of Invocations)
+
+| Rank | Kind | Canonical Step Text | Uses | Share |
+|---:|---|---|---:|---:|
+| 1 | `When` | `I generate toolpaths for the setup` | **67×** | `8.9%` |
+| 2 | `When` | `I run stock simulation for the setup` | **21×** | `2.8%` |
+| 3 | `When` | `I run volumetric 3D stock simulation for the setup` | **8×** | `1.1%` |
+| 4 | `When` | `I save the project file to disk and reload it` | **5×** | `0.7%` |
+| 5 | `Given` | `an open desktop workspace` | **4×** | `0.5%` |
+| 6 | `When` | `I attempt to generate toolpaths for the setup` | **4×** | `0.5%` |
+| 7 | `When` | `I validate the project` | **4×** | `0.5%` |
+| 8 | `Then` | `rapid moves clear all setup fixtures with zero fixture collisions` | **3×** | `0.4%` |
+| 9 | `Then` | `uncut bridge material remains at every generated tab location connecting the part to the surrounding stock` | **3×** | `0.4%` |
+| 10 | `When` | `I click the bottom status bar automation control` | **3×** | `0.4%` |
+
 ---
 
 ## 3. Key Engineering Conclusions (`efd8e81` → `5c981d6` · Waves 1–5 + Phase 37 `v0.37.0`)
@@ -178,10 +211,10 @@ All five Phase 37 milestones plus final UX/fixture polish landed cleanly inside 
 
 ## 5. Next Recommendations & Watch-Items Going Into Phase 38 (`v0.37.0` / `5c981d6`)
 
-1. **Apply `CODEBASE_AUDIT_INSTRUCTIONS.md` & the Planning-Time `@ignore` + `--fail-on-ignored` BDD Workflow in Phase 38:**
-   - Carry the newly codified [`CODEBASE_AUDIT_INSTRUCTIONS.md`](../CODEBASE_AUDIT_INSTRUCTIONS.md) playbook and planning-time `@ignore` composable-step workflow into Phase 38 so every milestone begins with domain-level Gherkin specs (`@ignore`) and closes with `--fail-on-unsupported --fail-on-ignored` (`0` NYS, `0` `@ignore`) and `0` `cargo deny` warnings.
-2. **Preserve `< 2,500` LOC Ceilings & Extract `workholding/mod.rs` Inline Tests When Next Touched:**
-   - Both `max_file_loc` (`2,219`, `281` LOC margin) and `max_bdd_loc` (`2,098`, `402` LOC margin) remain comfortably below `2,500`. Note two watch-items inside the Top 10: `chip-cam/src/workholding/mod.rs` (`2,183` LOC, `1,900` inline test SLOC — trivial extraction to `workholding/tests.rs` cuts it to `~283` LOC) and `chip-project/src/validation.rs` (`2,012` LOC, `566` inline test SLOC, newly in Top 10 after M141/M143).
+1. **Apply `CODEBASE_AUDIT_INSTRUCTIONS.md`, Planning-Time `@ignore`, & Grow BDD Step Reuse in Phase 38:**
+   - Carry the newly codified [`CODEBASE_AUDIT_INSTRUCTIONS.md`](../CODEBASE_AUDIT_INSTRUCTIONS.md) playbook and planning-time `@ignore` composable-step workflow into Phase 38 so every milestone begins with domain-level Gherkin specs (`@ignore`), reuses canonical shared steps (`30 / 623` / `4.8%` / `1.22x` baseline tracked automatically in `scripts/update_progression.py` & `docs/progression.html`) instead of bespoke mega-steps, and closes with `--fail-on-unsupported --fail-on-ignored` (`0` NYS, `0` `@ignore`) and `0` `cargo deny` warnings.
+2. **Keep the `2,500` LOC Upper Watch Ceiling & Focus on Conceptual Decomposition:**
+   - Retain **`2,500` physical LOC** as the upper watch ceiling (no artificial `< 2,200` LOC lowering) so cohesive modules like `carvera.rs` (`2,219` LOC) are never split arbitrarily. Focus instead on **conceptual decomposition** when a file genuinely mixes distinct responsibilities or approaches `2,500` LOC — for example, opportunistically extracting the `1,900` inline test SLOC from `chip-cam/src/workholding/mod.rs` (`2,183` LOC) into a sibling `tests.rs` module when next touched.
 3. **Target Advanced 4-Axis Toolpath & Surface-Finish Optimization (`Backlog 7.1–7.3`) in Phase 38:**
    - Prioritize `7.2` (eccentric orbital helical finishing, sub-axis vs. empty-air distinction in `rotary_2linear`, and `z_part` flank-contact tracking in `rotary4axis_sim::probe_eccentric_void_tangent_c`), `7.1` (consistent 4-axis effective tool-tip surface velocity / `G93` inverse-time feed modulation), and `7.3` (surface cutting-speed & finish-estimate viewport heatmap) inside modular `rotary4axis_sim/` and `viewport/` submodules.
 4. **Prioritize High-Leverage Ecosystem Workflows (`Backlog 4.1–4.4`):**

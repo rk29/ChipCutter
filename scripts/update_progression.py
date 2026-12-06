@@ -19,7 +19,7 @@ import os
 import re
 import subprocess
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -35,6 +35,7 @@ RE_CFG_TEST_MOD = re.compile(
 )
 RE_TAG = re.compile(r"@[A-Za-z0-9_:-]+")
 RE_SCENARIO = re.compile(r"^Scenario(?: Outline)?:")
+RE_STEP = re.compile(r"^(Given|When|Then|And|But)\s+(.+?)\s*$")
 
 # Release summaries for releases not yet recorded in an existing progression.html
 NEW_RELEASE_SUMMARIES: dict[str, str] = {
@@ -383,6 +384,37 @@ def analyze_feature(src: str) -> tuple[int, int, int, int, int, int]:
     return fsl, active, ignored, disabled, cli_na, gui_na
 
 
+def extract_feature_steps(src: str) -> Counter[tuple[str, str]]:
+    """Extract normalized (resolved_kind, step_text) invocation counts from a .feature blob.
+
+    Resolves `And` and `But` keywords to the preceding `Given`, `When`, or `Then`
+    keyword within the current Scenario / Background block, skipping comments
+    and fenced docstrings.
+    """
+    counts: Counter[tuple[str, str]] = Counter()
+    cur_kind: str | None = None
+    in_docstring = False
+    for raw in src.splitlines():
+        s = raw.strip()
+        if s.startswith('"""') or s.startswith("'''"):
+            in_docstring = not in_docstring
+            continue
+        if in_docstring or not s or s.startswith("#"):
+            continue
+        if s.startswith(("Feature:", "Rule:", "Background:", "Scenario:", "Scenario Outline:", "Examples:")):
+            cur_kind = None
+            continue
+        m = RE_STEP.match(s)
+        if not m:
+            continue
+        kw, text = m.group(1), re.sub(r"\s+", " ", m.group(2))
+        if kw in ("Given", "When", "Then"):
+            cur_kind = kw
+        resolved_kind = cur_kind if cur_kind is not None else kw
+        counts[(resolved_kind, text)] += 1
+    return counts
+
+
 def is_test_rs_path(path: str) -> bool:
     return (
         "/tests/" in path
@@ -477,6 +509,7 @@ def build_progression_data(repo_dir: Path, ref: str, html_path: Path) -> tuple[d
     wgsl_cache = {s: lex_rust_or_wgsl(blobs[s])[0] for s in wgsl_shas}
     md_cache = {s: sum(1 for ln in blobs[s].splitlines() if ln.strip()) for s in md_shas}
     feat_cache = {s: analyze_feature(blobs[s]) for s in feat_shas}
+    feat_steps_cache = {s: extract_feature_steps(blobs[s]) for s in feat_shas}
 
     # Determine final crate ordering (descending by SLOC at HEAD)
     head_crate_sloc: dict[str, int] = defaultdict(int)
@@ -509,6 +542,7 @@ def build_progression_data(repo_dir: Path, ref: str, html_path: Path) -> tuple[d
         test_files: list[tuple[int, int, int, int, str]] = []
         bdd_files: list[tuple[int, int, int, int, str]] = []
         all_rs_locs: list[tuple[int, str]] = []
+        step_counts: Counter[tuple[str, str]] = Counter()
 
         for path, bsha in trees[idx]:
             if path.endswith(".rs"):
@@ -547,6 +581,7 @@ def build_progression_data(repo_dir: Path, ref: str, html_path: Path) -> tuple[d
                 bdd_sc += ac
                 bdd_ign += ig
                 bdd_dis += di
+                step_counts.update(feat_steps_cache[bsha])
 
         prod_files.sort(key=lambda x: (x[0], x[4]))
         bdd_files.sort(key=lambda x: (x[0], x[4]))
@@ -571,6 +606,20 @@ def build_progression_data(repo_dir: Path, ref: str, html_path: Path) -> tuple[d
         avg_fn_cx = round(cx / fns, 2) if fns > 0 else 0.0
         avg_fn_len = round(rust_sloc / fns, 1) if fns > 0 else 0.0
 
+        bdd_step_invocations = sum(step_counts.values())
+        bdd_unique_steps = len(step_counts)
+        bdd_reused_steps = sum(1 for c in step_counts.values() if c > 1)
+        bdd_step_reuse_pct = (
+            round(100.0 * bdd_reused_steps / bdd_unique_steps, 1)
+            if bdd_unique_steps > 0
+            else 0.0
+        )
+        bdd_reuse_ratio = (
+            round(bdd_step_invocations / bdd_unique_steps, 2)
+            if bdd_unique_steps > 0
+            else 0.0
+        )
+
         pt = {
             "i": idx + 1,
             "sha": sha,
@@ -589,6 +638,11 @@ def build_progression_data(repo_dir: Path, ref: str, html_path: Path) -> tuple[d
             "bdd_ignored": bdd_ign,
             "bdd_disabled": bdd_dis,
             "bdd_sloc": bdd_sloc,
+            "bdd_step_invocations": bdd_step_invocations,
+            "bdd_unique_steps": bdd_unique_steps,
+            "bdd_reused_steps": bdd_reused_steps,
+            "bdd_step_reuse_pct": bdd_step_reuse_pct,
+            "bdd_reuse_ratio": bdd_reuse_ratio,
             "source_files": rs_files + wgsl_files,
             "rs_files": rs_files,
             "wgsl_files": wgsl_files,
@@ -621,12 +675,20 @@ def build_progression_data(repo_dir: Path, ref: str, html_path: Path) -> tuple[d
             prod_files.sort(key=lambda x: x[0], reverse=True)
             test_files.sort(key=lambda x: x[0], reverse=True)
             bdd_files.sort(key=lambda x: x[0], reverse=True)
+            top_reused_steps = [
+                {"kind": kind, "text": text, "count": count}
+                for (kind, text), count in sorted(
+                    ((k, c) for k, c in step_counts.items() if c > 1),
+                    key=lambda item: (-item[1], item[0][0], item[0][1]),
+                )[:10]
+            ]
             head_details = {
                 "prod_files": prod_files,
                 "test_files": test_files,
                 "bdd_files": bdd_files,
                 "ignored_unit_tests": ignored_unit,
                 "crate_sloc": dict(crate_sloc),
+                "top_reused_steps": top_reused_steps,
             }
 
     # Build releases array
@@ -660,6 +722,11 @@ def build_progression_data(repo_dir: Path, ref: str, html_path: Path) -> tuple[d
             "d_tests": pt["tests"] - (prev_pt["tests"] if prev_pt else 0),
             "bdd_scenarios": pt["bdd_scenarios"],
             "d_bdd_scenarios": pt["bdd_scenarios"] - (prev_pt["bdd_scenarios"] if prev_pt else 0),
+            "bdd_reused_steps": pt["bdd_reused_steps"],
+            "bdd_unique_steps": pt["bdd_unique_steps"],
+            "bdd_step_invocations": pt["bdd_step_invocations"],
+            "bdd_step_reuse_pct": pt["bdd_step_reuse_pct"],
+            "bdd_reuse_ratio": pt["bdd_reuse_ratio"],
             "crates": pt["crates"],
             "milestones": pt["milestones"],
             "ms_range": fmt_ms_range(ms_in_rel),
@@ -734,8 +801,19 @@ def build_progression_data(repo_dir: Path, ref: str, html_path: Path) -> tuple[d
         },
     }
 
+    bdd_step_reuse = {
+        "invocations": head_pt["bdd_step_invocations"],
+        "unique_steps": head_pt["bdd_unique_steps"],
+        "reused_steps": head_pt["bdd_reused_steps"],
+        "single_use_steps": head_pt["bdd_unique_steps"] - head_pt["bdd_reused_steps"],
+        "reuse_pct": head_pt["bdd_step_reuse_pct"],
+        "reuse_ratio": head_pt["bdd_reuse_ratio"],
+        "top_reused_steps": head_details.get("top_reused_steps", []),
+    }
+
     data = {
         "meta": meta,
+        "bdd_step_reuse": bdd_step_reuse,
         "top_crates": top_crates,
         "other_crates": other_crates,
         "all_crates": all_crates,
@@ -752,6 +830,16 @@ def print_summary(data: dict[str, Any], head_details: dict[str, Any]) -> None:
     head = series[-1]
     print(f"=== HEAD SUMMARY ({head['sha']} · {meta['head_tag_label']}) ===")
     print(json.dumps(meta, indent=2))
+    reuse = data.get("bdd_step_reuse", {})
+    print("\n=== BDD STEP REUSE (HEAD) ===")
+    print(
+        f"  Reused (>1x): {reuse.get('reused_steps', 0)} / {reuse.get('unique_steps', 0)} "
+        f"({reuse.get('reuse_pct', 0.0):.1f}%) · Invocations: {reuse.get('invocations', 0)} "
+        f"· Reuse ratio: {reuse.get('reuse_ratio', 0.0):.2f}x "
+        f"· Single-use: {reuse.get('single_use_steps', 0)}"
+    )
+    for rank, item in enumerate(reuse.get("top_reused_steps", []), 1):
+        print(f"  {rank:2d}. {item['count']:3d}x  {item['kind']:5s} {item['text']}")
     print("\n=== DAILY TABLE (last 5 days) ===")
     by_day: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for pt in series:
@@ -782,6 +870,7 @@ def print_summary(data: dict[str, Any], head_details: dict[str, Any]) -> None:
             f"ms={r['ms_range']:9s} ({r['milestones']}) sloc={r['rust_sloc']:,} ({r['d_rust_sloc']:+,}) "
             f"wgsl={r['wgsl_sloc']:,} ({r['d_wgsl_sloc']:+,}) f={r['source_files']} ({r['d_files']:+d}) "
             f"tests={r['tests']} ({r['d_tests']:+d}) bdd={r['bdd_scenarios']} ({r['d_bdd_scenarios']:+d}) "
+            f"reuse={r['bdd_reused_steps']}/{r['bdd_unique_steps']}({r['bdd_step_reuse_pct']:.1f}%,{r['bdd_reuse_ratio']:.2f}x) "
             f"max={r['max_file_loc']:,} ({r['d_max_file']:+d})"
         )
 
@@ -798,8 +887,9 @@ def print_summary(data: dict[str, Any], head_details: dict[str, Any]) -> None:
         ms = ",".join(f"M{m}" for m in p["ms_new"]) or (p["tag"] or "-")
         print(
             f"  #{p['i']:3d} `{p['sha']}` {ms:8s} dSLOC={ds:+6,d} (dPhys={dp:+6,d}) "
-            f"dTest={dt:+3d} (dTSLOC={dts:+5,d}) dBDD={db:+2d} Cx={p['avg_fn_cx']:.2f} "
-            f"max={p['max_file_loc']:,} | {p['subj'][:62]}"
+            f"dTest={dt:+3d} (dTSLOC={dts:+5,d}) dBDD={db:+2d} "
+            f"reuse={p['bdd_reused_steps']}/{p['bdd_unique_steps']}({p['bdd_step_reuse_pct']:.1f}%) "
+            f"Cx={p['avg_fn_cx']:.2f} max={p['max_file_loc']:,} | {p['subj'][:52]}"
         )
 
 
