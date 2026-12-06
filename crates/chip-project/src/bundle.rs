@@ -5,6 +5,10 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+use chip_fixtures::{
+    builtin_sample_asset_filename, is_builtin_asset_uri, is_valid_builtin_sample_uri,
+    resolve_builtin_sample_asset_bytes,
+};
 use chip_machines::{is_builtin_machine_id, resolve_machine_definition};
 use chip_post::{PostProfile, builtin_post_profiles, resolve_post_profile};
 use serde::{Deserialize, Serialize};
@@ -12,7 +16,10 @@ use thiserror::Error;
 use zip::{CompressionMethod, DateTime, System, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 use crate::{
-    document::{ProjectDocument, compute_sha256_hex, resolve_model_path},
+    document::{
+        ProjectDocument, compute_sha256_hex, load_model_entry_cad_doc_from_project,
+        resolve_model_path,
+    },
     toml_io::ProjectIoError,
 };
 
@@ -136,6 +143,16 @@ pub fn pack_chipz_bundle_with_options(
             .find(|(key, _)| *key == model.id || *key == model.path)
         {
             mem_bytes.to_vec()
+        } else if is_builtin_asset_uri(&model.path) {
+            resolve_builtin_sample_asset_bytes(&model.path)
+                .map_err(|_| BundleError::MissingModelBytes {
+                    model_id: model.id.clone(),
+                    path: model.path.clone(),
+                })?
+                .ok_or_else(|| BundleError::MissingModelBytes {
+                    model_id: model.id.clone(),
+                    path: model.path.clone(),
+                })?
         } else {
             let disk_path = resolve_model_path(project_dir, &model.path);
             std::fs::read(&disk_path).map_err(|source| {
@@ -153,9 +170,8 @@ pub fn pack_chipz_bundle_with_options(
             })?
         };
 
-        let base_fname = Path::new(&model.path)
-            .file_name()
-            .and_then(|s| s.to_str())
+        let base_fname = builtin_sample_asset_filename(&model.path)
+            .or_else(|| Path::new(&model.path).file_name().and_then(|s| s.to_str()))
             .map(sanitize_bundle_filename)
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| format!("{}.step", sanitize_bundle_filename(&model.id)));
@@ -187,6 +203,20 @@ pub fn pack_chipz_bundle_with_options(
             .find(|(key, _)| *key == sk.id || *key == asset.path)
         {
             Some(mem_bytes.to_vec())
+        } else if is_builtin_asset_uri(&asset.path) {
+            let bytes = resolve_builtin_sample_asset_bytes(&asset.path)
+                .map_err(|e| BundleError::Io {
+                    path: asset.path.clone(),
+                    source: std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string()),
+                })?
+                .ok_or_else(|| BundleError::Io {
+                    path: asset.path.clone(),
+                    source: std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "unregistered built-in vector URI",
+                    ),
+                })?;
+            Some(bytes)
         } else {
             let disk_path = resolve_model_path(project_dir, &asset.path);
             match std::fs::read(&disk_path) {
@@ -211,9 +241,8 @@ pub fn pack_chipz_bundle_with_options(
                 chip_sketch::VectorAssetFormat::Dxf => "dxf",
                 chip_sketch::VectorAssetFormat::Svg => "svg",
             };
-            let base_fname = Path::new(&asset.path)
-                .file_name()
-                .and_then(|s| s.to_str())
+            let base_fname = builtin_sample_asset_filename(&asset.path)
+                .or_else(|| Path::new(&asset.path).file_name().and_then(|s| s.to_str()))
                 .map(sanitize_bundle_filename)
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| format!("{}.{ext}", sanitize_bundle_filename(&sk.id)));
@@ -690,6 +719,15 @@ pub fn external_or_suspicious_assets_referenced(
     const FONT_EXTS: &[&str] = &["ttf", "otf", "ttc"];
 
     for model in &project.models {
+        if is_builtin_asset_uri(&model.path) {
+            let allowed = is_valid_builtin_sample_uri(&model.path)
+                && builtin_sample_asset_filename(&model.path)
+                    .is_some_and(|fname| is_expected_asset_extension(Path::new(fname), MODEL_EXTS));
+            if !allowed {
+                flagged.push(PathBuf::from(&model.path));
+            }
+            continue;
+        }
         let resolved = resolve_model_path(project_dir, &model.path);
         if is_path_outside_project_dir(project_dir, &model.path, &resolved)
             || !is_expected_asset_extension(&resolved, MODEL_EXTS)
@@ -699,11 +737,21 @@ pub fn external_or_suspicious_assets_referenced(
     }
     for sk in &project.sketches {
         if let Some(asset) = &sk.source_asset {
-            let resolved = resolve_model_path(project_dir, &asset.path);
-            if is_path_outside_project_dir(project_dir, &asset.path, &resolved)
-                || !is_expected_asset_extension(&resolved, VECTOR_EXTS)
-            {
-                flagged.push(resolved);
+            if is_builtin_asset_uri(&asset.path) {
+                let allowed = is_valid_builtin_sample_uri(&asset.path)
+                    && builtin_sample_asset_filename(&asset.path).is_some_and(|fname| {
+                        is_expected_asset_extension(Path::new(fname), VECTOR_EXTS)
+                    });
+                if !allowed {
+                    flagged.push(PathBuf::from(&asset.path));
+                }
+            } else {
+                let resolved = resolve_model_path(project_dir, &asset.path);
+                if is_path_outside_project_dir(project_dir, &asset.path, &resolved)
+                    || !is_expected_asset_extension(&resolved, VECTOR_EXTS)
+                {
+                    flagged.push(resolved);
+                }
             }
         }
         for ent in &sk.entities {
@@ -831,7 +879,8 @@ pub fn load_project_or_chipz(path: &Path) -> Result<LoadedProjectInput, String> 
 }
 
 /// Loads and transforms the primary `ModelRole::Part` CAD/mesh document for `proj` relative to
-/// `proj_dir`, returning [`chip_cad::CadDocument::empty`] for Pure-2D projects without 3D models.
+/// `proj_dir` (or via allowlisted `builtin://sample/...` URIs), returning
+/// [`chip_cad::CadDocument::empty`] for Pure-2D projects without 3D models.
 pub fn load_primary_cad_for_project(
     proj: &ProjectDocument,
     proj_dir: Option<&Path>,
@@ -839,11 +888,5 @@ pub fn load_primary_cad_for_project(
     let Some(first) = proj.primary_part_model() else {
         return Ok(chip_cad::CadDocument::empty());
     };
-    let model_path = resolve_model_path(proj_dir, &first.path);
-    chip_cad::load_model_entry_cad_doc_transformed(
-        &model_path,
-        first.unit_override,
-        &first.transform,
-    )
-    .map_err(|e| format!("failed to load model '{}': {e}", model_path.display()))
+    load_model_entry_cad_doc_from_project(proj_dir, first)
 }

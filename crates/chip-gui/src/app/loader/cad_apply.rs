@@ -3,8 +3,8 @@ use std::{path::Path, sync::Arc};
 use chip_cad::{CadDocument, CadPicker, TopologyGraph};
 use chip_demos::{SampleBuildContext, SampleFocusHint};
 use chip_project::{
-    ModelEntry, OperationReloadOutcome, ProjectDocument, portable_model_path,
-    rebind_project_to_reloaded_cad,
+    ModelEntry, OperationReloadOutcome, ProjectDocument, format_builtin_sample_uri,
+    portable_model_path, rebind_project_to_reloaded_cad,
 };
 
 use crate::{
@@ -106,10 +106,11 @@ impl ChipCutterApp {
         self.session.external_step_modified = false;
         let was_model_empty = self.assets.model.is_none();
         let mut fit_camera = true;
+        let mut reset_isometric_camera = true;
         let mut auto_generate_and_sim = false;
 
         match purpose {
-            LoadPurpose::SeedBlankSample => {
+            LoadPurpose::SeedBlankSample(sample_id) => {
                 self.prepare_for_project_replacement(None, None);
                 self.session.project_file_path = None;
                 let mut proj = ProjectDocument::new("Untitled Job");
@@ -125,9 +126,10 @@ impl ChipCutterApp {
                 {
                     proj.apply_machine_defaults(&m, true);
                 }
+                let spec = sample_id.spec();
                 proj.models = vec![ModelEntry {
                     id: "model_1".to_string(),
-                    path: doc.source_name.clone(),
+                    path: format_builtin_sample_uri(spec.canonical_slug, spec.default_filename),
                     sha256: sha256_hex.clone(),
                     role: Default::default(),
                     unit_override,
@@ -146,7 +148,7 @@ impl ChipCutterApp {
                 match sample_id.build_project(&SampleBuildContext {
                     doc: Some(&doc),
                     topo: Some(&topo),
-                    asset_path: Some(doc.source_name.clone()),
+                    asset_path: None,
                     sha256_hex: &sha256_hex,
                     available_tools: &seed_tools,
                     empty_project: false,
@@ -294,6 +296,7 @@ impl ChipCutterApp {
                 self.overlay_prefs.auto_sim_after_gen = false;
                 self.highlight.preview_tab_marker_wcs = None;
                 fit_camera = true;
+                reset_isometric_camera = false;
             }
             LoadPurpose::ReloadRebind { update_path } => {
                 if let Some(seeded) = pre_seeded_project {
@@ -303,6 +306,7 @@ impl ChipCutterApp {
                     self.sync_active_machine_tools();
                 }
                 fit_camera = was_model_empty;
+                reset_isometric_camera = was_model_empty;
                 let preserved_xf = self
                     .project
                     .primary_part_model()
@@ -343,9 +347,6 @@ impl ChipCutterApp {
             (td, tp, tt)
         };
 
-        if fit_camera {
-            self.camera.fit_aabb(&final_doc.aabb_mm);
-        }
         self.highlight.hovered = None;
         self.highlight.selected = None;
 
@@ -364,6 +365,12 @@ impl ChipCutterApp {
         });
         self.workers.cached_frame_geo = None;
         self.refresh_dependent_expressions();
+
+        if reset_isometric_camera {
+            self.reset_and_fit_isometric_workspace_camera();
+        } else if fit_camera {
+            self.fit_scene_to_viewport();
+        }
 
         if auto_generate_and_sim {
             self.overlay_prefs.auto_sim_after_gen = true;

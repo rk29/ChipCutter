@@ -6,8 +6,12 @@
 use std::path::Path;
 use std::path::PathBuf;
 
-use chip_cad::{CadKernel, MonstertruckKernel};
-use chip_cam::{FixtureBody, Operation, OperationKind, Setup, WorkOffsetSlot};
+use chip_cad::{CadKernel, MonstertruckKernel, TopologyGraph};
+use chip_cam::{
+    FixtureBody, FixtureKind, Operation, OperationKind, Setup, WorkOffsetSlot,
+    resolve_setup_fixtures,
+};
+use chip_demos::{SampleBuildContext, SampleId};
 use chip_machines::{
     builtin_machine_definitions, clone_machine_definition, resolve_machine_definition,
     save_user_machine_in,
@@ -19,8 +23,9 @@ use chip_post::{
 #[cfg(test)]
 use chip_project::{BundleError, ProjectIoError};
 use chip_project::{
-    DiagnosticSeverity, ModelEntry, ProjectDocument, ProjectValidationReport, TempExtractGuard,
-    compute_sha256_hex, create_private_temp_extract_dir, validate_project,
+    DiagnosticSeverity, ModelEntry, ModelRole, ProjectDocument, ProjectValidationReport,
+    TempExtractGuard, compute_sha256_hex, create_private_temp_extract_dir, is_builtin_asset_uri,
+    is_builtin_sample_uri, load_primary_cad_for_project, validate_project,
 };
 use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::default_starter_tool_library;
@@ -80,6 +85,11 @@ pub struct ProjectState {
     pub traversal_extract_dir: Option<PathBuf>,
     pub corrupt_unpack_err: Option<DriverUnsafeBundleError>,
     pub traversal_unpack_err: Option<DriverUnsafeBundleError>,
+
+    // Phase 37 (M143): built-in sample persistence & portable archive materialization
+    pub builtin_sample_active: bool,
+    pub reloaded_project_dir: Option<PathBuf>,
+    pub active_validation_dir: Option<PathBuf>,
 }
 
 pub fn register(reg: &mut StepRegistry) {
@@ -161,6 +171,28 @@ pub fn register(reg: &mut StepRegistry) {
     reg.then(
         "unpacking the corrupted bundle fails with an archive error and unpacking the path-traversal bundle is rejected without writing outside the extraction directory",
         then_verify_unsafe_chipz_rejections,
+    );
+
+    // Phase 37 (M143): builtin_sample_persistence.feature
+    reg.given(
+        "a built-in sample project with synthetic part and fixture geometry",
+        given_builtin_sample_project_with_part_and_fixture,
+    );
+    reg.then(
+        "the reloaded project restores both the part and fixture geometry without missing file errors",
+        then_reloaded_project_restores_part_and_fixture_geometry,
+    );
+    reg.then(
+        "project validation succeeds with zero errors",
+        then_project_validation_succeeds_with_zero_errors,
+    );
+    reg.then(
+        "every setup operation produces a valid toolpath",
+        then_every_setup_operation_produces_valid_toolpath,
+    );
+    reg.then(
+        "the unpacked portable .chipz bundle contains concrete geometry files on disk for the part and fixtures",
+        then_unpacked_chipz_contains_concrete_part_and_fixture_files,
     );
 }
 
@@ -284,8 +316,19 @@ fn when_save_and_reload_project(world: &mut BddWorld) -> Result<(), StepError> {
         .map_err(|e| StepError::Execution(format!("re-serialize reloaded project: {e}")))?;
 
     world.project_state.saved_toml = saved_toml;
-    world.project_state.reloaded_project = Some(reloaded);
+    world.project_state.reloaded_project = Some(reloaded.clone());
+    world.project_state.reloaded_project_dir = Some(dir.clone());
     world.project_state.resaved_toml = resaved_toml;
+
+    if world.project_state.builtin_sample_active {
+        let reloaded_cad = load_primary_cad_for_project(&reloaded, Some(&dir))
+            .map_err(|e| StepError::Execution(format!("reload primary built-in CAD: {e}")))?;
+        world.project = Some(reloaded);
+        world.cad_doc = Some(reloaded_cad);
+        world.cad_revision = world.cad_revision.saturating_add(1).max(1);
+        world.primary_model_bytes = None;
+        world.project_state.active_validation_dir = Some(dir);
+    }
     Ok(())
 }
 
@@ -824,6 +867,18 @@ fn when_pack_and_unpack_chipz_bundle(world: &mut BddWorld) -> Result<(), StepErr
             .pack_and_unpack_bundle(&project, &src_dir, &chipz_path, &extract_dir)?;
     world.mark_driver_exercised();
 
+    if world.project_state.builtin_sample_active {
+        let unpacked_cad =
+            load_primary_cad_for_project(&roundtrip.unpacked_project, Some(&roundtrip.extract_dir))
+                .map_err(|e| {
+                    StepError::Execution(format!("load primary CAD from unpacked bundle: {e}"))
+                })?;
+        world.project = Some(roundtrip.unpacked_project.clone());
+        world.cad_doc = Some(unpacked_cad);
+        world.cad_revision = world.cad_revision.saturating_add(1).max(1);
+        world.primary_model_bytes = None;
+        world.project_state.active_validation_dir = Some(roundtrip.extract_dir.clone());
+    }
     world.project_state.bundle_roundtrip = Some(roundtrip);
     Ok(())
 }
@@ -1050,6 +1105,300 @@ fn then_verify_unsafe_chipz_rejections(world: &mut BddWorld) -> Result<(), StepE
                 .join(&world.project_state.traversal_escape_filename)
                 .display()
         )));
+    }
+    Ok(())
+}
+
+// ── Phase 37 (M143): Built-In Sample Project Persistence & Portable Archiving ───────────────────
+
+fn given_builtin_sample_project_with_part_and_fixture(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let suffix = world.rng.u32_range("builtin_sample_suffix", 100, 999);
+    let sample_id = SampleId::ReachMeasureBosses;
+    let raw_bytes = sample_id
+        .generate_asset_bytes()
+        .map_err(|e| StepError::Execution(format!("generate built-in sample STEP: {e}")))?
+        .ok_or_else(|| StepError::Execution("ReachMeasureBosses missing STEP bytes".to_string()))?;
+    let sha = compute_sha256_hex(&raw_bytes);
+    let doc = MonstertruckKernel
+        .load_step_bytes(
+            sample_id.spec().default_filename,
+            &raw_bytes,
+            DEFAULT_TESS_CHORD_TOL_MM,
+        )
+        .map_err(|e| StepError::Execution(format!("load built-in sample STEP: {e}")))?;
+    let topo = TopologyGraph::build(&doc);
+    let starter = default_starter_tool_library();
+
+    let mut project = sample_id
+        .build_project(&SampleBuildContext {
+            doc: Some(&doc),
+            topo: Some(&topo),
+            asset_path: None,
+            sha256_hex: &sha,
+            available_tools: &starter.tools,
+            empty_project: false,
+        })
+        .map_err(|e| StepError::Execution(format!("build built-in sample project: {e}")))?;
+    project.project_name = format!("Built-In Reach & Stop Block {suffix}");
+
+    // Save ONLY the standalone `.chip.toml` manifest into a clean directory with zero sidecar CAD files.
+    let src_dir = alloc_temp_dir(world, "bdd_builtin_sample_src")?;
+    project
+        .save_to_path(&src_dir.join("job.chip.toml"))
+        .map_err(|e| StepError::Execution(format!("save built-in sample source manifest: {e}")))?;
+
+    world.project = Some(project.clone());
+    world.cad_doc = Some(doc);
+    world.cad_revision = 1;
+    world.primary_model_bytes = None;
+    world.project_state.builtin_sample_active = true;
+    world.project_state.bundle_src_dir = Some(src_dir);
+    world.project_state.bundle_src_project = Some(project);
+    world.project_state.active_validation_dir = None;
+    Ok(())
+}
+
+fn then_reloaded_project_restores_part_and_fixture_geometry(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let reloaded = world
+        .project_state
+        .reloaded_project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("reloaded_project".to_string()))?;
+    let reloaded_dir = world
+        .project_state
+        .reloaded_project_dir
+        .as_deref()
+        .ok_or_else(|| StepError::MissingState("reloaded_project_dir".to_string()))?;
+
+    let part_models: Vec<&ModelEntry> = reloaded
+        .models
+        .iter()
+        .filter(|m| m.role == ModelRole::Part)
+        .collect();
+    let fixture_models: Vec<&ModelEntry> = reloaded
+        .models
+        .iter()
+        .filter(|m| m.role == ModelRole::Fixture)
+        .collect();
+    if part_models.is_empty() || fixture_models.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "reloaded built-in sample must contain both part ({}) and fixture ({}) model entries",
+            part_models.len(),
+            fixture_models.len()
+        )));
+    }
+    for m in &reloaded.models {
+        if !is_builtin_sample_uri(&m.path) {
+            return Err(StepError::Assertion(format!(
+                "expected builtin://sample/... URI on reloaded model '{}', got '{}'",
+                m.id, m.path
+            )));
+        }
+    }
+
+    // Confirm no loose CAD/mesh files were written alongside the saved `.chip.toml`.
+    let sidecar_files: Vec<PathBuf> = std::fs::read_dir(reloaded_dir)
+        .map_err(|e| StepError::Execution(format!("read reloaded dir: {e}")))?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|ext| matches!(ext, "step" | "stp" | "stl" | "obj" | "3mf"))
+        })
+        .collect();
+    if !sidecar_files.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "standalone saved .chip.toml directory should not require sidecar CAD files, found: {sidecar_files:?}"
+        )));
+    }
+
+    let part_doc = load_primary_cad_for_project(reloaded, Some(reloaded_dir))
+        .map_err(|e| StepError::Assertion(format!("reloaded part geometry failed to load: {e}")))?;
+    if !part_doc.has_3d_geometry() {
+        return Err(StepError::Assertion(
+            "reloaded built-in sample part CAD has no 3D geometry".to_string(),
+        ));
+    }
+
+    let fixture_docs = reloaded.load_fixture_cad_documents(Some(reloaded_dir));
+    for fm in &fixture_models {
+        let Some(fdoc) = fixture_docs.get(&fm.id) else {
+            return Err(StepError::Assertion(format!(
+                "reloaded built-in fixture '{}' ('{}') did not restore CAD geometry",
+                fm.id, fm.path
+            )));
+        };
+        if !fdoc.has_3d_geometry() {
+            return Err(StepError::Assertion(format!(
+                "reloaded built-in fixture '{}' has no 3D geometry",
+                fm.id
+            )));
+        }
+    }
+
+    // Also verify every Setup ImportedModel fixture resolves cleanly against restored fixture docs.
+    for setup in &reloaded.setups {
+        let rs = setup
+            .resolve_with_sketches(&part_doc, &reloaded.sketches, reloaded.display_units)
+            .map_err(|e| StepError::Assertion(format!("resolve setup '{}': {e}", setup.name)))?;
+        let resolved_fixtures = resolve_setup_fixtures(setup, &rs, reloaded.display_units, |mid| {
+            fixture_docs.get(mid)
+        })
+        .map_err(|e| {
+            StepError::Assertion(format!("resolve fixtures for setup '{}': {e}", setup.name))
+        })?;
+        let imported_count = setup
+            .fixtures
+            .iter()
+            .filter(|f| f.enabled && matches!(f.kind, FixtureKind::ImportedModel { .. }))
+            .count();
+        if imported_count == 0 || resolved_fixtures.len() < imported_count {
+            return Err(StepError::Assertion(format!(
+                "setup '{}' expected >= {imported_count} resolved imported fixture(s), got {}",
+                setup.name,
+                resolved_fixtures.len()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn then_project_validation_succeeds_with_zero_errors(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let report = world
+        .cam_2d
+        .validation_report
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    if !report.is_valid() {
+        return Err(StepError::Assertion(format!(
+            "expected project validation to succeed with 0 errors, got {} error(s): {:?}",
+            report.error_count(),
+            report.diagnostics
+        )));
+    }
+    Ok(())
+}
+
+fn then_every_setup_operation_produces_valid_toolpath(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let setup_idx = world.active_setup_idx;
+    let setup = project
+        .setups
+        .get(setup_idx)
+        .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+    let active_ops: Vec<(usize, &Operation)> = setup
+        .operations
+        .iter()
+        .enumerate()
+        .filter(|(_, op)| !op.suppressed)
+        .collect();
+    if active_ops.is_empty() {
+        return Err(StepError::Assertion(
+            "expected at least one non-suppressed operation in setup".to_string(),
+        ));
+    }
+    for (op_idx, op) in active_ops {
+        let Some((_, tp)) =
+            world
+                .toolpath_cache
+                .get_for_operation(project, setup_idx, op_idx, world.cad_revision)
+        else {
+            return Err(StepError::Assertion(format!(
+                "operation '{}' ({}) did not produce a cached toolpath",
+                op.name, op.id
+            )));
+        };
+        if tp.segments_wcs.is_empty() {
+            return Err(StepError::Assertion(format!(
+                "operation '{}' ({}) produced an empty toolpath",
+                op.name, op.id
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn then_unpacked_chipz_contains_concrete_part_and_fixture_files(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let roundtrip = world
+        .project_state
+        .bundle_roundtrip
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("bundle_roundtrip".to_string()))?;
+    let unpacked = &roundtrip.unpacked_project;
+    let part_models: Vec<&ModelEntry> = unpacked
+        .models
+        .iter()
+        .filter(|m| m.role == ModelRole::Part)
+        .collect();
+    let fixture_models: Vec<&ModelEntry> = unpacked
+        .models
+        .iter()
+        .filter(|m| m.role == ModelRole::Fixture)
+        .collect();
+    if part_models.is_empty() || fixture_models.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "unpacked .chipz bundle must preserve part ({}) and fixture ({}) model entries",
+            part_models.len(),
+            fixture_models.len()
+        )));
+    }
+    if roundtrip.model_count < unpacked.models.len() {
+        return Err(StepError::Assertion(format!(
+            "expected >= {} concrete model files in unpacked bundle, got {}",
+            unpacked.models.len(),
+            roundtrip.model_count
+        )));
+    }
+    for m in &unpacked.models {
+        if is_builtin_asset_uri(&m.path) {
+            return Err(StepError::Assertion(format!(
+                "unpacked .chipz model '{}' still references builtin URI '{}' instead of concrete file",
+                m.id, m.path
+            )));
+        }
+        let concrete_path = roundtrip.extract_dir.join(&m.path);
+        let meta = std::fs::metadata(&concrete_path).map_err(|e| {
+            StepError::Assertion(format!(
+                "expected concrete geometry file '{}' on disk in unpacked bundle: {e}",
+                concrete_path.display()
+            ))
+        })?;
+        if !meta.is_file() || meta.len() == 0 {
+            return Err(StepError::Assertion(format!(
+                "concrete geometry file '{}' in unpacked bundle is empty",
+                concrete_path.display()
+            )));
+        }
+    }
+    let part_doc = load_primary_cad_for_project(unpacked, Some(&roundtrip.extract_dir))
+        .map_err(|e| StepError::Assertion(format!("load unpacked part geometry: {e}")))?;
+    if !part_doc.has_3d_geometry() {
+        return Err(StepError::Assertion(
+            "unpacked part geometry has no 3D geometry".to_string(),
+        ));
+    }
+    let fix_docs = unpacked.load_fixture_cad_documents(Some(&roundtrip.extract_dir));
+    for fm in &fixture_models {
+        if !fix_docs.get(&fm.id).is_some_and(|d| d.has_3d_geometry()) {
+            return Err(StepError::Assertion(format!(
+                "unpacked fixture '{}' failed to load concrete 3D geometry from disk",
+                fm.id
+            )));
+        }
     }
     Ok(())
 }

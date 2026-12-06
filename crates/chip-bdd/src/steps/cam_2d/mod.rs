@@ -118,10 +118,14 @@ pub(super) fn when_validate_project(world: &mut BddWorld) -> Result<(), StepErro
     let model_ref = model_bytes
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let report =
-        world
-            .driver
-            .validate_project(project, None, world.cad_doc.as_ref(), model_ref, None)?;
+    let project_dir = world.project_state.active_validation_dir.as_deref();
+    let report = world.driver.validate_project(
+        project,
+        project_dir,
+        world.cad_doc.as_ref(),
+        model_ref,
+        None,
+    )?;
     world.mark_driver_exercised();
     world.cam_2d.validation_report = Some(report);
     Ok(())

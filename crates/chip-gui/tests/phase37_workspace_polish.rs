@@ -365,3 +365,165 @@ fn clicking_bottom_status_bar_mcp_pill_in_network_mode_without_token_opens_setti
         "must open Application Settings directly to MCP Server section so user can configure a bearer token"
     );
 }
+
+#[test]
+fn opening_sample_or_project_resets_isometric_camera_and_frames_model_stock_and_fixtures() {
+    use chip_demos::SampleId;
+    use chip_gui::camera::{CadCamera, OrbitMode, StandardView};
+    use chip_math::DVec3;
+    use chip_project::{
+        TempExtractGuard, create_private_temp_extract_dir, is_builtin_sample_uri, validate_project,
+    };
+
+    let ctx = egui::Context::default();
+    let mut app = ChipCutterApp::new_headless(&ctx);
+    let viewport_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+
+    // Perturb camera far away from default isometric view (orbit, pan, zoom) in FreeTrackball mode.
+    app.camera_mut().set_orbit_mode(OrbitMode::FreeTrackball);
+    app.camera_mut().orbit_pixels(egui::vec2(240.0, -180.0));
+    app.camera_mut()
+        .pan_pixels(egui::vec2(-320.0, 210.0), 800.0);
+    app.camera_mut()
+        .zoom_at_cursor(4.2, Some(viewport_rect.center()), viewport_rect);
+    let perturbed_target = app.camera().target_mm;
+    let (_, perturbed_fwd, _, _) = app.camera().basis();
+
+    // 1. Load built-in sample with synthetic part + raw stock + enabled imported fixture.
+    app.load_catalog_sample_headless(&ctx, SampleId::ReachMeasureBosses)
+        .expect("ReachMeasureBosses sample should load cleanly");
+    assert_eq!(
+        app.loaded_fixture_model_count(),
+        1,
+        "preloaded 31-step-stop-fixture.stl must be loaded in memory"
+    );
+    assert!(
+        app.project()
+            .models
+            .iter()
+            .all(|m| is_builtin_sample_uri(&m.path)),
+        "in-memory built-in sample models must carry builtin://sample/... URIs: {:?}",
+        app.project().models
+    );
+
+    let ws_bounds = app
+        .compute_active_workspace_bounds_world()
+        .expect("workspace bounds must be valid after sample load");
+    let part_aabb = app.effective_cad_doc_and_rev().unwrap().0.aabb_mm;
+    assert!(
+        ws_bounds.size().length() > part_aabb.size().length() + 1.0,
+        "workspace bounds ({ws_bounds:?}) must expand beyond part alone ({part_aabb:?}) to include stock and enabled fixtures"
+    );
+
+    // Camera must snap to StandardView::Isometric (matching reference iso basis) and not keep prior view.
+    let mut ref_cam = CadCamera {
+        turntable_frame: app.camera().turntable_frame,
+        ..CadCamera::default()
+    };
+    ref_cam.set_standard_view(StandardView::Isometric);
+    let (_, ref_fwd, ref_right, ref_up) = ref_cam.basis();
+    let (_, cur_fwd, cur_right, cur_up) = app.camera().basis();
+    assert!(
+        (cur_fwd - ref_fwd).length() < 1e-6
+            && (cur_right - ref_right).length() < 1e-6
+            && (cur_up - ref_up).length() < 1e-6,
+        "camera basis must reset cleanly to StandardView::Isometric even from FreeTrackball mode"
+    );
+    assert!(
+        (cur_fwd - perturbed_fwd).length() > 0.1
+            || (app.camera().target_mm - perturbed_target).length() > 1.0,
+        "camera must not carry over prior perturbed view"
+    );
+    assert!(
+        (app.camera().target_mm - ws_bounds.center()).length() < 1e-6,
+        "camera target must center on combined workspace bounds"
+    );
+    for x in [ws_bounds.min.x, ws_bounds.max.x] {
+        for y in [ws_bounds.min.y, ws_bounds.max.y] {
+            for z in [ws_bounds.min.z, ws_bounds.max.z] {
+                let pt = app
+                    .camera()
+                    .project_world_to_screen(DVec3::new(x, y, z), viewport_rect)
+                    .expect("workspace corner must project in front of camera");
+                assert!(
+                    viewport_rect.contains(pt),
+                    "workspace corner ({x:.1}, {y:.1}, {z:.1}) projected outside viewport: {pt:?}"
+                );
+            }
+        }
+    }
+
+    // 2. Save standalone `.chip.toml` to a clean temp dir (no sibling STEP/STL files) and reopen
+    //    in a fresh app whose camera has been perturbed again.
+    let tmp_dir = create_private_temp_extract_dir("chipcutter_m143_gui_persist").unwrap();
+    let _guard = TempExtractGuard::new(tmp_dir.clone());
+    let saved_path = tmp_dir.join("reach_sample.chip.toml");
+    app.save_project_headless(&saved_path)
+        .expect("saving built-in sample .chip.toml should succeed");
+
+    let mut fresh_app = ChipCutterApp::new_headless(&ctx);
+    fresh_app
+        .camera_mut()
+        .orbit_pixels(egui::vec2(-190.0, 140.0));
+    fresh_app
+        .camera_mut()
+        .pan_pixels(egui::vec2(260.0, -180.0), 800.0);
+    fresh_app
+        .camera_mut()
+        .zoom_at_cursor(0.25, Some(viewport_rect.center()), viewport_rect);
+
+    fresh_app
+        .open_project_headless(&saved_path)
+        .expect("reopening saved built-in sample .chip.toml should succeed");
+    assert!(fresh_app.effective_cad_doc_and_rev().is_some());
+    assert_eq!(fresh_app.loaded_fixture_model_count(), 1);
+    let val = validate_project(
+        fresh_app.project(),
+        Some(&tmp_dir),
+        fresh_app.effective_cad_doc_and_rev().map(|(d, _)| d),
+    );
+    assert!(
+        val.is_valid(),
+        "reopened built-in sample project must validate with 0 errors: {:?}",
+        val.diagnostics
+    );
+
+    let reopened_bounds = fresh_app
+        .compute_active_workspace_bounds_world()
+        .expect("reopened project workspace bounds must be valid");
+    assert!(
+        (fresh_app.camera().target_mm - reopened_bounds.center()).length() < 1e-6,
+        "reopening saved project must reset and fit isometric camera to workspace bounds"
+    );
+
+    // 3. Associative ReloadRebind (when a model is already loaded) MUST preserve user orbit/pan/zoom!
+    let (v1_step, v2_step) = chip_fixtures::sample_revised_part_pair_step().unwrap();
+    let v1_path = tmp_dir.join("rev_v1.step");
+    let v2_path = tmp_dir.join("rev_v2.step");
+    std::fs::write(&v1_path, v1_step.as_bytes()).unwrap();
+    std::fs::write(&v2_path, v2_step.as_bytes()).unwrap();
+    fresh_app
+        .import_step_headless(&v1_path)
+        .expect("v1 STEP import should succeed");
+    fresh_app
+        .camera_mut()
+        .orbit_pixels(egui::vec2(145.0, -75.0));
+    fresh_app
+        .camera_mut()
+        .pan_pixels(egui::vec2(80.0, -40.0), 800.0);
+    let before_rebind_target = fresh_app.camera().target_mm;
+    let before_rebind_yaw = fresh_app.camera().yaw_rad;
+    let before_rebind_pitch = fresh_app.camera().pitch_rad;
+    let before_rebind_dist = fresh_app.camera().distance_mm;
+
+    fresh_app
+        .replace_step_with_rebind_headless(&v2_path)
+        .expect("ReloadRebind should succeed");
+    assert!(
+        (fresh_app.camera().target_mm - before_rebind_target).length() < 1e-9
+            && (fresh_app.camera().yaw_rad - before_rebind_yaw).abs() < 1e-9
+            && (fresh_app.camera().pitch_rad - before_rebind_pitch).abs() < 1e-9
+            && (fresh_app.camera().distance_mm - before_rebind_dist).abs() < 1e-9,
+        "associative ReloadRebind must preserve user orbit/pan/zoom"
+    );
+}

@@ -89,8 +89,8 @@ pub fn run_transform_model(
         .primary_part_model_index()
         .ok_or("project contains no target part [[models]] entry to transform")?;
     let first = proj.models[part_idx].clone();
-    let model_path = chip_project::resolve_model_path(args.project.parent(), &first.path);
-    let raw_doc = chip_cad::load_model_entry_cad_doc(&model_path, first.unit_override)?;
+    let raw_doc =
+        chip_project::load_raw_model_entry_cad_doc_from_project(args.project.parent(), &first)?;
 
     let before_doc = raw_doc.transformed(&first.transform);
     let before_sz = before_doc.aabb_mm.size();

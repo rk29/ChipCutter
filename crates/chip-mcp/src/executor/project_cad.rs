@@ -15,9 +15,10 @@ use chip_cam::{
 use chip_demos::{SAMPLE_CATALOG, SampleBuildContext, SampleCatalog};
 use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, ParamLength, RigidFrame3};
 use chip_project::{
-    ModelEntry, ModelRole, ProjectDocument, TempExtractGuard, ToolpathCache, compute_sha256_hex,
-    mark_sketch_dependent_ops_dirty, portable_model_path, rebind_project_to_reloaded_cad,
-    resolve_model_path,
+    ModelEntry, ModelRole, ProjectDocument, TempExtractGuard, ToolpathCache,
+    builtin_sample_asset_filename, compute_sha256_hex, is_builtin_asset_uri,
+    mark_sketch_dependent_ops_dirty, portable_model_path, read_project_asset_bytes,
+    rebind_project_to_reloaded_cad, resolve_model_path,
 };
 use chip_sketch::{
     DxfImportOptions, HersheyFontKind, PointPatternSpec, PolygonSizingMode, RectAnchorMode,
@@ -100,7 +101,7 @@ fn re_relativize_stored_path(
     dest_project_file: &Path,
     dest_dir: &Path,
 ) -> Option<String> {
-    if stored.trim().is_empty() {
+    if stored.trim().is_empty() || is_builtin_asset_uri(stored) {
         return None;
     }
     let cur = Path::new(stored);
@@ -513,22 +514,39 @@ pub(crate) fn tool_project_models(
                 .iter()
                 .position(|m| m.role.is_part())
                 .ok_or_else(|| "project has no primary part model to reload".to_string())?;
-            let path = if let Some(p) = arg_str(args, "path") {
-                resolve_input_asset_path(ctx, p)
+            let (reloaded_display, source_name, bytes, stored) = if let Some(p) =
+                arg_str(args, "path")
+            {
+                let path = resolve_input_asset_path(ctx, p);
+                let raw = std::fs::read(&path)
+                    .map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
+                let disp = path.display().to_string();
+                let st = portable_path_for_session(ctx, &path);
+                (disp.clone(), disp, raw, st)
+            } else if is_builtin_asset_uri(&project.models[part_idx].path) {
+                let uri = project.models[part_idx].path.clone();
+                let raw = read_project_asset_bytes(ctx.project_dir.as_deref(), &uri)?;
+                let fname = builtin_sample_asset_filename(&uri)
+                    .unwrap_or("model.step")
+                    .to_string();
+                (uri.clone(), fname, raw, uri)
             } else {
-                resolve_model_path(ctx.project_dir.as_deref(), &project.models[part_idx].path)
+                let path =
+                    resolve_model_path(ctx.project_dir.as_deref(), &project.models[part_idx].path);
+                let raw = std::fs::read(&path)
+                    .map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
+                let disp = path.display().to_string();
+                let st = portable_path_for_session(ctx, &path);
+                (disp.clone(), disp, raw, st)
             };
-            let bytes = std::fs::read(&path)
-                .map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
             let new_sha = compute_sha256_hex(&bytes);
             let new_doc = load_model_bytes_cad_doc(
-                &path.display().to_string(),
+                &source_name,
                 &bytes,
                 project.models[part_idx].unit_override,
             )
-            .map_err(|e| format!("failed to load revised model '{}': {e}", path.display()))?;
+            .map_err(|e| format!("failed to load revised model '{reloaded_display}': {e}"))?;
             let topo = TopologyGraph::build(&new_doc);
-            let stored = portable_path_for_session(ctx, &path);
             let report = rebind_project_to_reloaded_cad(
                 project,
                 part_idx,
@@ -540,7 +558,7 @@ pub(crate) fn tool_project_models(
             assets.set_primary(new_doc);
             *cache = ToolpathCache::new(256);
             Ok(json!({
-                "reloaded_path": path.display().to_string(),
+                "reloaded_path": reloaded_display,
                 "stored_path": stored,
                 "rebound_dirty_count": report.rebound_dirty_count,
                 "needs_repick_count": report.needs_repick_count,
@@ -1600,7 +1618,7 @@ pub(crate) fn tool_samples_manage(
             let build_ctx = SampleBuildContext {
                 doc: loaded_doc.as_ref(),
                 topo: topo_opt.as_ref(),
-                asset_path: Some(spec.default_filename.to_string()),
+                asset_path: None,
                 sha256_hex: &sha_hex,
                 available_tools: &avail_tools,
                 empty_project,
@@ -1612,8 +1630,17 @@ pub(crate) fn tool_samples_manage(
             *project = built;
             *assets = LoadedCadAssets::default();
             if let Some(doc) = loaded_doc {
-                assets.set_primary(doc);
+                let xf = project
+                    .primary_part_model()
+                    .map_or(chip_cad::ModelTransform::IDENTITY, |m| m.transform);
+                let final_doc = if xf.is_identity() {
+                    doc
+                } else {
+                    doc.transformed(&xf)
+                };
+                assets.set_primary(final_doc);
             }
+            assets.fixture_cads = project.load_fixture_cad_documents(None);
             *cache = ToolpathCache::new(256);
             ctx.project_path = None;
             ctx.project_dir = None;

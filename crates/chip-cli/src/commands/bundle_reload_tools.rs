@@ -4,9 +4,11 @@ use crate::io::CliExitCode;
 
 use chip_cad::{TopologyGraph, load_model_bytes_cad_doc};
 use chip_project::{
-    BundleError, CadReloadReport, OperationReloadOutcome, ProjectDocument, compute_sha256_hex,
-    export_chipz_bundle, external_or_suspicious_assets_referenced, portable_model_path,
-    rebind_project_to_reloaded_cad, resolve_model_path, unpack_chipz_bundle,
+    BundleError, CadReloadReport, OperationReloadOutcome, ProjectDocument,
+    builtin_sample_asset_filename, compute_sha256_hex, export_chipz_bundle,
+    external_or_suspicious_assets_referenced, is_builtin_asset_uri, portable_model_path,
+    read_project_asset_bytes, rebind_project_to_reloaded_cad, resolve_model_path,
+    unpack_chipz_bundle,
 };
 use chip_tools::import_fusion_library_path;
 use serde::Serialize;
@@ -31,23 +33,43 @@ pub fn run_reload_step(
     let mut proj_doc = ProjectDocument::load_from_path(&project)?;
     let dest_proj = output.unwrap_or_else(|| project.clone());
     let part_idx = proj_doc.primary_part_model_index().unwrap_or(0);
-    let step_path = match step {
-        Some(s) => s,
+    let (step_bytes, name, new_rel) = match step {
+        Some(step_path) => {
+            let bytes = std::fs::read(&step_path)?;
+            let fname = step_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("model.step")
+                .to_string();
+            let rel = portable_model_path(Some(&dest_proj), &step_path);
+            (bytes, fname, rel)
+        }
         None => {
             let first = proj_doc
                 .primary_part_model()
                 .ok_or("project has no target part [[models]] entry")?;
-            resolve_model_path(project.parent(), &first.path)
+            if is_builtin_asset_uri(&first.path) {
+                let bytes = read_project_asset_bytes(project.parent(), &first.path)?;
+                let fname = builtin_sample_asset_filename(&first.path)
+                    .unwrap_or("model.step")
+                    .to_string();
+                (bytes, fname, first.path.clone())
+            } else {
+                let step_path = resolve_model_path(project.parent(), &first.path);
+                let bytes = std::fs::read(&step_path)?;
+                let fname = step_path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("model.step")
+                    .to_string();
+                let rel = portable_model_path(Some(&dest_proj), &step_path);
+                (bytes, fname, rel)
+            }
         }
     };
-    let step_bytes = std::fs::read(&step_path)?;
     let sha = compute_sha256_hex(&step_bytes);
-    let name = step_path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("model.step");
     let unit_override = proj_doc.primary_part_model().and_then(|m| m.unit_override);
-    let raw_doc = load_model_bytes_cad_doc(name, &step_bytes, unit_override)?;
+    let raw_doc = load_model_bytes_cad_doc(&name, &step_bytes, unit_override)?;
     let existing_xf = proj_doc
         .primary_part_model()
         .map_or(chip_cad::ModelTransform::IDENTITY, |m| m.transform);
@@ -58,7 +80,6 @@ pub fn run_reload_step(
         raw_doc.transformed(&existing_xf)
     };
     let topo = TopologyGraph::build(&new_doc);
-    let new_rel = portable_model_path(Some(&dest_proj), &step_path);
 
     let report = rebind_project_to_reloaded_cad(
         &mut proj_doc,

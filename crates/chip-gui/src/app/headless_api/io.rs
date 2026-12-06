@@ -9,13 +9,15 @@ use std::{
 use chip_cad::{
     CadDocument, CadError, CadKernel as _, CadPicker, MeshImportOptions, MeshUnitKind,
     ModelTransform, MonstertruckKernel, TopologyGraph, load_mesh_cad_document,
-    load_model_entry_cad_doc_transformed,
 };
+use chip_demos::{SampleAssetKind, SampleId};
 use chip_math::DEFAULT_TESS_CHORD_TOL_MM;
 use chip_project::{
     BundleError, CadReloadReport, ChipzExportSummary, ProjectDocument, ProjectIoError,
     compute_sha256_hex, export_chipz_bundle, external_or_suspicious_assets_referenced,
-    resolve_model_path, unpack_chipz_bundle,
+    is_builtin_asset_uri, load_model_entry_cad_doc_from_project,
+    load_raw_model_entry_cad_doc_from_project, read_project_asset_bytes, resolve_model_path,
+    unpack_chipz_bundle,
 };
 use chip_sketch::{DxfImportOptions, DxfImportReport, SvgImportOptions, SvgImportReport};
 
@@ -65,12 +67,12 @@ impl ChipCutterApp {
 
     fn settle_primary_model_after_open(&mut self, base_dir: Option<&Path>) {
         if let Some(first_model) = self.project.primary_part_model() {
-            let model_path = resolve_model_path(base_dir, &first_model.path);
+            let stored_path = first_model.path.clone();
             let unit_override = first_model.unit_override;
-            if model_path.is_file() {
+            if is_builtin_asset_uri(&stored_path) {
                 let ctx = egui::Context::default();
-                self.spawn_model_file_load_with_options(
-                    model_path,
+                self.spawn_builtin_model_load(
+                    stored_path,
                     unit_override,
                     LoadPurpose::FreshImport {
                         update_model_entry: false,
@@ -78,10 +80,64 @@ impl ChipCutterApp {
                     ctx.clone(),
                 );
                 let _ = self.wait_for_model_load_settled(&ctx, HEADLESS_MODEL_LOAD_TIMEOUT);
+            } else {
+                let model_path = resolve_model_path(base_dir, &stored_path);
+                if model_path.is_file() {
+                    let ctx = egui::Context::default();
+                    self.spawn_model_file_load_with_options(
+                        model_path,
+                        unit_override,
+                        LoadPurpose::FreshImport {
+                            update_model_entry: false,
+                        },
+                        ctx.clone(),
+                    );
+                    let _ = self.wait_for_model_load_settled(&ctx, HEADLESS_MODEL_LOAD_TIMEOUT);
+                } else {
+                    self.reset_and_fit_isometric_workspace_camera();
+                }
             }
         } else {
-            self.fit_scene_to_viewport();
+            self.reset_and_fit_isometric_workspace_camera();
         }
+    }
+
+    /// Loads any built-in catalog sample (`SampleId`) synchronously without background toolpath
+    /// auto-simulation races, restoring primary & companion fixture geometry and resetting the
+    /// isometric workspace camera.
+    pub fn load_catalog_sample_headless(
+        &mut self,
+        ctx: &egui::Context,
+        sample_id: SampleId,
+    ) -> Result<(), String> {
+        let spec = sample_id.spec();
+        if matches!(
+            spec.asset_kind,
+            SampleAssetKind::None | SampleAssetKind::Dxf | SampleAssetKind::Svg
+        ) {
+            self.load_catalog_pure2d_demo(sample_id, ctx);
+        } else {
+            self.spawn_catalog_sample_load(sample_id, true, ctx.clone());
+            if !self.wait_for_model_load_settled(ctx, HEADLESS_MODEL_LOAD_TIMEOUT) {
+                self.cancel_in_flight_model_loads();
+                return Err(format!(
+                    "built-in sample '{}' timed out while loading",
+                    spec.canonical_slug
+                ));
+            }
+            if let Some(err) = self.workers.last_load_error.take() {
+                return Err(err);
+            }
+        }
+        self.workers.dispatcher.reset();
+        self.overlay_prefs.auto_sim_after_gen = false;
+        Ok(())
+    }
+
+    /// Returns the number of currently loaded 3D fixture models in memory.
+    #[must_use]
+    pub fn loaded_fixture_model_count(&self) -> usize {
+        self.assets.fixture_models.len()
     }
 
     /// Synchronously imports a STEP file from `path` into the active project without opening an
@@ -185,12 +241,12 @@ impl ChipCutterApp {
             if let Some(loaded) = &self.assets.model {
                 return Ok(loaded.doc.as_ref().clone());
             }
-            let entry = &self.project.models[model_idx];
-            let disk_path = resolve_model_path(self.active_project_dir(), &entry.path);
-            let raw_doc = Arc::new(chip_cad::load_model_entry_cad_doc(
-                &disk_path,
-                entry.unit_override,
-            )?);
+            let entry = self.project.models[model_idx].clone();
+            let proj_dir = self.active_project_dir().map(Path::to_path_buf);
+            let raw_doc = Arc::new(
+                load_raw_model_entry_cad_doc_from_project(proj_dir.as_deref(), &entry)
+                    .map_err(CadError::StepParse)?,
+            );
             let doc = if xf.is_identity() {
                 raw_doc.as_ref().clone()
             } else {
@@ -198,7 +254,10 @@ impl ChipCutterApp {
             };
             let (picker, topo) =
                 rayon::join(|| CadPicker::build(&doc), || TopologyGraph::build(&doc));
-            let raw_step_bytes = std::fs::read(&disk_path).unwrap_or_default();
+            let raw_step_bytes =
+                read_project_asset_bytes(proj_dir.as_deref(), &entry.path).unwrap_or_default();
+            let source_path = (!is_builtin_asset_uri(&entry.path))
+                .then(|| resolve_model_path(proj_dir.as_deref(), &entry.path));
             let rev = self.assets.next_revision;
             self.assets.next_revision += 1;
             self.assets.model = Some(crate::app::LoadedModelState {
@@ -209,7 +268,7 @@ impl ChipCutterApp {
                 picker,
                 topo,
                 raw_step_bytes,
-                source_path: Some(disk_path),
+                source_path,
                 revision: rev,
             });
             self.workers.cached_frame_geo = None;
@@ -218,8 +277,9 @@ impl ChipCutterApp {
         }
 
         let entry = self.project.models[model_idx].clone();
-        let disk_path = resolve_model_path(self.active_project_dir(), &entry.path);
-        let doc = load_model_entry_cad_doc_transformed(&disk_path, entry.unit_override, &xf)?;
+        let proj_dir = self.active_project_dir().map(Path::to_path_buf);
+        let doc = load_model_entry_cad_doc_from_project(proj_dir.as_deref(), &entry)
+            .map_err(CadError::StepParse)?;
         self.assets
             .fixture_models
             .insert(entry.id, Arc::new(doc.clone()));
@@ -284,9 +344,9 @@ impl ChipCutterApp {
         Ok(self.project.clone())
     }
 
-    /// Saves the active project to `path` with portable relative asset paths, updates the clean
-    /// Undo watermark, and returns typed [`ProjectIoError`] on failure.
-    #[cfg(test)]
+    /// Saves the active project to `path` with portable relative asset paths (preserving
+    /// `builtin://` URIs verbatim), updates the clean Undo watermark, and returns typed
+    /// [`ProjectIoError`] on failure.
     pub fn save_project_headless(&mut self, path: &Path) -> Result<(), ProjectIoError> {
         self.normalize_project_paths_for_save(path);
         self.project.save_to_path(path)?;
@@ -403,9 +463,8 @@ impl ChipCutterApp {
             setup_idx: self.selection.active_setup_idx,
         };
         self.invalidate_headless_preview_caches();
-        if project_dir.is_some() {
-            self.reload_fixture_models_from_disk();
-        }
+        self.reload_fixture_models_from_disk();
+        self.reset_and_fit_isometric_workspace_camera();
     }
 
     /// Binds a virtual project directory on the headless session so asset resolution and `.chipz`

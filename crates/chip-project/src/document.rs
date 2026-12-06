@@ -4,10 +4,13 @@ use std::{
     sync::Arc,
 };
 
-use chip_cad::{CadDocument, MeshUnitKind, ModelTransform, load_model_entry_cad_doc_transformed};
+use chip_cad::{CadDocument, MeshUnitKind, ModelTransform, load_model_bytes_cad_doc};
 use chip_cam::{
     BoxAnchor27, Setup, SetupModelTransform, SharedAvoidRegion, StockConfig, StockTransform,
     StrategyParams, WcsOriginMode, WorkOffsetSlot,
+};
+use chip_fixtures::{
+    builtin_sample_asset_filename, is_builtin_asset_uri, resolve_builtin_sample_asset_bytes,
 };
 use chip_machines::{DEFAULT_MACHINE_ID, MachineDefinition};
 use chip_math::{DisplayUnit, ParamLength};
@@ -643,20 +646,16 @@ impl ProjectDocument {
         self.models.iter().find(|m| m.id == id)
     }
 
-    /// Loads all `ModelRole::Fixture` entries reachable from `project_dir` into a deterministic
-    /// `model_id -> CadDocument` map ready for [`chip_cam::resolve_setup_fixtures`].
+    /// Loads all `ModelRole::Fixture` entries reachable from `project_dir` (or via allowlisted
+    /// `builtin://sample/...` URIs) into a deterministic `model_id -> CadDocument` map ready for
+    /// [`chip_cam::resolve_setup_fixtures`].
     pub fn load_fixture_cad_documents(
         &self,
         project_dir: Option<&Path>,
     ) -> BTreeMap<String, CadDocument> {
         let mut docs = BTreeMap::new();
         for entry in self.fixture_models() {
-            let disk_path = resolve_model_path(project_dir, &entry.path);
-            if let Ok(doc) = load_model_entry_cad_doc_transformed(
-                &disk_path,
-                entry.unit_override,
-                &entry.transform,
-            ) {
+            if let Ok(doc) = load_model_entry_cad_doc_from_project(project_dir, entry) {
                 docs.insert(entry.id.clone(), doc);
             }
         }
@@ -1046,8 +1045,14 @@ pub fn is_flatpak_document_portal_path(path: &Path) -> bool {
 }
 
 /// Computes a portable `/` relative path from `project_file`'s directory to `step_path` whenever
-/// they share a common directory prefix; falls back to `step_path` otherwise.
+/// they share a common directory prefix; preserves `builtin://` URIs untouched and falls back to
+/// `step_path` otherwise.
 pub fn portable_model_path(project_file: Option<&Path>, step_path: &Path) -> String {
+    if let Some(raw) = step_path.to_str()
+        && is_builtin_asset_uri(raw)
+    {
+        return raw.to_string();
+    }
     let Some(proj) = project_file else {
         return normalize_slashes(&step_path.to_string_lossy());
     };
@@ -1098,6 +1103,64 @@ pub fn resolve_model_path(project_dir: Option<&Path>, stored_path: &str) -> Path
         dir.join(p)
     } else {
         p.to_path_buf()
+    }
+}
+
+/// Reads raw asset bytes for either an allowlisted `builtin://sample/<slug>/<asset>` URI or a
+/// filesystem path resolved relative to `project_dir`.
+pub fn read_project_asset_bytes(
+    project_dir: Option<&Path>,
+    stored_path: &str,
+) -> Result<Vec<u8>, String> {
+    if is_builtin_asset_uri(stored_path) {
+        return resolve_builtin_sample_asset_bytes(stored_path)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("unregistered built-in asset URI '{stored_path}'"));
+    }
+    let disk_path = resolve_model_path(project_dir, stored_path);
+    std::fs::read(&disk_path).map_err(|e| format!("cannot read '{}': {e}", disk_path.display()))
+}
+
+/// Extracts the display/extension filename from either a `builtin://sample/...` URI or a disk path.
+pub(crate) fn project_asset_source_name(stored_path: &str) -> String {
+    if let Some(fname) = builtin_sample_asset_filename(stored_path) {
+        return fname.to_string();
+    }
+    Path::new(stored_path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("model.step")
+        .to_string()
+}
+
+/// Loads a [`ModelEntry`]'s raw (untransformed) [`CadDocument`] from either `builtin://sample/...`
+/// or disk relative to `project_dir`.
+pub fn load_raw_model_entry_cad_doc_from_project(
+    project_dir: Option<&Path>,
+    entry: &ModelEntry,
+) -> Result<CadDocument, String> {
+    let bytes = read_project_asset_bytes(project_dir, &entry.path)?;
+    let source_name = project_asset_source_name(&entry.path);
+    load_model_bytes_cad_doc(&source_name, &bytes, entry.unit_override)
+        .map_err(|e| format!("failed to load model '{}': {e}", entry.path))
+}
+
+/// Loads a [`ModelEntry`]'s [`CadDocument`] from either `builtin://sample/...` or disk relative to
+/// `project_dir` and applies `entry.transform` in exact `f64` mm.
+pub fn load_model_entry_cad_doc_from_project(
+    project_dir: Option<&Path>,
+    entry: &ModelEntry,
+) -> Result<CadDocument, String> {
+    entry
+        .transform
+        .validate()
+        .map_err(|e| format!("invalid transform on model '{}': {e}", entry.id))?;
+    let raw = load_raw_model_entry_cad_doc_from_project(project_dir, entry)?;
+    if entry.transform.is_identity() {
+        Ok(raw)
+    } else {
+        Ok(raw.transformed(&entry.transform))
     }
 }
 

@@ -246,7 +246,43 @@ pub fn sample_router_panel_dxf() -> Vec<u8> {
 
     let mut buf = Vec::new();
     let _ = drawing.save(&mut buf);
-    buf
+    canonicalize_dxf_header_metadata(buf)
+}
+
+/// Pins non-deterministic `dxf` crate header timestamps (`$TDCREATE`, `$TDUCREATE`, `$TDUPDATE`,
+/// `$TDUUPDATE`) and random UUIDs (`$FINGERPRINTGUID`, `$VERSIONGUID`) so `sample_router_panel_dxf`
+/// emits byte-for-byte identical output across processes, machines, and timezones.
+fn canonicalize_dxf_header_metadata(raw: Vec<u8>) -> Vec<u8> {
+    let Ok(text) = String::from_utf8(raw.clone()) else {
+        return raw;
+    };
+    let line_ending = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let lines: Vec<&str> = text.split(line_ending).collect();
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    let mut idx = 0usize;
+    while idx < lines.len() {
+        let line = lines[idx];
+        out.push(line.to_string());
+        if line.trim() == "9" && idx + 3 < lines.len() {
+            let var_name = lines[idx + 1].trim();
+            let replacement = match var_name {
+                "$TDCREATE" | "$TDUCREATE" | "$TDUPDATE" | "$TDUUPDATE" => Some("2451545.0"),
+                "$FINGERPRINTGUID" | "$VERSIONGUID" => {
+                    Some("{00000000-0000-0000-0000-000000000000}")
+                }
+                _ => None,
+            };
+            if let Some(val) = replacement {
+                out.push(lines[idx + 1].to_string());
+                out.push(lines[idx + 2].to_string());
+                out.push(val.to_string());
+                idx += 4;
+                continue;
+            }
+        }
+        idx += 1;
+    }
+    out.join(line_ending).into_bytes()
 }
 
 /// Returns a deterministic W3C SVG badge/emblem fixture (`100mm × 60mm` physical units)

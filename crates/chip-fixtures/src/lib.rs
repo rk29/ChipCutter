@@ -6,9 +6,17 @@
 //! `chip-sketch`, so every core crate can list `chip-fixtures` in `[dev-dependencies]`
 //! without dependency cycles.
 
+pub(crate) mod builtin_uri;
 pub(crate) mod mesh;
 pub(crate) mod step;
 pub(crate) mod vector;
+
+pub use builtin_uri::{
+    BUILTIN_ASSET_URI_SCHEME, BUILTIN_SAMPLE_URI_PREFIX, builtin_sample_asset_filename,
+    builtin_sample_asset_uri, format_builtin_sample_uri, is_builtin_asset_uri,
+    is_builtin_sample_uri, is_valid_builtin_sample_uri, parse_builtin_sample_uri,
+    resolve_builtin_sample_asset_bytes,
+};
 
 pub use mesh::{
     sample_box_3mf_bytes, sample_eccentric_crankshaft_stl_bytes,

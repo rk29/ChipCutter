@@ -24,6 +24,12 @@ pub use cache::{
     compute_setup_carryover_digest, hash_serde, op_needs_in_setup_rotary_carryover,
     resolve_upstream_rest_op_indices,
 };
+pub use chip_fixtures::{
+    BUILTIN_ASSET_URI_SCHEME, BUILTIN_SAMPLE_URI_PREFIX, builtin_sample_asset_filename,
+    builtin_sample_asset_uri, format_builtin_sample_uri, is_builtin_asset_uri,
+    is_builtin_sample_uri, is_valid_builtin_sample_uri, parse_builtin_sample_uri,
+    resolve_builtin_sample_asset_bytes,
+};
 pub use dispatcher::{
     BatchGenerationReport, GenerationProgressSnapshot, JobDispatcher, format_exec_duration,
     generate_project_blocking, generate_project_blocking_in_dir,
@@ -31,7 +37,9 @@ pub use dispatcher::{
 pub use document::{
     MachineToolSwapPlan, MachineToolSwapSummary, ModelEntry, ModelRole, ProjectDocument,
     ProjectPresetMatchSummary, ToolSwapChoice, compute_sha256_hex, is_flatpak_document_portal_path,
-    portable_model_path, resolve_model_path, setup_requires_volumetric_sim,
+    load_model_entry_cad_doc_from_project, load_raw_model_entry_cad_doc_from_project,
+    portable_model_path, read_project_asset_bytes, resolve_model_path,
+    setup_requires_volumetric_sim,
 };
 pub use history::UndoHistory;
 pub use mutations::{

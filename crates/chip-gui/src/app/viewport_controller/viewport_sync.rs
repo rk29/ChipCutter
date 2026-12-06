@@ -5,12 +5,13 @@ use chip_cam::{
     ResolvedSetup, SharedAvoidPreviewInput, extract_selection_features_with_sketches,
     resolve_sketch_world_frame, resolve_sketch_world_frame_with_doc,
 };
-use chip_math::{DMat4, RigidFrame3};
+use chip_math::{Aabb3, DMat4, DVec3, RigidFrame3};
 use chip_sketch::SketchAnchor;
 
 use super::{effective_setup_for_indexed_preview, resolve_effective_viewport_rotary};
 use crate::{
     app::ChipCutterApp,
+    camera::StandardView,
     panels::{InspectorFocus, OperationTab, SetupTab, ViewportPickMode},
     viewport::{
         FixtureVisualMesh, ProbedPinDatumVisual, SketchLayerVisual, ToolpathRenderEntry,
@@ -18,7 +19,106 @@ use crate::{
     },
 };
 
+fn extend_aabb_corners(bounds: &mut Aabb3, src: &Aabb3, xf: impl Fn(DVec3) -> DVec3) {
+    if !src.is_valid() {
+        return;
+    }
+    for x in [src.min.x, src.max.x] {
+        for y in [src.min.y, src.max.y] {
+            for z in [src.min.z, src.max.z] {
+                bounds.extend_point(xf(DVec3::new(x, y, z)));
+            }
+        }
+    }
+}
+
 impl ChipCutterApp {
+    /// Computes the combined world-space bounding box (`mm`) of the active workspace:
+    /// posed primary 3D model, active Setup stock, all enabled resolved 3D fixtures, and
+    /// visible 2D sketches when no 3D model is loaded.
+    pub fn compute_active_workspace_bounds_world(&mut self) -> Option<Aabb3> {
+        let cached = self.ensure_frame_geo_cached();
+        let mut bounds = Aabb3::EMPTY;
+
+        if let Some(m) = &self.assets.model
+            && m.doc.aabb_mm.is_valid()
+        {
+            let pose = self
+                .project
+                .setups
+                .get(self.selection.active_setup_idx)
+                .map(|s| s.model_transform)
+                .unwrap_or_default();
+            if pose.is_identity() {
+                bounds.extend_point(m.doc.aabb_mm.min);
+                bounds.extend_point(m.doc.aabb_mm.max);
+            } else {
+                extend_aabb_corners(&mut bounds, &m.doc.aabb_mm, |p| pose.transform_point(p));
+            }
+        }
+
+        if let Some(Ok(rs)) = &cached.resolved_setup {
+            let wcs_posed = rs.wcs_frame_posed();
+            extend_aabb_corners(&mut bounds, &rs.stock.aabb_wcs(), |p| {
+                wcs_posed.local_to_world_point(p)
+            });
+            for fix in &cached.resolved_fixtures {
+                extend_aabb_corners(&mut bounds, &fix.aabb_wcs, |p| {
+                    wcs_posed.local_to_world_point(p)
+                });
+            }
+            if self.assets.model.is_none() {
+                let pose_xf = if rs.model_pose != RigidFrame3::IDENTITY {
+                    Some(rs.model_pose.to_dmat4_local_to_world())
+                } else {
+                    None
+                };
+                for sk in &self.project.sketches {
+                    if !sk.visible {
+                        continue;
+                    }
+                    let sk_aabb = sk.exact_aabb();
+                    if !sk_aabb.is_valid() {
+                        continue;
+                    }
+                    let mut wf = resolve_sketch_world_frame(false, sk, rs);
+                    if let Some(pxf) = pose_xf
+                        && matches!(sk.anchor, SketchAnchor::SetupXy { .. })
+                    {
+                        wf = wf.transformed_by(&pxf);
+                    }
+                    let aabb3 = Aabb3::new(
+                        DVec3::new(sk_aabb.min.x, sk_aabb.min.y, 0.0),
+                        DVec3::new(sk_aabb.max.x, sk_aabb.max.y, 0.0),
+                    );
+                    extend_aabb_corners(&mut bounds, &aabb3, |p| wf.local_to_world_point(p));
+                }
+            }
+        }
+
+        bounds.is_valid().then_some(bounds)
+    }
+
+    /// Resets the 3D viewport camera unconditionally to `StandardView::Isometric` locked to the
+    /// active Setup's posed WCS horizon and frames the full active workspace (posed model, stock,
+    /// and all enabled fixtures) without carrying over any previous view's orbit, pan, or zoom.
+    pub fn reset_and_fit_isometric_workspace_camera(&mut self) {
+        let cached = self.ensure_frame_geo_cached();
+        self.camera.turntable_frame = cached
+            .resolved_setup
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .map_or(RigidFrame3::IDENTITY, |rs| rs.wcs_frame_posed());
+        self.camera.set_standard_view(StandardView::Isometric);
+        if let Some(bounds) = self.compute_active_workspace_bounds_world() {
+            self.camera.fit_aabb(&bounds);
+        } else if let Some(m) = &self.assets.model
+            && m.doc.aabb_mm.is_valid()
+        {
+            self.camera.fit_aabb(&m.doc.aabb_mm);
+        }
+    }
+
     pub fn sync_viewport_scene_state(&mut self) {
         self.highlight.theme = self.theme;
         self.highlight.extra_selected_faces.clear();

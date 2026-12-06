@@ -13,7 +13,6 @@ Feature: Workspace Polish, Sample Gallery Previews, Camera Framing, and Status B
     Then every built-in sample card displays a non-empty preview thumbnail
     And the Sample Projects Gallery dialog maintains stable outer dimensions without layout drift
 
-  @ignore
   Scenario: Opening a project or built-in sample resets the 3D viewport camera to an isometric view fitted to the model, stock, and enabled fixtures
     Given an open desktop workspace
     And the 3D viewport camera has been orbited, panned, and zoomed away from the default view

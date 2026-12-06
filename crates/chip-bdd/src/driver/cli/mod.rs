@@ -161,13 +161,17 @@ pub(super) fn require_model_bytes<'a>(
         .ok_or_else(|| unsupported(DriverKind::Cli, format!("{action} (missing model bytes)")))
 }
 
-/// Requires raw CAD model bytes whenever `project` references one or more 3D models.
+/// Requires raw CAD model bytes whenever `project` references one or more non-built-in 3D models.
 pub(super) fn require_project_model_bytes(
     project: &ProjectDocument,
     model_bytes: Option<(&str, &[u8])>,
     action: &str,
 ) -> Result<(), StepError> {
-    if !project.models.is_empty() && model_bytes.is_none() {
+    let has_disk_models = project
+        .models
+        .iter()
+        .any(|m| !chip_project::is_builtin_asset_uri(&m.path));
+    if has_disk_models && model_bytes.is_none() {
         return Err(unsupported(
             DriverKind::Cli,
             format!("{action} (missing model bytes for 3D project)"),

@@ -4,14 +4,15 @@
 use chip_cad::{CadDocument, CadKernel, ModelTransform, MonstertruckKernel, TopologyGraph};
 use chip_cam::OperationStatus;
 use chip_fixtures::{
-    SampleStepError, sample_cam_torture_block_step, sample_curved_deburr_overhang_step_bytes,
-    sample_dovetail_rail_keyway_step_bytes, sample_eccentric_crankshaft_stl_bytes,
-    sample_helical_flute_shaft_stl_bytes, sample_indexed_4sided_bar_step_bytes,
-    sample_keepout_clamp_plate_step_bytes, sample_machined_plate_step,
-    sample_multi_feature_bracket_step, sample_multibody_oriented_part_step_bytes,
-    sample_overhang_flange_step, sample_reach_measure_bosses_step_bytes,
-    sample_relief_wave_obj_text, sample_revised_part_pair_step, sample_rotary_shaft_stl_bytes,
-    sample_router_panel_dxf, sample_sculpted_dome_stl_bytes, sample_sculpted_mount_3mf_bytes,
+    SampleStepError, format_builtin_sample_uri, sample_cam_torture_block_step,
+    sample_curved_deburr_overhang_step_bytes, sample_dovetail_rail_keyway_step_bytes,
+    sample_eccentric_crankshaft_stl_bytes, sample_helical_flute_shaft_stl_bytes,
+    sample_indexed_4sided_bar_step_bytes, sample_keepout_clamp_plate_step_bytes,
+    sample_machined_plate_step, sample_multi_feature_bracket_step,
+    sample_multibody_oriented_part_step_bytes, sample_overhang_flange_step,
+    sample_reach_measure_bosses_step_bytes, sample_relief_wave_obj_text,
+    sample_revised_part_pair_step, sample_rotary_shaft_stl_bytes, sample_router_panel_dxf,
+    sample_sculpted_dome_stl_bytes, sample_sculpted_mount_3mf_bytes,
     sample_sloped_boss_stepped_pocket_step, sample_step_stop_fixture_stl_bytes,
     sample_svg_badge_bytes, sample_threaded_manifold_step, sample_triple_helix_loft_stl_bytes,
     sample_two_sided_vise_part_stl_bytes, sample_undercut_deburr_block_step_bytes,
@@ -1058,10 +1059,11 @@ impl SampleId {
 
     /// Builds the seeded [`ProjectDocument`] for this sample using the supplied [`SampleBuildContext`].
     pub fn build_project(self, ctx: &SampleBuildContext<'_>) -> Result<ProjectDocument, String> {
+        let is_in_memory = ctx.asset_path.is_none();
         let model_path = || {
-            ctx.asset_path
-                .clone()
-                .unwrap_or_else(|| self.spec().default_filename.to_string())
+            ctx.asset_path.clone().unwrap_or_else(|| {
+                format_builtin_sample_uri(self.spec().canonical_slug, self.spec().default_filename)
+            })
         };
         let need_doc = || {
             ctx.doc.ok_or_else(|| {
@@ -1340,8 +1342,7 @@ impl SampleId {
                 p
             }
             Self::SvgBadgeSign => {
-                let mut p =
-                    build_svg_badge_sign_project(ctx.asset_path.clone(), ctx.available_tools);
+                let mut p = build_svg_badge_sign_project(Some(model_path()), ctx.available_tools);
                 if !ctx.sha256_hex.is_empty()
                     && let Some(sk) = p.sketches.first_mut()
                     && let Some(asset) = sk.source_asset.as_mut()
@@ -1363,10 +1364,8 @@ impl SampleId {
                 p
             }
             Self::Pure2dRouterPanel => {
-                let mut p = build_pure2d_router_panel_demo_project(
-                    ctx.asset_path.clone(),
-                    ctx.available_tools,
-                );
+                let mut p =
+                    build_pure2d_router_panel_demo_project(Some(model_path()), ctx.available_tools);
                 if !ctx.sha256_hex.is_empty()
                     && let Some(sk) = p.sketches.first_mut()
                     && let Some(asset) = sk.source_asset.as_mut()
@@ -1582,7 +1581,13 @@ impl SampleId {
             }
         };
 
-        let _ = &mut proj;
+        if is_in_memory {
+            for (model_id, fname, _bytes) in self.generate_fixture_assets()? {
+                if let Some(m) = proj.models.iter_mut().find(|m| m.id == model_id) {
+                    m.path = format_builtin_sample_uri(self.spec().canonical_slug, &fname);
+                }
+            }
+        }
         Ok(proj)
     }
 }
@@ -1634,5 +1639,44 @@ mod tests {
         assert_eq!(assets[0].0, "fixture_stop_1");
         assert_eq!(assets[0].1, "31-step-stop-fixture.stl");
         assert!(assets[0].2.len() > 84);
+    }
+
+    #[test]
+    fn every_sample_catalog_asset_and_fixture_roundtrips_via_builtin_uri() {
+        use chip_fixtures::{is_valid_builtin_sample_uri, resolve_builtin_sample_asset_bytes};
+
+        for spec in SAMPLE_CATALOG {
+            if let Some(expected_bytes) = spec.id.generate_asset_bytes().unwrap() {
+                let uri = format_builtin_sample_uri(spec.canonical_slug, spec.default_filename);
+                assert!(
+                    is_valid_builtin_sample_uri(&uri),
+                    "sample '{}' asset URI '{uri}' is missing from chip-fixtures allowlist",
+                    spec.canonical_slug
+                );
+                let resolved = resolve_builtin_sample_asset_bytes(&uri)
+                    .unwrap()
+                    .expect("registered builtin URI must resolve to bytes");
+                assert_eq!(
+                    resolved, expected_bytes,
+                    "byte mismatch resolving builtin URI '{uri}'"
+                );
+            }
+            for (_model_id, fname, expected_fix_bytes) in spec.id.generate_fixture_assets().unwrap()
+            {
+                let uri = format_builtin_sample_uri(spec.canonical_slug, &fname);
+                assert!(
+                    is_valid_builtin_sample_uri(&uri),
+                    "sample '{}' companion fixture URI '{uri}' is missing from allowlist",
+                    spec.canonical_slug
+                );
+                let resolved = resolve_builtin_sample_asset_bytes(&uri)
+                    .unwrap()
+                    .expect("registered companion fixture URI must resolve to bytes");
+                assert_eq!(
+                    resolved, expected_fix_bytes,
+                    "byte mismatch resolving companion fixture URI '{uri}'"
+                );
+            }
+        }
     }
 }

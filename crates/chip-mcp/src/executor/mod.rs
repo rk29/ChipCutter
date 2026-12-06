@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chip_cad::{CadDocument, EdgeId, FaceId, MeshUnitKind, load_model_entry_cad_doc_transformed};
+use chip_cad::{CadDocument, EdgeId, FaceId, MeshUnitKind};
 use chip_cam::{
     AxisAnchor, BoxAnchor27, GeometrySelectionItem, HeightReference, HeightSpec, WorkOffsetSlot,
 };
@@ -26,7 +26,7 @@ use chip_machines::{
 use chip_math::{DisplayUnit, EvalContext, ParamLength};
 use chip_project::{
     ProjectDocument, TempExtractGuard, ToolpathCache, load_primary_cad_for_project,
-    load_project_or_chipz, resolve_model_path,
+    load_project_or_chipz,
 };
 use chip_tools::{
     ProjectMaterialSelection, Tool, ToolLibrary, builtin_workpiece_material_by_id,
@@ -66,7 +66,7 @@ impl LoadedCadAssets {
         self.cad_revision = self.cad_revision.saturating_add(1).max(1);
     }
 
-    /// Reloads primary & fixture CAD assets from disk for `project` in `project_dir`.
+    /// Reloads primary & fixture CAD assets from disk or `builtin://sample/...` URIs for `project`.
     pub fn reload_for_project(
         &mut self,
         project: &ProjectDocument,
@@ -75,19 +75,7 @@ impl LoadedCadAssets {
         let primary = load_primary_cad_for_project(project, project_dir)
             .map_err(|e| format!("failed to load primary CAD model: {e}"))?;
         self.set_primary(primary);
-        self.fixture_cads.clear();
-        for model in &project.models {
-            if model.role.is_fixture() {
-                let resolved = resolve_model_path(project_dir, &model.path);
-                if let Ok(doc) = load_model_entry_cad_doc_transformed(
-                    &resolved,
-                    model.unit_override,
-                    &model.transform,
-                ) {
-                    self.fixture_cads.insert(model.id.clone(), doc);
-                }
-            }
-        }
+        self.fixture_cads = project.load_fixture_cad_documents(project_dir);
         Ok(())
     }
 }

@@ -177,7 +177,7 @@ impl ChipCutterApp {
             self.sync_active_machine_tools();
             self.invalidate_headless_preview_caches();
             self.refresh_dependent_expressions();
-            self.fit_scene_to_viewport();
+            self.reset_and_fit_isometric_workspace_camera();
             self.sync_viewport_scene_state();
             ctx.request_repaint();
             return Ok(result);

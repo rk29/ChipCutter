@@ -9,9 +9,10 @@ use std::{
 use chip_cad::{CadDocument, CadPicker, MeshUnitKind, TopologyGraph, load_model_bytes_cad_doc};
 use chip_demos::SampleId;
 use chip_project::{
-    ProjectDocument, compute_sha256_hex, create_private_temp_extract_dir, export_chipz_bundle,
-    external_or_suspicious_assets_referenced, is_chipz_path, is_flatpak_document_portal_path,
-    portable_model_path, resolve_model_path, unpack_chipz_bundle,
+    ProjectDocument, builtin_sample_asset_filename, compute_sha256_hex,
+    create_private_temp_extract_dir, export_chipz_bundle, external_or_suspicious_assets_referenced,
+    is_builtin_asset_uri, is_chipz_path, is_flatpak_document_portal_path, portable_model_path,
+    resolve_builtin_sample_asset_bytes, resolve_model_path, unpack_chipz_bundle,
 };
 
 use crate::{
@@ -22,7 +23,7 @@ use crate::{
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LoadPurpose {
     FreshImport { update_model_entry: bool },
-    SeedBlankSample,
+    SeedBlankSample(SampleId),
     SeedSample(SampleId),
     ReloadRebind { update_path: bool },
     ReloadMeshUnits,
@@ -166,18 +167,30 @@ impl ChipCutterApp {
                 self.logs
                     .push(format!("Opened project '{}'.", path.display()));
                 if let Some(first_model) = self.project.primary_part_model() {
-                    let step_path = resolve_model_path(path.parent(), &first_model.path);
+                    let stored_path = first_model.path.clone();
                     let unit_override = first_model.unit_override;
-                    self.spawn_model_file_load_with_options(
-                        step_path,
-                        unit_override,
-                        LoadPurpose::FreshImport {
-                            update_model_entry: false,
-                        },
-                        egui_ctx,
-                    );
+                    if is_builtin_asset_uri(&stored_path) {
+                        self.spawn_builtin_model_load(
+                            stored_path,
+                            unit_override,
+                            LoadPurpose::FreshImport {
+                                update_model_entry: false,
+                            },
+                            egui_ctx,
+                        );
+                    } else {
+                        let step_path = resolve_model_path(path.parent(), &stored_path);
+                        self.spawn_model_file_load_with_options(
+                            step_path,
+                            unit_override,
+                            LoadPurpose::FreshImport {
+                                update_model_entry: false,
+                            },
+                            egui_ctx,
+                        );
+                    }
                 } else {
-                    self.fit_scene_to_viewport();
+                    self.reset_and_fit_isometric_workspace_camera();
                 }
             }
             Err(err) => {
@@ -213,18 +226,30 @@ impl ChipCutterApp {
                     unpacked.extracted_files.len()
                 ));
                 if let Some(first_model) = self.project.primary_part_model() {
-                    let step_path = resolve_model_path(Some(&extract_dir), &first_model.path);
+                    let stored_path = first_model.path.clone();
                     let unit_override = first_model.unit_override;
-                    self.spawn_model_file_load_with_options(
-                        step_path,
-                        unit_override,
-                        LoadPurpose::FreshImport {
-                            update_model_entry: false,
-                        },
-                        egui_ctx,
-                    );
+                    if is_builtin_asset_uri(&stored_path) {
+                        self.spawn_builtin_model_load(
+                            stored_path,
+                            unit_override,
+                            LoadPurpose::FreshImport {
+                                update_model_entry: false,
+                            },
+                            egui_ctx,
+                        );
+                    } else {
+                        let step_path = resolve_model_path(Some(&extract_dir), &stored_path);
+                        self.spawn_model_file_load_with_options(
+                            step_path,
+                            unit_override,
+                            LoadPurpose::FreshImport {
+                                update_model_entry: false,
+                            },
+                            egui_ctx,
+                        );
+                    }
                 } else {
-                    self.fit_scene_to_viewport();
+                    self.reset_and_fit_isometric_workspace_camera();
                 }
             }
             Err(err) => {
@@ -238,9 +263,12 @@ impl ChipCutterApp {
     }
 
     /// Rewrites absolute model and sketch source-asset paths into project-relative portable paths
-    /// prior to saving the `.chip.toml` manifest to `path`.
+    /// prior to saving the `.chip.toml` manifest to `path`, preserving `builtin://` URIs verbatim.
     pub(crate) fn normalize_project_paths_for_save(&mut self, path: &Path) {
         for entry in &mut self.project.models {
+            if is_builtin_asset_uri(&entry.path) {
+                continue;
+            }
             let cur = PathBuf::from(&entry.path);
             if cur.is_absolute() {
                 entry.path = portable_model_path(Some(path), &cur);
@@ -248,6 +276,9 @@ impl ChipCutterApp {
         }
         for sk in &mut self.project.sketches {
             if let Some(asset) = &mut sk.source_asset {
+                if is_builtin_asset_uri(&asset.path) {
+                    continue;
+                }
                 let cur = PathBuf::from(&asset.path);
                 if cur.is_absolute() {
                     asset.path = portable_model_path(Some(path), &cur);
@@ -397,6 +428,41 @@ impl ChipCutterApp {
         egui_ctx: egui::Context,
     ) {
         self.spawn_model_file_load_with_options(path, None, purpose, egui_ctx);
+    }
+
+    pub(crate) fn spawn_builtin_model_load(
+        &mut self,
+        builtin_uri: String,
+        unit_override: Option<MeshUnitKind>,
+        purpose: LoadPurpose,
+        egui_ctx: egui::Context,
+    ) {
+        let generation = self.begin_model_load_generation();
+        self.logs.push(format!(
+            "Loading built-in 3D model '{builtin_uri}' on background worker…"
+        ));
+        let tx = self.workers.job_tx.clone();
+        rayon::spawn(move || {
+            let t0 = Instant::now();
+            let res = match resolve_builtin_sample_asset_bytes(&builtin_uri) {
+                Ok(Some(bytes)) => {
+                    let name = builtin_sample_asset_filename(&builtin_uri)
+                        .unwrap_or("part.step")
+                        .to_string();
+                    parse_model_bytes_job(generation, name, bytes, None, unit_override, purpose, t0)
+                }
+                Ok(None) => LoadJobResult::Failed {
+                    generation,
+                    error: format!("unregistered built-in model URI '{builtin_uri}'"),
+                },
+                Err(e) => LoadJobResult::Failed {
+                    generation,
+                    error: e.to_string(),
+                },
+            };
+            let _ = tx.send(res);
+            egui_ctx.request_repaint();
+        });
     }
 
     pub(crate) fn spawn_model_file_load_with_options(
@@ -981,7 +1047,10 @@ mod tests {
             "sample_machined_plate.step"
         );
         assert_eq!(app.project.models.len(), 1);
-        assert_eq!(app.project.models[0].path, "sample_machined_plate.step");
+        assert_eq!(
+            app.project.models[0].path,
+            "builtin://sample/machined-plate/sample_machined_plate.step"
+        );
         assert!(app.sim_panel.active_result.is_none());
         assert!(app.highlight.sim_stock_source.is_none());
         assert!(app.gcode_panel.cached_files.is_empty());

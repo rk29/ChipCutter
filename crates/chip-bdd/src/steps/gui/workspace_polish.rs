@@ -1,10 +1,12 @@
-//! BDD steps for `behavior/gui/workspace_polish_and_status_bar.feature` (`M144`, Backlog 7.1 & 7.4).
+//! BDD steps for `behavior/gui/workspace_polish_and_status_bar.feature` (`M143` & `M144`, Backlog 7.1, 7.2, & 7.4).
 
+use chip_demos::SampleId;
 use chip_gui::{
     app::{
         ChipCutterApp,
         status_bar::{STATUS_BAR_HEIGHT, StatusBarMcpPillState},
     },
+    camera::{CadCamera, OrbitMode, StandardView},
     panels::{
         sample_thumbs::{SAMPLE_THUMB_HEIGHT, SAMPLE_THUMB_WIDTH},
         settings::SettingsSection,
@@ -14,6 +16,8 @@ use chip_gui::{
     },
     theme::{AppTheme, apply_theme},
 };
+use chip_math::{Aabb3, DVec3};
+use chip_project::{TempExtractGuard, create_private_temp_extract_dir};
 use egui::{Pos2, Rect};
 
 use crate::{
@@ -41,10 +45,19 @@ pub struct WorkspacePolishCapture {
     pub gallery_observed_rects: Vec<(String, Rect)>,
     pub status_bar_heights: Vec<f32>,
     pub status_bar_clicks: Vec<StatusBarClickRecord>,
+    pub prior_camera_target: Option<DVec3>,
+    pub prior_camera_forward: Option<DVec3>,
+    pub prior_camera_distance: Option<f64>,
+    pub loaded_workspace_bounds: Option<Aabb3>,
+    pub loaded_part_bounds: Option<Aabb3>,
 }
 
 pub(super) fn register(reg: &mut StepRegistry) {
     reg.given("an open desktop workspace", given_open_desktop_workspace);
+    reg.given(
+        "the 3D viewport camera has been orbited, panned, and zoomed away from the default view",
+        given_viewport_camera_perturbed_away_from_default,
+    );
     reg.given(
         "the local automation server is configured for local mode",
         given_mcp_configured_for_local_mode,
@@ -71,6 +84,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_clear_sample_gallery_filter,
     );
     reg.when(
+        "I open a project file or built-in sample containing a part model, raw stock, and enabled fixtures",
+        when_open_project_or_sample_with_model_stock_and_fixtures,
+    );
+    reg.when(
         "I click the bottom status bar automation control",
         when_click_bottom_status_bar_mcp_control,
     );
@@ -82,6 +99,14 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.then(
         "the Sample Projects Gallery dialog maintains stable outer dimensions without layout drift",
         then_sample_gallery_maintains_stable_dimensions,
+    );
+    reg.then(
+        "the 3D viewport camera resets to an isometric view without carrying over the prior view",
+        then_viewport_camera_resets_to_isometric_without_prior_state,
+    );
+    reg.then(
+        "the 3D viewport camera frames the model, raw stock, and enabled fixtures",
+        then_viewport_camera_frames_model_stock_and_fixtures,
     );
     reg.then(
         "the local automation server starts and stops cleanly with matching status bar indicators",
@@ -189,6 +214,111 @@ fn given_mcp_configured_for_network_without_token(world: &mut BddWorld) -> Resul
             StepError::Execution("missing open desktop workspace app".to_string())
         })?;
     app.configure_mcp_prefs_headless("0.0.0.0", 0, None);
+    Ok(())
+}
+
+fn given_viewport_camera_perturbed_away_from_default(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let use_trackball = world.rng.bool_choice("camera_reset_free_trackball");
+    let orbit_dx = world.rng.f64_step("camera_orbit_dx", 140.0, 280.0, 20.0) as f32;
+    let orbit_dy = world.rng.f64_step("camera_orbit_dy", -200.0, -80.0, 20.0) as f32;
+    let pan_dx = world.rng.f64_step("camera_pan_dx", -320.0, -140.0, 20.0) as f32;
+    let pan_dy = world.rng.f64_step("camera_pan_dy", 120.0, 260.0, 20.0) as f32;
+    let zoom_factor = world.rng.f64_step("camera_zoom_factor", 2.5, 4.5, 0.5);
+
+    let app =
+        world.gui_state.app.as_mut().ok_or_else(|| {
+            StepError::Execution("missing open desktop workspace app".to_string())
+        })?;
+    let viewport = Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 800.0));
+    if use_trackball {
+        app.camera_mut().set_orbit_mode(OrbitMode::FreeTrackball);
+    } else {
+        app.camera_mut().set_orbit_mode(OrbitMode::TurntableZUp);
+    }
+    app.camera_mut()
+        .orbit_pixels(egui::vec2(orbit_dx, orbit_dy));
+    app.camera_mut()
+        .pan_pixels(egui::vec2(pan_dx, pan_dy), viewport.height());
+    app.camera_mut()
+        .zoom_at_cursor(zoom_factor, Some(viewport.center()), viewport);
+
+    let (_, fwd, _, _) = app.camera().basis();
+    world.gui_state.workspace_polish.prior_camera_target = Some(app.camera().target_mm);
+    world.gui_state.workspace_polish.prior_camera_forward = Some(fwd);
+    world.gui_state.workspace_polish.prior_camera_distance = Some(app.camera().distance_mm);
+    Ok(())
+}
+
+fn when_open_project_or_sample_with_model_stock_and_fixtures(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let open_saved_file = world.rng.bool_choice("camera_reset_via_saved_project_file");
+    let candidates = [
+        SampleId::ReachMeasureBosses,
+        SampleId::TwoSidedViseWorkholding,
+        SampleId::RotaryCrankshaftFixture,
+    ];
+    let sample_id =
+        candidates[world
+            .rng
+            .usize_range("camera_reset_sample_idx", 0, candidates.len() - 1)];
+
+    let ctx = world
+        .gui_state
+        .app_ctx
+        .clone()
+        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
+
+    if open_saved_file {
+        // Save the built-in sample (with model, stock, and enabled fixtures) to a standalone `.chip.toml`
+        // via a temporary helper app, then open that project file in the perturbed workspace!
+        let tmp_dir = create_private_temp_extract_dir("bdd_cam_reset_proj")
+            .map_err(|e| StepError::Execution(format!("create temp dir: {e}")))?;
+        let proj_path = tmp_dir.join("camera_reset.chip.toml");
+        world
+            .project_state
+            .temp_guards
+            .push(TempExtractGuard::new(tmp_dir));
+
+        let mut writer_app = ChipCutterApp::new_headless(&ctx);
+        writer_app
+            .load_catalog_sample_headless(&ctx, sample_id)
+            .map_err(StepError::Execution)?;
+        writer_app
+            .save_project_headless(&proj_path)
+            .map_err(|e| StepError::Execution(format!("save sample project file: {e}")))?;
+
+        let app = world.gui_state.app.as_mut().ok_or_else(|| {
+            StepError::Execution("missing open desktop workspace app".to_string())
+        })?;
+        app.open_project_headless(&proj_path)
+            .map_err(|e| StepError::Execution(format!("open saved project file: {e}")))?;
+    } else {
+        let app = world.gui_state.app.as_mut().ok_or_else(|| {
+            StepError::Execution("missing open desktop workspace app".to_string())
+        })?;
+        app.load_catalog_sample_headless(&ctx, sample_id)
+            .map_err(StepError::Execution)?;
+    }
+
+    let app =
+        world.gui_state.app.as_mut().ok_or_else(|| {
+            StepError::Execution("missing open desktop workspace app".to_string())
+        })?;
+    let ws_bounds = app.compute_active_workspace_bounds_world().ok_or_else(|| {
+        StepError::Assertion("opened project/sample produced no valid workspace bounds".to_string())
+    })?;
+    let part_bounds = app
+        .effective_cad_doc_and_rev()
+        .map(|(doc, _)| doc.aabb_mm)
+        .ok_or_else(|| {
+            StepError::Assertion("opened project/sample did not load a 3D part model".to_string())
+        })?;
+
+    world.gui_state.workspace_polish.loaded_workspace_bounds = Some(ws_bounds);
+    world.gui_state.workspace_polish.loaded_part_bounds = Some(part_bounds);
     Ok(())
 }
 
@@ -527,6 +657,98 @@ fn then_workspace_opens_mcp_settings_panel(world: &mut BddWorld) -> Result<(), S
             "expected desktop workspace to open Application Settings directly to MCP Server section"
                 .to_string(),
         ));
+    }
+    Ok(())
+}
+
+fn then_viewport_camera_resets_to_isometric_without_prior_state(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let app =
+        world.gui_state.app.as_ref().ok_or_else(|| {
+            StepError::Execution("missing open desktop workspace app".to_string())
+        })?;
+    let cap = &world.gui_state.workspace_polish;
+    let prior_target = cap
+        .prior_camera_target
+        .ok_or_else(|| StepError::MissingState("prior_camera_target".to_string()))?;
+    let prior_fwd = cap
+        .prior_camera_forward
+        .ok_or_else(|| StepError::MissingState("prior_camera_forward".to_string()))?;
+
+    let mut expected = CadCamera {
+        turntable_frame: app.camera().turntable_frame,
+        ..CadCamera::default()
+    };
+    expected.set_standard_view(StandardView::Isometric);
+    let (_, exp_fwd, exp_right, exp_up) = expected.basis();
+    let (_, cur_fwd, cur_right, cur_up) = app.camera().basis();
+
+    if (cur_fwd - exp_fwd).length() > 1e-6
+        || (cur_right - exp_right).length() > 1e-6
+        || (cur_up - exp_up).length() > 1e-6
+    {
+        return Err(StepError::Assertion(format!(
+            "viewport camera did not reset to StandardView::Isometric: got fwd={cur_fwd:?}, expected={exp_fwd:?}"
+        )));
+    }
+    if (cur_fwd - prior_fwd).length() < 0.05
+        && (app.camera().target_mm - prior_target).length() < 1.0
+    {
+        return Err(StepError::Assertion(
+            "viewport camera carried over prior perturbed orientation/target".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn then_viewport_camera_frames_model_stock_and_fixtures(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let app =
+        world.gui_state.app.as_ref().ok_or_else(|| {
+            StepError::Execution("missing open desktop workspace app".to_string())
+        })?;
+    let cap = &world.gui_state.workspace_polish;
+    let ws_bounds = cap
+        .loaded_workspace_bounds
+        .ok_or_else(|| StepError::MissingState("loaded_workspace_bounds".to_string()))?;
+    let part_bounds = cap
+        .loaded_part_bounds
+        .ok_or_else(|| StepError::MissingState("loaded_part_bounds".to_string()))?;
+
+    if ws_bounds.size().length() <= part_bounds.size().length() + 1.0 {
+        return Err(StepError::Assertion(format!(
+            "expected workspace bounds ({ws_bounds:?}) to exceed part bounds ({part_bounds:?}) due to raw stock and enabled fixtures"
+        )));
+    }
+    if (app.camera().target_mm - ws_bounds.center()).length() > 1e-6 {
+        return Err(StepError::Assertion(format!(
+            "camera target {:?} is not centered on workspace bounds center {:?}",
+            app.camera().target_mm,
+            ws_bounds.center()
+        )));
+    }
+
+    let viewport = Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 800.0));
+    for x in [ws_bounds.min.x, ws_bounds.max.x] {
+        for y in [ws_bounds.min.y, ws_bounds.max.y] {
+            for z in [ws_bounds.min.z, ws_bounds.max.z] {
+                let pt = app
+                    .camera()
+                    .project_world_to_screen(DVec3::new(x, y, z), viewport)
+                    .ok_or_else(|| {
+                        StepError::Assertion(format!(
+                            "workspace corner ({x:.2}, {y:.2}, {z:.2}) projected behind camera"
+                        ))
+                    })?;
+                if !viewport.contains(pt) {
+                    return Err(StepError::Assertion(format!(
+                        "workspace corner ({x:.2}, {y:.2}, {z:.2}) projected outside viewport {viewport:?} at {pt:?}"
+                    )));
+                }
+            }
+        }
     }
     Ok(())
 }

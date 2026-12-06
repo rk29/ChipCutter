@@ -4,7 +4,6 @@ Feature: Built-In Sample Project Persistence and Portable Archiving
   I want built-in sample projects to save cleanly as standalone project files and export as self-contained portable archives
   So that I can customize built-in samples, reopen them in future sessions without missing geometry errors, and share them offline
 
-  @ignore
   Scenario: Saving a built-in sample project with synthetic part and fixture geometry as a standalone project file reloads cleanly
     Given a built-in sample project with synthetic part and fixture geometry
     When I save the project file to disk and reload it
@@ -14,7 +13,6 @@ Feature: Built-In Sample Project Persistence and Portable Archiving
     And project validation succeeds with zero errors
     And every setup operation produces a valid toolpath
 
-  @ignore
   Scenario: Exporting a built-in sample project as a portable archive packages its geometry files and reloads cleanly after unpacking
     Given a built-in sample project with synthetic part and fixture geometry
     When I pack the project into a portable .chipz bundle and unpack it into a new directory

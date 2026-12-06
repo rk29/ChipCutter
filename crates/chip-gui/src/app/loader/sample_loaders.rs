@@ -3,7 +3,7 @@ use std::time::Instant;
 use chip_cad::{TopologyGraph, load_model_bytes_cad_doc};
 use chip_demos::{SampleBuildContext, SampleFocusHint, SampleId, build_revision_v1_demo_project};
 use chip_fixtures::sample_revised_part_pair_step;
-use chip_project::compute_sha256_hex;
+use chip_project::{compute_sha256_hex, format_builtin_sample_uri};
 
 use crate::{
     app::ChipCutterApp,
@@ -26,7 +26,7 @@ impl ChipCutterApp {
         let purpose = if seed_demo_ops {
             LoadPurpose::SeedSample(sample_id)
         } else {
-            LoadPurpose::SeedBlankSample
+            LoadPurpose::SeedBlankSample(sample_id)
         };
         let tx = self.workers.job_tx.clone();
         rayon::spawn(move || {
@@ -83,11 +83,17 @@ impl ChipCutterApp {
         self.project.machine_id = None;
         self.sync_active_machine_tools();
         let seed_tools = self.active_machine_preferred_tools();
+        let sha_hex = sample_id
+            .generate_asset_bytes()
+            .ok()
+            .flatten()
+            .map(|b| compute_sha256_hex(&b))
+            .unwrap_or_default();
         if let Ok(proj) = sample_id.build_project(&SampleBuildContext {
             doc: None,
             topo: None,
             asset_path: None,
-            sha256_hex: "",
+            sha256_hex: &sha_hex,
             available_tools: &seed_tools,
             empty_project: false,
         }) {
@@ -119,7 +125,7 @@ impl ChipCutterApp {
             _ => {}
         }
         self.refresh_dependent_expressions();
-        self.fit_scene_to_viewport();
+        self.reset_and_fit_isometric_workspace_camera();
         self.logs.push(spec.load_status_message.to_string());
         self.overlay_prefs.auto_sim_after_gen = spec.auto_generate_and_sim;
         if spec.auto_generate_and_sim {
@@ -302,7 +308,10 @@ impl ChipCutterApp {
                                 Some(build_revision_v1_demo_project(
                                     &v1_doc,
                                     &v1_topo,
-                                    "sample_revision_part_v1.step".to_string(),
+                                    format_builtin_sample_uri(
+                                        "14-reload-v1",
+                                        "sample_revision_part_v1.step",
+                                    ),
                                     &v1_sha,
                                     &tools,
                                 ))

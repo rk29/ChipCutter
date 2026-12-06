@@ -11,6 +11,8 @@ use thiserror::Error;
 pub enum SampleStepError {
     #[error("modeling error building sample bracket: {0}")]
     Modeling(String),
+    #[error("invalid or unregistered built-in sample asset URI: {0}")]
+    InvalidBuiltinUri(String),
 }
 
 pub use periodic_helical::sample_periodic_helical_sweep_step;

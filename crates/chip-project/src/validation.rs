@@ -16,6 +16,7 @@ use chip_tools::{Tool, ToolLibrary};
 use serde::{Deserialize, Serialize};
 
 use crate::document::{ModelRole, ProjectDocument, compute_sha256_hex, resolve_model_path};
+use chip_fixtures::{is_builtin_asset_uri, resolve_builtin_sample_asset_bytes};
 
 /// Severity of a project validation diagnostic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,14 +115,45 @@ pub fn validate_project_with_machine(
         }
     };
 
-    // 1. Validate model transforms & check model files/hashes when project_dir is on disk
+    // 1. Validate model transforms & check model files/hashes (disk paths when project_dir is set,
+    //    and allowlisted `builtin://sample/...` URIs regardless of project_dir)
     for model in &project.models {
         if let Err(err) = model.transform.validate() {
             report.push_error(format!("Model '{}'", model.id), err.to_string());
         }
-    }
-    if let Some(dir) = project_dir {
-        for model in &project.models {
+        if is_builtin_asset_uri(&model.path) {
+            match resolve_builtin_sample_asset_bytes(&model.path) {
+                Ok(Some(bytes)) => {
+                    let actual_sha = compute_sha256_hex(&bytes);
+                    if !model.sha256.is_empty() && !actual_sha.eq_ignore_ascii_case(&model.sha256) {
+                        report.push_warning(
+                            format!("Model '{}'", model.id),
+                            format!(
+                                "built-in model '{}' SHA-256 differs from recorded digest (expected {}…, found {}…).",
+                                model.path,
+                                &model.sha256[..model.sha256.len().min(12)],
+                                &actual_sha[..12]
+                            ),
+                        );
+                    }
+                }
+                Ok(None) => {
+                    report.push_error(
+                        format!("Model '{}'", model.id),
+                        format!(
+                            "cannot read model file '{}': unregistered built-in URI",
+                            model.path
+                        ),
+                    );
+                }
+                Err(e) => {
+                    report.push_error(
+                        format!("Model '{}'", model.id),
+                        format!("cannot read model file '{}': {e}", model.path),
+                    );
+                }
+            }
+        } else if let Some(dir) = project_dir {
             let resolved_path = resolve_model_path(Some(dir), &model.path);
             match std::fs::read(&resolved_path) {
                 Ok(bytes) => {
@@ -146,8 +178,50 @@ pub fn validate_project_with_machine(
                 }
             }
         }
-        for sk in &project.sketches {
-            if let Some(asset) = &sk.source_asset {
+    }
+    for sk in &project.sketches {
+        if let Some(asset) = &sk.source_asset {
+            if is_builtin_asset_uri(&asset.path) {
+                match resolve_builtin_sample_asset_bytes(&asset.path) {
+                    Ok(Some(bytes)) => {
+                        let actual_sha = compute_sha256_hex(&bytes);
+                        if !asset.sha256.is_empty()
+                            && !actual_sha.eq_ignore_ascii_case(&asset.sha256)
+                        {
+                            report.push_warning(
+                                format!("Sketch '{}'", sk.name),
+                                format!(
+                                    "built-in {} asset '{}' SHA-256 differs from recorded digest (expected {}…, found {}…).",
+                                    asset.format.label(),
+                                    asset.path,
+                                    &asset.sha256[..asset.sha256.len().min(12)],
+                                    &actual_sha[..12]
+                                ),
+                            );
+                        }
+                    }
+                    Ok(None) => {
+                        report.push_warning(
+                            format!("Sketch '{}'", sk.name),
+                            format!(
+                                "built-in source {} asset '{}' is unregistered; using cached sketch geometry.",
+                                asset.format.label(),
+                                asset.path
+                            ),
+                        );
+                    }
+                    Err(e) => {
+                        report.push_warning(
+                            format!("Sketch '{}'", sk.name),
+                            format!(
+                                "built-in source {} asset '{}' failed to resolve ({e}); using cached sketch geometry.",
+                                asset.format.label(),
+                                asset.path
+                            ),
+                        );
+                    }
+                }
+            } else if let Some(dir) = project_dir {
                 let resolved_path = resolve_model_path(Some(dir), &asset.path);
                 match std::fs::read(&resolved_path) {
                     Ok(bytes) => {
@@ -315,12 +389,13 @@ pub fn validate_project_with_machine(
         None
     };
 
-    let loaded_fixture_docs =
-        if project_dir.is_some() && project.models.iter().any(|m| m.role == ModelRole::Fixture) {
-            project.load_fixture_cad_documents(project_dir)
-        } else {
-            std::collections::BTreeMap::new()
-        };
+    let loaded_fixture_docs = if project.models.iter().any(|m| {
+        m.role == ModelRole::Fixture && (project_dir.is_some() || is_builtin_asset_uri(&m.path))
+    }) {
+        project.load_fixture_cad_documents(project_dir)
+    } else {
+        std::collections::BTreeMap::new()
+    };
 
     if let Some(cad_doc) = effective_cad {
         for setup in &project.setups {

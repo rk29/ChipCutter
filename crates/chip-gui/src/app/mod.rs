@@ -33,7 +33,7 @@ use chip_cam::{
     OperationStatus, ReachAnalysisResult, ResolvedFixtureSolid, ResolvedSetup, TriMesh3D,
     extract_selection_features_with_sketches, resolve_fixture_body_for_stock,
 };
-use chip_math::{Aabb3, DVec3, EvalContext};
+use chip_math::EvalContext;
 use chip_project::{
     JobDispatcher, ModelEntry, ProjectDocument, ToolpathCache, UndoHistory, compute_sha256_hex,
     is_chipz_path, portable_model_path,
@@ -650,7 +650,6 @@ impl ChipCutterApp {
         self.assets.next_revision = cad_revision.saturating_add(1);
         let picker = CadPicker::build(&cad_doc);
         let topo = TopologyGraph::build(&cad_doc);
-        self.camera.fit_aabb(&cad_doc.aabb_mm);
         self.assets.model = Some(LoadedModelState {
             raw_doc: Arc::clone(&cad_doc),
             applied_transform: chip_cad::ModelTransform::IDENTITY,
@@ -669,7 +668,15 @@ impl ChipCutterApp {
         self.selection.inspector_focus = InspectorFocus::Setup {
             setup_idx: self.selection.active_setup_idx,
         };
+        if self
+            .project
+            .fixture_models()
+            .any(|m| chip_project::is_builtin_asset_uri(&m.path))
+        {
+            self.reload_fixture_models_from_disk();
+        }
         self.workers.cached_frame_geo = None;
+        self.reset_and_fit_isometric_workspace_camera();
     }
 
     /// Installs a completed simulation result and optional GPU compute context for headless
@@ -689,6 +696,11 @@ impl ChipCutterApp {
         let _ = self
             .sim_panel
             .resolve_viewport_visuals_sync(&self.project, setup_idx);
+    }
+
+    /// Read-only access to the 3D viewport camera for programmatic navigation tests.
+    pub fn camera(&self) -> &CadCamera {
+        &self.camera
     }
 
     /// Mutable access to the 3D viewport camera for programmatic navigation tests.
@@ -1108,44 +1120,12 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn fit_scene_to_viewport(&mut self) {
-        if let Some(m) = &self.assets.model {
-            let b = m.doc.aabb_mm;
-            let pose = self
-                .project
-                .setups
-                .get(self.selection.active_setup_idx)
-                .map(|s| s.model_transform)
-                .unwrap_or_default();
-            if !pose.is_identity() && b.is_valid() {
-                let mut posed_aabb = Aabb3::EMPTY;
-                for x in [b.min.x, b.max.x] {
-                    for y in [b.min.y, b.max.y] {
-                        for z in [b.min.z, b.max.z] {
-                            posed_aabb.extend_point(pose.transform_point(DVec3::new(x, y, z)));
-                        }
-                    }
-                }
-                if posed_aabb.is_valid() {
-                    self.camera.fit_aabb(&posed_aabb);
-                    return;
-                }
-            }
-            self.camera.fit_aabb(&b);
-        } else if let Some(Ok(rs)) = self.active_resolved_setup() {
-            let b = rs.stock.aabb_wcs();
-            let wcs_posed = rs.wcs_frame_posed();
-            let mut world_aabb = Aabb3::EMPTY;
-            for x in [b.min.x, b.max.x] {
-                for y in [b.min.y, b.max.y] {
-                    for z in [b.min.z, b.max.z] {
-                        world_aabb
-                            .extend_point(wcs_posed.local_to_world_point(DVec3::new(x, y, z)));
-                    }
-                }
-            }
-            if world_aabb.is_valid() {
-                self.camera.fit_aabb(&world_aabb);
-            }
+        if let Some(bounds) = self.compute_active_workspace_bounds_world() {
+            self.camera.fit_aabb(&bounds);
+        } else if let Some(m) = &self.assets.model
+            && m.doc.aabb_mm.is_valid()
+        {
+            self.camera.fit_aabb(&m.doc.aabb_mm);
         }
     }
 
