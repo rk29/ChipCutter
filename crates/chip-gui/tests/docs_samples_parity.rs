@@ -207,7 +207,15 @@ fn collect_markdown_files_in_dir(dir: &Path) -> Vec<PathBuf> {
 #[test]
 fn all_markdown_links_and_images_resolve_on_disk() {
     let root = repo_root();
-    let mut md_files = vec![root.join("README.md"), root.join("docs/cli-reference.md")];
+    let mut md_files = vec![
+        root.join("README.md"),
+        root.join("docs/cli-reference.md"),
+        root.join("docs/mcp-and-agents.md"),
+        root.join("skills/chipcutter-cli/SKILL.md"),
+    ];
+    md_files.extend(collect_markdown_files_in_dir(
+        &root.join("skills/chipcutter-cli/references"),
+    ));
     md_files.extend(collect_markdown_files_in_dir(&root.join("docs/tutorials")));
     md_files.extend(collect_markdown_files_in_dir(&root.join("docs/samples")));
 
@@ -512,6 +520,50 @@ fn cli_reference_pages_exist_and_are_linked_across_site_and_docs() {
         assert!(
             body.contains(needle),
             "{rel_path} must link to CLI Reference via '{needle}'"
+        );
+    }
+}
+
+#[test]
+fn mcp_guide_and_cli_skill_exist_and_are_linked_across_site_and_docs() {
+    let root = repo_root();
+
+    let guide_path = root.join("docs/mcp-and-agents.md");
+    let skill_path = root.join("skills/chipcutter-cli/SKILL.md");
+    let guide_body = fs::read_to_string(&guide_path).unwrap_or_else(|e| {
+        panic!(
+            "missing MCP & Agents guide at {}: {e}",
+            guide_path.display()
+        )
+    });
+    let skill_body = fs::read_to_string(&skill_path)
+        .unwrap_or_else(|e| panic!("missing CLI skill at {}: {e}", skill_path.display()));
+    assert!(
+        !guide_body.trim().is_empty(),
+        "{} must not be empty",
+        guide_path.display()
+    );
+    assert!(
+        !skill_body.trim().is_empty(),
+        "{} must not be empty",
+        skill_path.display()
+    );
+
+    for (rel_path, needle) in [
+        ("docs/index.html", "mcp-and-agents.html"),
+        ("docs/_layouts/default.html", "mcp-and-agents.html"),
+        ("README.md", "docs/mcp-and-agents.md"),
+        (
+            "docs/tutorials/33-scriptable-cli-project-authoring.md",
+            "../mcp-and-agents.md",
+        ),
+    ] {
+        let full_path = root.join(rel_path);
+        let body = fs::read_to_string(&full_path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", full_path.display()));
+        assert!(
+            body.contains(needle),
+            "{rel_path} must link to MCP & Agents guide via '{needle}'"
         );
     }
 }

@@ -184,7 +184,7 @@ Integrated into the central `egui` panel via an offscreen **`4x MSAA` `ViewportR
 
 ---
 
-## Phase 36 (Planned — M139) — Opt-In Embedded Desktop MCP Server & Live Viewport Collaboration
+## Phase 36 (Completed — M139–M140) — Opt-In Embedded Desktop MCP Server & Live Viewport Collaboration
 
 See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protocol, security, and tool catalog specification:
 

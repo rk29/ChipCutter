@@ -13,6 +13,7 @@ pub mod gui;
 pub mod gui_domain_mig;
 pub mod gui_ext;
 pub mod phase34_orientation_workholding;
+pub mod phase36_mcp_automation;
 pub mod post;
 pub mod post_ext;
 pub mod project;
@@ -49,6 +50,7 @@ pub fn build_default_registry() -> StepRegistry {
     gui_domain_mig::register(&mut reg);
     global_tools_derived_presets::register(&mut reg);
     phase34_orientation_workholding::register(&mut reg);
+    phase36_mcp_automation::register(&mut reg);
     rotary_keepout_mig::register(&mut reg);
     reg
 }

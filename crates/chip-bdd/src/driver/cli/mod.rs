@@ -9,6 +9,7 @@ mod cad_vector;
 mod cam_ops;
 mod json_dto;
 mod phase34;
+mod phase36;
 mod sim_post_bundle;
 mod workholding;
 
@@ -682,5 +683,26 @@ impl BddDriver for CliDriver {
         req: &super::DriverOrientedStockRequest,
     ) -> Result<super::DriverOrientedStockOutcome, StepError> {
         self.exercise_oriented_stock_volumetric_sim_and_roundtrip_impl(req)
+    }
+
+    fn exercise_mcp_project_build_workflow(
+        &mut self,
+        req: &super::DriverMcpWorkflowRequest,
+    ) -> Result<super::DriverMcpWorkflowOutcome, StepError> {
+        self.exercise_mcp_project_build_workflow_impl(req)
+    }
+
+    fn exercise_mcp_security_and_undo(
+        &mut self,
+        req: &super::DriverMcpSecurityUndoRequest,
+    ) -> Result<super::DriverMcpSecurityUndoOutcome, StepError> {
+        self.exercise_mcp_security_and_undo_impl(req)
+    }
+
+    fn exercise_gui_mcp_viewport_inspection(
+        &mut self,
+        req: &super::DriverGuiMcpViewportRequest,
+    ) -> Result<super::DriverGuiMcpViewportOutcome, StepError> {
+        self.exercise_gui_mcp_viewport_inspection_impl(req)
     }
 }

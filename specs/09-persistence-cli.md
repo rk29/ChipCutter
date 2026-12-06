@@ -179,7 +179,7 @@ Every crate in the 19-crate workspace enforces layered automated verification:
 
 ---
 
-## Phase 36 (Planned — M136–M140) — CLI Reference Parity, Agent Skill, & Standalone MCP Server
+## Phase 36 (Completed — M136–M140) — CLI Reference Parity, Agent Skill, & Standalone MCP Server
 
 See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protocol, security, and parity specification:
 

@@ -968,7 +968,7 @@ mod tests {
                     toolpath: &tp2,
                 },
             ],
-            kin.clone(),
+            kin,
         );
         assert_eq!(tl1.tool_change_times_sec.len(), 1);
         let tc_start = tl1.operations[0].end_time_sec;

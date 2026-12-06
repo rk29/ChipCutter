@@ -11,6 +11,7 @@ pub mod cli;
 pub mod gui;
 pub mod in_process;
 pub(crate) mod phase34_shared;
+pub(crate) mod phase36_shared;
 
 use std::{
     env, fmt, fs,
@@ -828,6 +829,75 @@ pub struct DriverOrientedStockOutcome {
     pub reloaded_stock_transform: StockTransform,
 }
 
+/// Request parameters for verifying read-only default protection and write-enabled automated
+/// CAM project authoring, validation, simulation, and G-code posting (`M140`).
+#[derive(Debug, Clone)]
+pub struct DriverMcpWorkflowRequest {
+    pub stock_x_mm: f64,
+    pub stock_y_mm: f64,
+    pub stock_z_mm: f64,
+    pub pocket_width_mm: f64,
+    pub pocket_height_mm: f64,
+    pub pocket_depth_mm: f64,
+}
+
+/// Outcome of [`BddDriver::exercise_mcp_project_build_workflow`].
+#[derive(Debug, Clone)]
+pub struct DriverMcpWorkflowOutcome {
+    pub readonly_allowed_reads: bool,
+    pub readonly_blocked_writes: bool,
+    pub readonly_guided_allow_write: bool,
+    pub validation_passed: bool,
+    pub simulation_passed: bool,
+    pub critical_error_count: usize,
+    pub gcode_file_count: usize,
+    pub summary_file_exists: bool,
+}
+
+/// Request parameters for verifying MCP transport security (non-loopback mandatory bearer token,
+/// `401` on missing/wrong token, `403` on cross-origin) and Undo state preservation (`M140`).
+#[derive(Debug, Clone)]
+pub struct DriverMcpSecurityUndoRequest {
+    pub bearer_token: String,
+    pub authorized_op_name: String,
+}
+
+/// Outcome of [`BddDriver::exercise_mcp_security_and_undo`].
+#[derive(Debug, Clone)]
+pub struct DriverMcpSecurityUndoOutcome {
+    pub unauthenticated_network_bind_refused: bool,
+    pub missing_token_status: u16,
+    pub wrong_token_status: u16,
+    pub cross_origin_status: u16,
+    pub project_untouched_after_rejections: bool,
+    pub authorized_edit_applied: bool,
+    pub undo_restored_prior_state: bool,
+}
+
+/// Request parameters for verifying live desktop GUI MCP session inspection, camera/visibility
+/// controls, and offscreen PNG viewport preview capture (`M140`).
+#[derive(Debug, Clone)]
+pub struct DriverGuiMcpViewportRequest {
+    pub camera_preset: String,
+    pub orthographic: bool,
+    pub show_rapids: bool,
+    pub show_grid: bool,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Outcome of [`BddDriver::exercise_gui_mcp_viewport_inspection`].
+#[derive(Debug, Clone)]
+pub struct DriverGuiMcpViewportOutcome {
+    pub session_matches_project: bool,
+    pub camera_applied: bool,
+    pub visibility_applied: bool,
+    pub png_valid_header: bool,
+    pub captured_width: u32,
+    pub captured_height: u32,
+    pub has_nonzero_pixels: bool,
+}
+
 /// Outcome of validating/opening a project file on disk (legacy migration vs corrupted/future).
 #[derive(Debug)]
 pub enum DriverProjectOpenOutcome {
@@ -1250,4 +1320,25 @@ pub trait BddDriver {
         &mut self,
         req: &DriverOrientedStockRequest,
     ) -> Result<DriverOrientedStockOutcome, StepError>;
+
+    /// Exercises standalone read-only default gating and write-enabled automated CAM authoring,
+    /// validation, stock simulation, and G-code posting (`M140`).
+    fn exercise_mcp_project_build_workflow(
+        &mut self,
+        req: &DriverMcpWorkflowRequest,
+    ) -> Result<DriverMcpWorkflowOutcome, StepError>;
+
+    /// Exercises non-loopback bearer-token enforcement, `401`/`403` security rejections, authorized
+    /// edit application, and Undo rollback (`M140`).
+    fn exercise_mcp_security_and_undo(
+        &mut self,
+        req: &DriverMcpSecurityUndoRequest,
+    ) -> Result<DriverMcpSecurityUndoOutcome, StepError>;
+
+    /// Exercises live desktop GUI MCP session readout, camera/visibility switching, and PNG
+    /// viewport capture (`InProcess` & `Gui`; `NotApplicableToDriver` on `Cli`, `M140`).
+    fn exercise_gui_mcp_viewport_inspection(
+        &mut self,
+        req: &DriverGuiMcpViewportRequest,
+    ) -> Result<DriverGuiMcpViewportOutcome, StepError>;
 }

@@ -18,9 +18,9 @@ use crate::{
         global_tools_derived_presets::GlobalToolsDerivedPresetsState,
         gui_domain_mig::GuiDomainMigState, gui_ext::GuiExtState,
         phase34_orientation_workholding::Phase34OrientationWorkholdingState,
-        post_ext::PostExtState, project::ProjectExtState,
-        rotary_keepout_mig::RotaryKeepoutMigState, setups_ext::SetupsExtState,
-        sim_ext::SimExtState, sketches::SketchesState,
+        phase36_mcp_automation::Phase36McpAutomationState, post_ext::PostExtState,
+        project::ProjectExtState, rotary_keepout_mig::RotaryKeepoutMigState,
+        setups_ext::SetupsExtState, sim_ext::SimExtState, sketches::SketchesState,
     },
 };
 
@@ -184,6 +184,7 @@ pub struct BddWorld {
     pub gui_domain_mig: GuiDomainMigState,
     pub global_tools_derived_presets: GlobalToolsDerivedPresetsState,
     pub phase34: Phase34OrientationWorkholdingState,
+    pub phase36: Phase36McpAutomationState,
     pub cam_3d: Cam3dState,
     pub cam_bounds_mig: CamBoundsMigState,
     pub rotary_keepout_mig: RotaryKeepoutMigState,
@@ -235,6 +236,7 @@ impl BddWorld {
             gui_domain_mig: GuiDomainMigState::default(),
             global_tools_derived_presets: GlobalToolsDerivedPresetsState::default(),
             phase34: Phase34OrientationWorkholdingState::default(),
+            phase36: Phase36McpAutomationState::default(),
             cam_3d: Cam3dState::default(),
             cam_bounds_mig: CamBoundsMigState::default(),
             rotary_keepout_mig: RotaryKeepoutMigState::default(),

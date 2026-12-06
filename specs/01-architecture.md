@@ -13,10 +13,10 @@
 
 ---
 
-## Cargo Workspace Layout (19 Crates; 20 with `chip-mcp` in Phase 36)
+## Cargo Workspace Layout (20 Crates)
 ```text
 ChipCutter/
-├── Cargo.toml                  # Workspace root, lints, & shared dependency versions (19 crates + planned chip-mcp, Rust 2024)
+├── Cargo.toml                  # Workspace root, lints, & shared dependency versions (20 crates, Rust 2024)
 ├── deny.toml                   # License, wildcard, & advisory enforcement
 ├── specs/                      # Living design specifications
 ├── plans/                      # Sequential milestone implementation plans (`<nn>-milestone-<nn>-plan.md`)
@@ -39,9 +39,9 @@ ChipCutter/
     ├── chip-post/              # 6 built-in + user TOML post profiles, modal state machine, rotary G93/G94/unwind math, swapped-axis wrap, quadrant-arc/drill expansion, comment sanitization (depends on `chip-cl`, zero `chip-cam` dep)
     ├── chip-project/           # `.chip.toml` (schema_version = 3, auto-migrating v1/v2) & `.chipz` archives, headless mutations & Flip-Jig/Soft-Jaw wizards, associative reload, multi-setup/rotary carryover pipeline, DAG JobDispatcher, ToolpathCache, UndoHistory
     ├── chip-demos/             # Declarative SampleCatalog / SampleId registry and all built-in tutorial & sample project builders
-    ├── chip-mcp/               # (Planned Phase 36 — M138) UI-agnostic MCP 2025-03-26 JSON-RPC 2.0 core, stdio & loopback HTTP transports, shared McpBackend & CAM tool/resource/prompt catalog (zero new external deps)
-    ├── chip-cli/               # Headless CLI binary (`chipcutter`, 24 subcommands; 25 with `mcp` in Phase 36, default `gpu-compute` with CPU fallback)
-    ├── chip-gui/               # `eframe` + `wgpu` + `egui_tiles` desktop app (`gtk3` + `gpu-compute` default, `flatpak-portal`), ViewportRenderer, GPU stock emit & 3D cutter presentation (`viewport/sim_gpu_render/`, `viewport/tool_mesh.rs`), off-thread StockRemeshWorker, `prefs.toml`, headless `--capture-*`, opt-in embedded MCP server (Phase 36)
+    ├── chip-mcp/               # UI-agnostic MCP 2025-03-26 / 2024-11-05 JSON-RPC 2.0 core, stdio & hardened Streamable HTTP transports, shared McpBackend & 47-tool / 7-resource / 2-template / 4-prompt CAM catalog (zero new external deps)
+    ├── chip-cli/               # Headless CLI binary (`chipcutter`, 25 subcommands incl. `mcp`, clap docgen parity, default `gpu-compute` with CPU fallback)
+    ├── chip-gui/               # `eframe` + `wgpu` + `egui_tiles` desktop app (`gtk3` + `gpu-compute` default, `flatpak-portal`), ViewportRenderer, GPU stock emit & 3D cutter presentation (`viewport/sim_gpu_render/`, `viewport/tool_mesh.rs`), off-thread StockRemeshWorker, `prefs.toml`, headless `--capture-*`, opt-in embedded MCP server (+6 live GUI tools & `chipcutter://gui/state`)
     └── chip-bdd/               # Internal 3-driver Gherkin BDD test harness (`InProcess`, `CLI`, `GUI`, `publish = false`)
 ```
 
@@ -50,9 +50,9 @@ ChipCutter/
 - `chip-stock`: `default = []`, `gpu-compute = ["dep:wgpu", "dep:pollster"]`
 - `chip-sim`: `default = []`, `gpu-compute = ["chip-stock/gpu-compute"]`
 - `chip-project`: `default = []`, `gpu-compute = ["chip-sim/gpu-compute"]`
-- `chip-mcp` *(Planned Phase 36)*: `default = []`, `gpu-compute = ["chip-sim/gpu-compute", "chip-project/gpu-compute"]`
-- `chip-cli`: `default = ["gpu-compute"]`, `gpu-compute = ["chip-sim/gpu-compute", "chip-project/gpu-compute"]` (plus `"chip-mcp/gpu-compute"` in M138)
-- `chip-gui`: `default = ["gtk3", "gpu-compute"]`, `gtk3 = ["rfd/gtk3"]`, `flatpak-portal = ["rfd/xdg-portal", "rfd/async-std", "gpu-compute"]`, `gpu-compute = ["chip-stock/gpu-compute", "chip-sim/gpu-compute", "chip-project/gpu-compute"]` (plus `"chip-mcp/gpu-compute"` in M139)
+- `chip-mcp`: `default = []`, `gpu-compute = ["chip-sim/gpu-compute", "chip-project/gpu-compute"]`
+- `chip-cli`: `default = ["gpu-compute"]`, `gpu-compute = ["chip-sim/gpu-compute", "chip-project/gpu-compute", "chip-mcp/gpu-compute"]`
+- `chip-gui`: `default = ["gtk3", "gpu-compute"]`, `gtk3 = ["rfd/gtk3"]`, `flatpak-portal = ["rfd/xdg-portal", "rfd/async-std", "gpu-compute"]`, `gpu-compute = ["chip-stock/gpu-compute", "chip-sim/gpu-compute", "chip-project/gpu-compute", "chip-mcp/gpu-compute"]`
 
 ---
 
@@ -64,8 +64,8 @@ flowchart TB
         CLI["chip-cli\nHeadless CLI (chipcutter)"]
     end
 
-    subgraph L6["Layer 6 — Protocol & Automation (Planned Phase 36)"]
-        MCP["chip-mcp\nMCP 2025-03-26 · stdio & Loopback HTTP · Shared McpBackend"]
+    subgraph L6["Layer 6 — Protocol & Automation"]
+        MCP["chip-mcp\nMCP 2025-03-26 · stdio & Streamable HTTP · Shared McpBackend"]
     end
 
     subgraph L55["Layer 5.5 — Samples & Tutorials"]

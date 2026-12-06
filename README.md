@@ -6,7 +6,7 @@ It turns 3D **STEP** B-Rep CAD solids (`AP203` / `AP214` / `AP242`), 3D triangle
 
 ![ChipCutter Desktop CAM Interface — Simultaneous 4-Axis Helical Flute](docs/images/chipcutter-gui.png)
 
-> **Project Website & Illustrated Docs:** [**https://rk29.github.io/ChipCutter/**](https://rk29.github.io/ChipCutter/) · [**Sample Projects Gallery (34 Samples)**](docs/samples/README.md) · [**Tutorials (00–33)**](docs/tutorials/README.md) · [**CLI Reference**](docs/cli-reference.md) ([Searchable Web Edition](https://rk29.github.io/ChipCutter/cli-reference.html))
+> **Project Website & Illustrated Docs:** [**https://rk29.github.io/ChipCutter/**](https://rk29.github.io/ChipCutter/) · [**Sample Projects Gallery (34 Samples)**](docs/samples/README.md) · [**Tutorials (00–33)**](docs/tutorials/README.md) · [**CLI Reference**](docs/cli-reference.md) ([Searchable Web Edition](https://rk29.github.io/ChipCutter/cli-reference.html)) · [**AI Agents & MCP Guide**](docs/mcp-and-agents.md)
 
 ---
 
@@ -239,6 +239,7 @@ cargo run -p chip-cli -- posts clone grbl my_grbl --name "Shop GRBL"
 ## Documentation
 
 - [**`docs/cli-reference.md`**](docs/cli-reference.md) ([**Searchable Web CLI Reference**](https://rk29.github.io/ChipCutter/cli-reference.html)) — **Auto-Generated `chipcutter` CLI Reference** introspected directly from `clap` covering every top-level command, nested subcommand, flag, default, value enum, exit code, environment variable, JSON contract, and end-to-end workflow recipe
+- [**`docs/mcp-and-agents.md`**](docs/mcp-and-agents.md) ([**`skills/chipcutter-cli/`**](skills/chipcutter-cli/SKILL.md)) — **AI Agents, CLI Skill, & MCP Automation Guide** covering the full-parity `chipcutter-cli` Agent Skill, standalone `chipcutter mcp` (`stdio` & Streamable HTTP, read-only default + `--allow-write`), and the opt-in embedded desktop GUI MCP server with live 3D viewport capture, atomic Undo, and network bearer-token security
 - [**`docs/samples/`**](docs/samples/README.md) — **Illustrated Sample Projects Gallery** with thumbnails of all 34 documented built-in STEP, Workholding, Modular Fixture Plate, Rotary Fixture, Per-Setup Oriented Stock, Physics & Measure/Reach, Undercut & 3D Deburr, Thread Mill, Mesh (`STL`/`OBJ`/`3MF`), 4th-Axis Rotary, Pure-2D (`DXF`/`SVG`), and V-Carve samples plus per-Setup and per-Operation completion simulation screenshots
 - [**`docs/tutorials/`**](docs/tutorials/README.md) — Illustrated step-by-step Getting Started, 2.5D, Helical Thread Milling, Two-Sided Flip Workholding & Soft Jaws, Modular Fixture Plates & Probed-Pin WCS, Per-Setup Model & Stock Orientation, Off-Axis Rotary & Rotary Module Fixtures, Global Tool Library & `Auto (Derived)` Presets, GPU Simulation & Feedrate Optimization, 3D Edge Deburring, Undercut/T-Slot/Dovetail/Lollipop Milling, 3-Axis Surface, 4th-Axis Rotary, Machine Definitions, Model Orientation/Scaling, Tri-Dexel Simulation & Error Metrics, & Production Workflow tutorials (`00`–`33`)
 - [**`ARCHITECTURE.md`**](ARCHITECTURE.md) — Architecture entry point & index into [`specs/01-architecture.md`](specs/01-architecture.md) and the full [`specs/`](specs/) design documentation

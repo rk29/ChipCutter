@@ -1,6 +1,6 @@
 # 13 — CLI Reference Parity, Agent Skills, & MCP Automation (`chip-mcp`)
 
-> **Status:** Planned for **Phase 36 (Milestones 136–140)** — covering Backlog items `9.1–9.4`.
+> **Status:** Implemented (**Phase 36 — Milestones 136–140**). Ships `47` core CAM tools (`53` total with `6` live desktop GUI tools), `7` core + `1` GUI = `8` static resources, `2` resource templates, and `4` guided machinist prompts.
 
 ---
 
@@ -118,7 +118,7 @@ pub trait McpBackend: Send {
 ```
 Both **`HeadlessMcpBackend`** (M138) and **`GuiMcpBackend`** (M139) delegate core CAM domain operations to a shared **`McpSessionExecutor`** operating on `(&mut ProjectDocument, &mut LoadedCadAssets, &mut ToolpathCache, &McpSessionContext)` so schemas, validation, JSON responses, and error diagnostics stay 100% identical across standalone and embedded modes.
 
-### Core CAM Tools (Shared Across Headless & Desktop GUI)
+### Core CAM Tools (47 Tools — Shared Across Headless & Desktop GUI)
 | Domain | Tools | Capabilities |
 |---|---|---|
 | **Project & Models** | `project_new`, `project_open`, `project_save`, `project_info`, `project_set_properties`, `project_swap_machine`, `project_models` | Create/open/save `.chip.toml`/`.chipz`, inspect summary + `preset_match_summary`, edit name/units/workpiece material (`apply_presets`), swap machines with tool remapping, add/remove/transform/reload STEP/mesh models. |
@@ -129,7 +129,7 @@ Both **`HeadlessMcpBackend`** (M138) and **`GuiMcpBackend`** (M139) delegate cor
 | **Operations** | `op_list`, `op_inspect`, `op_add`, `op_edit`, `op_select`, `op_manage` | Full CRUD across all 18 machining strategies, geometry/avoid selection binding, tool & `auto` preset assignment, heights/passes/linking/strategy edits, suppress/unsuppress/duplicate/remove/reorder with Rest DAG invalidation. |
 | **Advisor, Pipeline, Bundles, & Samples** | `advisor_check`, `advisor_fix`, `validate`, `generate`, `simulate`, `build_gcode`, `bundle_manage`, `samples_manage` | Physics machinability diagnostics & 1-click fixes, project/physics validation, parallel DAG toolpath generation (`emit_cl`), Heightmap/Tri-Dexel/Cylindrical 6-rule simulation & metrology, verified G-code posting, `.chipz` pack/unpack, and built-in sample listing/loading. |
 
-### Live Desktop GUI Extension Tools (M139 — Exposed Only by `GuiMcpBackend`)
+### Live Desktop GUI Extension Tools (6 Tools — M139, Exposed Only by `GuiMcpBackend`; 53 Total Tools)
 | Tool | Behavior |
 |---|---|
 | `gui_get_session_state` | Returns active project path, dirty flag, active setup/op/inspector focus, camera pose & projection, visibility toggles, simulation cursor/engine/status, and undo/redo depths. |
@@ -139,10 +139,10 @@ Both **`HeadlessMcpBackend`** (M138) and **`GuiMcpBackend`** (M139) delegate cor
 | `gui_capture_viewport` | Renders the live 3D viewport via `render_offscreen_rgba_on_device` (using the active `wgpu` device or headless fallback), encodes PNG + base64, and returns an MCP `Image` (`image/png`) content block alongside camera/dimension metadata. |
 | `gui_undo_redo` | Invokes `ChipCutterApp::perform_undo()` or `perform_redo()` and reports the updated history depths. |
 
-### Resources, Resource Templates, & Prompts
-- **Static Resources:** `chipcutter://project/manifest`, `chipcutter://project/summary`, `chipcutter://materials`, `chipcutter://machines`, `chipcutter://posts`, `chipcutter://tools/global`, `chipcutter://samples`, plus `chipcutter://gui/state` *(GUI only)*.
-- **Resource Templates:** `chipcutter://setup/{setup_id}`, `chipcutter://operation/{setup_id}/{op_id}`.
-- **Prompts:** `setup-new-part`, `diagnose-machinability`, `verify-and-post`, `two-sided-flip-setup`.
+### Resources, Resource Templates, & Prompts (8 Static Resources, 2 Templates, 4 Prompts)
+- **Static Resources (7 core + 1 GUI = 8):** `chipcutter://project/manifest`, `chipcutter://project/summary`, `chipcutter://materials`, `chipcutter://machines`, `chipcutter://posts`, `chipcutter://tools/global`, `chipcutter://samples`, plus `chipcutter://gui/state` *(GUI only)*.
+- **Resource Templates (2):** `chipcutter://setup/{setup_id}`, `chipcutter://operation/{setup_id}/{op_id}`.
+- **Prompts (4):** `setup-new-part`, `diagnose-machinability`, `verify-and-post`, `two-sided-flip-setup`.
 
 ---
 

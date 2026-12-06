@@ -326,5 +326,6 @@ echo "Done! Verified G-code & build_summary.json written to: $WORK/job/out_gcode
 ## Next Steps
 
 - Consult the full auto-generated [**ChipCutter CLI Reference (`docs/cli-reference.md`)**](../cli-reference.md) or the [**interactive searchable web CLI Reference**](https://rk29.github.io/ChipCutter/cli-reference.html) for every subcommand, flag, default, and enum value.
+- Connecting an AI coding/CAM assistant? Read the [**AI Agents, CLI Skill, & MCP Automation Guide**](../mcp-and-agents.md) to install `skills/chipcutter-cli/` or connect via standalone `chipcutter mcp` / the embedded desktop GUI MCP server.
 - Return to the [ChipCutter Tutorials Index](README.md) or browse all 34 built-in projects in the [Sample Projects Gallery](../samples/README.md).
 - See [Tutorial 27: Modular Fixture Plates, Dowel-Pin Flips, & Probed-Pin WCS](27-modular-fixture-plates-dowel-flip.md) for automating 3-setup dowel-flip jobs via `chipcutter workholding plate-flip-wizard`.
