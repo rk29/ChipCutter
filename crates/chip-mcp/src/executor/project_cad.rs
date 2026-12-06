@@ -35,6 +35,138 @@ use super::{
     resolve_machine_for_session,
 };
 
+/// Returns the parent directory of a project file path, converting an empty parent
+/// (for bare relative filenames like `"job.chip.toml"`) into `"."`.
+fn project_dir_from_file(path: &Path) -> Option<PathBuf> {
+    path.parent().map(|p| {
+        if p.as_os_str().is_empty() {
+            PathBuf::from(".")
+        } else {
+            p.to_path_buf()
+        }
+    })
+}
+
+/// Ensures `project_file` has a non-empty parent directory before passing it to
+/// [`portable_model_path`] (which calls `project_file.parent()` internally).
+fn project_file_for_portable(project_file: &Path) -> PathBuf {
+    if project_file
+        .parent()
+        .is_some_and(|p| p.as_os_str().is_empty())
+    {
+        Path::new(".").join(project_file)
+    } else {
+        project_file.to_path_buf()
+    }
+}
+
+/// Computes a portable project-relative path for `asset_path` against `ctx.project_path`.
+fn portable_path_for_session(ctx: &McpSessionContext, asset_path: &Path) -> String {
+    let project_file = ctx.project_path.as_deref().map(project_file_for_portable);
+    portable_model_path(project_file.as_deref(), asset_path)
+}
+
+/// Resolves an input asset path supplied to an MCP tool:
+/// - Absolute paths are returned as-is.
+/// - Relative paths are checked first against `ctx.project_dir` (when set), then against CWD
+///   (canonicalized to an absolute path so later `project_save` can cleanly relativize it).
+fn resolve_input_asset_path(ctx: &McpSessionContext, raw: &str) -> PathBuf {
+    let p = PathBuf::from(raw);
+    if p.is_absolute() {
+        return p;
+    }
+    if let Some(dir) = ctx.project_dir.as_deref() {
+        let candidate = dir.join(&p);
+        if candidate.exists() {
+            return std::fs::canonicalize(&candidate).unwrap_or(candidate);
+        }
+    }
+    if p.exists() {
+        return std::fs::canonicalize(&p)
+            .unwrap_or_else(|_| std::env::current_dir().map(|cwd| cwd.join(&p)).unwrap_or(p));
+    }
+    p
+}
+
+fn dirs_match(a: &Path, b: &Path) -> bool {
+    let a_abs = std::fs::canonicalize(a).unwrap_or_else(|_| a.to_path_buf());
+    let b_abs = std::fs::canonicalize(b).unwrap_or_else(|_| b.to_path_buf());
+    a_abs == b_abs
+}
+
+fn re_relativize_stored_path(
+    stored: &str,
+    old_project_dir: Option<&Path>,
+    dest_project_file: &Path,
+    dest_dir: &Path,
+) -> Option<String> {
+    if stored.trim().is_empty() {
+        return None;
+    }
+    let cur = Path::new(stored);
+    if cur.is_absolute() {
+        return Some(portable_model_path(Some(dest_project_file), cur));
+    }
+    let old_dir = old_project_dir?;
+    if dirs_match(old_dir, dest_dir) {
+        return None;
+    }
+    let abs_source = resolve_model_path(Some(old_dir), stored);
+    let abs_source = if abs_source.is_relative() {
+        std::fs::canonicalize(&abs_source).unwrap_or_else(|_| {
+            std::env::current_dir()
+                .map(|cwd| cwd.join(&abs_source))
+                .unwrap_or(abs_source)
+        })
+    } else {
+        abs_source
+    };
+    Some(portable_model_path(Some(dest_project_file), &abs_source))
+}
+
+/// Rewrites absolute (or cross-directory relative) model, sketch vector asset, and custom font
+/// paths into portable paths relative to `dest_project_file`'s directory prior to saving.
+fn normalize_project_paths_for_save(
+    project: &mut ProjectDocument,
+    old_project_dir: Option<&Path>,
+    dest_project_file: &Path,
+) {
+    let dest_for_portable = project_file_for_portable(dest_project_file);
+    let dest_dir = dest_for_portable
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    for entry in &mut project.models {
+        if let Some(updated) =
+            re_relativize_stored_path(&entry.path, old_project_dir, &dest_for_portable, dest_dir)
+        {
+            entry.path = updated;
+        }
+    }
+    for sk in &mut project.sketches {
+        if let Some(asset) = &mut sk.source_asset
+            && let Some(updated) = re_relativize_stored_path(
+                &asset.path,
+                old_project_dir,
+                &dest_for_portable,
+                dest_dir,
+            )
+        {
+            asset.path = updated;
+        }
+        for ent in &mut sk.entities {
+            if let SketchEntity::Text(txt) = &mut ent.entity
+                && let SketchFontSource::CustomFile { path, .. } = &mut txt.font
+                && let Some(updated) =
+                    re_relativize_stored_path(path, old_project_dir, &dest_for_portable, dest_dir)
+            {
+                *path = updated;
+            }
+        }
+    }
+}
+
 pub(crate) fn tool_project_new(
     project: &mut ProjectDocument,
     assets: &mut LoadedCadAssets,
@@ -126,7 +258,7 @@ pub(crate) fn tool_project_new(
         project
             .save_to_path(&out)
             .map_err(|e| format!("failed to save project '{}': {e}", out.display()))?;
-        ctx.project_dir = out.parent().map(Path::to_path_buf);
+        ctx.project_dir = project_dir_from_file(&out);
         ctx.project_path = Some(out);
     } else {
         ctx.project_path = None;
@@ -147,11 +279,18 @@ pub(crate) fn tool_project_open(
     let path = PathBuf::from(req_str(args, "path")?);
     let loaded = chip_project::load_project_or_chipz(&path)
         .map_err(|e| format!("failed to open '{}': {e}", path.display()))?;
-    assets.reload_for_project(&loaded.proj, loaded.dir.as_deref())?;
+    let dir = loaded.dir.map(|d| {
+        if d.as_os_str().is_empty() {
+            PathBuf::from(".")
+        } else {
+            d
+        }
+    });
+    assets.reload_for_project(&loaded.proj, dir.as_deref())?;
     *project = loaded.proj;
     *cache = ToolpathCache::new(256);
     ctx.project_path = Some(path);
-    ctx.project_dir = loaded.dir;
+    ctx.project_dir = dir;
     *temp_guard = loaded._guard;
     Ok(project_summary_json(project, ctx))
 }
@@ -171,12 +310,15 @@ pub(crate) fn tool_project_save(
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("failed to create directory {}: {e}", parent.display()))?;
     }
-    project.schema_version = ProjectDocument::CURRENT_SCHEMA_VERSION;
-    project
+    let mut to_save = project.clone();
+    to_save.schema_version = ProjectDocument::CURRENT_SCHEMA_VERSION;
+    normalize_project_paths_for_save(&mut to_save, ctx.project_dir.as_deref(), &dest);
+    to_save
         .save_to_path(&dest)
         .map_err(|e| format!("failed to save '{}': {e}", dest.display()))?;
+    *project = to_save;
     ctx.project_path = Some(dest.clone());
-    ctx.project_dir = dest.parent().map(Path::to_path_buf);
+    ctx.project_dir = project_dir_from_file(&dest);
     Ok(json!({
         "saved": true,
         "path": dest.display().to_string(),
@@ -276,7 +418,7 @@ pub(crate) fn tool_project_models(
             "primary_loaded_faces": assets.primary_cad.faces.len(),
         })),
         "add" => {
-            let path = PathBuf::from(req_str(args, "path")?);
+            let path = resolve_input_asset_path(ctx, req_str(args, "path")?);
             let bytes = std::fs::read(&path)
                 .map_err(|e| format!("failed to read model '{}': {e}", path.display()))?;
             let sha256 = compute_sha256_hex(&bytes);
@@ -296,7 +438,7 @@ pub(crate) fn tool_project_models(
             let id = arg_str(args, "model_id")
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| format!("model_{}", project.models.len() + 1));
-            let stored_path = portable_model_path(ctx.project_dir.as_deref(), &path);
+            let stored_path = portable_path_for_session(ctx, &path);
             let mut doc =
                 load_model_bytes_cad_doc(&path.display().to_string(), &bytes, unit_override)
                     .map_err(|e| format!("failed to load CAD/mesh '{}': {e}", path.display()))?;
@@ -372,7 +514,7 @@ pub(crate) fn tool_project_models(
                 .position(|m| m.role.is_part())
                 .ok_or_else(|| "project has no primary part model to reload".to_string())?;
             let path = if let Some(p) = arg_str(args, "path") {
-                PathBuf::from(p)
+                resolve_input_asset_path(ctx, p)
             } else {
                 resolve_model_path(ctx.project_dir.as_deref(), &project.models[part_idx].path)
             };
@@ -386,19 +528,20 @@ pub(crate) fn tool_project_models(
             )
             .map_err(|e| format!("failed to load revised model '{}': {e}", path.display()))?;
             let topo = TopologyGraph::build(&new_doc);
-            let stored = portable_model_path(ctx.project_dir.as_deref(), &path);
+            let stored = portable_path_for_session(ctx, &path);
             let report = rebind_project_to_reloaded_cad(
                 project,
                 part_idx,
                 &new_doc,
                 &topo,
                 &new_sha,
-                Some(stored),
+                Some(stored.clone()),
             );
             assets.set_primary(new_doc);
             *cache = ToolpathCache::new(256);
             Ok(json!({
                 "reloaded_path": path.display().to_string(),
+                "stored_path": stored,
                 "rebound_dirty_count": report.rebound_dirty_count,
                 "needs_repick_count": report.needs_repick_count,
                 "setup_wcs_warnings": report.setup_wcs_warnings,
@@ -413,11 +556,11 @@ pub(crate) fn tool_project_models(
 pub(crate) fn tool_cad_inspect(
     project: &ProjectDocument,
     assets: &LoadedCadAssets,
-    _ctx: &McpSessionContext,
+    ctx: &McpSessionContext,
     args: &Value,
 ) -> Result<Value, String> {
     if let Some(raw_path) = arg_str(args, "path") {
-        let path = PathBuf::from(raw_path);
+        let path = resolve_input_asset_path(ctx, raw_path);
         let ext = path
             .extension()
             .and_then(|s| s.to_str())
@@ -523,7 +666,7 @@ pub(crate) fn tool_cad_import_mesh(
     ctx: &McpSessionContext,
     args: &Value,
 ) -> Result<Value, String> {
-    let path = PathBuf::from(req_str(args, "path")?);
+    let path = resolve_input_asset_path(ctx, req_str(args, "path")?);
     let unit_override = match arg_str(args, "unit_override") {
         Some(u) => Some(parse_mesh_unit(u)?),
         None => None,
@@ -534,11 +677,7 @@ pub(crate) fn tool_cad_import_mesh(
     let doc = load_model_bytes_cad_doc(&path.display().to_string(), &bytes, unit_override)
         .map_err(|e| format!("failed to import mesh '{}': {e}", path.display()))?;
 
-    let mut entry = ModelEntry::new(
-        "model_1",
-        portable_model_path(ctx.project_dir.as_deref(), &path),
-        sha,
-    );
+    let mut entry = ModelEntry::new("model_1", portable_path_for_session(ctx, &path), sha);
     entry.unit_override = unit_override;
 
     if arg_bool(args, "replace_project").unwrap_or(true) {
@@ -568,10 +707,10 @@ pub(crate) fn tool_cad_import_2d(
     project: &mut ProjectDocument,
     assets: &mut LoadedCadAssets,
     cache: &mut ToolpathCache,
-    _ctx: &McpSessionContext,
+    ctx: &McpSessionContext,
     args: &Value,
 ) -> Result<Value, String> {
-    let path = PathBuf::from(req_str(args, "path")?);
+    let path = resolve_input_asset_path(ctx, req_str(args, "path")?);
     let ext = path
         .extension()
         .and_then(|s| s.to_str())
@@ -583,10 +722,12 @@ pub(crate) fn tool_cad_import_2d(
         Some("mm") => VectorImportUnits::Millimeters,
         _ => VectorImportUnits::default(),
     };
+    let stored_path = portable_path_for_session(ctx, &path);
 
     let mut sketch = match ext.as_str() {
         "dxf" => {
             let opts = DxfImportOptions {
+                source_path: Some(stored_path),
                 units: units_override,
                 ..DxfImportOptions::default()
             };
@@ -595,7 +736,17 @@ pub(crate) fn tool_cad_import_2d(
                 .sketch
         }
         "svg" => {
-            import_svg_path(&path, SvgImportOptions::default())
+            let svg_units = match arg_str(args, "units") {
+                Some("in") => Some(VectorImportUnits::Inches),
+                Some("mm") => Some(VectorImportUnits::Millimeters),
+                _ => None,
+            };
+            let opts = SvgImportOptions {
+                source_path: Some(stored_path),
+                units_override: svg_units,
+                ..SvgImportOptions::default()
+            };
+            import_svg_path(&path, opts)
                 .map_err(|e| format!("failed to import SVG '{}': {e}", path.display()))?
                 .sketch
         }
@@ -634,9 +785,11 @@ pub(crate) fn tool_cad_import_2d(
         z_offset: ParamLength::from_mm(0.0),
     };
     sketch.cut_depth_default = ParamLength::from_mm(thickness);
+    let source_path = sketch.source_asset.as_ref().map(|a| a.path.clone());
     let summary = json!({
         "sketch_id": sketch.id,
         "sketch_name": sketch.name,
+        "source_path": source_path,
         "entity_count": sketch.entities.len(),
         "region_count": sketch.regions.len(),
     });
@@ -647,11 +800,12 @@ pub(crate) fn tool_cad_import_2d(
 pub(crate) fn tool_measure(
     project: &ProjectDocument,
     assets: &LoadedCadAssets,
+    ctx: &McpSessionContext,
     args: &Value,
 ) -> Result<Value, String> {
     let mode = arg_str(args, "mode").unwrap_or("entities");
     let (doc_owned, wcs_frame) = if let Some(path_str) = arg_str(args, "path") {
-        let path = PathBuf::from(path_str);
+        let path = resolve_input_asset_path(ctx, path_str);
         let bytes = std::fs::read(&path)
             .map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
         let d = load_model_bytes_cad_doc(&path.display().to_string(), &bytes, None)

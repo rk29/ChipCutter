@@ -18,11 +18,13 @@ use std::{
 };
 
 use chip_mcp::{
-    BindScope, HeadlessMcpBackend, HeadlessMcpConfig, HttpServerConfig, HttpTransportError,
-    JSONRPC_INVALID_PARAMS, JSONRPC_INVALID_REQUEST, JSONRPC_METHOD_NOT_FOUND, JSONRPC_PARSE_ERROR,
-    MCP_PROTOCOL_FALLBACK_VERSION, MCP_PROTOCOL_VERSION, McpServer, SecurityValidationError,
-    generate_bearer_token, serve_stdio_with_io, start_http_server,
+    BindScope, ContentBlock, HeadlessMcpBackend, HeadlessMcpConfig, HttpServerConfig,
+    HttpTransportError, JSONRPC_INVALID_PARAMS, JSONRPC_INVALID_REQUEST, JSONRPC_METHOD_NOT_FOUND,
+    JSONRPC_PARSE_ERROR, MCP_PROTOCOL_FALLBACK_VERSION, MCP_PROTOCOL_VERSION, McpBackend,
+    McpServer, SecurityValidationError, generate_bearer_token, serve_stdio_with_io,
+    start_http_server,
 };
+use chip_project::ProjectDocument;
 use serde_json::{Value, json};
 
 struct ScopedTempDir(PathBuf);
@@ -879,4 +881,352 @@ fn http_e2e_security_non_loopback_bearer_origin_host_limits_error_codes_and_port
     assert_eq!(st, 204);
 
     lo_handle.shutdown();
+}
+
+fn backend_call_tool(backend: &mut HeadlessMcpBackend, name: &str, args: Value) -> (bool, Value) {
+    let res = backend
+        .call_tool(name, args)
+        .unwrap_or_else(|e| panic!("tool '{name}' returned transport/protocol error: {e}"));
+    let text = res
+        .content
+        .iter()
+        .find_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            ContentBlock::Image { .. } => None,
+        })
+        .unwrap_or("");
+    let parsed =
+        serde_json::from_str::<Value>(text).unwrap_or_else(|_| Value::String(text.to_string()));
+    (res.is_error, parsed)
+}
+
+#[test]
+fn portable_model_paths_project_new_add_reload_save_and_validate() {
+    let tmp = ScopedTempDir::new("portable_paths_step");
+    let job_dir = tmp.0.join("CrankShaft");
+    std::fs::create_dir_all(&job_dir).unwrap();
+
+    let (step_v1, step_v2) =
+        chip_fixtures::sample_revised_part_pair_step().expect("sample revised step pair");
+    let part_v1_path = job_dir.join("part.step");
+    let part_v2_path = job_dir.join("part_v2.step");
+    let fixture_stl_path = job_dir.join("fixture_stop.stl");
+    std::fs::write(&part_v1_path, step_v1).unwrap();
+    std::fs::write(&part_v2_path, step_v2).unwrap();
+    std::fs::write(
+        &fixture_stl_path,
+        chip_fixtures::sample_step_stop_fixture_stl_bytes(),
+    )
+    .unwrap();
+
+    let proj_path = job_dir.join("job.chip.toml");
+    let mut backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
+        initial_project: None,
+        config_dir: Some(tmp.0.join("cfg")),
+        allow_write: true,
+    })
+    .unwrap();
+
+    // 1. project_new(output_path=dir/job.chip.toml) -> project_models(add, dir/part.step)
+    let (err, _) = backend_call_tool(
+        &mut backend,
+        "project_new",
+        json!({
+            "name": "Portable Path Job",
+            "output_path": proj_path.display().to_string(),
+        }),
+    );
+    assert!(!err);
+
+    let (err, added) = backend_call_tool(
+        &mut backend,
+        "project_models",
+        json!({
+            "action": "add",
+            "path": part_v1_path.display().to_string(),
+        }),
+    );
+    assert!(!err, "project_models add failed: {added}");
+    assert_eq!(
+        added["added"]["path"].as_str(),
+        Some("part.step"),
+        "stored path must be sibling filename, not include parent directory name: {added}"
+    );
+
+    // Relative path resolved against ctx.project_dir (even though CWD != job_dir)
+    let (err, added_fixture) = backend_call_tool(
+        &mut backend,
+        "project_models",
+        json!({
+            "action": "add",
+            "path": "fixture_stop.stl",
+            "role": "fixture",
+        }),
+    );
+    assert!(!err, "relative fixture add failed: {added_fixture}");
+    assert_eq!(
+        added_fixture["added"]["path"].as_str(),
+        Some("fixture_stop.stl")
+    );
+
+    let (err, saved) = backend_call_tool(&mut backend, "project_save", json!({}));
+    assert!(!err, "project_save failed: {saved}");
+
+    let on_disk = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_eq!(on_disk.models.len(), 2);
+    assert_eq!(on_disk.models[0].path, "part.step");
+    assert_eq!(on_disk.models[1].path, "fixture_stop.stl");
+
+    let (err, val) = backend_call_tool(&mut backend, "validate", json!({}));
+    assert!(!err, "validate failed: {val}");
+    assert_eq!(val["error_count"], 0, "validate errors: {val}");
+    assert_eq!(val["passed"], true, "validate failed: {val}");
+
+    // 2. project_models(reload, path=dir/part_v2.step) -> stored path == "part_v2.step"
+    let (err, reloaded) = backend_call_tool(
+        &mut backend,
+        "project_models",
+        json!({
+            "action": "reload",
+            "path": part_v2_path.display().to_string(),
+        }),
+    );
+    assert!(!err, "project_models reload failed: {reloaded}");
+    assert_eq!(reloaded["stored_path"].as_str(), Some("part_v2.step"));
+
+    let (err, listed) =
+        backend_call_tool(&mut backend, "project_models", json!({ "action": "list" }));
+    assert!(!err);
+    assert_eq!(listed["models"][0]["path"].as_str(), Some("part_v2.step"));
+
+    let (err, _) = backend_call_tool(&mut backend, "project_save", json!({}));
+    assert!(!err);
+    let on_disk_v2 = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_eq!(on_disk_v2.models[0].path, "part_v2.step");
+
+    let (err, val_v2) = backend_call_tool(&mut backend, "validate", json!({}));
+    assert!(!err);
+    assert_eq!(val_v2["error_count"], 0, "validate after reload: {val_v2}");
+    assert_eq!(val_v2["passed"], true);
+}
+
+#[test]
+fn portable_model_paths_deferred_save_and_cross_directory_save_as() {
+    let tmp = ScopedTempDir::new("portable_paths_deferred_save");
+    let models_dir = tmp.0.join("models_dir");
+    let cam_dir = tmp.0.join("cam_dir");
+    std::fs::create_dir_all(&models_dir).unwrap();
+    std::fs::create_dir_all(&cam_dir).unwrap();
+
+    let step_text = chip_fixtures::sample_machined_plate_step().expect("sample plate step");
+    let part_path = models_dir.join("part.step");
+    std::fs::write(&part_path, step_text).unwrap();
+
+    let mut backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
+        initial_project: None,
+        config_dir: Some(tmp.0.join("cfg")),
+        allow_write: true,
+    })
+    .unwrap();
+
+    // 1. project_new() with NO output_path -> project_models(add, abs path) -> project_save(dir/job.chip.toml)
+    let (err, _) = backend_call_tool(
+        &mut backend,
+        "project_new",
+        json!({ "name": "Unsaved Job" }),
+    );
+    assert!(!err);
+
+    let (err, added) = backend_call_tool(
+        &mut backend,
+        "project_models",
+        json!({
+            "action": "add",
+            "path": part_path.display().to_string(),
+        }),
+    );
+    assert!(!err, "add failed: {added}");
+
+    let same_dir_proj = models_dir.join("job.chip.toml");
+    let (err, saved) = backend_call_tool(
+        &mut backend,
+        "project_save",
+        json!({ "output_path": same_dir_proj.display().to_string() }),
+    );
+    assert!(!err, "deferred save failed: {saved}");
+
+    let (err, listed) =
+        backend_call_tool(&mut backend, "project_models", json!({ "action": "list" }));
+    assert!(!err);
+    assert_eq!(
+        listed["models"][0]["path"].as_str(),
+        Some("part.step"),
+        "deferred save must re-relativize model path to 'part.step': {listed}"
+    );
+
+    let on_disk = ProjectDocument::load_from_path(&same_dir_proj).unwrap();
+    assert_eq!(on_disk.models[0].path, "part.step");
+
+    let (err, val) = backend_call_tool(&mut backend, "validate", json!({}));
+    assert!(!err);
+    assert_eq!(val["error_count"], 0, "validate after deferred save: {val}");
+    assert_eq!(val["passed"], true);
+
+    // 2. Save As to a sibling directory must re-relativize "part.step" -> "../models_dir/part.step"
+    let sibling_proj = cam_dir.join("job_copy.chip.toml");
+    let (err, saved_as) = backend_call_tool(
+        &mut backend,
+        "project_save",
+        json!({ "output_path": sibling_proj.display().to_string() }),
+    );
+    assert!(!err, "cross-dir save-as failed: {saved_as}");
+
+    let on_disk_sibling = ProjectDocument::load_from_path(&sibling_proj).unwrap();
+    assert_eq!(on_disk_sibling.models[0].path, "../models_dir/part.step");
+
+    let (err, val_sibling) = backend_call_tool(&mut backend, "validate", json!({}));
+    assert!(!err);
+    assert_eq!(
+        val_sibling["error_count"], 0,
+        "validate after cross-dir save-as: {val_sibling}"
+    );
+    assert_eq!(val_sibling["passed"], true);
+}
+
+#[test]
+fn portable_model_paths_cad_import_mesh_and_cad_import_2d() {
+    let tmp = ScopedTempDir::new("portable_paths_mesh_2d");
+    let work_dir = tmp.0.join("work_dir");
+    std::fs::create_dir_all(&work_dir).unwrap();
+
+    let stl_path = work_dir.join("dome.stl");
+    let dxf_path = work_dir.join("panel.dxf");
+    let svg_path = work_dir.join("logo.svg");
+    std::fs::write(&stl_path, chip_fixtures::sample_sculpted_dome_stl_bytes()).unwrap();
+    std::fs::write(&dxf_path, chip_fixtures::sample_router_panel_dxf()).unwrap();
+    std::fs::write(&svg_path, chip_fixtures::sample_badge_logo_svg()).unwrap();
+
+    let mut backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
+        initial_project: None,
+        config_dir: Some(tmp.0.join("cfg")),
+        allow_write: true,
+    })
+    .unwrap();
+
+    // 1. cad_import_mesh with existing project_path
+    let mesh_proj = work_dir.join("mesh_job.chip.toml");
+    let (err, _) = backend_call_tool(
+        &mut backend,
+        "project_new",
+        json!({
+            "name": "Mesh Job",
+            "output_path": mesh_proj.display().to_string(),
+        }),
+    );
+    assert!(!err);
+
+    let (err, mesh_res) = backend_call_tool(
+        &mut backend,
+        "cad_import_mesh",
+        json!({
+            "path": stl_path.display().to_string(),
+            "replace_project": true,
+        }),
+    );
+    assert!(!err, "cad_import_mesh failed: {mesh_res}");
+    assert_eq!(
+        mesh_res["project"]["models"][0]["path"].as_str(),
+        Some("dome.stl"),
+        "cad_import_mesh must store 'dome.stl', not 'work_dir/dome.stl': {mesh_res}"
+    );
+
+    let (err, _) = backend_call_tool(&mut backend, "project_save", json!({}));
+    assert!(!err);
+    let mesh_on_disk = ProjectDocument::load_from_path(&mesh_proj).unwrap();
+    assert_eq!(mesh_on_disk.models[0].path, "dome.stl");
+    let (err, val_mesh) = backend_call_tool(&mut backend, "validate", json!({}));
+    assert!(!err);
+    assert_eq!(val_mesh["error_count"], 0, "mesh validate: {val_mesh}");
+
+    // 2. cad_import_2d (DXF + SVG) with existing project_path
+    let sheet_proj = work_dir.join("sheet_job.chip.toml");
+    let (err, _) = backend_call_tool(
+        &mut backend,
+        "project_new",
+        json!({
+            "name": "Sheet Job",
+            "pure_2d": true,
+            "output_path": sheet_proj.display().to_string(),
+        }),
+    );
+    assert!(!err);
+
+    let (err, dxf_res) = backend_call_tool(
+        &mut backend,
+        "cad_import_2d",
+        json!({ "path": dxf_path.display().to_string() }),
+    );
+    assert!(!err, "cad_import_2d DXF failed: {dxf_res}");
+    assert_eq!(dxf_res["source_path"].as_str(), Some("panel.dxf"));
+
+    let (err, svg_res) = backend_call_tool(
+        &mut backend,
+        "cad_import_2d",
+        json!({ "path": svg_path.display().to_string() }),
+    );
+    assert!(!err, "cad_import_2d SVG failed: {svg_res}");
+    assert_eq!(svg_res["source_path"].as_str(), Some("logo.svg"));
+
+    let (err, _) = backend_call_tool(&mut backend, "project_save", json!({}));
+    assert!(!err);
+    let sheet_on_disk = ProjectDocument::load_from_path(&sheet_proj).unwrap();
+    assert_eq!(
+        sheet_on_disk.sketches[0]
+            .source_asset
+            .as_ref()
+            .map(|a| a.path.as_str()),
+        Some("panel.dxf")
+    );
+    assert_eq!(
+        sheet_on_disk.sketches[1]
+            .source_asset
+            .as_ref()
+            .map(|a| a.path.as_str()),
+        Some("logo.svg")
+    );
+    let (err, val_sheet) = backend_call_tool(&mut backend, "validate", json!({}));
+    assert!(!err);
+    assert_eq!(val_sheet["error_count"], 0, "2d validate: {val_sheet}");
+
+    // 3. cad_import_2d without project_path -> project_save(output_path) normalizes source_asset path
+    let (err, _) = backend_call_tool(
+        &mut backend,
+        "project_new",
+        json!({ "name": "Deferred 2D", "pure_2d": true }),
+    );
+    assert!(!err);
+    let (err, _) = backend_call_tool(
+        &mut backend,
+        "cad_import_2d",
+        json!({ "path": dxf_path.display().to_string() }),
+    );
+    assert!(!err);
+    let deferred_sheet = work_dir.join("sheet_deferred.chip.toml");
+    let (err, _) = backend_call_tool(
+        &mut backend,
+        "project_save",
+        json!({ "output_path": deferred_sheet.display().to_string() }),
+    );
+    assert!(!err);
+    let deferred_on_disk = ProjectDocument::load_from_path(&deferred_sheet).unwrap();
+    assert_eq!(
+        deferred_on_disk.sketches[0]
+            .source_asset
+            .as_ref()
+            .map(|a| a.path.as_str()),
+        Some("panel.dxf")
+    );
+    let (err, val_def) = backend_call_tool(&mut backend, "validate", json!({}));
+    assert!(!err);
+    assert_eq!(val_def["error_count"], 0, "deferred 2d validate: {val_def}");
 }

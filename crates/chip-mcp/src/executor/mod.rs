@@ -167,7 +167,13 @@ impl McpSessionState {
     pub fn open_project_path(&mut self, path: &Path) -> Result<(), String> {
         let loaded = load_project_or_chipz(path)
             .map_err(|e| format!("failed to open '{}': {e}", path.display()))?;
-        let dir = loaded.dir.clone();
+        let dir = loaded.dir.map(|d| {
+            if d.as_os_str().is_empty() {
+                PathBuf::from(".")
+            } else {
+                d
+            }
+        });
         self.assets
             .reload_for_project(&loaded.proj, dir.as_deref())?;
         self.project = loaded.proj;
@@ -222,7 +228,7 @@ impl McpSessionExecutor {
                 project_cad::tool_cad_import_mesh(project, assets, cache, ctx, &args)
             }
             "cad_import_2d" => project_cad::tool_cad_import_2d(project, assets, cache, ctx, &args),
-            "measure" => project_cad::tool_measure(project, assets, &args),
+            "measure" => project_cad::tool_measure(project, assets, ctx, &args),
             "reach_analyze" => project_cad::tool_reach_analyze(project, assets, &args),
             "sketch_list" => project_cad::tool_sketch_list(project),
             "sketch_manage" => project_cad::tool_sketch_manage(project, assets, &args),

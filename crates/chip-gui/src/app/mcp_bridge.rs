@@ -13,7 +13,7 @@
 use std::{
     collections::{BTreeMap, VecDeque},
     net::{IpAddr, SocketAddr},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -1040,6 +1040,7 @@ impl ChipCutterApp {
             .is_some_and(|before| *before != self.project);
 
         if is_project_replacement {
+            self.clear_bundle_extract_dir();
             self.session.project_file_path = mcp_ctx.project_path;
             self.history.clear();
             self.session.clean_undo_len = Some(0);
@@ -1244,9 +1245,16 @@ impl ChipCutterApp {
     }
 
     fn build_mcp_session_context(&self) -> McpSessionContext {
+        let project_dir = self.active_project_dir().map(|p| {
+            if p.as_os_str().is_empty() {
+                PathBuf::from(".")
+            } else {
+                p.to_path_buf()
+            }
+        });
         McpSessionContext {
             project_path: self.session.project_file_path.clone(),
-            project_dir: self.active_project_dir().map(Path::to_path_buf),
+            project_dir,
             config_dir: None,
             allow_write: true,
         }
