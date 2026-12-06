@@ -509,8 +509,13 @@ impl SimulationTimeline {
                         let mut sn = self.snapshot_for_span(span, 0.0, t_clamped, false);
                         sn.completed_segments = prev.global_seg_idx + 1;
                         sn.tip_pos_wcs.z += lift_mm * (1.0 - s);
-                        sn.rotary_deg = prev.segment.end_rotary_deg
-                            + (span.segment.start_rotary_deg - prev.segment.end_rotary_deg) * s;
+                        let mut delta_deg = (span.segment.start_rotary_deg
+                            - prev.segment.end_rotary_deg)
+                            .rem_euclid(360.0);
+                        if delta_deg > 180.0 {
+                            delta_deg -= 360.0;
+                        }
+                        sn.rotary_deg = prev.segment.end_rotary_deg + delta_deg * s;
                         sn
                     };
                     snap.motion_code = "M6";
@@ -906,5 +911,160 @@ mod tests {
             tl_opt.feed_modulated_segments
         );
         assert!(tl_opt.total_cutting_time_sec > tl_const.total_cutting_time_sec);
+    }
+
+    #[test]
+    fn interop_tool_change_rotary_interpolation_takes_shortest_mod360_path() {
+        let t1 = test_tool();
+        let mut t2 = test_tool();
+        t2.id = ToolId("t2_ball".to_string());
+        t2.tool_number = 2;
+        t2.name = "6mm Ball Endmill".to_string();
+
+        let kin = MachineKinematicsConfig {
+            tool_change_time_sec: 8.0,
+            ..MachineKinematicsConfig::default()
+        };
+
+        // Case 1: Op 1 ends at 10800.0° (30 * 360°), Op 2 starts at 0.0° -> 0.0° delta (no unwind!)
+        let mut b1 = ToolpathBuilder::new("op_spiral");
+        b1.rotary_rapid_to(DVec3::new(-20.0, 0.0, 30.0), 0.0);
+        b1.rotary_linear_to(
+            DVec3::new(20.0, 0.0, 20.0),
+            10_800.0,
+            1_200.0,
+            20.0,
+            MotionRole::Cut,
+        );
+        let tp1 = b1.finish();
+
+        let mut b2 = ToolpathBuilder::new("op_finish");
+        b2.rotary_rapid_to(DVec3::new(-20.0, 0.0, 30.0), 0.0);
+        b2.rotary_linear_to(
+            DVec3::new(20.0, 0.0, 20.0),
+            90.0,
+            1_200.0,
+            20.0,
+            MotionRole::FinishCut,
+        );
+        let tp2 = b2.finish();
+
+        let tl1 = SimulationTimeline::from_operations(
+            &[
+                SimOperationInput {
+                    op_id: "op_spiral",
+                    op_name: "Spiral Rough",
+                    tool: &t1,
+                    fallback_spindle_rpm: 12_000.0,
+                    intentional_edge_break_mm: 0.0,
+                    toolpath: &tp1,
+                },
+                SimOperationInput {
+                    op_id: "op_finish",
+                    op_name: "Flowline Finish",
+                    tool: &t2,
+                    fallback_spindle_rpm: 12_000.0,
+                    intentional_edge_break_mm: 0.0,
+                    toolpath: &tp2,
+                },
+            ],
+            kin.clone(),
+        );
+        assert_eq!(tl1.tool_change_times_sec.len(), 1);
+        let tc_start = tl1.operations[0].end_time_sec;
+        let tc_end = tl1.motion_spans[tl1.operations[1].first_global_seg].t_start_sec;
+        assert!(tc_end > tc_start + 7.0);
+
+        let steps = 40;
+        for i in 1..steps {
+            let t = tc_start + (tc_end - tc_start) * (i as f64 / steps as f64);
+            let snap = tl1.sample_at_time(t).unwrap();
+            assert_eq!(snap.motion_code, "M6");
+            assert!(snap.tool_change.is_some());
+            assert!(
+                (snap.rotary_deg - 10_800.0).abs() <= 1e-9,
+                "10800° -> 0° tool change must not unwind, got {:.3}° at step {i}",
+                snap.rotary_deg
+            );
+        }
+
+        // Case 2: Op 1 ends at 10830.0° (≡ 30° mod 360°), Op 2 starts at 350.0° -> -40° shortest path!
+        let mut b3 = ToolpathBuilder::new("op_spiral_30");
+        b3.rotary_rapid_to(DVec3::new(-20.0, 0.0, 30.0), 0.0);
+        b3.rotary_linear_to(
+            DVec3::new(20.0, 0.0, 20.0),
+            10_830.0,
+            1_200.0,
+            20.0,
+            MotionRole::Cut,
+        );
+        let tp3 = b3.finish();
+
+        let mut b4 = ToolpathBuilder::new("op_finish_350");
+        b4.rotary_rapid_to(DVec3::new(-20.0, 0.0, 30.0), 350.0);
+        b4.rotary_linear_to(
+            DVec3::new(20.0, 0.0, 20.0),
+            360.0,
+            1_200.0,
+            20.0,
+            MotionRole::FinishCut,
+        );
+        let tp4 = b4.finish();
+
+        let tl2 = SimulationTimeline::from_operations(
+            &[
+                SimOperationInput {
+                    op_id: "op_spiral_30",
+                    op_name: "Spiral 10830",
+                    tool: &t1,
+                    fallback_spindle_rpm: 12_000.0,
+                    intentional_edge_break_mm: 0.0,
+                    toolpath: &tp3,
+                },
+                SimOperationInput {
+                    op_id: "op_finish_350",
+                    op_name: "Finish 350",
+                    tool: &t2,
+                    fallback_spindle_rpm: 12_000.0,
+                    intentional_edge_break_mm: 0.0,
+                    toolpath: &tp4,
+                },
+            ],
+            kin,
+        );
+        let tc2_start = tl2.operations[0].end_time_sec;
+        let tc2_end = tl2.motion_spans[tl2.operations[1].first_global_seg].t_start_sec;
+        let mut prev_deg = 10_830.0_f64;
+        for i in 1..steps {
+            let frac = i as f64 / steps as f64;
+            let t = tc2_start + (tc2_end - tc2_start) * frac;
+            let snap = tl2.sample_at_time(t).unwrap();
+            assert_eq!(snap.motion_code, "M6");
+            assert!(
+                snap.rotary_deg <= prev_deg + 1e-9,
+                "10830° -> 350° must move monotonically along -40° path: prev={prev_deg:.3}, cur={:.3}",
+                snap.rotary_deg
+            );
+            assert!(
+                (snap.rotary_deg - 10_830.0).abs() <= 40.0 + 1e-6,
+                "10830° -> 350° excursion exceeded 40° (got {:.3}°)",
+                snap.rotary_deg
+            );
+            prev_deg = snap.rotary_deg;
+        }
+        let mid_second_half = tl2
+            .sample_at_time(tc2_start + (tc2_end - tc2_start) * 0.75)
+            .unwrap();
+        assert!(
+            approx_eq(mid_second_half.rotary_deg, 10_810.0, 1e-6),
+            "at gap_t=0.75 (s=0.5) expected 10810.0°, got {:.6}°",
+            mid_second_half.rotary_deg
+        );
+        let near_end = tl2.sample_at_time(tc2_end - 1e-9).unwrap();
+        assert!(
+            approx_eq(near_end.rotary_deg.rem_euclid(360.0), 350.0, 1e-4),
+            "end of M6 window must be congruent mod 360° to 350.0°, got {:.6}°",
+            near_end.rotary_deg
+        );
     }
 }

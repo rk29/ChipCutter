@@ -934,3 +934,212 @@ fn milestone_107_fixture_datum_header_probe_macro_line_limits_and_control_char_r
         Err(PostError::NonFiniteValue { .. })
     ));
 }
+
+#[test]
+fn continuous_multiturn_interop_aligns_whole_turns_without_unwind_and_preserves_g93() {
+    let lib = default_starter_tool_library();
+    let t1 = &lib.tools[0];
+    let t2 = &lib.tools[3]; // Ball endmill
+
+    // Op 1: Continuous multi-turn spiral winding monotonically from 0° to 10800° (30 full turns)
+    let mut b1 = ToolpathBuilder::new("op_1_spiral");
+    b1.push_event(ClEvent::OperationStart {
+        op_id: "op_1_spiral".to_string(),
+        op_name: "Spiral Rough".to_string(),
+        strategy_name: "Rotary 2-Linear".to_string(),
+        est_time_sec: 60.0,
+    });
+    b1.push_event(ClEvent::ToolChange {
+        tool_number: t1.tool_number,
+        length_offset: t1.length_offset_number,
+        diameter_offset: t1.diameter_offset_number,
+        tool_desc: t1.name.clone(),
+        is_first_tool: true,
+    });
+    b1.push_event(ClEvent::SpindleStart {
+        rpm: 12_000.0,
+        direction: SpindleDirection::Cw,
+    });
+    b1.rotary_rapid_to(DVec3::new(-25.0, 0.0, 32.0), 0.0);
+    b1.linear_to(DVec3::new(-25.0, 0.0, 20.0), 400.0, MotionRole::Plunge);
+    for step in 1..=120 {
+        let frac = step as f64 / 120.0;
+        let x = -25.0 + 50.0 * frac;
+        let a = 10_800.0 * frac;
+        b1.rotary_linear_to(DVec3::new(x, 0.0, 20.0), a, 1_200.0, 20.0, MotionRole::Cut);
+    }
+    b1.rapid_to(DVec3::new(25.0, 0.0, 32.0));
+    b1.push_event(ClEvent::OperationEnd);
+    let tp1 = b1.finish();
+
+    // Op 2: Simultaneous finishing starting raw at 0.0° and sweeping +358.0° in 2° increments
+    let mut b2 = ToolpathBuilder::new("op_2_flowline");
+    b2.push_event(ClEvent::OperationStart {
+        op_id: "op_2_flowline".to_string(),
+        op_name: "Flowline Finish".to_string(),
+        strategy_name: "Rotary 4-Axis".to_string(),
+        est_time_sec: 45.0,
+    });
+    b2.push_event(ClEvent::ToolChange {
+        tool_number: t2.tool_number,
+        length_offset: t2.length_offset_number,
+        diameter_offset: t2.diameter_offset_number,
+        tool_desc: t2.name.clone(),
+        is_first_tool: false,
+    });
+    b2.push_event(ClEvent::SpindleStart {
+        rpm: 14_000.0,
+        direction: SpindleDirection::Cw,
+    });
+    b2.rotary_rapid_to(DVec3::new(-25.0, 0.0, 32.0), 0.0);
+    b2.rotary_linear_to(
+        DVec3::new(-25.0, 0.0, 20.0),
+        0.0,
+        400.0,
+        20.0,
+        MotionRole::Plunge,
+    );
+    for deg in (2..=358).step_by(2) {
+        b2.rotary_linear_to(
+            DVec3::new(-25.0, 0.0, 20.0),
+            deg as f64,
+            1_200.0,
+            20.0,
+            MotionRole::FinishCut,
+        );
+    }
+    b2.rapid_to(DVec3::new(-25.0, 0.0, 32.0));
+    b2.push_event(ClEvent::OperationEnd);
+    let tp2 = b2.finish();
+
+    // Op 3: Indexed 90° flat after Op 2 ends at 10800 + 358 = 11158° -> aligns to 11250° (+92°)
+    let mut b3 = ToolpathBuilder::new("op_3_indexed");
+    b3.push_event(ClEvent::OperationStart {
+        op_id: "op_3_indexed".to_string(),
+        op_name: "Indexed Flat 90".to_string(),
+        strategy_name: "2D Pocket".to_string(),
+        est_time_sec: 10.0,
+    });
+    b3.push_event(ClEvent::SpindleStart {
+        rpm: 14_000.0,
+        direction: SpindleDirection::Cw,
+    });
+    b3.rapid_to(DVec3::new(0.0, 0.0, 32.0));
+    b3.rotary_index_to(90.0, true, None);
+    b3.linear_to(DVec3::new(0.0, 0.0, 18.0), 400.0, MotionRole::Plunge);
+    b3.rapid_to(DVec3::new(0.0, 0.0, 32.0));
+    b3.push_event(ClEvent::OperationEnd);
+    let tp3 = b3.finish();
+
+    let input = SetupPostInput {
+        project_name: "multiturn_interop.chip.toml",
+        setup_name: "Setup 1 - A-Axis",
+        wcs_slot: WorkOffsetSlot::G54,
+        wcs_origin_description: "Stock Center".to_string(),
+        stock: PostStockSummary::Cylinder {
+            axis_label: 'X',
+            diameter_mm: 40.0,
+            length_mm: 60.0,
+        },
+        rotary: Some(PostRotarySetup {
+            axis_letter: 'A',
+            axis_label: "X Axis (A-Axis)",
+            mode_label: "Simultaneous 4-Axis (X+Y+Z+R)",
+            stock_outer_radius_mm: 20.0,
+            clearance_radius_mm: 32.0,
+            unwind_mode: RotaryUnwindMode::ContinuousMultiTurn,
+        }),
+        fixture_datum: None,
+        clearance_z_wcs: 35.0,
+        retract_z_wcs: 32.0,
+        operations: vec![
+            OperationPostInput {
+                op_name: "Spiral Rough",
+                tool: t1,
+                toolpath: &tp1,
+            },
+            OperationPostInput {
+                op_name: "Flowline Finish",
+                tool: t2,
+                toolpath: &tp2,
+            },
+            OperationPostInput {
+                op_name: "Indexed Flat 90",
+                tool: t2,
+                toolpath: &tp3,
+            },
+        ],
+    };
+
+    for profile_id in ["grblhal_4axis", "linuxcnc_4axis"] {
+        let profile = resolve_post_profile(profile_id, None).unwrap();
+        let files = post_process_setup(&input, &profile, "multiturn_interop").unwrap();
+        assert_eq!(files.len(), 1);
+        let nc = &files[0].content;
+
+        let a_words: Vec<f64> = nc
+            .lines()
+            .filter(|l| {
+                let t = l.trim();
+                !t.is_empty() && !t.starts_with('(') && !t.starts_with(';')
+            })
+            .flat_map(|l| {
+                l.split(['(', ';'])
+                    .next()
+                    .unwrap_or(l)
+                    .split_whitespace()
+                    .filter_map(|tok| tok.strip_prefix('A').and_then(|v| v.parse::<f64>().ok()))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+
+        assert!(a_words.len() >= 250, "{profile_id}: too few A words");
+        for pair in a_words.windows(2) {
+            let delta = (pair[1] - pair[0]).abs();
+            assert!(
+                delta <= 180.0,
+                "{profile_id}: consecutive A-word delta {delta:.3}° ({:.3}° -> {:.3}°) exceeded 180°!",
+                pair[0],
+                pair[1]
+            );
+        }
+
+        // Op 1 ends at 10800°, Op 2 preserves its +358° sweep (10800° -> 11158°),
+        // and Op 3 indexes shortest-path to 11250° (≡ 90° mod 360°).
+        assert!(
+            a_words.iter().any(|&a| (a - 10_800.0).abs() < 1e-6),
+            "{profile_id}: missing 10800° Op 1 end / Op 2 start"
+        );
+        assert!(
+            a_words.iter().any(|&a| (a - 11_158.0).abs() < 1e-6),
+            "{profile_id}: missing 11158° Op 2 end (+358° progression from 10800°)"
+        );
+        assert!(
+            (a_words.last().copied().unwrap() - 11_250.0).abs() < 1e-6,
+            "{profile_id}: expected Op 3 indexed end at 11250.0°, got {:?}",
+            a_words.last()
+        );
+
+        // Verify Op 2's 2° G93 cutting steps use physically accurate inverse-time F (not tiny unwind F)
+        let op2_section = nc.split("Flowline Finish").nth(1).unwrap();
+        let op2_g93_feeds: Vec<f64> = op2_section
+            .lines()
+            .filter(|l| l.contains("A10802") || l.contains("A10804"))
+            .filter_map(|l| {
+                l.split_whitespace()
+                    .find_map(|tok| tok.strip_prefix('F').and_then(|v| v.parse::<f64>().ok()))
+            })
+            .collect();
+        assert!(
+            !op2_g93_feeds.is_empty(),
+            "{profile_id}: missing Op 2 G93 cutting lines"
+        );
+        // 2° arc at R=20mm = 0.69813 mm at 1200 mm/min => F_g93 ≈ 1718.87 (1/min), bounded by max rotary rate
+        for f in op2_g93_feeds {
+            assert!(
+                f > 100.0,
+                "{profile_id}: expected physically accurate G93 F (>100 1/min), got {f}"
+            );
+        }
+    }
+}

@@ -144,6 +144,7 @@ fn emit_partition(
     let mut cur_wcs = DVec3::new(0.0, 0.0, setup_in.clearance_z_wcs);
     let mut cur_rotary_deg = 0.0_f64;
     let mut active_tool_num: Option<u32> = None;
+    let unwind_mode = effective_unwind_mode(setup_in.rotary.as_ref(), profile);
 
     let effective_rotary_letter = setup_in
         .rotary
@@ -170,6 +171,7 @@ fn emit_partition(
     for (local_op_idx, item) in part.ops.iter().enumerate() {
         modal.force_full_next_move();
         let mut active_diam_offset: u32 = item.tool.diameter_offset_number;
+        let mut op_rotary_turn_offset_deg: Option<f64> = None;
 
         // Ensure tool change is emitted if `ClEvent::ToolChange` wasn't explicitly in `events` or handle inside stream
         let has_tc_event = item
@@ -391,11 +393,15 @@ fn emit_partition(
                     rapid,
                     feed_deg_min,
                 } => {
-                    let target_deg = resolve_rotary_target_deg(
+                    let aligned_deg = align_interop_rotary_target_deg(
                         cur_rotary_deg,
                         *angle_deg,
-                        effective_unwind_mode(setup_in.rotary.as_ref(), profile),
+                        unwind_mode,
+                        local_op_idx,
+                        &mut op_rotary_turn_offset_deg,
                     );
+                    let target_deg =
+                        resolve_rotary_target_deg(cur_rotary_deg, aligned_deg, unwind_mode);
                     emit_rotary_index(
                         &mut writer,
                         profile,
@@ -413,11 +419,15 @@ fn emit_partition(
                     end_wcs,
                     rotary_deg,
                 } => {
-                    let target_deg = resolve_rotary_target_deg(
+                    let aligned_deg = align_interop_rotary_target_deg(
                         cur_rotary_deg,
                         *rotary_deg,
-                        effective_unwind_mode(setup_in.rotary.as_ref(), profile),
+                        unwind_mode,
+                        local_op_idx,
+                        &mut op_rotary_turn_offset_deg,
                     );
+                    let target_deg =
+                        resolve_rotary_target_deg(cur_rotary_deg, aligned_deg, unwind_mode);
                     emit_rotary_motion(
                         &mut writer,
                         profile,
@@ -440,11 +450,15 @@ fn emit_partition(
                     effective_radius_mm,
                     ..
                 } => {
-                    let target_deg = resolve_rotary_target_deg(
+                    let aligned_deg = align_interop_rotary_target_deg(
                         cur_rotary_deg,
                         *rotary_deg,
-                        effective_unwind_mode(setup_in.rotary.as_ref(), profile),
+                        unwind_mode,
+                        local_op_idx,
+                        &mut op_rotary_turn_offset_deg,
                     );
+                    let target_deg =
+                        resolve_rotary_target_deg(cur_rotary_deg, aligned_deg, unwind_mode);
                     let eff_r = if *effective_radius_mm > 1e-4 {
                         *effective_radius_mm
                     } else {
@@ -871,6 +885,30 @@ fn effective_unwind_mode(
     setup_rotary
         .map(|r| r.unwind_mode)
         .unwrap_or(profile.rotary.unwind_mode)
+}
+
+/// Aligns a subsequent operation's raw rotary coordinates to the nearest whole `360°` turn
+/// of `cur_rotary_deg` in `ContinuousMultiTurn` mode so inter-operation transitions never
+/// unwind multiple revolutions while preserving the operation's exact relative progression.
+fn align_interop_rotary_target_deg(
+    cur_rotary_deg: f64,
+    raw_target_deg: f64,
+    unwind_mode: RotaryUnwindMode,
+    local_op_idx: usize,
+    op_rotary_turn_offset_deg: &mut Option<f64>,
+) -> f64 {
+    if unwind_mode == RotaryUnwindMode::ContinuousMultiTurn && local_op_idx > 0 {
+        let offset = *op_rotary_turn_offset_deg.get_or_insert_with(|| {
+            if cur_rotary_deg.is_finite() && raw_target_deg.is_finite() {
+                ((cur_rotary_deg - raw_target_deg + 180.0) / 360.0).floor() * 360.0
+            } else {
+                0.0
+            }
+        });
+        raw_target_deg + offset
+    } else {
+        raw_target_deg
+    }
 }
 
 fn ensure_g94_mode(writer: &mut LineWriter<'_>, modal: &mut ModalState) -> Result<(), PostError> {

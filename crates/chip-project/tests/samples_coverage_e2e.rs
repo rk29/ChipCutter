@@ -1110,6 +1110,26 @@ fn checked_in_m68_tutorial_starter_assets_match_generators_byte_for_byte() {
     }
 }
 
+fn extract_rotary_axis_words(gcode: &str, axis_letter: char) -> Vec<f64> {
+    let mut values = Vec::new();
+    for line in gcode.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('(') || trimmed.starts_with(';') {
+            continue;
+        }
+        let code_part = trimmed.split(['(', ';']).next().unwrap_or(trimmed);
+        for tok in code_part.split_whitespace() {
+            if let Some(rest) = tok.strip_prefix(axis_letter)
+                && let Ok(val) = rest.parse::<f64>()
+                && val.is_finite()
+            {
+                values.push(val);
+            }
+        }
+    }
+    values
+}
+
 fn assert_rotary_posts_cleanly(
     proj: &ProjectDocument,
     cad_doc: &CadDocument,
@@ -1291,7 +1311,54 @@ fn sample_rotary_crankshaft_fixture_e2e_tridexel_and_zero_fixture_collisions() {
         err.holding_stub_volume_mm3
     );
 
-    assert_rotary_posts_cleanly(&proj, &cad_doc, &cache, 0, "G54", 'A', "rotary_crankshaft");
+    let (grbl4_nc, linux4_ngc) =
+        assert_rotary_posts_cleanly(&proj, &cad_doc, &cache, 0, "G54", 'A', "rotary_crankshaft");
+    for (post_name, gcode) in [
+        ("grblhal_4axis", &grbl4_nc),
+        ("linuxcnc_4axis", &linux4_ngc),
+    ] {
+        let (op1_section, op2_section) = gcode
+            .split_once("Off-Axis Crankshaft Finishing")
+            .unwrap_or_else(|| panic!("{post_name} rotary_crankshaft missing Op 2 header"));
+        let op1_a = extract_rotary_axis_words(op1_section, 'A');
+        let op2_a = extract_rotary_axis_words(op2_section, 'A');
+        assert!(
+            op1_a.len() >= 10 && op2_a.len() >= 10,
+            "{post_name} rotary_crankshaft emitted too few A-axis words (op1={}, op2={})",
+            op1_a.len(),
+            op2_a.len()
+        );
+        let op1_last = *op1_a.last().unwrap();
+        let op2_first = *op2_a.first().unwrap();
+        assert!(
+            op1_last > 10_000.0,
+            "{post_name} expected Op 1 continuous spiral to wind many turns, ended at {op1_last:.3}°"
+        );
+        let interop_delta = (op2_first - op1_last).abs();
+        assert!(
+            interop_delta <= 180.0,
+            "{post_name} rotary_crankshaft inter-op jump {interop_delta:.3}° ({op1_last:.3}° -> {op2_first:.3}°) exceeded 180° unwind limit!"
+        );
+        for w in op2_a.windows(2) {
+            let step = (w[1] - w[0]).abs();
+            assert!(
+                step <= 180.0,
+                "{post_name} rotary_crankshaft Op 2 jumped by {step:.3}° ({:.3}° -> {:.3}°), exceeding 180°!",
+                w[0],
+                w[1]
+            );
+        }
+        let all_a = extract_rotary_axis_words(gcode, 'A');
+        for w in all_a.windows(2) {
+            let signed_delta = w[1] - w[0];
+            assert!(
+                signed_delta >= -180.0 && signed_delta.abs() < 360.0,
+                "{post_name} rotary_crankshaft had multi-turn/unwind step {signed_delta:.3}° ({:.3}° -> {:.3}°)",
+                w[0],
+                w[1]
+            );
+        }
+    }
 }
 
 /// M132 #2 (`rotary-b-axis-fixture`): Makera Z1 `Y`-axis (`B`-axis) 4th-axis rotary milling in
