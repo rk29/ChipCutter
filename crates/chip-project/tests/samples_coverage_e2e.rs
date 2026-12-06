@@ -1712,11 +1712,28 @@ fn sample_triple_helix_overhang_e2e_indexed_carryover_and_overhang_guard() {
 
     let (grbl_gcode, linux_gcode) =
         assert_rotary_posts_cleanly(&proj, &cad_doc, &cache, 0, "G54", 'A', "triple_helix");
-    for angle_word in ["A60", "A120", "A180", "A240", "A300"] {
-        assert!(
-            grbl_gcode.contains(angle_word) && linux_gcode.contains(angle_word),
-            "triple-helix-overhang G-code missing indexed angle {angle_word}"
-        );
+    for (dialect, gcode) in [
+        ("grblhal_4axis", &grbl_gcode),
+        ("linuxcnc_4axis", &linux_gcode),
+    ] {
+        let a_words = extract_rotary_axis_words(gcode, 'A');
+        for target_deg in [0.0_f64, 60.0, 120.0, 180.0, 240.0, 300.0] {
+            assert!(
+                a_words
+                    .iter()
+                    .any(|&a| (a.rem_euclid(360.0) - target_deg).abs() < 0.05),
+                "triple-helix-overhang {dialect} G-code missing indexed angle {target_deg} deg (mod 360): {a_words:?}"
+            );
+        }
+        for pair in a_words.windows(2) {
+            let delta = (pair[1] - pair[0]).abs();
+            assert!(
+                delta <= 180.05,
+                "triple-helix-overhang {dialect} G-code had multi-turn unwind {:.3} -> {:.3} (delta={delta:.3})",
+                pair[0],
+                pair[1]
+            );
+        }
     }
 }
 
