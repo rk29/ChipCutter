@@ -1,40 +1,40 @@
-# ChipCutter Project Progression Analysis (`6441f7e` → `10ba589` · `v0.34.0`)
+# ChipCutter Project Progression Analysis (`6441f7e` → `f0e0be8` · `v0.35.0`)
 
 > **Companion interactive dashboard:** [progression.html](./progression.html)  
-> **Scope analyzed:** All **401** first-parent mainline commits (`6441f7e` → `10ba589`, covering **Phases 32–34: `v0.32.0`, `v0.33.0`, and `v0.34.0` (`4697520`) + `1` CI test-budget commit (`10ba589`)**), **4,060** unique blobs (`3,293` `.rs`, `47` `.wgsl`, `72` `.feature`, `648` `.md`)  
-> **Time span:** **Nov 17, 2026 01:02 UTC → Dec 05, 2026 14:11 UTC** (**18.5 days**)  
-> **Delivery milestones:** **131 / 131** milestones (`M1`–`M131`), **44** releases (`v0.7.0`–`v0.34.0`: `28` minor, `16` patch), **26** gallery samples (**27** CLI `--sample` slugs), **28** illustrated tutorials (`00`–`27`)
+> **Scope analyzed:** All **413** first-parent mainline commits (`6441f7e` → `f0e0be8`, covering **Phase 35: `v0.35.0` (`M132–M135`)** — 12 commits since prior snapshot `10ba589`, 13 commits since tag `v0.34.0` `4697520`), **4,164** unique blobs (`3,320` `.rs`, `47` `.wgsl`, `72` `.feature`, `725` `.md`)  
+> **Time span:** **Nov 17, 2026 01:02 UTC → Dec 06, 2026 02:55 UTC** (**19.1 days**)  
+> **Delivery milestones:** **135 / 135** milestones (`M1`–`M135`), **45** releases (`v0.7.0`–`v0.35.0`: `29` minor, `16` patch), **33** gallery cards (**34** documented / CLI `--sample` slugs), **34** illustrated tutorials (`00`–`33`)
 
 ---
 
-## 1. Snapshot Summary at `v0.34.0` (`10ba589` · tag `4697520` + CI test fix)
+## 1. Snapshot Summary at `v0.35.0` (`f0e0be8`)
 
-| Metric | `10ba589` (`v0.34.0` HEAD) | `Δ` vs `v0.31.0+cln` (`74a6340`) | `Δ` vs `v0.33.0` (`b144025`) | Notes |
+| Metric | `f0e0be8` (`v0.35.0`) | `Δ` vs `10ba589` (`v0.34.0+CI`) | `Δ` vs `v0.34.0` (`4697520`) | Notes |
 |---|---:|---:|---:|---|
-| **Total Rust SLOC** | `334,443` | `+29,812` (`+9.8%`) | `+13,004` (`+4.0%`) | `371,651` physical `.rs` lines (`279,673` shipped 18 crates + `54,770` `chip-bdd`); `v0.34.0` tag `4697520` = `334,436` (`+7` SLOC in `10ba589`) |
-| **Shipped-Crate Rust SLOC** | `279,673` | `+24,240` (`+9.5%`) | `+10,822` (`+4.0%`) | `18` shipped crates; Phases 32–34 led by `chip-gui` (`+7,556`), `chip-cam` (`+7,349`), `chip-cli` (`+1,957`), `chip-sim` (`+1,955`), `chip-tools` (`+1,779`), & `chip-machines` (`+1,355`) |
-| **BDD Harness (`chip-bdd`) SLOC** | `54,770` | `+5,572` (`+11.3%`) | `+2,182` (`+4.1%`) | Added full 3-driver coverage for Phases 32, 33, & 34 while holding **`512/512` (`0` NYS)** parity (`publish = false`) |
-| **WGSL Shader SLOC** | `6,750` | **`+45`** (`+0.7%`) | `±0` | Across `7` `.wgsl` compute & render shaders (`stock_metrics.wgsl` `+45` SLOC for M123 GPU part-window vs holding-stub metrology) |
-| **Gherkin `.feature` Specs** | `1,133` SLOC | `+67` (`+6.3%`) | `+28` (`+2.5%`) | **`67`** `.feature` files (`+4`) · **`176`** active scenarios (`+11`), `0` `@ignore`, `0` `@disabled` |
-| **Docs & Specs Lines** | `17,438` | `+994` (`+6.0%`) | `+473` (`+2.8%`) | Non-empty Markdown lines across `docs/`, `specs/`, `plans/`, `behavior/`, and root docs (**26** gallery / **27** CLI samples, **28** tutorials `00–27`) |
-| **Source Files** | `509` | **`+12`** | `+4` | `502` `.rs` (`+12`) + `7` `.wgsl` (plus `67` `.feature` = `576` code/spec files) |
+| **Total Rust SLOC** | `337,454` | `+3,011` (`+0.9%`) | `+3,018` (`+0.9%`) | `375,031` physical `.rs` lines (`282,684` shipped 18 crates + `54,770` `chip-bdd`) |
+| **Shipped-Crate Rust SLOC** | `282,684` | `+3,011` (`+1.1%`) | `+3,018` (`+1.1%`) | `18` shipped crates; Phase 35 led by `chip-demos` (`+1,537`), `chip-project` (`+655`), `chip-gui` (`+449`), `chip-fixtures` (`+353`), & `chip-cli` (`+17`) |
+| **BDD Harness (`chip-bdd`) SLOC** | `54,770` | `±0` | `±0` | Zero churn in `behavior/` and `chip-bdd` during Phase 35 while holding **`512/512` (`0` NYS)** parity (`publish = false`) |
+| **WGSL Shader SLOC** | `6,750` | `±0` | `±0` | Across `7` `.wgsl` compute & render shaders (unchanged since M123 GPU part-window metrology) |
+| **Gherkin `.feature` Specs** | `1,133` SLOC | `±0` | `±0` | **`67`** `.feature` files · **`176`** active scenarios, `0` `@ignore`, `0` `@disabled` |
+| **Docs & Specs Lines** | `19,037` | **`+1,599`** (`+9.2%`) | **`+1,599`** (`+9.2%`) | Non-empty Markdown lines across `docs/`, `specs/`, `plans/`, `behavior/`, and root docs (**33** gallery / **34** CLI samples, **34** tutorials `00–33`) |
+| **Source Files** | `510` | **`+1`** | **`+1`** | `503` `.rs` (`+1`: `crates/chip-demos/src/phase35_samples.rs`) + `7` `.wgsl` (plus `67` `.feature` = `577` code/spec files) |
 | **Workspace Crates** | `19` | `±0` | `±0` | `4` (M1) → `10` (M7) → `13` (M50) → `18` (`v0.27.x`) → **`19`** (`chip-bdd`) |
-| **Design Surface** | `8` traits · `1,364` types · `6,807` fns | `±0` · `+56` · `+466` | `±0` · `+33` · `+249` | Trait count held at `8` across `+29.8k` SLOC of 4-axis CAM, physics-derived tools/materials, and arbitrary 3D pose/OBB stock |
-| **Automated Tests** | `773` `#[test]` + `176` BDD scenarios | **`+88`** / **`+11`** | **`+41`** / **`+4`** | **`949`** distinct tests (`694` shipped `#[test]` + `79` `chip-bdd` meta-tests + `176` BDD scenarios); `948` passing + `1` ignored in `cargo test --workspace` |
-| **3-Driver BDD Parity** | `512 / 512` (`0` NYS) | **`+33` runs** | **`+12` runs** | `176/176` in-process · `161/161` CLI (`15` N/A) · `175/175` GUI (`1` N/A); enforced in CI (`--fail-on-unsupported`) |
-| **Verification SLOC** | `128,785` (`38.2%` of Rust) | **`+16,216`** (`+1.6 pp`) | **`+6,809`** (`+0.6 pp`) | `72,882` unit/integration test SLOC + `54,770` `chip-bdd` + `1,133` `.feature` (`0.62:1` verification-to-production ratio) |
-| **Cyclomatic Complexity** | `34,291` total · **`5.04`** avg/fn | `+2,586` · `+0.04` | `+1,186` · **`-0.01`** | Held remarkably steady (`5.00 → 5.03 → 5.05 → 5.04`) through `+29.8k` SLOC; avg fn length `48.0 → 49.1` SLOC |
-| **Max Prod File LOC (shipped)** | **`3,039`** (`tool_library/mod.rs`) | `+734` (`+31.8%`) | `±0` | **`-30.9%` below historical peak (`4,399`)**; `5` shipped files exceed `2,500` LOC (3 driven by inline `mod tests`, 2 pure prod) — **Sawtooth #4 watch-item** |
-| **P95 / Avg Prod File LOC** | **`1,825`** / **`700.5`** | `+178` / `+56.8` | `+83` / `+28.0` | Measured across shipped production `.rs` files (excluding `tests/`, `*_tests.rs`, `*_test.rs`, `tests.rs`, `chip-bdd`) |
-| **Largest File Overall** | **`3,551`** (`gui_domain_mig.rs`) | `+1` | `±0` | `crates/chip-bdd/src/steps/gui_domain_mig.rs` (largest traditional test file: `project_integration.rs` at `2,932` LOC) |
+| **Design Surface** | `8` traits · `1,364` types · `6,850` fns | `±0` · `±0` · `+43` | `±0` · `±0` · `+43` | Trait count held at `8` and type count at `1,364` while shipping 7 new showcase samples & E2E/parity verification |
+| **Automated Tests** | `787` `#[test]` + `176` BDD scenarios | **`+14`** / `±0` | **`+14`** / `±0` | **`963`** distinct tests (`708` shipped `#[test]` + `79` `chip-bdd` meta-tests + `176` BDD scenarios); `962` passing + `1` ignored in `cargo test --workspace` |
+| **3-Driver BDD Parity** | `512 / 512` (`0` NYS) | `±0` | `±0` | `176/176` in-process · `161/161` CLI (`15` N/A) · `175/175` GUI (`1` N/A); enforced in CI (`--fail-on-unsupported`) |
+| **Verification SLOC** | `129,824` (`38.1%` of Rust) | **`+1,039`** (`-0.1 pp`) | **`+1,046`** (`-0.1 pp`) | `73,921` unit/integration test SLOC (`21.9%`, `+0.1 pp`) + `54,770` `chip-bdd` + `1,133` `.feature` (`0.62:1` verification-to-production ratio) |
+| **Cyclomatic Complexity** | `34,467` total · **`5.03`** avg/fn | `+176` · **`-0.01`** | `+179` · **`-0.01`** | Edged down `5.04 → 5.03` across Phase 35; avg fn length `49.1 → 49.3` SLOC |
+| **Max Prod File LOC (shipped)** | **`3,039`** (`tool_library/mod.rs`) | `±0` | `±0` | **`-30.9%` below historical peak (`4,399`)**; same `5` shipped files exceed `2,500` LOC (3 driven by inline `mod tests`, 2 pure prod) — **Sawtooth #4 watch-item** |
+| **P95 / Avg Prod File LOC** | **`1,825`** / **`705.1`** | `±0` / `+4.6` | `±0` / `+4.6` | Measured across shipped production `.rs` files (excluding `tests/`, `*_tests.rs`, `*_test.rs`, `tests.rs`, `chip-bdd`) |
+| **Largest File Overall** | **`3,551`** (`gui_domain_mig.rs`) | `±0` | `±0` | `crates/chip-bdd/src/steps/gui_domain_mig.rs` (largest traditional test file: `project_integration.rs` at `2,932` LOC) |
 
-> **Methodology note:** Extracted deterministically across all `401` first-parent commits (`6441f7e → 10ba589`) via [`scripts/update_progression.py`](../scripts/update_progression.py) using the same stateful Rust/WGSL comment+string lexer and brace-matched inline `#[cfg(test)] mod` scanner used in prior snapshots (reproducing all historical baselines without discontinuities). Combined Rust verification SLOC (`72,882` unit/integration + `54,770` `chip-bdd` = **`127,652`**, **`38.2%`** of all Rust SLOC) — or **`128,785` SLOC** including Gherkin `.feature` files — guards `206,791` SLOC of shipped non-test Rust code (a **`0.62:1`** verification-to-production ratio, up from `0.58:1` at `v0.31.0`).
+> **Methodology note:** Extracted deterministically across all `413` first-parent commits (`6441f7e → f0e0be8`) via [`scripts/update_progression.py`](../scripts/update_progression.py) using the same stateful Rust/WGSL comment+string lexer and brace-matched inline `#[cfg(test)] mod` scanner used in prior snapshots (reproducing all historical baselines without discontinuities). Combined Rust verification SLOC (`73,921` unit/integration + `54,770` `chip-bdd` = **`128,691`**, **`38.1%`** of all Rust SLOC) — or **`129,824` SLOC** including Gherkin `.feature` files — guards `208,763` SLOC of shipped non-test Rust code (a **`0.62:1`** verification-to-production ratio).
 
 ---
 
 ## 2. Progression Over Time
 
-### Daily Velocity & Quality Trajectory (Nov 17 – Dec 5, 2026)
+### Daily Velocity & Quality Trajectory (Nov 17 – Dec 6, 2026)
 
 | Date (UTC) | Commits | Δ Rust SLOC | Total SLOC | Δ Milestones | `#[test]` Fns | BDD Scenarios | Unit Test % | Total Verif % | Avg Cx/Fn | Max Prod File | P95 Prod File |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -55,68 +55,52 @@
 | 2026-12-01 | 17 | +15,658 | 297,496 | +5 (`110`) | 634 | 165 | 19.6% | 36.1% | 5.15 | 3,008 | 1,655 |
 | 2026-12-02 | 26 | +6,235 | 303,731 | +9 (`119`) | 682 | 165 | 20.4% | 36.7% | 5.00 | 2,305 | 1,650 |
 | 2026-12-03 | 5 | +900 | 304,631 | +0 (`119`) | 685 | 165 | 20.5% | 36.6% | 5.00 | 2,305 | 1,647 |
-| **2026-12-04** | **8** | **+7,129** | **311,760** | **+4 (`123`)** | **708** | **169** | **20.9%** | **37.2%** | **5.03** | **2,511** | **1,720** |
-| **2026-12-05** | **20** | **+22,683** | **334,443** | **+8 (`131`)** | **773** | **176** | **21.8%** | **38.2%** | **5.04** | **3,039** | **1,825** |
+| 2026-12-04 | 8 | +7,129 | 311,760 | +4 (`123`) | 708 | 169 | 20.9% | 37.2% | 5.03 | 2,511 | 1,720 |
+| **2026-12-05** | **27** | **+25,591** | **337,351** | **+12 (`135`)** | **787** | **176** | **21.9%** | **38.1%** | **5.03** | **3,039** | **1,825** |
+| **2026-12-06** | **5** | **+103** | **337,454** | **+0 (`135`)** | **787** | **176** | **21.9%** | **38.1%** | **5.03** | **3,039** | **1,825** |
 
-### 19-Crate Architecture Breakdown at `v0.34.0` (`10ba589`)
+### 19-Crate Architecture Breakdown at `v0.35.0` (`f0e0be8`)
 
-| Crate | `10ba589` SLOC | Share | `Δ` vs `74a6340` | `Δ` Ph 32 | `Δ` Ph 33 | `Δ` Ph 34 | Primary Change (`v0.31.0+cln → v0.34.0`) |
-|---|---:|---:|---:|---:|---:|---:|---|
-| **`chip-gui`** | **86,912** | **26.0%** | **`+7,556`** | `+91` | `+2,870` | `+4,595` | **Ph 33–34 UI centerpiece:** Global Tool Library & unified material/derived preset UX (`M127-B`), Machine Manager layout polish (`25bdd85`), sim-visibility split (`39a8a78`), unified per-setup orientation/stock Setup Inspector, 27-pt OBB overlay, & rotary chuck gizmo sync (`M129–M131`, Track B) |
-| **`chip-cam`** | **59,069** | **17.7%** | **`+7,349`** | `+2,845` | `+578` | `+3,926` | **Ph 32 & Ph 34 kernel surge:** Box-stock rotary corner safety & multi-depth roughing (`M120`), off-axis eccentric 4-axis reach & spiral crest skimming (`M121`), rotary/preset-mismatch advisor (`M122`, `M127-A`), rotary chuck fixtures & SMW 20mm staggered opposing clamps (`M128`), zero-copy `model_transform` & arbitrary oriented OBB `stock_transform` + local-frame WCS (`M129–M130`, Track A) |
-| **`chip-bdd`** | **54,770** | **16.4%** | **`+5,572`** | `+1,349` | `+2,041` | `+2,182` | Extended all 3 drivers (`InProcess`, `CliDriver`, `GuiDriver`) across `4` new `.feature` files (`+11` scenarios → **`512/512`, `0` NYS**) |
-| **`chip-cli`** | **23,125** | **6.9%** | **`+1,957`** | `+32` | `+1,007` | `+918` | **Overtook `chip-project` & `chip-stock` → #4 crate:** CLI global tool catalog & derived preset parity (`M127-A`), per-setup model/stock orientation & rotary fixture CLI commands (`M128–M131`) |
-| `chip-project` | 22,940 | 6.9% | `+949` | `+24` | `+333` | `+592` | Canonical `material_id` & derived preset serialization (`M124–M125`), `Setup.model_transform` / `Setup.stock_transform` schema & lossless stock mode switching (`M129–M130`, Track A) |
-| `chip-stock` | 22,318 | 6.7% | `+1,080` | `+622` | `±0` | `+458` | Part-window vs holding-stub metrology & GPU mask (`M123`, `+45` WGSL), analytic OBB/cylinder rotated stock simulation (`M130`, Track A) |
-| `chip-cad` | 13,202 | 3.9% | `+150` | `±0` | `±0` | `+150` | Zero-copy model pose support (`M129`, `+143`) + debug CI wall-clock test budget relaxation (`10ba589`, `+7`) |
-| **`chip-sim`** | **9,627** | **2.9%** | **`+1,955`** | `+1,812` | `±0` | `+143` | **Phase 32 metrology centerpiece (`+1,812`):** Off-axis rotary centerline-void warning, part-window vs holding-stub error metrics (`M123`), & rotated OBB simulation plumbing (`M130`) |
-| **`chip-tools`** | **8,328** | **2.5%** | **`+1,779`** | `±0` | `+1,779` | `±0` | **Overtook `chip-demos` → #9 crate (Phase 33):** Canonical `material_id`, `PresetMatchQuality`, 13 built-in materials (`epoxy-tooling-board`, `machinable-wax`), global tool catalog, & physics-derived `Auto (Derived)` engine (`M124–M126`) |
-| `chip-demos` | 7,305 | 2.2% | `±0` | `±0` | `±0` | `±0` | Stable (`26` gallery / `27` CLI `--sample` projects) |
-| **`chip-machines`** | **5,060** | **1.5%** | **`+1,355`** | `±0` | `+1,315` | `+40` | **Overtook `chip-sketch` → #11 crate:** Harmonized global tool/preset references per built-in machine (`M126`) & Makera Z1 naming/alias (`M128`) |
-| `chip-sketch` | 4,772 | 1.4% | `±0` | `±0` | `±0` | `±0` | Stable |
-| `chip-post` | 3,539 | 1.1% | `±0` | `±0` | `±0` | `±0` | Stable |
-| `chip-geom2d` | 3,303 | 1.0% | `±0` | `±0` | `±0` | `±0` | Stable |
-| `chip-bvh` | 2,790 | 0.8% | `±0` | `±0` | `±0` | `±0` | Stable |
-| `chip-math` | 2,418 | 0.7% | `±0` | `±0` | `±0` | `±0` | Stable |
-| `chip-fixtures` | 2,275 | 0.7% | `±0` | `±0` | `±0` | `±0` | Stable |
-| `chip-cl` | 1,476 | 0.4% | `+110` | `+110` | `±0` | `±0` | Rotary cycle-time parity (`M122`) |
-| `chip-mesh-io` | 1,214 | 0.4% | `±0` | `±0` | `±0` | `±0` | Stable |
+| Crate | `f0e0be8` SLOC | Share | `Δ` vs `10ba589` (Ph 35) | `Δ` vs `4697520` (`v0.34.0`) | `Δ` vs `74a6340` (Ph 32–35) | Primary Change in Phase 35 (`10ba589 → f0e0be8`) |
+|---|---:|---:|---:|---:|---:|---|
+| **`chip-gui`** | **87,361** | **25.9%** | **`+449`** | `+449` | `+8,005` | Sample Projects Gallery modal sizing stability (`auto_shrink([false, false])`, 13-frame Dark/Light test, `M132`), 7 new gallery cards (`26 → 33`), loader/headless wiring, & extended `docs_samples_parity.rs` (`+153` test SLOC, `+2` tests, `M135`) |
+| `chip-cam` | 59,069 | 17.5% | `±0` | `±0` | `+7,349` | Stable (zero kernel churn in Phase 35) |
+| `chip-bdd` | 54,770 | 16.2% | `±0` | `±0` | `+5,572` | Stable (`512/512` 3-driver parity, `0` NYS) |
+| **`chip-project`** | **23,595** | **7.0%** | **`+655`** | `+655` | `+1,604` | **Retook `#4` from `chip-cli`:** 7 full E2E showcase sample verification tests in `samples_coverage_e2e.rs` (`M132`) + tightened rotary/overhang metrology assertions (`7361ab6`, `f7b922b`, `8cccebd`) |
+| `chip-cli` | 23,142 | 6.9% | `+17` | `+17` | `+1,974` | CLI `--sample` slug parity in `generate_sample.rs` (`27 → 34` documented slugs, `M132`) |
+| `chip-stock` | 22,318 | 6.6% | `±0` | `±0` | `+1,080` | Stable |
+| `chip-cad` | 13,202 | 3.9% | `±0` | `+7` | `+150` | Stable (`+7` since `v0.34.0` tag from `10ba589` CI debug timing budget relaxation) |
+| `chip-sim` | 9,627 | 2.9% | `±0` | `±0` | `+1,955` | Stable |
+| **`chip-demos`** | **8,842** | **2.6%** | **`+1,537`** | `+1,537` | `+1,537` | **Phase 35 centerpiece — retook `#9` from `chip-tools`:** New `phase35_samples.rs` (`7` showcase samples, `M132`) + rotary/overhang machining & metrology refinements (`7361ab6`, `f7b922b`, `8cccebd`) |
+| `chip-tools` | 8,328 | 2.5% | `±0` | `±0` | `+1,779` | Stable (`#10` crate) |
+| `chip-machines` | 5,060 | 1.5% | `±0` | `±0` | `+1,355` | Stable |
+| `chip-sketch` | 4,772 | 1.4% | `±0` | `±0` | `±0` | Stable |
+| `chip-post` | 3,539 | 1.0% | `±0` | `±0` | `±0` | Stable |
+| `chip-geom2d` | 3,303 | 1.0% | `±0` | `±0` | `±0` | Stable |
+| `chip-bvh` | 2,790 | 0.8% | `±0` | `±0` | `±0` | Stable |
+| **`chip-fixtures`** | **2,628** | **0.8%** | **`+353`** | `+353` | `+353` | **Overtook `chip-math` → `#16` crate:** Deterministic synthetic STEP/STL showcase fixtures (`eccentric_crankshaft`, `step_stop_fixture`, `multibody_oriented_part`, `reach_measure_bosses`, `M132`) |
+| `chip-math` | 2,418 | 0.7% | `±0` | `±0` | `±0` | Stable |
+| `chip-cl` | 1,476 | 0.4% | `±0` | `±0` | `+110` | Stable |
+| `chip-mesh-io` | 1,214 | 0.4% | `±0` | `±0` | `±0` | Stable |
 
-### Phases 32–34 Commit-by-Commit Audit (`M120–M131`, `a59cf83..10ba589`)
+### Phase 35 Commit-by-Commit Audit (`M132–M135`, `1014988..f0e0be8`)
 
-| Commit | Phase / Milestone | Δ Rust SLOC (Phys) | Δ `#[test]` (Test SLOC) | Δ BDD | Avg Cx/Fn | Key Engineering Changes |
+| Commit | Phase / Milestone | Δ Rust SLOC (Phys) | Δ `#[test]` (Test SLOC) | Δ Docs Lines | Avg Cx/Fn | Key Engineering Changes |
 |---|---|---:|---:|---:|---:|---|
-| `a59cf83` | Ph 31 Docs | `±0` (`±0`) | `±0` (`+0`) | `±0` | `5.00` | Refreshed progression dashboard & report for `v0.31.0 + cleanup` |
-| `f806f66` | Ph 32 Plan | `±0` (`±0`) | `±0` (`+0`) | `±0` | `5.00` | Added Phase 32 roadmap & `M120–M123` plans for 4th-axis rotary hardening |
-| `e9f257f` | `M122` | `+911` (`+1,001`) | `+5` (`+512`) | `±0` | `5.00` | Rotary-aware machinability advisor & `chip-cl` cycle-time parity (`+5` tests) |
-| `80659ba` | `M120` | `+2,196` (`+2,372`) | `+4` (`+721`) | `±0` | `5.03` | Box-stock rotary corner safety & stock-aware multi-depth roughing (`+4` tests) |
-| `02f3a03` | `M123` | `+1,225` (`+1,348`) | `+7` (`+778`) | `±0` | `5.03` | Off-axis rotary centerline-void warning & CPU/GPU part-window vs holding-stub metrology (`+45` WGSL, `+7` tests) |
-| `bdbacf8` | `M121` | `+1,184` (`+1,329`) | `+5` (`+808`) | `±0` | `5.03` | Off-axis eccentric 4-axis reach & under-axis finishing (`+5` tests) |
-| `c29be97` | Ph 32 Polish | `+1,369` (`+1,494`) | `±0` (`+12`) | **`+4`** | `5.03` | Spiral crest skimming, 3-driver Phase 32 BDD (`169` scenarios / `491` runs), & spec sync |
-| `747ea25` | **Release** | `±0` (`±0`) | `±0` (`+0`) | `±0` | `5.03` | Tagged **`v0.32.0`** (`M120–M123`) |
-| `39a8a78` | UX Fix | `+244` (`+271`) | `+2` (`+164`) | `±0` | `5.03` | Split simulation visibility from remaining stock & preserve rotary angle (`+2` tests) |
-| `65a3d61` | Ph 33 Plan | `±0` (`±0`) | `±0` (`+0`) | `±0` | `5.03` | Updated `AGENTS.md` & added Phase 33 plans (`M124–M127`) |
-| `bd259e4` | Roadmap | `±0` (`±0`) | `±0` (`+0`) | `±0` | `5.03` | Added future-phase orientation, fixture, & Makera Z1 roadmap items |
-| `2d91299` | `M124` | `+537` (`+617`) | `+4` (`+315`) | `±0` | `5.03` | Canonical `material_id`, `PresetMatchQuality`, & 13 built-in materials (`epoxy-tooling-board`, `machinable-wax`) |
-| `38bb198` | `M126` | `+2,176` (`+2,279`) | `+4` (`+302`) | `±0` | `5.03` | Unified global tool catalog & harmonized built-in material presets (`+4` tests) |
-| `66eb193` | `M125` | `+1,055` (`+1,208`) | `+4` (`+487`) | `±0` | `5.03` | Physics-derived `Auto (Derived)` presets for any workpiece material (`+4` tests) |
-| `41fac6b` | `M127-A` | `+1,245` (`+1,338`) | `+3` (`+653`) | `±0` | `5.04` | Preset-mismatch machinability advisor check & CLI global tool/derived preset parity (`+3` tests) |
-| `7ae46f9` | `M127-B` | `+1,901` (`+2,005`) | `+4` (`+842`) | `±0` | `5.05` | GUI global Tool Library & unified material/preset UX (`tool_library/mod.rs` → `3,039` LOC, `+4` tests) |
-| `876b01f` | `M127` | `+2,172` (`+2,383`) | `+1` (`+0`) | **`+3`** | `5.05` | `M127-C`: 3-driver Phase 33 BDD scenarios (`172` scenarios / `500` runs) & spec sync |
-| `25bdd85` | UX Fix | `+593` (`+640`) | `+4` (`+384`) | `±0` | `5.05` | Fixed Machine Manager vertical creep, overlapping shanks, & card layout (`+4` tests) |
-| `a0c9c60` | Roadmap | `±0` (`±0`) | `±0` (`+0`) | `±0` | `5.05` | Numbered future-phase subitems in roadmap |
-| `b144025` | **Release** | `±0` (`±0`) | `±0` (`+0`) | `±0` | `5.05` | Tagged **`v0.33.0`** (`M124–M127`) |
-| `fea5a32` | Ph 34 Plan | `±0` (`±0`) | `±0` (`+0`) | `±0` | `5.05` | Added Phase 34 plans & specs (`M128–M131`) |
-| `b419b4d` | `M129` | `+1,560` (`+1,807`) | `+5` (`+673`) | `±0` | `5.04` | Per-setup arbitrary model pose (`Setup.model_transform`), zero-copy WCS composition, viewport sync & CLI (`+5` tests) |
-| `4bbc073` | `M128` | `+2,024` (`+2,255`) | `+6` (`+502`) | `±0` | `5.04` | Built-in Carvera Air / Makera Z1 4-jaw & 3-jaw rotary chucks, SMW 20mm `StaggeredCombined` default, opposing clamps, & Makera Z1 naming (`+6` tests) |
-| `c0f349c` | `M130` | `+1,828` (`+2,072`) | `+12` (`+657`) | `±0` | `5.03` | Per-setup arbitrary oriented stock (`Setup.stock_transform`), analytic OBB/cylinder simulation, placement, & CLI (`+12` tests) |
-| `c052a9b` | `M131` | `+3,946` (`+4,332`) | `+6` (`+687`) | **`+4`** | `5.02` | Unified desktop orientation & placement UX, 3-driver Phase 34 BDD parity (`176` scenarios / `512` runs), & spec sync (`+6` tests) |
-| `b58874b` | Track A | `+1,683` (`+1,855`) | `+6` (`+701`) | `±0` | `5.03` | Per-axis `FixedBox` alignment, local-frame rotated stock & OBB WCS, lossless stock mode switching, & stock-clamping rotary workholding (`stock_grip_depth`, radially auto-opening jaws, bidirectional `Setup.rotary` sync, jaw/tailstock axial guards) |
-| `33fb837` | Track B | `+1,956` (`+2,075`) | `+6` (`+1,372`) | `±0` | `5.04` | Setup Inspector usability polish, 27-pt OBB overlay, rotary gizmo deduplication, & headless GUI tests (`+6` tests) |
-| `4697520` | **Release** | `±0` (`±0`) | `±0` (`+0`) | `±0` | `5.04` | Tagged **`v0.34.0`** (`M128–M131` + Track A/B polish) |
-| `10ba589` | CI Test Fix | `+7` (`+9`) | `±0` (`+7`) | `±0` | `5.04` | Relaxed debug-build wall-clock budgets in `chip-cad` STEP timing tests for CI stability |
+| `1014988` | Ph 34 Docs | `±0` (`±0`) | `±0` (`+0`) | `+31` | `5.04` | Updated progression dashboard, analysis report, & `scripts/update_progression.py` through `v0.34.0` |
+| `8134cd3` | Ph 35 Plan | `±0` (`±0`) | `±0` (`+0`) | `+403` | `5.04` | Added Phase 35 plans (`M132–M135`), specs, post-release progression rule in `AGENTS.md`, & future roadmap items |
+| `9274442` | `M134` | `±0` (`±0`) | `±0` (`+0`) | `+57` | `5.04` | Refreshed existing tutorials, `fixture-plate-dowel-flip` sample doc, `README.md`, & landing page for Phases 30–34 |
+| `815585d` | `M132` | **`+2,755`** (`+3,092`) | **`+12`** (`+810`) | `+211` | `5.03` | Added `7` built-in showcase samples (`phase35_samples.rs`, `33` gallery / `34` CLI slugs), synthetic STEP/STL fixtures, Sample Gallery modal sizing stability + 13-frame headless test, `7` E2E sample tests, sample docs & PNGs |
+| `6d823b1` | `M133` | `±0` (`±0`) | `±0` (`+0`) | **`+871`** | `5.03` | Authored `6` illustrated tutorials (`28–33`, expanding library to `34` guides `00–33`) and cross-linked tutorial index & samples |
+| `30156bb` | Roadmap | `±0` (`±0`) | `±0` (`+0`) | `+2` | `5.03` | Added future phase items `4.4` (sim video export) and `8.3` (cutting-speed heatmap) |
+| `0646d0f` | `M135` | `+153` (`+166`) | `+2` (`+153`) | `+13` | `5.03` | Refreshed headless Xvfb+Vulkan sample & tutorial screenshots (`34/34` samples, `+26` tutorial PNGs), extended `docs_samples_parity` to `5/5`, & finalized Phase 35 specs |
+| `7361ab6` | Demo Fix | `+50` (`+66`) | `±0` (`+25`) | `+1` | `5.03` | Fixed `triple-helix-overhang` machining window & 6-index finishing with refreshed E2E assertions & screenshots |
+| `f7b922b` | Demo Fix | `+25` (`+25`) | `±0` (`+25`) | `+2` | `5.03` | Fixed `rotary-b-axis-fixture` to machine all 4 cardinal wrench flats (`B0/90/180/270`), lifting In-Tol `33.4% → 60.2%` & cutting RMS `1.411 → 0.466 mm` |
+| `8cccebd` | Demo Fix | `+28` (`+31`) | `±0` (`+26`) | `±0` | `5.03` | Refined `rotary-crankshaft-fixture` with `HelicalFlowline` & `ToolCenterOnBoundary`, lifting In-Tol `43.7% → 89.3%` & cutting part error volume `16.13% → 1.27%` |
+| `9733c86` | Roadmap | `±0` (`±0`) | `±0` (`+0`) | `+8` | `5.03` | Added future roadmap items `4.5`, `6.2`, `7.2`, and `9.1–9.4` (V-blocks, tutorial skill, camera fit, CLI/MCP) |
+| `f0e0be8` | **Release** | `±0` (`±0`) | `±0` (`+0`) | `±0` | `5.03` | Tagged **`v0.35.0`** (`M132–M135`) |
 
-#### Top 10 Shipped Production `.rs` Files at `v0.34.0` (`5` Above `2,500` Ceiling — Sawtooth #4 Watch)
+#### Top 10 Shipped Production `.rs` Files at `v0.35.0` (`5` Above `2,500` Ceiling — Sawtooth #4 Watch)
 
 | Rank | File | Physical LOC | SLOC | Fns | Inline Test SLOC | Status vs `2,500` Ceiling |
 |---:|---|---:|---:|---:|---:|---|
@@ -142,7 +126,7 @@
 | **Rust Tests** | 5 | `crates/chip-sim/tests/sim_integration.rs` | **2,443** | 2,198 | `18` tests — end-to-end simulation integration & Phase 32 rotary metrology |
 | **Rust Tests** | 6 | `crates/chip-gui/src/viewport/pipeline_tests.rs` | **2,382** | 2,152 | `18` tests — viewport rendering, plate/datum & rotary gizmo tests |
 | **`chip-bdd`** | 1 | `crates/chip-bdd/src/steps/gui_domain_mig.rs` | **3,551** | 3,231 | `77` fns — largest file overall (wave-2 split candidate #1) |
-| **`chip-bdd`** | 2 | `crates/chip-bdd/src/driver/in_process.rs` | **2,685** | 2,510 | `62` fns — grew `+740` LOC across Phases 32–34 (crossed `2.5k`; split by domain) |
+| **`chip-bdd`** | 2 | `crates/chip-bdd/src/driver/in_process.rs` | **2,685** | 2,510 | `62` fns — crossed `2.5k` in Phases 32–34; split by domain |
 | **`chip-bdd`** | 3 | `crates/chip-bdd/src/steps/setups_ext.rs` | **2,565** | 2,334 | `65` fns — wave-2 split candidate #3 |
 | **`chip-bdd`** | 4 | `crates/chip-bdd/src/driver/gui.rs` | **2,270** | 2,067 | `64` fns — below `2,500` LOC |
 | **`chip-bdd`** | 5 | `crates/chip-bdd/src/steps/cam.rs` | **2,098** | 1,883 | `35` fns — below `2,500` LOC |
@@ -150,57 +134,50 @@
 
 ---
 
-## 3. Key Engineering Conclusions (`74a6340` → `10ba589` · Phases 32–34)
+## 3. Key Engineering Conclusions (`10ba589` → `f0e0be8` · Phase 35)
 
-### 1. Phase 32 (`v0.32.0`, `M120–M123`): Production-Grade 4th-Axis Rotary Safety & GPU Metrology
-Phase 32 added `+6,885` Rust SLOC (`+45` WGSL SLOC), `+21` unit tests, and `+4` 3-driver BDD scenarios (`169` scenarios / `491` runs):
-- **`M120` (`80659ba`):** Box-stock rotary corner safety & stock-aware multi-depth roughing, preventing first-pass over-engagement on rectangular blanks rotated on the A-axis.
-- **`M121` (`bdbacf8`) + Polish (`c29be97`):** Off-axis eccentric 4-axis reach, under-axis finishing, and spiral crest skimming for eccentric rotary parts.
-- **`M122` (`e9f257f`):** Rotary-aware machinability advisor checks and accurate `chip-cl` rotary cycle-time estimation (`+110` SLOC in `chip-cl`).
-- **`M123` (`02f3a03`):** Off-axis rotary centerline-void warnings and CPU/GPU part-window vs holding-stub metrology (`stock_metrics.wgsl` `+45` SLOC, `chip-sim` `+1,812` SLOC).
+### 1. Showcase Sample Gallery Expansion & Modal Stability (`M132` + Demo Metrology Polish)
+Phase 35 closed the discoverability gap flagged at `v0.34.0` by expanding `SAMPLE_CATALOG` from **`26 → 33` gallery cards** (**`27 → 34`** documented / CLI `--sample` slugs) with `+1,537` SLOC in `chip-demos`, `+353` SLOC in `chip-fixtures`, `+655` SLOC in `chip-project`, and `+449` SLOC in `chip-gui`:
+- **7 new built-in showcase samples** (`crates/chip-demos/src/phase35_samples.rs`): `rotary-crankshaft-fixture`, `rotary-b-axis-fixture` (YAxis/B-axis), `multi-setup-oriented-stock`, `aluminum-6063-deep-bore`, `triple-helix-overhang`, `reach-measure-bosses`, and `yup-stl-rescue`, backed by deterministic synthetic STEP/STL fixtures in `chip-fixtures`.
+- **Sample Gallery modal stability:** Stabilized `welcome_gallery.rs` sizing while preserving `resizable(true)` via `ScrollArea::auto_shrink([false, false])`, `modal_body_height`, plain-ASCII 0-match empty state with Clear Filter, and a 13-frame Dark/Light headless stability test.
+- **E2E metrology verification & post-M135 demo hardening:** Added 7 full end-to-end sample tests in `samples_coverage_e2e.rs` (`0` crashes, `0` gouges, `0` fixture collisions) and tightened three flagship demos before tagging `v0.35.0` — `triple-helix-overhang` (6-index finishing), `rotary-b-axis-fixture` (all 4 cardinal wrench flats `B0/90/180/270`, In-Tol `33.4% → 60.2%`, RMS `1.411 → 0.466 mm`), and `rotary-crankshaft-fixture` (`HelicalFlowline` + `ToolCenterOnBoundary`, In-Tol `43.7% → 89.3%`, part error volume `16.13% → 1.27%`).
 
-### 2. Phase 33 (`v0.33.0`, `M124–M127`): Unified Global Tool Library & Physics-Derived Presets
-Phase 33 added `+9,923` Rust SLOC, `+26` unit tests, and `+3` 3-driver BDD scenarios (`172` scenarios / `500` runs), pushing `chip-tools` past `chip-demos` (`#9`) and `chip-machines` past `chip-sketch` (`#11`):
-- **`M124` (`2d91299`):** Canonical `material_id`, `PresetMatchQuality`, and an expanded **13-material** built-in catalog adding `epoxy-tooling-board` and `machinable-wax`.
-- **`M125` (`66eb193`):** Physics-derived `Auto (Derived)` feeds/speeds engine computing safe cutting parameters automatically for any tool + workpiece material pairing.
-- **`M126` (`38bb198`):** Unified global tool catalog and harmonized built-in material presets across all shipped machine definitions (`chip-machines` `+1,315` SLOC).
-- **`M127` (`41fac6b`, `7ae46f9`, `876b01f`) + `25bdd85`:** Preset-mismatch machinability advisor warnings, CLI global tool/derived preset parity (`chip-cli` `+1,007` SLOC), unified desktop Tool Library & material/preset UX (`chip-gui` `+2,870` SLOC), Machine Manager layout fixes (vertical creep & shank overlap), and 3-driver BDD coverage.
+### 2. Six New Illustrated Tutorials (`28–33`) & Phases 30–34 Documentation Refresh (`M133`, `M134`)
+Documentation volume grew by **`+1,599` non-empty Markdown lines (`+9.2%`, `17,438 → 19,037`)** — the largest single-phase documentation expansion in recent releases:
+- **`M133` (`6d823b1`, `+871` docs lines):** Authored Tutorials `28`–`33` (`28` Per-Setup Orientation & Oriented Stock, `29` Off-Axis Rotary & Rotary Fixtures, `30` Global Tool Library & Auto Presets, `31` Overhang-Safe Milling & Advanced CAD, `32` Parametric Sketching / 3MF / SVG, `33` Scriptable CLI Project Authoring), expanding the library from **`28 → 34`** illustrated guides (`00`–`33`).
+- **`M134` (`9274442`):** Refreshed existing tutorials, `fixture-plate-dowel-flip` (for the Phase 34 SMW 20mm `StaggeredCombined` grid & opposing clamps), root `README.md`, and `docs/index.html` to reflect Phases 30–34 accurately.
 
-### 3. Phase 34 (`v0.34.0`, `M128–M131` + Track A/B): Arbitrary 3D Model/Stock Pose, OBB Simulation & Rotary Chucks
-Phase 34 was the largest single-phase architectural expansion since Phase 29 (`+13,004` Rust SLOC including `10ba589`, `+41` unit tests, `+4` 3-driver BDD scenarios → **`176` scenarios / `512` runs**):
-- **`M128` (`4bbc073`) + Track A (`b58874b`):** Built-in **Carvera Air / Makera Z1 4-jaw & 3-jaw rotary module fixtures** with `stock_grip_depth`, radially auto-opening jaws, bidirectional `Setup.rotary` synchronization, axial jaw/tailstock toolpath guards, SMW 20mm `StaggeredCombined` default & opposing balanced clamps, and Makera Z1 naming/alias.
-- **`M129` (`b419b4d`):** Per-setup arbitrary model orientation (`Setup.model_transform`) with zero-copy WCS composition, viewport sync, and CLI parity.
-- **`M130` (`c0f349c`) + Track A (`b58874b`):** Per-setup arbitrary oriented stock (`Setup.stock_transform`), analytic OBB/cylinder simulation in `chip-stock` (`+458` SLOC), local-frame rotated bounds & OBB WCS, per-axis `FixedBox` alignment, and lossless stock mode switching.
-- **`M131` (`c052a9b`) + Track B (`33fb837`):** Unified desktop orientation & placement UX in the Setup Inspector, 27-point OBB WCS overlay, rotary gizmo deduplication, headless GUI tests, and 3-driver Phase 34 BDD parity.
+### 3. Headless Screenshot Capture & Automated Docs/Progression Parity Gates (`M135`)
+- Extended `scripts/capture_sample_gallery.sh` (`1/34..34/34`) and `scripts/capture_tutorial_screenshots.sh` (`capture_27..capture_33`) with deterministic Xvfb+Vulkan headless recipes, adding `26` dedicated tutorial PNGs and refreshing Tutorials `00/15/16/23/25/26` plus `fixture-plate-dowel-flip`.
+- Extended `crates/chip-gui/tests/docs_samples_parity.rs` (`+153` test SLOC, `+2` tests → **`5/5` passing**) to continuously enforce sample catalog parity (`33` cards / `34` documented), Markdown link/PNG header integrity, tutorial index `00–33` parity, landing page (`docs/index.html`) `34/34` + thumbnail sync, and `docs/progression.html` embedded JSON validity.
 
-### 4. Rising Verification Discipline (`36.6% → 38.2%`) Alongside a Clear Sawtooth #4 Refactor Signal
-- Verification share rose monotonically across all three releases: **`36.6%`** (`v0.31.0+cln`) → **`37.1%`** (`v0.32.0`) → **`37.6%`** (`v0.33.0`) → **`38.2%`** (`v0.34.0`), reaching **`128,785` total verification SLOC** (`0.62:1` verification-to-production ratio) and **`949` distinct automated tests** (`773` `#[test]` + `176` BDD scenarios; **`512/512`** 3-driver runs with **`0` NYS**).
-- **`avg_fn_cx`** stayed virtually flat at **`5.04`** (`+0.04` over `+29.8k` SLOC) and workspace traits stayed at **`8`**.
-- However, after 3 consecutive feature-heavy releases without a dedicated refactor pass, **5 shipped production files** have crossed the `2,500`-LOC guardrail (`max_file_loc = 3,039`, P95 `1,647 → 1,825`, Avg `643.7 → 700.5`). Encouragingly, **3 of the 5** (`tool_library/mod.rs`, `setup_inspector/mod.rs`, `stock.rs`) are only over `2,500` LOC because of inline `mod tests` (`4,212` combined inline test SLOC!), making a targeted **Sawtooth #4** cleanup fast and low-risk.
+### 4. Zero Core-Kernel Complexity Drift (`5.04 → 5.03`) While Sawtooth #4 Awaits Phase 36
+- Because Phase 35 added zero changes to `chip-cam`, `chip-stock`, `chip-sim`, `chip-tools`, `chip-machines`, `chip-bdd`, or `.wgsl` shaders, **`avg_fn_cx` edged down to `5.03` (`-0.01`)**, workspace traits stayed at **`8`**, types held at **`1,364`**, and unit-test share ticked up **`21.8% → 21.9%`** (`963` distinct tests, `129,824` total verification SLOC = `38.1%` of Rust, `512/512` 3-driver BDD parity with `0` NYS).
+- The same **5 shipped production files** remain over the `2,500`-LOC guardrail (`max_file_loc = 3,039`, `P95 = 1,825`, `3` of the `5` dominated by inline `mod tests`), making a clean **Sawtooth #4** extraction pass the #1 maintainability priority entering Phase 36.
 
 ---
 
-## 4. Prior (`v0.31.0 + cleanup` / `74a6340`) Recommendations — Status Scorecard
+## 4. Prior (`v0.34.0` / `10ba589`) Recommendations — Status Scorecard
 
-| # | `v0.31.0 + cleanup` Recommendation | Status | Exact Before → After Evidence (`74a6340 → 10ba589`) |
+| # | `v0.34.0` Recommendation | Status | Exact Before → After Evidence (`10ba589 → f0e0be8`) |
 |---:|---|---|---|
-| **1** | **Extract `tool_library/mod.rs` inline `mod tests` (`1,275` LOC) into `tool_library/tests.rs`** | **Overdue (Sawtooth #4)** | Grew `2,305 → 3,039` LOC during Phase 33 (`1,673` inline test SLOC); joined by `setup_inspector/mod.rs` (`2,782` LOC, `1,962` inline test SLOC) during Phase 34. |
-| **2** | **Complete Wave-2 `chip-bdd` cleanup on `gui_domain_mig.rs` & `setups_ext.rs`** | **Deferred to Phase 35** | Both stayed flat (`3,551` and `2,565` LOC), while `driver/in_process.rs` grew `1,945 → 2,685` LOC across Phases 32–34. |
-| **3** | **Keep deferred STEP roadmap Options B–D strictly data-driven** | **Held Discipline** | Zero speculative STEP rewrites; `chip-cad` added only `+150` SLOC (`M129` pose support + `10ba589` CI debug wall-clock relaxation). |
-| **4** | **Guard `chip-bvh/src/bvh.rs` (`1,885`) & `step_periodic/planar.rs` (`1,834`)** | **Held Flat (`<2k`)** | Both held completely unchanged at `1,885` and `1,834` LOC, dropping cleanly out of the Top 12 shipped production files. |
-| **5** | **Pair `rustc dead_code` CI with WCAG/unit source guards & sharded `bdd-report`** | **Queued for Phase 35** | Maintained `0` Clippy/`dead_code` warnings and `512/512` (`0` NYS) BDD parity across 3 releases; static UI lint and CI driver sharding remain queued. |
+| **1** | **Sawtooth #4 quick win: extract inline `mod tests` from Top 3 shipped files `> 2,500` LOC** | **Deferred to Phase 36** | Phase 35 was exclusively samples/tutorials/docs; `tool_library/mod.rs` (`3,039`), `setup_inspector/mod.rs` (`2,782`), and `stock.rs` (`2,535`) held completely flat with zero new growth. |
+| **2** | **Modularize 2 pure-production files `> 2,500` LOC (`tools.rs`, `rotary4axis_sim.rs`)** | **Deferred to Phase 36** | Both held unchanged at `2,550` and `2,511` LOC; `avg_fn_cx` improved slightly (`5.04 → 5.03`). |
+| **3** | **Complete Wave-2 `chip-bdd` modularization (`3` files `> 2,500` LOC)** | **Deferred to Phase 36** | Zero churn in `chip-bdd` and `behavior/` during Phase 35; `gui_domain_mig.rs` (`3,551`), `in_process.rs` (`2,685`), and `setups_ext.rs` (`2,565`) held flat. |
+| **4** | **Add Phase 34 sample & tutorial coverage for arbitrary pose, OBB stock & rotary chucks** | **Exceeded** | Shipped **7** new showcase samples (`26 → 33` gallery / `27 → 34` CLI slugs), **6** illustrated tutorials (`28–33` → `34` total `00–33`), full Phases 30–34 doc & headless Vulkan screenshot refresh, and `7` E2E sample verification tests. |
+| **5** | **Parallelize `bdd-report` CI (`512` runs) & add static UI hygiene guards** | **Partial (Docs Gate)** | Extended `docs_samples_parity` to `5/5` tests (tutorials `00–33`, PNG headers, `docs/index.html` `34/34`, `progression.html` JSON); CI BDD sharding and static Light-theme/unit source lint remain queued for Phase 36. |
 
 ---
 
-## 5. New Recommendations & Watch-Items Going Into Phase 35 (`v0.34.0` / `10ba589`)
+## 5. New Recommendations & Watch-Items Going Into Phase 36 (`v0.35.0` / `f0e0be8`)
 
 1. **Sawtooth #4 Quick Win — Extract Inline `mod tests` From Top 3 Shipped Files Above `2,500` LOC:**
    - `crates/chip-gui/src/panels/tool_library/mod.rs` (`3,039` LOC; `1,673` inline test SLOC), `crates/chip-gui/src/panels/setup_inspector/mod.rs` (`2,782` LOC; `1,962` inline test SLOC), and `crates/chip-cam/src/stock.rs` (`2,535` LOC; `577` inline test SLOC) all drop cleanly below `2,000` LOC by moving their inline `mod tests` into sibling `tests.rs` files — cutting `max_file_loc` from `3,039` to `2,550` with zero production logic churn.
 2. **Modularize the 2 Pure-Production Files Over `2,500` LOC (and Guard Two Near-Ceiling Files):**
    - Split `crates/chip-cli/src/commands/tools.rs` (`2,550` LOC) and `crates/chip-cam/src/strategies/rotary4axis_sim.rs` (`2,511` LOC) by subcommand/pass-stage, and watch `crates/chip-cli/src/commands/setup.rs` (`2,493` LOC, `-7` margin) and `crates/chip-cam/src/machinability_advisor.rs` (`2,446` LOC, `708` inline test SLOC). Doing so restores **0 shipped production files `> 2,500` LOC** and pulls `avg_fn_cx` back `≤ 5.00`.
 3. **Complete Wave-2 `chip-bdd` Modularization (`3` Files `> 2,500` LOC):**
-   - Split `crates/chip-bdd/src/steps/gui_domain_mig.rs` (`3,551` LOC), `crates/chip-bdd/src/driver/in_process.rs` (`2,685` LOC, `+740` in Phases 32–34), and `crates/chip-bdd/src/steps/setups_ext.rs` (`2,565` LOC) into domain-scoped submodules so parallel phase feature branches avoid merge contention on `in_process.rs`.
-4. **Add Sample & Tutorial Coverage for Phase 34 Arbitrary Pose, OBB Stock & Rotary Chucks:**
-   - The sample catalog (`26` gallery / `27` CLI `--sample` slugs) and illustrated tutorials (`28` guides, `00`–`27`) held steady through Phases 32–34. Adding a flagship sample/tutorial demonstrating per-setup `model_transform`, rotated OBB stock with local-frame WCS, and Carvera Air / Makera Z1 4-jaw rotary chuck workholding will make Phase 34's capabilities immediately discoverable.
-5. **Parallelize `bdd-report` CI (`512` Runs) & Add Static WCAG/Unit Source Guards:**
-   - With `512` 3-driver BDD runs per CI invocation (`1,536` under `CHIP_BDD_SEEDS=3`), shard `InProcess`, `CliDriver`, and `GuiDriver` jobs in CI and add a lightweight static source guard blocking Light-theme raw `Color32::from_rgb` regressions, raw `" mm"` `DragValue` suffixes, and non-`ModalShell` dialogs.
+   - Split `crates/chip-bdd/src/steps/gui_domain_mig.rs` (`3,551` LOC), `crates/chip-bdd/src/driver/in_process.rs` (`2,685` LOC), and `crates/chip-bdd/src/steps/setups_ext.rs` (`2,565` LOC) into domain-scoped submodules so parallel phase feature branches avoid merge contention on `in_process.rs`.
+4. **Parallelize `bdd-report` CI (`512` Runs) & Add Static WCAG/Unit Source Guards:**
+   - With `512` 3-driver BDD runs per CI invocation (`1,536` under `CHIP_BDD_SEEDS=3`), shard `InProcess`, `CliDriver`, and `GuiDriver` jobs in CI and pair the M135 `docs_samples_parity` gate with a lightweight static source guard blocking Light-theme raw `Color32::from_rgb` regressions, raw `" mm"` `DragValue` suffixes, and non-`ModalShell` dialogs.
+5. **Preserve Sample, Tutorial & E2E Metrology Parity Across Phase 36+ Roadmap Additions:**
+   - Keep `docs_samples_parity` (`5/5`), `samples_coverage_e2e`, and headless Xvfb+Vulkan screenshot scripts synchronized as newly queued roadmap items (V-blocks `4.5`, sim video export `4.4`, cutting-speed heatmap `8.3`, camera fit `7.2`, CLI/MCP `9.1–9.4`) land.

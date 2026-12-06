@@ -56,6 +56,13 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "with 27-pt overlay, per-axis FixedBox alignment, Carvera Air / Makera Z1 4-jaw & 3-jaw rotary chucks with stock_grip_depth "
         "& axial jaw/tailstock guards, SMW 20mm StaggeredCombined default & opposing clamps, 176 BDD scenarios (512/512, 0 NYS)"
     ),
+    "v0.35.0": (
+        "Phase 35 (M132\u2013M135): Sample Gallery Expansion, 6 New Tutorials (28\u201333), & Phases 30\u201334 Docs/Screenshot Refresh "
+        "\u2014 7 new built-in showcase samples (33 gallery cards / 34 CLI slugs) + gallery modal sizing stability (M132), "
+        "6 illustrated tutorials 28\u201333 (34 total 00\u201333, M133), Phases 30\u201334 docs/README/landing-page refresh (M134), "
+        "headless Xvfb+Vulkan gallery/tutorial screenshot capture, extended docs_samples_parity tests & rotary/overhang demo fixes (M135), "
+        "176 BDD scenarios (512/512, 0 NYS)"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -74,6 +81,10 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "4bbc073": [128],
     "c0f349c": [130],
     "c052a9b": [131],
+    "9274442": [134],
+    "815585d": [132],
+    "6d823b1": [133],
+    "0646d0f": [135],
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -93,6 +104,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1796478227,
         "label": "Phase 34 \u00b7 v0.34.0 Pose/OBB",
         "detail": "M128\u2013M131 + UX: Per-setup model/stock orientation, OBB sim/WCS, rotary chucks, 176 BDD (512/512)",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1796525731,
+        "label": "Phase 35 \u00b7 v0.35.0 Samples/Docs",
+        "detail": "M132\u2013M135: 33 gallery / 34 CLI samples, 34 tutorials (00\u201333), Phases 30\u201334 docs & screenshot refresh, 787 #[test] + 176 BDD",
         "kind": "milestone",
     },
 ]
@@ -699,7 +716,7 @@ def print_summary(data: dict[str, Any], head_details: dict[str, Any]) -> None:
             f"max={r['max_file_loc']:,} ({r['d_max_file']:+d})"
         )
 
-    print("\n=== PHASE 32-34 COMMITS (since 74a6340) ===")
+    print("\n=== PHASE 32-35 COMMITS (since 74a6340) ===")
     start_idx = next(i for i, p in enumerate(series) if p["sha"] == "74a6340")
     for i in range(start_idx + 1, len(series)):
         p = series[i]
