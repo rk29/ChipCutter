@@ -906,3 +906,141 @@ fn mcp_simulate_schema_harmonized_and_build_gcode_warning_gate() {
     assert!(allowed["file_count"].as_u64().unwrap_or(0) >= 1);
     assert!(allowed_dir.join("build_summary.json").is_file());
 }
+
+#[test]
+fn expanded_workholding_fixtures_mcp_parity() {
+    let dir = ScopedTempDir::new("m142_workholding");
+    let mut server = new_server(true, Some(dir.0.clone()));
+
+    let (err, _) = call_tool_json(
+        &mut server,
+        "project_new",
+        json!({ "name": "M142 MCP Workholding Parity" }),
+    );
+    assert!(!err);
+
+    let (err, _) = call_tool_json(
+        &mut server,
+        "setup_set_stock",
+        json!({
+            "mode": "fixed_box",
+            "width_x": 80.0,
+            "depth_y": 60.0,
+            "height_z": 20.0
+        }),
+    );
+    assert!(!err);
+
+    // 1. Inception Low Profile Vise with reversible 3 mm step smooth jaws
+    let (err, vise_res) = call_tool_json(
+        &mut server,
+        "workholding_add",
+        json!({
+            "kind": "vise",
+            "vise_preset": "inception_low_profile",
+            "jaw_mode": "step_smooth_3mm",
+            "include_vise_body": true
+        }),
+    );
+    assert!(!err, "inception vise add failed: {vise_res}");
+    assert_eq!(vise_res["kind"], json!("Low-Pro Vise"));
+    assert!(vise_res["triangle_count"].as_u64().unwrap_or(0) > 0);
+    assert_eq!(
+        vise_res["telemetry"]["vise_preset"],
+        json!("inception_low_profile")
+    );
+    assert_eq!(vise_res["telemetry"]["jaw_mode"], json!("step_smooth_3mm"));
+    assert_eq!(vise_res["telemetry"]["within_jaw_capacity"], json!(true));
+
+    // 2. Precision V-Block with overhead bridge clamp
+    let (err, vb_res) = call_tool_json(
+        &mut server,
+        "workholding_add",
+        json!({
+            "kind": "vblock",
+            "axis": "x",
+            "v_angle_deg": 90.0,
+            "block_width_mm": 50.0,
+            "block_length_mm": 60.0,
+            "block_height_mm": 40.0,
+            "groove_depth_mm": 18.0,
+            "pair_count": 2,
+            "stock_profile": "round_bar",
+            "include_bridge_clamp": true
+        }),
+    );
+    assert!(!err, "vblock add failed: {vb_res}");
+    assert_eq!(vb_res["kind"], json!("V-Block"));
+    assert!(vb_res["triangle_count"].as_u64().unwrap_or(0) > 0);
+    assert_eq!(vb_res["telemetry"]["pair_count"], json!(2));
+    assert_eq!(vb_res["telemetry"]["include_bridge_clamp"], json!(true));
+
+    // 3. Matched machinist parallels pair
+    let (err, par_res) = call_tool_json(
+        &mut server,
+        "workholding_add",
+        json!({
+            "kind": "parallels",
+            "preset": "thin_3mm",
+            "clamp_axis": "y",
+            "spacing_mode": "auto"
+        }),
+    );
+    assert!(!err, "parallels add failed: {par_res}");
+    assert_eq!(par_res["kind"], json!("Parallels"));
+    assert!(par_res["triangle_count"].as_u64().unwrap_or(0) > 0);
+    assert!(
+        par_res["telemetry"]["clear_channel_width_mm"]
+            .as_f64()
+            .unwrap_or(0.0)
+            > 50.0
+    );
+
+    // 4. 1-2-3 setup block (metric on-edge 50 mm up)
+    let (err, b123_res) = call_tool_json(
+        &mut server,
+        "workholding_add",
+        json!({
+            "kind": "block_123",
+            "standard": "metric_255075",
+            "orientation": "on_edge_2_up",
+            "layout": "riser_pair",
+            "yaw_deg": 0.0,
+            "pair_spacing_mm": 70.0
+        }),
+    );
+    assert!(!err, "block_123 add failed: {b123_res}");
+    assert_eq!(b123_res["kind"], json!("1-2-3 Block"));
+    assert!(b123_res["triangle_count"].as_u64().unwrap_or(0) > 0);
+    assert_eq!(b123_res["telemetry"]["height_mm"], json!(50.0));
+
+    // 5. workholding_list reflects all 4 fixtures with telemetry
+    let (err, list_res) = call_tool_json(&mut server, "workholding_list", json!({}));
+    assert!(!err, "workholding_list failed: {list_res}");
+    let fixtures = list_res["setups"][0]["fixtures"]
+        .as_array()
+        .expect("fixtures array");
+    assert_eq!(fixtures.len(), 4);
+    assert!(fixtures.iter().all(|f| f["telemetry"].is_object()));
+
+    // 6. Verify Inception Low Profile Vise jaw capacity error when stock exceeds 128 mm
+    let (err, _) = call_tool_json(
+        &mut server,
+        "setup_set_stock",
+        json!({
+            "mode": "fixed_box",
+            "width_x": 80.0,
+            "depth_y": 150.0,
+            "height_z": 20.0
+        }),
+    );
+    assert!(!err);
+    let (err, val_res) = call_tool_json(&mut server, "validate", json!({}));
+    assert!(!err, "validate failed: {val_res}");
+    assert_eq!(val_res["passed"], json!(false));
+    let val_str = val_res.to_string();
+    assert!(
+        val_str.contains("jaw opening"),
+        "expected jaw opening validation error, got: {val_str}"
+    );
+}

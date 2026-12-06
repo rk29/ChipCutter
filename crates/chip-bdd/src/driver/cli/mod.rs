@@ -17,8 +17,9 @@ use std::path::{Path, PathBuf};
 
 use chip_cad::{CadDocument, CadError, FaceId, MeasurementResult, MeshUnitKind, ModelTransform};
 use chip_cam::{
-    CamError, OperationKind, PinWcsZDatum, ReachAnalysisResult, ResolvedSetup, RotaryChuckKind,
-    RotaryFixturePreset, RotaryJawOrientation, StockTransform,
+    CamError, InceptionJawMode, OperationKind, ParallelsSpec, PinWcsZDatum, ReachAnalysisResult,
+    ResolvedSetup, RotaryChuckKind, RotaryFixturePreset, RotaryJawOrientation, SetupBlock123Spec,
+    StockTransform, VBlockSpec, VisePreset,
 };
 use chip_cli::CliRunOutput;
 use chip_machines::{MachineDefinition, export_machine_to_path};
@@ -649,6 +650,51 @@ impl BddDriver for CliDriver {
             jaw_override,
             include_tailstock,
         )
+    }
+
+    fn add_vise_preset(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        preset: VisePreset,
+        jaw_mode: InceptionJawMode,
+    ) -> Result<usize, StepError> {
+        self.add_vise_preset_impl(project, setup_idx, cad_doc, model_bytes, preset, jaw_mode)
+    }
+
+    fn add_vblock_fixture(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        spec: &VBlockSpec,
+    ) -> Result<usize, StepError> {
+        self.add_vblock_fixture_impl(project, setup_idx, cad_doc, model_bytes, spec)
+    }
+
+    fn add_parallels_fixture(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        spec: &ParallelsSpec,
+    ) -> Result<usize, StepError> {
+        self.add_parallels_fixture_impl(project, setup_idx, cad_doc, model_bytes, spec)
+    }
+
+    fn add_block123_fixture(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        spec: &SetupBlock123Spec,
+    ) -> Result<usize, StepError> {
+        self.add_block123_fixture_impl(project, setup_idx, cad_doc, model_bytes, spec)
     }
 
     fn resolve_machine_profile(

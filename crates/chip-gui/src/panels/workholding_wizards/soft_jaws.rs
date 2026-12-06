@@ -209,6 +209,7 @@ impl SoftJawWizardModalState {
             1 => SoftJawBoltPattern::Kurt6Inch,
             2 => SoftJawBoltPattern::Milo4Inch,
             3 => SoftJawBoltPattern::CarveraModVise,
+            4 => SoftJawBoltPattern::InceptionLowProfile,
             _ => SoftJawBoltPattern::Custom {
                 spacing_mm: self.custom_spacing_mm,
                 bolt_dia_mm: self.custom_bolt_dia_mm,
@@ -592,7 +593,8 @@ fn render_soft_jaw_config_card(
                         (1usize, SoftJawBoltPattern::Kurt6Inch.label()),
                         (2usize, SoftJawBoltPattern::Milo4Inch.label()),
                         (3usize, SoftJawBoltPattern::CarveraModVise.label()),
-                        (4usize, "Custom Bolt Pattern"),
+                        (4usize, SoftJawBoltPattern::InceptionLowProfile.label()),
+                        (5usize, "Custom Bolt Pattern"),
                     ];
                     let prev_idx = *bolt_preset_idx;
                     let sel_lbl = presets
@@ -616,7 +618,7 @@ fn render_soft_jaw_config_card(
                 },
             );
 
-            if *bolt_preset_idx == 4 {
+            if *bolt_preset_idx == 5 {
                 grid_row(
                     ui,
                     "Custom Spacing / Dia",

@@ -48,6 +48,10 @@ use crate::{
             run_workholding_add_vise, run_workholding_flip_jig, run_workholding_list,
             run_workholding_remove, run_workholding_soft_jaws,
         },
+        workholding_fixtures::{
+            AddBlock123Args, AddParallelsArgs, AddVblockArgs, run_workholding_add_block_123,
+            run_workholding_add_parallels, run_workholding_add_vblock,
+        },
         workholding_plate::{
             AddPinArgs, AddPlateArgs, AddPlateClampArgs, PlateFlipWizardArgs,
             run_workholding_add_pin, run_workholding_add_plate, run_workholding_add_plate_clamp,
@@ -219,7 +223,7 @@ pub enum Commands {
         #[command(subcommand)]
         action: Box<PostCommands>,
     },
-    /// 3D workholding fixture & wizard utilities (`list`, `add-vise`, `add-clamp`, `add-spoilboard`, `add-plate`, `add-pin`, `add-plate-clamp`, `add-rotary`, `add-model`, `remove`, `flip-jig`, `plate-flip-wizard`, `soft-jaws`).
+    /// 3D workholding fixture & wizard utilities (`list`, `add-vise`, `add-vblock`, `add-parallels`, `add-block-123`, `add-clamp`, `add-spoilboard`, `add-plate`, `add-pin`, `add-plate-clamp`, `add-rotary`, `add-model`, `remove`, `flip-jig`, `plate-flip-wizard`, `soft-jaws`).
     Workholding {
         #[command(subcommand)]
         action: Box<WorkholdingCommands>,
@@ -234,9 +238,18 @@ pub enum Commands {
 pub enum WorkholdingCommands {
     /// List all configured Setup fixtures, resolved WCS bounding boxes, margins, and triangle counts.
     List(Box<WorkholdingListArgs>),
-    /// Add a parametric two-jaw machinist vise (with optional step shelves & parallels) to a Setup.
+    /// Add a parametric two-jaw machinist vise (generic or Inception Low Profile preset, with optional step shelves, body & parallels) to a Setup.
     #[command(name = "add-vise")]
     AddVise(Box<AddViseArgs>),
+    /// Add a parametric precision V-block cradle (with analytic round/square-diamond seating & optional overhead bridge clamp) to a Setup.
+    #[command(name = "add-vblock")]
+    AddVblock(Box<AddVblockArgs>),
+    /// Add a matched pair of machinist parallels elevating stock with an open central through-cut channel to a Setup.
+    #[command(name = "add-parallels")]
+    AddParallels(Box<AddParallelsArgs>),
+    /// Add precision imperial (`1x2x3 in`) or metric (`25x50x75 mm`) 1-2-3 setup blocks in any face-up orientation to a Setup.
+    #[command(name = "add-block-123")]
+    AddBlock123(Box<AddBlock123Args>),
     /// Add a parametric toe / strap clamp (with heel riser and T-slot stud tower) to a Setup.
     #[command(name = "add-clamp")]
     AddClamp(Box<AddClampArgs>),
@@ -288,6 +301,9 @@ fn dispatch_workholding(
             run_workholding_list(args.project, args.setup, args.json)
         }
         WorkholdingCommands::AddVise(args) => run_workholding_add_vise(*args),
+        WorkholdingCommands::AddVblock(args) => run_workholding_add_vblock(*args),
+        WorkholdingCommands::AddParallels(args) => run_workholding_add_parallels(*args),
+        WorkholdingCommands::AddBlock123(args) => run_workholding_add_block_123(*args),
         WorkholdingCommands::AddClamp(args) => run_workholding_add_clamp(*args),
         WorkholdingCommands::AddSpoilboard(args) => run_workholding_add_spoilboard(*args),
         WorkholdingCommands::AddPlate(args) => run_workholding_add_plate(*args),

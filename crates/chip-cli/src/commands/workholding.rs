@@ -25,6 +25,7 @@ use super::{
     },
     import_mesh::parse_mesh_unit_override,
     load_primary_cad_for_project, load_project_or_chipz,
+    workholding_fixtures::{parse_inception_jaw_mode, parse_vise_preset},
     workholding_plate::{FixturePlateDetailsJson, build_fixture_plate_details_json},
 };
 
@@ -41,27 +42,39 @@ pub struct AddViseArgs {
     /// Optional display name for the vise fixture.
     #[arg(long)]
     pub name: Option<String>,
+    /// Built-in machinist vise catalog preset (`generic`, `inception-low-profile`).
+    #[arg(long, default_value = "generic")]
+    pub preset: String,
+    /// Reversible jaw face mode for presets such as `inception-low-profile` (`serrated`, `step-smooth-3mm`).
+    #[arg(long, default_value = "serrated")]
+    pub jaw_mode: String,
+    /// Include watertight vise base body beneath the jaws (`true`/`false`; defaults `true` for `inception-low-profile`, `false` for `generic`).
+    #[arg(long, num_args = 0..=1, default_missing_value = "true", conflicts_with = "no_body")]
+    pub include_body: Option<bool>,
+    /// Explicitly omit the vise base body beneath the jaws.
+    #[arg(long, conflicts_with = "include_body")]
+    pub no_body: bool,
     /// Clamp axis (`y` = front/rear jaws default, `x` = left/right jaws).
     #[arg(long, default_value = "y")]
     pub axis: String,
-    /// Jaw width along the non-clamping axis (`mm`).
-    #[arg(long, default_value_t = 100.0)]
-    pub jaw_width: f64,
-    /// Thickness of each jaw plate (`mm`).
-    #[arg(long, default_value_t = 18.0)]
-    pub jaw_thickness: f64,
-    /// Total jaw height (`mm`).
-    #[arg(long, default_value_t = 38.0)]
-    pub jaw_height: f64,
-    /// Height of stock bottom gripped upward inside jaws (`mm`).
-    #[arg(long, default_value_t = 5.0)]
-    pub grip_depth: f64,
-    /// Optional inward step-shelf depth under stock bottom (`mm`, `0` = flat jaws).
-    #[arg(long, default_value_t = 0.0)]
-    pub step_depth: f64,
-    /// Optional step-shelf vertical thickness below stock bottom (`mm`, `0` = flat jaws).
-    #[arg(long, default_value_t = 0.0)]
-    pub step_height: f64,
+    /// Jaw width along the non-clamping axis (`mm`; defaults to preset: `100` generic, `75` inception-low-profile).
+    #[arg(long)]
+    pub jaw_width: Option<f64>,
+    /// Thickness of each jaw plate (`mm`; defaults to preset: `18` generic, `14` inception-low-profile).
+    #[arg(long)]
+    pub jaw_thickness: Option<f64>,
+    /// Total jaw height (`mm`; defaults to preset: `38` generic, `20` inception-low-profile).
+    #[arg(long)]
+    pub jaw_height: Option<f64>,
+    /// Height of stock bottom gripped upward inside jaws (`mm`; defaults to preset & jaw mode).
+    #[arg(long)]
+    pub grip_depth: Option<f64>,
+    /// Optional inward step-shelf depth under stock bottom (`mm`; defaults to `3.0` for `step-smooth-3mm`, else `0.0`).
+    #[arg(long)]
+    pub step_depth: Option<f64>,
+    /// Optional step-shelf vertical thickness below stock bottom (`mm`; defaults to `3.0` for `step-smooth-3mm`, else `0.0`).
+    #[arg(long)]
+    pub step_height: Option<f64>,
     /// Include a pair of machinist parallels beneath the workpiece.
     #[arg(long)]
     pub parallels: bool,
@@ -281,7 +294,7 @@ pub(crate) fn next_fixture_id(setup: &Setup, prefix: &str) -> String {
     }
 }
 
-fn parse_vise_axis(raw: &str) -> Result<ViseClampAxis, String> {
+pub(crate) fn parse_vise_axis(raw: &str) -> Result<ViseClampAxis, String> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "y" | "y-axis" => Ok(ViseClampAxis::Y),
         "x" | "x-axis" => Ok(ViseClampAxis::X),
@@ -383,7 +396,106 @@ struct FixtureResolvedSummaryJson {
     #[serde(skip_serializing_if = "Option::is_none")]
     plate: Option<FixturePlateDetailsJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    vise_preset: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    jaw_mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_jaw_opening_mm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vblock_v_vertex_z_wcs_mm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vblock_contacts_v_walls: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parallels_elevation_mm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parallels_clear_channel_mm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    block_123_height_mm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+}
+
+#[allow(clippy::type_complexity)]
+fn extract_catalog_fixture_telemetry(
+    fix: &FixtureBody,
+    stock: &chip_cam::ResolvedStockGeometry,
+) -> (
+    Option<String>,
+    Option<String>,
+    Option<f64>,
+    Option<f64>,
+    Option<bool>,
+    Option<f64>,
+    Option<f64>,
+    Option<f64>,
+) {
+    match &fix.kind {
+        FixtureKind::ViseJaws {
+            preset,
+            jaw_mode,
+            max_jaw_opening,
+            ..
+        } => {
+            let preset_str = match preset {
+                chip_cam::VisePreset::Generic => "generic",
+                chip_cam::VisePreset::InceptionLowProfile => "inception_low_profile",
+            }
+            .to_string();
+            let mode_str = match jaw_mode {
+                chip_cam::InceptionJawMode::Serrated => "serrated",
+                chip_cam::InceptionJawMode::StepSmooth3mm => "step_smooth_3mm",
+            }
+            .to_string();
+            let cap = (max_jaw_opening.value_mm > 1e-4).then_some(max_jaw_opening.value_mm);
+            (
+                Some(preset_str),
+                Some(mode_str),
+                cap,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        FixtureKind::VBlock(spec) => {
+            let seating = spec.resolve_seating(stock);
+            (
+                None,
+                None,
+                None,
+                Some(seating.v_vertex_z_wcs_mm),
+                Some(seating.contacts_v_walls),
+                None,
+                None,
+                None,
+            )
+        }
+        FixtureKind::ParallelsPair(spec) => {
+            let elev = spec.resolved_elevation_summary(stock);
+            (
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(elev.through_cut_clearance_mm),
+                Some(elev.clear_channel_width_mm),
+                None,
+            )
+        }
+        FixtureKind::SetupBlock123(spec) => (
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(spec.height_mm()),
+        ),
+        _ => (None, None, None, None, None, None, None, None),
+    }
 }
 
 #[inline(never)]
@@ -481,6 +593,16 @@ pub fn run_workholding_list(
                             );
                         }
                     }
+                    let (
+                        vise_preset,
+                        jaw_mode,
+                        max_jaw_opening_mm,
+                        vblock_v_vertex_z_wcs_mm,
+                        vblock_contacts_v_walls,
+                        parallels_elevation_mm,
+                        parallels_clear_channel_mm,
+                        block_123_height_mm,
+                    ) = extract_catalog_fixture_telemetry(fix, &resolved.stock);
                     fix_rows.push(FixtureResolvedSummaryJson {
                         id: fix.id.clone(),
                         name: fix.name.clone(),
@@ -492,6 +614,14 @@ pub fn run_workholding_list(
                         aabb_min_wcs: Some([b.min.x, b.min.y, b.min.z]),
                         aabb_max_wcs: Some([b.max.x, b.max.y, b.max.z]),
                         plate: plate_details,
+                        vise_preset,
+                        jaw_mode,
+                        max_jaw_opening_mm,
+                        vblock_v_vertex_z_wcs_mm,
+                        vblock_contacts_v_walls,
+                        parallels_elevation_mm,
+                        parallels_clear_channel_mm,
+                        block_123_height_mm,
                         error: None,
                     });
                 }
@@ -515,6 +645,14 @@ pub fn run_workholding_list(
                         aabb_min_wcs: None,
                         aabb_max_wcs: None,
                         plate: plate_details,
+                        vise_preset: None,
+                        jaw_mode: None,
+                        max_jaw_opening_mm: None,
+                        vblock_v_vertex_z_wcs_mm: None,
+                        vblock_contacts_v_walls: None,
+                        parallels_elevation_mm: None,
+                        parallels_clear_channel_mm: None,
+                        block_123_height_mm: None,
                         error: Some(err.to_string()),
                     });
                 }
@@ -572,38 +710,59 @@ pub fn run_workholding_add_vise(
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let mut proj = ProjectDocument::load_from_path(&args.project)?;
     let s_idx = find_setup_index(&proj, args.setup.as_deref())?;
+    let preset = parse_vise_preset(&args.preset)?;
+    let jaw_mode = parse_inception_jaw_mode(&args.jaw_mode)?;
     let clamp_axis = parse_vise_axis(&args.axis)?;
     let fixed_jaw_side = parse_fixed_side(&args.fixed_side)?;
 
     let id = next_fixture_id(&proj.setups[s_idx], "vise");
-    let name = args.name.unwrap_or_else(|| "Machinist Vise".to_string());
-    let fixture = FixtureBody {
-        id: id.clone(),
-        name: name.clone(),
-        enabled: true,
-        clearance_margin: ParamLength::from_mm(args.clearance),
-        allowed_overcut: ParamLength::from_mm(0.0),
-        kind: FixtureKind::ViseJaws {
-            clamp_axis,
-            jaw_width: ParamLength::from_mm(args.jaw_width),
-            jaw_thickness: ParamLength::from_mm(args.jaw_thickness),
-            jaw_height: ParamLength::from_mm(args.jaw_height),
-            grip_depth: ParamLength::from_mm(args.grip_depth),
-            step_shelf_depth: ParamLength::from_mm(args.step_depth),
-            step_shelf_height: ParamLength::from_mm(args.step_height),
-            include_parallels: args.parallels,
-            parallel_thickness: ParamLength::from_mm(args.parallel_thickness),
-            center_offset_along_jaw: ParamLength::from_mm(0.0),
-            fixed_jaw_side,
-            preset: chip_cam::VisePreset::Generic,
-            jaw_mode: chip_cam::InceptionJawMode::Serrated,
-            include_vise_body: false,
-            body_length: ParamLength::from_mm(0.0),
-            body_height: ParamLength::from_mm(0.0),
-            max_jaw_opening: ParamLength::from_mm(0.0),
-        },
-        color_rgba: None,
-    };
+    let name = args.name.unwrap_or_else(|| preset.short_name().to_string());
+    let mut fixture = FixtureBody::default_vise_preset(id.clone(), name.clone(), preset, jaw_mode);
+    fixture.clearance_margin = ParamLength::from_mm(args.clearance);
+
+    if let FixtureKind::ViseJaws {
+        clamp_axis: ca,
+        jaw_width,
+        jaw_thickness,
+        jaw_height,
+        grip_depth,
+        step_shelf_depth,
+        step_shelf_height,
+        include_parallels,
+        parallel_thickness,
+        fixed_jaw_side: fjs,
+        include_vise_body,
+        ..
+    } = &mut fixture.kind
+    {
+        *ca = clamp_axis;
+        *fjs = fixed_jaw_side;
+        if let Some(w) = args.jaw_width {
+            *jaw_width = ParamLength::from_mm(w);
+        }
+        if let Some(t) = args.jaw_thickness {
+            *jaw_thickness = ParamLength::from_mm(t);
+        }
+        if let Some(h) = args.jaw_height {
+            *jaw_height = ParamLength::from_mm(h);
+        }
+        if let Some(g) = args.grip_depth {
+            *grip_depth = ParamLength::from_mm(g);
+        }
+        if let Some(sd) = args.step_depth {
+            *step_shelf_depth = ParamLength::from_mm(sd);
+        }
+        if let Some(sh) = args.step_height {
+            *step_shelf_height = ParamLength::from_mm(sh);
+        }
+        *include_parallels = args.parallels;
+        *parallel_thickness = ParamLength::from_mm(args.parallel_thickness);
+        if args.no_body {
+            *include_vise_body = false;
+        } else if let Some(inc) = args.include_body {
+            *include_vise_body = inc;
+        }
+    }
 
     let added = validate_and_save_fixture(
         &mut proj,
@@ -1127,7 +1286,7 @@ pub struct SoftJawsArgs {
     /// Internal sharp-corner dogbone relief radius (`mm`, `0` disables).
     #[arg(long, default_value_t = 1.5)]
     pub corner_relief: f64,
-    /// Mounting bolt counterbore pattern (`none`, `kurt6`, `milo4`, `carvera`).
+    /// Mounting bolt counterbore pattern (`none`, `kurt6`, `milo4`, `carvera`, `inception-low-profile`).
     #[arg(long, default_value = "milo4")]
     pub bolt_pattern: String,
     /// Vertical Z-band bottom offset from model bottom when extracting part silhouette (`mm`).
@@ -1166,9 +1325,11 @@ fn parse_bolt_pattern(raw: &str) -> Result<SoftJawBoltPattern, String> {
         "kurt6" | "kurt-6" | "kurt" | "6in" => Ok(SoftJawBoltPattern::Kurt6Inch),
         "milo4" | "milo-4" | "milo" | "4in" => Ok(SoftJawBoltPattern::Milo4Inch),
         "carvera" | "carvera-mod" => Ok(SoftJawBoltPattern::CarveraModVise),
-        "inception" | "inception-low-profile" => Ok(SoftJawBoltPattern::InceptionLowProfile),
+        "inception" | "inception-low-profile" | "inception_low_profile" => {
+            Ok(SoftJawBoltPattern::InceptionLowProfile)
+        }
         other => Err(format!(
-            "invalid --bolt-pattern '{other}'; expected 'none', 'kurt6', 'milo4', or 'carvera'"
+            "invalid --bolt-pattern '{other}'; expected 'none', 'kurt6', 'milo4', 'carvera', or 'inception-low-profile'"
         )),
     }
 }

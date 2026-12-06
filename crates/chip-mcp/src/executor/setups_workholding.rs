@@ -3,18 +3,23 @@
 
 use chip_cad::BodyId;
 use chip_cam::{
-    FixedBoxXyAlign, FixedBoxZAlign, FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin,
-    FixturePlatePreset, GridCoord, RotaryAxisKind, RotaryDriveMode, RotaryFixturePreset,
-    SetupModelTransform, SharedAvoidRegion, StockAxis, StockConfig, StockTransform,
-    WcsOrientationMode, WcsOriginMode, resolve_setup_fixtures,
+    Block123Layout, Block123Orientation, Block123Standard, FixedBoxXyAlign, FixedBoxZAlign,
+    FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, GridCoord,
+    InceptionJawMode, ParallelsPreset, ParallelsSpec, ResolvedStockGeometry, RotaryAxisKind,
+    RotaryDriveMode, RotaryFixturePreset, SetupBlock123Spec, SetupModelTransform,
+    SharedAvoidRegion, StockAxis, StockConfig, StockTransform, VBlockAxis, VBlockSpec,
+    VBlockStockProfile, ViseClampAxis, VisePreset, WcsOrientationMode, WcsOriginMode,
+    resolve_setup_fixtures,
 };
 use chip_math::ParamLength;
 use chip_project::{
     FixturePlateWorkflowConfig, FlipAxis, FlipJigConfig, FlipJigPinCount, ProjectDocument,
-    QuickFixturePreset, SoftJawConfig, UndoHistory, add_fixture_plate_in_setup,
-    add_fixture_preset_in_setup, add_plate_clamp, add_plate_dowel_pin,
-    add_rotary_module_fixture_in_setup, add_setup_in_project, apply_fixture_plate_workflow_plan,
-    apply_flip_jig_plan, apply_soft_jaw_plan, build_fixture_plate_workflow, build_soft_jaw_plan,
+    QuickFixturePreset, SoftJawBoltPattern, SoftJawConfig, UndoHistory,
+    add_block123_fixture_in_setup, add_fixture_plate_in_setup, add_fixture_preset_in_setup,
+    add_parallels_fixture_in_setup, add_plate_clamp, add_plate_dowel_pin,
+    add_rotary_module_fixture_in_setup, add_setup_in_project, add_vblock_fixture_in_setup,
+    add_vise_preset_in_setup, apply_fixture_plate_workflow_plan, apply_flip_jig_plan,
+    apply_soft_jaw_plan, build_fixture_plate_workflow, build_soft_jaw_plan,
     build_two_sided_flip_jig, duplicate_setup_in_project, mark_shared_avoid_dependents_dirty,
     move_setup_to_slot_in_project, next_shared_avoid_id_and_name,
     set_shared_avoid_for_all_setup_ops, toggle_shared_avoid_link,
@@ -448,15 +453,17 @@ pub(crate) fn tool_workholding_list(
     let mut out = Vec::new();
     for si in setup_indices {
         let setup = &project.setups[si];
-        let resolved_solids = setup
+        let resolved_setup = setup
             .resolve_with_sketches(
                 &assets.primary_cad,
                 &project.sketches,
                 project.display_units,
             )
-            .ok()
+            .ok();
+        let resolved_solids = resolved_setup
+            .as_ref()
             .and_then(|r| {
-                resolve_setup_fixtures(setup, &r, project.display_units, |mid| {
+                resolve_setup_fixtures(setup, r, project.display_units, |mid| {
                     assets.fixture_cads.get(mid)
                 })
                 .ok()
@@ -469,16 +476,24 @@ pub(crate) fn tool_workholding_list(
             .enumerate()
             .map(|(fi, f)| {
                 let solid = resolved_solids.get(fi);
-                json!({
+                let mut row = json!({
                     "index": fi,
                     "id": f.id,
                     "name": f.name,
+                    "kind": f.kind.short_badge(),
                     "enabled": f.enabled,
                     "collision_margin_mm": f.clearance_margin.value_mm,
                     "triangle_count": solid.map(|s| s.mesh_wcs.triangles.len()).unwrap_or(0),
                     "aabb_min_wcs": solid.map(|s| [s.aabb_wcs.min.x, s.aabb_wcs.min.y, s.aabb_wcs.min.z]),
                     "aabb_max_wcs": solid.map(|s| [s.aabb_wcs.max.x, s.aabb_wcs.max.y, s.aabb_wcs.max.z]),
-                })
+                });
+                if let Some(telemetry) =
+                    fixture_telemetry_json(f, resolved_setup.as_ref().map(|r| &r.stock))
+                    && let Some(obj) = row.as_object_mut()
+                {
+                    obj.insert("telemetry".to_string(), telemetry);
+                }
+                row
             })
             .collect();
 
@@ -491,17 +506,338 @@ pub(crate) fn tool_workholding_list(
     Ok(json!({ "setups": out }))
 }
 
+fn fixture_telemetry_json(f: &FixtureBody, stock: Option<&ResolvedStockGeometry>) -> Option<Value> {
+    match &f.kind {
+        FixtureKind::ViseJaws {
+            preset,
+            jaw_mode,
+            include_vise_body,
+            max_jaw_opening,
+            clamp_axis,
+            ..
+        } => {
+            let stock_span = stock.map(|s| {
+                let b = s.aabb_wcs();
+                match clamp_axis {
+                    ViseClampAxis::Y => (b.max.y - b.min.y).max(0.0),
+                    ViseClampAxis::X => (b.max.x - b.min.x).max(0.0),
+                }
+            });
+            let within_capacity = if max_jaw_opening.value_mm > 1e-4 {
+                stock_span.map(|span| span <= max_jaw_opening.value_mm + 1e-4)
+            } else {
+                None
+            };
+            let preset_str = match preset {
+                VisePreset::Generic => "generic",
+                VisePreset::InceptionLowProfile => "inception_low_profile",
+            };
+            let jaw_mode_str = match jaw_mode {
+                InceptionJawMode::Serrated => "serrated",
+                InceptionJawMode::StepSmooth3mm => "step_smooth_3mm",
+            };
+            Some(json!({
+                "vise_preset": preset_str,
+                "jaw_mode": jaw_mode_str,
+                "include_vise_body": include_vise_body,
+                "max_jaw_opening_mm": max_jaw_opening.value_mm,
+                "stock_clamp_span_mm": stock_span,
+                "within_jaw_capacity": within_capacity,
+            }))
+        }
+        FixtureKind::VBlock(spec) => {
+            let seating = stock.map(|s| spec.resolve_seating(s));
+            Some(json!({
+                "axis": spec.axis,
+                "v_angle_deg": spec.v_angle_deg,
+                "pair_count": spec.pair_count,
+                "stock_profile": spec.stock_profile,
+                "include_bridge_clamp": spec.include_bridge_clamp,
+                "v_vertex_z_wcs_mm": seating.map(|s| s.v_vertex_z_wcs_mm),
+                "block_top_z_wcs_mm": seating.map(|s| s.block_top_z_wcs_mm),
+                "contacts_v_walls": seating.map(|s| s.contacts_v_walls),
+            }))
+        }
+        FixtureKind::ParallelsPair(spec) => {
+            let elev = stock.map(|s| spec.resolved_elevation_summary(s));
+            let preset_str = match spec.preset {
+                ParallelsPreset::ThinEighthInch => "thin_eighth_inch",
+                ParallelsPreset::Thin3mm => "thin_3mm",
+                ParallelsPreset::HeavyQuarterInch => "heavy_quarter_inch",
+                ParallelsPreset::Heavy6mm => "heavy_6mm",
+                ParallelsPreset::Custom => "custom",
+            };
+            Some(json!({
+                "preset": preset_str,
+                "clamp_axis": spec.clamp_axis,
+                "auto_space_to_stock": spec.auto_space_to_stock,
+                "stock_bottom_z_wcs_mm": elev.map(|e| e.stock_bottom_z_wcs_mm),
+                "bed_z_wcs_mm": elev.map(|e| e.bed_z_wcs_mm),
+                "clear_channel_width_mm": elev.map(|e| e.clear_channel_width_mm),
+                "through_cut_clearance_mm": elev.map(|e| e.through_cut_clearance_mm),
+            }))
+        }
+        FixtureKind::SetupBlock123(spec) => {
+            let standard_str = match spec.standard {
+                Block123Standard::Imperial123 => "imperial_123",
+                Block123Standard::Metric255075 => "metric_255075",
+            };
+            let orientation_str = match spec.orientation {
+                Block123Orientation::Flat1Up => "flat_1_up",
+                Block123Orientation::OnEdge2Up => "on_edge_2_up",
+                Block123Orientation::Standing3Up => "standing_3_up",
+            };
+            let layout_str = match spec.layout {
+                Block123Layout::RiserPair => "riser_pair",
+                Block123Layout::Single => "single",
+                Block123Layout::EndStop => "end_stop",
+            };
+            Some(json!({
+                "standard": standard_str,
+                "orientation": orientation_str,
+                "layout": layout_str,
+                "block_dimensions_mm": spec.block_dimensions_mm(),
+                "height_mm": spec.height_mm(),
+                "yaw_deg": spec.yaw_deg,
+            }))
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn tool_workholding_add(
     project: &mut ProjectDocument,
-    _assets: &LoadedCadAssets,
+    assets: &LoadedCadAssets,
     args: &Value,
 ) -> Result<Value, String> {
     let kind = req_str(args, "kind")?;
     let setup_idx = find_setup_index(project, arg_str(args, "setup"))?;
 
     let added_idx = match kind {
-        "vise" => add_fixture_preset_in_setup(project, setup_idx, QuickFixturePreset::ViseJaws)
-            .ok_or_else(|| "failed to add vise fixture".to_string())?,
+        "vise" => {
+            let preset = match arg_str(args, "vise_preset").unwrap_or("generic") {
+                "generic" | "standard" | "custom" => VisePreset::Generic,
+                "inception_low_profile" | "inception-low-profile" | "inception" => {
+                    VisePreset::InceptionLowProfile
+                }
+                other => {
+                    return Err(format!(
+                        "invalid vise_preset '{other}'; expected 'generic' or 'inception_low_profile'"
+                    ));
+                }
+            };
+            let jaw_mode = match arg_str(args, "jaw_mode").unwrap_or("serrated") {
+                "serrated" | "flush" => InceptionJawMode::Serrated,
+                "step_smooth_3mm" | "step-smooth-3mm" | "reversible_step_3mm" => {
+                    InceptionJawMode::StepSmooth3mm
+                }
+                other => {
+                    return Err(format!(
+                        "invalid jaw_mode '{other}'; expected 'serrated' or 'step_smooth_3mm'"
+                    ));
+                }
+            };
+            let fi = add_vise_preset_in_setup(project, setup_idx, preset, jaw_mode)
+                .ok_or_else(|| "failed to add vise fixture".to_string())?;
+            if let FixtureKind::ViseJaws {
+                clamp_axis,
+                include_vise_body,
+                ..
+            } = &mut project.setups[setup_idx].fixtures[fi].kind
+            {
+                if let Some(ax) = arg_str(args, "clamp_axis").or_else(|| arg_str(args, "axis")) {
+                    *clamp_axis = match ax.to_ascii_lowercase().as_str() {
+                        "x" => ViseClampAxis::X,
+                        "y" => ViseClampAxis::Y,
+                        other => {
+                            return Err(format!(
+                                "invalid clamp_axis '{other}'; expected 'y' or 'x'"
+                            ));
+                        }
+                    };
+                }
+                if let Some(inc) = arg_bool(args, "include_vise_body") {
+                    *include_vise_body = inc;
+                }
+            }
+            fi
+        }
+        "vblock" => {
+            let mut spec = VBlockSpec::default();
+            if let Some(ax) = arg_str(args, "axis") {
+                spec.axis = match ax.to_ascii_lowercase().as_str() {
+                    "x" => VBlockAxis::X,
+                    "y" => VBlockAxis::Y,
+                    other => {
+                        return Err(format!(
+                            "invalid vblock axis '{other}'; expected 'x' or 'y'"
+                        ));
+                    }
+                };
+            }
+            if let Some(angle) = arg_f64(args, "v_angle_deg") {
+                spec.v_angle_deg = angle;
+            }
+            if let Some(w) = arg_f64(args, "block_width_mm") {
+                spec.block_width = ParamLength::from_mm(w.max(5.0));
+            }
+            if let Some(l) = arg_f64(args, "block_length_mm") {
+                spec.block_length = ParamLength::from_mm(l.max(5.0));
+            }
+            if let Some(h) = arg_f64(args, "block_height_mm") {
+                spec.block_height = ParamLength::from_mm(h.max(5.0));
+            }
+            if let Some(gd) = arg_f64(args, "groove_depth_mm") {
+                spec.groove_depth = ParamLength::from_mm(gd.max(1.0));
+            }
+            if let Some(pc) = arg_u32(args, "pair_count") {
+                if pc == 0 || pc > 2 {
+                    return Err(format!("invalid pair_count '{pc}'; expected 1 or 2"));
+                }
+                spec.pair_count = pc;
+            }
+            if let Some(sp) = arg_str(args, "stock_profile") {
+                spec.stock_profile = match sp.to_ascii_lowercase().as_str() {
+                    "round_bar" | "round" => VBlockStockProfile::RoundBar,
+                    "square_on_diamond" | "square_diamond" | "square" => {
+                        VBlockStockProfile::SquareOnDiamond
+                    }
+                    other => {
+                        return Err(format!(
+                            "invalid stock_profile '{other}'; expected 'round_bar' or 'square_on_diamond'"
+                        ));
+                    }
+                };
+            }
+            if let Some(bc) =
+                arg_bool(args, "include_bridge_clamp").or_else(|| arg_bool(args, "bridge_clamp"))
+            {
+                spec.include_bridge_clamp = bc;
+            }
+            add_vblock_fixture_in_setup(project, setup_idx, spec)
+                .ok_or_else(|| "failed to add V-block fixture".to_string())?
+        }
+        "parallels" => {
+            let preset_raw = arg_str(args, "preset")
+                .or_else(|| arg_str(args, "parallels_preset"))
+                .unwrap_or("thin_3mm");
+            let preset = match preset_raw.to_ascii_lowercase().as_str() {
+                "thin_eighth_inch" | "thin-eighth" | "thin_eighth" => {
+                    ParallelsPreset::ThinEighthInch
+                }
+                "thin_3mm" | "thin-3mm" => ParallelsPreset::Thin3mm,
+                "heavy_quarter_inch" | "heavy-quarter" | "heavy_quarter" => {
+                    ParallelsPreset::HeavyQuarterInch
+                }
+                "heavy_6mm" | "heavy-6mm" | "metric_6mm" => ParallelsPreset::Heavy6mm,
+                "custom" => ParallelsPreset::Custom,
+                other => {
+                    return Err(format!(
+                        "invalid parallels preset '{other}'; expected thin_eighth_inch, thin_3mm, heavy_quarter_inch, heavy_6mm, or custom"
+                    ));
+                }
+            };
+            let mut spec = ParallelsSpec::from_preset(preset);
+            if let Some(ax) = arg_str(args, "clamp_axis").or_else(|| arg_str(args, "axis")) {
+                spec.clamp_axis = match ax.to_ascii_lowercase().as_str() {
+                    "x" => ViseClampAxis::X,
+                    "y" => ViseClampAxis::Y,
+                    other => {
+                        return Err(format!("invalid clamp_axis '{other}'; expected 'y' or 'x'"));
+                    }
+                };
+            }
+            if let Some(t) =
+                arg_f64(args, "thickness_mm").or_else(|| arg_f64(args, "parallel_width_mm"))
+            {
+                spec.parallel_width = ParamLength::from_mm(t.max(0.5));
+            }
+            if let Some(h) =
+                arg_f64(args, "height_mm").or_else(|| arg_f64(args, "parallel_height_mm"))
+            {
+                spec.parallel_height = ParamLength::from_mm(h.max(1.0));
+            }
+            if let Some(l) =
+                arg_f64(args, "length_mm").or_else(|| arg_f64(args, "parallel_length_mm"))
+            {
+                spec.parallel_length = ParamLength::from_mm(l.max(5.0));
+            }
+            if let Some(sm) = arg_str(args, "spacing_mode") {
+                spec.auto_space_to_stock = match sm.to_ascii_lowercase().as_str() {
+                    "auto" | "auto_space" => true,
+                    "explicit" => false,
+                    other => {
+                        return Err(format!(
+                            "invalid spacing_mode '{other}'; expected 'auto' or 'explicit'"
+                        ));
+                    }
+                };
+            }
+            if let Some(span) = arg_f64(args, "explicit_span_mm") {
+                spec.explicit_spacing = ParamLength::from_mm(span.max(1.0));
+                if arg_str(args, "spacing_mode").is_none() {
+                    spec.auto_space_to_stock = false;
+                }
+            }
+            add_parallels_fixture_in_setup(project, setup_idx, spec)
+                .ok_or_else(|| "failed to add parallels fixture".to_string())?
+        }
+        "block_123" => {
+            let mut spec = SetupBlock123Spec::default();
+            if let Some(std_raw) = arg_str(args, "standard") {
+                spec.standard = match std_raw.to_ascii_lowercase().as_str() {
+                    "imperial_123" | "imperial" => Block123Standard::Imperial123,
+                    "metric_255075" | "metric" => Block123Standard::Metric255075,
+                    other => {
+                        return Err(format!(
+                            "invalid standard '{other}'; expected 'imperial_123' or 'metric_255075'"
+                        ));
+                    }
+                };
+            }
+            if let Some(ori_raw) = arg_str(args, "orientation") {
+                spec.orientation = match ori_raw.to_ascii_lowercase().as_str() {
+                    "flat_1_up" | "1-up" | "flat" => Block123Orientation::Flat1Up,
+                    "on_edge_2_up" | "2-up" | "on_edge" | "edge2_up" => {
+                        Block123Orientation::OnEdge2Up
+                    }
+                    "standing_3_up" | "3-up" | "standing" | "upright3_up" => {
+                        Block123Orientation::Standing3Up
+                    }
+                    other => {
+                        return Err(format!(
+                            "invalid orientation '{other}'; expected 'flat_1_up', 'on_edge_2_up', or 'standing_3_up'"
+                        ));
+                    }
+                };
+            }
+            if let Some(lay_raw) = arg_str(args, "layout") {
+                spec.layout = match lay_raw.to_ascii_lowercase().as_str() {
+                    "riser_pair" | "riser-pair" => Block123Layout::RiserPair,
+                    "single" => Block123Layout::Single,
+                    "end_stop" | "end-stop" => Block123Layout::EndStop,
+                    other => {
+                        return Err(format!(
+                            "invalid layout '{other}'; expected 'riser_pair', 'single', or 'end_stop'"
+                        ));
+                    }
+                };
+            }
+            if let Some(x) = arg_f64(args, "x_mm") {
+                spec.anchor_xy[0] = ParamLength::from_mm(x);
+            }
+            if let Some(y) = arg_f64(args, "y_mm") {
+                spec.anchor_xy[1] = ParamLength::from_mm(y);
+            }
+            if let Some(yaw) = arg_f64(args, "yaw_deg") {
+                spec.yaw_deg = yaw;
+            }
+            if let Some(ps) = arg_f64(args, "pair_spacing_mm") {
+                spec.pair_spacing = ParamLength::from_mm(ps.max(1.0));
+            }
+            add_block123_fixture_in_setup(project, setup_idx, spec)
+                .ok_or_else(|| "failed to add 1-2-3 setup block fixture".to_string())?
+        }
         "clamp" => {
             let fi = add_fixture_preset_in_setup(project, setup_idx, QuickFixturePreset::ToeClamp)
                 .ok_or_else(|| "failed to add toe clamp".to_string())?;
@@ -628,7 +964,7 @@ pub(crate) fn tool_workholding_add(
         }
         other => {
             return Err(format!(
-                "unsupported workholding kind '{other}'; expected vise, clamp, spoilboard, plate, pin, plate_clamp, rotary, or model"
+                "unsupported workholding kind '{other}'; expected vise, vblock, parallels, block_123, clamp, spoilboard, plate, pin, plate_clamp, rotary, or model"
             ));
         }
     };
@@ -644,13 +980,43 @@ pub(crate) fn tool_workholding_add(
             ParamLength::from_mm(margin.max(0.0));
     }
 
+    let resolved_setup = project.setups[setup_idx]
+        .resolve_with_sketches(
+            &assets.primary_cad,
+            &project.sketches,
+            project.display_units,
+        )
+        .ok();
+    let resolved_solids = resolved_setup
+        .as_ref()
+        .and_then(|r| {
+            resolve_setup_fixtures(
+                &project.setups[setup_idx],
+                r,
+                project.display_units,
+                |mid| assets.fixture_cads.get(mid),
+            )
+            .ok()
+        })
+        .unwrap_or_default();
+    let solid = resolved_solids.get(added_idx);
     let f = &project.setups[setup_idx].fixtures[added_idx];
-    Ok(json!({
+    let mut resp = json!({
         "setup_id": project.setups[setup_idx].id,
         "fixture_id": f.id,
         "fixture_name": f.name,
+        "kind": f.kind.short_badge(),
         "fixture_count": project.setups[setup_idx].fixtures.len(),
-    }))
+        "triangle_count": solid.map(|s| s.mesh_wcs.triangles.len()).unwrap_or(0),
+        "aabb_min_wcs": solid.map(|s| [s.aabb_wcs.min.x, s.aabb_wcs.min.y, s.aabb_wcs.min.z]),
+        "aabb_max_wcs": solid.map(|s| [s.aabb_wcs.max.x, s.aabb_wcs.max.y, s.aabb_wcs.max.z]),
+    });
+    if let Some(telemetry) = fixture_telemetry_json(f, resolved_setup.as_ref().map(|r| &r.stock))
+        && let Some(obj) = resp.as_object_mut()
+    {
+        obj.insert("telemetry".to_string(), telemetry);
+    }
+    Ok(resp)
 }
 
 pub(crate) fn tool_workholding_remove(
@@ -740,7 +1106,23 @@ pub(crate) fn tool_workholding_wizard(
             }))
         }
         "soft_jaws" => {
-            let cfg = SoftJawConfig::default();
+            let mut cfg = SoftJawConfig::default();
+            if let Some(bp) = arg_str(args, "bolt_pattern") {
+                cfg.mounting_bolt_pattern = match bp.to_ascii_lowercase().as_str() {
+                    "none" | "blank" => SoftJawBoltPattern::None,
+                    "kurt6" | "kurt-6" | "kurt" => SoftJawBoltPattern::Kurt6Inch,
+                    "milo4" | "milo-4" | "milo" => SoftJawBoltPattern::Milo4Inch,
+                    "carvera" | "carvera-mod" => SoftJawBoltPattern::CarveraModVise,
+                    "inception_low_profile" | "inception-low-profile" | "inception" => {
+                        SoftJawBoltPattern::InceptionLowProfile
+                    }
+                    other => {
+                        return Err(format!(
+                            "invalid bolt_pattern '{other}'; expected none, kurt6, milo4, carvera, or inception_low_profile"
+                        ));
+                    }
+                };
+            }
             let plan = build_soft_jaw_plan(
                 &assets.primary_cad,
                 &project.setups[setup_idx],

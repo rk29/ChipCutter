@@ -4,7 +4,8 @@
 use chip_cad::CadDocument;
 use chip_cam::{
     FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlateSlotIssueKind,
-    GridCoord, PinWcsZDatum, ResolvedSetup, Setup, grid_coord_to_xy_mm,
+    GridCoord, InceptionJawMode, ParallelsSpec, PinWcsZDatum, ResolvedSetup, Setup,
+    SetupBlock123Spec, VBlockSpec, VisePreset, grid_coord_to_xy_mm,
 };
 use chip_math::{DVec2, DVec3};
 use chip_project::{
@@ -285,6 +286,75 @@ impl GuiDriver {
             probed_pin_wcs: config.anchor_wcs_to_reference_pin,
             emit_probe_macro: config.emit_probe_datum_macro,
         })
+    }
+
+    pub(super) fn add_vise_preset_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        preset: VisePreset,
+        jaw_mode: InceptionJawMode,
+    ) -> Result<usize, StepError> {
+        self.install_scene_for_driver(project, cad_doc, 1, &ToolpathCache::new(16), setup_idx);
+        let f_idx = self
+            .app
+            .add_vise_preset_headless(setup_idx, preset, jaw_mode)
+            .map_err(StepError::Execution)?;
+        *project = self.app.project().clone();
+        Ok(f_idx)
+    }
+
+    pub(super) fn add_vblock_fixture_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        spec: &VBlockSpec,
+    ) -> Result<usize, StepError> {
+        self.install_scene_for_driver(project, cad_doc, 1, &ToolpathCache::new(16), setup_idx);
+        let f_idx = self
+            .app
+            .add_vblock_headless(setup_idx, spec.clone())
+            .map_err(StepError::Execution)?;
+        *project = self.app.project().clone();
+        Ok(f_idx)
+    }
+
+    pub(super) fn add_parallels_fixture_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        spec: &ParallelsSpec,
+    ) -> Result<usize, StepError> {
+        self.install_scene_for_driver(project, cad_doc, 1, &ToolpathCache::new(16), setup_idx);
+        let f_idx = self
+            .app
+            .add_parallels_headless(setup_idx, spec.clone())
+            .map_err(StepError::Execution)?;
+        *project = self.app.project().clone();
+        Ok(f_idx)
+    }
+
+    pub(super) fn add_block123_fixture_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        spec: &SetupBlock123Spec,
+    ) -> Result<usize, StepError> {
+        self.install_scene_for_driver(project, cad_doc, 1, &ToolpathCache::new(16), setup_idx);
+        let f_idx = self
+            .app
+            .add_block123_headless(setup_idx, spec.clone())
+            .map_err(StepError::Execution)?;
+        *project = self.app.project().clone();
+        Ok(f_idx)
     }
 }
 

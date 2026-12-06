@@ -22,9 +22,10 @@ use std::{
 use chip_cad::{CadDocument, CadError, FaceId, MeasurementResult, MeshUnitKind, ModelTransform};
 use chip_cam::{
     CamError, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, FixturePlateSlotIssue,
-    GeneratedToolpath, GridCoord, OperationKind, PinWcsZDatum, ProbedPinDatumSummary,
-    ReachAnalysisResult, ResolvedSetup, RotaryChuckKind, RotaryFixturePreset, RotaryJawOrientation,
-    StockTransform,
+    GeneratedToolpath, GridCoord, InceptionJawMode, OperationKind, ParallelsSpec, PinWcsZDatum,
+    ProbedPinDatumSummary, ReachAnalysisResult, ResolvedSetup, RotaryChuckKind,
+    RotaryFixturePreset, RotaryJawOrientation, SetupBlock123Spec, StockTransform, VBlockSpec,
+    VisePreset,
 };
 use chip_cli::CliRunOutput;
 use chip_machines::MachineDefinition;
@@ -1078,6 +1079,48 @@ pub trait BddDriver {
         chuck_override: Option<RotaryChuckKind>,
         jaw_override: Option<RotaryJawOrientation>,
         include_tailstock: bool,
+    ) -> Result<usize, StepError>;
+
+    /// Adds a catalog machinist vise preset (`Generic` or `InceptionLowProfile` with selectable
+    /// reversible jaw mode) to `project.setups[setup_idx]`.
+    fn add_vise_preset(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        preset: VisePreset,
+        jaw_mode: InceptionJawMode,
+    ) -> Result<usize, StepError>;
+
+    /// Adds a parametric precision V-block fixture (`VBlockSpec`) to `project.setups[setup_idx]`.
+    fn add_vblock_fixture(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        spec: &VBlockSpec,
+    ) -> Result<usize, StepError>;
+
+    /// Adds a matched pair of machinist parallels (`ParallelsSpec`) to `project.setups[setup_idx]`.
+    fn add_parallels_fixture(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        spec: &ParallelsSpec,
+    ) -> Result<usize, StepError>;
+
+    /// Adds precision 1-2-3 setup blocks (`SetupBlock123Spec`) to `project.setups[setup_idx]`.
+    fn add_block123_fixture(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        spec: &SetupBlock123Spec,
     ) -> Result<usize, StepError>;
 
     /// Resolves a built-in or user machine profile by canonical ID or alias (e.g., `"makera-z1"`).

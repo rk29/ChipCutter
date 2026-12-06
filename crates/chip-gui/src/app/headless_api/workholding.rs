@@ -6,10 +6,15 @@ use std::sync::Arc;
 use chip_cad::load_model_entry_cad_doc_transformed;
 #[cfg(test)]
 use chip_cam::SharedAvoidRegion;
-use chip_cam::{FixtureBody, FixtureKind, RotaryFixturePreset};
+use chip_cam::{
+    FixtureBody, FixtureKind, InceptionJawMode, ParallelsSpec, RotaryFixturePreset,
+    SetupBlock123Spec, VBlockSpec, VisePreset,
+};
 use chip_project::{
     FlipJigConfig, FlipJigPlan, ModelEntry, SoftJawConfig, SoftJawPlan,
-    add_rotary_module_fixture_in_setup, mark_ops_dirty_with_rest, resolve_model_path,
+    add_block123_fixture_in_setup, add_parallels_fixture_in_setup,
+    add_rotary_module_fixture_in_setup, add_vblock_fixture_in_setup, add_vise_preset_in_setup,
+    mark_ops_dirty_with_rest, resolve_model_path,
 };
 
 use crate::app::ChipCutterApp;
@@ -56,6 +61,79 @@ impl ChipCutterApp {
         {
             rot.include_tailstock = include_tailstock;
         }
+        self.selection.selected_fixture_idx = Some(f_idx);
+        self.highlight.show_fixtures = true;
+        self.workers.cached_frame_geo = None;
+        Ok(f_idx)
+    }
+
+    /// Adds a catalog machinist vise preset (`Generic` or `InceptionLowProfile` with selectable
+    /// reversible jaw mode) to `self.project.setups[setup_idx]` with atomic Undo.
+    pub fn add_vise_preset_headless(
+        &mut self,
+        setup_idx: usize,
+        preset: VisePreset,
+        jaw_mode: InceptionJawMode,
+    ) -> Result<usize, String> {
+        self.validate_setup_idx(setup_idx)?;
+        self.history
+            .record_before_edit("Add Vise Fixture", None, &self.project);
+        let f_idx = add_vise_preset_in_setup(&mut self.project, setup_idx, preset, jaw_mode)
+            .ok_or_else(|| format!("setup index {setup_idx} out of range"))?;
+        self.selection.selected_fixture_idx = Some(f_idx);
+        self.highlight.show_fixtures = true;
+        self.workers.cached_frame_geo = None;
+        Ok(f_idx)
+    }
+
+    /// Adds a parametric [`FixtureKind::VBlock`] fixture to `self.project.setups[setup_idx]`
+    /// with atomic Undo.
+    pub fn add_vblock_headless(
+        &mut self,
+        setup_idx: usize,
+        spec: VBlockSpec,
+    ) -> Result<usize, String> {
+        self.validate_setup_idx(setup_idx)?;
+        self.history
+            .record_before_edit("Add V-Block Fixture", None, &self.project);
+        let f_idx = add_vblock_fixture_in_setup(&mut self.project, setup_idx, spec)
+            .ok_or_else(|| format!("setup index {setup_idx} out of range"))?;
+        self.selection.selected_fixture_idx = Some(f_idx);
+        self.highlight.show_fixtures = true;
+        self.workers.cached_frame_geo = None;
+        Ok(f_idx)
+    }
+
+    /// Adds a matched [`FixtureKind::ParallelsPair`] fixture to `self.project.setups[setup_idx]`
+    /// with atomic Undo.
+    pub fn add_parallels_headless(
+        &mut self,
+        setup_idx: usize,
+        spec: ParallelsSpec,
+    ) -> Result<usize, String> {
+        self.validate_setup_idx(setup_idx)?;
+        self.history
+            .record_before_edit("Add Parallels Fixture", None, &self.project);
+        let f_idx = add_parallels_fixture_in_setup(&mut self.project, setup_idx, spec)
+            .ok_or_else(|| format!("setup index {setup_idx} out of range"))?;
+        self.selection.selected_fixture_idx = Some(f_idx);
+        self.highlight.show_fixtures = true;
+        self.workers.cached_frame_geo = None;
+        Ok(f_idx)
+    }
+
+    /// Adds a [`FixtureKind::SetupBlock123`] fixture to `self.project.setups[setup_idx]`
+    /// with atomic Undo.
+    pub fn add_block123_headless(
+        &mut self,
+        setup_idx: usize,
+        spec: SetupBlock123Spec,
+    ) -> Result<usize, String> {
+        self.validate_setup_idx(setup_idx)?;
+        self.history
+            .record_before_edit("Add 1-2-3 Setup Block", None, &self.project);
+        let f_idx = add_block123_fixture_in_setup(&mut self.project, setup_idx, spec)
+            .ok_or_else(|| format!("setup index {setup_idx} out of range"))?;
         self.selection.selected_fixture_idx = Some(f_idx);
         self.highlight.show_fixtures = true;
         self.workers.cached_frame_geo = None;

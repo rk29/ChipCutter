@@ -16,8 +16,13 @@ use crate::{
     },
 };
 
-use super::fixture_plate_editor::{
-    show_add_fixture_plate_menu, show_fixture_plate_inspector_cards,
+use super::{
+    fixture_plate_editor::{show_add_fixture_plate_menu, show_fixture_plate_inspector_cards},
+    fixtures_catalog_editors::{
+        show_add_catalog_fixture_buttons, show_add_vise_menu, show_block123_editor_rows,
+        show_catalog_fixture_readout_card, show_parallels_editor_rows, show_vblock_editor_rows,
+        show_vise_capacity_banner, show_vise_preset_rows,
+    },
 };
 
 pub(super) struct FixturesTabCtx<'a> {
@@ -116,27 +121,20 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
 
             ui.add_space(5.0);
             ui.horizontal_wrapped(|ui| {
-                if ui
-                    .small_button("+ Vise")
-                    .on_hover_text(
-                        "Add a parametric two-jaw machinist vise clamping the stock with optional step shelves and parallels",
-                    )
-                    .clicked()
-                {
-                    let id = next_fixture_id(setup, "vise");
-                    let n = setup
-                        .fixtures
-                        .iter()
-                        .filter(|f| matches!(f.kind, FixtureKind::ViseJaws { .. }))
-                        .count()
-                        + 1;
-                    setup
-                        .fixtures
-                        .push(FixtureBody::default_vise(id, format!("Machinist Vise {n}")));
-                    *selected_fixture_idx = Some(setup.fixtures.len() - 1);
-                    *show_fixtures = true;
-                    *mutated_label = Some("Add Vise Fixture");
-                }
+                show_add_vise_menu(
+                    ui,
+                    setup,
+                    selected_fixture_idx,
+                    show_fixtures,
+                    mutated_label,
+                );
+                show_add_catalog_fixture_buttons(
+                    ui,
+                    setup,
+                    selected_fixture_idx,
+                    show_fixtures,
+                    mutated_label,
+                );
 
                 if ui
                     .small_button("+ Toe Clamp")
@@ -611,6 +609,7 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
             kind_title,
             true,
             |ui| {
+                show_vise_capacity_banner(ui, &fix.kind, resolved_ok, display_unit);
                 if let FixtureKind::RotaryModule(rot) = &fix.kind {
                     if rotary_enabled {
                         let tok = ThemeTokens::from_ui(ui);
@@ -642,6 +641,7 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                         ("setup_fix_geom_form", setup_idx, sel_idx),
                         eval_ctx,
                     );
+                    let mut apply_vise_preset_change = None;
                     match &mut fix.kind {
                         FixtureKind::ViseJaws {
                             clamp_axis,
@@ -655,8 +655,22 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                             parallel_thickness,
                             center_offset_along_jaw,
                             fixed_jaw_side,
-                            ..
+                            preset,
+                            jaw_mode,
+                            include_vise_body,
+                            body_length,
+                            body_height,
+                            max_jaw_opening,
                         } => {
+                            apply_vise_preset_change = show_vise_preset_rows(
+                                &mut f,
+                                preset,
+                                jaw_mode,
+                                include_vise_body,
+                                body_length,
+                                body_height,
+                                max_jaw_opening,
+                            );
                             f.set_tip("WCS axis along which the vise jaws close on the stock")
                                 .combo(
                                     "Clamp Axis",
@@ -1256,9 +1270,24 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
                                 sync_rotary_after_edit = true;
                             }
                         }
-                        FixtureKind::VBlock(_)
-                        | FixtureKind::ParallelsPair(_)
-                        | FixtureKind::SetupBlock123(_) => {}
+                        FixtureKind::VBlock(spec) => {
+                            show_vblock_editor_rows(&mut f, spec, setup_idx, sel_idx);
+                        }
+                        FixtureKind::ParallelsPair(spec) => {
+                            show_parallels_editor_rows(&mut f, spec);
+                        }
+                        FixtureKind::SetupBlock123(spec) => {
+                            show_block123_editor_rows(
+                                &mut f,
+                                spec,
+                                setup_idx,
+                                sel_idx,
+                                display_unit,
+                            );
+                        }
+                    }
+                    if let Some((new_preset, new_jaw_mode)) = apply_vise_preset_change {
+                        fix.kind.apply_vise_preset(new_preset, new_jaw_mode);
                     }
                     if let Some(lbl) = f.take_undo_label() {
                         *mutated_label = Some(lbl);
@@ -1271,6 +1300,10 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
     let fix_id = fix.id.clone();
     if sync_rotary_after_edit {
         setup.sync_rotary_from_fixture(sel_idx);
+    }
+
+    if let Some(sel_fix) = setup.fixtures.get(sel_idx) {
+        show_catalog_fixture_readout_card(ui, &sel_fix.kind, resolved_ok, display_unit);
     }
 
     // 4b. Actionable Resolved Rotary Placement Callout (axis-aware Chuck Face / Jaw Tips / Tailstock / Safe Cut Span)

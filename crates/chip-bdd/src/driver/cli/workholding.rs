@@ -3,7 +3,11 @@
 use std::fs;
 
 use chip_cad::{CadDocument, MeshImportOptions, load_mesh_bytes};
-use chip_cam::{GridCoord, PinWcsZDatum};
+use chip_cam::{
+    Block123Layout, Block123Orientation, Block123Standard, FixtureZRef, GridCoord,
+    InceptionJawMode, ParallelsPreset, ParallelsSpec, PinWcsZDatum, SetupBlock123Spec, VBlockAxis,
+    VBlockSeatMode, VBlockSpec, VBlockStockProfile, ViseClampAxis, VisePreset,
+};
 use chip_math::DVec2;
 use chip_project::{
     FixturePlateWorkflowConfig, FlipAxis, FlipJigConfig, FlipJigPinCount, ModelEntry,
@@ -713,5 +717,294 @@ impl CliDriver {
             probed_pin_wcs: parsed.probed_pin_wcs,
             emit_probe_macro: parsed.emit_probe_macro,
         })
+    }
+
+    pub(super) fn add_vise_preset_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        _cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        preset: VisePreset,
+        jaw_mode: InceptionJawMode,
+    ) -> Result<usize, StepError> {
+        let (_dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_vise_preset", project, model_bytes)?;
+        let setup_id = setup_id_at(project, setup_idx)?;
+        let proj_arg = proj_path.to_string_lossy();
+        let preset_arg = match preset {
+            VisePreset::Generic => "generic",
+            VisePreset::InceptionLowProfile => "inception-low-profile",
+        };
+        let jaw_mode_arg = match jaw_mode {
+            InceptionJawMode::Serrated => "serrated",
+            InceptionJawMode::StepSmooth3mm => "step-smooth-3mm",
+        };
+        run_cli_ok(
+            &[
+                "workholding",
+                "add-vise",
+                &proj_arg,
+                "--setup",
+                &setup_id,
+                "--preset",
+                preset_arg,
+                "--jaw-mode",
+                jaw_mode_arg,
+                "--json",
+            ],
+            "workholding add-vise --preset",
+        )?;
+        *project = reload_project(&proj_path, "after workholding add-vise")?;
+        project.setups[setup_idx]
+            .fixtures
+            .len()
+            .checked_sub(1)
+            .ok_or_else(|| StepError::Assertion("add-vise did not persist a fixture".to_string()))
+    }
+
+    pub(super) fn add_vblock_fixture_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        _cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        spec: &VBlockSpec,
+    ) -> Result<usize, StepError> {
+        let (_dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_vblock", project, model_bytes)?;
+        let setup_id = setup_id_at(project, setup_idx)?;
+        let proj_arg = proj_path.to_string_lossy();
+        let axis = match spec.axis {
+            VBlockAxis::X => "x",
+            VBlockAxis::Y => "y",
+        };
+        let v_angle = spec.v_angle_deg.to_string();
+        let width = spec.block_width.value_mm.to_string();
+        let length = spec.block_length.value_mm.to_string();
+        let height = spec.block_height.value_mm.to_string();
+        let groove_depth = spec.groove_depth.value_mm.to_string();
+        let pair_count = spec.pair_count.to_string();
+        let pair_spacing = spec.pair_spacing.value_mm.to_string();
+        let stock_profile = match spec.stock_profile {
+            VBlockStockProfile::RoundBar => "round",
+            VBlockStockProfile::SquareOnDiamond => "square-diamond",
+        };
+        let seat_mode = match spec.seat_mode {
+            VBlockSeatMode::AutoSeatStock => "auto",
+            VBlockSeatMode::ExplicitZ => "explicit-z",
+        };
+        let bridge_clamp = if spec.include_bridge_clamp {
+            "true"
+        } else {
+            "false"
+        };
+        let offset_x = spec.center_offset_xy[0].value_mm.to_string();
+        let offset_y = spec.center_offset_xy[1].value_mm.to_string();
+        let z_ref = fixture_z_ref_cli_arg(spec.z_ref);
+        let z_offset = spec.z_offset.value_mm.to_string();
+
+        run_cli_ok(
+            &[
+                "workholding",
+                "add-vblock",
+                &proj_arg,
+                "--setup",
+                &setup_id,
+                "--axis",
+                axis,
+                "--v-angle",
+                &v_angle,
+                "--width",
+                &width,
+                "--length",
+                &length,
+                "--height",
+                &height,
+                "--groove-depth",
+                &groove_depth,
+                "--pair-count",
+                &pair_count,
+                "--pair-spacing",
+                &pair_spacing,
+                "--stock-profile",
+                stock_profile,
+                "--seat-mode",
+                seat_mode,
+                "--bridge-clamp",
+                bridge_clamp,
+                "--offset-x",
+                &offset_x,
+                "--offset-y",
+                &offset_y,
+                "--z-ref",
+                z_ref,
+                "--z-offset",
+                &z_offset,
+                "--json",
+            ],
+            "workholding add-vblock",
+        )?;
+        *project = reload_project(&proj_path, "after workholding add-vblock")?;
+        project.setups[setup_idx]
+            .fixtures
+            .len()
+            .checked_sub(1)
+            .ok_or_else(|| StepError::Assertion("add-vblock did not persist a fixture".to_string()))
+    }
+
+    pub(super) fn add_parallels_fixture_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        _cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        spec: &ParallelsSpec,
+    ) -> Result<usize, StepError> {
+        let (_dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_parallels", project, model_bytes)?;
+        let setup_id = setup_id_at(project, setup_idx)?;
+        let proj_arg = proj_path.to_string_lossy().into_owned();
+        let preset = match spec.preset {
+            ParallelsPreset::ThinEighthInch => "thin-eighth",
+            ParallelsPreset::Thin3mm => "thin-3mm",
+            ParallelsPreset::HeavyQuarterInch => "heavy-quarter",
+            ParallelsPreset::Heavy6mm => "heavy-6mm",
+            ParallelsPreset::Custom => "custom",
+        };
+        let axis = match spec.clamp_axis {
+            ViseClampAxis::Y => "y",
+            ViseClampAxis::X => "x",
+        };
+        let width = spec.parallel_width.value_mm.to_string();
+        let height = spec.parallel_height.value_mm.to_string();
+        let length = spec.parallel_length.value_mm.to_string();
+        let auto_space = if spec.auto_space_to_stock {
+            "true"
+        } else {
+            "false"
+        };
+        let spacing = spec.explicit_spacing.value_mm.to_string();
+        let z_ref = fixture_z_ref_cli_arg(spec.z_top_ref);
+        let z_offset = spec.z_offset.value_mm.to_string();
+
+        let mut argv: Vec<&str> = vec![
+            "workholding",
+            "add-parallels",
+            &proj_arg,
+            "--setup",
+            &setup_id,
+            "--preset",
+            preset,
+            "--axis",
+            axis,
+            "--width",
+            &width,
+            "--height",
+            &height,
+            "--length",
+            &length,
+            "--auto-space",
+            auto_space,
+            "--z-ref",
+            z_ref,
+            "--z-offset",
+            &z_offset,
+            "--json",
+        ];
+        if !spec.auto_space_to_stock {
+            argv.push("--spacing");
+            argv.push(&spacing);
+        }
+
+        run_cli_ok(&argv, "workholding add-parallels")?;
+        *project = reload_project(&proj_path, "after workholding add-parallels")?;
+        project.setups[setup_idx]
+            .fixtures
+            .len()
+            .checked_sub(1)
+            .ok_or_else(|| {
+                StepError::Assertion("add-parallels did not persist a fixture".to_string())
+            })
+    }
+
+    pub(super) fn add_block123_fixture_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        _cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        spec: &SetupBlock123Spec,
+    ) -> Result<usize, StepError> {
+        let (_dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_block123", project, model_bytes)?;
+        let setup_id = setup_id_at(project, setup_idx)?;
+        let proj_arg = proj_path.to_string_lossy();
+        let standard = match spec.standard {
+            Block123Standard::Imperial123 => "imperial",
+            Block123Standard::Metric255075 => "metric",
+        };
+        let orientation = match spec.orientation {
+            Block123Orientation::Flat1Up => "1-up",
+            Block123Orientation::OnEdge2Up => "2-up",
+            Block123Orientation::Standing3Up => "3-up",
+        };
+        let layout = match spec.layout {
+            Block123Layout::RiserPair => "riser-pair",
+            Block123Layout::Single => "single",
+            Block123Layout::EndStop => "end-stop",
+        };
+        let x = spec.anchor_xy[0].value_mm.to_string();
+        let y = spec.anchor_xy[1].value_mm.to_string();
+        let pair_spacing = spec.pair_spacing.value_mm.to_string();
+        let yaw = spec.yaw_deg.to_string();
+        let z_ref = fixture_z_ref_cli_arg(spec.z_ref);
+        let z_offset = spec.z_offset.value_mm.to_string();
+
+        run_cli_ok(
+            &[
+                "workholding",
+                "add-block-123",
+                &proj_arg,
+                "--setup",
+                &setup_id,
+                "--standard",
+                standard,
+                "--orientation",
+                orientation,
+                "--layout",
+                layout,
+                "--x",
+                &x,
+                "--y",
+                &y,
+                "--pair-spacing",
+                &pair_spacing,
+                "--yaw",
+                &yaw,
+                "--z-ref",
+                z_ref,
+                "--z-offset",
+                &z_offset,
+                "--json",
+            ],
+            "workholding add-block-123",
+        )?;
+        *project = reload_project(&proj_path, "after workholding add-block-123")?;
+        project.setups[setup_idx]
+            .fixtures
+            .len()
+            .checked_sub(1)
+            .ok_or_else(|| {
+                StepError::Assertion("add-block-123 did not persist a fixture".to_string())
+            })
+    }
+}
+
+fn fixture_z_ref_cli_arg(z_ref: FixtureZRef) -> &'static str {
+    match z_ref {
+        FixtureZRef::StockTop => "stock_top",
+        FixtureZRef::StockBottom => "stock_bottom",
+        FixtureZRef::WcsOrigin => "wcs_origin",
     }
 }

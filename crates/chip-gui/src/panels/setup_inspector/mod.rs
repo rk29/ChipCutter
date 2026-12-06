@@ -1,4 +1,5 @@
 mod fixture_plate_editor;
+mod fixtures_catalog_editors;
 mod fixtures_tab;
 mod heights_tab;
 mod rotary_tab;

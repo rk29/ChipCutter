@@ -4,15 +4,17 @@
 use chip_cad::CadDocument;
 use chip_cam::{
     FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlateSlotIssue,
-    FixturePlateSlotIssueKind, GridCoord, PinWcsZDatum, WcsOriginMode,
-    validate_fixture_plate_slots,
+    FixturePlateSlotIssueKind, GridCoord, InceptionJawMode, ParallelsSpec, PinWcsZDatum,
+    SetupBlock123Spec, VBlockSpec, VisePreset, WcsOriginMode, validate_fixture_plate_slots,
 };
 use chip_math::DVec2;
 use chip_project::{
     FixturePlateWorkflowConfig, FlipJigConfig, ModelEntry, ProjectDocument,
-    ProjectValidationReport, SoftJawConfig, add_fixture_plate_in_setup, add_plate_clamp,
-    add_plate_dowel_pin, apply_fixture_plate_workflow_plan, build_fixture_plate_workflow,
-    build_soft_jaw_plan, build_two_sided_flip_jig, compute_sha256_hex, validate_project,
+    ProjectValidationReport, SoftJawConfig, add_block123_fixture_in_setup,
+    add_fixture_plate_in_setup, add_parallels_fixture_in_setup, add_plate_clamp,
+    add_plate_dowel_pin, add_vblock_fixture_in_setup, add_vise_preset_in_setup,
+    apply_fixture_plate_workflow_plan, build_fixture_plate_workflow, build_soft_jaw_plan,
+    build_two_sided_flip_jig, compute_sha256_hex, validate_project,
 };
 
 use crate::{
@@ -289,6 +291,59 @@ impl InProcessDriver {
             setup2_idx: report.setup2_idx,
             probed_pin_wcs: config.anchor_wcs_to_reference_pin,
             emit_probe_macro: config.emit_probe_datum_macro,
+        })
+    }
+
+    pub(super) fn add_vise_preset_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        _cad_doc: &CadDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        preset: VisePreset,
+        jaw_mode: InceptionJawMode,
+    ) -> Result<usize, StepError> {
+        add_vise_preset_in_setup(project, setup_idx, preset, jaw_mode).ok_or_else(|| {
+            StepError::Execution(format!("failed to add vise preset to setup #{setup_idx}"))
+        })
+    }
+
+    pub(super) fn add_vblock_fixture_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        _cad_doc: &CadDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        spec: &VBlockSpec,
+    ) -> Result<usize, StepError> {
+        add_vblock_fixture_in_setup(project, setup_idx, spec.clone()).ok_or_else(|| {
+            StepError::Execution(format!("failed to add V-block to setup #{setup_idx}"))
+        })
+    }
+
+    pub(super) fn add_parallels_fixture_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        _cad_doc: &CadDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        spec: &ParallelsSpec,
+    ) -> Result<usize, StepError> {
+        add_parallels_fixture_in_setup(project, setup_idx, spec.clone()).ok_or_else(|| {
+            StepError::Execution(format!("failed to add parallels to setup #{setup_idx}"))
+        })
+    }
+
+    pub(super) fn add_block123_fixture_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        _cad_doc: &CadDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        spec: &SetupBlock123Spec,
+    ) -> Result<usize, StepError> {
+        add_block123_fixture_in_setup(project, setup_idx, spec.clone()).ok_or_else(|| {
+            StepError::Execution(format!("failed to add 1-2-3 block to setup #{setup_idx}"))
         })
     }
 }

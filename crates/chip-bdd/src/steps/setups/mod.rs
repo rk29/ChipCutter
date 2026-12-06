@@ -2,6 +2,7 @@
 //! Workholding Wizards, Two-Sided Carryover, and 4th-Axis Rotary Setup BDD steps.
 
 mod carryover;
+mod expanded_workholding;
 mod fixtures_keepout;
 mod heights;
 mod helpers;
@@ -25,6 +26,7 @@ pub fn register(reg: &mut StepRegistry) {
     stock::register(reg);
     heights::register(reg);
     fixtures_keepout::register(reg);
+    expanded_workholding::register(reg);
     wizards::register(reg);
     rotary::register(reg);
 }

@@ -9,8 +9,8 @@ ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP ins
 |---|---|
 | Binary | `chipcutter` (`v0.36.0`) |
 | Top-Level Commands | 25 |
-| Total Commands & Subcommands | 123 (111 executable leaves) |
-| Documented Arguments & Flags | 1036 |
+| Total Commands & Subcommands | 126 (114 executable leaves) |
+| Documented Arguments & Flags | 1092 |
 
 ## Quick Reference
 
@@ -36,7 +36,7 @@ chipcutter --version
 
 ## Command Directory
 
-### Authoring (6 top-level · 70 total)
+### Authoring (6 top-level · 73 total)
 
 Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operation, keep-out, and 3D workholding authoring.
 
@@ -96,9 +96,12 @@ Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operat
   - [`chipcutter keepout link`](#cmd-keepout-link) — Link a Shared Avoid / Keep-Out region to an operation
   - [`chipcutter keepout unlink`](#cmd-keepout-unlink) — Unlink a Shared Avoid / Keep-Out region from an operation
   - [`chipcutter keepout apply-to-setup`](#cmd-keepout-apply-to-setup) — Apply a Shared Keep-Out region and/or `avoid_all_fixtures` across every operation in a Setup
-- [`chipcutter workholding`](#cmd-workholding) — 3D workholding fixture & wizard utilities (`list`, `add-vise`, `add-clamp`, `add-spoilboard`, `add-plate`, `add-pin`, `add-plate-clamp`, `add-rotary`, `add-model`, `remove`, `flip-jig`, `plate-flip-wizard`, `soft-jaws`)
+- [`chipcutter workholding`](#cmd-workholding) — 3D workholding fixture & wizard utilities (`list`, `add-vise`, `add-vblock`, `add-parallels`, `add-block-123`, `add-clamp`, `add-spoilboard`, `add-plate`, `add-pin`, `add-plate-clamp`, `add-rotary`, `add-model`, `remove`, `flip-jig`, `plate-flip-wizard`, `soft-jaws`)
   - [`chipcutter workholding list`](#cmd-workholding-list) — List all configured Setup fixtures, resolved WCS bounding boxes, margins, and triangle counts
-  - [`chipcutter workholding add-vise`](#cmd-workholding-add-vise) — Add a parametric two-jaw machinist vise (with optional step shelves & parallels) to a Setup
+  - [`chipcutter workholding add-vise`](#cmd-workholding-add-vise) — Add a parametric two-jaw machinist vise (generic or Inception Low Profile preset, with optional step shelves, body & parallels) to a Setup
+  - [`chipcutter workholding add-vblock`](#cmd-workholding-add-vblock) — Add a parametric precision V-block cradle (with analytic round/square-diamond seating & optional overhead bridge clamp) to a Setup
+  - [`chipcutter workholding add-parallels`](#cmd-workholding-add-parallels) — Add a matched pair of machinist parallels elevating stock with an open central through-cut channel to a Setup
+  - [`chipcutter workholding add-block-123`](#cmd-workholding-add-block-123) — Add precision imperial (`1x2x3 in`) or metric (`25x50x75 mm`) 1-2-3 setup blocks in any face-up orientation to a Setup
   - [`chipcutter workholding add-clamp`](#cmd-workholding-add-clamp) — Add a parametric toe / strap clamp (with heel riser and T-slot stud tower) to a Setup
   - [`chipcutter workholding add-spoilboard`](#cmd-workholding-add-spoilboard) — Add a sacrificial MDF / tooling-plate spoilboard beneath a Setup's stock
   - [`chipcutter workholding add-plate`](#cmd-workholding-add-plate) — Add a parametric modular fixture plate (SMW metric/imperial/micro or custom grid) to a Setup
@@ -1802,7 +1805,7 @@ chipcutter keepout apply-to-setup [OPTIONS] <PROJECT>
 <a id="cmd-workholding"></a>
 #### `chipcutter workholding`
 
-3D workholding fixture & wizard utilities (`list`, `add-vise`, `add-clamp`, `add-spoilboard`, `add-plate`, `add-pin`, `add-plate-clamp`, `add-rotary`, `add-model`, `remove`, `flip-jig`, `plate-flip-wizard`, `soft-jaws`)
+3D workholding fixture & wizard utilities (`list`, `add-vise`, `add-vblock`, `add-parallels`, `add-block-123`, `add-clamp`, `add-spoilboard`, `add-plate`, `add-pin`, `add-plate-clamp`, `add-rotary`, `add-model`, `remove`, `flip-jig`, `plate-flip-wizard`, `soft-jaws`)
 
 ```bash
 chipcutter workholding <COMMAND>
@@ -1811,7 +1814,10 @@ chipcutter workholding <COMMAND>
 | Subcommand | Summary |
 |---|---|
 | [`list`](#cmd-workholding-list) | List all configured Setup fixtures, resolved WCS bounding boxes, margins, and triangle counts |
-| [`add-vise`](#cmd-workholding-add-vise) | Add a parametric two-jaw machinist vise (with optional step shelves & parallels) to a Setup |
+| [`add-vise`](#cmd-workholding-add-vise) | Add a parametric two-jaw machinist vise (generic or Inception Low Profile preset, with optional step shelves, body & parallels) to a Setup |
+| [`add-vblock`](#cmd-workholding-add-vblock) | Add a parametric precision V-block cradle (with analytic round/square-diamond seating & optional overhead bridge clamp) to a Setup |
+| [`add-parallels`](#cmd-workholding-add-parallels) | Add a matched pair of machinist parallels elevating stock with an open central through-cut channel to a Setup |
+| [`add-block-123`](#cmd-workholding-add-block-123) | Add precision imperial (`1x2x3 in`) or metric (`25x50x75 mm`) 1-2-3 setup blocks in any face-up orientation to a Setup |
 | [`add-clamp`](#cmd-workholding-add-clamp) | Add a parametric toe / strap clamp (with heel riser and T-slot stud tower) to a Setup |
 | [`add-spoilboard`](#cmd-workholding-add-spoilboard) | Add a sacrificial MDF / tooling-plate spoilboard beneath a Setup's stock |
 | [`add-plate`](#cmd-workholding-add-plate) | Add a parametric modular fixture plate (SMW metric/imperial/micro or custom grid) to a Setup |
@@ -1849,7 +1855,7 @@ chipcutter workholding list [OPTIONS] <PROJECT>
 <a id="cmd-workholding-add-vise"></a>
 ##### `chipcutter workholding add-vise`
 
-Add a parametric two-jaw machinist vise (with optional step shelves & parallels) to a Setup
+Add a parametric two-jaw machinist vise (generic or Inception Low Profile preset, with optional step shelves, body & parallels) to a Setup
 
 ```bash
 chipcutter workholding add-vise [OPTIONS] <PROJECT>
@@ -1868,16 +1874,129 @@ chipcutter workholding add-vise [OPTIONS] <PROJECT>
 | `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
 | `--setup <SETUP>` | value | — | Target Setup (0-based index, ID, or name; defaults to Setup 0) |
 | `--name <NAME>` | value | — | Optional display name for the vise fixture |
+| `--preset <PRESET>` | value | Default: `generic` | Built-in machinist vise catalog preset (`generic`, `inception-low-profile`) |
+| `--jaw-mode <JAW_MODE>` | value | Default: `serrated` | Reversible jaw face mode for presets such as `inception-low-profile` (`serrated`, `step-smooth-3mm`) |
+| `--include-body <INCLUDE_BODY>` | value | Values: `true`, `false`<br>Arity: `0..=1` | Include watertight vise base body beneath the jaws (`true`/`false`; defaults `true` for `inception-low-profile`, `false` for `generic`) |
+| `--no-body` | flag | — | Explicitly omit the vise base body beneath the jaws |
 | `--axis <AXIS>` | value | Default: `y` | Clamp axis (`y` = front/rear jaws default, `x` = left/right jaws) |
-| `--jaw-width <JAW_WIDTH>` | value | Default: `100` | Jaw width along the non-clamping axis (`mm`) |
-| `--jaw-thickness <JAW_THICKNESS>` | value | Default: `18` | Thickness of each jaw plate (`mm`) |
-| `--jaw-height <JAW_HEIGHT>` | value | Default: `38` | Total jaw height (`mm`) |
-| `--grip-depth <GRIP_DEPTH>` | value | Default: `5` | Height of stock bottom gripped upward inside jaws (`mm`) |
-| `--step-depth <STEP_DEPTH>` | value | Default: `0` | Optional inward step-shelf depth under stock bottom (`mm`, `0` = flat jaws) |
-| `--step-height <STEP_HEIGHT>` | value | Default: `0` | Optional step-shelf vertical thickness below stock bottom (`mm`, `0` = flat jaws) |
+| `--jaw-width <JAW_WIDTH>` | value | — | Jaw width along the non-clamping axis (`mm`; defaults to preset: `100` generic, `75` inception-low-profile) |
+| `--jaw-thickness <JAW_THICKNESS>` | value | — | Thickness of each jaw plate (`mm`; defaults to preset: `18` generic, `14` inception-low-profile) |
+| `--jaw-height <JAW_HEIGHT>` | value | — | Total jaw height (`mm`; defaults to preset: `38` generic, `20` inception-low-profile) |
+| `--grip-depth <GRIP_DEPTH>` | value | — | Height of stock bottom gripped upward inside jaws (`mm`; defaults to preset & jaw mode) |
+| `--step-depth <STEP_DEPTH>` | value | — | Optional inward step-shelf depth under stock bottom (`mm`; defaults to `3.0` for `step-smooth-3mm`, else `0.0`) |
+| `--step-height <STEP_HEIGHT>` | value | — | Optional step-shelf vertical thickness below stock bottom (`mm`; defaults to `3.0` for `step-smooth-3mm`, else `0.0`) |
 | `--parallels` | flag | — | Include a pair of machinist parallels beneath the workpiece |
 | `--parallel-thickness <PARALLEL_THICKNESS>` | value | Default: `3.175` | Thickness of each parallel bar (`mm`) |
 | `--fixed-side <FIXED_SIDE>` | value | Default: `positive` | Stationary fixed jaw side (`positive` = rear/+Y default, `negative` = front/-Y) |
+| `--clearance <CLEARANCE>` | value | Default: `1` | Safety clearance margin halo (`mm`) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-workholding-add-vblock"></a>
+##### `chipcutter workholding add-vblock`
+
+Add a parametric precision V-block cradle (with analytic round/square-diamond seating & optional overhead bridge clamp) to a Setup
+
+```bash
+chipcutter workholding add-vblock [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--setup <SETUP>` | value | — | Target Setup (0-based index, ID, or name; defaults to Setup 0) |
+| `--name <NAME>` | value | — | Optional display name for the V-block fixture |
+| `--axis <AXIS>` | value | Default: `x` | V-groove axis (`x` = groove along WCS X default, `y` = groove along WCS Y) |
+| `--v-angle <V_ANGLE>` | value | Default: `90` | Included V-groove angle (`deg`, validated in `[30, 150]`) |
+| `--width <WIDTH>` | value | Default: `50` | Overall V-block width transverse to the groove (`mm`) |
+| `--length <LENGTH>` | value | Default: `60` | Individual V-block length along the groove (`mm`) |
+| `--height <HEIGHT>` | value | Default: `40` | Overall V-block height from base to top flat shoulders (`mm`) |
+| `--groove-depth <GROOVE_DEPTH>` | value | Default: `18` | Vertical V-groove depth downward from top shoulders (`mm`) |
+| `--pair-count <PAIR_COUNT>` | value | Default: `1` | Number of matched V-blocks along `--axis` (`1` single block or `2` matched pair) |
+| `--pair-spacing <PAIR_SPACING>` | value | Default: `0` | Center-to-center spacing along `--axis` when `--pair-count 2` (`0` = auto-span stock ends) |
+| `--stock-profile <STOCK_PROFILE>` | value | Default: `round` | Seated stock cross-section profile (`round`, `square-diamond`) |
+| `--seat-mode <SEAT_MODE>` | value | Default: `auto` | Vertical seating mode (`auto` = seat tangent in V-cradle, `explicit-z` = place shoulders at Z datum) |
+| `--bridge-clamp <BRIDGE_CLAMP>` | value | Values: `true`, `false`<br>Arity: `0..=1` | Include an overhead yoke/bridge strap clamp with vertical clamping screw (`true`/`false`) |
+| `--no-bridge-clamp` | flag | — | Explicitly omit the overhead bridge clamp |
+| `--offset-x <OFFSET_X>` | value | Default: `0` | Center X offset relative to stock center (`mm`) |
+| `--offset-y <OFFSET_Y>` | value | Default: `0` | Center Y offset relative to stock center (`mm`) |
+| `--z-ref <Z_REF>` | value | Default: `stock_bottom` | Z datum reference when `--seat-mode explicit-z` (`stock_bottom`, `stock_top`, `wcs_origin`) |
+| `--z-offset <Z_OFFSET>` | value | Default: `0` | Signed vertical Z offset (`mm`) |
+| `--clearance <CLEARANCE>` | value | Default: `1` | Safety clearance margin halo (`mm`) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-workholding-add-parallels"></a>
+##### `chipcutter workholding add-parallels`
+
+Add a matched pair of machinist parallels elevating stock with an open central through-cut channel to a Setup
+
+```bash
+chipcutter workholding add-parallels [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--setup <SETUP>` | value | — | Target Setup (0-based index, ID, or name; defaults to Setup 0) |
+| `--name <NAME>` | value | — | Optional display name for the parallels pair fixture |
+| `--preset <PRESET>` | value | Default: `thin-3mm` | Machinist parallels preset (`thin-eighth`, `thin-3mm`, `heavy-quarter`, `heavy-6mm`, `custom`) |
+| `--axis <AXIS>` | value | Default: `y` | Clamping axis across which the twin bars are spaced (`y` = bars run along X default, `x` = bars run along Y) |
+| `--width <WIDTH>` | value | — | Optional parallel bar thickness override across `--axis` (`mm`; defaults to preset) |
+| `--height <HEIGHT>` | value | — | Optional parallel bar vertical elevation height override (`mm`; defaults to preset) |
+| `--length <LENGTH>` | value | — | Optional parallel bar length override (`mm`; defaults to preset) |
+| `--auto-space <AUTO_SPACE>` | value | Values: `true`, `false`<br>Arity: `0..=1` | Auto-align outer bar faces flush with the stock clamping edges (`true`/`false`; defaults `true` unless `--spacing` is set) |
+| `--spacing <SPACING>` | value | — | Explicit outer-to-outer span across `--axis` (`mm`; disables auto-spacing when set) |
+| `--z-ref <Z_REF>` | value | Default: `stock_bottom` | Top supporting face Z datum reference (`stock_bottom` default, `stock_top`, `wcs_origin`) |
+| `--z-offset <Z_OFFSET>` | value | Default: `0` | Signed vertical Z offset from `--z-ref` (`mm`) |
+| `--clearance <CLEARANCE>` | value | Default: `1` | Safety clearance margin halo (`mm`) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-workholding-add-block-123"></a>
+##### `chipcutter workholding add-block-123`
+
+Add precision imperial (`1x2x3 in`) or metric (`25x50x75 mm`) 1-2-3 setup blocks in any face-up orientation to a Setup
+
+```bash
+chipcutter workholding add-block-123 [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--setup <SETUP>` | value | — | Target Setup (0-based index, ID, or name; defaults to Setup 0) |
+| `--name <NAME>` | value | — | Optional display name for the 1-2-3 setup block fixture |
+| `--standard <STANDARD>` | value | Default: `imperial` | Dimensional standard (`imperial` = 25.4x50.8x76.2 mm, `metric` = 25x50x75 mm) |
+| `--orientation <ORIENTATION>` | value | Default: `1-up` | Face-up orientation (`1-up` = 1"/25 mm tall, `2-up` = 2"/50 mm tall, `3-up` = 3"/75 mm tall) |
+| `--layout <LAYOUT>` | value | Default: `riser-pair` | Shop-floor arrangement (`riser-pair`, `single`, `end-stop`) |
+| `--x <X>` | value | Default: `0` | Anchor X coordinate or stock-relative X offset (`mm`) |
+| `--y <Y>` | value | Default: `0` | Anchor Y coordinate or stock-relative Y offset (`mm`) |
+| `--pair-spacing <PAIR_SPACING>` | value | Default: `80` | Center-to-center spacing between twin riser blocks when `--layout riser-pair` (`mm`) |
+| `--yaw <YAW>` | value | Default: `0` | Yaw rotation in Setup XY plane (`deg`) |
+| `--z-ref <Z_REF>` | value | Default: `stock_bottom` | Z datum reference (`stock_bottom` default, `stock_top`, `wcs_origin`) |
+| `--z-offset <Z_OFFSET>` | value | Default: `0` | Signed vertical Z offset from `--z-ref` (`mm`) |
 | `--clearance <CLEARANCE>` | value | Default: `1` | Safety clearance margin halo (`mm`) |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 
@@ -2232,7 +2351,7 @@ chipcutter workholding soft-jaws [OPTIONS] <PROJECT>
 | `--grip-depth <GRIP_DEPTH>` | value | Default: `4` | Vertical pocket grip depth cut into top of soft jaws (`mm`) |
 | `--clearance <CLEARANCE>` | value | Default: `0.05` | Radial slip-fit clearance around target part silhouette (`mm`) |
 | `--corner-relief <CORNER_RELIEF>` | value | Default: `1.5` | Internal sharp-corner dogbone relief radius (`mm`, `0` disables) |
-| `--bolt-pattern <BOLT_PATTERN>` | value | Default: `milo4` | Mounting bolt counterbore pattern (`none`, `kurt6`, `milo4`, `carvera`) |
+| `--bolt-pattern <BOLT_PATTERN>` | value | Default: `milo4` | Mounting bolt counterbore pattern (`none`, `kurt6`, `milo4`, `carvera`, `inception-low-profile`) |
 | `--z-band-bottom <Z_BAND_BOTTOM>` | value | Default: `0` | Vertical Z-band bottom offset from model bottom when extracting part silhouette (`mm`) |
 | `--add-setup` | flag | — | Append a ready-to-generate CNC soft-jaw machining Setup + Sketch to the project |
 | `--export-stl-dir <EXPORT_STL_DIR>` | value | — | Export watertight 3D-printable `fixed_jaw.stl` and `movable_jaw.stl` to this directory |

@@ -1,13 +1,14 @@
 //! Dedicated Setup, WCS, Stock, and Workholding BDD scenario state and expectation types.
 
 use chip_cam::{
-    BoxAnchor27, ResolvedSetup, ResolvedStockGeometry, RotaryAxisKind, Setup, StockAxis,
+    BoxAnchor27, ParallelsSpec, ResolvedSetup, ResolvedStockGeometry, RotaryAxisKind, Setup,
+    SetupBlock123Spec, StockAxis, VBlockSpec,
 };
 use chip_math::{Aabb2, DVec2, DVec3};
 use chip_project::{FlipJigConfig, ProjectValidationReport, SoftJawConfig};
 use chip_sketch::SketchLayer;
 
-use crate::driver::{DriverFlipJigOutcome, DriverSoftJawOutcome};
+use crate::driver::{DriverFlipJigOutcome, DriverSimResult, DriverSoftJawOutcome};
 
 /// Geometric tolerance (`mm`) for WCS-aligned tilted STEP part dimensions.
 pub const TILTED_WCS_BOUND_TOL_MM: f64 = 0.08;
@@ -49,6 +50,22 @@ pub struct SetupsState {
     pub pure2d_first_hole_wcs: Option<DVec3>,
     pub pure2d_second_resolved: Option<ResolvedSetup>,
     pub pure2d_second_hole_wcs: Option<DVec3>,
+
+    // Expanded Workholding Fixtures (Phase 37 / M142)
+    pub expanded_workholding: ExpandedWorkholdingState,
+}
+
+/// Scenario state for `behavior/setups/expanded_workholding_fixtures.feature`.
+#[derive(Debug, Default)]
+pub struct ExpandedWorkholdingState {
+    pub added_fixture_idx: Option<usize>,
+    pub stock_dims_xyz_mm: [f64; 3],
+    pub cyl_diameter_mm: f64,
+    pub cyl_length_mm: f64,
+    pub expected_vblock: Option<VBlockSpec>,
+    pub expected_parallels: Option<ParallelsSpec>,
+    pub expected_block123: Option<SetupBlock123Spec>,
+    pub encroaching_sim: Option<DriverSimResult>,
 }
 
 /// Expected stock bounds used to verify RelativeBox, FixedBox, RelativeCylinder, and FixedCylinder.

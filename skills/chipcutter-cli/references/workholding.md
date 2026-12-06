@@ -1,6 +1,6 @@
 # Workholding Fixtures, Wizards, & Shared Keep-Out Regions
 
-Covers all 13 `chipcutter workholding` subcommands (`list`, `add-vise`, `add-clamp`, `add-spoilboard`, `add-plate`, `add-pin`, `add-plate-clamp`, `add-rotary`, `add-model`, `remove`, `flip-jig`, `plate-flip-wizard`, `soft-jaws`) and all 7 `chipcutter keepout` subcommands (`list`, `add`, `edit`, `remove`, `link`, `unlink`, `apply-to-setup`).
+Covers all 16 `chipcutter workholding` subcommands (`list`, `add-vise`, `add-vblock`, `add-parallels`, `add-block-123`, `add-clamp`, `add-spoilboard`, `add-plate`, `add-pin`, `add-plate-clamp`, `add-rotary`, `add-model`, `remove`, `flip-jig`, `plate-flip-wizard`, `soft-jaws`) and all 7 `chipcutter keepout` subcommands (`list`, `add`, `edit`, `remove`, `link`, `unlink`, `apply-to-setup`).
 
 Every fixture added to a Setup is resolved into a 3D WCS solid mesh and checked against cutting, linking, rapid, and holder sweeps during `simulate` and `build` (Rule 6: Fixture Collision).
 
@@ -18,7 +18,7 @@ chipcutter workholding remove <project> --id <fixture_id|name|index> [--setup <s
 ## 2. Parametric Workholding Fixtures
 
 ### `workholding add-vise`
-Adds a two-jaw machinist vise (with optional step shelves and parallels) clamped around the Setup's stock.
+Adds a two-jaw machinist vise (`generic` 100 mm or `inception-low-profile` 75 mm / 128 mm capacity, with optional reversible `3 mm` step jaws, vise base body, and parallels) clamped around the Setup's stock.
 
 ```bash
 chipcutter workholding add-vise <project> [--setup <sel>] [OPTIONS]
@@ -26,14 +26,69 @@ chipcutter workholding add-vise <project> [--setup <sel>] [OPTIONS]
 
 | Flag | Default | Description |
 |---|---|---|
+| `--preset <generic\|inception-low-profile>` | `generic` | Catalog vise preset (`inception-low-profile` sets 75×14×20 mm jaws, 210×35 mm body, 128 mm max opening). |
+| `--jaw-mode <serrated\|step-smooth-3mm>` | `serrated` | Reversible jaw face mode for `inception-low-profile` (`step-smooth-3mm` activates the 3 mm step shelf). |
+| `--include-body [true\|false]` / `--no-body` | preset default | Include or omit watertight vise base body beneath jaws (`true` for `inception-low-profile`, `false` for `generic`). |
 | `--axis <y\|x>` | `y` | Clamping axis (`y` = front/rear jaws, `x` = left/right jaws). |
-| `--jaw-width`, `--jaw-thickness`, `--jaw-height <mm>` | `100`, `18`, `38` | Jaw plate dimensions. |
-| `--grip-depth <mm>` | `5.0` | Height of stock bottom gripped inside jaws. |
-| `--step-depth`, `--step-height <mm>` | `0.0`, `0.0` | Optional inward step-shelf dimensions (`0` = flat jaws). |
+| `--jaw-width`, `--jaw-thickness`, `--jaw-height <mm>` | preset default | Optional jaw plate dimension overrides (`100/18/38` generic, `75/14/20` inception-low-profile). |
+| `--grip-depth <mm>` | preset default | Height of stock bottom gripped inside jaws (`5.0` generic, `6.0` serrated / `3.0` step-smooth-3mm). |
+| `--step-depth`, `--step-height <mm>` | preset default | Optional inward step-shelf dimension overrides (`3.0` for `step-smooth-3mm`, else `0.0`). |
 | `--parallels` / `--parallel-thickness <mm>` | `false` / `3.175` | Include machinist parallels beneath the stock. |
 | `--fixed-side <positive\|negative>` | `positive` | Stationary jaw side (`positive` = rear/+Y or right/+X). |
 | `--clearance <mm>` | `1.0` | Safety clearance margin halo. |
 | `--name <str>`, `-o <out>`, `--json` | — | Optional display name, output file, JSON report. |
+
+### `workholding add-vblock`
+Adds a parametric precision V-block cradle with analytic tangent seating for round or 45° square-diamond bar stock and an optional overhead yoke/bridge strap clamp.
+
+```bash
+chipcutter workholding add-vblock <project> [--setup <sel>] [OPTIONS]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--axis <x\|y>` | `x` | Setup WCS axis along which the V-groove channel runs. |
+| `--v-angle <deg>` | `90.0` | Included V-groove angle (`[30, 150]` deg). |
+| `--width`, `--length`, `--height <mm>` | `50`, `60`, `40` | Overall V-block width, length along groove, and shoulder height. |
+| `--groove-depth <mm>` | `18.0` | Vertical V-groove depth downward from top shoulders. |
+| `--pair-count <1\|2>` / `--pair-spacing <mm>` | `1` / `0.0` | Single block or matched pair (`0` = auto-span stock ends). |
+| `--stock-profile <round\|square-diamond>` | `round` | Seated bar cross-section profile. |
+| `--seat-mode <auto\|explicit-z>` | `auto` | Auto-seat tangent in V-cradle or place top shoulders at `--z-ref` + `--z-offset`. |
+| `--bridge-clamp [true\|false]` / `--no-bridge-clamp` | `false` | Include overhead bridge strap clamp with vertical screw tower. |
+| `--offset-x`, `--offset-y`, `--z-offset <mm>` | `0.0` | Center XY offsets and vertical Z offset (`--z-ref stock_bottom`). |
+| `--clearance <mm>`, `--name`, `-o`, `--json` | `1.0` | Safety clearance margin halo, display name, output path, JSON report. |
+
+### `workholding add-parallels`
+Adds a matched pair of machinist parallels elevating raw stock beneath its outer clamping edges with an open central through-cut channel.
+
+```bash
+chipcutter workholding add-parallels <project> [--setup <sel>] [OPTIONS]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--preset <id>` | `thin-3mm` | `thin-eighth` (1/8"×1"×6"), `thin-3mm` (3×24×150 mm), `heavy-quarter` (1/4"×1"×6"), `heavy-6mm` (6×24×150 mm), `custom`. |
+| `--axis <y\|x>` | `y` | Clamping axis across which the twin bars are spaced (`y` = bars run along X). |
+| `--width`, `--height`, `--length <mm>` | preset default | Optional bar thickness, elevation height, and length overrides. |
+| `--auto-space [true\|false]` / `--spacing <mm>` | `true` / — | Auto-align outer faces flush to stock edges, or set explicit outer-to-outer span. |
+| `--z-ref <ref>` / `--z-offset <mm>` | `stock_bottom` / `0.0` | Top supporting face Z datum (`stock_bottom`, `stock_top`, `wcs_origin`) and signed offset. |
+| `--clearance <mm>`, `--name`, `-o`, `--json` | `1.0` | Safety clearance margin halo, display name, output path, JSON report. |
+
+### `workholding add-block-123`
+Adds precision imperial (`1" × 2" × 3"` = `25.4 × 50.8 × 76.2 mm`) or metric (`25 × 50 × 75 mm`) 1-2-3 setup blocks in any of the three orthogonal face-up orientations.
+
+```bash
+chipcutter workholding add-block-123 <project> [--setup <sel>] [OPTIONS]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--standard <imperial\|metric>` | `imperial` | Imperial 1-2-3 (`25.4×50.8×76.2 mm`) or Metric 25-50-75 (`25×50×75 mm`). |
+| `--orientation <1-up\|2-up\|3-up>` | `1-up` | Face-up vertical height: `1-up` (1"/25 mm), `2-up` (2"/50 mm), or `3-up` (3"/75 mm). |
+| `--layout <riser-pair\|single\|end-stop>` | `riser-pair` | Twin matched risers under stock, single riser block, or vertical end stop. |
+| `--x`, `--y <mm>` / `--pair-spacing <mm>` | `0.0` / `80.0` | Anchor XY offset and twin riser center-to-center spacing. |
+| `--yaw <deg>` / `--z-ref <ref>` / `--z-offset <mm>` | `0.0` / `stock_bottom` / `0.0` | XY yaw rotation and vertical Z datum (`stock_bottom`, `stock_top`, `wcs_origin`). |
+| `--clearance <mm>`, `--name`, `-o`, `--json` | `1.0` | Safety clearance margin halo, display name, output path, JSON report. |
 
 ### `workholding add-clamp`
 Adds a parametric toe/strap clamp (with heel riser and T-slot stud tower).
@@ -169,7 +224,7 @@ Generates a CNC-machinable contoured soft-jaw Setup (`--add-setup`) and/or water
 chipcutter workholding soft-jaws <project> [--setup <sel>] \
   [--axis y|x] [--jaw-width 100] [--jaw-depth 25] [--jaw-height 38] \
   [--jaw-gap 6] [--grip-depth 4] [--clearance 0.05] [--corner-relief 1.5] \
-  [--bolt-pattern none|kurt6|milo4|carvera] [--z-band-bottom 0] \
+  [--bolt-pattern none|kurt6|milo4|carvera|inception-low-profile] [--z-band-bottom 0] \
   [--add-setup] [--export-stl-dir <dir>] [-o <out>] [--json]
 ```
 
