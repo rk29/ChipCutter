@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.37.0" date="2026-12-06">
+      <description>
+        <p>Feature release completing Phase 37 expanded workholding fixtures, built-in sample persistence, Sample Projects Gallery thumbnails, desktop MCP status bar controls, and unified simulation warning gating (M141–M145):</p>
+        <ul>
+          <li>Added four new parametric workholding fixture types across CAM, collision avoidance, CLI, MCP, GUI, and 3-driver BDD: V-blocks, Inception Machines Low Profile Vise, matched machinist parallels, and 1-2-3 setup blocks (defaulting to single block), plus immediate 3D viewport rendering of workholding fixtures even before a model is loaded.</li>
+          <li>Implemented portable builtin://sample/ persistence so saved projects referencing built-in sample models re-open cleanly without broken absolute paths, and standardized isometric camera reset on sample and project load.</li>
+          <li>Added compact embedded thumbnail previews to the Sample Projects Gallery and a persistent 24 px bottom status bar featuring live Start/Stop MCP server controls (defaulting to stopped on launch).</li>
+          <li>Centralized simulation warning accounting in canonical SimDiagnosticCounts and enforced a unified CLI and MCP simulation warning gate alongside full Phase 37 BDD parity and spec synchronization.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.36.0" date="2026-12-06">
       <description>
         <p>Feature release completing Phase 36 website CLI reference, full-parity CLI agent skill, standalone and embedded desktop MCP servers, and rotary/GPU reliability fixes (M136–M140):</p>

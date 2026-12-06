@@ -32,8 +32,8 @@ chip-project = { workspace = true, features = ["gpu-compute"] }
 chip-demos.workspace = true
 chip-mcp.workspace = true
 chip-fixtures.workspace = true
-chip-cli = { version = "0.36.0", path = "../chip-cli" }
-chip-gui = { version = "0.36.0", path = "../chip-gui" }
+chip-cli = { version = "0.37.0", path = "../chip-cli" }
+chip-gui = { version = "0.37.0", path = "../chip-gui" }
 image.workspace = true
 monstertruck-io.workspace = true
 monstertruck-modeling.workspace = true
