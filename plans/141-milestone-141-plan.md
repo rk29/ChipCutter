@@ -96,7 +96,7 @@ Deliver the core UI-agnostic workholding geometry, seating math, collision solid
 
 ### 4. Project Validation, Rapid Avoidance, & Rule 6 Verification (`chip-project`)
 - Add fixture validation checks in `crates/chip-project/src/validation.rs`:
-  - `ViseJaws`: warn when `max_jaw_opening > 0` and stock clamping span exceeds `max_jaw_opening + 1e-4` (catching oversized blanks on the `128 mm` Inception Low Profile Vise); error on non-positive dimensions.
+  - `ViseJaws`: report a validation **error** when `max_jaw_opening > 0` and stock clamping span exceeds `max_jaw_opening + 1e-4` (catching oversized blanks on the `128 mm` Inception Low Profile Vise); error on non-positive dimensions.
   - `VBlock`: error on `v_angle_deg` outside `[30.0, 150.0]`, non-positive dims, or `groove_depth >= block_height - 1.0`.
   - `ParallelsPair`: error on non-positive dims; warn when the twin parallel bars overlap each other (`clear_channel_width_mm <= 0.0`).
   - `SetupBlock123`: error on non-finite `yaw_deg` or non-positive `pair_spacing` when `RiserPair`.
@@ -106,7 +106,7 @@ Deliver the core UI-agnostic workholding geometry, seating math, collision solid
 
 ## BDD Scenarios Planned
 
-- No `.feature` changes in M141 (pure `chip-cam` / `chip-project` workholding core, watertight mesh generation, validation, and E2E physics tests; Phase 37 3-driver BDD scenarios land in M145 after CLI/MCP/GUI parity lands in M142).
+- **Untags in M141:** None (`0` untagged yet — M141 builds the UI-agnostic `chip-cam` / `chip-project` workholding core, validation rules, and physics tests backing all 5 planned `@ignore` scenarios in `behavior/setups/expanded_workholding_fixtures.feature`; those 5 scenarios remain `@ignore` until CLI/MCP/GUI parity is wired and untagged in **M142**).
 
 ---
 

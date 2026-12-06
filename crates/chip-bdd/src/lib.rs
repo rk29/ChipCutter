@@ -336,6 +336,13 @@ impl SuiteReport {
         self.unsupported_by_driver > 0
     }
 
+    /// Returns `true` iff this driver reported at least one `@ignore` scenario
+    /// (`ignored_total > 0`).
+    #[must_use]
+    pub const fn has_ignored(&self) -> bool {
+        self.ignored_total > 0
+    }
+
     /// Number of scenarios applicable to this driver (`total - not_applicable`).
     #[must_use]
     pub const fn applicable_count(&self) -> usize {
@@ -617,6 +624,18 @@ impl MultiDriverReport {
     #[must_use]
     pub fn total_unsupported(&self) -> usize {
         self.reports.iter().map(|r| r.unsupported_by_driver).sum()
+    }
+
+    /// Returns `true` iff any included driver report has `ignored_total > 0`.
+    #[must_use]
+    pub fn has_ignored(&self) -> bool {
+        self.reports.iter().any(SuiteReport::has_ignored)
+    }
+
+    /// Returns the total count of `@ignore` scenarios across all included drivers.
+    #[must_use]
+    pub fn total_ignored(&self) -> usize {
+        self.reports.iter().map(|r| r.ignored_total).sum()
     }
 
     /// Formats a crisp multi-driver parity scoreboard table + per-driver failure/ignored details.

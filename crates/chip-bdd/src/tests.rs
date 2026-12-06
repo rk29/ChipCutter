@@ -834,6 +834,162 @@ fn suite_report_aggregates_active_ignored_and_disabled_counts_and_formats_tables
     assert!(bad_rep.format_markdown().contains("Active Fail"));
 }
 
+#[test]
+fn audit_scenarios_allows_unbound_steps_for_ignored_but_rejects_ambiguous_and_active_unbound() {
+    let mut reg = StepRegistry::new();
+    reg.register(
+        StepKind::When,
+        "a bound action",
+        &["shared ambiguous alias"],
+        dummy_handler_a,
+    );
+    reg.register(
+        StepKind::When,
+        "another bound action",
+        &["shared ambiguous alias"],
+        dummy_handler_b,
+    );
+
+    let ignored_unbound = ScenarioSpec {
+        id: "test/planned.feature::Planned scenario",
+        file_path: "behavior/test/planned.feature",
+        feature_name: "Planned Feature",
+        feature_description: "As a CNC Machinist",
+        tags: &["setups", "ignore"],
+        execution_mode: ExecutionMode::Ignored,
+        scenario_name: "Planned scenario",
+        steps: &[
+            StepSpec {
+                kind: StepKind::Given,
+                text: "an unbound future setup precondition",
+            },
+            StepSpec {
+                kind: StepKind::When,
+                text: "a bound action",
+            },
+            StepSpec {
+                kind: StepKind::Then,
+                text: "an unbound future assertion",
+            },
+        ],
+    };
+    let disabled_unbound = ScenarioSpec {
+        id: "test/disabled.feature::Disabled scenario",
+        tags: &["setups", "disabled"],
+        execution_mode: ExecutionMode::Disabled,
+        scenario_name: "Disabled scenario",
+        ..ignored_unbound
+    };
+    assert!(
+        reg.audit_scenarios(&[ignored_unbound, disabled_unbound])
+            .is_ok(),
+        "audit_scenarios must allow MissingBinding on @ignore and @disabled scenarios"
+    );
+
+    let ignored_ambiguous = ScenarioSpec {
+        id: "test/planned.feature::Ignored ambiguous",
+        file_path: "behavior/test/planned.feature",
+        feature_name: "Planned Feature",
+        feature_description: "As a CNC Machinist",
+        tags: &["setups", "ignore"],
+        execution_mode: ExecutionMode::Ignored,
+        scenario_name: "Ignored ambiguous",
+        steps: &[StepSpec {
+            kind: StepKind::When,
+            text: "shared ambiguous alias",
+        }],
+    };
+    let ambig_err = reg.audit_scenarios(&[ignored_ambiguous]);
+    assert!(
+        matches!(ambig_err, Err(ref errs) if errs.len() == 1 && errs[0].contains("ambiguous")),
+        "audit_scenarios must reject AmbiguousBinding even on @ignore scenarios, got {ambig_err:?}"
+    );
+
+    let active_unbound = ScenarioSpec {
+        id: "test/active.feature::Active unbound",
+        file_path: "behavior/test/active.feature",
+        feature_name: "Active Feature",
+        feature_description: "As a CNC Machinist",
+        tags: &["setups"],
+        execution_mode: ExecutionMode::Active,
+        scenario_name: "Active unbound",
+        steps: &[StepSpec {
+            kind: StepKind::Given,
+            text: "an unbound future setup precondition",
+        }],
+    };
+    let active_err = reg.audit_scenarios(&[active_unbound]);
+    assert!(
+        matches!(active_err, Err(ref errs) if errs.len() == 1 && errs[0].contains("no step handler bound")),
+        "audit_scenarios must reject MissingBinding on Active scenarios, got {active_err:?}"
+    );
+}
+
+#[test]
+fn ignored_scenario_with_unbound_step_reports_ignored_without_failing_suite() {
+    use crate::{driver::DriverSelection, run_multi_driver_suite_report};
+
+    let reg = StepRegistry::new();
+    let planned_spec = ScenarioSpec {
+        id: "test/planned.feature::Unbound planned scenario",
+        file_path: "behavior/test/planned.feature",
+        feature_name: "Planned Feature",
+        feature_description: "As a CNC Machinist",
+        tags: &["workholding", "ignore"],
+        execution_mode: ExecutionMode::Ignored,
+        scenario_name: "Unbound planned scenario",
+        steps: &[
+            StepSpec {
+                kind: StepKind::Given,
+                text: "a planned precondition without a Rust binding yet",
+            },
+            StepSpec {
+                kind: StepKind::Then,
+                text: "a planned assertion without a Rust binding yet",
+            },
+        ],
+    };
+
+    match execute_scenario_with_registry(&planned_spec, &reg, DEFAULT_BASE_SEED, 1) {
+        Ok(ScenarioOutcome::IgnoredFailed(failure)) => {
+            assert_eq!(failure.failing_step_idx, 0);
+            assert!(matches!(failure.error, StepError::MissingBinding { .. }));
+        }
+        other => panic!("expected Ok(ScenarioOutcome::IgnoredFailed), got {other:?}"),
+    }
+
+    let multi = run_multi_driver_suite_report(
+        &[planned_spec],
+        &reg,
+        DriverSelection::All,
+        DEFAULT_BASE_SEED,
+        1,
+    );
+    assert!(
+        multi.is_ok(),
+        "unbound @ignore scenario must not fail the suite"
+    );
+    assert!(
+        !multi.has_unsupported(),
+        "unbound @ignore scenario must not be counted as Not Yet Supported"
+    );
+    assert!(
+        multi.has_ignored(),
+        "MultiDriverReport::has_ignored() must report true when @ignore scenarios exist"
+    );
+    assert_eq!(multi.total_ignored(), 3);
+
+    for rep in &multi.reports {
+        assert!(rep.is_ok());
+        assert!(!rep.has_unsupported());
+        assert!(rep.has_ignored());
+        assert_eq!(rep.active_failed, 0);
+        assert_eq!(rep.unsupported_by_driver, 0);
+        assert_eq!(rep.ignored_total, 1);
+        assert_eq!(rep.ignored_known_fail, 1);
+    }
+}
+
 // ── Multi-driver BDD architecture unit tests ─────────────────────────────────────────────────────
 
 #[test]

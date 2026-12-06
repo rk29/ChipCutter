@@ -6,7 +6,8 @@
 //! stdout, writes a GitHub-Flavored Markdown summary when `GITHUB_STEP_SUMMARY` or
 //! `--markdown <path>` is set, and exits with status `0` iff all supported Active scenarios pass
 //! across every selected driver (and, when `--fail-on-unsupported` is passed, zero applicable
-//! scenarios report `Not Yet Supported`).
+//! scenarios report `Not Yet Supported`; and, when `--fail-on-ignored` is passed, zero `@ignore`
+//! scenarios remain).
 
 use std::{env, fs, io::Write as _, path::PathBuf, process::ExitCode, str::FromStr as _};
 
@@ -16,6 +17,7 @@ fn main() -> ExitCode {
     let mut markdown_out: Option<PathBuf> = None;
     let mut driver_override: Option<DriverSelection> = None;
     let mut fail_on_unsupported = false;
+    let mut fail_on_ignored = false;
     let mut args = env::args().skip(1);
 
     while let Some(arg) = args.next() {
@@ -47,14 +49,19 @@ fn main() -> ExitCode {
             "--fail-on-unsupported" => {
                 fail_on_unsupported = true;
             }
+            "--fail-on-ignored" => {
+                fail_on_ignored = true;
+            }
             "--help" | "-h" => {
                 println!(
-                    "Usage: bdd-report [--driver <in-process|cli|gui|all>] [--markdown <path>] [--fail-on-unsupported]\n\n\
+                    "Usage: bdd-report [--driver <in-process|cli|gui|all>] [--markdown <path>] [--fail-on-unsupported] [--fail-on-ignored]\n\n\
                      Flags:\n  \
                        --driver <sel>          Driver(s) to execute (`in-process`, `cli`, `gui`, or `all`)\n  \
                        --markdown <path>       Write GitHub-Flavored Markdown parity report to `<path>`\n  \
                        --fail-on-unsupported   Exit non-zero if any selected driver reports `Not Yet Supported > 0`\n  \
-                                               (permanently out-of-surface `Not Applicable` scenarios remain allowed)\n\n\
+                                               (permanently out-of-surface `Not Applicable` scenarios remain allowed)\n  \
+                       --fail-on-ignored       Exit non-zero if any selected driver reports `Ignored (@ignore) > 0`\n  \
+                                               (enforces zero remaining `@ignore` scenarios at phase completion / release)\n\n\
                      Environment variables:\n  \
                        CHIP_BDD_DRIVER         Default driver (`in-process`, `cli`, `gui`, or `all`)\n  \
                        CHIP_BDD_SEED=<u64>     Pin deterministic base seed\n  \
@@ -127,6 +134,8 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    let mut gate_failed = false;
+
     if fail_on_unsupported && report.has_unsupported() {
         let offending: Vec<String> = report
             .reports
@@ -139,6 +148,25 @@ fn main() -> ExitCode {
             report.total_unsupported(),
             offending.join(", ")
         );
+        gate_failed = true;
+    }
+
+    if fail_on_ignored && report.has_ignored() {
+        let offending: Vec<String> = report
+            .reports
+            .iter()
+            .filter(|r| r.has_ignored())
+            .map(|r| format!("{} ({})", r.driver, r.ignored_total))
+            .collect();
+        eprintln!(
+            "error: --fail-on-ignored gate failed: {} ignored (@ignore) scenario(s) across driver(s): {}",
+            report.total_ignored(),
+            offending.join(", ")
+        );
+        gate_failed = true;
+    }
+
+    if gate_failed {
         return ExitCode::FAILURE;
     }
 

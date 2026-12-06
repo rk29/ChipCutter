@@ -3,7 +3,7 @@
 ## Goal
 
 Complete Phase 37 end-to-end verification, behavioral test coverage, GUI integration validation, and specification synchronization across `behavior/`, `chip-bdd`, `chip-gui`, `chip-cli`, `chip-mcp`, and `specs/`:
-1. **3-Driver BDD Coverage (`179` → `184` scenarios):** Author two new persona-grounded Gherkin feature files (`behavior/setups/expanded_workholding_fixtures.feature` and `behavior/project/builtin_sample_persistence.feature`) wired across `InProcess`, `CLI`, and `GUI` with **ZERO edits to existing `.feature` files** (strict Rule 5!) and `bdd-report --driver all --fail-on-unsupported` passing with **`0` `Not Yet Supported`**.
+1. **3-Driver BDD Verification & Zero-`@ignore` Enforcement (`179` → `190` Active Scenarios):** Complete multi-driver verification (`CHIP_BDD_SEEDS=3`), negative step-library unit tests (Rule 4), and any final binding polish across all **11 Phase 37 scenarios** authored at planning time across `behavior/setups/expanded_workholding_fixtures.feature` (5), `behavior/project/builtin_sample_persistence.feature` (2), and `behavior/gui/workspace_polish_and_status_bar.feature` (4), enforcing **`bdd-report --driver all --fail-on-unsupported --fail-on-ignored`** (**`0` `@ignore` remaining**, **`0` `Not Yet Supported`**, and **ZERO edits to pre-existing `.feature` files** per Rule 5).
 2. **GUI Integration Verification (`7.1`, `7.2`, `7.4`):** Add dedicated headless GUI integration tests verifying Sample Projects Gallery 30-frame Dark/Light stability & lazy JPEG thumbnail decode, Reset & Fit Isometric Camera across every load path (and preservation on `ReloadRebind`), and Persistent Bottom Status Bar stability, job progress/cancel, dirty badge, and clickable MCP toggle (including mandatory network-token Settings redirect).
 3. **Full Specification Sync & `AGENTS.md` §4 Release Gate:** Synchronize `specs/{03,08,09,10,12,13}*.md` (marking Phase 37 `Completed — M141–M145`) and pass every check in `AGENTS.md` §4 cleanly.
 
@@ -13,15 +13,8 @@ Complete Phase 37 end-to-end verification, behavioral test coverage, GUI integra
 
 - **Crates & Files:**
   - `behavior/` & `chip-bdd`:
-    - **NEW** `behavior/setups/expanded_workholding_fixtures.feature` (3 scenarios; ZERO edits to any existing `.feature` file!)
-    - **NEW** `behavior/project/builtin_sample_persistence.feature` (2 scenarios; ZERO edits to any existing `.feature` file!)
-    - `crates/chip-bdd/src/driver/mod.rs`, `driver/in_process.rs`, `driver/cli/`, `driver/gui/` — add typed `BddDriver` domain hooks:
-      - `exercise_vblock_fixture_seating_and_collision`
-      - `exercise_low_profile_vise_jaws_capacity_and_collision`
-      - `exercise_parallels_and_block123_elevation_and_collision`
-      - `exercise_builtin_sample_save_and_reload`
-      - `exercise_builtin_sample_chipz_materialization`
-    - `crates/chip-bdd/src/steps/phase37_workholding_and_samples.rs` & `steps/mod.rs` — canonical step bindings + negative assertion unit tests (Rule 4)
+    - Verify all **11 Phase 37 scenarios** across `behavior/setups/expanded_workholding_fixtures.feature` (5), `behavior/project/builtin_sample_persistence.feature` (2), and `behavior/gui/workspace_polish_and_status_bar.feature` (4) are untagged (zero `@ignore` remaining; zero edits to any pre-existing `.feature` file!)
+    - `crates/chip-bdd/src/tests.rs` & `crates/chip-bdd/src/steps/` — add negative assertion unit tests (Rule 4) for new Phase 37 assertion steps and close any remaining multi-seed or cross-driver edge cases across `InProcess`, `CLI`, and `GUI`
   - `chip-gui`:
     - `crates/chip-gui/tests/phase37_workspace_polish.rs` *(NEW)* — headless GUI integration suite covering:
       - `7.1` Sample Projects Gallery visual card grid: 30-frame stability (`<= 1.0 px` outer-rect drift in Dark & Light themes across category switches and search filtering), lazy thumbnail decode for all 33 catalog cards, and 0-match empty state recovery
@@ -32,7 +25,7 @@ Complete Phase 37 end-to-end verification, behavioral test coverage, GUI integra
     - `specs/08-ui-viewport.md` — mark Phase 37 Sample Projects Gallery redesign (`7.1`), Reset & Fit Isometric Camera (`7.2`), and Persistent Bottom Status Bar with clickable MCP toggle (`7.4`) `Completed`
     - `specs/09-persistence-cli.md` — mark Phase 37 `builtin://sample/<slug>/<asset>` persistence + `.chipz` materialization (`7.3`) and new `workholding` CLI subcommands (`4.5`–`4.7`) `Completed`
     - `specs/10-roadmap.md` — update Phase 37 heading from `(Planned — M141–M145)` to `(Completed — M141–M145)` with final verified metrics
-    - `specs/12-behavior-testing.md` — update BDD scoreboard to `184` scenarios across 9 domain directories (`in-process: 184/184`, `cli: 168/168` applicable + `16` N/A, `gui: 183/183` applicable + `1` N/A; `0` `Not Yet Supported`)
+    - `specs/12-behavior-testing.md` — update BDD scoreboard to `190` Active scenarios (`0` `@ignore`, `0` `Not Yet Supported`) across 9 domain directories (`in-process: 190/190`, `cli: 170/170` applicable + `20` N/A, `gui: 189/189` applicable + `1` N/A)
     - `specs/13-mcp-automation.md` — mark Phase 37 `workholding_add` extensions (`vblock`, `parallels`, `block_123`, `inception_low_profile`) and Bottom Status Bar clickable MCP toggle `Implemented`
 - **New External Dependencies:** None.
 - **Invariants Preserved:**
@@ -46,24 +39,13 @@ Complete Phase 37 end-to-end verification, behavioral test coverage, GUI integra
 
 ## Proposed Changes
 
-### 1. New 3-Driver BDD Scenarios (`behavior/`, `chip-bdd`)
-- **`behavior/setups/expanded_workholding_fixtures.feature` (`@setups @workholding`, `As a CNC Machinist`):**
-  1. `V-block fixture seats cylindrical or diamond-oriented bar stock and protects block cheeks and bridge clamp from collisions`
-     - **Drivers:** `InProcess`, `CLI` (`workholding add-vblock` + `validate` + `simulate`), `GUI` (`add_vblock_fixture_headless` + `simulate_and_wait_headless`).
-     - Uses `GenCtx` to sample valid bar diameter/stock dimensions and V-angle class (`90°` / custom angle) with bridge clamp enabled; verifies exact seated placement, rapid avoidance over the clamp, and simulation catching an intentional fixture collision while safe operations pass with zero collisions.
-  2. `Low-profile machinist vise with reversible serrated or step jaws validates jaw opening capacity and protects the vise body from collisions`
-     - **Drivers:** `InProcess`, `CLI` (`workholding add-vise --preset inception-low-profile` + `soft-jaws --bolt-pattern inception-low-profile` + `validate` + `simulate`), `GUI` (`add_vise_preset_headless` + `simulate_and_wait_headless`).
-     - Exercises both serrated and stepped smooth jaw modes, confirms oversized stock triggers a jaw-opening capacity warning during validation, and verifies simulation catches vise jaw/body collisions while safe operations finish collision-free.
-  3. `Machinist parallels and 1-2-3 setup blocks elevate stock cleanly across imperial, metric, and face-up orientations while catching fixture collisions`
-     - **Drivers:** `InProcess`, `CLI` (`workholding add-parallels` + `workholding add-block-123` + `validate` + `simulate`), `GUI` (`add_parallels_fixture_headless` + `add_block123_fixture_headless` + `simulate_and_wait_headless`).
-     - Exercises matched parallels auto-spaced for through-cut clearance and 1-2-3 setup blocks across imperial/metric standards, all three face-up orientations, and riser-pair/end-stop layouts; verifies simulation detects fixture collisions when a tool encroaches into a parallel or end stop while safe cuts complete cleanly.
-- **`behavior/project/builtin_sample_persistence.feature` (`@project @bundle`, `As a CNC Machinist`):**
-  4. `Saving a built-in sample project as a standalone project file reloads its primary and fixture geometry cleanly in a new session`
-     - **Drivers:** `InProcess`, `CLI`, `GUI`.
-     - Opens a built-in sample (covering both primary 3D geometry and preloaded fixture geometry), saves it to an isolated directory as a standalone `.chip.toml` without manually copying external geometry files, reloads it cleanly into a fresh session, and verifies validation and toolpath generation succeed.
-  5. `Packing a saved built-in sample project into a portable .chipz bundle materializes concrete geometry files for offline sharing`
-     - **Drivers:** `InProcess`, `CLI` (`bundle pack` + `bundle unpack` + `validate`), `GUI` (`export_chipz_headless` + `open_chipz_headless`).
-     - Packs the saved built-in sample `.chip.toml` into a `.chipz` archive, unpacks into a clean directory, confirms concrete model/fixture files exist on disk inside the extracted archive, and verifies the unpacked project validates cleanly.
+### 1. Multi-Driver BDD Hardening & Zero-`@ignore` Gate (`behavior/`, `chip-bdd`)
+- Confirm all **11 Phase 37 scenarios** (authored `@ignore` at planning time and untagged in M142–M144) pass deterministically across `CHIP_BDD_SEEDS=3` on every applicable driver:
+  - **`behavior/setups/expanded_workholding_fixtures.feature` (5 scenarios — `InProcess`, `CLI`, `GUI`; untagged in M142)**
+  - **`behavior/project/builtin_sample_persistence.feature` (2 scenarios — `InProcess`, `CLI`, `GUI`; untagged in M143)**
+  - **`behavior/gui/workspace_polish_and_status_bar.feature` (4 scenarios — `InProcess`, `GUI`; `Not Applicable` on `CLI`; untagged in M143–M144)**
+- Add Rule 4 negative assertion unit tests in `crates/chip-bdd/src/tests.rs` proving every new Phase 37 `Then` assertion genuinely rejects defective inputs.
+- Enforce `bdd-report --driver all --fail-on-unsupported --fail-on-ignored` to mechanically verify **zero `@ignore`** and **zero `Not Yet Supported`** across the entire `190`-scenario catalog before phase completion.
 
 ### 2. Dedicated GUI Integration Suite (`crates/chip-gui/tests/phase37_workspace_polish.rs`)
 - **Sample Gallery (`7.1`):** Runs 30 consecutive headless frames in both Studio Dark and Daylight Light while toggling categories and typing search queries; asserts `<= 1.0 px` outer window rect drift, verifies all 33 embedded thumbnails decode to non-empty `320×198` textures, and asserts `"Clear Filter"` recovers cleanly from a 0-match query.
@@ -78,13 +60,22 @@ Complete Phase 37 end-to-end verification, behavioral test coverage, GUI integra
 
 ## BDD Scenarios Planned
 
-- **New file 1:** `behavior/setups/expanded_workholding_fixtures.feature` (3 scenarios; **0 modifications** to existing `.feature` files):
-  1. `V-block fixture seats cylindrical or diamond-oriented bar stock and protects block cheeks and bridge clamp from collisions` (`InProcess`, `CLI`, `GUI`)
-  2. `Low-profile machinist vise with reversible serrated or step jaws validates jaw opening capacity and protects the vise body from collisions` (`InProcess`, `CLI`, `GUI`)
-  3. `Machinist parallels and 1-2-3 setup blocks elevate stock cleanly across imperial, metric, and face-up orientations while catching fixture collisions` (`InProcess`, `CLI`, `GUI`)
-- **New file 2:** `behavior/project/builtin_sample_persistence.feature` (2 scenarios; **0 modifications** to existing `.feature` files):
-  4. `Saving a built-in sample project as a standalone project file reloads its primary and fixture geometry cleanly in a new session` (`InProcess`, `CLI`, `GUI`)
-  5. `Packing a saved built-in sample project into a portable .chipz bundle materializes concrete geometry files for offline sharing` (`InProcess`, `CLI`, `GUI`)
+- **Zero `@ignore` Verification Gate (all 11 Phase 37 scenarios Active across all applicable drivers):**
+  - `behavior/setups/expanded_workholding_fixtures.feature` (5 scenarios; untagged in M142):
+    1. `V-block workholding seats cylindrical stock on the V-cradle and guards against rapid collisions`
+    2. `Low-profile vise preset clamps stock within its jaw capacity with reversible step jaws and guards against rapid collisions`
+    3. `Low-profile vise reports a validation error when stock width exceeds maximum jaw opening`
+    4. `Matched machinist parallels elevate stock for through-cuts while guarding against cutter collisions into the parallels`
+    5. `1-2-3 setup blocks support stock in any of the three face-up orientations with collision guarding and project persistence`
+  - `behavior/project/builtin_sample_persistence.feature` (2 scenarios; untagged in M143):
+    6. `Saving a built-in sample project with synthetic part and fixture geometry as a standalone project file reloads cleanly`
+    7. `Exporting a built-in sample project as a portable archive packages its geometry files and reloads cleanly after unpacking`
+  - `behavior/gui/workspace_polish_and_status_bar.feature` (4 scenarios; untagged in M143–M144):
+    8. `Opening a project or built-in sample resets the 3D viewport camera to an isometric view fitted to the model, stock, and enabled fixtures`
+    9. `Sample Projects Gallery displays preview thumbnails for every built-in sample while keeping dialog dimensions stable across filters`
+    10. `Clicking the bottom status bar automation control toggles the local automation server cleanly while keeping status bar layout stable`
+    11. `Clicking the bottom status bar automation control in network mode without an access token opens server settings instead of starting unauthenticated`
+- **Hard Gate:** `bdd-report --driver all --fail-on-unsupported --fail-on-ignored` must exit `0` (**0 `@ignore`**, **0 `Not Yet Supported`**) before Phase 37 is marked complete or released.
 
 ---
 
@@ -99,11 +90,11 @@ Run the complete `AGENTS.md` §4 verification gate:
 6. `cargo test --locked -p chip-cli --bin chipcutter cli_parser_fits_inside_small_windows_stack`
 7. `cargo test --locked -p chip-gui --test docs_samples_parity --test ui_hygiene_guards --test phase37_workspace_polish --test gui_mcp_e2e`
 8. `cargo test --locked -p chip-mcp --test mcp_e2e`
-9. All 3 BDD drivers + parity gate:
+9. All 3 BDD drivers + parity & zero-`@ignore` gate:
    - `CHIP_BDD_DRIVER=in-process cargo test --locked -p chip-bdd`
    - `CHIP_BDD_DRIVER=cli cargo test --locked -p chip-bdd`
    - `CHIP_BDD_DRIVER=gui WGPU_BACKEND=vulkan cargo test --locked -p chip-bdd`
-   - `WGPU_BACKEND=vulkan CHIP_BDD_SEEDS=3 cargo run --release --locked -p chip-bdd --bin bdd-report -- --driver all --fail-on-unsupported`
+   - `WGPU_BACKEND=vulkan CHIP_BDD_SEEDS=3 cargo run --release --locked -p chip-bdd --bin bdd-report -- --driver all --fail-on-unsupported --fail-on-ignored`
 10. License & advisory checks:
     - `cargo deny check`
     - `cargo deny --no-default-features --features chip-gui/flatpak-portal check`

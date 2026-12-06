@@ -222,12 +222,31 @@ impl StepRegistry {
     }
 
     /// Verifies that every step across every discovered [`ScenarioSpec`] resolves unambiguously.
+    ///
+    /// - For [`ExecutionMode::Active`] scenarios, both [`StepError::MissingBinding`] and
+    ///   [`StepError::AmbiguousBinding`] are reported as errors.
+    /// - For [`ExecutionMode::Ignored`] and [`ExecutionMode::Disabled`] scenarios,
+    ///   [`StepError::AmbiguousBinding`] is still rejected, while [`StepError::MissingBinding`] is
+    ///   allowed so newly planned `@ignore` scenarios can be committed before their Rust step
+    ///   bindings exist.
     pub fn audit_scenarios(&self, scenarios: &[ScenarioSpec]) -> Result<(), Vec<String>> {
         let mut errors = Vec::new();
         for sc in scenarios {
+            let mode = match sc.execution_mode_from_tags() {
+                Ok(m) => m,
+                Err(msg) => {
+                    errors.push(format!("[{} :: {}] {msg}", sc.file_path, sc.scenario_name));
+                    continue;
+                }
+            };
             for step in sc.steps {
-                if let Err(err) = self.resolve(step.kind, step.text) {
-                    errors.push(format!("[{} :: {}] {err}", sc.file_path, sc.scenario_name));
+                match self.resolve(step.kind, step.text) {
+                    Ok(_) => {}
+                    Err(StepError::MissingBinding { .. })
+                        if matches!(mode, ExecutionMode::Ignored | ExecutionMode::Disabled) => {}
+                    Err(err) => {
+                        errors.push(format!("[{} :: {}] {err}", sc.file_path, sc.scenario_name));
+                    }
                 }
             }
         }

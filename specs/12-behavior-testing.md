@@ -16,7 +16,7 @@ The system is governed by seven formal authoring rules in [behavior/RULES.md](..
 
 ## Directory Layout
 
-The behavioral catalog comprises **179 scenarios** organized across 9 stable domain directories (plus formal personas and authoring rules):
+The behavioral catalog comprises **190 scenarios** (**179 Active** + **11 planned Phase 37 `@ignore`**) organized across 9 stable domain directories (plus formal personas and authoring rules):
 
 ```text
 behavior/
@@ -75,18 +75,23 @@ generated_scenarios.rs  ──► one native `#[test] fn <domain>__<file>__<scen
 
 ## Scenario Execution Modes: Active vs. Ignored vs. Disabled
 
-When documenting desired behaviors before a bug is fixed — or temporarily quarantining a scenario — `chip-bdd` distinguishes sharply between **ignored** tests and **disabled** tests:
+When planning incoming phase behaviors before code exists, documenting desired behaviors before a bug is fixed, or temporarily quarantining a scenario, `chip-bdd` distinguishes sharply between **ignored** tests and **disabled** tests:
 
 | Mode | Gherkin Tag | Runs During `cargo test`? | Build Outcome on Failure | Intended Use |
 |---|---|---|---|---|
-| **Active** *(default)* | *(none)* | **Yes** | **Fails build** | Normal passing behavioral contract. |
-| **Ignored** *(known failure)* | `@ignore` | **Yes** — executes every step normally | **Does NOT fail build** (prints `[BDD IGNORED]` diagnostic with seed & failing step; prints `[BDD IGNORED -> NOW PASSING]` if it passes so it can be un-ignored) | Behaviors that currently fail against existing code and are queued for a follow-up fix. Running them continuously ensures they do not silently rot, crash, or break step bindings while awaiting the fix. |
+| **Active** *(default)* | *(none)* | **Yes** | **Fails build** | Normal passing behavioral contract. Every step MUST resolve unambiguously. |
+| **Ignored** *(planned or known failure)* | `@ignore` | **Yes** — executes every step normally | **Does NOT fail build** (records `IgnoredFailed` under `Ignored` on missing step binding or assertion failure, printing `[BDD IGNORED]` with seed & failing step; prints `[BDD IGNORED -> NOW PASSING]` if all steps pass so it can be un-ignored) | Incoming phase scenarios committed during planning before Rust step bindings or implementation exist, or behaviors currently failing against existing code and queued for a fix. Running them continuously ensures they do not silently rot or hide when ready to promote to Active. |
 | **Disabled** *(skipped)* | `@disabled` | **No** — emitted with Rust's `#[ignore]` attribute (runs only if explicitly requested via `--ignored`) | Skipped | Scenarios that cannot safely execute yet (e.g., trigger a hang, abort, or require unavailable external tooling) and must be excluded from normal runs until remediated. |
+
+### Planning (`@ignore`) → Implementation → Phase-Completion Lifecycle
+1. **Planning:** When planning a new phase alongside `plans/` and `specs/10-roadmap.md`, author the phase's incoming `.feature` scenarios under `behavior/` tagged `@ignore`. `StepRegistry::audit_scenarios` allows `StepError::MissingBinding` on `@ignore` (and `@disabled`) scenarios while still rejecting `StepError::AmbiguousBinding` everywhere and rejecting any `MissingBinding` on `Active` scenarios. Unbound `@ignore` steps execute cleanly as `ScenarioOutcome::IgnoredFailed` (counted strictly under `Ignored`, never `Failed` or `Not Yet Supported`).
+2. **Implementation:** As each milestone implements a behavior across its applicable drivers (`InProcess`, `CLI`, `GUI`), bind its canonical steps in `crates/chip-bdd` and remove the `@ignore` tag so the scenario enters **Active** enforcement.
+3. **Phase Completion & Release Gate (`--fail-on-ignored`):** **Zero `@ignore` scenarios** may remain before completing or releasing a phase. Running `bdd-report --driver all --fail-on-unsupported --fail-on-ignored` exits non-zero if any driver reports `ignored_total > 0`. Any remaining `@ignore` scenario at phase end must either be verified and untagged or explicitly moved back to the Backlog with its scenario deferred/removed.
 
 ### Constraints on Lifecycle Tags
 - `@ignore` and `@disabled` are **mutually exclusive** on the same scenario; tagging a scenario with both fails the meta-audit.
-- Both `@ignore` and `@disabled` scenarios are still parsed at compile time and verified by `all_discovered_feature_steps_are_bound` so their step bindings cannot drift.
-- `@ignore` and `@disabled` are temporary lifecycle states: once the underlying bug is fixed, the tag is removed so the scenario returns to **Active** enforcement.
+- All scenarios (including `@ignore` and `@disabled`) are parsed at compile time and audited for persona compliance (Rule 6), forbidden runner-mechanic tags (Rule 5), and step-binding ambiguity; `Active` scenarios additionally enforce 100% step-binding completeness.
+- `@ignore` and `@disabled` are temporary lifecycle states: before phase completion or release, every `@ignore` tag must be removed (promoted to **Active**) or the unimplemented behavior must be explicitly returned to the Backlog.
 
 ---
 
@@ -140,16 +145,23 @@ Every applicable scenario across the full 179-scenario catalog runs and passes a
 | `cli` | 179 | 163 | 163 | 163 | 0 | 0 | 0 | **0** | 16 |
 | `gui` | 179 | 178 | 178 | 178 | 0 | 0 | 0 | **0** | 1 |
 
-#### Planned Phase 37 BDD Additions (M145 — `179` → `184` Scenarios)
-Phase 37 adds **5 new persona-grounded (`As a CNC Machinist`) scenarios** across two new `.feature` files with **zero modifications to any pre-existing `.feature` file** (strict Rule 5 compliance) and full 3-driver wiring (`InProcess`, `CLI`, `GUI`; `0` `Not Yet Supported`):
-- **`behavior/setups/expanded_workholding_fixtures.feature` (3 scenarios):**
-  1. V-block fixture seating (`round` / `square-on-diamond`) + cheek/bridge-clamp collision protection.
-  2. Low-profile machinist vise reversible serrated / step jaws, jaw-opening capacity validation warning, and vise body collision protection.
-  3. Machinist parallels and imperial/metric 1-2-3 setup blocks across face-up orientations and riser/end-stop layouts with fixture collision detection.
-- **`behavior/project/builtin_sample_persistence.feature` (2 scenarios):**
-  4. Saving a built-in sample project as a standalone `.chip.toml` and reloading primary + preloaded fixture geometry cleanly in a fresh session.
-  5. Packing a saved built-in sample project into a portable `.chipz` bundle materializing concrete geometry files on disk and validating cleanly after unpack.
-- Target Phase 37 scoreboard upon M145 completion: `in-process: 184/184`, `cli: 168/168` applicable + `16` N/A, `gui: 183/183` applicable + `1` N/A (`0` `Not Yet Supported`).
+#### Planned Phase 37 BDD Additions (`179` Active + `11` Planned `@ignore` = `190` Total)
+Phase 37 commits **11 new persona-grounded (`As a CNC Machinist`) incoming scenarios** tagged `@ignore` at planning time across **three new `.feature` files** with **zero modifications to any pre-existing `.feature` file** (strict Rule 5 compliance). Each milestone untags its scenarios once wired across all applicable drivers (`InProcess`, `CLI`, `GUI`), and M145 enforces `--fail-on-ignored` (`0` remaining `@ignore`, `0` `Not Yet Supported`):
+- **`behavior/setups/expanded_workholding_fixtures.feature` (5 `@ignore` scenarios — core in M141, wired & untagged in M142 across `InProcess`, `CLI`, `GUI`):**
+  1. `V-block workholding seats cylindrical stock on the V-cradle and guards against rapid collisions` (`4.5`)
+  2. `Low-profile vise preset clamps stock within its jaw capacity with reversible step jaws and guards against rapid collisions` (`4.6`)
+  3. `Low-profile vise reports a validation error when stock width exceeds maximum jaw opening` (`4.6` negative error case)
+  4. `Matched machinist parallels elevate stock for through-cuts while guarding against cutter collisions into the parallels` (`4.7`)
+  5. `1-2-3 setup blocks support stock in any of the three face-up orientations with collision guarding and project persistence` (`4.7`)
+- **`behavior/project/builtin_sample_persistence.feature` (2 `@ignore` scenarios — wired & untagged in M143 across `InProcess`, `CLI`, `GUI`):**
+  6. `Saving a built-in sample project with synthetic part and fixture geometry as a standalone project file reloads cleanly` (`7.3`)
+  7. `Exporting a built-in sample project as a portable archive packages its geometry files and reloads cleanly after unpacking` (`7.3`)
+- **`behavior/gui/workspace_polish_and_status_bar.feature` (4 `@ignore` scenarios — `InProcess` & `GUI`; `Not Applicable` on `CLI`):**
+  8. `Opening a project or built-in sample resets the 3D viewport camera to an isometric view fitted to the model, stock, and enabled fixtures` (`7.2` — wired & untagged in M143)
+  9. `Sample Projects Gallery displays preview thumbnails for every built-in sample while keeping dialog dimensions stable across filters` (`7.1` — wired & untagged in M144)
+  10. `Clicking the bottom status bar automation control toggles the local automation server cleanly while keeping status bar layout stable` (`7.4` — wired & untagged in M144)
+  11. `Clicking the bottom status bar automation control in network mode without an access token opens server settings instead of starting unauthenticated` (`7.4` negative security gate — wired & untagged in M144)
+- Target Phase 37 scoreboard upon M145 completion (`0` `@ignore`, `0` `Not Yet Supported`): `in-process: 190/190`, `cli: 170/170` applicable + `20` N/A, `gui: 189/189` applicable + `1` N/A.
 
 #### `UnsupportedByDriver` vs. `NotApplicableToDriver` & Zero-Fake-Pass Guarantee
 - **`NotApplicableToDriver` (`Not Applicable`):** Returned when a scenario requires an interface surface permanently outside the driver (for example, pointer hover, drag-and-drop tree reordering, or 3D viewport frame-rate interactions under `cli`, or CLI-only `build` command behavior under `gui`). These scenarios are excluded from the driver's **Applicable** denominator and remain permitted under `--fail-on-unsupported`.
@@ -157,8 +169,8 @@ Phase 37 adds **5 new persona-grounded (`As a CNC Machinist`) scenarios** across
 - **Fake-pass prevention:** `BddWorld` tracks a `driver_invoked` flag; for any non-`InProcess` driver (`cli` or `gui`), a scenario that completes its steps without invoking a real driver action is automatically reclassified as `UnsupportedByDriver` rather than falsely reporting `Passed`.
 - Driver selection is configured strictly out-of-band via `CHIP_BDD_DRIVER=<in-process|cli|gui|all>` or `bdd-report --driver <in-process|cli|gui|all>`.
 
-### 5. Multi-Driver Build Report Statistics & Strict Parity CI Gate (`bdd-report`)
-`crates/chip-bdd` ships a companion report binary (`cargo run --release -p chip-bdd --bin bdd-report -- --driver <in-process|cli|gui|all> [--markdown <path>] [--fail-on-unsupported]`) backed by `chip_bdd::SuiteReport`, `chip_bdd::MultiDriverReport`, and the shared compile-time catalog (`chip_bdd::catalog::ALL_SCENARIOS`):
+### 5. Multi-Driver Build Report Statistics & Strict Parity / Zero-`@ignore` Gates (`bdd-report`)
+`crates/chip-bdd` ships a companion report binary (`cargo run --release -p chip-bdd --bin bdd-report -- --driver <in-process|cli|gui|all> [--markdown <path>] [--fail-on-unsupported] [--fail-on-ignored]`) backed by `chip_bdd::SuiteReport`, `chip_bdd::MultiDriverReport`, and the shared compile-time catalog (`chip_bdd::catalog::ALL_SCENARIOS`):
 - Executes every `Active` and `Ignored` (`@ignore`) scenario across the selected driver(s) (honoring `CHIP_BDD_SEED`, `CHIP_BDD_SEEDS`, and `CHIP_BDD_DRIVER`) while skipping `Disabled` (`@disabled`) scenarios.
 - Prints a structured multi-driver parity scoreboard table to stdout and (when `GITHUB_STEP_SUMMARY` or `--markdown <path>` is set) emits a GitHub-Flavored Markdown parity table plus per-driver failure/ignored/disabled details:
   - Per-driver **Total**, **Applicable**, **Supported**, **Passed**, **Failed**, **Ignored**, **Disabled**, **Not Yet Supported**, and **Not Applicable** counts
@@ -166,7 +178,8 @@ Phase 37 adds **5 new persona-grounded (`As a CNC Machinist`) scenarios** across
   - Ignored (`@ignore`) known-fail and now-passing lists, plus Disabled (`@disabled`) lists
   - Seed, iteration count, and total elapsed time
 - **Strict `--fail-on-unsupported` CI Enforcement:** `SuiteReport::has_unsupported()`, `MultiDriverReport::has_unsupported()`, and `MultiDriverReport::total_unsupported()` expose parity backlog counts programmatically. Passing `--fail-on-unsupported` causes `bdd-report` to exit non-zero (with a clear stderr diagnostic naming the offending drivers and counts) if **any** selected driver reports `unsupported_by_driver > 0`, while continuing to allow `not_applicable_to_driver` for permanently out-of-surface scenarios.
-- `.github/workflows/ci.yml` executes `cargo run --release -p chip-bdd --bin bdd-report -- --driver all --fail-on-unsupported` on every push and pull request across Linux, Windows, and macOS and publishes the full 3-driver parity table to `$GITHUB_STEP_SUMMARY`—locking in permanent **0 `Not Yet Supported`** parity whenever new behaviors are added.
+- **Strict `--fail-on-ignored` Phase-Completion & Release Gate:** `SuiteReport::has_ignored()`, `MultiDriverReport::has_ignored()`, and `MultiDriverReport::total_ignored()` expose remaining `@ignore` scenario counts programmatically. Passing `--fail-on-ignored` causes `bdd-report` to exit non-zero (listing offending drivers and ignored counts) if **any** selected driver reports `ignored_total > 0`—mechanically guaranteeing zero unimplemented `@ignore` scenarios remain when completing or releasing a phase.
+- `.github/workflows/ci.yml` executes `cargo run --release -p chip-bdd --bin bdd-report -- --driver all --fail-on-unsupported` on every push and pull request across Linux, Windows, and macOS and publishes the full 3-driver parity table to `$GITHUB_STEP_SUMMARY`—locking in permanent **0 `Not Yet Supported`** parity while allowing planned `@ignore` scenarios during in-flight phase branches; phase-completion and release gates additionally enforce `--fail-on-ignored`.
 
 ### 6. Execution Environments (Domain vs. Headless GUI vs. Hardware GPU)
 Without leaking any environment tags into `.feature` files:
@@ -178,9 +191,10 @@ Without leaking any environment tags into `.feature` files:
 
 ## Governance & Lifecycle (Rules 3, 5 & 6)
 
-- **Adding behaviors:** Add a new `.feature` file (or a new `Scenario:` in an existing domain file), ensure its `As a <Persona>` header matches `behavior/personas/*.md`, and bind any new canonical steps in `crates/chip-bdd/src/steps/`.
+- **Adding behaviors:** During phase planning, add new `.feature` files (or new `Scenario:` entries) tagged `@ignore` alongside `plans/` and `specs/10-roadmap.md`, ensuring each `As a <Persona>` header matches `behavior/personas/*.md`. As each milestone implements the behavior across applicable drivers, bind its canonical steps in `crates/chip-bdd/src/steps/` and remove `@ignore`.
 - **Changing or removing behaviors:** Only modify an existing `Scenario:` when the product behavior intentionally changes; remove retired scenarios only at planned version boundaries with release-note traceability.
 - **Mechanical audits in `crates/chip-bdd`:** Built-in meta-tests automatically verify:
-  - Every `behavior/**/*.feature` file parses cleanly and every step resolves to exactly one handler.
+  - Every `behavior/**/*.feature` file parses cleanly, zero step bindings are ambiguous, and every step in every `Active` scenario resolves to exactly one handler (`@ignore` and `@disabled` scenarios may temporarily have unbound steps until implemented).
   - Every `Feature:` references a defined persona in `behavior/personas/`.
   - No forbidden runner/CI-mechanics tags leak into `.feature` files, and no scenario carries both `@ignore` and `@disabled`.
+  - Phase completion and release gates run `bdd-report --driver all --fail-on-unsupported --fail-on-ignored` to enforce zero `Not Yet Supported` and zero remaining `@ignore` scenarios.

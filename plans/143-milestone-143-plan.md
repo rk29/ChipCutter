@@ -30,6 +30,10 @@ Deliver Backlog items **7.3** (*Built-In Sample Model Persistence When Saving `.
     - `crates/chip-gui/src/app/loader/mod.rs` — preserve `builtin://` URIs untouched in `normalize_project_paths_for_save`; resolve `builtin://` URIs in `load_project_from_disk`, `reload_fixture_models_from_disk`, and background model load spawning (`spawn_builtin_model_load`)
     - `crates/chip-gui/src/app/mod.rs` & `crates/chip-gui/src/app/viewport_controller/viewport_sync.rs` — add `ChipCutterApp::compute_active_workspace_aabb_world(&self) -> Option<Aabb3>` (union of posed active 3D model, active Setup stock transformed via `wcs_frame_posed()`, and all enabled resolved 3D fixtures) and `ChipCutterApp::reset_and_fit_isometric_workspace_camera(&mut self)`
     - `crates/chip-gui/src/app/loader/cad_apply.rs`, `sample_loaders.rs`, `headless_api/io.rs`, `mcp_bridge/dispatch.rs` — call `reset_and_fit_isometric_workspace_camera()` uniformly across every project/sample/`.chipz`/MCP load path while keeping `LoadPurpose::ReloadRebind` (when a model was already loaded) preserving user orbit/pan/zoom
+  - `chip-bdd` & `behavior/`:
+    - `crates/chip-bdd/src/driver/` & `crates/chip-bdd/src/steps/` — wire `InProcess`, `CLI`, and `GUI` bindings for built-in sample persistence (`7.3`) and `InProcess` / `GUI` bindings for viewport isometric camera reset (`7.2`)
+    - `behavior/project/builtin_sample_persistence.feature` — remove `@ignore` from both scenarios once passing across `InProcess`, `CLI`, and `GUI`
+    - `behavior/gui/workspace_polish_and_status_bar.feature` — remove `@ignore` from the viewport camera reset scenario once passing across `InProcess` and `GUI` (`Not Applicable` on `CLI`)
 - **New Dependencies:** None (zero external crates added; only internal workspace dependency `chip-fixtures` promoted from `[dev-dependencies]` to `[dependencies]` in `chip-project`).
 - **Invariants Preserved:**
   - Zero `unsafe`, zero `unwrap()`/`expect()` in library crates.
@@ -80,7 +84,12 @@ Deliver Backlog items **7.3** (*Built-In Sample Model Persistence When Saving `.
 
 ## BDD Scenarios Planned
 
-- No `.feature` changes in M143 (implements `builtin://sample/...` persistence and camera reset across core/CLI/MCP/GUI; 3-driver BDD scenarios under `behavior/project/builtin_sample_persistence.feature` and GUI camera integration tests land in M145).
+- **Untags 3 `@ignore` scenarios** (`6` → `3` Phase 37 `@ignore` scenarios remaining):
+  - `behavior/project/builtin_sample_persistence.feature` (`InProcess`, `CLI`, `GUI`):
+    1. `Saving a built-in sample project with synthetic part and fixture geometry as a standalone project file reloads cleanly` (`7.3`)
+    2. `Exporting a built-in sample project as a portable archive packages its geometry files and reloads cleanly after unpacking` (`7.3`)
+  - `behavior/gui/workspace_polish_and_status_bar.feature` (`InProcess`, `GUI`; `Not Applicable` on `CLI`):
+    3. `Opening a project or built-in sample resets the 3D viewport camera to an isometric view fitted to the model, stock, and enabled fixtures` (`7.2`)
 
 ---
 

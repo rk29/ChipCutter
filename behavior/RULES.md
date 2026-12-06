@@ -48,7 +48,7 @@ Scenario files represent the behavioral contract of the system and **MUST** rema
 - As the project reaches stability, changes to existing behaviors **SHOULD** occur infrequently.
 - Adding new scenarios (or new scenario files) for new behaviors is **RECOMMENDED** and **MAY** occur at any time.
 - Removing scenarios whose behaviors are no longer required **MUST** be done in a controlled fashion on planned version boundaries (rather than silently dropped during routine fixes or refactors).
-- Scenario files **MUST NOT** embed ad-hoc test-runner mechanics, CI environment flags, or implementation-specific names that would force edits when test infrastructure or internal code changes. The only permitted lifecycle status tags are `@ignore` (known failure against current code — still runs without failing the build until fixed) and `@disabled` (temporarily skipped without running), as specified in `specs/12-behavior-testing.md`.
+- Scenario files **MUST NOT** embed ad-hoc test-runner mechanics, CI environment flags, or implementation-specific names that would force edits when test infrastructure or internal code changes. The only permitted lifecycle status tags are `@ignore` (planned incoming phase scenarios awaiting implementation or known failures against current code — still runs without failing the build until implemented/fixed; all planned `@ignore` scenarios **MUST** be verified and untagged, or explicitly moved back to the Backlog, before phase completion or release) and `@disabled` (temporarily skipped without running), as specified in `specs/12-behavior-testing.md`.
 
 ## Rule 6: Scenarios MUST Use Defined User Persona Vocabulary
 

@@ -24,6 +24,9 @@ Expose full authoring, inspection, and viewport parity for **V-Blocks (`4.5`)**,
     - `crates/chip-gui/src/panels/workholding_wizards/soft_jaw.rs` — expose `SoftJawBoltPattern::InceptionLowProfile` in the Auto Soft-Jaw Wizard modal
     - `crates/chip-gui/src/panels/browser/context_menus.rs` — add `Inception Low Profile Vise`, `V-Block`, `Machinist Parallels`, and `1-2-3 Setup Block` entries to the Setup node right-click `Add Fixture` submenu
     - `crates/chip-gui/src/app/headless_api/workholding.rs` — add dialog-free headless API hooks (`add_vise_preset_headless`, `add_vblock_fixture_headless`, `add_parallels_fixture_headless`, `add_block123_fixture_headless`) with atomic Undo and `Dirty` invalidation
+  - `chip-bdd` & `behavior/`:
+    - `crates/chip-bdd/src/driver/` & `crates/chip-bdd/src/steps/` — wire `InProcess`, `CLI`, and `GUI` step bindings for all 5 expanded workholding scenarios
+    - `behavior/setups/expanded_workholding_fixtures.feature` — remove `@ignore` tags from all 5 scenarios once passing across `InProcess`, `CLI`, and `GUI`
 - **New Dependencies:** None.
 - **Invariants Preserved:**
   - Windows `768 KiB` CLI parser stack guard (`size_of::<Cli>() <= 64`, `size_of::<Commands>() <= 32`, `cli_parser_fits_inside_small_windows_stack` passing).
@@ -84,7 +87,12 @@ Expose full authoring, inspection, and viewport parity for **V-Blocks (`4.5`)**,
 
 ## BDD Scenarios Planned
 
-- No `.feature` changes in M142 (wires CLI, MCP, and GUI surfaces cleanly onto M141's core; full 3-driver BDD scenarios under `behavior/setups/expanded_workholding_fixtures.feature` land in M145).
+- **Untags 5 `@ignore` scenarios in `behavior/setups/expanded_workholding_fixtures.feature`** (wired across `InProcess`, `CLI`, and `GUI`; `11` → `6` Phase 37 `@ignore` scenarios remaining):
+  1. `V-block workholding seats cylindrical stock on the V-cradle and guards against rapid collisions` (`4.5`)
+  2. `Low-profile vise preset clamps stock within its jaw capacity with reversible step jaws and guards against rapid collisions` (`4.6`)
+  3. `Low-profile vise reports a validation error when stock width exceeds maximum jaw opening` (`4.6`)
+  4. `Matched machinist parallels elevate stock for through-cuts while guarding against cutter collisions into the parallels` (`4.7`)
+  5. `1-2-3 setup blocks support stock in any of the three face-up orientations with collision guarding and project persistence` (`4.7`)
 
 ---
 

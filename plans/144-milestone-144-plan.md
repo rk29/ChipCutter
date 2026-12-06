@@ -23,6 +23,9 @@ Deliver Backlog items **7.1** (*Sample Projects Gallery Visual Redesign*) and **
       - Clickable **MCP Server** toggle pill (`MCP: Off` | `MCP: 127.0.0.1:7843` | `MCP: LAN :7843 [Auth]` | `MCP: Error`) that validates `HttpServerConfig` before starting and opens `SettingsSection::McpServer` if network mode lacks a bearer token
     - `crates/chip-gui/src/app/mod.rs` — wire `SampleThumbCache` into modal state and call `self.draw_bottom_status_bar(ui)` right before `egui::CentralPanel::default()` inside `eframe::App::ui`
     - `crates/chip-gui/tests/docs_samples_parity.rs` — add automated parity test verifying all `33` `SAMPLE_CATALOG` cards have valid `320×198` embedded JPEGs under `crates/chip-gui/assets/sample_thumbs/<slug>.jpg` matching `docs/images/samples/<slug>/thumb.png` and total embedded size stays compact (`<= 750 KB`)
+  - `chip-bdd` & `behavior/`:
+    - `crates/chip-bdd/src/driver/` & `crates/chip-bdd/src/steps/` — wire `InProcess` and `GUI` bindings (`Not Applicable` on `CLI`) for the Sample Projects Gallery and Bottom Status Bar automation toggle scenarios
+    - `behavior/gui/workspace_polish_and_status_bar.feature` — remove `@ignore` from the remaining 3 scenarios once passing across `InProcess` and `GUI`
 - **New Dependencies:** Existing workspace `image` crate gains `"jpeg"` feature (`zune-jpeg`, permissive `MIT OR Apache-2.0 OR Zlib`; verified via `cargo deny check` and `cargo deny --no-default-features --features chip-gui/flatpak-portal check`). Zero GPL/LGPL dependencies.
 - **Invariants Preserved:**
   - `ui_hygiene_guards` strictly green (zero exotic Unicode glyphs `☑`/`☐`/`▾`/`▸`/`↳`/`✓`, zero unallowlisted raw `" mm"` suffixes, zero raw `egui::Window::new` outside `ModalShell`, `ThemeTokens` colors only).
@@ -82,7 +85,10 @@ Deliver Backlog items **7.1** (*Sample Projects Gallery Visual Redesign*) and **
 
 ## BDD Scenarios Planned
 
-- No `.feature` changes in M144 (pure GUI visual polish, embedded thumbnail cards, and bottom status bar; GUI integration & 30-frame stability tests plus final Phase 37 BDD scenarios land in M145).
+- **Untags the remaining 3 `@ignore` scenarios in `behavior/gui/workspace_polish_and_status_bar.feature`** (`InProcess`, `GUI`; `Not Applicable` on `CLI`; `3` → `0` Phase 37 `@ignore` scenarios remaining):
+  1. `Sample Projects Gallery displays preview thumbnails for every built-in sample while keeping dialog dimensions stable across filters` (`7.1`)
+  2. `Clicking the bottom status bar automation control toggles the local automation server cleanly while keeping status bar layout stable` (`7.4`)
+  3. `Clicking the bottom status bar automation control in network mode without an access token opens server settings instead of starting unauthenticated` (`7.4`)
 
 ---
 
