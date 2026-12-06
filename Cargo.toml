@@ -17,6 +17,7 @@ members = [
     "crates/chip-post",
     "crates/chip-project",
     "crates/chip-demos",
+    "crates/chip-mcp",
     "crates/chip-cli",
     "crates/chip-gui",
     "crates/chip-bdd",
@@ -58,6 +59,7 @@ chip-sim = { version = "0.35.0", path = "crates/chip-sim" }
 chip-post = { version = "0.35.0", path = "crates/chip-post" }
 chip-project = { version = "0.35.0", path = "crates/chip-project" }
 chip-demos = { version = "0.35.0", path = "crates/chip-demos" }
+chip-mcp = { version = "0.35.0", path = "crates/chip-mcp" }
 
 glam = { version = "0.29", features = ["serde", "bytemuck"] }
 bytemuck = { version = "1.21", features = ["derive"] }

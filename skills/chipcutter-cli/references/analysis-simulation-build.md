@@ -1,6 +1,6 @@
 # Metrology, Reach, Physics Advisor, Generation, Simulation, & G-Code Build
 
-Covers: `measure`, `reach`, `advisor` (`check`, `fix`), `generate`, `validate`, `simulate`, and `build`.
+Covers: `measure`, `reach`, `advisor` (`check`, `fix`), `generate`, `validate`, `simulate`, `build`, and `mcp`.
 
 ---
 
@@ -134,4 +134,33 @@ chipcutter build <project_or_chipz> \
 - Default `-o, --output-dir` is `out`.
 - Critical crashes, target gouges, or fixture collisions **always** block G-code posting (even with `--allow-warnings`).
 - `--allow-warnings` permits non-critical simulation warnings (e.g. minor advisory warnings) while keeping critical safety gates enforced.
-- Note: For automated MCP workflows (planned in Phase 36 M138+), standalone headless MCP access will run via `chipcutter mcp` (read-only by default unless `--allow-write` is passed).
+
+---
+
+## 8. Standalone Headless MCP Server (`chipcutter mcp`)
+
+Starts ChipCutter's pure-Rust Model Context Protocol (`2025-03-26` / `2024-11-05`) JSON-RPC 2.0 server over `stdio` or Streamable HTTP (`127.0.0.1:7842/mcp` by default), exposing 47 CAM tools, 7 static resources, 2 resource templates, and 4 guided machinist prompts.
+
+```bash
+# Default read-only stdio MCP server (all diagnostics stay on stderr)
+chipcutter mcp [--project <job.chip.toml|.chipz>] [--config-dir <dir>]
+
+# Opt-in read-write stdio MCP server
+chipcutter mcp --allow-write --project <job.chip.toml>
+
+# Localhost Streamable HTTP server (default 127.0.0.1:7842/mcp, read-only by default)
+chipcutter mcp --transport http [--host 127.0.0.1] [--port 7842] [--token <secret>] [--allow-write]
+
+# Network-bound Streamable HTTP server (non-loopback --host REQUIRES a non-empty --token or CHIPCUTTER_MCP_TOKEN)
+chipcutter mcp --transport http --host 0.0.0.0 --port 7842 --token <secret> [--allow-write]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--transport <mode>` | `stdio` | `stdio` (newline-delimited JSON-RPC) or `http` (Streamable HTTP `POST /mcp`, `DELETE /mcp`, `GET /health`). |
+| `--host <addr>` | `127.0.0.1` | Bind IP address for `--transport http`. Any non-loopback IP strictly requires `--token` (or `CHIPCUTTER_MCP_TOKEN`). |
+| `--port <u16>` | `7842` | TCP port for `--transport http` (`0` selects an ephemeral OS-assigned port). |
+| `--project <path>` | — | Optional `.chip.toml` or `.chipz` bundle preloaded into the session. |
+| `--config-dir <dir>` | `CHIPCUTTER_CONFIG_DIR` | Isolated user configuration root for custom tools, machines, and posts. |
+| `--token <string>` | `CHIPCUTTER_MCP_TOKEN` | Optional bearer token for loopback HTTP; mandatory for any non-loopback `--host`. |
+| `--allow-write` | `false` | Opt-in flag enabling mutating and file-writing MCP tools (standalone `chipcutter mcp` defaults to read-only when omitted). |

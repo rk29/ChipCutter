@@ -682,7 +682,7 @@ layout: null
 
   <section class="cli-hero">
     <div class="cli-shell">
-      <span class="hero-badge">chipcutter v0.35.0 · Auto-Generated from clap · 122 Commands · 1029 Arguments &amp; Flags</span>
+      <span class="hero-badge">chipcutter v0.35.0 · Auto-Generated from clap · 123 Commands · 1036 Arguments &amp; Flags</span>
       <h1>ChipCutter Headless CLI Reference</h1>
       <p class="cli-lead">ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP inspection, measurement, reach, advisor, generation, validation, simulation, G-code build, &amp; profile libraries)</p>
       <div class="cli-hero-links">
@@ -702,14 +702,14 @@ layout: null
         </div>
         <div class="cli-filter-row">
           <div class="cli-pills" role="group" aria-label="Filter by category">
-            <button type="button" class="cli-pill active" data-filter="all" aria-pressed="true">All <span class="pill-count">122</span></button>
+            <button type="button" class="cli-pill active" data-filter="all" aria-pressed="true">All <span class="pill-count">123</span></button>
             <button type="button" class="cli-pill" data-filter="authoring" aria-pressed="false">Authoring <span class="pill-count">70</span></button>
             <button type="button" class="cli-pill" data-filter="analysis-import" aria-pressed="false">Analysis &amp; Import <span class="pill-count">9</span></button>
             <button type="button" class="cli-pill" data-filter="pipeline" aria-pressed="false">Pipeline <span class="pill-count">4</span></button>
             <button type="button" class="cli-pill" data-filter="libraries-profiles" aria-pressed="false">Libraries &amp; Profiles <span class="pill-count">34</span></button>
-            <button type="button" class="cli-pill" data-filter="automation" aria-pressed="false">Automation <span class="pill-count">5</span></button>
+            <button type="button" class="cli-pill" data-filter="automation" aria-pressed="false">Automation <span class="pill-count">6</span></button>
           </div>
-          <div id="cli-match-count" class="cli-match-count" aria-live="polite">Showing 122 of 122 commands</div>
+          <div id="cli-match-count" class="cli-match-count" aria-live="polite">Showing 123 of 123 commands</div>
         </div>
       </div>
     </div>
@@ -872,6 +872,7 @@ layout: null
           <li class="toc-d0" data-toc-cmd="cmd-bundle" data-toc-cat="automation"><a href="#cmd-bundle"><code>bundle</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-bundle-pack" data-toc-cat="automation"><a href="#cmd-bundle-pack"><code>pack</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-bundle-unpack" data-toc-cat="automation"><a href="#cmd-bundle-unpack"><code>unpack</code></a></li>
+          <li class="toc-d0" data-toc-cmd="cmd-mcp" data-toc-cat="automation"><a href="#cmd-mcp"><code>mcp</code></a></li>
         </ul>
       </div>
     </aside>
@@ -11172,7 +11173,7 @@ chipcutter --version</code></pre>
 
       <section class="cli-cat-section" id="cat-automation" data-category-section="automation">
         <div class="cli-cat-head">
-          <h2>Automation <span class="cat-count">5 commands</span></h2>
+          <h2>Automation <span class="cat-count">6 commands</span></h2>
           <p>Associative STEP revision re-matching, portable .chipz archive packaging, deterministic test fixture generation, and headless MCP/CI automation.</p>
         </div>
         <article class="cmd-card cmd-depth-0" id="cmd-generate-sample-step" data-cmd-slug="cmd-generate-sample-step" data-category="automation" data-search="chipcutter generate-sample-step cmd-generate-sample-step automation write chipcutter&#39;s programmatic machined sample step file (and optional `.chip.toml` job) to disk output `.step` file path --multi-feature generate the milestone 2 multi-feature bracket (with blind pocket/hole + 4 mounting holes) --tilted tilt the generated multi-feature bracket by 30° x / 25° z to test wcs alignment --cam-torture generate the milestone 3 cam torture block (island pocket, open step, wide bore, 45° bevel) --undercut-block generate the phase 18 undercut &amp; 3d deburr block (m8 t-slot, 60° dovetail, lollipop overhang groove, &amp; 3d deburr rims) --revision-v1 generate v1 of the milestone 5 associative reload revision pair --revision-v2 generate v2 of the milestone 5 associative reload revision pair (resized pocket, moved/deleted holes) --tutorial generate a tutorial starter (`01-facing`, `02-contour`, `03-pocket`, `04-drill-bore`, `05-adaptive-rest`, `06-chamfer-trace`, `07-vcarve-medial`, `07-vcarve-inlay`, `13-pure2d-dxf`, `14-reload-v1`, `14-reload-v2`, `16-orient-stl`, `16-orient-step`, `18-thread-milling`, etc.) --project-out optional path to also write a seeded `.chip.toml` cam project referencing `output` --empty-project when combined with `--tutorial` and `--project-out`, write an empty 0-operation starter project (stock &amp; wcs only) --machine optional target cnc machine definition id (e.g. `generic`, `milo-1.5`, `milo-2.0`, `voron-cascade`, `carvera`, `carvera-air`, `carvera-z1`) to record on the generated project">
@@ -11477,6 +11478,77 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
+        <article class="cmd-card cmd-depth-0" id="cmd-mcp" data-cmd-slug="cmd-mcp" data-category="automation" data-search="chipcutter mcp cmd-mcp automation start chipcutter&#39;s standalone headless model context protocol (mcp) server over `stdio` or streamable http (read-only by default unless `--allow-write` is passed) --transport stdio http stdio mcp transport mode (`stdio` or `http`) --host 127.0.0.1 bind ip address for `--transport http` (non-loopback addresses require `--token` or `chipcutter_mcp_token`) --port 7842 tcp port for `--transport http` (`0` picks an os-assigned ephemeral port) --project optional `.chip.toml` project file or `.chipz` bundle preloaded into the mcp session on startup --config-dir optional isolated user configuration root directory for custom tools, machines, and posts (also honors `chipcutter_config_dir`) --token optional bearer token for loopback http; mandatory for any non-loopback `--host` (also honors `chipcutter_mcp_token`) --allow-write explicitly enable mutating and file-writing mcp tools (standalone `chipcutter mcp` defaults to read-only when omitted)">
+          <details class="cmd-details" open>
+            <summary class="cmd-summary">
+              <div class="cmd-title-row">
+                <code class="cmd-invocation">chipcutter mcp</code>
+                <span class="badge badge-muted">7 args</span>
+                <span class="badge badge-cat">Automation</span>
+              </div>
+              <div class="cmd-summary-actions">
+                <a class="cli-anchor" href="#cmd-mcp" aria-label="Permalink to chipcutter mcp">#</a>
+              </div>
+            </summary>
+            <div class="cmd-body">
+              <p class="cmd-about">Start ChipCutter&#39;s standalone headless Model Context Protocol (MCP) server over <code>stdio</code> or Streamable HTTP (read-only by default unless <code>--allow-write</code> is passed)</p>
+              <div class="cli-code-wrap">
+                <pre><code>chipcutter mcp [OPTIONS]</code></pre>
+                <button type="button" class="cli-copy-btn" data-copy="chipcutter mcp">Copy</button>
+              </div>
+              <div class="cmd-subheading">Options &amp; Flags</div>
+              <div class="cli-table-wrap">
+                <table class="cli-table">
+                  <thead><tr><th>Flag</th><th>Type</th><th>Default / Values</th><th>Description</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td class="col-flag"><code>--transport &lt;TRANSPORT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><div class="meta-line"><span class="meta-label">Default:</span> <code>stdio</code></div><div class="meta-line"><span class="meta-label">Values:</span> <code class="enum-pill">stdio</code> <code class="enum-pill">http</code></div></td>
+                      <td class="col-desc">MCP transport mode (<code>stdio</code> or <code>http</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--host &lt;HOST&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><div class="meta-line"><span class="meta-label">Default:</span> <code>127.0.0.1</code></div></td>
+                      <td class="col-desc">Bind IP address for <code>--transport http</code> (non-loopback addresses require <code>--token</code> or <code>CHIPCUTTER_MCP_TOKEN</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--port &lt;PORT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><div class="meta-line"><span class="meta-label">Default:</span> <code>7842</code></div></td>
+                      <td class="col-desc">TCP port for <code>--transport http</code> (<code>0</code> picks an OS-assigned ephemeral port)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--project &lt;PROJECT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional <code>.chip.toml</code> project file or <code>.chipz</code> bundle preloaded into the MCP session on startup</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--config-dir &lt;CONFIG_DIR&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional isolated user configuration root directory for custom tools, machines, and posts (also honors <code>CHIPCUTTER_CONFIG_DIR</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--token &lt;TOKEN&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional bearer token for loopback HTTP; mandatory for any non-loopback <code>--host</code> (also honors <code>CHIPCUTTER_MCP_TOKEN</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--allow-write</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Explicitly enable mutating and file-writing MCP tools (standalone <code>chipcutter mcp</code> defaults to read-only when omitted)</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </details>
+        </article>
       </section>
 
       <section class="cli-ref-section" id="exit-codes">
@@ -11506,6 +11578,7 @@ chipcutter --version</code></pre>
             <thead><tr><th>Variable</th><th>Default Behavior</th><th>Details</th></tr></thead>
             <tbody>
               <tr><td><code>CHIPCUTTER_CONFIG_DIR</code></td><td>OS user config directory (e.g. ~/.config/chipcutter on Linux)</td><td>Overrides the upgrade-safe user configuration root for custom <code>.machine.toml</code> profiles, <code>.post.toml</code> profiles, and <code>default.tools.toml</code> global custom tools. Export this in CI or batch scripts to isolate automation from personal shop libraries (explicit <code>--config-dir</code> flags take precedence where available).</td></tr>
+              <tr><td><code>CHIPCUTTER_MCP_TOKEN</code></td><td>Unset (optional on loopback; mandatory for non-loopback HTTP binds)</td><td>Bearer authentication token for <code>chipcutter mcp --transport http</code> when <code>--token</code> is omitted. Required whenever <code>--host</code> binds a non-loopback address such as <code>0.0.0.0</code>.</td></tr>
               <tr><td><code>WGPU_BACKEND</code></td><td>Auto-selected by wgpu (Vulkan / DX12 / Metal / GL)</td><td>Selects the headless GPU compute backend when running <code>chipcutter simulate --backend gpu</code> or <code>--backend auto</code> (for example <code>WGPU_BACKEND=vulkan</code> with Mesa Lavapipe on headless Linux CI).</td></tr>
               <tr><td><code>RUST_LOG</code></td><td>Minimal diagnostics on stderr</td><td>Standard <code>tracing</code> filter directive (e.g. <code>RUST_LOG=chip_cam=debug,chip_sim=info</code>) routing structured diagnostic logs to stderr without polluting <code>--json</code> stdout payloads.</td></tr>
             </tbody>

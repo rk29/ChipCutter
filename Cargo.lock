@@ -779,6 +779,7 @@ dependencies = [
  "chip-fixtures",
  "chip-machines",
  "chip-math",
+ "chip-mcp",
  "chip-post",
  "chip-project",
  "chip-sim",
@@ -883,6 +884,31 @@ dependencies = [
  "glam",
  "serde",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "chip-mcp"
+version = "0.35.0"
+dependencies = [
+ "chip-cad",
+ "chip-cam",
+ "chip-cl",
+ "chip-demos",
+ "chip-fixtures",
+ "chip-machines",
+ "chip-math",
+ "chip-post",
+ "chip-project",
+ "chip-sim",
+ "chip-sketch",
+ "chip-stock",
+ "chip-tools",
+ "crossbeam-channel",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]

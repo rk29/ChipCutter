@@ -1208,6 +1208,24 @@ mod tests {
                         "true",
                         "--json",
                     ],
+                    vec![
+                        "chipcutter",
+                        "mcp",
+                        "--transport",
+                        "http",
+                        "--host",
+                        "127.0.0.1",
+                        "--port",
+                        "7842",
+                        "--project",
+                        "job.chip.toml",
+                        "--config-dir",
+                        "/tmp/c",
+                        "--token",
+                        "secret-token",
+                        "--allow-write",
+                    ],
+                    vec!["chipcutter", "mcp", "--transport", "stdio"],
                 ] {
                     Cli::try_parse_from(&argv)
                         .unwrap_or_else(|e| panic!("failed to parse {argv:?}: {e}"));

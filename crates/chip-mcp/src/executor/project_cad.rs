@@ -1,0 +1,1476 @@
+//! Project lifecycle, models, CAD/mesh/2D inspection & import, exact `f64` measurement,
+//! reach analysis, 2D sketches, and built-in sample management.
+
+use std::path::{Path, PathBuf};
+
+use chip_cad::{
+    CadDocument, CurveKind, FaceId, ModelTransform, SurfaceKind, TopologyGraph,
+    group_coaxial_holes, load_model_bytes_cad_doc, measure_pair, measure_single,
+    snap_brep_face_to_measure_target,
+};
+use chip_cam::{
+    BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, ReachIssueKind, ReachSeverity, StockConfig,
+    WcsOriginMode, analyze_machinability_reach, extract_selection_features_with_sketches,
+};
+use chip_demos::{SAMPLE_CATALOG, SampleBuildContext, SampleCatalog};
+use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, ParamLength, RigidFrame3};
+use chip_project::{
+    ModelEntry, ModelRole, ProjectDocument, TempExtractGuard, ToolpathCache, compute_sha256_hex,
+    mark_sketch_dependent_ops_dirty, portable_model_path, rebind_project_to_reloaded_cad,
+    resolve_model_path,
+};
+use chip_sketch::{
+    DxfImportOptions, HersheyFontKind, PointPatternSpec, PolygonSizingMode, RectAnchorMode,
+    SketchAnchor, SketchEntity, SketchEntityEntry, SketchFontSource, SketchLayer, SketchPlaneRef,
+    SketchTextSpec, SlotLengthMode, SvgImportOptions, VectorImportUnits, import_dxf_path,
+    import_svg_path,
+};
+use chip_tools::{default_starter_tool_library, starter_undercut_tools};
+use serde_json::{Value, json};
+
+use super::{
+    LoadedCadAssets, McpSessionContext, arg_bool, arg_f64, arg_str, arg_u32, arg_vec3,
+    find_setup_index, find_sketch_index, find_tool_by_filter, load_global_catalog_for_session,
+    parse_display_unit, parse_material_selection, parse_mesh_unit, project_summary_json, req_str,
+    resolve_machine_for_session,
+};
+
+pub(crate) fn tool_project_new(
+    project: &mut ProjectDocument,
+    assets: &mut LoadedCadAssets,
+    cache: &mut ToolpathCache,
+    ctx: &mut McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    let units = match arg_str(args, "units") {
+        Some(u) => parse_display_unit(u)?,
+        None => chip_math::DisplayUnit::Millimeter,
+    };
+    let output_path = arg_str(args, "output_path").map(PathBuf::from);
+    let name = arg_str(args, "name")
+        .map(ToOwned::to_owned)
+        .or_else(|| {
+            output_path
+                .as_ref()
+                .and_then(|p| p.file_stem())
+                .and_then(|s| s.to_str())
+                .map(ToOwned::to_owned)
+        })
+        .unwrap_or_else(|| "Untitled Job".to_string());
+
+    let pure_2d = arg_bool(args, "pure_2d").unwrap_or(false);
+    let stock_x = arg_f64(args, "stock_x");
+    let stock_y = arg_f64(args, "stock_y");
+    let stock_z = arg_f64(args, "stock_z").unwrap_or(12.0);
+
+    let machine_def = if let Some(mid) = arg_str(args, "machine") {
+        Some(resolve_machine_for_session(project, ctx, Some(mid))?)
+    } else {
+        None
+    };
+
+    let starter_tools = machine_def
+        .as_ref()
+        .map(|m| m.tools.clone())
+        .unwrap_or_else(|| default_starter_tool_library().tools);
+
+    let mut new_proj = if pure_2d {
+        ProjectDocument::new_pure_2d_sheet(name, stock_z, units, &starter_tools)
+    } else {
+        let mut p = ProjectDocument::new(name);
+        p.display_units = units;
+        for t in &starter_tools {
+            p.ensure_tool_embedded(t);
+        }
+        p
+    };
+
+    if let Some(m) = &machine_def {
+        new_proj.machine_id = Some(m.id.clone());
+        for s in &mut new_proj.setups {
+            s.post_profile = m.default_post_profile.clone();
+        }
+    }
+
+    if let Some(mat_raw) = arg_str(args, "material") {
+        new_proj.workpiece_material = Some(parse_material_selection(mat_raw));
+    }
+
+    if let (Some(sx), Some(sy)) = (stock_x, stock_y) {
+        if sx <= 0.0 || sy <= 0.0 || stock_z <= 0.0 {
+            return Err("stock dimensions must be positive".to_string());
+        }
+        if let Some(s) = new_proj.setups.first_mut() {
+            s.stock = StockConfig::FixedBox {
+                width_x: ParamLength::from_mm(sx),
+                depth_y: ParamLength::from_mm(sy),
+                height_z: ParamLength::from_mm(stock_z),
+                xy_align: FixedBoxXyAlign::CenterXy,
+                z_align: FixedBoxZAlign::CenterZ,
+            };
+            s.wcs.origin = WcsOriginMode::StockBoxPoint {
+                anchor: BoxAnchor27::TOP_FRONT_LEFT,
+            };
+        }
+    }
+
+    *project = new_proj;
+    *assets = LoadedCadAssets::default();
+    *cache = ToolpathCache::new(256);
+
+    if let Some(out) = output_path {
+        if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create directory {}: {e}", parent.display()))?;
+        }
+        project
+            .save_to_path(&out)
+            .map_err(|e| format!("failed to save project '{}': {e}", out.display()))?;
+        ctx.project_dir = out.parent().map(Path::to_path_buf);
+        ctx.project_path = Some(out);
+    } else {
+        ctx.project_path = None;
+        ctx.project_dir = None;
+    }
+
+    Ok(project_summary_json(project, ctx))
+}
+
+pub(crate) fn tool_project_open(
+    project: &mut ProjectDocument,
+    assets: &mut LoadedCadAssets,
+    cache: &mut ToolpathCache,
+    ctx: &mut McpSessionContext,
+    temp_guard: &mut Option<TempExtractGuard>,
+    args: &Value,
+) -> Result<Value, String> {
+    let path = PathBuf::from(req_str(args, "path")?);
+    let loaded = chip_project::load_project_or_chipz(&path)
+        .map_err(|e| format!("failed to open '{}': {e}", path.display()))?;
+    assets.reload_for_project(&loaded.proj, loaded.dir.as_deref())?;
+    *project = loaded.proj;
+    *cache = ToolpathCache::new(256);
+    ctx.project_path = Some(path);
+    ctx.project_dir = loaded.dir;
+    *temp_guard = loaded._guard;
+    Ok(project_summary_json(project, ctx))
+}
+
+pub(crate) fn tool_project_save(
+    project: &mut ProjectDocument,
+    ctx: &mut McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    let dest = arg_str(args, "output_path")
+        .map(PathBuf::from)
+        .or_else(|| ctx.project_path.clone())
+        .ok_or_else(|| {
+            "no project_path is set; pass 'output_path' to save a new .chip.toml file".to_string()
+        })?;
+    if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create directory {}: {e}", parent.display()))?;
+    }
+    project.schema_version = ProjectDocument::CURRENT_SCHEMA_VERSION;
+    project
+        .save_to_path(&dest)
+        .map_err(|e| format!("failed to save '{}': {e}", dest.display()))?;
+    ctx.project_path = Some(dest.clone());
+    ctx.project_dir = dest.parent().map(Path::to_path_buf);
+    Ok(json!({
+        "saved": true,
+        "path": dest.display().to_string(),
+        "schema_version": project.schema_version,
+        "project_name": project.project_name,
+    }))
+}
+
+pub(crate) fn tool_project_info(
+    project: &ProjectDocument,
+    ctx: &McpSessionContext,
+) -> Result<Value, String> {
+    Ok(project_summary_json(project, ctx))
+}
+
+pub(crate) fn tool_project_set_properties(
+    project: &mut ProjectDocument,
+    ctx: &McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    if let Some(name) = arg_str(args, "name") {
+        project.project_name = name.to_string();
+    }
+    if let Some(units_raw) = arg_str(args, "units") {
+        project.display_units = parse_display_unit(units_raw)?;
+    }
+    if let Some(machine_raw) = arg_str(args, "machine") {
+        let machine = resolve_machine_for_session(project, ctx, Some(machine_raw))?;
+        project.machine_id = Some(machine.id.clone());
+        if arg_bool(args, "sync_setups").unwrap_or(false) {
+            for setup in &mut project.setups {
+                setup.post_profile = machine.default_post_profile.clone();
+            }
+        }
+    }
+    if let Some(mat_raw) = arg_str(args, "material") {
+        project.workpiece_material = Some(parse_material_selection(mat_raw));
+    }
+    let updated_ops = if arg_bool(args, "apply_presets").unwrap_or(false) {
+        project.apply_matching_presets_for_material()
+    } else {
+        0
+    };
+    Ok(json!({
+        "updated_preset_ops": updated_ops,
+        "project": project_summary_json(project, ctx),
+    }))
+}
+
+pub(crate) fn tool_project_swap_machine(
+    project: &mut ProjectDocument,
+    ctx: &McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    let target_id = req_str(args, "machine")?;
+    let target = resolve_machine_for_session(project, ctx, Some(target_id))?;
+    let sync_setups = arg_bool(args, "sync_setups").unwrap_or(true);
+    let prune_unused = arg_bool(args, "prune_unused").unwrap_or(false);
+    let dry_run = arg_bool(args, "dry_run").unwrap_or(false);
+
+    let plan = project.plan_machine_tool_swap(&target);
+    if dry_run {
+        return Ok(json!({
+            "dry_run": true,
+            "target_machine_id": target.id,
+            "target_machine_name": target.name,
+            "plan": format!("{plan:?}"),
+        }));
+    }
+
+    let choices: std::collections::BTreeMap<chip_tools::ToolId, chip_project::ToolSwapChoice> =
+        plan.entries
+            .iter()
+            .map(|e| (e.current_tool.id.clone(), e.suggested.clone()))
+            .collect();
+    let summary = project.apply_machine_tool_swap(&target, sync_setups, &choices, prune_unused);
+    Ok(json!({
+        "dry_run": false,
+        "target_machine_id": target.id,
+        "target_machine_name": target.name,
+        "summary": format!("{summary:?}"),
+    }))
+}
+
+pub(crate) fn tool_project_models(
+    project: &mut ProjectDocument,
+    assets: &mut LoadedCadAssets,
+    cache: &mut ToolpathCache,
+    ctx: &McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    let action = req_str(args, "action")?;
+    match action {
+        "list" => Ok(json!({
+            "models": project.models,
+            "primary_loaded_bodies": assets.primary_cad.bodies.len(),
+            "primary_loaded_faces": assets.primary_cad.faces.len(),
+        })),
+        "add" => {
+            let path = PathBuf::from(req_str(args, "path")?);
+            let bytes = std::fs::read(&path)
+                .map_err(|e| format!("failed to read model '{}': {e}", path.display()))?;
+            let sha256 = compute_sha256_hex(&bytes);
+            let role = match arg_str(args, "role").unwrap_or("part") {
+                "fixture" => ModelRole::Fixture,
+                "part" => ModelRole::Part,
+                other => {
+                    return Err(format!(
+                        "invalid role '{other}'; expected 'part' or 'fixture'"
+                    ));
+                }
+            };
+            let unit_override = match arg_str(args, "unit_override") {
+                Some(u) => Some(parse_mesh_unit(u)?),
+                None => None,
+            };
+            let id = arg_str(args, "model_id")
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| format!("model_{}", project.models.len() + 1));
+            let stored_path = portable_model_path(ctx.project_dir.as_deref(), &path);
+            let mut doc =
+                load_model_bytes_cad_doc(&path.display().to_string(), &bytes, unit_override)
+                    .map_err(|e| format!("failed to load CAD/mesh '{}': {e}", path.display()))?;
+            let _ = &mut doc;
+            let mut entry = if role.is_fixture() {
+                ModelEntry::new_fixture(id.clone(), stored_path, sha256)
+            } else {
+                ModelEntry::new(id.clone(), stored_path, sha256)
+            };
+            entry.unit_override = unit_override;
+            project.models.push(entry.clone());
+            if role.is_part() {
+                assets.set_primary(doc);
+                *cache = ToolpathCache::new(256);
+            } else {
+                assets.fixture_cads.insert(id.clone(), doc);
+            }
+            Ok(json!({ "added": entry }))
+        }
+        "remove" => {
+            let id = req_str(args, "model_id")?;
+            let before = project.models.len();
+            project.models.retain(|m| !m.id.eq_ignore_ascii_case(id));
+            if project.models.len() == before {
+                return Err(format!("model '{id}' not found in project"));
+            }
+            assets.fixture_cads.remove(id);
+            assets.reload_for_project(project, ctx.project_dir.as_deref())?;
+            *cache = ToolpathCache::new(256);
+            Ok(json!({ "removed_model_id": id, "remaining_models": project.models.len() }))
+        }
+        "transform" => {
+            let model_idx = if let Some(id) = arg_str(args, "model_id") {
+                project
+                    .models
+                    .iter()
+                    .position(|m| m.id.eq_ignore_ascii_case(id))
+                    .ok_or_else(|| format!("model '{id}' not found"))?
+            } else if !project.models.is_empty() {
+                0
+            } else {
+                return Err("project has no models to transform".to_string());
+            };
+            let mut xform = if arg_bool(args, "reset").unwrap_or(false) {
+                ModelTransform::IDENTITY
+            } else {
+                project.models[model_idx].transform
+            };
+            if let Some(rot) = arg_vec3(args, "rot_xyz_deg")? {
+                xform.rotate_deg = rot;
+            }
+            if let Some(tr) = arg_vec3(args, "translate_mm")? {
+                xform.translate_mm = tr;
+            }
+            if let Some(scale) = arg_f64(args, "scale") {
+                xform.scale = [scale, scale, scale];
+            }
+            xform
+                .validate()
+                .map_err(|e| format!("invalid model transform: {e}"))?;
+            project.apply_model_transform(model_idx, xform);
+            assets.reload_for_project(project, ctx.project_dir.as_deref())?;
+            *cache = ToolpathCache::new(256);
+            Ok(json!({
+                "model_id": project.models[model_idx].id,
+                "transform": xform,
+            }))
+        }
+        "reload" => {
+            let part_idx = project
+                .models
+                .iter()
+                .position(|m| m.role.is_part())
+                .ok_or_else(|| "project has no primary part model to reload".to_string())?;
+            let path = if let Some(p) = arg_str(args, "path") {
+                PathBuf::from(p)
+            } else {
+                resolve_model_path(ctx.project_dir.as_deref(), &project.models[part_idx].path)
+            };
+            let bytes = std::fs::read(&path)
+                .map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
+            let new_sha = compute_sha256_hex(&bytes);
+            let new_doc = load_model_bytes_cad_doc(
+                &path.display().to_string(),
+                &bytes,
+                project.models[part_idx].unit_override,
+            )
+            .map_err(|e| format!("failed to load revised model '{}': {e}", path.display()))?;
+            let topo = TopologyGraph::build(&new_doc);
+            let stored = portable_model_path(ctx.project_dir.as_deref(), &path);
+            let report = rebind_project_to_reloaded_cad(
+                project,
+                part_idx,
+                &new_doc,
+                &topo,
+                &new_sha,
+                Some(stored),
+            );
+            assets.set_primary(new_doc);
+            *cache = ToolpathCache::new(256);
+            Ok(json!({
+                "reloaded_path": path.display().to_string(),
+                "rebound_dirty_count": report.rebound_dirty_count,
+                "needs_repick_count": report.needs_repick_count,
+                "setup_wcs_warnings": report.setup_wcs_warnings,
+            }))
+        }
+        other => Err(format!(
+            "unsupported project_models action '{other}'; expected list, add, remove, transform, or reload"
+        )),
+    }
+}
+
+pub(crate) fn tool_cad_inspect(
+    project: &ProjectDocument,
+    assets: &LoadedCadAssets,
+    _ctx: &McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    if let Some(raw_path) = arg_str(args, "path") {
+        let path = PathBuf::from(raw_path);
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        if ext == "dxf" {
+            let rep = import_dxf_path(&path, DxfImportOptions::default())
+                .map_err(|e| format!("failed to inspect DXF '{}': {e}", path.display()))?;
+            let aabb = rep.sketch.exact_aabb();
+            return Ok(json!({
+                "format": "dxf",
+                "path": path.display().to_string(),
+                "entity_count": rep.sketch.entities.len(),
+                "region_count": rep.sketch.regions.len(),
+                "aabb_min_mm": [aabb.min.x, aabb.min.y],
+                "aabb_max_mm": [aabb.max.x, aabb.max.y],
+                "size_mm": [aabb.size().x, aabb.size().y],
+            }));
+        }
+        if ext == "svg" {
+            let rep = import_svg_path(&path, SvgImportOptions::default())
+                .map_err(|e| format!("failed to inspect SVG '{}': {e}", path.display()))?;
+            let aabb = rep.sketch.exact_aabb();
+            return Ok(json!({
+                "format": "svg",
+                "path": path.display().to_string(),
+                "canvas_size_mm": [rep.canvas_size_mm.x, rep.canvas_size_mm.y],
+                "entity_count": rep.sketch.entities.len(),
+                "region_count": rep.sketch.regions.len(),
+                "aabb_min_mm": [aabb.min.x, aabb.min.y],
+                "aabb_max_mm": [aabb.max.x, aabb.max.y],
+            }));
+        }
+        let unit_override = match arg_str(args, "unit_override") {
+            Some(u) => Some(parse_mesh_unit(u)?),
+            None => None,
+        };
+        let bytes = std::fs::read(&path)
+            .map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
+        let doc = load_model_bytes_cad_doc(&path.display().to_string(), &bytes, unit_override)
+            .map_err(|e| format!("failed to inspect CAD/mesh '{}': {e}", path.display()))?;
+        return Ok(summarize_cad_doc(&path.display().to_string(), &doc));
+    }
+
+    let source = project
+        .models
+        .iter()
+        .find(|m| m.role.is_part())
+        .map(|m| m.path.clone())
+        .unwrap_or_else(|| "(in-memory primary CAD)".to_string());
+    Ok(summarize_cad_doc(&source, &assets.primary_cad))
+}
+
+fn summarize_cad_doc(source: &str, doc: &CadDocument) -> Value {
+    let aabb = doc.aabb_mm;
+    let cyl_ids: Vec<FaceId> = doc
+        .faces
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.surface,
+                SurfaceKind::Cylinder {
+                    is_internal: true,
+                    ..
+                }
+            )
+        })
+        .map(|f| f.id)
+        .collect();
+    let holes = group_coaxial_holes(doc, &cyl_ids, chip_math::DVec3::Z);
+    let planar_faces = doc
+        .faces
+        .iter()
+        .filter(|f| matches!(f.surface, SurfaceKind::Plane { .. }))
+        .count();
+    let cyl_faces = doc
+        .faces
+        .iter()
+        .filter(|f| matches!(f.surface, SurfaceKind::Cylinder { .. }))
+        .count();
+    let tri_count: usize = doc.meshes.iter().map(|m| m.triangles.len()).sum();
+
+    json!({
+        "source": source,
+        "body_count": doc.bodies.len(),
+        "face_count": doc.faces.len(),
+        "edge_count": doc.edges.len(),
+        "planar_face_count": planar_faces,
+        "cylindrical_face_count": cyl_faces,
+        "logical_hole_count": holes.len(),
+        "triangle_mesh_count": doc.meshes.len(),
+        "triangle_count": tri_count,
+        "aabb_min_mm": [aabb.min.x, aabb.min.y, aabb.min.z],
+        "aabb_max_mm": [aabb.max.x, aabb.max.y, aabb.max.z],
+        "size_mm": [aabb.size().x, aabb.size().y, aabb.size().z],
+    })
+}
+
+pub(crate) fn tool_cad_import_mesh(
+    project: &mut ProjectDocument,
+    assets: &mut LoadedCadAssets,
+    cache: &mut ToolpathCache,
+    ctx: &McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    let path = PathBuf::from(req_str(args, "path")?);
+    let unit_override = match arg_str(args, "unit_override") {
+        Some(u) => Some(parse_mesh_unit(u)?),
+        None => None,
+    };
+    let bytes = std::fs::read(&path)
+        .map_err(|e| format!("failed to read mesh '{}': {e}", path.display()))?;
+    let sha = compute_sha256_hex(&bytes);
+    let doc = load_model_bytes_cad_doc(&path.display().to_string(), &bytes, unit_override)
+        .map_err(|e| format!("failed to import mesh '{}': {e}", path.display()))?;
+
+    let mut entry = ModelEntry::new(
+        "model_1",
+        portable_model_path(ctx.project_dir.as_deref(), &path),
+        sha,
+    );
+    entry.unit_override = unit_override;
+
+    if arg_bool(args, "replace_project").unwrap_or(true) {
+        let name = arg_str(args, "name")
+            .map(ToOwned::to_owned)
+            .or_else(|| {
+                path.file_stem()
+                    .and_then(|s| s.to_str())
+                    .map(ToOwned::to_owned)
+            })
+            .unwrap_or_else(|| "Imported Mesh Job".to_string());
+        let tools = default_starter_tool_library().tools;
+        *project = ProjectDocument::new_from_mesh(name, entry, &tools);
+    } else {
+        entry.id = format!("model_{}", project.models.len() + 1);
+        project.models.push(entry);
+    }
+    assets.set_primary(doc);
+    *cache = ToolpathCache::new(256);
+    Ok(json!({
+        "imported": summarize_cad_doc(&path.display().to_string(), &assets.primary_cad),
+        "project": project_summary_json(project, ctx),
+    }))
+}
+
+pub(crate) fn tool_cad_import_2d(
+    project: &mut ProjectDocument,
+    assets: &mut LoadedCadAssets,
+    cache: &mut ToolpathCache,
+    _ctx: &McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    let path = PathBuf::from(req_str(args, "path")?);
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let thickness = arg_f64(args, "sheet_thickness_mm").unwrap_or(12.0).max(0.5);
+    let units_override = match arg_str(args, "units") {
+        Some("in") => VectorImportUnits::Inches,
+        Some("mm") => VectorImportUnits::Millimeters,
+        _ => VectorImportUnits::default(),
+    };
+
+    let mut sketch = match ext.as_str() {
+        "dxf" => {
+            let opts = DxfImportOptions {
+                units: units_override,
+                ..DxfImportOptions::default()
+            };
+            import_dxf_path(&path, opts)
+                .map_err(|e| format!("failed to import DXF '{}': {e}", path.display()))?
+                .sketch
+        }
+        "svg" => {
+            import_svg_path(&path, SvgImportOptions::default())
+                .map_err(|e| format!("failed to import SVG '{}': {e}", path.display()))?
+                .sketch
+        }
+        _ => {
+            return Err(format!(
+                "unsupported 2D vector extension '.{ext}'; expected .dxf or .svg"
+            ));
+        }
+    };
+
+    if arg_bool(args, "new_project").unwrap_or(false) {
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Imported 2D Sheet");
+        let tools = default_starter_tool_library().tools;
+        *project = ProjectDocument::new_pure_2d_sheet(
+            name,
+            thickness,
+            chip_math::DisplayUnit::Millimeter,
+            &tools,
+        );
+        *assets = LoadedCadAssets::default();
+        *cache = ToolpathCache::new(256);
+    }
+
+    let setup_idx = find_setup_index(project, arg_str(args, "setup"))?;
+    let setup_id = project.setups[setup_idx].id.clone();
+    sketch.id = format!("sketch_{}", project.sketches.len() + 1);
+    if let Some(sname) = arg_str(args, "sketch_name") {
+        sketch.name = sname.to_string();
+    }
+    sketch.anchor = SketchAnchor::SetupXy {
+        setup_id,
+        plane_ref: SketchPlaneRef::StockTop,
+        z_offset: ParamLength::from_mm(0.0),
+    };
+    sketch.cut_depth_default = ParamLength::from_mm(thickness);
+    let summary = json!({
+        "sketch_id": sketch.id,
+        "sketch_name": sketch.name,
+        "entity_count": sketch.entities.len(),
+        "region_count": sketch.regions.len(),
+    });
+    project.sketches.push(sketch);
+    Ok(summary)
+}
+
+pub(crate) fn tool_measure(
+    project: &ProjectDocument,
+    assets: &LoadedCadAssets,
+    args: &Value,
+) -> Result<Value, String> {
+    let mode = arg_str(args, "mode").unwrap_or("entities");
+    let (doc_owned, wcs_frame) = if let Some(path_str) = arg_str(args, "path") {
+        let path = PathBuf::from(path_str);
+        let bytes = std::fs::read(&path)
+            .map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
+        let d = load_model_bytes_cad_doc(&path.display().to_string(), &bytes, None)
+            .map_err(|e| format!("failed to load '{}': {e}", path.display()))?;
+        (Some(d), RigidFrame3::IDENTITY)
+    } else {
+        let frame = if !project.setups.is_empty() {
+            let si = find_setup_index(project, arg_str(args, "setup"))?;
+            project.setups[si]
+                .resolve_with_sketches(
+                    &assets.primary_cad,
+                    &project.sketches,
+                    project.display_units,
+                )
+                .map(|r| r.frame)
+                .unwrap_or(RigidFrame3::IDENTITY)
+        } else {
+            RigidFrame3::IDENTITY
+        };
+        (None, frame)
+    };
+    let doc: &CadDocument = doc_owned.as_ref().unwrap_or(&assets.primary_cad);
+    let topo = TopologyGraph::build(doc);
+
+    match mode {
+        "entities" => {
+            let line_edges = doc
+                .edges
+                .iter()
+                .filter(|e| matches!(e.curve, CurveKind::Line { .. }))
+                .count();
+            let arc_edges = doc
+                .edges
+                .iter()
+                .filter(|e| matches!(e.curve, CurveKind::CircleArc { .. }))
+                .count();
+            let faces: Vec<Value> = doc
+                .faces
+                .iter()
+                .map(|f| {
+                    let c_wcs = wcs_frame.world_to_local_point(f.signature.centroid_mm);
+                    match f.surface {
+                        SurfaceKind::Plane { normal, .. } => {
+                            let n = wcs_frame.world_to_local_dir(normal);
+                            json!({
+                                "face_id": f.id.0,
+                                "kind": "plane",
+                                "area_mm2": f.area_mm2,
+                                "centroid_wcs": [c_wcs.x, c_wcs.y, c_wcs.z],
+                                "normal_wcs": [n.x, n.y, n.z],
+                            })
+                        }
+                        SurfaceKind::Cylinder {
+                            axis_dir,
+                            radius_mm,
+                            is_internal,
+                            ..
+                        } => {
+                            let ax = wcs_frame.world_to_local_dir(axis_dir);
+                            json!({
+                                "face_id": f.id.0,
+                                "kind": "cylinder",
+                                "diameter_mm": radius_mm * 2.0,
+                                "is_internal": is_internal,
+                                "centroid_wcs": [c_wcs.x, c_wcs.y, c_wcs.z],
+                                "axis_wcs": [ax.x, ax.y, ax.z],
+                            })
+                        }
+                        _ => json!({
+                            "face_id": f.id.0,
+                            "kind": "other",
+                            "area_mm2": f.area_mm2,
+                            "centroid_wcs": [c_wcs.x, c_wcs.y, c_wcs.z],
+                        }),
+                    }
+                })
+                .collect();
+            let cyl_ids: Vec<FaceId> = doc
+                .faces
+                .iter()
+                .filter(|f| {
+                    matches!(
+                        f.surface,
+                        SurfaceKind::Cylinder {
+                            is_internal: true,
+                            ..
+                        }
+                    )
+                })
+                .map(|f| f.id)
+                .collect();
+            let holes: Vec<Value> = group_coaxial_holes(doc, &cyl_ids, wcs_frame.z_axis)
+                .into_iter()
+                .map(|h| {
+                    let c = wcs_frame.world_to_local_point(h.axis_origin_mm);
+                    let ax = wcs_frame.world_to_local_dir(h.axis_dir);
+                    json!({
+                        "face_ids": h.faces.iter().map(|id| id.0).collect::<Vec<_>>(),
+                        "representative_face_id": h.primary_face.0,
+                        "diameter_mm": h.radius_mm * 2.0,
+                        "depth_mm": (h.span.top_proj_mm - h.span.bottom_proj_mm).abs(),
+                        "center_wcs": [c.x, c.y, c.z],
+                        "axis_wcs": [ax.x, ax.y, ax.z],
+                    })
+                })
+                .collect();
+            Ok(json!({
+                "face_count": doc.faces.len(),
+                "edge_count": doc.edges.len(),
+                "line_edge_count": line_edges,
+                "arc_edge_count": arc_edges,
+                "faces": faces,
+                "logical_holes": holes,
+            }))
+        }
+        "bore" => {
+            let fid = arg_u32(args, "face_a")
+                .ok_or_else(|| "mode='bore' requires integer 'face_a'".to_string())?;
+            let centroid = doc
+                .face(FaceId(fid))
+                .map(|f| f.signature.centroid_mm)
+                .ok_or_else(|| format!("face #{fid} not found"))?;
+            let target = snap_brep_face_to_measure_target(
+                doc,
+                &topo,
+                &wcs_frame,
+                FaceId(fid),
+                centroid,
+                0.0,
+            )
+            .ok_or_else(|| format!("face #{fid} could not be resolved for measurement"))?;
+            let res = measure_single(&target);
+            Ok(json!({ "measurement": format!("{res:?}"), "face_id": fid }))
+        }
+        "bores" | "faces" => {
+            let fa = arg_u32(args, "face_a")
+                .ok_or_else(|| format!("mode='{mode}' requires integer 'face_a'"))?;
+            let fb = arg_u32(args, "face_b")
+                .ok_or_else(|| format!("mode='{mode}' requires integer 'face_b'"))?;
+            let ca = doc
+                .face(FaceId(fa))
+                .map(|f| f.signature.centroid_mm)
+                .ok_or_else(|| format!("face #{fa} not found"))?;
+            let cb = doc
+                .face(FaceId(fb))
+                .map(|f| f.signature.centroid_mm)
+                .ok_or_else(|| format!("face #{fb} not found"))?;
+            let ta = snap_brep_face_to_measure_target(doc, &topo, &wcs_frame, FaceId(fa), ca, 0.0)
+                .ok_or_else(|| format!("face #{fa} could not be resolved"))?;
+            let tb = snap_brep_face_to_measure_target(doc, &topo, &wcs_frame, FaceId(fb), cb, 0.0)
+                .ok_or_else(|| format!("face #{fb} could not be resolved"))?;
+            let res = measure_pair(&ta, &tb);
+            Ok(json!({
+                "face_a": fa,
+                "face_b": fb,
+                "measurement": format!("{res:?}"),
+            }))
+        }
+        other => Err(format!(
+            "unsupported measure mode '{other}'; expected entities, bore, bores, or faces"
+        )),
+    }
+}
+
+pub(crate) fn tool_reach_analyze(
+    project: &ProjectDocument,
+    assets: &LoadedCadAssets,
+    args: &Value,
+) -> Result<Value, String> {
+    let setup_idx = find_setup_index(project, arg_str(args, "setup"))?;
+    let setup = &project.setups[setup_idx];
+    let resolved = setup
+        .resolve_with_sketches(
+            &assets.primary_cad,
+            &project.sketches,
+            project.display_units,
+        )
+        .map_err(|e| format!("failed to resolve setup '{}': {e}", setup.name))?;
+
+    let tool = if let Some(tf) = arg_str(args, "tool") {
+        find_tool_by_filter(&project.tools, tf)
+            .ok_or_else(|| format!("tool '{tf}' not found in project"))?
+    } else if let Some(of) = arg_str(args, "op") {
+        let op = setup
+            .operations
+            .iter()
+            .find(|o| o.id.eq_ignore_ascii_case(of) || o.name.eq_ignore_ascii_case(of))
+            .ok_or_else(|| format!("operation '{of}' not found in setup '{}'", setup.name))?;
+        let tid = op
+            .tool_id
+            .as_ref()
+            .ok_or_else(|| format!("operation '{}' has no tool assigned", op.name))?;
+        project
+            .tools
+            .iter()
+            .find(|t| &t.id == tid)
+            .ok_or_else(|| format!("tool '{}' missing from project", tid.0))?
+    } else {
+        project
+            .tools
+            .first()
+            .ok_or_else(|| "project has no tools to analyze".to_string())?
+    };
+
+    let result = analyze_machinability_reach(
+        &assets.primary_cad,
+        &project.sketches,
+        setup,
+        &resolved,
+        tool,
+    );
+    let face_issues: Vec<Value> = result
+        .highlight_faces
+        .iter()
+        .map(|h| {
+            json!({
+                "face_id": h.face_id.map(|f| f.0),
+                "kind": reach_kind_slug(h.kind),
+                "severity": reach_sev_slug(h.severity),
+                "measured_value_mm": h.measured_value_mm,
+                "limit_value_mm": h.limit_value_mm,
+                "detail": h.detail,
+            })
+        })
+        .collect();
+    let edge_issues: Vec<Value> = result
+        .highlight_edges
+        .iter()
+        .map(|h| {
+            json!({
+                "edge_id": h.edge_id.map(|e| e.0),
+                "kind": reach_kind_slug(h.kind),
+                "severity": reach_sev_slug(h.severity),
+                "measured_value_mm": h.measured_value_mm,
+                "limit_value_mm": h.limit_value_mm,
+                "detail": h.detail,
+            })
+        })
+        .collect();
+
+    Ok(json!({
+        "setup_id": setup.id,
+        "tool_id": tool.id.0,
+        "tool_name": tool.name,
+        "tool_diameter_mm": tool.geometry.cutting_diameter_mm(),
+        "min_internal_radius_mm": result.min_internal_radius_mm,
+        "has_sharp_internal_corners": result.has_sharp_internal_corners,
+        "max_feature_depth_mm": result.max_feature_depth_mm,
+        "amber_count": result.amber_count,
+        "crimson_count": result.crimson_count,
+        "has_critical_issues": result.crimson_count > 0,
+        "face_issues": face_issues,
+        "edge_issues": edge_issues,
+    }))
+}
+
+fn reach_kind_slug(k: ReachIssueKind) -> &'static str {
+    match k {
+        ReachIssueKind::TightCorner => "tight_corner",
+        ReachIssueKind::NarrowSlotBlocked => "narrow_slot_blocked",
+        ReachIssueKind::ExceedsFluteLength => "exceeds_flute_length",
+        ReachIssueKind::ExceedsStickout => "exceeds_stickout",
+    }
+}
+
+fn reach_sev_slug(s: ReachSeverity) -> &'static str {
+    match s {
+        ReachSeverity::Warning => "warning",
+        ReachSeverity::Critical => "critical",
+    }
+}
+
+pub(crate) fn tool_sketch_list(project: &ProjectDocument) -> Result<Value, String> {
+    let list: Vec<Value> = project
+        .sketches
+        .iter()
+        .map(|s| {
+            json!({
+                "id": s.id,
+                "name": s.name,
+                "entity_count": s.entities.len(),
+                "region_count": s.regions.len(),
+                "cut_depth_mm": s.cut_depth_default.value_mm,
+                "anchor": s.anchor,
+            })
+        })
+        .collect();
+    Ok(json!({ "sketches": list }))
+}
+
+pub(crate) fn tool_sketch_manage(
+    project: &mut ProjectDocument,
+    assets: &LoadedCadAssets,
+    args: &Value,
+) -> Result<Value, String> {
+    let action = req_str(args, "action")?;
+    match action {
+        "inspect" => {
+            let si = find_sketch_index(project, req_str(args, "sketch")?)?;
+            let sk = &project.sketches[si];
+            Ok(json!({
+                "id": sk.id,
+                "name": sk.name,
+                "anchor": sk.anchor,
+                "cut_depth_mm": sk.cut_depth_default.value_mm,
+                "entities": sk.entities.iter().map(|e| json!({
+                    "id": e.id,
+                    "name": e.name,
+                    "is_construction": e.is_construction,
+                })).collect::<Vec<_>>(),
+                "regions": sk.regions.iter().map(|r| json!({
+                    "id": r.id,
+                    "island_count": r.islands_cw.len(),
+                })).collect::<Vec<_>>(),
+            }))
+        }
+        "create" => {
+            let setup_idx = find_setup_index(project, arg_str(args, "setup"))?;
+            let setup_id = project.setups[setup_idx].id.clone();
+            let id = arg_str(args, "id")
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| format!("sketch_{}", project.sketches.len() + 1));
+            let name = arg_str(args, "name")
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| format!("Sketch {}", project.sketches.len() + 1));
+            let mut sk = SketchLayer::new(id.clone(), name.clone(), setup_id.clone());
+            if let Some(depth) = arg_f64(args, "cut_depth_mm") {
+                sk.cut_depth_default = ParamLength::from_mm(depth.max(0.0));
+            }
+            if let Some(z_off) = arg_f64(args, "z_offset_mm") {
+                sk.anchor = SketchAnchor::SetupXy {
+                    setup_id,
+                    plane_ref: SketchPlaneRef::StockTop,
+                    z_offset: ParamLength::from_mm(z_off),
+                };
+            }
+            project.sketches.push(sk);
+            Ok(json!({ "created_sketch_id": id, "name": name }))
+        }
+        "add_rect" => {
+            let si = find_sketch_index(project, req_str(args, "sketch")?)?;
+            let width = arg_f64(args, "width").unwrap_or(50.0).max(0.1);
+            let height = arg_f64(args, "height").unwrap_or(30.0).max(0.1);
+            let x = arg_f64(args, "x").unwrap_or(0.0);
+            let y = arg_f64(args, "y").unwrap_or(0.0);
+            let cr = arg_f64(args, "corner_radius").unwrap_or(0.0).max(0.0);
+            let ent_id = arg_str(args, "id")
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| format!("rect_{}", project.sketches[si].entities.len() + 1));
+            let ent_name = arg_str(args, "name")
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| {
+                    format!("Rectangle {}", project.sketches[si].entities.len() + 1)
+                });
+            project.sketches[si].entities.push(SketchEntityEntry {
+                id: ent_id.clone(),
+                name: ent_name,
+                sub_layer: None,
+                is_construction: false,
+                entity: SketchEntity::Rectangle {
+                    anchor: RectAnchorMode::Center,
+                    x: ParamLength::from_mm(x),
+                    y: ParamLength::from_mm(y),
+                    width: ParamLength::from_mm(width),
+                    height: ParamLength::from_mm(height),
+                    corner_radius: ParamLength::from_mm(cr),
+                    rotation_deg: 0.0,
+                },
+            });
+            let sk_id = project.sketches[si].id.clone();
+            project.sketches[si].rebuild_regions(None);
+            mark_sketch_dependent_ops_dirty(project, &sk_id);
+            Ok(json!({
+                "sketch_id": sk_id,
+                "entity_id": ent_id,
+                "region_count": project.sketches[si].regions.len(),
+            }))
+        }
+        "add_circle" => {
+            let si = find_sketch_index(project, req_str(args, "sketch")?)?;
+            let x = arg_f64(args, "x").unwrap_or(0.0);
+            let y = arg_f64(args, "y").unwrap_or(0.0);
+            let diameter = arg_f64(args, "diameter").unwrap_or(10.0).max(0.1);
+            let ent_id = arg_str(args, "id")
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| format!("circle_{}", project.sketches[si].entities.len() + 1));
+            let ent_name = arg_str(args, "name")
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| format!("Circle {}", project.sketches[si].entities.len() + 1));
+            project.sketches[si].entities.push(SketchEntityEntry {
+                id: ent_id.clone(),
+                name: ent_name,
+                sub_layer: None,
+                is_construction: false,
+                entity: SketchEntity::new_circle(
+                    ParamLength::from_mm(x),
+                    ParamLength::from_mm(y),
+                    ParamLength::from_mm(diameter),
+                ),
+            });
+            let sk_id = project.sketches[si].id.clone();
+            project.sketches[si].rebuild_regions(None);
+            mark_sketch_dependent_ops_dirty(project, &sk_id);
+            Ok(json!({ "sketch_id": sk_id, "entity_id": ent_id }))
+        }
+        "add_slot" => {
+            let si = find_sketch_index(project, req_str(args, "sketch")?)?;
+            let x = arg_f64(args, "x").unwrap_or(0.0);
+            let y = arg_f64(args, "y").unwrap_or(0.0);
+            let length = arg_f64(args, "length").unwrap_or(24.0).max(0.5);
+            let width = arg_f64(args, "width").unwrap_or(8.0).max(0.2);
+            let ent_id = arg_str(args, "id")
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| format!("slot_{}", project.sketches[si].entities.len() + 1));
+            project.sketches[si].entities.push(SketchEntityEntry {
+                id: ent_id.clone(),
+                name: arg_str(args, "name").unwrap_or("Slot").to_string(),
+                sub_layer: None,
+                is_construction: false,
+                entity: SketchEntity::Slot {
+                    mode: SlotLengthMode::OverallLength,
+                    x: ParamLength::from_mm(x),
+                    y: ParamLength::from_mm(y),
+                    length: ParamLength::from_mm(length),
+                    width: ParamLength::from_mm(width),
+                    angle_deg: 0.0,
+                },
+            });
+            let sk_id = project.sketches[si].id.clone();
+            project.sketches[si].rebuild_regions(None);
+            mark_sketch_dependent_ops_dirty(project, &sk_id);
+            Ok(json!({ "sketch_id": sk_id, "entity_id": ent_id }))
+        }
+        "add_polygon" => {
+            let si = find_sketch_index(project, req_str(args, "sketch")?)?;
+            let x = arg_f64(args, "x").unwrap_or(0.0);
+            let y = arg_f64(args, "y").unwrap_or(0.0);
+            let sides = arg_u32(args, "sides").unwrap_or(6).max(3);
+            let diameter = arg_f64(args, "diameter").unwrap_or(20.0).max(0.5);
+            let cr = arg_f64(args, "corner_radius").unwrap_or(0.0).max(0.0);
+            let ent_id = arg_str(args, "id")
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| format!("poly_{}", project.sketches[si].entities.len() + 1));
+            project.sketches[si].entities.push(SketchEntityEntry {
+                id: ent_id.clone(),
+                name: arg_str(args, "name").unwrap_or("Polygon").to_string(),
+                sub_layer: None,
+                is_construction: false,
+                entity: SketchEntity::RegularPolygon {
+                    center_x: ParamLength::from_mm(x),
+                    center_y: ParamLength::from_mm(y),
+                    sides,
+                    sizing: PolygonSizingMode::AcrossFlats,
+                    diameter: ParamLength::from_mm(diameter),
+                    corner_radius: ParamLength::from_mm(cr),
+                    rotation_deg: 0.0,
+                },
+            });
+            let sk_id = project.sketches[si].id.clone();
+            project.sketches[si].rebuild_regions(None);
+            mark_sketch_dependent_ops_dirty(project, &sk_id);
+            Ok(json!({ "sketch_id": sk_id, "entity_id": ent_id }))
+        }
+        "add_polyline" => {
+            let si = find_sketch_index(project, req_str(args, "sketch")?)?;
+            let raw_pts = args
+                .get("points")
+                .and_then(Value::as_array)
+                .ok_or_else(|| {
+                    "add_polyline requires 'points' array of [x, y] pairs".to_string()
+                })?;
+            if raw_pts.len() < 2 {
+                return Err("add_polyline requires at least 2 points".to_string());
+            }
+            let mut pts = Vec::with_capacity(raw_pts.len());
+            for pt in raw_pts {
+                let pair = pt
+                    .as_array()
+                    .ok_or_else(|| "each point must be [x, y]".to_string())?;
+                if pair.len() != 2 {
+                    return Err("each point must have exactly 2 numbers [x, y]".to_string());
+                }
+                let x = pair[0].as_f64().ok_or_else(|| "invalid x".to_string())?;
+                let y = pair[1].as_f64().ok_or_else(|| "invalid y".to_string())?;
+                pts.push(DVec2::new(x, y));
+            }
+            let closed = arg_bool(args, "closed").unwrap_or(false);
+            let mut segments = Vec::new();
+            for win in pts.windows(2) {
+                segments.push(ArcSegment2D::Line {
+                    start: win[0],
+                    end: win[1],
+                });
+            }
+            if closed && pts.len() >= 3 && pts[0].distance(pts[pts.len() - 1]) > 1e-6 {
+                segments.push(ArcSegment2D::Line {
+                    start: pts[pts.len() - 1],
+                    end: pts[0],
+                });
+            }
+            let ent_id = arg_str(args, "id")
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| format!("polyline_{}", project.sketches[si].entities.len() + 1));
+            project.sketches[si].entities.push(SketchEntityEntry {
+                id: ent_id.clone(),
+                name: arg_str(args, "name").unwrap_or("Polyline").to_string(),
+                sub_layer: None,
+                is_construction: false,
+                entity: SketchEntity::Polyline {
+                    polyline: ArcPolyline2D { segments, closed },
+                    translate_x: ParamLength::from_mm(0.0),
+                    translate_y: ParamLength::from_mm(0.0),
+                    scale: 1.0,
+                    rotation_deg: 0.0,
+                },
+            });
+            let sk_id = project.sketches[si].id.clone();
+            project.sketches[si].rebuild_regions(None);
+            mark_sketch_dependent_ops_dirty(project, &sk_id);
+            Ok(json!({ "sketch_id": sk_id, "entity_id": ent_id }))
+        }
+        "add_bolt_circle" => {
+            let si = find_sketch_index(project, req_str(args, "sketch")?)?;
+            let x = arg_f64(args, "x").unwrap_or(0.0);
+            let y = arg_f64(args, "y").unwrap_or(0.0);
+            let bcd = arg_f64(args, "bcd").unwrap_or(40.0).max(1.0);
+            let hole_d = arg_f64(args, "diameter").unwrap_or(5.0).max(0.2);
+            let count = arg_u32(args, "count").unwrap_or(4).max(1);
+            let ent_id = arg_str(args, "id")
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| format!("bcd_{}", project.sketches[si].entities.len() + 1));
+            project.sketches[si].entities.push(SketchEntityEntry {
+                id: ent_id.clone(),
+                name: arg_str(args, "name").unwrap_or("Bolt Circle").to_string(),
+                sub_layer: None,
+                is_construction: false,
+                entity: SketchEntity::PointPattern(PointPatternSpec::BoltCircle {
+                    center_x: ParamLength::from_mm(x),
+                    center_y: ParamLength::from_mm(y),
+                    bolt_circle_diameter: ParamLength::from_mm(bcd),
+                    hole_diameter: ParamLength::from_mm(hole_d),
+                    count,
+                    start_angle_deg: 0.0,
+                }),
+            });
+            let sk_id = project.sketches[si].id.clone();
+            project.sketches[si].rebuild_regions(None);
+            mark_sketch_dependent_ops_dirty(project, &sk_id);
+            Ok(json!({ "sketch_id": sk_id, "entity_id": ent_id }))
+        }
+        "add_text" => {
+            let si = find_sketch_index(project, req_str(args, "sketch")?)?;
+            let content = req_str(args, "text")?.to_string();
+            let height = arg_f64(args, "height").unwrap_or(10.0).max(0.5);
+            let font = match arg_str(args, "font").unwrap_or("sans_bold") {
+                "hershey_simplex" => SketchFontSource::Hershey {
+                    font: HersheyFontKind::SimplexSans,
+                },
+                "hershey_duplex" => SketchFontSource::Hershey {
+                    font: HersheyFontKind::DuplexRoman,
+                },
+                "hershey_script" => SketchFontSource::Hershey {
+                    font: HersheyFontKind::Script,
+                },
+                _ => SketchFontSource::BuiltinSansBold,
+            };
+            let ent_id = arg_str(args, "id")
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| format!("text_{}", project.sketches[si].entities.len() + 1));
+            let mut spec = SketchTextSpec {
+                content,
+                font,
+                cap_height: ParamLength::from_mm(height),
+                ..SketchTextSpec::default()
+            };
+            if let Some(x) = arg_f64(args, "x") {
+                spec.x = ParamLength::from_mm(x);
+            }
+            if let Some(y) = arg_f64(args, "y") {
+                spec.y = ParamLength::from_mm(y);
+            }
+            project.sketches[si].entities.push(SketchEntityEntry {
+                id: ent_id.clone(),
+                name: arg_str(args, "name").unwrap_or("Text").to_string(),
+                sub_layer: None,
+                is_construction: false,
+                entity: SketchEntity::Text(spec),
+            });
+            let sk_id = project.sketches[si].id.clone();
+            project.sketches[si].rebuild_regions(None);
+            mark_sketch_dependent_ops_dirty(project, &sk_id);
+            Ok(json!({ "sketch_id": sk_id, "entity_id": ent_id }))
+        }
+        "move_entity" => {
+            let si = find_sketch_index(project, req_str(args, "sketch")?)?;
+            let ent_sel = req_str(args, "entity")?;
+            let dx = arg_f64(args, "dx").unwrap_or(0.0);
+            let dy = arg_f64(args, "dy").unwrap_or(0.0);
+            let ent = project.sketches[si]
+                .entities
+                .iter_mut()
+                .find(|e| {
+                    e.id.eq_ignore_ascii_case(ent_sel) || e.name.eq_ignore_ascii_case(ent_sel)
+                })
+                .ok_or_else(|| format!("entity '{ent_sel}' not found"))?;
+            match &mut ent.entity {
+                SketchEntity::Rectangle { x, y, .. } | SketchEntity::Slot { x, y, .. } => {
+                    *x = ParamLength::from_mm(x.value_mm + dx);
+                    *y = ParamLength::from_mm(y.value_mm + dy);
+                }
+                SketchEntity::Circle {
+                    center_x, center_y, ..
+                }
+                | SketchEntity::RegularPolygon {
+                    center_x, center_y, ..
+                } => {
+                    *center_x = ParamLength::from_mm(center_x.value_mm + dx);
+                    *center_y = ParamLength::from_mm(center_y.value_mm + dy);
+                }
+                SketchEntity::Polyline {
+                    translate_x,
+                    translate_y,
+                    ..
+                } => {
+                    *translate_x = ParamLength::from_mm(translate_x.value_mm + dx);
+                    *translate_y = ParamLength::from_mm(translate_y.value_mm + dy);
+                }
+                SketchEntity::Text(spec) => {
+                    spec.x = ParamLength::from_mm(spec.x.value_mm + dx);
+                    spec.y = ParamLength::from_mm(spec.y.value_mm + dy);
+                }
+                SketchEntity::PointPattern(PointPatternSpec::BoltCircle {
+                    center_x,
+                    center_y,
+                    ..
+                }) => {
+                    *center_x = ParamLength::from_mm(center_x.value_mm + dx);
+                    *center_y = ParamLength::from_mm(center_y.value_mm + dy);
+                }
+                _ => {}
+            }
+            let sk_id = project.sketches[si].id.clone();
+            project.sketches[si].rebuild_regions(None);
+            mark_sketch_dependent_ops_dirty(project, &sk_id);
+            Ok(json!({ "moved": true, "sketch_id": sk_id, "entity": ent_sel }))
+        }
+        "set_construction" => {
+            let si = find_sketch_index(project, req_str(args, "sketch")?)?;
+            let ent_sel = req_str(args, "entity")?;
+            let val = arg_bool(args, "is_construction").unwrap_or(true);
+            let ent = project.sketches[si]
+                .entities
+                .iter_mut()
+                .find(|e| {
+                    e.id.eq_ignore_ascii_case(ent_sel) || e.name.eq_ignore_ascii_case(ent_sel)
+                })
+                .ok_or_else(|| format!("entity '{ent_sel}' not found"))?;
+            ent.is_construction = val;
+            let sk_id = project.sketches[si].id.clone();
+            project.sketches[si].rebuild_regions(None);
+            mark_sketch_dependent_ops_dirty(project, &sk_id);
+            Ok(json!({ "sketch_id": sk_id, "entity": ent_sel, "is_construction": val }))
+        }
+        "remove_entity" => {
+            let si = find_sketch_index(project, req_str(args, "sketch")?)?;
+            let ent_sel = req_str(args, "entity")?;
+            let before = project.sketches[si].entities.len();
+            project.sketches[si].entities.retain(|e| {
+                !e.id.eq_ignore_ascii_case(ent_sel) && !e.name.eq_ignore_ascii_case(ent_sel)
+            });
+            if project.sketches[si].entities.len() == before {
+                return Err(format!("entity '{ent_sel}' not found"));
+            }
+            let sk_id = project.sketches[si].id.clone();
+            project.sketches[si].rebuild_regions(None);
+            mark_sketch_dependent_ops_dirty(project, &sk_id);
+            Ok(json!({ "removed": true, "sketch_id": sk_id, "entity": ent_sel }))
+        }
+        "remove_sketch" => {
+            let si = find_sketch_index(project, req_str(args, "sketch")?)?;
+            let removed = project.sketches.remove(si);
+            mark_sketch_dependent_ops_dirty(project, &removed.id);
+            Ok(json!({ "removed_sketch_id": removed.id }))
+        }
+        "rebuild" => {
+            let si = find_sketch_index(project, req_str(args, "sketch")?)?;
+            let sk_id = project.sketches[si].id.clone();
+            project.sketches[si].rebuild_regions(None);
+            mark_sketch_dependent_ops_dirty(project, &sk_id);
+            Ok(json!({
+                "sketch_id": sk_id,
+                "entity_count": project.sketches[si].entities.len(),
+                "region_count": project.sketches[si].regions.len(),
+            }))
+        }
+        "extract_features" => {
+            let si = find_sketch_index(project, req_str(args, "sketch")?)?;
+            let setup_idx = find_setup_index(project, arg_str(args, "setup"))?;
+            let resolved = project.setups[setup_idx]
+                .resolve_with_sketches(
+                    &assets.primary_cad,
+                    &project.sketches,
+                    project.display_units,
+                )
+                .map_err(|e| format!("failed to resolve setup: {e}"))?;
+            let sel = vec![chip_cam::GeometrySelectionItem::SketchLayerAll {
+                sketch_id: project.sketches[si].id.clone(),
+                sub_layer: None,
+                reverse: false,
+                side_flip: false,
+            }];
+            let summary = extract_selection_features_with_sketches(
+                &assets.primary_cad,
+                &project.sketches,
+                &resolved,
+                &sel,
+            )
+            .map_err(|e| format!("feature extraction failed: {e}"))?;
+            Ok(json!({
+                "sketch_id": project.sketches[si].id,
+                "feature_count": summary.features.len(),
+                "inferred_top_z_wcs": summary.inferred_top_z_wcs,
+                "inferred_bottom_z_wcs": summary.inferred_bottom_z_wcs,
+            }))
+        }
+        other => Err(format!("unsupported sketch_manage action '{other}'")),
+    }
+}
+
+pub(crate) fn tool_samples_manage(
+    project: &mut ProjectDocument,
+    assets: &mut LoadedCadAssets,
+    cache: &mut ToolpathCache,
+    ctx: &mut McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    let action = req_str(args, "action")?;
+    match action {
+        "list" => {
+            let items: Vec<Value> = SAMPLE_CATALOG
+                .iter()
+                .map(|spec| {
+                    json!({
+                        "slug": spec.canonical_slug,
+                        "aliases": spec.aliases,
+                        "format": spec.asset_kind.format_label(),
+                        "default_filename": spec.default_filename,
+                        "prefer_tridexel_sim": spec.prefer_tridexel_sim,
+                        "description": spec.load_status_message,
+                    })
+                })
+                .collect();
+            Ok(json!({ "count": items.len(), "samples": items }))
+        }
+        "load" => {
+            let slug = req_str(args, "slug")?;
+            let sample_id = SampleCatalog::find_by_slug(slug)
+                .ok_or_else(|| format!("unknown sample slug '{slug}'"))?;
+            let spec = sample_id.spec();
+            let empty_project = arg_bool(args, "empty_project").unwrap_or(false);
+
+            let catalog = load_global_catalog_for_session(ctx, None);
+            let mut avail_tools = catalog.library.tools;
+            for t in starter_undercut_tools() {
+                if !avail_tools.iter().any(|x| x.id == t.id) {
+                    avail_tools.push(t);
+                }
+            }
+
+            let raw_opt = sample_id
+                .generate_asset_bytes()
+                .map_err(|e| format!("failed to generate sample asset '{slug}': {e}"))?;
+
+            let (sha_hex, loaded_doc) = if let Some(bytes) = raw_opt.as_ref() {
+                let sha = compute_sha256_hex(bytes);
+                let doc = if spec.asset_kind.is_3d_mesh()
+                    || spec.asset_kind == chip_demos::SampleAssetKind::Step
+                {
+                    Some(
+                        load_model_bytes_cad_doc(spec.default_filename, bytes, None)
+                            .map_err(|e| format!("failed to load sample CAD '{slug}': {e}"))?,
+                    )
+                } else {
+                    None
+                };
+                (sha, doc)
+            } else {
+                (String::new(), None)
+            };
+
+            let topo_opt = loaded_doc.as_ref().map(TopologyGraph::build);
+            let build_ctx = SampleBuildContext {
+                doc: loaded_doc.as_ref(),
+                topo: topo_opt.as_ref(),
+                asset_path: Some(spec.default_filename.to_string()),
+                sha256_hex: &sha_hex,
+                available_tools: &avail_tools,
+                empty_project,
+            };
+            let built = sample_id
+                .build_project(&build_ctx)
+                .map_err(|e| format!("failed to build sample '{slug}': {e}"))?;
+
+            *project = built;
+            *assets = LoadedCadAssets::default();
+            if let Some(doc) = loaded_doc {
+                assets.set_primary(doc);
+            }
+            *cache = ToolpathCache::new(256);
+            ctx.project_path = None;
+            ctx.project_dir = None;
+
+            Ok(json!({
+                "loaded_sample": spec.canonical_slug,
+                "project": project_summary_json(project, ctx),
+            }))
+        }
+        other => Err(format!(
+            "unsupported samples_manage action '{other}'; expected 'list' or 'load'"
+        )),
+    }
+}

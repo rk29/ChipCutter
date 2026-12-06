@@ -1,0 +1,689 @@
+//! Global & project tool libraries, coupled SFM/chipload/chip-thinning calculator,
+//! preset matching, workpiece materials, machines, and post-processor profile management.
+
+use std::path::PathBuf;
+
+use chip_machines::{
+    clone_machine_definition, delete_user_machine_in, export_machine_to_path,
+    import_machine_from_path_in, is_builtin_machine_id, load_available_machines_in,
+    resolve_machine_definition_in, save_user_machine_in,
+};
+use chip_post::{
+    PostUnits, clone_post_profile, delete_user_post_profile_in, export_post_profile_to_path,
+    import_post_profile_from_path_in, is_builtin_post_id, load_available_post_profiles_in,
+    resolve_post_profile, save_user_post_profile_in,
+};
+use chip_project::ProjectDocument;
+use chip_tools::{
+    CutterGeometry, Tool, ToolId, builtin_workpiece_material_by_id, builtin_workpiece_materials,
+    chipload_from_feed, compute_radial_chip_thinning, derive_preset_for_material,
+    feed_from_chipload, import_fusion_library_path, load_user_global_tool_library_from,
+    match_best_preset_with_quality, rpm_from_surface_speed, save_user_global_tool_library_to,
+    surface_speed_from_rpm,
+};
+use serde_json::{Value, json};
+
+use super::{
+    McpSessionContext, arg_f64, arg_str, arg_u32, find_tool_by_filter,
+    load_global_catalog_for_session, req_str, resolve_machine_for_session,
+};
+
+pub(crate) fn tool_tools_list(
+    project: &ProjectDocument,
+    ctx: &McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    let scope = arg_str(args, "scope").unwrap_or("project");
+    match scope {
+        "global" => {
+            let machine = arg_str(args, "machine").or(project.machine_id.as_deref());
+            let catalog = load_global_catalog_for_session(ctx, machine);
+            let tools: Vec<Value> = catalog
+                .library
+                .tools
+                .iter()
+                .map(|t| {
+                    json!({
+                        "id": t.id.0,
+                        "tool_number": t.tool_number,
+                        "name": t.name,
+                        "diameter_mm": t.geometry.cutting_diameter_mm(),
+                        "flute_length_mm": t.geometry.flute_length_mm(),
+                        "flutes": t.geometry.flutes(),
+                        "is_builtin": catalog.is_builtin(&t.id),
+                        "is_preferred": catalog.is_preferred(&t.id),
+                        "preset_count": t.presets.len(),
+                    })
+                })
+                .collect();
+            Ok(json!({ "scope": "global", "count": tools.len(), "tools": tools }))
+        }
+        "project" => {
+            let tools: Vec<Value> = project
+                .tools
+                .iter()
+                .map(|t| {
+                    json!({
+                        "id": t.id.0,
+                        "tool_number": t.tool_number,
+                        "name": t.name,
+                        "diameter_mm": t.geometry.cutting_diameter_mm(),
+                        "flute_length_mm": t.geometry.flute_length_mm(),
+                        "flutes": t.geometry.flutes(),
+                        "preset_count": t.presets.len(),
+                    })
+                })
+                .collect();
+            Ok(json!({ "scope": "project", "count": tools.len(), "tools": tools }))
+        }
+        other => Err(format!(
+            "invalid scope '{other}'; expected 'project' or 'global'"
+        )),
+    }
+}
+
+pub(crate) fn tool_tools_manage(
+    project: &mut ProjectDocument,
+    ctx: &McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    let action = req_str(args, "action")?;
+    let scope = arg_str(args, "scope").unwrap_or("project");
+
+    match action {
+        "inspect" => {
+            let sel = req_str(args, "tool")?;
+            let found = if scope == "global" {
+                let cat = load_global_catalog_for_session(ctx, project.machine_id.as_deref());
+                find_tool_by_filter(&cat.library.tools, sel).cloned()
+            } else {
+                find_tool_by_filter(&project.tools, sel).cloned()
+            };
+            let tool = found.ok_or_else(|| format!("tool '{sel}' not found in {scope} library"))?;
+            Ok(serde_json::to_value(&tool).map_err(|e| e.to_string())?)
+        }
+        "add" => {
+            let diameter = arg_f64(args, "diameter_mm").unwrap_or(6.0).max(0.1);
+            let flute_len = arg_f64(args, "flute_length_mm")
+                .unwrap_or(diameter * 3.0)
+                .max(0.5);
+            let overall_len =
+                arg_f64(args, "overall_length_mm").unwrap_or((flute_len * 2.5).max(38.0));
+            let stickout =
+                arg_f64(args, "stickout_mm").unwrap_or((flute_len + 6.0).min(overall_len));
+            let flutes = arg_u32(args, "flutes").unwrap_or(3).max(1);
+            let cutter_type = arg_str(args, "cutter_type").unwrap_or("flat");
+
+            let geometry = match cutter_type {
+                "ball" => CutterGeometry::BallEndmill {
+                    diameter_mm: diameter,
+                    flute_length_mm: flute_len,
+                    shank_diameter_mm: diameter,
+                    overall_length_mm: overall_len,
+                    flutes,
+                },
+                "bull_nose" => CutterGeometry::BullNoseEndmill {
+                    diameter_mm: diameter,
+                    corner_radius_mm: arg_f64(args, "corner_radius_mm")
+                        .unwrap_or((diameter * 0.1).min(1.0)),
+                    flute_length_mm: flute_len,
+                    shank_diameter_mm: diameter,
+                    overall_length_mm: overall_len,
+                    flutes,
+                },
+                "chamfer" => CutterGeometry::ChamferMill {
+                    diameter_mm: diameter,
+                    tip_diameter_mm: 0.2,
+                    included_angle_deg: arg_f64(args, "included_angle_deg").unwrap_or(90.0),
+                    flute_length_mm: flute_len,
+                    shank_diameter_mm: diameter,
+                    overall_length_mm: overall_len,
+                    flutes,
+                },
+                "drill" => CutterGeometry::TwistDrill {
+                    diameter_mm: diameter,
+                    point_angle_deg: arg_f64(args, "included_angle_deg").unwrap_or(118.0),
+                    flute_length_mm: flute_len,
+                    shank_diameter_mm: diameter,
+                    overall_length_mm: overall_len,
+                    flutes: flutes.min(2),
+                },
+                "face_mill" => CutterGeometry::FaceMill {
+                    cutting_diameter_mm: diameter,
+                    outside_diameter_mm: diameter,
+                    corner_radius_mm: 0.4,
+                    flute_length_mm: flute_len.min(10.0),
+                    shank_diameter_mm: (diameter * 0.4).max(6.0),
+                    overall_length_mm: overall_len,
+                    flutes: flutes.max(2),
+                },
+                _ => CutterGeometry::FlatEndmill {
+                    diameter_mm: diameter,
+                    flute_length_mm: flute_len,
+                    shank_diameter_mm: diameter,
+                    overall_length_mm: overall_len,
+                    flutes,
+                },
+            };
+
+            let next_num = arg_u32(args, "tool_number").unwrap_or_else(|| {
+                project
+                    .tools
+                    .iter()
+                    .map(|t| t.tool_number)
+                    .max()
+                    .unwrap_or(0)
+                    + 1
+            });
+            let id_str = arg_str(args, "tool")
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| format!("tool_t{next_num}"));
+            let name = arg_str(args, "name")
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| format!("T{next_num} {diameter:.2}mm {cutter_type}"));
+
+            let mut new_tool = Tool {
+                id: ToolId(id_str.clone()),
+                tool_number: next_num,
+                length_offset_number: next_num,
+                diameter_offset_number: next_num,
+                name: name.clone(),
+                vendor: None,
+                product_id: None,
+                native_unit: chip_math::DisplayUnit::Millimeter,
+                geometry,
+                stickout_length_mm: stickout,
+                spindle_direction: chip_tools::SpindleDirection::Cw,
+                default_coolant: chip_tools::CoolantMode::Flood,
+                presets: Vec::new(),
+            };
+            let mat = project.effective_workpiece_material();
+            new_tool
+                .presets
+                .push(derive_preset_for_material(&new_tool, &mat, None));
+
+            if scope == "global" {
+                let path = ctx
+                    .user_global_tools_path()
+                    .ok_or_else(|| "cannot resolve user global tool library path".to_string())?;
+                let mut lib = load_user_global_tool_library_from(&path).unwrap_or_default();
+                lib.tools.push(new_tool.clone());
+                let builtins = chip_machines::builtin_global_tool_ids();
+                save_user_global_tool_library_to(&lib, &path, &builtins)
+                    .map_err(|e| format!("failed to save global tools: {e}"))?;
+            } else {
+                project.tools.push(new_tool.clone());
+            }
+
+            Ok(
+                json!({ "added_tool_id": id_str, "tool_number": next_num, "name": name, "scope": scope }),
+            )
+        }
+        "edit" => {
+            let sel = req_str(args, "tool")?;
+            let t = project
+                .tools
+                .iter_mut()
+                .find(|t| {
+                    t.id.0.eq_ignore_ascii_case(sel)
+                        || t.name.eq_ignore_ascii_case(sel)
+                        || format!("t{}", t.tool_number).eq_ignore_ascii_case(sel)
+                })
+                .ok_or_else(|| format!("tool '{sel}' not found in project"))?;
+            if let Some(name) = arg_str(args, "name") {
+                t.name = name.to_string();
+            }
+            if let Some(num) = arg_u32(args, "tool_number") {
+                t.tool_number = num;
+            }
+            if let Some(st) = arg_f64(args, "stickout_mm") {
+                t.stickout_length_mm = st.max(1.0);
+            }
+            Ok(json!({ "updated_tool_id": t.id.0, "tool_number": t.tool_number, "name": t.name }))
+        }
+        "duplicate" => {
+            let sel = req_str(args, "tool")?;
+            let orig = find_tool_by_filter(&project.tools, sel)
+                .ok_or_else(|| format!("tool '{sel}' not found in project"))?
+                .clone();
+            let next_num = project
+                .tools
+                .iter()
+                .map(|t| t.tool_number)
+                .max()
+                .unwrap_or(0)
+                + 1;
+            let mut copy = orig;
+            copy.id = ToolId(format!("{}_copy_{next_num}", copy.id.0));
+            copy.tool_number = next_num;
+            copy.name = format!("{} (Copy)", copy.name);
+            let cid = copy.id.0.clone();
+            project.tools.push(copy);
+            Ok(json!({ "duplicated_tool_id": cid, "tool_number": next_num }))
+        }
+        "remove" => {
+            let sel = req_str(args, "tool")?;
+            let target_id = find_tool_by_filter(&project.tools, sel)
+                .map(|t| t.id.clone())
+                .ok_or_else(|| format!("tool '{sel}' not found in project"))?;
+            let referenced = project.setups.iter().any(|s| {
+                s.operations
+                    .iter()
+                    .any(|o| o.tool_id.as_ref() == Some(&target_id))
+            });
+            if referenced {
+                return Err(format!(
+                    "tool '{}' is referenced by an operation; reassign or remove the operation first",
+                    target_id.0
+                ));
+            }
+            project.tools.retain(|t| t.id != target_id);
+            Ok(json!({ "removed_tool_id": target_id.0 }))
+        }
+        "prune_unused" => {
+            let before = project.tools.len();
+            project.tools.retain(|t| {
+                project.setups.iter().any(|s| {
+                    s.operations
+                        .iter()
+                        .any(|o| o.tool_id.as_ref() == Some(&t.id))
+                })
+            });
+            let pruned = before - project.tools.len();
+            Ok(json!({ "pruned_count": pruned, "remaining_tools": project.tools.len() }))
+        }
+        "sync_from_machine" => {
+            let machine = resolve_machine_for_session(project, ctx, None)?;
+            let mut added = 0usize;
+            for t in &machine.tools {
+                if !project.tools.iter().any(|existing| existing.id == t.id) {
+                    project.ensure_tool_embedded(t);
+                    added += 1;
+                }
+            }
+            Ok(json!({
+                "machine_id": machine.id,
+                "added_count": added,
+                "total_project_tools": project.tools.len(),
+            }))
+        }
+        "import_fusion" => {
+            let path = PathBuf::from(req_str(args, "fusion_path")?);
+            let report = import_fusion_library_path(&path, None).map_err(|e| {
+                format!(
+                    "failed to import Fusion 360 tools '{}': {e}",
+                    path.display()
+                )
+            })?;
+            let mut imported = 0usize;
+            for t in report.library.tools {
+                project.ensure_tool_embedded(&t);
+                imported += 1;
+            }
+            Ok(json!({
+                "imported_count": imported,
+                "warning_count": report.warnings.len(),
+                "total_project_tools": project.tools.len(),
+            }))
+        }
+        "add_preset" => {
+            let sel = req_str(args, "tool")?;
+            let mat_id = arg_str(args, "material_id")
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| project.effective_workpiece_material().id);
+            let mat = builtin_workpiece_material_by_id(&mat_id)
+                .unwrap_or_else(|| project.effective_workpiece_material());
+            let idx = project
+                .tools
+                .iter()
+                .position(|t| {
+                    t.id.0.eq_ignore_ascii_case(sel)
+                        || t.name.eq_ignore_ascii_case(sel)
+                        || format!("t{}", t.tool_number).eq_ignore_ascii_case(sel)
+                })
+                .ok_or_else(|| format!("tool '{sel}' not found in project"))?;
+            let preset = derive_preset_for_material(&project.tools[idx], &mat, None);
+            let pid = preset.id.clone();
+            project.tools[idx].presets.push(preset);
+            Ok(json!({
+                "tool_id": project.tools[idx].id.0,
+                "added_preset_id": pid,
+                "material_id": mat.id,
+            }))
+        }
+        other => Err(format!("unsupported tools_manage action '{other}'")),
+    }
+}
+
+pub(crate) fn tool_tools_calc(args: &Value) -> Result<Value, String> {
+    let diameter = arg_f64(args, "diameter_mm")
+        .filter(|&d| d > 0.0)
+        .ok_or_else(|| "diameter_mm must be > 0".to_string())?;
+    let flutes = arg_u32(args, "flutes").unwrap_or(2).max(1);
+    let rpm = if let Some(r) = arg_f64(args, "rpm").filter(|&v| v > 0.0) {
+        r
+    } else if let Some(vc) = arg_f64(args, "surface_speed_m_min").filter(|&v| v > 0.0) {
+        rpm_from_surface_speed(vc, diameter).unwrap_or(12_000.0)
+    } else if let Some(sfm) = arg_f64(args, "sfm").filter(|&v| v > 0.0) {
+        rpm_from_surface_speed(sfm * 0.3048, diameter).unwrap_or(12_000.0)
+    } else {
+        12_000.0
+    };
+    let vc_m_min = surface_speed_from_rpm(rpm, diameter).unwrap_or(0.0);
+    let sfm = vc_m_min / 0.3048;
+    let chipload = arg_f64(args, "chipload_mm").unwrap_or(0.03).max(0.001);
+    let base_feed = feed_from_chipload(rpm, flutes, chipload);
+
+    let thinning = arg_f64(args, "ae_mm").and_then(|ae| {
+        let hint = compute_radial_chip_thinning(diameter, ae, chipload, base_feed)?;
+        let eff_fz = chipload_from_feed(rpm, flutes, hint.compensated_feed_mm_min);
+        Some(json!({
+            "ae_mm": ae,
+            "thickness_ratio": hint.thickness_ratio,
+            "actual_hex_mm": hint.actual_hex_mm,
+            "compensated_feed_mm_min": hint.compensated_feed_mm_min,
+            "effective_chipload_mm": eff_fz,
+        }))
+    });
+
+    Ok(json!({
+        "diameter_mm": diameter,
+        "flutes": flutes,
+        "rpm": rpm,
+        "surface_speed_m_min": vc_m_min,
+        "sfm": sfm,
+        "chipload_mm": chipload,
+        "feed_mm_min": base_feed,
+        "chip_thinning": thinning,
+    }))
+}
+
+pub(crate) fn tool_tools_match_preset(
+    project: &ProjectDocument,
+    ctx: &McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    let sel = req_str(args, "tool")?;
+    let scope = arg_str(args, "scope").unwrap_or("project");
+    let tool = if scope == "global" {
+        let cat = load_global_catalog_for_session(ctx, project.machine_id.as_deref());
+        find_tool_by_filter(&cat.library.tools, sel).cloned()
+    } else {
+        find_tool_by_filter(&project.tools, sel).cloned()
+    }
+    .ok_or_else(|| format!("tool '{sel}' not found in {scope} library"))?;
+
+    let mat = match arg_str(args, "material") {
+        Some(mid) => builtin_workpiece_material_by_id(mid)
+            .ok_or_else(|| format!("unknown workpiece material '{mid}'"))?,
+        None => project.effective_workpiece_material(),
+    };
+
+    let matched = match_best_preset_with_quality(&tool, &mat);
+    let derived = derive_preset_for_material(&tool, &mat, None);
+
+    Ok(json!({
+        "tool_id": tool.id.0,
+        "tool_name": tool.name,
+        "material_id": mat.id,
+        "material_name": mat.name,
+        "matched_preset": matched.map(|m| json!({
+            "quality": format!("{:?}", m.quality),
+            "preset": m.preset,
+        })),
+        "derived_preset": derived,
+    }))
+}
+
+pub(crate) fn tool_materials_list() -> Result<Value, String> {
+    let mats: Vec<Value> = builtin_workpiece_materials()
+        .iter()
+        .map(|m| {
+            json!({
+                "id": m.id,
+                "name": m.name,
+                "category": format!("{:?}", m.category),
+                "recommended_sfm_range_m_min": m.recommended_sfm_range_m_min,
+                "max_recommended_chipload_factor": m.max_recommended_chipload_factor,
+                "specific_cutting_energy_w_s_mm3": m.specific_cutting_energy_w_s_mm3,
+                "preferred_coolant": format!("{:?}", m.preferred_coolant),
+            })
+        })
+        .collect();
+    Ok(json!({ "count": mats.len(), "materials": mats }))
+}
+
+pub(crate) fn tool_machines_manage(ctx: &McpSessionContext, args: &Value) -> Result<Value, String> {
+    let action = req_str(args, "action")?;
+    let user_dir = ctx.user_machines_dir();
+    match action {
+        "list" => {
+            let machines =
+                load_available_machines_in(user_dir.as_deref(), ctx.project_dir.as_deref());
+            let items: Vec<Value> = machines
+                .iter()
+                .map(|m| {
+                    json!({
+                        "id": m.id,
+                        "name": m.name,
+                        "is_builtin": m.is_builtin,
+                        "default_post_profile": m.default_post_profile,
+                        "travel_mm": [m.travel_mm.x_mm, m.travel_mm.y_mm, m.travel_mm.z_mm],
+                        "spindle_rpm": [m.spindle.min_rpm, m.spindle.max_rpm],
+                        "spindle_power_watts": m.spindle.power_watts,
+                        "tool_count": m.tools.len(),
+                    })
+                })
+                .collect();
+            Ok(json!({ "count": items.len(), "machines": items }))
+        }
+        "inspect" => {
+            let id = req_str(args, "id")?;
+            let m =
+                resolve_machine_definition_in(id, user_dir.as_deref(), ctx.project_dir.as_deref())
+                    .map_err(|e| format!("failed to resolve machine '{id}': {e}"))?;
+            Ok(serde_json::to_value(&m).map_err(|e| e.to_string())?)
+        }
+        "clone" => {
+            let src_id = req_str(args, "id")?;
+            let new_id = req_str(args, "new_id")?;
+            let src = resolve_machine_definition_in(
+                src_id,
+                user_dir.as_deref(),
+                ctx.project_dir.as_deref(),
+            )
+            .map_err(|e| format!("failed to resolve source machine '{src_id}': {e}"))?;
+            let dir = user_dir
+                .as_deref()
+                .ok_or_else(|| "cannot resolve user machines directory".to_string())?;
+            let name = arg_str(args, "name")
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| format!("{} (Custom)", src.name));
+            let cloned = clone_machine_definition(&src, new_id, &name)
+                .map_err(|e| format!("clone machine failed: {e}"))?;
+            save_user_machine_in(&cloned, dir)
+                .map_err(|e| format!("failed to save cloned machine: {e}"))?;
+            Ok(json!({ "cloned_id": cloned.id, "name": cloned.name }))
+        }
+        "edit" => {
+            let id = req_str(args, "id")?;
+            if is_builtin_machine_id(id) {
+                return Err(format!(
+                    "built-in machine '{id}' is strictly read-only; clone it first"
+                ));
+            }
+            let dir = user_dir
+                .as_deref()
+                .ok_or_else(|| "cannot resolve user machines directory".to_string())?;
+            let mut m = resolve_machine_definition_in(id, Some(dir), ctx.project_dir.as_deref())
+                .map_err(|e| format!("machine '{id}' not found: {e}"))?;
+            if let Some(name) = arg_str(args, "name") {
+                m.name = name.to_string();
+            }
+            if let Some(max_rpm) = arg_f64(args, "max_rpm") {
+                m.spindle.max_rpm = max_rpm;
+            }
+            if let Some(min_rpm) = arg_f64(args, "min_rpm") {
+                m.spindle.min_rpm = min_rpm;
+            }
+            if let Some(watts) = arg_f64(args, "power_watts") {
+                m.spindle.power_watts = Some(watts);
+            }
+            m.validate().map_err(|e| format!("invalid machine: {e}"))?;
+            save_user_machine_in(&m, dir).map_err(|e| format!("save machine failed: {e}"))?;
+            Ok(json!({ "updated_machine_id": m.id, "name": m.name }))
+        }
+        "delete" => {
+            let id = req_str(args, "id")?;
+            let dir = user_dir
+                .as_deref()
+                .ok_or_else(|| "cannot resolve user machines directory".to_string())?;
+            delete_user_machine_in(id, dir).map_err(|e| format!("delete machine failed: {e}"))?;
+            Ok(json!({ "deleted_machine_id": id }))
+        }
+        "export" => {
+            let id = req_str(args, "id")?;
+            let path = PathBuf::from(req_str(args, "path")?);
+            let m =
+                resolve_machine_definition_in(id, user_dir.as_deref(), ctx.project_dir.as_deref())
+                    .map_err(|e| format!("machine '{id}' not found: {e}"))?;
+            export_machine_to_path(&m, &path).map_err(|e| format!("export failed: {e}"))?;
+            Ok(json!({ "exported_machine_id": m.id, "path": path.display().to_string() }))
+        }
+        "import" => {
+            let path = PathBuf::from(req_str(args, "path")?);
+            let dir = user_dir
+                .as_deref()
+                .ok_or_else(|| "cannot resolve user machines directory".to_string())?;
+            let existing: Vec<String> =
+                load_available_machines_in(Some(dir), ctx.project_dir.as_deref())
+                    .into_iter()
+                    .map(|m| m.id)
+                    .collect();
+            let imported =
+                import_machine_from_path_in(&path, dir, &existing, arg_str(args, "new_id"))
+                    .map_err(|e| format!("import machine failed: {e}"))?;
+            Ok(json!({ "imported_machine_id": imported.id, "name": imported.name }))
+        }
+        other => Err(format!("unsupported machines_manage action '{other}'")),
+    }
+}
+
+pub(crate) fn tool_posts_manage(ctx: &McpSessionContext, args: &Value) -> Result<Value, String> {
+    let action = req_str(args, "action")?;
+    let user_dir = ctx.user_posts_dir();
+    match action {
+        "list" => {
+            let posts =
+                load_available_post_profiles_in(user_dir.as_deref(), ctx.project_dir.as_deref());
+            let items: Vec<Value> = posts
+                .iter()
+                .map(|p| {
+                    json!({
+                        "id": p.id,
+                        "name": p.name,
+                        "is_builtin": is_builtin_post_id(&p.id),
+                        "file_extension": p.extension,
+                        "units": format!("{:?}", p.units),
+                    })
+                })
+                .collect();
+            Ok(json!({ "count": items.len(), "posts": items }))
+        }
+        "inspect" => {
+            let id = req_str(args, "id")?;
+            let all =
+                load_available_post_profiles_in(user_dir.as_deref(), ctx.project_dir.as_deref());
+            let found = all
+                .into_iter()
+                .find(|p| p.id.eq_ignore_ascii_case(id))
+                .or_else(|| resolve_post_profile(id, ctx.project_dir.as_deref()).ok())
+                .ok_or_else(|| format!("post profile '{id}' not found"))?;
+            Ok(serde_json::to_value(&found).map_err(|e| e.to_string())?)
+        }
+        "clone" => {
+            let src_id = req_str(args, "id")?;
+            let new_id = req_str(args, "new_id")?;
+            let dir = user_dir
+                .as_deref()
+                .ok_or_else(|| "cannot resolve user posts directory".to_string())?;
+            let all = load_available_post_profiles_in(Some(dir), ctx.project_dir.as_deref());
+            let src = all
+                .into_iter()
+                .find(|p| p.id.eq_ignore_ascii_case(src_id))
+                .ok_or_else(|| format!("source post '{src_id}' not found"))?;
+            let name = arg_str(args, "name")
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| format!("{} (Custom)", src.name));
+            let cloned = clone_post_profile(&src, new_id, &name)
+                .map_err(|e| format!("clone post failed: {e}"))?;
+            save_user_post_profile_in(&cloned, dir)
+                .map_err(|e| format!("save cloned post failed: {e}"))?;
+            Ok(json!({ "cloned_post_id": cloned.id, "name": cloned.name }))
+        }
+        "edit" => {
+            let id = req_str(args, "id")?;
+            if is_builtin_post_id(id) {
+                return Err(format!(
+                    "built-in post profile '{id}' is strictly read-only; clone it first"
+                ));
+            }
+            let dir = user_dir
+                .as_deref()
+                .ok_or_else(|| "cannot resolve user posts directory".to_string())?;
+            let mut p = load_available_post_profiles_in(Some(dir), ctx.project_dir.as_deref())
+                .into_iter()
+                .find(|x| x.id.eq_ignore_ascii_case(id))
+                .ok_or_else(|| format!("custom post '{id}' not found"))?;
+            if let Some(name) = arg_str(args, "name") {
+                p.name = name.to_string();
+            }
+            if let Some(ext) = arg_str(args, "extension") {
+                p.extension = ext.trim_start_matches('.').to_string();
+            }
+            if let Some(u) = arg_str(args, "units") {
+                p.units = match u {
+                    "in" => PostUnits::Inch,
+                    _ => PostUnits::Mm,
+                };
+            }
+            save_user_post_profile_in(&p, dir).map_err(|e| format!("save post failed: {e}"))?;
+            Ok(json!({ "updated_post_id": p.id, "name": p.name }))
+        }
+        "delete" => {
+            let id = req_str(args, "id")?;
+            let dir = user_dir
+                .as_deref()
+                .ok_or_else(|| "cannot resolve user posts directory".to_string())?;
+            delete_user_post_profile_in(id, dir).map_err(|e| format!("delete post failed: {e}"))?;
+            Ok(json!({ "deleted_post_id": id }))
+        }
+        "export" => {
+            let id = req_str(args, "id")?;
+            let path = PathBuf::from(req_str(args, "path")?);
+            let p =
+                load_available_post_profiles_in(user_dir.as_deref(), ctx.project_dir.as_deref())
+                    .into_iter()
+                    .find(|x| x.id.eq_ignore_ascii_case(id))
+                    .ok_or_else(|| format!("post '{id}' not found"))?;
+            export_post_profile_to_path(&p, &path)
+                .map_err(|e| format!("export post failed: {e}"))?;
+            Ok(json!({ "exported_post_id": p.id, "path": path.display().to_string() }))
+        }
+        "import" => {
+            let path = PathBuf::from(req_str(args, "path")?);
+            let dir = user_dir
+                .as_deref()
+                .ok_or_else(|| "cannot resolve user posts directory".to_string())?;
+            let existing: Vec<String> =
+                load_available_post_profiles_in(Some(dir), ctx.project_dir.as_deref())
+                    .into_iter()
+                    .map(|p| p.id)
+                    .collect();
+            let imported = import_post_profile_from_path_in(&path, dir, &existing)
+                .map_err(|e| format!("import post failed: {e}"))?;
+            Ok(json!({ "imported_post_id": imported.id, "name": imported.name }))
+        }
+        other => Err(format!("unsupported posts_manage action '{other}'")),
+    }
+}

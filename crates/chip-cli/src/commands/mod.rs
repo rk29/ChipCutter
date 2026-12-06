@@ -8,6 +8,7 @@ pub mod import_mesh;
 pub mod inspect;
 pub mod keepout;
 pub mod machines;
+pub mod mcp;
 pub mod measure;
 pub mod op;
 pub mod posts;

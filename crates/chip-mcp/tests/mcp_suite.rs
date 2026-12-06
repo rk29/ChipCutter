@@ -1,0 +1,782 @@
+#![deny(unsafe_code)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+//! Comprehensive protocol, transport, security, write-gate, and end-to-end CAM workflow
+//! test suite for `chip-mcp` (Milestone 138).
+
+use std::{
+    collections::BTreeSet,
+    io::{BufReader, Cursor, Read, Write},
+    net::{SocketAddr, TcpListener, TcpStream},
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
+
+use chip_mcp::{
+    BindScope, HeadlessMcpBackend, HeadlessMcpConfig, HttpServerConfig, HttpTransportError,
+    JSONRPC_INVALID_PARAMS, JSONRPC_INVALID_REQUEST, JSONRPC_METHOD_NOT_FOUND, JSONRPC_PARSE_ERROR,
+    MCP_PROTOCOL_FALLBACK_VERSION, MCP_PROTOCOL_VERSION, McpDispatchOutcome, McpServer,
+    SecurityValidationError, base64, constant_time_eq, generate_bearer_token, serve_stdio_with_io,
+    start_http_server,
+};
+use serde_json::{Value, json};
+
+struct ScopedTempDir(PathBuf);
+
+impl ScopedTempDir {
+    fn new(tag: &str) -> Self {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let id = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("chip_mcp_test_{tag}_{}_{}", std::process::id(), id));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        Self(dir)
+    }
+}
+
+impl Drop for ScopedTempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn new_server(allow_write: bool, cfg_dir: Option<PathBuf>) -> McpServer<HeadlessMcpBackend> {
+    let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
+        initial_project: None,
+        config_dir: cfg_dir,
+        allow_write,
+    })
+    .expect("initialize headless backend");
+    McpServer::new(backend)
+}
+
+fn rpc_ok(server: &mut McpServer<HeadlessMcpBackend>, req: Value) -> Value {
+    let raw = serde_json::to_string(&req).unwrap();
+    match server.handle_raw_message(&raw) {
+        McpDispatchOutcome::Response(resp) => {
+            assert!(
+                resp.error.is_none(),
+                "expected JSON-RPC ok, got error: {:?}",
+                resp.error
+            );
+            resp.result.expect("missing result")
+        }
+        McpDispatchOutcome::NotificationAccepted => panic!("expected response, got notification"),
+    }
+}
+
+fn call_tool_json(
+    server: &mut McpServer<HeadlessMcpBackend>,
+    name: &str,
+    arguments: Value,
+) -> (bool, Value) {
+    let res = rpc_ok(
+        server,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": name, "arguments": arguments }
+        }),
+    );
+    let is_error = res.get("isError").and_then(Value::as_bool).unwrap_or(false);
+    let text = res["content"][0]["text"]
+        .as_str()
+        .expect("tool text content");
+    let parsed =
+        serde_json::from_str::<Value>(text).unwrap_or_else(|_| Value::String(text.to_string()));
+    (is_error, parsed)
+}
+
+fn send_raw_http(addr: SocketAddr, raw_request: &[u8]) -> (u16, String, String) {
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("set_read_timeout");
+    stream.write_all(raw_request).expect("write request");
+    stream.flush().expect("flush");
+
+    let mut buf = Vec::new();
+    let _ = stream.read_to_end(&mut buf);
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    let status = head
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+    (status, head.to_string(), body.to_string())
+}
+
+#[test]
+fn base64_roundtrips_and_rejects_malformed_inputs() {
+    let cases: &[&[u8]] = &[
+        b"",
+        b"f",
+        b"fo",
+        b"foo",
+        b"foob",
+        b"fooba",
+        b"foobar",
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\xff\xfe\x80\x01",
+    ];
+    for &raw in cases {
+        let enc = base64::encode(raw);
+        let dec = base64::decode(&enc).expect("decode valid base64");
+        assert_eq!(dec, raw);
+    }
+    assert_eq!(base64::encode(b"foobar"), "Zm9vYmFy");
+    assert!(base64::decode("abc").is_err());
+    assert!(base64::decode("@@@@").is_err());
+    assert!(base64::decode("ab=c").is_err());
+}
+
+#[test]
+fn bearer_token_generation_and_constant_time_eq() {
+    let t1 = generate_bearer_token();
+    let t2 = generate_bearer_token();
+    assert_eq!(t1.len(), 64);
+    assert_eq!(t2.len(), 64);
+    assert!(
+        t1.chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    );
+    assert_ne!(t1, t2);
+    assert!(constant_time_eq(t1.as_bytes(), t1.as_bytes()));
+    assert!(!constant_time_eq(t1.as_bytes(), t2.as_bytes()));
+    assert!(!constant_time_eq(b"short", b"longer"));
+}
+
+#[test]
+fn jsonrpc_handshake_versions_errors_and_catalog_integrity() {
+    let mut server = new_server(false, None);
+
+    // Parse error (-32700)
+    let McpDispatchOutcome::Response(parse_err) = server.handle_raw_message("{not valid json")
+    else {
+        panic!("expected error response");
+    };
+    assert_eq!(parse_err.error.unwrap().code, JSONRPC_PARSE_ERROR);
+
+    // Invalid jsonrpc version (-32600)
+    let McpDispatchOutcome::Response(ver_err) =
+        server.handle_raw_message(r#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#)
+    else {
+        panic!("expected error response");
+    };
+    assert_eq!(ver_err.error.unwrap().code, JSONRPC_INVALID_REQUEST);
+
+    // Method not found (-32601)
+    let McpDispatchOutcome::Response(meth_err) =
+        server.handle_raw_message(r#"{"jsonrpc":"2.0","id":2,"method":"unknown/method"}"#)
+    else {
+        panic!("expected error response");
+    };
+    assert_eq!(meth_err.error.unwrap().code, JSONRPC_METHOD_NOT_FOUND);
+
+    // Invalid params (-32602)
+    let McpDispatchOutcome::Response(param_err) =
+        server.handle_raw_message(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{}}"#)
+    else {
+        panic!("expected error response");
+    };
+    assert_eq!(param_err.error.unwrap().code, JSONRPC_INVALID_PARAMS);
+
+    // Negotiate 2025-03-26
+    let init_new = rpc_ok(
+        &mut server,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "clientInfo": { "name": "test-client", "version": "1.0" }
+            }
+        }),
+    );
+    assert_eq!(init_new["protocolVersion"], MCP_PROTOCOL_VERSION);
+    assert!(init_new["capabilities"]["tools"].is_object());
+    assert!(init_new["capabilities"]["resources"].is_object());
+    assert!(init_new["capabilities"]["prompts"].is_object());
+
+    // Negotiate fallback 2024-11-05
+    let init_old = rpc_ok(
+        &mut server,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "initialize",
+            "params": { "protocolVersion": MCP_PROTOCOL_FALLBACK_VERSION }
+        }),
+    );
+    assert_eq!(init_old["protocolVersion"], MCP_PROTOCOL_FALLBACK_VERSION);
+
+    // Notification accepted with no response
+    assert_eq!(
+        server.handle_raw_message(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#),
+        McpDispatchOutcome::NotificationAccepted
+    );
+    assert!(server.stats().initialized);
+
+    // Ping
+    let ping = rpc_ok(
+        &mut server,
+        json!({"jsonrpc": "2.0", "id": 12, "method": "ping"}),
+    );
+    assert_eq!(ping, json!({}));
+
+    // Tools catalog: 47 unique valid schemas
+    let tools_res = rpc_ok(
+        &mut server,
+        json!({"jsonrpc": "2.0", "id": 13, "method": "tools/list"}),
+    );
+    let tools = tools_res["tools"].as_array().expect("tools array");
+    assert_eq!(tools.len(), 47, "expected all 47 core CAM tools");
+    let mut seen_names = BTreeSet::new();
+    for t in tools {
+        let name = t["name"].as_str().expect("tool name");
+        assert!(
+            seen_names.insert(name.to_string()),
+            "duplicate tool '{name}'"
+        );
+        assert!(!t["description"].as_str().unwrap_or("").is_empty());
+        assert_eq!(t["inputSchema"]["type"], "object");
+        assert!(t["inputSchema"]["properties"].is_object());
+    }
+
+    // Resources (7 static) + Templates (2) + Prompts (4)
+    let res_list = rpc_ok(
+        &mut server,
+        json!({"jsonrpc": "2.0", "id": 14, "method": "resources/list"}),
+    );
+    assert_eq!(res_list["resources"].as_array().unwrap().len(), 7);
+
+    let tmpl_list = rpc_ok(
+        &mut server,
+        json!({"jsonrpc": "2.0", "id": 15, "method": "resources/templates/list"}),
+    );
+    assert_eq!(tmpl_list["resourceTemplates"].as_array().unwrap().len(), 2);
+
+    let prompt_list = rpc_ok(
+        &mut server,
+        json!({"jsonrpc": "2.0", "id": 16, "method": "prompts/list"}),
+    );
+    assert_eq!(prompt_list["prompts"].as_array().unwrap().len(), 4);
+}
+
+#[test]
+fn read_only_default_blocks_mutations_and_allows_reads() {
+    let tmp = ScopedTempDir::new("readonly_gate");
+    let mut server = new_server(false, Some(tmp.0.clone()));
+
+    // Read-only tools succeed out of the box
+    let (err, info) = call_tool_json(&mut server, "project_info", json!({}));
+    assert!(!err, "project_info must work in read-only mode: {info}");
+    let (err, mats) = call_tool_json(&mut server, "materials_list", json!({}));
+    assert!(!err);
+    assert_eq!(mats["count"], 13);
+    let (err, calc) = call_tool_json(
+        &mut server,
+        "tools_calc",
+        json!({ "diameter_mm": 6.0, "flutes": 3, "sfm": 200.0, "chipload_mm": 0.04, "ae_mm": 0.6 }),
+    );
+    assert!(!err, "tools_calc failed: {calc}");
+    let (err, samples) = call_tool_json(&mut server, "samples_manage", json!({ "action": "list" }));
+    assert!(!err);
+    assert!(samples["count"].as_u64().unwrap() >= 30);
+
+    // Mutating and file-writing tools MUST return structured isError: true citing --allow-write
+    for (tool, args) in [
+        ("project_new", json!({ "name": "Blocked" })),
+        (
+            "project_save",
+            json!({ "output_path": tmp.0.join("x.chip.toml").display().to_string() }),
+        ),
+        ("setup_manage", json!({ "action": "add" })),
+        ("op_add", json!({ "strategy": "pocket_2d" })),
+        ("sketch_manage", json!({ "action": "create", "name": "Sk" })),
+        ("workholding_add", json!({ "kind": "spoilboard" })),
+        ("advisor_fix", json!({})),
+        (
+            "build_gcode",
+            json!({ "output_dir": tmp.0.join("out").display().to_string() }),
+        ),
+        (
+            "machines_manage",
+            json!({ "action": "clone", "id": "generic", "new_id": "g2" }),
+        ),
+        (
+            "posts_manage",
+            json!({ "action": "clone", "id": "grbl", "new_id": "p2" }),
+        ),
+        (
+            "samples_manage",
+            json!({ "action": "load", "slug": "machined-plate" }),
+        ),
+        (
+            "generate",
+            json!({ "emit_cl_path": tmp.0.join("cl.json").display().to_string() }),
+        ),
+    ] {
+        let (is_err, payload) = call_tool_json(&mut server, tool, args);
+        assert!(is_err, "tool '{tool}' must be blocked in read-only mode");
+        let msg = payload.as_str().unwrap_or("");
+        assert!(
+            msg.contains("--allow-write"),
+            "tool '{tool}' error must guide user to --allow-write, got: {msg}"
+        );
+    }
+}
+
+#[test]
+fn http_config_security_validation_enforces_non_loopback_bearer_token() {
+    // Default loopback config without token is valid
+    let valid_lo = HttpServerConfig::default().validate().expect("loopback ok");
+    assert_eq!(valid_lo.scope, BindScope::Loopback);
+
+    // Non-loopback without token MUST be rejected
+    for host in ["0.0.0.0", "::", "192.168.1.50"] {
+        let cfg = HttpServerConfig {
+            host: host.to_string(),
+            port: 0,
+            auth_token: None,
+            ..HttpServerConfig::default()
+        };
+        let err = cfg
+            .validate()
+            .expect_err("non-loopback without token must fail");
+        assert!(matches!(
+            err,
+            SecurityValidationError::NonLoopbackRequiresToken { .. }
+        ));
+    }
+
+    // Whitespace-only token MUST be rejected
+    let ws_cfg = HttpServerConfig {
+        host: "0.0.0.0".to_string(),
+        port: 0,
+        auth_token: Some("   \t ".to_string()),
+        ..HttpServerConfig::default()
+    };
+    assert!(matches!(
+        ws_cfg.validate().unwrap_err(),
+        SecurityValidationError::EmptyAuthToken
+    ));
+
+    // Non-loopback WITH non-empty token MUST succeed
+    let net_cfg = HttpServerConfig {
+        host: "0.0.0.0".to_string(),
+        port: 0,
+        auth_token: Some("super-secret-token".to_string()),
+        ..HttpServerConfig::default()
+    }
+    .validate()
+    .expect("0.0.0.0 with token must succeed");
+    assert_eq!(net_cfg.scope, BindScope::Network);
+}
+
+#[test]
+fn http_transport_loopback_security_headers_chunked_limits_and_addr_in_use() {
+    let server = new_server(false, None);
+    let mut cfg = HttpServerConfig::loopback(0);
+    cfg.max_body_bytes = 2048;
+    cfg.max_header_bytes = 1024;
+
+    let mut handle = start_http_server(server, cfg).expect("start loopback http server");
+    let addr = handle.bound_addr();
+
+    // 1. AddrInUse diagnostic when binding same port again
+    let conflict_err = match start_http_server(
+        new_server(false, None),
+        HttpServerConfig::loopback(addr.port()),
+    ) {
+        Ok(_) => panic!("expected PortInUse error"),
+        Err(err) => err,
+    };
+    assert!(
+        matches!(conflict_err, HttpTransportError::PortInUse { .. }),
+        "expected PortInUse, got: {conflict_err}"
+    );
+
+    // 2. GET /health -> 200 OK
+    let req = format!(
+        "GET /health HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+        addr.port()
+    );
+    let (status, _, body) = send_raw_http(addr, req.as_bytes());
+    assert_eq!(status, 200);
+    assert!(body.contains("chipcutter-mcp"));
+
+    // 3. GET /mcp -> 405 Method Not Allowed with Allow: POST, DELETE
+    let req = format!(
+        "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+        addr.port()
+    );
+    let (status, head, _) = send_raw_http(addr, req.as_bytes());
+    assert_eq!(status, 405);
+    assert!(head.contains("Allow: POST, DELETE"));
+
+    // 4. DNS-rebinding bad Host -> 403 Forbidden
+    let req = b"POST /mcp HTTP/1.1\r\nHost: attacker.example:7842\r\nContent-Length: 2\r\n\r\n{}";
+    let (status, _, _) = send_raw_http(addr, req);
+    assert_eq!(status, 403);
+
+    // 5. Cross-origin Origin headers -> 403 Forbidden (including localhost suffix trick)
+    for bad_origin in ["https://evil.example", "http://localhost.evil.example"] {
+        let req = format!(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nOrigin: {bad_origin}\r\nContent-Length: 2\r\n\r\n{{}}",
+            addr.port()
+        );
+        let (status, _, _) = send_raw_http(addr, req.as_bytes());
+        assert_eq!(status, 403, "origin '{bad_origin}' must be rejected");
+    }
+
+    // 6. Valid loopback Origin + POST /mcp initialize -> 200 OK + Mcp-Session-Id
+    let payload = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#;
+    let req = format!(
+        "POST /mcp HTTP/1.1\r\nHost: localhost:{}\r\nOrigin: http://127.0.0.1:5173\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+        addr.port(),
+        payload.len(),
+        payload
+    );
+    let (status, head, body) = send_raw_http(addr, req.as_bytes());
+    assert_eq!(status, 200);
+    assert!(head.contains("Mcp-Session-Id:"));
+    assert!(
+        !head
+            .to_ascii_lowercase()
+            .contains("access-control-allow-origin: *")
+    );
+    let parsed: Value = serde_json::from_str(&body).expect("valid json");
+    assert_eq!(parsed["result"]["protocolVersion"], MCP_PROTOCOL_VERSION);
+
+    // 7. Chunked Transfer-Encoding -> 200 OK
+    let ping = r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#;
+    let req = format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{}\r\n0\r\n\r\n",
+        addr.port(),
+        ping.len(),
+        ping
+    );
+    let (status, _, body) = send_raw_http(addr, req.as_bytes());
+    assert_eq!(status, 200);
+    assert!(body.contains("\"result\":{}"));
+
+    // 8. Notification -> 202 Accepted
+    let notif = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+    let req = format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Length: {}\r\n\r\n{}",
+        addr.port(),
+        notif.len(),
+        notif
+    );
+    let (status, _, _) = send_raw_http(addr, req.as_bytes());
+    assert_eq!(status, 202);
+
+    // 9. Oversized body (> 2048 bytes configured above) -> 413 Payload Too Large
+    let big = "a".repeat(3000);
+    let req = format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Length: {}\r\n\r\n{}",
+        addr.port(),
+        big.len(),
+        big
+    );
+    let (status, _, _) = send_raw_http(addr, req.as_bytes());
+    assert_eq!(status, 413);
+
+    // 10. DELETE /mcp -> 204 No Content
+    let req = format!(
+        "DELETE /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+        addr.port()
+    );
+    let (status, _, _) = send_raw_http(addr, req.as_bytes());
+    assert_eq!(status, 204);
+
+    handle.shutdown();
+    assert!(!handle.is_running());
+}
+
+#[test]
+fn http_transport_network_mode_requires_bearer_token_and_rejects_cross_origin() {
+    let token = generate_bearer_token();
+    let cfg = HttpServerConfig {
+        host: "0.0.0.0".to_string(),
+        port: 0,
+        auth_token: Some(token.clone()),
+        ..HttpServerConfig::default()
+    };
+    let mut handle = start_http_server(new_server(false, None), cfg).expect("start network http");
+    let connect_addr = SocketAddr::from(([127, 0, 0, 1], handle.bound_addr().port()));
+
+    let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+
+    // Missing token -> 401 Unauthorized
+    let req = format!(
+        "POST /mcp HTTP/1.1\r\nHost: 192.168.1.10:{}\r\nContent-Length: {}\r\n\r\n{}",
+        connect_addr.port(),
+        ping.len(),
+        ping
+    );
+    let (status, head, _) = send_raw_http(connect_addr, req.as_bytes());
+    assert_eq!(status, 401);
+    assert!(head.contains("WWW-Authenticate: Bearer"));
+
+    // Wrong token -> 401 Unauthorized
+    let req = format!(
+        "POST /mcp HTTP/1.1\r\nHost: 192.168.1.10:{}\r\nAuthorization: Bearer wrong-token\r\nContent-Length: {}\r\n\r\n{}",
+        connect_addr.port(),
+        ping.len(),
+        ping
+    );
+    let (status, _, _) = send_raw_http(connect_addr, req.as_bytes());
+    assert_eq!(status, 401);
+
+    // Cross-origin browser request even WITH valid token -> 403 Forbidden
+    let req = format!(
+        "POST /mcp HTTP/1.1\r\nHost: 192.168.1.10:{}\r\nOrigin: https://evil.example\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{}",
+        connect_addr.port(),
+        ping.len(),
+        ping
+    );
+    let (status, _, _) = send_raw_http(connect_addr, req.as_bytes());
+    assert_eq!(status, 403);
+
+    // Valid Bearer token -> 200 OK
+    let req = format!(
+        "POST /mcp HTTP/1.1\r\nHost: 192.168.1.10:{}\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{}",
+        connect_addr.port(),
+        ping.len(),
+        ping
+    );
+    let (status, _, body) = send_raw_http(connect_addr, req.as_bytes());
+    assert_eq!(status, 200);
+    assert!(body.contains("\"result\":{}"));
+
+    handle.shutdown();
+    // Ensure port is immediately released
+    let _rebind = TcpListener::bind(connect_addr);
+}
+
+#[test]
+fn stdio_transport_and_end_to_end_headless_cam_workflow_with_allow_write() {
+    let tmp = ScopedTempDir::new("e2e_workflow");
+    let cfg_dir = tmp.0.join("cfg");
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+    let proj_path = tmp.0.join("mcp_bracket.chip.toml");
+    let out_dir = tmp.0.join("gcode_out");
+
+    // 1. Verify stdio transport line-delimited framing (initialize + notification + ping)
+    let mut stdio_server = new_server(false, Some(cfg_dir.clone()));
+    let input = concat!(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}\n",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n"
+    );
+    let mut out_bytes = Vec::new();
+    serve_stdio_with_io(
+        &mut stdio_server,
+        BufReader::new(Cursor::new(input)),
+        &mut out_bytes,
+    )
+    .expect("serve stdio");
+    let out_text = String::from_utf8(out_bytes).expect("utf8 stdio output");
+    let lines: Vec<&str> = out_text.lines().collect();
+    assert_eq!(lines.len(), 2, "notification must produce no stdout line");
+    let r1: Value = serde_json::from_str(lines[0]).unwrap();
+    let r2: Value = serde_json::from_str(lines[1]).unwrap();
+    assert_eq!(r1["id"], 1);
+    assert_eq!(r1["result"]["protocolVersion"], MCP_PROTOCOL_VERSION);
+    assert_eq!(r2["id"], 2);
+    assert_eq!(r2["result"], json!({}));
+
+    // 2. End-to-end CAM workflow with allow_write = true
+    let mut server = new_server(true, Some(cfg_dir));
+
+    let (err, res) = call_tool_json(
+        &mut server,
+        "project_new",
+        json!({
+            "name": "MCP Bracket",
+            "output_path": proj_path.display().to_string(),
+            "units": "mm",
+            "machine": "generic",
+            "material": "aluminum-6061-t6",
+            "pure_2d": true,
+            "stock_x": 100.0,
+            "stock_y": 60.0,
+            "stock_z": 6.0
+        }),
+    );
+    assert!(!err, "project_new failed: {res}");
+    assert!(proj_path.is_file());
+
+    let (err, res) = call_tool_json(
+        &mut server,
+        "workholding_add",
+        json!({ "kind": "spoilboard", "thickness_mm": 18.0, "allowed_overcut_mm": 0.5 }),
+    );
+    assert!(!err, "workholding_add failed: {res}");
+
+    let (err, res) = call_tool_json(
+        &mut server,
+        "sketch_manage",
+        json!({ "action": "create", "id": "sk_plate", "name": "Plate", "cut_depth_mm": 6.0 }),
+    );
+    assert!(!err, "sketch create failed: {res}");
+
+    let (err, res) = call_tool_json(
+        &mut server,
+        "sketch_manage",
+        json!({
+            "action": "add_rect",
+            "sketch": "sk_plate",
+            "id": "pocket",
+            "x": 50.0,
+            "y": 30.0,
+            "width": 40.0,
+            "height": 20.0,
+            "corner_radius": 4.0
+        }),
+    );
+    assert!(!err, "add_rect pocket failed: {res}");
+
+    let (err, res) = call_tool_json(
+        &mut server,
+        "sketch_manage",
+        json!({
+            "action": "add_rect",
+            "sketch": "sk_plate",
+            "id": "outer",
+            "x": 50.0,
+            "y": 30.0,
+            "width": 80.0,
+            "height": 40.0,
+            "corner_radius": 4.0
+        }),
+    );
+    assert!(!err, "add_rect outer failed: {res}");
+
+    let (err, res) = call_tool_json(
+        &mut server,
+        "op_add",
+        json!({
+            "strategy": "pocket_2d",
+            "id": "op_pocket",
+            "name": "Center Pocket",
+            "tool": "T1",
+            "preset": "auto",
+            "top": "stock_top",
+            "bottom": "stock_top-3",
+            "stepdown": "1.5",
+            "multiple_depths": true
+        }),
+    );
+    assert!(!err, "op_add pocket failed: {res}");
+
+    let (err, res) = call_tool_json(
+        &mut server,
+        "op_select",
+        json!({ "op": "op_pocket", "sketches": ["sk_plate/entity/pocket"] }),
+    );
+    assert!(!err, "op_select pocket failed: {res}");
+
+    let (err, res) = call_tool_json(
+        &mut server,
+        "op_add",
+        json!({
+            "strategy": "contour_2d",
+            "id": "op_profile",
+            "name": "Outer Profile",
+            "tool": "T1",
+            "preset": "auto",
+            "top": "stock_top",
+            "bottom": "stock_bottom",
+            "stepdown": "2.0",
+            "multiple_depths": true,
+            "tabs_count": 4,
+            "tabs_width": "5",
+            "tabs_height": "1.5"
+        }),
+    );
+    assert!(!err, "op_add contour failed: {res}");
+
+    let (err, res) = call_tool_json(
+        &mut server,
+        "op_select",
+        json!({ "op": "op_profile", "sketches": ["sk_plate/entity/outer"] }),
+    );
+    assert!(!err, "op_select contour failed: {res}");
+
+    let (err, val) = call_tool_json(
+        &mut server,
+        "validate",
+        json!({ "generate": true, "physics": true, "strict_physics": true }),
+    );
+    assert!(!err, "validate tool error: {val}");
+    assert_eq!(val["passed"], json!(true), "validate did not pass: {val}");
+
+    let (err, sim) = call_tool_json(
+        &mut server,
+        "simulate",
+        json!({ "engine": "heightmap", "backend": "cpu" }),
+    );
+    assert!(!err, "simulate error: {sim}");
+    assert_eq!(sim["passed"], json!(true), "simulate failed: {sim}");
+    assert_eq!(sim["setups"][0]["critical_error_count"], 0);
+
+    let (err, built) = call_tool_json(
+        &mut server,
+        "build_gcode",
+        json!({ "output_dir": out_dir.display().to_string() }),
+    );
+    assert!(!err, "build_gcode error: {built}");
+    assert!(built["file_count"].as_u64().unwrap_or(0) >= 1);
+    assert!(out_dir.join("build_summary.json").is_file());
+
+    // 3. Verify all static & templated resource reads
+    for uri in [
+        "chipcutter://project/manifest",
+        "chipcutter://project/summary",
+        "chipcutter://materials",
+        "chipcutter://machines",
+        "chipcutter://posts",
+        "chipcutter://tools/global",
+        "chipcutter://samples",
+        "chipcutter://setup/setup_1",
+        "chipcutter://operation/setup_1/op_pocket",
+    ] {
+        let res = rpc_ok(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 99,
+                "method": "resources/read",
+                "params": { "uri": uri }
+            }),
+        );
+        let text = res["contents"][0]["text"].as_str().expect("resource text");
+        assert!(!text.is_empty(), "resource {uri} returned empty text");
+    }
+
+    // 4. Verify all 4 guided machinist prompts render cleanly
+    for prompt_name in [
+        "setup-new-part",
+        "diagnose-machinability",
+        "verify-and-post",
+        "two-sided-flip-setup",
+    ] {
+        let res = rpc_ok(
+            &mut server,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 100,
+                "method": "prompts/get",
+                "params": { "name": prompt_name, "arguments": {} }
+            }),
+        );
+        assert!(!res["messages"].as_array().unwrap().is_empty());
+    }
+}

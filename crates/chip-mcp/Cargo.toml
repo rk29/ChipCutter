@@ -1,0 +1,37 @@
+[package]
+name = "chip-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "UI-agnostic Model Context Protocol (MCP) server core, security guards, transports, and headless CAM executor for ChipCutter"
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+gpu-compute = ["chip-sim/gpu-compute", "chip-project/gpu-compute"]
+
+[dependencies]
+chip-math.workspace = true
+chip-cad.workspace = true
+chip-sketch.workspace = true
+chip-tools = { workspace = true, features = ["user-config", "fusion-import"] }
+chip-machines.workspace = true
+chip-cl.workspace = true
+chip-stock.workspace = true
+chip-cam.workspace = true
+chip-sim.workspace = true
+chip-post.workspace = true
+chip-project.workspace = true
+chip-demos.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+crossbeam-channel.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+chip-fixtures.workspace = true

@@ -15,7 +15,7 @@ workspace = true
 
 [features]
 default = ["gpu-compute"]
-gpu-compute = ["chip-sim/gpu-compute", "chip-project/gpu-compute"]
+gpu-compute = ["chip-sim/gpu-compute", "chip-project/gpu-compute", "chip-mcp/gpu-compute"]
 
 [dependencies]
 chip-math.workspace = true
@@ -28,6 +28,7 @@ chip-sim.workspace = true
 chip-post.workspace = true
 chip-project.workspace = true
 chip-demos.workspace = true
+chip-mcp.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -8,9 +8,9 @@ ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP ins
 | Metric | Count |
 |---|---|
 | Binary | `chipcutter` (`v0.35.0`) |
-| Top-Level Commands | 24 |
-| Total Commands & Subcommands | 122 (110 executable leaves) |
-| Documented Arguments & Flags | 1029 |
+| Top-Level Commands | 25 |
+| Total Commands & Subcommands | 123 (111 executable leaves) |
+| Documented Arguments & Flags | 1036 |
 
 ## Quick Reference
 
@@ -173,7 +173,7 @@ Unified global & project tool libraries, cutting-physics presets, Fusion 360 imp
   - [`chipcutter posts import`](#cmd-posts-import) — Validate and import a `.post.toml` file into user configuration space
 - [`chipcutter list-posts`](#cmd-list-posts) — List all built-in and discovered custom post-processor profiles (backward-compatible alias for `posts list`)
 
-### Automation (3 top-level · 5 total)
+### Automation (4 top-level · 6 total)
 
 Associative STEP revision re-matching, portable .chipz archive packaging, deterministic test fixture generation, and headless MCP/CI automation.
 
@@ -182,6 +182,7 @@ Associative STEP revision re-matching, portable .chipz archive packaging, determ
 - [`chipcutter bundle`](#cmd-bundle) — Portable `.chipz` archive utilities (`pack` / `unpack`, `09-persistence-cli.md` §2)
   - [`chipcutter bundle pack`](#cmd-bundle-pack) — Pack a `.chip.toml` project, its STEP models, and custom `.post.toml` files into a portable `.chipz` archive
   - [`chipcutter bundle unpack`](#cmd-bundle-unpack) — Unpack a `.chipz` bundle archive into a directory on disk
+- [`chipcutter mcp`](#cmd-mcp) — Start ChipCutter's standalone headless Model Context Protocol (MCP) server over `stdio` or Streamable HTTP (read-only by default unless `--allow-write` is passed)
 
 ## Exit Codes
 
@@ -196,6 +197,7 @@ Associative STEP revision re-matching, portable .chipz archive packaging, determ
 | Variable | Default Behavior | Details |
 |---|---|---|
 | `CHIPCUTTER_CONFIG_DIR` | OS user config directory (e.g. ~/.config/chipcutter on Linux) | Overrides the upgrade-safe user configuration root for custom `.machine.toml` profiles, `.post.toml` profiles, and `default.tools.toml` global custom tools. Export this in CI or batch scripts to isolate automation from personal shop libraries (explicit `--config-dir` flags take precedence where available). |
+| `CHIPCUTTER_MCP_TOKEN` | Unset (optional on loopback; mandatory for non-loopback HTTP binds) | Bearer authentication token for `chipcutter mcp --transport http` when `--token` is omitted. Required whenever `--host` binds a non-loopback address such as `0.0.0.0`. |
 | `WGPU_BACKEND` | Auto-selected by wgpu (Vulkan / DX12 / Metal / GL) | Selects the headless GPU compute backend when running `chipcutter simulate --backend gpu` or `--backend auto` (for example `WGPU_BACKEND=vulkan` with Mesa Lavapipe on headless Linux CI). |
 | `RUST_LOG` | Minimal diagnostics on stderr | Standard `tracing` filter directive (e.g. `RUST_LOG=chip_cam=debug,chip_sim=info`) routing structured diagnostic logs to stderr without polluting `--json` stdout payloads. |
 
@@ -3521,6 +3523,27 @@ chipcutter bundle unpack [OPTIONS] <ARCHIVE>
 | Flag | Type | Default / Values | Description |
 |---|---|---|---|
 | `-o`, `--output-dir <OUTPUT_DIR>` | required, value | — | Destination directory to extract `project.chip.toml`, `models/`, and `posts/` |
+
+<a id="cmd-mcp"></a>
+#### `chipcutter mcp`
+
+Start ChipCutter's standalone headless Model Context Protocol (MCP) server over `stdio` or Streamable HTTP (read-only by default unless `--allow-write` is passed)
+
+```bash
+chipcutter mcp [OPTIONS]
+```
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--transport <TRANSPORT>` | value | Default: `stdio`<br>Values: `stdio`, `http` | MCP transport mode (`stdio` or `http`) |
+| `--host <HOST>` | value | Default: `127.0.0.1` | Bind IP address for `--transport http` (non-loopback addresses require `--token` or `CHIPCUTTER_MCP_TOKEN`) |
+| `--port <PORT>` | value | Default: `7842` | TCP port for `--transport http` (`0` picks an OS-assigned ephemeral port) |
+| `--project <PROJECT>` | value | — | Optional `.chip.toml` project file or `.chipz` bundle preloaded into the MCP session on startup |
+| `--config-dir <CONFIG_DIR>` | value | — | Optional isolated user configuration root directory for custom tools, machines, and posts (also honors `CHIPCUTTER_CONFIG_DIR`) |
+| `--token <TOKEN>` | value | — | Optional bearer token for loopback HTTP; mandatory for any non-loopback `--host` (also honors `CHIPCUTTER_MCP_TOKEN`) |
+| `--allow-write` | flag | — | Explicitly enable mutating and file-writing MCP tools (standalone `chipcutter mcp` defaults to read-only when omitted) |
 
 ---
 

@@ -1,0 +1,335 @@
+//! Pure-Rust JSON-RPC 2.0 & MCP lifecycle router (`McpServer<B>`).
+
+use serde_json::{Value, json};
+
+use crate::{
+    backend::McpBackend,
+    protocol::{
+        ImplementationInfo, InitializeParams, InitializeResult, JSONRPC_INTERNAL_ERROR,
+        JSONRPC_INVALID_PARAMS, JSONRPC_INVALID_REQUEST, JSONRPC_METHOD_NOT_FOUND,
+        JSONRPC_PARSE_ERROR, JsonRpcId, JsonRpcRequest, JsonRpcResponse, MCP_SERVER_NAME,
+        PromptsCapability, ResourcesCapability, ServerCapabilities, ToolsCapability,
+        negotiate_protocol_version,
+    },
+};
+
+/// Concise CNC safety & workflow guidance returned in `initialize.instructions`.
+const SERVER_INSTRUCTIONS_READ_ONLY: &str = "ChipCutter MCP server (read-only mode). Always inspect geometry and setups before recommending toolpaths, verify Clearance >= Retract >= Feed >= Top >= Bottom, check cutting physics via advisor_check and validate, and run simulate (preferring tri-dexel for undercuts, 4th-axis, tilted stock, and carryover) to verify 0 crashes/gouges. Mutating and file-writing tools require starting `chipcutter mcp` with `--allow-write`.";
+
+const SERVER_INSTRUCTIONS_READ_WRITE: &str = "ChipCutter MCP server (read-write mode). Always verify Z-height hierarchy (Clearance >= Retract >= Feed >= Top >= Bottom), check cutting physics via advisor_check and validate (strict_physics=true), and verify 0 crashes, 0 gouges, and 0 fixture collisions via simulate (preferring tri-dexel for undercuts, 4th-axis, tilted stock, and carryover) before calling build_gcode.";
+
+/// Outcome of routing a raw JSON-RPC message through [`McpServer`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum McpDispatchOutcome {
+    /// Request produced a JSON-RPC 2.0 response payload.
+    Response(JsonRpcResponse),
+    /// Notification (no `id`) was accepted with no response body.
+    NotificationAccepted,
+}
+
+/// Live session counters exposed for observability (e.g., GUI MCP Settings telemetry in M139).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct McpServerStats {
+    pub requests_total: u64,
+    pub tool_calls_total: u64,
+    pub resource_reads_total: u64,
+    pub prompt_gets_total: u64,
+    pub errors_total: u64,
+    pub initialized: bool,
+    pub negotiated_protocol_version: Option<String>,
+}
+
+/// Stateful JSON-RPC 2.0 MCP router parameterized over any [`McpBackend`].
+pub struct McpServer<B: McpBackend> {
+    backend: B,
+    stats: McpServerStats,
+}
+
+impl<B: McpBackend> McpServer<B> {
+    /// Wraps `backend` in a new MCP JSON-RPC 2.0 server instance.
+    #[must_use]
+    pub fn new(backend: B) -> Self {
+        Self {
+            backend,
+            stats: McpServerStats::default(),
+        }
+    }
+
+    /// Returns a shared reference to the underlying backend.
+    #[must_use]
+    pub fn backend(&self) -> &B {
+        &self.backend
+    }
+
+    /// Returns a mutable reference to the underlying backend.
+    pub fn backend_mut(&mut self) -> &mut B {
+        &mut self.backend
+    }
+
+    /// Returns live session statistics.
+    #[must_use]
+    pub fn stats(&self) -> &McpServerStats {
+        &self.stats
+    }
+
+    /// Parses and dispatches a single raw JSON-RPC 2.0 UTF-8 JSON message.
+    pub fn handle_raw_message(&mut self, raw: &str) -> McpDispatchOutcome {
+        let parsed: Value = match serde_json::from_str(raw) {
+            Ok(v) => v,
+            Err(err) => {
+                self.stats.errors_total += 1;
+                return McpDispatchOutcome::Response(JsonRpcResponse::err(
+                    JsonRpcId::Null,
+                    JSONRPC_PARSE_ERROR,
+                    format!("Parse error: {err}"),
+                    None,
+                ));
+            }
+        };
+
+        let request: JsonRpcRequest = match serde_json::from_value(parsed) {
+            Ok(req) => req,
+            Err(err) => {
+                self.stats.errors_total += 1;
+                return McpDispatchOutcome::Response(JsonRpcResponse::err(
+                    JsonRpcId::Null,
+                    JSONRPC_INVALID_REQUEST,
+                    format!("Invalid Request: {err}"),
+                    None,
+                ));
+            }
+        };
+
+        self.handle_request(request)
+    }
+
+    /// Dispatches a parsed [`JsonRpcRequest`].
+    pub fn handle_request(&mut self, req: JsonRpcRequest) -> McpDispatchOutcome {
+        self.stats.requests_total += 1;
+
+        if req.jsonrpc != "2.0" {
+            self.stats.errors_total += 1;
+            let id = req.id.unwrap_or(JsonRpcId::Null);
+            return McpDispatchOutcome::Response(JsonRpcResponse::err(
+                id,
+                JSONRPC_INVALID_REQUEST,
+                format!(
+                    "Invalid Request: expected jsonrpc '2.0', got '{}'",
+                    req.jsonrpc
+                ),
+                None,
+            ));
+        }
+
+        if req.method.trim().is_empty() {
+            self.stats.errors_total += 1;
+            let id = req.id.unwrap_or(JsonRpcId::Null);
+            return McpDispatchOutcome::Response(JsonRpcResponse::err(
+                id,
+                JSONRPC_INVALID_REQUEST,
+                "Invalid Request: method cannot be empty",
+                None,
+            ));
+        }
+
+        // Notifications have no `id` and never produce a JSON-RPC response body.
+        let Some(id) = req.id else {
+            if req.method == "notifications/initialized" {
+                self.stats.initialized = true;
+            }
+            return McpDispatchOutcome::NotificationAccepted;
+        };
+
+        let params = req.params.unwrap_or_else(|| json!({}));
+
+        let result = match req.method.as_str() {
+            "initialize" => self.handle_initialize(params),
+            "ping" => Ok(json!({})),
+            "tools/list" => self.handle_tools_list(),
+            "tools/call" => self.handle_tools_call(params),
+            "resources/list" => self.handle_resources_list(),
+            "resources/templates/list" => self.handle_resource_templates_list(),
+            "resources/read" => self.handle_resources_read(params),
+            "prompts/list" => self.handle_prompts_list(),
+            "prompts/get" => self.handle_prompts_get(params),
+            other => Err((
+                JSONRPC_METHOD_NOT_FOUND,
+                format!("Method not found: '{other}'"),
+            )),
+        };
+
+        match result {
+            Ok(val) => McpDispatchOutcome::Response(JsonRpcResponse::ok(id, val)),
+            Err((code, msg)) => {
+                self.stats.errors_total += 1;
+                McpDispatchOutcome::Response(JsonRpcResponse::err(id, code, msg, None))
+            }
+        }
+    }
+
+    fn handle_initialize(&mut self, params: Value) -> Result<Value, (i64, String)> {
+        let parsed: InitializeParams = serde_json::from_value(params).map_err(|e| {
+            (
+                JSONRPC_INVALID_PARAMS,
+                format!("invalid initialize params: {e}"),
+            )
+        })?;
+
+        let negotiated = negotiate_protocol_version(parsed.protocol_version.as_deref());
+        self.stats.negotiated_protocol_version = Some(negotiated.clone());
+
+        let caps = self.backend.capabilities();
+        let instructions = if caps.allow_write {
+            SERVER_INSTRUCTIONS_READ_WRITE
+        } else {
+            SERVER_INSTRUCTIONS_READ_ONLY
+        };
+
+        let result = InitializeResult {
+            protocol_version: negotiated,
+            capabilities: ServerCapabilities {
+                tools: caps.tools.then_some(ToolsCapability {
+                    list_changed: Some(false),
+                }),
+                resources: caps.resources.then_some(ResourcesCapability {
+                    subscribe: Some(false),
+                    list_changed: Some(false),
+                }),
+                prompts: caps.prompts.then_some(PromptsCapability {
+                    list_changed: Some(false),
+                }),
+            },
+            server_info: ImplementationInfo {
+                name: MCP_SERVER_NAME.to_string(),
+                version: env!("CARGO_PKG_VERSION").to_string(),
+            },
+            instructions: Some(instructions.to_string()),
+        };
+
+        serde_json::to_value(result)
+            .map_err(|e| (JSONRPC_INTERNAL_ERROR, format!("serialize initialize: {e}")))
+    }
+
+    fn handle_tools_list(&self) -> Result<Value, (i64, String)> {
+        let tools = self.backend.list_tools();
+        Ok(json!({ "tools": tools }))
+    }
+
+    fn handle_tools_call(&mut self, params: Value) -> Result<Value, (i64, String)> {
+        self.stats.tool_calls_total += 1;
+        let obj = params.as_object().ok_or_else(|| {
+            (
+                JSONRPC_INVALID_PARAMS,
+                "tools/call params must be a JSON object".to_string(),
+            )
+        })?;
+        let name = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                (
+                    JSONRPC_INVALID_PARAMS,
+                    "tools/call requires non-empty string 'name'".to_string(),
+                )
+            })?;
+        let arguments = obj
+            .get("arguments")
+            .cloned()
+            .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+        if !arguments.is_object() {
+            return Err((
+                JSONRPC_INVALID_PARAMS,
+                "tools/call 'arguments' must be a JSON object".to_string(),
+            ));
+        }
+
+        let res = self
+            .backend
+            .call_tool(name, arguments)
+            .map_err(|e| (e.jsonrpc_code(), e.to_string()))?;
+        serde_json::to_value(res).map_err(|e| {
+            (
+                JSONRPC_INTERNAL_ERROR,
+                format!("serialize tool result: {e}"),
+            )
+        })
+    }
+
+    fn handle_resources_list(&self) -> Result<Value, (i64, String)> {
+        let resources = self.backend.list_resources();
+        Ok(json!({ "resources": resources }))
+    }
+
+    fn handle_resource_templates_list(&self) -> Result<Value, (i64, String)> {
+        let templates = self.backend.list_resource_templates();
+        Ok(json!({ "resourceTemplates": templates }))
+    }
+
+    fn handle_resources_read(&mut self, params: Value) -> Result<Value, (i64, String)> {
+        self.stats.resource_reads_total += 1;
+        let uri = params
+            .get("uri")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                (
+                    JSONRPC_INVALID_PARAMS,
+                    "resources/read requires non-empty string 'uri'".to_string(),
+                )
+            })?;
+        let content = self
+            .backend
+            .read_resource(uri)
+            .map_err(|e| (e.jsonrpc_code(), e.to_string()))?;
+        Ok(json!({ "contents": [content] }))
+    }
+
+    fn handle_prompts_list(&self) -> Result<Value, (i64, String)> {
+        let prompts = self.backend.list_prompts();
+        Ok(json!({ "prompts": prompts }))
+    }
+
+    fn handle_prompts_get(&mut self, params: Value) -> Result<Value, (i64, String)> {
+        self.stats.prompt_gets_total += 1;
+        let name = params
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                (
+                    JSONRPC_INVALID_PARAMS,
+                    "prompts/get requires non-empty string 'name'".to_string(),
+                )
+            })?;
+        let args = params
+            .get("arguments")
+            .cloned()
+            .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+        if !args.is_object() {
+            return Err((
+                JSONRPC_INVALID_PARAMS,
+                "prompts/get 'arguments' must be a JSON object".to_string(),
+            ));
+        }
+
+        let messages = self
+            .backend
+            .get_prompt(name, args)
+            .map_err(|e| (e.jsonrpc_code(), e.to_string()))?;
+        let description = self
+            .backend
+            .list_prompts()
+            .into_iter()
+            .find(|p| p.name == name)
+            .map(|p| p.description)
+            .unwrap_or_default();
+        Ok(json!({
+            "description": description,
+            "messages": messages,
+        }))
+    }
+}

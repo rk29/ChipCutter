@@ -1,0 +1,770 @@
+//! Complete JSON Schema Draft 2020-12 definitions for all 47 core CAM tools
+//! (`specs/13-mcp-automation.md` §6).
+
+use serde_json::{Value, json};
+
+use crate::protocol::{ToolAnnotations, ToolDefinition};
+
+fn ro_annotations() -> Option<ToolAnnotations> {
+    Some(ToolAnnotations {
+        read_only_hint: Some(true),
+        destructive_hint: Some(false),
+        idempotent_hint: Some(true),
+        open_world_hint: Some(false),
+    })
+}
+
+fn rw_annotations(destructive: bool) -> Option<ToolAnnotations> {
+    Some(ToolAnnotations {
+        read_only_hint: Some(false),
+        destructive_hint: Some(destructive),
+        idempotent_hint: Some(false),
+        open_world_hint: Some(false),
+    })
+}
+
+fn tool(
+    name: &str,
+    description: &str,
+    properties: Value,
+    required: &[&str],
+    annotations: Option<ToolAnnotations>,
+) -> ToolDefinition {
+    let mut schema = json!({
+        "type": "object",
+        "properties": properties,
+        "additionalProperties": false
+    });
+    if !required.is_empty()
+        && let Some(obj) = schema.as_object_mut()
+    {
+        obj.insert(
+            "required".to_string(),
+            Value::Array(
+                required
+                    .iter()
+                    .map(|r| Value::String((*r).to_string()))
+                    .collect(),
+            ),
+        );
+    }
+    ToolDefinition {
+        name: name.to_string(),
+        description: description.to_string(),
+        input_schema: schema,
+        annotations,
+    }
+}
+
+fn tool_open(
+    name: &str,
+    description: &str,
+    properties: Value,
+    required: &[&str],
+    annotations: Option<ToolAnnotations>,
+) -> ToolDefinition {
+    let mut schema = json!({
+        "type": "object",
+        "properties": properties
+    });
+    if !required.is_empty()
+        && let Some(obj) = schema.as_object_mut()
+    {
+        obj.insert(
+            "required".to_string(),
+            Value::Array(
+                required
+                    .iter()
+                    .map(|r| Value::String((*r).to_string()))
+                    .collect(),
+            ),
+        );
+    }
+    ToolDefinition {
+        name: name.to_string(),
+        description: description.to_string(),
+        input_schema: schema,
+        annotations,
+    }
+}
+
+/// Returns all 47 core CAM tool definitions shared between standalone headless and GUI MCP modes.
+#[must_use]
+pub fn core_tool_definitions() -> Vec<ToolDefinition> {
+    vec![
+        // ── 1. Project & Models (7) ────────────────────────────────────────────
+        tool(
+            "project_new",
+            "Create a new in-memory (and optionally saved) schema_version=3 ChipCutter project (3D or Pure-2D sheet) with machine, workpiece material, and stock defaults.",
+            json!({
+                "name": { "type": "string", "description": "Project display name." },
+                "output_path": { "type": "string", "description": "Optional .chip.toml path to write immediately." },
+                "units": { "type": "string", "enum": ["mm", "in"], "description": "Display units (default 'mm')." },
+                "machine": { "type": "string", "description": "Target machine ID (e.g. 'generic', 'milo-1.5', 'carvera') or .machine.toml path." },
+                "material": { "type": "string", "description": "Workpiece material ID (e.g. 'aluminum-6061-t6', 'brass-c360')." },
+                "pure_2d": { "type": "boolean", "description": "Initialize as a Pure-2D sheet job." },
+                "stock_x": { "type": "number", "description": "FixedBox stock X width in mm (with stock_y)." },
+                "stock_y": { "type": "number", "description": "FixedBox stock Y depth in mm (with stock_x)." },
+                "stock_z": { "type": "number", "description": "Stock/sheet thickness Z in mm (default 12.0)." }
+            }),
+            &[],
+            rw_annotations(false),
+        ),
+        tool(
+            "project_open",
+            "Open an existing .chip.toml project or .chipz bundle into the active MCP session and load its primary CAD/mesh asset.",
+            json!({
+                "path": { "type": "string", "description": "Path to .chip.toml project file or .chipz bundle." }
+            }),
+            &["path"],
+            ro_annotations(),
+        ),
+        tool(
+            "project_save",
+            "Save the active project deterministically as a schema_version=3 .chip.toml file.",
+            json!({
+                "output_path": { "type": "string", "description": "Optional destination .chip.toml path (defaults to current project_path)." }
+            }),
+            &[],
+            rw_annotations(false),
+        ),
+        tool(
+            "project_info",
+            "Inspect normalized metadata for the active project (schema version, units, machine, material, preset match summary, models, sketches, keep-outs, tools, setups).",
+            json!({}),
+            &[],
+            ro_annotations(),
+        ),
+        tool(
+            "project_set_properties",
+            "Edit project display name, units, machine association, or workpiece material, and optionally auto-match operation cutting presets.",
+            json!({
+                "name": { "type": "string", "description": "New project display name." },
+                "units": { "type": "string", "enum": ["mm", "in"], "description": "Display units." },
+                "machine": { "type": "string", "description": "Machine ID or .machine.toml path." },
+                "sync_setups": { "type": "boolean", "description": "Sync setup post profiles and rotary defaults from machine." },
+                "material": { "type": "string", "description": "Workpiece material ID or custom material name." },
+                "apply_presets": { "type": "boolean", "description": "Auto-match cutting presets across operations for the active material." }
+            }),
+            &[],
+            rw_annotations(false),
+        ),
+        tool(
+            "project_swap_machine",
+            "Preview (dry_run=true) or atomically apply a CNC machine switch with compatible tool remapping and optional unused-tool pruning.",
+            json!({
+                "machine": { "type": "string", "description": "Target machine ID or .machine.toml path." },
+                "sync_setups": { "type": "boolean", "description": "Sync setup post profiles and rotary defaults (default true)." },
+                "prune_unused": { "type": "boolean", "description": "Remove embedded project tools no longer referenced by any operation." },
+                "dry_run": { "type": "boolean", "description": "Preview tool swap plan without modifying the project." }
+            }),
+            &["machine"],
+            rw_annotations(false),
+        ),
+        tool(
+            "project_models",
+            "List, add, remove, transform, or reload 3D STEP/STL/OBJ/3MF models attached to the active project.",
+            json!({
+                "action": { "type": "string", "enum": ["list", "add", "remove", "transform", "reload"], "description": "Model action to perform." },
+                "path": { "type": "string", "description": "Model file path (for 'add' or optional revised STEP path for 'reload')." },
+                "model_id": { "type": "string", "description": "Model ID (for 'remove' or 'transform', or optional explicit ID for 'add')." },
+                "role": { "type": "string", "enum": ["part", "fixture"], "description": "Semantic role when adding a model (default 'part')." },
+                "unit_override": { "type": "string", "enum": ["mm", "in", "cm", "m"], "description": "Optional mesh import unit override." },
+                "rot_xyz_deg": { "type": "array", "items": { "type": "number" }, "description": "Euler XYZ rotation degrees [rx, ry, rz] for 'transform'." },
+                "translate_mm": { "type": "array", "items": { "type": "number" }, "description": "Translation vector [tx, ty, tz] in mm for 'transform'." },
+                "scale": { "type": "number", "description": "Uniform scale factor for 'transform' (default 1.0)." },
+                "reset": { "type": "boolean", "description": "Reset transform to identity for 'transform'." }
+            }),
+            &["action"],
+            rw_annotations(false),
+        ),
+        // ── 2. CAD, Mesh, Sketch, & Analysis (7) ───────────────────────────────
+        tool(
+            "cad_inspect",
+            "Inspect any 3D STEP (.step/.stp), Triangle Mesh (.stl/.obj/.3mf), or 2D Vector (.dxf/.svg) file (or the active project's primary model) for bounds, faces, holes, triangles, or vector regions.",
+            json!({
+                "path": { "type": "string", "description": "Optional file path to inspect (defaults to active project's primary model)." },
+                "unit_override": { "type": "string", "enum": ["mm", "in", "cm", "m"], "description": "Optional mesh/vector unit override." }
+            }),
+            &[],
+            ro_annotations(),
+        ),
+        tool(
+            "cad_import_mesh",
+            "Import a 3D triangle mesh (.stl, .obj, or .3mf) into the active project (creating a new mesh project if replace_project=true).",
+            json!({
+                "path": { "type": "string", "description": "Path to .stl, .obj, or .3mf mesh file." },
+                "name": { "type": "string", "description": "Optional project display name." },
+                "unit_override": { "type": "string", "enum": ["mm", "in", "cm", "m"], "description": "Optional unit override." },
+                "replace_project": { "type": "boolean", "description": "If true (default), initialize a fresh mesh project from this file; if false, attach as a model." }
+            }),
+            &["path"],
+            rw_annotations(false),
+        ),
+        tool(
+            "cad_import_2d",
+            "Import a 2D .dxf or .svg vector drawing into a Pure-2D sketch layer on the active project (or initialize a new Pure-2D sheet project).",
+            json!({
+                "path": { "type": "string", "description": "Path to .dxf or .svg vector file." },
+                "sheet_thickness_mm": { "type": "number", "description": "Sheet stock thickness in mm (default 12.0)." },
+                "setup": { "type": "string", "description": "Target Setup ID/name/index (default active Setup 0)." },
+                "sketch_name": { "type": "string", "description": "Optional name for the imported SketchLayer." },
+                "new_project": { "type": "boolean", "description": "Initialize a fresh Pure-2D sheet project instead of appending to the active project." },
+                "units": { "type": "string", "enum": ["mm", "in"], "description": "Optional import unit override." }
+            }),
+            &["path"],
+            rw_annotations(false),
+        ),
+        tool(
+            "measure",
+            "Perform exact f64 B-Rep and Setup WCS geometric measurements: list measurable entities, inspect a single cylindrical bore, measure bore-to-bore pitch & wall thickness, or measure face-to-face gap/angle.",
+            json!({
+                "mode": { "type": "string", "enum": ["entities", "bore", "bores", "faces"], "description": "Measurement mode (default 'entities')." },
+                "path": { "type": "string", "description": "Optional external STEP/mesh path (defaults to active project's CAD model in Setup WCS)." },
+                "setup": { "type": "string", "description": "Setup ID, name, or 0-based index for WCS coordinate frame." },
+                "face_a": { "type": "integer", "description": "Primary B-Rep face ID (required for 'bore', 'bores', 'faces')." },
+                "face_b": { "type": "integer", "description": "Secondary B-Rep face ID (required for 'bores' and 'faces')." }
+            }),
+            &[],
+            ro_annotations(),
+        ),
+        tool(
+            "reach_analyze",
+            "Analyze minimum internal corner radii, narrow blocked slots/holes, flute length (LOC), and stickout reach for a cutter against a Setup's geometry.",
+            json!({
+                "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." },
+                "tool": { "type": "string", "description": "Tool ID, number ('T1' or '1'), or name." },
+                "op": { "type": "string", "description": "Operation ID or name whose assigned tool should be analyzed." }
+            }),
+            &[],
+            ro_annotations(),
+        ),
+        tool(
+            "sketch_list",
+            "List all 2D Sketch Layers in the active project with entity counts, region counts, and anchor planes.",
+            json!({}),
+            &[],
+            ro_annotations(),
+        ),
+        tool_open(
+            "sketch_manage",
+            "Create, inspect, add parametric entities (rect, circle, slot, polygon, polyline, bolt_circle, text), move, toggle construction, remove entities, rebuild, or extract 2.5D features from 2D Sketch Layers.",
+            json!({
+                "action": {
+                    "type": "string",
+                    "enum": ["inspect", "create", "add_rect", "add_circle", "add_slot", "add_polygon", "add_polyline", "add_bolt_circle", "add_text", "move_entity", "set_construction", "remove_entity", "remove_sketch", "rebuild", "extract_features"],
+                    "description": "Sketch action to perform."
+                },
+                "sketch": { "type": "string", "description": "Target Sketch ID, name, or 0-based index." },
+                "setup": { "type": "string", "description": "Target Setup ID/name/index (for 'create' or 'extract_features')." },
+                "id": { "type": "string", "description": "Optional explicit Sketch or Entity ID." },
+                "name": { "type": "string", "description": "Optional Sketch or Entity display name." },
+                "entity": { "type": "string", "description": "Target Entity ID or name (for move/set_construction/remove_entity)." },
+                "x": { "type": "number", "description": "X coordinate in mm." },
+                "y": { "type": "number", "description": "Y coordinate in mm." },
+                "width": { "type": "number", "description": "Rectangle/slot width in mm." },
+                "height": { "type": "number", "description": "Rectangle/text cap height in mm." },
+                "diameter": { "type": "number", "description": "Circle/polygon/hole diameter in mm." },
+                "corner_radius": { "type": "number", "description": "Corner fillet radius in mm." },
+                "length": { "type": "number", "description": "Slot overall length in mm." },
+                "sides": { "type": "integer", "description": "Polygon side count (>= 3)." },
+                "points": { "type": "array", "items": { "type": "array", "items": { "type": "number" } }, "description": "Polyline [[x,y], ...] coordinates in mm." },
+                "closed": { "type": "boolean", "description": "Whether polyline is closed." },
+                "bcd": { "type": "number", "description": "Bolt circle diameter in mm." },
+                "count": { "type": "integer", "description": "Bolt circle hole count." },
+                "text": { "type": "string", "description": "Text string for add_text." },
+                "font": { "type": "string", "enum": ["sans_bold", "hershey_simplex", "hershey_duplex", "hershey_script"], "description": "Font source for add_text." },
+                "dx": { "type": "number", "description": "Delta X for move_entity." },
+                "dy": { "type": "number", "description": "Delta Y for move_entity." },
+                "is_construction": { "type": "boolean", "description": "Construction-only flag for set_construction." },
+                "cut_depth_mm": { "type": "number", "description": "Optional sketch cut depth in mm." },
+                "z_offset_mm": { "type": "number", "description": "Optional sketch plane Z offset in mm." }
+            }),
+            &["action"],
+            rw_annotations(false),
+        ),
+        // ── 3. Setups, WCS, Stock, & Rotary (7) ────────────────────────────────
+        tool(
+            "setup_list",
+            "List all clamping Setups in the active project with WCS slot, post profile, operation count, and fixture count.",
+            json!({}),
+            &[],
+            ro_annotations(),
+        ),
+        tool(
+            "setup_inspect",
+            "Inspect a single Setup in full detail including resolved WCS frame, stock bounding box, model pose, rotary config, fixtures, and operations.",
+            json!({
+                "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." }
+            }),
+            &[],
+            ro_annotations(),
+        ),
+        tool(
+            "setup_manage",
+            "Add, duplicate, remove, reorder, set post-processor profile, set target B-Rep bodies, or configure stock carryover on Setups.",
+            json!({
+                "action": { "type": "string", "enum": ["add", "duplicate", "remove", "reorder", "set_post", "set_target_bodies", "set_carryover", "rename"], "description": "Setup management action." },
+                "setup": { "type": "string", "description": "Target Setup ID, name, or 0-based index." },
+                "name": { "type": "string", "description": "New Setup name (for 'add' or 'rename')." },
+                "wcs_slot": { "type": "string", "enum": ["default", "g54", "g55", "g56", "g57", "g58", "g59", "g59.1", "g59.2", "g59.3"], "description": "Work offset slot for 'add'." },
+                "to_index": { "type": "integer", "description": "Destination 0-based index for 'reorder'." },
+                "post": { "type": "string", "description": "Post-processor profile ID for 'set_post'." },
+                "target_bodies": { "type": "array", "items": { "type": "integer" }, "description": "Body IDs for 'set_target_bodies' (empty array targets all bodies)." },
+                "carryover_from_setup_id": { "type": "string", "description": "Upstream Setup ID for volumetric stock carryover (empty/null clears)." }
+            }),
+            &["action"],
+            rw_annotations(false),
+        ),
+        tool(
+            "setup_set_stock",
+            "Configure a Setup's stock geometry (relative_box, fixed_box, or cylinder) and optional stock_transform orientation.",
+            json!({
+                "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." },
+                "mode": { "type": "string", "enum": ["relative_box", "fixed_box", "cylinder"], "description": "Stock mode." },
+                "side_x": { "type": "number", "description": "RelativeBox XY X-side allowance in mm." },
+                "side_y": { "type": "number", "description": "RelativeBox XY Y-side allowance in mm." },
+                "top_z": { "type": "number", "description": "RelativeBox top Z allowance in mm." },
+                "bottom_z": { "type": "number", "description": "RelativeBox bottom Z allowance in mm." },
+                "sheet_thickness_z": { "type": "number", "description": "Pure-2D sheet Z thickness in mm." },
+                "round_increment_mm": { "type": "number", "description": "Optional stock dimension rounding increment in mm." },
+                "width_x": { "type": "number", "description": "FixedBox X width in mm." },
+                "depth_y": { "type": "number", "description": "FixedBox Y depth in mm." },
+                "height_z": { "type": "number", "description": "FixedBox Z height in mm." },
+                "diameter_mm": { "type": "number", "description": "Cylinder stock diameter in mm." },
+                "length_mm": { "type": "number", "description": "Cylinder stock length in mm." },
+                "axis": { "type": "string", "enum": ["x", "y", "z"], "description": "Cylinder stock axis (default 'x')." },
+                "stock_rot_xyz_deg": { "type": "array", "items": { "type": "number" }, "description": "Optional oriented stock Euler XYZ rotation in degrees." }
+            }),
+            &["mode"],
+            rw_annotations(false),
+        ),
+        tool(
+            "setup_set_wcs",
+            "Configure a Setup's Work Coordinate System (WCS) origin, box anchor, work offset slot, Z-flip, XY clock angle, and clearance/retract heights.",
+            json!({
+                "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." },
+                "wcs_slot": { "type": "string", "enum": ["default", "g54", "g55", "g56", "g57", "g58", "g59", "g59.1", "g59.2", "g59.3"], "description": "CNC work offset slot." },
+                "origin_mode": { "type": "string", "enum": ["stock_box_point", "model_box_point", "model_origin", "fixed_point"], "description": "WCS origin reference mode." },
+                "anchor": { "type": "string", "description": "27-point box anchor name (e.g. 'top_center', 'top_front_left', 'bottom_center', 'center')." },
+                "offset_mm": { "type": "array", "items": { "type": "number" }, "description": "Additional WCS origin offset [dx, dy, dz] in mm." },
+                "flip_z": { "type": "boolean", "description": "Flip Setup Z axis 180 degrees (e.g. Op-2 bottom side)." },
+                "clock_deg": { "type": "number", "description": "In-plane XY rotation clock angle in degrees." },
+                "clearance_z_mm": { "type": "number", "description": "Setup clearance Z height above stock top in mm." },
+                "retract_z_mm": { "type": "number", "description": "Setup retract Z height above stock top in mm." }
+            }),
+            &[],
+            rw_annotations(false),
+        ),
+        tool(
+            "setup_set_model_pose",
+            "Configure per-Setup non-destructive rigid model orientation and translation (`Setup.model_transform`).",
+            json!({
+                "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." },
+                "rot_xyz_deg": { "type": "array", "items": { "type": "number" }, "description": "Euler XYZ rotation degrees [rx, ry, rz]." },
+                "translate_mm": { "type": "array", "items": { "type": "number" }, "description": "Translation vector [tx, ty, tz] in mm." },
+                "reset": { "type": "boolean", "description": "Reset Setup model pose to identity." }
+            }),
+            &[],
+            rw_annotations(false),
+        ),
+        tool(
+            "setup_set_rotary",
+            "Configure 4th-axis rotary machining settings on a Setup (disabled, indexed, or continuous mode, axis A/B/C, chuck geometry, clearance radius).",
+            json!({
+                "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." },
+                "enabled": { "type": "boolean", "description": "Enable or disable 4th-axis rotary mode on this Setup." },
+                "axis": { "type": "string", "enum": ["a", "b", "c", "x", "y", "z"], "description": "Rotary axis (A/X, B/Y, or C/Z)." },
+                "chuck_diameter_mm": { "type": "number", "description": "Rotary chuck outer diameter in mm." },
+                "chuck_length_mm": { "type": "number", "description": "Rotary chuck jaw length in mm." },
+                "clearance_radius_mm": { "type": "number", "description": "Safe radial clearance above rotary stock radius in mm." },
+                "rapid_deg_per_min": { "type": "number", "description": "Rotary axis rapid angular velocity in deg/min." }
+            }),
+            &[],
+            rw_annotations(false),
+        ),
+        // ── 4. Workholding & Keep-Outs (5) ─────────────────────────────────────
+        tool(
+            "workholding_list",
+            "List configured 3D workholding fixtures on a Setup (or all Setups) with resolved WCS bounding boxes and collision margins.",
+            json!({
+                "setup": { "type": "string", "description": "Optional Setup ID, name, or 0-based index filter." }
+            }),
+            &[],
+            ro_annotations(),
+        ),
+        tool_open(
+            "workholding_add",
+            "Add parametric 3D workholding hardware to a Setup: machinist vise, toe clamp, spoilboard, modular fixture plate, plate pin, plate clamp, 4th-axis rotary module, or imported fixture model.",
+            json!({
+                "kind": { "type": "string", "enum": ["vise", "clamp", "spoilboard", "plate", "pin", "plate_clamp", "rotary", "model"], "description": "Fixture kind to add." },
+                "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." },
+                "name": { "type": "string", "description": "Optional fixture display name." },
+                "margin_mm": { "type": "number", "description": "Collision clearance margin in mm." },
+                "thickness_mm": { "type": "number", "description": "Spoilboard thickness in mm." },
+                "allowed_overcut_mm": { "type": "number", "description": "Allowed spoilboard overcut depth in mm." },
+                "x_mm": { "type": "number", "description": "Clamp or pin X position in mm." },
+                "y_mm": { "type": "number", "description": "Clamp or pin Y position in mm." },
+                "plate_preset": { "type": "string", "enum": ["smw_metric", "smw_imperial", "smw_micro"], "description": "Modular fixture plate preset." },
+                "rotary_preset": { "type": "string", "enum": ["carvera_air", "makera_z1", "generic"], "description": "Rotary module fixture preset." },
+                "model_id": { "type": "string", "description": "Project model ID for kind='model'." }
+            }),
+            &["kind"],
+            rw_annotations(false),
+        ),
+        tool(
+            "workholding_remove",
+            "Remove a configured workholding fixture by ID, name, or 0-based index from a Setup.",
+            json!({
+                "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." },
+                "fixture": { "type": "string", "description": "Fixture ID, name, or 0-based index to remove." }
+            }),
+            &["fixture"],
+            rw_annotations(true),
+        ),
+        tool(
+            "workholding_wizard",
+            "Run ChipCutter's two-sided workholding wizards: dowel flip-jig, modular fixture-plate dowel flip wizard, or contoured soft jaws.",
+            json!({
+                "wizard": { "type": "string", "enum": ["flip_jig", "plate_flip_wizard", "soft_jaws"], "description": "Wizard to execute." },
+                "setup": { "type": "string", "description": "Source Setup ID, name, or 0-based index (default Setup 0)." },
+                "flip_axis": { "type": "string", "enum": ["x", "y"], "description": "Two-sided flip axis (default 'x')." },
+                "pin_diameter_mm": { "type": "number", "description": "Registration dowel pin diameter in mm (default 6.0)." },
+                "pin_count": { "type": "integer", "enum": [2, 4], "description": "Dowel pin count for flip_jig (2 or 4)." }
+            }),
+            &["wizard"],
+            rw_annotations(false),
+        ),
+        tool_open(
+            "keepout_manage",
+            "List, add, edit, remove, link, unlink, or apply shared Avoid / Keep-Out regions across operations and setups.",
+            json!({
+                "action": { "type": "string", "enum": ["list", "add", "edit", "remove", "link", "unlink", "apply_to_setup"], "description": "Keep-out action." },
+                "id": { "type": "string", "description": "Keep-out region ID (or name/index for lookup)." },
+                "name": { "type": "string", "description": "Display name for keep-out region." },
+                "setup": { "type": "string", "description": "Target Setup ID/name/index." },
+                "op": { "type": "string", "description": "Target Operation ID/name (for link/unlink)." },
+                "clearance_mm": { "type": "number", "description": "Radial keep-out clearance in mm (default 2.0)." },
+                "sketch_entities": { "type": "array", "items": { "type": "string" }, "description": "Sketch references (e.g. 'sk_1/entity/clamp_zone') to bind as avoid geometry." }
+            }),
+            &["action"],
+            rw_annotations(false),
+        ),
+        // ── 5. Tools, Materials, Machines, & Posts (7) ─────────────────────────
+        tool(
+            "tools_list",
+            "List tools in the active project or the Unified Global Tool Library (built-in + user custom tools).",
+            json!({
+                "scope": { "type": "string", "enum": ["project", "global"], "description": "Library scope (default 'project')." },
+                "machine": { "type": "string", "description": "Optional machine ID to highlight preferred tools in global scope." }
+            }),
+            &[],
+            ro_annotations(),
+        ),
+        tool_open(
+            "tools_manage",
+            "Add, inspect, edit, duplicate, remove, prune unused, sync from machine, import Fusion 360 tools, or add/remove cutting presets on project or global tools.",
+            json!({
+                "action": { "type": "string", "enum": ["inspect", "add", "edit", "duplicate", "remove", "prune_unused", "sync_from_machine", "import_fusion", "add_preset"], "description": "Tool management action." },
+                "scope": { "type": "string", "enum": ["project", "global"], "description": "Target scope (default 'project')." },
+                "tool": { "type": "string", "description": "Tool ID, number ('T1'), or name." },
+                "name": { "type": "string", "description": "Tool display name." },
+                "tool_number": { "type": "integer", "description": "Tool magazine/ATC number (e.g. 1)." },
+                "cutter_type": { "type": "string", "enum": ["flat", "ball", "bull_nose", "chamfer", "drill", "face_mill", "thread_mill", "lollipop", "slot_mill", "dovetail"], "description": "Cutter geometry type for 'add'." },
+                "diameter_mm": { "type": "number", "description": "Cutting diameter in mm." },
+                "flute_length_mm": { "type": "number", "description": "Length of cut (LOC) in mm." },
+                "overall_length_mm": { "type": "number", "description": "Overall tool length in mm." },
+                "stickout_mm": { "type": "number", "description": "Tool stickout below collet in mm." },
+                "flutes": { "type": "integer", "description": "Flute count." },
+                "corner_radius_mm": { "type": "number", "description": "Corner radius in mm (bull_nose)." },
+                "included_angle_deg": { "type": "number", "description": "Included angle in degrees (chamfer/drill/dovetail)." },
+                "fusion_path": { "type": "string", "description": "Path to Fusion 360 .json/.tools file (for 'import_fusion')." },
+                "material_id": { "type": "string", "description": "Material ID for 'add_preset' (derives physics preset)." }
+            }),
+            &["action"],
+            rw_annotations(false),
+        ),
+        tool(
+            "tools_calc",
+            "Compute coupled spindle RPM, linear feedrate, chipload, radial chip-thinning multiplier, and effective chip thickness.",
+            json!({
+                "diameter_mm": { "type": "number", "description": "Cutter diameter in mm." },
+                "flutes": { "type": "integer", "description": "Number of flutes." },
+                "surface_speed_m_min": { "type": "number", "description": "Surface speed in m/min (Vc)." },
+                "sfm": { "type": "number", "description": "Surface speed in SFM (alternative to surface_speed_m_min)." },
+                "rpm": { "type": "number", "description": "Explicit spindle RPM (alternative to surface speed)." },
+                "chipload_mm": { "type": "number", "description": "Target chipload per tooth in mm." },
+                "ae_mm": { "type": "number", "description": "Radial engagement (stepover) in mm for chip-thinning adjustment." },
+                "max_thinning_mult": { "type": "number", "description": "Maximum chip-thinning multiplier cap (default 2.5)." }
+            }),
+            &["diameter_mm", "flutes"],
+            ro_annotations(),
+        ),
+        tool(
+            "tools_match_preset",
+            "Match a project or global tool against a workpiece material and return the best preset, match quality, and derived physics parameters.",
+            json!({
+                "tool": { "type": "string", "description": "Tool ID, number ('T1'), or name." },
+                "material": { "type": "string", "description": "Workpiece material ID (defaults to active project's workpiece material)." },
+                "scope": { "type": "string", "enum": ["project", "global"], "description": "Tool lookup scope (default 'project')." }
+            }),
+            &["tool"],
+            ro_annotations(),
+        ),
+        tool(
+            "materials_list",
+            "List all 13 built-in workpiece materials with cutting speeds, chipload scales, specific cutting energy, and coolant defaults.",
+            json!({}),
+            &[],
+            ro_annotations(),
+        ),
+        tool_open(
+            "machines_manage",
+            "List, inspect, clone, edit, delete, export, or import CNC machine definitions (built-in machines are strictly read-only; custom profiles persist in OS user config dir).",
+            json!({
+                "action": { "type": "string", "enum": ["list", "inspect", "clone", "edit", "delete", "export", "import"], "description": "Machine library action." },
+                "id": { "type": "string", "description": "Machine ID." },
+                "new_id": { "type": "string", "description": "New custom machine ID (for 'clone')." },
+                "name": { "type": "string", "description": "Machine display name." },
+                "max_rpm": { "type": "number", "description": "Spindle max RPM override (for 'edit')." },
+                "min_rpm": { "type": "number", "description": "Spindle min RPM override (for 'edit')." },
+                "power_watts": { "type": "number", "description": "Spindle rated power in watts (for 'edit')." },
+                "path": { "type": "string", "description": "File path for 'export' or 'import'." }
+            }),
+            &["action"],
+            rw_annotations(false),
+        ),
+        tool_open(
+            "posts_manage",
+            "List, inspect, clone, edit, delete, export, or import post-processor profiles (built-in profiles are strictly read-only; custom profiles persist in OS user config dir).",
+            json!({
+                "action": { "type": "string", "enum": ["list", "inspect", "clone", "edit", "delete", "export", "import"], "description": "Post-processor action." },
+                "id": { "type": "string", "description": "Post-processor profile ID." },
+                "new_id": { "type": "string", "description": "New custom post ID (for 'clone')." },
+                "name": { "type": "string", "description": "Post profile display name." },
+                "extension": { "type": "string", "description": "G-code file extension (e.g. 'nc', 'gcode')." },
+                "units": { "type": "string", "enum": ["mm", "in"], "description": "Output units (G21 vs G20)." },
+                "path": { "type": "string", "description": "File path for 'export' or 'import'." }
+            }),
+            &["action"],
+            rw_annotations(false),
+        ),
+        // ── 6. Operations (6) ──────────────────────────────────────────────────
+        tool(
+            "op_list",
+            "List CAM operations in the active project (optionally filtered to a single Setup) with strategy, tool, status, and selection counts.",
+            json!({
+                "setup": { "type": "string", "description": "Optional Setup ID, name, or 0-based index filter." }
+            }),
+            &[],
+            ro_annotations(),
+        ),
+        tool(
+            "op_inspect",
+            "Inspect full configuration of a CAM operation including strategy parameters, heights, passes, linking, tool, preset, and geometry selections.",
+            json!({
+                "op": { "type": "string", "description": "Operation ID, name, or 0-based index." },
+                "setup": { "type": "string", "description": "Optional Setup disambiguator (ID, name, or index)." }
+            }),
+            &["op"],
+            ro_annotations(),
+        ),
+        tool_open(
+            "op_add",
+            "Add a new CAM operation of any of the 18 ChipCutter strategies (plus 'adaptive_2d') to a Setup with tool, preset, heights, passes, tabs, and optional strategy JSON overrides.",
+            json!({
+                "strategy": {
+                    "type": "string",
+                    "enum": [
+                        "facing", "contour_2d", "pocket_2d", "adaptive_2d", "drill_bore",
+                        "chamfer_trace", "vcarve", "waterline_3d", "adaptive_3d", "parallel_3d",
+                        "scallop_3d", "pencil_3d", "deburr_3d", "rotary_2linear", "rotary_4axis_sim",
+                        "thread_mill", "slot_undercut", "dovetail", "undercut_3d"
+                    ],
+                    "description": "CAM machining strategy."
+                },
+                "setup": { "type": "string", "description": "Target Setup ID, name, or 0-based index (default Setup 0)." },
+                "id": { "type": "string", "description": "Optional explicit operation ID." },
+                "name": { "type": "string", "description": "Optional display name." },
+                "tool": { "type": "string", "description": "Tool ID, number ('T1'), or name (auto-embedded from global library if needed)." },
+                "preset": { "type": "string", "description": "Cutting preset ID or 'auto' for physics-derived feeds/speeds." },
+                "clearance": { "type": "string", "description": "Clearance Z height spec (e.g. 'setup_clearance', 'stock_top+10')." },
+                "retract": { "type": "string", "description": "Retract Z height spec (e.g. 'setup_retract', 'stock_top+5')." },
+                "feed_height": { "type": "string", "description": "Feed Z height spec (e.g. 'operation_top+2')." },
+                "top": { "type": "string", "description": "Top Z height spec (e.g. 'from_selection', 'stock_top', 'model_top')." },
+                "bottom": { "type": "string", "description": "Bottom Z height spec (e.g. 'from_selection', 'stock_bottom', 'stock_top-3')." },
+                "stepdown": { "type": "string", "description": "Axial stepdown in mm or expression." },
+                "multiple_depths": { "type": "boolean", "description": "Enable multi-depth axial stepping." },
+                "stepover": { "type": "string", "description": "Radial stepover / optimal load in mm or expression." },
+                "stock_radial": { "type": "string", "description": "Radial stock to leave in mm." },
+                "stock_axial": { "type": "string", "description": "Axial stock to leave in mm." },
+                "rpm": { "type": "number", "description": "Spindle speed override (RPM)." },
+                "feed": { "type": "number", "description": "Cutting feedrate override (mm/min)." },
+                "plunge_feed": { "type": "number", "description": "Plunge feedrate override (mm/min)." },
+                "tabs_count": { "type": "integer", "description": "Holding tab count for contour_2d." },
+                "tabs_width": { "type": "string", "description": "Holding tab width in mm." },
+                "tabs_height": { "type": "string", "description": "Holding tab height in mm." },
+                "params_patch": { "type": "object", "description": "Optional JSON patch merged into strategy params." }
+            }),
+            &["strategy"],
+            rw_annotations(false),
+        ),
+        tool_open(
+            "op_edit",
+            "Edit an existing CAM operation's name, tool, preset, Z heights, passes, tabs, rest machining, feed optimization, or strategy params (propagating Rest DAG dirty flags).",
+            json!({
+                "op": { "type": "string", "description": "Operation ID, name, or 0-based index." },
+                "setup": { "type": "string", "description": "Optional Setup disambiguator." },
+                "name": { "type": "string", "description": "Updated display name." },
+                "tool": { "type": "string", "description": "Updated tool ID, number ('T1'), or name." },
+                "preset": { "type": "string", "description": "Updated preset ID ('auto' or 'none')." },
+                "clearance": { "type": "string", "description": "Clearance Z height spec." },
+                "retract": { "type": "string", "description": "Retract Z height spec." },
+                "feed_height": { "type": "string", "description": "Feed Z height spec." },
+                "top": { "type": "string", "description": "Top Z height spec." },
+                "bottom": { "type": "string", "description": "Bottom Z height spec." },
+                "stepdown": { "type": "string", "description": "Axial stepdown in mm or expression." },
+                "multiple_depths": { "type": "boolean", "description": "Enable/disable multiple depths." },
+                "stepover": { "type": "string", "description": "Radial stepover in mm or expression." },
+                "stock_radial": { "type": "string", "description": "Radial stock to leave in mm." },
+                "stock_axial": { "type": "string", "description": "Axial stock to leave in mm." },
+                "rpm": { "type": "number", "description": "Spindle speed override (RPM)." },
+                "feed": { "type": "number", "description": "Cutting feedrate override (mm/min)." },
+                "plunge_feed": { "type": "number", "description": "Plunge feedrate override (mm/min)." },
+                "rest_mode": { "type": "string", "enum": ["off", "preceding", "reference_tool"], "description": "2.5D/3D rest machining mode." },
+                "feed_opt": { "type": "boolean", "description": "Enable/disable corner feedrate optimization." },
+                "params_patch": { "type": "object", "description": "Optional JSON patch merged into strategy params." }
+            }),
+            &["op"],
+            rw_annotations(false),
+        ),
+        tool(
+            "op_select",
+            "Bind 3D B-Rep faces/holes/edges or 2D sketch regions/entities/layers to a CAM operation's geometry selection.",
+            json!({
+                "op": { "type": "string", "description": "Operation ID, name, or 0-based index." },
+                "setup": { "type": "string", "description": "Optional Setup disambiguator." },
+                "mode": { "type": "string", "enum": ["replace", "append", "clear"], "description": "Selection update mode (default 'replace')." },
+                "faces": { "type": "array", "items": { "type": "integer" }, "description": "Planar B-Rep face IDs." },
+                "holes": { "type": "array", "items": { "type": "integer" }, "description": "Cylindrical hole B-Rep face IDs." },
+                "edges": { "type": "array", "items": { "type": "integer" }, "description": "B-Rep edge IDs." },
+                "sketches": { "type": "array", "items": { "type": "string" }, "description": "Sketch selectors ('<sketch_id>', '<sketch_id>/entity/<entity_id>', or '<sketch_id>/region/<region_id>')." }
+            }),
+            &["op"],
+            rw_annotations(false),
+        ),
+        tool(
+            "op_manage",
+            "Suppress, unsuppress, duplicate, remove, or reorder a CAM operation within its Setup (propagating Rest DAG dirty invalidation).",
+            json!({
+                "action": { "type": "string", "enum": ["suppress", "unsuppress", "duplicate", "remove", "reorder"], "description": "Operation lifecycle action." },
+                "op": { "type": "string", "description": "Operation ID, name, or 0-based index." },
+                "setup": { "type": "string", "description": "Optional Setup disambiguator." },
+                "to_index": { "type": "integer", "description": "Destination 0-based index (for 'reorder')." }
+            }),
+            &["action", "op"],
+            rw_annotations(false),
+        ),
+        // ── 7. Advisor, Pipeline, Bundles, & Samples (8) ───────────────────────
+        tool(
+            "advisor_check",
+            "Run the cutting-physics machinability advisor (spindle power load %, MRR, tool deflection, rubbing, chip-weld, helical plunge hazards) across the active project.",
+            json!({
+                "machine": { "type": "string", "description": "Optional machine ID or .machine.toml override." },
+                "setup": { "type": "string", "description": "Optional Setup filter." },
+                "op": { "type": "string", "description": "Optional Operation filter." },
+                "strict": { "type": "boolean", "description": "If true, mark report failed when any Critical finding exists." }
+            }),
+            &[],
+            ro_annotations(),
+        ),
+        tool(
+            "advisor_fix",
+            "Apply recommended cutting-physics MachinabilityFix actions (converging up to 4 passes) to operations in the active project.",
+            json!({
+                "machine": { "type": "string", "description": "Optional machine ID override." },
+                "setup": { "type": "string", "description": "Optional Setup filter." },
+                "op": { "type": "string", "description": "Optional Operation filter." },
+                "all": { "type": "boolean", "description": "Apply Warning/Info fixes in addition to Critical fixes." }
+            }),
+            &[],
+            rw_annotations(false),
+        ),
+        tool(
+            "validate",
+            "Validate the active project's model hashes, tools, Setups, WCS, selections, Z-height hierarchy, machine limits, and optional parallel toolpath generation & physics checks.",
+            json!({
+                "generate": { "type": "boolean", "description": "Also generate enabled toolpaths and verify non-empty CL output." },
+                "machine": { "type": "string", "description": "Optional machine ID override." },
+                "physics": { "type": "boolean", "description": "Include cutting-physics machinability report." },
+                "strict_physics": { "type": "boolean", "description": "Fail validation if any Critical physics finding is present (implies physics=true)." }
+            }),
+            &[],
+            ro_annotations(),
+        ),
+        tool(
+            "generate",
+            "Generate all enabled toolpaths in parallel (resolving Rest Machining and carryover DAG dependencies) and optionally emit structured JSON CL-data to a file.",
+            json!({
+                "setup": { "type": "string", "description": "Optional Setup filter." },
+                "op": { "type": "string", "description": "Optional Operation filter." },
+                "emit_cl_path": { "type": "string", "description": "Optional path to write a JSON CL-data bundle (requires --allow-write)." }
+            }),
+            &[],
+            ro_annotations(),
+        ),
+        tool(
+            "simulate",
+            "Run headless stock-removal simulation (Heightmap, Tri-Dexel, or Cylindrical) with 6-rule crash/gouge/fixture verification and volumetric error metrology.",
+            json!({
+                "setup": { "type": "string", "description": "Optional Setup filter (default simulates active Setup 0, or all Setups when all_setups=true)." },
+                "engine": { "type": "string", "enum": ["heightmap", "tri-dexel", "tri_dexel"], "description": "Simulation engine (default 'heightmap'; auto-upgrades to tri-dexel when carryover/undercuts require it)." },
+                "backend": { "type": "string", "enum": ["auto", "cpu", "gpu"], "description": "Compute backend (default 'cpu' for deterministic headless execution)." },
+                "resolution": { "type": "string", "enum": ["standard", "fine", "ultra"], "description": "Grid resolution tier (default 'standard')." },
+                "tolerance_mm": { "type": "number", "description": "Surface deviation pass tolerance in mm (default 0.05)." },
+                "gouge_tol_mm": { "type": "number", "description": "Target-part gouge verification tolerance in mm (default 0.05)." },
+                "all_setups": { "type": "boolean", "description": "Simulate all Setups sequentially with volumetric stock carryover." },
+                "verify_tabs": { "type": "boolean", "description": "Verify uncut holding-tab bridges remain intact." },
+                "export_stock_stl": { "type": "string", "description": "Optional path to export final stock mesh as binary STL (requires --allow-write)." },
+                "report_path": { "type": "string", "description": "Optional path to write JSON simulation report (requires --allow-write)." }
+            }),
+            &[],
+            ro_annotations(),
+        ),
+        tool(
+            "build_gcode",
+            "Validate, generate toolpaths, run mandatory pre-post physical simulation (blocking on any critical crash/gouge/fixture collision), and post-process verified G-code files + build_summary.json.",
+            json!({
+                "output_dir": { "type": "string", "description": "Destination directory for G-code output files and build_summary.json." },
+                "setup": { "type": "string", "description": "Optional Setup ID/name/index filter." },
+                "post": { "type": "string", "description": "Optional post-processor profile ID override." },
+                "allow_warnings": { "type": "boolean", "description": "Permit non-critical warnings (critical crashes/gouges always block)." }
+            }),
+            &["output_dir"],
+            rw_annotations(false),
+        ),
+        tool(
+            "bundle_manage",
+            "Pack a .chip.toml project and its assets into a portable .chipz archive, or unpack a .chipz archive to a directory (with zip-slip protection).",
+            json!({
+                "action": { "type": "string", "enum": ["pack", "unpack"], "description": "Bundle action." },
+                "source_path": { "type": "string", "description": "Source .chip.toml (for 'pack', defaults to active project_path) or .chipz archive (for 'unpack')." },
+                "output_path": { "type": "string", "description": "Destination .chipz file (for 'pack') or output directory (for 'unpack')." },
+                "allow_external_assets": { "type": "boolean", "description": "Allow packing assets outside the project directory (for 'pack')." }
+            }),
+            &["action", "output_path"],
+            rw_annotations(false),
+        ),
+        tool(
+            "samples_manage",
+            "List all built-in ChipCutter sample/tutorial slugs or load a programmatic sample project (with its CAD/mesh asset) into the active session.",
+            json!({
+                "action": { "type": "string", "enum": ["list", "load"], "description": "Sample action ('list' is read-only; 'load' requires --allow-write)." },
+                "slug": { "type": "string", "description": "Built-in sample slug (e.g. 'machined-plate', 'pure2d-router-panel', 'cam-torture') for 'load'." },
+                "empty_project": { "type": "boolean", "description": "Load sample CAD/stock without pre-populated operations." }
+            }),
+            &["action"],
+            rw_annotations(false),
+        ),
+    ]
+}

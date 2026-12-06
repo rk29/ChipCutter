@@ -25,6 +25,7 @@ use crate::{
             run_machines_clone, run_machines_delete, run_machines_edit, run_machines_export,
             run_machines_import, run_machines_inspect, run_machines_list,
         },
+        mcp::{McpArgs, run_mcp},
         measure::run_measure,
         op::dispatch_op,
         posts::{
@@ -225,6 +226,8 @@ pub enum Commands {
     },
     /// List all built-in and discovered custom post-processor profiles (backward-compatible alias for `posts list`).
     ListPosts,
+    /// Start ChipCutter's standalone headless Model Context Protocol (MCP) server over `stdio` or Streamable HTTP (read-only by default unless `--allow-write` is passed).
+    Mcp(Box<McpArgs>),
 }
 
 #[derive(Debug, Subcommand)]
@@ -374,6 +377,7 @@ pub fn dispatch_cli(cli: Cli) -> Result<CliExitCode, Box<dyn std::error::Error>>
         Commands::Posts { action } => dispatch_posts(*action),
         Commands::Workholding { action } => dispatch_workholding(*action),
         Commands::ListPosts => run_list_posts_alias(),
+        Commands::Mcp(args) => run_mcp(*args),
     }
 }
 

@@ -591,6 +591,11 @@ fn curated_env_vars() -> Vec<EnvVarDoc> {
             details: "Overrides the upgrade-safe user configuration root for custom `.machine.toml` profiles, `.post.toml` profiles, and `default.tools.toml` global custom tools. Export this in CI or batch scripts to isolate automation from personal shop libraries (explicit `--config-dir` flags take precedence where available).",
         },
         EnvVarDoc {
+            name: "CHIPCUTTER_MCP_TOKEN",
+            default_behavior: "Unset (optional on loopback; mandatory for non-loopback HTTP binds)",
+            details: "Bearer authentication token for `chipcutter mcp --transport http` when `--token` is omitted. Required whenever `--host` binds a non-loopback address such as `0.0.0.0`.",
+        },
+        EnvVarDoc {
             name: "WGPU_BACKEND",
             default_behavior: "Auto-selected by wgpu (Vulkan / DX12 / Metal / GL)",
             details: "Selects the headless GPU compute backend when running `chipcutter simulate --backend gpu` or `--backend auto` (for example `WGPU_BACKEND=vulkan` with Mesa Lavapipe on headless Linux CI).",

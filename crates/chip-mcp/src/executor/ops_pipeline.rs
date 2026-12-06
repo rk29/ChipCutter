@@ -1,0 +1,1083 @@
+//! Operations CRUD/select/manage, physics advisor check/fix, validation, parallel generation,
+//! simulation, verified G-code build, `.chipz` bundle pack/unpack, and MCP resource readers.
+
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+use chip_cam::{
+    MachinabilitySeverity, OperationKind, RestMachiningMode, StrategyParams, TabPlacementMode,
+    apply_machinability_fix,
+};
+use chip_demos::SAMPLE_CATALOG;
+use chip_machines::load_available_machines_in;
+use chip_math::{EvalContext, ParamLength};
+use chip_post::{
+    load_available_post_profiles_in, resolve_post_profile, validate_safe_output_filename,
+};
+use chip_project::{
+    AllSetupsSimRequest, ProjectDocument, SetupPostRequest, SetupSimRequest, ToolpathCache,
+    analyze_project_machinability, create_adaptive_2d_operation_in_setup,
+    create_default_operation_in_setup, delete_operation_in_setup, duplicate_operation_in_setup,
+    export_chipz_bundle, generate_project_blocking_in_dir, invalidate_changed_rest_dependents,
+    mark_ops_dirty_with_rest, move_operation_to_slot, post_process_project_setup,
+    resolve_setup_kinematics, setup_requires_volumetric_sim, simulate_all_setups,
+    simulate_project_setup, snapshot_rest_upstream_ids, unpack_chipz_bundle,
+    validate_project_with_machine,
+};
+use chip_sim::{
+    SimComputeBackendChoice, SimEngineKind, SimResolution, SimSeverity, SimVerificationConfig,
+};
+use chip_tools::{AUTO_MATERIAL_PRESET_ID, builtin_workpiece_materials};
+use serde_json::{Value, json};
+
+use crate::{
+    catalog::resources::{
+        URI_MACHINES, URI_MATERIALS, URI_POSTS, URI_PROJECT_MANIFEST, URI_PROJECT_SUMMARY,
+        URI_SAMPLES, URI_TOOLS_GLOBAL,
+    },
+    protocol::{McpError, ResourceContent},
+};
+
+use super::{
+    LoadedCadAssets, McpSessionContext, arg_bool, arg_f64, arg_str, arg_u32, arg_usize,
+    build_cad_selections, build_sketch_selections, find_op_indices, find_setup_index,
+    find_tool_by_filter, load_global_catalog_for_session, merge_json_value, parse_height_spec,
+    parse_param_length, project_summary_json, req_str, resolve_machine_for_session,
+};
+
+fn parse_strategy(raw: &str) -> Result<(OperationKind, bool), String> {
+    let norm = raw.trim().to_ascii_lowercase().replace('-', "_");
+    match norm.as_str() {
+        "facing" => Ok((OperationKind::Facing, false)),
+        "contour_2d" | "contour" => Ok((OperationKind::Contour2D, false)),
+        "pocket_2d" | "pocket" => Ok((OperationKind::Pocket2D, false)),
+        "adaptive_2d" | "adaptive" => Ok((OperationKind::Pocket2D, true)),
+        "drill_bore" | "drill" => Ok((OperationKind::DrillBore, false)),
+        "chamfer_trace" | "chamfer" | "trace" => Ok((OperationKind::ChamferTrace, false)),
+        "vcarve" | "v_carve" => Ok((OperationKind::VCarve, false)),
+        "waterline_3d" | "waterline" => Ok((OperationKind::Waterline3D, false)),
+        "adaptive_3d" => Ok((OperationKind::Adaptive3D, false)),
+        "parallel_3d" => Ok((OperationKind::Parallel3D, false)),
+        "scallop_3d" => Ok((OperationKind::Scallop3D, false)),
+        "pencil_3d" => Ok((OperationKind::Pencil3D, false)),
+        "deburr_3d" => Ok((OperationKind::Deburr3D, false)),
+        "rotary_2linear" => Ok((OperationKind::Rotary2Linear, false)),
+        "rotary_4axis_sim" => Ok((OperationKind::Rotary4AxisSim, false)),
+        "thread_mill" => Ok((OperationKind::ThreadMill, false)),
+        "slot_undercut" => Ok((OperationKind::SlotUndercut, false)),
+        "dovetail" => Ok((OperationKind::Dovetail, false)),
+        "undercut_3d" => Ok((OperationKind::Undercut3D, false)),
+        other => Err(format!("unknown CAM strategy '{other}'")),
+    }
+}
+
+fn apply_op_edits(
+    project: &mut ProjectDocument,
+    ctx: &McpSessionContext,
+    si: usize,
+    oi: usize,
+    args: &Value,
+) -> Result<(), String> {
+    if let Some(tool_sel) = arg_str(args, "tool") {
+        let tool = if let Some(t) = find_tool_by_filter(&project.tools, tool_sel) {
+            t.clone()
+        } else {
+            let cat = load_global_catalog_for_session(ctx, project.machine_id.as_deref());
+            let global_t = find_tool_by_filter(&cat.library.tools, tool_sel)
+                .ok_or_else(|| format!("tool '{tool_sel}' not found in project or global library"))?
+                .clone();
+            project.ensure_tool_embedded(&global_t);
+            global_t
+        };
+        project.setups[si].operations[oi].tool_id = Some(tool.id);
+    }
+
+    let op = &mut project.setups[si].operations[oi];
+    let eval_ctx = EvalContext::default();
+
+    if let Some(name) = arg_str(args, "name") {
+        op.name = name.to_string();
+    }
+    if let Some(preset) = arg_str(args, "preset") {
+        if preset.eq_ignore_ascii_case("none") {
+            op.preset_id = None;
+        } else if preset.eq_ignore_ascii_case("auto")
+            || preset.eq_ignore_ascii_case(AUTO_MATERIAL_PRESET_ID)
+        {
+            op.preset_id = Some(AUTO_MATERIAL_PRESET_ID.to_string());
+        } else {
+            op.preset_id = Some(preset.to_string());
+        }
+    }
+
+    if let Some(s) = arg_str(args, "clearance") {
+        op.heights.clearance = parse_height_spec(s)?;
+    }
+    if let Some(s) = arg_str(args, "retract") {
+        op.heights.retract = parse_height_spec(s)?;
+    }
+    if let Some(s) = arg_str(args, "feed_height") {
+        op.heights.feed = parse_height_spec(s)?;
+    }
+    if let Some(s) = arg_str(args, "top") {
+        op.heights.top = parse_height_spec(s)?;
+    }
+    if let Some(s) = arg_str(args, "bottom") {
+        op.heights.bottom = parse_height_spec(s)?;
+    }
+
+    if let Some(sd) = arg_str(args, "stepdown") {
+        op.passes.max_stepdown = parse_param_length(sd, &eval_ctx)?;
+    }
+    if let Some(md) = arg_bool(args, "multiple_depths") {
+        op.passes.multiple_depths = md;
+    }
+    if let Some(sr) = arg_str(args, "stock_radial") {
+        op.passes.stock_to_leave_radial = parse_param_length(sr, &eval_ctx)?;
+    }
+    if let Some(sa) = arg_str(args, "stock_axial") {
+        op.passes.stock_to_leave_axial = parse_param_length(sa, &eval_ctx)?;
+    }
+    if let Some(rpm) = arg_f64(args, "rpm") {
+        op.feed_overrides.spindle_rpm = Some(rpm.max(100.0));
+    }
+    if let Some(feed) = arg_f64(args, "feed") {
+        op.feed_overrides.cutting_feed_mm_min = Some(feed.max(1.0));
+    }
+    if let Some(plunge) = arg_f64(args, "plunge_feed") {
+        op.feed_overrides.plunge_feed_mm_min = Some(plunge.max(1.0));
+    }
+    if let Some(stepover) = arg_str(args, "stepover") {
+        let len = parse_param_length(stepover, &eval_ctx)?;
+        if let Some(strat) = op.strategy.as_mut() {
+            match strat {
+                StrategyParams::Facing(p) => p.stepover = len,
+                StrategyParams::Pocket2D(p) => p.stepover = len,
+                StrategyParams::Adaptive3D(p) => p.adaptive.optimal_load = len,
+                StrategyParams::Parallel3D(p) => p.stepover = len,
+                StrategyParams::Scallop3D(p) => p.max_stepover = len,
+                _ => {}
+            }
+        }
+    }
+
+    if let Some(tabs_count) = arg_u32(args, "tabs_count")
+        && let Some(StrategyParams::Contour2D(ref mut c)) = op.strategy
+    {
+        c.tabs.enabled = tabs_count > 0;
+        if tabs_count > 0 {
+            c.tabs.placement = TabPlacementMode::Automatic {
+                count: tabs_count,
+                by_spacing: false,
+                target_spacing: ParamLength::from_mm(60.0),
+            };
+        }
+        if let Some(tw) = arg_str(args, "tabs_width") {
+            c.tabs.width = parse_param_length(tw, &eval_ctx)?;
+        }
+        if let Some(th) = arg_str(args, "tabs_height") {
+            c.tabs.height = parse_param_length(th, &eval_ctx)?;
+        }
+    }
+
+    if let Some(rest_mode) = arg_str(args, "rest_mode") {
+        op.passes.rest_machining.mode = match rest_mode {
+            "preceding" => RestMachiningMode::FromPrecedingOperations {
+                source_op_ids: Vec::new(),
+            },
+            "reference_tool" => RestMachiningMode::FromPreviousTool {
+                prev_tool_diameter: ParamLength::from_mm(12.0),
+                prev_stock_to_leave: ParamLength::from_mm(0.0),
+            },
+            _ => RestMachiningMode::Disabled,
+        };
+    }
+
+    if let Some(fopt) = arg_bool(args, "feed_opt") {
+        op.passes.feed_optimization.enabled = fopt;
+    }
+
+    if let Some(patch) = args.get("params_patch")
+        && patch.is_object()
+        && let Some(strat) = op.strategy.as_mut()
+    {
+        let mut cur = serde_json::to_value(&*strat).map_err(|e| e.to_string())?;
+        merge_json_value(&mut cur, patch);
+        *strat = serde_json::from_value(cur).map_err(|e| format!("invalid params_patch: {e}"))?;
+    }
+
+    Ok(())
+}
+
+pub(crate) fn tool_op_list(project: &ProjectDocument, args: &Value) -> Result<Value, String> {
+    let setup_indices: Vec<usize> = if let Some(sf) = arg_str(args, "setup") {
+        vec![find_setup_index(project, Some(sf))?]
+    } else {
+        (0..project.setups.len()).collect()
+    };
+    let mut ops = Vec::new();
+    for si in setup_indices {
+        let s = &project.setups[si];
+        for (oi, o) in s.operations.iter().enumerate() {
+            ops.push(json!({
+                "setup_id": s.id,
+                "setup_name": s.name,
+                "index": oi,
+                "id": o.id,
+                "name": o.name,
+                "kind": o.kind,
+                "tool_id": o.tool_id.as_ref().map(|t| t.0.as_str()),
+                "preset_id": o.preset_id,
+                "suppressed": o.suppressed,
+                "selection_count": o.selections.len(),
+                "status": format!("{:?}", o.runtime_status),
+            }));
+        }
+    }
+    Ok(json!({ "count": ops.len(), "operations": ops }))
+}
+
+pub(crate) fn tool_op_inspect(project: &ProjectDocument, args: &Value) -> Result<Value, String> {
+    let (si, oi) = find_op_indices(project, req_str(args, "op")?, arg_str(args, "setup"))?;
+    let op = &project.setups[si].operations[oi];
+    Ok(json!({
+        "setup_id": project.setups[si].id,
+        "index": oi,
+        "operation": op,
+    }))
+}
+
+pub(crate) fn tool_op_add(
+    project: &mut ProjectDocument,
+    ctx: &McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    let setup_idx = find_setup_index(project, arg_str(args, "setup"))?;
+    let (kind, adaptive_2d) = parse_strategy(req_str(args, "strategy")?)?;
+
+    let catalog = load_global_catalog_for_session(ctx, project.machine_id.as_deref());
+    let oi = if adaptive_2d {
+        create_adaptive_2d_operation_in_setup(project, &catalog.library, setup_idx)
+    } else {
+        create_default_operation_in_setup(project, &catalog.library, setup_idx, kind)
+    }
+    .ok_or_else(|| format!("failed to create operation in setup #{setup_idx}"))?;
+
+    if let Some(explicit_id) = arg_str(args, "id") {
+        project.setups[setup_idx].operations[oi].id = explicit_id.to_string();
+    }
+
+    apply_op_edits(project, ctx, setup_idx, oi, args)?;
+    mark_ops_dirty_with_rest(&mut project.setups[setup_idx], &[oi]);
+
+    let op = &project.setups[setup_idx].operations[oi];
+    Ok(json!({
+        "setup_id": project.setups[setup_idx].id,
+        "op_id": op.id,
+        "name": op.name,
+        "kind": op.kind,
+        "tool_id": op.tool_id.as_ref().map(|t| t.0.as_str()),
+        "preset_id": op.preset_id,
+    }))
+}
+
+pub(crate) fn tool_op_edit(
+    project: &mut ProjectDocument,
+    ctx: &McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    let (si, oi) = find_op_indices(project, req_str(args, "op")?, arg_str(args, "setup"))?;
+    apply_op_edits(project, ctx, si, oi, args)?;
+    mark_ops_dirty_with_rest(&mut project.setups[si], &[oi]);
+    let op = &project.setups[si].operations[oi];
+    Ok(json!({
+        "setup_id": project.setups[si].id,
+        "op_id": op.id,
+        "name": op.name,
+        "tool_id": op.tool_id.as_ref().map(|t| t.0.as_str()),
+        "preset_id": op.preset_id,
+    }))
+}
+
+pub(crate) fn tool_op_select(
+    project: &mut ProjectDocument,
+    assets: &LoadedCadAssets,
+    args: &Value,
+) -> Result<Value, String> {
+    let (si, oi) = find_op_indices(project, req_str(args, "op")?, arg_str(args, "setup"))?;
+    let mode = arg_str(args, "mode").unwrap_or("replace");
+
+    if mode == "clear" {
+        project.setups[si].operations[oi].selections.clear();
+        mark_ops_dirty_with_rest(&mut project.setups[si], &[oi]);
+        return Ok(json!({
+            "op_id": project.setups[si].operations[oi].id,
+            "selection_count": 0,
+        }));
+    }
+
+    let faces: Vec<u32> = args
+        .get("faces")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_u64().and_then(|n| u32::try_from(n).ok()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let holes: Vec<u32> = args
+        .get("holes")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_u64().and_then(|n| u32::try_from(n).ok()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let edges: Vec<u32> = args
+        .get("edges")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_u64().and_then(|n| u32::try_from(n).ok()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let sketches: Vec<String> = args
+        .get("sketches")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(ToOwned::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut new_items = build_cad_selections(&assets.primary_cad, &faces, &holes, &edges)?;
+    new_items.extend(build_sketch_selections(project, &sketches)?);
+
+    let op = &mut project.setups[si].operations[oi];
+    if mode == "append" {
+        op.selections.extend(new_items);
+    } else {
+        op.selections = new_items;
+    }
+    let op_id = op.id.clone();
+    let count = op.selections.len();
+    mark_ops_dirty_with_rest(&mut project.setups[si], &[oi]);
+    Ok(json!({ "op_id": op_id, "selection_count": count }))
+}
+
+pub(crate) fn tool_op_manage(project: &mut ProjectDocument, args: &Value) -> Result<Value, String> {
+    let action = req_str(args, "action")?;
+    let (si, oi) = find_op_indices(project, req_str(args, "op")?, arg_str(args, "setup"))?;
+    match action {
+        "suppress" | "unsuppress" => {
+            let sup = action == "suppress";
+            let before = snapshot_rest_upstream_ids(&project.setups[si]);
+            project.setups[si].operations[oi].suppressed = sup;
+            invalidate_changed_rest_dependents(&mut project.setups[si], &before);
+            mark_ops_dirty_with_rest(&mut project.setups[si], &[oi]);
+            Ok(json!({
+                "op_id": project.setups[si].operations[oi].id,
+                "suppressed": sup,
+            }))
+        }
+        "duplicate" => {
+            let new_oi = duplicate_operation_in_setup(&mut project.setups[si], oi)
+                .ok_or_else(|| "failed to duplicate operation".to_string())?;
+            Ok(json!({
+                "duplicated_op_id": project.setups[si].operations[new_oi].id,
+                "index": new_oi,
+            }))
+        }
+        "remove" => {
+            let removed_id = project.setups[si].operations[oi].id.clone();
+            delete_operation_in_setup(&mut project.setups[si], oi);
+            Ok(json!({
+                "removed_op_id": removed_id,
+                "remaining_ops": project.setups[si].operations.len(),
+            }))
+        }
+        "reorder" => {
+            let to_idx = arg_usize(args, "to_index")
+                .ok_or_else(|| "reorder requires integer 'to_index'".to_string())?;
+            let to_slot = if to_idx > oi { to_idx + 1 } else { to_idx };
+            let moved = move_operation_to_slot(&mut project.setups[si], oi, to_slot).unwrap_or(oi);
+            Ok(json!({ "from_index": oi, "to_index": moved }))
+        }
+        other => Err(format!("unsupported op_manage action '{other}'")),
+    }
+}
+
+pub(crate) fn tool_advisor_check(
+    project: &ProjectDocument,
+    assets: &LoadedCadAssets,
+    ctx: &McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    let machine = resolve_machine_for_session(project, ctx, arg_str(args, "machine"))?;
+    let report = analyze_project_machinability(project, &machine, Some(&assets.primary_cad));
+    let strict = arg_bool(args, "strict").unwrap_or(false);
+    let passed = !strict || report.critical_count == 0;
+    Ok(json!({
+        "passed": passed,
+        "machine_id": machine.id,
+        "critical_count": report.critical_count,
+        "warning_count": report.warning_count,
+        "info_count": report.info_count,
+        "report": report,
+    }))
+}
+
+pub(crate) fn tool_advisor_fix(
+    project: &mut ProjectDocument,
+    assets: &LoadedCadAssets,
+    ctx: &McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    let machine = resolve_machine_for_session(project, ctx, arg_str(args, "machine"))?;
+    let fix_all = arg_bool(args, "all").unwrap_or(false);
+    let before = analyze_project_machinability(project, &machine, Some(&assets.primary_cad));
+    let mut applied = Vec::new();
+
+    for _pass in 0..4 {
+        let cur = analyze_project_machinability(project, &machine, Some(&assets.primary_cad));
+        let mut pass_changes = 0usize;
+        for (si, s_rep) in cur.setups.iter().enumerate() {
+            for (oi, o_rep) in s_rep.operations.iter().enumerate() {
+                for finding in &o_rep.findings {
+                    let eligible = fix_all || finding.severity == MachinabilitySeverity::Critical;
+                    if !eligible {
+                        continue;
+                    }
+                    if let Some(fix) = &finding.suggested_fix {
+                        let setup_id = project.setups[si].id.clone();
+                        let op = &mut project.setups[si].operations[oi];
+                        if apply_machinability_fix(op, fix) {
+                            let op_id = op.id.clone();
+                            applied.push(json!({
+                                "setup_id": setup_id,
+                                "op_id": op_id,
+                                "finding": finding.title,
+                                "fix": fix.label(),
+                            }));
+                            mark_ops_dirty_with_rest(&mut project.setups[si], &[oi]);
+                            pass_changes += 1;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if pass_changes == 0 {
+            break;
+        }
+    }
+
+    let after = analyze_project_machinability(project, &machine, Some(&assets.primary_cad));
+    Ok(json!({
+        "applied_count": applied.len(),
+        "before_critical_count": before.critical_count,
+        "after_critical_count": after.critical_count,
+        "before_warning_count": before.warning_count,
+        "after_warning_count": after.warning_count,
+        "applied_fixes": applied,
+    }))
+}
+
+pub(crate) fn tool_validate(
+    project: &mut ProjectDocument,
+    assets: &LoadedCadAssets,
+    cache: &mut ToolpathCache,
+    ctx: &McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    let machine = resolve_machine_for_session(project, ctx, arg_str(args, "machine"))?;
+    let report = validate_project_with_machine(
+        project,
+        ctx.project_dir.as_deref(),
+        Some(&assets.primary_cad),
+        Some(&machine),
+    );
+    let mut passed = report.is_valid();
+
+    let gen_summary = if arg_bool(args, "generate").unwrap_or(false) {
+        let gen_rep = generate_project_blocking_in_dir(
+            project,
+            &assets.primary_cad,
+            ctx.project_dir.as_deref(),
+            cache,
+            assets.cad_revision,
+        );
+        if !gen_rep.is_ok() {
+            passed = false;
+        }
+        Some(json!({
+            "generated_count": gen_rep.generated.len(),
+            "error_count": gen_rep.errors.len(),
+            "errors": gen_rep.errors,
+        }))
+    } else {
+        None
+    };
+
+    let strict_physics = arg_bool(args, "strict_physics").unwrap_or(false);
+    let physics = if strict_physics || arg_bool(args, "physics").unwrap_or(false) {
+        let phys = analyze_project_machinability(project, &machine, Some(&assets.primary_cad));
+        if strict_physics && phys.critical_count > 0 {
+            passed = false;
+        }
+        Some(phys)
+    } else {
+        None
+    };
+
+    Ok(json!({
+        "project_name": project.project_name,
+        "machine_id": machine.id,
+        "passed": passed,
+        "error_count": report.error_count(),
+        "warning_count": report.warning_count(),
+        "diagnostics": report.diagnostics,
+        "generation": gen_summary,
+        "physics": physics,
+    }))
+}
+
+pub(crate) fn tool_generate(
+    project: &mut ProjectDocument,
+    assets: &LoadedCadAssets,
+    cache: &mut ToolpathCache,
+    ctx: &McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    let rep = generate_project_blocking_in_dir(
+        project,
+        &assets.primary_cad,
+        ctx.project_dir.as_deref(),
+        cache,
+        assets.cad_revision,
+    );
+
+    let mut ops_out = Vec::new();
+    let mut cl_ops = BTreeMap::new();
+    let mut total_est_sec = 0.0f64;
+
+    for (si, s) in project.setups.iter().enumerate() {
+        if let Some(sf) = arg_str(args, "setup")
+            && !s.id.eq_ignore_ascii_case(sf)
+            && !s.name.eq_ignore_ascii_case(sf)
+            && sf.parse::<usize>().ok() != Some(si)
+        {
+            continue;
+        }
+        for (oi, o) in s.operations.iter().enumerate() {
+            if let Some(of) = arg_str(args, "op")
+                && !o.id.eq_ignore_ascii_case(of)
+                && !o.name.eq_ignore_ascii_case(of)
+            {
+                continue;
+            }
+            if let Some((_, tp)) = cache.get_for_operation(project, si, oi, assets.cad_revision) {
+                total_est_sec += tp.stats.total_est_time_sec;
+                ops_out.push(json!({
+                    "setup_id": s.id,
+                    "op_id": o.id,
+                    "op_name": o.name,
+                    "segment_count": tp.segments_wcs.len(),
+                    "cutting_distance_mm": tp.stats.cutting_distance_mm,
+                    "rapid_distance_mm": tp.stats.rapid_distance_mm,
+                    "est_time_sec": tp.stats.total_est_time_sec,
+                    "warnings": tp.warnings,
+                }));
+                cl_ops.insert(
+                    format!("{}/{}", s.id, o.id),
+                    json!({
+                        "setup_id": s.id,
+                        "op_id": o.id,
+                        "toolpath": tp.as_ref(),
+                    }),
+                );
+            }
+        }
+    }
+
+    let emitted_cl = if let Some(emit_path) = arg_str(args, "emit_cl_path") {
+        let p = PathBuf::from(emit_path);
+        if let Some(parent) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create directory: {e}"))?;
+        }
+        let bundle = json!({
+            "schema_version": 1,
+            "project_name": project.project_name,
+            "operations": cl_ops,
+        });
+        let text = serde_json::to_string_pretty(&bundle).map_err(|e| e.to_string())?;
+        std::fs::write(&p, text)
+            .map_err(|e| format!("failed to write CL bundle '{}': {e}", p.display()))?;
+        Some(p.display().to_string())
+    } else {
+        None
+    };
+
+    Ok(json!({
+        "project_name": project.project_name,
+        "passed": rep.is_ok(),
+        "generated_count": rep.generated.len(),
+        "error_count": rep.errors.len(),
+        "errors": rep.errors,
+        "total_est_time_sec": total_est_sec,
+        "emitted_cl_path": emitted_cl,
+        "operations": ops_out,
+    }))
+}
+
+pub(crate) fn tool_simulate(
+    project: &mut ProjectDocument,
+    assets: &LoadedCadAssets,
+    cache: &mut ToolpathCache,
+    ctx: &McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    // Ensure toolpaths are generated before simulation.
+    let gen_rep = generate_project_blocking_in_dir(
+        project,
+        &assets.primary_cad,
+        ctx.project_dir.as_deref(),
+        cache,
+        assets.cad_revision,
+    );
+    if !gen_rep.is_ok() {
+        return Err(format!(
+            "toolpath generation failed before simulation: {:?}",
+            gen_rep.errors
+        ));
+    }
+
+    let engine = match arg_str(args, "engine").unwrap_or("heightmap") {
+        "tri-dexel" | "tri_dexel" => SimEngineKind::TriDexel,
+        _ => SimEngineKind::Heightmap,
+    };
+    let backend = match arg_str(args, "backend").unwrap_or("cpu") {
+        "auto" => SimComputeBackendChoice::Auto,
+        "gpu" => SimComputeBackendChoice::Gpu,
+        _ => SimComputeBackendChoice::Cpu,
+    };
+    let resolution = match arg_str(args, "resolution").unwrap_or("standard") {
+        "fine" => SimResolution::Fine,
+        "ultra" => SimResolution::Ultra,
+        _ => SimResolution::Standard,
+    };
+    let mut verify_config = SimVerificationConfig::default();
+    if let Some(gt) = arg_f64(args, "gouge_tol_mm") {
+        verify_config.gouge_tol_mm = gt.max(1e-4);
+    }
+
+    let all_setups = arg_bool(args, "all_setups").unwrap_or(false);
+    let report = if all_setups {
+        let mut req =
+            AllSetupsSimRequest::new(project, &assets.primary_cad, assets.cad_revision, cache);
+        req.project_dir = ctx.project_dir.as_deref();
+        req.resolution = resolution;
+        req.engine = engine;
+        req.backend_choice = backend;
+        req.verify_config = verify_config;
+        let all = simulate_all_setups(&req)?;
+        let mut passed = true;
+        let setups_json: Vec<Value> = all
+            .iter()
+            .enumerate()
+            .map(|(si, res)| {
+                let crit = res
+                    .diagnostics
+                    .iter()
+                    .filter(|d| d.severity == SimSeverity::CriticalError)
+                    .count();
+                if crit > 0 {
+                    passed = false;
+                }
+                let setup_ref = project.setups.get(si);
+                json!({
+                    "setup_id": setup_ref.map(|s| s.id.as_str()).unwrap_or(""),
+                    "setup_name": setup_ref.map(|s| s.name.as_str()).unwrap_or(""),
+                    "total_time_sec": res.timeline.total_time_sec,
+                    "initial_stock_volume_mm3": res.initial_stock_volume_mm3,
+                    "remaining_stock_volume_mm3": res.remaining_stock_volume_mm3,
+                    "critical_error_count": crit,
+                    "diagnostic_count": res.diagnostics.len(),
+                    "diagnostics": res.diagnostics,
+                })
+            })
+            .collect();
+        json!({
+            "project_name": project.project_name,
+            "passed": passed,
+            "all_setups": true,
+            "setups": setups_json,
+        })
+    } else {
+        let si = find_setup_index(project, arg_str(args, "setup"))?;
+        let eff_engine = if setup_requires_volumetric_sim(project, si) {
+            SimEngineKind::TriDexel
+        } else {
+            engine
+        };
+        let mut req =
+            SetupSimRequest::new(project, si, &assets.primary_cad, assets.cad_revision, cache);
+        req.project_dir = ctx.project_dir.as_deref();
+        req.kinematics = resolve_setup_kinematics(project, si, ctx.project_dir.as_deref());
+        req.resolution = resolution;
+        req.engine = eff_engine;
+        req.backend_choice = backend;
+        req.verify_config = verify_config;
+
+        let res = simulate_project_setup(&req)?;
+        let crit = res
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == SimSeverity::CriticalError)
+            .count();
+        let warns = res
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == SimSeverity::Warning)
+            .count();
+
+        let exported_stl = if let Some(stl_path) = arg_str(args, "export_stock_stl") {
+            let p = PathBuf::from(stl_path);
+            let mesh = res.extract_stock_mesh_with_options(
+                &res.final_stock,
+                chip_sim::SimMeshOptions::new(chip_sim::SimStockColorMode::Metallic, false),
+            );
+            let mut tris = Vec::with_capacity(mesh.indices.len() / 3);
+            for tri in mesh.indices.as_chunks::<3>().0 {
+                let (Some(v0), Some(v1), Some(v2)) = (
+                    mesh.vertices.get(tri[0] as usize),
+                    mesh.vertices.get(tri[1] as usize),
+                    mesh.vertices.get(tri[2] as usize),
+                ) else {
+                    continue;
+                };
+                tris.push([
+                    chip_math::DVec3::new(
+                        f64::from(v0.pos_mm[0]),
+                        f64::from(v0.pos_mm[1]),
+                        f64::from(v0.pos_mm[2]),
+                    ),
+                    chip_math::DVec3::new(
+                        f64::from(v1.pos_mm[0]),
+                        f64::from(v1.pos_mm[1]),
+                        f64::from(v1.pos_mm[2]),
+                    ),
+                    chip_math::DVec3::new(
+                        f64::from(v2.pos_mm[0]),
+                        f64::from(v2.pos_mm[1]),
+                        f64::from(v2.pos_mm[2]),
+                    ),
+                ]);
+            }
+            let stl_bytes = chip_cad::encode_binary_stl("chipcutter_sim_stock", &tris);
+            std::fs::write(&p, stl_bytes)
+                .map_err(|e| format!("failed to write STL '{}': {e}", p.display()))?;
+            Some(p.display().to_string())
+        } else {
+            None
+        };
+
+        json!({
+            "project_name": project.project_name,
+            "passed": crit == 0,
+            "setups": [{
+                "setup_id": project.setups[si].id,
+                "setup_name": project.setups[si].name,
+                "engine": eff_engine,
+                "total_time_sec": res.timeline.total_time_sec,
+                "initial_stock_volume_mm3": res.initial_stock_volume_mm3,
+                "remaining_stock_volume_mm3": res.remaining_stock_volume_mm3,
+                "critical_error_count": crit,
+                "warning_count": warns,
+                "diagnostics": res.diagnostics,
+                "exported_stock_stl": exported_stl,
+            }],
+        })
+    };
+
+    if let Some(rp) = arg_str(args, "report_path") {
+        let p = PathBuf::from(rp);
+        let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+        std::fs::write(&p, text)
+            .map_err(|e| format!("failed to write simulation report '{}': {e}", p.display()))?;
+    }
+
+    Ok(report)
+}
+
+pub(crate) fn tool_build_gcode(
+    project: &mut ProjectDocument,
+    assets: &LoadedCadAssets,
+    cache: &mut ToolpathCache,
+    ctx: &McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    let out_dir = PathBuf::from(req_str(args, "output_dir")?);
+    let allow_warnings = arg_bool(args, "allow_warnings").unwrap_or(false);
+    let post_override = arg_str(args, "post");
+
+    // 1. Validate project
+    let machine = resolve_machine_for_session(project, ctx, None)?;
+    let val = validate_project_with_machine(
+        project,
+        ctx.project_dir.as_deref(),
+        Some(&assets.primary_cad),
+        Some(&machine),
+    );
+    if !val.is_valid() {
+        return Err(format!(
+            "build blocked: project validation failed with {} error(s): {:?}",
+            val.error_count(),
+            val.diagnostics
+        ));
+    }
+
+    // 2. Generate toolpaths
+    let gen_rep = generate_project_blocking_in_dir(
+        project,
+        &assets.primary_cad,
+        ctx.project_dir.as_deref(),
+        cache,
+        assets.cad_revision,
+    );
+    if !gen_rep.is_ok() {
+        return Err(format!(
+            "build blocked: generation failed: {:?}",
+            gen_rep.errors
+        ));
+    }
+
+    let setup_indices: Vec<usize> = if let Some(sf) = arg_str(args, "setup") {
+        vec![find_setup_index(project, Some(sf))?]
+    } else {
+        (0..project.setups.len()).collect()
+    };
+
+    std::fs::create_dir_all(&out_dir).map_err(|e| {
+        format!(
+            "failed to create output directory '{}': {e}",
+            out_dir.display()
+        )
+    })?;
+
+    let mut emitted_files = Vec::new();
+    for si in setup_indices {
+        // 3. Mandatory pre-post physical simulation gate
+        let engine = if setup_requires_volumetric_sim(project, si) {
+            SimEngineKind::TriDexel
+        } else {
+            SimEngineKind::Heightmap
+        };
+        let mut sim_req =
+            SetupSimRequest::new(project, si, &assets.primary_cad, assets.cad_revision, cache);
+        sim_req.project_dir = ctx.project_dir.as_deref();
+        sim_req.kinematics = resolve_setup_kinematics(project, si, ctx.project_dir.as_deref());
+        sim_req.engine = engine;
+        sim_req.backend_choice = SimComputeBackendChoice::Cpu;
+
+        let sim = simulate_project_setup(&sim_req)?;
+        let criticals: Vec<_> = sim
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == SimSeverity::CriticalError)
+            .collect();
+        if !criticals.is_empty() {
+            return Err(format!(
+                "build blocked on setup '{}': {} critical simulation crash/gouge(s) detected: {:?}",
+                project.setups[si].name,
+                criticals.len(),
+                criticals
+            ));
+        }
+        let warnings: Vec<_> = sim
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == SimSeverity::Warning)
+            .collect();
+        if !warnings.is_empty() && !allow_warnings {
+            return Err(format!(
+                "build blocked on setup '{}': {} simulation warning(s) detected (pass allow_warnings=true to override non-critical warnings)",
+                project.setups[si].name,
+                warnings.len()
+            ));
+        }
+
+        // 4. Post-process verified CL-data to G-code files
+        let post_key = post_override.unwrap_or(&project.setups[si].post_profile);
+        let profile = resolve_post_profile(post_key, ctx.project_dir.as_deref())
+            .map_err(|e| format!("failed to resolve post profile '{post_key}': {e}"))?;
+
+        let stem = project.setups[si].id.clone();
+        let post_req = SetupPostRequest {
+            project,
+            setup_idx: si,
+            cad_doc: &assets.primary_cad,
+            cad_revision: assets.cad_revision,
+            cache,
+            post_profile: &profile,
+            project_label: &project.project_name,
+            program_stem: &stem,
+        };
+        let post_files = post_process_project_setup(&post_req)?;
+        for file in post_files {
+            validate_safe_output_filename(&file.filename)
+                .map_err(|e| format!("unsafe G-code filename '{}': {e}", file.filename))?;
+            let dest = out_dir.join(&file.filename);
+            std::fs::write(&dest, &file.content)
+                .map_err(|e| format!("failed to write '{}': {e}", dest.display()))?;
+            emitted_files.push(json!({
+                "setup_id": project.setups[si].id,
+                "filename": file.filename,
+                "path": dest.display().to_string(),
+                "line_count": file.line_count,
+                "byte_count": file.content.len(),
+            }));
+        }
+    }
+
+    let summary = json!({
+        "project_name": project.project_name,
+        "output_dir": out_dir.display().to_string(),
+        "file_count": emitted_files.len(),
+        "files": emitted_files,
+    });
+    let summary_path = out_dir.join("build_summary.json");
+    let summary_text = serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?;
+    std::fs::write(&summary_path, summary_text)
+        .map_err(|e| format!("failed to write '{}': {e}", summary_path.display()))?;
+
+    Ok(summary)
+}
+
+pub(crate) fn tool_bundle_manage(
+    project: &ProjectDocument,
+    ctx: &McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    let action = req_str(args, "action")?;
+    let output_path = PathBuf::from(req_str(args, "output_path")?);
+    match action {
+        "pack" => {
+            let (pack_proj, pack_dir) = if let Some(src_path) = arg_str(args, "source_path") {
+                let p = PathBuf::from(src_path);
+                let loaded = ProjectDocument::load_from_path(&p)
+                    .map_err(|e| format!("failed to load '{}': {e}", p.display()))?;
+                (loaded, p.parent().map(Path::to_path_buf))
+            } else {
+                (project.clone(), ctx.project_dir.clone())
+            };
+            let summary =
+                export_chipz_bundle(&pack_proj, pack_dir.as_deref(), &[], &[], &output_path)
+                    .map_err(|e| format!("bundle pack failed: {e}"))?;
+            Ok(json!({
+                "action": "pack",
+                "output_path": output_path.display().to_string(),
+                "summary": format!("{summary:?}"),
+            }))
+        }
+        "unpack" => {
+            let src = PathBuf::from(req_str(args, "source_path")?);
+            let unpacked = unpack_chipz_bundle(&src, &output_path)
+                .map_err(|e| format!("bundle unpack failed: {e}"))?;
+            Ok(json!({
+                "action": "unpack",
+                "output_dir": output_path.display().to_string(),
+                "project_toml_path": unpacked.project_toml_path.display().to_string(),
+            }))
+        }
+        other => Err(format!(
+            "unsupported bundle_manage action '{other}'; expected 'pack' or 'unpack'"
+        )),
+    }
+}
+
+pub(crate) fn read_core_resource(
+    project: &ProjectDocument,
+    assets: &LoadedCadAssets,
+    ctx: &McpSessionContext,
+    uri: &str,
+) -> Result<ResourceContent, McpError> {
+    match uri {
+        URI_PROJECT_MANIFEST => {
+            let toml_text = project.to_toml_string().map_err(|e| {
+                McpError::Internal(format!("failed to serialize project manifest: {e}"))
+            })?;
+            Ok(ResourceContent::text(uri, "application/toml", toml_text))
+        }
+        URI_PROJECT_SUMMARY => {
+            let summary = project_summary_json(project, ctx);
+            ResourceContent::json(uri, &summary)
+        }
+        URI_MATERIALS => {
+            let mats = builtin_workpiece_materials();
+            ResourceContent::json(uri, &mats)
+        }
+        URI_MACHINES => {
+            let machines = load_available_machines_in(
+                ctx.user_machines_dir().as_deref(),
+                ctx.project_dir.as_deref(),
+            );
+            ResourceContent::json(uri, &machines)
+        }
+        URI_POSTS => {
+            let posts = load_available_post_profiles_in(
+                ctx.user_posts_dir().as_deref(),
+                ctx.project_dir.as_deref(),
+            );
+            ResourceContent::json(uri, &posts)
+        }
+        URI_TOOLS_GLOBAL => {
+            let catalog = load_global_catalog_for_session(ctx, project.machine_id.as_deref());
+            ResourceContent::json(uri, &catalog.library.tools)
+        }
+        URI_SAMPLES => {
+            let items: Vec<Value> = SAMPLE_CATALOG
+                .iter()
+                .map(|s| {
+                    json!({
+                        "slug": s.canonical_slug,
+                        "format": s.asset_kind.format_label(),
+                        "description": s.load_status_message,
+                    })
+                })
+                .collect();
+            ResourceContent::json(uri, &items)
+        }
+        _ => {
+            if let Some(setup_id) = uri.strip_prefix("chipcutter://setup/") {
+                let val = super::setups_workholding::tool_setup_inspect(
+                    project,
+                    assets,
+                    &json!({ "setup": setup_id }),
+                )
+                .map_err(McpError::ResourceNotFound)?;
+                return ResourceContent::json(uri, &val);
+            }
+            if let Some(rest) = uri.strip_prefix("chipcutter://operation/")
+                && let Some((setup_id, op_id)) = rest.split_once('/')
+            {
+                let val = tool_op_inspect(project, &json!({ "setup": setup_id, "op": op_id }))
+                    .map_err(McpError::ResourceNotFound)?;
+                return ResourceContent::json(uri, &val);
+            }
+            Err(McpError::ResourceNotFound(format!(
+                "unknown resource URI '{uri}'"
+            )))
+        }
+    }
+}
+
+#[allow(dead_code)]
+fn _unused_path_anchor(_: &Path) {}
