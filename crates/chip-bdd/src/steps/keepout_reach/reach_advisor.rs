@@ -19,13 +19,14 @@ use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::{ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, ProjectMaterialSelection};
 
 use crate::{
+    builders::tools::lollipop_endmill,
     registry::{StepError, StepRegistry},
     steps::common::{flat_endmill, make_single_setup_project},
     world::BddWorld,
 };
 
 use super::{
-    fixtures::{build_filleted_l_plate_step, make_relieved_neck_tool, zero_margin_setup},
+    fixtures::{build_filleted_l_plate_step, zero_margin_setup},
     state::{
         AdvisorHelicalBoreState, AdvisorPowerDepthState, ReachCornerHoleState, ReachDepthNeckState,
     },
@@ -316,7 +317,7 @@ fn given_reach_deep_pocket(world: &mut BddWorld) -> Result<(), StepError> {
         .flute_length(depth - 5.0)
         .stickout(depth - 3.0)
         .build();
-    let relieved = make_relieved_neck_tool(6.0, 4.0, 5.0, depth + 2.5, depth + 7.0);
+    let relieved = lollipop_endmill("relieved_neck", 2, 6.0, 4.0, 5.0, depth + 2.5, depth + 7.0);
 
     world.keepout_reach.reach_depth_neck = Some(ReachDepthNeckState {
         doc,

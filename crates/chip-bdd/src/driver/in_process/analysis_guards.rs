@@ -6,17 +6,16 @@ use chip_cad::{
     snap_brep_face_to_measure_target,
 };
 use chip_cam::{
-    MachinabilityCheckKind, MachinabilityFix, MachinabilitySeverity, Operation, OperationKind,
-    OperationStatus, ReachAnalysisResult, analyze_machinability_reach, apply_machinability_fix,
+    MachinabilityCheckKind, MachinabilityFix, MachinabilitySeverity, OperationKind,
+    ReachAnalysisResult, analyze_machinability_reach, apply_machinability_fix,
 };
 use chip_gui::{app::ChipCutterApp, panels::project_properties::ProjectPropertiesActions};
 use chip_machines::{
     CARVERA_MACHINE_ID, MachineDefinition, MachineStorageError, build_global_tool_catalog,
-    builtin_carvera_machine, builtin_global_tool_ids, builtin_machine_definitions,
-    clone_machine_definition, delete_user_machine_in, load_available_machines_in,
-    save_user_machine_in,
+    builtin_global_tool_ids, builtin_machine_definitions, clone_machine_definition,
+    delete_user_machine_in, load_available_machines_in, save_user_machine_in,
 };
-use chip_math::{DisplayUnit, RigidFrame3};
+use chip_math::RigidFrame3;
 use chip_post::{
     PostProfile, clone_post_profile, delete_user_post_profile_in, load_available_post_profiles_in,
     save_user_post_profile_in,
@@ -26,14 +25,18 @@ use chip_project::{
     analyze_project_machinability, create_private_temp_extract_dir,
 };
 use chip_tools::{
-    ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, AUTO_MATERIAL_PRESET_ID, CoolantMode, CutterGeometry,
-    CuttingPreset, ProjectMaterialSelection, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
-    ToolId, ToolLibrary, compute_adaptive_thinning_feed, compute_radial_chip_thinning,
-    derive_preset_for_material, evaluate_preset_match, load_user_global_tool_library_from,
-    match_best_preset_for_material, resolve_workpiece_material, save_user_global_tool_library_to,
+    ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, AUTO_MATERIAL_PRESET_ID, CutterGeometry,
+    CuttingPreset, ProjectMaterialSelection, SurfaceSpeedPresetSpec, Tool, ToolLibrary,
+    compute_adaptive_thinning_feed, compute_radial_chip_thinning, derive_preset_for_material,
+    evaluate_preset_match, load_user_global_tool_library_from, match_best_preset_for_material,
+    resolve_workpiece_material, save_user_global_tool_library_to,
 };
 
 use crate::{
+    builders::{
+        project::{ProjectBuilder, build_extrusion_bracket_preset_project, contour_op, pocket_op},
+        tools::{flat_endmill, presetless_flat_endmill},
+    },
     driver::{
         DriverAdvisorFixOutcome, DriverDerivedPresetMismatchOutcome,
         DriverDerivedPresetMismatchRequest, DriverFeedsCalcRequest, DriverFeedsCalcResult,
@@ -346,37 +349,8 @@ impl InProcessDriver {
             .and_then(|s| s.operations.first())
             .and_then(|o| o.preset_id.clone());
 
-        let mut doc = ProjectDocument::new("6063 Extrusion Bracket");
-        doc.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID));
-        let carvera = builtin_carvera_machine();
-        let t1 = carvera
-            .tools
-            .iter()
-            .find(|t| t.tool_number == 1)
-            .ok_or_else(|| StepError::Execution("carvera T1 missing".to_string()))?;
-        let t2 = carvera
-            .tools
-            .iter()
-            .find(|t| t.tool_number == 2)
-            .ok_or_else(|| StepError::Execution("carvera T2 missing".to_string()))?;
-        doc.ensure_tool_embedded(t1);
-        doc.ensure_tool_embedded(t2);
-
-        let mut dop1 = Operation::new("op1", "Pocket 1", OperationKind::Pocket2D);
-        dop1.tool_id = Some(t1.id.clone());
-        dop1.preset_id = Some("carvera_atc_al6061".to_string());
-        dop1.feed_overrides.spindle_rpm = Some(expected_doc_rpm);
-        dop1.feed_overrides.cutting_feed_mm_min = Some(expected_doc_feed);
-        dop1.runtime_status = OperationStatus::Clean;
-
-        let mut dop2 = Operation::new("op2", "Contour 1", OperationKind::Contour2D);
-        dop2.tool_id = Some(t2.id.clone());
-        dop2.preset_id = Some("carvera_atc_al6063_deep".to_string());
-        dop2.runtime_status = OperationStatus::Clean;
-
-        if let Some(setup) = doc.setups.first_mut() {
-            setup.operations = vec![dop1, dop2];
-        }
+        let mut doc =
+            build_extrusion_bracket_preset_project(expected_doc_rpm, expected_doc_feed, true)?;
         let doc_unmatched_before = doc.count_operations_needing_preset_match();
         let doc_updated_count = doc.apply_matching_presets_for_material();
         let doc_unmatched_after = doc.count_operations_needing_preset_match();
@@ -518,46 +492,30 @@ impl InProcessDriver {
             &req.uncovered_material_id,
         )));
 
-        let mut cutter = Tool {
-            id: ToolId("bdd_custom_cutter".to_string()),
-            tool_number: 42,
-            length_offset_number: 42,
-            diameter_offset_number: 42,
-            name: "BDD Custom Flat Endmill".to_string(),
-            vendor: None,
-            product_id: None,
-            native_unit: DisplayUnit::Millimeter,
-            spindle_direction: SpindleDirection::Cw,
-            default_coolant: CoolantMode::AirBlast,
-            stickout_length_mm: req.stickout_mm,
-            geometry: CutterGeometry::FlatEndmill {
-                diameter_mm: req.cutter_diameter_mm,
-                flute_length_mm: (req.stickout_mm - 4.0).max(8.0),
-                overall_length_mm: req.stickout_mm + 24.0,
-                shank_diameter_mm: req.cutter_diameter_mm,
-                flutes: req.cutter_flutes,
-            },
-            presets: Vec::new(),
-        };
+        let mut cutter = presetless_flat_endmill(
+            "bdd_custom_cutter",
+            42,
+            "BDD Custom Flat Endmill",
+            req.cutter_diameter_mm,
+            req.cutter_flutes,
+            req.stickout_mm,
+        );
         let mut init_preset =
             derive_preset_for_material(&cutter, &init_mat, Some(machine.spindle.max_rpm));
         let initial_preset_id = "bdd_init_preset".to_string();
         init_preset.id = initial_preset_id.clone();
         cutter.presets.push(init_preset);
 
-        let mut project = ProjectDocument::new("Derived Preset Mismatch");
-        project.machine_id = Some(machine.id.clone());
-        project.workpiece_material =
-            Some(ProjectMaterialSelection::builtin(&req.initial_material_id));
-        project.ensure_tool_embedded(&cutter);
-
-        let mut op = Operation::new("op_pocket", "Pocket 1", OperationKind::Pocket2D);
-        op.tool_id = Some(cutter.id.clone());
+        let mut op = pocket_op("op_pocket", "Pocket 1", cutter.id.clone());
         op.preset_id = Some(initial_preset_id.clone());
         op.feed_overrides.spindle_rpm = Some(req.manual_rpm_override);
-        if let Some(setup) = project.setups.first_mut() {
-            setup.operations.push(op);
-        }
+
+        let mut project = ProjectBuilder::new("Derived Preset Mismatch")
+            .machine_id(machine.id.clone())
+            .builtin_material(&req.initial_material_id)
+            .with_tool(&cutter)
+            .with_operation(op)
+            .build();
 
         // Switch project material to uncovered material without applying presets yet
         project.workpiece_material = Some(ProjectMaterialSelection::builtin(
@@ -648,39 +606,23 @@ impl InProcessDriver {
             .cloned()
             .ok_or_else(|| StepError::Execution(format!("unknown machine '{}'", req.machine_id)))?;
 
-        let cutter = Tool {
-            id: ToolId("bdd_custom_no_preset_cutter".to_string()),
-            tool_number: 55,
-            length_offset_number: 55,
-            diameter_offset_number: 55,
-            name: "BDD Presetless Endmill".to_string(),
-            vendor: None,
-            product_id: None,
-            native_unit: DisplayUnit::Millimeter,
-            spindle_direction: SpindleDirection::Cw,
-            default_coolant: CoolantMode::AirBlast,
-            stickout_length_mm: req.stickout_mm,
-            geometry: CutterGeometry::FlatEndmill {
-                diameter_mm: req.cutter_diameter_mm,
-                flute_length_mm: (req.stickout_mm - 4.0).max(8.0),
-                overall_length_mm: req.stickout_mm + 24.0,
-                shank_diameter_mm: req.cutter_diameter_mm,
-                flutes: req.cutter_flutes,
-            },
-            presets: Vec::new(),
-        };
+        let cutter = presetless_flat_endmill(
+            "bdd_custom_no_preset_cutter",
+            55,
+            "BDD Presetless Endmill",
+            req.cutter_diameter_mm,
+            req.cutter_flutes,
+            req.stickout_mm,
+        );
 
-        let mut project = ProjectDocument::new("Materialize Derived Preset");
-        project.machine_id = Some(machine.id.clone());
-        project.workpiece_material = Some(ProjectMaterialSelection::builtin(&req.material_id));
-        project.ensure_tool_embedded(&cutter);
-
-        let mut op = Operation::new("op_mat", "Pocket 1", OperationKind::Pocket2D);
-        op.tool_id = Some(cutter.id.clone());
+        let mut op = pocket_op("op_mat", "Pocket 1", cutter.id.clone());
         op.preset_id = Some(AUTO_MATERIAL_PRESET_ID.to_string());
-        if let Some(setup) = project.setups.first_mut() {
-            setup.operations.push(op);
-        }
+        let mut project = ProjectBuilder::new("Materialize Derived Preset")
+            .machine_id(machine.id.clone())
+            .builtin_material(&req.material_id)
+            .with_tool(&cutter)
+            .with_operation(op)
+            .build();
 
         let saved_preset_id = project
             .materialize_derived_preset_for_op(0, 0, Some(machine.spindle.max_rpm))
@@ -756,27 +698,19 @@ impl InProcessDriver {
                 ))
             })?;
 
-        let custom_tool = Tool {
-            id: ToolId(req.custom_tool_id.clone()),
-            tool_number: req.custom_tool_number,
-            length_offset_number: req.custom_tool_number,
-            diameter_offset_number: req.custom_tool_number,
-            name: format!("Custom Global Flat {}", req.custom_tool_number),
-            vendor: Some("Shop Custom".to_string()),
-            product_id: None,
-            native_unit: DisplayUnit::Millimeter,
-            spindle_direction: SpindleDirection::Cw,
-            default_coolant: CoolantMode::AirBlast,
-            stickout_length_mm: 20.0,
-            geometry: CutterGeometry::FlatEndmill {
-                diameter_mm: req.custom_tool_diameter_mm,
-                flute_length_mm: 14.0,
-                overall_length_mm: 50.0,
-                shank_diameter_mm: req.custom_tool_diameter_mm,
-                flutes: req.custom_tool_flutes,
-            },
-            presets: Vec::new(),
-        };
+        let custom_tool = flat_endmill(
+            &req.custom_tool_id,
+            req.custom_tool_number,
+            req.custom_tool_diameter_mm,
+        )
+        .name(format!("Custom Global Flat {}", req.custom_tool_number))
+        .vendor("Shop Custom")
+        .flutes(req.custom_tool_flutes)
+        .flute_length(14.0)
+        .stickout(20.0)
+        .overall_length(50.0)
+        .without_presets()
+        .build();
 
         // Persist user global tool to a private temp config file and reload
         let temp_dir = create_private_temp_extract_dir("bdd_inproc_global_tools")
@@ -828,8 +762,6 @@ impl InProcessDriver {
         let foreign_builtin_preferred_on_source = source_cat.is_preferred(&foreign_tool.id);
 
         // Assign both the foreign built-in tool and the custom global tool on source_machine
-        let mut project = ProjectDocument::new("Global Tool Library");
-        project.machine_id = Some(source_machine.id.clone());
         let src_foreign = source_cat
             .library
             .tool(&foreign_tool.id)
@@ -840,18 +772,21 @@ impl InProcessDriver {
             .tool(&custom_tool.id)
             .cloned()
             .ok_or_else(|| StepError::Assertion("custom tool missing on source".to_string()))?;
-        project.ensure_tool_embedded(&src_foreign);
-        project.ensure_tool_embedded(&src_custom);
-
-        let mut op_foreign =
-            Operation::new("op_foreign", "Pocket Foreign", OperationKind::Pocket2D);
-        op_foreign.tool_id = Some(src_foreign.id.clone());
-        let mut op_custom = Operation::new("op_custom", "Contour Custom", OperationKind::Contour2D);
-        op_custom.tool_id = Some(src_custom.id.clone());
-        if let Some(setup) = project.setups.first_mut() {
-            setup.operations.push(op_foreign);
-            setup.operations.push(op_custom);
-        }
+        let mut project = ProjectBuilder::new("Global Tool Library")
+            .machine_id(source_machine.id.clone())
+            .with_tool(&src_foreign)
+            .with_tool(&src_custom)
+            .with_operation(pocket_op(
+                "op_foreign",
+                "Pocket Foreign",
+                src_foreign.id.clone(),
+            ))
+            .with_operation(contour_op(
+                "op_custom",
+                "Contour Custom",
+                src_custom.id.clone(),
+            ))
+            .build();
         let assigned_foreign_tool_id_on_source = project.setups[0].operations[0]
             .tool_id
             .as_ref()
@@ -873,14 +808,12 @@ impl InProcessDriver {
             .cloned()
             .ok_or_else(|| StepError::Assertion("custom tool missing on target".to_string()))?;
         project.ensure_tool_embedded(&tgt_custom);
-        let mut op_after_switch = Operation::new(
-            "op_after_switch",
-            "Post-Switch Pocket",
-            OperationKind::Pocket2D,
-        );
-        op_after_switch.tool_id = Some(tgt_custom.id.clone());
         if let Some(setup) = project.setups.first_mut() {
-            setup.operations.push(op_after_switch);
+            setup.operations.push(pocket_op(
+                "op_after_switch",
+                "Post-Switch Pocket",
+                tgt_custom.id.clone(),
+            ));
         }
         let assigned_custom_tool_id_after_switch = project.setups[0]
             .operations

@@ -6,6 +6,7 @@
 //! (`InProcessDriver`, `CliDriver`, `GuiDriver`), lifecycle `ExecutionMode` (`Active` / `Ignored` /
 //! `Disabled`), and decoupled synchronous `StepRegistry`.
 
+pub(crate) mod builders;
 pub mod catalog;
 pub(crate) mod driver;
 #[path = "gen.rs"]

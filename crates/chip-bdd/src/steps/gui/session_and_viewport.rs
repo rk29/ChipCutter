@@ -15,11 +15,9 @@ use chip_project::{
     ModelEntry, ProjectDocument, compute_sha256_hex, create_private_temp_extract_dir,
 };
 
-use super::{
-    browser_harness::key_press,
-    state::{MissingModelCapture, SessionGuardCapture, ViewportMeasureCapture},
-};
+use super::state::{MissingModelCapture, SessionGuardCapture, ViewportMeasureCapture};
 use crate::{
+    builders::gui_harness::key_press,
     registry::{StepError, StepRegistry},
     steps::cad::build_parametric_plate_step,
     world::BddWorld,

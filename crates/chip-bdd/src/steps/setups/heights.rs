@@ -3,10 +3,10 @@
 use chip_cam::{HeightReference, HeightSpec, Operation, OperationKind};
 
 use super::{
-    helpers::{find_flat_endmill_id, verify_validation_report_has_error_matching},
-    wcs::given_3d_part_in_raw_stock,
+    helpers::verify_validation_report_has_error_matching, wcs::given_3d_part_in_raw_stock,
 };
 use crate::{
+    builders::tools::find_flat_endmill_id,
     driver::DriverGenerateRequest,
     registry::{StepError, StepRegistry},
     world::BddWorld,

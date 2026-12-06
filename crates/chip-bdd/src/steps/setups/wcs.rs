@@ -10,10 +10,9 @@ use chip_project::ProjectDocument;
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::default_starter_tool_library;
 
-use super::helpers::{
-    build_plate_project_and_doc, closed_rect_polyline, verify_validation_report_has_error_matching,
-};
+use super::helpers::verify_validation_report_has_error_matching;
 use crate::{
+    builders::{geometry::rect_ccw_polyline, project::build_plate_project_and_doc_named},
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
@@ -64,8 +63,13 @@ pub(super) fn given_3d_part_in_raw_stock(world: &mut BddWorld) -> Result<(), Ste
     let top_z = world.rng.f64_step("wcs_stock_top_z_mm", 0.5, 3.0, 0.5);
     let bot_z = world.rng.f64_step("wcs_stock_bot_z_mm", 0.5, 3.0, 0.5);
 
-    let (mut project, doc, step_bytes) =
-        build_plate_project_and_doc(lx, ly, lz, "WCS & Stock Setup Project", "bdd_wcs_part.step")?;
+    let (mut project, doc, step_bytes) = build_plate_project_and_doc_named(
+        "WCS & Stock Setup Project",
+        "bdd_wcs_part.step",
+        lx,
+        ly,
+        lz,
+    )?;
     project.setups[0].stock = StockConfig::RelativeBox {
         side_pos_x: ParamLength::from_mm(side_px),
         side_neg_x: ParamLength::from_mm(side_nx),
@@ -244,7 +248,7 @@ fn given_pure_2d_project_without_3d_model(world: &mut BddWorld) -> Result<(), St
         name: "Outer Profile".to_string(),
         sub_layer: None,
         is_construction: false,
-        entity: SketchEntity::new_polyline(closed_rect_polyline(0.0, 0.0, rect_w, rect_h)),
+        entity: SketchEntity::new_polyline(rect_ccw_polyline(0.0, 0.0, rect_w, rect_h)),
     });
     sk.rebuild_regions(None);
     project.sketches.push(sk);

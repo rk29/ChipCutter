@@ -1,24 +1,17 @@
 //! Headless GUI & 3D Viewport responsiveness BDD steps (Scenarios 9 & 10).
 
-use std::{collections::HashSet, sync::Arc, time::Instant};
+use std::{sync::Arc, time::Instant};
 
 use chip_cad::{CadKernel, MonstertruckKernel};
 use chip_cam::{
     BoxAnchor27, HeightReference, HeightSpec, Operation, OperationKind, Setup, StockConfig,
     StrategyParams, WcsOrientationMode, WcsOriginMode, WorkOffsetSlot,
 };
-use chip_gui::{
-    ViewportRenderer,
-    app::ChipCutterApp,
-    panels::{
-        InspectorFocus, OperationTab, SetupTab, ViewportPickMode,
-        browser::{CamBrowserCtx, show_cam_browser},
-    },
-};
+use chip_gui::{ViewportRenderer, app::ChipCutterApp};
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, ParamLength};
 use chip_project::{
-    AllSetupsSimRequest, ModelEntry, ProjectDocument, ToolpathCache, UndoHistory,
-    compute_sha256_hex, generate_project_blocking, simulate_all_setups,
+    AllSetupsSimRequest, ModelEntry, ProjectDocument, ToolpathCache, compute_sha256_hex,
+    generate_project_blocking, simulate_all_setups,
 };
 use chip_sim::{
     ActiveSimBackendInfo, GpuSimContext, SimComputeBackendChoice, SimEngineKind, SimResolution,
@@ -28,6 +21,9 @@ use chip_tools::{CutterGeometry, default_starter_tool_library};
 use egui::{Pos2, Rect};
 
 use crate::{
+    builders::gui_harness::{
+        HeadlessBrowserSession, click_primary, find_text_rect, trailing_widget_clusters,
+    },
     registry::{StepError, StepRegistry},
     steps::cad::build_parametric_plate_step,
     world::{BddWorld, BrowserHoverState, ViewportPerfState},
@@ -80,108 +76,6 @@ pub fn register(reg: &mut StepRegistry) {
 
 // ── Scenario 9: Project Browser Sketch Visibility Hover Safety ───────────────────────────────────
 
-fn find_text_rect(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<Rect> {
-    fn visit(shape: &egui::Shape, needle: &str) -> Option<Rect> {
-        match shape {
-            egui::Shape::Text(t) if t.galley.text() == needle => Some(t.visual_bounding_rect()),
-            egui::Shape::Vec(v) => v.iter().find_map(|s| visit(s, needle)),
-            _ => None,
-        }
-    }
-    shapes.iter().find_map(|cs| visit(&cs.shape, needle))
-}
-
-fn trailing_widget_clusters(
-    shapes: &[egui::epaint::ClippedShape],
-    row_y: f32,
-    min_x: f32,
-) -> Vec<Rect> {
-    fn collect(shape: &egui::Shape, row_y: f32, min_x: f32, out: &mut Vec<Rect>) {
-        match shape {
-            egui::Shape::Vec(v) => {
-                for s in v {
-                    collect(s, row_y, min_x, out);
-                }
-            }
-            egui::Shape::Noop => {}
-            other => {
-                let r = other.visual_bounding_rect();
-                if r.is_positive()
-                    && r.width() <= 26.0
-                    && r.height() <= 24.0
-                    && r.left() > min_x
-                    && (r.center().y - row_y).abs() <= 11.0
-                {
-                    out.push(r);
-                }
-            }
-        }
-    }
-
-    let mut rects = Vec::new();
-    for cs in shapes {
-        collect(&cs.shape, row_y, min_x, &mut rects);
-    }
-    rects.sort_by(|a, b| a.left().total_cmp(&b.left()));
-
-    let mut clusters: Vec<Rect> = Vec::new();
-    for r in rects {
-        if let Some(last) = clusters.last_mut()
-            && r.left() <= last.right() + 1.5
-        {
-            *last = last.union(r);
-        } else {
-            clusters.push(r);
-        }
-    }
-    clusters
-}
-
-fn step_browser_frame(
-    state: &mut BrowserHoverState,
-    project: &mut ProjectDocument,
-    cache: &ToolpathCache,
-    events: Vec<egui::Event>,
-) -> Vec<egui::epaint::ClippedShape> {
-    state.time += 0.05;
-    let mut out = state.ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(360.0, 960.0))),
-            time: Some(state.time),
-            events,
-            ..Default::default()
-        },
-        |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                let _ = show_cam_browser(
-                    ui,
-                    CamBrowserCtx {
-                        project,
-                        global_tools: &state.global_tools,
-                        active_machine: None,
-                        resolved_active_setup: None,
-                        history: &mut state.history,
-                        toolpath_cache: cache,
-                        cad_doc: None,
-                        cad_revision: 0,
-                        active_setup_idx: &mut state.active_setup_idx,
-                        focus: &mut state.focus,
-                        setup_tab: &mut state.setup_tab,
-                        op_tab: &mut state.op_tab,
-                        pick_mode: &mut state.pick_mode,
-                        hidden_operation_ids: &mut state.hidden_op_ids,
-                        editing_shared_avoid_id: &mut state.editing_shared_avoid_id,
-                        selected_sketch_entity_idx: &mut state.selected_sketch_entity_idx,
-                        selected_fixture_idx: &mut state.selected_fixture_idx,
-                    },
-                );
-            });
-        },
-    );
-    out.textures_delta.clear();
-    out.shapes
-}
-
 fn given_open_project_with_sketch_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_open_project_with_sketch_in_browser")?;
     let sketch_count = world.rng.usize_range("browser_sketch_count", 1, 3);
@@ -221,8 +115,7 @@ fn given_open_project_with_sketch_in_browser(world: &mut BddWorld) -> Result<(),
 
     world.project = Some(project);
     world.browser_hover = Some(BrowserHoverState {
-        ctx: egui::Context::default(),
-        time: 1.0,
+        browser: HeadlessBrowserSession::new().with_screen_size(360.0, 960.0),
         sketch_idx: target_idx,
         sketch_name: target_name,
         unhovered_eye_rect: None,
@@ -230,17 +123,6 @@ fn given_open_project_with_sketch_in_browser(world: &mut BddWorld) -> Result<(),
         hovered_trash_rect: None,
         initial_sketch_count: sketch_count,
         initial_visible,
-        history: UndoHistory::default(),
-        global_tools: default_starter_tool_library(),
-        active_setup_idx: 0,
-        focus: InspectorFocus::Setup { setup_idx: 0 },
-        setup_tab: SetupTab::Wcs,
-        op_tab: OperationTab::Geometry,
-        pick_mode: ViewportPickMode::InspectEntity,
-        hidden_op_ids: HashSet::new(),
-        editing_shared_avoid_id: None,
-        selected_sketch_entity_idx: None,
-        selected_fixture_idx: None,
     });
     Ok(())
 }
@@ -256,7 +138,9 @@ fn when_move_pointer_over_sketch_visibility_icon(world: &mut BddWorld) -> Result
         .ok_or_else(|| StepError::MissingState("browser_hover".to_string()))?;
 
     // Frame 1: unhovered baseline
-    let shapes_unhovered = step_browser_frame(bh, project, &world.toolpath_cache, Vec::new());
+    let shapes_unhovered =
+        bh.browser
+            .step_browser_with_cache(project, &world.toolpath_cache, Vec::new());
     let sk_label = find_text_rect(&shapes_unhovered, &bh.sketch_name).ok_or_else(|| {
         StepError::Execution(format!(
             "sketch label '{}' not rendered in Project Browser",
@@ -275,8 +159,7 @@ fn when_move_pointer_over_sketch_visibility_icon(world: &mut BddWorld) -> Result
     bh.unhovered_eye_rect = Some(unhovered_eye);
 
     // Frame 2: move pointer directly onto the unhovered visibility icon's center
-    let shapes_hovered = step_browser_frame(
-        bh,
+    let shapes_hovered = bh.browser.step_browser_with_cache(
         project,
         &world.toolpath_cache,
         vec![egui::Event::PointerMoved(unhovered_eye.center())],
@@ -359,24 +242,6 @@ fn then_delete_control_does_not_overlap_visibility_icon(
     verify_delete_control_no_overlap(unhov, trash)
 }
 
-fn click_primary(pos: Pos2) -> Vec<egui::Event> {
-    vec![
-        egui::Event::PointerMoved(pos),
-        egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        },
-        egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        },
-    ]
-}
-
 fn then_clicking_toggles_visibility_without_deleting(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
@@ -394,7 +259,9 @@ fn then_clicking_toggles_visibility_without_deleting(
     let eye_pos = unhovered_eye.center();
 
     // 1. First click at the unhovered visibility icon position toggles visibility without deleting.
-    let _ = step_browser_frame(bh, project, &world.toolpath_cache, click_primary(eye_pos));
+    let _ =
+        bh.browser
+            .step_browser_with_cache(project, &world.toolpath_cache, click_primary(eye_pos));
 
     if project.sketches.len() != bh.initial_sketch_count {
         return Err(StepError::Assertion(format!(
@@ -415,8 +282,7 @@ fn then_clicking_toggles_visibility_without_deleting(
     }
 
     // 2. Unhover and confirm the toggled icon (Eye / EyeOff) stays at the exact same X coordinate.
-    let shapes_toggled_unhovered = step_browser_frame(
-        bh,
+    let shapes_toggled_unhovered = bh.browser.step_browser_with_cache(
         project,
         &world.toolpath_cache,
         vec![egui::Event::PointerMoved(Pos2::new(5.0, 5.0))],
@@ -439,8 +305,7 @@ fn then_clicking_toggles_visibility_without_deleting(
     verify_visibility_icon_stationary(unhovered_eye, toggled_unhovered_clusters[0])?;
 
     // 3. Re-hover onto the exact same coordinate and confirm both icons stay stationary & non-overlapping.
-    let shapes_rehovered = step_browser_frame(
-        bh,
+    let shapes_rehovered = bh.browser.step_browser_with_cache(
         project,
         &world.toolpath_cache,
         vec![egui::Event::PointerMoved(eye_pos)],
@@ -456,7 +321,9 @@ fn then_clicking_toggles_visibility_without_deleting(
     verify_delete_control_no_overlap(unhovered_eye, rehovered_clusters[0])?;
 
     // 4. Second click at the exact same coordinate toggles visibility back cleanly without deleting.
-    let _ = step_browser_frame(bh, project, &world.toolpath_cache, click_primary(eye_pos));
+    let _ =
+        bh.browser
+            .step_browser_with_cache(project, &world.toolpath_cache, click_primary(eye_pos));
     if project.sketches.len() != bh.initial_sketch_count {
         return Err(StepError::Assertion(format!(
             "second click on visibility icon deleted a sketch (count {} -> {})",
@@ -481,8 +348,7 @@ fn then_clicking_toggles_visibility_without_deleting(
     // 5. Unhover once more so BOTH Eye and EyeOff unhovered stationarity are guaranteed regardless
     // of `initial_visible`, then re-hover and verify clicking the dedicated Delete slot left of
     // the visibility icon deletes the sketch.
-    let shapes_restored_unhovered = step_browser_frame(
-        bh,
+    let shapes_restored_unhovered = bh.browser.step_browser_with_cache(
         project,
         &world.toolpath_cache,
         vec![egui::Event::PointerMoved(Pos2::new(5.0, 5.0))],
@@ -497,8 +363,7 @@ fn then_clicking_toggles_visibility_without_deleting(
     }
     verify_visibility_icon_stationary(unhovered_eye, restored_clusters[0])?;
 
-    let shapes_before_delete = step_browser_frame(
-        bh,
+    let shapes_before_delete = bh.browser.step_browser_with_cache(
         project,
         &world.toolpath_cache,
         vec![egui::Event::PointerMoved(eye_pos)],
@@ -513,14 +378,12 @@ fn then_clicking_toggles_visibility_without_deleting(
     let trash_rect = delete_clusters[0];
     verify_delete_control_no_overlap(unhovered_eye, trash_rect)?;
 
-    let _ = step_browser_frame(
-        bh,
+    let _ = bh.browser.step_browser_with_cache(
         project,
         &world.toolpath_cache,
         vec![egui::Event::PointerMoved(trash_rect.center())],
     );
-    let _ = step_browser_frame(
-        bh,
+    let _ = bh.browser.step_browser_with_cache(
         project,
         &world.toolpath_cache,
         click_primary(trash_rect.center()),

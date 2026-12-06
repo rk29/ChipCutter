@@ -3,20 +3,21 @@
 use chip_cam::{
     AdaptiveClearingParams, BoxAnchor27, GeneratedToolpath, GeometrySelectionItem, HeightReference,
     HeightSpec, MotionRole, Operation, OperationKind, PocketStrategyKind, ResolvedSetup,
-    SegmentMotion3D, SharedAvoidRegion, StockConfig, StrategyParams, WcsOriginMode,
+    SegmentMotion3D, SharedAvoidRegion, StrategyParams, WcsOriginMode,
 };
 use chip_math::{Aabb2, DVec2, ParamLength};
 use chip_project::ModelRole;
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
 
 use super::{
-    helpers::{
-        build_plate_project_and_doc, closed_rect_polyline, find_flat_endmill_id,
-        verify_validation_report_has_error_matching,
-    },
-    wcs::given_3d_part_in_raw_stock,
+    helpers::verify_validation_report_has_error_matching, wcs::given_3d_part_in_raw_stock,
 };
 use crate::{
+    builders::{
+        geometry::rect_ccw_polyline,
+        project::{build_plate_project_and_doc_named, relative_box_stock_with_sheet},
+        tools::find_flat_endmill_id,
+    },
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
@@ -213,28 +214,18 @@ fn given_setup_with_two_ops_over_same_face(world: &mut BddWorld) -> Result<(), S
     let ly = world.rng.f64_step("keepout_part_y_mm", 64.0, 80.0, 2.0);
     let lz = world.rng.f64_step("keepout_part_z_mm", 12.0, 18.0, 1.0);
 
-    let (mut project, doc, step_bytes) = build_plate_project_and_doc(
+    let (mut project, doc, step_bytes) = build_plate_project_and_doc_named(
+        "Shared Keep-Out Project",
+        "bdd_keepout_part.step",
         lx,
         ly,
         lz,
-        "Shared Keep-Out Project",
-        "bdd_keepout_part.step",
     )?;
     world.set_primary_model_bytes("bdd_keepout_part.step", step_bytes);
     project.setups[0].wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    project.setups[0].stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(2.0),
-        side_neg_x: ParamLength::from_mm(2.0),
-        side_pos_y: ParamLength::from_mm(2.0),
-        side_neg_y: ParamLength::from_mm(2.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(2.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(lz + 2.0),
-        round_increment_mm: None,
-    };
+    project.setups[0].stock = relative_box_stock_with_sheet(2.0, 2.0, 0.0, lz + 2.0);
 
     let tool_id = find_flat_endmill_id(&project)?;
     let tool = project
@@ -257,9 +248,7 @@ fn given_setup_with_two_ops_over_same_face(world: &mut BddWorld) -> Result<(), S
         name: "Pocket Boundary".to_string(),
         sub_layer: None,
         is_construction: false,
-        entity: SketchEntity::new_polyline(closed_rect_polyline(
-            -half_px, -half_py, half_px, half_py,
-        )),
+        entity: SketchEntity::new_polyline(rect_ccw_polyline(-half_px, -half_py, half_px, half_py)),
     });
     mach_sk.rebuild_regions(None);
     let mach_region_id = mach_sk
@@ -344,7 +333,7 @@ fn given_reusable_keepout_region_inside_machining_area(
         name: "Clamp Keep-Out".to_string(),
         sub_layer: None,
         is_construction: false,
-        entity: SketchEntity::new_polyline(closed_rect_polyline(min_x, min_y, max_x, max_y)),
+        entity: SketchEntity::new_polyline(rect_ccw_polyline(min_x, min_y, max_x, max_y)),
     });
     keep_sk.rebuild_regions(None);
     let keep_region_id = keep_sk

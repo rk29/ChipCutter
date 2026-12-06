@@ -3,17 +3,15 @@
 use chip_cam::{OperationStatus, Setup, WorkOffsetSlot};
 use egui::{Pos2, Rect};
 
-use super::{
-    browser_harness::{
+use super::state::{
+    ContextMenuCapture, InlineRenameCapture, KeepOutSetupHoverCapture, MAX_CONTROL_HOVER_SHIFT_PX,
+    OpHoverCapture,
+};
+use crate::{
+    builders::gui_harness::{
         BrowserProjectSpec, HeadlessBrowser, build_browser_project, click_btn, find_text_rect,
         find_text_rect_containing, key_press, trailing_widget_clusters,
     },
-    state::{
-        ContextMenuCapture, InlineRenameCapture, KeepOutSetupHoverCapture,
-        MAX_CONTROL_HOVER_SHIFT_PX, OpHoverCapture,
-    },
-};
-use crate::{
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
@@ -507,7 +505,7 @@ fn when_inline_rename_escape_enter_undo(world: &mut BddWorld) -> Result<(), Step
         .and_then(|s| s.operations.first())
         .map_or_else(String::new, |o| o.name.clone());
 
-    cap.undo_label = h.history.undo(&mut h.project);
+    cap.undo_label = h.undo();
     cap.name_after_undo = h
         .project
         .setups
@@ -672,7 +670,7 @@ fn when_run_browser_context_menu_actions(world: &mut BddWorld) -> Result<(), Ste
         .first()
         .and_then(|s| s.operations.first())
         .is_some_and(|op| op.runtime_status == OperationStatus::Dirty);
-    cap.suppress_undo_label = h.history.undo(&mut h.project);
+    cap.suppress_undo_label = h.undo();
     cap.suppressed_after_undo = h
         .project
         .avoid_regions
@@ -682,7 +680,7 @@ fn when_run_browser_context_menu_actions(world: &mut BddWorld) -> Result<(), Ste
     // 3. Setup -> Duplicate Setup + Undo
     click_context_item(&mut h, &cap.setup_name, false, "Duplicate Setup")?;
     cap.setups_after_dup = h.project.setups.len();
-    cap.dup_setup_undo_label = h.history.undo(&mut h.project);
+    cap.dup_setup_undo_label = h.undo();
     cap.setups_after_undo = h.project.setups.len();
 
     // 4. Expand Project Tools -> Sync from Machine Library + Undo
@@ -708,7 +706,7 @@ fn when_run_browser_context_menu_actions(world: &mut BddWorld) -> Result<(), Ste
         .first()
         .and_then(|s| s.operations.first())
         .is_some_and(|op| op.runtime_status == OperationStatus::Dirty);
-    cap.tool_sync_undo_label = h.history.undo(&mut h.project);
+    cap.tool_sync_undo_label = h.undo();
 
     // 5. Fixture -> Duplicate + Undo
     if let Some(op) = h
@@ -727,7 +725,7 @@ fn when_run_browser_context_menu_actions(world: &mut BddWorld) -> Result<(), Ste
         .first()
         .and_then(|s| s.operations.first())
         .is_some_and(|op| op.runtime_status == OperationStatus::Dirty);
-    cap.dup_fixture_undo_label = h.history.undo(&mut h.project);
+    cap.dup_fixture_undo_label = h.undo();
     cap.fixtures_after_undo = h.project.setups.first().map_or(0, |s| s.fixtures.len());
 
     // 6. Project Root -> Collapse All / Expand All

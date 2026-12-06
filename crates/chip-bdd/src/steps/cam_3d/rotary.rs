@@ -18,6 +18,7 @@ use chip_project::{DiagnosticSeverity, ProjectValidationReport};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 
 use crate::{
+    builders::geometry::build_rotary_shaft_stl,
     registry::{StepError, StepRegistry},
     steps::{
         cad::build_parametric_plate_step,
@@ -29,10 +30,7 @@ use crate::{
     world::BddWorld,
 };
 
-use super::{
-    geometry::build_rotary_shaft_stl,
-    state::{RotaryBoundsState, RotaryIndexedCarryoverState, RotaryValidationState},
-};
+use super::state::{RotaryBoundsState, RotaryIndexedCarryoverState, RotaryValidationState};
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // File 3: rotary_4axis_machining.feature

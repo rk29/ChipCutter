@@ -1,60 +1,30 @@
 //! Shared orientation, stock placement, and workholding BDD geometry/project builders and
 //! verification helpers reused across `InProcessDriver`, `CliDriver`, and `GuiDriver`.
 
-use chip_cad::{CadDocument, CadKernel, MonstertruckKernel};
+use chip_cad::CadDocument;
 use chip_cam::{
     AxisAnchor, BoxAnchor27, FacingParams, FixtureKind, HeightReference, HeightSpec,
     MachiningBoundaryMode, Operation, OperationKind, OperationRotaryMode, RotaryAxisKind,
-    RotaryDriveMode, RotaryFixturePreset, Setup, SetupModelTransform, StockAxis, StockConfig,
-    StockTransform, StrategyParams, WcsOriginMode, WorkOffsetSlot,
-    resolve_setup_fixtures_parametric,
+    RotaryDriveMode, RotaryFixturePreset, Setup, SetupModelTransform, StockAxis, StockTransform,
+    StrategyParams, WcsOriginMode, WorkOffsetSlot, resolve_setup_fixtures_parametric,
 };
 use chip_fixtures::sample_rotary_shaft_stl_bytes;
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit, ParamLength};
-use chip_project::{
-    FixturePlateWorkflowConfig, FlipAxis, FlipJigPinCount, ModelEntry, ProjectDocument,
-    compute_sha256_hex,
-};
-use chip_tools::{CutterGeometry, ToolId, default_starter_tool_library};
+use chip_math::{DVec2, DVec3, DisplayUnit, ParamLength};
+use chip_project::{FixturePlateWorkflowConfig, FlipAxis, FlipJigPinCount, ProjectDocument};
 
 use crate::{
+    builders::{
+        project::{
+            ProjectBuilder, adaptive_3d_op, build_plate_project_and_doc, facing_op,
+            fixed_cylinder_stock, relative_box_stock,
+        },
+        tools::find_flat_endmill_id,
+    },
     driver::{
         DriverOrientedStockRequest, DriverPerSetupModelPoseRequest, DriverRotaryFixtureRequest,
     },
     registry::StepError,
-    steps::cad::build_parametric_plate_step,
 };
-
-/// Builds a parametric STEP rectangular block (`lx × ly × lz`, `Z ∈ [0, lz]`) plus parsed `CadDocument`.
-pub(crate) fn build_block_step_and_doc(
-    lx: f64,
-    ly: f64,
-    lz: f64,
-) -> Result<(String, CadDocument), StepError> {
-    let step_text = build_parametric_plate_step("part.step", [lx, ly, lz], 0.0, &[], &[], false)?;
-    let doc = MonstertruckKernel
-        .load_step_bytes("part.step", step_text.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
-        .map_err(|e| StepError::Execution(format!("load parametric block STEP: {e}")))?;
-    Ok((step_text, doc))
-}
-
-/// Finds the first flat endmill ID around 4–8 mm (or any flat endmill) from `project.tools`.
-pub(crate) fn pick_flat_endmill_id(project: &ProjectDocument) -> Result<ToolId, StepError> {
-    project
-        .tools
-        .iter()
-        .find(|t| {
-            matches!(t.geometry, CutterGeometry::FlatEndmill { diameter_mm, .. } if (4.0..=8.0).contains(&diameter_mm))
-        })
-        .or_else(|| {
-            project
-                .tools
-                .iter()
-                .find(|t| matches!(t.geometry, CutterGeometry::FlatEndmill { .. }))
-        })
-        .map(|t| t.id.clone())
-        .ok_or_else(|| StepError::Execution("no flat endmill in starter tool library".to_string()))
-}
 
 /// Builds a 4th-axis rotary project + shaft STL bytes for `exercise_rotary_module_fixture`.
 ///
@@ -73,37 +43,33 @@ pub(crate) fn build_rotary_fixture_project(
     )
     .map_err(|e| StepError::Execution(format!("load sample rotary shaft STL: {e}")))?;
 
-    let mut project = ProjectDocument::new("Rotary Module Fixture");
-    project.machine_id = Some(match req.preset {
-        RotaryFixturePreset::MakeraZ14thAxis => "carvera-z1".to_string(),
-        RotaryFixturePreset::CarveraAir4thAxis | RotaryFixturePreset::Custom => {
-            "carvera-air".to_string()
-        }
-    });
-    project.tools = default_starter_tool_library().tools;
-    project.models.push(ModelEntry::new(
-        "model_shaft",
-        "shaft.stl",
-        compute_sha256_hex(&stl_bytes),
-    ));
+    let machine_id = match req.preset {
+        RotaryFixturePreset::MakeraZ14thAxis => "carvera-z1",
+        RotaryFixturePreset::CarveraAir4thAxis | RotaryFixturePreset::Custom => "carvera-air",
+    };
+    let mut project = ProjectBuilder::new("Rotary Module Fixture")
+        .machine_id(machine_id)
+        .with_starter_tools()
+        .with_model_bytes("model_shaft", "shaft.stl", &stl_bytes)
+        .with_setup_wcs_origin(WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27 {
+                x: AxisAnchor::Center,
+                y: AxisAnchor::Center,
+                z: AxisAnchor::Center,
+            },
+        })
+        .with_setup_stock(fixed_cylinder_stock(
+            StockAxis::X,
+            req.stock_diameter_mm,
+            req.stock_length_mm,
+            0.0,
+        ))
+        .build();
 
-    let tool_id = pick_flat_endmill_id(&project)?;
+    let tool_id = find_flat_endmill_id(&project)?;
     let stock_r = 0.5 * req.stock_diameter_mm;
     let setup = &mut project.setups[0];
     setup.name = "Rotary 4th-Axis Setup".to_string();
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27 {
-            x: AxisAnchor::Center,
-            y: AxisAnchor::Center,
-            z: AxisAnchor::Center,
-        },
-    };
-    setup.stock = StockConfig::FixedCylinder {
-        axis: StockAxis::X,
-        diameter: ParamLength::from_mm(req.stock_diameter_mm),
-        length: ParamLength::from_mm(req.stock_length_mm),
-        axial_top_offset: ParamLength::from_mm(0.0),
-    };
     setup.rotary.mode = RotaryDriveMode::Indexed3Plus1;
     setup.rotary.axis = RotaryAxisKind::XAxis;
     setup.rotary.chuck_end_positive = false;
@@ -195,25 +161,11 @@ pub(crate) fn build_smw_plate_flip_project(
     StepError,
 > {
     let [lx, ly, lz] = part_size_xyz_mm;
-    let (step_text, cad_doc) = build_block_step_and_doc(lx, ly, lz)?;
-    let mut project = ProjectDocument::new("SMW Staggered Clamps");
-    project.tools = default_starter_tool_library().tools;
-    project.models.push(ModelEntry::new(
-        "model_part",
-        "part.step",
-        compute_sha256_hex(step_text.as_bytes()),
-    ));
-    project.setups[0].stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(4.0),
-        side_neg_x: ParamLength::from_mm(4.0),
-        side_pos_y: ParamLength::from_mm(4.0),
-        side_neg_y: ParamLength::from_mm(4.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(1.5),
-        bottom_offset_z: ParamLength::from_mm(3.0),
-        sheet_thickness_z: ParamLength::from_mm(12.0),
-        round_increment_mm: None,
-    };
+    let (mut project, cad_doc, step_bytes) =
+        build_plate_project_and_doc("SMW Staggered Clamps", lx, ly, lz)?;
+    let step_text = String::from_utf8(step_bytes)
+        .map_err(|e| StepError::Execution(format!("plate STEP UTF-8: {e}")))?;
+    project.setups[0].stock = relative_box_stock(4.0, 1.5, 3.0);
 
     let cfg = FixturePlateWorkflowConfig {
         plate_preset: chip_cam::FixturePlatePreset::SmwMetric20mm,
@@ -230,28 +182,13 @@ pub(crate) fn build_two_setup_model_pose_project(
     req: &DriverPerSetupModelPoseRequest,
 ) -> Result<(ProjectDocument, CadDocument, String), StepError> {
     let [lx, ly, lz] = req.part_size_xyz_mm;
-    let (step_text, cad_doc) = build_block_step_and_doc(lx, ly, lz)?;
+    let (mut project, cad_doc, step_bytes) =
+        build_plate_project_and_doc("Per-Setup Model Pose", lx, ly, lz)?;
+    let step_text = String::from_utf8(step_bytes)
+        .map_err(|e| StepError::Execution(format!("plate STEP UTF-8: {e}")))?;
 
-    let mut project = ProjectDocument::new("Per-Setup Model Pose");
-    project.tools = default_starter_tool_library().tools;
-    project.models.push(ModelEntry::new(
-        "model_part",
-        "part.step",
-        compute_sha256_hex(step_text.as_bytes()),
-    ));
-    let tool_id = pick_flat_endmill_id(&project)?;
-
-    let stock_cfg = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(4.0),
-        side_neg_x: ParamLength::from_mm(4.0),
-        side_pos_y: ParamLength::from_mm(4.0),
-        side_neg_y: ParamLength::from_mm(4.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(2.0),
-        bottom_offset_z: ParamLength::from_mm(2.0),
-        sheet_thickness_z: ParamLength::from_mm(12.0),
-        round_increment_mm: None,
-    };
+    let stock_cfg = relative_box_stock(4.0, 2.0, 2.0);
+    let tool_id = find_flat_endmill_id(&project)?;
 
     // Setup 1 (Op 1, G54): Face top stock down to model top.
     let s1 = &mut project.setups[0];
@@ -259,31 +196,20 @@ pub(crate) fn build_two_setup_model_pose_project(
     s1.name = "Setup 1 (Op 1)".to_string();
     s1.wcs_slot = WorkOffsetSlot::G54;
     s1.stock = stock_cfg.clone();
-    let mut op1 = Operation::new("op1_face", "Op 1 Facing", OperationKind::Facing);
-    op1.tool_id = Some(tool_id.clone());
-    op1.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op1.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op1.passes.max_stepdown = ParamLength::from_mm(1.5);
-    op1.strategy = Some(StrategyParams::Facing(FacingParams {
-        stepover: ParamLength::from_mm(3.0),
-        ..FacingParams::default()
-    }));
-    s1.operations.push(op1);
+    s1.operations.push(facing_op(
+        "op1_face",
+        "Op 1 Facing",
+        tool_id.clone(),
+        1.5,
+        3.0,
+    ));
 
     // Setup 2 (Op 2, G55): Carries over stock from Setup 1 and faces the flipped side.
     let mut s2 = Setup::new("setup_2", "Setup 2 (Op 2)", WorkOffsetSlot::G55);
     s2.stock = stock_cfg;
     s2.carryover_from_setup_id = Some("setup_1".to_string());
-    let mut op2 = Operation::new("op2_face", "Op 2 Facing", OperationKind::Facing);
-    op2.tool_id = Some(tool_id);
-    op2.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op2.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op2.passes.max_stepdown = ParamLength::from_mm(1.5);
-    op2.strategy = Some(StrategyParams::Facing(FacingParams {
-        stepover: ParamLength::from_mm(3.0),
-        ..FacingParams::default()
-    }));
-    s2.operations.push(op2);
+    s2.operations
+        .push(facing_op("op2_face", "Op 2 Facing", tool_id, 1.5, 3.0));
     project.setups.push(s2);
 
     Ok((project, cad_doc, step_text))
@@ -316,52 +242,32 @@ pub(crate) fn build_oriented_stock_project(
     req: &DriverOrientedStockRequest,
 ) -> Result<(ProjectDocument, CadDocument, String, StockTransform), StepError> {
     let [lx, ly, lz] = req.part_size_xyz_mm;
-    let (step_text, cad_doc) = build_block_step_and_doc(lx, ly, lz)?;
-
-    let mut project = ProjectDocument::new("Oriented Stock");
-    project.tools = default_starter_tool_library().tools;
-    project.models.push(ModelEntry::new(
-        "model_part",
-        "part.step",
-        compute_sha256_hex(step_text.as_bytes()),
-    ));
-    let tool_id = pick_flat_endmill_id(&project)?;
+    let (mut project, cad_doc, step_bytes) =
+        build_plate_project_and_doc("Oriented Stock", lx, ly, lz)?;
+    let step_text = String::from_utf8(step_bytes)
+        .map_err(|e| StepError::Execution(format!("plate STEP UTF-8: {e}")))?;
+    let tool_id = find_flat_endmill_id(&project)?;
 
     let setup = &mut project.setups[0];
     setup.name = "Tilted Stock Setup".to_string();
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(req.stock_margin_xy_mm),
-        side_neg_x: ParamLength::from_mm(req.stock_margin_xy_mm),
-        side_pos_y: ParamLength::from_mm(req.stock_margin_xy_mm),
-        side_neg_y: ParamLength::from_mm(req.stock_margin_xy_mm),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(req.stock_margin_top_mm),
-        bottom_offset_z: ParamLength::from_mm(req.stock_margin_bottom_mm),
-        sheet_thickness_z: ParamLength::from_mm(12.0),
-        round_increment_mm: None,
-    };
+    setup.stock = relative_box_stock(
+        req.stock_margin_xy_mm,
+        req.stock_margin_top_mm,
+        req.stock_margin_bottom_mm,
+    );
 
     // Op 1: Facing clears sloped top of oriented blank down to model top + 0.5 mm.
-    let mut face_op = Operation::new("op_face", "Face Sloped Top", OperationKind::Facing);
-    face_op.tool_id = Some(tool_id.clone());
-    face_op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    let mut face_op = facing_op("op_face", "Face Sloped Top", tool_id.clone(), 2.0, 3.5);
     face_op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.5);
-    face_op.passes.max_stepdown = ParamLength::from_mm(2.0);
-    face_op.strategy = Some(StrategyParams::Facing(FacingParams {
-        stepover: ParamLength::from_mm(3.5),
-        ..FacingParams::default()
-    }));
     setup.operations.push(face_op);
 
     // Op 2: 3D Adaptive roughing clears around the part inside the oriented blank.
-    let mut rough_op = Operation::new("op_rough3d", "3D Adaptive Rough", OperationKind::Adaptive3D);
-    rough_op.tool_id = Some(tool_id);
+    let mut rough_op = adaptive_3d_op("op_rough3d", "3D Adaptive Rough", tool_id, 3.0);
     rough_op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.5);
     rough_op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -3.0);
-    rough_op.passes.max_stepdown = ParamLength::from_mm(3.0);
     rough_op.passes.stock_to_leave_radial = ParamLength::from_mm(0.4);
     rough_op.passes.stock_to_leave_axial = ParamLength::from_mm(0.4);
     setup.operations.push(rough_op);

@@ -3,21 +3,20 @@
 
 use chip_cad::{CadDocument, FaceId, MeasurementResult};
 use chip_cam::{
-    MachinabilityCheckKind, MachinabilityFix, MachinabilitySeverity, Operation, OperationKind,
-    OperationStatus, ReachAnalysisResult, ReachHighlightFace,
+    MachinabilityCheckKind, MachinabilityFix, MachinabilitySeverity, OperationStatus,
+    ReachAnalysisResult, ReachHighlightFace,
 };
 use chip_cli::CliRunOutput;
-use chip_machines::{
-    CARVERA_MACHINE_ID, MachineDefinition, builtin_carvera_machine, builtin_machine_definitions,
-};
+use chip_machines::{CARVERA_MACHINE_ID, MachineDefinition, builtin_machine_definitions};
 use chip_post::{PostError, PostProfile};
 use chip_project::{ProjectDocument, ProjectMachinabilityReport};
 use chip_tools::{
     ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, ChipThinningHint, CuttingPreset, PresetMatchQuality,
-    ProjectMaterialSelection, Tool, ToolId,
+    Tool, ToolId,
 };
 
 use crate::{
+    builders::project::build_extrusion_bracket_preset_project,
     driver::{
         DriverAdvisorFixOutcome, DriverDerivedPresetMismatchOutcome,
         DriverDerivedPresetMismatchRequest, DriverFeedsCalcRequest, DriverFeedsCalcResult,
@@ -486,31 +485,8 @@ impl CliDriver {
         let op0_preset_after_undo = after_rb.setups[0].operations[0].preset_id.clone();
 
         // 6. Document-level 2-op test (1 unmatched with overrides + 1 already matched) via CLI
-        let mut doc = ProjectDocument::new("6063 Extrusion Bracket");
-        doc.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID));
-        let carvera = builtin_carvera_machine();
-        let t1 = carvera
-            .tools
-            .iter()
-            .find(|t| t.tool_number == 1)
-            .ok_or_else(|| StepError::Execution("carvera T1 missing".to_string()))?;
-        let t2 = carvera
-            .tools
-            .iter()
-            .find(|t| t.tool_number == 2)
-            .ok_or_else(|| StepError::Execution("carvera T2 missing".to_string()))?;
-        doc.ensure_tool_embedded(t1);
-        doc.ensure_tool_embedded(t2);
-
-        let mut dop1 = Operation::new("op1", "Pocket 1", OperationKind::Pocket2D);
-        dop1.tool_id = Some(t1.id.clone());
-        dop1.preset_id = Some("carvera_atc_al6061".to_string());
-        dop1.feed_overrides.spindle_rpm = Some(expected_doc_rpm);
-        dop1.feed_overrides.cutting_feed_mm_min = Some(expected_doc_feed);
-        let mut dop2 = Operation::new("op2", "Contour 1", OperationKind::Contour2D);
-        dop2.tool_id = Some(t2.id.clone());
-        dop2.preset_id = Some("carvera_atc_al6063_deep".to_string());
-        doc.setups[0].operations = vec![dop1, dop2];
+        let doc =
+            build_extrusion_bracket_preset_project(expected_doc_rpm, expected_doc_feed, false)?;
 
         let doc_unmatched_before = doc.count_operations_needing_preset_match();
         let doc_path = dir.join("doc_presets.chip.toml");

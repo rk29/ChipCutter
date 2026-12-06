@@ -6,11 +6,9 @@ use chip_cam::{
 };
 use chip_math::{DVec3, ParamLength};
 
-use super::{
-    helpers::{build_plate_project_and_doc, verify_validation_report_has_error_matching},
-    state::StockExpectation,
-};
+use super::{helpers::verify_validation_report_has_error_matching, state::StockExpectation};
 use crate::{
+    builders::project::build_plate_project_and_doc_named,
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
@@ -58,12 +56,12 @@ pub(super) fn given_3d_part_model(world: &mut BddWorld) -> Result<(), StepError>
     let lx = world.rng.f64_step("stock_part_x_mm", 36.0, 74.0, 2.0);
     let ly = world.rng.f64_step("stock_part_y_mm", 28.0, 58.0, 2.0);
     let lz = world.rng.f64_step("stock_part_z_mm", 10.0, 20.0, 1.0);
-    let (project, doc, step_bytes) = build_plate_project_and_doc(
+    let (project, doc, step_bytes) = build_plate_project_and_doc_named(
+        "Stock Modes Validation Project",
+        "bdd_stock_part.step",
         lx,
         ly,
         lz,
-        "Stock Modes Validation Project",
-        "bdd_stock_part.step",
     )?;
     world.project = Some(project);
     world.cad_doc = Some(doc);

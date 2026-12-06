@@ -4,10 +4,10 @@
 
 use chip_cad::{CadDocument, CadKernel, MonstertruckKernel, SurfaceKind};
 use chip_cam::{
-    BoxAnchor27, ChamferSourceMode, ChamferTraceMode, ContourCompensation, FixedBoxXyAlign,
-    FixedBoxZAlign, GeneratedToolpath, GeometrySelectionItem, HeightReference, HeightSpec,
-    MotionRole, Operation, OperationKind, SegmentMotion3D, Setup, StockConfig, StrategyParams,
-    VCarveClearingKind, VCarveInlayMode, WcsOriginMode, WorkOffsetSlot,
+    BoxAnchor27, ChamferSourceMode, ChamferTraceMode, ContourCompensation, GeneratedToolpath,
+    GeometrySelectionItem, HeightReference, HeightSpec, MotionRole, Operation, OperationKind,
+    SegmentMotion3D, Setup, StockConfig, StrategyParams, VCarveClearingKind, VCarveInlayMode,
+    WcsOriginMode, WorkOffsetSlot,
 };
 use chip_math::{ArcPolyline2D, DEFAULT_TESS_CHORD_TOL_MM, DVec2, ParamLength};
 use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
@@ -15,6 +15,7 @@ use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use monstertruck_modeling::{Face, Point3, Shell, Solid, Vector3, Wire, builder};
 
 use crate::{
+    builders::project::fixed_box_stock,
     registry::{StepError, StepRegistry},
     steps::common::{
         active_op_toolpath, chamfer_mill, closed_polygon_polyline, cutting_xy_aabb, flat_endmill,
@@ -380,15 +381,7 @@ fn given_setup_with_curve_trace_engraving(world: &mut BddWorld) -> Result<(), St
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(span + 24.0),
-        depth_y: ParamLength::from_mm(gap * 2.0 + 28.0),
-        height_z: ParamLength::from_mm(10.0),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::OffsetFromTop {
-            top_allowance: ParamLength::from_mm(0.0),
-        },
-    };
+    setup.stock = fixed_box_stock(span + 24.0, gap * 2.0 + 28.0, 10.0, 0.0);
 
     let mut op = Operation::new("op_trace", "Curve Trace", OperationKind::ChamferTrace);
     op.tool_id = Some(engraver.id.clone());
@@ -569,15 +562,7 @@ fn given_setup_with_two_stage_flat_vcarve(world: &mut BddWorld) -> Result<(), St
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(shape_w + 20.0),
-        depth_y: ParamLength::from_mm(shape_h + 20.0),
-        height_z: ParamLength::from_mm(16.0),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::OffsetFromTop {
-            top_allowance: ParamLength::from_mm(0.0),
-        },
-    };
+    setup.stock = fixed_box_stock(shape_w + 20.0, shape_h + 20.0, 16.0, 0.0);
 
     let mut op = Operation::new("op_vcarve_2stage", "Flat V-Carve", OperationKind::VCarve);
     op.tool_id = Some(vbit.id.clone());
@@ -765,15 +750,7 @@ fn given_setup_with_vcarve_male_plug_inlay(world: &mut BddWorld) -> Result<(), S
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(w + 30.0),
-        depth_y: ParamLength::from_mm(h + 30.0),
-        height_z: ParamLength::from_mm(16.0),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::OffsetFromTop {
-            top_allowance: ParamLength::from_mm(0.0),
-        },
-    };
+    setup.stock = fixed_box_stock(w + 30.0, h + 30.0, 16.0, 0.0);
 
     let mut op = Operation::new("op_inlay_plug", "V-Inlay Male Plug", OperationKind::VCarve);
     op.tool_id = Some(vbit.id.clone());

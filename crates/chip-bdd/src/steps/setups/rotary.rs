@@ -7,14 +7,11 @@ use chip_cam::{
 use chip_math::{DVec3, ParamLength};
 
 use super::{
-    helpers::{
-        build_plate_project_and_doc, find_ball_endmill_id,
-        verify_validation_report_has_error_matching,
-    },
-    state::RotaryExpectation,
+    helpers::verify_validation_report_has_error_matching, state::RotaryExpectation,
     stock::given_3d_part_model,
 };
 use crate::{
+    builders::{project::build_plate_project_and_doc_named, tools::find_ball_endmill_id},
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
@@ -54,12 +51,12 @@ fn given_3d_part_inside_cylindrical_stock(world: &mut BddWorld) -> Result<(), St
     let lx = world.rng.f64_step("rot_part_x_mm", 36.0, 64.0, 2.0);
     let ly = world.rng.f64_step("rot_part_y_mm", 16.0, 26.0, 2.0);
     let lz = world.rng.f64_step("rot_part_z_mm", 16.0, 26.0, 2.0);
-    let (mut project, doc, step_bytes) = build_plate_project_and_doc(
+    let (mut project, doc, step_bytes) = build_plate_project_and_doc_named(
+        "4th-Axis Rotary Setup Project",
+        "bdd_rotary_part.step",
         lx,
         ly,
         lz,
-        "4th-Axis Rotary Setup Project",
-        "bdd_rotary_part.step",
     )?;
     project.setups[0].wcs.origin = WcsOriginMode::ModelBoxPoint {
         anchor: BoxAnchor27::VOLUMETRIC_CENTER,

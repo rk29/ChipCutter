@@ -8,8 +8,8 @@ use chip_project::{
     FlipAxis, FlipJigConfig, FlipJigPinCount, SoftJawBoltPattern, SoftJawConfig, SoftJawOutputMode,
 };
 
-use super::helpers::build_plate_project_and_doc;
 use crate::{
+    builders::project::build_plate_project_and_doc_named,
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
@@ -57,12 +57,12 @@ fn given_setup_ready_for_two_sided_machining(world: &mut BddWorld) -> Result<(),
     let lx = world.rng.f64_step("flip_part_x_mm", 44.0, 72.0, 2.0);
     let ly = world.rng.f64_step("flip_part_y_mm", 34.0, 56.0, 2.0);
     let lz = world.rng.f64_step("flip_part_z_mm", 10.0, 18.0, 1.0);
-    let (mut project, doc, step_bytes) = build_plate_project_and_doc(
+    let (mut project, doc, step_bytes) = build_plate_project_and_doc_named(
+        "Flip-Jig Wizard Project",
+        "bdd_flip_jig_part.step",
         lx,
         ly,
         lz,
-        "Flip-Jig Wizard Project",
-        "bdd_flip_jig_part.step",
     )?;
     project.setups[0].wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
@@ -260,12 +260,12 @@ fn given_setup_ready_for_vise_clamping(world: &mut BddWorld) -> Result<(), StepE
     let lx = world.rng.f64_step("softjaw_part_x_mm", 30.0, 44.0, 2.0);
     let ly = world.rng.f64_step("softjaw_part_y_mm", 24.0, 36.0, 2.0);
     let lz = world.rng.f64_step("softjaw_part_z_mm", 12.0, 18.0, 1.0);
-    let (mut project, doc, step_bytes) = build_plate_project_and_doc(
+    let (mut project, doc, step_bytes) = build_plate_project_and_doc_named(
+        "Auto Soft-Jaw Wizard Project",
+        "bdd_softjaw_part.step",
         lx,
         ly,
         lz,
-        "Auto Soft-Jaw Wizard Project",
-        "bdd_softjaw_part.step",
     )?;
     project.setups[0].wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,

@@ -24,6 +24,7 @@ use super::{
     },
 };
 use crate::{
+    builders::geometry::{box_triangles, build_stored_zip_bytes},
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
@@ -458,40 +459,6 @@ fn then_cad_import_fails_malformed_or_no_geometry(world: &mut BddWorld) -> Resul
 
 // ── 3. Triangle mesh import, unit overrides, and archive safety ──────────────────────────────────
 
-/// Builds 12 outward-wound triangles for an axis-aligned box `[0..sx] x [0..sy] x [0..sz]`.
-fn box_triangles(size: [f64; 3]) -> Vec<[DVec3; 3]> {
-    let [sx, sy, sz] = size;
-    let p000 = DVec3::new(0.0, 0.0, 0.0);
-    let p100 = DVec3::new(sx, 0.0, 0.0);
-    let p110 = DVec3::new(sx, sy, 0.0);
-    let p010 = DVec3::new(0.0, sy, 0.0);
-    let p001 = DVec3::new(0.0, 0.0, sz);
-    let p101 = DVec3::new(sx, 0.0, sz);
-    let p111 = DVec3::new(sx, sy, sz);
-    let p011 = DVec3::new(0.0, sy, sz);
-
-    vec![
-        // -Z bottom
-        [p000, p010, p110],
-        [p000, p110, p100],
-        // +Z top
-        [p001, p101, p111],
-        [p001, p111, p011],
-        // -Y front
-        [p000, p100, p101],
-        [p000, p101, p001],
-        // +Y back
-        [p010, p011, p111],
-        [p010, p111, p110],
-        // -X left
-        [p000, p001, p011],
-        [p000, p011, p010],
-        // +X right
-        [p100, p110, p111],
-        [p100, p111, p101],
-    ]
-}
-
 fn encode_ascii_stl(name: &str, tris: &[[DVec3; 3]]) -> Vec<u8> {
     let mut out = format!("solid {name}\n");
     for tri in tris {
@@ -529,87 +496,6 @@ fn encode_box_obj(size: [f64; 3]) -> Vec<u8> {
     out.into_bytes()
 }
 
-/// Computes standard IEEE 802.3 CRC-32 for building pure-Rust uncompressed ZIP / 3MF archives.
-fn crc32_ieee(data: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFF_u32;
-    for &byte in data {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            if (crc & 1) != 0 {
-                crc = (crc >> 1) ^ 0xEDB8_8320;
-            } else {
-                crc >>= 1;
-            }
-        }
-    }
-    !crc
-}
-
-/// Builds a minimal valid uncompressed (Store, method 0) ZIP archive from `(entry_name, bytes)` pairs.
-fn build_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut central_dir = Vec::new();
-
-    for &(name, data) in entries {
-        let name_bytes = name.as_bytes();
-        let local_offset = out.len() as u32;
-        let crc = crc32_ieee(data);
-        let size = data.len() as u32;
-        let name_len = name_bytes.len() as u16;
-
-        // Local file header
-        out.extend_from_slice(&0x0403_4B50_u32.to_le_bytes());
-        out.extend_from_slice(&20_u16.to_le_bytes()); // version needed
-        out.extend_from_slice(&0_u16.to_le_bytes()); // flags
-        out.extend_from_slice(&0_u16.to_le_bytes()); // method: store
-        out.extend_from_slice(&0_u16.to_le_bytes()); // mod time
-        out.extend_from_slice(&0_u16.to_le_bytes()); // mod date
-        out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&size.to_le_bytes());
-        out.extend_from_slice(&size.to_le_bytes());
-        out.extend_from_slice(&name_len.to_le_bytes());
-        out.extend_from_slice(&0_u16.to_le_bytes()); // extra len
-        out.extend_from_slice(name_bytes);
-        out.extend_from_slice(data);
-
-        // Central directory header
-        central_dir.extend_from_slice(&0x0201_4B50_u32.to_le_bytes());
-        central_dir.extend_from_slice(&20_u16.to_le_bytes()); // version made by
-        central_dir.extend_from_slice(&20_u16.to_le_bytes()); // version needed
-        central_dir.extend_from_slice(&0_u16.to_le_bytes()); // flags
-        central_dir.extend_from_slice(&0_u16.to_le_bytes()); // method: store
-        central_dir.extend_from_slice(&0_u16.to_le_bytes()); // mod time
-        central_dir.extend_from_slice(&0_u16.to_le_bytes()); // mod date
-        central_dir.extend_from_slice(&crc.to_le_bytes());
-        central_dir.extend_from_slice(&size.to_le_bytes());
-        central_dir.extend_from_slice(&size.to_le_bytes());
-        central_dir.extend_from_slice(&name_len.to_le_bytes());
-        central_dir.extend_from_slice(&0_u16.to_le_bytes()); // extra len
-        central_dir.extend_from_slice(&0_u16.to_le_bytes()); // comment len
-        central_dir.extend_from_slice(&0_u16.to_le_bytes()); // disk start
-        central_dir.extend_from_slice(&0_u16.to_le_bytes()); // internal attrs
-        central_dir.extend_from_slice(&0_u32.to_le_bytes()); // external attrs
-        central_dir.extend_from_slice(&local_offset.to_le_bytes());
-        central_dir.extend_from_slice(name_bytes);
-    }
-
-    let cd_offset = out.len() as u32;
-    let cd_size = central_dir.len() as u32;
-    out.extend_from_slice(&central_dir);
-
-    let count = entries.len() as u16;
-    // End of central directory record
-    out.extend_from_slice(&0x0605_4B50_u32.to_le_bytes());
-    out.extend_from_slice(&0_u16.to_le_bytes()); // disk num
-    out.extend_from_slice(&0_u16.to_le_bytes()); // cd start disk
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&cd_size.to_le_bytes());
-    out.extend_from_slice(&cd_offset.to_le_bytes());
-    out.extend_from_slice(&0_u16.to_le_bytes()); // comment len
-    out
-}
-
 fn encode_box_3mf(size: [f64; 3], declared_unit: &str) -> Vec<u8> {
     let [sx, sy, sz] = size;
     let model_xml = format!(
@@ -644,7 +530,7 @@ fn encode_box_3mf(size: [f64; 3], declared_unit: &str) -> Vec<u8> {
   </build>
 </model>"#
     );
-    build_stored_zip(&[("3D/3dmodel.model", model_xml.as_bytes())])
+    build_stored_zip_bytes(&[("3D/3dmodel.model", model_xml.as_bytes())])
 }
 
 fn given_triangle_mesh_box_in_inches(world: &mut BddWorld) -> Result<(), StepError> {
@@ -779,7 +665,7 @@ fn given_malformed_or_path_traversal_mesh_archive(world: &mut BddWorld) -> Resul
     let (file_name, raw_bytes) = match choice {
         BadMeshChoice::PathTraversal3mf => (
             "unsafe_traversal.3mf".to_string(),
-            build_stored_zip(&[("../escape.model", b"<model/>")]),
+            build_stored_zip_bytes(&[("../escape.model", b"<model/>")]),
         ),
         BadMeshChoice::CorruptZip3mf => (
             "corrupt_archive.3mf".to_string(),
@@ -1408,7 +1294,7 @@ mod tests {
             "expected unscaled bounds check to fail, got {unscaled_err:?}"
         );
 
-        let evil_3mf = build_stored_zip(&[("../escape.model", b"<model/>")]);
+        let evil_3mf = build_stored_zip_bytes(&[("../escape.model", b"<model/>")]);
         let err = load_model_bytes_cad_doc("evil.3mf", &evil_3mf, None);
         assert!(
             matches!(err, Err(CadError::UnsafeArchivePath { .. })),

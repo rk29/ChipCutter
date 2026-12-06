@@ -3,31 +3,32 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use chip_cad::{CadDocument, CadKernel, MonstertruckKernel};
+use chip_cad::CadDocument;
 use chip_cam::{
     BoxAnchor27, FixtureGridPattern, FixtureKind, FixturePlateClamp, FixturePlatePin,
     FixturePlatePreset, GeneratedToolpath, GridCoord, Operation, OperationKind, PinWcsZDatum,
-    ProbedPinDatumSummary, ResolvedFixtureSolid, ResolvedSetup, Setup, StockConfig, StrategyParams,
+    ProbedPinDatumSummary, ResolvedFixtureSolid, ResolvedSetup, Setup, StrategyParams,
     WcsOriginMode, WorkOffsetSlot, check_segment_fixture_collision, grid_coord_to_xy_mm,
     hole_kind_at, resolve_setup_fixtures_parametric,
 };
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, DisplayUnit, ParamLength};
+use chip_math::{DVec2, DisplayUnit, ParamLength};
 use chip_post::{PostOutputFile, PostProfile, resolve_post_profile};
-use chip_project::{
-    FixturePlateWorkflowConfig, FlipAxis, FlipJigPinCount, ModelEntry, ProjectDocument,
-    compute_sha256_hex,
-};
+use chip_project::{FixturePlateWorkflowConfig, FlipAxis, FlipJigPinCount, ProjectDocument};
 use chip_sim::{SimEngineKind, SimIssueKind, SimResolution, SimVerificationConfig};
-use chip_tools::{CutterGeometry, Tool, ToolId, default_starter_tool_library};
+use chip_tools::{CutterGeometry, Tool, default_starter_tool_library};
 
 use crate::{
+    builders::{
+        geometry::build_block_step_and_doc_named,
+        project::{ProjectBuilder, relative_box_stock_with_sheet},
+        tools::find_flat_endmill_id,
+    },
     driver::{
         DriverFixturePlateRequest, DriverFixturePlateSummary, DriverGenerateRequest,
         DriverPlateFlipOutcome, DriverPostRequest, DriverProbedPinDatum, DriverSimSetupRequest,
     },
     gen_ctx::GenCtx,
     registry::{StepError, StepRegistry},
-    steps::cad::build_parametric_plate_step,
     world::BddWorld,
 };
 
@@ -148,16 +149,6 @@ fn starter_milling_tools() -> Vec<Tool> {
         .collect()
 }
 
-fn pick_flat_endmill_id(tools: &[Tool]) -> Result<ToolId, StepError> {
-    need(
-        tools
-            .iter()
-            .find(|t| matches!(t.geometry, CutterGeometry::FlatEndmill { .. }))
-            .map(|t| t.id.clone()),
-        "flat endmill in starter tools",
-    )
-}
-
 fn take_project_and_cad(world: &mut BddWorld) -> Result<(ProjectDocument, CadDocument), StepError> {
     Ok((
         need(world.project.take(), "project")?,
@@ -232,39 +223,24 @@ fn build_plate_part_project(
     bot_z: f64,
     with_facing: bool,
 ) -> Result<(), StepError> {
-    let step_bytes =
-        build_parametric_plate_step(file, part_xyz, 0.0, &[], &[], false)?.into_bytes();
-    let cad_doc = MonstertruckKernel
-        .load_step_bytes(file, &step_bytes, DEFAULT_TESS_CHORD_TOL_MM)
-        .map_err(|e| StepError::Execution(format!("load STEP: {e}")))?;
+    let (step_text, cad_doc) =
+        build_block_step_and_doc_named(file, part_xyz[0], part_xyz[1], part_xyz[2])?;
+    let step_bytes = step_text.into_bytes();
 
-    let mut project = ProjectDocument::new("Fixture Plate BDD Job");
+    let mut project = ProjectBuilder::new("Fixture Plate BDD Job")
+        .with_model_bytes("model_part", file, &step_bytes)
+        .build();
     project.display_units = DisplayUnit::Millimeter;
-    project.models.push(ModelEntry::new(
-        "model_part",
-        file,
-        compute_sha256_hex(&step_bytes),
-    ));
     project.tools = starter_milling_tools();
 
     let mut setup = Setup::new("setup_1", "Setup 1 — Fixture Plate", WorkOffsetSlot::G54);
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(side_xy),
-        side_neg_x: ParamLength::from_mm(side_xy),
-        side_pos_y: ParamLength::from_mm(side_xy),
-        side_neg_y: ParamLength::from_mm(side_xy),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(top_z),
-        bottom_offset_z: ParamLength::from_mm(bot_z),
-        sheet_thickness_z: ParamLength::from_mm(part_xyz[2]),
-        round_increment_mm: None,
-    };
+    setup.stock = relative_box_stock_with_sheet(side_xy, top_z, bot_z, part_xyz[2]);
     if with_facing {
         let mut face = Operation::new("op_face_top", "Face Stock Top", OperationKind::Facing);
-        face.tool_id = Some(pick_flat_endmill_id(&project.tools)?);
+        face.tool_id = Some(find_flat_endmill_id(&project)?);
         face.avoid.avoid_all_fixtures = true;
         face.avoid.radial_clearance = ParamLength::from_mm(2.0);
         setup.operations.push(face);

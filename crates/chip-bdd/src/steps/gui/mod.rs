@@ -3,7 +3,6 @@
 //! swap, session guards, missing-model recovery, and 3D viewport picking & measurement.
 
 mod browser_controls;
-mod browser_harness;
 mod extended;
 mod session_and_viewport;
 mod state;

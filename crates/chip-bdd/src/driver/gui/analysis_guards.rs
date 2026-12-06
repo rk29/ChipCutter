@@ -3,27 +3,29 @@
 
 use chip_cad::{CadDocument, FaceId, MeasurementResult};
 use chip_cam::{
-    MachinabilityCheckKind, MachinabilityFix, MachinabilitySeverity, Operation, OperationKind,
-    OperationStatus, ReachAnalysisResult,
+    MachinabilityCheckKind, MachinabilityFix, MachinabilitySeverity, OperationKind,
+    ReachAnalysisResult,
 };
 use chip_gui::{
     app::{ChipCutterApp, headless_api::HeadlessFeedsEval},
     panels::project_properties::ProjectPropertiesActions,
 };
 use chip_machines::{
-    CARVERA_MACHINE_ID, MachineDefinition, MachineStorageError, builtin_carvera_machine,
-    builtin_machine_definitions,
+    CARVERA_MACHINE_ID, MachineDefinition, MachineStorageError, builtin_machine_definitions,
 };
-use chip_math::DisplayUnit;
 use chip_post::PostProfile;
 use chip_project::{ProjectDocument, ProjectMachinabilityReport, ToolpathCache};
 use chip_tools::{
-    ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, AUTO_MATERIAL_PRESET_ID, CoolantMode, CutterGeometry,
-    ProjectMaterialSelection, SpindleDirection, Tool, ToolId, derive_preset_for_material,
-    evaluate_preset_match, resolve_workpiece_material,
+    ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, AUTO_MATERIAL_PRESET_ID, CutterGeometry,
+    ProjectMaterialSelection, Tool, derive_preset_for_material, evaluate_preset_match,
+    resolve_workpiece_material,
 };
 
 use crate::{
+    builders::{
+        project::build_extrusion_bracket_preset_project,
+        tools::{flat_endmill, presetless_flat_endmill},
+    },
     driver::{
         DriverAdvisorFixOutcome, DriverDerivedPresetMismatchOutcome,
         DriverDerivedPresetMismatchRequest, DriverFeedsCalcRequest, DriverFeedsCalcResult,
@@ -284,37 +286,8 @@ impl GuiDriver {
             .and_then(|s| s.operations.first())
             .and_then(|o| o.preset_id.clone());
 
-        let mut doc = ProjectDocument::new("6063 Extrusion Bracket");
-        doc.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID));
-        let carvera = builtin_carvera_machine();
-        let t1 = carvera
-            .tools
-            .iter()
-            .find(|t| t.tool_number == 1)
-            .ok_or_else(|| StepError::Execution("carvera T1 missing".to_string()))?;
-        let t2 = carvera
-            .tools
-            .iter()
-            .find(|t| t.tool_number == 2)
-            .ok_or_else(|| StepError::Execution("carvera T2 missing".to_string()))?;
-        doc.ensure_tool_embedded(t1);
-        doc.ensure_tool_embedded(t2);
-
-        let mut dop1 = Operation::new("op1", "Pocket 1", OperationKind::Pocket2D);
-        dop1.tool_id = Some(t1.id.clone());
-        dop1.preset_id = Some("carvera_atc_al6061".to_string());
-        dop1.feed_overrides.spindle_rpm = Some(expected_doc_rpm);
-        dop1.feed_overrides.cutting_feed_mm_min = Some(expected_doc_feed);
-        dop1.runtime_status = OperationStatus::Clean;
-
-        let mut dop2 = Operation::new("op2", "Contour 1", OperationKind::Contour2D);
-        dop2.tool_id = Some(t2.id.clone());
-        dop2.preset_id = Some("carvera_atc_al6063_deep".to_string());
-        dop2.runtime_status = OperationStatus::Clean;
-
-        if let Some(setup) = doc.setups.first_mut() {
-            setup.operations = vec![dop1, dop2];
-        }
+        let doc =
+            build_extrusion_bracket_preset_project(expected_doc_rpm, expected_doc_feed, true)?;
 
         let mut app_doc = ChipCutterApp::new_headless(&self.ctx);
         app_doc.install_headless_project_only(doc, None, 0);
@@ -481,27 +454,14 @@ impl GuiDriver {
             ..Default::default()
         });
 
-        let mut cutter = Tool {
-            id: ToolId("bdd_custom_cutter".to_string()),
-            tool_number: 42,
-            length_offset_number: 42,
-            diameter_offset_number: 42,
-            name: "BDD Custom Flat Endmill".to_string(),
-            vendor: None,
-            product_id: None,
-            native_unit: DisplayUnit::Millimeter,
-            spindle_direction: SpindleDirection::Cw,
-            default_coolant: CoolantMode::AirBlast,
-            stickout_length_mm: req.stickout_mm,
-            geometry: CutterGeometry::FlatEndmill {
-                diameter_mm: req.cutter_diameter_mm,
-                flute_length_mm: (req.stickout_mm - 4.0).max(8.0),
-                overall_length_mm: req.stickout_mm + 24.0,
-                shank_diameter_mm: req.cutter_diameter_mm,
-                flutes: req.cutter_flutes,
-            },
-            presets: Vec::new(),
-        };
+        let mut cutter = presetless_flat_endmill(
+            "bdd_custom_cutter",
+            42,
+            "BDD Custom Flat Endmill",
+            req.cutter_diameter_mm,
+            req.cutter_flutes,
+            req.stickout_mm,
+        );
         let mut init_preset =
             derive_preset_for_material(&cutter, &init_mat, Some(machine.spindle.max_rpm));
         let initial_preset_id = "bdd_init_preset".to_string();
@@ -615,27 +575,14 @@ impl GuiDriver {
             .find(|m| m.id.eq_ignore_ascii_case(&req.machine_id))
             .ok_or_else(|| StepError::Execution(format!("unknown machine '{}'", req.machine_id)))?;
 
-        let cutter = Tool {
-            id: ToolId("bdd_custom_no_preset_cutter".to_string()),
-            tool_number: 55,
-            length_offset_number: 55,
-            diameter_offset_number: 55,
-            name: "BDD Presetless Endmill".to_string(),
-            vendor: None,
-            product_id: None,
-            native_unit: DisplayUnit::Millimeter,
-            spindle_direction: SpindleDirection::Cw,
-            default_coolant: CoolantMode::AirBlast,
-            stickout_length_mm: req.stickout_mm,
-            geometry: CutterGeometry::FlatEndmill {
-                diameter_mm: req.cutter_diameter_mm,
-                flute_length_mm: (req.stickout_mm - 4.0).max(8.0),
-                overall_length_mm: req.stickout_mm + 24.0,
-                shank_diameter_mm: req.cutter_diameter_mm,
-                flutes: req.cutter_flutes,
-            },
-            presets: Vec::new(),
-        };
+        let cutter = presetless_flat_endmill(
+            "bdd_custom_no_preset_cutter",
+            55,
+            "BDD Presetless Endmill",
+            req.cutter_diameter_mm,
+            req.cutter_flutes,
+            req.stickout_mm,
+        );
 
         let mut app = ChipCutterApp::new_headless(&self.ctx);
         app.switch_active_machine(machine.id.clone(), true);
@@ -708,27 +655,19 @@ impl GuiDriver {
         req: &DriverGlobalToolCatalogRequest,
     ) -> Result<DriverGlobalToolCatalogOutcome, StepError> {
         let mut app = ChipCutterApp::new_headless(&self.ctx);
-        let custom_tool = Tool {
-            id: ToolId(req.custom_tool_id.clone()),
-            tool_number: req.custom_tool_number,
-            length_offset_number: req.custom_tool_number,
-            diameter_offset_number: req.custom_tool_number,
-            name: format!("Custom Global Flat {}", req.custom_tool_number),
-            vendor: Some("Shop Custom".to_string()),
-            product_id: None,
-            native_unit: DisplayUnit::Millimeter,
-            spindle_direction: SpindleDirection::Cw,
-            default_coolant: CoolantMode::AirBlast,
-            stickout_length_mm: 20.0,
-            geometry: CutterGeometry::FlatEndmill {
-                diameter_mm: req.custom_tool_diameter_mm,
-                flute_length_mm: 14.0,
-                overall_length_mm: 50.0,
-                shank_diameter_mm: req.custom_tool_diameter_mm,
-                flutes: req.custom_tool_flutes,
-            },
-            presets: Vec::new(),
-        };
+        let custom_tool = flat_endmill(
+            &req.custom_tool_id,
+            req.custom_tool_number,
+            req.custom_tool_diameter_mm,
+        )
+        .name(format!("Custom Global Flat {}", req.custom_tool_number))
+        .vendor("Shop Custom")
+        .flutes(req.custom_tool_flutes)
+        .flute_length(14.0)
+        .stickout(20.0)
+        .overall_length(50.0)
+        .without_presets()
+        .build();
         app.add_user_global_tool_headless(custom_tool.clone())
             .map_err(StepError::Execution)?;
 

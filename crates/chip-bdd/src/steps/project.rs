@@ -26,6 +26,7 @@ use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::default_starter_tool_library;
 
 use crate::{
+    builders::geometry::build_stored_zip_bytes,
     driver::{DriverBundleRoundtripOutcome, DriverProjectOpenOutcome, DriverUnsafeBundleError},
     registry::{StepError, StepRegistry},
     steps::cad::build_parametric_plate_step,
@@ -917,83 +918,6 @@ fn then_verify_unpacked_chipz_bundle(world: &mut BddWorld) -> Result<(), StepErr
 }
 
 // ── Scenario 14: Corrupted & path-traversal `.chipz` rejection ──────────────────────────────────
-
-fn crc32_ieee(data: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFF_u32;
-    for &byte in data {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
-    }
-    !crc
-}
-
-/// Builds a minimal valid uncompressed (STORED) ZIP archive from `(entry_name, bytes)` pairs.
-/// Used strictly for Rule 7 external malformed/zip-slip archive security testing.
-fn build_stored_zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut central_dir = Vec::new();
-
-    for &(name, data) in entries {
-        let local_offset = out.len() as u32;
-        let name_bytes = name.as_bytes();
-        let crc = crc32_ieee(data);
-        let size = data.len() as u32;
-
-        // Local file header (30 bytes + filename + data)
-        out.extend_from_slice(&0x0403_4b50_u32.to_le_bytes());
-        out.extend_from_slice(&20_u16.to_le_bytes()); // version needed
-        out.extend_from_slice(&0_u16.to_le_bytes()); // flags
-        out.extend_from_slice(&0_u16.to_le_bytes()); // method = STORED
-        out.extend_from_slice(&0_u16.to_le_bytes()); // mod time
-        out.extend_from_slice(&0_u16.to_le_bytes()); // mod date
-        out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&size.to_le_bytes());
-        out.extend_from_slice(&size.to_le_bytes());
-        out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
-        out.extend_from_slice(&0_u16.to_le_bytes()); // extra len
-        out.extend_from_slice(name_bytes);
-        out.extend_from_slice(data);
-
-        // Central directory header (46 bytes + filename)
-        central_dir.extend_from_slice(&0x0201_4b50_u32.to_le_bytes());
-        central_dir.extend_from_slice(&20_u16.to_le_bytes()); // version made by
-        central_dir.extend_from_slice(&20_u16.to_le_bytes()); // version needed
-        central_dir.extend_from_slice(&0_u16.to_le_bytes()); // flags
-        central_dir.extend_from_slice(&0_u16.to_le_bytes()); // method = STORED
-        central_dir.extend_from_slice(&0_u16.to_le_bytes()); // mod time
-        central_dir.extend_from_slice(&0_u16.to_le_bytes()); // mod date
-        central_dir.extend_from_slice(&crc.to_le_bytes());
-        central_dir.extend_from_slice(&size.to_le_bytes());
-        central_dir.extend_from_slice(&size.to_le_bytes());
-        central_dir.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
-        central_dir.extend_from_slice(&0_u16.to_le_bytes()); // extra len
-        central_dir.extend_from_slice(&0_u16.to_le_bytes()); // comment len
-        central_dir.extend_from_slice(&0_u16.to_le_bytes()); // disk start
-        central_dir.extend_from_slice(&0_u16.to_le_bytes()); // internal attrs
-        central_dir.extend_from_slice(&0_u32.to_le_bytes()); // external attrs
-        central_dir.extend_from_slice(&local_offset.to_le_bytes());
-        central_dir.extend_from_slice(name_bytes);
-    }
-
-    let cd_offset = out.len() as u32;
-    let cd_size = central_dir.len() as u32;
-    out.extend_from_slice(&central_dir);
-
-    // End of central directory record (22 bytes)
-    let count = entries.len() as u16;
-    out.extend_from_slice(&0x0605_4b50_u32.to_le_bytes());
-    out.extend_from_slice(&0_u16.to_le_bytes()); // disk number
-    out.extend_from_slice(&0_u16.to_le_bytes()); // start disk
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&cd_size.to_le_bytes());
-    out.extend_from_slice(&cd_offset.to_le_bytes());
-    out.extend_from_slice(&0_u16.to_le_bytes()); // comment len
-    out
-}
 
 fn given_corrupted_and_path_traversal_chipz_bundles(world: &mut BddWorld) -> Result<(), StepError> {
     let suffix = world.rng.u32_range("zipslip_suffix", 100, 999);

@@ -1,17 +1,17 @@
 //! Multi-setup & two-sided stock carryover BDD steps (Scenario 3).
 
-use chip_cad::{CadKernel, MonstertruckKernel};
 use chip_cam::{
     BoxAnchor27, HeightReference, HeightSpec, Operation, OperationKind, Setup, StockConfig,
     StrategyParams, WcsOrientationMode, WcsOriginMode, WorkOffsetSlot,
 };
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DisplayUnit, ParamLength};
-use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
-use chip_tools::{CutterGeometry, default_starter_tool_library};
+use chip_math::{DisplayUnit, ParamLength};
 
 use crate::{
+    builders::{
+        project::{build_plate_project_with_stock, relative_box_stock_with_sheet},
+        tools::find_flat_endmill_id,
+    },
     registry::{StepError, StepRegistry},
-    steps::cad::build_parametric_plate_step,
     world::{BddWorld, TwoSidedCarryoverState},
 };
 
@@ -52,58 +52,28 @@ fn given_project_with_part_inside_thicker_stock(world: &mut BddWorld) -> Result<
         .f64_step("two_sided_bottom_extra_mm", 2.0, 4.5, 0.5);
     let xy_margin = world.rng.f64_step("two_sided_xy_margin_mm", 2.0, 4.0, 0.5);
 
-    let step = build_parametric_plate_step(
+    let (mut project, doc, step_bytes) = build_plate_project_with_stock(
+        "Two-Sided Carryover Project",
         "bdd_two_sided_part.step",
         [lx, ly, lz],
-        0.0,
-        &[],
-        &[],
-        false,
+        xy_margin,
+        top_extra,
+        bottom_extra,
     )?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_two_sided_part.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load two-sided part STEP: {e}")))?;
-    let sha = compute_sha256_hex(step.as_bytes());
-
-    let mut project = ProjectDocument::new("Two-Sided Carryover Project");
-    project
-        .models
-        .push(ModelEntry::new("model_1", "bdd_two_sided_part.step", &sha));
-    let starter = default_starter_tool_library();
-    for t in &starter.tools {
-        project.ensure_tool_embedded(t);
-    }
-
-    let mut setup_1 = Setup::new("setup_1", "Setup 1 — Top Side", WorkOffsetSlot::G54);
+    let setup_1 = &mut project.setups[0];
+    setup_1.id = "setup_1".to_string();
+    setup_1.name = "Setup 1 — Top Side".to_string();
+    setup_1.wcs_slot = WorkOffsetSlot::G54;
     setup_1.wcs.orientation = WcsOrientationMode::ModelOrientation {
         flip_z: false,
         flip_x: false,
         clock_90: 0,
         extra_z_rot_deg: 0.0,
     };
-    setup_1.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup_1.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(xy_margin),
-        side_neg_x: ParamLength::from_mm(xy_margin),
-        side_pos_y: ParamLength::from_mm(xy_margin),
-        side_neg_y: ParamLength::from_mm(xy_margin),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(top_extra),
-        bottom_offset_z: ParamLength::from_mm(bottom_extra),
-        sheet_thickness_z: ParamLength::from_mm(lz + top_extra + bottom_extra),
-        round_increment_mm: None,
-    };
-    project.setups = vec![setup_1];
 
     world.project = Some(project);
     world.cad_doc = Some(doc);
-    world.set_primary_model_bytes("bdd_two_sided_part.step", step.into_bytes());
+    world.set_primary_model_bytes("bdd_two_sided_part.step", step_bytes);
     world.cad_revision = 1;
     world.two_sided = Some(TwoSidedCarryoverState {
         part_size_xyz_mm: [lx, ly, lz],
@@ -113,15 +83,6 @@ fn given_project_with_part_inside_thicker_stock(world: &mut BddWorld) -> Result<
         setup2_id: "setup_2".to_string(),
     });
     Ok(())
-}
-
-fn find_flat_endmill_id(project: &ProjectDocument) -> Result<chip_tools::ToolId, StepError> {
-    project
-        .tools
-        .iter()
-        .find(|t| matches!(t.geometry, CutterGeometry::FlatEndmill { .. }))
-        .map(|t| t.id.clone())
-        .ok_or_else(|| StepError::Execution("no flat endmill in project".to_string()))
 }
 
 fn given_setup1_removes_top_material(world: &mut BddWorld) -> Result<(), StepError> {
@@ -183,19 +144,12 @@ fn given_setup2_flips_180_with_carryover(world: &mut BddWorld) -> Result<(), Ste
     setup_2.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup_2.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(xy_margin),
-        side_neg_x: ParamLength::from_mm(xy_margin),
-        side_pos_y: ParamLength::from_mm(xy_margin),
-        side_neg_y: ParamLength::from_mm(xy_margin),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(st.bottom_extra_stock_mm),
-        bottom_offset_z: ParamLength::from_mm(st.top_extra_stock_mm),
-        sheet_thickness_z: ParamLength::from_mm(
-            st.part_size_xyz_mm[2] + st.top_extra_stock_mm + st.bottom_extra_stock_mm,
-        ),
-        round_increment_mm: None,
-    };
+    setup_2.stock = relative_box_stock_with_sheet(
+        xy_margin,
+        st.bottom_extra_stock_mm,
+        st.top_extra_stock_mm,
+        st.part_size_xyz_mm[2] + st.top_extra_stock_mm + st.bottom_extra_stock_mm,
+    );
     setup_2.carryover_from_setup_id = Some(st.setup1_id);
 
     let mut op2 = Operation::new(

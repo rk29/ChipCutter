@@ -110,8 +110,7 @@ pub struct AtcPostState {
 
 /// Project Browser hover safety state: headless egui sketch hover interaction capture.
 pub struct BrowserHoverState {
-    pub ctx: egui::Context,
-    pub time: f64,
+    pub browser: crate::builders::gui_harness::HeadlessBrowserSession,
     pub sketch_idx: usize,
     pub sketch_name: String,
     pub unhovered_eye_rect: Option<egui::Rect>,
@@ -119,17 +118,6 @@ pub struct BrowserHoverState {
     pub hovered_trash_rect: Option<egui::Rect>,
     pub initial_sketch_count: usize,
     pub initial_visible: bool,
-    pub history: chip_project::UndoHistory,
-    pub global_tools: chip_tools::ToolLibrary,
-    pub active_setup_idx: usize,
-    pub focus: chip_gui::panels::InspectorFocus,
-    pub setup_tab: chip_gui::panels::SetupTab,
-    pub op_tab: chip_gui::panels::OperationTab,
-    pub pick_mode: chip_gui::panels::ViewportPickMode,
-    pub hidden_op_ids: std::collections::HashSet<String>,
-    pub editing_shared_avoid_id: Option<String>,
-    pub selected_sketch_entity_idx: Option<usize>,
-    pub selected_fixture_idx: Option<usize>,
 }
 
 /// Viewport performance state: real viewport navigation responsiveness telemetry.

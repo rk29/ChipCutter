@@ -6,81 +6,10 @@ use chip_cam::{
     BoxAnchor27, GeneratedToolpath, ResolvedSetup, SegmentMotion3D, Setup, StockConfig,
     WcsOriginMode, WorkOffsetSlot,
 };
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec3, DisplayUnit, ParamLength};
-use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId};
+use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DisplayUnit, ParamLength};
 use monstertruck_modeling::{Face, Point3, Solid, Vector3, Wire, builder};
 
-use crate::{
-    registry::StepError,
-    steps::common::{encode_binary_stl, serialize_solid_step_bytes},
-};
-
-/// Builds a relieved-neck (`LollipopEndmill`) cutter for deep-pocket reach testing.
-pub(super) fn make_relieved_neck_tool(
-    d_mm: f64,
-    neck_d_mm: f64,
-    flute_mm: f64,
-    neck_len_mm: f64,
-    stickout_mm: f64,
-) -> Tool {
-    Tool {
-        id: ToolId("relieved_neck".to_string()),
-        tool_number: 2,
-        length_offset_number: 2,
-        diameter_offset_number: 2,
-        name: "Relieved Neck Cutter".to_string(),
-        vendor: None,
-        product_id: None,
-        native_unit: DisplayUnit::Millimeter,
-        spindle_direction: SpindleDirection::Cw,
-        default_coolant: CoolantMode::Disabled,
-        stickout_length_mm: stickout_mm,
-        geometry: CutterGeometry::LollipopEndmill {
-            diameter_mm: d_mm,
-            neck_diameter_mm: neck_d_mm,
-            neck_length_mm: neck_len_mm,
-            flute_length_mm: flute_mm,
-            overall_length_mm: stickout_mm + 20.0,
-            shank_diameter_mm: d_mm,
-            flutes: 3,
-        },
-        presets: Vec::new(),
-    }
-}
-
-/// Builds watertight binary STL bytes for a 2-lobed rotary shaft along the X axis.
-pub(super) fn build_rotary_lobe_stl_bytes(x0: f64, x1: f64, r_base: f64, r_amp: f64) -> Vec<u8> {
-    let nx = 20usize;
-    let nt = 36usize;
-    let mut tris: Vec<[DVec3; 3]> = Vec::new();
-
-    let pt = |ix: usize, it: usize| -> DVec3 {
-        let u = ix as f64 / nx as f64;
-        let x = x0 + u * (x1 - x0);
-        let th = (it % nt) as f64 * (std::f64::consts::TAU / nt as f64);
-        let r = r_base + r_amp * (0.5 + 0.5 * (2.0 * th).cos());
-        DVec3::new(x, r * th.cos(), r * th.sin())
-    };
-
-    for ix in 0..nx {
-        for it in 0..nt {
-            let p00 = pt(ix, it);
-            let p10 = pt(ix + 1, it);
-            let p11 = pt(ix + 1, it + 1);
-            let p01 = pt(ix, it + 1);
-            tris.push([p00, p10, p11]);
-            tris.push([p00, p11, p01]);
-        }
-    }
-    let c0 = DVec3::new(x0, 0.0, 0.0);
-    let c1 = DVec3::new(x1, 0.0, 0.0);
-    for it in 0..nt {
-        tris.push([c0, pt(0, it + 1), pt(0, it)]);
-        tris.push([c1, pt(nx, it), pt(nx, it + 1)]);
-    }
-
-    encode_binary_stl(&tris)
-}
+use crate::{builders::geometry::serialize_solid_step_bytes, registry::StepError};
 
 /// Builds a real manifold STEP L-plate of height `pocket_depth_mm` whose single concave interior
 /// corner is a 90° vertical cylindrical fillet of radius `fillet_r_mm`, with zero sharp interior

@@ -14,6 +14,7 @@ use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::CutterGeometry;
 
 use crate::{
+    builders::tools::{dovetail_cutter, slot_mill},
     registry::{StepError, StepRegistry},
     steps::{
         cad::build_parametric_plate_step,
@@ -26,7 +27,7 @@ use crate::{
 };
 
 use super::{
-    geometry::{build_extruded_xz_profile_step, make_dovetail_cutter, make_slot_mill},
+    geometry::build_extruded_xz_profile_step,
     state::{DeburrWallClearanceState, UndercutOpenAirState, UndercutValidationState},
 };
 
@@ -341,7 +342,7 @@ fn given_setup_with_open_ended_tslot_and_dovetail(world: &mut BddWorld) -> Resul
         .unwrap_or(UndercutEntryMode::OpenEnd);
 
     let mut project = ProjectDocument::new("Undercut Open-Air Entry Exit Project");
-    let tslot_tool = make_slot_mill(
+    let tslot_tool = slot_mill(
         "bdd_s4_tslot",
         1,
         tslot_tool_d,
@@ -349,7 +350,7 @@ fn given_setup_with_open_ended_tslot_and_dovetail(world: &mut BddWorld) -> Resul
         tslot_neck_d,
         tslot_depth + 4.0,
     );
-    let dove_tool = make_dovetail_cutter(
+    let dove_tool = dovetail_cutter(
         "bdd_s4_dove",
         2,
         dove_tool_d,
@@ -577,8 +578,8 @@ fn given_setup_with_invalid_undercut_and_deburr_ops(world: &mut BddWorld) -> Res
         .overall_length(50.0)
         .build();
     let bad_dove_tool =
-        make_dovetail_cutter("bdd_s5_bad_dove", 2, 12.0, wrong_dove_angle, 6.0, 5.0, 18.0);
-    let bad_slot_tool = make_slot_mill("bdd_s5_bad_slot", 3, 14.0, 4.0, oversized_neck_d, 18.0);
+        dovetail_cutter("bdd_s5_bad_dove", 2, 12.0, wrong_dove_angle, 6.0, 5.0, 18.0);
+    let bad_slot_tool = slot_mill("bdd_s5_bad_slot", 3, 14.0, 4.0, oversized_neck_d, 18.0);
 
     let mut setup = Setup::new(
         "setup_1",

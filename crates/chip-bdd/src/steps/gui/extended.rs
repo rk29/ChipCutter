@@ -3,7 +3,7 @@
 //! input & unit conversion, interactive machine-switch tool swap, and 3D viewport picking for
 //! cutting and keep-out targets.
 
-use std::{collections::HashSet, sync::Arc};
+use std::sync::Arc;
 
 use chip_cad::{CadKernel, FaceId, MonstertruckKernel, SurfaceKind};
 use chip_cam::{
@@ -14,20 +14,13 @@ use chip_gui::{
     ExpressionInput,
     app::ChipCutterApp,
     panels::{
-        GeometryPickTarget, InspectorFocus, OperationTab, SetupTab, ViewportPickMode,
+        GeometryPickTarget, InspectorFocus, ViewportPickMode,
         browser::{
-            CamBrowserCtx, DragSection, DraggedTreeItem, move_avoid_region_to_slot,
-            move_fixture_to_slot, move_operation_to_slot, move_setup_to_slot, move_sketch_to_slot,
-            resolve_drop_slot_for_section, show_cam_browser,
+            DragSection, DraggedTreeItem, move_avoid_region_to_slot, move_fixture_to_slot,
+            move_operation_to_slot, move_setup_to_slot, move_sketch_to_slot,
+            resolve_drop_slot_for_section,
         },
-        keepout_inspector::{KeepOutInspectorCtx, show_keepout_inspector},
         machine_tool_swap::MachineToolSwapModalState,
-        model_inspector::{ModelInspectorCtx, show_model_inspector},
-        operation_inspector::{OperationInspectorCtx, show_operation_inspector},
-        project_properties::{ProjectPropertiesCtx, show_project_inspector},
-        project_tool_inspector::{ProjectToolInspectorCtx, show_project_tool_inspector},
-        setup_inspector::{FixtureSafetySummary, SetupInspectorCtx, show_setup_inspector},
-        sketch_inspector::{SketchInspectorCtx, show_sketch_inspector},
     },
     theme::AppTheme,
 };
@@ -41,11 +34,14 @@ use chip_project::{
     ToolpathCache, UndoHistory, compute_sha256_hex,
 };
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
-use chip_tools::{CutterGeometry, ToolId, ToolLibrary, default_starter_tool_library};
+use chip_tools::{CutterGeometry, ToolId, default_starter_tool_library};
 use egui::{Pos2, Rect};
 
 use super::state::{BrowserGeneratedNames, BrowserSelectObservation, DragReorderObservations};
 use crate::{
+    builders::gui_harness::{
+        HeadlessBrowserSession, click_primary, find_text_rect, find_text_rect_containing,
+    },
     registry::{StepError, StepRegistry},
     steps::cad::build_parametric_plate_step,
     world::BddWorld,
@@ -138,318 +134,7 @@ pub fn register(reg: &mut StepRegistry) {
 
 // ── Shared headless egui helpers ────────────────────────────────────────────────────────────────
 
-fn collect_texts(shape: &egui::Shape, out: &mut Vec<String>) {
-    match shape {
-        egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
-        egui::Shape::Vec(v) => {
-            for s in v {
-                collect_texts(s, out);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn find_text_rect(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<Rect> {
-    fn visit(shape: &egui::Shape, needle: &str) -> Option<Rect> {
-        match shape {
-            egui::Shape::Text(t) if t.galley.text() == needle => Some(t.visual_bounding_rect()),
-            egui::Shape::Vec(v) => v.iter().find_map(|s| visit(s, needle)),
-            _ => None,
-        }
-    }
-    shapes.iter().find_map(|cs| visit(&cs.shape, needle))
-}
-
-fn find_text_rect_containing(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<Rect> {
-    fn visit(shape: &egui::Shape, needle: &str) -> Option<Rect> {
-        match shape {
-            egui::Shape::Text(t) if t.galley.text().contains(needle) => {
-                Some(t.visual_bounding_rect())
-            }
-            egui::Shape::Vec(v) => v.iter().find_map(|s| visit(s, needle)),
-            _ => None,
-        }
-    }
-    shapes.iter().find_map(|cs| visit(&cs.shape, needle))
-}
-
-fn primary_click_events(pos: Pos2) -> Vec<egui::Event> {
-    vec![
-        egui::Event::PointerMoved(pos),
-        egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        },
-        egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        },
-    ]
-}
-
 // ── Scenario 15: Project Browser selection -> inspector focus ───────────────────────────────────
-
-struct HeadlessBrowserHarness {
-    ctx: egui::Context,
-    inspector_ctx: egui::Context,
-    global_tools: ToolLibrary,
-    machines: Vec<MachineDefinition>,
-    history: UndoHistory,
-    cache: ToolpathCache,
-    active_setup_idx: usize,
-    focus: InspectorFocus,
-    setup_tab: SetupTab,
-    op_tab: OperationTab,
-    pick_mode: ViewportPickMode,
-    pick_target: GeometryPickTarget,
-    hidden: HashSet<String>,
-    editing_avoid: Option<String>,
-    sel_ent: Option<usize>,
-    sel_fix: Option<usize>,
-    time: f64,
-}
-
-impl HeadlessBrowserHarness {
-    fn new() -> Self {
-        Self {
-            ctx: egui::Context::default(),
-            inspector_ctx: egui::Context::default(),
-            global_tools: default_starter_tool_library(),
-            machines: builtin_machine_definitions(),
-            history: UndoHistory::default(),
-            cache: ToolpathCache::new(8),
-            active_setup_idx: 0,
-            focus: InspectorFocus::Setup { setup_idx: 0 },
-            setup_tab: SetupTab::Wcs,
-            op_tab: OperationTab::Geometry,
-            pick_mode: ViewportPickMode::InspectEntity,
-            pick_target: GeometryPickTarget::CuttingArea,
-            hidden: HashSet::new(),
-            editing_avoid: None,
-            sel_ent: None,
-            sel_fix: None,
-            time: 1.0,
-        }
-    }
-
-    fn step_browser(
-        &mut self,
-        project: &mut ProjectDocument,
-        events: Vec<egui::Event>,
-    ) -> Vec<egui::epaint::ClippedShape> {
-        self.time += 0.1;
-        let mut out = self.ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(380.0, 960.0))),
-                time: Some(self.time),
-                events,
-                ..Default::default()
-            },
-            |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let _ = show_cam_browser(
-                        ui,
-                        CamBrowserCtx {
-                            project,
-                            global_tools: &self.global_tools,
-                            active_machine: None,
-                            resolved_active_setup: None,
-                            history: &mut self.history,
-                            toolpath_cache: &self.cache,
-                            cad_doc: None,
-                            cad_revision: 0,
-                            active_setup_idx: &mut self.active_setup_idx,
-                            focus: &mut self.focus,
-                            setup_tab: &mut self.setup_tab,
-                            op_tab: &mut self.op_tab,
-                            pick_mode: &mut self.pick_mode,
-                            hidden_operation_ids: &mut self.hidden,
-                            editing_shared_avoid_id: &mut self.editing_avoid,
-                            selected_sketch_entity_idx: &mut self.sel_ent,
-                            selected_fixture_idx: &mut self.sel_fix,
-                        },
-                    );
-                });
-            },
-        );
-        out.textures_delta.clear();
-        out.shapes
-    }
-
-    fn render_focused_inspector(&mut self, project: &mut ProjectDocument) -> Vec<String> {
-        self.time += 0.1;
-        let eval_ctx = EvalContext::new(project.display_units);
-        let mut out = self.inspector_ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(440.0, 900.0))),
-                time: Some(self.time),
-                ..Default::default()
-            },
-            |ui| {
-                egui::CentralPanel::default().show(ui, |ui| match self.focus {
-                    InspectorFocus::Project => {
-                        let _ = show_project_inspector(
-                            ui,
-                            ProjectPropertiesCtx {
-                                project,
-                                project_file_path: None,
-                                machines: &self.machines,
-                            },
-                        );
-                    }
-                    InspectorFocus::Model { model_idx } => {
-                        let mut lock = true;
-                        let _ = show_model_inspector(
-                            ui,
-                            ModelInspectorCtx {
-                                project,
-                                model_idx,
-                                active_setup_idx: self.active_setup_idx,
-                                history: &mut self.history,
-                                cad_doc: None,
-                                lock_uniform_scale: &mut lock,
-                                pick_mode: &mut self.pick_mode,
-                                focus: &mut self.focus,
-                            },
-                        );
-                    }
-                    InspectorFocus::Sketch { sketch_idx } => {
-                        let mut snap = None;
-                        let mut start_xy = None;
-                        let _ = show_sketch_inspector(
-                            ui,
-                            SketchInspectorCtx {
-                                project,
-                                sketch_idx,
-                                active_setup_idx: self.active_setup_idx,
-                                selected_entity_idx: &mut self.sel_ent,
-                                snap_grid_mm: &mut snap,
-                                author_start_xy: &mut start_xy,
-                                history: &mut self.history,
-                                pick_mode: &mut self.pick_mode,
-                                eval_ctx: &eval_ctx,
-                                has_cad_model: false,
-                                project_file: None,
-                            },
-                        );
-                    }
-                    InspectorFocus::KeepOutRegion { region_idx } => {
-                        let _ = show_keepout_inspector(
-                            ui,
-                            KeepOutInspectorCtx {
-                                project,
-                                region_idx,
-                                active_setup_idx: self.active_setup_idx,
-                                history: &mut self.history,
-                                eval_ctx: &eval_ctx,
-                                pick_mode: &mut self.pick_mode,
-                                editing_shared_avoid_id: &mut self.editing_avoid,
-                                focus: &mut self.focus,
-                            },
-                        );
-                    }
-                    InspectorFocus::ProjectTool { tool_idx } => {
-                        let _ = show_project_tool_inspector(
-                            ui,
-                            ProjectToolInspectorCtx {
-                                project,
-                                global_tools: &self.global_tools,
-                                tool_idx,
-                            },
-                        );
-                    }
-                    InspectorFocus::Setup { setup_idx } => {
-                        let mut show_fix = true;
-                        let mut show_dots = true;
-                        let mut show_z = true;
-                        let mut open_mm = false;
-                        let mut open_post = None;
-                        let mut m_ch = false;
-                        let mut sw_m = None;
-                        let mut imp_f = false;
-                        let mut fj = false;
-                        let mut sj = false;
-                        let _ = show_setup_inspector(
-                            ui,
-                            SetupInspectorCtx {
-                                project,
-                                setup_idx,
-                                history: &mut self.history,
-                                project_dir: None,
-                                cad_doc: None,
-                                resolved: None,
-                                resolved_fixtures: &[],
-                                fixture_safety: FixtureSafetySummary::default(),
-                                tab: &mut self.setup_tab,
-                                pick_mode: &mut self.pick_mode,
-                                selected_fixture_idx: &mut self.sel_fix,
-                                show_fixtures: &mut show_fix,
-                                show_27pt_dots: &mut show_dots,
-                                show_z_planes: &mut show_z,
-                                machines: &self.machines,
-                                open_machine_manager: &mut open_mm,
-                                open_post_inspector: &mut open_post,
-                                machine_changed: &mut m_ch,
-                                switch_machine_id: &mut sw_m,
-                                import_fixture_requested: &mut imp_f,
-                                open_flip_jig_wizard: &mut fj,
-                                open_fixture_plate_wizard: &mut false,
-                                open_soft_jaw_wizard: &mut sj,
-                            },
-                        );
-                    }
-                    InspectorFocus::Operation { setup_idx, op_idx } => {
-                        let mut lock_cl = true;
-                        let mut show_z = true;
-                        let mut show_reach = false;
-                        let mut auto_rot = true;
-                        let mut open_tm = false;
-                        let _ = show_operation_inspector(
-                            ui,
-                            OperationInspectorCtx {
-                                project,
-                                setup_idx,
-                                op_idx,
-                                global_tools: &self.global_tools,
-                                active_machine: None,
-                                history: &mut self.history,
-                                cad_doc: None,
-                                resolved_setup: None,
-                                surface_mesh: None,
-                                boundary_preview: None,
-                                selected_face_normal_wcs: None,
-                                extracted: None,
-                                tab: &mut self.op_tab,
-                                pick_mode: &mut self.pick_mode,
-                                pick_target: &mut self.pick_target,
-                                editing_shared_avoid_id: &mut self.editing_avoid,
-                                lock_chipload: &mut lock_cl,
-                                show_z_planes: &mut show_z,
-                                show_reach_heatmap: &mut show_reach,
-                                force_expand_machinability: false,
-                                auto_rotate_indexed_op: &mut auto_rot,
-                                open_tool_manager: &mut open_tm,
-                                sim_engine: chip_sim::SimEngineKind::Heightmap,
-                            },
-                        );
-                    }
-                    InspectorFocus::CadEntity => {}
-                });
-            },
-        );
-        out.textures_delta.clear();
-        let mut texts = Vec::new();
-        for cs in &out.shapes {
-            collect_texts(&cs.shape, &mut texts);
-        }
-        texts
-    }
-}
 
 fn given_rich_project_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_rich_project_in_browser")?;
@@ -515,7 +200,9 @@ fn when_select_each_item_row_in_browser(world: &mut BddWorld) -> Result<(), Step
         .as_mut()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let names = world.gui_state.browser_names.clone();
-    let mut h = HeadlessBrowserHarness::new();
+    let mut h = HeadlessBrowserSession::new()
+        .with_screen_size(380.0, 960.0)
+        .with_time_step(0.1);
 
     let shapes = h.step_browser(project, Vec::new());
     // Expand Project Tools folder so tool row is visible
@@ -524,7 +211,7 @@ fn when_select_each_item_row_in_browser(world: &mut BddWorld) -> Result<(), Step
     })?;
     let _ = h.step_browser(
         project,
-        primary_click_events(Pos2::new(tools_hdr.left() - 26.5, tools_hdr.center().y)),
+        click_primary(Pos2::new(tools_hdr.left() - 26.5, tools_hdr.center().y)),
     );
     let shapes = h.step_browser(project, Vec::new());
 
@@ -600,7 +287,7 @@ fn when_select_each_item_row_in_browser(world: &mut BddWorld) -> Result<(), Step
                 "browser item row '{needle}' was not rendered in Project Browser"
             ))
         })?;
-        let _ = h.step_browser(project, primary_click_events(rect.center()));
+        let _ = h.step_browser(project, click_primary(rect.center()));
         let actual_focus = h.focus;
         let inspector_texts = h.render_focused_inspector(project);
         observations.push(BrowserSelectObservation {
@@ -1111,7 +798,7 @@ fn drive_expr_input_submit(
         egui::RawInput {
             screen_rect: Some(screen),
             time: Some(*time),
-            events: primary_click_events(click_pos),
+            events: click_primary(click_pos),
             ..Default::default()
         },
         |ui| {
@@ -1161,7 +848,7 @@ fn drive_expr_input_submit(
         egui::RawInput {
             screen_rect: Some(screen),
             time: Some(*time),
-            events: primary_click_events(Pos2::new(390.0, 100.0)),
+            events: click_primary(Pos2::new(390.0, 100.0)),
             ..Default::default()
         },
         |ui| {
@@ -1405,7 +1092,7 @@ fn when_switch_machine_and_confirm_tool_swap(world: &mut BddWorld) -> Result<(),
         egui::RawInput {
             screen_rect: Some(screen),
             time: Some(time),
-            events: primary_click_events(confirm_rect.center()),
+            events: click_primary(confirm_rect.center()),
             ..Default::default()
         },
         |ui| {

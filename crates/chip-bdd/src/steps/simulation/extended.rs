@@ -1,18 +1,15 @@
 //! Extended Stock Simulation, 6-Rule Crash Detection, Volumetric/Rotary Simulation,
 //! and Metrology / Smooth Visual Preview BDD steps (Domain 5).
 
-use chip_cad::{CadDocument, CadKernel, MonstertruckKernel};
 use chip_cam::{
     BoxAnchor27, FixtureBody, FixtureKind, FixtureZRef, GeometrySelectionItem, HeightReference,
     HeightSpec, MotionRole, Operation, OperationKind, PocketStrategyKind, Rotary2LinearParams,
     RotaryAxisKind, RotaryConfig, RotaryDirection, RotaryDriveMode, RotaryPatternMode,
-    SlotUndercutMode, SlotUndercutParams, SlotUndercutPreset, StockConfig, StrategyParams,
+    SlotUndercutMode, SlotUndercutParams, SlotUndercutPreset, StockAxis, StrategyParams,
     ToolpathBuilder, UndercutEntryMode, WcsOriginMode,
 };
-use chip_math::{
-    ArcPolyline2D, ArcSegment2D, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit, ParamLength,
-};
-use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex, generate_project_blocking};
+use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, DVec3, ParamLength};
+use chip_project::generate_project_blocking;
 #[cfg(test)]
 use chip_sim::SetupSimulationResult;
 use chip_sim::{
@@ -21,15 +18,20 @@ use chip_sim::{
 };
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
 use chip_stock::{Axis3, SimMeshOptions, SimStockColorMode, StockErrorReport, TriDexelStock};
-use chip_tools::{
-    CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
-    ToolId, default_starter_tool_library,
-};
+use chip_tools::CutterGeometry;
 
 use crate::{
+    builders::{
+        geometry::rect_ccw_polyline,
+        project::{
+            build_plate_project_and_doc_named, build_plate_project_with_stock, fixed_cylinder_stock,
+        },
+        tools::{
+            custom_flat_endmill_with_preset, find_ball_endmill_id, find_flat_endmill_id, slot_mill,
+        },
+    },
     driver::{DriverSimResult, DriverSimSetupRequest},
     registry::{StepError, StepRegistry},
-    steps::cad::build_parametric_plate_step,
     world::BddWorld,
 };
 
@@ -135,129 +137,6 @@ pub fn register(reg: &mut StepRegistry) {
 }
 
 // ── Shared helpers ───────────────────────────────────────────────────────────────────────────────
-
-fn build_plate_project_and_doc(
-    lx: f64,
-    ly: f64,
-    lz: f64,
-    top_extra: f64,
-    xy_margin: f64,
-    project_name: &str,
-    model_filename: &str,
-) -> Result<(ProjectDocument, CadDocument, Vec<u8>), StepError> {
-    let step = build_parametric_plate_step(model_filename, [lx, ly, lz], 0.0, &[], &[], false)?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(model_filename, step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
-        .map_err(|e| StepError::Execution(format!("load sim plate STEP: {e}")))?;
-    let sha = compute_sha256_hex(step.as_bytes());
-    let mut project = ProjectDocument::new(project_name);
-    project
-        .models
-        .push(ModelEntry::new("part_1", model_filename, &sha));
-    let starter = default_starter_tool_library();
-    for t in &starter.tools {
-        project.ensure_tool_embedded(t);
-    }
-    project.setups[0].wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    project.setups[0].stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(xy_margin),
-        side_neg_x: ParamLength::from_mm(xy_margin),
-        side_pos_y: ParamLength::from_mm(xy_margin),
-        side_neg_y: ParamLength::from_mm(xy_margin),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(top_extra),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(lz + top_extra),
-        round_increment_mm: None,
-    };
-    Ok((project, doc, step.into_bytes()))
-}
-
-fn find_flat_endmill_id(project: &ProjectDocument) -> Result<ToolId, StepError> {
-    project
-        .tools
-        .iter()
-        .find(|t| {
-            matches!(t.geometry, CutterGeometry::FlatEndmill { diameter_mm, .. } if diameter_mm <= 6.5)
-        })
-        .or_else(|| {
-            project
-                .tools
-                .iter()
-                .find(|t| matches!(t.geometry, CutterGeometry::FlatEndmill { .. }))
-        })
-        .map(|t| t.id.clone())
-        .ok_or_else(|| StepError::Execution("no flat endmill in project".to_string()))
-}
-
-fn find_ball_endmill_id(project: &ProjectDocument) -> Result<ToolId, StepError> {
-    project
-        .tools
-        .iter()
-        .find(|t| matches!(t.geometry, CutterGeometry::BallEndmill { .. }))
-        .map(|t| t.id.clone())
-        .ok_or_else(|| StepError::Execution("no ball endmill in project".to_string()))
-}
-
-fn closed_rect_polyline(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> ArcPolyline2D {
-    let p0 = DVec2::new(min_x, min_y);
-    let p1 = DVec2::new(max_x, min_y);
-    let p2 = DVec2::new(max_x, max_y);
-    let p3 = DVec2::new(min_x, max_y);
-    ArcPolyline2D {
-        segments: vec![
-            ArcSegment2D::Line { start: p0, end: p1 },
-            ArcSegment2D::Line { start: p1, end: p2 },
-            ArcSegment2D::Line { start: p2, end: p3 },
-            ArcSegment2D::Line { start: p3, end: p0 },
-        ],
-        closed: true,
-    }
-}
-
-fn make_custom_flat_endmill(
-    id: &str,
-    tool_number: u32,
-    diameter_mm: f64,
-    flute_length_mm: f64,
-    stickout_length_mm: f64,
-) -> Tool {
-    let overall_len = (stickout_length_mm + 24.0).max(flute_length_mm + 20.0);
-    Tool {
-        id: ToolId(id.to_string()),
-        tool_number,
-        length_offset_number: tool_number,
-        diameter_offset_number: tool_number,
-        name: format!("Custom Flat Ø{diameter_mm:.1}mm"),
-        vendor: None,
-        product_id: None,
-        native_unit: DisplayUnit::Millimeter,
-        spindle_direction: SpindleDirection::Cw,
-        default_coolant: CoolantMode::Mist,
-        stickout_length_mm,
-        geometry: CutterGeometry::FlatEndmill {
-            diameter_mm,
-            flute_length_mm,
-            overall_length_mm: overall_len,
-            shank_diameter_mm: diameter_mm,
-            flutes: 3,
-        },
-        presets: vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
-            id: "al6061_custom",
-            name: "Aluminum 6061",
-            material: "Aluminum 6061",
-            diameter_mm,
-            flutes: 3,
-            surface_speed_m_min: 180.0,
-            chipload_mm_tooth: 0.03,
-            default_stepdown_mm: 0.5 * diameter_mm,
-            default_stepover_mm: 0.4 * diameter_mm,
-            coolant_override: None,
-        })],
-    }
-}
 
 /// Canonical shared BDD assertion verifying `diagnostics` contains at least one entry matching
 /// `expected_kind`, optional `required_severity`, optional `op_id`, and optional positive
@@ -365,14 +244,13 @@ fn given_setup_with_rapid_below_stock_top(world: &mut BddWorld) -> Result<(), St
     let crash_depth = world.rng.f64_step("rapid_crash_depth_mm", 1.5, 3.0, 0.5);
     let top_extra = crash_depth + 3.0;
 
-    let (mut project, doc, step_bytes) = build_plate_project_and_doc(
-        lx,
-        ly,
-        lz,
-        top_extra,
-        2.0,
+    let (mut project, doc, step_bytes) = build_plate_project_with_stock(
         "Rapid Crash Sim Project",
         "bdd_rapid_crash.step",
+        [lx, ly, lz],
+        2.0,
+        top_extra,
+        0.0,
     )?;
     world.set_primary_model_bytes("bdd_rapid_crash.step", step_bytes);
     let tool_id = find_flat_endmill_id(&project)?;
@@ -393,14 +271,14 @@ fn given_setup_with_rapid_below_stock_top(world: &mut BddWorld) -> Result<(), St
         name: "Left Pocket".to_string(),
         sub_layer: None,
         is_construction: false,
-        entity: SketchEntity::new_polyline(closed_rect_polyline(-22.0, -8.0, -10.0, 8.0)),
+        entity: SketchEntity::new_polyline(rect_ccw_polyline(-22.0, -8.0, -10.0, 8.0)),
     });
     sk.entities.push(SketchEntityEntry {
         id: "e_pocket_right".to_string(),
         name: "Right Pocket".to_string(),
         sub_layer: None,
         is_construction: false,
-        entity: SketchEntity::new_polyline(closed_rect_polyline(10.0, -8.0, 22.0, 8.0)),
+        entity: SketchEntity::new_polyline(rect_ccw_polyline(10.0, -8.0, 22.0, 8.0)),
     });
     sk.rebuild_regions(None);
     if sk.regions.len() < 2 {
@@ -463,14 +341,13 @@ fn given_setup_cutting_deeper_than_gouge_tol(world: &mut BddWorld) -> Result<(),
     let top_extra = world.rng.f64_step("gouge_top_extra_mm", 1.0, 2.5, 0.5);
     let gouge_depth = world.rng.f64_step("gouge_excess_mm", 0.6, 2.0, 0.2);
 
-    let (mut project, doc, step_bytes) = build_plate_project_and_doc(
-        lx,
-        ly,
-        lz,
-        top_extra,
-        2.0,
+    let (mut project, doc, step_bytes) = build_plate_project_with_stock(
         "Target Gouge Sim Project",
         "bdd_target_gouge.step",
+        [lx, ly, lz],
+        2.0,
+        top_extra,
+        0.0,
     )?;
     world.set_primary_model_bytes("bdd_target_gouge.step", step_bytes);
     let tool_id = find_flat_endmill_id(&project)?;
@@ -518,14 +395,13 @@ fn given_setup_with_clamp_and_spoilboard(world: &mut BddWorld) -> Result<(), Ste
     let shallow_frac = world.rng.f64_range("spoilboard_shallow_frac", 0.25, 0.65);
     let shallow_overcut = (allowed_overcut * shallow_frac).max(0.15);
 
-    let (project, doc, step_bytes) = build_plate_project_and_doc(
-        lx,
-        ly,
-        lz,
-        1.0,
-        3.0,
+    let (project, doc, step_bytes) = build_plate_project_with_stock(
         "Fixture Collision & Spoilboard Project",
         "bdd_fix_spoilboard.step",
+        [lx, ly, lz],
+        3.0,
+        1.0,
+        0.0,
     )?;
     world.project = Some(project);
     world.cad_doc = Some(doc);
@@ -633,7 +509,7 @@ fn when_simulate_clamp_strike_and_spoilboard_overcut(
         name: "Through Cutout".to_string(),
         sub_layer: None,
         is_construction: false,
-        entity: SketchEntity::new_polyline(closed_rect_polyline(-half_w, -half_h, half_w, half_h)),
+        entity: SketchEntity::new_polyline(rect_ccw_polyline(-half_w, -half_h, half_w, half_h)),
     });
     sk.rebuild_regions(None);
     let reg_id = sk
@@ -725,19 +601,23 @@ fn given_setup_with_short_stickout_cutter(world: &mut BddWorld) -> Result<(), St
         .f64_step("holder_short_stickout_mm", 7.0, 10.0, 1.0);
     let cut_depth = stickout + world.rng.f64_step("holder_extra_depth_mm", 4.0, 7.0, 1.0);
 
-    let (mut project, doc, step_bytes) = build_plate_project_and_doc(
-        lx,
-        ly,
-        lz,
-        2.0,
-        2.0,
+    let (mut project, doc, step_bytes) = build_plate_project_with_stock(
         "Holder Collision Sim Project",
         "bdd_holder_collision.step",
+        [lx, ly, lz],
+        2.0,
+        2.0,
+        0.0,
     )?;
     world.set_primary_model_bytes("bdd_holder_collision.step", step_bytes);
 
-    let short_tool =
-        make_custom_flat_endmill("tool_short_stickout", 91, 6.0, stickout.min(7.0), stickout);
+    let short_tool = custom_flat_endmill_with_preset(
+        "tool_short_stickout",
+        91,
+        6.0,
+        stickout.min(7.0),
+        stickout,
+    );
     let preset_id = short_tool.presets.first().map(|p| p.id.clone());
     let tool_id = short_tool.id.clone();
     project.ensure_tool_embedded(&short_tool);
@@ -757,7 +637,7 @@ fn given_setup_with_short_stickout_cutter(world: &mut BddWorld) -> Result<(), St
         name: "Deep Pocket".to_string(),
         sub_layer: None,
         is_construction: false,
-        entity: SketchEntity::new_polyline(closed_rect_polyline(-half_w, -half_w, half_w, half_w)),
+        entity: SketchEntity::new_polyline(rect_ccw_polyline(-half_w, -half_w, half_w, half_w)),
     });
     sk.rebuild_regions(None);
     let reg_id = sk
@@ -813,19 +693,19 @@ fn given_setup_with_cut_deeper_than_flute_length(world: &mut BddWorld) -> Result
     let cut_depth = flute_len + excess;
     let top_extra = cut_depth + 2.0;
 
-    let (mut project, doc, step_bytes) = build_plate_project_and_doc(
-        lx,
-        ly,
-        lz,
-        top_extra,
-        2.0,
+    let (mut project, doc, step_bytes) = build_plate_project_with_stock(
         "Flute Reach Sim Project",
         "bdd_flute_reach.step",
+        [lx, ly, lz],
+        2.0,
+        top_extra,
+        0.0,
     )?;
     world.set_primary_model_bytes("bdd_flute_reach.step", step_bytes);
 
     // Short flute length with generous stickout so shank rubs uncut stock without hitting the holder
-    let short_flute_tool = make_custom_flat_endmill("tool_short_flute", 92, 6.0, flute_len, 30.0);
+    let short_flute_tool =
+        custom_flat_endmill_with_preset("tool_short_flute", 92, 6.0, flute_len, 30.0);
     let preset_id = short_flute_tool.presets.first().map(|p| p.id.clone());
     let tool_id = short_flute_tool.id.clone();
     project.ensure_tool_embedded(&short_flute_tool);
@@ -869,14 +749,13 @@ fn given_setup_with_tslot_undercut_op(world: &mut BddWorld) -> Result<(), StepEr
     let slot_height = world.rng.f64_step("tslot_height_mm", 5.0, 6.0, 0.5);
     let bottom_depth = world.rng.f64_step("tslot_bottom_depth_mm", 13.0, 15.0, 0.5);
 
-    let (mut project, doc, step_bytes) = build_plate_project_and_doc(
-        lx,
-        ly,
-        lz,
-        0.0,
-        0.0,
+    let (mut project, doc, step_bytes) = build_plate_project_with_stock(
         "Volumetric Undercut Sim Project",
         "bdd_tslot_block.step",
+        [lx, ly, lz],
+        0.0,
+        0.0,
+        0.0,
     )?;
     world.set_primary_model_bytes("bdd_tslot_block.step", step_bytes);
 
@@ -886,41 +765,7 @@ fn given_setup_with_tslot_undercut_op(world: &mut BddWorld) -> Result<(), StepEr
         .iter()
         .find(|t| matches!(t.geometry, CutterGeometry::SlotMill { diameter_mm, .. } if (diameter_mm - 12.0).abs() <= 1.0))
         .cloned()
-        .unwrap_or_else(|| Tool {
-            id: ToolId("bdd_tslot_12mm".to_string()),
-            tool_number: 93,
-            length_offset_number: 93,
-            diameter_offset_number: 93,
-            name: "12mm T-Slot Cutter".to_string(),
-            vendor: None,
-            product_id: None,
-            native_unit: DisplayUnit::Millimeter,
-            spindle_direction: SpindleDirection::Cw,
-            default_coolant: CoolantMode::Mist,
-            stickout_length_mm: 28.0,
-            geometry: CutterGeometry::SlotMill {
-                diameter_mm: 12.0,
-                cutting_thickness_mm: 4.0,
-                corner_radius_mm: 0.2,
-                neck_diameter_mm: 5.0,
-                neck_length_mm: 18.0,
-                overall_length_mm: 58.0,
-                shank_diameter_mm: 6.0,
-                flutes: 4,
-            },
-            presets: vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
-                id: "al6061_tslot",
-                name: "Aluminum 6061 - T-Slot",
-                material: "Aluminum 6061",
-                diameter_mm: 12.0,
-                flutes: 4,
-                surface_speed_m_min: 180.0,
-                chipload_mm_tooth: 0.025,
-                default_stepdown_mm: 3.0,
-                default_stepover_mm: 1.5,
-                coolant_override: None,
-            })],
-        });
+        .unwrap_or_else(|| slot_mill("bdd_tslot_12mm", 93, 12.0, 4.0, 5.0, 18.0));
     let tool_id = slot_tool.id.clone();
     let preset_id = slot_tool.presets.first().map(|p| p.id.clone());
     project.ensure_tool_embedded(&slot_tool);
@@ -1153,25 +998,13 @@ fn given_rotary_setup_with_cylindrical_stock_and_chuck(
     let chuck_len = world.rng.f64_step("rotsim_chuck_len_mm", 18.0, 26.0, 2.0);
     let chuck_dia = world.rng.f64_step("rotsim_chuck_dia_mm", 60.0, 76.0, 4.0);
 
-    let step =
-        build_parametric_plate_step("bdd_rotary_sim.step", [lx, ly, lz], 0.0, &[], &[], false)?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_rotary_sim.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load rotary sim STEP: {e}")))?;
-    let sha = compute_sha256_hex(step.as_bytes());
-
-    let mut project = ProjectDocument::new("4th-Axis Rotary Sim Project");
-    project
-        .models
-        .push(ModelEntry::new("part_rot", "bdd_rotary_sim.step", &sha));
-    let starter = default_starter_tool_library();
-    for t in &starter.tools {
-        project.ensure_tool_embedded(t);
-    }
+    let (mut project, doc, step_bytes) = build_plate_project_and_doc_named(
+        "4th-Axis Rotary Sim Project",
+        "bdd_rotary_sim.step",
+        lx,
+        ly,
+        lz,
+    )?;
 
     let stock_dia = (ly.hypot(lz) + 12.0).ceil();
     let stock_len = lx + 12.0;
@@ -1180,12 +1013,7 @@ fn given_rotary_setup_with_cylindrical_stock_and_chuck(
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
         anchor: BoxAnchor27::VOLUMETRIC_CENTER,
     };
-    setup.stock = StockConfig::FixedCylinder {
-        axis: chip_cam::StockAxis::X,
-        diameter: ParamLength::from_mm(stock_dia),
-        length: ParamLength::from_mm(stock_len),
-        axial_top_offset: ParamLength::from_mm(6.0),
-    };
+    setup.stock = fixed_cylinder_stock(StockAxis::X, stock_dia, stock_len, 6.0);
     setup.rotary = RotaryConfig {
         mode: RotaryDriveMode::TwoLinearPlusRotary,
         axis: RotaryAxisKind::XAxis,
@@ -1227,7 +1055,7 @@ fn given_rotary_setup_with_cylindrical_stock_and_chuck(
 
     world.project = Some(project);
     world.cad_doc = Some(doc);
-    world.set_primary_model_bytes("bdd_rotary_sim.step", step.into_bytes());
+    world.set_primary_model_bytes("bdd_rotary_sim.step", step_bytes);
     world.simulation.part_size_xyz_mm = [lx, ly, lz];
     Ok(())
 }
@@ -1388,14 +1216,13 @@ fn given_setup_with_part_in_larger_stock_and_facing(world: &mut BddWorld) -> Res
     let top_extra = world.rng.f64_step("metro_top_extra_mm", 1.5, 3.0, 0.5);
     let xy_margin = world.rng.f64_step("metro_xy_margin_mm", 2.0, 4.0, 0.5);
 
-    let (mut project, doc, step_bytes) = build_plate_project_and_doc(
-        lx,
-        ly,
-        lz,
-        top_extra,
-        xy_margin,
+    let (mut project, doc, step_bytes) = build_plate_project_with_stock(
         "Simulation Metrology Project",
         "bdd_metrology_part.step",
+        [lx, ly, lz],
+        xy_margin,
+        top_extra,
+        0.0,
     )?;
     world.set_primary_model_bytes("bdd_metrology_part.step", step_bytes);
     let tool_id = find_flat_endmill_id(&project)?;
@@ -1601,8 +1428,9 @@ fn then_smooth_visual_preview_preserves_metrology(world: &mut BddWorld) -> Resul
 
 #[cfg(test)]
 mod tests {
-    use chip_cam::{FixedBoxXyAlign, FixedBoxZAlign, Setup, WorkOffsetSlot};
-    use chip_math::Aabb3;
+    use chip_cad::CadDocument;
+    use chip_cam::{FixedBoxXyAlign, FixedBoxZAlign, Setup, StockConfig, WorkOffsetSlot};
+    use chip_math::{Aabb3, DisplayUnit};
     use chip_sim::{SetupSimulationInput, SimComputeBackendChoice, run_setup_simulation};
     use chip_stock::StockShapeSpec;
 

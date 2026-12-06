@@ -14,6 +14,7 @@ use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
 use chip_sim::SimIssueKind;
 
 use crate::{
+    builders::geometry::build_rotary_lobe_stl_bytes,
     registry::{StepError, StepRegistry},
     steps::common::{
         ball_endmill, box_stl_bytes, cached_toolpath, flat_endmill, make_rect_sketch,
@@ -23,7 +24,7 @@ use crate::{
 };
 
 use super::{
-    fixtures::{build_rotary_lobe_stl_bytes, count_cutting_samples_within_rect_clearance},
+    fixtures::count_cutting_samples_within_rect_clearance,
     state::{IndexedFixtureAvoidState, RotaryAxialKeepoutState},
     verify::{verify_no_cuts_inside_keepout_rect, verify_rotary_axial_keepout_band},
 };
