@@ -1,33 +1,26 @@
 //! Measurement, tool-reach, Machinability Advisor, feeds/speeds calculator, material preset
 //! workflow, and built-in post/machine read-only guard CLI actions.
 
+use std::path::Path;
+
 use chip_cad::{CadDocument, FaceId, MeasurementResult};
-use chip_cam::{
-    MachinabilityCheckKind, MachinabilityFix, MachinabilitySeverity, OperationStatus,
-    ReachAnalysisResult, ReachHighlightFace,
-};
+use chip_cam::{OperationKind, OperationStatus, ReachAnalysisResult, ReachHighlightFace};
 use chip_cli::CliRunOutput;
-use chip_machines::{CARVERA_MACHINE_ID, MachineDefinition, builtin_machine_definitions};
+use chip_machines::MachineDefinition;
 use chip_post::{PostError, PostProfile};
 use chip_project::{ProjectDocument, ProjectMachinabilityReport};
-use chip_tools::{
-    ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, ChipThinningHint, CuttingPreset, PresetMatchQuality,
-    Tool, ToolId,
-};
+use chip_tools::{ChipThinningHint, CutterGeometry, CuttingPreset, Tool};
 
 use crate::{
-    builders::project::build_extrusion_bracket_preset_project,
     driver::{
-        DriverAdvisorFixOutcome, DriverDerivedPresetMismatchOutcome,
-        DriverDerivedPresetMismatchRequest, DriverFeedsCalcRequest, DriverFeedsCalcResult,
-        DriverGlobalToolCatalogOutcome, DriverGlobalToolCatalogRequest, DriverMachineGuardOutcome,
-        DriverMaterialWorkflowOutcome, DriverMaterializePresetOutcome,
-        DriverMaterializePresetRequest, DriverPostGuardOutcome, TempWorkspacePool,
+        DriverAdvisorFixOutcome, DriverFeedsCalcRequest, DriverFeedsCalcResult,
+        DriverGlobalToolCatalogView, DriverGlobalToolEntry, DriverMachineProfileAction,
+        DriverPostProfileAction, TempWorkspacePool,
         cli::{
             CliDriver,
             json_dto::{
                 AdvisorFixReportCliJson, MachineCliJson, MatchPresetCliJson, MeasureReportCliJson,
-                PostProfileCliJson, ProjectInfoCliJson, ProjectSetPropsCliJson, ReachReportCliJson,
+                PostProfileCliJson, ProjectSetPropsCliJson, ReachReportCliJson,
                 ToolsAddPresetCliJson, ToolsCalcCliJson, ToolsListCliJson, ValidateReportCliJson,
                 measure_payload_to_result, parse_reach_issue_kind, parse_reach_severity,
             },
@@ -37,6 +30,17 @@ use crate::{
     },
     registry::StepError,
 };
+
+fn op_kind_cli_strategy(kind: OperationKind) -> Result<&'static str, StepError> {
+    match kind {
+        OperationKind::Pocket2D => Ok("pocket-2d"),
+        OperationKind::Adaptive3D => Ok("adaptive-2d"),
+        OperationKind::Contour2D => Ok("contour-2d"),
+        other => Err(StepError::Execution(format!(
+            "unsupported CLI op strategy for {other:?}"
+        ))),
+    }
+}
 
 impl CliDriver {
     fn run_measure_cli(
@@ -398,679 +402,317 @@ impl CliDriver {
         Ok(parsed.matched_preset.map(|p| p.id))
     }
 
-    pub(super) fn exercise_material_preset_workflow_impl(
+    pub(super) fn run_post_profile_action_impl(
         &mut self,
-        manual_rpm_override: f64,
-        expected_doc_rpm: f64,
-        expected_doc_feed: f64,
-    ) -> Result<DriverMaterialWorkflowOutcome, StepError> {
-        let dir = self.alloc_workspace("bdd_cli_mat_workflow")?;
-        let proj_path = dir.join("atc_mat.chip.toml");
-        let switched_path = dir.join("atc_mat_switched.chip.toml");
-        let proj_arg = proj_path.to_string_lossy();
-        let switched_arg = switched_path.to_string_lossy();
+        config_dir: &Path,
+        action: DriverPostProfileAction<'_>,
+    ) -> Result<Result<(), PostError>, StepError> {
+        let cfg_arg = config_dir.to_string_lossy();
+        let classify_ro = |out: &CliRunOutput, id: &str| -> Result<(), PostError> {
+            if out.success() {
+                return Ok(());
+            }
+            let txt = format!("{}\n{}", out.stdout, out.stderr).to_ascii_lowercase();
+            if txt.contains("built-in") || txt.contains("read-only") || txt.contains("readonly") {
+                Err(PostError::BuiltInReadOnly { id: id.to_string() })
+            } else {
+                Err(PostError::UnknownProfile { id_or_path: txt })
+            }
+        };
+        let res = match action {
+            DriverPostProfileAction::Clone {
+                source,
+                target_id,
+                target_name,
+            } => {
+                let out = run_cli(&[
+                    "posts",
+                    "clone",
+                    &source.id,
+                    target_id,
+                    "--name",
+                    target_name,
+                    "--config-dir",
+                    &cfg_arg,
+                    "--json",
+                ]);
+                classify_ro(&out, target_id)
+            }
+            DriverPostProfileAction::EditCoordDecimals {
+                profile,
+                coord_decimals,
+            } => {
+                let dec_arg = coord_decimals.to_string();
+                let out = run_cli(&[
+                    "posts",
+                    "edit",
+                    &profile.id,
+                    "--coord-decimals",
+                    &dec_arg,
+                    "--config-dir",
+                    &cfg_arg,
+                    "--json",
+                ]);
+                classify_ro(&out, &profile.id)
+            }
+            DriverPostProfileAction::Delete { id } => {
+                let out = run_cli(&["posts", "delete", id, "--config-dir", &cfg_arg, "--json"]);
+                classify_ro(&out, id)
+            }
+        };
+        Ok(res)
+    }
 
-        // 1. `chipcutter project new --machine carvera --material aluminum-6063-t5 --pure-2d`
+    pub(super) fn list_post_profiles_impl(
+        &mut self,
+        config_dir: &Path,
+    ) -> Result<Vec<PostProfile>, StepError> {
+        let cfg_arg = config_dir.to_string_lossy();
+        let profiles: Vec<PostProfileCliJson> = run_cli_json(
+            &["posts", "list", "--config-dir", &cfg_arg, "--json"],
+            "posts list --json",
+        )?;
+        Ok(profiles
+            .into_iter()
+            .map(|mut p| {
+                p.profile.is_builtin = p.is_builtin;
+                p.profile
+            })
+            .collect())
+    }
+
+    pub(super) fn run_machine_profile_action_impl(
+        &mut self,
+        config_dir: &Path,
+        action: DriverMachineProfileAction<'_>,
+    ) -> Result<Result<(), String>, StepError> {
+        let cfg_arg = config_dir.to_string_lossy();
+        let classify_ro = |out: &CliRunOutput, id: &str| -> Result<(), String> {
+            if out.success() {
+                return Ok(());
+            }
+            let txt = format!("{}\n{}", out.stdout, out.stderr);
+            let low = txt.to_ascii_lowercase();
+            if low.contains("built-in") || low.contains("read-only") || low.contains("readonly") {
+                Err(format!("BuiltInReadOnly:{id}"))
+            } else {
+                Err(format!("Unexpected:{txt}"))
+            }
+        };
+        let res = match action {
+            DriverMachineProfileAction::Clone {
+                source,
+                target_id,
+                target_name,
+            } => {
+                let out = run_cli(&[
+                    "machines",
+                    "clone",
+                    &source.id,
+                    target_id,
+                    "--name",
+                    target_name,
+                    "--config-dir",
+                    &cfg_arg,
+                    "--json",
+                ]);
+                classify_ro(&out, target_id)
+            }
+            DriverMachineProfileAction::EditXTravel {
+                machine,
+                x_travel_mm,
+            } => {
+                let travel_arg = x_travel_mm.to_string();
+                let out = run_cli(&[
+                    "machines",
+                    "edit",
+                    &machine.id,
+                    "--travel-x",
+                    &travel_arg,
+                    "--config-dir",
+                    &cfg_arg,
+                    "--json",
+                ]);
+                classify_ro(&out, &machine.id)
+            }
+            DriverMachineProfileAction::Delete { id } => {
+                let out = run_cli(&["machines", "delete", id, "--config-dir", &cfg_arg, "--json"]);
+                classify_ro(&out, id)
+            }
+        };
+        Ok(res)
+    }
+
+    pub(super) fn list_machine_profiles_impl(
+        &mut self,
+        config_dir: &Path,
+    ) -> Result<Vec<MachineDefinition>, StepError> {
+        let cfg_arg = config_dir.to_string_lossy();
+        let machines: Vec<MachineCliJson> = run_cli_json(
+            &["machines", "list", "--config-dir", &cfg_arg, "--json"],
+            "machines list --json",
+        )?;
+        Ok(machines
+            .into_iter()
+            .map(|mut m| {
+                m.machine.is_builtin = m.is_builtin;
+                m.machine
+            })
+            .collect())
+    }
+
+    pub(super) fn create_project_and_add_ops_for_material_impl(
+        &mut self,
+        machine_id: &str,
+        material_id: &str,
+        op_kinds: &[OperationKind],
+    ) -> Result<ProjectDocument, StepError> {
+        let dir = self.alloc_workspace("bdd_cli_mat_create")?;
+        let proj_path = dir.join("job.chip.toml");
+        let proj_arg = proj_path.to_string_lossy();
+
         run_cli_ok(
             &[
                 "project",
                 "new",
                 &proj_arg,
                 "--machine",
-                CARVERA_MACHINE_ID,
+                machine_id,
                 "--material",
-                ALUMINUM_6063_T5_ID,
+                material_id,
                 "--pure-2d",
                 "--json",
             ],
             "project new",
         )?;
-        let initial_doc = reload_project(&proj_path, "created ATC project")?;
-        let effective_initial_material_id = initial_doc.effective_workpiece_material().id.clone();
-
-        // 2. `chipcutter op add --strategy pocket-2d` & `adaptive-2d`
-        for strat in ["pocket-2d", "adaptive-2d"] {
+        for &kind in op_kinds {
+            let strat = op_kind_cli_strategy(kind)?;
             run_cli_ok(
                 &["op", "add", &proj_arg, "--strategy", strat, "--json"],
                 &format!("op add --strategy {strat}"),
             )?;
         }
-        let after_add = reload_project(&proj_path, "after op add")?;
-        let op0_id = after_add.setups[0].operations[0].id.clone();
-        let op0_initial_preset = after_add.setups[0].operations[0].preset_id.clone();
-        let op1_initial_preset = after_add.setups[0].operations[1].preset_id.clone();
-
-        // 3. Apply manual spindle RPM override via `chipcutter op edit`
-        let rpm_arg = manual_rpm_override.to_string();
-        run_cli_ok(
-            &[
-                "op", "edit", &proj_arg, "--op", &op0_id, "--rpm", &rpm_arg, "--json",
-            ],
-            "op edit --rpm",
-        )?;
-
-        // 4. Switch material to 6061-T6 and apply matching presets (`-o switched_path` keeps pre-switch snapshot for undo).
-        run_cli_ok(
-            &[
-                "project",
-                "set-properties",
-                &proj_arg,
-                "--material",
-                ALUMINUM_6061_T6_ID,
-                "--apply-presets",
-                "-o",
-                &switched_arg,
-                "--json",
-            ],
-            "project set-properties --apply-presets",
-        )?;
-        let after_sw = reload_project(&switched_path, "switched project")?;
-        let op0_preset_after_apply = after_sw.setups[0].operations[0].preset_id.clone();
-        let op0_rpm_after_apply = after_sw.setups[0].operations[0].feed_overrides.spindle_rpm;
-
-        // 5. Rollback to prior material presets via `project set-properties --material aluminum-6063-t5 --apply-presets`
-        run_cli_ok(
-            &[
-                "project",
-                "set-properties",
-                &switched_arg,
-                "--material",
-                ALUMINUM_6063_T5_ID,
-                "--apply-presets",
-                "--json",
-            ],
-            "project set-properties rollback",
-        )?;
-        let after_rb = reload_project(&switched_path, "rolled-back project")?;
-        let op0_preset_after_undo = after_rb.setups[0].operations[0].preset_id.clone();
-
-        // 6. Document-level 2-op test (1 unmatched with overrides + 1 already matched) via CLI
-        let doc =
-            build_extrusion_bracket_preset_project(expected_doc_rpm, expected_doc_feed, false)?;
-
-        let doc_unmatched_before = doc.count_operations_needing_preset_match();
-        let doc_path = dir.join("doc_presets.chip.toml");
-        doc.save_to_path(&doc_path)
-            .map_err(|e| StepError::Execution(format!("save doc_presets: {e}")))?;
-        let doc_arg = doc_path.to_string_lossy();
-
-        let doc_json: ProjectSetPropsCliJson = run_cli_json(
-            &[
-                "project",
-                "set-properties",
-                &doc_arg,
-                "--material",
-                ALUMINUM_6063_T5_ID,
-                "--apply-presets",
-                "--json",
-            ],
-            "project set-properties --json",
-        )?;
-        let reloaded_doc = reload_project(&doc_path, "doc_presets")?;
-        let doc_unmatched_after = reloaded_doc.count_operations_needing_preset_match();
-        let doc_op0 = &reloaded_doc.setups[0].operations[0];
-        let doc_op1 = &reloaded_doc.setups[0].operations[1];
-        let op0_changed = doc_op0.preset_id.as_deref() != Some("carvera_atc_al6061");
-        let op1_unchanged = doc_op1.preset_id.as_deref() == Some("carvera_atc_al6063_deep");
-
-        Ok(DriverMaterialWorkflowOutcome {
-            effective_initial_material_id,
-            op0_initial_preset,
-            op1_initial_preset,
-            op0_preset_after_apply,
-            op0_rpm_after_apply,
-            op0_preset_after_undo,
-            doc_unmatched_before,
-            doc_updated_count: doc_json.presets_updated,
-            doc_op0_preset_after: doc_op0.preset_id.clone(),
-            doc_op0_rpm_after: doc_op0.feed_overrides.spindle_rpm,
-            doc_op0_feed_after: doc_op0.feed_overrides.cutting_feed_mm_min,
-            doc_op0_status_after: if op0_changed {
-                OperationStatus::Dirty
-            } else {
-                OperationStatus::Clean
-            },
-            doc_op1_status_after: if op1_unchanged {
-                OperationStatus::Clean
-            } else {
-                OperationStatus::Dirty
-            },
-            doc_unmatched_after,
-        })
+        reload_project(&proj_path, "created project with ops")
     }
 
-    pub(super) fn exercise_post_profile_guards_and_clone_impl(
+    pub(super) fn apply_workpiece_material_presets_impl(
         &mut self,
-        builtin: &PostProfile,
-        custom_id: &str,
-        custom_name: &str,
-        custom_decimals: usize,
-    ) -> Result<DriverPostGuardOutcome, StepError> {
-        let cfg_dir = self.alloc_workspace("bdd_cli_post_guard")?;
-        let cfg_arg = cfg_dir.to_string_lossy();
-        let dec_arg = custom_decimals.to_string();
-
-        let classify_ro = |out: &CliRunOutput, id: &str| -> Option<PostError> {
-            if out.success() {
-                return None;
-            }
-            let txt = format!("{}\n{}", out.stdout, out.stderr).to_ascii_lowercase();
-            if txt.contains("built-in") || txt.contains("read-only") || txt.contains("readonly") {
-                Some(PostError::BuiltInReadOnly { id: id.to_string() })
-            } else {
-                Some(PostError::UnknownProfile { id_or_path: txt })
-            }
-        };
-
-        // 1. Attempt edit, delete, and shadow-clone of built-in profile -> all must fail read-only.
-        let edit_bi = run_cli(&[
-            "posts",
-            "edit",
-            &builtin.id,
-            "--coord-decimals",
-            &dec_arg,
-            "--config-dir",
-            &cfg_arg,
-        ]);
-        let del_bi = run_cli(&["posts", "delete", &builtin.id, "--config-dir", &cfg_arg]);
-        let shadow_bi = run_cli(&[
-            "posts",
-            "clone",
-            &builtin.id,
-            &builtin.id,
-            "--name",
-            "Shadow Builtin",
-            "--config-dir",
-            &cfg_arg,
-        ]);
-
-        // 2. Clone built-in -> custom_id, edit coord_decimals, verify via `posts list --json`.
-        run_cli_ok(
-            &[
-                "posts",
-                "clone",
-                &builtin.id,
-                custom_id,
-                "--name",
-                custom_name,
-                "--config-dir",
-                &cfg_arg,
-                "--json",
-            ],
-            "posts clone",
-        )?;
-        run_cli_ok(
-            &[
-                "posts",
-                "edit",
-                custom_id,
-                "--coord-decimals",
-                &dec_arg,
-                "--config-dir",
-                &cfg_arg,
-                "--json",
-            ],
-            "posts edit",
-        )?;
-        let profiles_before: Vec<PostProfileCliJson> = run_cli_json(
-            &["posts", "list", "--config-dir", &cfg_arg, "--json"],
-            "posts list --json",
-        )?;
-        let reloaded_custom = profiles_before
-            .into_iter()
-            .find(|p| p.profile.id == custom_id)
-            .map(|mut p| {
-                p.profile.is_builtin = p.is_builtin;
-                p.profile
-            });
-
-        // 3. Delete custom profile and confirm it disappears from `posts list --json`.
-        run_cli_ok(
-            &[
-                "posts",
-                "delete",
-                custom_id,
-                "--config-dir",
-                &cfg_arg,
-                "--json",
-            ],
-            "posts delete",
-        )?;
-        let profiles_after: Vec<PostProfileCliJson> = run_cli_json(
-            &["posts", "list", "--config-dir", &cfg_arg, "--json"],
-            "posts list --json (after delete)",
-        )?;
-        let custom_deleted = !profiles_after.iter().any(|p| p.profile.id == custom_id);
-
-        Ok(DriverPostGuardOutcome {
-            save_builtin_err: classify_ro(&edit_bi, &builtin.id),
-            delete_builtin_err: classify_ro(&del_bi, &builtin.id),
-            shadow_clone_err: classify_ro(&shadow_bi, &builtin.id),
-            reloaded_custom,
-            custom_deleted,
-        })
-    }
-
-    pub(super) fn exercise_machine_profile_guards_and_clone_impl(
-        &mut self,
-        builtin: &MachineDefinition,
-        custom_id: &str,
-        custom_name: &str,
-        new_x_travel_mm: f64,
-    ) -> Result<DriverMachineGuardOutcome, StepError> {
-        let cfg_dir = self.alloc_workspace("bdd_cli_machine_guard")?;
-        let cfg_arg = cfg_dir.to_string_lossy();
-        let travel_arg = new_x_travel_mm.to_string();
-
-        let classify_ro = |out: &CliRunOutput, id: &str| -> Option<String> {
-            if out.success() {
-                return None;
-            }
-            let txt = format!("{}\n{}", out.stdout, out.stderr);
-            let low = txt.to_ascii_lowercase();
-            if low.contains("built-in") || low.contains("read-only") || low.contains("readonly") {
-                Some(format!("BuiltInReadOnly:{id}"))
-            } else {
-                Some(format!("Unexpected:{txt}"))
-            }
-        };
-
-        let edit_bi = run_cli(&[
-            "machines",
-            "edit",
-            &builtin.id,
-            "--travel-x",
-            &travel_arg,
-            "--config-dir",
-            &cfg_arg,
-        ]);
-        let del_bi = run_cli(&["machines", "delete", &builtin.id, "--config-dir", &cfg_arg]);
-        let shadow_bi = run_cli(&[
-            "machines",
-            "clone",
-            &builtin.id,
-            &builtin.id,
-            "--name",
-            "Shadow Machine",
-            "--config-dir",
-            &cfg_arg,
-        ]);
-
-        run_cli_ok(
-            &[
-                "machines",
-                "clone",
-                &builtin.id,
-                custom_id,
-                "--name",
-                custom_name,
-                "--config-dir",
-                &cfg_arg,
-                "--json",
-            ],
-            "machines clone",
-        )?;
-        run_cli_ok(
-            &[
-                "machines",
-                "edit",
-                custom_id,
-                "--travel-x",
-                &travel_arg,
-                "--config-dir",
-                &cfg_arg,
-                "--json",
-            ],
-            "machines edit",
-        )?;
-        let machines: Vec<MachineCliJson> = run_cli_json(
-            &["machines", "list", "--config-dir", &cfg_arg, "--json"],
-            "machines list --json",
-        )?;
-        let builtin_still_readonly = machines
+        project: &mut ProjectDocument,
+        material_id: &str,
+        apply_matching_presets: bool,
+    ) -> Result<usize, StepError> {
+        let prior_presets: Vec<Vec<(Option<String>, OperationStatus)>> = project
+            .setups
             .iter()
-            .any(|m| m.machine.id == builtin.id && m.is_builtin);
-        let reloaded_custom = machines
-            .into_iter()
-            .find(|m| m.machine.id == custom_id)
-            .map(|mut m| {
-                m.machine.is_builtin = m.is_builtin;
-                m.machine
-            });
+            .map(|s| {
+                s.operations
+                    .iter()
+                    .map(|o| (o.preset_id.clone(), o.runtime_status.clone()))
+                    .collect()
+            })
+            .collect();
 
-        Ok(DriverMachineGuardOutcome {
-            save_builtin_err: classify_ro(&edit_bi, &builtin.id),
-            delete_builtin_err: classify_ro(&del_bi, &builtin.id),
-            shadow_clone_err: classify_ro(&shadow_bi, &builtin.id),
-            reloaded_custom,
-            builtin_still_readonly,
-        })
+        let (_dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_mat_props", project, None)?;
+        let proj_arg = proj_path.to_string_lossy();
+        let mut args = vec![
+            "project",
+            "set-properties",
+            &proj_arg,
+            "--material",
+            material_id,
+        ];
+        if apply_matching_presets {
+            args.push("--apply-presets");
+        }
+        args.push("--json");
+
+        let resp: ProjectSetPropsCliJson =
+            run_cli_json(&args, "project set-properties --material")?;
+        let mut reloaded = reload_project(&proj_path, "after project set-properties")?;
+
+        // Reconstruct `#[serde(skip)]` `runtime_status` based on whether each op's preset changed.
+        for (s_idx, setup) in reloaded.setups.iter_mut().enumerate() {
+            if let Some(prior_setup) = prior_presets.get(s_idx) {
+                for (o_idx, op) in setup.operations.iter_mut().enumerate() {
+                    if let Some((prior_preset, prior_status)) = prior_setup.get(o_idx) {
+                        if &op.preset_id == prior_preset {
+                            op.runtime_status = prior_status.clone();
+                        } else {
+                            op.runtime_status = OperationStatus::Dirty;
+                        }
+                    }
+                }
+            }
+        }
+        *project = reloaded;
+        Ok(resp.presets_updated)
     }
 
-    pub(super) fn exercise_derived_preset_mismatch_upgrade_impl(
+    pub(super) fn undo_last_project_edit_impl(
         &mut self,
-        req: &DriverDerivedPresetMismatchRequest,
-    ) -> Result<DriverDerivedPresetMismatchOutcome, StepError> {
-        let machine = builtin_machine_definitions()
-            .into_iter()
-            .find(|m| m.id.eq_ignore_ascii_case(&req.machine_id))
-            .ok_or_else(|| StepError::Execution(format!("unknown machine '{}'", req.machine_id)))?;
-        let dir = self.alloc_workspace("bdd_cli_derived_preset_mismatch")?;
-        let proj_path = dir.join("mismatch.chip.toml");
-        let applied_path = dir.join("applied.chip.toml");
-        let proj_arg = proj_path.to_string_lossy();
-        let applied_arg = applied_path.to_string_lossy();
-
-        let dia_arg = req.cutter_diameter_mm.to_string();
-        let flutes_arg = req.cutter_flutes.to_string();
-        let flute_len_arg = (req.stickout_mm - 4.0).max(8.0).to_string();
-        let stickout_arg = req.stickout_mm.to_string();
-        let rpm_arg = req.manual_rpm_override.to_string();
-        let tool_id = "bdd_custom_cutter";
-        let initial_preset_id = "bdd_init_preset";
-
+        project: &mut ProjectDocument,
+        fallback_snapshot: &ProjectDocument,
+    ) -> Result<bool, StepError> {
+        let (dir, snap_path) =
+            self.write_project_and_optional_model("bdd_cli_undo_snap", fallback_snapshot, None)?;
+        let restored_path = dir.join("restored.chip.toml");
+        let snap_arg = snap_path.to_string_lossy();
+        let restored_arg = restored_path.to_string_lossy();
         run_cli_ok(
-            &[
-                "project",
-                "new",
-                &proj_arg,
-                "--machine",
-                &req.machine_id,
-                "--material",
-                &req.initial_material_id,
-                "--pure-2d",
-                "--json",
-            ],
-            "project new",
-        )?;
-        run_cli_ok(
-            &[
-                "tools",
-                "add",
-                "--project",
-                &proj_arg,
-                "--id",
-                tool_id,
-                "--number",
-                "42",
-                "--name",
-                "BDD Custom Flat Endmill",
-                "--type",
-                "flat",
-                "--diameter",
-                &dia_arg,
-                "--flutes",
-                &flutes_arg,
-                "--flute-length",
-                &flute_len_arg,
-                "--stickout",
-                &stickout_arg,
-                "--json",
-            ],
-            "tools add",
-        )?;
-        run_cli_ok(
-            &[
-                "tools",
-                "add-preset",
-                "--project",
-                &proj_arg,
-                "--tool",
-                tool_id,
-                "--id",
-                initial_preset_id,
-                "--material-id",
-                &req.initial_material_id,
-                "--derive",
-                "--json",
-            ],
-            "tools add-preset --derive",
-        )?;
-        run_cli_ok(
-            &[
-                "op",
-                "add",
-                &proj_arg,
-                "--strategy",
-                "pocket-2d",
-                "--id",
-                "op_pocket",
-                "--tool",
-                tool_id,
-                "--preset",
-                initial_preset_id,
-                "--json",
-            ],
-            "op add",
-        )?;
-        run_cli_ok(
-            &[
-                "op",
-                "edit",
-                &proj_arg,
-                "--op",
-                "op_pocket",
-                "--rpm",
-                &rpm_arg,
-                "--json",
-            ],
-            "op edit --rpm",
-        )?;
-
-        // Switch project material to uncovered material (without --apply-presets)
-        let set_uncovered: ProjectSetPropsCliJson = run_cli_json(
-            &[
-                "project",
-                "set-properties",
-                &proj_arg,
-                "--material",
-                &req.uncovered_material_id,
-                "--json",
-            ],
-            "project set-properties --material",
-        )?;
-        let summary_before_apply = set_uncovered
-            .preset_match_summary
-            .ok_or_else(|| StepError::Assertion("missing preset_match_summary".to_string()))?;
-
-        // Inspect Machinability Advisor before applying presets
-        let adv_before: ProjectMachinabilityReport = run_cli_json(
-            &["advisor", "check", &proj_arg, "--json"],
-            "advisor check before apply",
-        )?;
-        let mismatch_finding = adv_before
-            .setups
-            .first()
-            .and_then(|s| s.operations.first())
-            .and_then(|o| {
-                o.findings
-                    .iter()
-                    .find(|f| f.kind == MachinabilityCheckKind::PresetMaterialMismatch)
-            });
-        let advisor_mismatch_warning_before =
-            mismatch_finding.is_some_and(|f| f.severity == MachinabilitySeverity::Warning);
-        let advisor_suggested_preset_id =
-            mismatch_finding.and_then(|f| match f.suggested_fix.as_ref() {
-                Some(MachinabilityFix::SetPresetId { preset_id, .. }) => Some(preset_id.clone()),
-                _ => None,
-            });
-
-        // Apply matching presets into applied_path (keeping proj_path as pre-apply snapshot)
-        let applied_json: ProjectSetPropsCliJson = run_cli_json(
-            &[
-                "project",
-                "set-properties",
-                &proj_arg,
-                "--material",
-                &req.uncovered_material_id,
-                "--apply-presets",
-                "-o",
-                &applied_arg,
-                "--json",
-            ],
-            "project set-properties --apply-presets",
-        )?;
-        let summary_after_apply = applied_json.preset_match_summary.ok_or_else(|| {
-            StepError::Assertion("missing preset_match_summary after".to_string())
-        })?;
-
-        let adv_after: ProjectMachinabilityReport = run_cli_json(
-            &["advisor", "check", &applied_arg, "--json"],
-            "advisor check after apply",
-        )?;
-        let advisor_mismatch_warning_after = adv_after.setups.iter().any(|s| {
-            s.operations.iter().any(|o| {
-                o.findings
-                    .iter()
-                    .any(|f| f.kind == MachinabilityCheckKind::PresetMaterialMismatch)
-            })
-        });
-
-        let match_derived: MatchPresetCliJson = run_cli_json(
-            &[
-                "tools",
-                "match-preset",
-                "--project",
-                &applied_arg,
-                "--tool",
-                tool_id,
-                "--material",
-                &req.uncovered_material_id,
-                "--derive-if-mismatch",
-                "--json",
-            ],
-            "tools match-preset --derive-if-mismatch",
-        )?;
-        let derived_preset_for_uncovered = match_derived.derived_preset.ok_or_else(|| {
-            StepError::Assertion(
-                "tools match-preset --derive-if-mismatch returned no derived_preset".to_string(),
-            )
-        })?;
-
-        let reloaded_applied = reload_project(&applied_path, "applied mismatch project")?;
-        let op_after = reloaded_applied
-            .setups
-            .first()
-            .and_then(|s| s.operations.first())
-            .ok_or_else(|| StepError::MissingState("op_after".to_string()))?;
-        let tool_after = reloaded_applied
-            .tool(&ToolId(tool_id.to_string()))
-            .ok_or_else(|| StepError::MissingState("tool_after".to_string()))?;
-        let uncovered_mat = reloaded_applied.effective_workpiece_material();
-        let preset_id_after_apply = op_after.preset_id.clone();
-        let manual_rpm_override_preserved = op_after.feed_overrides.spindle_rpm;
-        let effective_params_with_override = op_after.effective_cutting_params_with_material(
-            tool_after,
-            &uncovered_mat,
-            Some(machine.spindle.max_rpm),
-        );
-
-        // Rollback to the untouched pre-apply snapshot (`proj_path`, preserved via `-o`) via CLI
-        run_cli_ok(
-            &["project", "save", &proj_arg, "-o", &applied_arg, "--json"],
+            &["project", "save", &snap_arg, "-o", &restored_arg, "--json"],
             "project save rollback",
         )?;
-        let reloaded_rb = reload_project(&applied_path, "rolled-back project")?;
-        let preset_id_after_undo = reloaded_rb
-            .setups
-            .first()
-            .and_then(|s| s.operations.first())
-            .and_then(|o| o.preset_id.clone());
-
-        Ok(DriverDerivedPresetMismatchOutcome {
-            initial_preset_id: initial_preset_id.to_string(),
-            machine_max_rpm: machine.spindle.max_rpm,
-            summary_before_apply,
-            advisor_mismatch_warning_before,
-            advisor_suggested_preset_id,
-            updated_count: applied_json.presets_updated,
-            preset_id_after_apply,
-            summary_after_apply,
-            advisor_mismatch_warning_after,
-            manual_rpm_override_preserved,
-            effective_params_with_override,
-            derived_preset_for_uncovered,
-            preset_id_after_undo,
-        })
+        *project = reload_project(&restored_path, "rolled-back project")?;
+        Ok(true)
     }
 
-    pub(super) fn exercise_materialize_derived_preset_persistence_impl(
+    pub(super) fn check_machinability_advisor_impl(
         &mut self,
-        req: &DriverMaterializePresetRequest,
-    ) -> Result<DriverMaterializePresetOutcome, StepError> {
-        let machine = builtin_machine_definitions()
-            .into_iter()
-            .find(|m| m.id.eq_ignore_ascii_case(&req.machine_id))
-            .ok_or_else(|| StepError::Execution(format!("unknown machine '{}'", req.machine_id)))?;
-        let dir = self.alloc_workspace("bdd_cli_derived_preset_materialize")?;
-        let proj_path = dir.join("materialized.chip.toml");
+        project: &ProjectDocument,
+        machine: &MachineDefinition,
+    ) -> Result<ProjectMachinabilityReport, StepError> {
+        let (dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_advisor_check", project, None)?;
+        let machine_arg = machine_cli_arg(&dir, machine, "advisor check")?;
         let proj_arg = proj_path.to_string_lossy();
-
-        let dia_arg = req.cutter_diameter_mm.to_string();
-        let flutes_arg = req.cutter_flutes.to_string();
-        let flute_len_arg = (req.stickout_mm - 4.0).max(8.0).to_string();
-        let stickout_arg = req.stickout_mm.to_string();
-        let tool_id = "bdd_custom_no_preset_cutter";
-
-        run_cli_ok(
+        run_cli_json(
             &[
-                "project",
-                "new",
+                "advisor",
+                "check",
                 &proj_arg,
                 "--machine",
-                &req.machine_id,
-                "--material",
-                &req.material_id,
-                "--pure-2d",
+                &machine_arg,
                 "--json",
             ],
-            "project new",
-        )?;
-        run_cli_ok(
-            &[
-                "tools",
-                "add",
-                "--project",
-                &proj_arg,
-                "--id",
-                tool_id,
-                "--number",
-                "55",
-                "--name",
-                "BDD Presetless Endmill",
-                "--type",
-                "flat",
-                "--diameter",
-                &dia_arg,
-                "--flutes",
-                &flutes_arg,
-                "--flute-length",
-                &flute_len_arg,
-                "--stickout",
-                &stickout_arg,
-                "--json",
-            ],
-            "tools add",
-        )?;
-        run_cli_ok(
-            &[
-                "op",
-                "add",
-                &proj_arg,
-                "--strategy",
-                "pocket-2d",
-                "--id",
-                "op_mat",
-                "--tool",
-                tool_id,
-                "--preset",
-                "auto",
-                "--json",
-            ],
-            "op add --preset auto",
-        )?;
+            "advisor check --json",
+        )
+    }
 
-        // Materialize physics-derived preset onto the project tool with canonical material_id
+    pub(super) fn materialize_derived_preset_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        op_idx: usize,
+        _machine_max_rpm: Option<f64>,
+    ) -> Result<String, StepError> {
+        let (_dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_materialize", project, None)?;
+        let proj_arg = proj_path.to_string_lossy();
+        let op = project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(op_idx))
+            .ok_or_else(|| StepError::MissingState(format!("op ({setup_idx}, {op_idx})")))?;
+        let op_id = op.id.clone();
+        let tool_id = op
+            .tool_id
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("op.tool_id".to_string()))?
+            .0
+            .clone();
+        let material_id = project.effective_workpiece_material().id.clone();
+
         let added: ToolsAddPresetCliJson = run_cli_json(
             &[
                 "tools",
@@ -1078,9 +720,9 @@ impl CliDriver {
                 "--project",
                 &proj_arg,
                 "--tool",
-                tool_id,
+                &tool_id,
                 "--material-id",
-                &req.material_id,
+                &material_id,
                 "--derive",
                 "--json",
             ],
@@ -1093,81 +735,43 @@ impl CliDriver {
                 "set",
                 &proj_arg,
                 "--op",
-                "op_mat",
+                &op_id,
                 "--preset",
                 &saved_preset_id,
                 "--json",
             ],
             "op set --preset",
         )?;
-
-        // Verify via CLI inspect/match-preset + reload from disk
-        let mp: MatchPresetCliJson = run_cli_json(
-            &[
-                "tools",
-                "match-preset",
-                "--project",
-                &proj_arg,
-                "--tool",
-                tool_id,
-                "--material",
-                &req.material_id,
-                "--json",
-            ],
-            "tools match-preset after reload",
-        )?;
-        let match_quality_after_reload = match mp.quality.as_deref() {
-            Some("exact") => PresetMatchQuality::Exact,
-            Some("family_fallback") => PresetMatchQuality::FamilyFallback,
-            _ => PresetMatchQuality::Mismatch,
-        };
-        let info: ProjectInfoCliJson = run_cli_json(
-            &["project", "info", &proj_arg, "--json"],
-            "project info --json",
-        )?;
-
-        let reloaded = reload_project(&proj_path, "materialized project")?;
-        let reloaded_op_preset_id = reloaded
-            .setups
-            .first()
-            .and_then(|s| s.operations.first())
-            .and_then(|o| o.preset_id.clone());
-        let reloaded_preset = reloaded
-            .tool(&ToolId(tool_id.to_string()))
-            .and_then(|t| t.presets.iter().find(|p| p.id == saved_preset_id))
-            .cloned()
-            .ok_or_else(|| {
-                StepError::Assertion(format!(
-                    "reloaded tool missing materialized preset '{saved_preset_id}'"
-                ))
-            })?;
-
-        Ok(DriverMaterializePresetOutcome {
-            machine_max_rpm: machine.spindle.max_rpm,
-            saved_preset_id,
-            reloaded_op_preset_id,
-            reloaded_preset,
-            match_quality_after_reload,
-            summary_after_reload: info.preset_match_summary,
-        })
+        *project = reload_project(&proj_path, "after materialize preset")?;
+        Ok(saved_preset_id)
     }
 
-    pub(super) fn exercise_global_tool_cross_machine_availability_impl(
+    pub(super) fn register_and_list_global_tools_impl(
         &mut self,
-        req: &DriverGlobalToolCatalogRequest,
-    ) -> Result<DriverGlobalToolCatalogOutcome, StepError> {
-        let dir = self.alloc_workspace("bdd_cli_global_tools")?;
-        let cfg_dir = dir.join("config");
-        let proj_path = dir.join("global_tools.chip.toml");
-        let cfg_arg = cfg_dir.to_string_lossy();
-        let proj_arg = proj_path.to_string_lossy();
+        config_dir: &Path,
+        custom_tool: &Tool,
+        machine_ids: &[&str],
+    ) -> Result<Vec<DriverGlobalToolCatalogView>, StepError> {
+        let cfg_arg = config_dir.to_string_lossy();
+        let (dia, flutes, flute_len) = match &custom_tool.geometry {
+            CutterGeometry::FlatEndmill {
+                diameter_mm,
+                flutes,
+                flute_length_mm,
+                ..
+            } => (*diameter_mm, *flutes, *flute_length_mm),
+            other => {
+                return Err(StepError::Execution(format!(
+                    "expected FlatEndmill custom tool for CLI tools add, got {other:?}"
+                )));
+            }
+        };
+        let num_arg = custom_tool.tool_number.to_string();
+        let dia_arg = dia.to_string();
+        let flutes_arg = flutes.to_string();
+        let flute_len_arg = flute_len.to_string();
+        let stickout_arg = custom_tool.stickout_length_mm.to_string();
 
-        let num_arg = req.custom_tool_number.to_string();
-        let dia_arg = req.custom_tool_diameter_mm.to_string();
-        let flutes_arg = req.custom_tool_flutes.to_string();
-        let tool_name = format!("Custom Global Flat {}", req.custom_tool_number);
-
-        // 1. Add a user tool to isolated global config dir
         run_cli_ok(
             &[
                 "tools",
@@ -1175,11 +779,11 @@ impl CliDriver {
                 "--config-dir",
                 &cfg_arg,
                 "--id",
-                &req.custom_tool_id,
+                &custom_tool.id.0,
                 "--number",
                 &num_arg,
                 "--name",
-                &tool_name,
+                &custom_tool.name,
                 "--type",
                 "flat",
                 "--diameter",
@@ -1187,189 +791,102 @@ impl CliDriver {
                 "--flutes",
                 &flutes_arg,
                 "--flute-length",
-                "14.0",
+                &flute_len_arg,
                 "--stickout",
-                "20.0",
+                &stickout_arg,
                 "--json",
             ],
             "tools add --config-dir",
         )?;
 
-        // 2. Inspect global catalog under source_machine and target_machine
-        let source_list: ToolsListCliJson = run_cli_json(
-            &[
-                "tools",
-                "list",
-                "--machine",
-                &req.source_machine_id,
-                "--config-dir",
-                &cfg_arg,
-                "--json",
-            ],
-            "tools list --machine source",
-        )?;
-        let target_list: ToolsListCliJson = run_cli_json(
-            &[
-                "tools",
-                "list",
-                "--machine",
-                &req.target_machine_id,
-                "--config-dir",
-                &cfg_arg,
-                "--json",
-            ],
-            "tools list --machine target",
-        )?;
+        let mut views = Vec::with_capacity(machine_ids.len());
+        for &machine_id in machine_ids {
+            let list: ToolsListCliJson = run_cli_json(
+                &[
+                    "tools",
+                    "list",
+                    "--machine",
+                    machine_id,
+                    "--config-dir",
+                    &cfg_arg,
+                    "--json",
+                ],
+                &format!("tools list --machine {machine_id}"),
+            )?;
+            let entries = list
+                .tools
+                .into_iter()
+                .map(|t| DriverGlobalToolEntry {
+                    id: t.id,
+                    is_flat_endmill: t.kind.to_ascii_lowercase().contains("flat"),
+                    is_user: t.origin == "user",
+                    is_preferred: t.preferred,
+                })
+                .collect();
+            views.push(DriverGlobalToolCatalogView {
+                preferred_count: list.preferred_count,
+                entries,
+            });
+        }
+        Ok(views)
+    }
 
-        let custom_on_source = source_list
-            .tools
-            .iter()
-            .find(|t| t.id == req.custom_tool_id && t.origin == "user");
-        let custom_tool_present_on_source = custom_on_source.is_some();
-        let custom_tool_preferred_on_source = custom_on_source.is_some_and(|t| t.preferred);
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn assign_global_tool_to_new_op_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        config_dir: &Path,
+        _custom_tool: &Tool,
+        switch_machine_id: Option<&str>,
+        op_kind: OperationKind,
+        op_id: &str,
+        tool_id: &str,
+    ) -> Result<Option<String>, StepError> {
+        let (_dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_global_assign", project, None)?;
+        let proj_arg = proj_path.to_string_lossy();
+        let cfg_arg = config_dir.to_string_lossy();
 
-        // Pick a flat endmill preferred on target_machine that is NOT preferred on source_machine
-        let foreign_row = target_list
-            .tools
-            .iter()
-            .find(|t| {
-                t.preferred
-                    && t.kind.to_ascii_lowercase().contains("flat")
-                    && source_list
-                        .tools
-                        .iter()
-                        .any(|s| s.id == t.id && !s.preferred)
-            })
-            .ok_or_else(|| {
-                StepError::Execution(format!(
-                    "no flat endmill preferred on '{}' and non-preferred on '{}'",
-                    req.target_machine_id, req.source_machine_id
-                ))
-            })?;
-        let foreign_builtin_tool_id = foreign_row.id.clone();
-        let foreign_on_source = source_list
-            .tools
-            .iter()
-            .find(|t| t.id == foreign_builtin_tool_id);
-        let foreign_builtin_present_on_source = foreign_on_source.is_some();
-        let foreign_builtin_preferred_on_source = foreign_on_source.is_some_and(|t| t.preferred);
+        if let Some(target_id) = switch_machine_id {
+            run_cli_ok(
+                &[
+                    "project",
+                    "set-properties",
+                    &proj_arg,
+                    "--machine",
+                    target_id,
+                    "--config-dir",
+                    &cfg_arg,
+                    "--json",
+                ],
+                "project set-properties --machine",
+            )?;
+        }
 
-        // 3. Create project on source_machine and assign both foreign built-in & custom global tools
-        run_cli_ok(
-            &[
-                "project",
-                "new",
-                &proj_arg,
-                "--machine",
-                &req.source_machine_id,
-                "--pure-2d",
-                "--json",
-            ],
-            "project new source",
-        )?;
+        let strat = op_kind_cli_strategy(op_kind)?;
         run_cli_ok(
             &[
                 "op",
                 "add",
                 &proj_arg,
                 "--strategy",
-                "pocket-2d",
+                strat,
                 "--id",
-                "op_foreign",
+                op_id,
                 "--tool",
-                &foreign_builtin_tool_id,
+                tool_id,
                 "--config-dir",
                 &cfg_arg,
                 "--json",
             ],
-            "op add foreign tool",
+            "op add global tool",
         )?;
-        run_cli_ok(
-            &[
-                "op",
-                "add",
-                &proj_arg,
-                "--strategy",
-                "contour-2d",
-                "--id",
-                "op_custom",
-                "--tool",
-                &req.custom_tool_id,
-                "--config-dir",
-                &cfg_arg,
-                "--json",
-            ],
-            "op add custom tool",
-        )?;
-        let after_src = reload_project(&proj_path, "after source op assigns")?;
-        let assigned_foreign_tool_id_on_source = after_src.setups[0].operations[0]
-            .tool_id
-            .as_ref()
-            .map(|id| id.0.clone());
-        let assigned_custom_tool_id_on_source = after_src.setups[0].operations[1]
-            .tool_id
-            .as_ref()
-            .map(|id| id.0.clone());
-
-        // 4. Switch project to target_machine and assign custom global tool again
-        run_cli_ok(
-            &[
-                "project",
-                "set-properties",
-                &proj_arg,
-                "--machine",
-                &req.target_machine_id,
-                "--config-dir",
-                &cfg_arg,
-                "--json",
-            ],
-            "project set-properties --machine target",
-        )?;
-        run_cli_ok(
-            &[
-                "op",
-                "add",
-                &proj_arg,
-                "--strategy",
-                "pocket-2d",
-                "--id",
-                "op_after_switch",
-                "--tool",
-                &req.custom_tool_id,
-                "--config-dir",
-                &cfg_arg,
-                "--json",
-            ],
-            "op add custom tool after switch",
-        )?;
-        let after_tgt = reload_project(&proj_path, "after target op assign")?;
-        let assigned_custom_tool_id_after_switch = after_tgt.setups[0]
+        *project = reload_project(&proj_path, "after global tool op add")?;
+        Ok(project.setups[0]
             .operations
-            .last()
-            .and_then(|o| o.tool_id.as_ref())
-            .map(|id| id.0.clone());
-
-        let foreign_builtin_preferred_on_target = target_list
-            .tools
             .iter()
-            .any(|t| t.id == foreign_builtin_tool_id && t.preferred);
-        let custom_tool_present_on_target =
-            target_list.tools.iter().any(|t| t.id == req.custom_tool_id);
-
-        Ok(DriverGlobalToolCatalogOutcome {
-            source_preferred_count: source_list.preferred_count,
-            source_total_count: source_list.tools.len(),
-            custom_tool_present_on_source,
-            custom_tool_preferred_on_source,
-            foreign_builtin_tool_id,
-            foreign_builtin_present_on_source,
-            foreign_builtin_preferred_on_source,
-            assigned_foreign_tool_id_on_source,
-            assigned_custom_tool_id_on_source,
-            target_preferred_count: target_list.preferred_count,
-            foreign_builtin_preferred_on_target,
-            custom_tool_present_on_target,
-            assigned_custom_tool_id_after_switch,
-        })
+            .find(|o| o.id == op_id)
+            .and_then(|o| o.tool_id.as_ref())
+            .map(|id| id.0.clone()))
     }
 }

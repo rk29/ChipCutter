@@ -1266,7 +1266,12 @@ fn cli_driver_post_and_machine_guard_isolation() {
     use chip_machines::builtin_machine_definitions;
     use chip_post::builtin_post_profiles;
 
-    use crate::driver::{BddDriver as _, CliDriver};
+    use crate::{
+        driver::CliDriver,
+        workflows::profile_guards::{
+            run_machine_profile_guards_and_clone, run_post_profile_guards_and_clone,
+        },
+    };
 
     let mut drv = CliDriver::new();
 
@@ -1274,7 +1279,8 @@ fn cli_driver_post_and_machine_guard_isolation() {
     let Some(builtin_post) = posts.first() else {
         panic!("builtin post profiles must not be empty");
     };
-    let post_outcome = drv.exercise_post_profile_guards_and_clone(
+    let post_outcome = run_post_profile_guards_and_clone(
+        &mut drv,
         builtin_post,
         "bdd_unit_custom_post",
         "BDD Unit Custom Post",
@@ -1296,7 +1302,8 @@ fn cli_driver_post_and_machine_guard_isolation() {
     let Some(builtin_machine) = machines.first() else {
         panic!("builtin machine definitions must not be empty");
     };
-    let mach_outcome = drv.exercise_machine_profile_guards_and_clone(
+    let mach_outcome = run_machine_profile_guards_and_clone(
+        &mut drv,
         builtin_machine,
         "bdd_unit_custom_mach",
         "BDD Unit Custom Machine",
@@ -1619,7 +1626,8 @@ fn gui_driver_profile_guards_feeds_and_home_config_isolation() {
     let Some(builtin_post) = posts.first() else {
         panic!("builtin post profiles must not be empty");
     };
-    let post_out = drv.exercise_post_profile_guards_and_clone(
+    let post_out = crate::workflows::profile_guards::run_post_profile_guards_and_clone(
+        &mut drv,
         builtin_post,
         "bdd_gui_unit_post",
         "BDD GUI Unit Post",
@@ -1641,7 +1649,8 @@ fn gui_driver_profile_guards_feeds_and_home_config_isolation() {
     let Some(builtin_machine) = machines.first() else {
         panic!("builtin machine definitions must not be empty");
     };
-    let mach_out = drv.exercise_machine_profile_guards_and_clone(
+    let mach_out = crate::workflows::profile_guards::run_machine_profile_guards_and_clone(
+        &mut drv,
         builtin_machine,
         "bdd_gui_unit_mach",
         "BDD GUI Unit Machine",

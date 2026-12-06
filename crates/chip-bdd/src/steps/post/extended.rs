@@ -1045,7 +1045,8 @@ fn when_guard_and_clone_post_profile(world: &mut BddWorld) -> Result<(), StepErr
     let custom_id = format!("shop_custom_post_{suffix}");
     let custom_name = format!("Shop Custom {suffix}");
 
-    let outcome = world.driver.exercise_post_profile_guards_and_clone(
+    let outcome = crate::workflows::profile_guards::run_post_profile_guards_and_clone(
+        &mut *world.driver,
         &builtin,
         &custom_id,
         &custom_name,
@@ -1462,7 +1463,8 @@ fn when_guard_and_clone_machine_profile(world: &mut BddWorld) -> Result<(), Step
     let custom_name = format!("Shop Mill {suffix}");
     let expected_x = builtin.travel_mm.x_mm + extra_x;
 
-    let outcome = world.driver.exercise_machine_profile_guards_and_clone(
+    let outcome = crate::workflows::profile_guards::run_machine_profile_guards_and_clone(
+        &mut *world.driver,
         &builtin,
         &custom_id,
         &custom_name,

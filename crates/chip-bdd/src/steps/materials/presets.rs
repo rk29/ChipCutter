@@ -9,6 +9,7 @@ use chip_tools::{
 use super::state::ProjectMaterialCapture;
 use crate::{
     registry::{StepError, StepRegistry},
+    workflows::tools_and_presets::run_material_preset_workflow,
     world::BddWorld,
 };
 
@@ -122,7 +123,8 @@ fn when_exercise_project_workpiece_material_automatch_and_undo(
         .f64_step("doc_rpm_override", 8_500.0, 13_500.0, 250.0);
     let expected_doc_feed = world.rng.f64_step("doc_feed_override", 220.0, 480.0, 20.0);
 
-    let out = world.driver.exercise_material_preset_workflow(
+    let out = run_material_preset_workflow(
+        &mut *world.driver,
         manual_rpm_override,
         expected_doc_rpm,
         expected_doc_feed,

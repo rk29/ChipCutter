@@ -11,7 +11,6 @@ pub mod cli;
 pub mod gui;
 pub mod in_process;
 pub(crate) mod mcp_shared;
-pub(crate) mod orientation_workholding_shared;
 
 use std::{
     env, fmt, fs,
@@ -22,10 +21,10 @@ use std::{
 
 use chip_cad::{CadDocument, CadError, FaceId, MeasurementResult, MeshUnitKind, ModelTransform};
 use chip_cam::{
-    CamError, EffectiveCuttingParams, FixtureGridPattern, FixturePlateClamp, FixturePlatePin,
-    FixturePlatePreset, FixturePlateSlotIssue, GeneratedToolpath, GridCoord, OperationStatus,
-    PinWcsZDatum, ProbedPinDatumSummary, ReachAnalysisResult, ResolvedSetup, RotaryChuckKind,
-    RotaryFixturePreset, RotaryJawOrientation, SetupModelTransform, StockTransform,
+    CamError, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, FixturePlateSlotIssue,
+    GeneratedToolpath, GridCoord, OperationKind, PinWcsZDatum, ProbedPinDatumSummary,
+    ReachAnalysisResult, ResolvedSetup, RotaryChuckKind, RotaryFixturePreset, RotaryJawOrientation,
+    StockTransform,
 };
 use chip_cli::CliRunOutput;
 use chip_machines::MachineDefinition;
@@ -33,8 +32,8 @@ use chip_math::{ArcPolyline2D, DVec2, DVec3};
 use chip_post::{PostError, PostOutputFile, PostProfile};
 use chip_project::{
     CadReloadReport, FixturePlateWorkflowConfig, FlipJigConfig, FlipJigPlan, ProjectDocument,
-    ProjectMachinabilityReport, ProjectPresetMatchSummary, ProjectValidationReport, SoftJawConfig,
-    SoftJawPlan, TempExtractGuard, ToolpathCache, create_private_temp_extract_dir,
+    ProjectMachinabilityReport, ProjectValidationReport, SoftJawConfig, SoftJawPlan,
+    TempExtractGuard, ToolpathCache, create_private_temp_extract_dir,
 };
 use chip_sim::{
     SetupSimulationResult, SimDiagnostic, SimDiagnosticCounts, SimEngineKind, SimResolution,
@@ -42,10 +41,7 @@ use chip_sim::{
 };
 use chip_sketch::{DxfImportReport, SketchTextSpec, SvgImportReport, VectorImportUnits};
 use chip_stock::StockErrorReport;
-use chip_tools::{
-    ChipThinningHint, CuttingPreset, FusionImportError, FusionImportReport, PresetMatchQuality,
-    Tool,
-};
+use chip_tools::{ChipThinningHint, CuttingPreset, FusionImportError, FusionImportReport, Tool};
 
 use crate::registry::StepError;
 
@@ -82,7 +78,7 @@ impl DriverKind {
     #[must_use]
     pub fn create_driver(self) -> Box<dyn BddDriver> {
         match self {
-            Self::InProcess => Box::new(InProcessDriver),
+            Self::InProcess => Box::new(InProcessDriver::new()),
             Self::Cli => Box::new(CliDriver::new()),
             Self::Gui => Box::new(GuiDriver::new()),
         }
@@ -492,24 +488,73 @@ pub struct DriverFeedsCalcResult {
     pub adaptive_feed: f64,
 }
 
-/// Outcome of exercising built-in post-processor read-only guards and custom cloning.
-#[derive(Debug)]
-pub struct DriverPostGuardOutcome {
-    pub save_builtin_err: Option<PostError>,
-    pub delete_builtin_err: Option<PostError>,
-    pub shadow_clone_err: Option<PostError>,
-    pub reloaded_custom: Option<PostProfile>,
-    pub custom_deleted: bool,
+/// Atomic post-processor profile store action executed inside an isolated `config_dir`.
+#[derive(Debug, Clone)]
+pub enum DriverPostProfileAction<'a> {
+    /// Clone `source` onto `target_id` with `target_name` and persist in `config_dir`.
+    Clone {
+        source: &'a PostProfile,
+        target_id: &'a str,
+        target_name: &'a str,
+    },
+    /// Edit `coord_decimals` on `profile` and persist in `config_dir`.
+    EditCoordDecimals {
+        profile: &'a PostProfile,
+        coord_decimals: usize,
+    },
+    /// Delete profile `id` from `config_dir`.
+    Delete { id: &'a str },
 }
 
-/// Outcome of exercising built-in machine profile read-only guards and custom cloning.
-#[derive(Debug)]
-pub struct DriverMachineGuardOutcome {
-    pub save_builtin_err: Option<String>,
-    pub delete_builtin_err: Option<String>,
-    pub shadow_clone_err: Option<String>,
-    pub reloaded_custom: Option<MachineDefinition>,
-    pub builtin_still_readonly: bool,
+/// Atomic machine profile store action executed inside an isolated `config_dir`.
+#[derive(Debug, Clone)]
+pub enum DriverMachineProfileAction<'a> {
+    /// Clone `source` onto `target_id` with `target_name` and persist in `config_dir`.
+    Clone {
+        source: &'a MachineDefinition,
+        target_id: &'a str,
+        target_name: &'a str,
+    },
+    /// Edit `travel_mm.x_mm` on `machine` and persist in `config_dir`.
+    EditXTravel {
+        machine: &'a MachineDefinition,
+        x_travel_mm: f64,
+    },
+    /// Delete machine `id` from `config_dir`.
+    Delete { id: &'a str },
+}
+
+/// Specification for applying an independent per-setup model pose via
+/// [`BddDriver::set_setup_model_pose`].
+#[derive(Debug, Clone)]
+pub enum DriverModelPoseSpec {
+    /// Rotate by `angle_deg` around `axis` about the CAD AABB center, then translate.
+    AxisAngle {
+        axis: [f64; 3],
+        angle_deg: f64,
+        translate_mm: [f64; 3],
+    },
+    /// Apply direct intrinsic XYZ Euler angles (degrees) and linear translation.
+    Euler {
+        euler_deg: [f64; 3],
+        translate_mm: [f64; 3],
+    },
+}
+
+/// Single tool entry in a Global Tool Library catalog view for an active machine.
+#[derive(Debug, Clone)]
+pub struct DriverGlobalToolEntry {
+    pub id: String,
+    pub is_flat_endmill: bool,
+    pub is_user: bool,
+    pub is_preferred: bool,
+}
+
+/// Driver-neutral Global Tool Library catalog view queried for a specific machine profile.
+#[derive(Debug, Clone)]
+pub struct DriverGlobalToolCatalogView {
+    pub preferred_count: usize,
+    pub entries: Vec<DriverGlobalToolEntry>,
 }
 
 /// Specification for authoring a parametric stock-linked sketch with rectangle and bolt circle.
@@ -526,25 +571,6 @@ pub struct DriverParametricSketchSpec {
     pub hole_dia_mm: f64,
     pub hole_count: u32,
     pub start_angle_deg: f64,
-}
-
-/// Outcome of exercising the ATC workpiece material auto-match & preset application workflow.
-#[derive(Debug, Clone)]
-pub struct DriverMaterialWorkflowOutcome {
-    pub effective_initial_material_id: String,
-    pub op0_initial_preset: Option<String>,
-    pub op1_initial_preset: Option<String>,
-    pub op0_preset_after_apply: Option<String>,
-    pub op0_rpm_after_apply: Option<f64>,
-    pub op0_preset_after_undo: Option<String>,
-    pub doc_unmatched_before: (usize, usize),
-    pub doc_updated_count: usize,
-    pub doc_op0_preset_after: Option<String>,
-    pub doc_op0_rpm_after: Option<f64>,
-    pub doc_op0_feed_after: Option<f64>,
-    pub doc_op0_status_after: OperationStatus,
-    pub doc_op1_status_after: OperationStatus,
-    pub doc_unmatched_after: (usize, usize),
 }
 
 /// Parameters for posting G-code for a setup through [`BddDriver::post_project_setup`].
@@ -656,221 +682,7 @@ pub struct DriverPlateFlipOutcome {
     pub emit_probe_macro: bool,
 }
 
-/// Request parameters for verifying mismatch detection, Machinability Advisor warning,
-/// physics-derived preset upgrade, manual override preservation, and Undo/rollback.
-#[derive(Debug, Clone)]
-pub struct DriverDerivedPresetMismatchRequest {
-    pub machine_id: String,
-    pub initial_material_id: String,
-    pub uncovered_material_id: String,
-    pub cutter_diameter_mm: f64,
-    pub cutter_flutes: u32,
-    pub stickout_mm: f64,
-    pub manual_rpm_override: f64,
-}
-
-/// Outcome of [`BddDriver::exercise_derived_preset_mismatch_upgrade`].
-#[derive(Debug, Clone)]
-pub struct DriverDerivedPresetMismatchOutcome {
-    pub initial_preset_id: String,
-    pub machine_max_rpm: f64,
-    pub summary_before_apply: ProjectPresetMatchSummary,
-    pub advisor_mismatch_warning_before: bool,
-    pub advisor_suggested_preset_id: Option<String>,
-    pub updated_count: usize,
-    pub preset_id_after_apply: Option<String>,
-    pub summary_after_apply: ProjectPresetMatchSummary,
-    pub advisor_mismatch_warning_after: bool,
-    pub manual_rpm_override_preserved: Option<f64>,
-    pub effective_params_with_override: EffectiveCuttingParams,
-    pub derived_preset_for_uncovered: CuttingPreset,
-    pub preset_id_after_undo: Option<String>,
-}
-
-/// Request parameters for materializing a physics-derived preset onto a project tool and
-/// verifying canonical `material_id` persistence across `.chip.toml` save/reload.
-#[derive(Debug, Clone)]
-pub struct DriverMaterializePresetRequest {
-    pub machine_id: String,
-    pub material_id: String,
-    pub cutter_diameter_mm: f64,
-    pub cutter_flutes: u32,
-    pub stickout_mm: f64,
-}
-
-/// Outcome of [`BddDriver::exercise_materialize_derived_preset_persistence`].
-#[derive(Debug, Clone)]
-pub struct DriverMaterializePresetOutcome {
-    pub machine_max_rpm: f64,
-    pub saved_preset_id: String,
-    pub reloaded_op_preset_id: Option<String>,
-    pub reloaded_preset: CuttingPreset,
-    pub match_quality_after_reload: PresetMatchQuality,
-    pub summary_after_reload: ProjectPresetMatchSummary,
-}
-
-/// Request parameters for verifying Global Tool Library cross-machine availability and
-/// machine-preferred prioritization.
-#[derive(Debug, Clone)]
-pub struct DriverGlobalToolCatalogRequest {
-    pub source_machine_id: String,
-    pub target_machine_id: String,
-    pub custom_tool_id: String,
-    pub custom_tool_number: u32,
-    pub custom_tool_diameter_mm: f64,
-    pub custom_tool_flutes: u32,
-}
-
-/// Outcome of [`BddDriver::exercise_global_tool_cross_machine_availability`].
-#[derive(Debug, Clone)]
-pub struct DriverGlobalToolCatalogOutcome {
-    pub source_preferred_count: usize,
-    pub source_total_count: usize,
-    pub custom_tool_present_on_source: bool,
-    pub custom_tool_preferred_on_source: bool,
-    pub foreign_builtin_tool_id: String,
-    pub foreign_builtin_present_on_source: bool,
-    pub foreign_builtin_preferred_on_source: bool,
-    pub assigned_foreign_tool_id_on_source: Option<String>,
-    pub assigned_custom_tool_id_on_source: Option<String>,
-    pub target_preferred_count: usize,
-    pub foreign_builtin_preferred_on_target: bool,
-    pub custom_tool_present_on_target: bool,
-    pub assigned_custom_tool_id_after_switch: Option<String>,
-}
-
-/// Request parameters for verifying built-in 4th-axis rotary module collision fixtures.
-#[derive(Debug, Clone)]
-pub struct DriverRotaryFixtureRequest {
-    pub preset: RotaryFixturePreset,
-    pub chuck_kind: RotaryChuckKind,
-    pub jaw_orientation: RotaryJawOrientation,
-    pub include_tailstock: bool,
-    pub stock_diameter_mm: f64,
-    pub stock_length_mm: f64,
-}
-
-/// Outcome of [`BddDriver::exercise_rotary_module_fixture`].
-#[derive(Debug, Clone)]
-pub struct DriverRotaryFixtureOutcome {
-    pub default_chuck_is_four_jaw: bool,
-    pub applied_chuck_kind: RotaryChuckKind,
-    pub applied_jaw_orientation: RotaryJawOrientation,
-    pub has_tailstock: bool,
-    pub resolved_triangle_count: usize,
-    pub resolved_span_u_mm: f64,
-    pub encroaching_fixture_collisions: usize,
-    pub safe_fixture_collisions: usize,
-}
-
-/// Request parameters for verifying SMW 20mm staggered default grid, `"makera-z1"` alias
-/// resolution, and opposite-end/side balanced clamps.
-#[derive(Debug, Clone)]
-pub struct DriverSmwAliasClampsRequest {
-    pub part_size_xyz_mm: [f64; 3],
-    pub flip_axis: chip_project::FlipAxis,
-}
-
-/// Outcome of [`BddDriver::exercise_smw_plate_alias_and_opposing_clamps`].
-#[derive(Debug, Clone)]
-pub struct DriverSmwAliasClampsOutcome {
-    pub smw_default_pattern: FixtureGridPattern,
-    pub alias_resolved_id: String,
-    pub alias_resolved_name: String,
-    pub clamp_count: usize,
-    pub clamp_inward_dot: f64,
-    pub sim_fixture_collisions: usize,
-    pub sim_rapid_crashes: usize,
-}
-
-/// Request parameters for verifying independent per-setup model orientation & placement,
-/// two-setup volumetric carryover, and Undo rollback.
-#[derive(Debug, Clone)]
-pub struct DriverPerSetupModelPoseRequest {
-    pub part_size_xyz_mm: [f64; 3],
-    pub setup1_axis: [f64; 3],
-    pub setup1_angle_deg: f64,
-    pub setup1_translate_mm: [f64; 3],
-    pub setup2_euler_deg: [f64; 3],
-    pub setup2_translate_mm: [f64; 3],
-}
-
-/// Outcome of [`BddDriver::exercise_per_setup_model_pose_carryover_and_undo`].
-#[derive(Debug, Clone)]
-pub struct DriverPerSetupModelPoseOutcome {
-    pub setup1_model_aabb_size: [f64; 3],
-    pub setup2_model_aabb_size: [f64; 3],
-    pub setup1_pose_unchanged_after_setup2_edit: bool,
-    pub setup1_pose_applied: SetupModelTransform,
-    pub setup2_pose_applied: SetupModelTransform,
-    pub carryover_from_setup1: Option<String>,
-    pub setup1_removed_volume_mm3: f64,
-    pub setup2_starting_volume_mm3: f64,
-    pub setup2_initial_volume_mm3: f64,
-    pub total_critical_errors: usize,
-    pub pose_restored_after_undo: bool,
-}
-
-/// Request parameters for verifying arbitrary rotated/translated stock orientation, automatic
-/// volumetric Tri-Dexel promotion, facing + 3D roughing clearance, and `.chip.toml` round-trip
-/// persistence.
-#[derive(Debug, Clone)]
-pub struct DriverOrientedStockRequest {
-    pub part_size_xyz_mm: [f64; 3],
-    pub tilt_rx_deg: f64,
-    pub tilt_ry_deg: f64,
-    pub yaw_rz_deg: f64,
-    pub translate_mm: [f64; 3],
-    pub stock_margin_xy_mm: f64,
-    pub stock_margin_top_mm: f64,
-    pub stock_margin_bottom_mm: f64,
-}
-
-/// Outcome of [`BddDriver::exercise_oriented_stock_volumetric_sim_and_roundtrip`].
-#[derive(Debug, Clone)]
-pub struct DriverOrientedStockOutcome {
-    pub requires_volumetric_sim: bool,
-    pub sim_stock_kind: String,
-    pub facing_and_roughing_generated: bool,
-    pub removed_volume_mm3: f64,
-    pub critical_error_count: usize,
-    pub reloaded_stock_transform: StockTransform,
-}
-
-/// Request parameters for verifying read-only default protection and write-enabled automated
-/// CAM project authoring, validation, simulation, and G-code posting.
-#[derive(Debug, Clone)]
-pub struct DriverMcpWorkflowRequest {
-    pub stock_x_mm: f64,
-    pub stock_y_mm: f64,
-    pub stock_z_mm: f64,
-    pub pocket_width_mm: f64,
-    pub pocket_height_mm: f64,
-    pub pocket_depth_mm: f64,
-}
-
-/// Outcome of [`BddDriver::exercise_mcp_project_build_workflow`].
-#[derive(Debug, Clone)]
-pub struct DriverMcpWorkflowOutcome {
-    pub readonly_allowed_reads: bool,
-    pub readonly_blocked_writes: bool,
-    pub readonly_guided_allow_write: bool,
-    pub validation_passed: bool,
-    pub simulation_passed: bool,
-    pub critical_error_count: usize,
-    pub gcode_file_count: usize,
-    pub summary_file_exists: bool,
-}
-
-/// Request parameters for verifying MCP transport security (non-loopback mandatory bearer token,
-/// `401` on missing/wrong token, `403` on cross-origin) and Undo state preservation.
-#[derive(Debug, Clone)]
-pub struct DriverMcpSecurityUndoRequest {
-    pub bearer_token: String,
-    pub authorized_op_name: String,
-}
-
-/// Outcome of [`BddDriver::exercise_mcp_security_and_undo`].
+/// Outcome of [`BddDriver::probe_mcp_security_and_undo`].
 #[derive(Debug, Clone)]
 pub struct DriverMcpSecurityUndoOutcome {
     pub unauthenticated_network_bind_refused: bool,
@@ -880,30 +692,6 @@ pub struct DriverMcpSecurityUndoOutcome {
     pub project_untouched_after_rejections: bool,
     pub authorized_edit_applied: bool,
     pub undo_restored_prior_state: bool,
-}
-
-/// Request parameters for verifying live desktop GUI MCP session inspection, camera/visibility
-/// controls, and offscreen PNG viewport preview capture.
-#[derive(Debug, Clone)]
-pub struct DriverGuiMcpViewportRequest {
-    pub camera_preset: String,
-    pub orthographic: bool,
-    pub show_rapids: bool,
-    pub show_grid: bool,
-    pub width: u32,
-    pub height: u32,
-}
-
-/// Outcome of [`BddDriver::exercise_gui_mcp_viewport_inspection`].
-#[derive(Debug, Clone)]
-pub struct DriverGuiMcpViewportOutcome {
-    pub session_matches_project: bool,
-    pub camera_applied: bool,
-    pub visibility_applied: bool,
-    pub png_valid_header: bool,
-    pub captured_width: u32,
-    pub captured_height: u32,
-    pub has_nonzero_pixels: bool,
 }
 
 /// Outcome of validating/opening a project file on disk (legacy migration vs corrupted/future).
@@ -1164,31 +952,28 @@ pub trait BddDriver {
         material_id: &str,
     ) -> Result<Option<String>, StepError>;
 
-    /// Exercises the ATC project workpiece material auto-match, override preservation, and rollback workflow.
-    fn exercise_material_preset_workflow(
+    /// Executes an atomic post-profile store action (clone, edit, or delete) inside `config_dir`.
+    fn run_post_profile_action(
         &mut self,
-        manual_rpm_override: f64,
-        expected_doc_rpm: f64,
-        expected_doc_feed: f64,
-    ) -> Result<DriverMaterialWorkflowOutcome, StepError>;
+        config_dir: &Path,
+        action: DriverPostProfileAction<'_>,
+    ) -> Result<Result<(), PostError>, StepError>;
 
-    /// Exercises read-only guards on a built-in post profile plus cloning, editing, discovery, and deletion.
-    fn exercise_post_profile_guards_and_clone(
-        &mut self,
-        builtin: &PostProfile,
-        custom_id: &str,
-        custom_name: &str,
-        custom_decimals: usize,
-    ) -> Result<DriverPostGuardOutcome, StepError>;
+    /// Lists all available post-processor profiles (built-ins + custom profiles in `config_dir`).
+    fn list_post_profiles(&mut self, config_dir: &Path) -> Result<Vec<PostProfile>, StepError>;
 
-    /// Exercises read-only guards on a built-in machine profile plus cloning, editing, and discovery.
-    fn exercise_machine_profile_guards_and_clone(
+    /// Executes an atomic machine-profile store action (clone, edit, or delete) inside `config_dir`.
+    fn run_machine_profile_action(
         &mut self,
-        builtin: &MachineDefinition,
-        custom_id: &str,
-        custom_name: &str,
-        new_x_travel_mm: f64,
-    ) -> Result<DriverMachineGuardOutcome, StepError>;
+        config_dir: &Path,
+        action: DriverMachineProfileAction<'_>,
+    ) -> Result<Result<(), String>, StepError>;
+
+    /// Lists all available machine profiles (built-ins + custom profiles in `config_dir`).
+    fn list_machine_profiles(
+        &mut self,
+        config_dir: &Path,
+    ) -> Result<Vec<MachineDefinition>, StepError>;
 
     /// Resolves a Setup's WCS frame, stock AABB, model AABB, and rotary envelope.
     fn resolve_setup(
@@ -1280,73 +1065,145 @@ pub trait BddDriver {
         config: &FixturePlateWorkflowConfig,
     ) -> Result<DriverPlateFlipOutcome, StepError>;
 
-    /// Exercises material mismatch detection, Machinability Advisor flagging, physics-derived
-    /// preset upgrade, manual override preservation, and Undo/rollback.
-    fn exercise_derived_preset_mismatch_upgrade(
+    /// Adds a built-in 4th-axis rotary module fixture to `project.setups[setup_idx]`.
+    /// When `chuck_override` / `jaw_override` are `None`, preserves the preset defaults.
+    #[allow(clippy::too_many_arguments)]
+    fn add_rotary_module_fixture(
         &mut self,
-        req: &DriverDerivedPresetMismatchRequest,
-    ) -> Result<DriverDerivedPresetMismatchOutcome, StepError>;
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        preset: RotaryFixturePreset,
+        chuck_override: Option<RotaryChuckKind>,
+        jaw_override: Option<RotaryJawOrientation>,
+        include_tailstock: bool,
+    ) -> Result<usize, StepError>;
 
-    /// Exercises saving a physics-derived preset onto a project tool with canonical `material_id`
-    /// and verifying exact-match persistence across `.chip.toml` save and reload.
-    fn exercise_materialize_derived_preset_persistence(
+    /// Resolves a built-in or user machine profile by canonical ID or alias (e.g., `"makera-z1"`).
+    fn resolve_machine_profile(
         &mut self,
-        req: &DriverMaterializePresetRequest,
-    ) -> Result<DriverMaterializePresetOutcome, StepError>;
+        id_or_alias: &str,
+    ) -> Result<MachineDefinition, StepError>;
 
-    /// Exercises Global Tool Library prioritization of machine-preferred tools while keeping
-    /// non-preferred user and built-in cutters assignable across machine switches.
-    fn exercise_global_tool_cross_machine_availability(
+    /// Applies an independent per-setup `SetupModelTransform` to `project.setups[setup_idx]`.
+    fn set_setup_model_pose(
         &mut self,
-        req: &DriverGlobalToolCatalogRequest,
-    ) -> Result<DriverGlobalToolCatalogOutcome, StepError>;
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        spec: &DriverModelPoseSpec,
+    ) -> Result<(), StepError>;
 
-    /// Exercises built-in 4th-axis rotary module fixtures (headstock, 4-jaw/3-jaw chuck,
-    /// tailstock) and verifies encroaching collision detection vs. safe-clearance passes.
-    fn exercise_rotary_module_fixture(
+    /// Reverts the last model-pose edit on `project.setups[setup_idx]` (via `UndoHistory` /
+    /// GUI `undo_headless` / CLI `setup set-model-pose --reset`).
+    fn revert_setup_model_pose(
         &mut self,
-        req: &DriverRotaryFixtureRequest,
-    ) -> Result<DriverRotaryFixtureOutcome, StepError>;
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<bool, StepError>;
 
-    /// Exercises SMW 20mm staggered combined default hole grid, `"makera-z1"` machine alias
-    /// resolution, and opposing balanced 2-clamp placement in the modular plate flip wizard.
-    fn exercise_smw_plate_alias_and_opposing_clamps(
+    /// Applies a `StockTransform` (rotation + translation) to `project.setups[setup_idx]`.
+    fn set_setup_stock_transform(
         &mut self,
-        req: &DriverSmwAliasClampsRequest,
-    ) -> Result<DriverSmwAliasClampsOutcome, StepError>;
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        transform: StockTransform,
+    ) -> Result<(), StepError>;
 
-    /// Exercises independent per-setup `SetupModelTransform` across Op 1 and Op 2 on one shared
-    /// 3D part, volumetric stock carryover simulation, and Undo restoration.
-    fn exercise_per_setup_model_pose_carryover_and_undo(
+    /// Saves `project` to a `.chip.toml` file on disk and reloads it through the driver surface.
+    fn save_and_reload_project(
         &mut self,
-        req: &DriverPerSetupModelPoseRequest,
-    ) -> Result<DriverPerSetupModelPoseOutcome, StepError>;
+        project: &ProjectDocument,
+    ) -> Result<ProjectDocument, StepError>;
 
-    /// Exercises arbitrary rotated and translated `StockTransform`, automatic volumetric simulation
-    /// promotion on X/Y tilt, facing + 3D roughing clearance, and `.chip.toml` persistence.
-    fn exercise_oriented_stock_volumetric_sim_and_roundtrip(
+    /// Creates a project for `machine_id` and `material_id` and adds `op_kinds` so each newly
+    /// added operation auto-matches the active workpiece material preset.
+    fn create_project_and_add_ops_for_material(
         &mut self,
-        req: &DriverOrientedStockRequest,
-    ) -> Result<DriverOrientedStockOutcome, StepError>;
+        machine_id: &str,
+        material_id: &str,
+        op_kinds: &[OperationKind],
+    ) -> Result<ProjectDocument, StepError>;
 
-    /// Exercises standalone read-only default gating and write-enabled automated CAM authoring,
-    /// validation, stock simulation, and G-code posting.
-    fn exercise_mcp_project_build_workflow(
+    /// Sets `project`'s workpiece material to `material_id` and, when `apply_matching_presets`
+    /// is `true`, updates unmatched operations to match while preserving manual overrides.
+    fn apply_workpiece_material_presets(
         &mut self,
-        req: &DriverMcpWorkflowRequest,
-    ) -> Result<DriverMcpWorkflowOutcome, StepError>;
+        project: &mut ProjectDocument,
+        material_id: &str,
+        apply_matching_presets: bool,
+    ) -> Result<usize, StepError>;
 
-    /// Exercises non-loopback bearer-token enforcement, `401`/`403` security rejections, authorized
-    /// edit application, and Undo rollback.
-    fn exercise_mcp_security_and_undo(
+    /// Undoes the last project edit recorded by this driver (`UndoHistory` / GUI `undo_headless`),
+    /// or restores `fallback_snapshot` through `chipcutter project save` on stateless CLI runs.
+    fn undo_last_project_edit(
         &mut self,
-        req: &DriverMcpSecurityUndoRequest,
+        project: &mut ProjectDocument,
+        fallback_snapshot: &ProjectDocument,
+    ) -> Result<bool, StepError>;
+
+    /// Runs `advisor check` on `project` against `machine` independent of structural CAD/sketch validation.
+    fn check_machinability_advisor(
+        &mut self,
+        project: &ProjectDocument,
+        machine: &MachineDefinition,
+    ) -> Result<ProjectMachinabilityReport, StepError>;
+
+    /// Materializes a physics-derived cutting preset onto `project.setups[setup_idx].operations[op_idx]`'s
+    /// cutter for the active workpiece material, assigns it to the operation, and returns the saved preset ID.
+    fn materialize_derived_preset(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        op_idx: usize,
+        machine_max_rpm: Option<f64>,
+    ) -> Result<String, StepError>;
+
+    /// Registers `custom_tool` in the isolated user Global Tool Library under `config_dir` and
+    /// returns catalog views prioritized for each machine ID in `machine_ids`.
+    fn register_and_list_global_tools(
+        &mut self,
+        config_dir: &Path,
+        custom_tool: &Tool,
+        machine_ids: &[&str],
+    ) -> Result<Vec<DriverGlobalToolCatalogView>, StepError>;
+
+    /// Optionally switches `project` to `switch_machine_id`, adds a new operation of `op_kind`
+    /// with ID `op_id`, and assigns `tool_id` from the Global Tool Library under `config_dir`.
+    #[allow(clippy::too_many_arguments)]
+    fn assign_global_tool_to_new_op(
+        &mut self,
+        project: &mut ProjectDocument,
+        config_dir: &Path,
+        custom_tool: &Tool,
+        switch_machine_id: Option<&str>,
+        op_kind: OperationKind,
+        op_id: &str,
+        tool_id: &str,
+    ) -> Result<Option<String>, StepError>;
+
+    /// Executes an ordered sequence of `(tool_name, arguments)` MCP calls over this driver's native
+    /// MCP transport (`InProcess`: direct `McpServer`, `Cli`: standalone HTTP server + optional
+    /// `chipcutter validate`, `Gui`: embedded `ChipCutterApp` HTTP MCP server).
+    fn run_mcp_tool_sequence(
+        &mut self,
+        config_dir: &Path,
+        calls: &[(&str, serde_json::Value)],
+        validate_project_path: Option<&Path>,
+    ) -> Result<Vec<serde_json::Value>, StepError>;
+
+    /// Probes MCP HTTP transport security (unauthenticated `0.0.0.0` bind refusal, missing/wrong
+    /// bearer token `401`, cross-origin `403`), authorized edit application, and undo/rollback
+    /// over this driver's native MCP surface.
+    fn probe_mcp_security_and_undo(
+        &mut self,
+        bearer_token: &str,
+        authorized_op_name: &str,
     ) -> Result<DriverMcpSecurityUndoOutcome, StepError>;
-
-    /// Exercises live desktop GUI MCP session readout, camera/visibility switching, and PNG
-    /// viewport capture (`InProcess` & `Gui`; `NotApplicableToDriver` on `Cli`).
-    fn exercise_gui_mcp_viewport_inspection(
-        &mut self,
-        req: &DriverGuiMcpViewportRequest,
-    ) -> Result<DriverGuiMcpViewportOutcome, StepError>;
 }

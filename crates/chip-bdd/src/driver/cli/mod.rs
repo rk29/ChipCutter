@@ -16,11 +16,14 @@ mod workholding;
 use std::path::{Path, PathBuf};
 
 use chip_cad::{CadDocument, CadError, FaceId, MeasurementResult, MeshUnitKind, ModelTransform};
-use chip_cam::{CamError, PinWcsZDatum, ReachAnalysisResult, ResolvedSetup};
+use chip_cam::{
+    CamError, OperationKind, PinWcsZDatum, ReachAnalysisResult, ResolvedSetup, RotaryChuckKind,
+    RotaryFixturePreset, RotaryJawOrientation, StockTransform,
+};
 use chip_cli::CliRunOutput;
 use chip_machines::{MachineDefinition, export_machine_to_path};
 use chip_math::{ArcPolyline2D, DVec2};
-use chip_post::{PostOutputFile, PostProfile};
+use chip_post::{PostError, PostOutputFile, PostProfile};
 use chip_project::{
     FixturePlateWorkflowConfig, FlipJigConfig, ProjectDocument, ProjectMachinabilityReport,
     ProjectValidationReport, SoftJawConfig, ToolpathCache,
@@ -33,9 +36,10 @@ use crate::{
     driver::{
         BddDriver, DriverAdvisorFixOutcome, DriverBundleRoundtripOutcome, DriverFeedsCalcRequest,
         DriverFeedsCalcResult, DriverFixturePlateRequest, DriverFixturePlateSummary,
-        DriverFlipJigOutcome, DriverGenerateOutcome, DriverGenerateRequest, DriverKind,
-        DriverMachineGuardOutcome, DriverMaterialWorkflowOutcome, DriverParametricSketchSpec,
-        DriverPlateFlipOutcome, DriverPostGuardOutcome, DriverPostRequest, DriverProbedPinDatum,
+        DriverFlipJigOutcome, DriverGenerateOutcome, DriverGenerateRequest,
+        DriverGlobalToolCatalogView, DriverKind, DriverMachineProfileAction,
+        DriverMcpSecurityUndoOutcome, DriverModelPoseSpec, DriverParametricSketchSpec,
+        DriverPlateFlipOutcome, DriverPostProfileAction, DriverPostRequest, DriverProbedPinDatum,
         DriverProjectOpenOutcome, DriverReloadOutcome, DriverSimResult, DriverSimSetupRequest,
         DriverSoftJawOutcome, DriverUnsafeBundleError, TempWorkspacePool, not_applicable,
         unsupported,
@@ -485,47 +489,31 @@ impl BddDriver for CliDriver {
         self.match_material_preset_impl(tool, material_id)
     }
 
-    fn exercise_material_preset_workflow(
+    fn run_post_profile_action(
         &mut self,
-        manual_rpm_override: f64,
-        expected_doc_rpm: f64,
-        expected_doc_feed: f64,
-    ) -> Result<DriverMaterialWorkflowOutcome, StepError> {
-        self.exercise_material_preset_workflow_impl(
-            manual_rpm_override,
-            expected_doc_rpm,
-            expected_doc_feed,
-        )
+        config_dir: &Path,
+        action: DriverPostProfileAction<'_>,
+    ) -> Result<Result<(), PostError>, StepError> {
+        self.run_post_profile_action_impl(config_dir, action)
     }
 
-    fn exercise_post_profile_guards_and_clone(
-        &mut self,
-        builtin: &PostProfile,
-        custom_id: &str,
-        custom_name: &str,
-        custom_decimals: usize,
-    ) -> Result<DriverPostGuardOutcome, StepError> {
-        self.exercise_post_profile_guards_and_clone_impl(
-            builtin,
-            custom_id,
-            custom_name,
-            custom_decimals,
-        )
+    fn list_post_profiles(&mut self, config_dir: &Path) -> Result<Vec<PostProfile>, StepError> {
+        self.list_post_profiles_impl(config_dir)
     }
 
-    fn exercise_machine_profile_guards_and_clone(
+    fn run_machine_profile_action(
         &mut self,
-        builtin: &MachineDefinition,
-        custom_id: &str,
-        custom_name: &str,
-        new_x_travel_mm: f64,
-    ) -> Result<DriverMachineGuardOutcome, StepError> {
-        self.exercise_machine_profile_guards_and_clone_impl(
-            builtin,
-            custom_id,
-            custom_name,
-            new_x_travel_mm,
-        )
+        config_dir: &Path,
+        action: DriverMachineProfileAction<'_>,
+    ) -> Result<Result<(), String>, StepError> {
+        self.run_machine_profile_action_impl(config_dir, action)
+    }
+
+    fn list_machine_profiles(
+        &mut self,
+        config_dir: &Path,
+    ) -> Result<Vec<MachineDefinition>, StepError> {
+        self.list_machine_profiles_impl(config_dir)
     }
 
     fn resolve_setup(
@@ -636,73 +624,163 @@ impl BddDriver for CliDriver {
         self.run_fixture_plate_flip_wizard_impl(project, setup_idx, cad_doc, model_bytes, config)
     }
 
-    fn exercise_derived_preset_mismatch_upgrade(
+    fn add_rotary_module_fixture(
         &mut self,
-        req: &super::DriverDerivedPresetMismatchRequest,
-    ) -> Result<super::DriverDerivedPresetMismatchOutcome, StepError> {
-        self.exercise_derived_preset_mismatch_upgrade_impl(req)
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        preset: RotaryFixturePreset,
+        chuck_override: Option<RotaryChuckKind>,
+        jaw_override: Option<RotaryJawOrientation>,
+        include_tailstock: bool,
+    ) -> Result<usize, StepError> {
+        self.add_rotary_module_fixture_impl(
+            project,
+            setup_idx,
+            cad_doc,
+            model_bytes,
+            preset,
+            chuck_override,
+            jaw_override,
+            include_tailstock,
+        )
     }
 
-    fn exercise_materialize_derived_preset_persistence(
+    fn resolve_machine_profile(
         &mut self,
-        req: &super::DriverMaterializePresetRequest,
-    ) -> Result<super::DriverMaterializePresetOutcome, StepError> {
-        self.exercise_materialize_derived_preset_persistence_impl(req)
+        id_or_alias: &str,
+    ) -> Result<MachineDefinition, StepError> {
+        self.resolve_machine_profile_impl(id_or_alias)
     }
 
-    fn exercise_global_tool_cross_machine_availability(
+    fn set_setup_model_pose(
         &mut self,
-        req: &super::DriverGlobalToolCatalogRequest,
-    ) -> Result<super::DriverGlobalToolCatalogOutcome, StepError> {
-        self.exercise_global_tool_cross_machine_availability_impl(req)
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        spec: &DriverModelPoseSpec,
+    ) -> Result<(), StepError> {
+        self.set_setup_model_pose_impl(project, setup_idx, cad_doc, model_bytes, spec)
     }
 
-    fn exercise_rotary_module_fixture(
+    fn revert_setup_model_pose(
         &mut self,
-        req: &super::DriverRotaryFixtureRequest,
-    ) -> Result<super::DriverRotaryFixtureOutcome, StepError> {
-        self.exercise_rotary_module_fixture_impl(req)
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<bool, StepError> {
+        self.revert_setup_model_pose_impl(project, setup_idx, cad_doc, model_bytes)
     }
 
-    fn exercise_smw_plate_alias_and_opposing_clamps(
+    fn set_setup_stock_transform(
         &mut self,
-        req: &super::DriverSmwAliasClampsRequest,
-    ) -> Result<super::DriverSmwAliasClampsOutcome, StepError> {
-        self.exercise_smw_plate_alias_and_opposing_clamps_impl(req)
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        transform: StockTransform,
+    ) -> Result<(), StepError> {
+        self.set_setup_stock_transform_impl(project, setup_idx, cad_doc, model_bytes, transform)
     }
 
-    fn exercise_per_setup_model_pose_carryover_and_undo(
+    fn save_and_reload_project(
         &mut self,
-        req: &super::DriverPerSetupModelPoseRequest,
-    ) -> Result<super::DriverPerSetupModelPoseOutcome, StepError> {
-        self.exercise_per_setup_model_pose_carryover_and_undo_impl(req)
+        project: &ProjectDocument,
+    ) -> Result<ProjectDocument, StepError> {
+        self.save_and_reload_project_impl(project)
     }
 
-    fn exercise_oriented_stock_volumetric_sim_and_roundtrip(
+    fn create_project_and_add_ops_for_material(
         &mut self,
-        req: &super::DriverOrientedStockRequest,
-    ) -> Result<super::DriverOrientedStockOutcome, StepError> {
-        self.exercise_oriented_stock_volumetric_sim_and_roundtrip_impl(req)
+        machine_id: &str,
+        material_id: &str,
+        op_kinds: &[OperationKind],
+    ) -> Result<ProjectDocument, StepError> {
+        self.create_project_and_add_ops_for_material_impl(machine_id, material_id, op_kinds)
     }
 
-    fn exercise_mcp_project_build_workflow(
+    fn apply_workpiece_material_presets(
         &mut self,
-        req: &super::DriverMcpWorkflowRequest,
-    ) -> Result<super::DriverMcpWorkflowOutcome, StepError> {
-        self.exercise_mcp_project_build_workflow_impl(req)
+        project: &mut ProjectDocument,
+        material_id: &str,
+        apply_matching_presets: bool,
+    ) -> Result<usize, StepError> {
+        self.apply_workpiece_material_presets_impl(project, material_id, apply_matching_presets)
     }
 
-    fn exercise_mcp_security_and_undo(
+    fn undo_last_project_edit(
         &mut self,
-        req: &super::DriverMcpSecurityUndoRequest,
-    ) -> Result<super::DriverMcpSecurityUndoOutcome, StepError> {
-        self.exercise_mcp_security_and_undo_impl(req)
+        project: &mut ProjectDocument,
+        fallback_snapshot: &ProjectDocument,
+    ) -> Result<bool, StepError> {
+        self.undo_last_project_edit_impl(project, fallback_snapshot)
     }
 
-    fn exercise_gui_mcp_viewport_inspection(
+    fn check_machinability_advisor(
         &mut self,
-        req: &super::DriverGuiMcpViewportRequest,
-    ) -> Result<super::DriverGuiMcpViewportOutcome, StepError> {
-        self.exercise_gui_mcp_viewport_inspection_impl(req)
+        project: &ProjectDocument,
+        machine: &MachineDefinition,
+    ) -> Result<ProjectMachinabilityReport, StepError> {
+        self.check_machinability_advisor_impl(project, machine)
+    }
+
+    fn materialize_derived_preset(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        op_idx: usize,
+        machine_max_rpm: Option<f64>,
+    ) -> Result<String, StepError> {
+        self.materialize_derived_preset_impl(project, setup_idx, op_idx, machine_max_rpm)
+    }
+
+    fn register_and_list_global_tools(
+        &mut self,
+        config_dir: &Path,
+        custom_tool: &Tool,
+        machine_ids: &[&str],
+    ) -> Result<Vec<DriverGlobalToolCatalogView>, StepError> {
+        self.register_and_list_global_tools_impl(config_dir, custom_tool, machine_ids)
+    }
+
+    fn assign_global_tool_to_new_op(
+        &mut self,
+        project: &mut ProjectDocument,
+        config_dir: &Path,
+        custom_tool: &Tool,
+        switch_machine_id: Option<&str>,
+        op_kind: OperationKind,
+        op_id: &str,
+        tool_id: &str,
+    ) -> Result<Option<String>, StepError> {
+        self.assign_global_tool_to_new_op_impl(
+            project,
+            config_dir,
+            custom_tool,
+            switch_machine_id,
+            op_kind,
+            op_id,
+            tool_id,
+        )
+    }
+
+    fn run_mcp_tool_sequence(
+        &mut self,
+        config_dir: &Path,
+        calls: &[(&str, serde_json::Value)],
+        validate_project_path: Option<&Path>,
+    ) -> Result<Vec<serde_json::Value>, StepError> {
+        self.run_mcp_tool_sequence_impl(config_dir, calls, validate_project_path)
+    }
+
+    fn probe_mcp_security_and_undo(
+        &mut self,
+        bearer_token: &str,
+        authorized_op_name: &str,
+    ) -> Result<DriverMcpSecurityUndoOutcome, StepError> {
+        self.probe_mcp_security_and_undo_impl(bearer_token, authorized_op_name)
     }
 }

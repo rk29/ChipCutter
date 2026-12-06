@@ -11,24 +11,25 @@ use chip_tools::{
 };
 
 use crate::{
-    driver::{
-        DriverDerivedPresetMismatchOutcome, DriverDerivedPresetMismatchRequest,
-        DriverGlobalToolCatalogOutcome, DriverGlobalToolCatalogRequest,
-        DriverMaterializePresetOutcome, DriverMaterializePresetRequest,
-    },
     registry::{StepError, StepRegistry},
+    workflows::tools_and_presets::{
+        DerivedPresetMismatchOutcome, DerivedPresetMismatchRequest, GlobalToolCatalogOutcome,
+        GlobalToolCatalogRequest, MaterializePresetOutcome, MaterializePresetRequest,
+        run_derived_preset_mismatch_upgrade, run_global_tool_cross_machine_availability,
+        run_materialize_derived_preset_persistence,
+    },
     world::BddWorld,
 };
 
 /// Mutable state for global tool & physics-derived material preset scenarios.
 #[derive(Debug, Default)]
 pub struct GlobalToolsDerivedPresetsState {
-    pub mismatch_req: Option<DriverDerivedPresetMismatchRequest>,
-    pub mismatch_out: Option<DriverDerivedPresetMismatchOutcome>,
-    pub materialize_req: Option<DriverMaterializePresetRequest>,
-    pub materialize_out: Option<DriverMaterializePresetOutcome>,
-    pub global_tools_req: Option<DriverGlobalToolCatalogRequest>,
-    pub global_tools_out: Option<DriverGlobalToolCatalogOutcome>,
+    pub mismatch_req: Option<DerivedPresetMismatchRequest>,
+    pub mismatch_out: Option<DerivedPresetMismatchOutcome>,
+    pub materialize_req: Option<MaterializePresetRequest>,
+    pub materialize_out: Option<MaterializePresetOutcome>,
+    pub global_tools_req: Option<GlobalToolCatalogRequest>,
+    pub global_tools_out: Option<GlobalToolCatalogOutcome>,
 }
 
 /// Registers canonical step bindings for `global_tools_and_derived_presets.feature`.
@@ -114,7 +115,7 @@ fn given_project_with_uncovered_target_material(world: &mut BddWorld) -> Result<
         500.0,
     );
 
-    world.global_tools_derived_presets.mismatch_req = Some(DriverDerivedPresetMismatchRequest {
+    world.global_tools_derived_presets.mismatch_req = Some(DerivedPresetMismatchRequest {
         machine_id,
         initial_material_id: ALUMINUM_6061_T6_ID.to_string(),
         uncovered_material_id,
@@ -132,9 +133,7 @@ fn when_exercise_mismatch_derived_upgrade_and_undo(world: &mut BddWorld) -> Resu
         .mismatch_req
         .clone()
         .ok_or_else(|| StepError::MissingState("mismatch_req".to_string()))?;
-    let out = world
-        .driver
-        .exercise_derived_preset_mismatch_upgrade(&req)?;
+    let out = run_derived_preset_mismatch_upgrade(&mut *world.driver, &req)?;
     world.mark_driver_exercised();
     world.global_tools_derived_presets.mismatch_out = Some(out);
     Ok(())
@@ -143,7 +142,7 @@ fn when_exercise_mismatch_derived_upgrade_and_undo(world: &mut BddWorld) -> Resu
 /// Verifies honest mismatch reporting in both `preset_match_summary()` and Machinability Advisor.
 /// Exposed publicly for Rule 4 negative unit testing.
 pub fn verify_mismatch_reported_by_summary_and_advisor(
-    out: &DriverDerivedPresetMismatchOutcome,
+    out: &DerivedPresetMismatchOutcome,
 ) -> Result<(), StepError> {
     let before = out.summary_before_apply;
     if before.ops_with_tools != 1
@@ -182,8 +181,8 @@ fn then_mismatch_reported_by_summary_and_advisor(world: &mut BddWorld) -> Result
 /// Verifies derived preset upgrade safety, manual override preservation, advisor clearance, and
 /// Undo/rollback restoration. Exposed publicly for Rule 4 negative unit testing.
 pub fn verify_derived_upgrade_preserves_override_and_undo(
-    req: &DriverDerivedPresetMismatchRequest,
-    out: &DriverDerivedPresetMismatchOutcome,
+    req: &DerivedPresetMismatchRequest,
+    out: &DerivedPresetMismatchOutcome,
 ) -> Result<(), StepError> {
     if out.updated_count != 1 {
         return Err(StepError::Assertion(format!(
@@ -308,7 +307,7 @@ fn given_project_with_presetless_cutter_for_material(
         .rng
         .f64_step("derived_preset_mat_stickout_mm", 16.0, 26.0, 2.0);
 
-    world.global_tools_derived_presets.materialize_req = Some(DriverMaterializePresetRequest {
+    world.global_tools_derived_presets.materialize_req = Some(MaterializePresetRequest {
         machine_id,
         material_id,
         cutter_diameter_mm,
@@ -324,9 +323,7 @@ fn when_materialize_derived_preset_save_and_reload(world: &mut BddWorld) -> Resu
         .materialize_req
         .clone()
         .ok_or_else(|| StepError::MissingState("materialize_req".to_string()))?;
-    let out = world
-        .driver
-        .exercise_materialize_derived_preset_persistence(&req)?;
+    let out = run_materialize_derived_preset_persistence(&mut *world.driver, &req)?;
     world.mark_driver_exercised();
     world.global_tools_derived_presets.materialize_out = Some(out);
     Ok(())
@@ -335,8 +332,8 @@ fn when_materialize_derived_preset_save_and_reload(world: &mut BddWorld) -> Resu
 /// Verifies materialized preset canonical `material_id`, exact match quality, and safe cutting
 /// parameters after `.chip.toml` reload. Exposed publicly for Rule 4 negative unit testing.
 pub fn verify_materialized_preset_persistence(
-    req: &DriverMaterializePresetRequest,
-    out: &DriverMaterializePresetOutcome,
+    req: &MaterializePresetRequest,
+    out: &MaterializePresetOutcome,
 ) -> Result<(), StepError> {
     if out.saved_preset_id.trim().is_empty() || out.saved_preset_id == AUTO_MATERIAL_PRESET_ID {
         return Err(StepError::Assertion(format!(
@@ -434,7 +431,7 @@ fn given_global_tool_library_with_custom_and_builtin_tools(
         .f64_step("global_tool_custom_dia_mm", 3.0, 6.0, 0.5);
     let custom_tool_flutes = world.rng.u32_range("global_tool_custom_flutes", 2, 3);
 
-    world.global_tools_derived_presets.global_tools_req = Some(DriverGlobalToolCatalogRequest {
+    world.global_tools_derived_presets.global_tools_req = Some(GlobalToolCatalogRequest {
         source_machine_id: src.to_string(),
         target_machine_id: tgt.to_string(),
         custom_tool_id: format!("bdd_shop_custom_t{custom_tool_number}"),
@@ -453,9 +450,7 @@ fn when_inspect_assign_and_switch_machines_global_tools(
         .global_tools_req
         .clone()
         .ok_or_else(|| StepError::MissingState("global_tools_req".to_string()))?;
-    let out = world
-        .driver
-        .exercise_global_tool_cross_machine_availability(&req)?;
+    let out = run_global_tool_cross_machine_availability(&mut *world.driver, &req)?;
     world.mark_driver_exercised();
     world.global_tools_derived_presets.global_tools_out = Some(out);
     Ok(())
@@ -464,8 +459,8 @@ fn when_inspect_assign_and_switch_machines_global_tools(
 /// Verifies preferred-tool prioritization and cross-machine global tool availability.
 /// Exposed publicly for Rule 4 negative unit testing.
 pub fn verify_global_tool_cross_machine_availability(
-    req: &DriverGlobalToolCatalogRequest,
-    out: &DriverGlobalToolCatalogOutcome,
+    req: &GlobalToolCatalogRequest,
+    out: &GlobalToolCatalogOutcome,
 ) -> Result<(), StepError> {
     if out.source_preferred_count == 0 || out.target_preferred_count == 0 {
         return Err(StepError::Assertion(format!(
@@ -552,7 +547,7 @@ mod tests {
 
     #[test]
     fn negative_preset_and_tool_verifiers_reject_defective_outcomes() {
-        let mismatch_req = DriverDerivedPresetMismatchRequest {
+        let mismatch_req = DerivedPresetMismatchRequest {
             machine_id: CARVERA_MACHINE_ID.to_string(),
             initial_material_id: ALUMINUM_6061_T6_ID.to_string(),
             uncovered_material_id: MACHINABLE_WAX_ID.to_string(),
@@ -561,7 +556,7 @@ mod tests {
             stickout_mm: 20.0,
             manual_rpm_override: 10_000.0,
         };
-        let bad_mismatch = DriverDerivedPresetMismatchOutcome {
+        let bad_mismatch = DerivedPresetMismatchOutcome {
             initial_preset_id: "init".to_string(),
             machine_max_rpm: 15_000.0,
             summary_before_apply: ProjectPresetMatchSummary {
@@ -616,14 +611,14 @@ mod tests {
             Err(StepError::Assertion(_))
         ));
 
-        let mat_req = DriverMaterializePresetRequest {
+        let mat_req = MaterializePresetRequest {
             machine_id: CARVERA_MACHINE_ID.to_string(),
             material_id: EPOXY_TOOLING_BOARD_ID.to_string(),
             cutter_diameter_mm: 6.0,
             cutter_flutes: 3,
             stickout_mm: 20.0,
         };
-        let bad_mat = DriverMaterializePresetOutcome {
+        let bad_mat = MaterializePresetOutcome {
             machine_max_rpm: 15_000.0,
             saved_preset_id: AUTO_MATERIAL_PRESET_ID.to_string(),
             reloaded_op_preset_id: None,
@@ -636,7 +631,7 @@ mod tests {
             Err(StepError::Assertion(_))
         ));
 
-        let global_req = DriverGlobalToolCatalogRequest {
+        let global_req = GlobalToolCatalogRequest {
             source_machine_id: CARVERA_MACHINE_ID.to_string(),
             target_machine_id: MILO_1_5_MACHINE_ID.to_string(),
             custom_tool_id: "custom_t70".to_string(),
@@ -644,7 +639,7 @@ mod tests {
             custom_tool_diameter_mm: 4.0,
             custom_tool_flutes: 2,
         };
-        let bad_global = DriverGlobalToolCatalogOutcome {
+        let bad_global = GlobalToolCatalogOutcome {
             source_preferred_count: 5,
             source_total_count: 5,
             custom_tool_present_on_source: false,

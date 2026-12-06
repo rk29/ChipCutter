@@ -2,23 +2,25 @@
 //! - `behavior/automation/mcp_and_cli_automation.feature`
 
 use crate::{
-    driver::{
-        DriverGuiMcpViewportOutcome, DriverGuiMcpViewportRequest, DriverMcpSecurityUndoOutcome,
-        DriverMcpSecurityUndoRequest, DriverMcpWorkflowOutcome, DriverMcpWorkflowRequest,
-    },
+    driver::DriverMcpSecurityUndoOutcome,
     registry::{StepError, StepRegistry},
+    workflows::mcp_automation::{
+        GuiMcpViewportOutcome, GuiMcpViewportRequest, McpSecurityUndoRequest, McpWorkflowOutcome,
+        McpWorkflowRequest, run_gui_mcp_viewport_inspection, run_mcp_project_build_workflow,
+        run_mcp_security_and_undo,
+    },
     world::BddWorld,
 };
 
 /// Mutable state for local CAM automation and desktop assistant collaboration scenarios.
 #[derive(Debug, Default)]
 pub struct McpAutomationState {
-    pub workflow_req: Option<DriverMcpWorkflowRequest>,
-    pub workflow_out: Option<DriverMcpWorkflowOutcome>,
-    pub security_req: Option<DriverMcpSecurityUndoRequest>,
+    pub workflow_req: Option<McpWorkflowRequest>,
+    pub workflow_out: Option<McpWorkflowOutcome>,
+    pub security_req: Option<McpSecurityUndoRequest>,
     pub security_out: Option<DriverMcpSecurityUndoOutcome>,
-    pub gui_viewport_req: Option<DriverGuiMcpViewportRequest>,
-    pub gui_viewport_out: Option<DriverGuiMcpViewportOutcome>,
+    pub gui_viewport_req: Option<GuiMcpViewportRequest>,
+    pub gui_viewport_out: Option<GuiMcpViewportOutcome>,
 }
 
 /// Registers canonical step bindings for MCP automation scenarios.
@@ -76,7 +78,7 @@ fn given_randomized_plate_for_automation(world: &mut BddWorld) -> Result<(), Ste
     let pocket_height_mm = world.rng.f64_step("mcp_pocket_h_mm", 18.0, 26.0, 2.0);
     let pocket_depth_mm = world.rng.f64_step("mcp_pocket_depth_mm", 2.0, 4.0, 0.5);
 
-    world.mcp_automation.workflow_req = Some(DriverMcpWorkflowRequest {
+    world.mcp_automation.workflow_req = Some(McpWorkflowRequest {
         stock_x_mm,
         stock_y_mm,
         stock_z_mm,
@@ -93,13 +95,13 @@ fn when_author_verify_and_post_via_automation(world: &mut BddWorld) -> Result<()
         .workflow_req
         .clone()
         .ok_or_else(|| StepError::Execution("missing workflow_req".to_string()))?;
-    let out = world.driver.exercise_mcp_project_build_workflow(&req)?;
+    let out = run_mcp_project_build_workflow(&mut *world.driver, &req)?;
     world.mark_driver_exercised();
     world.mcp_automation.workflow_out = Some(out);
     Ok(())
 }
 
-pub(crate) fn verify_mcp_workflow_outcome(out: &DriverMcpWorkflowOutcome) -> Result<(), StepError> {
+pub(crate) fn verify_mcp_workflow_outcome(out: &McpWorkflowOutcome) -> Result<(), StepError> {
     if !out.readonly_allowed_reads {
         return Err(StepError::Assertion(
             "read-only mode must allow read-only inspection/catalog tools".to_string(),
@@ -149,7 +151,7 @@ fn given_token_protected_automation_server(world: &mut BddWorld) -> Result<(), S
     let op_name_suffix = world.rng.u32_range("mcp_op_suffix", 10, 99);
     let authorized_op_name = format!("Authorized Contour {op_name_suffix}");
 
-    world.mcp_automation.security_req = Some(DriverMcpSecurityUndoRequest {
+    world.mcp_automation.security_req = Some(McpSecurityUndoRequest {
         bearer_token,
         authorized_op_name,
     });
@@ -162,7 +164,7 @@ fn when_exercise_security_and_undo(world: &mut BddWorld) -> Result<(), StepError
         .security_req
         .clone()
         .ok_or_else(|| StepError::Execution("missing security_req".to_string()))?;
-    let out = world.driver.exercise_mcp_security_and_undo(&req)?;
+    let out = run_mcp_security_and_undo(&mut *world.driver, &req)?;
     world.mark_driver_exercised();
     world.mcp_automation.security_out = Some(out);
     Ok(())
@@ -249,7 +251,7 @@ fn given_desktop_session_with_automation_server(world: &mut BddWorld) -> Result<
         .pick("mcp_capture_h", &[192u32, 240u32])
         .ok_or_else(|| StepError::Execution("pick capture height".to_string()))?;
 
-    world.mcp_automation.gui_viewport_req = Some(DriverGuiMcpViewportRequest {
+    world.mcp_automation.gui_viewport_req = Some(GuiMcpViewportRequest {
         camera_preset: camera_preset.to_string(),
         orthographic,
         show_rapids,
@@ -268,15 +270,15 @@ fn when_inspect_camera_visibility_and_capture_viewport(
         .gui_viewport_req
         .clone()
         .ok_or_else(|| StepError::Execution("missing gui_viewport_req".to_string()))?;
-    let out = world.driver.exercise_gui_mcp_viewport_inspection(&req)?;
+    let out = run_gui_mcp_viewport_inspection(&mut *world.driver, &req)?;
     world.mark_driver_exercised();
     world.mcp_automation.gui_viewport_out = Some(out);
     Ok(())
 }
 
 pub(crate) fn verify_gui_mcp_viewport_outcome(
-    req: &DriverGuiMcpViewportRequest,
-    out: &DriverGuiMcpViewportOutcome,
+    req: &GuiMcpViewportRequest,
+    out: &GuiMcpViewportOutcome,
 ) -> Result<(), StepError> {
     if !out.session_matches_project {
         return Err(StepError::Assertion(
@@ -334,7 +336,7 @@ mod tests {
     #[test]
     fn negative_assertions_reject_broken_mcp_automation_outcomes() {
         // 1. Workflow verifier rejects unblocked read-only writes and critical sim errors
-        let wf_bad_ro = DriverMcpWorkflowOutcome {
+        let wf_bad_ro = McpWorkflowOutcome {
             readonly_allowed_reads: true,
             readonly_blocked_writes: false,
             readonly_guided_allow_write: false,
@@ -346,7 +348,7 @@ mod tests {
         };
         assert!(verify_mcp_workflow_outcome(&wf_bad_ro).is_err());
 
-        let wf_bad_sim = DriverMcpWorkflowOutcome {
+        let wf_bad_sim = McpWorkflowOutcome {
             readonly_allowed_reads: true,
             readonly_blocked_writes: true,
             readonly_guided_allow_write: true,
@@ -393,7 +395,7 @@ mod tests {
         assert!(verify_mcp_security_and_undo_outcome(&sec_bad_undo).is_err());
 
         // 3. GUI viewport verifier rejects invalid PNG header or wrong dimensions
-        let vp_req = DriverGuiMcpViewportRequest {
+        let vp_req = GuiMcpViewportRequest {
             camera_preset: "iso".to_string(),
             orthographic: true,
             show_rapids: false,
@@ -401,7 +403,7 @@ mod tests {
             width: 320,
             height: 240,
         };
-        let vp_bad_png = DriverGuiMcpViewportOutcome {
+        let vp_bad_png = GuiMcpViewportOutcome {
             session_matches_project: true,
             camera_applied: true,
             visibility_applied: true,
@@ -412,7 +414,7 @@ mod tests {
         };
         assert!(verify_gui_mcp_viewport_outcome(&vp_req, &vp_bad_png).is_err());
 
-        let vp_bad_dim = DriverGuiMcpViewportOutcome {
+        let vp_bad_dim = GuiMcpViewportOutcome {
             session_matches_project: true,
             camera_applied: true,
             visibility_applied: true,

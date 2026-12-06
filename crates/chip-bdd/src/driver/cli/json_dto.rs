@@ -11,7 +11,7 @@ use chip_cam::{
 use chip_machines::MachineDefinition;
 use chip_math::{DVec2, DVec3};
 use chip_post::PostProfile;
-use chip_project::{ProjectMachinabilityReport, ProjectPresetMatchSummary, ValidationDiagnostic};
+use chip_project::{ProjectMachinabilityReport, ValidationDiagnostic};
 use chip_sim::{SimDiagnostic, SimEngineKind, SimResolution};
 use chip_sketch::{HersheyFontKind, VectorImportUnits};
 use chip_stock::StockErrorReport;
@@ -333,11 +333,7 @@ pub(super) struct ToolsCalcCliJson {
 #[derive(Debug, Deserialize)]
 pub(super) struct MatchPresetCliJson {
     #[serde(default)]
-    pub(super) quality: Option<String>,
-    #[serde(default)]
     pub(super) matched_preset: Option<CuttingPreset>,
-    #[serde(default)]
-    pub(super) derived_preset: Option<CuttingPreset>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -357,11 +353,6 @@ pub(super) struct ToolsListRowCliJson {
 pub(super) struct ToolsListCliJson {
     pub(super) preferred_count: usize,
     pub(super) tools: Vec<ToolsListRowCliJson>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct ProjectInfoCliJson {
-    pub(super) preset_match_summary: ProjectPresetMatchSummary,
 }
 
 #[derive(Debug, Deserialize)]
@@ -468,8 +459,6 @@ pub(super) struct SketchExtractMisalignedCliJson {
 #[derive(Debug, Deserialize)]
 pub(super) struct ProjectSetPropsCliJson {
     pub(super) presets_updated: usize,
-    #[serde(default)]
-    pub(super) preset_match_summary: Option<ProjectPresetMatchSummary>,
 }
 
 pub(super) fn convert_sim_report(s: SetupSimReportCliJson) -> DriverSimResult {

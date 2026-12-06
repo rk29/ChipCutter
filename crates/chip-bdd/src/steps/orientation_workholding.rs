@@ -6,26 +6,29 @@ use chip_cam::{FixtureGridPattern, RotaryChuckKind, RotaryFixturePreset, RotaryJ
 use chip_project::FlipAxis;
 
 use crate::{
-    driver::{
-        DriverOrientedStockOutcome, DriverOrientedStockRequest, DriverPerSetupModelPoseOutcome,
-        DriverPerSetupModelPoseRequest, DriverRotaryFixtureOutcome, DriverRotaryFixtureRequest,
-        DriverSmwAliasClampsOutcome, DriverSmwAliasClampsRequest,
-    },
     registry::{StepError, StepRegistry},
+    workflows::orientation_workholding::{
+        OrientedStockOutcome, OrientedStockRequest, PerSetupModelPoseOutcome,
+        PerSetupModelPoseRequest, RotaryFixtureOutcome, RotaryFixtureRequest,
+        SmwAliasClampsOutcome, SmwAliasClampsRequest,
+        run_oriented_stock_volumetric_sim_and_roundtrip,
+        run_per_setup_model_pose_carryover_and_undo, run_rotary_module_fixture,
+        run_smw_plate_alias_and_opposing_clamps,
+    },
     world::BddWorld,
 };
 
 /// Mutable state for orientation, stock placement, and workholding scenarios.
 #[derive(Debug, Default)]
 pub struct OrientationWorkholdingState {
-    pub rotary_req: Option<DriverRotaryFixtureRequest>,
-    pub rotary_out: Option<DriverRotaryFixtureOutcome>,
-    pub smw_req: Option<DriverSmwAliasClampsRequest>,
-    pub smw_out: Option<DriverSmwAliasClampsOutcome>,
-    pub model_pose_req: Option<DriverPerSetupModelPoseRequest>,
-    pub model_pose_out: Option<DriverPerSetupModelPoseOutcome>,
-    pub oriented_stock_req: Option<DriverOrientedStockRequest>,
-    pub oriented_stock_out: Option<DriverOrientedStockOutcome>,
+    pub rotary_req: Option<RotaryFixtureRequest>,
+    pub rotary_out: Option<RotaryFixtureOutcome>,
+    pub smw_req: Option<SmwAliasClampsRequest>,
+    pub smw_out: Option<SmwAliasClampsOutcome>,
+    pub model_pose_req: Option<PerSetupModelPoseRequest>,
+    pub model_pose_out: Option<PerSetupModelPoseOutcome>,
+    pub oriented_stock_req: Option<OrientedStockRequest>,
+    pub oriented_stock_out: Option<OrientedStockOutcome>,
 }
 
 /// Registers canonical step bindings for orientation, stock placement, and workholding scenarios.
@@ -127,7 +130,7 @@ fn given_rotary_setup_for_module_fixture(world: &mut BddWorld) -> Result<(), Ste
         .rng
         .f64_step("rotary_fixture_stock_len_mm", 100.0, 120.0, 5.0);
 
-    world.orientation_workholding.rotary_req = Some(DriverRotaryFixtureRequest {
+    world.orientation_workholding.rotary_req = Some(RotaryFixtureRequest {
         preset,
         chuck_kind,
         jaw_orientation,
@@ -144,15 +147,15 @@ fn when_add_rotary_fixture_and_test_collisions(world: &mut BddWorld) -> Result<(
         .rotary_req
         .clone()
         .ok_or_else(|| StepError::Execution("missing rotary fixture request".to_string()))?;
-    let out = world.driver.exercise_rotary_module_fixture(&req)?;
+    let out = run_rotary_module_fixture(&mut *world.driver, &req)?;
     world.mark_driver_exercised();
     world.orientation_workholding.rotary_out = Some(out);
     Ok(())
 }
 
 pub(crate) fn verify_rotary_fixture_geometry(
-    req: &DriverRotaryFixtureRequest,
-    out: &DriverRotaryFixtureOutcome,
+    req: &RotaryFixtureRequest,
+    out: &RotaryFixtureOutcome,
 ) -> Result<(), StepError> {
     if !out.default_chuck_is_four_jaw {
         return Err(StepError::Assertion(
@@ -193,7 +196,7 @@ pub(crate) fn verify_rotary_fixture_geometry(
 }
 
 pub(crate) fn verify_rotary_fixture_collisions(
-    out: &DriverRotaryFixtureOutcome,
+    out: &RotaryFixtureOutcome,
 ) -> Result<(), StepError> {
     if out.encroaching_fixture_collisions == 0 {
         return Err(StepError::Assertion(
@@ -246,7 +249,7 @@ fn given_part_for_metric_plate_flip(world: &mut BddWorld) -> Result<(), StepErro
         .pick("smw_flip_axis", &[FlipAxis::XAxis, FlipAxis::YAxis])
         .ok_or_else(|| StepError::Execution("pick flip axis".to_string()))?;
 
-    world.orientation_workholding.smw_req = Some(DriverSmwAliasClampsRequest {
+    world.orientation_workholding.smw_req = Some(SmwAliasClampsRequest {
         part_size_xyz_mm: [lx, ly, lz],
         flip_axis,
     });
@@ -261,17 +264,13 @@ fn when_inspect_smw_resolve_alias_and_run_plate_wizard(
         .smw_req
         .clone()
         .ok_or_else(|| StepError::Execution("missing smw_req".to_string()))?;
-    let out = world
-        .driver
-        .exercise_smw_plate_alias_and_opposing_clamps(&req)?;
+    let out = run_smw_plate_alias_and_opposing_clamps(&mut *world.driver, &req)?;
     world.mark_driver_exercised();
     world.orientation_workholding.smw_out = Some(out);
     Ok(())
 }
 
-pub(crate) fn verify_smw_default_and_alias(
-    out: &DriverSmwAliasClampsOutcome,
-) -> Result<(), StepError> {
+pub(crate) fn verify_smw_default_and_alias(out: &SmwAliasClampsOutcome) -> Result<(), StepError> {
     if out.smw_default_pattern != FixtureGridPattern::StaggeredCombined {
         return Err(StepError::Assertion(format!(
             "SMW 20mm default hole pattern must be StaggeredCombined, got {:?}",
@@ -294,7 +293,7 @@ pub(crate) fn verify_smw_default_and_alias(
 }
 
 pub(crate) fn verify_opposing_clamps_and_clean_sim(
-    out: &DriverSmwAliasClampsOutcome,
+    out: &SmwAliasClampsOutcome,
 ) -> Result<(), StepError> {
     if out.clamp_count != 2 {
         return Err(StepError::Assertion(format!(
@@ -350,7 +349,7 @@ fn given_two_setup_shared_model_carryover(world: &mut BddWorld) -> Result<(), St
     let s1_ty = world.rng.f64_step("setup_pose_s1_ty_mm", -8.0, 8.0, 4.0);
     let s2_tx = world.rng.f64_step("setup_pose_s2_tx_mm", -6.0, 6.0, 3.0);
 
-    world.orientation_workholding.model_pose_req = Some(DriverPerSetupModelPoseRequest {
+    world.orientation_workholding.model_pose_req = Some(PerSetupModelPoseRequest {
         part_size_xyz_mm: [lx, ly, lz],
         setup1_axis: [0.0, 0.0, 1.0],
         setup1_angle_deg,
@@ -368,17 +367,15 @@ fn when_orient_two_setups_simulate_and_undo(world: &mut BddWorld) -> Result<(), 
         .model_pose_req
         .clone()
         .ok_or_else(|| StepError::Execution("missing model_pose_req".to_string()))?;
-    let out = world
-        .driver
-        .exercise_per_setup_model_pose_carryover_and_undo(&req)?;
+    let out = run_per_setup_model_pose_carryover_and_undo(&mut *world.driver, &req)?;
     world.mark_driver_exercised();
     world.orientation_workholding.model_pose_out = Some(out);
     Ok(())
 }
 
 pub(crate) fn verify_per_setup_model_pose_outcome(
-    req: &DriverPerSetupModelPoseRequest,
-    out: &DriverPerSetupModelPoseOutcome,
+    req: &PerSetupModelPoseRequest,
+    out: &PerSetupModelPoseOutcome,
 ) -> Result<(), StepError> {
     let [lx, ly, lz] = req.part_size_xyz_mm;
     if !out.setup1_pose_unchanged_after_setup2_edit {
@@ -477,7 +474,7 @@ fn given_setup_ready_for_oriented_stock(world: &mut BddWorld) -> Result<(), Step
     let ty = world.rng.f64_step("oriented_stock_ty_mm", -2.0, 2.0, 1.0);
     let tz = world.rng.f64_step("oriented_stock_tz_mm", 0.5, 2.0, 0.5);
 
-    world.orientation_workholding.oriented_stock_req = Some(DriverOrientedStockRequest {
+    world.orientation_workholding.oriented_stock_req = Some(OrientedStockRequest {
         part_size_xyz_mm: [lx, ly, lz],
         tilt_rx_deg,
         tilt_ry_deg,
@@ -498,17 +495,15 @@ fn when_rotate_translate_stock_simulate_and_roundtrip(
         .oriented_stock_req
         .clone()
         .ok_or_else(|| StepError::Execution("missing oriented_stock_req".to_string()))?;
-    let out = world
-        .driver
-        .exercise_oriented_stock_volumetric_sim_and_roundtrip(&req)?;
+    let out = run_oriented_stock_volumetric_sim_and_roundtrip(&mut *world.driver, &req)?;
     world.mark_driver_exercised();
     world.orientation_workholding.oriented_stock_out = Some(out);
     Ok(())
 }
 
 pub(crate) fn verify_oriented_stock_outcome(
-    req: &DriverOrientedStockRequest,
-    out: &DriverOrientedStockOutcome,
+    req: &OrientedStockRequest,
+    out: &OrientedStockOutcome,
 ) -> Result<(), StepError> {
     if !out.requires_volumetric_sim {
         return Err(StepError::Assertion(
@@ -581,7 +576,7 @@ mod tests {
     #[test]
     fn negative_assertions_reject_broken_orientation_workholding_outcomes() {
         // 1. Rotary fixture verifier rejects missed encroaching collision
-        let rot_bad = DriverRotaryFixtureOutcome {
+        let rot_bad = RotaryFixtureOutcome {
             default_chuck_is_four_jaw: true,
             applied_chuck_kind: RotaryChuckKind::FourJaw,
             applied_jaw_orientation: RotaryJawOrientation::Reverse,
@@ -594,7 +589,7 @@ mod tests {
         assert!(verify_rotary_fixture_collisions(&rot_bad).is_err());
 
         // 2. Opposing clamps verifier rejects same-side clamps (dot > -0.5)
-        let smw_bad = DriverSmwAliasClampsOutcome {
+        let smw_bad = SmwAliasClampsOutcome {
             smw_default_pattern: FixtureGridPattern::StaggeredCombined,
             alias_resolved_id: "carvera-z1".to_string(),
             alias_resolved_name: "Makera Z1".to_string(),
@@ -606,7 +601,7 @@ mod tests {
         assert!(verify_opposing_clamps_and_clean_sim(&smw_bad).is_err());
 
         // 3. Per-setup model pose verifier rejects Setup 1 mutation
-        let pose_req = DriverPerSetupModelPoseRequest {
+        let pose_req = PerSetupModelPoseRequest {
             part_size_xyz_mm: [50.0, 30.0, 12.0],
             setup1_axis: [0.0, 0.0, 1.0],
             setup1_angle_deg: 90.0,
@@ -614,7 +609,7 @@ mod tests {
             setup2_euler_deg: [180.0, 0.0, 0.0],
             setup2_translate_mm: [0.0; 3],
         };
-        let pose_bad = DriverPerSetupModelPoseOutcome {
+        let pose_bad = PerSetupModelPoseOutcome {
             setup1_model_aabb_size: [30.0, 50.0, 12.0],
             setup2_model_aabb_size: [50.0, 30.0, 12.0],
             setup1_pose_unchanged_after_setup2_edit: false,
@@ -630,7 +625,7 @@ mod tests {
         assert!(verify_per_setup_model_pose_outcome(&pose_req, &pose_bad).is_err());
 
         // 4. Oriented stock verifier rejects heightfield instead of tri_dexel
-        let stk_req = DriverOrientedStockRequest {
+        let stk_req = OrientedStockRequest {
             part_size_xyz_mm: [40.0, 30.0, 12.0],
             tilt_rx_deg: 8.0,
             tilt_ry_deg: 0.0,
@@ -640,7 +635,7 @@ mod tests {
             stock_margin_top_mm: 6.0,
             stock_margin_bottom_mm: 6.0,
         };
-        let stk_bad = DriverOrientedStockOutcome {
+        let stk_bad = OrientedStockOutcome {
             requires_volumetric_sim: true,
             sim_stock_kind: "heightfield".to_string(),
             facing_and_roughing_generated: true,

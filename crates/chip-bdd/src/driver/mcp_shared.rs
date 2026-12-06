@@ -1,4 +1,5 @@
-//! Shared HTTP/JSON-RPC and headless GUI-pump helpers for MCP automation BDD drivers.
+//! Shared HTTP/JSON-RPC, security probe, and headless GUI-pump helpers for MCP automation BDD
+//! drivers (`InProcessDriver`, `CliDriver`, `GuiDriver`).
 //!
 //! Strictly adheres to workspace safety lints (`unsafe_code = "deny"`, `unwrap_used = "deny"`,
 //! `expect_used = "deny"`).
@@ -18,11 +19,9 @@ use chip_mcp::{HeadlessMcpBackend, HeadlessMcpConfig, HttpServerConfig, McpServe
 use serde_json::{Value, json};
 
 use crate::{
-    driver::{
-        DriverGuiMcpViewportOutcome, DriverGuiMcpViewportRequest, DriverMcpWorkflowOutcome,
-        DriverMcpWorkflowRequest,
-    },
+    driver::DriverMcpSecurityUndoOutcome,
     registry::StepError,
+    workflows::mcp_automation::{GuiMcpViewportOutcome, GuiMcpViewportRequest},
 };
 
 pub(crate) const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
@@ -142,6 +141,36 @@ pub(crate) fn http_call_tool(
     Ok((is_error, parsed))
 }
 
+/// Sends missing-token, wrong-token, and cross-origin HTTP probes against an authenticated
+/// MCP HTTP server and returns `(missing_token_status, wrong_token_status, cross_origin_status)`.
+pub(crate) fn probe_http_security_rejections(
+    addr: SocketAddr,
+    host_header: &str,
+    valid_token: &str,
+    edit_req: &Value,
+) -> Result<(u16, u16, u16), StepError> {
+    let (missing_token_status, _) = post_mcp_json(addr, host_header, None, edit_req)?;
+    let (wrong_token_status, _) = post_mcp_json(addr, host_header, Some("wrong-token"), edit_req)?;
+    let auth_hdr = format!("Bearer {valid_token}");
+    let (cross_origin_status, _, _) = send_http_raw(
+        addr,
+        "POST",
+        "/mcp",
+        host_header,
+        &[
+            ("Content-Type", "application/json"),
+            ("Origin", "https://attacker.example"),
+            ("Authorization", auth_hdr.as_str()),
+        ],
+        &edit_req.to_string(),
+    )?;
+    Ok((
+        missing_token_status,
+        wrong_token_status,
+        cross_origin_status,
+    ))
+}
+
 /// Runs an HTTP client closure on a worker thread while pumping `app.step_mcp_headless(ctx)`
 /// on the caller thread so embedded GUI MCP requests settle cleanly without blocking.
 pub(crate) fn run_with_gui_mcp_pump<T: Send + 'static>(
@@ -231,13 +260,103 @@ pub(crate) fn check_standalone_readonly_gate(
     Ok((read_ok, write_blocked, mentions_flag))
 }
 
+/// Runs the embedded GUI MCP HTTP security & Undo probe on a headless `ChipCutterApp` (shared
+/// between `InProcessDriver` and `GuiDriver`).
+pub(crate) fn run_embedded_gui_mcp_security_and_undo(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+    bearer_token: &str,
+    authorized_op_name: &str,
+) -> Result<DriverMcpSecurityUndoOutcome, StepError> {
+    // 1. Non-loopback 0.0.0.0 bind without bearer token MUST be refused.
+    let no_tok_err = app.start_embedded_mcp_server(
+        ctx,
+        HttpServerConfig {
+            host: "0.0.0.0".to_string(),
+            port: 0,
+            auth_token: None,
+            ..HttpServerConfig::default()
+        },
+    );
+    let unauthenticated_network_bind_refused = no_tok_err.is_err();
+
+    // 2. Start authenticated 0.0.0.0 embedded GUI MCP server.
+    let bound = app
+        .start_embedded_mcp_server(
+            ctx,
+            HttpServerConfig {
+                host: "0.0.0.0".to_string(),
+                port: 0,
+                auth_token: Some(bearer_token.to_string()),
+                ..HttpServerConfig::default()
+            },
+        )
+        .map_err(|e| StepError::Execution(format!("start authenticated 0.0.0.0 GUI MCP: {e}")))?;
+    let connect_addr = SocketAddr::from(([127, 0, 0, 1], bound.port()));
+    let host = format!("127.0.0.1:{}", bound.port());
+    let prior_project = app.project().clone();
+    let edit_req = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "op_add",
+            "arguments": { "strategy": "contour_2d", "name": authorized_op_name }
+        }
+    });
+
+    let (missing_token_status, wrong_token_status, cross_origin_status) =
+        run_with_gui_mcp_pump(app, ctx, {
+            let h = host.clone();
+            let tok = bearer_token.to_string();
+            let p = edit_req.clone();
+            move || probe_http_security_rejections(connect_addr, &h, &tok, &p)
+        })?;
+    let project_untouched_after_rejections = app.project() == &prior_project;
+
+    // 3. Authorized edit applies cleanly and gui_undo_redo restores exact prior ProjectDocument.
+    let (ok_status, ok_body) = run_with_gui_mcp_pump(app, ctx, {
+        let h = host.clone();
+        let tok = bearer_token.to_string();
+        let p = edit_req;
+        move || post_mcp_json(connect_addr, &h, Some(&tok), &p)
+    })?;
+    let authorized_edit_applied = ok_status == 200
+        && ok_body["result"]["isError"] != Value::Bool(true)
+        && app.project().setups[0].operations.len() == prior_project.setups[0].operations.len() + 1;
+
+    let undo_req = json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": { "name": "gui_undo_redo", "arguments": { "action": "undo" } }
+    });
+    let (undo_status, _) = run_with_gui_mcp_pump(app, ctx, {
+        let h = host;
+        let tok = bearer_token.to_string();
+        move || post_mcp_json(connect_addr, &h, Some(&tok), &undo_req)
+    })?;
+    let undo_restored_prior_state = undo_status == 200 && app.project() == &prior_project;
+
+    app.stop_embedded_mcp_server();
+
+    Ok(DriverMcpSecurityUndoOutcome {
+        unauthenticated_network_bind_refused,
+        missing_token_status,
+        wrong_token_status,
+        cross_origin_status,
+        project_untouched_after_rejections,
+        authorized_edit_applied,
+        undo_restored_prior_state,
+    })
+}
+
 /// Runs the live embedded GUI MCP viewport inspection & PNG capture workflow on `app`.
 pub(crate) fn run_gui_mcp_viewport_inspection_on_app(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
-    req: &DriverGuiMcpViewportRequest,
-) -> Result<DriverGuiMcpViewportOutcome, StepError> {
-    // Load a fast pure-2D parametric project so there is visible stock/sketches/operations
+    req: &GuiMcpViewportRequest,
+) -> Result<GuiMcpViewportOutcome, StepError> {
     let tools = chip_tools::default_starter_tool_library().tools;
     let demo_proj = chip_demos::build_pure2d_router_panel_demo_project(None, &tools);
     let expected_project_name = demo_proj.project_name.clone();
@@ -364,7 +483,7 @@ pub(crate) fn run_gui_mcp_viewport_inspection_on_app(
 
     app.stop_embedded_mcp_server();
 
-    Ok(DriverGuiMcpViewportOutcome {
+    Ok(GuiMcpViewportOutcome {
         session_matches_project,
         camera_applied,
         visibility_applied,
@@ -372,128 +491,5 @@ pub(crate) fn run_gui_mcp_viewport_inspection_on_app(
         captured_width,
         captured_height,
         has_nonzero_pixels,
-    })
-}
-
-/// Builds the common sequence of Pure-2D MCP tool calls for Scenario 1.
-pub(crate) fn build_workflow_tool_calls(
-    req: &DriverMcpWorkflowRequest,
-    proj_path: &std::path::Path,
-) -> Vec<(&'static str, Value)> {
-    let cx = req.stock_x_mm * 0.5;
-    let cy = req.stock_y_mm * 0.5;
-    vec![
-        (
-            "project_new",
-            json!({
-                "name": "BDD Automated Plate",
-                "output_path": proj_path.display().to_string(),
-                "units": "mm",
-                "machine": "generic",
-                "material": "aluminum-6061-t6",
-                "pure_2d": true,
-                "stock_x": req.stock_x_mm,
-                "stock_y": req.stock_y_mm,
-                "stock_z": req.stock_z_mm
-            }),
-        ),
-        (
-            "workholding_add",
-            json!({
-                "kind": "spoilboard",
-                "thickness_mm": 18.0,
-                "allowed_overcut_mm": 0.5
-            }),
-        ),
-        (
-            "sketch_manage",
-            json!({
-                "action": "create",
-                "id": "sk_auto",
-                "name": "Automated Layout",
-                "cut_depth_mm": req.stock_z_mm
-            }),
-        ),
-        (
-            "sketch_manage",
-            json!({
-                "action": "add_rect",
-                "sketch": "sk_auto",
-                "id": "r_pocket",
-                "x": cx,
-                "y": cy,
-                "width": req.pocket_width_mm,
-                "height": req.pocket_height_mm,
-                "corner_radius": 4.0
-            }),
-        ),
-        (
-            "op_add",
-            json!({
-                "strategy": "pocket_2d",
-                "id": "op_pocket",
-                "name": "Automated Pocket",
-                "tool": "T1",
-                "preset": "auto",
-                "top": "stock_top",
-                "bottom": format!("stock_top-{:.3}", req.pocket_depth_mm),
-                "stepdown": "1.5",
-                "multiple_depths": true
-            }),
-        ),
-        (
-            "op_select",
-            json!({
-                "op": "op_pocket",
-                "sketches": ["sk_auto/entity/r_pocket"]
-            }),
-        ),
-    ]
-}
-
-/// Evaluates `build_gcode` output directory to count emitted G-code files and confirm
-/// `build_summary.json` exists.
-pub(crate) fn inspect_built_gcode_dir(
-    out_dir: &std::path::Path,
-) -> Result<(usize, bool), StepError> {
-    let summary_exists = out_dir.join("build_summary.json").is_file();
-    let mut gcode_count = 0usize;
-    let rd = std::fs::read_dir(out_dir)
-        .map_err(|e| StepError::Execution(format!("read build_gcode dir: {e}")))?;
-    for entry in rd.flatten() {
-        if matches!(
-            entry.path().extension().and_then(|s| s.to_str()),
-            Some("nc" | "ngc")
-        ) {
-            gcode_count += 1;
-        }
-    }
-    Ok((gcode_count, summary_exists))
-}
-
-/// Parses a `DriverMcpWorkflowOutcome` from validate/simulate/build tool responses.
-pub(crate) fn assemble_workflow_outcome(
-    readonly_allowed_reads: bool,
-    readonly_blocked_writes: bool,
-    readonly_guided_allow_write: bool,
-    val_payload: &Value,
-    sim_payload: &Value,
-    out_dir: &std::path::Path,
-) -> Result<DriverMcpWorkflowOutcome, StepError> {
-    let validation_passed = val_payload["passed"].as_bool().unwrap_or(false);
-    let simulation_passed = sim_payload["passed"].as_bool().unwrap_or(false);
-    let critical_error_count = sim_payload["setups"][0]["critical_error_count"]
-        .as_u64()
-        .unwrap_or(u64::MAX) as usize;
-    let (gcode_file_count, summary_file_exists) = inspect_built_gcode_dir(out_dir)?;
-    Ok(DriverMcpWorkflowOutcome {
-        readonly_allowed_reads,
-        readonly_blocked_writes,
-        readonly_guided_allow_write,
-        validation_passed,
-        simulation_passed,
-        critical_error_count,
-        gcode_file_count,
-        summary_file_exists,
     })
 }

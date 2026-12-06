@@ -1,48 +1,40 @@
 //! Measurement, reach analysis, machinability advisor, feeds & speeds, material presets,
 //! post/machine profile guards, and global tool catalog in-process actions.
 
+use std::path::Path;
+
 use chip_cad::{
     CadDocument, FaceId, MeasurementResult, TopologyGraph, measure_pair, measure_single,
     snap_brep_face_to_measure_target,
 };
 use chip_cam::{
-    MachinabilityCheckKind, MachinabilityFix, MachinabilitySeverity, OperationKind,
-    ReachAnalysisResult, analyze_machinability_reach, apply_machinability_fix,
+    MachinabilitySeverity, Operation, OperationKind, ReachAnalysisResult,
+    analyze_machinability_reach, apply_machinability_fix,
 };
 use chip_gui::{app::ChipCutterApp, panels::project_properties::ProjectPropertiesActions};
 use chip_machines::{
-    CARVERA_MACHINE_ID, MachineDefinition, MachineStorageError, build_global_tool_catalog,
-    builtin_global_tool_ids, builtin_machine_definitions, clone_machine_definition,
-    delete_user_machine_in, load_available_machines_in, save_user_machine_in,
+    MachineDefinition, MachineStorageError, build_global_tool_catalog, builtin_global_tool_ids,
+    builtin_machine_definitions, clone_machine_definition, delete_user_machine_in,
+    load_available_machines_in, save_user_machine_in,
 };
 use chip_math::RigidFrame3;
 use chip_post::{
-    PostProfile, clone_post_profile, delete_user_post_profile_in, load_available_post_profiles_in,
-    save_user_post_profile_in,
+    PostError, PostProfile, clone_post_profile, delete_user_post_profile_in,
+    load_available_post_profiles_in, save_user_post_profile_in,
 };
-use chip_project::{
-    ProjectDocument, ProjectMachinabilityReport, TempExtractGuard, UndoHistory,
-    analyze_project_machinability, create_private_temp_extract_dir,
-};
+use chip_project::{ProjectDocument, ProjectMachinabilityReport, analyze_project_machinability};
 use chip_tools::{
-    ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, AUTO_MATERIAL_PRESET_ID, CutterGeometry,
-    CuttingPreset, ProjectMaterialSelection, SurfaceSpeedPresetSpec, Tool, ToolLibrary,
-    compute_adaptive_thinning_feed, compute_radial_chip_thinning, derive_preset_for_material,
-    evaluate_preset_match, load_user_global_tool_library_from, match_best_preset_for_material,
-    resolve_workpiece_material, save_user_global_tool_library_to,
+    CutterGeometry, CuttingPreset, ProjectMaterialSelection, SurfaceSpeedPresetSpec, Tool, ToolId,
+    ToolLibrary, compute_adaptive_thinning_feed, compute_radial_chip_thinning,
+    load_user_global_tool_library_from, match_best_preset_for_material, resolve_workpiece_material,
+    save_user_global_tool_library_to,
 };
 
 use crate::{
-    builders::{
-        project::{ProjectBuilder, build_extrusion_bracket_preset_project, contour_op, pocket_op},
-        tools::{flat_endmill, presetless_flat_endmill},
-    },
     driver::{
-        DriverAdvisorFixOutcome, DriverDerivedPresetMismatchOutcome,
-        DriverDerivedPresetMismatchRequest, DriverFeedsCalcRequest, DriverFeedsCalcResult,
-        DriverGlobalToolCatalogOutcome, DriverGlobalToolCatalogRequest, DriverMachineGuardOutcome,
-        DriverMaterialWorkflowOutcome, DriverMaterializePresetOutcome,
-        DriverMaterializePresetRequest, DriverPostGuardOutcome, in_process::InProcessDriver,
+        DriverAdvisorFixOutcome, DriverFeedsCalcRequest, DriverFeedsCalcResult,
+        DriverGlobalToolCatalogView, DriverGlobalToolEntry, DriverMachineProfileAction,
+        DriverPostProfileAction, in_process::InProcessDriver,
     },
     registry::StepError,
 };
@@ -277,446 +269,156 @@ impl InProcessDriver {
         Ok(match_best_preset_for_material(tool, &mat).map(|p| p.id.clone()))
     }
 
-    pub(super) fn exercise_material_preset_workflow_impl(
+    pub(super) fn run_post_profile_action_impl(
         &mut self,
-        manual_rpm_override: f64,
-        expected_doc_rpm: f64,
-        expected_doc_feed: f64,
-    ) -> Result<DriverMaterialWorkflowOutcome, StepError> {
+        config_dir: &Path,
+        action: DriverPostProfileAction<'_>,
+    ) -> Result<Result<(), PostError>, StepError> {
+        let res = match action {
+            DriverPostProfileAction::Clone {
+                source,
+                target_id,
+                target_name,
+            } => clone_post_profile(source, target_id, target_name.to_string())
+                .and_then(|cloned| save_user_post_profile_in(&cloned, config_dir).map(|_| ())),
+            DriverPostProfileAction::EditCoordDecimals {
+                profile,
+                coord_decimals,
+            } => {
+                let mut edited = profile.clone();
+                edited.coord_decimals = coord_decimals;
+                save_user_post_profile_in(&edited, config_dir).map(|_| ())
+            }
+            DriverPostProfileAction::Delete { id } => delete_user_post_profile_in(id, config_dir),
+        };
+        Ok(res)
+    }
+
+    pub(super) fn list_post_profiles_impl(
+        &mut self,
+        config_dir: &Path,
+    ) -> Result<Vec<PostProfile>, StepError> {
+        Ok(load_available_post_profiles_in(Some(config_dir), None))
+    }
+
+    pub(super) fn run_machine_profile_action_impl(
+        &mut self,
+        config_dir: &Path,
+        action: DriverMachineProfileAction<'_>,
+    ) -> Result<Result<(), String>, StepError> {
+        let fmt_err = |err: MachineStorageError| match err {
+            MachineStorageError::BuiltInReadOnly { id } => format!("BuiltInReadOnly:{id}"),
+            other => format!("Unexpected:{other}"),
+        };
+        let res = match action {
+            DriverMachineProfileAction::Clone {
+                source,
+                target_id,
+                target_name,
+            } => clone_machine_definition(source, target_id, target_name.to_string())
+                .and_then(|cloned| save_user_machine_in(&cloned, config_dir).map(|_| ()))
+                .map_err(fmt_err),
+            DriverMachineProfileAction::EditXTravel {
+                machine,
+                x_travel_mm,
+            } => {
+                let mut edited = machine.clone();
+                edited.travel_mm.x_mm = x_travel_mm;
+                save_user_machine_in(&edited, config_dir)
+                    .map(|_| ())
+                    .map_err(fmt_err)
+            }
+            DriverMachineProfileAction::Delete { id } => {
+                delete_user_machine_in(id, config_dir).map_err(fmt_err)
+            }
+        };
+        Ok(res)
+    }
+
+    pub(super) fn list_machine_profiles_impl(
+        &mut self,
+        config_dir: &Path,
+    ) -> Result<Vec<MachineDefinition>, StepError> {
+        Ok(load_available_machines_in(Some(config_dir), None))
+    }
+
+    pub(super) fn create_project_and_add_ops_for_material_impl(
+        &mut self,
+        machine_id: &str,
+        material_id: &str,
+        op_kinds: &[OperationKind],
+    ) -> Result<ProjectDocument, StepError> {
         let ctx = egui::Context::default();
         let mut app = ChipCutterApp::new_headless(&ctx);
-        app.switch_active_machine(CARVERA_MACHINE_ID.to_string(), true);
+        app.switch_active_machine(machine_id.to_string(), true);
         app.apply_project_properties(ProjectPropertiesActions {
-            workpiece_material_changed: Some(ProjectMaterialSelection::builtin(
-                ALUMINUM_6063_T5_ID,
-            )),
+            workpiece_material_changed: Some(ProjectMaterialSelection::builtin(material_id)),
             ..Default::default()
         });
-        let effective_initial_material_id = app.project().effective_workpiece_material().id.clone();
-
-        app.add_operation(OperationKind::Pocket2D);
-        app.add_adaptive_operation();
-        let op0_initial_preset = app
-            .project()
-            .setups
-            .first()
-            .and_then(|s| s.operations.first())
-            .and_then(|o| o.preset_id.clone());
-        let op1_initial_preset = app
-            .project()
-            .setups
-            .first()
-            .and_then(|s| s.operations.get(1))
-            .and_then(|o| o.preset_id.clone());
-
-        if let Some(op0) = app
-            .project_mut()
-            .setups
-            .first_mut()
-            .and_then(|s| s.operations.first_mut())
-        {
-            op0.feed_overrides.spindle_rpm = Some(manual_rpm_override);
+        for &kind in op_kinds {
+            if kind == OperationKind::Adaptive3D {
+                app.add_adaptive_operation();
+            } else {
+                app.add_operation(kind);
+            }
         }
-
-        app.apply_project_properties(ProjectPropertiesActions {
-            workpiece_material_changed: Some(ProjectMaterialSelection::builtin(
-                ALUMINUM_6061_T6_ID,
-            )),
-            ..Default::default()
-        });
-        app.apply_project_properties(ProjectPropertiesActions {
-            apply_matching_presets_to_ops: true,
-            ..Default::default()
-        });
-        let op0_preset_after_apply = app
-            .project()
-            .setups
-            .first()
-            .and_then(|s| s.operations.first())
-            .and_then(|o| o.preset_id.clone());
-        let op0_rpm_after_apply = app
-            .project()
-            .setups
-            .first()
-            .and_then(|s| s.operations.first())
-            .and_then(|o| o.feed_overrides.spindle_rpm);
-
-        app.undo();
-        let op0_preset_after_undo = app
-            .project()
-            .setups
-            .first()
-            .and_then(|s| s.operations.first())
-            .and_then(|o| o.preset_id.clone());
-
-        let mut doc =
-            build_extrusion_bracket_preset_project(expected_doc_rpm, expected_doc_feed, true)?;
-        let doc_unmatched_before = doc.count_operations_needing_preset_match();
-        let doc_updated_count = doc.apply_matching_presets_for_material();
-        let doc_unmatched_after = doc.count_operations_needing_preset_match();
-
-        let doc_op0 = doc
-            .setups
-            .first()
-            .and_then(|s| s.operations.first())
-            .ok_or_else(|| StepError::Execution("doc op0 missing".to_string()))?;
-        let doc_op1 = doc
-            .setups
-            .first()
-            .and_then(|s| s.operations.get(1))
-            .ok_or_else(|| StepError::Execution("doc op1 missing".to_string()))?;
-
-        Ok(DriverMaterialWorkflowOutcome {
-            effective_initial_material_id,
-            op0_initial_preset,
-            op1_initial_preset,
-            op0_preset_after_apply,
-            op0_rpm_after_apply,
-            op0_preset_after_undo,
-            doc_unmatched_before,
-            doc_updated_count,
-            doc_op0_preset_after: doc_op0.preset_id.clone(),
-            doc_op0_rpm_after: doc_op0.feed_overrides.spindle_rpm,
-            doc_op0_feed_after: doc_op0.feed_overrides.cutting_feed_mm_min,
-            doc_op0_status_after: doc_op0.runtime_status.clone(),
-            doc_op1_status_after: doc_op1.runtime_status.clone(),
-            doc_unmatched_after,
-        })
+        Ok(app.project().clone())
     }
 
-    pub(super) fn exercise_post_profile_guards_and_clone_impl(
+    pub(super) fn apply_workpiece_material_presets_impl(
         &mut self,
-        builtin: &PostProfile,
-        custom_id: &str,
-        custom_name: &str,
-        custom_decimals: usize,
-    ) -> Result<DriverPostGuardOutcome, StepError> {
-        let temp_dir = create_private_temp_extract_dir("bdd_post_guard")
-            .map_err(|e| StepError::Execution(format!("create temp dir: {e}")))?;
-        let _guard = TempExtractGuard::new(temp_dir.clone());
-
-        let save_builtin_err = save_user_post_profile_in(builtin, &temp_dir).err();
-        let delete_builtin_err = delete_user_post_profile_in(&builtin.id, &temp_dir).err();
-        let shadow_clone_err = clone_post_profile(builtin, &builtin.id, "Shadow Builtin").err();
-
-        let mut cloned = clone_post_profile(builtin, custom_id, custom_name.to_string())
-            .map_err(|e| StepError::Execution(format!("clone custom post failed: {e}")))?;
-        cloned.coord_decimals = custom_decimals;
-        save_user_post_profile_in(&cloned, &temp_dir)
-            .map_err(|e| StepError::Execution(format!("save custom post failed: {e}")))?;
-
-        let available = load_available_post_profiles_in(Some(&temp_dir), None);
-        let reloaded_custom = available.into_iter().find(|p| p.id == custom_id);
-
-        delete_user_post_profile_in(custom_id, &temp_dir)
-            .map_err(|e| StepError::Execution(format!("delete custom post failed: {e}")))?;
-        let after_del = load_available_post_profiles_in(Some(&temp_dir), None);
-        let custom_deleted = !after_del.iter().any(|p| p.id == custom_id);
-
-        Ok(DriverPostGuardOutcome {
-            save_builtin_err,
-            delete_builtin_err,
-            shadow_clone_err,
-            reloaded_custom,
-            custom_deleted,
-        })
+        project: &mut ProjectDocument,
+        material_id: &str,
+        apply_matching_presets: bool,
+    ) -> Result<usize, StepError> {
+        self.undo_history
+            .record_before_edit("Apply Workpiece Material Presets", None, project);
+        project.workpiece_material = Some(ProjectMaterialSelection::builtin(material_id));
+        if apply_matching_presets {
+            Ok(project.apply_matching_presets_for_material())
+        } else {
+            Ok(0)
+        }
     }
 
-    pub(super) fn exercise_machine_profile_guards_and_clone_impl(
+    pub(super) fn undo_last_project_edit_impl(
         &mut self,
-        builtin: &MachineDefinition,
-        custom_id: &str,
-        custom_name: &str,
-        new_x_travel_mm: f64,
-    ) -> Result<DriverMachineGuardOutcome, StepError> {
-        let temp_dir = create_private_temp_extract_dir("bdd_machine_guard")
-            .map_err(|e| StepError::Execution(format!("create machine temp dir: {e}")))?;
-        let _guard = TempExtractGuard::new(temp_dir.clone());
-
-        let save_builtin_err = match save_user_machine_in(builtin, &temp_dir) {
-            Err(MachineStorageError::BuiltInReadOnly { id }) => {
-                Some(format!("BuiltInReadOnly:{id}"))
-            }
-            Err(other) => Some(format!("Unexpected:{other}")),
-            Ok(_) => None,
-        };
-        let delete_builtin_err = match delete_user_machine_in(&builtin.id, &temp_dir) {
-            Err(MachineStorageError::BuiltInReadOnly { id }) => {
-                Some(format!("BuiltInReadOnly:{id}"))
-            }
-            Err(other) => Some(format!("Unexpected:{other}")),
-            Ok(_) => None,
-        };
-        let shadow_clone_err =
-            match clone_machine_definition(builtin, &builtin.id, "Shadow Machine") {
-                Err(MachineStorageError::BuiltInReadOnly { id }) => {
-                    Some(format!("BuiltInReadOnly:{id}"))
-                }
-                Err(other) => Some(format!("Unexpected:{other}")),
-                Ok(_) => None,
-            };
-
-        let mut cloned = clone_machine_definition(builtin, custom_id, custom_name.to_string())
-            .map_err(|e| StepError::Execution(format!("clone custom machine failed: {e}")))?;
-        cloned.travel_mm.x_mm = new_x_travel_mm;
-        save_user_machine_in(&cloned, &temp_dir)
-            .map_err(|e| StepError::Execution(format!("save custom machine failed: {e}")))?;
-
-        let all = load_available_machines_in(Some(&temp_dir), None);
-        let builtin_still_readonly = all.iter().any(|m| m.id == builtin.id && m.is_builtin);
-        let reloaded_custom = all.into_iter().find(|m| m.id == custom_id);
-
-        Ok(DriverMachineGuardOutcome {
-            save_builtin_err,
-            delete_builtin_err,
-            shadow_clone_err,
-            reloaded_custom,
-            builtin_still_readonly,
-        })
+        project: &mut ProjectDocument,
+        _fallback_snapshot: &ProjectDocument,
+    ) -> Result<bool, StepError> {
+        Ok(self.undo_history.undo(project).is_some())
     }
 
-    pub(super) fn exercise_derived_preset_mismatch_upgrade_impl(
+    pub(super) fn check_machinability_advisor_impl(
         &mut self,
-        req: &DriverDerivedPresetMismatchRequest,
-    ) -> Result<DriverDerivedPresetMismatchOutcome, StepError> {
-        let machines = builtin_machine_definitions();
-        let machine = machines
-            .iter()
-            .find(|m| m.id.eq_ignore_ascii_case(&req.machine_id))
-            .cloned()
-            .ok_or_else(|| StepError::Execution(format!("unknown machine '{}'", req.machine_id)))?;
-        let init_mat = resolve_workpiece_material(Some(&ProjectMaterialSelection::builtin(
-            &req.initial_material_id,
-        )));
-        let uncovered_mat = resolve_workpiece_material(Some(&ProjectMaterialSelection::builtin(
-            &req.uncovered_material_id,
-        )));
-
-        let mut cutter = presetless_flat_endmill(
-            "bdd_custom_cutter",
-            42,
-            "BDD Custom Flat Endmill",
-            req.cutter_diameter_mm,
-            req.cutter_flutes,
-            req.stickout_mm,
-        );
-        let mut init_preset =
-            derive_preset_for_material(&cutter, &init_mat, Some(machine.spindle.max_rpm));
-        let initial_preset_id = "bdd_init_preset".to_string();
-        init_preset.id = initial_preset_id.clone();
-        cutter.presets.push(init_preset);
-
-        let mut op = pocket_op("op_pocket", "Pocket 1", cutter.id.clone());
-        op.preset_id = Some(initial_preset_id.clone());
-        op.feed_overrides.spindle_rpm = Some(req.manual_rpm_override);
-
-        let mut project = ProjectBuilder::new("Derived Preset Mismatch")
-            .machine_id(machine.id.clone())
-            .builtin_material(&req.initial_material_id)
-            .with_tool(&cutter)
-            .with_operation(op)
-            .build();
-
-        // Switch project material to uncovered material without applying presets yet
-        project.workpiece_material = Some(ProjectMaterialSelection::builtin(
-            &req.uncovered_material_id,
-        ));
-        let summary_before_apply = project.preset_match_summary();
-        let advisor_before = analyze_project_machinability(&project, &machine, None);
-        let mismatch_finding = advisor_before
-            .setups
-            .first()
-            .and_then(|s| s.operations.first())
-            .and_then(|o| {
-                o.findings
-                    .iter()
-                    .find(|f| f.kind == MachinabilityCheckKind::PresetMaterialMismatch)
-            });
-        let advisor_mismatch_warning_before =
-            mismatch_finding.is_some_and(|f| f.severity == MachinabilitySeverity::Warning);
-        let advisor_suggested_preset_id =
-            mismatch_finding.and_then(|f| match f.suggested_fix.as_ref() {
-                Some(MachinabilityFix::SetPresetId { preset_id, .. }) => Some(preset_id.clone()),
-                _ => None,
-            });
-
-        // Apply matching presets with Undo history
-        let mut history = UndoHistory::new(32);
-        history.record_before_edit("Apply Matching Presets", None, &project);
-        let updated_count = project.apply_matching_presets_for_material();
-
-        let summary_after_apply = project.preset_match_summary();
-        let advisor_after = analyze_project_machinability(&project, &machine, None);
-        let advisor_mismatch_warning_after = advisor_after.setups.iter().any(|s| {
-            s.operations.iter().any(|o| {
-                o.findings
-                    .iter()
-                    .any(|f| f.kind == MachinabilityCheckKind::PresetMaterialMismatch)
-            })
-        });
-
-        let op_after = project
-            .setups
-            .first()
-            .and_then(|s| s.operations.first())
-            .ok_or_else(|| StepError::MissingState("op_after".to_string()))?;
-        let preset_id_after_apply = op_after.preset_id.clone();
-        let manual_rpm_override_preserved = op_after.feed_overrides.spindle_rpm;
-        let effective_params_with_override = op_after.effective_cutting_params_with_material(
-            &cutter,
-            &uncovered_mat,
-            Some(machine.spindle.max_rpm),
-        );
-        let derived_preset_for_uncovered =
-            derive_preset_for_material(&cutter, &uncovered_mat, Some(machine.spindle.max_rpm));
-
-        // Undo restores the prior preset cleanly
-        let _ = history.undo(&mut project);
-        let preset_id_after_undo = project
-            .setups
-            .first()
-            .and_then(|s| s.operations.first())
-            .and_then(|o| o.preset_id.clone());
-
-        Ok(DriverDerivedPresetMismatchOutcome {
-            initial_preset_id,
-            machine_max_rpm: machine.spindle.max_rpm,
-            summary_before_apply,
-            advisor_mismatch_warning_before,
-            advisor_suggested_preset_id,
-            updated_count,
-            preset_id_after_apply,
-            summary_after_apply,
-            advisor_mismatch_warning_after,
-            manual_rpm_override_preserved,
-            effective_params_with_override,
-            derived_preset_for_uncovered,
-            preset_id_after_undo,
-        })
+        project: &ProjectDocument,
+        machine: &MachineDefinition,
+    ) -> Result<ProjectMachinabilityReport, StepError> {
+        Ok(analyze_project_machinability(project, machine, None))
     }
 
-    pub(super) fn exercise_materialize_derived_preset_persistence_impl(
+    pub(super) fn materialize_derived_preset_impl(
         &mut self,
-        req: &DriverMaterializePresetRequest,
-    ) -> Result<DriverMaterializePresetOutcome, StepError> {
-        let machines = builtin_machine_definitions();
-        let machine = machines
-            .iter()
-            .find(|m| m.id.eq_ignore_ascii_case(&req.machine_id))
-            .cloned()
-            .ok_or_else(|| StepError::Execution(format!("unknown machine '{}'", req.machine_id)))?;
-
-        let cutter = presetless_flat_endmill(
-            "bdd_custom_no_preset_cutter",
-            55,
-            "BDD Presetless Endmill",
-            req.cutter_diameter_mm,
-            req.cutter_flutes,
-            req.stickout_mm,
-        );
-
-        let mut op = pocket_op("op_mat", "Pocket 1", cutter.id.clone());
-        op.preset_id = Some(AUTO_MATERIAL_PRESET_ID.to_string());
-        let mut project = ProjectBuilder::new("Materialize Derived Preset")
-            .machine_id(machine.id.clone())
-            .builtin_material(&req.material_id)
-            .with_tool(&cutter)
-            .with_operation(op)
-            .build();
-
-        let saved_preset_id = project
-            .materialize_derived_preset_for_op(0, 0, Some(machine.spindle.max_rpm))
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        op_idx: usize,
+        machine_max_rpm: Option<f64>,
+    ) -> Result<String, StepError> {
+        project
+            .materialize_derived_preset_for_op(setup_idx, op_idx, machine_max_rpm)
             .ok_or_else(|| {
                 StepError::Execution("materialize_derived_preset_for_op returned None".to_string())
-            })?;
-
-        let temp_dir = create_private_temp_extract_dir("bdd_inproc_materialize")
-            .map_err(|e| StepError::Execution(format!("create temp dir: {e}")))?;
-        let _guard = TempExtractGuard::new(temp_dir.clone());
-        let proj_path = temp_dir.join("materialized.chip.toml");
-        project
-            .save_to_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("save materialized project: {e}")))?;
-        let reloaded = ProjectDocument::load_from_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("reload materialized project: {e}")))?;
-
-        let reloaded_op_preset_id = reloaded
-            .setups
-            .first()
-            .and_then(|s| s.operations.first())
-            .and_then(|o| o.preset_id.clone());
-        let reloaded_tool = reloaded
-            .tool(&cutter.id)
-            .ok_or_else(|| StepError::Assertion("reloaded tool missing".to_string()))?;
-        let reloaded_preset = reloaded_tool
-            .presets
-            .iter()
-            .find(|p| p.id == saved_preset_id)
-            .cloned()
-            .ok_or_else(|| {
-                StepError::Assertion(format!(
-                    "reloaded tool missing materialized preset '{saved_preset_id}'"
-                ))
-            })?;
-        let mat = reloaded.effective_workpiece_material();
-        let match_quality_after_reload = evaluate_preset_match(&reloaded_preset, &mat);
-        let summary_after_reload = reloaded.preset_match_summary();
-
-        Ok(DriverMaterializePresetOutcome {
-            machine_max_rpm: machine.spindle.max_rpm,
-            saved_preset_id,
-            reloaded_op_preset_id,
-            reloaded_preset,
-            match_quality_after_reload,
-            summary_after_reload,
-        })
+            })
     }
 
-    pub(super) fn exercise_global_tool_cross_machine_availability_impl(
+    pub(super) fn register_and_list_global_tools_impl(
         &mut self,
-        req: &DriverGlobalToolCatalogRequest,
-    ) -> Result<DriverGlobalToolCatalogOutcome, StepError> {
+        config_dir: &Path,
+        custom_tool: &Tool,
+        machine_ids: &[&str],
+    ) -> Result<Vec<DriverGlobalToolCatalogView>, StepError> {
         let machines = builtin_machine_definitions();
-        let source_machine = machines
-            .iter()
-            .find(|m| m.id.eq_ignore_ascii_case(&req.source_machine_id))
-            .cloned()
-            .ok_or_else(|| {
-                StepError::Execution(format!(
-                    "unknown source machine '{}'",
-                    req.source_machine_id
-                ))
-            })?;
-        let target_machine = machines
-            .iter()
-            .find(|m| m.id.eq_ignore_ascii_case(&req.target_machine_id))
-            .cloned()
-            .ok_or_else(|| {
-                StepError::Execution(format!(
-                    "unknown target machine '{}'",
-                    req.target_machine_id
-                ))
-            })?;
-
-        let custom_tool = flat_endmill(
-            &req.custom_tool_id,
-            req.custom_tool_number,
-            req.custom_tool_diameter_mm,
-        )
-        .name(format!("Custom Global Flat {}", req.custom_tool_number))
-        .vendor("Shop Custom")
-        .flutes(req.custom_tool_flutes)
-        .flute_length(14.0)
-        .stickout(20.0)
-        .overall_length(50.0)
-        .without_presets()
-        .build();
-
-        // Persist user global tool to a private temp config file and reload
-        let temp_dir = create_private_temp_extract_dir("bdd_inproc_global_tools")
-            .map_err(|e| StepError::Execution(format!("create temp dir: {e}")))?;
-        let _guard = TempExtractGuard::new(temp_dir.clone());
-        let tools_path = temp_dir.join("default.tools.toml");
+        let tools_path = config_dir.join("default.tools.toml");
         let user_lib = ToolLibrary {
             schema_version: ToolLibrary::CURRENT_SCHEMA_VERSION,
             name: "BDD User Global Tools".to_string(),
@@ -728,113 +430,76 @@ impl InProcessDriver {
         let reloaded_user_lib = load_user_global_tool_library_from(&tools_path)
             .map_err(|e| StepError::Execution(format!("load user global tools: {e}")))?;
 
-        let source_cat = build_global_tool_catalog(
-            Some(&reloaded_user_lib),
-            &machines,
-            Some(&source_machine.id),
-        );
-        let source_preferred_count = source_cat.preferred_tools().len();
-        let source_total_count = source_cat.library.tools.len();
-        let custom_tool_present_on_source = source_cat.library.tool(&custom_tool.id).is_some();
-        let custom_tool_preferred_on_source = source_cat.is_preferred(&custom_tool.id);
-
-        // Pick a built-in tool preferred by target_machine that is NOT preferred by source_machine
-        let target_cat = build_global_tool_catalog(
-            Some(&reloaded_user_lib),
-            &machines,
-            Some(&target_machine.id),
-        );
-        let foreign_tool = target_cat
-            .preferred_tools()
-            .into_iter()
-            .find(|t| {
-                matches!(t.geometry, CutterGeometry::FlatEndmill { .. })
-                    && !source_cat.is_preferred(&t.id)
-            })
-            .cloned()
-            .ok_or_else(|| {
-                StepError::Execution(format!(
-                    "no flat endmill preferred on '{}' but not on '{}'",
-                    target_machine.id, source_machine.id
-                ))
-            })?;
-        let foreign_builtin_present_on_source = source_cat.library.tool(&foreign_tool.id).is_some();
-        let foreign_builtin_preferred_on_source = source_cat.is_preferred(&foreign_tool.id);
-
-        // Assign both the foreign built-in tool and the custom global tool on source_machine
-        let src_foreign = source_cat
-            .library
-            .tool(&foreign_tool.id)
-            .cloned()
-            .ok_or_else(|| StepError::Assertion("foreign tool missing on source".to_string()))?;
-        let src_custom = source_cat
-            .library
-            .tool(&custom_tool.id)
-            .cloned()
-            .ok_or_else(|| StepError::Assertion("custom tool missing on source".to_string()))?;
-        let mut project = ProjectBuilder::new("Global Tool Library")
-            .machine_id(source_machine.id.clone())
-            .with_tool(&src_foreign)
-            .with_tool(&src_custom)
-            .with_operation(pocket_op(
-                "op_foreign",
-                "Pocket Foreign",
-                src_foreign.id.clone(),
-            ))
-            .with_operation(contour_op(
-                "op_custom",
-                "Contour Custom",
-                src_custom.id.clone(),
-            ))
-            .build();
-        let assigned_foreign_tool_id_on_source = project.setups[0].operations[0]
-            .tool_id
-            .as_ref()
-            .map(|id| id.0.clone());
-        let assigned_custom_tool_id_on_source = project.setups[0].operations[1]
-            .tool_id
-            .as_ref()
-            .map(|id| id.0.clone());
-
-        // Switch project machine to target_machine and verify priority + cross-machine availability
-        project.apply_machine_defaults(&target_machine, true);
-        let target_preferred_count = target_cat.preferred_tools().len();
-        let foreign_builtin_preferred_on_target = target_cat.is_preferred(&foreign_tool.id);
-        let custom_tool_present_on_target = target_cat.library.tool(&custom_tool.id).is_some();
-
-        let tgt_custom = target_cat
-            .library
-            .tool(&custom_tool.id)
-            .cloned()
-            .ok_or_else(|| StepError::Assertion("custom tool missing on target".to_string()))?;
-        project.ensure_tool_embedded(&tgt_custom);
-        if let Some(setup) = project.setups.first_mut() {
-            setup.operations.push(pocket_op(
-                "op_after_switch",
-                "Post-Switch Pocket",
-                tgt_custom.id.clone(),
-            ));
+        let mut views = Vec::with_capacity(machine_ids.len());
+        for &machine_id in machine_ids {
+            let cat =
+                build_global_tool_catalog(Some(&reloaded_user_lib), &machines, Some(machine_id));
+            let preferred_count = cat.preferred_tools().len();
+            let entries = cat
+                .library
+                .tools
+                .iter()
+                .map(|t| DriverGlobalToolEntry {
+                    id: t.id.0.clone(),
+                    is_flat_endmill: matches!(t.geometry, CutterGeometry::FlatEndmill { .. }),
+                    is_user: !cat.is_builtin(&t.id),
+                    is_preferred: cat.is_preferred(&t.id),
+                })
+                .collect();
+            views.push(DriverGlobalToolCatalogView {
+                preferred_count,
+                entries,
+            });
         }
-        let assigned_custom_tool_id_after_switch = project.setups[0]
+        Ok(views)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn assign_global_tool_to_new_op_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        config_dir: &Path,
+        _custom_tool: &Tool,
+        switch_machine_id: Option<&str>,
+        op_kind: OperationKind,
+        op_id: &str,
+        tool_id: &str,
+    ) -> Result<Option<String>, StepError> {
+        let machines = builtin_machine_definitions();
+        if let Some(target_id) = switch_machine_id {
+            let target_machine = machines
+                .iter()
+                .find(|m| m.id.eq_ignore_ascii_case(target_id))
+                .ok_or_else(|| {
+                    StepError::Execution(format!("unknown target machine '{target_id}'"))
+                })?;
+            project.apply_machine_defaults(target_machine, true);
+        }
+
+        let tools_path = config_dir.join("default.tools.toml");
+        let user_lib = load_user_global_tool_library_from(&tools_path)
+            .map_err(|e| StepError::Execution(format!("load user global tools: {e}")))?;
+        let cat =
+            build_global_tool_catalog(Some(&user_lib), &machines, project.machine_id.as_deref());
+        let tid = ToolId(tool_id.to_string());
+        let tool = cat
+            .library
+            .tool(&tid)
+            .cloned()
+            .ok_or_else(|| StepError::Assertion(format!("global tool '{tool_id}' missing")))?;
+        project.ensure_tool_embedded(&tool);
+
+        let mut op = Operation::new(op_id, format!("Global Tool Op {op_id}"), op_kind);
+        op.tool_id = Some(tool.id.clone());
+        let setup = project
+            .setups
+            .first_mut()
+            .ok_or_else(|| StepError::MissingState("setup 0".to_string()))?;
+        setup.operations.push(op);
+        Ok(setup
             .operations
             .last()
             .and_then(|o| o.tool_id.as_ref())
-            .map(|id| id.0.clone());
-
-        Ok(DriverGlobalToolCatalogOutcome {
-            source_preferred_count,
-            source_total_count,
-            custom_tool_present_on_source,
-            custom_tool_preferred_on_source,
-            foreign_builtin_tool_id: foreign_tool.id.0,
-            foreign_builtin_present_on_source,
-            foreign_builtin_preferred_on_source,
-            assigned_foreign_tool_id_on_source,
-            assigned_custom_tool_id_on_source,
-            target_preferred_count,
-            foreign_builtin_preferred_on_target,
-            custom_tool_present_on_target,
-            assigned_custom_tool_id_after_switch,
-        })
+            .map(|id| id.0.clone()))
     }
 }

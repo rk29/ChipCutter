@@ -13,6 +13,7 @@ pub(crate) mod driver;
 pub(crate) mod gen_ctx;
 pub(crate) mod registry;
 pub(crate) mod steps;
+pub(crate) mod workflows;
 pub(crate) mod world;
 
 #[cfg(test)]
