@@ -1,0 +1,137 @@
+# Metrology, Reach, Physics Advisor, Generation, Simulation, & G-Code Build
+
+Covers: `measure`, `reach`, `advisor` (`check`, `fix`), `generate`, `validate`, `simulate`, and `build`.
+
+---
+
+## 1. Exact `f64` B-Rep & WCS Metrology (`chipcutter measure`)
+
+Measures exact B-Rep faces, cylindrical bores, wall thicknesses, gaps, and dihedral angles on a raw CAD/mesh file or inside a project's Setup WCS.
+
+```bash
+# List all measurable B-Rep faces and grouped coaxial cylindrical holes with WCS coordinates
+chipcutter measure <model_or_project> --entities [--setup <sel>] [--units mm|in] [--json]
+
+# Measure a single bore (diameter, depth, center_wcs, top/bottom Z)
+chipcutter measure <model_or_project> --bore <face_id> [--setup <sel>] [--units mm|in] [--json]
+
+# Measure center-to-center pitch & minimum wall thickness between two bores
+chipcutter measure <model_or_project> --bores <id_a,id_b> [--setup <sel>] [--units mm|in] [--json]
+
+# Measure gap, distance, or dihedral angle between two faces
+chipcutter measure <model_or_project> --faces <id_a,id_b> [--setup <sel>] [--units mm|in] [--json]
+```
+
+---
+
+## 2. Cutter Reach & Minimum-Radius Analysis (`chipcutter reach`)
+
+Checks a cutter against a Setup's target CAD/sketch geometry for tight internal corners (`R_part < R_tool`), blocked slots/holes, depth exceeding flute length (LOC), and depth exceeding stickout.
+
+```bash
+chipcutter reach <project_or_chipz> [--setup <sel>] [--tool <id|T#|name> | --op <id|name>] [--json]
+```
+
+Key JSON fields: `min_internal_radius_mm`, `has_sharp_internal_corners`, `max_feature_depth_mm`, `crimson_count` (critical), `amber_count` (warning), `tight_corner_count`, `narrow_slot_count`, `flute_exceeded_count`, `stickout_exceeded_count`, `has_critical_issues`, `face_issues`, `edge_issues`.
+
+---
+
+## 3. Cutting-Physics Machinability Advisor (`chipcutter advisor`)
+
+Evaluates spindle power & load %, Material Removal Rate (MRR), cantilever tool deflection & bending safety factor, minimum chip thickness (rubbing), chip-weld risk, and helical plunge/ramp hazards against the project's workpiece material and active machine.
+
+### `advisor check`
+```bash
+chipcutter advisor check <project_or_chipz> \
+  [--machine <id|path>] [--setup <sel>] [--op <id|name>] [--strict] [--json]
+```
+- Pass `--strict` to exit `1` if any `Critical` finding is present.
+
+### `advisor fix`
+Applies recommended `MachinabilityFix` actions (converging across up to 4 fix-and-reanalyze passes) and writes the updated `.chip.toml`.
+
+```bash
+chipcutter advisor fix <project_or_chipz> \
+  [--machine <id|path>] [--setup <sel>] [--op <id|name>] \
+  [--all] [-o <output.chip.toml>] [--json]
+```
+- Without `--all` (and without `--op`), applies fixes for `Critical` findings only. Pass `--all` to also apply `Warning`/`Info` fixes.
+- When input is a `.chipz` archive, `-o <out.chip.toml>` is required.
+
+---
+
+## 4. Parallel DAG Toolpath Generation (`chipcutter generate`)
+
+Generates all enabled operations in parallel (automatically resolving transitive carryover setups and upstream Rest Machining operations) and optionally exports a structured JSON CL-data bundle (`--emit-cl`).
+
+```bash
+chipcutter generate <project_or_chipz> \
+  [--setup <sel>] [--op <id|name>] [--emit-cl <bundle.cl.json>] [--json]
+```
+
+- Pass the emitted `<bundle.cl.json>` to `chipcutter simulate --cl-bundle <bundle.cl.json>` to simulate pre-generated CL-data without regenerating.
+
+---
+
+## 5. Project & Physics Validation (`chipcutter validate`)
+
+Validates STEP/mesh SHA-256 hashes, tools, Setups, WCS, selections, Z-height hierarchy (`Clearance >= Retract >= Feed >= Top >= Bottom`), machine travel/spindle/feed limits, and optional toolpath generation + physics checks.
+
+```bash
+chipcutter validate <project_or_chipz> \
+  [--generate] [--machine <id|path>] [--physics] [--strict-physics] [--json]
+```
+
+- `--strict-physics` implies `--physics` and exits `1` on any `Critical` machinability finding.
+- Always run `validate --generate --physics --strict-physics --json` before simulation and posting.
+
+---
+
+## 6. Headless Stock Simulation & Metrology (`chipcutter simulate`)
+
+Runs physical stock-removal simulation and 6-rule safety verification (rapid-into-stock crash, non-cutting shank/holder crash, target part gouge, flute-length overload, rotary/chuck collision, and fixture collision) plus volumetric & surface-deviation error metrology.
+
+```bash
+chipcutter simulate <project_or_chipz> [OPTIONS]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--setup <sel>` | all matching | Filter to a single Setup (ID, name, or 0-based index). |
+| `--engine <kind>` | `heightmap` | `heightmap` (fast 2.5D Z-dexel) or `tri-dexel` (true 3D volumetric). |
+| `--backend <kind>` | `auto` | Compute backend: `auto` (GPU w/ CPU fallback), `gpu`, or `cpu`. |
+| `--resolution <tier>` | `standard` | `standard`, `fine`, or `ultra`. |
+| `--tolerance <mm>` | `0.05` | Surface deviation pass band (`±tolerance`) for `error_report`. |
+| `--gouge-tol <mm>` | `0.05` | Target-part gouge verification tolerance. |
+| `--all-setups` | `false` | Simulate all Setups sequentially with volumetric stock carryover & emit `cumulative_error_report`. |
+| `--verify-tabs` | `false` | Verify uncut holding-tab bridge Z material remains at every tab marker (fails exit code if any tab is severed or 0 tabs exist). |
+| `--probe-ray <ox,oy,oz,dx,dy,dz>` | — | Repeatable WCS ray probe reporting solid stock entry/exit spans. |
+| `--initial-stock-from-part` | `false` | Initialize `TriDexel` stock from the target part solid (for pre-machined deburr/undercut verification). |
+| `--cl-bundle <path>` | — | Simulate a pre-generated JSON CL-data bundle from `generate --emit-cl`. |
+| `--rotary-u-zone <u_min,u_max>` | — | Repeatable cylindrical rotary U-interval for zone surface-quality metrology. |
+| `--export-stock-stl <path.stl>` | — | Export the final simulated stock mesh as binary `.stl`. |
+| `--smooth-preview` | `false` | Extract raw vs. smoothed display meshes and assert volume metrology invariance. |
+| `--benchmark` | `false` | Print per-stage timing & segment throughput breakdown. |
+| `--json` | `false` | Emit structured `ProjectSimReportJson` to stdout. |
+| `--report <path.json>` | — | Write structured `ProjectSimReportJson` to disk. |
+
+### Engine Selection Decision Tree
+- **Standard 2.5D / 3-axis top-down milling:** `--engine heightmap` (fastest).
+- **Undercuts (`slot-undercut`, `dovetail`, `undercut-3d`, `deburr-3d`), tilted stock (`Setup.stock_transform`), off-axis 4th-axis, or multi-setup carryover (`--all-setups`):** `--engine tri-dexel`.
+- **Cylindrical 4th-axis rotary jobs:** automatically uses cylindrical stock simulation unless `--engine tri-dexel` is requested.
+
+---
+
+## 7. Verified G-Code Build (`chipcutter build`)
+
+Validates the project, generates all toolpaths in parallel, runs mandatory pre-post physical simulation (automatically upgrading to `TriDexel` when carryover, undercuts, or relieved-neck cutters are present), and emits verified G-code files plus `<output_dir>/build_summary.json`.
+
+```bash
+chipcutter build <project_or_chipz> \
+  [-o <output_dir>] [--setup <id|name>] [--post <profile_id|path.post.toml>] [--allow-warnings]
+```
+
+- Default `-o, --output-dir` is `out`.
+- Critical crashes, target gouges, or fixture collisions **always** block G-code posting (even with `--allow-warnings`).
+- `--allow-warnings` permits non-critical simulation warnings (e.g. minor advisory warnings) while keeping critical safety gates enforced.
+- Note: For automated MCP workflows (planned in Phase 36 M138+), standalone headless MCP access will run via `chipcutter mcp` (read-only by default unless `--allow-write` is passed).
