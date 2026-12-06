@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.36.0" date="2026-12-06">
+      <description>
+        <p>Feature release completing Phase 36 website CLI reference, full-parity CLI agent skill, standalone and embedded desktop MCP servers, and rotary/GPU reliability fixes (M136–M140):</p>
+        <ul>
+          <li>Added auto-generated clap CLI Reference documentation (docs/cli-reference.html and docs/cli-reference.md) with live search, category filters, and automated byte-exact and 100% flag/subcommand parity tests (cli_docs_parity).</li>
+          <li>Shipped a portable full-parity chipcutter-cli agent skill (skills/chipcutter-cli/SKILL.md with 7 domain reference sheets and cli_skill_parity verification) plus tutorial authoring guidelines (TUTORIAL_AUTHORING.md and skills/chipcutter-tutorial-author/).</li>
+          <li>Introduced zero-new-dependency crate chip-mcp (47 core CAM tools, 7 static resources + 2 templates, 4 machinist prompts) powering both the read-only-by-default headless chipcutter mcp server (stdio and Streamable HTTP on 127.0.0.1:7842 with --allow-write opt-in and mandatory bearer-token auth for non-loopback binds) and the opt-in embedded desktop GUI MCP server (127.0.0.1:7843, atomic Undo bridge, 6 live GUI/viewport tools, and Settings -&gt; MCP Server with in-app client setup guide).</li>
+          <li>Added end-to-end MCP transport/security tests, expanded 3-driver BDD coverage to 179 scenarios (behavior/automation/mcp_and_cli_automation.feature), published the AI Agents &amp; MCP Guide (docs/mcp-and-agents.md), and fixed multi-turn rotary inter-operation unwinds, portable MCP model asset path saving, and DX12/FXC Tri-Dexel shader miscompilation.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.35.0" date="2026-12-06">
       <description>
         <p>Feature release completing Phase 35 showcase samples, illustrated tutorials, Sample Projects Gallery stability, and Phases 30–34 documentation refresh (M132–M135):</p>
