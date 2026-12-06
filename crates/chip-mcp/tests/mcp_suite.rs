@@ -996,7 +996,7 @@ fn expanded_workholding_fixtures_mcp_parity() {
             > 50.0
     );
 
-    // 4. 1-2-3 setup block (metric on-edge 50 mm up)
+    // 4. 1-2-3 setup block (explicit riser_pair, metric on-edge 50 mm up)
     let (err, b123_res) = call_tool_json(
         &mut server,
         "workholding_add",
@@ -1013,14 +1013,33 @@ fn expanded_workholding_fixtures_mcp_parity() {
     assert_eq!(b123_res["kind"], json!("1-2-3 Block"));
     assert!(b123_res["triangle_count"].as_u64().unwrap_or(0) > 0);
     assert_eq!(b123_res["telemetry"]["height_mm"], json!(50.0));
+    assert_eq!(b123_res["telemetry"]["layout"], json!("riser_pair"));
 
-    // 5. workholding_list reflects all 4 fixtures with telemetry
+    // 4b. 1-2-3 setup block with omitted layout defaults to single individual block
+    let (err, b123_single_res) = call_tool_json(
+        &mut server,
+        "workholding_add",
+        json!({
+            "kind": "block_123",
+            "x_mm": 35.0,
+            "y_mm": -15.0
+        }),
+    );
+    assert!(
+        !err,
+        "default single block_123 add failed: {b123_single_res}"
+    );
+    assert_eq!(b123_single_res["kind"], json!("1-2-3 Block"));
+    assert_eq!(b123_single_res["triangle_count"], json!(12));
+    assert_eq!(b123_single_res["telemetry"]["layout"], json!("single"));
+
+    // 5. workholding_list reflects all 5 fixtures with telemetry
     let (err, list_res) = call_tool_json(&mut server, "workholding_list", json!({}));
     assert!(!err, "workholding_list failed: {list_res}");
     let fixtures = list_res["setups"][0]["fixtures"]
         .as_array()
         .expect("fixtures array");
-    assert_eq!(fixtures.len(), 4);
+    assert_eq!(fixtures.len(), 5);
     assert!(fixtures.iter().all(|f| f["telemetry"].is_object()));
 
     // 6. Verify Inception Low Profile Vise jaw capacity error when stock exceeds 128 mm

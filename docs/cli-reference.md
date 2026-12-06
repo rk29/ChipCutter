@@ -1990,7 +1990,7 @@ chipcutter workholding add-block-123 [OPTIONS] <PROJECT>
 | `--name <NAME>` | value | — | Optional display name for the 1-2-3 setup block fixture |
 | `--standard <STANDARD>` | value | Default: `imperial` | Dimensional standard (`imperial` = 25.4x50.8x76.2 mm, `metric` = 25x50x75 mm) |
 | `--orientation <ORIENTATION>` | value | Default: `1-up` | Face-up orientation (`1-up` = 1"/25 mm tall, `2-up` = 2"/50 mm tall, `3-up` = 3"/75 mm tall) |
-| `--layout <LAYOUT>` | value | Default: `riser-pair` | Shop-floor arrangement (`riser-pair`, `single`, `end-stop`) |
+| `--layout <LAYOUT>` | value | Default: `single` | Shop-floor arrangement (`single` default, `riser-pair`, `end-stop`) |
 | `--x <X>` | value | Default: `0` | Anchor X coordinate or stock-relative X offset (`mm`) |
 | `--y <Y>` | value | Default: `0` | Anchor Y coordinate or stock-relative Y offset (`mm`) |
 | `--pair-spacing <PAIR_SPACING>` | value | Default: `80` | Center-to-center spacing between twin riser blocks when `--layout riser-pair` (`mm`) |

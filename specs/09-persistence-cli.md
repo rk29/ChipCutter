@@ -209,6 +209,6 @@ See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protoc
    - `chipcutter workholding add-vise <project> [--preset generic|inception-low-profile] [--jaw-mode serrated|step-smooth-3mm] [--include-body [true|false]] ...`
    - `chipcutter workholding add-vblock <project> [--axis x|y] [--v-angle 90] [--width <mm>] [--length <mm>] [--height <mm>] [--groove-depth <mm>] [--pair-count 1|2] [--pair-spacing <mm>] [--stock-profile round|square-diamond] [--seat-mode auto|explicit-z] [--bridge-clamp [true|false] | --no-bridge-clamp] [--setup <sel>] [-o <out>] [--json]`
    - `chipcutter workholding add-parallels <project> [--preset thin-eighth|thin-3mm|heavy-quarter|heavy-6mm|custom] [--axis y|x] [--width <mm>] [--height <mm>] [--length <mm>] [--auto-space [true|false] | --spacing <mm>] [--setup <sel>] [-o <out>] [--json]`
-   - `chipcutter workholding add-block-123 <project> [--standard imperial|metric] [--orientation 1-up|2-up|3-up] [--layout riser-pair|single|end-stop] [--x <mm>] [--y <mm>] [--pair-spacing <mm>] [--yaw <deg>] [--setup <sel>] [-o <out>] [--json]`
+   - `chipcutter workholding add-block-123 <project> [--standard imperial|metric] [--orientation 1-up|2-up|3-up] [--layout single|riser-pair|end-stop] [--x <mm>] [--y <mm>] [--pair-spacing <mm>] [--yaw <deg>] [--setup <sel>] [-o <out>] [--json]`
    - `chipcutter workholding soft-jaws <project> ... --bolt-pattern inception-low-profile`
    - Synchronized with `docs/cli-reference.{html,md}` (`cli_docs_parity`) and `skills/chipcutter-cli/` (`cli_skill_parity`).

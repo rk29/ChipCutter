@@ -432,7 +432,7 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "explicit_span_mm": { "type": "number", "description": "Explicit outer-to-outer span across clamp_axis in mm when spacing_mode='explicit'." },
                 "standard": { "type": "string", "enum": ["imperial_123", "metric_255075"], "description": "1-2-3 setup block dimensional standard." },
                 "orientation": { "type": "string", "enum": ["flat_1_up", "on_edge_2_up", "standing_3_up"], "description": "1-2-3 setup block face-up orientation." },
-                "layout": { "type": "string", "enum": ["riser_pair", "single", "end_stop"], "description": "1-2-3 setup block shop-floor layout." },
+                "layout": { "type": "string", "enum": ["single", "riser_pair", "end_stop"], "description": "1-2-3 setup block shop-floor layout (default 'single')." },
                 "yaw_deg": { "type": "number", "description": "Yaw rotation in Setup XY plane in degrees." },
                 "pair_spacing_mm": { "type": "number", "description": "Center-to-center spacing between twin 1-2-3 riser blocks in mm." }
             }),

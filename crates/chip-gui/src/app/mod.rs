@@ -1210,20 +1210,31 @@ impl ChipCutterApp {
         let sig = self.compute_frame_geo_signature();
         if self.workers.cached_frame_geo.as_ref().map(|c| c.sig) != Some(sig) {
             let eff_cad = self.effective_cad_arc();
-            let resolved_setup = match (
-                eff_cad.as_ref(),
-                self.project.setups.get(self.selection.active_setup_idx),
-            ) {
-                (Some((doc, _)), Some(setup)) => Some(
-                    setup
-                        .resolve_with_sketches(
-                            doc,
-                            &self.project.sketches,
-                            self.project.display_units,
-                        )
-                        .map_err(|e| e.to_string()),
-                ),
-                _ => None,
+            let resolved_setup = match self.project.setups.get(self.selection.active_setup_idx) {
+                Some(setup) => {
+                    let has_explicit_stock = matches!(
+                        setup.stock,
+                        chip_cam::StockConfig::FixedBox { .. }
+                            | chip_cam::StockConfig::FixedCylinder { .. }
+                    );
+                    let doc_ref: Option<&CadDocument> = match eff_cad.as_ref() {
+                        Some((doc, _)) => Some(doc.as_ref()),
+                        None if setup.fixtures.iter().any(|f| f.enabled) || has_explicit_stock => {
+                            Some(self.assets.empty_cad.as_ref())
+                        }
+                        None => None,
+                    };
+                    doc_ref.map(|doc| {
+                        setup
+                            .resolve_with_sketches(
+                                doc,
+                                &self.project.sketches,
+                                self.project.display_units,
+                            )
+                            .map_err(|e| e.to_string())
+                    })
+                }
+                None => None,
             };
 
             let mut resolved_fixtures = Vec::new();

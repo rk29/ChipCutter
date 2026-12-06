@@ -741,22 +741,22 @@ impl Block123Orientation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Block123Layout {
-    /// Two matched setup blocks spaced symmetrically beneath stock as elevated risers.
-    #[default]
-    RiserPair,
     /// Single setup block centered at `anchor_xy` with its top face at `z_ref + z_offset`.
+    #[default]
     Single,
+    /// Two matched setup blocks spaced symmetrically beneath stock as elevated risers.
+    RiserPair,
     /// Single setup block resting with its bottom face at `z_ref + z_offset` as a vertical work stop.
     EndStop,
 }
 
 impl Block123Layout {
-    pub const ALL: [Self; 3] = [Self::RiserPair, Self::Single, Self::EndStop];
+    pub const ALL: [Self; 3] = [Self::Single, Self::RiserPair, Self::EndStop];
 
     pub const fn label(self) -> &'static str {
         match self {
+            Self::Single => "Single Block (Individual)",
             Self::RiserPair => "Matched Riser Pair (Under Stock)",
-            Self::Single => "Single Riser Block",
             Self::EndStop => "Repeatable End Stop (Side of Stock)",
         }
     }
@@ -799,7 +799,7 @@ impl Default for SetupBlock123Spec {
         Self {
             standard: Block123Standard::Imperial123,
             orientation: Block123Orientation::Flat1Up,
-            layout: Block123Layout::RiserPair,
+            layout: Block123Layout::Single,
             anchor_xy: default_zero_xy(),
             z_ref: FixtureZRef::StockBottom,
             z_offset: default_zero_length(),

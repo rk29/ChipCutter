@@ -717,6 +717,19 @@ fn phase37_schema_v3_roundtrip_and_legacy_vise_compat() {
         Some(7)
     );
     assert_eq!(proj.setups[0].fixtures.len(), 8);
+    assert!(
+        proj.setups[0].fixtures[7]
+            .name
+            .starts_with("1-2-3 Setup Block"),
+        "expected singular 1-2-3 Setup Block name, got {}",
+        proj.setups[0].fixtures[7].name
+    );
+    match &proj.setups[0].fixtures[7].kind {
+        FixtureKind::SetupBlock123(spec) => {
+            assert_eq!(spec.layout, Block123Layout::Single);
+        }
+        other => panic!("expected SetupBlock123, got {other:?}"),
+    }
 
     // Deterministic TOML round-trip
     let toml_a = proj.to_toml_string().unwrap();

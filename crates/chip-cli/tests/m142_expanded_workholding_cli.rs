@@ -136,7 +136,7 @@ fn cli_expanded_workholding_subcommands_roundtrip_and_validate() {
     assert_eq!(par_json["kind"], "Parallels");
     assert!(par_json["triangle_count"].as_u64().unwrap_or(0) > 0);
 
-    // 5. Add metric 1-2-3 setup blocks in 2-up orientation
+    // 5. Add metric 1-2-3 setup blocks in explicit riser-pair layout (2-up orientation)
     let b123_json = run_ok_json(&[
         "workholding",
         "add-block-123",
@@ -154,10 +154,24 @@ fn cli_expanded_workholding_subcommands_roundtrip_and_validate() {
     assert_eq!(b123_json["kind"], "1-2-3 Block");
     assert!(b123_json["triangle_count"].as_u64().unwrap_or(0) > 0);
 
+    // 5b. Add an individual 1-2-3 setup block using default layout (`single`)
+    let b123_single_json = run_ok_json(&[
+        "workholding",
+        "add-block-123",
+        &proj_str,
+        "--x",
+        "45",
+        "--y",
+        "-20",
+        "--json",
+    ]);
+    assert_eq!(b123_single_json["kind"], "1-2-3 Block");
+    assert_eq!(b123_single_json["triangle_count"].as_u64(), Some(12));
+
     // 6. Inspect via `workholding list --json`
     let list_json = run_ok_json(&["workholding", "list", &proj_str, "--json"]);
     let fixtures = list_json["setups"][0]["fixtures"].as_array().unwrap();
-    assert_eq!(fixtures.len(), 4);
+    assert_eq!(fixtures.len(), 5);
     assert_eq!(fixtures[0]["vise_preset"], "inception_low_profile");
     assert_eq!(fixtures[0]["jaw_mode"], "step_smooth_3mm");
     assert_eq!(fixtures[0]["max_jaw_opening_mm"], 128.0);
@@ -168,7 +182,7 @@ fn cli_expanded_workholding_subcommands_roundtrip_and_validate() {
     // 7. Reload saved `.chip.toml` and verify persisted model structs
     let reloaded = ProjectDocument::load_from_path(&proj_path).expect("reload project");
     let setup = &reloaded.setups[0];
-    assert_eq!(setup.fixtures.len(), 4);
+    assert_eq!(setup.fixtures.len(), 5);
     match &setup.fixtures[0].kind {
         FixtureKind::ViseJaws {
             preset,
@@ -209,6 +223,16 @@ fn cli_expanded_workholding_subcommands_roundtrip_and_validate() {
             assert_eq!(spec.standard, Block123Standard::Metric255075);
             assert_eq!(spec.orientation, Block123Orientation::OnEdge2Up);
             assert_eq!(spec.layout, Block123Layout::RiserPair);
+        }
+        other => panic!("expected SetupBlock123, got {other:?}"),
+    }
+    match &setup.fixtures[4].kind {
+        FixtureKind::SetupBlock123(spec) => {
+            assert_eq!(spec.standard, Block123Standard::Imperial123);
+            assert_eq!(spec.orientation, Block123Orientation::Flat1Up);
+            assert_eq!(spec.layout, Block123Layout::Single);
+            assert!((spec.anchor_xy[0].value_mm - 45.0).abs() < 1e-6);
+            assert!((spec.anchor_xy[1].value_mm - (-20.0)).abs() < 1e-6);
         }
         other => panic!("expected SetupBlock123, got {other:?}"),
     }

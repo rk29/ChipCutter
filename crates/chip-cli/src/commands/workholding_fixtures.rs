@@ -155,8 +155,8 @@ pub struct AddBlock123Args {
     /// Face-up orientation (`1-up` = 1"/25 mm tall, `2-up` = 2"/50 mm tall, `3-up` = 3"/75 mm tall).
     #[arg(long, default_value = "1-up")]
     pub orientation: String,
-    /// Shop-floor arrangement (`riser-pair`, `single`, `end-stop`).
-    #[arg(long, default_value = "riser-pair")]
+    /// Shop-floor arrangement (`single` default, `riser-pair`, `end-stop`).
+    #[arg(long, default_value = "single")]
     pub layout: String,
     /// Anchor X coordinate or stock-relative X offset (`mm`).
     #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
@@ -471,11 +471,16 @@ pub fn run_workholding_add_block_123(
         .filter(|f| matches!(f.kind, FixtureKind::SetupBlock123(_)))
         .count()
         + 1;
+    let base_name = if layout == Block123Layout::RiserPair {
+        "1-2-3 Setup Blocks"
+    } else {
+        "1-2-3 Setup Block"
+    };
     let name = args.name.unwrap_or_else(|| {
         if count == 1 {
-            "1-2-3 Setup Blocks".to_string()
+            base_name.to_string()
         } else {
-            format!("1-2-3 Setup Blocks {count}")
+            format!("{base_name} {count}")
         }
     });
 

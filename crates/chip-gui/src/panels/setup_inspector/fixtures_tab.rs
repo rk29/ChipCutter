@@ -44,6 +44,21 @@ pub(super) struct FixturesTabCtx<'a> {
     pub(super) mutated_label: &'a mut Option<&'static str>,
 }
 
+pub(super) fn offset_duplicated_fixture(copy: &mut FixtureBody) {
+    if let FixtureKind::ToeClamp { anchor_xy, .. } = &mut copy.kind {
+        anchor_xy[1] = ParamLength::from_mm(anchor_xy[1].value_mm + 20.0);
+    } else if let FixtureKind::BoxKeepOut { center_wcs, .. } = &mut copy.kind {
+        center_wcs[1] = ParamLength::from_mm(center_wcs[1].value_mm + 20.0);
+    } else if let FixtureKind::CylinderKeepOut { center_xy_wcs, .. } = &mut copy.kind {
+        center_xy_wcs[1] = ParamLength::from_mm(center_xy_wcs[1].value_mm + 20.0);
+    } else if let FixtureKind::SetupBlock123(spec) = &mut copy.kind {
+        let [dx, dy, _] = spec.block_dimensions_mm();
+        let (s, c) = spec.yaw_deg.to_radians().sin_cos();
+        let span_x = dx * c.abs() + dy * s.abs();
+        spec.anchor_xy[0] = ParamLength::from_mm(spec.anchor_xy[0].value_mm + span_x + 10.0);
+    }
+}
+
 pub(super) fn next_fixture_id(setup: &Setup, prefix: &str) -> String {
     let mut n = setup.fixtures.len() + 1;
     loop {
@@ -499,13 +514,7 @@ pub(super) fn show_fixtures_tab(ui: &mut egui::Ui, ctx: FixturesTabCtx<'_>) {
         let mut copy = orig;
         copy.id = next_fixture_id(setup, "fixture");
         copy.name = format!("{} Copy", copy.name);
-        if let FixtureKind::ToeClamp { anchor_xy, .. } = &mut copy.kind {
-            anchor_xy[1] = ParamLength::from_mm(anchor_xy[1].value_mm + 20.0);
-        } else if let FixtureKind::BoxKeepOut { center_wcs, .. } = &mut copy.kind {
-            center_wcs[1] = ParamLength::from_mm(center_wcs[1].value_mm + 20.0);
-        } else if let FixtureKind::CylinderKeepOut { center_xy_wcs, .. } = &mut copy.kind {
-            center_xy_wcs[1] = ParamLength::from_mm(center_xy_wcs[1].value_mm + 20.0);
-        }
+        offset_duplicated_fixture(&mut copy);
         setup.fixtures.push(copy);
         *selected_fixture_idx = Some(setup.fixtures.len() - 1);
         *mutated_label = Some("Duplicate Workholding Fixture");

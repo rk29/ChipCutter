@@ -85,7 +85,7 @@ chipcutter workholding add-block-123 <project> [--setup <sel>] [OPTIONS]
 |---|---|---|
 | `--standard <imperial\|metric>` | `imperial` | Imperial 1-2-3 (`25.4×50.8×76.2 mm`) or Metric 25-50-75 (`25×50×75 mm`). |
 | `--orientation <1-up\|2-up\|3-up>` | `1-up` | Face-up vertical height: `1-up` (1"/25 mm), `2-up` (2"/50 mm), or `3-up` (3"/75 mm). |
-| `--layout <riser-pair\|single\|end-stop>` | `riser-pair` | Twin matched risers under stock, single riser block, or vertical end stop. |
+| `--layout <single\|riser-pair\|end-stop>` | `single` | Single individual setup block (default), twin matched risers under stock, or vertical end stop. |
 | `--x`, `--y <mm>` / `--pair-spacing <mm>` | `0.0` / `80.0` | Anchor XY offset and twin riser center-to-center spacing. |
 | `--yaw <deg>` / `--z-ref <ref>` / `--z-offset <mm>` | `0.0` / `stock_bottom` / `0.0` | XY yaw rotation and vertical Z datum (`stock_bottom`, `stock_top`, `wcs_origin`). |
 | `--clearance <mm>`, `--name`, `-o`, `--json` | `1.0` | Safety clearance margin halo, display name, output path, JSON report. |

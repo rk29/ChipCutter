@@ -3,11 +3,11 @@
 //! (`chip-project`).
 
 use chip_cam::{
-    CamError, FixtureBody, FixtureGridHoleKind, FixtureKind, FixturePlateClamp, FixturePlatePin,
-    FixturePlatePreset, GeometrySelectionItem, GridCoord, InceptionJawMode, Operation,
-    OperationKind, ParallelsPreset, ParallelsSpec, RestMachiningMode, RotaryFixturePreset, Setup,
-    SetupBlock123Spec, SharedAvoidRegion, VBlockSpec, VisePreset, WcsOriginMode, WorkOffsetSlot,
-    grid_coord_to_xy_mm, hole_kind_at, nearest_grid_coord_of_kind,
+    Block123Layout, CamError, FixtureBody, FixtureGridHoleKind, FixtureKind, FixturePlateClamp,
+    FixturePlatePin, FixturePlatePreset, GeometrySelectionItem, GridCoord, InceptionJawMode,
+    Operation, OperationKind, ParallelsPreset, ParallelsSpec, RestMachiningMode,
+    RotaryFixturePreset, Setup, SetupBlock123Spec, SharedAvoidRegion, VBlockSpec, VisePreset,
+    WcsOriginMode, WorkOffsetSlot, grid_coord_to_xy_mm, hole_kind_at, nearest_grid_coord_of_kind,
 };
 use chip_math::{DVec2, DVec3, ParamLength};
 use chip_sketch::create_default_sketch_entity;
@@ -57,7 +57,7 @@ impl QuickFixturePreset {
             Self::VisePreset(VisePreset::InceptionLowProfile) => "Inception Low Profile Vise",
             Self::VBlock => "Precision V-Block",
             Self::ParallelsPair => "Machinist Parallels Pair",
-            Self::SetupBlock123 => "1-2-3 Setup Blocks",
+            Self::SetupBlock123 => "1-2-3 Setup Block",
             Self::ToeClamp => "Toe Clamp",
             Self::Spoilboard => "Spoilboard",
             Self::BoxKeepOut => "Box Keep-Out",
@@ -685,9 +685,9 @@ pub fn add_fixture_preset_in_setup(
                 .count()
                 + 1;
             let name = if n == 1 {
-                "1-2-3 Setup Blocks".to_string()
+                "1-2-3 Setup Block".to_string()
             } else {
-                format!("1-2-3 Setup Blocks {n}")
+                format!("1-2-3 Setup Block {n}")
             };
             FixtureBody::default_setup_block_123(id, name)
         }
@@ -908,10 +908,15 @@ pub fn add_block123_fixture_in_setup(
         .filter(|f| matches!(f.kind, FixtureKind::SetupBlock123(_)))
         .count()
         + 1;
-    let name = if n == 1 {
-        "1-2-3 Setup Blocks".to_string()
+    let base_name = if spec.layout == Block123Layout::RiserPair {
+        "1-2-3 Setup Blocks"
     } else {
-        format!("1-2-3 Setup Blocks {n}")
+        "1-2-3 Setup Block"
+    };
+    let name = if n == 1 {
+        base_name.to_string()
+    } else {
+        format!("{base_name} {n}")
     };
     let mut body = FixtureBody::default_setup_block_123(id, name);
     body.kind = FixtureKind::SetupBlock123(Box::new(spec));

@@ -1729,7 +1729,7 @@ impl FixtureBody {
         Self::default_parallels_pair(id, name, ParallelsPreset::ThinEighthInch)
     }
 
-    /// Creates a default pair of imperial 1-2-3 setup blocks (`Flat1Up`, `RiserPair`).
+    /// Creates a default individual imperial 1-2-3 setup block (`Flat1Up`, `Single`).
     pub fn default_setup_block_123(id: impl Into<String>, name: impl Into<String>) -> Self {
         Self {
             id: id.into(),

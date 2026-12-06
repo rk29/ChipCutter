@@ -33,6 +33,25 @@ fn extend_aabb_corners(bounds: &mut Aabb3, src: &Aabb3, xf: impl Fn(DVec3) -> DV
 }
 
 impl ChipCutterApp {
+    /// Returns `true` when the active Setup's stock envelope should be displayed in the 3D
+    /// viewport and included in workspace bounds (always true once a 3D model or 2D sketch exists,
+    /// or when the user explicitly configured fixed stock dimensions prior to loading a model).
+    fn should_display_setup_stock(&self) -> bool {
+        if self.has_geometry() {
+            return true;
+        }
+        self.project
+            .setups
+            .get(self.selection.active_setup_idx)
+            .is_some_and(|s| {
+                matches!(
+                    s.stock,
+                    chip_cam::StockConfig::FixedBox { .. }
+                        | chip_cam::StockConfig::FixedCylinder { .. }
+                )
+            })
+    }
+
     /// Computes the combined world-space bounding box (`mm`) of the active workspace:
     /// posed primary 3D model, active Setup stock, all enabled resolved 3D fixtures, and
     /// visible 2D sketches when no 3D model is loaded.
@@ -59,9 +78,11 @@ impl ChipCutterApp {
 
         if let Some(Ok(rs)) = &cached.resolved_setup {
             let wcs_posed = rs.wcs_frame_posed();
-            extend_aabb_corners(&mut bounds, &rs.stock.aabb_wcs(), |p| {
-                wcs_posed.local_to_world_point(p)
-            });
+            if self.should_display_setup_stock() {
+                extend_aabb_corners(&mut bounds, &rs.stock.aabb_wcs(), |p| {
+                    wcs_posed.local_to_world_point(p)
+                });
+            }
             for fix in &cached.resolved_fixtures {
                 extend_aabb_corners(&mut bounds, &fix.aabb_wcs, |p| {
                     wcs_posed.local_to_world_point(p)
@@ -120,6 +141,8 @@ impl ChipCutterApp {
     }
 
     pub fn sync_viewport_scene_state(&mut self) {
+        let prev_fixture_count = self.highlight.fixture_meshes.len();
+        let show_stock_for_setup = self.should_display_setup_stock();
         self.highlight.theme = self.theme;
         self.highlight.extra_selected_faces.clear();
         self.highlight.extra_selected_edges.clear();
@@ -185,7 +208,7 @@ impl ChipCutterApp {
             self.highlight.cad_model_pose = rs.model_pose;
             self.highlight.wcs_frame = posed_wcs;
             self.camera.turntable_frame = posed_wcs;
-            self.highlight.stock = Some(rs.stock);
+            self.highlight.stock = show_stock_for_setup.then_some(rs.stock);
             self.highlight.rotary = rs.rotary;
             self.highlight.has_rotary_module_fixture = self
                 .project
@@ -652,5 +675,102 @@ impl ChipCutterApp {
         } else {
             None
         };
+
+        // When the user builds a setup bottom-up (adding the first fixture before loading a 3D CAD
+        // model or 2D sketch), frame the new fixture immediately in isometric view so large plates
+        // or tall vises appear clearly on screen instead of clipped by the empty default camera.
+        if prev_fixture_count == 0
+            && !self.highlight.fixture_meshes.is_empty()
+            && !self.has_geometry()
+        {
+            self.reset_and_fit_isometric_workspace_camera();
+        }
     }
+
+    /// Refreshes the cached frame geometry (`ensure_frame_geo_cached`) and returns
+    /// `(fixture_id, vertex_count, triangle_count, is_closed_watertight)` for every resolved
+    /// fixture solid on the active Setup.
+    pub fn resolved_fixture_mesh_diagnostics(&mut self) -> Vec<(String, usize, usize, bool)> {
+        let cached = self.ensure_frame_geo_cached();
+        cached
+            .resolved_fixtures
+            .iter()
+            .map(|sol| {
+                let mesh = &sol.mesh_wcs;
+                let watertight = is_tri_mesh_closed_manifold(mesh);
+                (
+                    sol.fixture_id.clone(),
+                    mesh.vertices.len(),
+                    mesh.triangles.len(),
+                    watertight,
+                )
+            })
+            .collect()
+    }
+
+    /// Builds the shaded 3D fixture GPU mesh from the current `HighlightState` and returns
+    /// `(fixture_count, vertex_count, triangle_count)`.
+    pub fn viewport_fixture_geometry_counts(&self) -> (usize, usize, usize) {
+        let (verts, indices) =
+            crate::viewport::scene_builders::build_fixture_shaded_mesh(&self.highlight);
+        (
+            self.highlight.fixture_meshes.len(),
+            verts.len(),
+            indices.len() / 3,
+        )
+    }
+
+    /// Returns whether the active Setup's stock wireframe/shell is currently queued for rendering.
+    pub fn viewport_has_stock_visual(&self) -> bool {
+        self.highlight.stock.is_some()
+    }
+
+    /// Renders the current viewport scene state (including fixtures even when no CAD model is
+    /// loaded) into an offscreen `RGBA8` buffer via headless `wgpu`.
+    pub fn render_viewport_offscreen_rgba_headless(
+        &self,
+        width: u32,
+        height: u32,
+        show_fixtures_override: Option<bool>,
+    ) -> Result<Vec<u8>, String> {
+        let doc_ref = self.assets.model.as_ref().map(|m| m.doc.as_ref());
+        let mut hl = self.highlight.clone();
+        if let Some(show) = show_fixtures_override {
+            hl.show_fixtures = show;
+        }
+        crate::viewport::render_offscreen_rgba_headless(doc_ref, &self.camera, &hl, width, height)
+    }
+}
+
+fn is_tri_mesh_closed_manifold(mesh: &chip_cam::TriMesh3D) -> bool {
+    if mesh.triangles.is_empty() {
+        return false;
+    }
+    let quant = |p: DVec3| -> [i64; 3] {
+        [
+            (p.x * 1_000.0).round() as i64,
+            (p.y * 1_000.0).round() as i64,
+            (p.z * 1_000.0).round() as i64,
+        ]
+    };
+    let mut directed_edges: std::collections::HashMap<([i64; 3], [i64; 3]), usize> =
+        std::collections::HashMap::with_capacity(mesh.triangles.len() * 3);
+    for tri in &mesh.triangles {
+        let (Some(&a), Some(&b), Some(&c)) = (
+            mesh.vertices.get(tri.indices[0] as usize),
+            mesh.vertices.get(tri.indices[1] as usize),
+            mesh.vertices.get(tri.indices[2] as usize),
+        ) else {
+            return false;
+        };
+        let qa = quant(a);
+        let qb = quant(b);
+        let qc = quant(c);
+        for (u, v) in [(qa, qb), (qb, qc), (qc, qa)] {
+            *directed_edges.entry((u, v)).or_insert(0) += 1;
+        }
+    }
+    directed_edges
+        .iter()
+        .all(|(&(u, v), &cnt)| directed_edges.get(&(v, u)).copied() == Some(cnt))
 }

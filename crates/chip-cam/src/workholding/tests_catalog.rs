@@ -407,4 +407,37 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn setup_block_123_defaults_to_single_individual_block() {
+        assert_eq!(Block123Layout::default(), Block123Layout::Single);
+        let default_spec = SetupBlock123Spec::default();
+        assert_eq!(default_spec.layout, Block123Layout::Single);
+
+        let (mut setup, resolved) = make_box_setup(100.0, 80.0, 20.0);
+        setup.fixtures = vec![FixtureBody::default_setup_block_123(
+            "b123_single",
+            "1-2-3 Setup Block",
+        )];
+        let single_solids =
+            resolve_setup_fixtures_parametric(&setup, &resolved, DisplayUnit::Millimeter).unwrap();
+        assert_eq!(single_solids.len(), 1);
+        assert_watertight_outward_solid(&single_solids[0].mesh_wcs, "default single 123");
+        // Single rectangular prism = 12 triangles (vs. 24 triangles for RiserPair).
+        assert_eq!(single_solids[0].mesh_wcs.len(), 12);
+
+        // Explicit RiserPair still creates 2 matched blocks (24 triangles).
+        let pair_fix = FixtureBody {
+            kind: FixtureKind::SetupBlock123(Box::new(SetupBlock123Spec {
+                layout: Block123Layout::RiserPair,
+                ..SetupBlock123Spec::default()
+            })),
+            ..FixtureBody::default_setup_block_123("b123_pair", "1-2-3 Setup Blocks")
+        };
+        setup.fixtures = vec![pair_fix];
+        let pair_solids =
+            resolve_setup_fixtures_parametric(&setup, &resolved, DisplayUnit::Millimeter).unwrap();
+        assert_watertight_outward_solid(&pair_solids[0].mesh_wcs, "explicit riser pair 123");
+        assert_eq!(pair_solids[0].mesh_wcs.len(), 24);
+    }
 }

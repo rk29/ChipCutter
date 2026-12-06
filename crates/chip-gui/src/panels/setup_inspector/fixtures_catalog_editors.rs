@@ -146,7 +146,7 @@ pub(super) fn show_add_catalog_fixture_buttons(
     if ui
         .small_button("+ 1-2-3 Block")
         .on_hover_text(
-            "Add imperial (1 x 2 x 3 in) or metric (25 x 50 x 75 mm) 1-2-3 setup blocks in any of the three face-up orientations",
+            "Add an individual imperial (1 x 2 x 3 in) or metric (25 x 50 x 75 mm) 1-2-3 setup block in any of the three face-up orientations (or switch layout to Matched Riser Pair / End Stop)",
         )
         .clicked()
     {
@@ -158,9 +158,9 @@ pub(super) fn show_add_catalog_fixture_buttons(
             .count()
             + 1;
         let name = if n == 1 {
-            "1-2-3 Setup Blocks".to_string()
+            "1-2-3 Setup Block".to_string()
         } else {
-            format!("1-2-3 Setup Blocks {n}")
+            format!("1-2-3 Setup Block {n}")
         };
         setup
             .fixtures
@@ -566,27 +566,36 @@ pub(super) fn show_block123_editor_rows(
             ),
         );
 
-    f.set_tip("Twin matched risers beneath stock, single riser block, or repeatable side end stop")
-        .combo(
-            "Layout",
-            &mut spec.layout,
-            &Block123Layout::ALL,
-            Block123Layout::label,
-            "Change 1-2-3 Block Layout",
-        );
+    f.set_tip(
+        "Single individual setup block (default), twin matched risers beneath stock, or repeatable side end stop",
+    )
+    .combo(
+        "Layout",
+        &mut spec.layout,
+        &Block123Layout::ALL,
+        Block123Layout::label,
+        "Change 1-2-3 Block Layout",
+    );
 
-    f.set_tip("Anchor X coordinate (offset from stock center for Riser Pair)")
-        .len(
-            "Anchor X",
-            &mut spec.anchor_xy[0],
-            "Edit 1-2-3 Block Anchor X",
-        );
-    f.set_tip("Anchor Y coordinate (offset from stock center for Riser Pair)")
-        .len(
-            "Anchor Y",
-            &mut spec.anchor_xy[1],
-            "Edit 1-2-3 Block Anchor Y",
-        );
+    let (x_lbl, x_tip, y_lbl, y_tip) = if spec.layout == Block123Layout::RiserPair {
+        (
+            "Offset X",
+            "Pair midpoint X offset from stock center in Setup WCS",
+            "Offset Y",
+            "Pair midpoint Y offset from stock center in Setup WCS",
+        )
+    } else {
+        (
+            "Position X",
+            "Block center X position in Setup WCS",
+            "Position Y",
+            "Block center Y position in Setup WCS",
+        )
+    };
+    f.set_tip(x_tip)
+        .len(x_lbl, &mut spec.anchor_xy[0], "Edit 1-2-3 Block Anchor X");
+    f.set_tip(y_tip)
+        .len(y_lbl, &mut spec.anchor_xy[1], "Edit 1-2-3 Block Anchor Y");
     if spec.layout == Block123Layout::RiserPair {
         f.set_tip("Center-to-center spacing between twin riser blocks along local Y")
             .len(
@@ -827,6 +836,39 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn duplicate_block123_offsets_cleanly_beside_original_without_overlap() {
+        use super::super::fixtures_tab::offset_duplicated_fixture;
+        use chip_cam::{Block123Layout, Block123Standard};
+
+        let mut b1 = FixtureBody::default_setup_block_123("b123_1", "1-2-3 Setup Block");
+        if let FixtureKind::SetupBlock123(spec) = &b1.kind {
+            assert_eq!(spec.layout, Block123Layout::Single);
+            assert_eq!(spec.standard, Block123Standard::Imperial123);
+        } else {
+            panic!("expected SetupBlock123");
+        }
+        offset_duplicated_fixture(&mut b1);
+        if let FixtureKind::SetupBlock123(spec) = &mut b1.kind {
+            // Flat imperial 1-2-3 block width along X is 76.2 mm -> offset by 76.2 + 10.0 = 86.2 mm
+            assert!(
+                (spec.anchor_xy[0].value_mm - 86.2).abs() < 1e-6,
+                "expected +86.2 mm X offset, got {}",
+                spec.anchor_xy[0].value_mm
+            );
+            // Rotated 90 deg -> X span is 50.8 mm -> next offset adds 50.8 + 10.0 = 60.8 mm
+            spec.yaw_deg = 90.0;
+        }
+        offset_duplicated_fixture(&mut b1);
+        if let FixtureKind::SetupBlock123(spec) = &b1.kind {
+            assert!(
+                (spec.anchor_xy[0].value_mm - (86.2 + 60.8)).abs() < 1e-6,
+                "expected +147.0 mm X offset after 90-deg duplicate, got {}",
+                spec.anchor_xy[0].value_mm
+            );
         }
     }
 }
