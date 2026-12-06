@@ -1,0 +1,450 @@
+//! CLI argument definitions for `chipcutter setup` subcommands.
+
+use std::path::PathBuf;
+
+use clap::{Args, Subcommand};
+
+#[derive(Debug, Subcommand)]
+pub enum SetupCommands {
+    /// List all Setups configured in a project.
+    List(Box<SetupListArgs>),
+    /// Inspect resolved WCS origin/axes, raw stock AABB, target part AABB, fixtures, and rotary envelope.
+    Inspect(Box<SetupInspectArgs>),
+    /// Add a new clamping Setup to a project.
+    Add(Box<SetupAddArgs>),
+    /// Duplicate an existing Setup immediately after it with a unique ID and dirty cloned operations.
+    Duplicate(Box<SetupDuplicateArgs>),
+    /// Remove a Setup from a project (updating any carryover references).
+    Remove(Box<SetupRemoveArgs>),
+    /// Reorder a Setup to a target 0-based index (propagating carryover dirty invalidation).
+    Reorder(Box<SetupReorderArgs>),
+    /// Configure stock geometry (`relative-box`, `fixed-box`, `relative-cylinder`, `fixed-cylinder`) and carryover.
+    #[command(name = "set-stock")]
+    SetStock(Box<SetupSetStockArgs>),
+    /// Configure Setup WCS orientation, origin anchor, offsets, axis flips, and Z clocking.
+    #[command(name = "set-wcs")]
+    SetWcs(Box<SetupSetWcsArgs>),
+    /// Orient and position the 3D CAD model independently for a single Setup (rigid SE(3) pose).
+    #[command(name = "set-model-pose")]
+    SetModelPose(Box<SetupSetModelPoseArgs>),
+    /// Configure 4th-axis rotary kinematics (drive mode, axis, chuck dimensions, clearance, unwind).
+    #[command(name = "set-rotary")]
+    SetRotary(Box<SetupSetRotaryArgs>),
+    /// Set a Setup's target post-processor profile ID.
+    #[command(name = "set-post")]
+    SetPost(Box<SetupSetPostArgs>),
+    /// Set explicit target CAD body IDs for a Setup (`all`/`clear` resets to all part bodies).
+    #[command(name = "set-target-bodies")]
+    SetTargetBodies(Box<SetupSetTargetBodiesArgs>),
+}
+
+#[derive(Debug, Args)]
+pub struct SetupListArgs {
+    /// Path to `.chip.toml` project file or `.chipz` bundle.
+    pub project: PathBuf,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SetupInspectArgs {
+    /// Path to `.chip.toml` project file or `.chipz` bundle.
+    pub project: PathBuf,
+    /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SetupAddArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Optional explicit Setup display name.
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Optional explicit unique Setup ID.
+    #[arg(long)]
+    pub id: Option<String>,
+    /// Optional work offset slot (`g54`..`g59`).
+    #[arg(long)]
+    pub wcs_slot: Option<String>,
+    /// Optional post-processor profile ID override.
+    #[arg(long)]
+    pub post: Option<String>,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SetupDuplicateArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Source Setup (0-based index, ID, or name; defaults to Setup 0).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Optional custom name for the duplicated Setup.
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SetupRemoveArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target Setup to remove (0-based index, ID, or name).
+    #[arg(long)]
+    pub setup: String,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SetupReorderArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target Setup to move (0-based index, ID, or name).
+    #[arg(long)]
+    pub setup: String,
+    /// Destination 0-based index (`0..setups.len()`).
+    #[arg(long)]
+    pub to: usize,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SetupSetStockArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Stock geometry mode (`relative-box`, `fixed-box`, `relative-cylinder`, `fixed-cylinder`).
+    #[arg(long)]
+    pub mode: Option<String>,
+    /// RelativeBox `+X` (and symmetric `-X`) side allowance (`mm` or expression).
+    #[arg(long)]
+    pub side_x: Option<String>,
+    /// RelativeBox `-X` side allowance (disables `symmetric_xy`).
+    #[arg(long)]
+    pub side_neg_x: Option<String>,
+    /// RelativeBox `+Y` (and symmetric `-Y`) side allowance (`mm` or expression).
+    #[arg(long)]
+    pub side_y: Option<String>,
+    /// RelativeBox `-Y` side allowance (disables `symmetric_xy`).
+    #[arg(long)]
+    pub side_neg_y: Option<String>,
+    /// RelativeBox / RelativeCylinder top Z/axial allowance (`mm` or expression).
+    #[arg(long)]
+    pub top_offset: Option<String>,
+    /// RelativeBox / RelativeCylinder bottom Z/axial allowance (`mm` or expression).
+    #[arg(long)]
+    pub bottom_offset: Option<String>,
+    /// RelativeBox Pure-2D nominal sheet thickness Z (`mm` or expression).
+    #[arg(long)]
+    pub sheet_thickness: Option<String>,
+    /// RelativeBox round-up stock dimension increment (`mm`; `0` disables rounding).
+    #[arg(long)]
+    pub round_increment: Option<f64>,
+    /// FixedBox width along X (`mm` or expression).
+    #[arg(long)]
+    pub x: Option<String>,
+    /// FixedBox depth along Y (`mm` or expression).
+    #[arg(long)]
+    pub y: Option<String>,
+    /// FixedBox height along Z (`mm` or expression).
+    #[arg(long)]
+    pub z: Option<String>,
+    /// FixedBox XY alignment (`center` or `front-left`).
+    #[arg(long)]
+    pub xy_align: Option<String>,
+    /// FixedBox `front-left` X offset (`mm` or expression).
+    #[arg(long, allow_hyphen_values = true)]
+    pub xy_dx: Option<String>,
+    /// FixedBox `front-left` Y offset (`mm` or expression).
+    #[arg(long, allow_hyphen_values = true)]
+    pub xy_dy: Option<String>,
+    /// FixedBox Z alignment (`top`, `bottom`, or `center`).
+    #[arg(long)]
+    pub z_align: Option<String>,
+    /// FixedBox Z allowance for `top` or `bottom` alignment (`mm` or expression).
+    #[arg(long, allow_hyphen_values = true)]
+    pub z_allowance: Option<String>,
+    /// Cylindrical stock axis (`x`, `y`, or `z`).
+    #[arg(long)]
+    pub axis: Option<String>,
+    /// RelativeCylinder radial allowance (`mm` or expression).
+    #[arg(long)]
+    pub radial_offset: Option<String>,
+    /// FixedCylinder outer diameter (`mm` or expression).
+    #[arg(long)]
+    pub diameter: Option<String>,
+    /// FixedCylinder axial length (`mm` or expression).
+    #[arg(long)]
+    pub length: Option<String>,
+    /// FixedCylinder axial top allowance (`mm` or expression).
+    #[arg(long, allow_hyphen_values = true)]
+    pub axial_top_offset: Option<String>,
+    /// Carry over machined stock from an upstream Setup ID (pass `none` to clear).
+    #[arg(long)]
+    pub carryover_from: Option<String>,
+    /// Set stock X Euler rotation angle (`deg`) about nominal stock center in Setup WCS.
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_x: Option<f64>,
+    /// Set stock Y Euler rotation angle (`deg`) about nominal stock center in Setup WCS.
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_y: Option<f64>,
+    /// Set stock Z Euler rotation angle (`deg`) about nominal stock center in Setup WCS.
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_z: Option<f64>,
+    /// Arbitrary 3D stock rotation axis `x,y,z` in Setup WCS (used together with `--rot-angle`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_axis: Option<String>,
+    /// Rotation angle in degrees around `--rot-axis`.
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_angle: Option<f64>,
+    /// Set stock X translation (`mm`) in Setup WCS.
+    #[arg(long, allow_hyphen_values = true)]
+    pub move_x: Option<f64>,
+    /// Set stock Y translation (`mm`) in Setup WCS.
+    #[arg(long, allow_hyphen_values = true)]
+    pub move_y: Option<f64>,
+    /// Set stock Z translation (`mm`) in Setup WCS.
+    #[arg(long, allow_hyphen_values = true)]
+    pub move_z: Option<f64>,
+    /// Reset `Setup.stock_transform` to identity before applying any other transform flags.
+    #[arg(long)]
+    pub reset_transform: bool,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SetupSetWcsArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// WCS origin mode (`stock-box-point`, `model-box-point`, `selected-feature`, `fixture-pin`).
+    #[arg(long)]
+    pub origin: Option<String>,
+    /// 27-point box anchor (e.g. `top-front-left`, `top-center`, `bottom-front-left`, `volumetric-center`, or `min,min,max`).
+    #[arg(long)]
+    pub anchor: Option<String>,
+    /// Selected CAD feature origin (`edge-start:N`, `edge-mid:N`, `edge-end:N`, `circle-center:N`, `hole-top:N`, `hole-bottom:N`).
+    #[arg(long)]
+    pub feature: Option<String>,
+    /// Fixture plate ID, name, or 0-based index (used with `--origin fixture-pin`).
+    #[arg(long)]
+    pub fixture: Option<String>,
+    /// Dowel pin ID, name, or 0-based index on `--fixture` (used with `--origin fixture-pin`).
+    #[arg(long)]
+    pub pin: Option<String>,
+    /// Z zero elevation datum for `--origin fixture-pin` (`stock-top`, `plate-top`, `pin-top`, `stock-bottom`).
+    #[arg(long)]
+    pub z_datum: Option<String>,
+    /// Emit opt-in G-code probing macro header for the active reference datum pin (`true`/`false`).
+    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    pub emit_probe_macro: Option<bool>,
+    /// WCS orientation alignment mode (`model`, `selected-face-edge`, `select-z-x`, `select-xy-plane`).
+    #[arg(long)]
+    pub align: Option<String>,
+    /// Face ID defining WCS `+Z` normal (used with `selected-face-edge`, `select-z-x`, or `select-xy-plane`).
+    #[arg(long)]
+    pub z_face: Option<u32>,
+    /// Edge ID defining WCS `+Z` direction (used with `select-z-x`).
+    #[arg(long)]
+    pub z_edge: Option<u32>,
+    /// Face ID defining WCS `+X` axis hint (used with `select-z-x`).
+    #[arg(long)]
+    pub x_face: Option<u32>,
+    /// Edge ID defining WCS `+X` axis hint (used with `selected-face-edge`, `select-z-x`, or `select-xy-plane`).
+    #[arg(long)]
+    pub x_edge: Option<u32>,
+    /// Additional signed WCS origin offset `x,y,z` (`mm` or expressions).
+    #[arg(long, allow_hyphen_values = true)]
+    pub offset: Option<String>,
+    /// Flip WCS Z axis 180° (`--flip-z` or `--flip-z false`).
+    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    pub flip_z: Option<bool>,
+    /// Flip WCS X axis 180° (`--flip-x` or `--flip-x false`).
+    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    pub flip_x: Option<bool>,
+    /// Quarter-turn Z clocking steps (`0`, `1`, `2`, `3`).
+    #[arg(long)]
+    pub clock_90: Option<u8>,
+    /// Arbitrary Z-axis rotation clocking in degrees (`extra_z_rot_deg`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub clock_deg: Option<f64>,
+    /// Optional work offset slot update (`g54`..`g59`).
+    #[arg(long)]
+    pub slot: Option<String>,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SetupSetModelPoseArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Set X Euler rotation angle (`deg`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_x: Option<f64>,
+    /// Set Y Euler rotation angle (`deg`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_y: Option<f64>,
+    /// Set Z Euler rotation angle (`deg`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_z: Option<f64>,
+    /// Arbitrary 3D rotation axis `x,y,z` (used together with `--rot-angle`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_axis: Option<String>,
+    /// Rotation angle in degrees around `--rot-axis`.
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_angle: Option<f64>,
+    /// Set X translation (`mm`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub move_x: Option<f64>,
+    /// Set Y translation (`mm`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub move_y: Option<f64>,
+    /// Set Z translation (`mm`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub move_z: Option<f64>,
+    /// Apply `+90° X` (`Y-Up -> Z-Up`) world rotation around posed model center.
+    #[arg(long)]
+    pub y_up_to_z_up: bool,
+    /// Center posed XY bounds on `(0, 0)`.
+    #[arg(long)]
+    pub center_xy: bool,
+    /// Drop posed bottom (`min Z`) to `Z = 0`.
+    #[arg(long, conflicts_with = "align_top_z0")]
+    pub drop_z0: bool,
+    /// Align posed top (`max Z`) to `Z = 0`.
+    #[arg(long, conflicts_with = "drop_z0")]
+    pub align_top_z0: bool,
+    /// Reset per-Setup model pose to identity before applying any other flags.
+    #[arg(long)]
+    pub reset: bool,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SetupSetRotaryArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Rotary drive mode (`disabled`, `2-linear`, `indexed`, `simultaneous`).
+    #[arg(long)]
+    pub mode: Option<String>,
+    /// Rotary axis (`a`/`x`, `b`/`y`, `c`/`z`).
+    #[arg(long)]
+    pub axis: Option<String>,
+    /// Positive angular rotation polarity (`ccw`/`right-hand` or `cw`/`left-hand`).
+    #[arg(long)]
+    pub direction: Option<String>,
+    /// Explicit G-code rotary axis letter override (`A`, `B`, `C`, or `auto` to clear).
+    #[arg(long)]
+    pub axis_letter: Option<String>,
+    /// Centerline perpendicular WCS offset `a,b` (`mm` or expressions).
+    #[arg(long, allow_hyphen_values = true)]
+    pub center_offset: Option<String>,
+    /// Rotary chuck outer diameter (`mm` or expression).
+    #[arg(long)]
+    pub chuck_diameter: Option<String>,
+    /// Rotary chuck jaw axial length (`mm` or expression).
+    #[arg(long)]
+    pub chuck_length: Option<String>,
+    /// Which stock end holds the rotary chuck (`negative`/`-` or `positive`/`+`).
+    #[arg(long)]
+    pub chuck_side: Option<String>,
+    /// Extra radial clearance outside stock outer radius for safe indexing (`mm` or expression).
+    #[arg(long, alias = "clearance-offset")]
+    pub clearance_radius: Option<String>,
+    /// Angular unwind policy (`continuous`, `shortest`, `positive`).
+    #[arg(long)]
+    pub unwind: Option<String>,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SetupSetPostArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Target post-processor profile ID (e.g. `grbl`, `linuxcnc`, `fanuc`, `haas_ngc`).
+    #[arg(long)]
+    pub post: String,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SetupSetTargetBodiesArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Comma-separated target body IDs (e.g. `0,1`), or `all`/`clear` to target all part bodies.
+    #[arg(long)]
+    pub bodies: String,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
