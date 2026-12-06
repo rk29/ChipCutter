@@ -98,6 +98,11 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "df550de": [138],
     "5321575": [139],
     "d43e1cf": [140],
+    "fdfe1b9": [141],
+    "7114c0d": [142],
+    "cd68cc3": [143],
+    "6b29805": [144],
+    "025e2ac": [145],
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -137,12 +142,25 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "detail": "v0.36.0+cln (Tracks A\u2013E): 0 shipped files >2.5k (max 3,039 -> 2,219, -27.0%), max BDD 3,551 -> 2,098 (-40.9%), Cx 5.00 -> 4.94, +5 ui_hygiene_guards, 9-job CI BDD matrix, 0 cargo-deny warnings",
         "kind": "refactor",
     },
+    {
+        "ts": 1796561418,
+        "label": "chip-bdd Waves 1\u20135",
+        "detail": "Waves 1\u20135 (@ignore workflow + --fail-on-ignored, SimDiagnosticCounts warning gate, domain-renamed chip-bdd, builders/, zero exercise_* slices + workflows/): -393 SLOC (-869 chip-bdd), Cx 4.94 -> 4.88",
+        "kind": "refactor",
+    },
+    {
+        "ts": 1796570336,
+        "label": "Phase 37 \u00b7 M141\u2013M145",
+        "detail": "v0.37.0-rc (M141\u2013M145 + legacy BDD split): V-blocks/Inception vise/parallels/1-2-3 blocks, builtin:// persistence, iso camera fit, 33 JPEG thumbs (607.5 KB), 24 px status bar + MCP toggle, 15 legacy scenarios decomposed; 190 BDD (549/549, 0 @ignore), 1,051 tests, Cx -> 4.84, 0 >2.5k",
+        "kind": "milestone",
+    },
 ]
 
 # Explicit post-tag maintenance/cleanup labels for known HEAD snapshots
 HEAD_TAG_LABELS: dict[str, str] = {
     "74a6340": "v0.31.0+cln",
     "efd8e81": "v0.36.0+cln",
+    "7b6af2d": "v0.37.0-rc",
 }
 
 
@@ -753,7 +771,7 @@ def print_summary(data: dict[str, Any], head_details: dict[str, Any]) -> None:
             f"max={r['max_file_loc']:,} ({r['d_max_file']:+d})"
         )
 
-    print("\n=== PHASE 32-36 COMMITS (since 74a6340) ===")
+    print("\n=== PHASE 32-37 COMMITS (since 74a6340) ===")
     start_idx = next(i for i, p in enumerate(series) if p["sha"] == "74a6340")
     for i in range(start_idx + 1, len(series)):
         p = series[i]
