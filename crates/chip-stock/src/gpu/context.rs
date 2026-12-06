@@ -855,6 +855,20 @@ mod tests {
         })
     }
 
+    fn loop_contains_return(block: &Block) -> bool {
+        block.iter().any(|stmt| match stmt {
+            Statement::Loop {
+                body, continuing, ..
+            } => block_contains_return(body) || block_contains_return(continuing),
+            Statement::Block(inner) => loop_contains_return(inner),
+            Statement::If { accept, reject, .. } => {
+                loop_contains_return(accept) || loop_contains_return(reject)
+            }
+            Statement::Switch { cases, .. } => cases.iter().any(|c| loop_contains_return(&c.body)),
+            _ => false,
+        })
+    }
+
     #[derive(Default, Clone, Copy)]
     struct InlinedComplexity {
         loops: usize,
@@ -959,6 +973,28 @@ mod tests {
             .unwrap_or_else(|err| panic!("failed to validate WGSL shader `{label}`: {err}"));
 
         let check_fn = |fn_name: &str, func: &wgpu::naga::Function| {
+            if label == "tridexel_sweep.wgsl" {
+                assert!(
+                    !loop_contains_return(&func.body),
+                    "WGSL shader `{label}` function `{fn_name}` contains a `return` inside a loop, \
+                     which can trigger Windows DX12/FXC release-mode miscompilation"
+                );
+                for arg in &func.arguments {
+                    assert!(
+                        !matches!(
+                            module.types[arg.ty].inner,
+                            wgpu::naga::TypeInner::Pointer {
+                                space: wgpu::naga::AddressSpace::Function,
+                                ..
+                            }
+                        ),
+                        "WGSL shader `{label}` function `{fn_name}` takes a `ptr<function, ...>` \
+                         (`inout`) parameter `{:?}`, which can trigger Windows DX12/FXC release-mode \
+                         miscompilation; pass and return by value instead",
+                        arg.name
+                    );
+                }
+            }
             if func.result.is_none() {
                 return;
             }

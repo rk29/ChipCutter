@@ -972,6 +972,25 @@ fn cli_simulate_backend_cpu_vs_gpu_json_and_benchmark_parity() {
             "{engine}: CPU vs GPU warning_count mismatch"
         );
 
+        // Positive removed volume parity (catches silent zero-removal shader miscompilations,
+        // e.g. Windows release-mode DX12/FXC optimization bugs on Tri-Dexel).
+        let cpu_removed = cpu_setup["removed_volume_mm3"].as_f64().unwrap();
+        let gpu_removed = gpu_setup["removed_volume_mm3"].as_f64().unwrap();
+        assert!(
+            cpu_removed > 100.0,
+            "{engine}: expected positive CPU removed_volume_mm3, got {cpu_removed:.2}"
+        );
+        assert!(
+            gpu_removed > 100.0,
+            "{engine}: expected positive GPU removed_volume_mm3, got {gpu_removed:.2}"
+        );
+        let rel_removed_diff = (cpu_removed - gpu_removed).abs() / cpu_removed.max(1.0);
+        assert!(
+            rel_removed_diff < 0.01,
+            "{engine}: CPU vs GPU removed_volume_mm3 mismatch: cpu={cpu_removed:.2}, gpu={gpu_removed:.2}, rel_diff={:.4}%",
+            rel_removed_diff * 100.0
+        );
+
         // Matching StockErrorReport metrics within f32-vs-f64 tolerance
         let cpu_err = &cpu_setup["error_report"];
         let gpu_err = &gpu_setup["error_report"];

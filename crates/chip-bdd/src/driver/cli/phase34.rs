@@ -135,7 +135,15 @@ impl CliDriver {
             &cad_doc,
             reloaded_enc.display_units,
         )?;
-        let enc_sim_out = run_cli(&["simulate", &enc_arg, "--resolution", "standard", "--json"]);
+        let enc_sim_out = run_cli(&[
+            "simulate",
+            &enc_arg,
+            "--backend",
+            "cpu",
+            "--resolution",
+            "standard",
+            "--json",
+        ]);
         let enc_report: ProjectSimReportCliJson =
             parse_cli_json(&enc_sim_out, "simulate (encroaching rotary)")?;
         let encroaching_fixture_collisions: usize = enc_report
@@ -169,7 +177,15 @@ impl CliDriver {
             "workholding add-rotary (safe)",
         )?;
         let safe_report: ProjectSimReportCliJson = run_cli_json(
-            &["simulate", &safe_arg, "--resolution", "coarse", "--json"],
+            &[
+                "simulate",
+                &safe_arg,
+                "--backend",
+                "cpu",
+                "--resolution",
+                "coarse",
+                "--json",
+            ],
             "simulate (safe rotary)",
         )?;
         let safe_fixture_collisions: usize = safe_report
@@ -290,7 +306,15 @@ impl CliDriver {
             inspect_plate_opposing_clamps(&reloaded_flip.setups[setup1_idx])?;
 
         let sim_report: ProjectSimReportCliJson = run_cli_json(
-            &["simulate", &flip_arg, "--resolution", "coarse", "--json"],
+            &[
+                "simulate",
+                &flip_arg,
+                "--backend",
+                "cpu",
+                "--resolution",
+                "coarse",
+                "--json",
+            ],
             "simulate (SMW flip)",
         )?;
         let sim_fixture_collisions: usize = sim_report
@@ -418,7 +442,17 @@ impl CliDriver {
 
         // 4. Run full two-setup carryover simulation via CLI.
         let sim_report: ProjectSimReportCliJson = run_cli_json(
-            &["simulate", &proj_arg, "--resolution", "standard", "--json"],
+            &[
+                "simulate",
+                &proj_arg,
+                "--engine",
+                "tri-dexel",
+                "--backend",
+                "cpu",
+                "--resolution",
+                "standard",
+                "--json",
+            ],
             "simulate (two-setup posed carryover)",
         )?;
         if sim_report.setups.len() < 2 {
@@ -515,9 +549,17 @@ impl CliDriver {
         )?;
         let facing_and_roughing_generated = gen_report.passed && gen_report.errors.is_empty();
 
-        // Omit `--engine tridexel` so CLI proves automatic volumetric promotion on tilted stock.
+        // Omit `--engine tri-dexel` so CLI proves automatic volumetric promotion on tilted stock.
         let sim_report: ProjectSimReportCliJson = run_cli_json(
-            &["simulate", &proj_arg, "--resolution", "standard", "--json"],
+            &[
+                "simulate",
+                &proj_arg,
+                "--backend",
+                "cpu",
+                "--resolution",
+                "standard",
+                "--json",
+            ],
             "simulate (oriented stock)",
         )?;
         let sim0 = sim_report.setups.first().ok_or_else(|| {

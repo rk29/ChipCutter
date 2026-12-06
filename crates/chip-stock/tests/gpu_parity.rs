@@ -3,7 +3,7 @@
 
 use std::f64::consts::PI;
 
-use chip_math::{Aabb3, DVec2, DVec3, DisplayUnit};
+use chip_math::{Aabb3, DVec2, DVec3, DisplayUnit, RigidFrame3};
 use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId};
 
 use chip_stock::{
@@ -2742,4 +2742,140 @@ fn gpu_tridexel_coplanar_horizontal_floor_and_ceiling_target_matches_cpu() {
             "{label} coplanar ceiling Z=-10.0 must be AIR on all Y-rays"
         );
     }
+}
+
+/// Regression test for Windows release-mode DX12/FXC `tridexel_sweep.wgsl` optimization bugs:
+/// verifies multi-chord subtraction on a tilted `StockShapeSpec::OrientedBox` removes positive
+/// volume matching CPU `TriDexelStock` across all 3 orthogonal dexel planes.
+#[test]
+fn gpu_tridexel_oriented_tilted_stock_multi_chord_removal_matches_cpu() {
+    let ctx = GpuSimContext::shared_headless().expect("expected wgpu compute adapter");
+
+    // Tilted/yawed 60 x 40 x 20 mm stock block (`StockShapeSpec::OrientedBox`).
+    let tilt_z = DVec3::new(0.22, -0.18, 1.0).normalize();
+    let yaw_x_hint = DVec3::new(0.97, 0.24, 0.0).normalize();
+    let frame = RigidFrame3::from_z_and_x_hint(
+        DVec3::new(2.0, -1.5, -10.0),
+        tilt_z,
+        Some(yaw_x_hint),
+        false,
+        false,
+        0,
+    )
+    .unwrap();
+    let stock_spec = StockShapeSpec::oriented_box(frame, DVec3::new(30.0, 20.0, 10.0));
+    let td =
+        chip_stock::tridexel::TriDexelStock::from_stock_spec(&stock_spec, SimResolution::Standard)
+            .unwrap();
+    let initial_vol = td.compute_volume_mm3();
+    assert!(
+        initial_vol > 45_000.0 && initial_vol < 51_000.0,
+        "expected ~48,000 mm^3 oriented box volume, got {initial_vol:.2}"
+    );
+
+    let tools = vec![
+        make_tool(
+            "flat_8",
+            28.0,
+            CutterGeometry::FlatEndmill {
+                diameter_mm: 8.0,
+                flute_length_mm: 18.0,
+                overall_length_mm: 60.0,
+                shank_diameter_mm: 8.0,
+                flutes: 3,
+            },
+        ),
+        make_tool(
+            "ball_6",
+            26.0,
+            CutterGeometry::BallEndmill {
+                diameter_mm: 6.0,
+                flute_length_mm: 14.0,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: 6.0,
+                flutes: 2,
+            },
+        ),
+    ];
+    let tol = StockVerifyTolerances::default();
+    let mut chords = Vec::new();
+    // Multi-pass zig-zag facing across the tilted top surface
+    for (pass, y) in [-14.0, -7.0, 0.0, 7.0, 14.0].into_iter().enumerate() {
+        let (x0, x1) = if pass % 2 == 0 {
+            (-36.0, 36.0)
+        } else {
+            (36.0, -36.0)
+        };
+        chords.push(SweepChord {
+            motion: SweepMotion::Linear {
+                p0: DVec3::new(x0, y, -3.0),
+                p1: DVec3::new(x1, y, -3.0),
+                rotary_deg_0: 0.0,
+                rotary_deg_1: 0.0,
+            },
+            op_idx: 0,
+            is_rapid: false,
+            profile_idx: 0,
+            verify_tol: tol,
+        });
+    }
+    // Cross-axis ramped pocket + ball-endmill groove (splits spans along X/Y/Z rays)
+    chords.push(SweepChord {
+        motion: SweepMotion::Linear {
+            p0: DVec3::new(-16.0, -12.0, -3.0),
+            p1: DVec3::new(16.0, 12.0, -9.5),
+            rotary_deg_0: 0.0,
+            rotary_deg_1: 0.0,
+        },
+        op_idx: 1,
+        is_rapid: false,
+        profile_idx: 0,
+        verify_tol: tol,
+    });
+    chords.push(SweepChord {
+        motion: SweepMotion::Linear {
+            p0: DVec3::new(-18.0, 8.0, -5.0),
+            p1: DVec3::new(18.0, -8.0, -8.5),
+            rotary_deg_0: 0.0,
+            rotary_deg_1: 0.0,
+        },
+        op_idx: 2,
+        is_rapid: false,
+        profile_idx: 1,
+        verify_tol: tol,
+    });
+
+    let mut cpu = CpuExactBackend::new(SimulatedStock::TriDexel(Box::new(td.clone())), None);
+    let mut gpu = WgpuComputeBackend::new(ctx, SimulatedStock::TriDexel(Box::new(td)), None);
+
+    let out_cpu = cpu.sweep_batch(&chords, &tools, true);
+    let out_gpu = gpu.sweep_batch(&chords, &tools, true);
+    assert!(out_cpu.mutated, "CPU TriDexel sweep must mutate stock");
+    assert!(out_gpu.mutated, "GPU TriDexel sweep must mutate stock");
+
+    let vol_cpu = cpu.compute_volume_mm3();
+    let vol_gpu = gpu.compute_volume_mm3();
+    let removed_cpu = initial_vol - vol_cpu;
+    let removed_gpu = initial_vol - vol_gpu;
+    assert!(
+        removed_cpu > 1_000.0,
+        "expected substantial CPU removed volume on tilted stock, got {removed_cpu:.2} mm^3"
+    );
+    assert!(
+        removed_gpu > 1_000.0,
+        "expected substantial GPU removed volume on tilted stock (zero indicates shader miscompilation), got {removed_gpu:.2} mm^3"
+    );
+
+    let rem_rel_err = (removed_gpu - removed_cpu).abs() / removed_cpu;
+    assert!(
+        rem_rel_err < 0.005,
+        "tilted oriented stock GPU removed volume ({removed_gpu:.2}) must match CPU ({removed_cpu:.2}), rel_err={:.4}%",
+        rem_rel_err * 100.0
+    );
+    let vol_rel_err = (vol_gpu - vol_cpu).abs() / vol_cpu.max(1.0);
+    assert!(
+        vol_rel_err < 0.002,
+        "tilted oriented stock GPU remaining volume ({vol_gpu:.2}) must match CPU ({vol_cpu:.2}), rel_err={:.4}%",
+        vol_rel_err * 100.0
+    );
 }

@@ -75,6 +75,11 @@ struct LocalSpans {
     cnt: u32,
 }
 
+struct SubtractResult {
+    spans: LocalSpans,
+    status: i32,
+}
+
 struct GpuToolProfile {
     shape_kind: u32,
     flags: u32,
@@ -158,24 +163,20 @@ fn get_local_span(ls: LocalSpans, idx: u32) -> FlatDexelSpan {
     return out;
 }
 
-fn push_local_span(out: ptr<function, LocalSpans>, s: FlatDexelSpan) -> bool {
-    let n = (*out).cnt;
-    var ok = true;
+fn push_local_span(ls_in: LocalSpans, s: FlatDexelSpan) -> LocalSpans {
+    var out = ls_in;
+    let n = out.cnt;
     if (n == 0u) {
-        (*out).s0 = s;
+        out.s0 = s;
     } else if (n == 1u) {
-        (*out).s1 = s;
+        out.s1 = s;
     } else if (n == 2u) {
-        (*out).s2 = s;
+        out.s2 = s;
     } else if (n == 3u) {
-        (*out).s3 = s;
-    } else {
-        ok = false;
+        out.s3 = s;
     }
-    if (ok) {
-        (*out).cnt = n + 1u;
-    }
-    return ok;
+    out.cnt = n + 1u;
+    return out;
 }
 
 fn record_violation(slot_base: u32, depth: f32, chord_idx: u32, ray_idx: u32, loc_w: f32) {
@@ -286,58 +287,53 @@ fn query_target_gouge(
     return best;
 }
 
-// Subtracts `[cut_min, cut_max]` from `*ls` in scalar/vec4 registers (zero local arrays).
-// Returns: `0` = unchanged, `1` = mutated inline, `-1` = overflow (> 4 spans).
+// Subtracts `[cut_min, cut_max]` from `ls` by value in scalar/vec4 registers (zero local arrays,
+// zero `ptr<function, ...>` / HLSL `inout` struct mutations, zero early `return`s inside loops
+// so Windows FXC release-mode optimization cannot miscompile span writeback).
+// `status`: `0` = unchanged, `1` = mutated inline, `-1` = overflow (> 4 spans).
 fn subtract_interval_local(
-    ls: ptr<function, LocalSpans>,
+    ls: LocalSpans,
     cut_min: f32,
     cut_max: f32,
     op_idx: u32,
-) -> i32 {
-    let n = (*ls).cnt;
-    if (n == 0u || cut_max <= cut_min + 1e-7) {
-        return 0;
-    }
-    let z = zero_span();
-    var out = LocalSpans(z, z, z, z, 0u);
-    var mutated = false;
+) -> SubtractResult {
+    var result = SubtractResult(ls, 0);
+    let n = ls.cnt;
+    if (n > 0u && cut_max > cut_min + 1e-7) {
+        let z = zero_span();
+        var out = LocalSpans(z, z, z, z, 0u);
+        var mutated = false;
 
-    for (var i: u32 = 0u; i < n; i = i + 1u) {
-        let s = get_local_span(*ls, i);
-        if (cut_max <= s.min_local || cut_min >= s.max_local) {
-            if (!push_local_span(&out, s)) {
-                return -1;
-            }
-            continue;
-        }
-        let ov_min = max(cut_min, s.min_local);
-        let ov_max = min(cut_max, s.max_local);
-        if (ov_max - ov_min <= 1e-7) {
-            if (!push_local_span(&out, s)) {
-                return -1;
-            }
-            continue;
-        }
-        mutated = true;
-        if ((ov_min - s.min_local) > MIN_DEXEL_SPAN_MM) {
-            let lo_s = FlatDexelSpan(s.min_local, ov_min, set_max_op(s.op_packed, op_idx), 0u);
-            if (!push_local_span(&out, lo_s)) {
-                return -1;
-            }
-        }
-        if ((s.max_local - ov_max) > MIN_DEXEL_SPAN_MM) {
-            let hi_s = FlatDexelSpan(ov_max, s.max_local, set_min_op(s.op_packed, op_idx), 0u);
-            if (!push_local_span(&out, hi_s)) {
-                return -1;
+        for (var i: u32 = 0u; i < n; i = i + 1u) {
+            let s = get_local_span(ls, i);
+            if (cut_max <= s.min_local || cut_min >= s.max_local) {
+                out = push_local_span(out, s);
+            } else {
+                let ov_min = max(cut_min, s.min_local);
+                let ov_max = min(cut_max, s.max_local);
+                if (ov_max - ov_min <= 1e-7) {
+                    out = push_local_span(out, s);
+                } else {
+                    mutated = true;
+                    if ((ov_min - s.min_local) > MIN_DEXEL_SPAN_MM) {
+                        let lo_s = FlatDexelSpan(s.min_local, ov_min, set_max_op(s.op_packed, op_idx), 0u);
+                        out = push_local_span(out, lo_s);
+                    }
+                    if ((s.max_local - ov_max) > MIN_DEXEL_SPAN_MM) {
+                        let hi_s = FlatDexelSpan(ov_max, s.max_local, set_min_op(s.op_packed, op_idx), 0u);
+                        out = push_local_span(out, hi_s);
+                    }
+                }
             }
         }
-    }
 
-    if (!mutated) {
-        return 0;
+        if (out.cnt > INLINE_K) {
+            result.status = -1;
+        } else if (mutated) {
+            result = SubtractResult(out, 1);
+        }
     }
-    *ls = out;
-    return 1;
+    return result;
 }
 
 // Evaluates axial offset `dz >= 0` from cutter tip to lower cutting envelope at radius `r_mm`.
@@ -1873,15 +1869,26 @@ fn main(
                             }
                             if (t_iv.valid) {
                                 let w_iv = map_cz_interval_to_w(t_iv, s_sign);
-                                let res = subtract_interval_local(&ls, w_iv.lo, w_iv.hi, op_idx);
-                                if (res < 0) { overflowed = true; break; } else if (res > 0) { ray_mutated = true; }
+                                let sub = subtract_interval_local(ls, w_iv.lo, w_iv.hi, op_idx);
+                                if (sub.status < 0) {
+                                    overflowed = true;
+                                    break;
+                                } else if (sub.status > 0) {
+                                    ls = sub.spans;
+                                    ray_mutated = true;
+                                }
                             }
                         }
                         // Sloped neck rapid was already checked above; apply remaining neck cut below.
                         if (verify && is_rapid) {
                             if (!overflowed && cut_iv.valid) {
-                                let res = subtract_interval_local(&ls, cut_iv.lo, cut_iv.hi, op_idx);
-                                if (res < 0) { overflowed = true; } else if (res > 0) { ray_mutated = true; }
+                                let sub = subtract_interval_local(ls, cut_iv.lo, cut_iv.hi, op_idx);
+                                if (sub.status < 0) {
+                                    overflowed = true;
+                                } else if (sub.status > 0) {
+                                    ls = sub.spans;
+                                    ray_mutated = true;
+                                }
                             }
                             cut_iv = Interval1D(false, 0.0, 0.0);
                         }
@@ -1967,17 +1974,19 @@ fn main(
                     record_violation(SLOT_RAPID, ov, chord_index, local_ray_idx, loc);
                 }
             }
-            let res = subtract_interval_local(&ls, cut_iv.lo, cut_iv.hi, op_idx);
-            if (res < 0) { overflowed = true; } else if (res > 0) { ray_mutated = true; }
+            let sub = subtract_interval_local(ls, cut_iv.lo, cut_iv.hi, op_idx);
+            if (sub.status < 0) {
+                overflowed = true;
+            } else if (sub.status > 0) {
+                ls = sub.spans;
+                ray_mutated = true;
+            }
         }
     }
 
     if (overflowed) {
         flag_overflow_ray(local_ray_idx);
-        return;
-    }
-
-    if (ray_mutated) {
+    } else if (ray_mutated) {
         store_local_spans(slot_base, ls);
         counts[global_ray_idx] = ls.cnt;
         atomicStore(&accum_and_overflow[WORD_MUTATED], 1u);
@@ -2141,17 +2150,19 @@ fn main_oriented(
                     );
                 }
             }
-            let res = subtract_interval_local(&ls, cut_iv.lo, cut_iv.hi, op_idx);
-            if (res < 0) { overflowed = true; } else if (res > 0) { ray_mutated = true; }
+            let sub = subtract_interval_local(ls, cut_iv.lo, cut_iv.hi, op_idx);
+            if (sub.status < 0) {
+                overflowed = true;
+            } else if (sub.status > 0) {
+                ls = sub.spans;
+                ray_mutated = true;
+            }
         }
     }
 
     if (overflowed) {
         flag_overflow_ray(local_ray_idx);
-        return;
-    }
-
-    if (ray_mutated) {
+    } else if (ray_mutated) {
         store_local_spans(slot_base, ls);
         counts[global_ray_idx] = ls.cnt;
         atomicStore(&accum_and_overflow[WORD_MUTATED], 1u);
