@@ -2,8 +2,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 //! Automated parity and Markdown link/image audit for the Sample Projects Gallery (`docs/samples/`),
-//! Tutorials library (`docs/tutorials/`), website landing page (`docs/index.html`),
-//! progression dashboard (`docs/progression.html`), and root `README.md` (M71, extended M135).
+//! Tutorials library (`docs/tutorials/`), auto-generated CLI Reference (`docs/cli-reference.{html,md}`),
+//! website landing page (`docs/index.html`), progression dashboard (`docs/progression.html`),
+//! and root `README.md` (M71, extended M135, M136).
 
 use std::{
     collections::BTreeSet,
@@ -206,7 +207,7 @@ fn collect_markdown_files_in_dir(dir: &Path) -> Vec<PathBuf> {
 #[test]
 fn all_markdown_links_and_images_resolve_on_disk() {
     let root = repo_root();
-    let mut md_files = vec![root.join("README.md")];
+    let mut md_files = vec![root.join("README.md"), root.join("docs/cli-reference.md")];
     md_files.extend(collect_markdown_files_in_dir(&root.join("docs/tutorials")));
     md_files.extend(collect_markdown_files_in_dir(&root.join("docs/samples")));
 
@@ -467,6 +468,50 @@ fn landing_page_and_progression_dashboard_stay_synchronized() {
             "{} DATA.releases must include '{required_tag}' (found {:?})",
             prog_path.display(),
             release_tags
+        );
+    }
+}
+
+#[test]
+fn cli_reference_pages_exist_and_are_linked_across_site_and_docs() {
+    let root = repo_root();
+
+    let html_path = root.join("docs/cli-reference.html");
+    let md_path = root.join("docs/cli-reference.md");
+    let html_body = fs::read_to_string(&html_path)
+        .unwrap_or_else(|e| panic!("missing CLI reference HTML at {}: {e}", html_path.display()));
+    let md_body = fs::read_to_string(&md_path).unwrap_or_else(|e| {
+        panic!(
+            "missing CLI reference Markdown at {}: {e}",
+            md_path.display()
+        )
+    });
+    assert!(
+        !html_body.trim().is_empty(),
+        "{} must not be empty",
+        html_path.display()
+    );
+    assert!(
+        !md_body.trim().is_empty(),
+        "{} must not be empty",
+        md_path.display()
+    );
+
+    for (rel_path, needle) in [
+        ("docs/index.html", "cli-reference.html"),
+        ("docs/_layouts/default.html", "cli-reference.html"),
+        ("README.md", "docs/cli-reference.md"),
+        (
+            "docs/tutorials/33-scriptable-cli-project-authoring.md",
+            "../cli-reference.md",
+        ),
+    ] {
+        let full_path = root.join(rel_path);
+        let body = fs::read_to_string(&full_path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", full_path.display()));
+        assert!(
+            body.contains(needle),
+            "{rel_path} must link to CLI Reference via '{needle}'"
         );
     }
 }

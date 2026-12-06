@@ -6,6 +6,8 @@
 
 Because ChipCutter keeps its entire CAD, sketching, workholding, toolpath, physics-advisor, volumetric-simulation, and post-processing kernel strictly UI-agnostic, the **`chipcutter`** CLI is not just a build runner — it is a complete, deterministic **scriptable CAM compiler**. You can generate parametric part families, run nightly CI regression checks across shop fixtures, or batch-post verified G-code from a blank directory without ever launching a GUI window.
 
+> **Complete Flag & Subcommand Lookup:** Keep the auto-generated [**ChipCutter CLI Reference**](../cli-reference.md) (or the [**interactive searchable website edition**](https://rk29.github.io/ChipCutter/cli-reference.html)) handy alongside this walkthrough for every subcommand, `--long` flag, default value, enum option, and `--json` schema.
+
 In this tutorial you will build an end-to-end headless CAM pipeline exercising every major CLI domain:
 
 1. **Isolated Config & Project Bootstrapping (`CHIPCUTTER_CONFIG_DIR`, `project`, `posts`):** Isolate custom machines, tools, and cloned `.post.toml` profiles from `$HOME/.config/chipcutter` so CI runners and batch scripts remain 100% reproducible.
@@ -323,5 +325,6 @@ echo "Done! Verified G-code & build_summary.json written to: $WORK/job/out_gcode
 
 ## Next Steps
 
+- Consult the full auto-generated [**ChipCutter CLI Reference (`docs/cli-reference.md`)**](../cli-reference.md) or the [**interactive searchable web CLI Reference**](https://rk29.github.io/ChipCutter/cli-reference.html) for every subcommand, flag, default, and enum value.
 - Return to the [ChipCutter Tutorials Index](README.md) or browse all 34 built-in projects in the [Sample Projects Gallery](../samples/README.md).
 - See [Tutorial 27: Modular Fixture Plates, Dowel-Pin Flips, & Probed-Pin WCS](27-modular-fixture-plates-dowel-flip.md) for automating 3-setup dowel-flip jobs via `chipcutter workholding plate-flip-wizard`.

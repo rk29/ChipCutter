@@ -6,7 +6,7 @@ It turns 3D **STEP** B-Rep CAD solids (`AP203` / `AP214` / `AP242`), 3D triangle
 
 ![ChipCutter Desktop CAM Interface — Simultaneous 4-Axis Helical Flute](docs/images/chipcutter-gui.png)
 
-> **Project Website & Illustrated Docs:** [**https://rk29.github.io/ChipCutter/**](https://rk29.github.io/ChipCutter/) · [**Sample Projects Gallery (34 Samples)**](docs/samples/README.md) · [**Tutorials (00–33)**](docs/tutorials/README.md)
+> **Project Website & Illustrated Docs:** [**https://rk29.github.io/ChipCutter/**](https://rk29.github.io/ChipCutter/) · [**Sample Projects Gallery (34 Samples)**](docs/samples/README.md) · [**Tutorials (00–33)**](docs/tutorials/README.md) · [**CLI Reference**](docs/cli-reference.md) ([Searchable Web Edition](https://rk29.github.io/ChipCutter/cli-reference.html))
 
 ---
 
@@ -180,7 +180,7 @@ cargo run --release -p chip-gui -- path/to/part.step
 | `Esc` | Exit active 3D picking / sketch mode or cancel in-flight generation |
 
 ### 3. Headless CLI Workflow (`chipcutter`)
-Every non-visual CAD, scriptable project/setup/sketch/operation/keep-out/workholding authoring, measurement, reach, cutting-physics advisor, toolpath generation, simulation, post-processing, associative reload, profile management, and bundling feature works headlessly without a GPU or display server (with `--json` machine-readable output and `--config-dir` / `CHIPCUTTER_CONFIG_DIR` isolation):
+Every non-visual CAD, scriptable project/setup/sketch/operation/keep-out/workholding authoring, measurement, reach, cutting-physics advisor, toolpath generation, simulation, post-processing, associative reload, profile management, and bundling feature works headlessly without a GPU or display server (with `--json` machine-readable output and `--config-dir` / `CHIPCUTTER_CONFIG_DIR` isolation). See the complete auto-generated [**CLI Reference (`docs/cli-reference.md`)**](docs/cli-reference.md) or the [**interactive searchable web edition**](https://rk29.github.io/ChipCutter/cli-reference.html) for every command, flag, default, value enum, exit code, and JSON contract:
 
 ```bash
 # 1. Script a new Pure-2D or 3D project from scratch (project / setup / sketch / op / keepout / workholding)
@@ -238,6 +238,7 @@ cargo run -p chip-cli -- posts clone grbl my_grbl --name "Shop GRBL"
 
 ## Documentation
 
+- [**`docs/cli-reference.md`**](docs/cli-reference.md) ([**Searchable Web CLI Reference**](https://rk29.github.io/ChipCutter/cli-reference.html)) — **Auto-Generated `chipcutter` CLI Reference** introspected directly from `clap` covering every top-level command, nested subcommand, flag, default, value enum, exit code, environment variable, JSON contract, and end-to-end workflow recipe
 - [**`docs/samples/`**](docs/samples/README.md) — **Illustrated Sample Projects Gallery** with thumbnails of all 34 documented built-in STEP, Workholding, Modular Fixture Plate, Rotary Fixture, Per-Setup Oriented Stock, Physics & Measure/Reach, Undercut & 3D Deburr, Thread Mill, Mesh (`STL`/`OBJ`/`3MF`), 4th-Axis Rotary, Pure-2D (`DXF`/`SVG`), and V-Carve samples plus per-Setup and per-Operation completion simulation screenshots
 - [**`docs/tutorials/`**](docs/tutorials/README.md) — Illustrated step-by-step Getting Started, 2.5D, Helical Thread Milling, Two-Sided Flip Workholding & Soft Jaws, Modular Fixture Plates & Probed-Pin WCS, Per-Setup Model & Stock Orientation, Off-Axis Rotary & Rotary Module Fixtures, Global Tool Library & `Auto (Derived)` Presets, GPU Simulation & Feedrate Optimization, 3D Edge Deburring, Undercut/T-Slot/Dovetail/Lollipop Milling, 3-Axis Surface, 4th-Axis Rotary, Machine Definitions, Model Orientation/Scaling, Tri-Dexel Simulation & Error Metrics, & Production Workflow tutorials (`00`–`33`)
 - [**`ARCHITECTURE.md`**](ARCHITECTURE.md) — Architecture entry point & index into [`specs/01-architecture.md`](specs/01-architecture.md) and the full [`specs/`](specs/) design documentation

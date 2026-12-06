@@ -3,6 +3,7 @@
 
 pub(crate) mod cli;
 pub mod commands;
+pub mod docgen;
 pub(crate) mod io;
 
 pub use cli::{Cli, Commands, run_env, run_from_args};
