@@ -131,7 +131,19 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "detail": "M136\u2013M140: CLI Reference, CLI Agent Skill, chip-mcp (#20 crate), 53 MCP tools (47 core + 6 live GUI), 1,003 tests (520/520 BDD), Cx -> 5.00",
         "kind": "milestone",
     },
+    {
+        "ts": 1796551428,
+        "label": "Sawtooth #4 Refactor",
+        "detail": "v0.36.0+cln (Tracks A\u2013E): 0 shipped files >2.5k (max 3,039 -> 2,219, -27.0%), max BDD 3,551 -> 2,098 (-40.9%), Cx 5.00 -> 4.94, +5 ui_hygiene_guards, 9-job CI BDD matrix, 0 cargo-deny warnings",
+        "kind": "refactor",
+    },
 ]
+
+# Explicit post-tag maintenance/cleanup labels for known HEAD snapshots
+HEAD_TAG_LABELS: dict[str, str] = {
+    "74a6340": "v0.31.0+cln",
+    "efd8e81": "v0.36.0+cln",
+}
 
 
 def git_out(args: list[str], cwd: Path) -> str:
@@ -666,7 +678,10 @@ def build_progression_data(repo_dir: Path, ref: str, html_path: Path) -> tuple[d
         "unique_source_blobs": len(rs_shas) + len(wgsl_shas) + len(feat_shas),
         "unique_all_blobs": len(rs_shas) + len(wgsl_shas) + len(feat_shas) + len(md_shas),
         "latest_tag": latest_rel["tag"],
-        "head_tag_label": latest_rel["tag"] if commits_since_tag == 0 else f"{latest_rel['tag']} + CI fix",
+        "head_tag_label": HEAD_TAG_LABELS.get(
+            head_pt["sha"],
+            latest_rel["tag"] if commits_since_tag == 0 else f"{latest_rel['tag']}+{commits_since_tag}",
+        ),
         "commits_since_tag": commits_since_tag,
         "first_tag": releases[0]["tag"],
         "total_releases": len(releases),
