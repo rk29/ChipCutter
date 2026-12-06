@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod headless_api;
 pub mod loader;
+pub mod mcp_bridge;
 pub mod menus;
 pub mod modals;
 pub mod pane_behavior;
@@ -8,6 +9,12 @@ mod self_test;
 pub mod shortcuts;
 pub mod toolbar;
 pub mod viewport_controller;
+
+pub use mcp_bridge::{
+    GuiMcpActivityEntry, GuiMcpBackend, GuiMcpStatus, GuiMcpTelemetry, McpLaunchOverride,
+    URI_GUI_STATE, format_mcp_client_config_json, gui_state_resource_definition,
+    gui_tool_definitions, parse_mcp_launch_override,
+};
 
 use std::{
     collections::HashMap,
@@ -281,10 +288,12 @@ pub struct ChipCutterApp {
 
     pub(crate) logs: Vec<String>,
     pub(crate) self_test: Option<SelfTestConfig>,
+    pub(crate) mcp: mcp_bridge::GuiMcpRuntime,
 }
 
 impl Drop for ChipCutterApp {
     fn drop(&mut self) {
+        self.stop_embedded_mcp_server();
         if let Some(dir) = self.session.bundle_extract_dir.take() {
             let _ = std::fs::remove_dir_all(dir);
         }
@@ -298,6 +307,7 @@ impl ChipCutterApp {
         demo_mode: StartupDemoMode,
         theme_override: Option<AppTheme>,
         self_test: Option<SelfTestConfig>,
+        mcp_override: Option<McpLaunchOverride>,
     ) -> Self {
         let mut prefs = if self_test.is_some() {
             UserPreferences::default()
@@ -442,6 +452,7 @@ impl ChipCutterApp {
             workbench: WorkbenchEvalInputs::default(),
             logs: vec![format!("ChipCutter v{APP_VERSION} initialized.")],
             self_test,
+            mcp: mcp_bridge::GuiMcpRuntime::default(),
         };
         app.highlight.show_toolpaths = app.session.prefs.show_toolpaths;
         app.highlight.show_rapids = app.session.prefs.show_rapids;
@@ -489,6 +500,14 @@ impl ChipCutterApp {
                     }
                 }
             }
+        }
+
+        if let Some(override_cfg) = mcp_override {
+            let http_cfg = override_cfg.to_http_config();
+            app.mcp.launch_override = Some(override_cfg);
+            let _ = app.start_embedded_mcp_server(&cc.egui_ctx, http_cfg);
+        } else if app.self_test.is_none() && app.session.prefs.mcp_enabled {
+            let _ = app.apply_mcp_settings_from_prefs(&cc.egui_ctx);
         }
 
         app
@@ -614,6 +633,7 @@ impl ChipCutterApp {
             workbench: WorkbenchEvalInputs::default(),
             logs: Vec::new(),
             self_test: None,
+            mcp: mcp_bridge::GuiMcpRuntime::default(),
         }
     }
 
@@ -1833,6 +1853,7 @@ impl eframe::App for ChipCutterApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_background_jobs(&ctx);
+        self.poll_mcp_requests(&ctx);
         self.sync_loaded_model_unit_override(&ctx);
         self.sync_loaded_model_transform();
         self.sync_reach_heatmap_worker(&ctx);

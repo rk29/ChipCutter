@@ -27,6 +27,14 @@ fn default_machine_id() -> String {
     chip_machines::DEFAULT_MACHINE_ID.to_string()
 }
 
+fn default_mcp_bind_host() -> String {
+    chip_mcp::DEFAULT_HTTP_HOST.to_string()
+}
+
+fn default_mcp_port() -> u16 {
+    chip_mcp::DEFAULT_GUI_HTTP_PORT
+}
+
 /// Persistent user preferences stored in `prefs.toml` (`08-ui-viewport.md` §Persistent User Preferences).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -66,6 +74,18 @@ pub struct UserPreferences {
     #[serde(default = "default_true")]
     pub show_welcome_on_startup: bool,
     pub recent_files: Vec<PathBuf>,
+    /// Opt-in flag enabling the embedded desktop GUI MCP HTTP server (`false` by default).
+    #[serde(default)]
+    pub mcp_enabled: bool,
+    /// Bind host IP for the embedded MCP server (`"127.0.0.1"` by default).
+    #[serde(default = "default_mcp_bind_host")]
+    pub mcp_bind_host: String,
+    /// Configurable TCP port for the embedded MCP server (`7843` by default).
+    #[serde(default = "default_mcp_port")]
+    pub mcp_port: u16,
+    /// Optional bearer token for loopback binds; mandatory for non-loopback network binds.
+    #[serde(default)]
+    pub mcp_auth_token: Option<String>,
 }
 
 impl Default for UserPreferences {
@@ -91,6 +111,10 @@ impl Default for UserPreferences {
             layout_shares: WorkspaceLayoutShares::default(),
             show_welcome_on_startup: true,
             recent_files: Vec::new(),
+            mcp_enabled: false,
+            mcp_bind_host: default_mcp_bind_host(),
+            mcp_port: default_mcp_port(),
+            mcp_auth_token: None,
         }
     }
 }
@@ -155,6 +179,9 @@ pub fn save_prefs(prefs: &UserPreferences) -> Result<(), String> {
 }
 
 /// Persists `prefs` to an explicit `path` (used by unit tests and [`save_prefs`]).
+///
+/// On Unix systems, whenever a non-empty `mcp_auth_token` is present, file permissions are
+/// tightened to `0o600` (owner read/write only) to protect the bearer token on multi-user systems.
 pub fn save_prefs_to_path(prefs: &UserPreferences, path: &Path) -> Result<(), String> {
     let text = prefs.to_toml_string()?;
     if let Some(parent) = path.parent()
@@ -162,6 +189,32 @@ pub fn save_prefs_to_path(prefs: &UserPreferences, path: &Path) -> Result<(), St
     {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
+    let has_token = prefs
+        .mcp_auth_token
+        .as_deref()
+        .is_some_and(|t| !t.trim().is_empty());
+
+    #[cfg(unix)]
+    if has_token {
+        use std::{
+            io::Write as _, os::unix::fs::OpenOptionsExt as _, os::unix::fs::PermissionsExt as _,
+        };
+
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(|e| e.to_string())?;
+        file.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+        file.flush().map_err(|e| e.to_string())?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+
+    let _ = has_token;
     std::fs::write(path, text).map_err(|e| e.to_string())
 }
 
@@ -297,6 +350,55 @@ mod tests {
                 assert_eq!(rt.sim_resolution, res);
                 assert_eq!(rt.sim_mesh_skinning, skin);
             }
+        }
+    }
+
+    #[test]
+    fn mcp_preferences_legacy_compat_roundtrip_and_unix_0600_permissions() {
+        // Legacy prefs.toml without any MCP keys must default to disabled, 127.0.0.1:7843, no token.
+        let legacy = r#"
+            schema_version = 1
+            theme = "dark"
+            default_units = "mm"
+        "#;
+        let decoded = UserPreferences::from_toml_str(legacy).unwrap();
+        assert!(!decoded.mcp_enabled);
+        assert_eq!(decoded.mcp_bind_host, "127.0.0.1");
+        assert_eq!(decoded.mcp_port, 7843);
+        assert_eq!(decoded.mcp_auth_token, None);
+
+        // Full MCP preferences round-trip cleanly.
+        let custom = UserPreferences {
+            mcp_enabled: true,
+            mcp_bind_host: "0.0.0.0".to_string(),
+            mcp_port: 7901,
+            mcp_auth_token: Some("test-bearer-token-0123456789abcdef".to_string()),
+            ..UserPreferences::default()
+        };
+        let toml_text = custom.to_toml_string().unwrap();
+        let rt = UserPreferences::from_toml_str(&toml_text).unwrap();
+        assert_eq!(rt, custom);
+
+        // Saving prefs with a bearer token on Unix enforces 0o600 permissions even over an existing file.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+
+            let tmp_dir = std::env::temp_dir()
+                .join(format!("chipcutter_prefs_mcp_test_{}", std::process::id()));
+            let _ = std::fs::create_dir_all(&tmp_dir);
+            let prefs_path = tmp_dir.join("prefs.toml");
+            std::fs::write(&prefs_path, "schema_version = 1\n").unwrap();
+            std::fs::set_permissions(&prefs_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+            save_prefs_to_path(&custom, &prefs_path).unwrap();
+            let mode = std::fs::metadata(&prefs_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(
+                mode, 0o600,
+                "prefs.toml containing mcp_auth_token must have 0o600 permissions, got {mode:#o}"
+            );
+
+            let _ = std::fs::remove_dir_all(&tmp_dir);
         }
     }
 }

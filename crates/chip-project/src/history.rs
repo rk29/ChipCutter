@@ -60,6 +60,10 @@ impl UndoHistory {
         self.undo_stack.len()
     }
 
+    pub fn redo_len(&self) -> usize {
+        self.redo_stack.len()
+    }
+
     /// Captures `before_mutation` onto the undo stack prior to applying a document edit.
     ///
     /// If `coalesce_key` matches the most recent undo entry (e.g., consecutive ticks of a slider),

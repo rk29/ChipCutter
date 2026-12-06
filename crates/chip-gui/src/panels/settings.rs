@@ -1,12 +1,15 @@
 //! Unified **Application Settings** modal (`prefs.toml`-backed) consolidating infrequently changed
-//! Appearance, Viewport Navigation, Simulation Engine/Resolution/Skinning, and Machine Defaults.
+//! Appearance, Viewport Navigation, Simulation Engine/Resolution/Skinning, Machine Defaults,
+//! and opt-in Embedded MCP Server configuration.
 
 use chip_machines::MachineDefinition;
 use chip_math::DisplayUnit;
+use chip_mcp::{HttpServerConfig, SecurityValidationError, generate_bearer_token};
 use chip_sim::{ActiveSimBackendInfo, SimComputeBackendChoice, SimEngineKind, SimResolution};
 use egui::{CornerRadius, Stroke};
 
 use crate::{
+    app::{GuiMcpStatus, GuiMcpTelemetry, McpLaunchOverride, format_mcp_client_config_json},
     camera::{MousePreset, OrbitMode},
     prefs::UserPreferences,
     theme::{AppTheme, ThemeTokens},
@@ -27,14 +30,16 @@ pub enum SettingsSection {
     Viewport,
     Simulation,
     Machine,
+    McpServer,
 }
 
 impl SettingsSection {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::General,
         Self::Viewport,
         Self::Simulation,
         Self::Machine,
+        Self::McpServer,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -43,6 +48,38 @@ impl SettingsSection {
             Self::Viewport => "Viewport & Navigation",
             Self::Simulation => "Simulation",
             Self::Machine => "Machine Defaults",
+            Self::McpServer => "MCP Server",
+        }
+    }
+}
+
+/// Listen-scope preset selector in `SettingsSection::McpServer`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum McpListenScope {
+    LocalhostOnly,
+    NetworkAll,
+    CustomIp,
+}
+
+impl McpListenScope {
+    const ALL: [Self; 3] = [Self::LocalhostOnly, Self::NetworkAll, Self::CustomIp];
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::LocalhostOnly => "Localhost Only (127.0.0.1)",
+            Self::NetworkAll => "Network (0.0.0.0)",
+            Self::CustomIp => "Custom IP",
+        }
+    }
+
+    fn from_host(host: &str, custom_selected: bool) -> Self {
+        if custom_selected {
+            return Self::CustomIp;
+        }
+        match host.trim() {
+            "" | "127.0.0.1" | "localhost" => Self::LocalhostOnly,
+            "0.0.0.0" => Self::NetworkAll,
+            _ => Self::CustomIp,
         }
     }
 }
@@ -52,6 +89,9 @@ impl SettingsSection {
 pub struct SettingsModalState {
     pub open: bool,
     pub active_section: SettingsSection,
+    pub mcp_show_token: bool,
+    pub mcp_custom_ip_selected: bool,
+    pub mcp_copied_json: bool,
 }
 
 impl SettingsModalState {
@@ -78,6 +118,8 @@ pub struct SettingsModalCtx<'a> {
     pub sim_mesh_skinning: &'a mut bool,
     pub gpu_adapter_info: Option<&'a ActiveSimBackendInfo>,
     pub machines: &'a [MachineDefinition],
+    pub mcp_telemetry: &'a GuiMcpTelemetry,
+    pub mcp_launch_override: Option<&'a McpLaunchOverride>,
 }
 
 /// Side-effect actions emitted by [`show_settings_modal`] back to `ChipCutterApp`.
@@ -91,6 +133,7 @@ pub struct SettingsModalActions {
     pub sim_rerun_requested: bool,
     pub sim_skinning_changed: bool,
     pub open_machine_manager: bool,
+    pub mcp_apply_requested: bool,
 }
 
 /// Renders the unified **Application Settings** dialog when `state.open == true`.
@@ -174,6 +217,15 @@ pub fn show_settings_modal(
                                     }
                                     SettingsSection::Machine => {
                                         show_machine_section(ui, &tok, &mut sctx, &mut actions);
+                                    }
+                                    SettingsSection::McpServer => {
+                                        show_mcp_server_section(
+                                            ui,
+                                            &tok,
+                                            state,
+                                            &mut sctx,
+                                            &mut actions,
+                                        );
                                     }
                                 },
                             );
@@ -666,6 +718,415 @@ fn show_machine_section(
     );
 }
 
+fn show_mcp_server_section(
+    ui: &mut egui::Ui,
+    tok: &ThemeTokens,
+    state: &mut SettingsModalState,
+    sctx: &mut SettingsModalCtx<'_>,
+    actions: &mut SettingsModalActions,
+) {
+    let normalized_token = sctx
+        .prefs
+        .mcp_auth_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string);
+    let candidate_cfg = HttpServerConfig {
+        host: sctx.prefs.mcp_bind_host.clone(),
+        port: sctx.prefs.mcp_port,
+        auth_token: normalized_token.clone(),
+        ..HttpServerConfig::default()
+    };
+    let validation = candidate_cfg.validate();
+    let is_running = matches!(sctx.mcp_telemetry.status, GuiMcpStatus::Running { .. });
+
+    section_card(
+        ui,
+        "settings_mcp_config_card",
+        "Embedded MCP Server (Opt-In)",
+        true,
+        |ui| {
+            if let Some(ov) = sctx.mcp_launch_override {
+                egui::Frame::NONE
+                    .fill(tok.info_bg)
+                    .stroke(Stroke::new(1.0, tok.info_border))
+                    .corner_radius(CornerRadius::same(4))
+                    .inner_margin(egui::Margin::symmetric(8, 6))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "[INFO] CLI launch override active for this session ({}:{}). Preferences below are persisted separately.",
+                                ov.host, ov.port
+                            ))
+                            .small()
+                            .color(tok.info_fg),
+                        );
+                    });
+                ui.add_space(6.0);
+            }
+
+            inspector_grid(ui, "settings_mcp_config_grid", |ui| {
+                grid_row(
+                    ui,
+                    "Embedded Server",
+                    Some(
+                        "Disabled by default. Enable to expose Streamable HTTP MCP for live desktop collaboration.",
+                    ),
+                    |ui| {
+                        ui.checkbox(&mut sctx.prefs.mcp_enabled, "Enable Embedded MCP Server");
+                    },
+                );
+
+                let current_scope = McpListenScope::from_host(
+                    &sctx.prefs.mcp_bind_host,
+                    state.mcp_custom_ip_selected,
+                );
+                let mut next_scope = current_scope;
+                grid_row(
+                    ui,
+                    "Listen Scope",
+                    Some(
+                        "Localhost Only (127.0.0.1) is recommended. Network (0.0.0.0) or custom non-loopback IP requires a bearer token.",
+                    ),
+                    |ui| {
+                        egui::ComboBox::from_id_salt("settings_mcp_scope_cb")
+                            .width(SETTINGS_COMBO_W)
+                            .selected_text(next_scope.label())
+                            .show_ui(ui, |ui| {
+                                for scope in McpListenScope::ALL {
+                                    ui.selectable_value(&mut next_scope, scope, scope.label());
+                                }
+                            });
+                    },
+                );
+                if next_scope != current_scope {
+                    match next_scope {
+                        McpListenScope::LocalhostOnly => {
+                            sctx.prefs.mcp_bind_host = chip_mcp::DEFAULT_HTTP_HOST.to_string();
+                            state.mcp_custom_ip_selected = false;
+                        }
+                        McpListenScope::NetworkAll => {
+                            sctx.prefs.mcp_bind_host = "0.0.0.0".to_string();
+                            state.mcp_custom_ip_selected = false;
+                        }
+                        McpListenScope::CustomIp => {
+                            state.mcp_custom_ip_selected = true;
+                        }
+                    }
+                }
+
+                if next_scope == McpListenScope::CustomIp {
+                    grid_row(
+                        ui,
+                        "Custom Bind IP",
+                        Some(
+                            "Explicit IPv4 or IPv6 interface address (e.g. 127.0.0.1, ::1, 192.168.1.25).",
+                        ),
+                        |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut sctx.prefs.mcp_bind_host)
+                                    .desired_width(SETTINGS_COMBO_W)
+                                    .hint_text("127.0.0.1"),
+                            );
+                        },
+                    );
+                }
+
+                grid_row(
+                    ui,
+                    "HTTP Port",
+                    Some("Configurable TCP port for Streamable HTTP POST /mcp (default 7843)."),
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut sctx.prefs.mcp_port)
+                                    .range(1024..=65535)
+                                    .speed(1),
+                            );
+                            ui.label(
+                                egui::RichText::new("(default 7843)")
+                                    .small()
+                                    .color(tok.text_muted),
+                            );
+                        });
+                    },
+                );
+
+                grid_row(
+                    ui,
+                    "Bearer Token",
+                    Some(
+                        "Optional on localhost; mandatory when listening on Network (0.0.0.0) or any non-loopback IP. Saved with 0600 permissions on Unix.",
+                    ),
+                    |ui| {
+                        let mut token_buf = sctx.prefs.mcp_auth_token.clone().unwrap_or_default();
+                        let te = egui::TextEdit::singleline(&mut token_buf)
+                            .desired_width(172.0)
+                            .password(!state.mcp_show_token)
+                            .hint_text("optional on localhost");
+                        if ui.add(te).changed() {
+                            let trimmed = token_buf.trim().to_string();
+                            sctx.prefs.mcp_auth_token = if trimmed.is_empty() {
+                                None
+                            } else {
+                                Some(trimmed)
+                            };
+                            state.mcp_copied_json = false;
+                        }
+                    },
+                );
+
+                grid_row(ui, "Token Actions", None, |ui| {
+                    ui.horizontal(|ui| {
+                        let show_lbl = if state.mcp_show_token { "Hide" } else { "Show" };
+                        if ui.button(show_lbl).clicked() {
+                            state.mcp_show_token = !state.mcp_show_token;
+                        }
+                        if ui
+                            .button("Generate Token")
+                            .on_hover_text("Generate a 256-bit random bearer token")
+                            .clicked()
+                        {
+                            sctx.prefs.mcp_auth_token = Some(generate_bearer_token());
+                            state.mcp_copied_json = false;
+                        }
+                        if ui
+                            .button("Clear")
+                            .on_hover_text("Clear the configured bearer token")
+                            .clicked()
+                        {
+                            sctx.prefs.mcp_auth_token = None;
+                            state.mcp_copied_json = false;
+                        }
+                    });
+                });
+            });
+
+            // Re-evaluate validation after any token/scope button click this frame.
+            let fresh_token = sctx
+                .prefs
+                .mcp_auth_token
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_string);
+            let fresh_cfg = HttpServerConfig {
+                host: sctx.prefs.mcp_bind_host.clone(),
+                port: sctx.prefs.mcp_port,
+                auth_token: fresh_token.clone(),
+                ..HttpServerConfig::default()
+            };
+            let fresh_validation = fresh_cfg.validate();
+
+            if let Err(err) = &fresh_validation {
+                ui.add_space(6.0);
+                let is_non_loopback_missing_tok = matches!(
+                    err,
+                    SecurityValidationError::NonLoopbackRequiresToken { .. }
+                );
+                let (bg, border, fg) = if is_non_loopback_missing_tok {
+                    (tok.warn_bg, tok.warn_border, tok.warn_fg)
+                } else {
+                    (tok.error_bg, tok.error_border, tok.error_fg)
+                };
+                egui::Frame::NONE
+                    .fill(bg)
+                    .stroke(Stroke::new(1.0, border))
+                    .corner_radius(CornerRadius::same(4))
+                    .inner_margin(egui::Margin::symmetric(8, 6))
+                    .show(ui, |ui| {
+                        if is_non_loopback_missing_tok {
+                            ui.label(
+                                egui::RichText::new(
+                                    "[!] Network bind requires a non-empty bearer token before Start / Apply.",
+                                )
+                                .small()
+                                .color(fg),
+                            );
+                            ui.add_space(4.0);
+                            if ui.button("Generate Token Now").clicked() {
+                                sctx.prefs.mcp_auth_token = Some(generate_bearer_token());
+                                state.mcp_copied_json = false;
+                            }
+                        } else {
+                            ui.label(
+                                egui::RichText::new(format!("[ERR] {err}"))
+                                    .small()
+                                    .color(fg),
+                            );
+                        }
+                    });
+            }
+
+            ui.add_space(6.0);
+            let can_apply = !sctx.prefs.mcp_enabled || fresh_validation.is_ok();
+            let apply_label = match (sctx.prefs.mcp_enabled, is_running) {
+                (true, true) => "Apply / Restart",
+                (true, false) => "Start / Apply",
+                (false, true) => "Stop Server",
+                (false, false) => "Apply",
+            };
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(can_apply, egui::Button::new(apply_label))
+                    .on_hover_text(
+                        "Apply MCP server enable/bind/port/token changes to the running listener",
+                    )
+                    .clicked()
+                {
+                    actions.mcp_apply_requested = true;
+                }
+                if validation.is_err() && sctx.prefs.mcp_enabled {
+                    ui.label(
+                        egui::RichText::new("Resolve warning above to start.")
+                            .small()
+                            .color(tok.text_muted),
+                    );
+                }
+            });
+        },
+    );
+
+    ui.add_space(6.0);
+
+    section_card(
+        ui,
+        "settings_mcp_status_card",
+        "Status, Client Config, & Activity",
+        true,
+        |ui| {
+            match &sctx.mcp_telemetry.status {
+                GuiMcpStatus::Stopped => {
+                    let msg = if sctx.prefs.mcp_enabled {
+                        "Status: Stopped (click Start / Apply to bind listener)"
+                    } else {
+                        "Status: Stopped (disabled)"
+                    };
+                    ui.label(egui::RichText::new(msg).color(tok.text_secondary));
+                }
+                GuiMcpStatus::Running {
+                    endpoint_url,
+                    requires_bearer_auth,
+                    is_network_bind,
+                    ..
+                } => {
+                    let scope_note = if *is_network_bind {
+                        "Network bind, Bearer auth required"
+                    } else if *requires_bearer_auth {
+                        "Loopback only, Bearer auth required"
+                    } else {
+                        "Loopback only"
+                    };
+                    egui::Frame::NONE
+                        .fill(tok.clean_bg)
+                        .stroke(Stroke::new(1.0, tok.clean_border))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(egui::Margin::symmetric(8, 6))
+                        .show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "[OK] Running on {endpoint_url} ({scope_note})"
+                                ))
+                                .small()
+                                .color(tok.clean_fg),
+                            );
+                        });
+                }
+                GuiMcpStatus::Error(err) => {
+                    egui::Frame::NONE
+                        .fill(tok.error_bg)
+                        .stroke(Stroke::new(1.0, tok.error_border))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(egui::Margin::symmetric(8, 6))
+                        .show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new(format!("[ERR] {err}"))
+                                    .small()
+                                    .color(tok.error_fg),
+                            );
+                        });
+                }
+            }
+
+            ui.add_space(6.0);
+            let active_host_port = match &sctx.mcp_telemetry.status {
+                GuiMcpStatus::Running { bound_addr, .. } => {
+                    (bound_addr.ip().to_string(), bound_addr.port())
+                }
+                _ => (sctx.prefs.mcp_bind_host.clone(), sctx.prefs.mcp_port),
+            };
+            let copy_token = sctx
+                .mcp_launch_override
+                .and_then(|o| o.auth_token.as_deref())
+                .or(sctx.prefs.mcp_auth_token.as_deref());
+
+            ui.horizontal(|ui| {
+                if ui
+                    .button("Copy MCP Client JSON")
+                    .on_hover_text(
+                        "Copy a ready-to-paste Streamable HTTP MCP client config snippet to the clipboard",
+                    )
+                    .clicked()
+                {
+                    let snippet = format_mcp_client_config_json(
+                        &active_host_port.0,
+                        active_host_port.1,
+                        copy_token,
+                    );
+                    ui.ctx().copy_text(snippet);
+                    state.mcp_copied_json = true;
+                }
+                if state.mcp_copied_json {
+                    ui.label(
+                        egui::RichText::new("[Copied]")
+                            .small()
+                            .color(tok.clean_fg),
+                    );
+                }
+            });
+
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new(format!(
+                    "Tool calls served: {}",
+                    sctx.mcp_telemetry.total_calls
+                ))
+                .small()
+                .color(tok.text_muted),
+            );
+
+            if !sctx.mcp_telemetry.recent_calls.is_empty() {
+                ui.add_space(4.0);
+                egui::Frame::NONE
+                    .fill(tok.code_bg)
+                    .stroke(Stroke::new(1.0, tok.border))
+                    .corner_radius(CornerRadius::same(4))
+                    .inner_margin(egui::Margin::symmetric(8, 6))
+                    .show(ui, |ui| {
+                        for entry in sctx.mcp_telemetry.recent_calls.iter().take(10) {
+                            let tag = if entry.ok { "[OK]" } else { "[ERR]" };
+                            let color = if entry.ok {
+                                tok.text_secondary
+                            } else {
+                                tok.error_fg
+                            };
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "#{} {} {} ({} ms)",
+                                    entry.seq, tag, entry.tool_name, entry.elapsed_ms
+                                ))
+                                .small()
+                                .monospace()
+                                .color(color),
+                            );
+                        }
+                    });
+            }
+        },
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use chip_math::DisplayUnit;
@@ -673,10 +1134,13 @@ mod tests {
 
     use super::{SettingsModalCtx, SettingsModalState, SettingsSection, show_settings_modal};
     use crate::{
+        app::GuiMcpTelemetry,
         camera::{MousePreset, OrbitMode},
         prefs::UserPreferences,
         theme::AppTheme,
     };
+
+    const BANNED_EXOTIC_GLYPHS: &[char] = &['☑', '☐', '▾', '▸', '↳', '✓'];
 
     fn collect_text_shapes(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect)> {
         let mut out = Vec::new();
@@ -706,8 +1170,9 @@ mod tests {
     }
 
     #[test]
-    fn settings_modal_renders_visible_controls_in_all_four_sections() {
+    fn settings_modal_renders_visible_controls_in_all_five_sections() {
         let machines = chip_machines::builtin_machine_definitions();
+        let telemetry = GuiMcpTelemetry::default();
         let expected = [
             (SettingsSection::General, "Workspace Theme"),
             (SettingsSection::Viewport, "Mouse Preset"),
@@ -716,6 +1181,7 @@ mod tests {
                 "Smooth Skinned Surfaces (Mesh Skinning)",
             ),
             (SettingsSection::Machine, "Default Machine"),
+            (SettingsSection::McpServer, "Enable Embedded MCP Server"),
         ];
 
         for (section, needle) in expected {
@@ -763,6 +1229,8 @@ mod tests {
                             sim_mesh_skinning: &mut sim_mesh_skinning,
                             gpu_adapter_info: None,
                             machines: &machines,
+                            mcp_telemetry: &telemetry,
+                            mcp_launch_override: None,
                         },
                     );
                 });
@@ -782,6 +1250,14 @@ mod tests {
                 texts.iter().any(|(t, _)| t == "Application Settings"),
                 "dialog title must be 'Application Settings'"
             );
+            for (t, _) in &texts {
+                for banned in BANNED_EXOTIC_GLYPHS {
+                    assert!(
+                        !t.contains(*banned),
+                        "section {section:?} rendered banned exotic glyph '{banned}' in '{t}'"
+                    );
+                }
+            }
         }
     }
 
@@ -789,83 +1265,128 @@ mod tests {
     #[allow(clippy::expect_used)]
     fn application_settings_window_opens_full_width_with_zero_creep_for_30_frames() {
         let machines = chip_machines::builtin_machine_definitions();
+        let telemetry = GuiMcpTelemetry::default();
         let win_id = egui::Id::unique(super::APPLICATION_SETTINGS_WINDOW_ID);
 
         for theme in AppTheme::ALL {
             for section in SettingsSection::ALL {
-                let ctx = egui::Context::default();
-                crate::theme::apply_theme(&ctx, theme);
-                let mut state = SettingsModalState::default();
-                state.open_section(section);
-
-                let mut prefs = UserPreferences::default();
-                let mut mouse_preset = MousePreset::Fusion360;
-                let mut orbit_mode = OrbitMode::TurntableZUp;
-                let mut show_z_planes = true;
-                let mut show_all_setup_toolpaths = true;
-                let mut show_grid = true;
-                let mut sim_engine = SimEngineKind::TriDexel;
-                let mut sim_resolution = SimResolution::Standard;
-                let mut sim_backend = SimComputeBackendChoice::Auto;
-                let mut sim_mesh_skinning = true;
-
-                let mut rects = Vec::new();
-                for frame in 0..30 {
-                    let input = egui::RawInput {
-                        screen_rect: Some(egui::Rect::from_min_size(
-                            egui::Pos2::ZERO,
-                            egui::Vec2::new(1400.0, 900.0),
-                        )),
-                        time: Some(frame as f64 * 0.016),
-                        ..Default::default()
+                let variants: Vec<(&str, UserPreferences)> =
+                    if section == SettingsSection::McpServer {
+                        vec![
+                            ("localhost", UserPreferences::default()),
+                            (
+                                "network_warning",
+                                UserPreferences {
+                                    mcp_enabled: true,
+                                    mcp_bind_host: "0.0.0.0".to_string(),
+                                    mcp_port: 7843,
+                                    mcp_auth_token: None,
+                                    ..UserPreferences::default()
+                                },
+                            ),
+                        ]
+                    } else {
+                        vec![("default", UserPreferences::default())]
                     };
-                    let mut out = ctx.run_ui(input, |ui| {
-                        let _ = show_settings_modal(
-                            ui.ctx(),
-                            &mut state,
-                            SettingsModalCtx {
-                                theme,
-                                project_units: DisplayUnit::Millimeter,
-                                prefs: &mut prefs,
-                                mouse_preset: &mut mouse_preset,
-                                orbit_mode: &mut orbit_mode,
-                                orthographic: true,
-                                show_z_planes: &mut show_z_planes,
-                                show_all_setup_toolpaths: &mut show_all_setup_toolpaths,
-                                show_grid: &mut show_grid,
-                                sim_engine: &mut sim_engine,
-                                sim_resolution: &mut sim_resolution,
-                                sim_backend: &mut sim_backend,
-                                sim_mesh_skinning: &mut sim_mesh_skinning,
-                                gpu_adapter_info: None,
-                                machines: &machines,
-                            },
-                        );
-                    });
-                    out.textures_delta.clear();
-                    let rect = ctx
-                        .memory(|m| m.area_rect(win_id))
-                        .expect("Application Settings window rect must exist");
-                    rects.push(rect);
-                }
 
-                assert!(
-                    rects[0].width() >= 720.0,
-                    "theme {theme:?} section {section:?}: Frame 1 Application Settings window must open at full width (>= 720 px), got {:.1} px",
-                    rects[0].width()
-                );
-                let base_w = rects[1].width();
-                let base_h = rects[1].height();
-                for (idx, r) in rects.iter().enumerate().skip(2) {
+                for (variant_name, mut prefs) in variants {
+                    let ctx = egui::Context::default();
+                    crate::theme::apply_theme(&ctx, theme);
+                    let mut state = SettingsModalState::default();
+                    state.open_section(section);
+
+                    let mut mouse_preset = MousePreset::Fusion360;
+                    let mut orbit_mode = OrbitMode::TurntableZUp;
+                    let mut show_z_planes = true;
+                    let mut show_all_setup_toolpaths = true;
+                    let mut show_grid = true;
+                    let mut sim_engine = SimEngineKind::TriDexel;
+                    let mut sim_resolution = SimResolution::Standard;
+                    let mut sim_backend = SimComputeBackendChoice::Auto;
+                    let mut sim_mesh_skinning = true;
+
+                    let mut rects = Vec::new();
+                    let mut last_shapes = Vec::new();
+                    for frame in 0..30 {
+                        let input = egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::Vec2::new(1400.0, 900.0),
+                            )),
+                            time: Some(frame as f64 * 0.016),
+                            ..Default::default()
+                        };
+                        let mut out = ctx.run_ui(input, |ui| {
+                            let _ = show_settings_modal(
+                                ui.ctx(),
+                                &mut state,
+                                SettingsModalCtx {
+                                    theme,
+                                    project_units: DisplayUnit::Millimeter,
+                                    prefs: &mut prefs,
+                                    mouse_preset: &mut mouse_preset,
+                                    orbit_mode: &mut orbit_mode,
+                                    orthographic: true,
+                                    show_z_planes: &mut show_z_planes,
+                                    show_all_setup_toolpaths: &mut show_all_setup_toolpaths,
+                                    show_grid: &mut show_grid,
+                                    sim_engine: &mut sim_engine,
+                                    sim_resolution: &mut sim_resolution,
+                                    sim_backend: &mut sim_backend,
+                                    sim_mesh_skinning: &mut sim_mesh_skinning,
+                                    gpu_adapter_info: None,
+                                    machines: &machines,
+                                    mcp_telemetry: &telemetry,
+                                    mcp_launch_override: None,
+                                },
+                            );
+                        });
+                        out.textures_delta.clear();
+                        last_shapes = out.shapes;
+                        let rect = ctx
+                            .memory(|m| m.area_rect(win_id))
+                            .expect("Application Settings window rect must exist");
+                        rects.push(rect);
+                    }
+
+                    if section == SettingsSection::McpServer {
+                        let texts = collect_text_shapes(&last_shapes);
+                        for (t, _) in &texts {
+                            for banned in BANNED_EXOTIC_GLYPHS {
+                                assert!(
+                                    !t.contains(*banned),
+                                    "theme {theme:?} variant {variant_name}: banned glyph '{banned}' in '{t}'"
+                                );
+                            }
+                        }
+                        if variant_name == "network_warning" {
+                            assert!(
+                                texts
+                                    .iter()
+                                    .any(|(t, _)| t.contains("requires a non-empty bearer token")),
+                                "theme {theme:?}: network_warning state must show mandatory bearer-token warning banner"
+                            );
+                        }
+                    }
+
                     assert!(
-                        (r.width() - base_w).abs() < 1.0 && (r.height() - base_h).abs() < 1.0,
-                        "theme {theme:?} section {section:?}: Application Settings window crept on frame {}: ({:.2}, {:.2}) vs frame 2 ({:.2}, {:.2})",
-                        idx + 1,
-                        r.width(),
-                        r.height(),
-                        base_w,
-                        base_h
+                        rects[0].width() >= 720.0,
+                        "theme {theme:?} section {section:?} ({variant_name}): Frame 1 Application Settings window must open at full width (>= 720 px), got {:.1} px",
+                        rects[0].width()
                     );
+                    let base_w = rects[1].width();
+                    let base_h = rects[1].height();
+                    for (idx, r) in rects.iter().enumerate().skip(2) {
+                        assert!(
+                            (r.width() - base_w).abs() <= 1.0 && (r.height() - base_h).abs() <= 1.0,
+                            "theme {theme:?} section {section:?} ({variant_name}): Application Settings window crept on frame {}: ({:.2}, {:.2}) vs frame 2 ({:.2}, {:.2})",
+                            idx + 1,
+                            r.width(),
+                            r.height(),
+                            base_w,
+                            base_h
+                        );
+                    }
                 }
             }
         }

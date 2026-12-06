@@ -1272,7 +1272,6 @@ fn create_vp_bind_group(
 /// Renders a scene headless on an existing shared `(wgpu::Device, wgpu::Queue)` (so zero-readback
 /// [`SimStockRenderSource::GpuGrid`] handles from [`chip_sim::GpuSimContext`] can be rendered on
 /// the exact same device) and returns tightly-packed RGBA8 pixel bytes (`width * height * 4`).
-#[cfg(test)]
 pub fn render_offscreen_rgba_on_device(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -1354,11 +1353,21 @@ pub fn render_offscreen_rgba_on_device(
     Ok(pixels)
 }
 
-/// Renders a [`CadDocument`] completely headless via `wgpu` (e.g. Mesa Lavapipe in CI)
-/// and encodes an RGBA8 PNG byte buffer.
-#[cfg(test)]
-pub fn render_offscreen_png(
-    doc: &CadDocument,
+/// Encodes tightly-packed RGBA8 pixel bytes into a PNG byte buffer.
+pub fn encode_rgba_to_png(pixels: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+    let mut png_bytes = Vec::new();
+    let encoder = image::codecs::png::PngEncoder::new(&mut png_bytes);
+    use image::ImageEncoder as _;
+    encoder
+        .write_image(pixels, width, height, image::ExtendedColorType::Rgba8)
+        .map_err(|e| format!("PNG encode failed: {e}"))?;
+    Ok(png_bytes)
+}
+
+/// Renders an optional [`CadDocument`] completely headless via `wgpu` (e.g. Mesa Lavapipe in CI
+/// or headless MCP viewport capture) and returns tightly-packed RGBA8 pixel bytes.
+pub fn render_offscreen_rgba_headless(
+    doc: Option<&CadDocument>,
     camera: &CadCamera,
     highlight: &HighlightState,
     width: u32,
@@ -1378,24 +1387,21 @@ pub fn render_offscreen_png(
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
             .map_err(|e| format!("failed to create wgpu device: {e}"))?;
 
-    let pixels = render_offscreen_rgba_on_device(
-        &device,
-        &queue,
-        Some(doc),
-        camera,
-        highlight,
-        width,
-        height,
-    )?;
+    render_offscreen_rgba_on_device(&device, &queue, doc, camera, highlight, width, height)
+}
 
-    let mut png_bytes = Vec::new();
-    let encoder = image::codecs::png::PngEncoder::new(&mut png_bytes);
-    use image::ImageEncoder as _;
-    encoder
-        .write_image(&pixels, width, height, image::ExtendedColorType::Rgba8)
-        .map_err(|e| format!("PNG encode failed: {e}"))?;
-
-    Ok(png_bytes)
+/// Renders a [`CadDocument`] completely headless via `wgpu` (e.g. Mesa Lavapipe in CI)
+/// and encodes an RGBA8 PNG byte buffer.
+#[cfg(test)]
+pub fn render_offscreen_png(
+    doc: &CadDocument,
+    camera: &CadCamera,
+    highlight: &HighlightState,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, String> {
+    let pixels = render_offscreen_rgba_headless(Some(doc), camera, highlight, width, height)?;
+    encode_rgba_to_png(&pixels, width, height)
 }
 
 #[cfg(test)]

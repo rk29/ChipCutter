@@ -18,6 +18,8 @@ const SERVER_INSTRUCTIONS_READ_ONLY: &str = "ChipCutter MCP server (read-only mo
 
 const SERVER_INSTRUCTIONS_READ_WRITE: &str = "ChipCutter MCP server (read-write mode). Always verify Z-height hierarchy (Clearance >= Retract >= Feed >= Top >= Bottom), check cutting physics via advisor_check and validate (strict_physics=true), and verify 0 crashes, 0 gouges, and 0 fixture collisions via simulate (preferring tri-dexel for undercuts, 4th-axis, tilted stock, and carryover) before calling build_gcode.";
 
+const SERVER_INSTRUCTIONS_EMBEDDED_GUI: &str = "ChipCutter embedded desktop GUI MCP server (live collaborative session). Every project edit records an atomic Undo snapshot (reversible via Ctrl+Z or gui_undo_redo) and syncs the live 3D viewport immediately. Use gui_get_session_state, gui_set_camera, gui_set_visibility, gui_focus_item, and gui_capture_viewport to collaborate with the operator; always verify Z-height hierarchy, advisor_check, validate, and simulate (0 crashes/gouges) before posting G-code.";
+
 /// Outcome of routing a raw JSON-RPC message through [`McpServer`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum McpDispatchOutcome {
@@ -179,10 +181,17 @@ impl<B: McpBackend> McpServer<B> {
         self.stats.negotiated_protocol_version = Some(negotiated.clone());
 
         let caps = self.backend.capabilities();
-        let instructions = if caps.allow_write {
+        let instructions = if caps.embedded_gui {
+            SERVER_INSTRUCTIONS_EMBEDDED_GUI
+        } else if caps.allow_write {
             SERVER_INSTRUCTIONS_READ_WRITE
         } else {
             SERVER_INSTRUCTIONS_READ_ONLY
+        };
+        let server_name = if caps.embedded_gui {
+            "chipcutter-gui-mcp"
+        } else {
+            MCP_SERVER_NAME
         };
 
         let result = InitializeResult {
@@ -200,7 +209,7 @@ impl<B: McpBackend> McpServer<B> {
                 }),
             },
             server_info: ImplementationInfo {
-                name: MCP_SERVER_NAME.to_string(),
+                name: server_name.to_string(),
                 version: env!("CARGO_PKG_VERSION").to_string(),
             },
             instructions: Some(instructions.to_string()),

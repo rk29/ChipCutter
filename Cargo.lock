@@ -838,6 +838,7 @@ dependencies = [
  "chip-geom2d",
  "chip-machines",
  "chip-math",
+ "chip-mcp",
  "chip-post",
  "chip-project",
  "chip-sim",

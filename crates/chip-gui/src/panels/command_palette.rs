@@ -80,6 +80,7 @@ pub enum CommandId {
     SwitchUnitsInch,
     OpenShortcutCheatsheet,
     OpenSettings,
+    OpenMcpSettings,
     OpenAboutModal,
 
     // Quick-Load Samples
@@ -526,6 +527,13 @@ pub const PALETTE_COMMANDS: &[PaletteEntry] = &[
         label: "Open Application Settings",
         keywords: "application settings preferences theme units simulation engine resolution mesh skinning mouse navigation",
         shortcut: Some("Ctrl+,"),
+    },
+    PaletteEntry {
+        id: CommandId::OpenMcpSettings,
+        category: "Settings",
+        label: "Open Embedded MCP Server Settings",
+        keywords: "mcp server automation http agent ai port token settings",
+        shortcut: None,
     },
     PaletteEntry {
         id: CommandId::OpenShortcutCheatsheet,

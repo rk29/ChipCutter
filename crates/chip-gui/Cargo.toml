@@ -13,7 +13,7 @@ workspace = true
 default = ["gtk3", "gpu-compute"]
 gtk3 = ["rfd/gtk3"]
 flatpak-portal = ["rfd/xdg-portal", "rfd/async-std", "gpu-compute"]
-gpu-compute = ["chip-stock/gpu-compute", "chip-sim/gpu-compute", "chip-project/gpu-compute"]
+gpu-compute = ["chip-stock/gpu-compute", "chip-sim/gpu-compute", "chip-project/gpu-compute", "chip-mcp/gpu-compute"]
 
 [dependencies]
 chip-math.workspace = true
@@ -29,6 +29,7 @@ chip-sim.workspace = true
 chip-post.workspace = true
 chip-project.workspace = true
 chip-demos.workspace = true
+chip-mcp.workspace = true
 glam.workspace = true
 bytemuck.workspace = true
 eframe.workspace = true

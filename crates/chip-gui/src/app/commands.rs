@@ -352,6 +352,10 @@ impl ChipCutterApp {
             }
             CommandId::OpenShortcutCheatsheet => self.modals.shortcut_cheatsheet.open = true,
             CommandId::OpenSettings => self.modals.settings.open = true,
+            CommandId::OpenMcpSettings => self
+                .modals
+                .settings
+                .open_section(crate::panels::settings::SettingsSection::McpServer),
             CommandId::OpenAboutModal => self.modals.about.open = true,
             CommandId::SampleCamTorture
             | CommandId::SampleAdaptiveRest

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 mod linux_gsettings;
 
 use chip_gui::{
-    app::{ChipCutterApp, SelfTestConfig, StartupDemoMode},
+    app::{ChipCutterApp, SelfTestConfig, StartupDemoMode, parse_mcp_launch_override},
     capture::{
         CaptureFocus, CaptureModal, CapturePane, CaptureSpec, CaptureView,
         parse_capture_post_profile, parse_capture_sim_backend, parse_capture_sim_engine,
@@ -163,6 +163,19 @@ struct GuiArgs {
     /// Also save a 480px-wide Lanczos3 thumbnail PNG of the captured screenshot to this path.
     #[arg(long)]
     capture_thumb: Option<PathBuf>,
+
+    /// Bind host IP for the opt-in embedded GUI MCP HTTP server for this session (default `127.0.0.1`).
+    /// Passing any non-loopback address (e.g. `0.0.0.0`) strictly requires `--mcp-token` (or `CHIPCUTTER_MCP_TOKEN`).
+    #[arg(long, value_name = "ADDR")]
+    mcp_host: Option<String>,
+
+    /// TCP port for the opt-in embedded GUI MCP HTTP server for this session (default `7843`).
+    #[arg(long, value_name = "PORT")]
+    mcp_port: Option<u16>,
+
+    /// Bearer authentication token for the embedded GUI MCP HTTP server (optional on loopback, mandatory on non-loopback).
+    #[arg(long, value_name = "TOKEN")]
+    mcp_token: Option<String>,
 }
 
 const APP_ID: &str = "io.github.rk29.ChipCutter";
@@ -194,6 +207,19 @@ fn main() -> eframe::Result {
         .init();
 
     let args = GuiArgs::parse();
+    let env_mcp_token = std::env::var("CHIPCUTTER_MCP_TOKEN").ok();
+    let mcp_override = match parse_mcp_launch_override(
+        args.mcp_host,
+        args.mcp_port,
+        args.mcp_token,
+        env_mcp_token,
+    ) {
+        Ok(ov) => ov,
+        Err(err) => {
+            eprintln!("chip-gui error: {err}");
+            std::process::exit(2);
+        }
+    };
     let capture_spec = CaptureSpec {
         setup_idx: args.capture_setup,
         view: args.capture_view,
@@ -294,6 +320,7 @@ fn main() -> eframe::Result {
                 demo_mode,
                 theme_override,
                 self_test,
+                mcp_override,
             )))
         }),
     )

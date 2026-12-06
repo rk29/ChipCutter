@@ -412,6 +412,8 @@ impl ChipCutterApp {
         self.apply_project_properties_actions(pp_actions);
 
         let gpu_info_owned = self.sim_panel.gpu_adapter_info().cloned();
+        let mcp_telemetry = self.mcp_telemetry_snapshot();
+        let mcp_override_owned = self.mcp.launch_override.clone();
         let settings_actions = show_settings_modal(
             ctx,
             &mut self.modals.settings,
@@ -431,6 +433,8 @@ impl ChipCutterApp {
                 sim_mesh_skinning: &mut self.sim_panel.mesh_skinning,
                 gpu_adapter_info: gpu_info_owned.as_ref(),
                 machines: &self.machines,
+                mcp_telemetry: &mcp_telemetry,
+                mcp_launch_override: mcp_override_owned.as_ref(),
             },
         );
         if let Some(new_theme) = settings_actions.theme_changed {
@@ -468,6 +472,15 @@ impl ChipCutterApp {
             self.modals
                 .machine_manager
                 .open_selecting(&self.machines, &cur_id);
+        }
+        if settings_actions.mcp_apply_requested {
+            self.mcp.launch_override = None;
+            let _ = self.apply_mcp_settings_from_prefs(ctx);
+            if !self.session.suppress_prefs_save && self.self_test.is_none() && !cfg!(test) {
+                let _ = save_prefs(&self.session.prefs);
+                self.session.last_saved_prefs = self.session.prefs.clone();
+            }
+            ctx.request_repaint();
         }
 
         if let Some(mesh_commit) = self
