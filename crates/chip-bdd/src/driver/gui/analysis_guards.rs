@@ -482,11 +482,11 @@ impl GuiDriver {
         });
 
         let mut cutter = Tool {
-            id: ToolId("bdd_m127_cutter".to_string()),
+            id: ToolId("bdd_custom_cutter".to_string()),
             tool_number: 42,
             length_offset_number: 42,
             diameter_offset_number: 42,
-            name: "BDD M127 Flat Endmill".to_string(),
+            name: "BDD Custom Flat Endmill".to_string(),
             vendor: None,
             product_id: None,
             native_unit: DisplayUnit::Millimeter,
@@ -616,7 +616,7 @@ impl GuiDriver {
             .ok_or_else(|| StepError::Execution(format!("unknown machine '{}'", req.machine_id)))?;
 
         let cutter = Tool {
-            id: ToolId("bdd_m127_no_preset_cutter".to_string()),
+            id: ToolId("bdd_custom_no_preset_cutter".to_string()),
             tool_number: 55,
             length_offset_number: 55,
             diameter_offset_number: 55,
@@ -663,7 +663,9 @@ impl GuiDriver {
                 )
             })?;
 
-        let dir = self.workspaces.alloc_dir("bdd_gui_m127_materialize")?;
+        let dir = self
+            .workspaces
+            .alloc_dir("bdd_gui_derived_preset_materialize")?;
         let proj_path = dir.join("materialized.chip.toml");
         app.save_project_file(&proj_path);
 

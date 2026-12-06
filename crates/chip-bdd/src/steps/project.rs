@@ -32,9 +32,9 @@ use crate::{
     world::BddWorld,
 };
 
-/// Domain 6B state carried on [`BddWorld`].
+/// Project persistence and bundle state carried on [`BddWorld`].
 #[derive(Default)]
-pub struct ProjectExtState {
+pub struct ProjectState {
     pub temp_guards: Vec<TempExtractGuard>,
 
     // Scenario 9: save/reload round-trip
@@ -167,7 +167,7 @@ fn alloc_temp_dir(world: &mut BddWorld, prefix: &str) -> Result<PathBuf, StepErr
     let dir = create_private_temp_extract_dir(prefix)
         .map_err(|e| StepError::Execution(format!("create temp dir '{prefix}': {e}")))?;
     world
-        .project_ext
+        .project_state
         .temp_guards
         .push(TempExtractGuard::new(dir.clone()));
     Ok(dir)
@@ -282,9 +282,9 @@ fn when_save_and_reload_project(world: &mut BddWorld) -> Result<(), StepError> {
         .to_toml_string()
         .map_err(|e| StepError::Execution(format!("re-serialize reloaded project: {e}")))?;
 
-    world.project_ext.saved_toml = saved_toml;
-    world.project_ext.reloaded_project = Some(reloaded);
-    world.project_ext.resaved_toml = resaved_toml;
+    world.project_state.saved_toml = saved_toml;
+    world.project_state.reloaded_project = Some(reloaded);
+    world.project_state.resaved_toml = resaved_toml;
     Ok(())
 }
 
@@ -354,15 +354,15 @@ fn then_verify_project_persistence_roundtrip(world: &mut BddWorld) -> Result<(),
         .as_ref()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let reloaded = world
-        .project_ext
+        .project_state
         .reloaded_project
         .as_ref()
         .ok_or_else(|| StepError::MissingState("reloaded_project".to_string()))?;
     verify_project_roundtrip_deterministic(
         original,
         reloaded,
-        &world.project_ext.saved_toml,
-        &world.project_ext.resaved_toml,
+        &world.project_state.saved_toml,
+        &world.project_state.resaved_toml,
     )
 }
 
@@ -410,15 +410,15 @@ fn given_legacy_project_file(world: &mut BddWorld) -> Result<(), StepError> {
     std::fs::write(&legacy_path, legacy_toml)
         .map_err(|e| StepError::Execution(format!("write legacy project file: {e}")))?;
 
-    world.project_ext.legacy_path = Some(legacy_path);
-    world.project_ext.legacy_source_version = legacy_ver;
-    world.project_ext.legacy_expected_project = Some(project);
+    world.project_state.legacy_path = Some(legacy_path);
+    world.project_state.legacy_source_version = legacy_ver;
+    world.project_state.legacy_expected_project = Some(project);
     Ok(())
 }
 
 fn when_open_legacy_project_file(world: &mut BddWorld) -> Result<(), StepError> {
     let path = world
-        .project_ext
+        .project_state
         .legacy_path
         .clone()
         .ok_or_else(|| StepError::MissingState("legacy_path".to_string()))?;
@@ -426,7 +426,7 @@ fn when_open_legacy_project_file(world: &mut BddWorld) -> Result<(), StepError> 
     world.mark_driver_exercised();
     match outcome {
         DriverProjectOpenOutcome::Loaded(loaded) => {
-            world.project_ext.legacy_loaded_project = Some(*loaded);
+            world.project_state.legacy_loaded_project = Some(*loaded);
             Ok(())
         }
         other => Err(StepError::Execution(format!(
@@ -437,12 +437,12 @@ fn when_open_legacy_project_file(world: &mut BddWorld) -> Result<(), StepError> 
 
 fn then_verify_legacy_project_migrated(world: &mut BddWorld) -> Result<(), StepError> {
     let expected = world
-        .project_ext
+        .project_state
         .legacy_expected_project
         .as_ref()
         .ok_or_else(|| StepError::MissingState("legacy_expected_project".to_string()))?;
     let loaded = world
-        .project_ext
+        .project_state
         .legacy_loaded_project
         .as_ref()
         .ok_or_else(|| StepError::MissingState("legacy_loaded_project".to_string()))?;
@@ -452,7 +452,7 @@ fn then_verify_legacy_project_migrated(world: &mut BddWorld) -> Result<(), StepE
             "migrated project schema_version {} != current {} (from legacy v{})",
             loaded.schema_version,
             ProjectDocument::CURRENT_SCHEMA_VERSION,
-            world.project_ext.legacy_source_version
+            world.project_state.legacy_source_version
         )));
     }
     if loaded.project_name != expected.project_name
@@ -496,20 +496,20 @@ fn given_corrupted_and_future_project_files(world: &mut BddWorld) -> Result<(), 
     std::fs::write(&future_path, future_toml)
         .map_err(|e| StepError::Execution(format!("write future project: {e}")))?;
 
-    world.project_ext.corrupt_path = Some(corrupt_path);
-    world.project_ext.future_path = Some(future_path);
-    world.project_ext.future_version_written = future_ver;
+    world.project_state.corrupt_path = Some(corrupt_path);
+    world.project_state.future_path = Some(future_path);
+    world.project_state.future_version_written = future_ver;
     Ok(())
 }
 
 fn when_attempt_open_invalid_project_files(world: &mut BddWorld) -> Result<(), StepError> {
     let corrupt_path = world
-        .project_ext
+        .project_state
         .corrupt_path
         .clone()
         .ok_or_else(|| StepError::MissingState("corrupt_path".to_string()))?;
     let future_path = world
-        .project_ext
+        .project_state
         .future_path
         .clone()
         .ok_or_else(|| StepError::MissingState("future_path".to_string()))?;
@@ -518,8 +518,8 @@ fn when_attempt_open_invalid_project_files(world: &mut BddWorld) -> Result<(), S
     let future_outcome = world.driver.open_project_file(&future_path)?;
     world.mark_driver_exercised();
 
-    world.project_ext.corrupt_open_outcome = Some(corrupt_outcome);
-    world.project_ext.future_open_outcome = Some(future_outcome);
+    world.project_state.corrupt_open_outcome = Some(corrupt_outcome);
+    world.project_state.future_open_outcome = Some(future_outcome);
     Ok(())
 }
 
@@ -551,7 +551,7 @@ pub fn verify_invalid_project_load_errors(
 }
 
 fn then_verify_invalid_project_load_errors(world: &mut BddWorld) -> Result<(), StepError> {
-    match world.project_ext.corrupt_open_outcome.as_ref() {
+    match world.project_state.corrupt_open_outcome.as_ref() {
         Some(DriverProjectOpenOutcome::ParseError(msg)) if !msg.trim().is_empty() => {}
         other => {
             return Err(StepError::Assertion(format!(
@@ -559,8 +559,8 @@ fn then_verify_invalid_project_load_errors(world: &mut BddWorld) -> Result<(), S
             )));
         }
     }
-    let expected = world.project_ext.future_version_written;
-    match world.project_ext.future_open_outcome.as_ref() {
+    let expected = world.project_state.future_version_written;
+    match world.project_state.future_open_outcome.as_ref() {
         Some(DriverProjectOpenOutcome::UnsupportedVersion { found, message })
             if !message.trim().is_empty() && found.is_none_or(|v| v == expected) =>
         {
@@ -607,31 +607,31 @@ fn given_modified_and_missing_cad_projects(world: &mut BddWorld) -> Result<(), S
         .save_to_path(&dir_miss.join("job_b.chip.toml"))
         .map_err(|e| StepError::Execution(format!("save missing CAD project: {e}")))?;
 
-    world.project_ext.modified_cad_dir = Some(dir_mod);
-    world.project_ext.modified_cad_project = Some(proj_mod);
-    world.project_ext.missing_cad_dir = Some(dir_miss);
-    world.project_ext.missing_cad_project = Some(proj_miss);
+    world.project_state.modified_cad_dir = Some(dir_mod);
+    world.project_state.modified_cad_project = Some(proj_mod);
+    world.project_state.missing_cad_dir = Some(dir_miss);
+    world.project_state.missing_cad_project = Some(proj_miss);
     Ok(())
 }
 
 fn when_validate_modified_and_missing_cad_projects(world: &mut BddWorld) -> Result<(), StepError> {
     let proj_mod = world
-        .project_ext
+        .project_state
         .modified_cad_project
         .clone()
         .ok_or_else(|| StepError::MissingState("modified_cad_project".to_string()))?;
     let dir_mod = world
-        .project_ext
+        .project_state
         .modified_cad_dir
         .clone()
         .ok_or_else(|| StepError::MissingState("modified_cad_dir".to_string()))?;
     let proj_miss = world
-        .project_ext
+        .project_state
         .missing_cad_project
         .clone()
         .ok_or_else(|| StepError::MissingState("missing_cad_project".to_string()))?;
     let dir_miss = world
-        .project_ext
+        .project_state
         .missing_cad_dir
         .clone()
         .ok_or_else(|| StepError::MissingState("missing_cad_dir".to_string()))?;
@@ -644,8 +644,8 @@ fn when_validate_modified_and_missing_cad_projects(world: &mut BddWorld) -> Resu
         .validate_project(&proj_miss, Some(&dir_miss), None, None, None)?;
     world.mark_driver_exercised();
 
-    world.project_ext.modified_cad_report = Some(rep_mod);
-    world.project_ext.missing_cad_report = Some(rep_miss);
+    world.project_state.modified_cad_report = Some(rep_mod);
+    world.project_state.missing_cad_report = Some(rep_miss);
     Ok(())
 }
 
@@ -684,12 +684,12 @@ pub fn verify_modified_and_missing_cad_diagnostics(
 
 fn then_verify_modified_and_missing_cad_diagnostics(world: &mut BddWorld) -> Result<(), StepError> {
     let mod_rep = world
-        .project_ext
+        .project_state
         .modified_cad_report
         .as_ref()
         .ok_or_else(|| StepError::MissingState("modified_cad_report".to_string()))?;
     let miss_rep = world
-        .project_ext
+        .project_state
         .missing_cad_report
         .as_ref()
         .ok_or_else(|| StepError::MissingState("missing_cad_report".to_string()))?;
@@ -792,23 +792,23 @@ fn given_project_with_model_sketch_and_custom_profiles(
         .save_to_path(&src_dir.join("job.chip.toml"))
         .map_err(|e| StepError::Execution(format!("save bundle source project: {e}")))?;
 
-    world.project_ext.bundle_src_dir = Some(src_dir);
-    world.project_ext.bundle_src_project = Some(project);
-    world.project_ext.bundle_custom_post_id = custom_post_id;
-    world.project_ext.bundle_custom_post_decimals = custom_decimals;
-    world.project_ext.bundle_custom_machine_id = custom_machine_id;
-    world.project_ext.bundle_custom_machine_x_travel_mm = custom_x_travel;
+    world.project_state.bundle_src_dir = Some(src_dir);
+    world.project_state.bundle_src_project = Some(project);
+    world.project_state.bundle_custom_post_id = custom_post_id;
+    world.project_state.bundle_custom_post_decimals = custom_decimals;
+    world.project_state.bundle_custom_machine_id = custom_machine_id;
+    world.project_state.bundle_custom_machine_x_travel_mm = custom_x_travel;
     Ok(())
 }
 
 fn when_pack_and_unpack_chipz_bundle(world: &mut BddWorld) -> Result<(), StepError> {
     let src_dir = world
-        .project_ext
+        .project_state
         .bundle_src_dir
         .clone()
         .ok_or_else(|| StepError::MissingState("bundle_src_dir".to_string()))?;
     let project = world
-        .project_ext
+        .project_state
         .bundle_src_project
         .clone()
         .ok_or_else(|| StepError::MissingState("bundle_src_project".to_string()))?;
@@ -823,18 +823,18 @@ fn when_pack_and_unpack_chipz_bundle(world: &mut BddWorld) -> Result<(), StepErr
             .pack_and_unpack_bundle(&project, &src_dir, &chipz_path, &extract_dir)?;
     world.mark_driver_exercised();
 
-    world.project_ext.bundle_roundtrip = Some(roundtrip);
+    world.project_state.bundle_roundtrip = Some(roundtrip);
     Ok(())
 }
 
 fn then_verify_unpacked_chipz_bundle(world: &mut BddWorld) -> Result<(), StepError> {
     let roundtrip = world
-        .project_ext
+        .project_state
         .bundle_roundtrip
         .as_ref()
         .ok_or_else(|| StepError::MissingState("bundle_roundtrip".to_string()))?;
     let src_proj = world
-        .project_ext
+        .project_state
         .bundle_src_project
         .as_ref()
         .ok_or_else(|| StepError::MissingState("bundle_src_project".to_string()))?;
@@ -878,26 +878,27 @@ fn then_verify_unpacked_chipz_bundle(world: &mut BddWorld) -> Result<(), StepErr
 
     // Resolve custom post & custom machine strictly from unpacked bundle directory
     let post = resolve_post_profile(
-        &world.project_ext.bundle_custom_post_id,
+        &world.project_state.bundle_custom_post_id,
         Some(&roundtrip.extract_dir),
     )
     .map_err(|e| StepError::Assertion(format!("resolve unpacked custom post: {e}")))?;
-    if post.coord_decimals != world.project_ext.bundle_custom_post_decimals {
+    if post.coord_decimals != world.project_state.bundle_custom_post_decimals {
         return Err(StepError::Assertion(format!(
             "unpacked custom post coord_decimals {} != expected {}",
-            post.coord_decimals, world.project_ext.bundle_custom_post_decimals
+            post.coord_decimals, world.project_state.bundle_custom_post_decimals
         )));
     }
 
     let machine = resolve_machine_definition(
-        &world.project_ext.bundle_custom_machine_id,
+        &world.project_state.bundle_custom_machine_id,
         Some(&roundtrip.extract_dir),
     )
     .map_err(|e| StepError::Assertion(format!("resolve unpacked custom machine: {e}")))?;
-    if (machine.travel_mm.x_mm - world.project_ext.bundle_custom_machine_x_travel_mm).abs() > 1e-6 {
+    if (machine.travel_mm.x_mm - world.project_state.bundle_custom_machine_x_travel_mm).abs() > 1e-6
+    {
         return Err(StepError::Assertion(format!(
             "unpacked custom machine X travel {:.2} != expected {:.2}",
-            machine.travel_mm.x_mm, world.project_ext.bundle_custom_machine_x_travel_mm
+            machine.travel_mm.x_mm, world.project_state.bundle_custom_machine_x_travel_mm
         )));
     }
 
@@ -1015,20 +1016,20 @@ fn given_corrupted_and_path_traversal_chipz_bundles(world: &mut BddWorld) -> Res
     std::fs::write(&traversal_path, zip_bytes)
         .map_err(|e| StepError::Execution(format!("write traversal chipz: {e}")))?;
 
-    world.project_ext.corrupt_chipz_path = Some(corrupt_path);
-    world.project_ext.traversal_chipz_path = Some(traversal_path);
-    world.project_ext.traversal_escape_filename = escape_fname;
+    world.project_state.corrupt_chipz_path = Some(corrupt_path);
+    world.project_state.traversal_chipz_path = Some(traversal_path);
+    world.project_state.traversal_escape_filename = escape_fname;
     Ok(())
 }
 
 fn when_attempt_unpack_unsafe_chipz_bundles(world: &mut BddWorld) -> Result<(), StepError> {
     let corrupt_path = world
-        .project_ext
+        .project_state
         .corrupt_chipz_path
         .clone()
         .ok_or_else(|| StepError::MissingState("corrupt_chipz_path".to_string()))?;
     let traversal_path = world
-        .project_ext
+        .project_state
         .traversal_chipz_path
         .clone()
         .ok_or_else(|| StepError::MissingState("traversal_chipz_path".to_string()))?;
@@ -1047,9 +1048,9 @@ fn when_attempt_unpack_unsafe_chipz_bundles(world: &mut BddWorld) -> Result<(), 
         .err();
     world.mark_driver_exercised();
 
-    world.project_ext.corrupt_unpack_err = corrupt_err;
-    world.project_ext.traversal_unpack_err = traversal_err;
-    world.project_ext.traversal_extract_dir = Some(traversal_out);
+    world.project_state.corrupt_unpack_err = corrupt_err;
+    world.project_state.traversal_unpack_err = traversal_err;
+    world.project_state.traversal_extract_dir = Some(traversal_out);
     Ok(())
 }
 
@@ -1086,12 +1087,12 @@ pub fn verify_unsafe_chipz_rejections(
 
 fn then_verify_unsafe_chipz_rejections(world: &mut BddWorld) -> Result<(), StepError> {
     let extract_dir = world
-        .project_ext
+        .project_state
         .traversal_extract_dir
         .as_deref()
         .ok_or_else(|| StepError::MissingState("traversal_extract_dir".to_string()))?;
     let corrupt_err = world
-        .project_ext
+        .project_state
         .corrupt_unpack_err
         .as_ref()
         .ok_or_else(|| {
@@ -1103,7 +1104,7 @@ fn then_verify_unsafe_chipz_rejections(world: &mut BddWorld) -> Result<(), StepE
         )));
     }
     let traversal_err = world
-        .project_ext
+        .project_state
         .traversal_unpack_err
         .as_ref()
         .ok_or_else(|| {
@@ -1116,13 +1117,13 @@ fn then_verify_unsafe_chipz_rejections(world: &mut BddWorld) -> Result<(), StepE
     }
     if let Some(parent) = extract_dir.parent()
         && parent
-            .join(&world.project_ext.traversal_escape_filename)
+            .join(&world.project_state.traversal_escape_filename)
             .exists()
     {
         return Err(StepError::Assertion(format!(
             "path-traversal bundle wrote escaped file '{}' outside extraction directory",
             parent
-                .join(&world.project_ext.traversal_escape_filename)
+                .join(&world.project_state.traversal_escape_filename)
                 .display()
         )));
     }

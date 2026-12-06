@@ -37,7 +37,7 @@ use crate::{
             verify_visibility_icon_stationary,
         },
         post::verify_atc_tool_change_sequences,
-        sim::{verify_max_gouge_within_tolerance, verify_uncut_tab_bridges_in_stock},
+        simulation::{verify_max_gouge_within_tolerance, verify_uncut_tab_bridges_in_stock},
     },
     world::{BddWorld, StepIntegrityState, ViewportPerfState},
 };
@@ -1220,7 +1220,7 @@ fn cli_driver_handles_real_cli_errors_and_exit_codes() {
 }
 
 #[test]
-fn cli_driver_m103_feeds_and_material_preset_json_roundtrip() {
+fn cli_driver_feeds_and_material_preset_json_roundtrip() {
     use chip_tools::{ALUMINUM_6061_T6_ID, ALUMINUM_7075_T6_ID, default_starter_tool_library};
 
     use crate::driver::{BddDriver as _, CliDriver, DriverFeedsCalcRequest};
@@ -1262,7 +1262,7 @@ fn cli_driver_m103_feeds_and_material_preset_json_roundtrip() {
 }
 
 #[test]
-fn cli_driver_m103_post_and_machine_guard_isolation() {
+fn cli_driver_post_and_machine_guard_isolation() {
     use chip_machines::builtin_machine_definitions;
     use chip_post::builtin_post_profiles;
 
@@ -1316,7 +1316,7 @@ fn cli_driver_m103_post_and_machine_guard_isolation() {
 }
 
 #[test]
-fn cli_driver_m103_sketch_keepout_and_error_propagation() {
+fn cli_driver_sketch_keepout_and_error_propagation() {
     use chip_cad::{CadDocument, FaceId};
     use chip_cam::{
         BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, Operation, OperationKind, Setup,
@@ -1391,7 +1391,7 @@ fn cli_driver_m103_sketch_keepout_and_error_propagation() {
     };
     proj.sketches.push(text_sk);
     let text_spec = SketchTextSpec {
-        content: "M103".to_string(),
+        content: "CHIP".to_string(),
         font: SketchFontSource::Hershey {
             font: HersheyFontKind::SimplexSans,
         },
@@ -1454,7 +1454,7 @@ fn cli_driver_m103_sketch_keepout_and_error_propagation() {
         "expected Execution error for corrupt STEP measure, got: {bad_measure:?}"
     );
 
-    // 5. GuiDriver executes link_shared_keepout natively via headless ChipCutterApp (M104b)
+    // 5. GuiDriver executes link_shared_keepout natively via headless ChipCutterApp
     let mut gui = GuiDriver::new();
     proj.setups[0].operations[0].avoid.shared_region_ids.clear();
     let gui_res = gui.link_shared_keepout(&mut proj, 0, "ko_1", &op_ids, None);
@@ -1473,7 +1473,7 @@ fn cli_driver_m103_sketch_keepout_and_error_propagation() {
 }
 
 #[test]
-fn gui_driver_m104b_handles_errors_and_not_applicable_cli_build() {
+fn gui_driver_handles_errors_and_not_applicable_cli_build() {
     use chip_cad::{CadDocument, CadError, FaceId};
     use chip_project::{ProjectDocument, TempExtractGuard, create_private_temp_extract_dir};
 
@@ -1566,7 +1566,7 @@ fn gui_driver_m104b_handles_errors_and_not_applicable_cli_build() {
 }
 
 #[test]
-fn gui_driver_m104b_profile_guards_feeds_and_home_config_isolation() {
+fn gui_driver_profile_guards_feeds_and_home_config_isolation() {
     use chip_machines::builtin_machine_definitions;
     use chip_post::builtin_post_profiles;
     use chip_tools::{ALUMINUM_6061_T6_ID, ALUMINUM_7075_T6_ID, default_starter_tool_library};

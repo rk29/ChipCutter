@@ -13,18 +13,17 @@ use crate::{
     gen_ctx::GenCtx,
     registry::StepError,
     steps::{
-        cad_ext::CadExtState, cam_2d::Cam2dState, cam_3d::Cam3dState,
-        cam_bounds_mig::CamBoundsMigState, fixture_plate::FixturePlateBddState,
-        global_tools_derived_presets::GlobalToolsDerivedPresetsState,
-        gui_domain_mig::GuiDomainMigState, gui_ext::GuiExtState,
-        phase34_orientation_workholding::Phase34OrientationWorkholdingState,
-        phase36_mcp_automation::Phase36McpAutomationState, post_ext::PostExtState,
-        project::ProjectExtState, rotary_keepout_mig::RotaryKeepoutMigState,
-        setups_ext::SetupsExtState, sim_ext::SimExtState, sketches::SketchesState,
+        cad::CadState, cam_2d::Cam2dState, cam_3d::Cam3dState, cam_boundaries::CamBoundariesState,
+        cam_rotary::CamRotaryState, fixture_plate::FixturePlateBddState,
+        global_tools_derived_presets::GlobalToolsDerivedPresetsState, gui::GuiState,
+        keepout_reach::KeepoutReachState, materials::MaterialsState,
+        mcp_automation::McpAutomationState, orientation_workholding::OrientationWorkholdingState,
+        post::PostState, project::ProjectState, setups::SetupsState, simulation::SimulationState,
+        sketches::SketchesState,
     },
 };
 
-/// Scenario 1 state: parametric STEP solid with generated through-holes and counterbores.
+/// STEP import integrity state: parametric STEP solid with generated through-holes and counterbores.
 #[derive(Debug, Clone)]
 pub struct StepIntegrityState {
     pub step_text: String,
@@ -38,7 +37,7 @@ pub struct StepIntegrityState {
     pub counterbores: Vec<(f64, f64, f64, f64, f64)>,
 }
 
-/// Scenario 2 state: Rev 1 & Rev 2 STEP solids for associative bore rebinding.
+/// CAD reload & rebinding state: Rev 1 & Rev 2 STEP solids for associative bore rebinding.
 #[derive(Debug, Clone)]
 pub struct ReloadRebindState {
     pub plate_length_x_mm: f64,
@@ -51,7 +50,7 @@ pub struct ReloadRebindState {
     pub reload_report: Option<chip_project::CadReloadReport>,
 }
 
-/// Scenario 3 state: two-sided part & carryover setup parameters.
+/// Two-sided carryover state: multi-setup part & carryover stock parameters.
 #[derive(Debug, Clone)]
 pub struct TwoSidedCarryoverState {
     pub part_size_xyz_mm: [f64; 3],
@@ -61,7 +60,7 @@ pub struct TwoSidedCarryoverState {
     pub setup2_id: String,
 }
 
-/// Scenario 4 state: pocketed part + overlapping fixture + 2D Adaptive clearance margin.
+/// Adaptive fixture avoidance state: pocketed part, overlapping fixture, and clearance margin.
 #[derive(Debug, Clone)]
 pub struct AdaptiveFixtureState {
     pub fixture_id: String,
@@ -71,7 +70,7 @@ pub struct AdaptiveFixtureState {
     pub tool_radius_mm: f64,
 }
 
-/// Scenario 5 state: outer contour with generated triangular holding tabs.
+/// Holding tabs state: outer contour with generated triangular holding tabs.
 #[derive(Debug, Clone)]
 pub struct HoldingTabsState {
     pub part_height_mm: f64,
@@ -83,13 +82,13 @@ pub struct HoldingTabsState {
     pub outer_contour_wcs: ArcPolyline2D,
 }
 
-/// Scenario 6 state: curved 3D surface finishing with ball-nose cutter and gouge tolerance.
+/// 3D surface finishing state: curved surface finishing with ball-nose cutter and gouge tolerance.
 #[derive(Debug, Clone)]
 pub struct Finishing3dState {
     pub gouge_tolerance_mm: f64,
 }
 
-/// Scenario 7 state: V-Carve acute interior corner contour & V-bit geometry.
+/// V-Carve engraving state: acute interior corner contour & V-bit geometry.
 #[derive(Debug, Clone)]
 pub struct VCarveState {
     pub stock_thickness_mm: f64,
@@ -101,7 +100,7 @@ pub struct VCarveState {
     pub acute_corners_xy: Vec<DVec2>,
 }
 
-/// Scenario 8 state: ATC-capable machine & multi-tool setup expectations.
+/// ATC post-processing state: ATC-capable machine & multi-tool setup expectations.
 #[derive(Debug, Clone)]
 pub struct AtcPostState {
     pub machine_id: String,
@@ -109,7 +108,7 @@ pub struct AtcPostState {
     pub expected_tool_sequence: Vec<u32>,
 }
 
-/// Scenario 9 state: headless egui Project Browser sketch hover safety capture.
+/// Project Browser hover safety state: headless egui sketch hover interaction capture.
 pub struct BrowserHoverState {
     pub ctx: egui::Context,
     pub time: f64,
@@ -133,7 +132,7 @@ pub struct BrowserHoverState {
     pub selected_fixture_idx: Option<usize>,
 }
 
-/// Scenario 10 state: real viewport navigation responsiveness telemetry.
+/// Viewport performance state: real viewport navigation responsiveness telemetry.
 #[derive(Debug, Clone)]
 pub struct ViewportPerfState {
     pub adapter_name: String,
@@ -172,22 +171,23 @@ pub struct BddWorld {
     pub atc_post: Option<AtcPostState>,
     pub browser_hover: Option<BrowserHoverState>,
     pub viewport_perf: Option<ViewportPerfState>,
-    pub cad_ext: CadExtState,
+    pub cad_state: CadState,
     pub cam_2d: Cam2dState,
     pub sketches: SketchesState,
-    pub setups_ext: SetupsExtState,
+    pub setups_state: SetupsState,
     pub fixture_plate: FixturePlateBddState,
-    pub sim_ext: SimExtState,
-    pub post_ext: PostExtState,
-    pub project_ext: ProjectExtState,
-    pub gui_ext: GuiExtState,
-    pub gui_domain_mig: GuiDomainMigState,
+    pub simulation: SimulationState,
+    pub post_state: PostState,
+    pub project_state: ProjectState,
+    pub gui_state: GuiState,
+    pub materials: MaterialsState,
     pub global_tools_derived_presets: GlobalToolsDerivedPresetsState,
-    pub phase34: Phase34OrientationWorkholdingState,
-    pub phase36: Phase36McpAutomationState,
+    pub orientation_workholding: OrientationWorkholdingState,
+    pub mcp_automation: McpAutomationState,
     pub cam_3d: Cam3dState,
-    pub cam_bounds_mig: CamBoundsMigState,
-    pub rotary_keepout_mig: RotaryKeepoutMigState,
+    pub cam_boundaries: CamBoundariesState,
+    pub cam_rotary: CamRotaryState,
+    pub keepout_reach: KeepoutReachState,
 }
 
 impl BddWorld {
@@ -224,22 +224,23 @@ impl BddWorld {
             atc_post: None,
             browser_hover: None,
             viewport_perf: None,
-            cad_ext: CadExtState::default(),
+            cad_state: CadState::default(),
             cam_2d: Cam2dState::default(),
             sketches: SketchesState::default(),
-            setups_ext: SetupsExtState::default(),
+            setups_state: SetupsState::default(),
             fixture_plate: FixturePlateBddState::default(),
-            sim_ext: SimExtState::default(),
-            post_ext: PostExtState::default(),
-            project_ext: ProjectExtState::default(),
-            gui_ext: GuiExtState::default(),
-            gui_domain_mig: GuiDomainMigState::default(),
+            simulation: SimulationState::default(),
+            post_state: PostState::default(),
+            project_state: ProjectState::default(),
+            gui_state: GuiState::default(),
+            materials: MaterialsState::default(),
             global_tools_derived_presets: GlobalToolsDerivedPresetsState::default(),
-            phase34: Phase34OrientationWorkholdingState::default(),
-            phase36: Phase36McpAutomationState::default(),
+            orientation_workholding: OrientationWorkholdingState::default(),
+            mcp_automation: McpAutomationState::default(),
             cam_3d: Cam3dState::default(),
-            cam_bounds_mig: CamBoundsMigState::default(),
-            rotary_keepout_mig: RotaryKeepoutMigState::default(),
+            cam_boundaries: CamBoundariesState::default(),
+            cam_rotary: CamRotaryState::default(),
+            keepout_reach: KeepoutReachState::default(),
         }
     }
 

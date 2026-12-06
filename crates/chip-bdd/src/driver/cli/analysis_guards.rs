@@ -779,7 +779,7 @@ impl CliDriver {
             .into_iter()
             .find(|m| m.id.eq_ignore_ascii_case(&req.machine_id))
             .ok_or_else(|| StepError::Execution(format!("unknown machine '{}'", req.machine_id)))?;
-        let dir = self.alloc_workspace("bdd_cli_m127_mismatch")?;
+        let dir = self.alloc_workspace("bdd_cli_derived_preset_mismatch")?;
         let proj_path = dir.join("mismatch.chip.toml");
         let applied_path = dir.join("applied.chip.toml");
         let proj_arg = proj_path.to_string_lossy();
@@ -790,7 +790,7 @@ impl CliDriver {
         let flute_len_arg = (req.stickout_mm - 4.0).max(8.0).to_string();
         let stickout_arg = req.stickout_mm.to_string();
         let rpm_arg = req.manual_rpm_override.to_string();
-        let tool_id = "bdd_m127_cutter";
+        let tool_id = "bdd_custom_cutter";
         let initial_preset_id = "bdd_init_preset";
 
         run_cli_ok(
@@ -818,7 +818,7 @@ impl CliDriver {
                 "--number",
                 "42",
                 "--name",
-                "BDD M127 Flat Endmill",
+                "BDD Custom Flat Endmill",
                 "--type",
                 "flat",
                 "--diameter",
@@ -1026,7 +1026,7 @@ impl CliDriver {
             .into_iter()
             .find(|m| m.id.eq_ignore_ascii_case(&req.machine_id))
             .ok_or_else(|| StepError::Execution(format!("unknown machine '{}'", req.machine_id)))?;
-        let dir = self.alloc_workspace("bdd_cli_m127_materialize")?;
+        let dir = self.alloc_workspace("bdd_cli_derived_preset_materialize")?;
         let proj_path = dir.join("materialized.chip.toml");
         let proj_arg = proj_path.to_string_lossy();
 
@@ -1034,7 +1034,7 @@ impl CliDriver {
         let flutes_arg = req.cutter_flutes.to_string();
         let flute_len_arg = (req.stickout_mm - 4.0).max(8.0).to_string();
         let stickout_arg = req.stickout_mm.to_string();
-        let tool_id = "bdd_m127_no_preset_cutter";
+        let tool_id = "bdd_custom_no_preset_cutter";
 
         run_cli_ok(
             &[
@@ -1180,7 +1180,7 @@ impl CliDriver {
         &mut self,
         req: &DriverGlobalToolCatalogRequest,
     ) -> Result<DriverGlobalToolCatalogOutcome, StepError> {
-        let dir = self.alloc_workspace("bdd_cli_m127_global_tools")?;
+        let dir = self.alloc_workspace("bdd_cli_global_tools")?;
         let cfg_dir = dir.join("config");
         let proj_path = dir.join("global_tools.chip.toml");
         let cfg_arg = cfg_dir.to_string_lossy();

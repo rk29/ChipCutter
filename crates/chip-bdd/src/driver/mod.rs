@@ -10,8 +10,8 @@
 pub mod cli;
 pub mod gui;
 pub mod in_process;
-pub(crate) mod phase34_shared;
-pub(crate) mod phase36_shared;
+pub(crate) mod mcp_shared;
+pub(crate) mod orientation_workholding_shared;
 
 use std::{
     env, fmt, fs,
@@ -615,7 +615,7 @@ pub struct DriverFixturePlateRequest {
     pub invalid_clamp_grid: Option<GridCoord>,
 }
 
-/// Driver-neutral summary of a modular fixture plate and its grid-snapped hardware (`M110`).
+/// Driver-neutral summary of a modular fixture plate and its grid-snapped hardware.
 #[derive(Debug, Clone)]
 pub struct DriverFixturePlateSummary {
     pub fixture_id: String,
@@ -631,7 +631,7 @@ pub struct DriverFixturePlateSummary {
     pub validation_report: ProjectValidationReport,
 }
 
-/// Driver-neutral resolved probed dowel-pin datum summary (`M110`).
+/// Driver-neutral resolved probed dowel-pin datum summary.
 #[derive(Debug, Clone)]
 pub struct DriverProbedPinDatum {
     pub resolved_setup: ResolvedSetup,
@@ -639,7 +639,7 @@ pub struct DriverProbedPinDatum {
     pub emit_probe_datum_macro: bool,
 }
 
-/// Driver-neutral outcome of running the Vise-to-Fixture-Plate Dowel Flip Wizard (`M110`).
+/// Driver-neutral outcome of running the Vise-to-Fixture-Plate Dowel Flip Wizard.
 #[derive(Debug, Clone)]
 pub struct DriverPlateFlipOutcome {
     pub preset: FixturePlatePreset,
@@ -657,7 +657,7 @@ pub struct DriverPlateFlipOutcome {
 }
 
 /// Request parameters for verifying mismatch detection, Machinability Advisor warning,
-/// physics-derived preset upgrade, manual override preservation, and Undo/rollback (`M127`).
+/// physics-derived preset upgrade, manual override preservation, and Undo/rollback.
 #[derive(Debug, Clone)]
 pub struct DriverDerivedPresetMismatchRequest {
     pub machine_id: String,
@@ -688,7 +688,7 @@ pub struct DriverDerivedPresetMismatchOutcome {
 }
 
 /// Request parameters for materializing a physics-derived preset onto a project tool and
-/// verifying canonical `material_id` persistence across `.chip.toml` save/reload (`M127`).
+/// verifying canonical `material_id` persistence across `.chip.toml` save/reload.
 #[derive(Debug, Clone)]
 pub struct DriverMaterializePresetRequest {
     pub machine_id: String,
@@ -710,7 +710,7 @@ pub struct DriverMaterializePresetOutcome {
 }
 
 /// Request parameters for verifying Global Tool Library cross-machine availability and
-/// machine-preferred prioritization (`M127`).
+/// machine-preferred prioritization.
 #[derive(Debug, Clone)]
 pub struct DriverGlobalToolCatalogRequest {
     pub source_machine_id: String,
@@ -739,7 +739,7 @@ pub struct DriverGlobalToolCatalogOutcome {
     pub assigned_custom_tool_id_after_switch: Option<String>,
 }
 
-/// Request parameters for verifying built-in 4th-axis rotary module collision fixtures (`M128`/`M131`).
+/// Request parameters for verifying built-in 4th-axis rotary module collision fixtures.
 #[derive(Debug, Clone)]
 pub struct DriverRotaryFixtureRequest {
     pub preset: RotaryFixturePreset,
@@ -764,7 +764,7 @@ pub struct DriverRotaryFixtureOutcome {
 }
 
 /// Request parameters for verifying SMW 20mm staggered default grid, `"makera-z1"` alias
-/// resolution, and opposite-end/side balanced clamps (`M128`/`M131`).
+/// resolution, and opposite-end/side balanced clamps.
 #[derive(Debug, Clone)]
 pub struct DriverSmwAliasClampsRequest {
     pub part_size_xyz_mm: [f64; 3],
@@ -784,7 +784,7 @@ pub struct DriverSmwAliasClampsOutcome {
 }
 
 /// Request parameters for verifying independent per-setup model orientation & placement,
-/// two-setup volumetric carryover, and Undo rollback (`M129`/`M131`).
+/// two-setup volumetric carryover, and Undo rollback.
 #[derive(Debug, Clone)]
 pub struct DriverPerSetupModelPoseRequest {
     pub part_size_xyz_mm: [f64; 3],
@@ -813,7 +813,7 @@ pub struct DriverPerSetupModelPoseOutcome {
 
 /// Request parameters for verifying arbitrary rotated/translated stock orientation, automatic
 /// volumetric Tri-Dexel promotion, facing + 3D roughing clearance, and `.chip.toml` round-trip
-/// persistence (`M130`/`M131`).
+/// persistence.
 #[derive(Debug, Clone)]
 pub struct DriverOrientedStockRequest {
     pub part_size_xyz_mm: [f64; 3],
@@ -838,7 +838,7 @@ pub struct DriverOrientedStockOutcome {
 }
 
 /// Request parameters for verifying read-only default protection and write-enabled automated
-/// CAM project authoring, validation, simulation, and G-code posting (`M140`).
+/// CAM project authoring, validation, simulation, and G-code posting.
 #[derive(Debug, Clone)]
 pub struct DriverMcpWorkflowRequest {
     pub stock_x_mm: f64,
@@ -863,7 +863,7 @@ pub struct DriverMcpWorkflowOutcome {
 }
 
 /// Request parameters for verifying MCP transport security (non-loopback mandatory bearer token,
-/// `401` on missing/wrong token, `403` on cross-origin) and Undo state preservation (`M140`).
+/// `401` on missing/wrong token, `403` on cross-origin) and Undo state preservation.
 #[derive(Debug, Clone)]
 pub struct DriverMcpSecurityUndoRequest {
     pub bearer_token: String,
@@ -883,7 +883,7 @@ pub struct DriverMcpSecurityUndoOutcome {
 }
 
 /// Request parameters for verifying live desktop GUI MCP session inspection, camera/visibility
-/// controls, and offscreen PNG viewport preview capture (`M140`).
+/// controls, and offscreen PNG viewport preview capture.
 #[derive(Debug, Clone)]
 pub struct DriverGuiMcpViewportRequest {
     pub camera_preset: String,
@@ -1281,70 +1281,70 @@ pub trait BddDriver {
     ) -> Result<DriverPlateFlipOutcome, StepError>;
 
     /// Exercises material mismatch detection, Machinability Advisor flagging, physics-derived
-    /// preset upgrade, manual override preservation, and Undo/rollback (`M127`).
+    /// preset upgrade, manual override preservation, and Undo/rollback.
     fn exercise_derived_preset_mismatch_upgrade(
         &mut self,
         req: &DriverDerivedPresetMismatchRequest,
     ) -> Result<DriverDerivedPresetMismatchOutcome, StepError>;
 
     /// Exercises saving a physics-derived preset onto a project tool with canonical `material_id`
-    /// and verifying exact-match persistence across `.chip.toml` save and reload (`M127`).
+    /// and verifying exact-match persistence across `.chip.toml` save and reload.
     fn exercise_materialize_derived_preset_persistence(
         &mut self,
         req: &DriverMaterializePresetRequest,
     ) -> Result<DriverMaterializePresetOutcome, StepError>;
 
     /// Exercises Global Tool Library prioritization of machine-preferred tools while keeping
-    /// non-preferred user and built-in cutters assignable across machine switches (`M127`).
+    /// non-preferred user and built-in cutters assignable across machine switches.
     fn exercise_global_tool_cross_machine_availability(
         &mut self,
         req: &DriverGlobalToolCatalogRequest,
     ) -> Result<DriverGlobalToolCatalogOutcome, StepError>;
 
     /// Exercises built-in 4th-axis rotary module fixtures (headstock, 4-jaw/3-jaw chuck,
-    /// tailstock) and verifies encroaching collision detection vs. safe-clearance passes (`M128`/`M131`).
+    /// tailstock) and verifies encroaching collision detection vs. safe-clearance passes.
     fn exercise_rotary_module_fixture(
         &mut self,
         req: &DriverRotaryFixtureRequest,
     ) -> Result<DriverRotaryFixtureOutcome, StepError>;
 
     /// Exercises SMW 20mm staggered combined default hole grid, `"makera-z1"` machine alias
-    /// resolution, and opposing balanced 2-clamp placement in the modular plate flip wizard (`M128`/`M131`).
+    /// resolution, and opposing balanced 2-clamp placement in the modular plate flip wizard.
     fn exercise_smw_plate_alias_and_opposing_clamps(
         &mut self,
         req: &DriverSmwAliasClampsRequest,
     ) -> Result<DriverSmwAliasClampsOutcome, StepError>;
 
     /// Exercises independent per-setup `SetupModelTransform` across Op 1 and Op 2 on one shared
-    /// 3D part, volumetric stock carryover simulation, and Undo restoration (`M129`/`M131`).
+    /// 3D part, volumetric stock carryover simulation, and Undo restoration.
     fn exercise_per_setup_model_pose_carryover_and_undo(
         &mut self,
         req: &DriverPerSetupModelPoseRequest,
     ) -> Result<DriverPerSetupModelPoseOutcome, StepError>;
 
     /// Exercises arbitrary rotated and translated `StockTransform`, automatic volumetric simulation
-    /// promotion on X/Y tilt, facing + 3D roughing clearance, and `.chip.toml` persistence (`M130`/`M131`).
+    /// promotion on X/Y tilt, facing + 3D roughing clearance, and `.chip.toml` persistence.
     fn exercise_oriented_stock_volumetric_sim_and_roundtrip(
         &mut self,
         req: &DriverOrientedStockRequest,
     ) -> Result<DriverOrientedStockOutcome, StepError>;
 
     /// Exercises standalone read-only default gating and write-enabled automated CAM authoring,
-    /// validation, stock simulation, and G-code posting (`M140`).
+    /// validation, stock simulation, and G-code posting.
     fn exercise_mcp_project_build_workflow(
         &mut self,
         req: &DriverMcpWorkflowRequest,
     ) -> Result<DriverMcpWorkflowOutcome, StepError>;
 
     /// Exercises non-loopback bearer-token enforcement, `401`/`403` security rejections, authorized
-    /// edit application, and Undo rollback (`M140`).
+    /// edit application, and Undo rollback.
     fn exercise_mcp_security_and_undo(
         &mut self,
         req: &DriverMcpSecurityUndoRequest,
     ) -> Result<DriverMcpSecurityUndoOutcome, StepError>;
 
     /// Exercises live desktop GUI MCP session readout, camera/visibility switching, and PNG
-    /// viewport capture (`InProcess` & `Gui`; `NotApplicableToDriver` on `Cli`, `M140`).
+    /// viewport capture (`InProcess` & `Gui`; `NotApplicableToDriver` on `Cli`).
     fn exercise_gui_mcp_viewport_inspection(
         &mut self,
         req: &DriverGuiMcpViewportRequest,

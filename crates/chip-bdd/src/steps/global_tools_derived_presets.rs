@@ -1,4 +1,4 @@
-//! BDD steps for Phase 33 (`M124–M127`): material mismatch detection & physics-derived preset
+//! BDD steps for material mismatch detection & physics-derived preset
 //! upgrades, materialized derived preset persistence with canonical `material_id`, and Global Tool
 //! Library cross-machine availability (`behavior/cam/global_tools_and_derived_presets.feature`).
 
@@ -20,7 +20,7 @@ use crate::{
     world::BddWorld,
 };
 
-/// Mutable state for Phase 33 global tool & physics-derived material preset scenarios.
+/// Mutable state for global tool & physics-derived material preset scenarios.
 #[derive(Debug, Default)]
 pub struct GlobalToolsDerivedPresetsState {
     pub mismatch_req: Option<DriverDerivedPresetMismatchRequest>,
@@ -86,7 +86,7 @@ fn given_project_with_uncovered_target_material(world: &mut BddWorld) -> Result<
     let machine_id = (*world
         .rng
         .pick(
-            "m127_mismatch_machine",
+            "derived_preset_mismatch_machine",
             &[CARVERA_MACHINE_ID, MILO_1_5_MACHINE_ID, DEFAULT_MACHINE_ID],
         )
         .ok_or_else(|| StepError::Execution("pick mismatch machine".to_string()))?)
@@ -94,21 +94,25 @@ fn given_project_with_uncovered_target_material(world: &mut BddWorld) -> Result<
     let uncovered_material_id = (*world
         .rng
         .pick(
-            "m127_uncovered_material",
+            "derived_preset_uncovered_material",
             &[MACHINABLE_WAX_ID, EPOXY_TOOLING_BOARD_ID],
         )
         .ok_or_else(|| StepError::Execution("pick uncovered material".to_string()))?)
     .to_string();
-    let cutter_diameter_mm = world.rng.f64_step("m127_mismatch_dia_mm", 3.0, 8.0, 1.0);
-    let cutter_flutes = world.rng.u32_range("m127_mismatch_flutes", 2, 3);
+    let cutter_diameter_mm = world
+        .rng
+        .f64_step("derived_preset_mismatch_dia_mm", 3.0, 8.0, 1.0);
+    let cutter_flutes = world.rng.u32_range("derived_preset_mismatch_flutes", 2, 3);
     let stickout_mm = world
         .rng
-        .f64_step("m127_mismatch_stickout_mm", 16.0, 24.0, 2.0);
+        .f64_step("derived_preset_mismatch_stickout_mm", 16.0, 24.0, 2.0);
     // Keep manual RPM override comfortably within every picked machine's spindle envelope.
-    let manual_rpm_override =
-        world
-            .rng
-            .f64_step("m127_manual_rpm_override", 8_000.0, 12_000.0, 500.0);
+    let manual_rpm_override = world.rng.f64_step(
+        "derived_preset_manual_rpm_override",
+        8_000.0,
+        12_000.0,
+        500.0,
+    );
 
     world.global_tools_derived_presets.mismatch_req = Some(DriverDerivedPresetMismatchRequest {
         machine_id,
@@ -283,7 +287,7 @@ fn given_project_with_presetless_cutter_for_material(
     let machine_id = (*world
         .rng
         .pick(
-            "m127_mat_machine",
+            "derived_preset_mat_machine",
             &[CARVERA_MACHINE_ID, MILO_1_5_MACHINE_ID, DEFAULT_MACHINE_ID],
         )
         .ok_or_else(|| StepError::Execution("pick materialize machine".to_string()))?)
@@ -291,14 +295,18 @@ fn given_project_with_presetless_cutter_for_material(
     let material_id = (*world
         .rng
         .pick(
-            "m127_mat_target",
+            "derived_preset_mat_target",
             &[EPOXY_TOOLING_BOARD_ID, MACHINABLE_WAX_ID, BRASS_C360_ID],
         )
         .ok_or_else(|| StepError::Execution("pick materialize material".to_string()))?)
     .to_string();
-    let cutter_diameter_mm = world.rng.f64_step("m127_mat_dia_mm", 3.0, 8.0, 1.0);
-    let cutter_flutes = world.rng.u32_range("m127_mat_flutes", 2, 4);
-    let stickout_mm = world.rng.f64_step("m127_mat_stickout_mm", 16.0, 26.0, 2.0);
+    let cutter_diameter_mm = world
+        .rng
+        .f64_step("derived_preset_mat_dia_mm", 3.0, 8.0, 1.0);
+    let cutter_flutes = world.rng.u32_range("derived_preset_mat_flutes", 2, 4);
+    let stickout_mm = world
+        .rng
+        .f64_step("derived_preset_mat_stickout_mm", 16.0, 26.0, 2.0);
 
     world.global_tools_derived_presets.materialize_req = Some(DriverMaterializePresetRequest {
         machine_id,
@@ -418,11 +426,13 @@ fn given_global_tool_library_with_custom_and_builtin_tools(
     ];
     let &(src, tgt) = world
         .rng
-        .pick("m127_machine_pair", &pairs)
+        .pick("global_tool_machine_pair", &pairs)
         .ok_or_else(|| StepError::Execution("pick machine pair".to_string()))?;
-    let custom_tool_number = world.rng.u32_range("m127_custom_tool_num", 60, 95);
-    let custom_tool_diameter_mm = world.rng.f64_step("m127_custom_tool_dia_mm", 3.0, 6.0, 0.5);
-    let custom_tool_flutes = world.rng.u32_range("m127_custom_tool_flutes", 2, 3);
+    let custom_tool_number = world.rng.u32_range("global_tool_custom_num", 60, 95);
+    let custom_tool_diameter_mm = world
+        .rng
+        .f64_step("global_tool_custom_dia_mm", 3.0, 6.0, 0.5);
+    let custom_tool_flutes = world.rng.u32_range("global_tool_custom_flutes", 2, 3);
 
     world.global_tools_derived_presets.global_tools_req = Some(DriverGlobalToolCatalogRequest {
         source_machine_id: src.to_string(),
@@ -541,7 +551,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn negative_phase33_verifiers_reject_defective_outcomes() {
+    fn negative_preset_and_tool_verifiers_reject_defective_outcomes() {
         let mismatch_req = DriverDerivedPresetMismatchRequest {
             machine_id: CARVERA_MACHINE_ID.to_string(),
             initial_material_id: ALUMINUM_6061_T6_ID.to_string(),

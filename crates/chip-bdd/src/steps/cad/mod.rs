@@ -1,0 +1,24 @@
+//! CAD, STEP/mesh import, non-destructive model transforms, unit conversion, and geometry
+//! measurement BDD steps (`behavior/cad/*.feature`).
+
+mod extended;
+mod import;
+mod state;
+mod units_measure;
+
+use crate::registry::StepRegistry;
+
+pub use import::build_parametric_plate_step;
+#[cfg(test)]
+pub use import::{
+    STEP_STRAY_BOUND_TOL_MM, STEP_Z_BOUND_TOL_MM, verify_step_bores_and_no_stray_artifacts,
+    verify_step_vertical_bounds,
+};
+pub use state::CadState;
+
+/// Registers all CAD, mesh import, transform, unit, and measurement BDD steps on `reg`.
+pub fn register(reg: &mut StepRegistry) {
+    import::register(reg);
+    extended::register(reg);
+    units_measure::register(reg);
+}

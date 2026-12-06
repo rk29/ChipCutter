@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use chip_cad::CadDocument;
 use chip_cam::{
-    GeneratedToolpath, MotionRole, Operation, SegmentMotion3D, Setup, ToolpathSegment3D,
+    GeneratedToolpath, GeometrySelectionItem, MotionRole, Operation, SegmentMotion3D, Setup,
+    ToolpathSegment3D,
 };
 use chip_math::{Aabb2, ArcPolyline2D, ArcSegment2D, DVec2, DVec3, DisplayUnit, ParamLength};
 use chip_project::{ModelEntry, ProjectDocument, ToolpathCache, compute_sha256_hex};
@@ -971,6 +972,43 @@ pub fn max_non_rapid_xy(tp: &GeneratedToolpath) -> f64 {
                 .max(s.end_wcs.y.abs())
         })
         .fold(0.0_f64, f64::max)
+}
+
+/// Shorthand for a `GeometrySelectionItem::SketchLayerAll` referencing `sketch_id`.
+#[must_use]
+pub fn sketch_layer_all(sketch_id: &str) -> GeometrySelectionItem {
+    GeometrySelectionItem::SketchLayerAll {
+        sketch_id: sketch_id.to_string(),
+        sub_layer: None,
+        reverse: false,
+        side_flip: false,
+    }
+}
+
+/// Runs [`crate::driver::BddDriver::simulate_setup`] on a caller-owned single-setup project
+/// at `cad_revision = 1` with standard resolution and default verification config, marking
+/// the driver exercised.
+pub fn simulate_project_setup(
+    world: &mut BddWorld,
+    project: &ProjectDocument,
+    cad_doc: &CadDocument,
+    cache: &ToolpathCache,
+    model_bytes: Option<(&str, &[u8])>,
+    engine: SimEngineKind,
+) -> Result<DriverSimResult, StepError> {
+    let sim = world.driver.simulate_setup(DriverSimSetupRequest::new(
+        project,
+        0,
+        cad_doc,
+        1,
+        cache,
+        model_bytes,
+        SimResolution::Standard,
+        engine,
+        SimVerificationConfig::default(),
+    ))?;
+    world.mark_driver_exercised();
+    Ok(sim)
 }
 
 // ── Unit Tests ───────────────────────────────────────────────────────────────────────────────────

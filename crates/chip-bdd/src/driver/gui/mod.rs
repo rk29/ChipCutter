@@ -10,8 +10,8 @@
 mod analysis_guards;
 mod cad_vector;
 mod cam_ops;
-mod phase34;
-mod phase36;
+mod mcp_automation;
+mod orientation_workholding;
 mod sim_post_bundle;
 mod workholding;
 

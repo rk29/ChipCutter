@@ -519,11 +519,11 @@ impl InProcessDriver {
         )));
 
         let mut cutter = Tool {
-            id: ToolId("bdd_m127_cutter".to_string()),
+            id: ToolId("bdd_custom_cutter".to_string()),
             tool_number: 42,
             length_offset_number: 42,
             diameter_offset_number: 42,
-            name: "BDD M127 Flat Endmill".to_string(),
+            name: "BDD Custom Flat Endmill".to_string(),
             vendor: None,
             product_id: None,
             native_unit: DisplayUnit::Millimeter,
@@ -545,7 +545,7 @@ impl InProcessDriver {
         init_preset.id = initial_preset_id.clone();
         cutter.presets.push(init_preset);
 
-        let mut project = ProjectDocument::new("M127 Derived Preset Mismatch");
+        let mut project = ProjectDocument::new("Derived Preset Mismatch");
         project.machine_id = Some(machine.id.clone());
         project.workpiece_material =
             Some(ProjectMaterialSelection::builtin(&req.initial_material_id));
@@ -649,7 +649,7 @@ impl InProcessDriver {
             .ok_or_else(|| StepError::Execution(format!("unknown machine '{}'", req.machine_id)))?;
 
         let cutter = Tool {
-            id: ToolId("bdd_m127_no_preset_cutter".to_string()),
+            id: ToolId("bdd_custom_no_preset_cutter".to_string()),
             tool_number: 55,
             length_offset_number: 55,
             diameter_offset_number: 55,
@@ -670,7 +670,7 @@ impl InProcessDriver {
             presets: Vec::new(),
         };
 
-        let mut project = ProjectDocument::new("M127 Materialize Preset");
+        let mut project = ProjectDocument::new("Materialize Derived Preset");
         project.machine_id = Some(machine.id.clone());
         project.workpiece_material = Some(ProjectMaterialSelection::builtin(&req.material_id));
         project.ensure_tool_embedded(&cutter);
@@ -828,7 +828,7 @@ impl InProcessDriver {
         let foreign_builtin_preferred_on_source = source_cat.is_preferred(&foreign_tool.id);
 
         // Assign both the foreign built-in tool and the custom global tool on source_machine
-        let mut project = ProjectDocument::new("M127 Global Tool Library");
+        let mut project = ProjectDocument::new("Global Tool Library");
         project.machine_id = Some(source_machine.id.clone());
         let src_foreign = source_cat
             .library
