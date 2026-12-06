@@ -63,6 +63,14 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "headless Xvfb+Vulkan gallery/tutorial screenshot capture, extended docs_samples_parity tests & rotary/overhang demo fixes (M135), "
         "176 BDD scenarios (512/512, 0 NYS)"
     ),
+    "v0.36.0": (
+        "Phase 36 (M136\u2013M140): Website CLI Reference, Full-Parity CLI Agent Skill, & Standalone/Embedded MCP Servers "
+        "\u2014 auto-generated clap CLI reference docs/cli-reference.{html,md} (M136), full-parity skills/chipcutter-cli/ agent skill + "
+        "7 domain sheets (M137), new UI-agnostic zero-new-dep chip-mcp crate (#20 workspace crate, McpBackend trait) & standalone "
+        "chipcutter mcp stdio/HTTP server with 47 core tools (M138), embedded opt-in GUI Streamable HTTP MCP server + 6 live viewport "
+        "tools, Undo-backed edits & in-app setup guide (M139), MCP E2E suites, docs/mcp-and-agents.md, rotary unwind & DX12/FXC WGSL "
+        "TriDexel fixes (+10 WGSL), 1,003 distinct tests (824 #[test] + 179 BDD scenarios, 520/520 3-driver parity, 0 NYS)"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -85,6 +93,11 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "815585d": [132],
     "6d823b1": [133],
     "0646d0f": [135],
+    "0abdc64": [136],
+    "a4d57f8": [137],
+    "df550de": [138],
+    "5321575": [139],
+    "d43e1cf": [140],
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -110,6 +123,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1796525731,
         "label": "Phase 35 \u00b7 v0.35.0 Samples/Docs",
         "detail": "M132\u2013M135: 33 gallery / 34 CLI samples, 34 tutorials (00\u201333), Phases 30\u201334 docs & screenshot refresh, 787 #[test] + 176 BDD",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1796544619,
+        "label": "Phase 36 \u00b7 v0.36.0 CLI/MCP",
+        "detail": "M136\u2013M140: CLI Reference, CLI Agent Skill, chip-mcp (#20 crate), 53 MCP tools (47 core + 6 live GUI), 1,003 tests (520/520 BDD), Cx -> 5.00",
         "kind": "milestone",
     },
 ]
@@ -310,7 +329,7 @@ def analyze_feature(src: str) -> tuple[int, int, int, int, int, int]:
                 ignored += 1
             else:
                 active += 1
-                if any(t in eff for t in ("@gui-only", "@gui_only", "@cli-na", "@cli_na", "@no-cli")):
+                if any(t in eff for t in ("@gui", "@gui-only", "@gui_only", "@cli-na", "@cli_na", "@no-cli")):
                     cli_na += 1
                 if any(t in eff for t in ("@cli-only", "@cli_only", "@gui-na", "@gui_na", "@no-gui")):
                     gui_na += 1
@@ -623,9 +642,12 @@ def build_progression_data(repo_dir: Path, ref: str, html_path: Path) -> tuple[d
     commits_since_tag = (len(series) - 1) - latest_rel["idx"]
     head_pt = series[-1]
 
-    # Exact 3-driver parity (15 CLI N/A + 1 GUI N/A across behavior suite)
+    # Exact 3-driver parity (@gui-tagged CLI N/A + 1 CLI-only GUI N/A across behavior suite)
     active_sc = head_pt["bdd_scenarios"]
-    cli_sc = active_sc - 15
+    head_cli_na = sum(
+        feat_cache[bsha][4] for path, bsha in trees[-1] if path.endswith(".feature")
+    )
+    cli_sc = active_sc - head_cli_na
     gui_sc = active_sc - 1
 
     meta = {
@@ -716,7 +738,7 @@ def print_summary(data: dict[str, Any], head_details: dict[str, Any]) -> None:
             f"max={r['max_file_loc']:,} ({r['d_max_file']:+d})"
         )
 
-    print("\n=== PHASE 32-35 COMMITS (since 74a6340) ===")
+    print("\n=== PHASE 32-36 COMMITS (since 74a6340) ===")
     start_idx = next(i for i, p in enumerate(series) if p["sha"] == "74a6340")
     for i in range(start_idx + 1, len(series)):
         p = series[i]
