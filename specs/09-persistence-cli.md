@@ -81,7 +81,7 @@ For sharing self-contained bug reports, archiving shop jobs, or moving projects 
 ---
 
 ## Headless CLI (`chip-cli`)
-Binary name: `chipcutter` (24 top-level subcommands, providing full non-visual feature parity with the desktop GUI across scriptable authoring, analysis, generation, simulation, post-processing, and profile management).
+Binary name: `chipcutter` (25 top-level subcommands, providing full non-visual feature parity with the desktop GUI across scriptable authoring, analysis, generation, simulation, post-processing, profile management, and standalone MCP automation).
 
 ### Composable Noun-Verb Grammar
 
@@ -93,7 +93,7 @@ Binary name: `chipcutter` (24 top-level subcommands, providing full non-visual f
 | `chipcutter sketch list \| inspect \| create \| add-rect \| add-circle \| add-slot \| add-polygon \| add-polyline \| add-bolt-circle \| add-text \| move-entity \| set-construction \| remove-entity \| rebuild \| extract-features` | Authors parametric 2D sketches (anchored on Setup XY or 3D planar faces), TrueType/Hershey typography, construction toggles, region planarization rebuilds, and 2.5D feature extraction validation. |
 | `chipcutter op list \| inspect \| add \| edit (set \| set-tool) \| select \| suppress \| unsuppress \| duplicate \| remove \| reorder` | Full CRUD, geometry selection binding, global tool assignment (`--tool` resolving across project tools + unified `GlobalToolCatalog`), dynamic derived preset selection (`--preset auto` / `__auto_material__`), suppression, reordering (with Rest-machining DAG invalidation), and strategy parameter editing across all 18 machining strategies. |
 | `chipcutter keepout list \| add \| edit \| remove \| link \| unlink \| apply-to-setup` | Authors reusable named `SharedAvoidRegion` keep-out zones, links/unlinks them to specific operations, and configures Setup-wide fixture avoidance. |
-| `chipcutter workholding list \| add-vise \| add-clamp \| add-spoilboard \| add-plate \| add-pin \| add-plate-clamp \| add-model \| remove \| flip-jig \| plate-flip-wizard \| soft-jaws` | Lists/resolves Setup workholding fixtures, adds parametric vises/clamps/spoilboards, SMW modular fixture plates (`add-plate`, including `smw-carvera-air-20mm` and `staggered-combined`/`staggered-rows` `+½ pitch X & Y` staggered grids) with grid-snapped dowel pins (`add-pin`) & low-profile bolt-down clamps (`add-plate-clamp`), or imported 3D fixture models (`add-model`), removes fixtures, generates symmetric Flip-Jig (`flip-jig`) and 3-setup Vise-to-Fixture-Plate Dowel Flip (`plate-flip-wizard`) workflows, and generates CNC soft-jaw setups and/or watertight 3D-printable `.stl` soft jaws (`soft-jaws --export-stl-dir`). |
+| `chipcutter workholding list \| add-vise \| add-vblock \| add-parallels \| add-block-123 \| add-clamp \| add-spoilboard \| add-plate \| add-pin \| add-plate-clamp \| add-rotary \| add-model \| remove \| flip-jig \| plate-flip-wizard \| soft-jaws` | Lists/resolves Setup workholding fixtures, adds parametric vises (generic & Inception Low Profile), V-blocks (`add-vblock`), matched machinist parallels (`add-parallels`), 1-2-3 setup blocks (`add-block-123`), toe clamps, spoilboards, SMW modular fixture plates (`add-plate`, including `smw-carvera-air-20mm` and `staggered-combined`/`staggered-rows` `+½ pitch X & Y` staggered grids) with grid-snapped dowel pins (`add-pin`) & low-profile bolt-down clamps (`add-plate-clamp`), 4th-axis rotary modules (`add-rotary`), or imported 3D fixture models (`add-model`), removes fixtures, generates symmetric Flip-Jig (`flip-jig`) and 3-setup Vise-to-Fixture-Plate Dowel Flip (`plate-flip-wizard`) workflows, and generates CNC soft-jaw setups and/or watertight 3D-printable `.stl` soft jaws (`soft-jaws --export-stl-dir`). |
 
 #### 2. Geometry Import, Inspection, Measurement, Reach, & Machinability Analysis
 | Subcommand | Purpose |
@@ -196,19 +196,19 @@ See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protoc
 
 ---
 
-## Phase 37 (Planned — M141–M143) — Built-In Sample Asset URI Persistence & Expanded Workholding CLI Parity
+## Phase 37 (Completed — M141–M143) — Built-In Sample Asset URI Persistence & Expanded Workholding CLI Parity
 
 1. **Built-In Sample Asset URIs (`builtin://sample/<slug>/<asset>`) & `.chipz` Materialization (M143):**
-   - Adds a zero-new-dependency allowlisted URI scheme `builtin://sample/<canonical_slug>/<asset_filename>` in `chip-fixtures` (`crates/chip-fixtures/src/builtin_uri.rs`) and promotes internal workspace crate `chip-fixtures` into `chip-project`'s `[dependencies]` (strictly Layer 1 → Layer 5, cycle-free).
+   - Provides a zero-new-dependency allowlisted URI scheme `builtin://sample/<canonical_slug>/<asset_filename>` in `chip-fixtures` (`crates/chip-fixtures/src/builtin_uri.rs`: `format_builtin_sample_uri`, `parse_builtin_sample_uri`, `resolve_builtin_sample_asset_bytes`) integrated into `chip-project`'s `[dependencies]` (strictly Layer 1 → Layer 5, cycle-free).
    - Opening a built-in sample in memory (`chip-demos`) populates `builtin://sample/<slug>/<asset>` on primary 3D `ModelEntry.path`, preloaded fixture models (such as `builtin://sample/reach-measure-bosses/31-step-stop-fixture.stl`), and 2D vector `SketchLayer.source_asset.path` (while `chipcutter generate-sample-step` continues writing concrete relative disk paths when exporting starter files to disk).
    - `normalize_project_paths_for_save` (in both `chip-gui` and `chip-mcp`) preserves `builtin://` URIs untouched when saving `.chip.toml`, and `read_project_asset_bytes` resolves them transparently across `chip-gui`, `chip-cli`, `chip-mcp`, and `chip-project` validation without requiring files on disk.
    - `pack_chipz_bundle_with_options` treats `builtin://` URIs as trusted internal assets (never flagged by external-asset checks) and **materializes concrete bytes** into `models/<filename>` or `vectors/<filename>` inside the `.chipz` ZIP archive, rewriting bundled `project.chip.toml` references to portable relative archive paths so exported `.chipz` bundles remain 100% self-contained.
 2. **Backward-Compatible `schema_version = 3` Workholding Persistence (M141):**
    - Persists `FixtureKind::VBlock` (`type = "v_block"`), `FixtureKind::ParallelsPair` (`type = "parallels_pair"`), `FixtureKind::SetupBlock123` (`type = "setup_block123"`), and optional `preset` / `jaw_mode` / low-profile body fields on `FixtureKind::ViseJaws` (omitted when `VisePreset::Generic` defaults apply so existing `.chip.toml` files diff cleanly).
 3. **Workholding CLI Additions (`chip-cli`, preserving Windows `768 KiB` stack boxing, M142):**
-   - `chipcutter workholding add-vise <project> [--preset generic|inception-low-profile] [--jaw-mode serrated|step-smooth-3mm] [--include-body | --no-body] ...`
-   - `chipcutter workholding add-vblock <project> [--axis x|y] [--v-angle 90] [--width <mm>] [--length <mm>] [--height <mm>] [--groove-depth <mm>] [--stock-profile round|square-diamond] [--seat-mode auto|explicit-z] [--bridge-clamp | --no-bridge-clamp] [--setup <sel>] [-o <out>] [--json]`
-   - `chipcutter workholding add-parallels <project> [--preset thin-eighth|thin-3mm|heavy-quarter|heavy-6mm|custom] [--axis y|x] [--width <mm>] [--height <mm>] [--length <mm>] [--auto-space | --spacing <mm>] [--setup <sel>] [-o <out>] [--json]`
-   - `chipcutter workholding add-block-123 <project> [--standard imperial|metric] [--orientation 1-up|2-up|3-up] [--layout single|riser-pair|end-stop] [--x <mm>] [--y <mm>] [--pair-spacing <mm>] [--yaw <deg>] [--setup <sel>] [-o <out>] [--json]`
+   - `chipcutter workholding add-vise <project> [--preset generic|inception-low-profile] [--jaw-mode serrated|step-smooth-3mm] [--include-body [true|false]] ...`
+   - `chipcutter workholding add-vblock <project> [--axis x|y] [--v-angle 90] [--width <mm>] [--length <mm>] [--height <mm>] [--groove-depth <mm>] [--pair-count 1|2] [--pair-spacing <mm>] [--stock-profile round|square-diamond] [--seat-mode auto|explicit-z] [--bridge-clamp [true|false] | --no-bridge-clamp] [--setup <sel>] [-o <out>] [--json]`
+   - `chipcutter workholding add-parallels <project> [--preset thin-eighth|thin-3mm|heavy-quarter|heavy-6mm|custom] [--axis y|x] [--width <mm>] [--height <mm>] [--length <mm>] [--auto-space [true|false] | --spacing <mm>] [--setup <sel>] [-o <out>] [--json]`
+   - `chipcutter workholding add-block-123 <project> [--standard imperial|metric] [--orientation 1-up|2-up|3-up] [--layout riser-pair|single|end-stop] [--x <mm>] [--y <mm>] [--pair-spacing <mm>] [--yaw <deg>] [--setup <sel>] [-o <out>] [--json]`
    - `chipcutter workholding soft-jaws <project> ... --bolt-pattern inception-low-profile`
-   - Regenerates `docs/cli-reference.{html,md}` (`cli_docs_parity`) and updates `skills/chipcutter-cli/references/workholding.md` (`cli_skill_parity`).
+   - Synchronized with `docs/cli-reference.{html,md}` (`cli_docs_parity`) and `skills/chipcutter-cli/` (`cli_skill_parity`).

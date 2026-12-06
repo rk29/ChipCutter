@@ -16,7 +16,7 @@ The system is governed by seven formal authoring rules in [behavior/RULES.md](..
 
 ## Directory Layout
 
-The behavioral catalog comprises **190 scenarios** (**179 Active** + **11 planned Phase 37 `@ignore`**) organized across 9 stable domain directories (plus formal personas and authoring rules):
+The behavioral catalog comprises **190 Active scenarios** (**0 `@ignore`**, **0 `@disabled`**) organized across 9 stable domain directories (plus formal personas and authoring rules):
 
 ```text
 behavior/
@@ -122,46 +122,38 @@ When planning incoming phase behaviors before code exists, documenting desired b
 ### 4. Multi-Driver Architecture (`driver/`, `BddDriver`, Rule 5 & Rule 7)
 To verify the **exact same `behavior/**/*.feature` scenarios** across every user-interface boundary without duplicating or adding runner/driver tags to `.feature` files (Rule 5), `BddWorld` delegates user actions through the polymorphic `BddDriver` trait (`crates/chip-bdd/src/driver/mod.rs`):
 
-- **`InProcessDriver` (`in-process`, default):** Executes all 179 scenarios directly against ChipCutter's Rust workspace crates (`chip-cad`, `chip-sketch`, `chip-cam`, `chip-stock`, `chip-sim`, `chip-post`, `chip-project`, `chip-machines`, `chip-mcp`, `chip-gui`).
-- **`CliDriver` (`cli`):** Drives the real `chipcutter` CLI parser and command dispatcher (`chip_cli::run_from_args(...)`) plus standalone `chip-mcp` transports against scoped temporary project workspaces and isolated `--config-dir` roots on disk — asserting real exit codes, stdout/stderr, `--json` reports, `.chip.toml` authoring/migrations, CL-data exports, `.nc`/`.ngc` G-code outputs, `.stl` exports, `.chipz` bundles, and standalone MCP automation workflows across all 163 applicable domain behaviors (`project`, `setup`, `sketch`, `op`, `keepout`, `inspect`, `measure`, `reach`, `advisor`, `generate`, `validate`, `simulate`, `build`, `reload-step`, `import-mesh`, `transform-model`, `import-2d`, `workholding`, `bundle`, `tools`, `machines`, `posts`, `mcp`). Returns `NotApplicableToDriver` solely for the 16 GUI-surface pointer/viewport/history scenarios.
-- **`GuiDriver` (`gui`):** Drives a real headless **`ChipCutterApp::new_headless()`** instance via dialog-free programmatic action hooks in `crates/chip-gui/src/app/headless_api/` and its embedded opt-in Streamable HTTP MCP server (bypassing OS `rfd` dialogs, deterministically settling background `rayon` generation/simulation workers, and enforcing `suppress_prefs_save == true` + scoped config directories so `$HOME/.config/chipcutter` is never mutated), alongside headless `egui::Context` and offscreen `wgpu` viewport harnesses for `@gui` interaction and responsiveness checks. Executes all 178 applicable scenarios and returns `NotApplicableToDriver` solely for the 1 CLI-only `chipcutter build` on-disk scenario.
+- **`InProcessDriver` (`in-process`, default):** Executes all 190 Active scenarios directly against ChipCutter's Rust workspace crates (`chip-cad`, `chip-sketch`, `chip-cam`, `chip-stock`, `chip-sim`, `chip-post`, `chip-project`, `chip-machines`, `chip-mcp`, `chip-gui`).
+- **`CliDriver` (`cli`):** Drives the real `chipcutter` CLI parser and command dispatcher (`chip_cli::run_from_args(...)`) plus standalone `chip-mcp` transports against scoped temporary project workspaces and isolated `--config-dir` roots on disk — asserting real exit codes, stdout/stderr, `--json` reports, `.chip.toml` authoring/migrations (including `builtin://sample/...` resolution), CL-data exports, `.nc`/`.ngc` G-code outputs, `.stl` exports, `.chipz` bundles, and standalone MCP automation workflows across all 170 applicable domain behaviors (`project`, `setup`, `sketch`, `op`, `keepout`, `inspect`, `measure`, `reach`, `advisor`, `generate`, `validate`, `simulate`, `build`, `reload-step`, `import-mesh`, `transform-model`, `import-2d`, `workholding`, `bundle`, `tools`, `machines`, `posts`, `mcp`). Returns `NotApplicableToDriver` solely for the 20 GUI-surface pointer/viewport/gallery/status-bar/history scenarios.
+- **`GuiDriver` (`gui`):** Drives a real headless **`ChipCutterApp::new_headless()`** instance via dialog-free programmatic action hooks in `crates/chip-gui/src/app/headless_api/` and its embedded opt-in Streamable HTTP MCP server (bypassing OS `rfd` dialogs, deterministically settling background `rayon` generation/simulation workers, and enforcing `suppress_prefs_save == true` + scoped config directories so `$HOME/.config/chipcutter` is never mutated), alongside headless `egui::Context` and offscreen `wgpu` viewport harnesses for `@gui` interaction, gallery, status bar, camera reset, and responsiveness checks. Executes all 189 applicable scenarios and returns `NotApplicableToDriver` solely for the 1 CLI-only `chipcutter build` on-disk scenario.
 
-#### Finalized `BddDriver` Trait Surface
-`BddDriver` (`crates/chip-bdd/src/driver/mod.rs`) exposes **52 domain action methods** plus **1 CLI-only `build` action** (`run_cli_build_on_disk`), alongside `kind()` and `require_in_process_only()`:
-- **GUI surface gate (1):** `require_gui`.
-- **CAD, Mesh, Vector, & Measurement (10):** `import_step`, `attempt_import_step_file`, `reload_step`, `import_mesh`, `transform_model`, `import_dxf`, `import_svg`, `measure_single_bore`, `measure_bore_pair`, `measure_face_pair`.
-- **Workholding, Setups, Orientation, Sketches, & Keep-Outs (17):** `resolve_setup`, `add_workholding_fixtures`, `add_fixture_plate_with_hardware`, `set_probed_pin_wcs`, `run_flip_jig_wizard`, `run_fixture_plate_flip_wizard`, `run_soft_jaw_wizard`, `exercise_rotary_module_fixture`, `exercise_smw_plate_alias_and_opposing_clamps`, `exercise_per_setup_model_pose_carryover_and_undo`, `exercise_oriented_stock_volumetric_sim_and_roundtrip`, `author_parametric_sketch`, `set_sketch_entity_construction`, `extract_sketch_features`, `add_typography_sketch`, `link_shared_keepout`, `open_project_file`.
-- **CAM Generation, Lifecycle, Reach, Advisor, & Tools/Profiles (15):** `generate_project`, `suppress_operation`, `edit_operation_stepdown`, `analyze_tool_reach`, `analyze_machinability`, `apply_machinability_fixes`, `calculate_feeds_and_speeds`, `match_material_preset`, `exercise_material_preset_workflow`, `exercise_derived_preset_mismatch_upgrade`, `exercise_materialize_derived_preset_persistence`, `exercise_global_tool_cross_machine_availability`, `import_fusion_tools`, `exercise_post_profile_guards_and_clone`, `exercise_machine_profile_guards_and_clone`.
-- **Validation, Simulation, Posting, & Bundles (6):** `validate_project`, `simulate_setup`, `simulate_all_setups`, `post_project_setup`, `pack_and_unpack_bundle`, `attempt_unpack_bundle`.
-- **Local MCP Automation & Live Desktop Collaboration (3):** `exercise_mcp_project_build_workflow`, `exercise_mcp_security_and_undo`, `exercise_gui_mcp_viewport_inspection` (`InProcess` & `Gui`; `NotApplicableToDriver` on `Cli`).
-- **CLI-only Disk Build (1):** `run_cli_build_on_disk` (`InProcess` & `Cli`; `NotApplicableToDriver` on `Gui`).
+#### Decomposed Atomic `BddDriver` Trait Surface
+`BddDriver` (`crates/chip-bdd/src/driver/mod.rs`) exposes **65 trait methods** (atomic domain primitives decomposed from earlier vertical slices, plus `kind()`, `require_gui()`, `require_in_process_only()`, and the CLI-only `run_cli_build_on_disk`), including Phase 37's expanded workholding primitives (`add_vise_preset`, `add_vblock_fixture`, `add_parallels_fixture`, `add_block123_fixture`) alongside CAD/mesh/vector/measurement, setups/workholding/wizards/orientation, sketches/keep-outs, CAM/reach/advisor/tools/profiles, validation/simulation/posting/bundles, and MCP automation primitives.
 
-#### Multi-Driver Parity Scoreboard (Phase 36)
-Every applicable scenario across the full 179-scenario catalog runs and passes across all three drivers with **0 `Not Yet Supported`** (Phase 36 added 3 new automation/MCP scenarios under `behavior/automation/mcp_and_cli_automation.feature` with zero edits to any pre-existing `.feature` file under Rule 5):
+#### Multi-Driver Parity Scoreboard (Phase 37 — Completed)
+Every applicable scenario across the full **190-scenario** catalog runs and passes across all three drivers with **0 failed**, **0 `@ignore`**, and **0 `Not Yet Supported`** (`bdd-report --driver all --fail-on-unsupported --fail-on-ignored`):
 
 | Driver | Total | Applicable | Supported | Passed | Failed | Ignored | Disabled | Not Yet Supported | Not Applicable |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `in-process` | 179 | 179 | 179 | 179 | 0 | 0 | 0 | **0** | 0 |
-| `cli` | 179 | 163 | 163 | 163 | 0 | 0 | 0 | **0** | 16 |
-| `gui` | 179 | 178 | 178 | 178 | 0 | 0 | 0 | **0** | 1 |
+| `in-process` | 190 | 190 | 190 | 190 | 0 | **0** | 0 | **0** | 0 |
+| `cli` | 190 | 170 | 170 | 170 | 0 | **0** | 0 | **0** | 20 |
+| `gui` | 190 | 189 | 189 | 189 | 0 | **0** | 0 | **0** | 1 |
 
-#### Planned Phase 37 BDD Additions (`179` Active + `11` Planned `@ignore` = `190` Total)
-Phase 37 commits **11 new persona-grounded (`As a CNC Machinist`) incoming scenarios** tagged `@ignore` at planning time across **three new `.feature` files** with **zero modifications to any pre-existing `.feature` file** (strict Rule 5 compliance). Each milestone untags its scenarios once wired across all applicable drivers (`InProcess`, `CLI`, `GUI`), and M145 enforces `--fail-on-ignored` (`0` remaining `@ignore`, `0` `Not Yet Supported`):
-- **`behavior/setups/expanded_workholding_fixtures.feature` (5 `@ignore` scenarios — core in M141, wired & untagged in M142 across `InProcess`, `CLI`, `GUI`):**
+#### Phase 37 BDD Additions (`179` → `190` Active Scenarios; `0` `@ignore`, `0` `Not Yet Supported`)
+Phase 37 authored **11 new persona-grounded (`As a CNC Machinist`) scenarios** tagged `@ignore` at planning time across **three new `.feature` files** with **zero modifications to any pre-existing `.feature` file** (strict Rule 5 compliance), then wired and untagged every scenario across its applicable drivers (`InProcess`, `CLI`, `GUI`) in M142–M144 and verified the zero-`@ignore` gate (`--fail-on-unsupported --fail-on-ignored`) in M145:
+- **`behavior/setups/expanded_workholding_fixtures.feature` (5 Active scenarios — `InProcess`, `CLI`, `GUI`; untagged in M142):**
   1. `V-block workholding seats cylindrical stock on the V-cradle and guards against rapid collisions` (`4.5`)
   2. `Low-profile vise preset clamps stock within its jaw capacity with reversible step jaws and guards against rapid collisions` (`4.6`)
   3. `Low-profile vise reports a validation error when stock width exceeds maximum jaw opening` (`4.6` negative error case)
   4. `Matched machinist parallels elevate stock for through-cuts while guarding against cutter collisions into the parallels` (`4.7`)
   5. `1-2-3 setup blocks support stock in any of the three face-up orientations with collision guarding and project persistence` (`4.7`)
-- **`behavior/project/builtin_sample_persistence.feature` (2 `@ignore` scenarios — wired & untagged in M143 across `InProcess`, `CLI`, `GUI`):**
+- **`behavior/project/builtin_sample_persistence.feature` (2 Active scenarios — `InProcess`, `CLI`, `GUI`; untagged in M143):**
   6. `Saving a built-in sample project with synthetic part and fixture geometry as a standalone project file reloads cleanly` (`7.3`)
   7. `Exporting a built-in sample project as a portable archive packages its geometry files and reloads cleanly after unpacking` (`7.3`)
-- **`behavior/gui/workspace_polish_and_status_bar.feature` (4 `@ignore` scenarios — `InProcess` & `GUI`; `Not Applicable` on `CLI`):**
-  8. `Opening a project or built-in sample resets the 3D viewport camera to an isometric view fitted to the model, stock, and enabled fixtures` (`7.2` — wired & untagged in M143)
-  9. `Sample Projects Gallery displays preview thumbnails for every built-in sample while keeping dialog dimensions stable across filters` (`7.1` — wired & untagged in M144)
-  10. `Clicking the bottom status bar automation control toggles the local automation server cleanly while keeping status bar layout stable` (`7.4` — wired & untagged in M144)
-  11. `Clicking the bottom status bar automation control in network mode without an access token opens server settings instead of starting unauthenticated` (`7.4` negative security gate — wired & untagged in M144)
-- Target Phase 37 scoreboard upon M145 completion (`0` `@ignore`, `0` `Not Yet Supported`): `in-process: 190/190`, `cli: 170/170` applicable + `20` N/A, `gui: 189/189` applicable + `1` N/A.
+- **`behavior/gui/workspace_polish_and_status_bar.feature` (4 Active scenarios — `InProcess` & `GUI`; `Not Applicable` on `CLI`; untagged in M143–M144):**
+  8. `Opening a project or built-in sample resets the 3D viewport camera to an isometric view fitted to the model, stock, and enabled fixtures` (`7.2` — untagged in M143)
+  9. `Sample Projects Gallery displays preview thumbnails for every built-in sample while keeping dialog dimensions stable across filters` (`7.1` — untagged in M144)
+  10. `Clicking the bottom status bar automation control toggles the local automation server cleanly while keeping status bar layout stable` (`7.4` — untagged in M144)
+  11. `Clicking the bottom status bar automation control in network mode without an access token opens server settings instead of starting unauthenticated` (`7.4` negative security gate — untagged in M144)
 
 #### `UnsupportedByDriver` vs. `NotApplicableToDriver` & Zero-Fake-Pass Guarantee
 - **`NotApplicableToDriver` (`Not Applicable`):** Returned when a scenario requires an interface surface permanently outside the driver (for example, pointer hover, drag-and-drop tree reordering, or 3D viewport frame-rate interactions under `cli`, or CLI-only `build` command behavior under `gui`). These scenarios are excluded from the driver's **Applicable** denominator and remain permitted under `--fail-on-unsupported`.

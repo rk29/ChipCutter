@@ -142,15 +142,15 @@ To prevent rapid crashes while minimizing air-cutting time, every Setup defines 
 
 ---
 
-## Phase 37 (Planned — M141–M142) — Expanded Parametric Workholding Catalog
+## Phase 37 (Completed — M141–M142) — Expanded Parametric Workholding Catalog
 
 Extends `Setup.fixtures` (`schema_version = 3` backward-compatible) with watertight outward-oriented `TriMesh3D` + `FlatBvh` collision solids, exact 2D XY keep-out footprints, Rule 6 `FixtureCollision`, and `auto_avoid_fixtures_on_rapids` support for four widely used benchtop & desktop CNC fixtures:
 
 1. **Inception Machines Low Profile Vise (`VisePreset::InceptionLowProfile`, M141–M142):**
    - Adds backward-compatible `preset: VisePreset::{Generic, InceptionLowProfile}`, `jaw_mode: InceptionJawMode::{Serrated, StepSmooth3mm}`, and optional low-profile body envelope fields on `FixtureKind::ViseJaws` (`210 mm` overall length, `35 mm` overall height, `75 mm` jaw width, `20 mm` jaw height, `128 mm` max jaw opening, reversible serrated / `3.0 mm` step smooth jaws, and M6 mounting compatibility across `75–100 mm` wasteboard/fixture-plate grids).
-   - Emits a project validation warning when stock clamping width exceeds `128 mm`, and adds `SoftJawBoltPattern::InceptionLowProfile` to the Auto Soft-Jaw Generator Wizard.
+   - Emits a project validation error (`validation.rs`) when stock clamping width exceeds `max_jaw_opening` (`128 mm`), and adds `SoftJawBoltPattern::InceptionLowProfile` to the Auto Soft-Jaw Generator Wizard.
 2. **Parametric V-Block Fixtures (`FixtureKind::VBlock(Box<VBlockSpec>)`, M141–M142):**
-   - Models precision V-blocks along WCS `X` or `Y` with configurable V-angle (`90°` default, validated `30°..150°`), block width/length/height, groove depth, exact analytic seating for round bar (`h_c = R / sin(θ/2)`) or square-on-diamond stock (`AutoSeatStock` vs. `ExplicitZ`), and an optional overhead bridge/strap clamp with clamping screw tower.
+   - Models precision V-blocks along WCS `X` or `Y` with configurable V-angle (`90°` default, validated `30°..150°`), block width/length/height, groove depth, matched pair support (`pair_count` 1 or 2), exact analytic seating for round bar (`h_c = R / sin(θ/2)`) or square-on-diamond stock (`AutoSeatStock` vs. `ExplicitZ`), and an optional overhead bridge/strap clamp with clamping screw tower.
 3. **Machinist Parallels (`FixtureKind::ParallelsPair(Box<ParallelsSpec>)`, M141–M142):**
    - Models matched twin parallel bars (`ThinEighthInch` `1/8"`, `Thin3mm`, `HeavyQuarterInch` `1/4"`, `Heavy6mm`, or `Custom`) seated beneath stock inside a vise or on the machine table, auto-spaced symmetrically to stock width or active vise inner jaw faces with live stock Z-elevation & through-cut channel clearance summaries.
 4. **1-2-3 Setup Blocks (`FixtureKind::SetupBlock123(Box<SetupBlock123Spec>)`, M141–M142):**
