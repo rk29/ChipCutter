@@ -47,7 +47,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-TARGET_DIR="${CARGO_TARGET_DIR:-$REPO_ROOT/target}"
+TARGET_DIR="${CARGO_TARGET_DIR:-$(cd "$REPO_ROOT" && cargo metadata --no-deps --format-version 1 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' 2>/dev/null || echo "$REPO_ROOT/target")}"
 echo "[capture] Building chip-gui and chip-cli ($PROFILE)..."
 if [[ "$PROFILE" == "release" ]]; then
   cargo build --manifest-path "$REPO_ROOT/Cargo.toml" --release -p chip-gui -p chip-cli

@@ -16,7 +16,7 @@ should_capture() {
     [[ -z "$ONLY_SLUG" || "$ONLY_SLUG" == "$1" ]]
 }
 
-TARGET_DIR="${CARGO_TARGET_DIR:-$REPO_ROOT/target}"
+TARGET_DIR="${CARGO_TARGET_DIR:-$(cd "$REPO_ROOT" && cargo metadata --no-deps --format-version 1 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' 2>/dev/null || echo "$REPO_ROOT/target")}"
 echo "==> Building chip-gui (release)..."
 cargo build --release --locked -p chip-gui
 
