@@ -193,3 +193,22 @@ See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protoc
    - **Read-Only by Default (`allow_write = false`):** Read-only inspection, CAD/mesh/2D inspect, measurement, reach, validation, advisor check, in-memory simulation (without writing files), tool/machine/post listing, and all resources/prompts work out of the box; mutating or file-writing tools require explicit `--allow-write` (returning a structured MCP `isError: true` message instructing the client to restart with `--allow-write` when omitted).
    - **Configurable Port & Network-Bind Auth Guard:** Standalone HTTP defaults to `127.0.0.1` on configurable port `7842` (with clear port-in-use diagnostics). Binding `--host` to any non-loopback IP (`!ip.is_loopback()`, e.g., `0.0.0.0`) strictly requires a non-empty bearer token (`--token` / `CHIPCUTTER_MCP_TOKEN`), enforced in `chip-mcp`'s `HttpServerConfig::validate()` and CLI validation.
    - Shares 100% of `chip-mcp`'s JSON-RPC 2.0 protocol, transport security guards, tool/resource/prompt catalog, and `McpSessionExecutor` with `chip-gui`'s opt-in embedded MCP server (M139, default port `7843`).
+
+---
+
+## Phase 37 (Planned — M141–M143) — Built-In Sample Asset URI Persistence & Expanded Workholding CLI Parity
+
+1. **Built-In Sample Asset URIs (`builtin://sample/<slug>/<asset>`) & `.chipz` Materialization (M143):**
+   - Adds a zero-new-dependency allowlisted URI scheme `builtin://sample/<canonical_slug>/<asset_filename>` in `chip-fixtures` (`crates/chip-fixtures/src/builtin_uri.rs`) and promotes internal workspace crate `chip-fixtures` into `chip-project`'s `[dependencies]` (strictly Layer 1 → Layer 5, cycle-free).
+   - Opening a built-in sample in memory (`chip-demos`) populates `builtin://sample/<slug>/<asset>` on primary 3D `ModelEntry.path`, preloaded fixture models (such as `builtin://sample/reach-measure-bosses/31-step-stop-fixture.stl`), and 2D vector `SketchLayer.source_asset.path` (while `chipcutter generate-sample-step` continues writing concrete relative disk paths when exporting starter files to disk).
+   - `normalize_project_paths_for_save` (in both `chip-gui` and `chip-mcp`) preserves `builtin://` URIs untouched when saving `.chip.toml`, and `read_project_asset_bytes` resolves them transparently across `chip-gui`, `chip-cli`, `chip-mcp`, and `chip-project` validation without requiring files on disk.
+   - `pack_chipz_bundle_with_options` treats `builtin://` URIs as trusted internal assets (never flagged by external-asset checks) and **materializes concrete bytes** into `models/<filename>` or `vectors/<filename>` inside the `.chipz` ZIP archive, rewriting bundled `project.chip.toml` references to portable relative archive paths so exported `.chipz` bundles remain 100% self-contained.
+2. **Backward-Compatible `schema_version = 3` Workholding Persistence (M141):**
+   - Persists `FixtureKind::VBlock` (`type = "v_block"`), `FixtureKind::ParallelsPair` (`type = "parallels_pair"`), `FixtureKind::SetupBlock123` (`type = "setup_block123"`), and optional `preset` / `jaw_mode` / low-profile body fields on `FixtureKind::ViseJaws` (omitted when `VisePreset::Generic` defaults apply so existing `.chip.toml` files diff cleanly).
+3. **Workholding CLI Additions (`chip-cli`, preserving Windows `768 KiB` stack boxing, M142):**
+   - `chipcutter workholding add-vise <project> [--preset generic|inception-low-profile] [--jaw-mode serrated|step-smooth-3mm] [--include-body | --no-body] ...`
+   - `chipcutter workholding add-vblock <project> [--axis x|y] [--v-angle 90] [--width <mm>] [--length <mm>] [--height <mm>] [--groove-depth <mm>] [--stock-profile round|square-diamond] [--seat-mode auto|explicit-z] [--bridge-clamp | --no-bridge-clamp] [--setup <sel>] [-o <out>] [--json]`
+   - `chipcutter workholding add-parallels <project> [--preset thin-eighth|thin-3mm|heavy-quarter|heavy-6mm|custom] [--axis y|x] [--width <mm>] [--height <mm>] [--length <mm>] [--auto-space | --spacing <mm>] [--setup <sel>] [-o <out>] [--json]`
+   - `chipcutter workholding add-block-123 <project> [--standard imperial|metric] [--orientation 1-up|2-up|3-up] [--layout single|riser-pair|end-stop] [--x <mm>] [--y <mm>] [--pair-spacing <mm>] [--yaw <deg>] [--setup <sel>] [-o <out>] [--json]`
+   - `chipcutter workholding soft-jaws <project> ... --bolt-pattern inception-low-profile`
+   - Regenerates `docs/cli-reference.{html,md}` (`cli_docs_parity`) and updates `skills/chipcutter-cli/references/workholding.md` (`cli_skill_parity`).

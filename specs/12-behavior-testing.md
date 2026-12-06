@@ -140,6 +140,17 @@ Every applicable scenario across the full 179-scenario catalog runs and passes a
 | `cli` | 179 | 163 | 163 | 163 | 0 | 0 | 0 | **0** | 16 |
 | `gui` | 179 | 178 | 178 | 178 | 0 | 0 | 0 | **0** | 1 |
 
+#### Planned Phase 37 BDD Additions (M145 — `179` → `184` Scenarios)
+Phase 37 adds **5 new persona-grounded (`As a CNC Machinist`) scenarios** across two new `.feature` files with **zero modifications to any pre-existing `.feature` file** (strict Rule 5 compliance) and full 3-driver wiring (`InProcess`, `CLI`, `GUI`; `0` `Not Yet Supported`):
+- **`behavior/setups/expanded_workholding_fixtures.feature` (3 scenarios):**
+  1. V-block fixture seating (`round` / `square-on-diamond`) + cheek/bridge-clamp collision protection.
+  2. Low-profile machinist vise reversible serrated / step jaws, jaw-opening capacity validation warning, and vise body collision protection.
+  3. Machinist parallels and imperial/metric 1-2-3 setup blocks across face-up orientations and riser/end-stop layouts with fixture collision detection.
+- **`behavior/project/builtin_sample_persistence.feature` (2 scenarios):**
+  4. Saving a built-in sample project as a standalone `.chip.toml` and reloading primary + preloaded fixture geometry cleanly in a fresh session.
+  5. Packing a saved built-in sample project into a portable `.chipz` bundle materializing concrete geometry files on disk and validating cleanly after unpack.
+- Target Phase 37 scoreboard upon M145 completion: `in-process: 184/184`, `cli: 168/168` applicable + `16` N/A, `gui: 183/183` applicable + `1` N/A (`0` `Not Yet Supported`).
+
 #### `UnsupportedByDriver` vs. `NotApplicableToDriver` & Zero-Fake-Pass Guarantee
 - **`NotApplicableToDriver` (`Not Applicable`):** Returned when a scenario requires an interface surface permanently outside the driver (for example, pointer hover, drag-and-drop tree reordering, or 3D viewport frame-rate interactions under `cli`, or CLI-only `build` command behavior under `gui`). These scenarios are excluded from the driver's **Applicable** denominator and remain permitted under `--fail-on-unsupported`.
 - **`UnsupportedByDriver` (`Not Yet Supported`):** Returned when an applicable scenario invokes a user action that a driver has not yet wired up. Under `--fail-on-unsupported` (enforced in CI), any `unsupported_by_driver > 0` fails the build immediately.

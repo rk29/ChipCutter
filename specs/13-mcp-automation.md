@@ -177,3 +177,16 @@ sequenceDiagram
 2. **Atomic Undo & Dirty Propagation:** Every mutating MCP tool records a labeled snapshot (`self.history.record_before_edit("MCP: <tool>", None, &self.project)`), marks affected and downstream Rest/carryover operations `Dirty`, and invalidates scene/preview caches—so a human operator can press `Ctrl+Z` immediately to revert any assistant change cleanly.
 3. **Zero UI Freeze:** Heavy `generate` and `simulate` calls dispatch through existing `JobDispatcher` and simulation workers rather than blocking the `egui` thread.
 4. **Settings Stability & Plain ASCII:** The `MCP Server` section in `Application Settings` (`SettingsSection::McpServer`) uses `ModalShell` + `section_card` + `inspector_grid`, plain ASCII labels/icons only, and preserves `<= 1.0 px` outer-rect stability across 30 consecutive headless frames in both Dark and Light themes.
+
+---
+
+## 8. Phase 37 Planned Extensions (M142–M144)
+
+1. **Expanded Workholding Tool Parity (`workholding_add` & `workholding_wizard`, M142):**
+   - Extends `workholding_add`'s `kind` enum with `"vblock"`, `"parallels"`, and `"block_123"` alongside typed optional parameters (`v_angle_deg`, `axis`, `block_width_mm`, `block_length_mm`, `block_height_mm`, `groove_depth_mm`, `stock_profile`, `bridge_clamp`, `parallels_preset`, `clamp_axis`, `parallel_width_mm`, `parallel_height_mm`, `parallel_length_mm`, `standard`, `orientation`, `layout`, `pair_spacing_mm`, `yaw_deg`).
+   - Extends `workholding_add(kind = "vise")` with `vise_preset` (`"generic" | "inception_low_profile"`), `jaw_mode` (`"serrated" | "step_smooth_3mm"`), and `include_vise_body`, and extends `workholding_wizard(wizard = "soft_jaws")` with `bolt_pattern = "inception_low_profile"`.
+2. **Built-In Sample URI Resolution & Camera Reset on MCP Load (M143):**
+   - `project_save` preserves `builtin://sample/<slug>/<asset>` URIs untouched; `project_open` and `samples_manage(load)` resolve `builtin://` assets transparently in both standalone and GUI modes and trigger `reset_and_fit_isometric_workspace_camera()` in the desktop GUI bridge.
+3. **Bottom Status Bar Clickable MCP Toggle (M144):**
+   - Exposes a live **MCP Server** toggle pill on the docked Bottom Status Bar (`app/status_bar.rs`) showing `MCP: Off`, `MCP: 127.0.0.1:<port>`, `MCP: <host>:<port> [Auth]`, or `MCP: Error`.
+   - Clicking the pill stops a running listener or validates the active `HttpServerConfig` (`prefs.mcp_bind_host`, `prefs.mcp_port`, `prefs.mcp_auth_token`) before starting; if `HttpServerConfig::validate()` rejects the configuration (e.g., `Network (0.0.0.0)` / non-loopback bind without a configured bearer token), the toggle strictly refuses to bind and opens `Application Settings -> MCP Server` (`SettingsSection::McpServer`) so the user can generate or supply a bearer token safely.
