@@ -86,7 +86,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 9: Facing L-Shape with Raised Boss ──────────────────────────────────────────────────
+// ── Facing L-Shape with Raised Boss ──────────────────────────────────────────────────────────────
 
 fn given_facing_l_shape_with_raised_boss(world: &mut BddWorld) -> Result<(), StepError> {
     let arm = world.rng.f64_step("l_arm_mm", 38.0, 44.0, 2.0);
@@ -302,7 +302,7 @@ fn then_facing_l_shape_avoids_boss_and_missing_quadrant(
     Ok(())
 }
 
-// ── Scenario 10: Pocket2D Closed vs Open Outer Boundary ──────────────────────────────────────────
+// ── Pocket2D Closed vs Open Outer Boundary ───────────────────────────────────────────────────────
 
 fn given_pocket2d_closed_vs_open_outer_boundary(world: &mut BddWorld) -> Result<(), StepError> {
     let stock_w = world.rng.f64_step("open_pkt_stock_w_mm", 60.0, 72.0, 4.0);
@@ -436,7 +436,7 @@ fn then_pocket2d_open_approaches_outside_closed_stays_inside(
     Ok(())
 }
 
-// ── Scenario 11: Inside-Out Island Pocket Helical Entry ──────────────────────────────────────────
+// ── Inside-Out Island Pocket Helical Entry ───────────────────────────────────────────────────────
 
 fn given_inside_out_island_pocket_thin_leaf(world: &mut BddWorld) -> Result<(), StepError> {
     let tool_d = world.rng.f64_step("isl_tool_d_mm", 3.5, 5.0, 0.5);
@@ -576,7 +576,7 @@ fn then_inside_out_island_pocket_helical_and_clear(world: &mut BddWorld) -> Resu
     Ok(())
 }
 
-// ── Scenario 12: 2D Adaptive Rest Around Circular Island ─────────────────────────────────────────
+// ── 2D Adaptive Rest Around Circular Island ──────────────────────────────────────────────────────
 
 fn given_adaptive2d_rest_circular_island(world: &mut BddWorld) -> Result<(), StepError> {
     let rough_stl = world.rng.f64_step("rest_rough_stl_mm", 0.15, 0.30, 0.05);

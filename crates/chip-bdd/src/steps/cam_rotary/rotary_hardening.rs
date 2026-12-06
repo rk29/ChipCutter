@@ -5,8 +5,6 @@
 //! - Rotary Machinability Advisor radial depth + preceding-op allowance + cycle-time parity,
 //! - Off-axis polar centerline-void warning + part-window vs. holding-stub metrology.
 
-use std::f64::consts::{PI, TAU};
-
 use chip_cad::{MeshImportOptions, encode_binary_stl, load_mesh_cad_document};
 use chip_cam::{
     AxisAnchor, BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, GeneratedToolpath, HeightReference,
@@ -20,12 +18,15 @@ use chip_machines::builtin_carvera_air_machine;
 use chip_math::{DVec3, ParamLength};
 use chip_project::ToolpathCache;
 use chip_sim::{SimEngineKind, SimIssueKind, SimResolution, SimSeverity, SimVerificationConfig};
-use chip_tools::{
-    ALUMINUM_6061_T6_ID, CutterGeometry, ProjectMaterialSelection, Tool, ToolId,
-    default_starter_tool_library,
-};
+use chip_tools::{ALUMINUM_6061_T6_ID, ProjectMaterialSelection, Tool};
 
 use crate::{
+    builders::{
+        geometry::{
+            build_box_crankshaft_stl, build_eccentric_throw_crankshaft_stl, push_x_cylinder_tris,
+        },
+        tools::{ball_endmill, flat_endmill},
+    },
     driver::{DriverKind, DriverRayProbeResult, DriverSimSetupRequest},
     registry::{StepError, StepRegistry},
     steps::common::{
@@ -98,184 +99,26 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Geometry & tool builders ────────────────────────────────────────────────────────────────────
+// ── Tool & toolpath metric helpers ──────────────────────────────────────────────────────────────
 
-fn build_box_crankshaft_stl() -> Vec<u8> {
-    let profile: &[(f64, f64, f64, f64)] = &[
-        (-26.0, 0.0, 0.0, 8.0),
-        (-18.0, 0.0, 0.0, 8.0),
-        (-18.0, 0.0, 2.0, 16.0),
-        (-12.0, 0.0, 2.0, 16.0),
-        (-12.0, 0.0, 9.0, 5.0),
-        (-2.0, 0.0, 9.0, 5.0),
-        (-2.0, 0.0, 0.0, 16.0),
-        (2.0, 0.0, 0.0, 16.0),
-        (2.0, 0.0, -9.0, 5.0),
-        (12.0, 0.0, -9.0, 5.0),
-        (12.0, 0.0, -2.0, 16.0),
-        (18.0, 0.0, -2.0, 16.0),
-        (18.0, 0.0, 0.0, 8.0),
-        (26.0, 0.0, 0.0, 8.0),
-    ];
-    let n_seg = 48usize;
-    let rings: Vec<Vec<DVec3>> = profile
-        .iter()
-        .map(|&(x, cy, cz, r)| {
-            (0..n_seg)
-                .map(|i| {
-                    let ang = TAU * (i as f64) / (n_seg as f64);
-                    DVec3::new(x, cy + r * ang.cos(), cz + r * ang.sin())
-                })
-                .collect()
-        })
-        .collect();
-    let mut tris = Vec::new();
-    for s in 0..(rings.len() - 1) {
-        let ra = &rings[s];
-        let rb = &rings[s + 1];
-        for i in 0..n_seg {
-            let j = (i + 1) % n_seg;
-            tris.push([ra[i], ra[j], rb[j]]);
-            tris.push([ra[i], rb[j], rb[i]]);
-        }
-    }
-    let first = profile[0];
-    let last = profile[profile.len() - 1];
-    let c0 = DVec3::new(first.0, first.1, first.2);
-    let c1 = DVec3::new(last.0, last.1, last.2);
-    for i in 0..n_seg {
-        let j = (i + 1) % n_seg;
-        tris.push([c0, rings[0][j], rings[0][i]]);
-        tris.push([c1, rings[rings.len() - 1][i], rings[rings.len() - 1][j]]);
-    }
-    encode_binary_stl("bdd_box_crankshaft", &tris)
+fn make_flat_3175_tool(id: &str, tool_number: u32) -> Tool {
+    flat_endmill(id, tool_number, 3.175)
+        .name("3.175mm Flat Endmill")
+        .flutes(3)
+        .flute_length(24.0)
+        .stickout(30.0)
+        .overall_length(50.0)
+        .build()
 }
 
-fn circle_ring_dvec(x: f64, cz: f64, r: f64, n_seg: usize) -> Vec<DVec3> {
-    (0..n_seg)
-        .map(|i| {
-            let ang = TAU * (i as f64) / (n_seg as f64);
-            DVec3::new(x, r * ang.cos(), cz + r * ang.sin())
-        })
-        .collect()
-}
-
-fn stadium_ring_dvec(x: f64, z_half_span: f64, r: f64, n_seg: usize) -> Vec<DVec3> {
-    let half = n_seg / 2;
-    let mut pts = Vec::with_capacity(n_seg);
-    for i in 0..n_seg {
-        if i < half {
-            let ang = ((i as f64) / (half as f64)) * PI;
-            pts.push(DVec3::new(x, r * ang.cos(), z_half_span + r * ang.sin()));
-        } else {
-            let ang = PI + (((i - half) as f64) / ((n_seg - half) as f64)) * PI;
-            pts.push(DVec3::new(x, r * ang.cos(), -z_half_span + r * ang.sin()));
-        }
-    }
-    pts
-}
-
-fn build_eccentric_throw_crankshaft_stl() -> Vec<u8> {
-    let n_seg = 64usize;
-    let rings: Vec<Vec<DVec3>> = vec![
-        circle_ring_dvec(8.0, -10.0, 7.5, n_seg),
-        circle_ring_dvec(18.0, -10.0, 7.5, n_seg),
-        stadium_ring_dvec(18.0, 10.0, 8.0, n_seg),
-        stadium_ring_dvec(24.0, 10.0, 8.0, n_seg),
-        circle_ring_dvec(24.0, 10.0, 7.5, n_seg),
-        circle_ring_dvec(44.0, 10.0, 7.5, n_seg),
-        stadium_ring_dvec(44.0, 10.0, 8.0, n_seg),
-        stadium_ring_dvec(50.0, 10.0, 8.0, n_seg),
-        circle_ring_dvec(50.0, -10.0, 7.5, n_seg),
-        circle_ring_dvec(60.0, -10.0, 7.5, n_seg),
-    ];
-    let mut tris = Vec::new();
-    for s in 0..(rings.len() - 1) {
-        let ra = &rings[s];
-        let rb = &rings[s + 1];
-        for i in 0..n_seg {
-            let j = (i + 1) % n_seg;
-            tris.push([ra[i], ra[j], rb[j]]);
-            tris.push([ra[i], rb[j], rb[i]]);
-        }
-    }
-    let c0 = DVec3::new(8.0, 0.0, -10.0);
-    let c1 = DVec3::new(60.0, 0.0, -10.0);
-    for i in 0..n_seg {
-        let j = (i + 1) % n_seg;
-        tris.push([c0, rings[0][j], rings[0][i]]);
-        tris.push([c1, rings[rings.len() - 1][i], rings[rings.len() - 1][j]]);
-    }
-    encode_binary_stl("bdd_eccentric_crankshaft", &tris)
-}
-
-fn push_x_cylinder_tris(
-    tris: &mut Vec<[DVec3; 3]>,
-    x_min: f64,
-    x_max: f64,
-    cy: f64,
-    cz: f64,
-    radius: f64,
-    segs: usize,
-) {
-    let c0 = DVec3::new(x_min, cy, cz);
-    let c1 = DVec3::new(x_max, cy, cz);
-    for i in 0..segs {
-        let a0 = TAU * (i as f64) / (segs as f64);
-        let a1 = TAU * ((i + 1) % segs) as f64 / (segs as f64);
-        let p00 = DVec3::new(x_min, cy + radius * a0.cos(), cz + radius * a0.sin());
-        let p01 = DVec3::new(x_min, cy + radius * a1.cos(), cz + radius * a1.sin());
-        let p10 = DVec3::new(x_max, cy + radius * a0.cos(), cz + radius * a0.sin());
-        let p11 = DVec3::new(x_max, cy + radius * a1.cos(), cz + radius * a1.sin());
-        tris.push([p00, p10, p11]);
-        tris.push([p00, p11, p01]);
-        tris.push([c0, p01, p00]);
-        tris.push([c1, p10, p11]);
-    }
-}
-
-fn make_flat_3175_tool(id: &str, tool_number: u32) -> Result<Tool, StepError> {
-    let lib = default_starter_tool_library();
-    let mut t = lib
-        .tools
-        .iter()
-        .find(|tool| matches!(tool.geometry, CutterGeometry::FlatEndmill { .. }))
-        .ok_or_else(|| StepError::Execution("starter library missing flat endmill".to_string()))?
-        .clone();
-    t.id = ToolId(id.to_string());
-    t.tool_number = tool_number;
-    t.name = "3.175mm Flat Endmill".to_string();
-    t.stickout_length_mm = 30.0;
-    t.geometry = CutterGeometry::FlatEndmill {
-        diameter_mm: 3.175,
-        flute_length_mm: 24.0,
-        overall_length_mm: 50.0,
-        shank_diameter_mm: 3.175,
-        flutes: 3,
-    };
-    Ok(t)
-}
-
-fn make_ball_3175_tool(id: &str, tool_number: u32) -> Result<Tool, StepError> {
-    let lib = default_starter_tool_library();
-    let mut t = lib
-        .tools
-        .iter()
-        .find(|tool| matches!(tool.geometry, CutterGeometry::BallEndmill { .. }))
-        .ok_or_else(|| StepError::Execution("starter library missing ball endmill".to_string()))?
-        .clone();
-    t.id = ToolId(id.to_string());
-    t.tool_number = tool_number;
-    t.name = "3.175mm Ball Endmill".to_string();
-    t.stickout_length_mm = 30.0;
-    t.geometry = CutterGeometry::BallEndmill {
-        diameter_mm: 3.175,
-        flute_length_mm: 24.0,
-        overall_length_mm: 50.0,
-        shank_diameter_mm: 3.175,
-        flutes: 2,
-    };
-    Ok(t)
+fn make_ball_3175_tool(id: &str, tool_number: u32) -> Tool {
+    ball_endmill(id, tool_number, 3.175)
+        .name("3.175mm Ball Endmill")
+        .flutes(2)
+        .flute_length(24.0)
+        .stickout(30.0)
+        .overall_length(50.0)
+        .build()
 }
 
 fn measure_rotary_tp_metrics(tp: &GeneratedToolpath) -> (f64, f64, usize) {
@@ -332,7 +175,7 @@ fn given_box_stock_rotary_roughing(world: &mut BddWorld) -> Result<(), StepError
     let stl = build_box_crankshaft_stl();
     let doc = load_mesh_cad_document("box_crankshaft.stl", &stl, &MeshImportOptions::default())
         .map_err(|e| StepError::Execution(format!("load box crankshaft: {e}")))?;
-    let tool = make_flat_3175_tool("t_flat_box_rot", 1)?;
+    let tool = make_flat_3175_tool("t_flat_box_rot", 1);
 
     let max_stepdown = world.rng.f64_step("box_stepdown_mm", 1.8, 2.2, 0.2);
     let stepover = world.rng.f64_step("box_stepover_mm", 2.0, 2.4, 0.2);
@@ -553,8 +396,8 @@ fn given_offaxis_eccentric_finishing(world: &mut BddWorld) -> Result<(), StepErr
         &MeshImportOptions::default(),
     )
     .map_err(|e| StepError::Execution(format!("load eccentric crankshaft: {e}")))?;
-    let rough_tool = make_flat_3175_tool("t_flat_ecc", 1)?;
-    let finish_tool = make_ball_3175_tool("t_ball_ecc", 2)?;
+    let rough_tool = make_flat_3175_tool("t_flat_ecc", 1);
+    let finish_tool = make_ball_3175_tool("t_ball_ecc", 2);
 
     let cusp = world.rng.f64_step("ecc_cusp_mm", 0.04, 0.05, 0.005);
     let rough_stepdown = world.rng.f64_step("ecc_rough_stepdown_mm", 3.0, 3.6, 0.3);
@@ -778,8 +621,8 @@ fn then_offaxis_eccentric_ok(world: &mut BddWorld) -> Result<(), StepError> {
 
 fn given_rotary_advisor_and_parity(world: &mut BddWorld) -> Result<(), StepError> {
     let machine = builtin_carvera_air_machine();
-    let flat_tool = make_flat_3175_tool("t_flat_adv_rot", 1)?;
-    let ball_tool = make_ball_3175_tool("t_ball_adv_rot", 2)?;
+    let flat_tool = make_flat_3175_tool("t_flat_adv_rot", 1);
+    let ball_tool = make_ball_3175_tool("t_ball_adv_rot", 2);
 
     let stock_diam = world.rng.f64_step("adv_rot_diam_mm", 36.0, 40.0, 2.0);
     let parity_stepover = world.rng.f64_step("parity_stepover_mm", 4.0, 5.0, 0.5);

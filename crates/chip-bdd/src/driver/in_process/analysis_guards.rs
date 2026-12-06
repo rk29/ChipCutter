@@ -11,7 +11,7 @@ use chip_cam::{
     MachinabilitySeverity, Operation, OperationKind, ReachAnalysisResult,
     analyze_machinability_reach, apply_machinability_fix,
 };
-use chip_gui::{app::ChipCutterApp, panels::project_properties::ProjectPropertiesActions};
+use chip_gui::panels::project_properties::ProjectPropertiesActions;
 use chip_machines::{
     MachineDefinition, MachineStorageError, build_global_tool_catalog, builtin_global_tool_ids,
     builtin_machine_definitions, clone_machine_definition, delete_user_machine_in,
@@ -31,6 +31,7 @@ use chip_tools::{
 };
 
 use crate::{
+    builders::gui_harness::new_headless_app,
     driver::{
         DriverAdvisorFixOutcome, DriverFeedsCalcRequest, DriverFeedsCalcResult,
         DriverGlobalToolCatalogView, DriverGlobalToolEntry, DriverMachineProfileAction,
@@ -348,8 +349,7 @@ impl InProcessDriver {
         material_id: &str,
         op_kinds: &[OperationKind],
     ) -> Result<ProjectDocument, StepError> {
-        let ctx = egui::Context::default();
-        let mut app = ChipCutterApp::new_headless(&ctx);
+        let (_ctx, mut app) = new_headless_app();
         app.switch_active_machine(machine_id.to_string(), true);
         app.apply_project_properties(ProjectPropertiesActions {
             workpiece_material_changed: Some(ProjectMaterialSelection::builtin(material_id)),

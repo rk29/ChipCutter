@@ -11,12 +11,6 @@ mod tools_and_fusion;
 #[cfg(test)]
 mod tests;
 
-use chip_math::DisplayUnit;
-use chip_tools::{
-    CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
-    ToolId,
-};
-
 use crate::{
     registry::{StepError, StepRegistry},
     steps::common::generate_project_for_world,
@@ -59,55 +53,7 @@ pub fn register(reg: &mut StepRegistry) {
     chamfer_and_vcarve::register(reg);
 }
 
-// ── Shared `cam_2d`-local helpers & canonical When steps ─────────────────────────────────────────
-
-pub(super) fn make_thread_mill_tool(
-    id: &str,
-    tool_number: u32,
-    diameter_mm: f64,
-    pitch_mm: f64,
-    teeth_count: u32,
-) -> Tool {
-    let flute_len = (pitch_mm * f64::from(teeth_count.max(1))).max(0.8);
-    let neck_len = (flute_len + 14.0).max(20.0);
-    Tool {
-        id: ToolId(id.to_string()),
-        tool_number,
-        length_offset_number: tool_number,
-        diameter_offset_number: tool_number,
-        name: format!("Ø{diameter_mm:.2}mm P{pitch_mm:.2} Thread Mill"),
-        vendor: None,
-        product_id: None,
-        native_unit: DisplayUnit::Millimeter,
-        spindle_direction: SpindleDirection::Cw,
-        default_coolant: CoolantMode::Flood,
-        stickout_length_mm: neck_len + 8.0,
-        geometry: CutterGeometry::ThreadMill {
-            diameter_mm,
-            neck_diameter_mm: diameter_mm * 0.65,
-            neck_length_mm: neck_len,
-            pitch_mm,
-            teeth_count,
-            thread_angle_deg: 60.0,
-            flute_length_mm: flute_len,
-            overall_length_mm: neck_len + 25.0,
-            shank_diameter_mm: diameter_mm.max(6.0),
-            flutes: 3,
-        },
-        presets: vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
-            id: "al_thread",
-            name: "Aluminum Thread Mill",
-            material: "Aluminum 6061",
-            diameter_mm,
-            flutes: 3,
-            surface_speed_m_min: 140.0,
-            chipload_mm_tooth: 0.02,
-            default_stepdown_mm: pitch_mm,
-            default_stepover_mm: 0.5,
-            coolant_override: Some(CoolantMode::Flood),
-        })],
-    }
-}
+// ── Shared `cam_2d`-local canonical When steps ───────────────────────────────────────────────────
 
 pub(super) fn when_validate_project(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world

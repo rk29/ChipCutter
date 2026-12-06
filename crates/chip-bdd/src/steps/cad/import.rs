@@ -1,4 +1,4 @@
-//! CAD & STEP geometry BDD steps (Scenarios 1 & 2).
+//! STEP import geometric integrity and associative CAD reload rebinding BDD steps.
 
 use std::sync::atomic::AtomicBool;
 
@@ -11,17 +11,10 @@ use chip_cam::{
 };
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit};
 use chip_project::{ModelEntry, OperationReloadOutcome, ProjectDocument, compute_sha256_hex};
-use chip_tools::{
-    CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
-    ToolId,
-};
-use monstertruck_io::step::save::{CompleteStepDisplay, StepHeaderDescriptor, StepModels};
-use monstertruck_modeling::{
-    Face, Point3, Shell, Solid, Vector3, Wire,
-    builder::{self, SweepAngle},
-};
+use chip_tools::{CoolantMode, CuttingPreset, SurfaceSpeedPresetSpec, Tool};
 
 use crate::{
+    builders::{geometry::build_parametric_plate_step, tools::twist_drill},
     registry::{StepError, StepRegistry},
     world::{BddWorld, ReloadRebindState, StepIntegrityState},
 };
@@ -32,7 +25,7 @@ pub const STEP_Z_BOUND_TOL_MM: f64 = 0.005;
 pub const STEP_STRAY_BOUND_TOL_MM: f64 = 0.02;
 
 pub fn register(reg: &mut StepRegistry) {
-    // Scenario 1: STEP import geometric integrity
+    // STEP import geometric integrity
     reg.given(
         "a STEP model containing cylindrical through-holes and cylindrical counterbores with generated dimensions",
         given_step_model_with_holes_and_counterbores,
@@ -50,7 +43,7 @@ pub fn register(reg: &mut StepRegistry) {
         then_cylindrical_bores_and_counterbores_clean,
     );
 
-    // Scenario 2: Associative CAD reload rebinding
+    // Associative CAD reload rebinding
     reg.given(
         "a project referencing an initial STEP model with a generated hole operation bound to a cylindrical bore",
         given_project_with_initial_step_and_hole_op,
@@ -67,200 +60,6 @@ pub fn register(reg: &mut StepRegistry) {
         "the hole operation is flagged as out of date and needing regeneration",
         then_hole_op_flagged_out_of_date,
     );
-}
-
-/// Procedurally builds a manifold ISO 10303-21 STEP solid plate
-/// `[0..size_xyz[0]] x [0..size_xyz[1]] x [z_base..z_base+size_xyz[2]]`
-/// containing exact cylindrical through-holes and stepped cylindrical counterbores.
-pub fn build_parametric_plate_step(
-    file_name: &str,
-    size_xyz: [f64; 3],
-    z_base: f64,
-    through_holes: &[(f64, f64, f64)],
-    counterbores: &[(f64, f64, f64, f64, f64)],
-    permute_shell_order: bool,
-) -> Result<String, StepError> {
-    let [lx, ly, lz] = size_xyz;
-    let z_top = z_base + lz;
-
-    let v0 = builder::vertex(Point3::new(0.0, 0.0, z_base));
-    let v1 = builder::vertex(Point3::new(lx, 0.0, z_base));
-    let v2 = builder::vertex(Point3::new(lx, ly, z_base));
-    let v3 = builder::vertex(Point3::new(0.0, ly, z_base));
-    let outer_wire: Wire = vec![
-        builder::line(&v0, &v1),
-        builder::line(&v1, &v2),
-        builder::line(&v2, &v3),
-        builder::line(&v3, &v0),
-    ]
-    .into();
-
-    let mut bottom_wires = vec![outer_wire];
-    for &(cx, cy, r) in through_holes {
-        let seed = builder::vertex(Point3::new(cx + r, cy, z_base));
-        let wire_ccw: Wire = builder::revolve(
-            &seed,
-            Point3::new(cx, cy, z_base),
-            Vector3::unit_z(),
-            SweepAngle::Closed,
-            2,
-        );
-        bottom_wires.push(wire_ccw.inverse());
-    }
-
-    // Build stepped through-counterbore plugs separately so `base_solid` only extrudes outer +
-    // through-hole walls (zero duplicate faces!), while bottom & top caps share exact half-edges
-    // with the pilot and counterbore cavities.
-    let mut cb_shell_faces: Vec<Face> = Vec::new();
-    let mut cb_bottom_hole_wires: Vec<Wire> = Vec::new();
-    let mut cb_top_mouth_wires: Vec<Wire> = Vec::new();
-
-    for &(cx, cy, r_cb, r_pilot, cb_depth) in counterbores {
-        let z_floor = z_top - cb_depth;
-
-        // 1. Pilot through-bore cylinder from z_base -> z_floor
-        let pilot_seed = builder::vertex(Point3::new(cx + r_pilot, cy, z_base));
-        let pilot_wire_bot: Wire = builder::revolve(
-            &pilot_seed,
-            Point3::new(cx, cy, z_base),
-            Vector3::unit_z(),
-            SweepAngle::Closed,
-            2,
-        );
-        let pilot_bot_cap = builder::try_attach_plane(vec![pilot_wire_bot])
-            .map_err(|e| StepError::Execution(format!("pilot bottom plane: {e}")))?;
-        let pilot_plug = builder::extrude(&pilot_bot_cap, Vector3::new(0.0, 0.0, z_floor - z_base));
-        let mut pilot_faces: Vec<Face> = pilot_plug
-            .into_boundaries()
-            .into_iter()
-            .next()
-            .ok_or_else(|| StepError::Execution("missing pilot plug shell".to_string()))?
-            .into_iter()
-            .collect();
-        let pilot_top_cap = pilot_faces
-            .pop()
-            .ok_or_else(|| StepError::Execution("empty pilot plug".to_string()))?;
-        let pilot_bot_face = pilot_faces.remove(0);
-
-        let pilot_bot_wire = pilot_bot_face
-            .boundaries()
-            .into_iter()
-            .next()
-            .ok_or_else(|| StepError::Execution("missing pilot bottom wire".to_string()))?;
-        // `pilot_bot_face` is oriented outward (-Z), so its boundary wire winds CW when viewed from +Z.
-        // `old_bottom_face` is ALSO oriented outward (-Z), so an inner hole wire on `old_bottom_face`
-        // must wind OPPOSITE to `pilot_bot_wire` -> `pilot_bot_wire.inverse()`!
-        cb_bottom_hole_wires.push(pilot_bot_wire.inverse());
-
-        let pilot_top_wire = pilot_top_cap
-            .boundaries()
-            .into_iter()
-            .next()
-            .ok_or_else(|| StepError::Execution("missing pilot top wire".to_string()))?;
-
-        // Push inverted pilot cylindrical walls (normals point inward into bore)
-        for wall in pilot_faces {
-            cb_shell_faces.push(wall.inverse());
-        }
-
-        // 2. Counterbore annular shelf at z_floor + upper counterbore wall z_floor -> z_top
-        let cb_seed = builder::vertex(Point3::new(cx + r_cb, cy, z_floor));
-        let cb_wire_floor: Wire = builder::revolve(
-            &cb_seed,
-            Point3::new(cx, cy, z_floor),
-            Vector3::unit_z(),
-            SweepAngle::Closed,
-            2,
-        );
-        let cb_annulus =
-            builder::try_attach_plane(vec![cb_wire_floor, pilot_top_wire.inverse()])
-                .map_err(|e| StepError::Execution(format!("counterbore annulus plane: {e}")))?;
-        let shared_cb_wire_floor = cb_annulus.boundaries()[0].clone();
-        cb_shell_faces.push(cb_annulus);
-
-        let cb_disk = builder::try_attach_plane(vec![shared_cb_wire_floor])
-            .map_err(|e| StepError::Execution(format!("counterbore disk plane: {e}")))?;
-        let cb_plug = builder::extrude(&cb_disk, Vector3::new(0.0, 0.0, cb_depth));
-        let mut cb_faces: Vec<Face> = cb_plug
-            .into_boundaries()
-            .into_iter()
-            .next()
-            .ok_or_else(|| StepError::Execution("missing counterbore plug shell".to_string()))?
-            .into_iter()
-            .collect();
-        let cb_top_cap = cb_faces
-            .pop()
-            .ok_or_else(|| StepError::Execution("empty counterbore plug".to_string()))?;
-        // Skip cb_faces[0] (solid bottom cap at z_floor — replaced by cb_annulus!)
-        for wall in cb_faces.into_iter().skip(1) {
-            cb_shell_faces.push(wall.inverse());
-        }
-        let cb_mouth = cb_top_cap
-            .boundaries()
-            .into_iter()
-            .next()
-            .ok_or_else(|| StepError::Execution("missing counterbore top wire".to_string()))?;
-        cb_top_mouth_wires.push(cb_mouth.inverse());
-    }
-
-    let base_face = builder::try_attach_plane(bottom_wires)
-        .map_err(|e| StepError::Execution(format!("base plate plane: {e}")))?;
-    let base_solid = builder::extrude(&base_face, Vector3::new(0.0, 0.0, lz));
-    let mut base_faces: Vec<Face> = base_solid
-        .into_boundaries()
-        .into_iter()
-        .next()
-        .ok_or_else(|| StepError::Execution("missing extruded base shell".to_string()))?
-        .into_iter()
-        .collect();
-    let old_top_face = base_faces
-        .pop()
-        .ok_or_else(|| StepError::Execution("empty extruded base shell".to_string()))?;
-    let old_bottom_face = base_faces.remove(0);
-
-    let new_bottom_face = if cb_bottom_hole_wires.is_empty() {
-        old_bottom_face
-    } else {
-        let mut bot_wires = old_bottom_face.boundaries();
-        bot_wires.extend(cb_bottom_hole_wires);
-        builder::try_attach_plane(bot_wires).map_err(|e| {
-            StepError::Execution(format!("bottom plate plane with counterbores: {e}"))
-        })?
-    };
-
-    let mut top_wires = old_top_face.boundaries();
-    top_wires.extend(cb_top_mouth_wires);
-    let new_top_face = builder::try_attach_plane(top_wires)
-        .map_err(|e| StepError::Execution(format!("top plate plane: {e}")))?;
-
-    let mut all_faces = Vec::with_capacity(base_faces.len() + cb_shell_faces.len() + 2);
-    if permute_shell_order {
-        all_faces.push(new_top_face);
-        all_faces.extend(cb_shell_faces);
-        all_faces.extend(base_faces.into_iter().rev());
-        all_faces.push(new_bottom_face);
-    } else {
-        all_faces.push(new_bottom_face);
-        all_faces.extend(base_faces);
-        all_faces.extend(cb_shell_faces);
-        all_faces.push(new_top_face);
-    }
-
-    let shell: Shell = all_faces.into();
-    let solid = Solid::try_new(vec![shell])
-        .map_err(|e| StepError::Execution(format!("non-manifold parametric plate solid: {e}")))?;
-
-    let compressed = solid.compress();
-    let models: StepModels<'_, _, _, _> = [&compressed].into_iter().collect();
-    let header = StepHeaderDescriptor {
-        file_name: file_name.to_string(),
-        time_stamp: "2026-11-30T00:00:00".to_string(),
-        authors: vec!["ChipCutter BDD".to_string()],
-        organization: vec!["ChipCutter".to_string()],
-        organization_system: "monstertruck".to_string(),
-        authorization: String::new(),
-    };
-    Ok(CompleteStepDisplay::new(models, header).to_string())
 }
 
 fn given_step_model_with_holes_and_counterbores(world: &mut BddWorld) -> Result<(), StepError> {
@@ -535,30 +334,16 @@ fn then_cylindrical_bores_and_counterbores_clean(world: &mut BddWorld) -> Result
     verify_step_bores_and_no_stray_artifacts(doc, st, STEP_STRAY_BOUND_TOL_MM)
 }
 
-// ── Scenario 2: Associative CAD reload rebinding ─────────────────────────────────────────────────
+// ── Associative CAD reload rebinding ─────────────────────────────────────────────────────────────
 
 fn make_bdd_drill_tool(dia_mm: f64) -> Tool {
-    Tool {
-        id: ToolId("bdd_drill".to_string()),
-        tool_number: 1,
-        length_offset_number: 1,
-        diameter_offset_number: 1,
-        name: format!("{dia_mm:.1}mm Carbide Drill"),
-        vendor: None,
-        product_id: None,
-        native_unit: DisplayUnit::Millimeter,
-        spindle_direction: SpindleDirection::Cw,
-        default_coolant: CoolantMode::Flood,
-        stickout_length_mm: 30.0,
-        geometry: CutterGeometry::TwistDrill {
-            diameter_mm: dia_mm,
-            flute_length_mm: 28.0,
-            overall_length_mm: 60.0,
-            shank_diameter_mm: dia_mm,
-            point_angle_deg: 118.0,
-            flutes: 2,
-        },
-        presets: vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+    twist_drill("bdd_drill", 1, dia_mm)
+        .name(format!("{dia_mm:.1}mm Carbide Drill"))
+        .coolant(CoolantMode::Flood)
+        .flute_length(28.0)
+        .stickout(30.0)
+        .overall_length(60.0)
+        .with_preset(CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
             id: "bdd_drill_preset",
             name: "Al 6061 Drill",
             material: "Aluminum 6061",
@@ -569,8 +354,8 @@ fn make_bdd_drill_tool(dia_mm: f64) -> Tool {
             default_stepdown_mm: 3.0,
             default_stepover_mm: dia_mm * 0.5,
             coolant_override: None,
-        })],
-    }
+        }))
+        .build()
 }
 
 fn given_project_with_initial_step_and_hole_op(world: &mut BddWorld) -> Result<(), StepError> {

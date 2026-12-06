@@ -92,7 +92,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 9: Operation Suppression & Upstream Rest Invalidation ───────────────────────────────
+// ── Operation Suppression & Upstream Rest Invalidation ───────────────────────────────────────────
 
 fn given_setup_with_rough_rest_and_extra_generated_ops(
     world: &mut BddWorld,
@@ -468,7 +468,7 @@ fn then_edited_rough_and_downstream_rest_flagged_dirty(
     )
 }
 
-// ── Scenario 10: Engagement-Aware Feedrate Optimization ──────────────────────────────────────────
+// ── Engagement-Aware Feedrate Optimization ───────────────────────────────────────────────────────
 
 fn given_setup_with_corner_arc_pocket_and_canned_drill(
     world: &mut BddWorld,
@@ -942,7 +942,7 @@ fn then_feed_opt_preserves_rapids_plunges_and_drills(
     verify_feed_opt_preserves_rapids_plunges_and_drills(base_pkt, opt_pkt, base_drill, opt_drill)
 }
 
-// ── Scenario 11: Machinability Advisor Critical Hazard Detection & Fix ───────────────────────────
+// ── Machinability Advisor Critical Hazard Detection & Fix ────────────────────────────────────────
 
 fn given_setup_targeting_low_power_machine_with_aggressive_cut(
     world: &mut BddWorld,

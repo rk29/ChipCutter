@@ -2,8 +2,8 @@
 //! drag-and-drop reordering, Undo/Redo history, formula expression input, machine-switch tool
 //! swap, session guards, missing-model recovery, and 3D viewport picking & measurement.
 
+mod browser_and_undo;
 mod browser_controls;
-mod extended;
 mod session_and_viewport;
 mod state;
 mod viewport_and_hover;
@@ -22,7 +22,7 @@ pub use workspace_polish::WorkspacePolishCapture;
 /// Registers all GUI interaction, Project Browser, session, and viewport BDD steps on `reg`.
 pub fn register(reg: &mut StepRegistry) {
     viewport_and_hover::register(reg);
-    extended::register(reg);
+    browser_and_undo::register(reg);
     browser_controls::register(reg);
     session_and_viewport::register(reg);
     workspace_polish::register(reg);

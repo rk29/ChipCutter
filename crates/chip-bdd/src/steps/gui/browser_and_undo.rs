@@ -1,7 +1,6 @@
-//! Domain 7 GUI BDD steps: Project Browser selection & inspector focus, drag-and-drop reordering
-//! with strict cross-section rejection, Undo/Redo document history, parametric formula expression
-//! input & unit conversion, interactive machine-switch tool swap, and 3D viewport picking for
-//! cutting and keep-out targets.
+//! Project Browser selection & inspector focus, drag-and-drop reordering with strict cross-section
+//! rejection, Undo/Redo document history, parametric formula expression input & unit conversion,
+//! interactive machine-switch tool swap, and 3D viewport picking BDD steps.
 
 use std::sync::Arc;
 
@@ -12,7 +11,6 @@ use chip_cam::{
 };
 use chip_gui::{
     ExpressionInput,
-    app::ChipCutterApp,
     panels::{
         GeometryPickTarget, InspectorFocus, ViewportPickMode,
         browser::{
@@ -41,6 +39,7 @@ use super::state::{BrowserGeneratedNames, BrowserSelectObservation, DragReorderO
 use crate::{
     builders::gui_harness::{
         HeadlessBrowserSession, click_primary, find_text_rect, find_text_rect_containing,
+        new_headless_app, pump_ui_frame,
     },
     registry::{StepError, StepRegistry},
     steps::cad::build_parametric_plate_step,
@@ -134,7 +133,7 @@ pub fn register(reg: &mut StepRegistry) {
 
 // ── Shared headless egui helpers ────────────────────────────────────────────────────────────────
 
-// ── Scenario 15: Project Browser selection -> inspector focus ───────────────────────────────────
+// ── Project Browser selection -> inspector focus ─────────────────────────────────────────────────
 
 fn given_rich_project_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_rich_project_in_browser")?;
@@ -340,7 +339,7 @@ fn then_verify_browser_selection_focuses_inspectors(world: &mut BddWorld) -> Res
     verify_browser_selection_observations(&world.gui_state.browser_observations)
 }
 
-// ── Scenario 16: Drag-and-drop reordering & cross-section rejection ─────────────────────────────
+// ── Drag-and-drop reordering & cross-section rejection ───────────────────────────────────────────
 
 fn given_project_with_multiple_reorderable_sections(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_project_with_multiple_reorderable_sections")?;
@@ -578,7 +577,7 @@ fn then_verify_drag_reordering_and_cross_section_rejection(
     verify_drag_reorder_observations(&world.gui_state.drag_obs)
 }
 
-// ── Scenario 17: Undo/Redo document history ─────────────────────────────────────────────────────
+// ── Undo/Redo document history ───────────────────────────────────────────────────────────────────
 
 fn given_project_with_undo_history(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_project_with_undo_history")?;
@@ -722,7 +721,7 @@ fn then_verify_undo_redo_and_branch_clear(world: &mut BddWorld) -> Result<(), St
     )
 }
 
-// ── Scenario 18: Formula expression input & unit conversion ─────────────────────────────────────
+// ── Formula expression input & unit conversion ───────────────────────────────────────────────────
 
 fn given_expression_input_with_scoped_vars(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_expression_input_with_scoped_vars")?;
@@ -768,96 +767,73 @@ fn drive_expr_input_submit(
     time: &mut f64,
     text_to_enter: &str,
 ) -> Result<(), StepError> {
-    let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(420.0, 120.0));
+    let screen_size = egui::vec2(420.0, 120.0);
     let mut field_center: Option<Pos2> = None;
 
     // Frame 1: render widget to find its text box center
     *time += 0.1;
-    let mut out = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(screen),
-            time: Some(*time),
-            ..Default::default()
-        },
-        |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                let start = ui.cursor().min;
-                let _ = input.show(ui, "bdd_expr_field", eval_ctx);
-                field_center = Some(Pos2::new(start.x + 40.0, start.y + 10.0));
-            });
-        },
-    );
-    out.textures_delta.clear();
+    let _ = pump_ui_frame(ctx, screen_size, *time, Vec::new(), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
+            let start = ui.cursor().min;
+            let _ = input.show(ui, "bdd_expr_field", eval_ctx);
+            field_center = Some(Pos2::new(start.x + 40.0, start.y + 10.0));
+        });
+    });
     let click_pos = field_center.ok_or_else(|| {
         StepError::Execution("failed to locate expression input widget".to_string())
     })?;
 
     // Frame 2: click text box to focus
     *time += 0.1;
-    let mut out = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(screen),
-            time: Some(*time),
-            events: click_primary(click_pos),
-            ..Default::default()
-        },
-        |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                let _ = input.show(ui, "bdd_expr_field", eval_ctx);
-            });
-        },
-    );
-    out.textures_delta.clear();
+    let _ = pump_ui_frame(ctx, screen_size, *time, click_primary(click_pos), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
+            let _ = input.show(ui, "bdd_expr_field", eval_ctx);
+        });
+    });
 
     // Frame 3: select all, type formula, and press Enter to commit
     *time += 0.1;
-    let mut out = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(screen),
-            time: Some(*time),
-            events: vec![
-                egui::Event::Key {
-                    key: egui::Key::A,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                    modifiers: egui::Modifiers::COMMAND,
-                },
-                egui::Event::Text(text_to_enter.to_string()),
-                egui::Event::Key {
-                    key: egui::Key::Enter,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-            ..Default::default()
-        },
+    let _ = pump_ui_frame(
+        ctx,
+        screen_size,
+        *time,
+        vec![
+            egui::Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            },
+            egui::Event::Text(text_to_enter.to_string()),
+            egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
         |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 let _ = input.show(ui, "bdd_expr_field", eval_ctx);
             });
         },
     );
-    out.textures_delta.clear();
 
     // Frame 4: click outside to ensure focus is released cleanly
     *time += 0.1;
-    let mut out = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(screen),
-            time: Some(*time),
-            events: click_primary(Pos2::new(390.0, 100.0)),
-            ..Default::default()
-        },
+    let _ = pump_ui_frame(
+        ctx,
+        screen_size,
+        *time,
+        click_primary(Pos2::new(390.0, 100.0)),
         |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 let _ = input.show(ui, "bdd_expr_field", eval_ctx);
             });
         },
     );
-    out.textures_delta.clear();
     Ok(())
 }
 
@@ -960,7 +936,7 @@ fn then_verify_expression_eval_and_error_safety(world: &mut BddWorld) -> Result<
     })
 }
 
-// ── Scenario 19: Machine switch tool swap ───────────────────────────────────────────────────────
+// ── Machine switch tool swap ─────────────────────────────────────────────────────────────────────
 
 fn given_project_for_machine_switch_tool_swap(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_project_for_machine_switch_tool_swap")?;
@@ -1056,25 +1032,17 @@ fn when_switch_machine_and_confirm_tool_swap(world: &mut BddWorld) -> Result<(),
     );
 
     let ctx = egui::Context::default();
-    let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(1024.0, 768.0));
+    let screen_size = egui::vec2(1024.0, 768.0);
     let mut time = 1.0_f64;
 
     // Warmup frames so anchored egui::Window finishes computing centered layout
     let mut confirm_rect = None;
     for _ in 0..3 {
         time += 0.1;
-        let mut out = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(screen),
-                time: Some(time),
-                ..Default::default()
-            },
-            |ui| {
-                let _ = modal.show(ui.ctx(), AppTheme::Dark);
-            },
-        );
-        out.textures_delta.clear();
-        confirm_rect = find_text_rect_containing(&out.shapes, "Switch Machine & Swap Tools");
+        let shapes = pump_ui_frame(&ctx, screen_size, time, Vec::new(), |ui| {
+            let _ = modal.show(ui.ctx(), AppTheme::Dark);
+        });
+        confirm_rect = find_text_rect_containing(&shapes, "Switch Machine & Swap Tools");
         if confirm_rect.is_some() {
             break;
         }
@@ -1088,18 +1056,15 @@ fn when_switch_machine_and_confirm_tool_swap(world: &mut BddWorld) -> Result<(),
     // Frame 2: click confirm button to obtain commit payload
     time += 0.1;
     let mut commit_opt = None;
-    let mut out2 = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(screen),
-            time: Some(time),
-            events: click_primary(confirm_rect.center()),
-            ..Default::default()
-        },
+    let _ = pump_ui_frame(
+        &ctx,
+        screen_size,
+        time,
+        click_primary(confirm_rect.center()),
         |ui| {
             commit_opt = modal.show(ui.ctx(), AppTheme::Dark);
         },
     );
-    out2.textures_delta.clear();
 
     let commit = commit_opt.ok_or_else(|| {
         StepError::Execution("clicking confirm in MachineToolSwapModal did not commit".to_string())
@@ -1273,7 +1238,7 @@ fn then_verify_machine_switch_tool_swap(world: &mut BddWorld) -> Result<(), Step
     )
 }
 
-// ── Scenario 20: 3D Viewport picking for cutting & keep-out targets ─────────────────────────────
+// ── 3D Viewport picking for cutting & keep-out targets ───────────────────────────────────────────
 
 fn given_open_cad_model_in_3d_viewport(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_open_cad_model_in_3d_viewport")?;
@@ -1311,8 +1276,7 @@ fn given_open_cad_model_in_3d_viewport(world: &mut BddWorld) -> Result<(), StepE
         Operation::new("op_drill", "Drill Target", OperationKind::DrillBore),
     ];
 
-    let egui_ctx = egui::Context::default();
-    let mut app = ChipCutterApp::new_headless(&egui_ctx);
+    let (_egui_ctx, mut app) = new_headless_app();
     app.install_headless_scene(project, Arc::clone(&doc), 1, ToolpathCache::new(16), 0);
     app.sync_viewport_scene_state();
 

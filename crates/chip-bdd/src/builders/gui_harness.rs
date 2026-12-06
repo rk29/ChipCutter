@@ -7,16 +7,20 @@ use std::{
 };
 
 use chip_cam::{FixtureBody, Operation, OperationKind, OperationStatus, SharedAvoidRegion};
-use chip_gui::panels::{
-    GeometryPickTarget, InspectorFocus, OperationTab, SetupTab, ViewportPickMode,
-    browser::{CamBrowserCtx, show_cam_browser},
-    keepout_inspector::{KeepOutInspectorCtx, show_keepout_inspector},
-    model_inspector::{ModelInspectorCtx, show_model_inspector},
-    operation_inspector::{OperationInspectorCtx, show_operation_inspector},
-    project_properties::{ProjectPropertiesCtx, show_project_inspector},
-    project_tool_inspector::{ProjectToolInspectorCtx, show_project_tool_inspector},
-    setup_inspector::{FixtureSafetySummary, SetupInspectorCtx, show_setup_inspector},
-    sketch_inspector::{SketchInspectorCtx, show_sketch_inspector},
+use chip_gui::{
+    app::ChipCutterApp,
+    panels::{
+        GeometryPickTarget, InspectorFocus, OperationTab, SetupTab, ViewportPickMode,
+        browser::{CamBrowserCtx, show_cam_browser},
+        keepout_inspector::{KeepOutInspectorCtx, show_keepout_inspector},
+        model_inspector::{ModelInspectorCtx, show_model_inspector},
+        operation_inspector::{OperationInspectorCtx, show_operation_inspector},
+        project_properties::{ProjectPropertiesCtx, show_project_inspector},
+        project_tool_inspector::{ProjectToolInspectorCtx, show_project_tool_inspector},
+        setup_inspector::{FixtureSafetySummary, SetupInspectorCtx, show_setup_inspector},
+        sketch_inspector::{SketchInspectorCtx, show_sketch_inspector},
+    },
+    theme::{AppTheme, apply_theme},
 };
 use chip_machines::{MachineDefinition, builtin_machine_definitions};
 use chip_math::{EvalContext, ParamLength};
@@ -26,6 +30,48 @@ use chip_tools::{ToolLibrary, default_starter_tool_library};
 use egui::{Pos2, Rect};
 
 use crate::registry::StepError;
+
+// ── 0. Headless ChipCutterApp & UI Frame Pump Helpers ────────────────────────────────────────────
+
+/// Creates a fresh isolated [`egui::Context`] paired with a headless [`ChipCutterApp`].
+#[must_use]
+pub fn new_headless_app() -> (egui::Context, ChipCutterApp) {
+    let ctx = egui::Context::default();
+    let app = ChipCutterApp::new_headless(&ctx);
+    (ctx, app)
+}
+
+/// Creates a fresh isolated [`egui::Context`] with `theme` applied, paired with a headless
+/// [`ChipCutterApp`].
+#[must_use]
+pub fn new_headless_app_with_theme(theme: AppTheme) -> (egui::Context, ChipCutterApp) {
+    let ctx = egui::Context::default();
+    apply_theme(&ctx, theme);
+    let app = ChipCutterApp::new_headless(&ctx);
+    (ctx, app)
+}
+
+/// Runs a single headless `egui` frame with explicit viewport size, timestamp, and input events,
+/// discarding texture deltas and returning the emitted [`egui::epaint::ClippedShape`] list.
+pub fn pump_ui_frame(
+    ctx: &egui::Context,
+    screen_size: egui::Vec2,
+    time: f64,
+    events: Vec<egui::Event>,
+    ui_fn: impl FnMut(&mut egui::Ui),
+) -> Vec<egui::epaint::ClippedShape> {
+    let mut out = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen_size)),
+            time: Some(time),
+            events,
+            ..Default::default()
+        },
+        ui_fn,
+    );
+    out.textures_delta.clear();
+    out.shapes
+}
 
 // ── 1. Headless Project Browser & Inspector Session ──────────────────────────────────────────────
 
@@ -129,42 +175,32 @@ impl HeadlessBrowserSession {
     ) -> Vec<egui::epaint::ClippedShape> {
         self.time += self.time_step;
         let toolpath_cache = external_cache.unwrap_or(&self.cache);
-        let mut out = self.ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.screen_size)),
-                time: Some(self.time),
-                events,
-                ..Default::default()
-            },
-            |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let _ = show_cam_browser(
-                        ui,
-                        CamBrowserCtx {
-                            project,
-                            global_tools: &self.global_tools,
-                            active_machine: None,
-                            resolved_active_setup: None,
-                            history: &mut self.history,
-                            toolpath_cache,
-                            cad_doc: None,
-                            cad_revision: 0,
-                            active_setup_idx: &mut self.active_setup_idx,
-                            focus: &mut self.focus,
-                            setup_tab: &mut self.setup_tab,
-                            op_tab: &mut self.op_tab,
-                            pick_mode: &mut self.pick_mode,
-                            hidden_operation_ids: &mut self.hidden,
-                            editing_shared_avoid_id: &mut self.editing_avoid,
-                            selected_sketch_entity_idx: &mut self.sel_ent,
-                            selected_fixture_idx: &mut self.sel_fix,
-                        },
-                    );
-                });
-            },
-        );
-        out.textures_delta.clear();
-        out.shapes
+        pump_ui_frame(&self.ctx, self.screen_size, self.time, events, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = show_cam_browser(
+                    ui,
+                    CamBrowserCtx {
+                        project,
+                        global_tools: &self.global_tools,
+                        active_machine: None,
+                        resolved_active_setup: None,
+                        history: &mut self.history,
+                        toolpath_cache,
+                        cad_doc: None,
+                        cad_revision: 0,
+                        active_setup_idx: &mut self.active_setup_idx,
+                        focus: &mut self.focus,
+                        setup_tab: &mut self.setup_tab,
+                        op_tab: &mut self.op_tab,
+                        pick_mode: &mut self.pick_mode,
+                        hidden_operation_ids: &mut self.hidden,
+                        editing_shared_avoid_id: &mut self.editing_avoid,
+                        selected_sketch_entity_idx: &mut self.sel_ent,
+                        selected_fixture_idx: &mut self.sel_fix,
+                    },
+                );
+            });
+        })
     }
 
     /// Renders the Inspector panel matching the current [`InspectorFocus`] and returns all drawn
@@ -172,12 +208,11 @@ impl HeadlessBrowserSession {
     pub fn render_focused_inspector(&mut self, project: &mut ProjectDocument) -> Vec<String> {
         self.time += self.time_step;
         let eval_ctx = EvalContext::new(project.display_units);
-        let mut out = self.inspector_ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(440.0, 900.0))),
-                time: Some(self.time),
-                ..Default::default()
-            },
+        let shapes = pump_ui_frame(
+            &self.inspector_ctx,
+            egui::vec2(440.0, 900.0),
+            self.time,
+            Vec::new(),
             |ui| {
                 egui::CentralPanel::default().show(ui, |ui| match self.focus {
                     InspectorFocus::Project => {
@@ -330,9 +365,8 @@ impl HeadlessBrowserSession {
                 });
             },
         );
-        out.textures_delta.clear();
         let mut texts = Vec::new();
-        for cs in &out.shapes {
+        for cs in &shapes {
             collect_texts(&cs.shape, &mut texts);
         }
         texts

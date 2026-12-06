@@ -69,7 +69,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 3: 3D Edge Deburring Wall-Clearance Trimming ────────────────────────────────────────
+// ── 3D Edge Deburring Wall-Clearance Trimming ────────────────────────────────────────────────────
 
 fn given_setup_with_stepped_shelf_adjacent_wall(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("s3_part_x_mm", 54.0, 72.0, 4.0);
@@ -299,7 +299,7 @@ fn then_deburr3d_trims_clear_of_adjacent_wall(world: &mut BddWorld) -> Result<()
     verify_deburr3d_wall_clearance(&tp, st, 0.08)
 }
 
-// ── Scenario 4: Undercut T-Slot & Dovetail Open-Air Entry/Exit ───────────────────────────────────
+// ── Undercut T-Slot & Dovetail Open-Air Entry/Exit ───────────────────────────────────────────────
 
 fn given_setup_with_open_ended_tslot_and_dovetail(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("s4_stock_x_mm", 80.0, 110.0, 10.0);
@@ -535,7 +535,7 @@ fn then_undercut_plunges_and_retracts_in_open_air(world: &mut BddWorld) -> Resul
     Ok(())
 }
 
-// ── Scenario 5: Invalid Undercut / Underside Deburr Validation Errors ────────────────────────────
+// ── Invalid Undercut / Underside Deburr Validation Errors ────────────────────────────────────────
 
 fn given_setup_with_invalid_undercut_and_deburr_ops(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("s5_plate_x_mm", 70.0, 90.0, 10.0);

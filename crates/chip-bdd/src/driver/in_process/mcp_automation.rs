@@ -3,10 +3,10 @@
 
 use std::path::Path;
 
-use chip_gui::app::ChipCutterApp;
 use serde_json::{Value, json};
 
 use crate::{
+    builders::gui_harness::new_headless_app,
     driver::{
         DriverMcpAuthorizedUndoOutcome, DriverMcpSecurityRejectionOutcome,
         in_process::InProcessDriver, mcp_shared,
@@ -72,8 +72,7 @@ impl InProcessDriver {
         bearer_token: &str,
         authorized_op_name: &str,
     ) -> Result<DriverMcpSecurityRejectionOutcome, StepError> {
-        let ctx = egui::Context::default();
-        let mut app = ChipCutterApp::new_headless(&ctx);
+        let (ctx, mut app) = new_headless_app();
         mcp_shared::run_embedded_gui_mcp_security_rejections(
             &mut app,
             &ctx,
@@ -87,8 +86,7 @@ impl InProcessDriver {
         bearer_token: &str,
         authorized_op_name: &str,
     ) -> Result<DriverMcpAuthorizedUndoOutcome, StepError> {
-        let ctx = egui::Context::default();
-        let mut app = ChipCutterApp::new_headless(&ctx);
+        let (ctx, mut app) = new_headless_app();
         mcp_shared::run_embedded_gui_mcp_authorized_edit_and_undo(
             &mut app,
             &ctx,

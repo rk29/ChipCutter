@@ -1,8 +1,6 @@
 //! 2D sketches, parametric formulas, construction geometry, face-anchored 3D sketches,
 //! DXF/SVG vector import, and CAM typography BDD steps (`behavior/sketches/*.feature`, Rules 3 & 4).
 
-use std::fmt::Write as _;
-
 use chip_cad::{CadKernel, FaceId, MonstertruckKernel, SurfaceKind};
 use chip_cam::{
     BoxAnchor27, CamError, FixedBoxXyAlign, FixedBoxZAlign, Setup, StockConfig, WcsOriginMode,
@@ -20,9 +18,9 @@ use chip_sketch::{
 };
 
 use crate::{
+    builders::geometry::{build_parametric_plate_step, build_synthetic_dxf_bytes},
     driver::DriverParametricSketchSpec,
     registry::{StepError, StepRegistry},
-    steps::cad::build_parametric_plate_step,
     world::BddWorld,
 };
 
@@ -1031,70 +1029,6 @@ fn then_selection_rejected_for_spindle_alignment(world: &mut BddWorld) -> Result
 }
 
 // ── 8. DXF & SVG vector artwork import ───────────────────────────────────────────────────────────
-
-/// Builds a minimal ASCII DXF document with:
-/// - `$INSUNITS = 4` (mm) so an explicit inch override is verified,
-/// - `ARTWORK` outer rectangle `[0..outer_w] x [0..outer_h]` with a small endpoint gap `gap_in`,
-/// - `ARTWORK` centered inner island rectangle `[ix0..ix1] x [iy0..iy1]`,
-/// - `DEFPOINTS` non-printing oversized border far outside the artwork bounds.
-fn build_synthetic_dxf_bytes(
-    outer_w_in: f64,
-    outer_h_in: f64,
-    island_w_in: f64,
-    island_h_in: f64,
-    gap_in: f64,
-) -> Vec<u8> {
-    let mut s = String::new();
-    s.push_str("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n");
-    s.push_str("0\nSECTION\n2\nENTITIES\n");
-
-    let push_line = |buf: &mut String, layer: &str, x0: f64, y0: f64, x1: f64, y1: f64| {
-        let _ = write!(
-            buf,
-            "0\nLINE\n8\n{layer}\n10\n{x0:.8}\n20\n{y0:.8}\n30\n0.0\n11\n{x1:.8}\n21\n{y1:.8}\n31\n0.0\n"
-        );
-    };
-
-    // Outer rectangle with deliberate small endpoint gap at (0, 0) -> (0, gap_in)
-    push_line(&mut s, "ARTWORK", 0.0, 0.0, outer_w_in, 0.0);
-    push_line(&mut s, "ARTWORK", outer_w_in, 0.0, outer_w_in, outer_h_in);
-    push_line(&mut s, "ARTWORK", outer_w_in, outer_h_in, 0.0, outer_h_in);
-    push_line(&mut s, "ARTWORK", 0.0, outer_h_in, 0.0, gap_in);
-
-    // Centered closed inner island on ARTWORK
-    let ix0 = 0.5 * (outer_w_in - island_w_in);
-    let iy0 = 0.5 * (outer_h_in - island_h_in);
-    let ix1 = ix0 + island_w_in;
-    let iy1 = iy0 + island_h_in;
-    push_line(&mut s, "ARTWORK", ix0, iy0, ix1, iy0);
-    push_line(&mut s, "ARTWORK", ix1, iy0, ix1, iy1);
-    push_line(&mut s, "ARTWORK", ix1, iy1, ix0, iy1);
-    push_line(&mut s, "ARTWORK", ix0, iy1, ix0, iy0);
-
-    // Oversized non-printing helper frame on DEFPOINTS (must be omitted!)
-    let pad = 25.0;
-    push_line(&mut s, "DEFPOINTS", -pad, -pad, outer_w_in + pad, -pad);
-    push_line(
-        &mut s,
-        "DEFPOINTS",
-        outer_w_in + pad,
-        -pad,
-        outer_w_in + pad,
-        outer_h_in + pad,
-    );
-    push_line(
-        &mut s,
-        "DEFPOINTS",
-        outer_w_in + pad,
-        outer_h_in + pad,
-        -pad,
-        outer_h_in + pad,
-    );
-    push_line(&mut s, "DEFPOINTS", -pad, outer_h_in + pad, -pad, -pad);
-
-    s.push_str("0\nENDSEC\n0\nEOF\n");
-    s.into_bytes()
-}
 
 fn given_dxf_drawing_with_inch_gap_layer_island(world: &mut BddWorld) -> Result<(), StepError> {
     let outer_w_in = world.rng.f64_step("dxf_outer_w_in", 3.0, 6.0, 0.5);

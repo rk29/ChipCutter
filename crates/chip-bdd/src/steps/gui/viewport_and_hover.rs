@@ -1,4 +1,4 @@
-//! Headless GUI & 3D Viewport responsiveness BDD steps (Scenarios 9 & 10).
+//! Headless GUI Project Browser hover safety & 3D Viewport responsiveness BDD steps.
 
 use std::{sync::Arc, time::Instant};
 
@@ -7,7 +7,7 @@ use chip_cam::{
     BoxAnchor27, HeightReference, HeightSpec, Operation, OperationKind, Setup, StockConfig,
     StrategyParams, WcsOrientationMode, WcsOriginMode, WorkOffsetSlot,
 };
-use chip_gui::{ViewportRenderer, app::ChipCutterApp};
+use chip_gui::ViewportRenderer;
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, ParamLength};
 use chip_project::{
     AllSetupsSimRequest, ModelEntry, ProjectDocument, ToolpathCache, compute_sha256_hex,
@@ -22,7 +22,8 @@ use egui::{Pos2, Rect};
 
 use crate::{
     builders::gui_harness::{
-        HeadlessBrowserSession, click_primary, find_text_rect, trailing_widget_clusters,
+        HeadlessBrowserSession, click_primary, find_text_rect, new_headless_app, pump_ui_frame,
+        trailing_widget_clusters,
     },
     registry::{StepError, StepRegistry},
     steps::cad::build_parametric_plate_step,
@@ -37,7 +38,7 @@ pub const HW_GPU_FRAME_BUDGET_MS: f64 = 16.6;
 pub const SW_CPU_PREP_BUDGET_MS: f64 = 8.0;
 
 pub fn register(reg: &mut StepRegistry) {
-    // Scenario 9: Project Browser sketch visibility hover safety
+    // Project Browser sketch visibility hover safety
     reg.given(
         "an open project containing a sketch in the Project Browser",
         given_open_project_with_sketch_in_browser,
@@ -59,7 +60,7 @@ pub fn register(reg: &mut StepRegistry) {
         then_clicking_toggles_visibility_without_deleting,
     );
 
-    // Scenario 10: Responsive 3D viewport navigation on multi-setup projects
+    // Responsive 3D viewport navigation on multi-setup projects
     reg.given(
         "an open project with carryover-chained setups, sketches, generated toolpaths, and active 3D stock simulation",
         given_open_carryover_project_with_sketches_toolpaths_and_sim,
@@ -74,7 +75,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 9: Project Browser Sketch Visibility Hover Safety ───────────────────────────────────
+// ── Project Browser Sketch Visibility Hover Safety ───────────────────────────────────────────────
 
 fn given_open_project_with_sketch_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_open_project_with_sketch_in_browser")?;
@@ -404,7 +405,7 @@ fn then_clicking_toggles_visibility_without_deleting(
     Ok(())
 }
 
-// ── Scenario 10: Responsive 3D Viewport Navigation on Multi-Setup Projects ───────────────────────
+// ── Responsive 3D Viewport Navigation on Multi-Setup Projects ────────────────────────────────────
 
 fn given_open_carryover_project_with_sketches_toolpaths_and_sim(
     world: &mut BddWorld,
@@ -653,8 +654,7 @@ fn when_continuously_orbit_pan_zoom_viewport(world: &mut BddWorld) -> Result<(),
         }
     }
 
-    let egui_ctx = egui::Context::default();
-    let mut app = ChipCutterApp::new_headless(&egui_ctx);
+    let (egui_ctx, mut app) = new_headless_app();
     let mut cache_clone = ToolpathCache::new(64);
     let mut project_for_app = project;
     let _ = generate_project_blocking(
@@ -719,19 +719,17 @@ fn when_continuously_orbit_pan_zoom_viewport(world: &mut BddWorld) -> Result<(),
 
         // 2. Real ChipCutter scene sync + headless egui frame tick
         app.sync_viewport_scene_state();
-        let mut out = egui_ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(viewport_rect),
-                time: Some(egui_time),
-                ..Default::default()
-            },
+        let _ = pump_ui_frame(
+            &egui_ctx,
+            viewport_rect.size(),
+            egui_time,
+            Vec::new(),
             |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.label("Viewport Frame");
                 });
             },
         );
-        out.textures_delta.clear();
 
         let cam = app.camera_mut().clone();
         let doc_pair = app.effective_cad_doc_and_rev();

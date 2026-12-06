@@ -17,13 +17,13 @@ pub fn register(reg: &mut StepRegistry) {
         when_run_stock_simulation_for_setup,
     );
 
-    // Scenario 5: Holding tab bridge material check
+    // Holding tab bridge material check
     reg.then(
         "uncut bridge material remains at every generated tab location connecting the part to the surrounding stock",
         then_uncut_bridge_remains_at_all_tabs,
     );
 
-    // Scenario 6: 3D finishing gouge accuracy check
+    // 3D finishing gouge accuracy check
     reg.then(
         "the maximum simulated gouge depth into the target surface does not exceed the configured gouge tolerance",
         then_max_simulated_gouge_within_tolerance,

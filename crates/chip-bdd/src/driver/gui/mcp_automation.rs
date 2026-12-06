@@ -3,10 +3,10 @@
 
 use std::path::Path;
 
-use chip_gui::app::ChipCutterApp;
 use serde_json::Value;
 
 use crate::{
+    builders::gui_harness::new_headless_app,
     driver::{
         DriverMcpAuthorizedUndoOutcome, DriverMcpSecurityRejectionOutcome, gui::GuiDriver,
         mcp_shared,
@@ -21,9 +21,9 @@ impl GuiDriver {
         calls: &[(&str, Value)],
         _validate_project_path: Option<&Path>,
     ) -> Result<Vec<Value>, StepError> {
-        let mut app = ChipCutterApp::new_headless(&self.ctx);
+        let (ctx, mut app) = new_headless_app();
         let addr = app
-            .start_embedded_mcp_server(&self.ctx, chip_mcp::HttpServerConfig::loopback(0))
+            .start_embedded_mcp_server(&ctx, chip_mcp::HttpServerConfig::loopback(0))
             .map_err(|e| StepError::Execution(format!("start GUI MCP server: {e}")))?;
         let host = format!("127.0.0.1:{}", addr.port());
 
@@ -33,7 +33,7 @@ impl GuiDriver {
             let tool_name = (*name).to_string();
             let args = arguments.clone();
             let id = (idx as i64) + 1;
-            let call_res = mcp_shared::run_with_gui_mcp_pump(&mut app, &self.ctx, move || {
+            let call_res = mcp_shared::run_with_gui_mcp_pump(&mut app, &ctx, move || {
                 mcp_shared::http_call_tool(addr, &h, None, id, &tool_name, args)
             });
             match call_res {
@@ -59,10 +59,10 @@ impl GuiDriver {
         bearer_token: &str,
         authorized_op_name: &str,
     ) -> Result<DriverMcpSecurityRejectionOutcome, StepError> {
-        let mut app = ChipCutterApp::new_headless(&self.ctx);
+        let (ctx, mut app) = new_headless_app();
         mcp_shared::run_embedded_gui_mcp_security_rejections(
             &mut app,
-            &self.ctx,
+            &ctx,
             bearer_token,
             authorized_op_name,
         )
@@ -73,10 +73,10 @@ impl GuiDriver {
         bearer_token: &str,
         authorized_op_name: &str,
     ) -> Result<DriverMcpAuthorizedUndoOutcome, StepError> {
-        let mut app = ChipCutterApp::new_headless(&self.ctx);
+        let (ctx, mut app) = new_headless_app();
         mcp_shared::run_embedded_gui_mcp_authorized_edit_and_undo(
             &mut app,
-            &self.ctx,
+            &ctx,
             bearer_token,
             authorized_op_name,
         )

@@ -68,7 +68,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 7, 8, 9: Workholding Fixtures & Reusable Keep-Out Regions ───────────────────────────
+// ── Workholding Fixtures & Reusable Keep-Out Regions ─────────────────────────────────────────────
 
 fn when_add_workholding_fixtures_and_fixture_model(world: &mut BddWorld) -> Result<(), StepError> {
     let clamp_x = world

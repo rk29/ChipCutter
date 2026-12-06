@@ -74,7 +74,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 6: 4th-Axis Rotary Bounds & Chuck Keep-Out ──────────────────────────────────────────
+// ── 4th-Axis Rotary Bounds & Chuck Keep-Out ──────────────────────────────────────────────────────
 
 fn given_rotary_setup_with_shaft_and_chuck(world: &mut BddWorld) -> Result<(), StepError> {
     let shaft_len = world.rng.f64_step("s6_shaft_len_mm", 70.0, 90.0, 5.0);
@@ -284,7 +284,7 @@ fn then_rotary_cuts_stay_within_bounds_and_clear_of_chuck(
     verify_rotary_bounds_and_chuck_clearance(&tp, st)
 }
 
-// ── Scenario 7: Indexed Multi-Angle Rotary Stock Carryover ───────────────────────────────────────
+// ── Indexed Multi-Angle Rotary Stock Carryover ───────────────────────────────────────────────────
 
 fn given_indexed_rotary_setup_with_sequential_rest_ops(
     world: &mut BddWorld,
@@ -504,7 +504,7 @@ fn then_indexed_rotary_carries_stock_and_cuts_less(world: &mut BddWorld) -> Resu
     )
 }
 
-// ── Scenario 8: Inverted Rotary Angular Span Error & Wrapped Chuck Intrusion Warning ─────────────
+// ── Inverted Rotary Angular Span Error & Wrapped Chuck Intrusion Warning ─────────────────────────
 
 fn given_rotary_setup_with_inverted_span_and_chuck_wrap(
     world: &mut BddWorld,

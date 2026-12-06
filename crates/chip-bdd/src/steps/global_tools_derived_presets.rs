@@ -34,7 +34,7 @@ const MILO_1_5_MACHINE_ID: &str = "milo-1.5";
 /// Mutable state for global tool & physics-derived material preset scenarios.
 #[derive(Debug, Default)]
 pub struct GlobalToolsDerivedPresetsState {
-    // Scenario 1: Mismatch detection, derived preset upgrade, override, Undo
+    // Mismatch detection, derived preset upgrade, override, Undo
     pub mismatch_req: Option<DerivedPresetMismatchRequest>,
     pub mismatch_machine: Option<MachineDefinition>,
     pub mismatch_cutter: Option<Tool>,
@@ -45,13 +45,13 @@ pub struct GlobalToolsDerivedPresetsState {
     pub mismatch_updated_count: Option<usize>,
     pub mismatch_applied_project: Option<ProjectDocument>,
 
-    // Scenario 2: Materializing derived preset & project persistence
+    // Materializing derived preset & project persistence
     pub materialize_req: Option<MaterializePresetRequest>,
     pub materialize_machine: Option<MachineDefinition>,
     pub materialize_cutter: Option<Tool>,
     pub materialize_saved_preset_id: Option<String>,
 
-    // Scenario 3: Global tool library cross-machine availability
+    // Global tool library cross-machine availability
     pub global_tools_req: Option<GlobalToolCatalogRequest>,
     pub global_tools_temp_guard: Option<TempExtractGuard>,
     pub global_tools_cfg_dir: Option<PathBuf>,
@@ -66,7 +66,7 @@ pub struct GlobalToolsDerivedPresetsState {
 
 /// Registers canonical composable step bindings for `global_tools_and_derived_presets.feature`.
 pub fn register(reg: &mut StepRegistry) {
-    // Scenario 1: Material mismatch detection & physics-derived preset upgrade
+    // Material mismatch detection & physics-derived preset upgrade
     reg.given(
         "a project with an operation assigned a cutter whose authored cutting presets do not cover the target workpiece material",
         given_project_with_uncovered_target_material,
@@ -92,7 +92,7 @@ pub fn register(reg: &mut StepRegistry) {
         then_derived_upgrade_preserves_override,
     );
 
-    // Scenario 2: Materializing derived preset with canonical material_id persistence
+    // Materializing derived preset with canonical material_id persistence
     reg.given(
         "a project with an operation using a cutter that has no authored cutting preset for the active workpiece material",
         given_project_with_presetless_cutter_for_material,
@@ -110,7 +110,7 @@ pub fn register(reg: &mut StepRegistry) {
         then_reloaded_preset_has_safe_params,
     );
 
-    // Scenario 3: Global tool library cross-machine availability
+    // Global tool library cross-machine availability
     reg.given(
         "a global tool library containing custom shop cutters alongside built-in machine tool sets",
         given_global_tool_library_with_custom_and_builtin_tools,
@@ -137,7 +137,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 1 ───────────────────────────────────────────────────────────────────────────────────
+// ── Material Mismatch Detection & Derived Preset Upgrade ─────────────────────────────────────────
 
 fn given_project_with_uncovered_target_material(world: &mut BddWorld) -> Result<(), StepError> {
     let machine_id = (*world
@@ -521,7 +521,7 @@ fn then_derived_upgrade_preserves_override(world: &mut BddWorld) -> Result<(), S
     verify_derived_upgrade_preserves_override_and_undo(&req, &out)
 }
 
-// ── Scenario 2 ───────────────────────────────────────────────────────────────────────────────────
+// ── Materializing Derived Preset & Project Persistence ───────────────────────────────────────────
 
 fn given_project_with_presetless_cutter_for_material(
     world: &mut BddWorld,
@@ -774,7 +774,7 @@ fn then_reloaded_preset_has_safe_params(world: &mut BddWorld) -> Result<(), Step
     verify_materialized_preset_persistence(req, &out)
 }
 
-// ── Scenario 3 ───────────────────────────────────────────────────────────────────────────────────
+// ── Global Tool Library Cross-Machine Availability ───────────────────────────────────────────────
 
 fn given_global_tool_library_with_custom_and_builtin_tools(
     world: &mut BddWorld,

@@ -22,7 +22,7 @@ use crate::{
 /// Mutable state for local CAM automation and desktop assistant collaboration scenarios.
 #[derive(Debug, Default)]
 pub struct McpAutomationState {
-    // Scenario 1: Read-only gate + write-enabled CAM workflow
+    // Read-only gate + write-enabled CAM workflow
     pub workflow_req: Option<McpWorkflowRequest>,
     pub workflow_temp_guard: Option<TempExtractGuard>,
     pub workflow_cfg_dir: Option<PathBuf>,
@@ -37,12 +37,12 @@ pub struct McpAutomationState {
     pub gcode_file_count: Option<usize>,
     pub summary_file_exists: Option<bool>,
 
-    // Scenario 2: HTTP security rejections & authorized edit + Undo
+    // HTTP security rejections & authorized edit + Undo
     pub security_req: Option<McpSecurityUndoRequest>,
     pub security_rejection_out: Option<DriverMcpSecurityRejectionOutcome>,
     pub security_undo_out: Option<DriverMcpAuthorizedUndoOutcome>,
 
-    // Scenario 3 (@gui): Live desktop session, camera/visibility, & PNG capture
+    // Live desktop session, camera/visibility, & PNG capture
     pub gui_viewport_req: Option<GuiMcpViewportRequest>,
     pub gui_live_session: Option<mcp_shared::GuiMcpLiveSession>,
     pub gui_session_matches_project: Option<bool>,
@@ -56,7 +56,7 @@ pub struct McpAutomationState {
 
 /// Registers canonical composable step bindings for MCP automation scenarios.
 pub fn register(reg: &mut StepRegistry) {
-    // ── Scenario 1: Automated CAM workflow (read-only guard + --allow-write end-to-end) ──
+    // ── Automated CAM workflow (read-only guard + --allow-write end-to-end) ──────────────────────
     reg.given(
         "a randomized valid flat-plate machining job specification for automated CAM authoring",
         given_randomized_plate_for_automation,
@@ -86,7 +86,7 @@ pub fn register(reg: &mut StepRegistry) {
         then_automation_writes_gcode_and_summary,
     );
 
-    // ── Scenario 2: Security (non-loopback bearer auth, 401, 403) & Undo preservation ──
+    // ── Security (non-loopback bearer auth, 401, 403) & Undo preservation ────────────────────────
     reg.given(
         "a local automation server configured with access token protection and an active machining project",
         given_token_protected_automation_server,
@@ -112,7 +112,7 @@ pub fn register(reg: &mut StepRegistry) {
         then_undo_restores_exact_prior_state,
     );
 
-    // ── Scenario 3 (@gui): Live desktop inspection, camera, visibility, & viewport PNG capture ──
+    // ── Live desktop inspection, camera, visibility, & viewport PNG capture ──────────────────────
     reg.given(
         "a desktop session with an open machining project and the embedded local automation server enabled",
         given_desktop_session_with_automation_server,
@@ -143,7 +143,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 1 ───────────────────────────────────────────────────────────────────────────────────
+// ── Automated CAM Workflow (Read-Only Gate & Write-Enabled) ──────────────────────────────────────
 
 fn given_randomized_plate_for_automation(world: &mut BddWorld) -> Result<(), StepError> {
     let stock_x_mm = world.rng.f64_step("mcp_stock_x_mm", 90.0, 120.0, 10.0);
@@ -377,7 +377,7 @@ fn then_automation_writes_gcode_and_summary(world: &mut BddWorld) -> Result<(), 
     verify_mcp_workflow_outcome(&out)
 }
 
-// ── Scenario 2 ───────────────────────────────────────────────────────────────────────────────────
+// ── HTTP Security Rejections & Authorized Edit Undo ──────────────────────────────────────────────
 
 fn given_token_protected_automation_server(world: &mut BddWorld) -> Result<(), StepError> {
     let tok_a = world.rng.u32_range("mcp_token_part_a", 100_000, 999_999);
@@ -541,7 +541,7 @@ fn then_undo_restores_exact_prior_state(world: &mut BddWorld) -> Result<(), Step
     verify_mcp_security_and_undo_outcome(&combined)
 }
 
-// ── Scenario 3 (@gui) ────────────────────────────────────────────────────────────────────────────
+// ── Live Desktop Session, Camera/Visibility, & Viewport PNG Capture ──────────────────────────────
 
 fn given_desktop_session_with_automation_server(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("gui_mcp_viewport_inspection")?;

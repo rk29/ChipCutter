@@ -129,7 +129,7 @@ fn when_run_volumetric_sim_on_machined_part(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-// ── Scenario 19: Lollipop Underside Back-Chamfer ─────────────────────────────────────────────────
+// ── Lollipop Underside Back-Chamfer ──────────────────────────────────────────────────────────────
 
 fn given_lollipop_underside_deburr_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let chamfer_w = world.rng.f64_step("lolli_deburr_w_mm", 0.4, 0.6, 0.1);
@@ -225,7 +225,7 @@ fn then_lollipop_underside_deburr_clean(world: &mut BddWorld) -> Result<(), Step
     Ok(())
 }
 
-// ── Scenario 20: Auto-Detect Sharp Edges Ignores Smooth Fillets & Vertical Walls ─────────────────
+// ── Auto-Detect Sharp Edges Ignores Smooth Fillets & Vertical Walls ──────────────────────────────
 
 fn given_auto_detect_sharp_edges_deburr_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let chamfer_w = world.rng.f64_step("auto_deb_w_mm", 0.4, 0.6, 0.1);
@@ -324,7 +324,7 @@ fn then_auto_detect_sharp_edges_clean(world: &mut BddWorld) -> Result<(), StepEr
     Ok(())
 }
 
-// ── Scenario 21: 3D Lollipop Undercut Neck Clipping & Open-Air Entry ─────────────────────────────
+// ── 3D Lollipop Undercut Neck Clipping & Open-Air Entry ──────────────────────────────────────────
 
 fn given_lollipop_undercut_neck_clipping_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let len_x = world.rng.f64_step("lolli_wall_len_x_mm", 52.0, 64.0, 4.0);
@@ -469,7 +469,7 @@ fn then_lollipop_undercut_neck_clipping_verified(world: &mut BddWorld) -> Result
     Ok(())
 }
 
-// ── Scenario 22: Pre-Drilled STEP Hole + Helical Thread Milling ──────────────────────────────────
+// ── Pre-Drilled STEP Hole + Helical Thread Milling ───────────────────────────────────────────────
 
 fn given_pre_drilled_step_hole_thread_mill_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let thread_depth = world.rng.f64_step("tm_depth_mm", 8.5, 11.5, 1.0);
@@ -575,7 +575,7 @@ fn then_pre_drilled_thread_mill_zero_diagnostics(world: &mut BddWorld) -> Result
     Ok(())
 }
 
-// ── Scenario 23: Thread Mill Fault Injection (Missing Pilot & Over-Depth Neck Reach) ─────────────
+// ── Thread Mill Fault Injection (Missing Pilot & Over-Depth Neck Reach) ──────────────────────────
 
 fn build_internal_helical_thread_tp(
     op_id: &str,
@@ -835,7 +835,7 @@ fn then_thread_mill_too_deep_flags_flute_reach(world: &mut BddWorld) -> Result<(
     Ok(())
 }
 
-// ── Scenario 24: Missing Entry Throat Pre-Slot Triggers T-Slot & Dovetail Neck Collisions ────────
+// ── Missing Entry Throat Pre-Slot Triggers T-Slot & Dovetail Neck Collisions ─────────────────────
 
 fn given_undercut_missing_preslot_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("nopre_lx_mm", 68.0, 84.0, 4.0);

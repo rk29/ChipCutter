@@ -50,7 +50,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 3, 4, 5: Stock Modes & Validation ───────────────────────────────────────────────────
+// ── Stock Modes & Validation ─────────────────────────────────────────────────────────────────────
 
 pub(super) fn given_3d_part_model(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("stock_part_x_mm", 36.0, 74.0, 2.0);

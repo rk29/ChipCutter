@@ -1,6 +1,7 @@
-//! Phase 35 (Milestone 132) built-in showcase sample project builders.
+//! Built-in showcase sample project builders.
 //!
-//! Covers all 7 gap-closing showcase workflows spanning Phases 20–34:
+//! Covers 7 multi-domain showcase workflows (4th-axis rotary fixtures, multi-setup oriented stock,
+//! deep-bore machining, helical overhangs, reach/metrology bosses, and Y-up STL orientation):
 //! 1. [`build_rotary_crankshaft_fixture_project`] (`rotary-crankshaft-fixture`)
 //! 2. [`build_rotary_b_axis_fixture_project`] (`rotary-b-axis-fixture`)
 //! 3. [`build_multi_setup_oriented_stock_project`] (`multi-setup-oriented-stock`)
@@ -167,7 +168,7 @@ fn make_flat_tool(
 /// **Makera Carvera Air** in **Epoxy / Tooling Board** (`epoxy-tooling-board`) with
 /// `Auto (Derived)` presets, `Setup.model_transform` clocking, `FixedBox` per-axis alignment
 /// leaving a `-X` chuck holding stub, built-in `CarveraAir4thAxis` 4-jaw `RotaryModule` fixture
-/// (`stock_grip_depth = 10 mm` auto-opening jaws + tailstock), Phase 32 circumscribed `StockTop`
+/// (`stock_grip_depth = 10 mm` auto-opening jaws + tailstock), circumscribed `StockTop`
 /// roughing + off-axis void-probing finishing.
 pub fn build_rotary_crankshaft_fixture_project(
     model_path: String,
@@ -1302,7 +1303,7 @@ pub fn build_reach_measure_bosses_project(
 }
 
 /// Builds the **`yup-stl-rescue`** sample project: promotes `16-orient-stl` (`tutorial_yup_bracket_stl_bytes()`) into
-/// a first-class Sample Gallery card demonstrating the clean Phase 34 split between:
+/// a first-class Sample Gallery card demonstrating the clean split between:
 ///
 /// - **Project-level uniform `1.5×` scale** on `ModelEntry.transform.scale`, and
 /// - **Per-setup rigid pose** (`Y-Up -> Z-Up (+90° X)` + `Center XY` + `Drop Bottom to Z=0`)
@@ -1318,7 +1319,7 @@ pub fn build_yup_stl_rescue_project(
     proj.display_units = DisplayUnit::Millimeter;
     proj.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6061_T6_ID));
 
-    // Phase 34 clean split: ModelEntry carries ONLY project-level uniform 1.5x scale!
+    // Clean transform split: ModelEntry carries ONLY project-level uniform 1.5x scale!
     let project_scale = ModelTransform::IDENTITY.with_uniform_scale(1.5);
     proj.models = vec![ModelEntry {
         id: "model_1".to_string(),

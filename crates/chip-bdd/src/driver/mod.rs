@@ -13,6 +13,7 @@ pub mod in_process;
 pub(crate) mod mcp_shared;
 
 use std::{
+    collections::BTreeSet,
     env, fmt, fs,
     path::{Path, PathBuf},
     str::FromStr,
@@ -37,8 +38,8 @@ use chip_project::{
     TempExtractGuard, ToolpathCache, create_private_temp_extract_dir,
 };
 use chip_sim::{
-    SetupSimulationResult, SimDiagnostic, SimDiagnosticCounts, SimEngineKind, SimResolution,
-    SimVerificationConfig,
+    SetupSimulationResult, SimDiagnostic, SimDiagnosticCounts, SimEngineKind, SimIssueKind,
+    SimResolution, SimVerificationConfig,
 };
 use chip_sketch::{DxfImportReport, SketchTextSpec, SvgImportReport, VectorImportUnits};
 use chip_stock::StockErrorReport;
@@ -343,6 +344,17 @@ impl DriverSimResult {
     #[must_use]
     pub fn diagnostic_counts(&self) -> SimDiagnosticCounts {
         SimDiagnosticCounts::from_diagnostics(&self.diagnostics)
+    }
+
+    /// Returns the deduplicated, deterministically ordered set of fixture IDs that triggered
+    /// [`SimIssueKind::FixtureCollision`] diagnostics.
+    #[must_use]
+    pub fn colliding_fixture_ids(&self) -> BTreeSet<String> {
+        self.diagnostics
+            .iter()
+            .filter(|d| d.kind == SimIssueKind::FixtureCollision)
+            .filter_map(|d| d.fixture_id.clone())
+            .collect()
     }
 
     /// Returns `true` when this simulation used rotary cylindrical stock.

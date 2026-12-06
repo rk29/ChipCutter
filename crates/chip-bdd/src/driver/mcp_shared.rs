@@ -20,6 +20,7 @@ use chip_mcp::{HeadlessMcpBackend, HeadlessMcpConfig, HttpServerConfig, McpServe
 use serde_json::{Value, json};
 
 use crate::{
+    builders::gui_harness::new_headless_app,
     driver::{DriverMcpAuthorizedUndoOutcome, DriverMcpSecurityRejectionOutcome},
     registry::StepError,
 };
@@ -413,8 +414,7 @@ impl GuiMcpLiveSession {
     /// Opens a demo project in a headless desktop `ChipCutterApp` and starts its embedded MCP
     /// server on an ephemeral loopback port.
     pub(crate) fn start() -> Result<Self, StepError> {
-        let ctx = egui::Context::default();
-        let mut app = ChipCutterApp::new_headless(&ctx);
+        let (ctx, mut app) = new_headless_app();
         let tools = chip_tools::default_starter_tool_library().tools;
         let demo_proj = chip_demos::build_pure2d_router_panel_demo_project(None, &tools);
         let expected_project_name = demo_proj.project_name.clone();

@@ -516,6 +516,56 @@ pub fn lollipop_endmill(
     }
 }
 
+/// Builds a [`CutterGeometry::ThreadMill`] with an Aluminum 6061 cutting preset.
+#[must_use]
+pub fn thread_mill(
+    id: &str,
+    tool_number: u32,
+    diameter_mm: f64,
+    pitch_mm: f64,
+    teeth_count: u32,
+) -> Tool {
+    let flute_len = (pitch_mm * f64::from(teeth_count.max(1))).max(0.8);
+    let neck_len = (flute_len + 14.0).max(20.0);
+    Tool {
+        id: ToolId(id.to_string()),
+        tool_number,
+        length_offset_number: tool_number,
+        diameter_offset_number: tool_number,
+        name: format!("Ø{diameter_mm:.2}mm P{pitch_mm:.2} Thread Mill"),
+        vendor: None,
+        product_id: None,
+        native_unit: DisplayUnit::Millimeter,
+        spindle_direction: SpindleDirection::Cw,
+        default_coolant: CoolantMode::Flood,
+        stickout_length_mm: neck_len + 8.0,
+        geometry: CutterGeometry::ThreadMill {
+            diameter_mm,
+            neck_diameter_mm: diameter_mm * 0.65,
+            neck_length_mm: neck_len,
+            pitch_mm,
+            teeth_count,
+            thread_angle_deg: 60.0,
+            flute_length_mm: flute_len,
+            overall_length_mm: neck_len + 25.0,
+            shank_diameter_mm: diameter_mm.max(6.0),
+            flutes: 3,
+        },
+        presets: vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+            id: "al_thread",
+            name: "Aluminum Thread Mill",
+            material: "Aluminum 6061",
+            diameter_mm,
+            flutes: 3,
+            surface_speed_m_min: 140.0,
+            chipload_mm_tooth: 0.02,
+            default_stepdown_mm: pitch_mm,
+            default_stepover_mm: 0.5,
+            coolant_override: Some(CoolantMode::Flood),
+        })],
+    }
+}
+
 /// Builds a custom 3-flute flat endmill with exact flute & stickout lengths and an Aluminum 6061
 /// preset (`id = "al6061_custom"`).
 #[must_use]
@@ -602,6 +652,30 @@ pub fn find_flat_endmill_id(project: &ProjectDocument) -> Result<ToolId, StepErr
         })
         .map(|t| t.id.clone())
         .ok_or_else(|| StepError::Execution("no flat endmill in project tools".to_string()))
+}
+
+/// Finds the smallest-diameter [`CutterGeometry::FlatEndmill`] in `project.tools` along with its
+/// first cutting preset ID (falling back to [`find_flat_endmill_id`]).
+pub fn find_smallest_flat_endmill_with_preset(
+    project: &ProjectDocument,
+) -> Result<(ToolId, Option<String>), StepError> {
+    if let Some(t) = project
+        .tools
+        .iter()
+        .filter(|t| matches!(t.geometry, CutterGeometry::FlatEndmill { .. }))
+        .min_by(|a, b| {
+            a.geometry
+                .cutting_diameter_mm()
+                .total_cmp(&b.geometry.cutting_diameter_mm())
+        })
+    {
+        return Ok((t.id.clone(), t.presets.first().map(|p| p.id.clone())));
+    }
+    let id = find_flat_endmill_id(project)?;
+    let preset = project
+        .tool(&id)
+        .and_then(|t| t.presets.first().map(|p| p.id.clone()));
+    Ok((id, preset))
 }
 
 /// Finds the first [`CutterGeometry::BallEndmill`] ID in `project.tools`.

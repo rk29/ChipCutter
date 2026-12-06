@@ -1,4 +1,4 @@
-//! BDD steps for `behavior/setups/wcs_alignment_and_pure2d_stock.feature` (S13–S14).
+//! BDD steps for `behavior/setups/wcs_alignment_and_pure2d_stock.feature`.
 
 use chip_cad::{CadDocument, CadKernel, MonstertruckKernel, SurfaceKind};
 use chip_cam::{
@@ -8,14 +8,10 @@ use chip_cam::{
 use chip_math::{Aabb3, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, ParamLength};
 use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
-use monstertruck_io::step::save::{CompleteStepDisplay, StepHeaderDescriptor, StepModels};
-use monstertruck_modeling::{
-    Face, Point3, Rad, Shell, Solid, Vector3, Wire,
-    builder::{self, SweepAngle},
-};
 
 use super::state::TILTED_WCS_BOUND_TOL_MM;
 use crate::{
+    builders::geometry::build_tilted_stepped_plate_step,
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
@@ -49,115 +45,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ════════════════════════════════════════════════════════════════════════════════════════════════
-// S13 & S14: Tilted CAD WCS Alignment & Pure-2D Fixed-Box Stock Stability
-// ════════════════════════════════════════════════════════════════════════════════════════════════
-
-fn build_tilted_stepped_plate_step(
-    size_xyz: [f64; 3],
-    tilt_x_deg: f64,
-    tilt_z_deg: f64,
-) -> Result<String, StepError> {
-    let [lx, ly, lz] = size_xyz;
-    let v0 = builder::vertex(Point3::new(0.0, 0.0, 0.0));
-    let v1 = builder::vertex(Point3::new(lx, 0.0, 0.0));
-    let v2 = builder::vertex(Point3::new(lx, ly, 0.0));
-    let v3 = builder::vertex(Point3::new(0.0, ly, 0.0));
-    let outer_wire: Wire = vec![
-        builder::line(&v0, &v1),
-        builder::line(&v1, &v2),
-        builder::line(&v2, &v3),
-        builder::line(&v3, &v0),
-    ]
-    .into();
-
-    // Add a top counterbore cavity so the uncut bottom face is strictly the largest planar face
-    // (`area = lx * ly > top_face_area`) with outward normal unambiguously pointing `-Z_part`.
-    let cx = 0.5 * lx;
-    let cy = 0.5 * ly;
-    let r_cb = 8.0_f64.min(0.2 * ly);
-    let cb_depth = (0.3 * lz).clamp(2.0, lz - 2.0);
-    let z_floor = lz - cb_depth;
-
-    let bottom_face: Face = builder::try_attach_plane(vec![outer_wire])
-        .map_err(|e| StepError::Execution(format!("tilted bottom face: {e}")))?;
-    let base_solid: Solid = builder::extrude(&bottom_face, Vector3::new(0.0, 0.0, lz));
-    let mut base_faces: Vec<Face> = base_solid
-        .into_boundaries()
-        .into_iter()
-        .next()
-        .ok_or_else(|| StepError::Execution("missing base shell".to_string()))?
-        .into_iter()
-        .collect();
-    let old_top = base_faces
-        .pop()
-        .ok_or_else(|| StepError::Execution("missing top face".to_string()))?;
-
-    let cb_seed = builder::vertex(Point3::new(cx + r_cb, cy, z_floor));
-    let cb_floor_wire: Wire = builder::revolve(
-        &cb_seed,
-        Point3::new(cx, cy, z_floor),
-        Vector3::unit_z(),
-        SweepAngle::Closed,
-        2,
-    );
-    let cb_floor_cap = builder::try_attach_plane(vec![cb_floor_wire])
-        .map_err(|e| StepError::Execution(format!("cb floor plane: {e}")))?;
-    let cb_plug = builder::extrude(&cb_floor_cap, Vector3::new(0.0, 0.0, cb_depth));
-    let mut cb_faces: Vec<Face> = cb_plug
-        .into_boundaries()
-        .into_iter()
-        .next()
-        .ok_or_else(|| StepError::Execution("missing cb shell".to_string()))?
-        .into_iter()
-        .collect();
-    let cb_top_cap = cb_faces
-        .pop()
-        .ok_or_else(|| StepError::Execution("missing cb top cap".to_string()))?;
-    let cb_mouth_wire = cb_top_cap
-        .boundaries()
-        .into_iter()
-        .next()
-        .ok_or_else(|| StepError::Execution("missing cb mouth wire".to_string()))?;
-
-    let mut top_wires = old_top.into_boundaries();
-    top_wires.push(cb_mouth_wire.inverse());
-    let new_top = builder::try_attach_plane(top_wires)
-        .map_err(|e| StepError::Execution(format!("tilted top face with pocket: {e}")))?;
-
-    let mut all_faces = base_faces;
-    all_faces.push(new_top);
-    for f in cb_faces {
-        all_faces.push(f.inverse());
-    }
-    let shell: Shell = all_faces.into();
-    let solid = Solid::try_new(vec![shell])
-        .map_err(|e| StepError::Execution(format!("tilted solid non-manifold: {e}")))?;
-    let solid = builder::rotated(
-        &solid,
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::unit_x(),
-        Rad(tilt_x_deg.to_radians()),
-    );
-    let solid = builder::rotated(
-        &solid,
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::unit_z(),
-        Rad(tilt_z_deg.to_radians()),
-    );
-
-    let compressed = solid.compress();
-    let models: StepModels<'_, _, _, _> = [&compressed].into_iter().collect();
-    let header = StepHeaderDescriptor {
-        file_name: "tilted_part.step".to_string(),
-        time_stamp: "2026-11-30T00:00:00".to_string(),
-        authors: vec!["ChipCutter BDD".to_string()],
-        organization: vec!["ChipCutter".to_string()],
-        organization_system: "monstertruck".to_string(),
-        authorization: String::new(),
-    };
-    Ok(CompleteStepDisplay::new(models, header).to_string())
-}
+// ── Tilted CAD WCS Alignment & Pure-2D Fixed-Box Stock Stability ─────────────────────────────────
 
 /// Verifies a WCS aligned to a tilted STEP model is orthonormal, right-handed, and recovers
 /// exact part bounds and stock allowances at `StockBoxPoint::TOP_CENTER`.

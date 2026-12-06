@@ -299,9 +299,7 @@ fn when_gen_sim_rapid_avoid_off_vs_on(world: &mut BddWorld) -> Result<(), StepEr
         model_ref,
         SimEngineKind::Heightmap,
     )?;
-    st.collision_off = sim_off.diagnostics.iter().any(|d| {
-        d.kind == SimIssueKind::FixtureCollision && d.fixture_id.as_deref() == Some(&st.clamp_id)
-    });
+    st.collision_off = sim_off.colliding_fixture_ids().contains(&st.clamp_id);
 
     // 2. Enabled
     st.project.setups[0].auto_avoid_fixtures_on_rapids = true;

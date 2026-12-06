@@ -1,4 +1,4 @@
-//! Post-processor & ATC multi-tool G-code BDD steps (Scenario 8).
+//! Post-processor & ATC multi-tool G-code BDD steps.
 
 use std::collections::BTreeSet;
 
@@ -7,15 +7,13 @@ use chip_cam::{
     HeightReference, HeightSpec, Operation, OperationKind, Setup, StockConfig, WorkOffsetSlot,
 };
 use chip_machines::{MachineToolChangeKind, builtin_machine_definitions};
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DisplayUnit, ParamLength};
+use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, ParamLength};
 use chip_post::{PostOutputFile, ToolChangeMode, resolve_post_profile};
 use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex, generate_project_blocking};
-use chip_tools::{
-    CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
-    ToolId,
-};
+use chip_tools::{CoolantMode, CuttingPreset, SurfaceSpeedPresetSpec, Tool};
 
 use crate::{
+    builders::tools::flat_endmill,
     driver::DriverPostRequest,
     registry::{StepError, StepRegistry},
     steps::cad::build_parametric_plate_step,
@@ -113,26 +111,15 @@ fn given_project_targeting_atc_machine(world: &mut BddWorld) -> Result<(), StepE
 }
 
 fn make_atc_flat_endmill(tool_number: u32, diameter_mm: f64) -> Tool {
-    Tool {
-        id: ToolId(format!("bdd_atc_t{tool_number}")),
-        tool_number,
-        length_offset_number: tool_number,
-        diameter_offset_number: tool_number,
-        name: format!("{diameter_mm:.2}mm Flat Endmill T{tool_number}"),
-        vendor: None,
-        product_id: None,
-        native_unit: DisplayUnit::Millimeter,
-        spindle_direction: SpindleDirection::Cw,
-        default_coolant: CoolantMode::AirBlast,
-        stickout_length_mm: 24.0,
-        geometry: CutterGeometry::FlatEndmill {
-            diameter_mm,
-            flute_length_mm: 12.0,
-            overall_length_mm: 45.0,
-            shank_diameter_mm: 3.175,
-            flutes: 2,
-        },
-        presets: vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+    flat_endmill(&format!("bdd_atc_t{tool_number}"), tool_number, diameter_mm)
+        .name(format!("{diameter_mm:.2}mm Flat Endmill T{tool_number}"))
+        .flutes(2)
+        .flute_length(12.0)
+        .stickout(24.0)
+        .overall_length(45.0)
+        .shank_diameter(3.175)
+        .coolant(CoolantMode::AirBlast)
+        .with_preset(CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
             id: "atc_al",
             name: "Aluminum",
             material: "Aluminum 6061",
@@ -143,8 +130,8 @@ fn make_atc_flat_endmill(tool_number: u32, diameter_mm: f64) -> Tool {
             default_stepdown_mm: 1.0,
             default_stepover_mm: diameter_mm * 0.45,
             coolant_override: Some(CoolantMode::AirBlast),
-        })],
-    }
+        }))
+        .build()
 }
 
 fn given_setup_with_distinct_tool_operations(world: &mut BddWorld) -> Result<(), StepError> {

@@ -64,7 +64,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 5: ModelBoundingBox Per-Side Offsets & Concave Bay Clearing ─────────────────────────
+// ── ModelBoundingBox Per-Side Offsets & Concave Bay Clearing ─────────────────────────────────────
 
 fn given_wavy_bar_model_bounding_box_ops(world: &mut BddWorld) -> Result<(), StepError> {
     let half_x = world.rng.f64_step("wavy_half_x_mm", 25.0, 30.0, 1.0);
@@ -287,7 +287,7 @@ fn then_model_bounding_box_offsets_and_bay_clearing(world: &mut BddWorld) -> Res
     Ok(())
 }
 
-// ── Scenario 6: Collapsed ModelBoundingBox Guard ─────────────────────────────────────────────────
+// ── Collapsed ModelBoundingBox Guard ─────────────────────────────────────────────────────────────
 
 fn given_wavy_bar_collapsed_model_bounding_box(world: &mut BddWorld) -> Result<(), StepError> {
     let half_x = world.rng.f64_step("col_half_x_mm", 22.0, 28.0, 2.0);
@@ -400,7 +400,7 @@ fn then_collapsed_model_bounding_box_warns_safely(world: &mut BddWorld) -> Resul
     Ok(())
 }
 
-// ── Scenario 7: Undercut3D SelectedRegions ───────────────────────────────────────────────────────
+// ── Undercut3D SelectedRegions ───────────────────────────────────────────────────────────────────
 
 fn given_undercut3d_selected_regions(world: &mut BddWorld) -> Result<(), StepError> {
     let wall_len = world.rng.f64_step("u3d_wall_len_mm", 38.0, 44.0, 2.0);
@@ -564,7 +564,7 @@ fn then_undercut3d_respects_selected_regions_and_sim(
     Ok(())
 }
 
-// ── Scenario 8: Deburr3D Auto-Detect SelectedRegions ─────────────────────────────────────────────
+// ── Deburr3D Auto-Detect SelectedRegions ─────────────────────────────────────────────────────────
 
 fn given_deburr3d_selected_regions(world: &mut BddWorld) -> Result<(), StepError> {
     let shift_x = world.rng.f64_step("deburr_split_shift_mm", -4.0, 4.0, 2.0);

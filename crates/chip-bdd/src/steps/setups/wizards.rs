@@ -51,7 +51,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 10 & 11: Workholding Automation Wizards ─────────────────────────────────────────────
+// ── Workholding Automation Wizards ───────────────────────────────────────────────────────────────
 
 fn given_setup_ready_for_two_sided_machining(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("flip_part_x_mm", 44.0, 72.0, 2.0);

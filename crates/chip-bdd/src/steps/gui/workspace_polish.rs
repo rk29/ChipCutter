@@ -1,4 +1,5 @@
-//! BDD steps for `behavior/gui/workspace_polish_and_status_bar.feature` (`M143` & `M144`, Backlog 7.1, 7.2, & 7.4).
+//! Desktop workspace polish, sample gallery stability, status-bar MCP toggle, and camera framing
+//! BDD steps (`behavior/gui/workspace_polish_and_status_bar.feature`).
 
 use chip_demos::SampleId;
 use chip_gui::{
@@ -14,14 +15,17 @@ use chip_gui::{
             SAMPLE_CATALOG, SAMPLE_GALLERY_WINDOW_ID, SampleCategory, show_sample_gallery_modal,
         },
     },
-    theme::{AppTheme, apply_theme},
+    theme::AppTheme,
 };
 use chip_math::{Aabb3, DVec3};
 use chip_project::{TempExtractGuard, create_private_temp_extract_dir};
 use egui::{Pos2, Rect};
 
 use crate::{
-    builders::gui_harness::{click_primary, find_text_rect_containing},
+    builders::gui_harness::{
+        click_primary, find_text_rect_containing, new_headless_app, new_headless_app_with_theme,
+        pump_ui_frame,
+    },
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
@@ -133,17 +137,15 @@ fn step_gallery_frame(
     label: &str,
 ) -> Result<Rect, StepError> {
     cap.frame_time += 0.016;
-    let mut out = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 900.0))),
-            time: Some(cap.frame_time),
-            ..Default::default()
-        },
+    let _ = pump_ui_frame(
+        ctx,
+        egui::vec2(1280.0, 900.0),
+        cap.frame_time,
+        Vec::new(),
         |ui| {
             let _ = show_sample_gallery_modal(ui.ctx(), app.sample_gallery_modal_state_mut());
         },
     );
-    out.textures_delta.clear();
     let win_id = egui::Id::unique(SAMPLE_GALLERY_WINDOW_ID);
     let rect = ctx.memory(|m| m.area_rect(win_id)).ok_or_else(|| {
         StepError::Assertion(format!(
@@ -161,35 +163,30 @@ fn step_status_bar_frame(
 ) -> (Vec<egui::epaint::ClippedShape>, f32) {
     cap.frame_time += 0.05;
     let mut central_bottom = 0.0_f32;
-    let mut out = ctx.run_ui(
-        egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 800.0))),
-            time: Some(cap.frame_time),
-            events,
-            ..Default::default()
-        },
+    let shapes = pump_ui_frame(
+        ctx,
+        egui::vec2(1280.0, 800.0),
+        cap.frame_time,
+        events,
         |ui| {
             app.draw_bottom_status_bar(ui);
             let resp = egui::CentralPanel::default().show(ui, |_ui| {});
             central_bottom = resp.response.rect.bottom();
         },
     );
-    out.textures_delta.clear();
     let status_h = 800.0 - central_bottom;
     cap.status_bar_heights.push(status_h);
-    (out.shapes, status_h)
+    (shapes, status_h)
 }
 
 fn given_open_desktop_workspace(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_open_desktop_workspace")?;
-    let ctx = egui::Context::default();
     let theme = if world.rng.usize_range("workspace_theme_light", 0, 1) == 1 {
         AppTheme::Light
     } else {
         AppTheme::Dark
     };
-    apply_theme(&ctx, theme);
-    let app = ChipCutterApp::new_headless(&ctx);
+    let (ctx, app) = new_headless_app_with_theme(theme);
     if app.is_mcp_server_running()
         || app.status_bar_snapshot().mcp_state != StatusBarMcpPillState::Off
     {
@@ -289,9 +286,9 @@ fn when_open_project_or_sample_with_model_stock_and_fixtures(
             .temp_guards
             .push(TempExtractGuard::new(tmp_dir));
 
-        let mut writer_app = ChipCutterApp::new_headless(&ctx);
+        let (writer_ctx, mut writer_app) = new_headless_app();
         writer_app
-            .load_catalog_sample_headless(&ctx, sample_id)
+            .load_catalog_sample_headless(&writer_ctx, sample_id)
             .map_err(StepError::Execution)?;
         writer_app
             .save_project_headless(&proj_path)

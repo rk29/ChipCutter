@@ -137,7 +137,7 @@ fn then_undo_restores_prior_cutting_preset(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-// ── Scenario 1: Exact material matching & family fallback ────────────────────────────────────────
+// ── Exact material matching & family fallback ────────────────────────────────────────────────────
 
 fn given_starter_library_tool_with_presets(world: &mut BddWorld) -> Result<(), StepError> {
     let starter = default_starter_tool_library();
@@ -227,7 +227,7 @@ fn then_related_alloy_falls_back_within_family(world: &mut BddWorld) -> Result<(
     Ok(())
 }
 
-// ── Scenario 2: Project workpiece material auto-match, selective update, overrides, Undo ─────────
+// ── Project workpiece material auto-match, selective update, overrides, Undo ─────────────────────
 
 fn given_atc_project_with_workpiece_material(world: &mut BddWorld) -> Result<(), StepError> {
     let manual_rpm_override = world

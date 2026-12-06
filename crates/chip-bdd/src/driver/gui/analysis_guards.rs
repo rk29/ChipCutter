@@ -6,8 +6,7 @@ use std::path::Path;
 use chip_cad::{CadDocument, FaceId, MeasurementResult};
 use chip_cam::{MachinabilitySeverity, OperationKind, ReachAnalysisResult};
 use chip_gui::{
-    app::{ChipCutterApp, headless_api::HeadlessFeedsEval},
-    panels::project_properties::ProjectPropertiesActions,
+    app::headless_api::HeadlessFeedsEval, panels::project_properties::ProjectPropertiesActions,
 };
 use chip_machines::{MachineDefinition, MachineStorageError};
 use chip_post::{PostError, PostProfile};
@@ -15,6 +14,7 @@ use chip_project::{ProjectDocument, ProjectMachinabilityReport, ToolpathCache};
 use chip_tools::{CutterGeometry, ProjectMaterialSelection, Tool, ToolId};
 
 use crate::{
+    builders::gui_harness::new_headless_app,
     driver::{
         DriverAdvisorFixOutcome, DriverFeedsCalcRequest, DriverFeedsCalcResult,
         DriverGlobalToolCatalogView, DriverGlobalToolEntry, DriverMachineProfileAction,
@@ -299,7 +299,7 @@ impl GuiDriver {
         material_id: &str,
         op_kinds: &[OperationKind],
     ) -> Result<ProjectDocument, StepError> {
-        let mut app = ChipCutterApp::new_headless(&self.ctx);
+        let (_ctx, mut app) = new_headless_app();
         app.switch_active_machine(machine_id.to_string(), true);
         app.apply_project_properties(ProjectPropertiesActions {
             workpiece_material_changed: Some(ProjectMaterialSelection::builtin(material_id)),
@@ -402,7 +402,7 @@ impl GuiDriver {
     ) -> Result<Vec<DriverGlobalToolCatalogView>, StepError> {
         let mut views = Vec::with_capacity(machine_ids.len());
         for &machine_id in machine_ids {
-            let mut app = ChipCutterApp::new_headless(&self.ctx);
+            let (_ctx, mut app) = new_headless_app();
             app.add_user_global_tool_headless(custom_tool.clone())
                 .map_err(StepError::Execution)?;
             app.switch_active_machine(machine_id.to_string(), true);

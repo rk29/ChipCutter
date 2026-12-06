@@ -43,25 +43,25 @@ use crate::{
 pub struct ProjectState {
     pub temp_guards: Vec<TempExtractGuard>,
 
-    // Scenario 9: save/reload round-trip
+    // Save/reload round-trip
     pub saved_toml: String,
     pub reloaded_project: Option<ProjectDocument>,
     pub resaved_toml: String,
 
-    // Scenario 10: legacy migration
+    // Legacy migration
     pub legacy_path: Option<PathBuf>,
     pub legacy_source_version: u32,
     pub legacy_expected_project: Option<ProjectDocument>,
     pub legacy_loaded_project: Option<ProjectDocument>,
 
-    // Scenario 11: corrupted & future-version files
+    // Corrupted & future-version files
     pub corrupt_path: Option<PathBuf>,
     pub future_path: Option<PathBuf>,
     pub future_version_written: u32,
     pub corrupt_open_outcome: Option<DriverProjectOpenOutcome>,
     pub future_open_outcome: Option<DriverProjectOpenOutcome>,
 
-    // Scenario 12: CAD changed vs missing validation
+    // CAD changed vs missing validation
     pub modified_cad_dir: Option<PathBuf>,
     pub modified_cad_project: Option<ProjectDocument>,
     pub missing_cad_dir: Option<PathBuf>,
@@ -69,7 +69,7 @@ pub struct ProjectState {
     pub modified_cad_report: Option<ProjectValidationReport>,
     pub missing_cad_report: Option<ProjectValidationReport>,
 
-    // Scenario 13: portable `.chipz` bundle round-trip
+    // Portable `.chipz` bundle round-trip
     pub bundle_src_dir: Option<PathBuf>,
     pub bundle_src_project: Option<ProjectDocument>,
     pub bundle_custom_post_id: String,
@@ -78,7 +78,7 @@ pub struct ProjectState {
     pub bundle_custom_machine_x_travel_mm: f64,
     pub bundle_roundtrip: Option<DriverBundleRoundtripOutcome>,
 
-    // Scenario 14: corrupted & path-traversal `.chipz` rejection
+    // Corrupted & path-traversal `.chipz` rejection
     pub corrupt_chipz_path: Option<PathBuf>,
     pub traversal_chipz_path: Option<PathBuf>,
     pub traversal_escape_filename: String,
@@ -86,7 +86,7 @@ pub struct ProjectState {
     pub corrupt_unpack_err: Option<DriverUnsafeBundleError>,
     pub traversal_unpack_err: Option<DriverUnsafeBundleError>,
 
-    // Phase 37 (M143): built-in sample persistence & portable archive materialization
+    // Built-in sample persistence & portable archive materialization
     pub builtin_sample_active: bool,
     pub reloaded_project_dir: Option<PathBuf>,
     pub active_validation_dir: Option<PathBuf>,
@@ -173,7 +173,7 @@ pub fn register(reg: &mut StepRegistry) {
         then_verify_unsafe_chipz_rejections,
     );
 
-    // Phase 37 (M143): builtin_sample_persistence.feature
+    // Built-in sample persistence (`builtin_sample_persistence.feature`)
     reg.given(
         "a built-in sample project with synthetic part and fixture geometry",
         given_builtin_sample_project_with_part_and_fixture,
@@ -206,7 +206,7 @@ fn alloc_temp_dir(world: &mut BddWorld, prefix: &str) -> Result<PathBuf, StepErr
     Ok(dir)
 }
 
-// ── Scenario 9: Save & Reload deterministic round-trip ──────────────────────────────────────────
+// ── Save & Reload deterministic round-trip ───────────────────────────────────────────────────────
 
 fn given_rich_project_for_persistence(world: &mut BddWorld) -> Result<(), StepError> {
     let suffix = world.rng.u32_range("persist_job_suffix", 100, 999);
@@ -410,7 +410,7 @@ fn then_verify_project_persistence_roundtrip(world: &mut BddWorld) -> Result<(),
     )
 }
 
-// ── Scenario 10: Legacy project migration ───────────────────────────────────────────────────────
+// ── Legacy project migration ─────────────────────────────────────────────────────────────────────
 
 fn given_legacy_project_file(world: &mut BddWorld) -> Result<(), StepError> {
     let legacy_ver = *world
@@ -513,7 +513,7 @@ fn then_verify_legacy_project_migrated(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-// ── Scenario 11: Corrupted & unsupported future project versions ────────────────────────────────
+// ── Corrupted & unsupported future project versions ──────────────────────────────────────────────
 
 fn given_corrupted_and_future_project_files(world: &mut BddWorld) -> Result<(), StepError> {
     let future_delta = world.rng.u32_range("future_schema_delta", 1, 50);
@@ -616,7 +616,7 @@ fn then_verify_invalid_project_load_errors(world: &mut BddWorld) -> Result<(), S
     }
 }
 
-// ── Scenario 12: CAD modified on disk (warning) vs missing on disk (error) ─────────────────────
+// ── CAD modified on disk (warning) vs missing on disk (error) ────────────────────────────────────
 
 fn given_modified_and_missing_cad_projects(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("cad_check_x_mm", 44.0, 68.0, 4.0);
@@ -740,7 +740,7 @@ fn then_verify_modified_and_missing_cad_diagnostics(world: &mut BddWorld) -> Res
     verify_modified_and_missing_cad_diagnostics(mod_rep, miss_rep)
 }
 
-// ── Scenario 13: Portable `.chipz` pack & unpack ────────────────────────────────────────────────
+// ── Portable `.chipz` pack & unpack ──────────────────────────────────────────────────────────────
 
 fn given_project_with_model_sketch_and_custom_profiles(
     world: &mut BddWorld,
@@ -972,7 +972,7 @@ fn then_verify_unpacked_chipz_bundle(world: &mut BddWorld) -> Result<(), StepErr
     Ok(())
 }
 
-// ── Scenario 14: Corrupted & path-traversal `.chipz` rejection ──────────────────────────────────
+// ── Corrupted & path-traversal `.chipz` rejection ────────────────────────────────────────────────
 
 fn given_corrupted_and_path_traversal_chipz_bundles(world: &mut BddWorld) -> Result<(), StepError> {
     let suffix = world.rng.u32_range("zipslip_suffix", 100, 999);
@@ -1109,7 +1109,7 @@ fn then_verify_unsafe_chipz_rejections(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-// ── Phase 37 (M143): Built-In Sample Project Persistence & Portable Archiving ───────────────────
+// ── Built-In Sample Project Persistence & Portable Archiving ─────────────────────────────────────
 
 fn given_builtin_sample_project_with_part_and_fixture(
     world: &mut BddWorld,

@@ -45,7 +45,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 12 & 13: 4th-Axis Rotary Setup Configuration ────────────────────────────────────────
+// ── 4th-Axis Rotary Setup Configuration ──────────────────────────────────────────────────────────
 
 fn given_3d_part_inside_cylindrical_stock(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("rot_part_x_mm", 36.0, 64.0, 2.0);

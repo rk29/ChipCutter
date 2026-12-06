@@ -1,17 +1,13 @@
-//! BDD steps for `behavior/cad/step_units_and_face_measurement.feature` (S8–S10).
+//! BDD steps for `behavior/cad/step_units_and_face_measurement.feature`.
 
 use chip_cad::{
     CadDocument, CadKernel, MeasurementResult, MonstertruckKernel, StepUnitKind, SurfaceKind,
 };
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, MM_PER_INCH};
-use monstertruck_io::step::save::{CompleteStepDisplay, StepHeaderDescriptor, StepModels};
-use monstertruck_modeling::{Face, Point3, Solid, Vector3, Wire, builder};
 
-use super::{
-    import::build_parametric_plate_step,
-    state::{DIHEDRAL_ANGLE_TOL_DEG, INCH_STEP_BOUND_TOL_MM, PARALLEL_GAP_TOL_MM},
-};
+use super::state::{DIHEDRAL_ANGLE_TOL_DEG, INCH_STEP_BOUND_TOL_MM, PARALLEL_GAP_TOL_MM};
 use crate::{
+    builders::geometry::{build_beveled_block_step, build_parametric_plate_step},
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
@@ -311,48 +307,6 @@ fn then_verify_parallel_planar_gap(world: &mut BddWorld) -> Result<(), StepError
         world.cad_state.parallel_gap_expected_mm,
         PARALLEL_GAP_TOL_MM,
     )
-}
-
-fn build_beveled_block_step(
-    base_x: f64,
-    depth_y: f64,
-    height_z: f64,
-    acute_deg: f64,
-) -> Result<String, StepError> {
-    let rad = acute_deg.to_radians();
-    let bevel_len = 5.0;
-    let bevel_run = bevel_len * rad.cos();
-    let bevel_drop = bevel_len * rad.sin();
-
-    // Closed pentagon in XZ plane (y = 0), extruded along +Y so top face has normal +Z
-    // and beveled face has normal (+sin(rad), 0, +cos(rad)), giving dihedral angle == acute_deg!
-    let p0 = builder::vertex(Point3::new(0.0, 0.0, 0.0));
-    let p1 = builder::vertex(Point3::new(base_x, 0.0, 0.0));
-    let p2 = builder::vertex(Point3::new(base_x, 0.0, height_z - bevel_drop));
-    let p3 = builder::vertex(Point3::new(base_x - bevel_run, 0.0, height_z));
-    let p4 = builder::vertex(Point3::new(0.0, 0.0, height_z));
-    let wire: Wire = vec![
-        builder::line(&p0, &p1),
-        builder::line(&p1, &p2),
-        builder::line(&p2, &p3),
-        builder::line(&p3, &p4),
-        builder::line(&p4, &p0),
-    ]
-    .into();
-    let front_face: Face = builder::try_attach_plane(vec![wire])
-        .map_err(|e| StepError::Execution(format!("beveled front face: {e}")))?;
-    let solid: Solid = builder::extrude(&front_face, Vector3::new(0.0, depth_y, 0.0));
-    let compressed = solid.compress();
-    let models: StepModels<'_, _, _, _> = [&compressed].into_iter().collect();
-    let header = StepHeaderDescriptor {
-        file_name: "beveled_block.step".to_string(),
-        time_stamp: "2026-11-30T00:00:00".to_string(),
-        authors: vec!["ChipCutter BDD".to_string()],
-        organization: vec!["ChipCutter".to_string()],
-        organization_system: "monstertruck".to_string(),
-        authorization: String::new(),
-    };
-    Ok(CompleteStepDisplay::new(models, header).to_string())
 }
 
 fn given_two_angled_planar_faces(world: &mut BddWorld) -> Result<(), StepError> {

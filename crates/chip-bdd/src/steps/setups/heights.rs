@@ -1,4 +1,4 @@
-//! Operation Z height hierarchy validation BDD steps (Domain 3, Scenario 6).
+//! Operation Z height hierarchy validation BDD steps.
 
 use chip_cam::{HeightReference, HeightSpec, Operation, OperationKind};
 
@@ -32,7 +32,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 6: Operation Z Height Hierarchy Validation ──────────────────────────────────────────
+// ── Operation Z Height Hierarchy Validation ──────────────────────────────────────────────────────
 
 fn given_setup_with_3d_part_and_operation(world: &mut BddWorld) -> Result<(), StepError> {
     given_3d_part_in_raw_stock(world)?;

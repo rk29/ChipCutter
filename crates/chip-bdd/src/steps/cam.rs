@@ -1,4 +1,5 @@
-//! CAM strategy BDD steps (Scenarios 4, 5, 6, 7) plus shared canonical `When` toolpath generation.
+//! 2D Adaptive, holding tabs, 3D ball-nose finishing, and V-Carve BDD steps plus shared
+//! canonical `When` toolpath generation.
 
 use chip_cad::{
     CadDocument, CadKernel, MeshImportOptions, MonstertruckKernel, SurfaceKind,
@@ -18,17 +19,15 @@ use chip_math::{
 };
 use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
-use chip_tools::{
-    CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
-    ToolId,
-};
-use monstertruck_io::step::save::{CompleteStepDisplay, StepHeaderDescriptor, StepModels};
-use monstertruck_modeling::{Face, Point3, Shell, Solid, Vector3, Wire, builder};
+use chip_tools::{CoolantMode, CuttingPreset, SurfaceSpeedPresetSpec, Tool};
 
 use crate::{
+    builders::{
+        geometry::{build_curved_dome_stl, build_parametric_plate_step, build_pocketed_plate_step},
+        tools::{ball_endmill, chamfer_mill, flat_endmill},
+    },
     driver::DriverGenerateRequest,
     registry::{StepError, StepRegistry},
-    steps::cad::build_parametric_plate_step,
     world::{AdaptiveFixtureState, BddWorld, Finishing3dState, HoldingTabsState, VCarveState},
 };
 
@@ -39,7 +38,7 @@ pub fn register(reg: &mut StepRegistry) {
         when_generate_toolpaths_for_setup,
     );
 
-    // Scenario 4: 2D Adaptive fixture avoidance
+    // 2D Adaptive fixture avoidance
     reg.given(
         "a setup containing a pocketed part and a fixture overlapping the outer machining area",
         given_setup_with_pocketed_part_and_overlapping_fixture,
@@ -57,7 +56,7 @@ pub fn register(reg: &mut StepRegistry) {
         then_rapids_retract_above_fixture_clearance_height,
     );
 
-    // Scenario 5: Outer contour holding tabs (Active + two @ignore edge-case scenarios)
+    // Outer contour holding tabs (Active + two @ignore edge-case scenarios)
     reg.given(
         "a setup with an outer perimeter contour operation configured with triangular holding tabs shorter than the part height",
         given_setup_with_outer_contour_triangular_tabs,
@@ -79,7 +78,7 @@ pub fn register(reg: &mut StepRegistry) {
         then_tab_markers_align_with_ramp_centers,
     );
 
-    // Scenario 6: 3D ball-nose finishing gouge accuracy
+    // 3D ball-nose finishing gouge accuracy
     reg.given(
         "a setup with a curved 3D part surface",
         given_setup_with_curved_3d_surface,
@@ -89,7 +88,7 @@ pub fn register(reg: &mut StepRegistry) {
         given_ball_nose_3d_finishing_op,
     );
 
-    // Scenario 7: V-Carve corner ramping
+    // V-Carve corner ramping
     reg.given(
         "a setup on flat stock thicker than the maximum carve depth with a closed vector contour containing acute interior corners",
         given_setup_with_flat_stock_and_acute_vector_contour,
@@ -149,7 +148,7 @@ fn when_generate_toolpaths_for_setup(world: &mut BddWorld) -> Result<(), StepErr
         ));
     }
 
-    // If Scenario 4 is active, capture resolved fixture solids in the active setup WCS frame
+    // If 2D adaptive fixture avoidance is active, capture resolved fixture solids in the active setup WCS frame
     // so both cutting-pass clearance and rapid-retract height checks evaluate the exact fixture geometry.
     if let Some(af) = world.adaptive_fixture.as_mut()
         && let Some(setup) = project.setups.get(world.active_setup_idx)
@@ -186,26 +185,13 @@ fn active_first_toolpath(world: &BddWorld) -> Result<std::sync::Arc<GeneratedToo
 }
 
 fn make_flat_endmill(id: &str, tool_number: u32, diameter_mm: f64) -> Tool {
-    Tool {
-        id: ToolId(id.to_string()),
-        tool_number,
-        length_offset_number: tool_number,
-        diameter_offset_number: tool_number,
-        name: format!("{diameter_mm:.2}mm Flat Endmill"),
-        vendor: None,
-        product_id: None,
-        native_unit: DisplayUnit::Millimeter,
-        spindle_direction: SpindleDirection::Cw,
-        default_coolant: CoolantMode::AirBlast,
-        stickout_length_mm: 28.0,
-        geometry: CutterGeometry::FlatEndmill {
-            diameter_mm,
-            flute_length_mm: 20.0,
-            overall_length_mm: 55.0,
-            shank_diameter_mm: diameter_mm,
-            flutes: 3,
-        },
-        presets: vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+    flat_endmill(id, tool_number, diameter_mm)
+        .flutes(3)
+        .flute_length(20.0)
+        .stickout(28.0)
+        .overall_length(55.0)
+        .coolant(CoolantMode::AirBlast)
+        .with_preset(CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
             id: "bdd_al_flat",
             name: "Aluminum 6061",
             material: "Aluminum 6061",
@@ -216,31 +202,19 @@ fn make_flat_endmill(id: &str, tool_number: u32, diameter_mm: f64) -> Tool {
             default_stepdown_mm: 3.0,
             default_stepover_mm: diameter_mm * 0.4,
             coolant_override: Some(CoolantMode::AirBlast),
-        })],
-    }
+        }))
+        .build()
 }
 
 fn make_ball_endmill(id: &str, tool_number: u32, diameter_mm: f64) -> Tool {
-    Tool {
-        id: ToolId(id.to_string()),
-        tool_number,
-        length_offset_number: tool_number,
-        diameter_offset_number: tool_number,
-        name: format!("{diameter_mm:.2}mm Ball Endmill"),
-        vendor: None,
-        product_id: None,
-        native_unit: DisplayUnit::Millimeter,
-        spindle_direction: SpindleDirection::Cw,
-        default_coolant: CoolantMode::Mist,
-        stickout_length_mm: 30.0,
-        geometry: CutterGeometry::BallEndmill {
-            diameter_mm,
-            flute_length_mm: 16.0,
-            overall_length_mm: 55.0,
-            shank_diameter_mm: diameter_mm,
-            flutes: 2,
-        },
-        presets: vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+    ball_endmill(id, tool_number, diameter_mm)
+        .name(format!("{diameter_mm:.2}mm Ball Endmill"))
+        .flutes(2)
+        .flute_length(16.0)
+        .stickout(30.0)
+        .overall_length(55.0)
+        .coolant(CoolantMode::Mist)
+        .with_preset(CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
             id: "bdd_al_ball",
             name: "Aluminum 6061 3D Finish",
             material: "Aluminum 6061",
@@ -251,33 +225,21 @@ fn make_ball_endmill(id: &str, tool_number: u32, diameter_mm: f64) -> Tool {
             default_stepdown_mm: 0.8,
             default_stepover_mm: diameter_mm * 0.12,
             coolant_override: Some(CoolantMode::Mist),
-        })],
-    }
+        }))
+        .build()
 }
 
 fn make_vbit_tool(id: &str, tool_number: u32, outer_dia_mm: f64, angle_deg: f64) -> Tool {
-    Tool {
-        id: ToolId(id.to_string()),
-        tool_number,
-        length_offset_number: tool_number,
-        diameter_offset_number: tool_number,
-        name: format!("{outer_dia_mm:.1}mm {angle_deg:.0}° V-Bit"),
-        vendor: None,
-        product_id: None,
-        native_unit: DisplayUnit::Millimeter,
-        spindle_direction: SpindleDirection::Cw,
-        default_coolant: CoolantMode::Disabled,
-        stickout_length_mm: 30.0,
-        geometry: CutterGeometry::ChamferMill {
-            diameter_mm: outer_dia_mm,
-            tip_diameter_mm: 0.1,
-            included_angle_deg: angle_deg,
-            flute_length_mm: 18.0,
-            overall_length_mm: 50.0,
-            shank_diameter_mm: 6.35,
-            flutes: 2,
-        },
-        presets: vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+    chamfer_mill(id, tool_number, outer_dia_mm, angle_deg)
+        .name(format!("{outer_dia_mm:.1}mm {angle_deg:.0}° V-Bit"))
+        .tip_diameter(0.1)
+        .flutes(2)
+        .flute_length(18.0)
+        .stickout(30.0)
+        .overall_length(50.0)
+        .shank_diameter(6.35)
+        .coolant(CoolantMode::Disabled)
+        .with_preset(CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
             id: "bdd_vcarve_wood",
             name: "Hardwood V-Carve",
             material: "Hardwood",
@@ -288,99 +250,11 @@ fn make_vbit_tool(id: &str, tool_number: u32, outer_dia_mm: f64, angle_deg: f64)
             default_stepdown_mm: 3.0,
             default_stepover_mm: 1.0,
             coolant_override: None,
-        })],
-    }
+        }))
+        .build()
 }
 
-// ── Scenario 4: 2D Adaptive Fixture Avoidance ────────────────────────────────────────────────────
-
-fn build_pocketed_plate_step(
-    lx: f64,
-    ly: f64,
-    lz: f64,
-    pkt_margin: f64,
-    pkt_depth: f64,
-) -> Result<String, StepError> {
-    let v0 = builder::vertex(Point3::new(0.0, 0.0, 0.0));
-    let v1 = builder::vertex(Point3::new(lx, 0.0, 0.0));
-    let v2 = builder::vertex(Point3::new(lx, ly, 0.0));
-    let v3 = builder::vertex(Point3::new(0.0, ly, 0.0));
-    let outer_wire: Wire = vec![
-        builder::line(&v0, &v1),
-        builder::line(&v1, &v2),
-        builder::line(&v2, &v3),
-        builder::line(&v3, &v0),
-    ]
-    .into();
-    let base_face = builder::try_attach_plane(vec![outer_wire])
-        .map_err(|e| StepError::Execution(format!("pocket plate base: {e}")))?;
-    let base_solid = builder::extrude(&base_face, Vector3::new(0.0, 0.0, lz));
-    let mut shell_faces: Vec<Face> = base_solid
-        .into_boundaries()
-        .into_iter()
-        .next()
-        .ok_or_else(|| StepError::Execution("missing pocket plate shell".to_string()))?
-        .into_iter()
-        .collect();
-    let old_top = shell_faces
-        .pop()
-        .ok_or_else(|| StepError::Execution("empty pocket plate shell".to_string()))?;
-    let mut top_wires = old_top.boundaries();
-
-    let z_floor = lz - pkt_depth;
-    let p0 = builder::vertex(Point3::new(pkt_margin, pkt_margin, z_floor));
-    let p1 = builder::vertex(Point3::new(lx - pkt_margin, pkt_margin, z_floor));
-    let p2 = builder::vertex(Point3::new(lx - pkt_margin, ly - pkt_margin, z_floor));
-    let p3 = builder::vertex(Point3::new(pkt_margin, ly - pkt_margin, z_floor));
-    let pkt_wire: Wire = vec![
-        builder::line(&p0, &p1),
-        builder::line(&p1, &p2),
-        builder::line(&p2, &p3),
-        builder::line(&p3, &p0),
-    ]
-    .into();
-    let pkt_floor = builder::try_attach_plane(vec![pkt_wire])
-        .map_err(|e| StepError::Execution(format!("pocket floor plane: {e}")))?;
-    let pkt_plug = builder::extrude(&pkt_floor, Vector3::new(0.0, 0.0, pkt_depth));
-    let mut pkt_faces: Vec<Face> = pkt_plug
-        .into_boundaries()
-        .into_iter()
-        .next()
-        .ok_or_else(|| StepError::Execution("missing pocket plug".to_string()))?
-        .into_iter()
-        .collect();
-    let pkt_top = pkt_faces
-        .pop()
-        .ok_or_else(|| StepError::Execution("empty pocket plug".to_string()))?;
-    for f in pkt_faces {
-        shell_faces.push(f.inverse());
-    }
-    let pkt_mouth = pkt_top
-        .boundaries()
-        .into_iter()
-        .next()
-        .ok_or_else(|| StepError::Execution("missing pocket mouth wire".to_string()))?;
-    top_wires.push(pkt_mouth.inverse());
-
-    let new_top = builder::try_attach_plane(top_wires)
-        .map_err(|e| StepError::Execution(format!("pocket top face: {e}")))?;
-    shell_faces.push(new_top);
-
-    let shell: Shell = shell_faces.into();
-    let solid = Solid::try_new(vec![shell])
-        .map_err(|e| StepError::Execution(format!("non-manifold pocketed plate: {e}")))?;
-    let compressed = solid.compress();
-    let models: StepModels<'_, _, _, _> = [&compressed].into_iter().collect();
-    let header = StepHeaderDescriptor {
-        file_name: "bdd_pocketed_plate.step".to_string(),
-        time_stamp: "2026-11-30T00:00:00".to_string(),
-        authors: vec!["ChipCutter BDD".to_string()],
-        organization: vec!["ChipCutter".to_string()],
-        organization_system: "monstertruck".to_string(),
-        authorization: String::new(),
-    };
-    Ok(CompleteStepDisplay::new(models, header).to_string())
-}
+// ── 2D Adaptive Fixture Avoidance ────────────────────────────────────────────────────────────────
 
 fn given_setup_with_pocketed_part_and_overlapping_fixture(
     world: &mut BddWorld,
@@ -793,7 +667,7 @@ fn then_rapids_retract_above_fixture_clearance_height(
     )
 }
 
-// ── Scenario 5: Outer Contour Holding Tabs ───────────────────────────────────────────────────────
+// ── Outer Contour Holding Tabs ───────────────────────────────────────────────────────────────────
 
 fn given_setup_with_outer_contour_triangular_tabs(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("tabs_part_x_mm", 56.0, 68.0, 2.0);
@@ -1624,114 +1498,7 @@ fn then_tab_markers_align_with_ramp_centers(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-// ── Scenario 6: 3D Ball-Nose Surface Finishing Gouge Accuracy ────────────────────────────────────
-
-/// Builds a closed watertight binary STL buffer for a smooth sculpted cosine dome `[0..lx] x [0..ly]`
-/// rising from `z_base` to `z_base + amp`.
-fn build_curved_dome_stl(lx: f64, ly: f64, base_h: f64, amp: f64, grid_n: usize) -> Vec<u8> {
-    let half_x = 0.5 * lx;
-    let half_y = 0.5 * ly;
-    let dx = lx / grid_n as f64;
-    let dy = ly / grid_n as f64;
-    let top_z = |x: f64, y: f64| -> f64 {
-        let nx = (x / half_x).clamp(-1.0, 1.0);
-        let ny = (y / half_y).clamp(-1.0, 1.0);
-        let cx = 0.5 * (1.0 + (std::f64::consts::PI * nx).cos());
-        let cy = 0.5 * (1.0 + (std::f64::consts::PI * ny).cos());
-        base_h + amp * cx * cy
-    };
-
-    let mut tris: Vec<[DVec3; 3]> = Vec::new();
-    for iy in 0..grid_n {
-        let y0 = -half_y + iy as f64 * dy;
-        let y1 = y0 + dy;
-        for ix in 0..grid_n {
-            let x0 = -half_x + ix as f64 * dx;
-            let x1 = x0 + dx;
-            let p00 = DVec3::new(x0, y0, top_z(x0, y0));
-            let p10 = DVec3::new(x1, y0, top_z(x1, y0));
-            let p11 = DVec3::new(x1, y1, top_z(x1, y1));
-            let p01 = DVec3::new(x0, y1, top_z(x0, y1));
-            tris.push([p00, p10, p11]);
-            tris.push([p00, p11, p01]);
-        }
-    }
-
-    // Bottom face (Z = 0, outward -Z)
-    let b00 = DVec3::new(-half_x, -half_y, 0.0);
-    let b10 = DVec3::new(half_x, -half_y, 0.0);
-    let b11 = DVec3::new(half_x, half_y, 0.0);
-    let b01 = DVec3::new(-half_x, half_y, 0.0);
-    tris.push([b00, b11, b10]);
-    tris.push([b00, b01, b11]);
-
-    // 4 vertical perimeter walls
-    for i in 0..grid_n {
-        let x0 = -half_x + i as f64 * dx;
-        let x1 = x0 + dx;
-        // Front (y = -half_y)
-        tris.push([
-            DVec3::new(x0, -half_y, 0.0),
-            DVec3::new(x1, -half_y, 0.0),
-            DVec3::new(x1, -half_y, top_z(x1, -half_y)),
-        ]);
-        tris.push([
-            DVec3::new(x0, -half_y, 0.0),
-            DVec3::new(x1, -half_y, top_z(x1, -half_y)),
-            DVec3::new(x0, -half_y, top_z(x0, -half_y)),
-        ]);
-        // Back (y = +half_y)
-        tris.push([
-            DVec3::new(x1, half_y, 0.0),
-            DVec3::new(x0, half_y, 0.0),
-            DVec3::new(x0, half_y, top_z(x0, half_y)),
-        ]);
-        tris.push([
-            DVec3::new(x1, half_y, 0.0),
-            DVec3::new(x0, half_y, top_z(x0, half_y)),
-            DVec3::new(x1, half_y, top_z(x1, half_y)),
-        ]);
-
-        let y0 = -half_y + i as f64 * dy;
-        let y1 = y0 + dy;
-        // Left (x = -half_x)
-        tris.push([
-            DVec3::new(-half_x, y1, 0.0),
-            DVec3::new(-half_x, y0, 0.0),
-            DVec3::new(-half_x, y0, top_z(-half_x, y0)),
-        ]);
-        tris.push([
-            DVec3::new(-half_x, y1, 0.0),
-            DVec3::new(-half_x, y0, top_z(-half_x, y0)),
-            DVec3::new(-half_x, y1, top_z(-half_x, y1)),
-        ]);
-        // Right (x = +half_x)
-        tris.push([
-            DVec3::new(half_x, y0, 0.0),
-            DVec3::new(half_x, y1, 0.0),
-            DVec3::new(half_x, y1, top_z(half_x, y1)),
-        ]);
-        tris.push([
-            DVec3::new(half_x, y0, 0.0),
-            DVec3::new(half_x, y1, top_z(half_x, y1)),
-            DVec3::new(half_x, y0, top_z(half_x, y0)),
-        ]);
-    }
-
-    let mut out = Vec::with_capacity(84 + tris.len() * 50);
-    out.extend_from_slice(&[0u8; 80]);
-    out.extend_from_slice(&(tris.len() as u32).to_le_bytes());
-    for &[a, b, c] in &tris {
-        let n = (b - a).cross(c - a).normalize_or_zero();
-        for v in [n, a, b, c] {
-            out.extend_from_slice(&(v.x as f32).to_le_bytes());
-            out.extend_from_slice(&(v.y as f32).to_le_bytes());
-            out.extend_from_slice(&(v.z as f32).to_le_bytes());
-        }
-        out.extend_from_slice(&0u16.to_le_bytes());
-    }
-    out
-}
+// ── 3D Ball-Nose Surface Finishing Gouge Accuracy ────────────────────────────────────────────────
 
 fn given_setup_with_curved_3d_surface(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("dome_x_mm", 44.0, 60.0, 4.0);
@@ -1820,7 +1587,7 @@ fn given_ball_nose_3d_finishing_op(world: &mut BddWorld) -> Result<(), StepError
     Ok(())
 }
 
-// ── Scenario 7: V-Carve Acute Corner Depth Ramping ───────────────────────────────────────────────
+// ── V-Carve Acute Corner Depth Ramping ───────────────────────────────────────────────────────────
 
 fn given_setup_with_flat_stock_and_acute_vector_contour(
     world: &mut BddWorld,

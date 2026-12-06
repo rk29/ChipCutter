@@ -44,6 +44,7 @@ use chip_sketch::{DxfImportReport, SketchTextSpec, SvgImportReport, VectorImport
 use chip_tools::{FusionImportError, FusionImportReport, Tool};
 
 use crate::{
+    builders::gui_harness::new_headless_app,
     driver::{
         BddDriver, DriverAdvisorFixOutcome, DriverBundleRoundtripOutcome, DriverFeedsCalcRequest,
         DriverFeedsCalcResult, DriverFixturePlateRequest, DriverFixturePlateSummary,
@@ -125,8 +126,7 @@ impl GuiDriver {
     /// [`ChipCutterApp::new_headless`] instance (`suppress_prefs_save == true`, CPU sim backend).
     #[must_use]
     pub fn new() -> Self {
-        let ctx = egui::Context::default();
-        let mut app = ChipCutterApp::new_headless(&ctx);
+        let (ctx, mut app) = new_headless_app();
         app.sim_panel_mut().backend_choice = SimComputeBackendChoice::Cpu;
         Self {
             ctx,

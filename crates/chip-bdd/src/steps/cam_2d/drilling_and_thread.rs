@@ -15,8 +15,8 @@ use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, ParamLength};
 use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
 use chip_tools::CoolantMode;
 
-use super::make_thread_mill_tool;
 use crate::{
+    builders::tools::thread_mill,
     registry::{StepError, StepRegistry},
     steps::{
         cad::build_parametric_plate_step,
@@ -594,7 +594,7 @@ fn given_setup_with_internal_thread_milling(world: &mut BddWorld) -> Result<(), 
         .bind_face(hole_face.id)
         .ok_or_else(|| StepError::Execution("bind pilot hole face".to_string()))?;
 
-    let tm = make_thread_mill_tool("bdd_tm_1", 1, tool_d, pitch, 1);
+    let tm = thread_mill("bdd_tm_1", 1, tool_d, pitch, 1);
     let edge_feed = tm.presets.first().map_or(600.0, |p| p.cutting_feed_mm_min);
 
     let mut project = ProjectDocument::new("Helical Thread Milling Project");
@@ -793,8 +793,8 @@ fn given_setup_with_invalid_thread_mill_ops(world: &mut BddWorld) -> Result<(), 
         .bind_face(hole_face.id)
         .ok_or_else(|| StepError::Execution("bind cylinder face".to_string()))?;
 
-    let multi_mismatch_tm = make_thread_mill_tool("tm_pitch_bad", 1, 6.0, bad_pitch, 4);
-    let oversized_tm = make_thread_mill_tool("tm_oversize", 2, oversized_d, target_pitch, 1);
+    let multi_mismatch_tm = thread_mill("tm_pitch_bad", 1, 6.0, bad_pitch, 4);
+    let oversized_tm = thread_mill("tm_oversize", 2, oversized_d, target_pitch, 1);
 
     let mut project = ProjectDocument::new("Invalid Thread Mill Config Project");
     project

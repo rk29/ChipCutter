@@ -1,4 +1,4 @@
-//! Multi-setup & two-sided stock carryover BDD steps (Scenario 3).
+//! Multi-setup & two-sided stock carryover BDD steps.
 
 use chip_cam::{
     BoxAnchor27, HeightReference, HeightSpec, Operation, OperationKind, Setup, StockConfig,

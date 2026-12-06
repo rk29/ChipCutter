@@ -50,7 +50,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 1 & 2: WCS Orientation & Origin ─────────────────────────────────────────────────────
+// ── WCS Orientation & Origin ─────────────────────────────────────────────────────────────────────
 
 pub(super) fn given_3d_part_in_raw_stock(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("wcs_part_x_mm", 40.0, 90.0, 2.0);

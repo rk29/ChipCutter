@@ -1,5 +1,5 @@
-//! Extended CAD, mesh import, non-destructive model transforms, and geometry measurement
-//! BDD steps (`behavior/cad/*.feature`, Rule 3 & Rule 4).
+//! Mesh import, non-destructive model transforms, coaxial hole grouping, and geometry measurement
+//! BDD steps (`behavior/cad/*.feature`).
 
 use std::{fmt::Write as _, fs, path::Path};
 
@@ -16,15 +16,12 @@ use chip_project::{CadReloadReport, OperationReloadOutcome, compute_sha256_hex};
 #[cfg(test)]
 use chip_tools::ToolId;
 
-use super::{
-    import::build_parametric_plate_step,
-    state::{
-        CAD_BOUND_TOL_MM, CAD_MEASURE_TOL_MM, CadMeasureScenarioState, MeshImportScenarioState,
-        ModelTransformScenarioState, OperationParamSnapshot, StepErrorScenarioState, TempDiskFile,
-    },
+use super::state::{
+    CAD_BOUND_TOL_MM, CAD_MEASURE_TOL_MM, CadMeasureScenarioState, MeshImportScenarioState,
+    ModelTransformScenarioState, OperationParamSnapshot, StepErrorScenarioState, TempDiskFile,
 };
 use crate::{
-    builders::geometry::{box_triangles, build_stored_zip_bytes},
+    builders::geometry::{box_triangles, build_parametric_plate_step, build_stored_zip_bytes},
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };

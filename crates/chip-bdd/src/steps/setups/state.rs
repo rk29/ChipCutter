@@ -51,7 +51,7 @@ pub struct SetupsState {
     pub pure2d_second_resolved: Option<ResolvedSetup>,
     pub pure2d_second_hole_wcs: Option<DVec3>,
 
-    // Expanded Workholding Fixtures (Phase 37 / M142)
+    // Expanded Workholding Fixtures
     pub expanded_workholding: ExpandedWorkholdingState,
 }
 

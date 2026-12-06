@@ -5,11 +5,11 @@ use chip_cad::CadDocument;
 use chip_cam::{
     FixtureKind, RotaryChuckKind, RotaryFixturePreset, RotaryJawOrientation, StockTransform,
 };
-use chip_gui::app::ChipCutterApp;
 use chip_machines::{MachineDefinition, resolve_machine_definition_in};
 use chip_project::{ProjectDocument, ToolpathCache};
 
 use crate::{
+    builders::gui_harness::new_headless_app,
     driver::{DriverModelPoseSpec, gui::GuiDriver},
     registry::StepError,
     workflows::orientation_workholding::compute_model_pose_from_spec,
@@ -113,7 +113,7 @@ impl GuiDriver {
             .install_headless_project_only(project.clone(), Some(&dir), 0);
         self.app.save_project_file(&proj_path);
 
-        let mut reloaded_app = ChipCutterApp::new_headless(&self.ctx);
+        let (_ctx, mut reloaded_app) = new_headless_app();
         reloaded_app
             .open_project_headless(&proj_path)
             .map_err(|e| StepError::Execution(format!("GUI open_project_headless: {e}")))?;

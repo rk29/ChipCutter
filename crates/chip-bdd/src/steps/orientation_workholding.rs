@@ -30,7 +30,7 @@ use crate::{
 /// Mutable state for orientation, stock placement, and workholding scenarios.
 #[derive(Debug, Default)]
 pub struct OrientationWorkholdingState {
-    // Scenario 1: 4th-axis rotary module fixtures
+    // 4th-axis rotary module fixtures
     pub rotary_req: Option<RotaryFixtureRequest>,
     pub rotary_default_chuck_is_four_jaw: bool,
     pub rotary_applied_chuck_kind: Option<RotaryChuckKind>,
@@ -40,7 +40,7 @@ pub struct OrientationWorkholdingState {
     pub rotary_resolved_span_u_mm: f64,
     pub rotary_encroaching_collisions: Option<usize>,
 
-    // Scenario 2: SMW 20mm staggered default grid, Makera Z1 alias, opposing clamps
+    // SMW 20mm staggered default grid, Makera Z1 alias, opposing clamps
     pub smw_req: Option<SmwAliasClampsRequest>,
     pub smw_flip_cfg: Option<FixturePlateWorkflowConfig>,
     pub smw_default_pattern: Option<FixtureGridPattern>,
@@ -49,7 +49,7 @@ pub struct OrientationWorkholdingState {
     pub smw_clamp_count: Option<usize>,
     pub smw_clamp_inward_dot: Option<f64>,
 
-    // Scenario 3: Per-setup model pose independence, carryover, Undo
+    // Per-setup model pose independence, carryover, Undo
     pub model_pose_req: Option<PerSetupModelPoseRequest>,
     pub setup1_pose_before_s2: Option<SetupModelTransform>,
     pub setup1_pose_applied: Option<SetupModelTransform>,
@@ -59,7 +59,7 @@ pub struct OrientationWorkholdingState {
     pub setup2_model_aabb_size: Option<[f64; 3]>,
     pub pose_restored_after_undo: Option<bool>,
 
-    // Scenario 4: Oriented/tilted stock volumetric promotion & round-trip
+    // Oriented/tilted stock volumetric promotion & round-trip
     pub oriented_stock_req: Option<OrientedStockRequest>,
     pub oriented_stock_target_xf: Option<StockTransform>,
     pub oriented_requires_volumetric_sim: Option<bool>,
@@ -178,7 +178,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 1: 4th-axis rotary module fixtures ──────────────────────────────────────────────────
+// ── 4th-axis rotary module fixtures ──────────────────────────────────────────────────────────────
 
 fn given_rotary_setup_for_module_fixture(world: &mut BddWorld) -> Result<(), StepError> {
     let preset = *world
@@ -479,7 +479,7 @@ fn then_encroaching_rotary_sim_catches_fixture_collision(
     verify_rotary_fixture_collisions(&out)
 }
 
-// ── Scenario 2: SMW 20mm Staggered + Makera Z1 Alias + Opposing Clamps ──────────────────────────
+// ── SMW 20mm Staggered + Makera Z1 Alias + Opposing Clamps ───────────────────────────────────────
 
 fn given_part_for_metric_plate_flip(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("smw_flip_part_x_mm", 56.0, 72.0, 4.0);
@@ -713,7 +713,7 @@ fn then_all_setups_sim_zero_fixture_and_rapid_crashes(
     verify_opposing_clamps_and_clean_sim(&out)
 }
 
-// ── Scenario 3: Per-Setup Model Pose + Carryover + Undo ──────────────────────────────────────────
+// ── Per-Setup Model Pose + Carryover + Undo ──────────────────────────────────────────────────────
 
 fn given_two_setup_shared_model_carryover(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("setup_pose_part_x_mm", 44.0, 56.0, 4.0);
@@ -1046,7 +1046,7 @@ fn then_undo_restores_setup2_pose(world: &mut BddWorld) -> Result<(), StepError>
     Ok(())
 }
 
-// ── Scenario 4: Arbitrary Oriented/Tilted Stock + Volumetric Promotion + Round-Trip ──────────────
+// ── Arbitrary Oriented/Tilted Stock + Volumetric Promotion + Round-Trip ──────────────────────────
 
 fn given_setup_ready_for_oriented_stock(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world

@@ -70,7 +70,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 15: Wider-Shank Overhang Reach Limits ───────────────────────────────────────────────
+// ── Wider-Shank Overhang Reach Limits ────────────────────────────────────────────────────────────
 
 fn given_overhang_tflange_wider_shank(world: &mut BddWorld) -> Result<(), StepError> {
     let roof_top_z = world.rng.f64_step("shank_roof_top_z_mm", 15.5, 17.5, 0.5);
@@ -170,7 +170,7 @@ fn then_overhang_wider_shank_warns_and_sim_clean(world: &mut BddWorld) -> Result
     )
 }
 
-// ── Scenario 16: Limited-Stickout Holder Clearance Limits ────────────────────────────────────────
+// ── Limited-Stickout Holder Clearance Limits ─────────────────────────────────────────────────────
 
 fn given_overhang_tflange_limited_stickout(world: &mut BddWorld) -> Result<(), StepError> {
     let roof_top_z = world.rng.f64_step("holder_roof_top_z_mm", 21.0, 23.0, 0.5);
@@ -271,7 +271,7 @@ fn then_overhang_limited_stickout_warns_and_sim_clean(
     )
 }
 
-// ── Scenario 17: 2.5D Operations Beneath Overhanging Bridge ──────────────────────────────────────
+// ── 2.5D Operations Beneath Overhanging Bridge ───────────────────────────────────────────────────
 
 fn given_overhang_bridge_25d_ops(world: &mut BddWorld) -> Result<(), StepError> {
     let bridge_half_y = world.rng.f64_step("bridge_half_y_mm", 4.5, 5.5, 0.5);
@@ -563,7 +563,7 @@ fn then_overhang_bridge_25d_warns_and_avoids_cleanly(
     )
 }
 
-// ── Scenario 18: Standard Prismatic Bracket Emits Zero False Overhang Warnings ───────────────────
+// ── Standard Prismatic Bracket Emits Zero False Overhang Warnings ────────────────────────────────
 
 fn given_prismatic_bracket_25d_ops(world: &mut BddWorld) -> Result<(), StepError> {
     let side_allow = world.rng.f64_step("bracket_side_allow_mm", 1.5, 3.0, 0.5);

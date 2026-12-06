@@ -67,7 +67,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 1: Circular Dome ModelSilhouette ────────────────────────────────────────────────────
+// ── Circular Dome ModelSilhouette ────────────────────────────────────────────────────────────────
 
 fn given_circular_dome_silhouette_finishing(world: &mut BddWorld) -> Result<(), StepError> {
     let radius = world.rng.f64_step("dome_radius_mm", 18.0, 22.0, 1.0);
@@ -209,7 +209,7 @@ fn then_circular_silhouette_no_corner_air_cuts(world: &mut BddWorld) -> Result<(
     Ok(())
 }
 
-// ── Scenario 2: Empty SelectedRegions Fallback Warning ───────────────────────────────────────────
+// ── Empty SelectedRegions Fallback Warning ───────────────────────────────────────────────────────
 
 fn given_circular_dome_empty_selected_regions(world: &mut BddWorld) -> Result<(), StepError> {
     let radius = world.rng.f64_step("warn_dome_radius_mm", 16.0, 22.0, 1.0);
@@ -276,7 +276,7 @@ fn then_selected_regions_emits_fallback_warning(world: &mut BddWorld) -> Result<
     Ok(())
 }
 
-// ── Scenario 3: Adaptive3D Containment Modes, Negative Offset & Cylindrical Z Stock ──────────────
+// ── Adaptive3D Containment Modes, Negative Offset & Cylindrical Z Stock ──────────────────────────
 
 fn given_adaptive3d_containment_and_cylindrical_stock(
     world: &mut BddWorld,
@@ -482,7 +482,7 @@ fn then_adaptive3d_honors_cylindrical_stock_and_sim(world: &mut BddWorld) -> Res
     Ok(())
 }
 
-// ── Scenario 4: ModelSilhouette Fill Through-Holes Toggle ────────────────────────────────────────
+// ── ModelSilhouette Fill Through-Holes Toggle ────────────────────────────────────────────────────
 
 fn given_hollow_ring_silhouette_fill_holes(world: &mut BddWorld) -> Result<(), StepError> {
     let r_outer = world.rng.f64_step("ring_r_outer_mm", 22.0, 26.0, 1.0);

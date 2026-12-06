@@ -1,4 +1,4 @@
-//! Expanded workholding fixture BDD steps (Phase 37 / M142):
+//! Expanded workholding fixture BDD steps:
 //! V-Blocks, Inception Machines Low Profile Vise, Matched Machinist Parallels,
 //! and 1-2-3 Setup Blocks across `InProcessDriver`, `CliDriver`, and `GuiDriver`.
 
@@ -14,12 +14,11 @@ use chip_math::{DVec2, ParamLength};
 use chip_project::{ProjectDocument, ToolpathCache};
 use chip_sim::{SimEngineKind, SimResolution, SimVerificationConfig};
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
-use chip_tools::{CutterGeometry, ToolId};
 
 use crate::{
     builders::{
         geometry::rect_ccw_polyline, project::build_plate_project_and_doc_named,
-        tools::find_flat_endmill_id,
+        tools::find_smallest_flat_endmill_with_preset,
     },
     driver::{DriverGenerateRequest, DriverSimSetupRequest},
     registry::{StepError, StepRegistry},
@@ -27,7 +26,7 @@ use crate::{
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // Scenario 1: V-Block workholding
+    // V-Block workholding
     reg.given(
         "a setup with cylindrical raw stock and a machining operation across the stock",
         given_setup_with_cylindrical_stock_and_op,
@@ -45,7 +44,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_rapids_clear_all_setup_fixtures,
     );
 
-    // Scenario 2: Low-profile vise preset within capacity + reversible step jaws
+    // Low-profile vise preset within capacity + reversible step jaws
     reg.given(
         "a setup with raw stock within the low-profile vise jaw capacity and a machining operation",
         given_setup_within_low_profile_vise_capacity,
@@ -59,7 +58,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_low_profile_vise_clamps_on_step_jaws_with_body,
     );
 
-    // Scenario 3: Low-profile vise capacity validation error
+    // Low-profile vise capacity validation error
     reg.given(
         "a setup with raw stock wider than the low-profile vise maximum jaw opening",
         given_setup_wider_than_low_profile_vise_capacity,
@@ -73,7 +72,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_validation_reports_jaw_opening_error,
     );
 
-    // Scenario 4: Matched machinist parallels
+    // Matched machinist parallels
     reg.given(
         "a setup with raw stock and a central through-cut machining operation",
         given_setup_with_central_through_cut,
@@ -99,7 +98,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_encroaching_pass_reports_fixture_collision,
     );
 
-    // Scenario 5: 1-2-3 setup blocks
+    // 1-2-3 setup blocks
     reg.given(
         "a setup with raw stock and a machining operation across the stock",
         given_setup_with_stock_and_op_across_stock,
@@ -120,28 +119,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
 // ── Shared Setup Construction Helpers ────────────────────────────────────────────────────────────
 
-fn pick_small_flat_endmill(
-    project: &ProjectDocument,
-) -> Result<(ToolId, Option<String>), StepError> {
-    if let Some(t) = project
-        .tools
-        .iter()
-        .filter(|t| matches!(t.geometry, CutterGeometry::FlatEndmill { .. }))
-        .min_by(|a, b| {
-            a.geometry
-                .cutting_diameter_mm()
-                .total_cmp(&b.geometry.cutting_diameter_mm())
-        })
-    {
-        return Ok((t.id.clone(), t.presets.first().map(|p| p.id.clone())));
-    }
-    let id = find_flat_endmill_id(project)?;
-    let preset = project
-        .tool(&id)
-        .and_then(|t| t.presets.first().map(|p| p.id.clone()));
-    Ok((id, preset))
-}
-
 fn add_two_pocket_sketch_and_op(
     project: &mut ProjectDocument,
     sketch_id: &str,
@@ -151,7 +128,7 @@ fn add_two_pocket_sketch_and_op(
     pocket_h: f64,
     cut_depth_mm: f64,
 ) -> Result<(), StepError> {
-    let (tool_id, preset_id) = pick_small_flat_endmill(project)?;
+    let (tool_id, preset_id) = find_smallest_flat_endmill_with_preset(project)?;
     let setup_id = project.setups[0].id.clone();
 
     let mut sk = SketchLayer::new(sketch_id, "Workholding Ops Sketch", setup_id.clone());
@@ -221,7 +198,7 @@ fn add_two_pocket_sketch_and_op(
     Ok(())
 }
 
-// ── Scenario 1: V-Block Workholding ──────────────────────────────────────────────────────────────
+// ── V-Block Workholding ──────────────────────────────────────────────────────────────────────────
 
 fn given_setup_with_cylindrical_stock_and_op(world: &mut BddWorld) -> Result<(), StepError> {
     let dia = world.rng.f64_step("vblock_cyl_dia_mm", 24.0, 32.0, 2.0);
@@ -391,7 +368,7 @@ fn then_rapids_clear_all_setup_fixtures(world: &mut BddWorld) -> Result<(), Step
     Ok(())
 }
 
-// ── Scenario 2: Low-Profile Vise Within Capacity + Reversible Step Jaws ──────────────────────────
+// ── Low-Profile Vise Within Capacity + Reversible Step Jaws ──────────────────────────────────────
 
 fn given_setup_within_low_profile_vise_capacity(world: &mut BddWorld) -> Result<(), StepError> {
     let sx = world.rng.f64_step("lpv_ok_stock_x_mm", 64.0, 92.0, 4.0);
@@ -551,7 +528,7 @@ fn then_low_profile_vise_clamps_on_step_jaws_with_body(
     Ok(())
 }
 
-// ── Scenario 3: Low-Profile Vise Jaw Opening Capacity Error ──────────────────────────────────────
+// ── Low-Profile Vise Jaw Opening Capacity Error ──────────────────────────────────────────────────
 
 fn given_setup_wider_than_low_profile_vise_capacity(world: &mut BddWorld) -> Result<(), StepError> {
     let sx = world.rng.f64_step("lpv_over_stock_x_mm", 70.0, 96.0, 4.0);
@@ -641,7 +618,7 @@ fn then_validation_reports_jaw_opening_error(world: &mut BddWorld) -> Result<(),
     Ok(())
 }
 
-// ── Scenario 4: Matched Machinist Parallels ──────────────────────────────────────────────────────
+// ── Matched Machinist Parallels ──────────────────────────────────────────────────────────────────
 
 fn given_setup_with_central_through_cut(world: &mut BddWorld) -> Result<(), StepError> {
     let sx = world.rng.f64_step("par_stock_x_mm", 84.0, 108.0, 4.0);
@@ -670,7 +647,7 @@ fn given_setup_with_central_through_cut(world: &mut BddWorld) -> Result<(), Step
     };
     setup.auto_avoid_fixtures_on_rapids = true;
 
-    let (tool_id, preset_id) = pick_small_flat_endmill(&project)?;
+    let (tool_id, preset_id) = find_smallest_flat_endmill_with_preset(&project)?;
 
     let mut sk = SketchLayer::new("sk_par_through", "Central Through Pocket", setup_id.clone());
     sk.anchor = SketchAnchor::SetupXy {
@@ -782,7 +759,7 @@ fn when_simulate_encroaching_parallels_pass(world: &mut BddWorld) -> Result<(), 
     encroach_proj.setups[0].auto_avoid_fixtures_on_rapids = false;
     encroach_proj.setups[0].operations.clear();
 
-    let (tool_id, preset_id) = pick_small_flat_endmill(&encroach_proj)?;
+    let (tool_id, preset_id) = find_smallest_flat_endmill_with_preset(&encroach_proj)?;
 
     let mut sk = SketchLayer::new("sk_par_encroach", "Encroaching Pocket", setup_id.clone());
     sk.anchor = SketchAnchor::SetupXy {
@@ -943,7 +920,7 @@ fn then_encroaching_pass_reports_fixture_collision(world: &mut BddWorld) -> Resu
     Ok(())
 }
 
-// ── Scenario 5: 1-2-3 Setup Blocks ───────────────────────────────────────────────────────────────
+// ── 1-2-3 Setup Blocks ───────────────────────────────────────────────────────────────────────────
 
 fn given_setup_with_stock_and_op_across_stock(world: &mut BddWorld) -> Result<(), StepError> {
     let sx = world.rng.f64_step("b123_stock_x_mm", 84.0, 112.0, 4.0);

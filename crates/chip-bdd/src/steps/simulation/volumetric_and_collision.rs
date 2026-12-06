@@ -1,5 +1,5 @@
-//! Extended Stock Simulation, 6-Rule Crash Detection, Volumetric/Rotary Simulation,
-//! and Metrology / Smooth Visual Preview BDD steps (Domain 5).
+//! Volumetric & rotary stock simulation, 6-rule crash/collision detection, and metrology /
+//! smooth visual preview BDD steps.
 
 use chip_cam::{
     BoxAnchor27, FixtureBody, FixtureKind, FixtureZRef, GeometrySelectionItem, HeightReference,
@@ -235,7 +235,7 @@ pub fn verify_sim_has_no_diagnostic(
     verify_diagnostics_lack(&sim.diagnostics, forbidden_kind)
 }
 
-// ── Scenario 14: Rapid Crash Detection ───────────────────────────────────────────────────────────
+// ── Rapid Crash Detection ────────────────────────────────────────────────────────────────────────
 
 fn given_setup_with_rapid_below_stock_top(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("rapid_part_x_mm", 56.0, 74.0, 2.0);
@@ -332,7 +332,7 @@ fn then_sim_reports_critical_rapid_crash(world: &mut BddWorld) -> Result<(), Ste
     )
 }
 
-// ── Scenario 15: Target-Part Gouge Detection ─────────────────────────────────────────────────────
+// ── Target-Part Gouge Detection ──────────────────────────────────────────────────────────────────
 
 fn given_setup_cutting_deeper_than_gouge_tol(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("gouge_part_x_mm", 44.0, 64.0, 2.0);
@@ -383,7 +383,7 @@ fn then_sim_reports_critical_target_gouge(world: &mut BddWorld) -> Result<(), St
     )
 }
 
-// ── Scenario 16: Clamp Strike vs Spoilboard Allowed Overcut ──────────────────────────────────────
+// ── Clamp Strike vs Spoilboard Allowed Overcut ───────────────────────────────────────────────────
 
 fn given_setup_with_clamp_and_spoilboard(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("fixsim_part_x_mm", 48.0, 68.0, 2.0);
@@ -590,7 +590,7 @@ fn then_spoilboard_sim_reports_no_fixture_collision(world: &mut BddWorld) -> Res
     verify_diagnostics_lack(&sim.diagnostics, SimIssueKind::FixtureCollision)
 }
 
-// ── Scenario 17: Tool Holder Collision ───────────────────────────────────────────────────────────
+// ── Tool Holder Collision ────────────────────────────────────────────────────────────────────────
 
 fn given_setup_with_short_stickout_cutter(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("holder_part_x_mm", 56.0, 74.0, 2.0);
@@ -682,7 +682,7 @@ fn then_sim_reports_critical_holder_collision(world: &mut BddWorld) -> Result<()
     )
 }
 
-// ── Scenario 18: Flute-Reach Diagnostic ──────────────────────────────────────────────────────────
+// ── Flute-Reach Diagnostic ───────────────────────────────────────────────────────────────────────
 
 fn given_setup_with_cut_deeper_than_flute_length(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("flute_part_x_mm", 46.0, 66.0, 2.0);
@@ -736,7 +736,7 @@ fn then_sim_reports_flute_reach_diagnostic(world: &mut BddWorld) -> Result<(), S
     verify_diagnostics_have(&sim.diagnostics, SimIssueKind::FluteLengthExceeded, None)
 }
 
-// ── Scenario 19: Volumetric 3D Overhanging Roof Preservation ─────────────────────────────────────
+// ── Volumetric 3D Overhanging Roof Preservation ──────────────────────────────────────────────────
 
 fn given_setup_with_tslot_undercut_op(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("tslot_stock_x_mm", 64.0, 84.0, 4.0);
@@ -987,7 +987,7 @@ fn then_volumetric_sim_preserves_overhanging_roof(world: &mut BddWorld) -> Resul
     Ok(())
 }
 
-// ── Scenario 20: 4th-Axis Rotary Simulation & Chuck Collisions ───────────────────────────────────
+// ── 4th-Axis Rotary Simulation & Chuck Collisions ────────────────────────────────────────────────
 
 fn given_rotary_setup_with_cylindrical_stock_and_chuck(
     world: &mut BddWorld,
@@ -1207,7 +1207,7 @@ fn then_rotary_chuck_sim_reports_critical_collision(world: &mut BddWorld) -> Res
     )
 }
 
-// ── Scenario 21: Metrology & Smooth Visual Preview Independence ──────────────────────────────────
+// ── Metrology & Smooth Visual Preview Independence ───────────────────────────────────────────────
 
 fn given_setup_with_part_in_larger_stock_and_facing(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("metro_part_x_mm", 44.0, 66.0, 2.0);

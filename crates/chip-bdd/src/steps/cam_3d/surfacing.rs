@@ -60,7 +60,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Scenario 1: 3-Axis Roughing/Finishing Boundaries & Rest Machining ────────────────────────────
+// ── 3-Axis Roughing/Finishing Boundaries & Rest Machining ────────────────────────────────────────
 
 fn given_setup_with_bossed_3d_part_and_boundary(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("s1_part_x_mm", 60.0, 76.0, 4.0);
@@ -426,7 +426,7 @@ fn then_rest_3axis_finishing_focuses_on_boss_and_skips_flats(
     )
 }
 
-// ── Scenario 2: 3-Axis Finishing Overhang Roof Protection ────────────────────────────────────────
+// ── 3-Axis Finishing Overhang Roof Protection ────────────────────────────────────────────────────
 
 fn given_setup_with_overhanging_roof_3d_part(world: &mut BddWorld) -> Result<(), StepError> {
     let base_half_x = world.rng.f64_step("s2_base_half_x_mm", 34.0, 42.0, 2.0);

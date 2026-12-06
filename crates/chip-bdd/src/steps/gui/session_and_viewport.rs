@@ -1,4 +1,4 @@
-//! BDD steps for `behavior/gui/project_session_and_measurement.feature` (S5–S7).
+//! BDD steps for `behavior/gui/project_session_and_measurement.feature`.
 
 use std::time::Duration;
 
@@ -17,7 +17,7 @@ use chip_project::{
 
 use super::state::{MissingModelCapture, SessionGuardCapture, ViewportMeasureCapture};
 use crate::{
-    builders::gui_harness::key_press,
+    builders::gui_harness::{key_press, new_headless_app, pump_ui_frame},
     registry::{StepError, StepRegistry},
     steps::cad::build_parametric_plate_step,
     world::BddWorld,
@@ -75,8 +75,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
 fn given_open_clean_project_in_app(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_open_clean_project_in_app")?;
-    let ctx = egui::Context::default();
-    let app = ChipCutterApp::new_headless(&ctx);
+    let (ctx, app) = new_headless_app();
     world.gui_state.app_ctx = Some(ctx);
     world.gui_state.app = Some(app);
     Ok(())
@@ -241,8 +240,7 @@ fn given_saved_project_with_missing_step(world: &mut BddWorld) -> Result<(), Ste
     proj.save_to_path(&toml_path)
         .map_err(|e| StepError::Execution(format!("save project failed: {e}")))?;
 
-    let ctx = egui::Context::default();
-    let app = ChipCutterApp::new_headless(&ctx);
+    let (ctx, app) = new_headless_app();
     world.gui_state.app_ctx = Some(ctx);
     world.gui_state.app = Some(app);
     world.gui_state.missing_model = Some(MissingModelCapture {
@@ -353,8 +351,7 @@ fn given_open_project_with_focused_op_in_app(world: &mut BddWorld) -> Result<(),
     let depth_mm = world.rng.f64_step("measure_depth_mm", 4.0, 24.0, 0.5);
     let floor_z_mm = top_z_mm - depth_mm;
 
-    let ctx = egui::Context::default();
-    let mut app = ChipCutterApp::new_headless(&ctx);
+    let (ctx, mut app) = new_headless_app();
     app.add_operation(OperationKind::Pocket2D);
     let initial_focus_matches_op = app.inspector_focus()
         == InspectorFocus::Operation {
@@ -388,17 +385,16 @@ fn given_open_project_with_focused_op_in_app(world: &mut BddWorld) -> Result<(),
 }
 
 fn run_shortcut_frame(app: &mut ChipCutterApp, ctx: &egui::Context, key: egui::Key) {
-    let mut out = ctx.run_ui(
-        egui::RawInput {
-            events: vec![key_press(key, egui::Modifiers::NONE)],
-            ..Default::default()
-        },
+    let _ = pump_ui_frame(
+        ctx,
+        egui::vec2(1280.0, 800.0),
+        1.0,
+        vec![key_press(key, egui::Modifiers::NONE)],
         |ui| {
             let c = ui.ctx().clone();
             app.process_global_shortcuts(&c);
         },
     );
-    out.textures_delta.clear();
 }
 
 fn when_measure_two_faces_apply_bottom_z_and_undo(world: &mut BddWorld) -> Result<(), StepError> {
