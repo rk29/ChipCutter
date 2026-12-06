@@ -1060,6 +1060,3 @@ pub(crate) fn read_core_resource(
         }
     }
 }
-
-#[allow(dead_code)]
-fn _unused_path_anchor(_: &Path) {}

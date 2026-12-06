@@ -1,5 +1,5 @@
 //! Compact embedded Sample Projects Gallery JPEG thumbnails & lazy per-card `egui::TextureHandle`
-//! cache (`M144`, Backlog 7.1).
+//! cache.
 //!
 //! Each built-in `SAMPLE_CATALOG` entry embeds a deterministic `320x198` baseline JPEG generated
 //! via `cargo run --locked -p chip-gui --example generate_sample_thumbs`. Textures are decoded

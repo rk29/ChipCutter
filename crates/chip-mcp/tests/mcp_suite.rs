@@ -909,13 +909,13 @@ fn mcp_simulate_schema_harmonized_and_build_gcode_warning_gate() {
 
 #[test]
 fn expanded_workholding_fixtures_mcp_parity() {
-    let dir = ScopedTempDir::new("m142_workholding");
+    let dir = ScopedTempDir::new("workholding_parity");
     let mut server = new_server(true, Some(dir.0.clone()));
 
     let (err, _) = call_tool_json(
         &mut server,
         "project_new",
-        json!({ "name": "M142 MCP Workholding Parity" }),
+        json!({ "name": "MCP Workholding Parity" }),
     );
     assert!(!err);
 

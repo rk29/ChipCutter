@@ -3554,7 +3554,7 @@ chipcutter generate-sample-step [OPTIONS] <OUTPUT>
 | `--multi-feature` | flag | — | Generate the Milestone 2 multi-feature bracket (with blind pocket/hole + 4 mounting holes) |
 | `--tilted` | flag | — | Tilt the generated multi-feature bracket by 30° X / 25° Z to test WCS alignment |
 | `--cam-torture` | flag | — | Generate the Milestone 3 CAM torture block (island pocket, open step, wide bore, 45° bevel) |
-| `--undercut-block` | flag | — | Generate the Phase 18 Undercut & 3D Deburr block (M8 T-Slot, 60° Dovetail, Lollipop overhang groove, & 3D deburr rims) |
+| `--undercut-block` | flag | — | Generate the Undercut & 3D Deburr block (M8 T-Slot, 60° Dovetail, Lollipop overhang groove, & 3D deburr rims) |
 | `--revision-v1` | flag | — | Generate v1 of the Milestone 5 associative reload revision pair |
 | `--revision-v2` | flag | — | Generate v2 of the Milestone 5 associative reload revision pair (resized pocket, moved/deleted holes) |
 | `--tutorial <TUTORIAL>` | value | — | Generate a tutorial starter (`01-facing`, `02-contour`, `03-pocket`, `04-drill-bore`, `05-adaptive-rest`, `06-chamfer-trace`, `07-vcarve-medial`, `07-vcarve-inlay`, `13-pure2d-dxf`, `14-reload-v1`, `14-reload-v2`, `16-orient-stl`, `16-orient-step`, `18-thread-milling`, etc.) |

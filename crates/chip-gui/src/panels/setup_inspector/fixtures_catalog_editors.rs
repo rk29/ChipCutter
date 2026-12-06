@@ -1,5 +1,5 @@
-//! Quick-add toolbar helpers and aligned two-column `InspectorForm` editors for Phase 37
-//! expanded workholding fixtures:
+//! Quick-add toolbar helpers and aligned two-column `InspectorForm` editors for catalog
+//! workholding fixtures:
 //! - Vise presets (`Generic` + `Inception Machines Low Profile Vise` with reversible 3 mm step jaws)
 //! - Parametric V-Block (`VBlockSpec`) with analytic seating readout
 //! - Matched Machinist Parallels (`ParallelsSpec`) with elevation & clear channel readout
@@ -171,7 +171,7 @@ pub(super) fn show_add_catalog_fixture_buttons(
     }
 }
 
-/// Renders mounting hints and an amber capacity warning banner when a vise's stock clamping width
+/// Renders mounting hints and a capacity error banner when a vise's stock clamping width
 /// exceeds its rated `max_jaw_opening`.
 pub(super) fn show_vise_capacity_banner(
     ui: &mut egui::Ui,
@@ -214,7 +214,7 @@ pub(super) fn show_vise_capacity_banner(
             if span > max_jaw_opening.value_mm + 1e-4 {
                 inline_banner(
                     ui,
-                    BannerKind::Warn,
+                    BannerKind::Error,
                     format!(
                         "Stock span ({}) exceeds vise max jaw opening ({}) -- rotate stock, change clamp axis, or switch to a wider vise.",
                         display_unit.format_length(span),
@@ -713,8 +713,8 @@ mod tests {
     };
 
     #[test]
-    fn m142_catalog_fixture_editors_layout_stability_dark_and_light() {
-        let mut proj = ProjectDocument::new("M142 Layout Stability");
+    fn catalog_fixture_editors_layout_stability_dark_and_light() {
+        let mut proj = ProjectDocument::new("Catalog Fixture Layout Stability");
         let setup = &mut proj.setups[0];
         setup.fixtures.push(FixtureBody::default_vise_preset(
             "vise_inc",
@@ -782,7 +782,7 @@ mod tests {
                             ..Default::default()
                         },
                         |ui| {
-                            let resp = egui::Window::new(format!("m142_fix_stab_{sel_idx}"))
+                            let resp = egui::Window::new(format!("catalog_fix_stab_{sel_idx}"))
                                 .default_width(390.0)
                                 .max_width(400.0)
                                 .max_height(880.0)
@@ -831,7 +831,7 @@ mod tests {
                         let dy = (panel_rect.height() - base.y).abs();
                         assert!(
                             dx <= 1.0 && dy <= 1.0,
-                            "M142 fixture editor #{sel_idx} ({theme:?}) frame {frame} drifted ({dx:.2}, {dy:.2}) px"
+                            "catalog fixture editor #{sel_idx} ({theme:?}) frame {frame} drifted ({dx:.2}, {dy:.2}) px"
                         );
                     }
                 }

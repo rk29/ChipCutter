@@ -352,10 +352,9 @@ impl SimulationPanelState {
         }
         let s = snap?;
         let tool = project.tools.iter().find(|t| t.id == s.tool_id)?;
-        let has_crash_here = res.diagnostics.iter().any(|d| {
-            d.global_seg_idx.abs_diff(s.global_seg_idx) <= 2
-                && d.severity == chip_sim::SimSeverity::CriticalError
-        });
+        let has_crash_here = res
+            .critical_diagnostics()
+            .any(|d| d.global_seg_idx.abs_diff(s.global_seg_idx) <= 2);
         let tkey = (tool.id.clone(), has_crash_here);
         if self.cached_tool_key.as_ref() != Some(&tkey) {
             let rev = self.next_gpu_mesh_rev;

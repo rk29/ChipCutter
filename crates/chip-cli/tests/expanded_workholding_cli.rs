@@ -1,7 +1,7 @@
 #![deny(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-//! End-to-end CLI tests for Phase 37 / Milestone 142 expanded workholding fixtures:
+//! End-to-end CLI tests for catalog workholding fixtures:
 //! - `workholding add-vise --preset inception-low-profile --jaw-mode step-smooth-3mm`
 //! - `workholding add-vblock`
 //! - `workholding add-parallels`
@@ -29,7 +29,7 @@ impl ScopedTempDir {
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let id = SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "chipcutter_m142_cli_{tag}_{}_{}",
+            "chipcutter_workholding_cli_{tag}_{}_{}",
             std::process::id(),
             id
         ));
@@ -69,7 +69,7 @@ fn cli_expanded_workholding_subcommands_roundtrip_and_validate() {
         "new",
         &proj_str,
         "--name",
-        "M142 Expanded Workholding CLI",
+        "Expanded Workholding CLI",
         "--json",
     ]);
     let _ = run_ok_json(&[

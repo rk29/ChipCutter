@@ -1,11 +1,11 @@
 #![deny(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-//! Phase 37 (M144) integration tests:
-//! - Sample Projects Gallery (`7.1`): 30-frame Dark/Light outer-rect stability (`<= 1.0 px`) across
+//! Workspace polish integration tests:
+//! - Sample Projects Gallery: 30-frame Dark/Light outer-rect stability (`<= 1.0 px`) across
 //!   category switches, search queries, 0-match empty state, filter reset, and lazy per-card
 //!   thumbnail texture decoding for every built-in `SAMPLE_CATALOG` entry.
-//! - Persistent Bottom Status Bar (`7.4`): 30-frame Dark/Light height stability (`<= 1.0 px`),
+//! - Persistent Bottom Status Bar: 30-frame Dark/Light height stability (`<= 1.0 px`),
 //!   real egui pointer-click MCP server start/stop lifecycle, and mandatory non-loopback
 //!   bearer-token redirect to `Application Settings -> MCP Server`.
 
@@ -464,7 +464,7 @@ fn opening_sample_or_project_resets_isometric_camera_and_frames_model_stock_and_
 
     // 2. Save standalone `.chip.toml` to a clean temp dir (no sibling STEP/STL files) and reopen
     //    in a fresh app whose camera has been perturbed again.
-    let tmp_dir = create_private_temp_extract_dir("chipcutter_m143_gui_persist").unwrap();
+    let tmp_dir = create_private_temp_extract_dir("chipcutter_sample_gui_persist").unwrap();
     let _guard = TempExtractGuard::new(tmp_dir.clone());
     let saved_path = tmp_dir.join("reach_sample.chip.toml");
     app.save_project_headless(&saved_path)

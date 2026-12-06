@@ -1,4 +1,4 @@
-//! Deterministic generator for compact embedded Sample Projects Gallery JPEG thumbnails (`M144`).
+//! Deterministic generator for compact embedded Sample Projects Gallery JPEG thumbnails.
 //!
 //! Downscales every `docs/images/samples/<slug>/thumb.png` referenced by `SAMPLE_CATALOG`
 //! to exact `320x198` baseline JPEG (`Q82`) under `crates/chip-gui/assets/sample_thumbs/<slug>.jpg`.

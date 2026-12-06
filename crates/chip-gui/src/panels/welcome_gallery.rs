@@ -477,7 +477,7 @@ pub const SAMPLE_CATALOG: &[SampleCardSpec] = &[
         category: SampleCategory::Mesh3D,
         icon: IconKind::StepModel,
         title: "Y-Up STL Orientation & 1.5x Scale Rescue",
-        badge: "Phase 34 Split · 3D STL",
+        badge: "Per-Setup Pose · 3D STL",
         summary: "Promotes the Y-Up STL bracket into a 1-click showcase separating project-level uniform 1.5x scale (ModelEntry.transform) from per-setup rigid Y-Up -> Z-Up placement (Setup.model_transform).",
     },
 ];

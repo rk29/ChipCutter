@@ -632,10 +632,10 @@ fn soft_jaw_wizard_90deg_twisted_helical_loft_zero_scalloping_interference() {
     }
 }
 
-/// 5. Phase 37 (M141): `schema_version = 3` deterministic `.chip.toml` round-trip for all four new
+/// 5. `schema_version = 3` deterministic `.chip.toml` round-trip for catalog workholding
 ///    fixture types + backward-compatible deserialization of legacy `ViseJaws` TOML.
 #[test]
-fn phase37_schema_v3_roundtrip_and_legacy_vise_compat() {
+fn workholding_catalog_schema_v3_roundtrip_and_legacy_vise_compat() {
     use chip_cam::{
         Block123Layout, Block123Orientation, Block123Standard, FixtureBody, FixtureKind,
         InceptionJawMode, ParallelsPreset, ParallelsSpec, SetupBlock123Spec, VBlockAxis,
@@ -646,7 +646,7 @@ fn phase37_schema_v3_roundtrip_and_legacy_vise_compat() {
         add_parallels_fixture_in_setup, add_vblock_fixture_in_setup, add_vise_preset_in_setup,
     };
 
-    let mut proj = ProjectDocument::new("Phase 37 Workholding Catalog");
+    let mut proj = ProjectDocument::new("Workholding Catalog");
     assert_eq!(proj.schema_version, 3);
     let mut setup = Setup::new("setup_1", "Catalog Test", WorkOffsetSlot::G54);
     setup.stock = StockConfig::FixedBox {
@@ -737,7 +737,7 @@ fn phase37_schema_v3_roundtrip_and_legacy_vise_compat() {
     assert_eq!(reparsed.setups[0].fixtures, proj.setups[0].fixtures);
     assert_eq!(toml_a, reparsed.to_toml_string().unwrap());
 
-    // Legacy ViseJaws TOML (no Phase 37 fields) deserializes cleanly & omits new fields on re-save
+    // Legacy ViseJaws TOML (without preset/body fields) deserializes cleanly & omits defaults on re-save
     let legacy_vise = r#"
 id = "vise_legacy"
 name = "Legacy 4in Vise"
@@ -782,10 +782,10 @@ fixed_jaw_side = "positive"
     assert!(!reserialized.contains("max_jaw_opening"));
 }
 
-/// 6. Phase 37 (M141): Validation rules catch oversized stock on Inception Low Profile Vise
+/// 6. Validation rules catch oversized stock on Inception Low Profile Vise
 ///    (`128 mm` max opening) plus invalid V-block, parallels, and 1-2-3 setup block parameters.
 #[test]
-fn phase37_validation_catches_inception_jaw_capacity_and_invalid_fixture_params() {
+fn inception_low_profile_vise_capacity_and_catalog_fixture_validation() {
     use chip_cam::{
         Block123Layout, FixtureKind, InceptionJawMode, ParallelsSpec, SetupBlock123Spec,
         VBlockSpec, VisePreset,
@@ -911,10 +911,10 @@ fn phase37_validation_catches_inception_jaw_capacity_and_invalid_fixture_params(
     );
 }
 
-/// 7. Phase 37 (M141): `SoftJawBoltPattern::InceptionLowProfile` generates strictly watertight
+/// 7. `SoftJawBoltPattern::InceptionLowProfile` generates strictly watertight
 ///    counterbored soft-jaw STL meshes sized for the 75 mm Inception Low Profile Vise.
 #[test]
-fn phase37_soft_jaw_inception_low_profile_bolt_pattern_is_watertight() {
+fn inception_low_profile_vise_soft_jaw_bolt_pattern_is_watertight() {
     let step = sample_multi_feature_bracket_step(false).unwrap();
     let doc = MonstertruckKernel
         .load_step_bytes("bracket.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
@@ -956,11 +956,11 @@ fn phase37_soft_jaw_inception_low_profile_bolt_pattern_is_watertight() {
     }
 }
 
-/// 8. Phase 37 (M141): End-to-end `auto_avoid_fixtures_on_rapids` safe-rapid lifting AND
-///    `chip-sim` Rule 6 `FixtureCollision` positive & negative tests across all four new fixtures:
+/// 8. End-to-end `auto_avoid_fixtures_on_rapids` safe-rapid lifting AND
+///    `chip-sim` Rule 6 `FixtureCollision` positive & negative tests across all four catalog fixtures:
 ///    Inception Low Profile Vise, V-Block (+ bridge clamp), Machinist Parallels Pair, & 1-2-3 Blocks.
 #[test]
-fn phase37_rule6_fixture_collision_and_rapid_avoidance_across_all_four_new_fixtures() {
+fn catalog_fixtures_rule6_collision_and_rapid_avoidance_e2e() {
     use chip_cam::{
         Block123Layout, Block123Orientation, Block123Standard, BoxAnchor27, FixedBoxXyAlign,
         FixedBoxZAlign, FixtureBody, FixtureKind, InceptionJawMode, MotionRole, ParallelsPreset,

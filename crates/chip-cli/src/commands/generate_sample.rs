@@ -23,7 +23,7 @@ pub struct GenerateSampleArgs {
     /// Generate the Milestone 3 CAM torture block (island pocket, open step, wide bore, 45° bevel).
     #[arg(long)]
     pub cam_torture: bool,
-    /// Generate the Phase 18 Undercut & 3D Deburr block (M8 T-Slot, 60° Dovetail, Lollipop overhang groove, & 3D deburr rims).
+    /// Generate the Undercut & 3D Deburr block (M8 T-Slot, 60° Dovetail, Lollipop overhang groove, & 3D deburr rims).
     #[arg(long)]
     pub undercut_block: bool,
     /// Generate v1 of the Milestone 5 associative reload revision pair.

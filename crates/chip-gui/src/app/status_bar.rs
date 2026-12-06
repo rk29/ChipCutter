@@ -1,5 +1,5 @@
 //! Persistent docked Bottom Status Bar with active job progress/cancel, workspace telemetry,
-//! and clickable **MCP Server** toggle pill (`M144`, Backlog 7.4, `specs/13-mcp-automation.md` §8).
+//! and clickable **MCP Server** toggle pill (`specs/13-mcp-automation.md` §8).
 
 use chip_math::DisplayUnit;
 use chip_sim::{SimComputeBackendChoice, SimEngineKind};
