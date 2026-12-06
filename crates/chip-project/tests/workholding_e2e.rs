@@ -717,6 +717,15 @@ fn workholding_catalog_schema_v3_roundtrip_and_legacy_vise_compat() {
         Some(7)
     );
     assert_eq!(proj.setups[0].fixtures.len(), 8);
+    match &proj.setups[0].fixtures[6].kind {
+        FixtureKind::ParallelsPair(spec) => {
+            assert_eq!(spec.preset, ParallelsPreset::Thin3mm);
+            assert!((spec.parallel_width.value_mm - 3.0).abs() < 1e-6);
+            assert!((spec.parallel_height.value_mm - 24.0).abs() < 1e-6);
+            assert!((spec.parallel_length.value_mm - 150.0).abs() < 1e-6);
+        }
+        other => panic!("expected ParallelsPair, got {other:?}"),
+    }
     assert!(
         proj.setups[0].fixtures[7]
             .name

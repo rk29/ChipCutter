@@ -487,9 +487,9 @@ impl VBlockSpec {
 #[serde(rename_all = "snake_case")]
 pub enum ParallelsPreset {
     /// Imperial thin parallels: `1/8" x 1" x 6"` (`3.175 x 25.4 x 152.4 mm`).
-    #[default]
     ThinEighthInch,
     /// Metric thin parallels: `3.0 x 24.0 x 150.0 mm`.
+    #[default]
     Thin3mm,
     /// Imperial heavy parallels: `1/4" x 1" x 6"` (`6.35 x 25.4 x 152.4 mm`).
     HeavyQuarterInch,
@@ -594,7 +594,7 @@ pub struct ParallelsSpec {
 
 impl Default for ParallelsSpec {
     fn default() -> Self {
-        Self::from_preset(ParallelsPreset::ThinEighthInch)
+        Self::from_preset(ParallelsPreset::Thin3mm)
     }
 }
 

@@ -4,19 +4,22 @@
 use std::path::PathBuf;
 
 use chip_cam::{
-    Block123Layout, Block123Orientation, Block123Standard, FixtureBody, FixtureKind,
-    InceptionJawMode, ParallelsPreset, ParallelsSpec, SetupBlock123Spec, VBlockAxis,
-    VBlockSeatMode, VBlockSpec, VBlockStockProfile, VisePreset,
+    Block123Layout, Block123Orientation, Block123Standard, InceptionJawMode, ParallelsPreset,
+    ParallelsSpec, SetupBlock123Spec, VBlockAxis, VBlockSeatMode, VBlockSpec, VBlockStockProfile,
+    VisePreset,
 };
 use chip_math::ParamLength;
-use chip_project::ProjectDocument;
+use chip_project::{
+    ProjectDocument, add_block123_fixture_in_setup, add_parallels_fixture_in_setup,
+    add_vblock_fixture_in_setup,
+};
 use clap::Args;
 
 use crate::io::CliExitCode;
 
 use super::{
     author_util::{find_setup_index, print_json},
-    workholding::{next_fixture_id, parse_vise_axis, parse_z_ref, validate_and_save_fixture},
+    workholding::{parse_vise_axis, parse_z_ref, validate_and_save_inserted_fixture},
 };
 
 #[derive(Debug, Args)]
@@ -324,21 +327,6 @@ pub fn run_workholding_add_vblock(
         .into());
     }
 
-    let id = next_fixture_id(&proj.setups[s_idx], "vblock");
-    let count = proj.setups[s_idx]
-        .fixtures
-        .iter()
-        .filter(|f| matches!(f.kind, FixtureKind::VBlock(_)))
-        .count()
-        + 1;
-    let name = args.name.unwrap_or_else(|| {
-        if count == 1 {
-            "Precision V-Block".to_string()
-        } else {
-            format!("Precision V-Block {count}")
-        }
-    });
-
     let include_bridge_clamp = if args.no_bridge_clamp {
         false
     } else {
@@ -366,16 +354,22 @@ pub fn run_workholding_add_vblock(
         ..VBlockSpec::default()
     };
 
-    let mut fixture = FixtureBody::default_vblock(id.clone(), name.clone());
+    let f_idx = add_vblock_fixture_in_setup(&mut proj, s_idx, spec)
+        .ok_or("failed to add V-block fixture")?;
+    let fixture = &mut proj.setups[s_idx].fixtures[f_idx];
+    if let Some(name) = args.name {
+        fixture.name = name;
+    }
     fixture.clearance_margin = ParamLength::from_mm(args.clearance);
-    fixture.kind = FixtureKind::VBlock(Box::new(spec));
+    let id = fixture.id.clone();
+    let name = fixture.name.clone();
 
-    let added = validate_and_save_fixture(
+    let added = validate_and_save_inserted_fixture(
         &mut proj,
         &args.project,
         args.output,
         s_idx,
-        fixture,
+        f_idx,
         None,
         args.json,
     )?;
@@ -397,21 +391,6 @@ pub fn run_workholding_add_parallels(
     let clamp_axis = parse_vise_axis(&args.axis)?;
     let z_top_ref = parse_z_ref(&args.z_ref)?;
 
-    let id = next_fixture_id(&proj.setups[s_idx], "parallels");
-    let count = proj.setups[s_idx]
-        .fixtures
-        .iter()
-        .filter(|f| matches!(f.kind, FixtureKind::ParallelsPair(_)))
-        .count()
-        + 1;
-    let name = args.name.unwrap_or_else(|| {
-        if count == 1 {
-            preset.short_name().to_string()
-        } else {
-            format!("{} {count}", preset.short_name())
-        }
-    });
-
     let mut spec = ParallelsSpec::from_preset(preset);
     spec.clamp_axis = clamp_axis;
     if let Some(w) = args.width {
@@ -432,16 +411,22 @@ pub fn run_workholding_add_parallels(
     spec.z_top_ref = z_top_ref;
     spec.z_offset = ParamLength::from_mm(args.z_offset);
 
-    let mut fixture = FixtureBody::default_parallels_pair(id.clone(), name.clone(), preset);
+    let f_idx = add_parallels_fixture_in_setup(&mut proj, s_idx, spec)
+        .ok_or("failed to add parallels fixture")?;
+    let fixture = &mut proj.setups[s_idx].fixtures[f_idx];
+    if let Some(name) = args.name {
+        fixture.name = name;
+    }
     fixture.clearance_margin = ParamLength::from_mm(args.clearance);
-    fixture.kind = FixtureKind::ParallelsPair(Box::new(spec));
+    let id = fixture.id.clone();
+    let name = fixture.name.clone();
 
-    let added = validate_and_save_fixture(
+    let added = validate_and_save_inserted_fixture(
         &mut proj,
         &args.project,
         args.output,
         s_idx,
-        fixture,
+        f_idx,
         None,
         args.json,
     )?;
@@ -464,26 +449,6 @@ pub fn run_workholding_add_block_123(
     let layout = parse_block123_layout(&args.layout)?;
     let z_ref = parse_z_ref(&args.z_ref)?;
 
-    let id = next_fixture_id(&proj.setups[s_idx], "block123");
-    let count = proj.setups[s_idx]
-        .fixtures
-        .iter()
-        .filter(|f| matches!(f.kind, FixtureKind::SetupBlock123(_)))
-        .count()
-        + 1;
-    let base_name = if layout == Block123Layout::RiserPair {
-        "1-2-3 Setup Blocks"
-    } else {
-        "1-2-3 Setup Block"
-    };
-    let name = args.name.unwrap_or_else(|| {
-        if count == 1 {
-            base_name.to_string()
-        } else {
-            format!("{base_name} {count}")
-        }
-    });
-
     let spec = SetupBlock123Spec {
         standard,
         orientation,
@@ -495,16 +460,22 @@ pub fn run_workholding_add_block_123(
         pair_spacing: ParamLength::from_mm(args.pair_spacing),
     };
 
-    let mut fixture = FixtureBody::default_setup_block_123(id.clone(), name.clone());
+    let f_idx = add_block123_fixture_in_setup(&mut proj, s_idx, spec)
+        .ok_or("failed to add 1-2-3 setup block fixture")?;
+    let fixture = &mut proj.setups[s_idx].fixtures[f_idx];
+    if let Some(name) = args.name {
+        fixture.name = name;
+    }
     fixture.clearance_margin = ParamLength::from_mm(args.clearance);
-    fixture.kind = FixtureKind::SetupBlock123(Box::new(spec));
+    let id = fixture.id.clone();
+    let name = fixture.name.clone();
 
-    let added = validate_and_save_fixture(
+    let added = validate_and_save_inserted_fixture(
         &mut proj,
         &args.project,
         args.output,
         s_idx,
-        fixture,
+        f_idx,
         None,
         args.json,
     )?;

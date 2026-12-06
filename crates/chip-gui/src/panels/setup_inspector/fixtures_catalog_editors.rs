@@ -6,11 +6,15 @@
 //! - 1-2-3 Setup Blocks (`SetupBlock123Spec`) with imperial/metric standard and 3 face-up orientations
 
 use chip_cam::{
-    Block123Layout, Block123Orientation, Block123Standard, FixtureBody, FixtureKind, FixtureZRef,
+    Block123Layout, Block123Orientation, Block123Standard, FixtureKind, FixtureZRef,
     InceptionJawMode, ParallelsPreset, ParallelsSpec, ResolvedSetup, Setup, SetupBlock123Spec,
     VBlockAxis, VBlockSeatMode, VBlockSpec, VBlockStockProfile, ViseClampAxis, VisePreset,
 };
 use chip_math::DisplayUnit;
+use chip_project::{
+    insert_block123_fixture_in_setup, insert_parallels_fixture_in_setup,
+    insert_vblock_fixture_in_setup, insert_vise_preset_in_setup,
+};
 
 use crate::{
     theme::ThemeTokens,
@@ -19,8 +23,6 @@ use crate::{
         static_card,
     },
 };
-
-use super::fixtures_tab::next_fixture_id;
 
 /// Renders the `+ Vise` dropdown menu offering Standard 4" Machinist Vise and Inception Machines
 /// Low Profile Vise presets (Serrated and 3 mm Step Smooth jaws).
@@ -54,22 +56,8 @@ pub(super) fn show_add_vise_menu(
         ];
         for (label, tip, preset, jaw_mode) in presets {
             if ui.button(label).on_hover_text(tip).clicked() {
-                let id = next_fixture_id(setup, "vise");
-                let n = setup
-                    .fixtures
-                    .iter()
-                    .filter(|f| matches!(f.kind, FixtureKind::ViseJaws { .. }))
-                    .count()
-                    + 1;
-                let name = if n == 1 {
-                    preset.short_name().to_string()
-                } else {
-                    format!("{} {n}", preset.short_name())
-                };
-                setup
-                    .fixtures
-                    .push(FixtureBody::default_vise_preset(id, name, preset, jaw_mode));
-                *selected_fixture_idx = Some(setup.fixtures.len() - 1);
+                let idx = insert_vise_preset_in_setup(setup, preset, jaw_mode);
+                *selected_fixture_idx = Some(idx);
                 *show_fixtures = true;
                 *mutated_label = Some("Add Vise Fixture");
                 ui.close();
@@ -97,20 +85,8 @@ pub(super) fn show_add_catalog_fixture_buttons(
         )
         .clicked()
     {
-        let id = next_fixture_id(setup, "vblock");
-        let n = setup
-            .fixtures
-            .iter()
-            .filter(|f| matches!(f.kind, FixtureKind::VBlock(_)))
-            .count()
-            + 1;
-        let name = if n == 1 {
-            "Precision V-Block".to_string()
-        } else {
-            format!("Precision V-Block {n}")
-        };
-        setup.fixtures.push(FixtureBody::default_vblock(id, name));
-        *selected_fixture_idx = Some(setup.fixtures.len() - 1);
+        let idx = insert_vblock_fixture_in_setup(setup, VBlockSpec::default());
+        *selected_fixture_idx = Some(idx);
         *show_fixtures = true;
         *mutated_label = Some("Add V-Block Fixture");
     }
@@ -122,23 +98,8 @@ pub(super) fn show_add_catalog_fixture_buttons(
         )
         .clicked()
     {
-        let id = next_fixture_id(setup, "parallels");
-        let n = setup
-            .fixtures
-            .iter()
-            .filter(|f| matches!(f.kind, FixtureKind::ParallelsPair(_)))
-            .count()
-            + 1;
-        let preset = ParallelsPreset::Thin3mm;
-        let name = if n == 1 {
-            preset.short_name().to_string()
-        } else {
-            format!("{} {n}", preset.short_name())
-        };
-        setup
-            .fixtures
-            .push(FixtureBody::default_parallels_pair(id, name, preset));
-        *selected_fixture_idx = Some(setup.fixtures.len() - 1);
+        let idx = insert_parallels_fixture_in_setup(setup, ParallelsSpec::default());
+        *selected_fixture_idx = Some(idx);
         *show_fixtures = true;
         *mutated_label = Some("Add Parallels Fixture");
     }
@@ -150,22 +111,8 @@ pub(super) fn show_add_catalog_fixture_buttons(
         )
         .clicked()
     {
-        let id = next_fixture_id(setup, "block123");
-        let n = setup
-            .fixtures
-            .iter()
-            .filter(|f| matches!(f.kind, FixtureKind::SetupBlock123(_)))
-            .count()
-            + 1;
-        let name = if n == 1 {
-            "1-2-3 Setup Block".to_string()
-        } else {
-            format!("1-2-3 Setup Block {n}")
-        };
-        setup
-            .fixtures
-            .push(FixtureBody::default_setup_block_123(id, name));
-        *selected_fixture_idx = Some(setup.fixtures.len() - 1);
+        let idx = insert_block123_fixture_in_setup(setup, SetupBlock123Spec::default());
+        *selected_fixture_idx = Some(idx);
         *show_fixtures = true;
         *mutated_label = Some("Add 1-2-3 Setup Block");
     }

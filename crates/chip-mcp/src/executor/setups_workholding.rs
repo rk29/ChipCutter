@@ -4,11 +4,11 @@
 use chip_cad::BodyId;
 use chip_cam::{
     Block123Layout, Block123Orientation, Block123Standard, FixedBoxXyAlign, FixedBoxZAlign,
-    FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, GridCoord,
-    InceptionJawMode, ParallelsPreset, ParallelsSpec, ResolvedStockGeometry, RotaryAxisKind,
-    RotaryDriveMode, RotaryFixturePreset, SetupBlock123Spec, SetupModelTransform,
-    SharedAvoidRegion, StockAxis, StockConfig, StockTransform, VBlockAxis, VBlockSpec,
-    VBlockStockProfile, ViseClampAxis, VisePreset, WcsOrientationMode, WcsOriginMode,
+    FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, FixtureZRef,
+    GridCoord, InceptionJawMode, ParallelsPreset, ParallelsSpec, ResolvedStockGeometry,
+    RotaryAxisKind, RotaryDriveMode, RotaryFixturePreset, SetupBlock123Spec, SetupModelTransform,
+    SharedAvoidRegion, StockAxis, StockConfig, StockTransform, VBlockAxis, VBlockSeatMode,
+    VBlockSpec, VBlockStockProfile, ViseClampAxis, VisePreset, WcsOrientationMode, WcsOriginMode,
     resolve_setup_fixtures,
 };
 use chip_math::ParamLength;
@@ -551,7 +551,15 @@ fn fixture_telemetry_json(f: &FixtureBody, stock: Option<&ResolvedStockGeometry>
                 "axis": spec.axis,
                 "v_angle_deg": spec.v_angle_deg,
                 "pair_count": spec.pair_count,
+                "pair_spacing_mm": spec.pair_spacing.value_mm,
                 "stock_profile": spec.stock_profile,
+                "seat_mode": vblock_seat_mode_str(spec.seat_mode),
+                "center_offset_xy_mm": [
+                    spec.center_offset_xy[0].value_mm,
+                    spec.center_offset_xy[1].value_mm,
+                ],
+                "z_ref": fixture_z_ref_str(spec.z_ref),
+                "z_offset_mm": spec.z_offset.value_mm,
                 "include_bridge_clamp": spec.include_bridge_clamp,
                 "v_vertex_z_wcs_mm": seating.map(|s| s.v_vertex_z_wcs_mm),
                 "block_top_z_wcs_mm": seating.map(|s| s.block_top_z_wcs_mm),
@@ -570,7 +578,12 @@ fn fixture_telemetry_json(f: &FixtureBody, stock: Option<&ResolvedStockGeometry>
             Some(json!({
                 "preset": preset_str,
                 "clamp_axis": spec.clamp_axis,
+                "parallel_width_mm": spec.parallel_width.value_mm,
+                "parallel_height_mm": spec.parallel_height.value_mm,
+                "parallel_length_mm": spec.parallel_length.value_mm,
                 "auto_space_to_stock": spec.auto_space_to_stock,
+                "z_ref": fixture_z_ref_str(spec.z_top_ref),
+                "z_offset_mm": spec.z_offset.value_mm,
                 "stock_bottom_z_wcs_mm": elev.map(|e| e.stock_bottom_z_wcs_mm),
                 "bed_z_wcs_mm": elev.map(|e| e.bed_z_wcs_mm),
                 "clear_channel_width_mm": elev.map(|e| e.clear_channel_width_mm),
@@ -598,10 +611,82 @@ fn fixture_telemetry_json(f: &FixtureBody, stock: Option<&ResolvedStockGeometry>
                 "layout": layout_str,
                 "block_dimensions_mm": spec.block_dimensions_mm(),
                 "height_mm": spec.height_mm(),
+                "anchor_xy_mm": [
+                    spec.anchor_xy[0].value_mm,
+                    spec.anchor_xy[1].value_mm,
+                ],
+                "pair_spacing_mm": spec.pair_spacing.value_mm,
+                "z_ref": fixture_z_ref_str(spec.z_ref),
+                "z_offset_mm": spec.z_offset.value_mm,
                 "yaw_deg": spec.yaw_deg,
             }))
         }
         _ => None,
+    }
+}
+
+fn require_positive_mm(field: &str, val: f64) -> Result<f64, String> {
+    if !val.is_finite() || val <= 0.0 {
+        return Err(format!(
+            "invalid {field} '{val}'; expected a finite number > 0"
+        ));
+    }
+    Ok(val)
+}
+
+fn require_non_negative_mm(field: &str, val: f64) -> Result<f64, String> {
+    if !val.is_finite() || val < 0.0 {
+        return Err(format!(
+            "invalid {field} '{val}'; expected a finite number >= 0"
+        ));
+    }
+    Ok(val)
+}
+
+fn require_finite(field: &str, val: f64) -> Result<f64, String> {
+    if !val.is_finite() {
+        return Err(format!("invalid {field} '{val}'; expected a finite number"));
+    }
+    Ok(val)
+}
+
+fn fixture_z_ref_str(z_ref: FixtureZRef) -> &'static str {
+    match z_ref {
+        FixtureZRef::StockTop => "stock_top",
+        FixtureZRef::StockBottom => "stock_bottom",
+        FixtureZRef::WcsOrigin => "wcs_origin",
+    }
+}
+
+fn parse_fixture_z_ref(raw: &str) -> Result<FixtureZRef, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "stock_top" | "stock-top" | "top" => Ok(FixtureZRef::StockTop),
+        "stock_bottom" | "stock-bottom" | "bottom" => Ok(FixtureZRef::StockBottom),
+        "wcs_origin" | "wcs-origin" | "wcs_z0" | "wcs-z0" | "wcs" | "origin" => {
+            Ok(FixtureZRef::WcsOrigin)
+        }
+        other => Err(format!(
+            "invalid z_ref '{other}'; expected 'stock_bottom', 'stock_top', or 'wcs_origin'"
+        )),
+    }
+}
+
+fn vblock_seat_mode_str(mode: VBlockSeatMode) -> &'static str {
+    match mode {
+        VBlockSeatMode::AutoSeatStock => "auto_seat_stock",
+        VBlockSeatMode::ExplicitZ => "explicit_z",
+    }
+}
+
+fn parse_vblock_seat_mode(raw: &str) -> Result<VBlockSeatMode, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "auto" | "auto_seat_stock" | "auto-seat-stock" | "auto_seat" | "auto-seat" => {
+            Ok(VBlockSeatMode::AutoSeatStock)
+        }
+        "explicit_z" | "explicit-z" | "explicit" => Ok(VBlockSeatMode::ExplicitZ),
+        other => Err(format!(
+            "invalid seat_mode '{other}'; expected 'auto_seat_stock' or 'explicit_z'"
+        )),
     }
 }
 
@@ -612,6 +697,10 @@ pub(crate) fn tool_workholding_add(
 ) -> Result<Value, String> {
     let kind = req_str(args, "kind")?;
     let setup_idx = find_setup_index(project, arg_str(args, "setup"))?;
+    let margin_override = match arg_f64(args, "margin_mm") {
+        Some(margin) => Some(require_non_negative_mm("margin_mm", margin)?),
+        None => None,
+    };
 
     let added_idx = match kind {
         "vise" => {
@@ -637,6 +726,18 @@ pub(crate) fn tool_workholding_add(
                     ));
                 }
             };
+            let clamp_axis_override = match arg_str(args, "clamp_axis")
+                .or_else(|| arg_str(args, "axis"))
+            {
+                Some(ax) => Some(match ax.to_ascii_lowercase().as_str() {
+                    "x" => ViseClampAxis::X,
+                    "y" => ViseClampAxis::Y,
+                    other => {
+                        return Err(format!("invalid clamp_axis '{other}'; expected 'y' or 'x'"));
+                    }
+                }),
+                None => None,
+            };
             let fi = add_vise_preset_in_setup(project, setup_idx, preset, jaw_mode)
                 .ok_or_else(|| "failed to add vise fixture".to_string())?;
             if let FixtureKind::ViseJaws {
@@ -645,16 +746,8 @@ pub(crate) fn tool_workholding_add(
                 ..
             } = &mut project.setups[setup_idx].fixtures[fi].kind
             {
-                if let Some(ax) = arg_str(args, "clamp_axis").or_else(|| arg_str(args, "axis")) {
-                    *clamp_axis = match ax.to_ascii_lowercase().as_str() {
-                        "x" => ViseClampAxis::X,
-                        "y" => ViseClampAxis::Y,
-                        other => {
-                            return Err(format!(
-                                "invalid clamp_axis '{other}'; expected 'y' or 'x'"
-                            ));
-                        }
-                    };
+                if let Some(ax) = clamp_axis_override {
+                    *clamp_axis = ax;
                 }
                 if let Some(inc) = arg_bool(args, "include_vise_body") {
                     *include_vise_body = inc;
@@ -676,25 +769,39 @@ pub(crate) fn tool_workholding_add(
                 };
             }
             if let Some(angle) = arg_f64(args, "v_angle_deg") {
+                if !angle.is_finite() || !(30.0..=150.0).contains(&angle) {
+                    return Err(format!(
+                        "invalid v_angle_deg '{angle}'; expected a finite angle in [30.0, 150.0] degrees"
+                    ));
+                }
                 spec.v_angle_deg = angle;
             }
-            if let Some(w) = arg_f64(args, "block_width_mm") {
-                spec.block_width = ParamLength::from_mm(w.max(5.0));
+            if let Some(w) = arg_f64(args, "block_width_mm").or_else(|| arg_f64(args, "width_mm")) {
+                spec.block_width = ParamLength::from_mm(require_positive_mm("block_width_mm", w)?);
             }
-            if let Some(l) = arg_f64(args, "block_length_mm") {
-                spec.block_length = ParamLength::from_mm(l.max(5.0));
+            if let Some(l) = arg_f64(args, "block_length_mm").or_else(|| arg_f64(args, "length_mm"))
+            {
+                spec.block_length =
+                    ParamLength::from_mm(require_positive_mm("block_length_mm", l)?);
             }
-            if let Some(h) = arg_f64(args, "block_height_mm") {
-                spec.block_height = ParamLength::from_mm(h.max(5.0));
+            if let Some(h) = arg_f64(args, "block_height_mm").or_else(|| arg_f64(args, "height_mm"))
+            {
+                spec.block_height =
+                    ParamLength::from_mm(require_positive_mm("block_height_mm", h)?);
             }
             if let Some(gd) = arg_f64(args, "groove_depth_mm") {
-                spec.groove_depth = ParamLength::from_mm(gd.max(1.0));
+                spec.groove_depth =
+                    ParamLength::from_mm(require_positive_mm("groove_depth_mm", gd)?);
             }
             if let Some(pc) = arg_u32(args, "pair_count") {
                 if pc == 0 || pc > 2 {
                     return Err(format!("invalid pair_count '{pc}'; expected 1 or 2"));
                 }
                 spec.pair_count = pc;
+            }
+            if let Some(ps) = arg_f64(args, "pair_spacing_mm") {
+                spec.pair_spacing =
+                    ParamLength::from_mm(require_positive_mm("pair_spacing_mm", ps)?);
             }
             if let Some(sp) = arg_str(args, "stock_profile") {
                 spec.stock_profile = match sp.to_ascii_lowercase().as_str() {
@@ -708,6 +815,21 @@ pub(crate) fn tool_workholding_add(
                         ));
                     }
                 };
+            }
+            if let Some(sm) = arg_str(args, "seat_mode") {
+                spec.seat_mode = parse_vblock_seat_mode(sm)?;
+            }
+            if let Some(x) = arg_f64(args, "x_mm").or_else(|| arg_f64(args, "offset_x_mm")) {
+                spec.center_offset_xy[0] = ParamLength::from_mm(require_finite("x_mm", x)?);
+            }
+            if let Some(y) = arg_f64(args, "y_mm").or_else(|| arg_f64(args, "offset_y_mm")) {
+                spec.center_offset_xy[1] = ParamLength::from_mm(require_finite("y_mm", y)?);
+            }
+            if let Some(zr) = arg_str(args, "z_ref") {
+                spec.z_ref = parse_fixture_z_ref(zr)?;
+            }
+            if let Some(zo) = arg_f64(args, "z_offset_mm") {
+                spec.z_offset = ParamLength::from_mm(require_finite("z_offset_mm", zo)?);
             }
             if let Some(bc) =
                 arg_bool(args, "include_bridge_clamp").or_else(|| arg_bool(args, "bridge_clamp"))
@@ -750,17 +872,17 @@ pub(crate) fn tool_workholding_add(
             if let Some(t) =
                 arg_f64(args, "thickness_mm").or_else(|| arg_f64(args, "parallel_width_mm"))
             {
-                spec.parallel_width = ParamLength::from_mm(t.max(0.5));
+                spec.parallel_width = ParamLength::from_mm(require_positive_mm("thickness_mm", t)?);
             }
             if let Some(h) =
                 arg_f64(args, "height_mm").or_else(|| arg_f64(args, "parallel_height_mm"))
             {
-                spec.parallel_height = ParamLength::from_mm(h.max(1.0));
+                spec.parallel_height = ParamLength::from_mm(require_positive_mm("height_mm", h)?);
             }
             if let Some(l) =
                 arg_f64(args, "length_mm").or_else(|| arg_f64(args, "parallel_length_mm"))
             {
-                spec.parallel_length = ParamLength::from_mm(l.max(5.0));
+                spec.parallel_length = ParamLength::from_mm(require_positive_mm("length_mm", l)?);
             }
             if let Some(sm) = arg_str(args, "spacing_mode") {
                 spec.auto_space_to_stock = match sm.to_ascii_lowercase().as_str() {
@@ -773,11 +895,20 @@ pub(crate) fn tool_workholding_add(
                     }
                 };
             }
-            if let Some(span) = arg_f64(args, "explicit_span_mm") {
-                spec.explicit_spacing = ParamLength::from_mm(span.max(1.0));
+            if let Some(span) =
+                arg_f64(args, "explicit_span_mm").or_else(|| arg_f64(args, "span_mm"))
+            {
+                spec.explicit_spacing =
+                    ParamLength::from_mm(require_positive_mm("explicit_span_mm", span)?);
                 if arg_str(args, "spacing_mode").is_none() {
                     spec.auto_space_to_stock = false;
                 }
+            }
+            if let Some(zr) = arg_str(args, "z_ref") {
+                spec.z_top_ref = parse_fixture_z_ref(zr)?;
+            }
+            if let Some(zo) = arg_f64(args, "z_offset_mm") {
+                spec.z_offset = ParamLength::from_mm(require_finite("z_offset_mm", zo)?);
             }
             add_parallels_fixture_in_setup(project, setup_idx, spec)
                 .ok_or_else(|| "failed to add parallels fixture".to_string())?
@@ -824,16 +955,23 @@ pub(crate) fn tool_workholding_add(
                 };
             }
             if let Some(x) = arg_f64(args, "x_mm") {
-                spec.anchor_xy[0] = ParamLength::from_mm(x);
+                spec.anchor_xy[0] = ParamLength::from_mm(require_finite("x_mm", x)?);
             }
             if let Some(y) = arg_f64(args, "y_mm") {
-                spec.anchor_xy[1] = ParamLength::from_mm(y);
+                spec.anchor_xy[1] = ParamLength::from_mm(require_finite("y_mm", y)?);
             }
             if let Some(yaw) = arg_f64(args, "yaw_deg") {
-                spec.yaw_deg = yaw;
+                spec.yaw_deg = require_finite("yaw_deg", yaw)?;
             }
             if let Some(ps) = arg_f64(args, "pair_spacing_mm") {
-                spec.pair_spacing = ParamLength::from_mm(ps.max(1.0));
+                spec.pair_spacing =
+                    ParamLength::from_mm(require_positive_mm("pair_spacing_mm", ps)?);
+            }
+            if let Some(zr) = arg_str(args, "z_ref") {
+                spec.z_ref = parse_fixture_z_ref(zr)?;
+            }
+            if let Some(zo) = arg_f64(args, "z_offset_mm") {
+                spec.z_offset = ParamLength::from_mm(require_finite("z_offset_mm", zo)?);
             }
             add_block123_fixture_in_setup(project, setup_idx, spec)
                 .ok_or_else(|| "failed to add 1-2-3 setup block fixture".to_string())?
@@ -854,18 +992,25 @@ pub(crate) fn tool_workholding_add(
             fi
         }
         "spoilboard" => {
+            let t_override = match arg_f64(args, "thickness_mm") {
+                Some(t) => Some(require_positive_mm("thickness_mm", t)?),
+                None => None,
+            };
+            let ov_override = match arg_f64(args, "allowed_overcut_mm") {
+                Some(ov) => Some(require_non_negative_mm("allowed_overcut_mm", ov)?),
+                None => None,
+            };
             let fi =
                 add_fixture_preset_in_setup(project, setup_idx, QuickFixturePreset::Spoilboard)
                     .ok_or_else(|| "failed to add spoilboard".to_string())?;
             if let FixtureKind::Spoilboard { thickness, .. } =
                 &mut project.setups[setup_idx].fixtures[fi].kind
-                && let Some(t) = arg_f64(args, "thickness_mm")
+                && let Some(t) = t_override
             {
-                *thickness = ParamLength::from_mm(t.max(1.0));
+                *thickness = ParamLength::from_mm(t);
             }
-            if let Some(ov) = arg_f64(args, "allowed_overcut_mm") {
-                project.setups[setup_idx].fixtures[fi].allowed_overcut =
-                    ParamLength::from_mm(ov.max(0.0));
+            if let Some(ov) = ov_override {
+                project.setups[setup_idx].fixtures[fi].allowed_overcut = ParamLength::from_mm(ov);
             }
             fi
         }
@@ -975,9 +1120,9 @@ pub(crate) fn tool_workholding_add(
     {
         project.setups[setup_idx].fixtures[added_idx].name = name.to_string();
     }
-    if let Some(margin) = arg_f64(args, "margin_mm") {
+    if let Some(valid_margin) = margin_override {
         project.setups[setup_idx].fixtures[added_idx].clearance_margin =
-            ParamLength::from_mm(margin.max(0.0));
+            ParamLength::from_mm(valid_margin);
     }
 
     let resolved_setup = project.setups[setup_idx]

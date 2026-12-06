@@ -339,6 +339,18 @@ mod tests {
             );
         }
 
+        // Canonical default preset is metric Thin3mm (3 x 24 x 150 mm)
+        assert_eq!(ParallelsPreset::default(), ParallelsPreset::Thin3mm);
+        let default_spec = ParallelsSpec::default();
+        assert_eq!(default_spec.preset, ParallelsPreset::Thin3mm);
+        assert!(approx_eq(default_spec.parallel_width.value_mm, 3.0, 1e-6));
+        assert!(approx_eq(default_spec.parallel_height.value_mm, 24.0, 1e-6));
+        assert!(approx_eq(
+            default_spec.parallel_length.value_mm,
+            150.0,
+            1e-6
+        ));
+
         // X clamp axis with explicit spacing
         let mut spec_x = ParallelsSpec::from_preset(ParallelsPreset::Thin3mm);
         spec_x.clamp_axis = ViseClampAxis::X;

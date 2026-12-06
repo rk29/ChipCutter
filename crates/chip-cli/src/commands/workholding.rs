@@ -11,8 +11,8 @@ use chip_cam::{
 use chip_math::{DVec2, EvalContext, ParamLength};
 use chip_project::{
     FlipAxis, FlipJigConfig, FlipJigPinCount, ModelEntry, ProjectDocument, SoftJawBoltPattern,
-    SoftJawConfig, SoftJawOutputMode, apply_flip_jig_plan, apply_soft_jaw_plan,
-    build_soft_jaw_plan, build_two_sided_flip_jig, compute_sha256_hex,
+    SoftJawConfig, SoftJawOutputMode, add_vise_preset_in_setup, apply_flip_jig_plan,
+    apply_soft_jaw_plan, build_soft_jaw_plan, build_two_sided_flip_jig, compute_sha256_hex,
     next_unique_setup_id_with_base, next_work_offset_slot, pick_flat_endmill_id, pick_pin_tool,
     portable_model_path,
 };
@@ -715,9 +715,12 @@ pub fn run_workholding_add_vise(
     let clamp_axis = parse_vise_axis(&args.axis)?;
     let fixed_jaw_side = parse_fixed_side(&args.fixed_side)?;
 
-    let id = next_fixture_id(&proj.setups[s_idx], "vise");
-    let name = args.name.unwrap_or_else(|| preset.short_name().to_string());
-    let mut fixture = FixtureBody::default_vise_preset(id.clone(), name.clone(), preset, jaw_mode);
+    let f_idx = add_vise_preset_in_setup(&mut proj, s_idx, preset, jaw_mode)
+        .ok_or("failed to add vise fixture")?;
+    let fixture = &mut proj.setups[s_idx].fixtures[f_idx];
+    if let Some(name) = args.name {
+        fixture.name = name;
+    }
     fixture.clearance_margin = ParamLength::from_mm(args.clearance);
 
     if let FixtureKind::ViseJaws {
@@ -763,13 +766,15 @@ pub fn run_workholding_add_vise(
             *include_vise_body = inc;
         }
     }
+    let id = fixture.id.clone();
+    let name = fixture.name.clone();
 
-    let added = validate_and_save_fixture(
+    let added = validate_and_save_inserted_fixture(
         &mut proj,
         &args.project,
         args.output,
         s_idx,
-        fixture,
+        f_idx,
         None,
         args.json,
     )?;
@@ -1141,13 +1146,35 @@ pub(crate) fn validate_and_save_fixture(
     model_id: Option<String>,
     quiet: bool,
 ) -> Result<AddedFixtureJson, Box<dyn std::error::Error>> {
-    let fix_id = fixture.id.clone();
-    let fix_name = fixture.name.clone();
-    let fix_kind = fixture.kind.short_badge().to_string();
     proj.setups[setup_idx].fixtures.push(fixture);
     for op in &mut proj.setups[setup_idx].operations {
         op.mark_dirty();
     }
+    let fixture_idx = proj.setups[setup_idx].fixtures.len() - 1;
+    validate_and_save_inserted_fixture(
+        proj,
+        source_path,
+        output_path,
+        setup_idx,
+        fixture_idx,
+        model_id,
+        quiet,
+    )
+}
+
+pub(crate) fn validate_and_save_inserted_fixture(
+    proj: &mut ProjectDocument,
+    source_path: &Path,
+    output_path: Option<PathBuf>,
+    setup_idx: usize,
+    fixture_idx: usize,
+    model_id: Option<String>,
+    quiet: bool,
+) -> Result<AddedFixtureJson, Box<dyn std::error::Error>> {
+    let fixture = &proj.setups[setup_idx].fixtures[fixture_idx];
+    let fix_id = fixture.id.clone();
+    let fix_name = fixture.name.clone();
+    let fix_kind = fixture.kind.short_badge().to_string();
 
     let dest = output_path.unwrap_or_else(|| source_path.to_path_buf());
     let resolve_dir = dest.parent().or_else(|| source_path.parent());
@@ -1166,7 +1193,11 @@ pub(crate) fn validate_and_save_fixture(
         proj.display_units,
         |id| fixture_docs.get(id),
     )?;
-    let (triangle_count, aabb_min_wcs, aabb_max_wcs) = if let Some(last) = solids.last() {
+    let (triangle_count, aabb_min_wcs, aabb_max_wcs) = if let Some(last) = solids
+        .iter()
+        .find(|s| s.fixture_id == fix_id)
+        .or_else(|| solids.last())
+    {
         let b = last.aabb_wcs;
         if !quiet {
             crate::cli_println!(

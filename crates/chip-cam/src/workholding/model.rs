@@ -1724,9 +1724,9 @@ impl FixtureBody {
         }
     }
 
-    /// Alias for [`Self::default_parallels_pair`] using the default `1/8"` thin parallels preset.
+    /// Alias for [`Self::default_parallels_pair`] using the default `3 mm` thin parallels preset.
     pub fn default_parallels(id: impl Into<String>, name: impl Into<String>) -> Self {
-        Self::default_parallels_pair(id, name, ParallelsPreset::ThinEighthInch)
+        Self::default_parallels_pair(id, name, ParallelsPreset::Thin3mm)
     }
 
     /// Creates a default individual imperial 1-2-3 setup block (`Flat1Up`, `Single`).

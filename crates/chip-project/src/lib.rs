@@ -52,6 +52,8 @@ pub use mutations::{
     create_default_operation_in_setup, delete_operation_in_setup, detach_shared_avoid_to_local,
     duplicate_fixture_in_setup, duplicate_operation_in_setup, duplicate_setup_in_project,
     duplicate_sketch_entity_in_sketch, duplicate_sketch_in_project,
+    insert_block123_fixture_in_setup, insert_parallels_fixture_in_setup,
+    insert_vblock_fixture_in_setup, insert_vise_preset_in_setup,
     invalidate_changed_rest_dependents, mark_ops_dirty_with_rest,
     mark_shared_avoid_dependents_dirty, mark_sketch_dependent_ops_dirty,
     move_avoid_region_to_slot_in_project, move_fixture_to_slot_in_project, move_operation_to_slot,

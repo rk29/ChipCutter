@@ -1063,3 +1063,126 @@ fn expanded_workholding_fixtures_mcp_parity() {
         "expected jaw opening validation error, got: {val_str}"
     );
 }
+
+#[test]
+fn workholding_add_mcp_cli_parity_params_and_nonpositive_rejection() {
+    let dir = ScopedTempDir::new("workholding_mcp_parity_validation");
+    let mut server = new_server(true, Some(dir.0.clone()));
+
+    let (err, _) = call_tool_json(
+        &mut server,
+        "project_new",
+        json!({ "name": "MCP Workholding Parity & Validation" }),
+    );
+    assert!(!err);
+    let (err, _) = call_tool_json(
+        &mut server,
+        "setup_set_stock",
+        json!({
+            "mode": "fixed_box",
+            "width_x": 100.0,
+            "depth_y": 60.0,
+            "height_z": 20.0
+        }),
+    );
+    assert!(!err);
+
+    // 1. V-Block full CLI/GUI parity parameters: pair_spacing_mm, seat_mode, x_mm, y_mm, z_ref, z_offset_mm
+    let (err, vb) = call_tool_json(
+        &mut server,
+        "workholding_add",
+        json!({
+            "kind": "vblock",
+            "pair_count": 2,
+            "pair_spacing_mm": 85.0,
+            "seat_mode": "explicit_z",
+            "x_mm": 4.5,
+            "y_mm": -2.5,
+            "z_ref": "wcs_origin",
+            "z_offset_mm": -6.0
+        }),
+    );
+    assert!(!err, "vblock parity add failed: {vb}");
+    assert_eq!(vb["telemetry"]["pair_spacing_mm"], json!(85.0));
+    assert_eq!(vb["telemetry"]["seat_mode"], json!("explicit_z"));
+    assert_eq!(vb["telemetry"]["center_offset_xy_mm"], json!([4.5, -2.5]));
+    assert_eq!(vb["telemetry"]["z_ref"], json!("wcs_origin"));
+    assert_eq!(vb["telemetry"]["z_offset_mm"], json!(-6.0));
+    assert!((vb["telemetry"]["block_top_z_wcs_mm"].as_f64().unwrap() - (-6.0)).abs() < 1e-6);
+
+    // 2. Parallels default preset is thin_3mm + z_ref / z_offset_mm parity
+    let (err, par) = call_tool_json(
+        &mut server,
+        "workholding_add",
+        json!({
+            "kind": "parallels",
+            "z_ref": "wcs_origin",
+            "z_offset_mm": -12.5,
+            "explicit_span_mm": 54.0
+        }),
+    );
+    assert!(!err, "parallels parity add failed: {par}");
+    assert_eq!(par["telemetry"]["preset"], json!("thin_3mm"));
+    assert_eq!(par["telemetry"]["parallel_width_mm"], json!(3.0));
+    assert_eq!(par["telemetry"]["parallel_height_mm"], json!(24.0));
+    assert_eq!(par["telemetry"]["parallel_length_mm"], json!(150.0));
+    assert_eq!(par["telemetry"]["auto_space_to_stock"], json!(false));
+    assert_eq!(par["telemetry"]["z_ref"], json!("wcs_origin"));
+    assert_eq!(par["telemetry"]["z_offset_mm"], json!(-12.5));
+    assert!((par["telemetry"]["stock_bottom_z_wcs_mm"].as_f64().unwrap() - (-12.5)).abs() < 1e-6);
+
+    // 3. 1-2-3 setup block z_ref + z_offset_mm parity
+    let (err, b123) = call_tool_json(
+        &mut server,
+        "workholding_add",
+        json!({
+            "kind": "block_123",
+            "layout": "riser_pair",
+            "pair_spacing_mm": 82.0,
+            "z_ref": "stock_top",
+            "z_offset_mm": -18.0
+        }),
+    );
+    assert!(!err, "block_123 parity add failed: {b123}");
+    assert_eq!(b123["telemetry"]["pair_spacing_mm"], json!(82.0));
+    assert_eq!(b123["telemetry"]["z_ref"], json!("stock_top"));
+    assert_eq!(b123["telemetry"]["z_offset_mm"], json!(-18.0));
+
+    // 4. Reject non-positive (<= 0) / out-of-range dimensions explicitly (never silently clamp)
+    let invalid_cases = [
+        json!({ "kind": "vblock", "block_width_mm": 0.0 }),
+        json!({ "kind": "vblock", "block_length_mm": -10.0 }),
+        json!({ "kind": "vblock", "block_height_mm": 0.0 }),
+        json!({ "kind": "vblock", "groove_depth_mm": -1.0 }),
+        json!({ "kind": "vblock", "v_angle_deg": 0.0 }),
+        json!({ "kind": "vblock", "v_angle_deg": 25.0 }),
+        json!({ "kind": "vblock", "pair_spacing_mm": 0.0 }),
+        json!({ "kind": "vblock", "seat_mode": "bogus_mode" }),
+        json!({ "kind": "vblock", "z_ref": "bogus_zref" }),
+        json!({ "kind": "parallels", "thickness_mm": 0.0 }),
+        json!({ "kind": "parallels", "height_mm": -5.0 }),
+        json!({ "kind": "parallels", "length_mm": 0.0 }),
+        json!({ "kind": "parallels", "explicit_span_mm": -20.0 }),
+        json!({ "kind": "parallels", "z_ref": "invalid" }),
+        json!({ "kind": "block_123", "pair_spacing_mm": 0.0 }),
+        json!({ "kind": "block_123", "pair_spacing_mm": -15.0 }),
+        json!({ "kind": "block_123", "z_ref": "invalid" }),
+        json!({ "kind": "spoilboard", "thickness_mm": 0.0 }),
+        json!({ "kind": "parallels", "margin_mm": -0.5 }),
+    ];
+    for case in &invalid_cases {
+        let (is_err, res) = call_tool_json(&mut server, "workholding_add", case.clone());
+        assert!(
+            is_err,
+            "expected explicit validation rejection for {case}, got success: {res}"
+        );
+    }
+
+    // Confirm failed calls did not mutate the project (still exactly 3 valid fixtures)
+    let (err, list_res) = call_tool_json(&mut server, "workholding_list", json!({}));
+    assert!(!err);
+    assert_eq!(
+        list_res["setups"][0]["fixtures"].as_array().unwrap().len(),
+        3
+    );
+}
