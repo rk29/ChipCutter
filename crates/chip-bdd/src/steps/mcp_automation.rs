@@ -1,13 +1,20 @@
-//! BDD step definitions for MCP automation and desktop assistant collaboration:
+//! Composable BDD step definitions for MCP automation and desktop assistant collaboration:
 //! - `behavior/automation/mcp_and_cli_automation.feature`
 
+use std::path::PathBuf;
+
+use chip_project::{TempExtractGuard, create_private_temp_extract_dir};
+
 use crate::{
-    driver::DriverMcpSecurityUndoOutcome,
+    driver::{
+        DriverMcpAuthorizedUndoOutcome, DriverMcpSecurityRejectionOutcome,
+        DriverMcpSecurityUndoOutcome, mcp_shared,
+    },
     registry::{StepError, StepRegistry},
     workflows::mcp_automation::{
         GuiMcpViewportOutcome, GuiMcpViewportRequest, McpSecurityUndoRequest, McpWorkflowOutcome,
-        McpWorkflowRequest, run_gui_mcp_viewport_inspection, run_mcp_project_build_workflow,
-        run_mcp_security_and_undo,
+        McpWorkflowRequest, build_authoring_tool_calls, build_verify_and_post_tool_calls,
+        inspect_built_gcode_dir,
     },
     world::BddWorld,
 };
@@ -15,15 +22,39 @@ use crate::{
 /// Mutable state for local CAM automation and desktop assistant collaboration scenarios.
 #[derive(Debug, Default)]
 pub struct McpAutomationState {
+    // Scenario 1: Read-only gate + write-enabled CAM workflow
     pub workflow_req: Option<McpWorkflowRequest>,
-    pub workflow_out: Option<McpWorkflowOutcome>,
+    pub workflow_temp_guard: Option<TempExtractGuard>,
+    pub workflow_cfg_dir: Option<PathBuf>,
+    pub workflow_proj_path: Option<PathBuf>,
+    pub workflow_out_dir: Option<PathBuf>,
+    pub readonly_allowed_reads: Option<bool>,
+    pub readonly_blocked_writes: Option<bool>,
+    pub readonly_guided_allow_write: Option<bool>,
+    pub validation_passed: Option<bool>,
+    pub simulation_passed: Option<bool>,
+    pub critical_error_count: Option<usize>,
+    pub gcode_file_count: Option<usize>,
+    pub summary_file_exists: Option<bool>,
+
+    // Scenario 2: HTTP security rejections & authorized edit + Undo
     pub security_req: Option<McpSecurityUndoRequest>,
-    pub security_out: Option<DriverMcpSecurityUndoOutcome>,
+    pub security_rejection_out: Option<DriverMcpSecurityRejectionOutcome>,
+    pub security_undo_out: Option<DriverMcpAuthorizedUndoOutcome>,
+
+    // Scenario 3 (@gui): Live desktop session, camera/visibility, & PNG capture
     pub gui_viewport_req: Option<GuiMcpViewportRequest>,
-    pub gui_viewport_out: Option<GuiMcpViewportOutcome>,
+    pub gui_live_session: Option<mcp_shared::GuiMcpLiveSession>,
+    pub gui_session_matches_project: Option<bool>,
+    pub gui_camera_applied: Option<bool>,
+    pub gui_visibility_applied: Option<bool>,
+    pub gui_png_valid_header: Option<bool>,
+    pub gui_captured_width: Option<u32>,
+    pub gui_captured_height: Option<u32>,
+    pub gui_has_nonzero_pixels: Option<bool>,
 }
 
-/// Registers canonical step bindings for MCP automation scenarios.
+/// Registers canonical composable step bindings for MCP automation scenarios.
 pub fn register(reg: &mut StepRegistry) {
     // ── Scenario 1: Automated CAM workflow (read-only guard + --allow-write end-to-end) ──
     reg.given(
@@ -31,12 +62,28 @@ pub fn register(reg: &mut StepRegistry) {
         given_randomized_plate_for_automation,
     );
     reg.when(
-        "I verify read-only mode protection and then author, validate, simulate, and post the machining job through the local automation server",
-        when_author_verify_and_post_via_automation,
+        "I probe the local automation server in default read-only mode",
+        when_probe_automation_readonly_mode,
+    );
+    reg.when(
+        "I author and save the machining job through the write-enabled local automation server",
+        when_author_and_save_job_via_automation,
+    );
+    reg.when(
+        "I validate, simulate, and build G-code for the automated machining job through the local automation server",
+        when_validate_simulate_and_build_via_automation,
     );
     reg.then(
-        "read-only mode refuses project edits while write-enabled automation completes validation and stock simulation with zero rapid crashes or gouges and posts verified G-code",
-        then_automation_workflow_verified_and_posted,
+        "read-only mode allows inspection requests while refusing project edits with write-enable guidance",
+        then_readonly_mode_refuses_edits_with_guidance,
+    );
+    reg.then(
+        "write-enabled automation passes project validation and stock simulation with zero rapid crashes or gouges",
+        then_automation_validation_and_sim_pass,
+    );
+    reg.then(
+        "automated G-code generation writes verified G-code output and a build summary",
+        then_automation_writes_gcode_and_summary,
     );
 
     // ── Scenario 2: Security (non-loopback bearer auth, 401, 403) & Undo preservation ──
@@ -45,12 +92,24 @@ pub fn register(reg: &mut StepRegistry) {
         given_token_protected_automation_server,
     );
     reg.when(
-        "I send unauthorized, wrong-token, cross-origin, and unauthenticated network bind requests followed by an authorized edit and Undo",
-        when_exercise_security_and_undo,
+        "I attempt an unauthenticated network bind and send unauthorized and cross-origin edit requests",
+        when_probe_unauthorized_and_cross_origin_requests,
+    );
+    reg.when(
+        "I send an authorized edit request with the configured access token and invoke Undo",
+        when_send_authorized_edit_and_invoke_undo,
     );
     reg.then(
-        "unauthorized, cross-origin, and unauthenticated network bind attempts are refused without modifying the project while the authorized edit applies cleanly and Undo restores the prior state",
-        then_security_enforced_and_undo_restored,
+        "unauthenticated network binds, unauthorized requests, and cross-origin requests are refused without modifying the project",
+        then_unauthorized_and_cross_origin_refused,
+    );
+    reg.then(
+        "the authorized edit applies cleanly to the active project",
+        then_authorized_edit_applied,
+    );
+    reg.then(
+        "Undo restores the exact prior project state",
+        then_undo_restores_exact_prior_state,
     );
 
     // ── Scenario 3 (@gui): Live desktop inspection, camera, visibility, & viewport PNG capture ──
@@ -59,12 +118,28 @@ pub fn register(reg: &mut StepRegistry) {
         given_desktop_session_with_automation_server,
     );
     reg.when(
-        "I inspect live session state, switch the viewport camera view, toggle display layers, and capture a viewport preview image through the automation server",
-        when_inspect_camera_visibility_and_capture_viewport,
+        "I inspect the live desktop session state through the automation server",
+        when_inspect_live_desktop_session_state,
+    );
+    reg.when(
+        "I switch the viewport camera view and toggle display layers through the automation server",
+        when_switch_camera_and_visibility_via_automation,
+    );
+    reg.when(
+        "I capture a viewport preview image through the automation server",
+        when_capture_viewport_preview_via_automation,
     );
     reg.then(
-        "the session report matches the open project, the camera and visibility toggles take effect, and the captured viewport preview is a valid non-empty image",
-        then_desktop_session_and_viewport_capture_verified,
+        "the live session report matches the open desktop project",
+        then_live_session_report_matches_project,
+    );
+    reg.then(
+        "the viewport camera and display layer toggles take effect",
+        then_camera_and_visibility_toggles_take_effect,
+    );
+    reg.then(
+        "the captured viewport preview is a valid non-empty image matching the requested dimensions",
+        then_captured_viewport_preview_valid,
     );
 }
 
@@ -78,6 +153,18 @@ fn given_randomized_plate_for_automation(world: &mut BddWorld) -> Result<(), Ste
     let pocket_height_mm = world.rng.f64_step("mcp_pocket_h_mm", 18.0, 26.0, 2.0);
     let pocket_depth_mm = world.rng.f64_step("mcp_pocket_depth_mm", 2.0, 4.0, 0.5);
 
+    let dir = create_private_temp_extract_dir("bdd_mcp_wf")
+        .map_err(|e| StepError::Execution(format!("create MCP workflow temp dir: {e}")))?;
+    let cfg_dir = dir.join("cfg");
+    std::fs::create_dir_all(&cfg_dir)
+        .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
+    let out_dir = dir.join("gcode_out");
+    let proj_path = dir.join("mcp_plate.chip.toml");
+
+    world.mcp_automation.workflow_temp_guard = Some(TempExtractGuard::new(dir));
+    world.mcp_automation.workflow_cfg_dir = Some(cfg_dir);
+    world.mcp_automation.workflow_proj_path = Some(proj_path);
+    world.mcp_automation.workflow_out_dir = Some(out_dir);
     world.mcp_automation.workflow_req = Some(McpWorkflowRequest {
         stock_x_mm,
         stock_y_mm,
@@ -89,15 +176,85 @@ fn given_randomized_plate_for_automation(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-fn when_author_verify_and_post_via_automation(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_probe_automation_readonly_mode(world: &mut BddWorld) -> Result<(), StepError> {
+    let cfg_dir = world
+        .mcp_automation
+        .workflow_cfg_dir
+        .clone()
+        .ok_or_else(|| StepError::MissingState("workflow_cfg_dir".to_string()))?;
+    let (allowed_reads, blocked_writes, guided_allow_write) =
+        mcp_shared::check_standalone_readonly_gate(Some(cfg_dir))?;
+    world.mcp_automation.readonly_allowed_reads = Some(allowed_reads);
+    world.mcp_automation.readonly_blocked_writes = Some(blocked_writes);
+    world.mcp_automation.readonly_guided_allow_write = Some(guided_allow_write);
+    Ok(())
+}
+
+fn when_author_and_save_job_via_automation(world: &mut BddWorld) -> Result<(), StepError> {
     let req = world
         .mcp_automation
         .workflow_req
         .clone()
-        .ok_or_else(|| StepError::Execution("missing workflow_req".to_string()))?;
-    let out = run_mcp_project_build_workflow(&mut *world.driver, &req)?;
+        .ok_or_else(|| StepError::MissingState("workflow_req".to_string()))?;
+    let cfg_dir = world
+        .mcp_automation
+        .workflow_cfg_dir
+        .clone()
+        .ok_or_else(|| StepError::MissingState("workflow_cfg_dir".to_string()))?;
+    let proj_path = world
+        .mcp_automation
+        .workflow_proj_path
+        .clone()
+        .ok_or_else(|| StepError::MissingState("workflow_proj_path".to_string()))?;
+
+    let calls = build_authoring_tool_calls(&req, &proj_path);
+    let _ = world.driver.run_mcp_tool_sequence(&cfg_dir, &calls, None)?;
     world.mark_driver_exercised();
-    world.mcp_automation.workflow_out = Some(out);
+    Ok(())
+}
+
+fn when_validate_simulate_and_build_via_automation(world: &mut BddWorld) -> Result<(), StepError> {
+    let cfg_dir = world
+        .mcp_automation
+        .workflow_cfg_dir
+        .clone()
+        .ok_or_else(|| StepError::MissingState("workflow_cfg_dir".to_string()))?;
+    let proj_path = world
+        .mcp_automation
+        .workflow_proj_path
+        .clone()
+        .ok_or_else(|| StepError::MissingState("workflow_proj_path".to_string()))?;
+    let out_dir = world
+        .mcp_automation
+        .workflow_out_dir
+        .clone()
+        .ok_or_else(|| StepError::MissingState("workflow_out_dir".to_string()))?;
+
+    let (calls, val_idx, sim_idx) = build_verify_and_post_tool_calls(&proj_path, &out_dir);
+    let responses =
+        world
+            .driver
+            .run_mcp_tool_sequence(&cfg_dir, &calls, Some(proj_path.as_path()))?;
+    world.mark_driver_exercised();
+
+    let val_payload = responses
+        .get(val_idx)
+        .ok_or_else(|| StepError::Execution("missing validate MCP response".to_string()))?;
+    let sim_payload = responses
+        .get(sim_idx)
+        .ok_or_else(|| StepError::Execution("missing simulate MCP response".to_string()))?;
+    let validation_passed = val_payload["passed"].as_bool().unwrap_or(false);
+    let simulation_passed = sim_payload["passed"].as_bool().unwrap_or(false);
+    let critical_error_count = sim_payload["setups"][0]["critical_error_count"]
+        .as_u64()
+        .unwrap_or(u64::MAX) as usize;
+    let (gcode_file_count, summary_file_exists) = inspect_built_gcode_dir(&out_dir)?;
+
+    world.mcp_automation.validation_passed = Some(validation_passed);
+    world.mcp_automation.simulation_passed = Some(simulation_passed);
+    world.mcp_automation.critical_error_count = Some(critical_error_count);
+    world.mcp_automation.gcode_file_count = Some(gcode_file_count);
+    world.mcp_automation.summary_file_exists = Some(summary_file_exists);
     Ok(())
 }
 
@@ -133,13 +290,91 @@ pub(crate) fn verify_mcp_workflow_outcome(out: &McpWorkflowOutcome) -> Result<()
     Ok(())
 }
 
-fn then_automation_workflow_verified_and_posted(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = world
+fn mcp_workflow_outcome_from_world(world: &BddWorld) -> Result<McpWorkflowOutcome, StepError> {
+    let st = &world.mcp_automation;
+    Ok(McpWorkflowOutcome {
+        readonly_allowed_reads: st
+            .readonly_allowed_reads
+            .ok_or_else(|| StepError::MissingState("readonly_allowed_reads".to_string()))?,
+        readonly_blocked_writes: st
+            .readonly_blocked_writes
+            .ok_or_else(|| StepError::MissingState("readonly_blocked_writes".to_string()))?,
+        readonly_guided_allow_write: st
+            .readonly_guided_allow_write
+            .ok_or_else(|| StepError::MissingState("readonly_guided_allow_write".to_string()))?,
+        validation_passed: st
+            .validation_passed
+            .ok_or_else(|| StepError::MissingState("validation_passed".to_string()))?,
+        simulation_passed: st
+            .simulation_passed
+            .ok_or_else(|| StepError::MissingState("simulation_passed".to_string()))?,
+        critical_error_count: st
+            .critical_error_count
+            .ok_or_else(|| StepError::MissingState("critical_error_count".to_string()))?,
+        gcode_file_count: st
+            .gcode_file_count
+            .ok_or_else(|| StepError::MissingState("gcode_file_count".to_string()))?,
+        summary_file_exists: st
+            .summary_file_exists
+            .ok_or_else(|| StepError::MissingState("summary_file_exists".to_string()))?,
+    })
+}
+
+fn then_readonly_mode_refuses_edits_with_guidance(world: &mut BddWorld) -> Result<(), StepError> {
+    let allowed = world
         .mcp_automation
-        .workflow_out
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing workflow_out".to_string()))?;
-    verify_mcp_workflow_outcome(out)
+        .readonly_allowed_reads
+        .ok_or_else(|| StepError::MissingState("readonly_allowed_reads".to_string()))?;
+    let blocked = world
+        .mcp_automation
+        .readonly_blocked_writes
+        .ok_or_else(|| StepError::MissingState("readonly_blocked_writes".to_string()))?;
+    let guided = world
+        .mcp_automation
+        .readonly_guided_allow_write
+        .ok_or_else(|| StepError::MissingState("readonly_guided_allow_write".to_string()))?;
+    if !allowed {
+        return Err(StepError::Assertion(
+            "read-only mode must allow read-only inspection/catalog tools".to_string(),
+        ));
+    }
+    if !blocked || !guided {
+        return Err(StepError::Assertion(format!(
+            "read-only mode must refuse mutating edits and guide --allow-write (blocked={blocked}, guided={guided})"
+        )));
+    }
+    Ok(())
+}
+
+fn then_automation_validation_and_sim_pass(world: &mut BddWorld) -> Result<(), StepError> {
+    let val_ok = world
+        .mcp_automation
+        .validation_passed
+        .ok_or_else(|| StepError::MissingState("validation_passed".to_string()))?;
+    let sim_ok = world
+        .mcp_automation
+        .simulation_passed
+        .ok_or_else(|| StepError::MissingState("simulation_passed".to_string()))?;
+    let critical = world
+        .mcp_automation
+        .critical_error_count
+        .ok_or_else(|| StepError::MissingState("critical_error_count".to_string()))?;
+    if !val_ok {
+        return Err(StepError::Assertion(
+            "write-enabled automated CAM workflow validation must pass".to_string(),
+        ));
+    }
+    if !sim_ok || critical != 0 {
+        return Err(StepError::Assertion(format!(
+            "stock simulation must pass with 0 critical errors (passed={sim_ok}, critical={critical})"
+        )));
+    }
+    Ok(())
+}
+
+fn then_automation_writes_gcode_and_summary(world: &mut BddWorld) -> Result<(), StepError> {
+    let out = mcp_workflow_outcome_from_world(world)?;
+    verify_mcp_workflow_outcome(&out)
 }
 
 // ── Scenario 2 ───────────────────────────────────────────────────────────────────────────────────
@@ -158,15 +393,33 @@ fn given_token_protected_automation_server(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-fn when_exercise_security_and_undo(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_probe_unauthorized_and_cross_origin_requests(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let req = world
         .mcp_automation
         .security_req
         .clone()
-        .ok_or_else(|| StepError::Execution("missing security_req".to_string()))?;
-    let out = run_mcp_security_and_undo(&mut *world.driver, &req)?;
+        .ok_or_else(|| StepError::MissingState("security_req".to_string()))?;
+    let out = world
+        .driver
+        .probe_mcp_security_rejections(&req.bearer_token, &req.authorized_op_name)?;
     world.mark_driver_exercised();
-    world.mcp_automation.security_out = Some(out);
+    world.mcp_automation.security_rejection_out = Some(out);
+    Ok(())
+}
+
+fn when_send_authorized_edit_and_invoke_undo(world: &mut BddWorld) -> Result<(), StepError> {
+    let req = world
+        .mcp_automation
+        .security_req
+        .clone()
+        .ok_or_else(|| StepError::MissingState("security_req".to_string()))?;
+    let out = world
+        .driver
+        .apply_authorized_mcp_edit_and_undo(&req.bearer_token, &req.authorized_op_name)?;
+    world.mark_driver_exercised();
+    world.mcp_automation.security_undo_out = Some(out);
     Ok(())
 }
 
@@ -214,18 +467,85 @@ pub(crate) fn verify_mcp_security_and_undo_outcome(
     Ok(())
 }
 
-fn then_security_enforced_and_undo_restored(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = world
+fn then_unauthorized_and_cross_origin_refused(world: &mut BddWorld) -> Result<(), StepError> {
+    let rej = world
         .mcp_automation
-        .security_out
+        .security_rejection_out
         .as_ref()
-        .ok_or_else(|| StepError::Execution("missing security_out".to_string()))?;
-    verify_mcp_security_and_undo_outcome(out)
+        .ok_or_else(|| StepError::MissingState("security_rejection_out".to_string()))?;
+    if !rej.unauthenticated_network_bind_refused {
+        return Err(StepError::Assertion(
+            "non-loopback 0.0.0.0 bind without a bearer token must be strictly refused".to_string(),
+        ));
+    }
+    if rej.missing_token_status != 401 {
+        return Err(StepError::Assertion(format!(
+            "missing bearer token must return HTTP 401, got {}",
+            rej.missing_token_status
+        )));
+    }
+    if rej.wrong_token_status != 401 {
+        return Err(StepError::Assertion(format!(
+            "wrong bearer token must return HTTP 401, got {}",
+            rej.wrong_token_status
+        )));
+    }
+    if rej.cross_origin_status != 403 {
+        return Err(StepError::Assertion(format!(
+            "cross-origin Origin header must return HTTP 403, got {}",
+            rej.cross_origin_status
+        )));
+    }
+    if !rej.project_untouched_after_rejections {
+        return Err(StepError::Assertion(
+            "rejected unauthorized/cross-origin requests must not modify the project".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn then_authorized_edit_applied(world: &mut BddWorld) -> Result<(), StepError> {
+    let undo = world
+        .mcp_automation
+        .security_undo_out
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("security_undo_out".to_string()))?;
+    if !undo.authorized_edit_applied {
+        return Err(StepError::Assertion(
+            "authorized edit with valid bearer token must apply cleanly".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn then_undo_restores_exact_prior_state(world: &mut BddWorld) -> Result<(), StepError> {
+    let rej = world
+        .mcp_automation
+        .security_rejection_out
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("security_rejection_out".to_string()))?;
+    let undo = world
+        .mcp_automation
+        .security_undo_out
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("security_undo_out".to_string()))?;
+    let combined = DriverMcpSecurityUndoOutcome {
+        unauthenticated_network_bind_refused: rej.unauthenticated_network_bind_refused,
+        missing_token_status: rej.missing_token_status,
+        wrong_token_status: rej.wrong_token_status,
+        cross_origin_status: rej.cross_origin_status,
+        project_untouched_after_rejections: rej.project_untouched_after_rejections,
+        authorized_edit_applied: undo.authorized_edit_applied,
+        undo_restored_prior_state: undo.undo_restored_prior_state,
+    };
+    verify_mcp_security_and_undo_outcome(&combined)
 }
 
 // ── Scenario 3 (@gui) ────────────────────────────────────────────────────────────────────────────
 
 fn given_desktop_session_with_automation_server(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("gui_mcp_viewport_inspection")?;
+
     let camera_preset = *world
         .rng
         .pick("mcp_camera_preset", &["top", "iso", "front"])
@@ -251,6 +571,8 @@ fn given_desktop_session_with_automation_server(world: &mut BddWorld) -> Result<
         .pick("mcp_capture_h", &[192u32, 240u32])
         .ok_or_else(|| StepError::Execution("pick capture height".to_string()))?;
 
+    let session = mcp_shared::GuiMcpLiveSession::start()?;
+    world.mcp_automation.gui_live_session = Some(session);
     world.mcp_automation.gui_viewport_req = Some(GuiMcpViewportRequest {
         camera_preset: camera_preset.to_string(),
         orthographic,
@@ -262,17 +584,59 @@ fn given_desktop_session_with_automation_server(world: &mut BddWorld) -> Result<
     Ok(())
 }
 
-fn when_inspect_camera_visibility_and_capture_viewport(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn when_inspect_live_desktop_session_state(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("gui_mcp_viewport_inspection")?;
+    let session = world
+        .mcp_automation
+        .gui_live_session
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("gui_live_session".to_string()))?;
+    let matches = session.inspect_session_state()?;
+    world.mcp_automation.gui_session_matches_project = Some(matches);
+    Ok(())
+}
+
+fn when_switch_camera_and_visibility_via_automation(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("gui_mcp_viewport_inspection")?;
     let req = world
         .mcp_automation
         .gui_viewport_req
         .clone()
-        .ok_or_else(|| StepError::Execution("missing gui_viewport_req".to_string()))?;
-    let out = run_gui_mcp_viewport_inspection(&mut *world.driver, &req)?;
-    world.mark_driver_exercised();
-    world.mcp_automation.gui_viewport_out = Some(out);
+        .ok_or_else(|| StepError::MissingState("gui_viewport_req".to_string()))?;
+    let session = world
+        .mcp_automation
+        .gui_live_session
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("gui_live_session".to_string()))?;
+    let (camera_applied, visibility_applied) = session.apply_camera_and_visibility(
+        &req.camera_preset,
+        req.orthographic,
+        req.show_rapids,
+        req.show_grid,
+    )?;
+    world.mcp_automation.gui_camera_applied = Some(camera_applied);
+    world.mcp_automation.gui_visibility_applied = Some(visibility_applied);
+    Ok(())
+}
+
+fn when_capture_viewport_preview_via_automation(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("gui_mcp_viewport_inspection")?;
+    let req = world
+        .mcp_automation
+        .gui_viewport_req
+        .clone()
+        .ok_or_else(|| StepError::MissingState("gui_viewport_req".to_string()))?;
+    let session = world
+        .mcp_automation
+        .gui_live_session
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("gui_live_session".to_string()))?;
+    let (png_valid_header, captured_width, captured_height, has_nonzero_pixels) =
+        session.capture_viewport_preview(req.width, req.height)?;
+    world.mcp_automation.gui_png_valid_header = Some(png_valid_header);
+    world.mcp_automation.gui_captured_width = Some(captured_width);
+    world.mcp_automation.gui_captured_height = Some(captured_height);
+    world.mcp_automation.gui_has_nonzero_pixels = Some(has_nonzero_pixels);
     Ok(())
 }
 
@@ -313,20 +677,72 @@ pub(crate) fn verify_gui_mcp_viewport_outcome(
     Ok(())
 }
 
-fn then_desktop_session_and_viewport_capture_verified(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn then_live_session_report_matches_project(world: &mut BddWorld) -> Result<(), StepError> {
+    let matches = world
+        .mcp_automation
+        .gui_session_matches_project
+        .ok_or_else(|| StepError::MissingState("gui_session_matches_project".to_string()))?;
+    if !matches {
+        return Err(StepError::Assertion(
+            "session state readout and resource must match the open project".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn then_camera_and_visibility_toggles_take_effect(world: &mut BddWorld) -> Result<(), StepError> {
+    let cam = world
+        .mcp_automation
+        .gui_camera_applied
+        .ok_or_else(|| StepError::MissingState("gui_camera_applied".to_string()))?;
+    let vis = world
+        .mcp_automation
+        .gui_visibility_applied
+        .ok_or_else(|| StepError::MissingState("gui_visibility_applied".to_string()))?;
+    if !cam {
+        return Err(StepError::Assertion(
+            "camera view preset / projection update must take effect".to_string(),
+        ));
+    }
+    if !vis {
+        return Err(StepError::Assertion(
+            "viewport visibility toggles must take effect".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn then_captured_viewport_preview_valid(world: &mut BddWorld) -> Result<(), StepError> {
     let req = world
         .mcp_automation
         .gui_viewport_req
         .as_ref()
-        .ok_or_else(|| StepError::Execution("missing gui_viewport_req".to_string()))?;
-    let out = world
-        .mcp_automation
-        .gui_viewport_out
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing gui_viewport_out".to_string()))?;
-    verify_gui_mcp_viewport_outcome(req, out)
+        .ok_or_else(|| StepError::MissingState("gui_viewport_req".to_string()))?;
+    let st = &world.mcp_automation;
+    let out = GuiMcpViewportOutcome {
+        session_matches_project: st
+            .gui_session_matches_project
+            .ok_or_else(|| StepError::MissingState("gui_session_matches_project".to_string()))?,
+        camera_applied: st
+            .gui_camera_applied
+            .ok_or_else(|| StepError::MissingState("gui_camera_applied".to_string()))?,
+        visibility_applied: st
+            .gui_visibility_applied
+            .ok_or_else(|| StepError::MissingState("gui_visibility_applied".to_string()))?,
+        png_valid_header: st
+            .gui_png_valid_header
+            .ok_or_else(|| StepError::MissingState("gui_png_valid_header".to_string()))?,
+        captured_width: st
+            .gui_captured_width
+            .ok_or_else(|| StepError::MissingState("gui_captured_width".to_string()))?,
+        captured_height: st
+            .gui_captured_height
+            .ok_or_else(|| StepError::MissingState("gui_captured_height".to_string()))?,
+        has_nonzero_pixels: st
+            .gui_has_nonzero_pixels
+            .ok_or_else(|| StepError::MissingState("gui_has_nonzero_pixels".to_string()))?,
+    };
+    verify_gui_mcp_viewport_outcome(req, &out)
 }
 
 #[cfg(test)]

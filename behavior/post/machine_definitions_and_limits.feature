@@ -6,8 +6,11 @@ Feature: Machine Profile Protection and Travel Envelope Limits
 
   Scenario: Cloning a built-in machine profile creates an editable custom machine while the built-in profile remains read-only
     Given a built-in read-only machine profile
-    When I attempt to modify or delete the built-in machine profile and then clone it to a custom machine profile
-    Then direct modification and deletion of the built-in machine profile are rejected while the cloned custom machine persists its updated travel limits and tool library
+    When I attempt to modify, delete, or overwrite the built-in machine profile
+    And I clone the built-in machine profile to a custom machine and update its travel limits
+    Then direct modification, deletion, and overwriting of the built-in machine profile are rejected
+    And the built-in machine profile remains read-only
+    And the cloned custom machine persists its updated travel limits and tool library
 
   Scenario: Project validation warns when setup stock exceeds the target machine's travel envelope
     Given a project whose setup raw stock exceeds the target machine's travel limits

@@ -683,7 +683,24 @@ pub struct DriverPlateFlipOutcome {
     pub emit_probe_macro: bool,
 }
 
-/// Outcome of [`BddDriver::probe_mcp_security_and_undo`].
+/// Outcome of [`BddDriver::probe_mcp_security_rejections`].
+#[derive(Debug, Clone)]
+pub struct DriverMcpSecurityRejectionOutcome {
+    pub unauthenticated_network_bind_refused: bool,
+    pub missing_token_status: u16,
+    pub wrong_token_status: u16,
+    pub cross_origin_status: u16,
+    pub project_untouched_after_rejections: bool,
+}
+
+/// Outcome of [`BddDriver::apply_authorized_mcp_edit_and_undo`].
+#[derive(Debug, Clone)]
+pub struct DriverMcpAuthorizedUndoOutcome {
+    pub authorized_edit_applied: bool,
+    pub undo_restored_prior_state: bool,
+}
+
+/// Combined outcome of MCP security enforcement and Undo verification.
 #[derive(Debug, Clone)]
 pub struct DriverMcpSecurityUndoOutcome {
     pub unauthenticated_network_bind_refused: bool,
@@ -1241,12 +1258,19 @@ pub trait BddDriver {
         validate_project_path: Option<&Path>,
     ) -> Result<Vec<serde_json::Value>, StepError>;
 
-    /// Probes MCP HTTP transport security (unauthenticated `0.0.0.0` bind refusal, missing/wrong
-    /// bearer token `401`, cross-origin `403`), authorized edit application, and undo/rollback
-    /// over this driver's native MCP surface.
-    fn probe_mcp_security_and_undo(
+    /// Probes MCP HTTP transport security rejections (unauthenticated `0.0.0.0` bind refusal,
+    /// missing/wrong bearer token `401`, cross-origin `403`, and untouched project state).
+    fn probe_mcp_security_rejections(
         &mut self,
         bearer_token: &str,
         authorized_op_name: &str,
-    ) -> Result<DriverMcpSecurityUndoOutcome, StepError>;
+    ) -> Result<DriverMcpSecurityRejectionOutcome, StepError>;
+
+    /// Applies an authorized MCP edit with a valid bearer token and exercises Undo/rollback over
+    /// this driver's native MCP surface.
+    fn apply_authorized_mcp_edit_and_undo(
+        &mut self,
+        bearer_token: &str,
+        authorized_op_name: &str,
+    ) -> Result<DriverMcpAuthorizedUndoOutcome, StepError>;
 }

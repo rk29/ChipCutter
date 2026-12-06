@@ -40,10 +40,10 @@ use crate::{
         DriverFeedsCalcResult, DriverFixturePlateRequest, DriverFixturePlateSummary,
         DriverFlipJigOutcome, DriverGenerateOutcome, DriverGenerateRequest,
         DriverGlobalToolCatalogView, DriverKind, DriverMachineProfileAction,
-        DriverMcpSecurityUndoOutcome, DriverModelPoseSpec, DriverParametricSketchSpec,
-        DriverPlateFlipOutcome, DriverPostProfileAction, DriverPostRequest, DriverProbedPinDatum,
-        DriverProjectOpenOutcome, DriverReloadOutcome, DriverSimResult, DriverSimSetupRequest,
-        DriverSoftJawOutcome, DriverUnsafeBundleError,
+        DriverMcpAuthorizedUndoOutcome, DriverMcpSecurityRejectionOutcome, DriverModelPoseSpec,
+        DriverParametricSketchSpec, DriverPlateFlipOutcome, DriverPostProfileAction,
+        DriverPostRequest, DriverProbedPinDatum, DriverProjectOpenOutcome, DriverReloadOutcome,
+        DriverSimResult, DriverSimSetupRequest, DriverSoftJawOutcome, DriverUnsafeBundleError,
     },
     registry::StepError,
 };
@@ -690,11 +690,19 @@ impl BddDriver for InProcessDriver {
         self.run_mcp_tool_sequence_impl(config_dir, calls, validate_project_path)
     }
 
-    fn probe_mcp_security_and_undo(
+    fn probe_mcp_security_rejections(
         &mut self,
         bearer_token: &str,
         authorized_op_name: &str,
-    ) -> Result<DriverMcpSecurityUndoOutcome, StepError> {
-        self.probe_mcp_security_and_undo_impl(bearer_token, authorized_op_name)
+    ) -> Result<DriverMcpSecurityRejectionOutcome, StepError> {
+        self.probe_mcp_security_rejections_impl(bearer_token, authorized_op_name)
+    }
+
+    fn apply_authorized_mcp_edit_and_undo(
+        &mut self,
+        bearer_token: &str,
+        authorized_op_name: &str,
+    ) -> Result<DriverMcpAuthorizedUndoOutcome, StepError> {
+        self.apply_authorized_mcp_edit_and_undo_impl(bearer_token, authorized_op_name)
     }
 }

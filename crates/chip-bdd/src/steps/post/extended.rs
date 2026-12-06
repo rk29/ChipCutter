@@ -77,12 +77,28 @@ pub fn register(reg: &mut StepRegistry) {
         given_builtin_readonly_post_profile,
     );
     reg.when(
-        "I attempt to modify or delete the built-in post-processor profile and then clone it to a custom profile",
-        when_guard_and_clone_post_profile,
+        "I attempt to modify, delete, or overwrite the built-in post-processor profile",
+        when_attempt_modify_delete_or_overwrite_builtin_post_profile,
+    );
+    reg.when(
+        "I clone the built-in post-processor profile to a custom profile and update its coordinate precision",
+        when_clone_and_update_custom_post_profile,
+    );
+    reg.when(
+        "I delete the custom post-processor profile",
+        when_delete_custom_post_profile,
     );
     reg.then(
-        "direct modification and deletion of the built-in post-processor profile are rejected while the cloned custom profile saves, reloads, and deletes cleanly",
-        then_verify_post_profile_guards_and_clone,
+        "direct modification, deletion, and overwriting of the built-in post-processor profile are rejected",
+        then_builtin_post_profile_guards_reject_mutations,
+    );
+    reg.then(
+        "the cloned custom post-processor profile reloads with its updated coordinate precision",
+        then_cloned_custom_post_profile_reloads_with_updates,
+    );
+    reg.then(
+        "the deleted custom post-processor profile is no longer listed",
+        then_deleted_custom_post_profile_no_longer_listed,
     );
 
     reg.given(
@@ -90,12 +106,20 @@ pub fn register(reg: &mut StepRegistry) {
         given_empty_setup_and_unsafe_control_char_post,
     );
     reg.when(
-        "I attempt to post G-code for both unsafe setups",
-        when_attempt_post_unsafe_setups,
+        "I attempt to post G-code for the empty setup",
+        when_attempt_post_empty_setup,
+    );
+    reg.when(
+        "I attempt to post G-code using the post-processor profile with unsafe injected control characters",
+        when_attempt_post_with_unsafe_control_chars,
     );
     reg.then(
-        "G-code posting rejects the empty setup and rejects the unsafe injected control characters with clear errors",
-        then_verify_unsafe_post_rejections,
+        "G-code posting rejects the empty setup with a clear error",
+        then_post_rejects_empty_setup,
+    );
+    reg.then(
+        "G-code posting rejects the unsafe injected control characters with a clear error",
+        then_post_rejects_unsafe_control_chars,
     );
 
     reg.given(
@@ -117,12 +141,24 @@ pub fn register(reg: &mut StepRegistry) {
         given_builtin_readonly_machine_profile,
     );
     reg.when(
-        "I attempt to modify or delete the built-in machine profile and then clone it to a custom machine profile",
-        when_guard_and_clone_machine_profile,
+        "I attempt to modify, delete, or overwrite the built-in machine profile",
+        when_attempt_modify_delete_or_overwrite_builtin_machine_profile,
+    );
+    reg.when(
+        "I clone the built-in machine profile to a custom machine and update its travel limits",
+        when_clone_and_update_custom_machine_profile,
     );
     reg.then(
-        "direct modification and deletion of the built-in machine profile are rejected while the cloned custom machine persists its updated travel limits and tool library",
-        then_verify_machine_profile_guards_and_clone,
+        "direct modification, deletion, and overwriting of the built-in machine profile are rejected",
+        then_builtin_machine_profile_guards_reject_mutations,
+    );
+    reg.then(
+        "the built-in machine profile remains read-only",
+        then_builtin_machine_profile_remains_readonly,
+    );
+    reg.then(
+        "the cloned custom machine persists its updated travel limits and tool library",
+        then_cloned_custom_machine_persists_limits_and_tools,
     );
 
     reg.given(
@@ -1030,23 +1066,67 @@ fn given_builtin_readonly_post_profile(world: &mut BddWorld) -> Result<(), StepE
         .pick("guard_builtin_post_id", &builtins)
         .cloned()
         .ok_or_else(|| StepError::Execution("no built-in post profiles available".to_string()))?;
+    let suffix = world.rng.u32_range("custom_post_suffix", 100, 999);
+    let custom_decimals = world.rng.usize_range("custom_post_decimals", 2, 5);
+    let cfg_dir = create_private_temp_extract_dir("bdd_post_guard")
+        .map_err(|e| StepError::Execution(format!("create post guard temp dir: {e}")))?;
+
     world.post_state.builtin_post_profile = Some(picked);
+    world.post_state.post_guard_temp_guard = Some(TempExtractGuard::new(cfg_dir.clone()));
+    world.post_state.post_guard_cfg_dir = Some(cfg_dir);
+    world.post_state.post_guard_custom_id = format!("shop_custom_post_{suffix}");
+    world.post_state.post_guard_custom_name = format!("Shop Custom {suffix}");
+    world.post_state.post_guard_expected_decimals = custom_decimals;
     Ok(())
 }
 
-fn when_guard_and_clone_post_profile(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_attempt_modify_delete_or_overwrite_builtin_post_profile(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let builtin = world
         .post_state
         .builtin_post_profile
         .clone()
         .ok_or_else(|| StepError::MissingState("builtin_post_profile".to_string()))?;
-    let suffix = world.rng.u32_range("custom_post_suffix", 100, 999);
-    let custom_decimals = world.rng.usize_range("custom_post_decimals", 2, 5);
-    let custom_id = format!("shop_custom_post_{suffix}");
-    let custom_name = format!("Shop Custom {suffix}");
+    let cfg_dir = world
+        .post_state
+        .post_guard_cfg_dir
+        .clone()
+        .ok_or_else(|| StepError::MissingState("post_guard_cfg_dir".to_string()))?;
+    let custom_decimals = world.post_state.post_guard_expected_decimals;
 
-    let outcome = crate::workflows::profile_guards::run_post_profile_guards_and_clone(
+    let errs = crate::workflows::profile_guards::probe_builtin_post_profile_guards(
         &mut *world.driver,
+        &cfg_dir,
+        &builtin,
+        custom_decimals,
+    )?;
+    world.mark_driver_exercised();
+
+    world.post_state.post_guard_save_err = errs.save_builtin_err;
+    world.post_state.post_guard_delete_err = errs.delete_builtin_err;
+    world.post_state.post_guard_shadow_clone_err = errs.shadow_clone_err;
+    Ok(())
+}
+
+fn when_clone_and_update_custom_post_profile(world: &mut BddWorld) -> Result<(), StepError> {
+    let builtin = world
+        .post_state
+        .builtin_post_profile
+        .clone()
+        .ok_or_else(|| StepError::MissingState("builtin_post_profile".to_string()))?;
+    let cfg_dir = world
+        .post_state
+        .post_guard_cfg_dir
+        .clone()
+        .ok_or_else(|| StepError::MissingState("post_guard_cfg_dir".to_string()))?;
+    let custom_id = world.post_state.post_guard_custom_id.clone();
+    let custom_name = world.post_state.post_guard_custom_name.clone();
+    let custom_decimals = world.post_state.post_guard_expected_decimals;
+
+    let reloaded_custom = crate::workflows::profile_guards::clone_and_edit_custom_post_profile(
+        &mut *world.driver,
+        &cfg_dir,
         &builtin,
         &custom_id,
         &custom_name,
@@ -1054,17 +1134,32 @@ fn when_guard_and_clone_post_profile(world: &mut BddWorld) -> Result<(), StepErr
     )?;
     world.mark_driver_exercised();
 
-    world.post_state.post_guard_save_err = outcome.save_builtin_err;
-    world.post_state.post_guard_delete_err = outcome.delete_builtin_err;
-    world.post_state.post_guard_shadow_clone_err = outcome.shadow_clone_err;
-    world.post_state.post_guard_custom_id = custom_id;
-    world.post_state.post_guard_expected_decimals = custom_decimals;
-    world.post_state.post_guard_reloaded_custom = outcome.reloaded_custom;
-    world.post_state.post_guard_custom_deleted = outcome.custom_deleted;
+    world.post_state.post_guard_reloaded_custom = reloaded_custom;
     Ok(())
 }
 
-fn then_verify_post_profile_guards_and_clone(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_delete_custom_post_profile(world: &mut BddWorld) -> Result<(), StepError> {
+    let cfg_dir = world
+        .post_state
+        .post_guard_cfg_dir
+        .clone()
+        .ok_or_else(|| StepError::MissingState("post_guard_cfg_dir".to_string()))?;
+    let custom_id = world.post_state.post_guard_custom_id.clone();
+
+    let custom_deleted = crate::workflows::profile_guards::delete_custom_post_profile(
+        &mut *world.driver,
+        &cfg_dir,
+        &custom_id,
+    )?;
+    world.mark_driver_exercised();
+
+    world.post_state.post_guard_custom_deleted = custom_deleted;
+    Ok(())
+}
+
+fn then_builtin_post_profile_guards_reject_mutations(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     if !matches!(
         world.post_state.post_guard_save_err,
         Some(PostError::BuiltInReadOnly { .. })
@@ -1092,6 +1187,12 @@ fn then_verify_post_profile_guards_and_clone(world: &mut BddWorld) -> Result<(),
             world.post_state.post_guard_shadow_clone_err
         )));
     }
+    Ok(())
+}
+
+fn then_cloned_custom_post_profile_reloads_with_updates(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let reloaded = world
         .post_state
         .post_guard_reloaded_custom
@@ -1113,6 +1214,12 @@ fn then_verify_post_profile_guards_and_clone(world: &mut BddWorld) -> Result<(),
             reloaded.coord_decimals, world.post_state.post_guard_expected_decimals
         )));
     }
+    Ok(())
+}
+
+fn then_deleted_custom_post_profile_no_longer_listed(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     if !world.post_state.post_guard_custom_deleted {
         return Err(StepError::Assertion(
             "custom post profile still discovered after deletion".to_string(),
@@ -1209,7 +1316,40 @@ fn given_empty_setup_and_unsafe_control_char_post(world: &mut BddWorld) -> Resul
     Ok(())
 }
 
-fn when_attempt_post_unsafe_setups(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_attempt_post_empty_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let cad_doc = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let good_profile = resolve_post_profile("grbl", None)
+        .map_err(|e| StepError::Execution(format!("resolve grbl: {e}")))?;
+
+    world.post_state.empty_setup_post_err = world
+        .driver
+        .post_project_setup(DriverPostRequest {
+            project,
+            setup_idx: 0,
+            cad_doc,
+            cad_revision: world.cad_revision,
+            cache: &world.toolpath_cache,
+            model_bytes: model_ref,
+            post_profile: &good_profile,
+            program_stem: "empty_job",
+        })?
+        .err();
+    world.mark_driver_exercised();
+    Ok(())
+}
+
+fn when_attempt_post_with_unsafe_control_chars(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
         .project
         .as_ref()
@@ -1227,22 +1367,6 @@ fn when_attempt_post_unsafe_setups(world: &mut BddWorld) -> Result<(), StepError
         .unsafe_ctrl_profile
         .as_ref()
         .ok_or_else(|| StepError::MissingState("unsafe_ctrl_profile".to_string()))?;
-    let good_profile = resolve_post_profile("grbl", None)
-        .map_err(|e| StepError::Execution(format!("resolve grbl: {e}")))?;
-
-    world.post_state.empty_setup_post_err = world
-        .driver
-        .post_project_setup(DriverPostRequest {
-            project,
-            setup_idx: 0,
-            cad_doc,
-            cad_revision: world.cad_revision,
-            cache: &world.toolpath_cache,
-            model_bytes: model_ref,
-            post_profile: &good_profile,
-            program_stem: "empty_job",
-        })?
-        .err();
 
     world.post_state.ctrl_char_post_err = world
         .driver
@@ -1261,12 +1385,7 @@ fn when_attempt_post_unsafe_setups(world: &mut BddWorld) -> Result<(), StepError
     Ok(())
 }
 
-/// Verifies both empty-setup rejection and unsafe control-character rejection produced clear errors.
-/// Exposed publicly for negative unit testing.
-pub fn verify_unsafe_post_rejections(
-    empty_err: Option<&str>,
-    ctrl_err: Option<&str>,
-) -> Result<(), StepError> {
+fn verify_empty_setup_post_rejected(empty_err: Option<&str>) -> Result<(), StepError> {
     let empty_msg = empty_err.ok_or_else(|| {
         StepError::Assertion("posting an empty setup succeeded but must fail".to_string())
     })?;
@@ -1276,6 +1395,10 @@ pub fn verify_unsafe_post_rejections(
             "empty-setup error message lacks clear explanation: '{empty_msg}'"
         )));
     }
+    Ok(())
+}
+
+fn verify_ctrl_char_post_rejected(ctrl_err: Option<&str>) -> Result<(), StepError> {
     let ctrl_msg = ctrl_err.ok_or_else(|| {
         StepError::Assertion(
             "posting with injected control characters succeeded but must fail".to_string(),
@@ -1291,11 +1414,23 @@ pub fn verify_unsafe_post_rejections(
     Ok(())
 }
 
-fn then_verify_unsafe_post_rejections(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_unsafe_post_rejections(
-        world.post_state.empty_setup_post_err.as_deref(),
-        world.post_state.ctrl_char_post_err.as_deref(),
-    )
+/// Verifies both empty-setup rejection and unsafe control-character rejection produced clear errors.
+/// Exposed for negative unit testing.
+#[cfg(test)]
+pub fn verify_unsafe_post_rejections(
+    empty_err: Option<&str>,
+    ctrl_err: Option<&str>,
+) -> Result<(), StepError> {
+    verify_empty_setup_post_rejected(empty_err)?;
+    verify_ctrl_char_post_rejected(ctrl_err)
+}
+
+fn then_post_rejects_empty_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_empty_setup_post_rejected(world.post_state.empty_setup_post_err.as_deref())
+}
+
+fn then_post_rejects_unsafe_control_chars(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_ctrl_char_post_rejected(world.post_state.ctrl_char_post_err.as_deref())
 }
 
 // ── Scenario 6: CLI build blocks G-code export on critical crash ────────────────────────────────
@@ -1445,45 +1580,86 @@ fn given_builtin_readonly_machine_profile(world: &mut BddWorld) -> Result<(), St
         .pick("guard_builtin_machine_id", &builtins)
         .cloned()
         .ok_or_else(|| StepError::Execution("no built-in machines available".to_string()))?;
+    let suffix = world.rng.u32_range("custom_machine_suffix", 100, 999);
+    let extra_x = world
+        .rng
+        .f64_step("custom_machine_extra_x_mm", 25.0, 125.0, 25.0);
+    let cfg_dir = create_private_temp_extract_dir("bdd_machine_guard")
+        .map_err(|e| StepError::Execution(format!("create machine guard temp dir: {e}")))?;
+
+    world.post_state.machine_guard_expected_x_travel_mm = picked.travel_mm.x_mm + extra_x;
+    world.post_state.machine_guard_expected_tool_count = picked.tools.len();
+    world.post_state.machine_guard_custom_id = format!("shop-mill-{suffix}");
+    world.post_state.machine_guard_custom_name = format!("Shop Mill {suffix}");
+    world.post_state.machine_guard_temp_guard = Some(TempExtractGuard::new(cfg_dir.clone()));
+    world.post_state.machine_guard_cfg_dir = Some(cfg_dir);
     world.post_state.builtin_machine = Some(picked);
     Ok(())
 }
 
-fn when_guard_and_clone_machine_profile(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_attempt_modify_delete_or_overwrite_builtin_machine_profile(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let builtin = world
         .post_state
         .builtin_machine
         .clone()
         .ok_or_else(|| StepError::MissingState("builtin_machine".to_string()))?;
-    let suffix = world.rng.u32_range("custom_machine_suffix", 100, 999);
-    let extra_x = world
-        .rng
-        .f64_step("custom_machine_extra_x_mm", 25.0, 125.0, 25.0);
-    let custom_id = format!("shop-mill-{suffix}");
-    let custom_name = format!("Shop Mill {suffix}");
-    let expected_x = builtin.travel_mm.x_mm + extra_x;
+    let cfg_dir = world
+        .post_state
+        .machine_guard_cfg_dir
+        .clone()
+        .ok_or_else(|| StepError::MissingState("machine_guard_cfg_dir".to_string()))?;
+    let expected_x = world.post_state.machine_guard_expected_x_travel_mm;
 
-    let outcome = crate::workflows::profile_guards::run_machine_profile_guards_and_clone(
+    let errs = crate::workflows::profile_guards::probe_builtin_machine_profile_guards(
         &mut *world.driver,
+        &cfg_dir,
         &builtin,
-        &custom_id,
-        &custom_name,
         expected_x,
     )?;
     world.mark_driver_exercised();
 
-    world.post_state.machine_guard_save_err = outcome.save_builtin_err;
-    world.post_state.machine_guard_delete_err = outcome.delete_builtin_err;
-    world.post_state.machine_guard_shadow_clone_err = outcome.shadow_clone_err;
-    world.post_state.machine_guard_custom_id = custom_id;
-    world.post_state.machine_guard_expected_x_travel_mm = expected_x;
-    world.post_state.machine_guard_expected_tool_count = builtin.tools.len();
-    world.post_state.machine_guard_reloaded_custom = outcome.reloaded_custom;
-    world.post_state.machine_guard_builtin_still_readonly = outcome.builtin_still_readonly;
+    world.post_state.machine_guard_save_err = errs.save_builtin_err;
+    world.post_state.machine_guard_delete_err = errs.delete_builtin_err;
+    world.post_state.machine_guard_shadow_clone_err = errs.shadow_clone_err;
     Ok(())
 }
 
-fn then_verify_machine_profile_guards_and_clone(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_clone_and_update_custom_machine_profile(world: &mut BddWorld) -> Result<(), StepError> {
+    let builtin = world
+        .post_state
+        .builtin_machine
+        .clone()
+        .ok_or_else(|| StepError::MissingState("builtin_machine".to_string()))?;
+    let cfg_dir = world
+        .post_state
+        .machine_guard_cfg_dir
+        .clone()
+        .ok_or_else(|| StepError::MissingState("machine_guard_cfg_dir".to_string()))?;
+    let custom_id = world.post_state.machine_guard_custom_id.clone();
+    let custom_name = world.post_state.machine_guard_custom_name.clone();
+    let expected_x = world.post_state.machine_guard_expected_x_travel_mm;
+
+    let (builtin_still_readonly, reloaded_custom) =
+        crate::workflows::profile_guards::clone_and_edit_custom_machine_profile(
+            &mut *world.driver,
+            &cfg_dir,
+            &builtin,
+            &custom_id,
+            &custom_name,
+            expected_x,
+        )?;
+    world.mark_driver_exercised();
+
+    world.post_state.machine_guard_reloaded_custom = reloaded_custom;
+    world.post_state.machine_guard_builtin_still_readonly = builtin_still_readonly;
+    Ok(())
+}
+
+fn then_builtin_machine_profile_guards_reject_mutations(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     for (label, err_opt) in [
         ("save built-in", &world.post_state.machine_guard_save_err),
         (
@@ -1506,11 +1682,21 @@ fn then_verify_machine_profile_guards_and_clone(world: &mut BddWorld) -> Result<
             )));
         }
     }
+    Ok(())
+}
+
+fn then_builtin_machine_profile_remains_readonly(world: &mut BddWorld) -> Result<(), StepError> {
     if !world.post_state.machine_guard_builtin_still_readonly {
         return Err(StepError::Assertion(
             "built-in machine profile lost its read-only flag after cloning".to_string(),
         ));
     }
+    Ok(())
+}
+
+fn then_cloned_custom_machine_persists_limits_and_tools(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let custom = world
         .post_state
         .machine_guard_reloaded_custom

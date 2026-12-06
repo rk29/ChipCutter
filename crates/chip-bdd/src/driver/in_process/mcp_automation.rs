@@ -7,7 +7,10 @@ use chip_gui::app::ChipCutterApp;
 use serde_json::{Value, json};
 
 use crate::{
-    driver::{DriverMcpSecurityUndoOutcome, in_process::InProcessDriver, mcp_shared},
+    driver::{
+        DriverMcpAuthorizedUndoOutcome, DriverMcpSecurityRejectionOutcome,
+        in_process::InProcessDriver, mcp_shared,
+    },
     registry::StepError,
 };
 
@@ -64,14 +67,29 @@ impl InProcessDriver {
         Ok(results)
     }
 
-    pub(super) fn probe_mcp_security_and_undo_impl(
+    pub(super) fn probe_mcp_security_rejections_impl(
         &mut self,
         bearer_token: &str,
         authorized_op_name: &str,
-    ) -> Result<DriverMcpSecurityUndoOutcome, StepError> {
+    ) -> Result<DriverMcpSecurityRejectionOutcome, StepError> {
         let ctx = egui::Context::default();
         let mut app = ChipCutterApp::new_headless(&ctx);
-        mcp_shared::run_embedded_gui_mcp_security_and_undo(
+        mcp_shared::run_embedded_gui_mcp_security_rejections(
+            &mut app,
+            &ctx,
+            bearer_token,
+            authorized_op_name,
+        )
+    }
+
+    pub(super) fn apply_authorized_mcp_edit_and_undo_impl(
+        &mut self,
+        bearer_token: &str,
+        authorized_op_name: &str,
+    ) -> Result<DriverMcpAuthorizedUndoOutcome, StepError> {
+        let ctx = egui::Context::default();
+        let mut app = ChipCutterApp::new_headless(&ctx);
+        mcp_shared::run_embedded_gui_mcp_authorized_edit_and_undo(
             &mut app,
             &ctx,
             bearer_token,

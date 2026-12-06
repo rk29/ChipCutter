@@ -23,10 +23,13 @@ pub struct PostState {
 
     // Built-in post-processor profile guards & cloning
     pub builtin_post_profile: Option<PostProfile>,
+    pub post_guard_temp_guard: Option<TempExtractGuard>,
+    pub post_guard_cfg_dir: Option<PathBuf>,
     pub post_guard_save_err: Option<PostError>,
     pub post_guard_delete_err: Option<PostError>,
     pub post_guard_shadow_clone_err: Option<PostError>,
     pub post_guard_custom_id: String,
+    pub post_guard_custom_name: String,
     pub post_guard_expected_decimals: usize,
     pub post_guard_reloaded_custom: Option<PostProfile>,
     pub post_guard_custom_deleted: bool,
@@ -44,10 +47,13 @@ pub struct PostState {
 
     // Built-in machine profile guards & cloning
     pub builtin_machine: Option<MachineDefinition>,
+    pub machine_guard_temp_guard: Option<TempExtractGuard>,
+    pub machine_guard_cfg_dir: Option<PathBuf>,
     pub machine_guard_save_err: Option<String>,
     pub machine_guard_delete_err: Option<String>,
     pub machine_guard_shadow_clone_err: Option<String>,
     pub machine_guard_custom_id: String,
+    pub machine_guard_custom_name: String,
     pub machine_guard_expected_x_travel_mm: f64,
     pub machine_guard_expected_tool_count: usize,
     pub machine_guard_reloaded_custom: Option<MachineDefinition>,

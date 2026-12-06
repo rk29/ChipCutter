@@ -1,31 +1,55 @@
-//! BDD steps for `behavior/cam/workpiece_material_presets.feature` (S11–S12).
+//! Composable BDD steps for `behavior/cam/workpiece_material_presets.feature` plus shared
+//! canonical manual-override and cutting-preset Undo steps reused across material preset features.
 
-use chip_cam::OperationStatus;
+use chip_cam::{OperationKind, OperationStatus};
+use chip_machines::CARVERA_MACHINE_ID;
 use chip_tools::{
     ACETAL_DELRIN_ID, ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, ALUMINUM_7075_T6_ID,
     HARDWOOD_PLYWOOD_ID, MILD_STEEL_1018_ID, default_starter_tool_library,
 };
 
-use super::state::ProjectMaterialCapture;
 use crate::{
+    builders::project::build_extrusion_bracket_preset_project,
     registry::{StepError, StepRegistry},
-    workflows::tools_and_presets::run_material_preset_workflow,
     world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
+    // ── Shared canonical steps (Rule 4 — reused across workpiece_material_presets &
+    //    global_tools_and_derived_presets) ──
+    reg.when(
+        "I apply a manual spindle override to the operation",
+        when_apply_manual_spindle_override_to_operation,
+    );
+    reg.when(
+        "I invoke Undo to restore the prior cutting preset",
+        when_invoke_undo_to_restore_prior_cutting_preset,
+    );
+    reg.then(
+        "Undo restores the prior cutting preset",
+        then_undo_restores_prior_cutting_preset,
+    );
+
     // ── behavior/cam/workpiece_material_presets.feature ──────────────────────────────────────
     reg.given(
         "a cutting tool from the starter tool library with presets across multiple material families",
         given_starter_library_tool_with_presets,
     );
     reg.when(
-        "I match cutting presets for exact built-in materials and for a related alloy without an exact preset",
-        when_match_presets_for_exact_and_fallback_materials,
+        "I match cutting presets for exact built-in workpiece materials",
+        when_match_presets_for_exact_builtin_materials,
+    );
+    reg.when(
+        "I match a cutting preset for a related alloy without an exact preset",
+        when_match_preset_for_related_alloy_fallback,
     );
     reg.then(
-        "each exact material selects its matching cutting preset and the related alloy falls back cleanly to a preset in the same material family",
-        then_verify_material_preset_matching_and_fallback,
+        "each exact built-in material selects its matching cutting preset",
+        then_exact_materials_select_matching_presets,
+    );
+    reg.then(
+        "the related alloy falls back cleanly to a preset in the same material family",
+        then_related_alloy_falls_back_within_family,
     );
 
     reg.given(
@@ -33,18 +57,87 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_atc_project_with_workpiece_material,
     );
     reg.when(
-        "I add new operations, apply a manual spindle override, switch the project workpiece material, apply matching presets to existing operations, and invoke Undo",
-        when_exercise_project_workpiece_material_automatch_and_undo,
+        "I add new standard and adaptive operations to the project",
+        when_add_standard_and_adaptive_ops_for_material,
+    );
+    reg.when(
+        "I switch the project workpiece material and apply matching cutting presets to existing operations",
+        when_switch_material_and_apply_matching_presets,
+    );
+    reg.when(
+        "I apply matching cutting presets to a mixed project with unmatched and already-matched operations",
+        when_apply_matching_presets_to_mixed_project,
     );
     reg.then(
-        "newly added operations auto-match the active workpiece material preset, applying matching presets updates unmatched operations while preserving manual overrides and leaving already-matched operations up to date, and Undo restores the prior presets",
-        then_verify_project_workpiece_material_automatch_and_undo,
+        "newly added operations auto-match the active workpiece material preset",
+        then_new_ops_automatch_active_material_preset,
+    );
+    reg.then(
+        "applying matching presets updates unmatched operations while preserving manual overrides and leaving already-matched operations up to date",
+        then_apply_matching_presets_updates_and_preserves_overrides,
     );
 }
 
-// ════════════════════════════════════════════════════════════════════════════════════════════════
-// S11 & S12: Workpiece Material Cutting Preset Matching & Project Auto-Match
-// ════════════════════════════════════════════════════════════════════════════════════════════════
+// ── Shared canonical steps (Rule 4) ──────────────────────────────────────────────────────────────
+
+fn when_apply_manual_spindle_override_to_operation(world: &mut BddWorld) -> Result<(), StepError> {
+    let rpm = world
+        .materials
+        .manual_rpm_override
+        .ok_or_else(|| StepError::MissingState("manual_rpm_override".to_string()))?;
+    let project = world
+        .project
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let op0 = project
+        .setups
+        .first_mut()
+        .and_then(|s| s.operations.first_mut())
+        .ok_or_else(|| StepError::MissingState("first operation".to_string()))?;
+    op0.feed_overrides.spindle_rpm = Some(rpm);
+    Ok(())
+}
+
+fn when_invoke_undo_to_restore_prior_cutting_preset(world: &mut BddWorld) -> Result<(), StepError> {
+    let pre_apply = world
+        .materials
+        .pre_apply_project
+        .clone()
+        .ok_or_else(|| StepError::MissingState("pre_apply_project".to_string()))?;
+    let mut project = world
+        .project
+        .take()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let _ = world
+        .driver
+        .undo_last_project_edit(&mut project, &pre_apply)?;
+    world.mark_driver_exercised();
+    let restored_preset = project
+        .setups
+        .first()
+        .and_then(|s| s.operations.first())
+        .and_then(|o| o.preset_id.clone());
+    world.project = Some(project);
+    world.materials.preset_id_after_undo = restored_preset;
+    Ok(())
+}
+
+fn then_undo_restores_prior_cutting_preset(world: &mut BddWorld) -> Result<(), StepError> {
+    let expected = world
+        .materials
+        .expected_preset_id_after_undo
+        .as_deref()
+        .ok_or_else(|| StepError::MissingState("expected_preset_id_after_undo".to_string()))?;
+    let actual = world.materials.preset_id_after_undo.as_deref();
+    if actual != Some(expected) {
+        return Err(StepError::Assertion(format!(
+            "Undo/rollback must restore prior preset '{expected}', got {actual:?}"
+        )));
+    }
+    Ok(())
+}
+
+// ── Scenario 1: Exact material matching & family fallback ────────────────────────────────────────
 
 fn given_starter_library_tool_with_presets(world: &mut BddWorld) -> Result<(), StepError> {
     let starter = default_starter_tool_library();
@@ -57,18 +150,14 @@ fn given_starter_library_tool_with_presets(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-fn when_match_presets_for_exact_and_fallback_materials(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn when_match_presets_for_exact_builtin_materials(world: &mut BddWorld) -> Result<(), StepError> {
     let tool = world
         .materials
         .starter_tool
         .as_ref()
-        .ok_or_else(|| StepError::Execution("missing starter tool".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("starter_tool".to_string()))?;
 
-    // Check both exact matches and family fallback (7075-T6 -> 6061 aluminum family preset)
     let mut cases = vec![
-        (ALUMINUM_7075_T6_ID, "al6061_rough"),
         (ALUMINUM_6063_T5_ID, "al6063_rough"),
         (HARDWOOD_PLYWOOD_ID, "plywood"),
         (ACETAL_DELRIN_ID, "delrin"),
@@ -86,19 +175,35 @@ fn when_match_presets_for_exact_and_fallback_materials(
         matches.push((mat_id.to_string(), expected_preset.to_string(), matched));
     }
     world.mark_driver_exercised();
-    world.materials.material_matches = matches;
+    world.materials.exact_material_matches = matches;
     Ok(())
 }
 
-fn then_verify_material_preset_matching_and_fallback(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    if world.materials.material_matches.is_empty() {
+fn when_match_preset_for_related_alloy_fallback(world: &mut BddWorld) -> Result<(), StepError> {
+    let tool = world
+        .materials
+        .starter_tool
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("starter_tool".to_string()))?;
+    let matched = world
+        .driver
+        .match_material_preset(tool, ALUMINUM_7075_T6_ID)?;
+    world.mark_driver_exercised();
+    world.materials.fallback_material_match = Some((
+        ALUMINUM_7075_T6_ID.to_string(),
+        "al6061_rough".to_string(),
+        matched,
+    ));
+    Ok(())
+}
+
+fn then_exact_materials_select_matching_presets(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.materials.exact_material_matches.is_empty() {
         return Err(StepError::Assertion(
-            "no material preset matches recorded".to_string(),
+            "no exact material preset matches recorded".to_string(),
         ));
     }
-    for (mat_id, expected, actual) in &world.materials.material_matches {
+    for (mat_id, expected, actual) in &world.materials.exact_material_matches {
         if actual.as_deref() != Some(expected.as_str()) {
             return Err(StepError::Assertion(format!(
                 "material '{mat_id}' expected preset '{expected}', got {actual:?}"
@@ -108,13 +213,23 @@ fn then_verify_material_preset_matching_and_fallback(
     Ok(())
 }
 
-fn given_atc_project_with_workpiece_material(_world: &mut BddWorld) -> Result<(), StepError> {
+fn then_related_alloy_falls_back_within_family(world: &mut BddWorld) -> Result<(), StepError> {
+    let (mat_id, expected, actual) = world
+        .materials
+        .fallback_material_match
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("fallback_material_match".to_string()))?;
+    if actual.as_deref() != Some(expected.as_str()) {
+        return Err(StepError::Assertion(format!(
+            "related alloy '{mat_id}' expected family fallback preset '{expected}', got {actual:?}"
+        )));
+    }
     Ok(())
 }
 
-fn when_exercise_project_workpiece_material_automatch_and_undo(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+// ── Scenario 2: Project workpiece material auto-match, selective update, overrides, Undo ─────────
+
+fn given_atc_project_with_workpiece_material(world: &mut BddWorld) -> Result<(), StepError> {
     let manual_rpm_override = world
         .rng
         .f64_step("manual_rpm_override", 9_000.0, 14_500.0, 250.0);
@@ -123,90 +238,174 @@ fn when_exercise_project_workpiece_material_automatch_and_undo(
         .f64_step("doc_rpm_override", 8_500.0, 13_500.0, 250.0);
     let expected_doc_feed = world.rng.f64_step("doc_feed_override", 220.0, 480.0, 20.0);
 
-    let out = run_material_preset_workflow(
-        &mut *world.driver,
-        manual_rpm_override,
-        expected_doc_rpm,
-        expected_doc_feed,
-    )?;
-    world.mark_driver_exercised();
-
-    world.materials.project_material_capture = Some(ProjectMaterialCapture {
-        effective_initial_material_id: out.effective_initial_material_id,
-        op0_initial_preset: out.op0_initial_preset,
-        op1_initial_preset: out.op1_initial_preset,
-        manual_rpm_override,
-        op0_preset_after_apply: out.op0_preset_after_apply,
-        op0_rpm_after_apply: out.op0_rpm_after_apply,
-        op0_preset_after_undo: out.op0_preset_after_undo,
-        doc_unmatched_before: out.doc_unmatched_before,
-        doc_updated_count: out.doc_updated_count,
-        doc_op0_preset_after: out.doc_op0_preset_after,
-        doc_op0_rpm_after: out.doc_op0_rpm_after,
-        doc_op0_feed_after: out.doc_op0_feed_after,
-        doc_op0_status_after: out.doc_op0_status_after,
-        doc_op1_status_after: out.doc_op1_status_after,
-        doc_unmatched_after: out.doc_unmatched_after,
-        expected_doc_rpm,
-        expected_doc_feed,
-    });
+    world.materials.manual_rpm_override = Some(manual_rpm_override);
+    world.materials.expected_doc_rpm = Some(expected_doc_rpm);
+    world.materials.expected_doc_feed = Some(expected_doc_feed);
+    world.materials.expected_preset_id_after_undo = Some("carvera_atc_al6063".to_string());
     Ok(())
 }
 
-fn then_verify_project_workpiece_material_automatch_and_undo(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let cap = world
-        .materials
-        .project_material_capture
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing project_material_capture".to_string()))?;
+fn when_add_standard_and_adaptive_ops_for_material(world: &mut BddWorld) -> Result<(), StepError> {
+    let project = world.driver.create_project_and_add_ops_for_material(
+        CARVERA_MACHINE_ID,
+        ALUMINUM_6063_T5_ID,
+        &[OperationKind::Pocket2D, OperationKind::Adaptive3D],
+    )?;
+    world.mark_driver_exercised();
 
-    if cap.effective_initial_material_id != ALUMINUM_6063_T5_ID {
+    world.materials.effective_initial_material_id =
+        Some(project.effective_workpiece_material().id.clone());
+    world.materials.op0_initial_preset = project
+        .setups
+        .first()
+        .and_then(|s| s.operations.first())
+        .and_then(|o| o.preset_id.clone());
+    world.materials.op1_initial_preset = project
+        .setups
+        .first()
+        .and_then(|s| s.operations.get(1))
+        .and_then(|o| o.preset_id.clone());
+    world.project = Some(project);
+    Ok(())
+}
+
+fn when_switch_material_and_apply_matching_presets(world: &mut BddWorld) -> Result<(), StepError> {
+    let mut project = world
+        .project
+        .take()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let pre_apply = project.clone();
+    let _ =
+        world
+            .driver
+            .apply_workpiece_material_presets(&mut project, ALUMINUM_6061_T6_ID, true)?;
+    world.mark_driver_exercised();
+
+    world.materials.pre_apply_project = Some(pre_apply);
+    world.materials.op0_preset_after_apply = project
+        .setups
+        .first()
+        .and_then(|s| s.operations.first())
+        .and_then(|o| o.preset_id.clone());
+    world.materials.op0_rpm_after_apply = project
+        .setups
+        .first()
+        .and_then(|s| s.operations.first())
+        .and_then(|o| o.feed_overrides.spindle_rpm);
+    world.project = Some(project);
+    Ok(())
+}
+
+fn when_apply_matching_presets_to_mixed_project(world: &mut BddWorld) -> Result<(), StepError> {
+    let expected_doc_rpm = world
+        .materials
+        .expected_doc_rpm
+        .ok_or_else(|| StepError::MissingState("expected_doc_rpm".to_string()))?;
+    let expected_doc_feed = world
+        .materials
+        .expected_doc_feed
+        .ok_or_else(|| StepError::MissingState("expected_doc_feed".to_string()))?;
+
+    let mut doc =
+        build_extrusion_bracket_preset_project(expected_doc_rpm, expected_doc_feed, true)?;
+    let doc_unmatched_before = doc.count_operations_needing_preset_match();
+    let doc_updated_count =
+        world
+            .driver
+            .apply_workpiece_material_presets(&mut doc, ALUMINUM_6063_T5_ID, true)?;
+    world.mark_driver_exercised();
+    let doc_unmatched_after = doc.count_operations_needing_preset_match();
+
+    let doc_op0 = doc
+        .setups
+        .first()
+        .and_then(|s| s.operations.first())
+        .ok_or_else(|| StepError::Execution("doc op0 missing".to_string()))?;
+    let doc_op1 = doc
+        .setups
+        .first()
+        .and_then(|s| s.operations.get(1))
+        .ok_or_else(|| StepError::Execution("doc op1 missing".to_string()))?;
+
+    world.materials.doc_unmatched_before = Some(doc_unmatched_before);
+    world.materials.doc_updated_count = Some(doc_updated_count);
+    world.materials.doc_unmatched_after = Some(doc_unmatched_after);
+    world.materials.doc_op0_preset_after = doc_op0.preset_id.clone();
+    world.materials.doc_op0_rpm_after = doc_op0.feed_overrides.spindle_rpm;
+    world.materials.doc_op0_feed_after = doc_op0.feed_overrides.cutting_feed_mm_min;
+    world.materials.doc_op0_status_after = Some(doc_op0.runtime_status.clone());
+    world.materials.doc_op1_status_after = Some(doc_op1.runtime_status.clone());
+    Ok(())
+}
+
+fn then_new_ops_automatch_active_material_preset(world: &mut BddWorld) -> Result<(), StepError> {
+    let mat_id = world
+        .materials
+        .effective_initial_material_id
+        .as_deref()
+        .ok_or_else(|| StepError::MissingState("effective_initial_material_id".to_string()))?;
+    if mat_id != ALUMINUM_6063_T5_ID {
         return Err(StepError::Assertion(format!(
-            "expected initial effective material '{ALUMINUM_6063_T5_ID}', got '{}'",
-            cap.effective_initial_material_id
+            "expected initial effective material '{ALUMINUM_6063_T5_ID}', got '{mat_id}'"
         )));
     }
-    if cap.op0_initial_preset.as_deref() != Some("carvera_atc_al6063")
-        || cap.op1_initial_preset.as_deref() != Some("carvera_atc_al6063")
+    if world.materials.op0_initial_preset.as_deref() != Some("carvera_atc_al6063")
+        || world.materials.op1_initial_preset.as_deref() != Some("carvera_atc_al6063")
     {
         return Err(StepError::Assertion(format!(
             "new standard & adaptive ops must auto-match carvera_atc_al6063: op0={:?}, op1={:?}",
-            cap.op0_initial_preset, cap.op1_initial_preset
+            world.materials.op0_initial_preset, world.materials.op1_initial_preset
         )));
     }
-    if cap.op0_preset_after_apply.as_deref() != Some("carvera_atc_al6061")
-        || cap
+    Ok(())
+}
+
+fn then_apply_matching_presets_updates_and_preserves_overrides(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let manual_rpm = world
+        .materials
+        .manual_rpm_override
+        .ok_or_else(|| StepError::MissingState("manual_rpm_override".to_string()))?;
+    if world.materials.op0_preset_after_apply.as_deref() != Some("carvera_atc_al6061")
+        || world
+            .materials
             .op0_rpm_after_apply
-            .is_none_or(|r| (r - cap.manual_rpm_override).abs() > 1e-6)
+            .is_none_or(|r| (r - manual_rpm).abs() > 1e-6)
     {
         return Err(StepError::Assertion(format!(
-            "Apply Matching Presets must update preset to carvera_atc_al6061 while preserving manual RPM override: {cap:?}"
+            "Apply Matching Presets must update preset to carvera_atc_al6061 while preserving manual RPM override {manual_rpm}: preset={:?}, rpm={:?}",
+            world.materials.op0_preset_after_apply, world.materials.op0_rpm_after_apply
         )));
     }
-    if cap.op0_preset_after_undo.as_deref() != Some("carvera_atc_al6063") {
-        return Err(StepError::Assertion(format!(
-            "Undo must restore prior preset carvera_atc_al6063, got {:?}",
-            cap.op0_preset_after_undo
-        )));
-    }
-    if cap.doc_unmatched_before != (1, 2)
-        || cap.doc_updated_count != 1
-        || cap.doc_unmatched_after != (0, 2)
-        || cap.doc_op0_preset_after.as_deref() != Some("carvera_atc_al6063")
-        || cap
+
+    let expected_doc_rpm = world
+        .materials
+        .expected_doc_rpm
+        .ok_or_else(|| StepError::MissingState("expected_doc_rpm".to_string()))?;
+    let expected_doc_feed = world
+        .materials
+        .expected_doc_feed
+        .ok_or_else(|| StepError::MissingState("expected_doc_feed".to_string()))?;
+    if world.materials.doc_unmatched_before != Some((1, 2))
+        || world.materials.doc_updated_count != Some(1)
+        || world.materials.doc_unmatched_after != Some((0, 2))
+        || world.materials.doc_op0_preset_after.as_deref() != Some("carvera_atc_al6063")
+        || world
+            .materials
             .doc_op0_rpm_after
-            .is_none_or(|r| (r - cap.expected_doc_rpm).abs() > 1e-6)
-        || cap
+            .is_none_or(|r| (r - expected_doc_rpm).abs() > 1e-6)
+        || world
+            .materials
             .doc_op0_feed_after
-            .is_none_or(|f| (f - cap.expected_doc_feed).abs() > 1e-6)
-        || cap.doc_op0_status_after != OperationStatus::Dirty
-        || cap.doc_op1_status_after != OperationStatus::Clean
+            .is_none_or(|f| (f - expected_doc_feed).abs() > 1e-6)
+        || world.materials.doc_op0_status_after != Some(OperationStatus::Dirty)
+        || world.materials.doc_op1_status_after != Some(OperationStatus::Clean)
     {
-        return Err(StepError::Assertion(format!(
-            "document-level preset matching must update unmatched op, preserve overrides, and keep matched op Clean: {cap:?}"
-        )));
+        return Err(StepError::Assertion(
+            "document-level preset matching must update unmatched op, preserve overrides, and keep matched op Clean"
+                .to_string(),
+        ));
     }
     Ok(())
 }

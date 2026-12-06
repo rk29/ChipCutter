@@ -6,12 +6,22 @@ Feature: 4th-Axis Rotary Module Fixtures, Metric Fixture Plate Defaults, and Bal
 
   Scenario: Built-in 4th-axis rotary module fixtures protect headstock, chuck, and tailstock from collisions
     Given a 4th-axis rotary setup with cylindrical stock and a built-in rotary machine profile
-    When I add a built-in 4th-axis rotary module fixture with configurable jaw chuck and tailstock and test a toolpath encroaching into the rotary assembly
-    Then the rotary module fixture resolves headstock, chuck, and tailstock keep-out geometry with four-jaw and three-jaw options
-    And simulation catches fixture collisions against the rotary assembly while safe-clearance operations finish with zero collisions
+    When I add a built-in 4th-axis rotary module fixture with configurable jaw chuck and tailstock to the setup
+    And I generate toolpaths for the setup
+    And I run stock simulation for the setup
+    And I simulate a cutter pass encroaching into the 4th-axis rotary assembly
+    Then the rotary module fixture defaults to a four-jaw chuck and resolves headstock, chuck, and tailstock keep-out geometry
+    And the safe-clearance rotary simulation reports zero fixture collisions
+    And the encroaching rotary cutter pass reports a critical fixture collision diagnostic
 
   Scenario: Metric modular fixture plate defaults to staggered combined holes, resolves friendly machine aliases, and balances clamps on opposite ends
     Given a part mounted on raw stock ready for a metric modular fixture plate flip setup
-    When I inspect the default metric modular fixture plate grid, resolve the Makera Z1 machine alias, and run the modular plate flip wizard with two clamps
-    Then the metric modular fixture plate defaults to a staggered combined hole grid and the Makera Z1 alias resolves cleanly to the Makera Z1 profile
-    And the two generated low-profile clamps are positioned on opposing ends or sides of the workpiece with zero fixture collisions
+    When I add a default metric modular fixture plate to the setup
+    And I resolve the Makera Z1 machine alias
+    And I run the modular fixture plate flip wizard with two clamps
+    And I generate toolpaths for the setup
+    And I run stock simulation across all setups
+    Then the metric modular fixture plate defaults to a staggered combined hole grid
+    And the Makera Z1 machine alias resolves cleanly to the Makera Z1 profile
+    And the two generated low-profile clamps are positioned on opposing ends or sides of the workpiece
+    And stock simulation across all setups reports zero fixture collisions and zero rapid crashes

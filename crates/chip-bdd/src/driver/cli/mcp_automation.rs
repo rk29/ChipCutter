@@ -1,6 +1,6 @@
 //! Atomic CLI driver primitives for MCP automation: standalone Streamable HTTP MCP server
-//! tool execution (+ CLI `validate` cross-check) and HTTP bearer/origin security + snapshot
-//! rollback probing.
+//! tool execution (+ CLI `validate` cross-check), HTTP bearer/origin security rejection probing,
+//! and authorized edit + snapshot rollback probing.
 
 use std::{net::SocketAddr, path::Path};
 
@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
     driver::{
-        DriverMcpSecurityUndoOutcome,
+        DriverMcpAuthorizedUndoOutcome, DriverMcpSecurityRejectionOutcome,
         mcp_shared::{http_call_tool, probe_http_security_rejections},
     },
     registry::StepError,
@@ -64,17 +64,16 @@ impl CliDriver {
         Ok(results)
     }
 
-    pub(super) fn probe_mcp_security_and_undo_impl(
+    pub(super) fn probe_mcp_security_rejections_impl(
         &mut self,
         bearer_token: &str,
         authorized_op_name: &str,
-    ) -> Result<DriverMcpSecurityUndoOutcome, StepError> {
-        let dir = self.alloc_workspace("cli_mcp_sec")?;
+    ) -> Result<DriverMcpSecurityRejectionOutcome, StepError> {
+        let dir = self.alloc_workspace("cli_mcp_sec_rej")?;
         let cfg_dir = dir.join("cfg");
         std::fs::create_dir_all(&cfg_dir)
             .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
         let proj_path = dir.join("sec_job.chip.toml");
-        let snapshot_path = dir.join("sec_job_pre_edit.chip.toml");
 
         // 1. Verify real `chipcutter mcp --transport http --host 0.0.0.0 --port 0` refuses without token.
         let cli_no_tok = run_cli(&[
@@ -108,7 +107,91 @@ impl CliDriver {
         let connect_addr = SocketAddr::from(([127, 0, 0, 1], handle.bound_addr().port()));
         let host = format!("192.168.10.50:{}", connect_addr.port());
 
-        // Seed active project and save a pre-edit snapshot.
+        let (seed_err, seed_res) = http_call_tool(
+            connect_addr,
+            &host,
+            Some(bearer_token),
+            1,
+            "project_new",
+            json!({
+                "name": "CLI Security Project",
+                "output_path": proj_path.display().to_string(),
+                "pure_2d": true,
+                "stock_x": 100.0,
+                "stock_y": 60.0,
+                "stock_z": 6.0
+            }),
+        )?;
+        if seed_err {
+            handle.shutdown();
+            return Err(StepError::Execution(format!(
+                "seed project_new: {seed_res}"
+            )));
+        }
+
+        let edit_req = json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "op_add",
+                "arguments": { "strategy": "contour_2d", "name": authorized_op_name }
+            }
+        });
+        let (missing_token_status, wrong_token_status, cross_origin_status) =
+            probe_http_security_rejections(connect_addr, &host, bearer_token, &edit_req)?;
+
+        let (_, ops_before) = http_call_tool(
+            connect_addr,
+            &host,
+            Some(bearer_token),
+            11,
+            "op_list",
+            json!({}),
+        )?;
+        let project_untouched_after_rejections = ops_before["operations"]
+            .as_array()
+            .is_some_and(Vec::is_empty);
+        handle.shutdown();
+
+        Ok(DriverMcpSecurityRejectionOutcome {
+            unauthenticated_network_bind_refused,
+            missing_token_status,
+            wrong_token_status,
+            cross_origin_status,
+            project_untouched_after_rejections,
+        })
+    }
+
+    pub(super) fn apply_authorized_mcp_edit_and_undo_impl(
+        &mut self,
+        bearer_token: &str,
+        authorized_op_name: &str,
+    ) -> Result<DriverMcpAuthorizedUndoOutcome, StepError> {
+        let dir = self.alloc_workspace("cli_mcp_sec_undo")?;
+        let cfg_dir = dir.join("cfg");
+        std::fs::create_dir_all(&cfg_dir)
+            .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
+        let proj_path = dir.join("sec_job.chip.toml");
+        let snapshot_path = dir.join("sec_job_pre_edit.chip.toml");
+
+        let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
+            initial_project: None,
+            config_dir: Some(cfg_dir),
+            allow_write: true,
+        })
+        .map_err(|e| StepError::Execution(format!("init rw HeadlessMcpBackend: {e}")))?;
+        let net_cfg = HttpServerConfig {
+            host: "0.0.0.0".to_string(),
+            port: 0,
+            auth_token: Some(bearer_token.to_string()),
+            ..HttpServerConfig::default()
+        };
+        let mut handle = start_http_server(McpServer::new(backend), net_cfg)
+            .map_err(|e| StepError::Execution(format!("start authenticated 0.0.0.0 HTTP: {e}")))?;
+        let connect_addr = SocketAddr::from(([127, 0, 0, 1], handle.bound_addr().port()));
+        let host = format!("192.168.10.50:{}", connect_addr.port());
+
         let seed_calls = [
             (
                 "project_new",
@@ -140,30 +223,6 @@ impl CliDriver {
                 return Err(StepError::Execution(format!("seed {tool}: {res}")));
             }
         }
-
-        let edit_req = json!({
-            "jsonrpc": "2.0",
-            "id": 10,
-            "method": "tools/call",
-            "params": {
-                "name": "op_add",
-                "arguments": { "strategy": "contour_2d", "name": authorized_op_name }
-            }
-        });
-        let (missing_token_status, wrong_token_status, cross_origin_status) =
-            probe_http_security_rejections(connect_addr, &host, bearer_token, &edit_req)?;
-
-        let (_, ops_before) = http_call_tool(
-            connect_addr,
-            &host,
-            Some(bearer_token),
-            11,
-            "op_list",
-            json!({}),
-        )?;
-        let project_untouched_after_rejections = ops_before["operations"]
-            .as_array()
-            .is_some_and(Vec::is_empty);
 
         let (edit_err, _) = http_call_tool(
             connect_addr,
@@ -207,12 +266,7 @@ impl CliDriver {
 
         handle.shutdown();
 
-        Ok(DriverMcpSecurityUndoOutcome {
-            unauthenticated_network_bind_refused,
-            missing_token_status,
-            wrong_token_status,
-            cross_origin_status,
-            project_untouched_after_rejections,
+        Ok(DriverMcpAuthorizedUndoOutcome {
             authorized_edit_applied,
             undo_restored_prior_state,
         })

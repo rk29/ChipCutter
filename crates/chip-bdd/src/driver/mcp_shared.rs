@@ -5,6 +5,7 @@
 //! `expect_used = "deny"`).
 
 use std::{
+    fmt,
     io::{Read as _, Write as _},
     net::{SocketAddr, TcpStream},
     sync::{
@@ -19,9 +20,8 @@ use chip_mcp::{HeadlessMcpBackend, HeadlessMcpConfig, HttpServerConfig, McpServe
 use serde_json::{Value, json};
 
 use crate::{
-    driver::DriverMcpSecurityUndoOutcome,
+    driver::{DriverMcpAuthorizedUndoOutcome, DriverMcpSecurityRejectionOutcome},
     registry::StepError,
-    workflows::mcp_automation::{GuiMcpViewportOutcome, GuiMcpViewportRequest},
 };
 
 pub(crate) const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
@@ -260,15 +260,14 @@ pub(crate) fn check_standalone_readonly_gate(
     Ok((read_ok, write_blocked, mentions_flag))
 }
 
-/// Runs the embedded GUI MCP HTTP security & Undo probe on a headless `ChipCutterApp` (shared
-/// between `InProcessDriver` and `GuiDriver`).
-pub(crate) fn run_embedded_gui_mcp_security_and_undo(
+/// Probes embedded GUI MCP HTTP transport security rejections (unauthenticated `0.0.0.0` bind
+/// refusal, `401` on missing/wrong bearer token, `403` on cross-origin, and untouched project).
+pub(crate) fn run_embedded_gui_mcp_security_rejections(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
     bearer_token: &str,
     authorized_op_name: &str,
-) -> Result<DriverMcpSecurityUndoOutcome, StepError> {
-    // 1. Non-loopback 0.0.0.0 bind without bearer token MUST be refused.
+) -> Result<DriverMcpSecurityRejectionOutcome, StepError> {
     let no_tok_err = app.start_embedded_mcp_server(
         ctx,
         HttpServerConfig {
@@ -280,7 +279,6 @@ pub(crate) fn run_embedded_gui_mcp_security_and_undo(
     );
     let unauthenticated_network_bind_refused = no_tok_err.is_err();
 
-    // 2. Start authenticated 0.0.0.0 embedded GUI MCP server.
     let bound = app
         .start_embedded_mcp_server(
             ctx,
@@ -307,19 +305,58 @@ pub(crate) fn run_embedded_gui_mcp_security_and_undo(
 
     let (missing_token_status, wrong_token_status, cross_origin_status) =
         run_with_gui_mcp_pump(app, ctx, {
-            let h = host.clone();
+            let h = host;
             let tok = bearer_token.to_string();
-            let p = edit_req.clone();
-            move || probe_http_security_rejections(connect_addr, &h, &tok, &p)
+            move || probe_http_security_rejections(connect_addr, &h, &tok, &edit_req)
         })?;
     let project_untouched_after_rejections = app.project() == &prior_project;
+    app.stop_embedded_mcp_server();
 
-    // 3. Authorized edit applies cleanly and gui_undo_redo restores exact prior ProjectDocument.
+    Ok(DriverMcpSecurityRejectionOutcome {
+        unauthenticated_network_bind_refused,
+        missing_token_status,
+        wrong_token_status,
+        cross_origin_status,
+        project_untouched_after_rejections,
+    })
+}
+
+/// Applies an authorized edit (`op_add`) over an authenticated embedded GUI MCP HTTP server and
+/// exercises `gui_undo_redo` Undo to verify exact prior-state restoration.
+pub(crate) fn run_embedded_gui_mcp_authorized_edit_and_undo(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+    bearer_token: &str,
+    authorized_op_name: &str,
+) -> Result<DriverMcpAuthorizedUndoOutcome, StepError> {
+    let bound = app
+        .start_embedded_mcp_server(
+            ctx,
+            HttpServerConfig {
+                host: "0.0.0.0".to_string(),
+                port: 0,
+                auth_token: Some(bearer_token.to_string()),
+                ..HttpServerConfig::default()
+            },
+        )
+        .map_err(|e| StepError::Execution(format!("start authenticated 0.0.0.0 GUI MCP: {e}")))?;
+    let connect_addr = SocketAddr::from(([127, 0, 0, 1], bound.port()));
+    let host = format!("127.0.0.1:{}", bound.port());
+    let prior_project = app.project().clone();
+    let edit_req = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "op_add",
+            "arguments": { "strategy": "contour_2d", "name": authorized_op_name }
+        }
+    });
+
     let (ok_status, ok_body) = run_with_gui_mcp_pump(app, ctx, {
         let h = host.clone();
         let tok = bearer_token.to_string();
-        let p = edit_req;
-        move || post_mcp_json(connect_addr, &h, Some(&tok), &p)
+        move || post_mcp_json(connect_addr, &h, Some(&tok), &edit_req)
     })?;
     let authorized_edit_applied = ok_status == 200
         && ok_body["result"]["isError"] != Value::Bool(true)
@@ -340,156 +377,189 @@ pub(crate) fn run_embedded_gui_mcp_security_and_undo(
 
     app.stop_embedded_mcp_server();
 
-    Ok(DriverMcpSecurityUndoOutcome {
-        unauthenticated_network_bind_refused,
-        missing_token_status,
-        wrong_token_status,
-        cross_origin_status,
-        project_untouched_after_rejections,
+    Ok(DriverMcpAuthorizedUndoOutcome {
         authorized_edit_applied,
         undo_restored_prior_state,
     })
 }
 
-/// Runs the live embedded GUI MCP viewport inspection & PNG capture workflow on `app`.
-pub(crate) fn run_gui_mcp_viewport_inspection_on_app(
-    app: &mut ChipCutterApp,
-    ctx: &egui::Context,
-    req: &GuiMcpViewportRequest,
-) -> Result<GuiMcpViewportOutcome, StepError> {
-    let tools = chip_tools::default_starter_tool_library().tools;
-    let demo_proj = chip_demos::build_pure2d_router_panel_demo_project(None, &tools);
-    let expected_project_name = demo_proj.project_name.clone();
-    app.install_headless_scene(
-        demo_proj,
-        Arc::new(chip_cad::CadDocument::empty()),
-        0,
-        chip_project::ToolpathCache::new(64),
-        0,
-    );
+/// Live headless desktop GUI session with an active embedded loopback MCP server for step-by-step
+/// session inspection, camera/visibility updates, and PNG viewport preview capture.
+pub struct GuiMcpLiveSession {
+    ctx: egui::Context,
+    app: ChipCutterApp,
+    addr: SocketAddr,
+    host: String,
+    expected_project_name: String,
+    next_rpc_id: i64,
+}
 
-    let addr = app
-        .start_embedded_mcp_server(ctx, HttpServerConfig::loopback(0))
-        .map_err(|e| StepError::Execution(format!("start embedded GUI MCP: {e}")))?;
-    let host = format!("127.0.0.1:{}", addr.port());
+impl fmt::Debug for GuiMcpLiveSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GuiMcpLiveSession")
+            .field("addr", &self.addr)
+            .field("expected_project_name", &self.expected_project_name)
+            .finish_non_exhaustive()
+    }
+}
 
-    let call_rpc = |app: &mut ChipCutterApp,
-                    id: i64,
-                    method: &str,
-                    params: Value|
-     -> Result<Value, StepError> {
+impl Drop for GuiMcpLiveSession {
+    fn drop(&mut self) {
+        self.app.stop_embedded_mcp_server();
+    }
+}
+
+impl GuiMcpLiveSession {
+    /// Opens a demo project in a headless desktop `ChipCutterApp` and starts its embedded MCP
+    /// server on an ephemeral loopback port.
+    pub(crate) fn start() -> Result<Self, StepError> {
+        let ctx = egui::Context::default();
+        let mut app = ChipCutterApp::new_headless(&ctx);
+        let tools = chip_tools::default_starter_tool_library().tools;
+        let demo_proj = chip_demos::build_pure2d_router_panel_demo_project(None, &tools);
+        let expected_project_name = demo_proj.project_name.clone();
+        app.install_headless_scene(
+            demo_proj,
+            Arc::new(chip_cad::CadDocument::empty()),
+            0,
+            chip_project::ToolpathCache::new(64),
+            0,
+        );
+
+        let addr = app
+            .start_embedded_mcp_server(&ctx, HttpServerConfig::loopback(0))
+            .map_err(|e| StepError::Execution(format!("start embedded GUI MCP: {e}")))?;
+        let host = format!("127.0.0.1:{}", addr.port());
+        Ok(Self {
+            ctx,
+            app,
+            addr,
+            host,
+            expected_project_name,
+            next_rpc_id: 1,
+        })
+    }
+
+    fn call_rpc(&mut self, method: &str, params: Value) -> Result<Value, StepError> {
+        let id = self.next_rpc_id;
+        self.next_rpc_id += 1;
         let payload = json!({
             "jsonrpc": "2.0",
             "id": id,
             "method": method,
             "params": params,
         });
-        let h = host.clone();
-        let (status, body) =
-            run_with_gui_mcp_pump(app, ctx, move || post_mcp_json(addr, &h, None, &payload))?;
+        let addr = self.addr;
+        let host = self.host.clone();
+        let (status, body) = run_with_gui_mcp_pump(&mut self.app, &self.ctx, move || {
+            post_mcp_json(addr, &host, None, &payload)
+        })?;
         if status != 200 || !body["error"].is_null() {
             return Err(StepError::Execution(format!(
                 "GUI MCP '{method}' failed (status={status}): {body}"
             )));
         }
         Ok(body["result"].clone())
-    };
-
-    // 1. Session state via tool & chipcutter://gui/state resource
-    let state_tool = call_rpc(
-        app,
-        1,
-        "tools/call",
-        json!({ "name": "gui_get_session_state", "arguments": {} }),
-    )?;
-    let state_text = state_tool["content"][0]["text"]
-        .as_str()
-        .ok_or_else(|| StepError::Execution("missing gui_get_session_state text".to_string()))?;
-    let state_json: Value = serde_json::from_str(state_text)
-        .map_err(|e| StepError::Execution(format!("parse gui_get_session_state JSON: {e}")))?;
-    let reported_project_name = state_json["project_name"]
-        .as_str()
-        .unwrap_or("")
-        .to_string();
-
-    let res_read = call_rpc(app, 2, "resources/read", json!({ "uri": URI_GUI_STATE }))?;
-    let res_text = res_read["contents"][0]["text"]
-        .as_str()
-        .ok_or_else(|| StepError::Execution("missing chipcutter://gui/state text".to_string()))?;
-    let res_json: Value = serde_json::from_str(res_text)
-        .map_err(|e| StepError::Execution(format!("parse gui/state resource JSON: {e}")))?;
-    let resource_project_name = res_json["project_name"].as_str().unwrap_or("").to_string();
-    let session_matches_project = reported_project_name == expected_project_name
-        && resource_project_name == expected_project_name;
-
-    // 2. Switch camera preset + orthographic projection
-    let cam_res = call_rpc(
-        app,
-        3,
-        "tools/call",
-        json!({
-            "name": "gui_set_camera",
-            "arguments": {
-                "view": req.camera_preset,
-                "orthographic": req.orthographic
-            }
-        }),
-    )?;
-    let camera_applied = cam_res["isError"] != Value::Bool(true)
-        && app.camera_mut().projection.is_orthographic() == req.orthographic;
-
-    // 3. Toggle visibility layers
-    let vis_res = call_rpc(
-        app,
-        4,
-        "tools/call",
-        json!({
-            "name": "gui_set_visibility",
-            "arguments": {
-                "rapids": req.show_rapids,
-                "grid": req.show_grid
-            }
-        }),
-    )?;
-    let visibility_applied = vis_res["isError"] != Value::Bool(true)
-        && app.highlight().show_rapids == req.show_rapids
-        && app.highlight().show_grid == req.show_grid;
-
-    // 4. Capture viewport PNG
-    let cap_res = call_rpc(
-        app,
-        5,
-        "tools/call",
-        json!({
-            "name": "gui_capture_viewport",
-            "arguments": { "width": req.width, "height": req.height }
-        }),
-    )?;
-    let mut png_valid_header = false;
-    let mut captured_width = 0u32;
-    let mut captured_height = 0u32;
-    let mut has_nonzero_pixels = false;
-    if cap_res["isError"] != Value::Bool(true)
-        && let Some(b64) = cap_res["content"][0]["data"].as_str()
-        && let Ok(bytes) = chip_mcp::base64::decode(b64)
-    {
-        png_valid_header = bytes.starts_with(PNG_SIGNATURE);
-        if let Ok(img) = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png) {
-            captured_width = img.width();
-            captured_height = img.height();
-            has_nonzero_pixels = img.to_rgba8().as_raw().iter().any(|&b| b != 0);
-        }
     }
 
-    app.stop_embedded_mcp_server();
+    /// Queries both `gui_get_session_state` tool and `chipcutter://gui/state` resource and returns
+    /// whether both match the open project name.
+    pub(crate) fn inspect_session_state(&mut self) -> Result<bool, StepError> {
+        let state_tool = self.call_rpc(
+            "tools/call",
+            json!({ "name": "gui_get_session_state", "arguments": {} }),
+        )?;
+        let state_text = state_tool["content"][0]["text"].as_str().ok_or_else(|| {
+            StepError::Execution("missing gui_get_session_state text".to_string())
+        })?;
+        let state_json: Value = serde_json::from_str(state_text)
+            .map_err(|e| StepError::Execution(format!("parse gui_get_session_state JSON: {e}")))?;
+        let reported_project_name = state_json["project_name"].as_str().unwrap_or("");
 
-    Ok(GuiMcpViewportOutcome {
-        session_matches_project,
-        camera_applied,
-        visibility_applied,
-        png_valid_header,
-        captured_width,
-        captured_height,
-        has_nonzero_pixels,
-    })
+        let res_read = self.call_rpc("resources/read", json!({ "uri": URI_GUI_STATE }))?;
+        let res_text = res_read["contents"][0]["text"].as_str().ok_or_else(|| {
+            StepError::Execution("missing chipcutter://gui/state text".to_string())
+        })?;
+        let res_json: Value = serde_json::from_str(res_text)
+            .map_err(|e| StepError::Execution(format!("parse gui/state resource JSON: {e}")))?;
+        let resource_project_name = res_json["project_name"].as_str().unwrap_or("");
+        Ok(reported_project_name == self.expected_project_name
+            && resource_project_name == self.expected_project_name)
+    }
+
+    /// Applies camera preset/projection and visibility layer toggles via MCP and returns
+    /// `(camera_applied, visibility_applied)`.
+    pub(crate) fn apply_camera_and_visibility(
+        &mut self,
+        camera_preset: &str,
+        orthographic: bool,
+        show_rapids: bool,
+        show_grid: bool,
+    ) -> Result<(bool, bool), StepError> {
+        let cam_res = self.call_rpc(
+            "tools/call",
+            json!({
+                "name": "gui_set_camera",
+                "arguments": {
+                    "view": camera_preset,
+                    "orthographic": orthographic
+                }
+            }),
+        )?;
+        let camera_applied = cam_res["isError"] != Value::Bool(true)
+            && self.app.camera_mut().projection.is_orthographic() == orthographic;
+
+        let vis_res = self.call_rpc(
+            "tools/call",
+            json!({
+                "name": "gui_set_visibility",
+                "arguments": {
+                    "rapids": show_rapids,
+                    "grid": show_grid
+                }
+            }),
+        )?;
+        let visibility_applied = vis_res["isError"] != Value::Bool(true)
+            && self.app.highlight().show_rapids == show_rapids
+            && self.app.highlight().show_grid == show_grid;
+
+        Ok((camera_applied, visibility_applied))
+    }
+
+    /// Captures a PNG viewport preview image via `gui_capture_viewport` and returns
+    /// `(png_valid_header, captured_width, captured_height, has_nonzero_pixels)`.
+    pub(crate) fn capture_viewport_preview(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Result<(bool, u32, u32, bool), StepError> {
+        let cap_res = self.call_rpc(
+            "tools/call",
+            json!({
+                "name": "gui_capture_viewport",
+                "arguments": { "width": width, "height": height }
+            }),
+        )?;
+        let mut png_valid_header = false;
+        let mut captured_width = 0u32;
+        let mut captured_height = 0u32;
+        let mut has_nonzero_pixels = false;
+        if cap_res["isError"] != Value::Bool(true)
+            && let Some(b64) = cap_res["content"][0]["data"].as_str()
+            && let Ok(bytes) = chip_mcp::base64::decode(b64)
+        {
+            png_valid_header = bytes.starts_with(PNG_SIGNATURE);
+            if let Ok(img) = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png) {
+                captured_width = img.width();
+                captured_height = img.height();
+                has_nonzero_pixels = img.to_rgba8().as_raw().iter().any(|&b| b != 0);
+            }
+        }
+        Ok((
+            png_valid_header,
+            captured_width,
+            captured_height,
+            has_nonzero_pixels,
+        ))
+    }
 }
