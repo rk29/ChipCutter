@@ -858,3 +858,182 @@ fn status_bar_connected_agent_idle_ttl_and_network_bearer_non_leakage() {
 
     app.stop_embedded_mcp_server();
 }
+
+#[test]
+fn viewport_stock_heatmap_legend_is_stable_across_30_frames_and_modes_in_dark_and_light() {
+    use std::sync::Arc;
+
+    use chip_cam::{
+        BoxAnchor27, MotionRole, Operation, OperationKind, Setup, StockConfig, ToolpathBuilder,
+        WcsOriginMode, WorkOffsetSlot,
+    };
+    use chip_gui::panels::simulation::SimStockDisplayMode;
+    use chip_math::{DVec3, DisplayUnit, ParamLength};
+    use chip_project::{ProjectDocument, ToolpathCache, compute_operation_input_hash};
+    use chip_sim::{
+        MachineKinematicsConfig, SetupSimulationInput, SimOperationInput, SimResolution,
+        SimVerificationConfig, run_setup_simulation,
+    };
+
+    let stl = chip_fixtures::sample_sculpted_dome_stl_bytes();
+    let doc = Arc::new(
+        chip_cad::load_mesh_cad_document("dome.stl", &stl, &chip_cad::MeshImportOptions::default())
+            .unwrap(),
+    );
+    let lib = chip_tools::default_starter_tool_library();
+    let ball_6mm = lib.tools[3].clone();
+
+    let mut project = ProjectDocument::new("Heatmap Stability Project");
+    project.tools = lib.tools.clone();
+    let mut setup = Setup::new("setup_1", "Dome Finish", WorkOffsetSlot::G54);
+    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+        anchor: BoxAnchor27::TOP_CENTER,
+    };
+    setup.stock = StockConfig::FixedBox {
+        width_x: ParamLength::from_mm(120.0),
+        depth_y: ParamLength::from_mm(120.0),
+        height_z: ParamLength::from_mm(40.0),
+        xy_align: chip_cam::FixedBoxXyAlign::CenterXy,
+        z_align: chip_cam::FixedBoxZAlign::CenterZ,
+    };
+    let mut op = Operation::new("op_1", "Ball Pass", OperationKind::Parallel3D);
+    op.tool_id = Some(ball_6mm.id.clone());
+    setup.operations.push(op);
+    project.setups = vec![setup];
+
+    let mut b = ToolpathBuilder::new("op_1");
+    b.rapid_to(DVec3::new(-30.0, 0.0, 15.0));
+    b.linear_to(DVec3::new(-30.0, 0.0, -2.0), 300.0, MotionRole::Plunge);
+    b.linear_to(DVec3::new(30.0, 0.0, -2.0), 600.0, MotionRole::Cut);
+    b.rapid_to(DVec3::new(30.0, 0.0, 15.0));
+    let tp = Arc::new(b.finish());
+
+    let mut cache = ToolpathCache::new(16);
+    let hk = compute_operation_input_hash(&project, 0, 0, 1).unwrap();
+    cache.insert("op_1".to_string(), hk, Arc::clone(&tp));
+
+    let resolved = project.setups[0]
+        .resolve(&doc, DisplayUnit::Millimeter)
+        .unwrap();
+    let sim = Arc::new(
+        run_setup_simulation(&SetupSimulationInput {
+            doc: &doc,
+            setup: &resolved,
+            target_bodies: &[],
+            fixtures: &[],
+            operations: &[SimOperationInput {
+                op_id: "op_1",
+                op_name: "Ball Pass",
+                tool: &ball_6mm,
+                fallback_spindle_rpm: 12_000.0,
+                intentional_edge_break_mm: 0.0,
+                toolpath: &tp,
+            }],
+            resolution: SimResolution::Standard,
+            kinematics: MachineKinematicsConfig::default(),
+            verify_config: SimVerificationConfig::default(),
+            initial_stock: None,
+            initial_raw_volume_mm3: None,
+            carried_over_from_setup: None,
+            cancel: None,
+            ..SetupSimulationInput::new(&doc, &resolved, &[])
+        })
+        .unwrap(),
+    );
+
+    let schedule: [SimStockDisplayMode; 30] = [
+        SimStockDisplayMode::ErrorHeatmap,
+        SimStockDisplayMode::ErrorHeatmap,
+        SimStockDisplayMode::ErrorHeatmap,
+        SimStockDisplayMode::CuttingSpeedHeatmap,
+        SimStockDisplayMode::CuttingSpeedHeatmap,
+        SimStockDisplayMode::CuttingSpeedHeatmap,
+        SimStockDisplayMode::FinishEstimateHeatmap,
+        SimStockDisplayMode::FinishEstimateHeatmap,
+        SimStockDisplayMode::FinishEstimateHeatmap,
+        SimStockDisplayMode::ErrorHeatmap,
+        SimStockDisplayMode::CuttingSpeedHeatmap,
+        SimStockDisplayMode::FinishEstimateHeatmap,
+        SimStockDisplayMode::ErrorHeatmap,
+        SimStockDisplayMode::CuttingSpeedHeatmap,
+        SimStockDisplayMode::FinishEstimateHeatmap,
+        SimStockDisplayMode::CuttingSpeedHeatmap,
+        SimStockDisplayMode::CuttingSpeedHeatmap,
+        SimStockDisplayMode::FinishEstimateHeatmap,
+        SimStockDisplayMode::FinishEstimateHeatmap,
+        SimStockDisplayMode::ErrorHeatmap,
+        SimStockDisplayMode::ErrorHeatmap,
+        SimStockDisplayMode::CuttingSpeedHeatmap,
+        SimStockDisplayMode::FinishEstimateHeatmap,
+        SimStockDisplayMode::ErrorHeatmap,
+        SimStockDisplayMode::CuttingSpeedHeatmap,
+        SimStockDisplayMode::FinishEstimateHeatmap,
+        SimStockDisplayMode::ErrorHeatmap,
+        SimStockDisplayMode::CuttingSpeedHeatmap,
+        SimStockDisplayMode::FinishEstimateHeatmap,
+        SimStockDisplayMode::FinishEstimateHeatmap,
+    ];
+
+    for theme in [AppTheme::Dark, AppTheme::Light] {
+        let ctx = egui::Context::default();
+        apply_theme(&ctx, theme);
+        let mut app = ChipCutterApp::new_headless(&ctx);
+        app.install_headless_scene(project.clone(), Arc::clone(&doc), 1, cache.clone(), 0);
+        app.sim_panel_mut()
+            .install_headless_result(0, Arc::clone(&sim));
+
+        let vp_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 560.0));
+        let mut legend_rects = Vec::with_capacity(30);
+
+        for (frame, &mode) in schedule.iter().enumerate() {
+            app.set_sim_stock_display_mode_headless(mode);
+            let mut painted_rect = None;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 860.0),
+                    )),
+                    time: Some(frame as f64 * 0.016),
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::Panel::bottom("sim_timeline_test_pane")
+                        .exact_size(280.0)
+                        .show(ui, |ui| {
+                            app.draw_sim_panel_headless(ui);
+                        });
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        painted_rect = app.draw_sim_heatmap_legend_headless(ui, vp_rect);
+                    });
+                },
+            );
+            out.textures_delta.clear();
+            let r = painted_rect.expect("floating heatmap legend pill must paint in heatmap mode");
+            let texts = collect_texts(&out.shapes);
+            let expected_title = match mode {
+                SimStockDisplayMode::ErrorHeatmap => "Error Deviation Heatmap",
+                SimStockDisplayMode::CuttingSpeedHeatmap => "Cutting-Speed Heatmap",
+                SimStockDisplayMode::FinishEstimateHeatmap => "Finish-Estimate Heatmap",
+                _ => unreachable!(),
+            };
+            assert!(
+                texts.iter().any(|(t, _)| t.contains(expected_title)),
+                "theme={theme:?} frame={frame}: expected legend title '{expected_title}'"
+            );
+            legend_rects.push(r);
+        }
+
+        let base = legend_rects[2];
+        for (idx, r) in legend_rects.iter().enumerate().skip(3) {
+            let dx = (r.min.x - base.min.x).abs();
+            let dy = (r.min.y - base.min.y).abs();
+            let dw = (r.width() - base.width()).abs();
+            let dh = (r.height() - base.height()).abs();
+            assert!(
+                dx <= 1.0 && dy <= 1.0 && dw <= 1.0 && dh <= 1.0,
+                "theme={theme:?} frame={idx}: heatmap legend drifted dx={dx:.2} dy={dy:.2} dw={dw:.2} dh={dh:.2}"
+            );
+        }
+    }
+}

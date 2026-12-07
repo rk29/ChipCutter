@@ -15,8 +15,8 @@ use crate::{
 };
 
 use super::{
-    SimPanelCtx, SimTriggerArgs, SimulationPanelState, SimulationUiAction,
-    metrology_ui::show_error_metrics_dashboard,
+    SimPanelCtx, SimStockDisplayMode, SimTriggerArgs, SimulationPanelState, SimulationUiAction,
+    metrology_ui::{show_error_metrics_dashboard, show_surface_finish_card},
 };
 
 impl SimulationPanelState {
@@ -37,16 +37,20 @@ impl SimulationPanelState {
             logs,
         } = ctx;
         self.repaint_ctx = Some(ui.ctx().clone());
+        self.sync_legacy_display_flags();
         let mut action: Option<SimulationUiAction> = None;
         let display_unit = project.display_units;
         let prev_time_sec = self.current_time_sec;
         let prev_vis_flags = (
             self.show_simulation,
             self.show_machined_stock,
+            self.stock_display_mode,
             self.color_by_operation,
             self.show_error_heatmap,
             self.heatmap_tolerance_mm.to_bits(),
             self.heatmap_max_scale_mm.to_bits(),
+            self.finish_target_cusp_um.to_bits(),
+            self.finish_max_cusp_um.to_bits(),
             self.show_cutter_assembly,
             self.trail_up_to_cutter,
         );
@@ -226,26 +230,25 @@ impl SimulationPanelState {
             .on_disabled_hover_text(
                 "Enable Show Simulation to display the simulated remaining 3D stock",
             );
-            ui.add_enabled(
-                self.show_simulation && self.show_machined_stock && !self.show_error_heatmap,
-                egui::Checkbox::new(&mut self.color_by_operation, "Color by Op"),
-            )
-            .on_hover_text(
-                "Color machined stock faces by which operation cut them (disabled while Error Heatmap is active)",
-            )
-            .on_disabled_hover_text(
-                "Requires Show Simulation and Remaining Stock enabled with Error Heatmap unchecked",
-            );
-            ui.add_enabled(
-                self.show_simulation && self.show_machined_stock,
-                egui::Checkbox::new(&mut self.show_error_heatmap, "Error Heatmap"),
-            )
-            .on_hover_text(
-                "Toggle signed stock-vs-target deviation heatmap on the 3D stock (Red = Gouge, Green = Within Tolerance, Blue = Uncut Excess). Uncheck for fastest interactive display.",
-            )
-            .on_disabled_hover_text(
-                "Enable Show Simulation and Remaining Stock to view the deviation heatmap",
-            );
+            ui.add_enabled_ui(self.show_simulation && self.show_machined_stock, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    ui.label("Stock:");
+                    let active_mode = self.effective_stock_display_mode();
+                    for mode in SimStockDisplayMode::ALL {
+                        let selected = active_mode == mode;
+                        let resp = ui
+                            .selectable_label(selected, mode.label())
+                            .on_hover_text(mode.tooltip())
+                            .on_disabled_hover_text(
+                                "Enable Show Simulation and Remaining Stock to choose a stock shading mode",
+                            );
+                        if resp.clicked() && !selected {
+                            self.set_stock_display_mode(mode);
+                        }
+                    }
+                });
+            });
             ui.add_enabled(
                 self.show_simulation,
                 egui::Checkbox::new(&mut self.show_cutter_assembly, "3D Cutter"),
@@ -503,6 +506,9 @@ impl SimulationPanelState {
         let snap: Option<ScrubSnapshot> = res.timeline.sample_at_time(self.current_time_sec);
         let cur_seg = snap.as_ref().map_or(0, |s| s.global_seg_idx);
         let active_err_report = self.active_error_report().cloned();
+        let active_surface_report = self.active_surface_finish_report().cloned();
+        let active_material = project.effective_workpiece_material();
+        let is_remeshing = self.is_remeshing();
 
         egui::ScrollArea::vertical()
             .id_salt("sim_timeline_scroll")
@@ -828,8 +834,11 @@ impl SimulationPanelState {
                 }
 
                 // Quantitative Stock-vs-Target Error-Volume & RMS Metrics Dashboard (Phase 11 M40, M89)
-                if let Some(rep) = &active_err_report
-                    && let Some(metric_act) = show_error_metrics_dashboard(
+                if let Some(rep) = &active_err_report {
+                    let mut err_hm =
+                        self.effective_stock_display_mode() == SimStockDisplayMode::ErrorHeatmap;
+                    let prev_err_hm = err_hm;
+                    if let Some(metric_act) = show_error_metrics_dashboard(
                         ui,
                         &res,
                         rep,
@@ -837,10 +846,34 @@ impl SimulationPanelState {
                         display_unit,
                         &mut self.heatmap_tolerance_mm,
                         &mut self.heatmap_max_scale_mm,
-                        &mut self.show_error_heatmap,
-                    )
+                        &mut err_hm,
+                    ) {
+                        action = Some(metric_act);
+                    }
+                    if err_hm != prev_err_hm {
+                        self.set_stock_display_mode(if err_hm {
+                            SimStockDisplayMode::ErrorHeatmap
+                        } else {
+                            self.non_heatmap_fallback_mode()
+                        });
+                    }
+                }
+
+                // Surface Cutting-Speed & Finish-Estimate Diagnostics Card (p38-m2)
+                let cur_display_mode = self.effective_stock_display_mode();
+                if cur_display_mode.is_surface_analysis_heatmap()
+                    || active_surface_report.is_some()
                 {
-                    action = Some(metric_act);
+                    show_surface_finish_card(
+                        ui,
+                        cur_display_mode,
+                        active_surface_report.as_ref(),
+                        &active_material,
+                        display_unit,
+                        self.finish_target_cusp_um,
+                        self.finish_max_cusp_um,
+                        is_remeshing,
+                    );
                 }
 
                 // Multi-Setup Verification Chain Summary (M89)
@@ -853,10 +886,13 @@ impl SimulationPanelState {
             || (
                 self.show_simulation,
                 self.show_machined_stock,
+                self.stock_display_mode,
                 self.color_by_operation,
                 self.show_error_heatmap,
                 self.heatmap_tolerance_mm.to_bits(),
                 self.heatmap_max_scale_mm.to_bits(),
+                self.finish_target_cusp_um.to_bits(),
+                self.finish_max_cusp_um.to_bits(),
                 self.show_cutter_assembly,
                 self.trail_up_to_cutter,
             ) != prev_vis_flags

@@ -1,7 +1,23 @@
 //! Scenario state carried on [`crate::world::BddWorld`] for stock simulation and
 //! crash/gouge verification scenarios.
 
+use chip_gui::panels::simulation::{SimStockDisplayMode, ViewportStockHeatmapLegend};
+use chip_math::DisplayUnit;
+
 use crate::driver::DriverSimResult;
+
+/// Captured viewport state for one stock-heatmap mode switch in `surface_speed_and_finish_heatmap.feature`.
+#[derive(Debug, Clone)]
+pub struct ViewportHeatmapObservation {
+    pub requested_mode: SimStockDisplayMode,
+    pub active_mode: SimStockDisplayMode,
+    pub legend: Option<ViewportStockHeatmapLegend>,
+    pub painted_rect: Option<egui::Rect>,
+    pub rendered_texts: Vec<String>,
+    pub has_stock_visual: bool,
+    pub has_surface_finish_report: bool,
+    pub analyzed_vertex_count: usize,
+}
 
 /// Stock simulation BDD scenario state stored on `BddWorld`.
 #[derive(Debug, Default)]
@@ -19,4 +35,6 @@ pub struct SimulationState {
     pub rotary_chuck_sim: Option<DriverSimResult>,
     pub baseline_sim_without_surface_finish: Option<DriverSimResult>,
     pub surface_finish_rerun_sim: Option<DriverSimResult>,
+    pub viewport_heatmap_unit: Option<DisplayUnit>,
+    pub viewport_heatmap_observations: Vec<ViewportHeatmapObservation>,
 }

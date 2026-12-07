@@ -6,7 +6,10 @@ use chip_project::validate_project;
 use crate::{
     app::ChipCutterApp,
     layout::{WorkspacePane, create_default_workspace_tree, focus_workspace_pane},
-    panels::{InspectorFocus, ViewportPickMode, settings::SettingsSection},
+    panels::{
+        InspectorFocus, ViewportPickMode, settings::SettingsSection,
+        simulation::SimStockDisplayMode,
+    },
     theme::ThemeTokens,
 };
 
@@ -602,24 +605,70 @@ impl ChipCutterApp {
             .on_hover_text(
                 "Display the simulated remaining carved stock solid while keeping cutter and simulated rotary orientation active",
             );
-            ui.add_enabled(
-                self.sim_panel.show_simulation
-                    && self.sim_panel.show_machined_stock
-                    && !self.sim_panel.show_error_heatmap,
-                egui::Checkbox::new(
-                    &mut self.sim_panel.color_by_operation,
-                    "Color Cuts by Operation",
-                ),
-            )
-            .on_hover_text("Tint carved stock faces by the operation that last cut them (overridden when Error Heatmap is active)");
-            ui.add_enabled(
-                self.sim_panel.show_simulation && self.sim_panel.show_machined_stock,
-                egui::Checkbox::new(
-                    &mut self.sim_panel.show_error_heatmap,
-                    "Error Deviation Heatmap",
-                ),
-            )
-            .on_hover_text("Color machined stock by signed error against the CAD model (red = gouge, green = in-tolerance, blue = rest stock). Uncheck for faster playback.");
+            let active_stock_mode = self.sim_panel.effective_stock_display_mode();
+            let mut by_op = active_stock_mode == SimStockDisplayMode::ByOperation;
+            if ui
+                .add_enabled(
+                    self.sim_panel.show_simulation && self.sim_panel.show_machined_stock,
+                    egui::Checkbox::new(&mut by_op, "Color Cuts by Operation"),
+                )
+                .on_hover_text("Tint carved stock faces by the operation that last cut them")
+                .changed()
+            {
+                self.sim_panel.set_stock_display_mode(if by_op {
+                    SimStockDisplayMode::ByOperation
+                } else {
+                    SimStockDisplayMode::Metallic
+                });
+            }
+            let mut err_hm = active_stock_mode == SimStockDisplayMode::ErrorHeatmap;
+            if ui
+                .add_enabled(
+                    self.sim_panel.show_simulation && self.sim_panel.show_machined_stock,
+                    egui::Checkbox::new(&mut err_hm, "Error Deviation Heatmap"),
+                )
+                .on_hover_text("Color machined stock by signed error against the CAD model (red = gouge, green = in-tolerance, blue = rest stock). Uncheck for faster playback.")
+                .changed()
+            {
+                let fallback = self.sim_panel.non_heatmap_fallback_mode();
+                self.sim_panel.set_stock_display_mode(if err_hm {
+                    SimStockDisplayMode::ErrorHeatmap
+                } else {
+                    fallback
+                });
+            }
+            let mut speed_hm = active_stock_mode == SimStockDisplayMode::CuttingSpeedHeatmap;
+            if ui
+                .add_enabled(
+                    self.sim_panel.show_simulation && self.sim_panel.show_machined_stock,
+                    egui::Checkbox::new(&mut speed_hm, "Cutting-Speed Heatmap"),
+                )
+                .on_hover_text("Color machined stock by effective peripheral cutting speed (violet = rubbing, amber = under-speed, green = optimal SFM, red = speed spike)")
+                .changed()
+            {
+                let fallback = self.sim_panel.non_heatmap_fallback_mode();
+                self.sim_panel.set_stock_display_mode(if speed_hm {
+                    SimStockDisplayMode::CuttingSpeedHeatmap
+                } else {
+                    fallback
+                });
+            }
+            let mut finish_hm = active_stock_mode == SimStockDisplayMode::FinishEstimateHeatmap;
+            if ui
+                .add_enabled(
+                    self.sim_panel.show_simulation && self.sim_panel.show_machined_stock,
+                    egui::Checkbox::new(&mut finish_hm, "Finish-Estimate Heatmap"),
+                )
+                .on_hover_text("Color machined stock by predicted surface finish / cusp height (teal/green = smooth, yellow = moderate, coral/red = rough, rubbing, or dwell)")
+                .changed()
+            {
+                let fallback = self.sim_panel.non_heatmap_fallback_mode();
+                self.sim_panel.set_stock_display_mode(if finish_hm {
+                    SimStockDisplayMode::FinishEstimateHeatmap
+                } else {
+                    fallback
+                });
+            }
             ui.add_enabled(
                 self.sim_panel.show_simulation,
                 egui::Checkbox::new(

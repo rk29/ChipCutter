@@ -1,13 +1,25 @@
 use chip_math::{DVec3, DisplayUnit, MM_PER_INCH};
-use chip_sim::{ScrubSnapshot, SetupSimulationResult, StockErrorReport};
-use chip_stock::deviation_to_heatmap_rgba;
+use chip_sim::{ScrubSnapshot, SetupSimulationResult, StockErrorReport, SurfaceFinishReport};
+use chip_stock::{
+    cutting_speed_to_heatmap_rgba, deviation_to_heatmap_rgba, finish_estimate_to_heatmap_rgba,
+};
+use chip_tools::WorkpieceMaterialProfile;
 
 use crate::{
     theme::ThemeTokens,
     widgets::{BadgeTone, badge_pill, drag_length_mm, format_error_report_summary},
 };
 
-use super::SimulationUiAction;
+use super::{SimStockDisplayMode, SimulationUiAction, format_cusp_height, format_surface_speed};
+
+#[inline]
+fn rgba_f32_to_color32(rgba: [f32; 4]) -> egui::Color32 {
+    egui::Color32::from_rgb(
+        (rgba[0].clamp(0.0, 1.0) * 255.0) as u8,
+        (rgba[1].clamp(0.0, 1.0) * 255.0) as u8,
+        (rgba[2].clamp(0.0, 1.0) * 255.0) as u8,
+    )
+}
 
 /// Renders the quantitative Stock-vs-Target Error-Volume & RMS Metrology dashboard inside the
 /// Simulation Timeline pane (`06-simulation.md` / Phase 11 M40, extended M89).
@@ -182,12 +194,7 @@ fn paint_heatmap_legend(ui: &mut egui::Ui, tol_mm: f64, max_scale_mm: f64) {
         for s in 0..steps {
             let u = (s as f64 + 0.5) / steps as f64;
             let dev = (u * 2.0 - 1.0) * scale;
-            let rgba = deviation_to_heatmap_rgba(dev, tol_mm, scale);
-            let col = egui::Color32::from_rgb(
-                (rgba[0].clamp(0.0, 1.0) * 255.0) as u8,
-                (rgba[1].clamp(0.0, 1.0) * 255.0) as u8,
-                (rgba[2].clamp(0.0, 1.0) * 255.0) as u8,
-            );
+            let col = rgba_f32_to_color32(deviation_to_heatmap_rgba(dev, tol_mm, scale));
             let r = egui::Rect::from_min_max(
                 egui::pos2(rect.left() + s as f32 * sw, rect.top()),
                 egui::pos2(rect.left() + (s + 1) as f32 * sw + 0.5, rect.bottom()),
@@ -202,5 +209,282 @@ fn paint_heatmap_legend(ui: &mut egui::Ui, tol_mm: f64, max_scale_mm: f64) {
             egui::StrokeKind::Outside,
         );
         ui.small("Excess (+)");
+    });
+}
+
+/// Renders the quantitative **Surface Speed & Finish Estimate** diagnostics card inside the
+/// Simulation Timeline pane (`p38-m2`) with perceptual gradient colorbars, unit-aware cutting
+/// speed (`m/min` / `SFM`) and cusp-height (`um` / `uin`) readouts, and per-operation alerts.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn show_surface_finish_card(
+    ui: &mut egui::Ui,
+    active_mode: SimStockDisplayMode,
+    report: Option<&SurfaceFinishReport>,
+    material: &WorkpieceMaterialProfile,
+    display_unit: DisplayUnit,
+    target_cusp_um: f64,
+    max_cusp_um: f64,
+    is_remeshing: bool,
+) {
+    let tok = ThemeTokens::from_ui(ui);
+    ui.add_space(2.0);
+    egui::Frame::group(ui.style())
+        .inner_margin(egui::Margin::symmetric(6, 4))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            egui::CollapsingHeader::new("Surface Speed & Finish Estimate")
+                .id_salt("sim_surface_finish_diagnostics_card")
+                .default_open(true)
+                .show(ui, |ui| {
+                    let lo_vc = material.recommended_sfm_range_m_min.0.max(1.0);
+                    let hi_vc = material.recommended_sfm_range_m_min.1.max(lo_vc + 1.0);
+                    let target_vc = 0.5 * (lo_vc + hi_vc);
+
+                    ui.horizontal_wrapped(|ui| {
+                        let mode_badge = match active_mode {
+                            SimStockDisplayMode::CuttingSpeedHeatmap => "Mode: Cutting Speed",
+                            SimStockDisplayMode::FinishEstimateHeatmap => "Mode: Finish Estimate",
+                            _ => "Surface Analysis",
+                        };
+                        badge_pill(ui, mode_badge, BadgeTone::Info);
+
+                        if let Some(rep) = report {
+                            let score_pct = (rep.estimated_finish_score * 100.0).clamp(0.0, 100.0);
+                            let score_tone = if score_pct >= 80.0 && rep.rubbing_area_pct < 5.0 {
+                                BadgeTone::Clean
+                            } else if score_pct >= 55.0 {
+                                BadgeTone::Warn
+                            } else {
+                                BadgeTone::Error
+                            };
+                            badge_pill(ui, &format!("Finish: {score_pct:.0}%"), score_tone);
+
+                            if rep.rubbing_area_pct > 0.05 {
+                                badge_pill(
+                                    ui,
+                                    &format!("Rubbing: {:.1}%", rep.rubbing_area_pct),
+                                    if rep.rubbing_area_pct >= 10.0 {
+                                        BadgeTone::Error
+                                    } else {
+                                        BadgeTone::Warn
+                                    },
+                                );
+                            }
+                            if rep.dwell_area_pct > 0.05 {
+                                badge_pill(
+                                    ui,
+                                    &format!("Dwell: {:.1}%", rep.dwell_area_pct),
+                                    BadgeTone::Warn,
+                                );
+                            }
+                            if rep.speed_spike_area_pct > 0.05 {
+                                badge_pill(
+                                    ui,
+                                    &format!("Spike: {:.1}%", rep.speed_spike_area_pct),
+                                    BadgeTone::Error,
+                                );
+                            }
+                        } else if is_remeshing {
+                            ui.weak("Computing surface speed & finish metrics...");
+                        }
+
+                        ui.separator();
+                        if active_mode == SimStockDisplayMode::FinishEstimateHeatmap {
+                            paint_finish_estimate_legend(
+                                ui,
+                                target_cusp_um,
+                                max_cusp_um,
+                                display_unit,
+                            );
+                        } else {
+                            paint_cutting_speed_legend(ui, lo_vc, target_vc, hi_vc, display_unit);
+                        }
+                    });
+
+                    if let Some(rep) = report {
+                        let vc_unit = display_unit.surface_speed_suffix();
+                        let rec_lo = display_unit.surface_speed_from_m_min(lo_vc);
+                        let rec_hi = display_unit.surface_speed_from_m_min(hi_vc);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.monospace(format!(
+                                "Vc Min {} | Med {} | Max {} (Rec {:.0}-{:.0} {})",
+                                format_surface_speed(rep.min_vc_m_min, display_unit),
+                                format_surface_speed(rep.median_vc_m_min, display_unit),
+                                format_surface_speed(rep.max_vc_m_min, display_unit),
+                                rec_lo,
+                                rec_hi,
+                                vc_unit,
+                            ));
+                            ui.separator();
+                            ui.monospace(format!(
+                                "Rub {:.1}% | Dwell {:.1}% | Spike {:.1}% | Cusp Med {} (P95 {})",
+                                rep.rubbing_area_pct,
+                                rep.dwell_area_pct,
+                                rep.speed_spike_area_pct,
+                                format_cusp_height(rep.median_estimated_cusp_um, display_unit),
+                                format_cusp_height(rep.p95_estimated_cusp_um, display_unit),
+                            ));
+                        });
+
+                        if !rep.per_operation.is_empty() {
+                            egui::CollapsingHeader::new(format!(
+                                "Per-Operation Surface Finish ({} ops)",
+                                rep.per_operation.len()
+                            ))
+                            .id_salt("sim_per_op_surface_finish_table")
+                            .default_open(false)
+                            .show(ui, |ui| {
+                                egui::Grid::new("sim_per_op_surface_finish_grid")
+                                    .striped(true)
+                                    .spacing([12.0, 2.0])
+                                    .show(ui, |ui| {
+                                        ui.strong("Operation");
+                                        ui.strong(format!("Med Vc ({vc_unit})"));
+                                        ui.strong("Rub %");
+                                        ui.strong("Dwell %");
+                                        ui.strong("Spike %");
+                                        ui.strong("Med Cusp");
+                                        ui.strong("Score");
+                                        ui.end_row();
+                                        for op in &rep.per_operation {
+                                            ui.label(format!(
+                                                "{}. {} (T{})",
+                                                op.op_idx + 1,
+                                                op.op_name,
+                                                op.tool_number
+                                            ));
+                                            ui.monospace(format!(
+                                                "{:.1}",
+                                                display_unit
+                                                    .surface_speed_from_m_min(op.median_vc_m_min)
+                                            ));
+                                            if op.rubbing_area_pct > 0.05 {
+                                                ui.colored_label(
+                                                    tok.warn_fg,
+                                                    format!("{:.1}%", op.rubbing_area_pct),
+                                                );
+                                            } else {
+                                                ui.monospace("0.0%");
+                                            }
+                                            if op.dwell_area_pct > 0.05 {
+                                                ui.colored_label(
+                                                    tok.warn_fg,
+                                                    format!("{:.1}%", op.dwell_area_pct),
+                                                );
+                                            } else {
+                                                ui.monospace("0.0%");
+                                            }
+                                            if op.speed_spike_area_pct > 0.05 {
+                                                ui.colored_label(
+                                                    tok.error_fg,
+                                                    format!("{:.1}%", op.speed_spike_area_pct),
+                                                );
+                                            } else {
+                                                ui.monospace("0.0%");
+                                            }
+                                            ui.monospace(format_cusp_height(
+                                                op.median_estimated_cusp_um,
+                                                display_unit,
+                                            ));
+                                            ui.monospace(format!(
+                                                "{:.0}%",
+                                                (op.estimated_finish_score * 100.0)
+                                                    .clamp(0.0, 100.0)
+                                            ));
+                                            ui.end_row();
+                                        }
+                                    });
+                            });
+                        }
+                    } else if !is_remeshing {
+                        ui.weak(
+                            "Switch Stock mode to Speed or Finish to compute per-surface cutting speed and cusp estimates.",
+                        );
+                    }
+                });
+        });
+}
+
+fn paint_cutting_speed_legend(
+    ui: &mut egui::Ui,
+    min_m_min: f64,
+    target_m_min: f64,
+    max_m_min: f64,
+    display_unit: DisplayUnit,
+) {
+    let spike = 1.35 * max_m_min.max(min_m_min + 1.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.small("0 (Rub)");
+        let bar_w = 104.0;
+        let bar_h = 10.0;
+        let (rect, _resp) = ui.allocate_exact_size(egui::vec2(bar_w, bar_h), egui::Sense::hover());
+        let painter = ui.painter();
+        let steps = 24usize;
+        let sw = rect.width() / steps as f32;
+        for s in 0..steps {
+            let u = (s as f64 + 0.5) / steps as f64;
+            let vc = u * spike;
+            let col = rgba_f32_to_color32(cutting_speed_to_heatmap_rgba(
+                vc,
+                min_m_min,
+                target_m_min,
+                max_m_min,
+            ));
+            let r = egui::Rect::from_min_max(
+                egui::pos2(rect.left() + s as f32 * sw, rect.top()),
+                egui::pos2(rect.left() + (s + 1) as f32 * sw + 0.5, rect.bottom()),
+            );
+            painter.rect_filled(r, 0.0, col);
+        }
+        let tok = ThemeTokens::from_ui(ui);
+        painter.rect_stroke(
+            rect,
+            1.0,
+            egui::Stroke::new(1.0, tok.border),
+            egui::StrokeKind::Outside,
+        );
+        ui.small(format!(
+            "{} (Spike)",
+            format_surface_speed(spike, display_unit)
+        ));
+    });
+}
+
+fn paint_finish_estimate_legend(
+    ui: &mut egui::Ui,
+    target_cusp_um: f64,
+    max_cusp_um: f64,
+    display_unit: DisplayUnit,
+) {
+    let hi = max_cusp_um.max(target_cusp_um + 1.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.small("Smooth (0)");
+        let bar_w = 104.0;
+        let bar_h = 10.0;
+        let (rect, _resp) = ui.allocate_exact_size(egui::vec2(bar_w, bar_h), egui::Sense::hover());
+        let painter = ui.painter();
+        let steps = 24usize;
+        let sw = rect.width() / steps as f32;
+        for s in 0..steps {
+            let u = (s as f64 + 0.5) / steps as f64;
+            let cusp = u * hi;
+            let col =
+                rgba_f32_to_color32(finish_estimate_to_heatmap_rgba(cusp, target_cusp_um, hi));
+            let r = egui::Rect::from_min_max(
+                egui::pos2(rect.left() + s as f32 * sw, rect.top()),
+                egui::pos2(rect.left() + (s + 1) as f32 * sw + 0.5, rect.bottom()),
+            );
+            painter.rect_filled(r, 0.0, col);
+        }
+        let tok = ThemeTokens::from_ui(ui);
+        painter.rect_stroke(
+            rect,
+            1.0,
+            egui::Stroke::new(1.0, tok.border),
+            egui::StrokeKind::Outside,
+        );
+        ui.small(format!("{} (Rough)", format_cusp_height(hi, display_unit)));
     });
 }

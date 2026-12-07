@@ -93,7 +93,7 @@ pub fn gui_tool_definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "gui_set_visibility".to_string(),
-            description: "Selectively toggle live 3D viewport visibility layers (toolpaths/paths, rapids, stock, fixtures, ghost_part/ghost, sim_stock/sim, sim_cutter, sim_heatmap/heatmap, reach_heatmap, z_planes, grid). Only keys supplied in arguments are modified.".to_string(),
+            description: "Selectively toggle live 3D viewport visibility layers (toolpaths/paths, rapids, stock, fixtures, ghost_part/ghost, sim_stock/sim, sim_cutter, sim_heatmap/heatmap, cutting_speed_heatmap, finish_heatmap, reach_heatmap, z_planes, grid). Only keys supplied in arguments are modified.".to_string(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -109,6 +109,8 @@ pub fn gui_tool_definitions() -> Vec<ToolDefinition> {
                     "sim_cutter": { "type": "boolean" },
                     "sim_heatmap": { "type": "boolean" },
                     "heatmap": { "type": "boolean" },
+                    "cutting_speed_heatmap": { "type": "boolean" },
+                    "finish_heatmap": { "type": "boolean" },
                     "reach_heatmap": { "type": "boolean" },
                     "z_planes": { "type": "boolean" },
                     "grid": { "type": "boolean" }

@@ -2,14 +2,14 @@ use std::sync::Arc;
 
 use chip_math::DVec3;
 use chip_project::ProjectDocument;
-use chip_sim::{ScrubSnapshot, SetupSimulationResult};
+use chip_sim::{ScrubSnapshot, SetupSimulationResult, SimStockColorMode};
 
 #[cfg(feature = "gpu-compute")]
 use crate::viewport::GpuStockRenderHandle;
 use crate::viewport::{SimStockRenderSource, SimToolMesh, build_cutter_assembly_mesh};
 
 use super::{
-    SimViewportVisuals, SimulationPanelState,
+    SimStockDisplayMode, SimViewportVisuals, SimulationPanelState, compute_material_profile_hash,
     worker::{StockMeshMeta, StockRemeshKey, StockRemeshPayload, StockRemeshRequest},
 };
 
@@ -115,11 +115,18 @@ impl SimulationPanelState {
                 self.cached_stock_meta = Some(out.meta);
                 self.cached_stock_rev = rev;
                 match payload {
-                    StockRemeshPayload::CpuMesh(mesh) => {
+                    StockRemeshPayload::CpuMesh {
+                        mesh,
+                        surface_report,
+                    } => {
                         self.cached_stock_mesh = Some(mesh);
+                        if let Some(rep) = surface_report {
+                            self.cached_surface_finish_report = Some(rep);
+                        }
                         #[cfg(feature = "gpu-compute")]
-                        {
+                        if !out.meta.display_mode.is_surface_analysis_heatmap() {
                             self.cached_gpu_handle = None;
+                            self.cached_gpu_handle_key = None;
                         }
                     }
                     #[cfg(feature = "gpu-compute")]
@@ -134,12 +141,14 @@ impl SimulationPanelState {
                                 render_ctx, &stock, target_td, color_mode,
                             );
                             self.cached_gpu_handle = Some(handle);
+                            self.cached_gpu_handle_key = Some(out.key);
                             self.cached_stock_mesh = None;
                         } else if let Some(res) = self.active_result.as_ref() {
                             let color_mode = self.active_stock_color_mode();
                             let mesh = res.extract_stock_mesh(&stock, color_mode);
                             self.cached_stock_mesh = Some(Arc::new(mesh));
                             self.cached_gpu_handle = None;
+                            self.cached_gpu_handle_key = None;
                         }
                     }
                 }
@@ -228,34 +237,73 @@ impl SimulationPanelState {
 
         // 1. 3D Machined Stock Render Source (off-thread coalescing interactively; synchronous in headless capture)
         let stock_out = if self.show_machined_stock {
-            let color_mode = self.active_stock_color_mode();
+            self.sync_legacy_display_flags();
+            let material = project.effective_workpiece_material();
+            let color_mode = self.active_stock_color_mode_for_material(&material);
+            let is_surface_analysis = color_mode.is_surface_analysis_heatmap();
             let is_gpu_direct = self.is_gpu_direct_active();
-            let desired_meta = if is_gpu_direct {
-                // On GPU direct rendering, color mode / heatmap tolerance / mesh_skinning changes
-                // update GPU uniforms or dispatch < 0.3 ms tridexel_emit directly—NEVER re-sweeping
-                // or remeshing on CPU!
+            let resolved_display_mode = match color_mode {
+                SimStockColorMode::Metallic => SimStockDisplayMode::Metallic,
+                SimStockColorMode::ByOperation => SimStockDisplayMode::ByOperation,
+                SimStockColorMode::ErrorHeatmap { .. } => SimStockDisplayMode::ErrorHeatmap,
+                SimStockColorMode::CuttingSpeedHeatmap { .. } => {
+                    SimStockDisplayMode::CuttingSpeedHeatmap
+                }
+                SimStockColorMode::FinishEstimateHeatmap { .. } => {
+                    SimStockDisplayMode::FinishEstimateHeatmap
+                }
+            };
+            let desired_meta = if is_gpu_direct && !is_surface_analysis {
+                // On GPU direct rendering, Metallic / ByOperation / ErrorHeatmap + tolerance /
+                // mesh_skinning changes update GPU uniforms or dispatch < 0.3 ms tridexel_emit
+                // directly—NEVER re-sweeping or remeshing on CPU!
                 StockMeshMeta {
                     run_id: self.active_run_id,
                     result_ptr,
-                    color_by_operation: false,
-                    heatmap_active: false,
+                    display_mode: SimStockDisplayMode::ByOperation,
                     mesh_skinning: false,
                     tol_key: 0,
                     scale_key: 0,
+                    material_hash: 0,
+                    cusp_target_key: 0,
+                    cusp_max_key: 0,
                 }
             } else {
                 let tol_key =
                     (self.heatmap_tolerance_mm.clamp(1e-4, 50.0) * 10_000.0).round() as u32;
                 let scale_key =
                     (self.heatmap_max_scale_mm.clamp(0.01, 100.0) * 1000.0).round() as u32;
+                let mat_hash = if is_surface_analysis {
+                    compute_material_profile_hash(&material)
+                } else {
+                    0
+                };
+                let cusp_target_key = if matches!(
+                    resolved_display_mode,
+                    SimStockDisplayMode::FinishEstimateHeatmap
+                ) {
+                    (self.finish_target_cusp_um.clamp(0.5, 50.0) * 100.0).round() as u32
+                } else {
+                    0
+                };
+                let cusp_max_key = if matches!(
+                    resolved_display_mode,
+                    SimStockDisplayMode::FinishEstimateHeatmap
+                ) {
+                    (self.finish_max_cusp_um.clamp(1.5, 200.0) * 100.0).round() as u32
+                } else {
+                    0
+                };
                 StockMeshMeta {
                     run_id: self.active_run_id,
                     result_ptr,
-                    color_by_operation: self.color_by_operation,
-                    heatmap_active: self.show_error_heatmap && !self.is_playing,
+                    display_mode: resolved_display_mode,
                     mesh_skinning: self.mesh_skinning,
                     tol_key,
                     scale_key,
+                    material_hash: mat_hash,
+                    cusp_target_key,
+                    cusp_max_key,
                 }
             };
             let desired_key = StockRemeshKey {
@@ -265,7 +313,17 @@ impl SimulationPanelState {
                 time_bits: self.current_time_sec.to_bits(),
             };
 
-            if self.last_submitted_remesh_key != Some(desired_key) {
+            #[cfg(feature = "gpu-compute")]
+            let gpu_handle_already_exact = is_gpu_direct
+                && !is_surface_analysis
+                && self.cached_gpu_handle.is_some()
+                && self.cached_gpu_handle_key == Some(desired_key);
+            #[cfg(not(feature = "gpu-compute"))]
+            let gpu_handle_already_exact = false;
+
+            if gpu_handle_already_exact {
+                self.last_submitted_remesh_key = Some(desired_key);
+            } else if self.last_submitted_remesh_key != Some(desired_key) {
                 let req_id = self.next_remesh_request_id;
                 self.next_remesh_request_id += 1;
                 self.last_submitted_remesh_key = Some(desired_key);
@@ -277,8 +335,10 @@ impl SimulationPanelState {
                     target_time_sec: self.current_time_sec,
                     scrub_snapshot: snap.clone(),
                     color_mode,
+                    material,
                     mesh_skinning: self.mesh_skinning,
                     meta: desired_meta,
+                    key: desired_key,
                     egui_ctx: if synchronous {
                         None
                     } else {
@@ -309,15 +369,23 @@ impl SimulationPanelState {
             #[cfg(not(feature = "gpu-compute"))]
             let gpu_source: Option<SimStockRenderSource> = None;
 
-            gpu_source.or_else(|| {
+            let cpu_source =
                 self.cached_stock_mesh
                     .as_ref()
                     .map(|m| SimStockRenderSource::CpuMesh {
                         revision: self.cached_stock_rev,
                         mesh: Arc::clone(m),
                         stock_model,
-                    })
-            })
+                    });
+
+            if is_surface_analysis {
+                // Surface cutting-speed and finish-estimate heatmaps render via colored CPU meshes
+                // (preserving the 8/8 WebGPU storage-buffer ceiling), falling back to GPU grid only
+                // while the first async worker pass is in flight so there is never a blank frame.
+                cpu_source.or(gpu_source)
+            } else {
+                gpu_source.or(cpu_source)
+            }
         } else {
             None
         };
@@ -1464,5 +1532,239 @@ mod tests {
         assert!(vis_jumped.stock.is_none());
         assert!(vis_jumped.cutter.is_some());
         assert!((vis_jumped.rotary_deg - 90.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn surface_speed_and_finish_heatmaps_cache_deterministically_and_invalidate_on_material_change()
+    {
+        let mut project = ProjectDocument::new("Surface Heatmap Cache Test");
+        let lib = default_starter_tool_library();
+        project.tools = lib.tools.clone();
+        let ball_6mm = &lib.tools[3];
+
+        let mut setup = Setup::new("s_sf", "Surface Finish Setup", WorkOffsetSlot::G54);
+        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        };
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(80.0),
+            depth_y: ParamLength::from_mm(80.0),
+            height_z: ParamLength::from_mm(20.0),
+            xy_align: chip_cam::FixedBoxXyAlign::CenterXy,
+            z_align: chip_cam::FixedBoxZAlign::CenterZ,
+        };
+        let doc = CadDocument::empty();
+        let resolved = setup.resolve(&doc, DisplayUnit::Millimeter).unwrap();
+
+        let mut b = ToolpathBuilder::new("op_sf_pass");
+        b.rapid_to(DVec3::new(-25.0, 0.0, 10.0));
+        b.linear_to(DVec3::new(-25.0, 0.0, -3.0), 300.0, MotionRole::Plunge);
+        b.linear_to(DVec3::new(25.0, 0.0, -3.0), 600.0, MotionRole::Cut);
+        b.rapid_to(DVec3::new(25.0, 0.0, 10.0));
+        let tp = b.finish();
+
+        let sim = run_setup_simulation(&SetupSimulationInput {
+            doc: &doc,
+            setup: &resolved,
+            target_bodies: &[],
+            fixtures: &[],
+            operations: &[SimOperationInput {
+                op_id: "op_sf_pass",
+                op_name: "Ball Pass",
+                tool: ball_6mm,
+                fallback_spindle_rpm: 12_000.0,
+                intentional_edge_break_mm: 0.0,
+                toolpath: &tp,
+            }],
+            resolution: SimResolution::Standard,
+            kinematics: MachineKinematicsConfig::default(),
+            verify_config: SimVerificationConfig::default(),
+            initial_stock: None,
+            initial_raw_volume_mm3: None,
+            carried_over_from_setup: None,
+            cancel: None,
+            ..SetupSimulationInput::new(&doc, &resolved, &[])
+        })
+        .unwrap();
+
+        let mut panel = SimulationPanelState::default();
+        panel.install_headless_result(0, Arc::new(sim));
+
+        // 1. Switch to CuttingSpeedHeatmap -> produces CpuMesh + populated SurfaceFinishReport.
+        panel.set_stock_display_mode(
+            crate::panels::simulation::SimStockDisplayMode::CuttingSpeedHeatmap,
+        );
+        assert!(!panel.show_error_heatmap);
+        let vis_speed = panel.resolve_viewport_visuals_sync(&project, 0);
+        let SimStockRenderSource::CpuMesh {
+            revision: rev_speed,
+            mesh: mesh_speed,
+            ..
+        } = vis_speed.stock.expect("stock present")
+        else {
+            panic!("expected CpuMesh");
+        };
+        assert!(!mesh_speed.vertices.is_empty());
+        let rep_speed = panel
+            .active_surface_finish_report()
+            .expect("CuttingSpeedHeatmap must populate SurfaceFinishReport")
+            .clone();
+        assert!(rep_speed.analyzed_vertex_count > 0);
+        assert!(rep_speed.median_vc_m_min.is_finite());
+
+        // 2. Idle repeat frames must NOT enqueue duplicate worker requests or bump revision.
+        let reqs_after_speed = panel.remesh_worker.processed_request_count();
+        for _ in 0..5 {
+            let vis_idle = panel.resolve_viewport_visuals_sync(&project, 0);
+            assert_eq!(vis_idle.stock.unwrap().revision(), rev_speed);
+        }
+        assert_eq!(
+            panel.remesh_worker.processed_request_count(),
+            reqs_after_speed,
+            "idle frames in CuttingSpeedHeatmap must perform zero redundant remeshing"
+        );
+
+        // 3. Switch to FinishEstimateHeatmap -> advances revision and updates colors.
+        panel.set_stock_display_mode(
+            crate::panels::simulation::SimStockDisplayMode::FinishEstimateHeatmap,
+        );
+        let vis_finish = panel.resolve_viewport_visuals_sync(&project, 0);
+        let rev_finish = vis_finish.stock.expect("stock present").revision();
+        assert!(rev_finish > rev_speed);
+        assert!(panel.active_surface_finish_report().is_some());
+
+        // 4. Changing project workpiece material invalidates material_hash and recomputes.
+        let reqs_before_mat = panel.remesh_worker.processed_request_count();
+        project.workpiece_material = Some(chip_tools::ProjectMaterialSelection::builtin(
+            chip_tools::MILD_STEEL_1018_ID,
+        ));
+        let vis_steel = panel.resolve_viewport_visuals_sync(&project, 0);
+        assert!(vis_steel.stock.expect("stock present").revision() > rev_finish);
+        assert_eq!(
+            panel.remesh_worker.processed_request_count(),
+            reqs_before_mat + 1,
+            "changing project workpiece material must invalidate StockRemeshKey material_hash"
+        );
+    }
+
+    #[cfg(feature = "gpu-compute")]
+    #[test]
+    fn gpu_backend_seamlessly_overrides_to_cpu_mesh_for_surface_heatmaps_and_restores_gpu_grid() {
+        let presentation_ctx = chip_sim::GpuSimContext::try_new_headless()
+            .expect("expected Vulkan/wgpu compute adapter");
+        let mut project = ProjectDocument::new("GPU Surface Heatmap Override Test");
+        let lib = default_starter_tool_library();
+        project.tools = lib.tools.clone();
+        let ball_6mm = &lib.tools[3];
+
+        let mut setup = Setup::new("s_gpu_sf", "GPU Surface Finish", WorkOffsetSlot::G54);
+        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        };
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(80.0),
+            depth_y: ParamLength::from_mm(80.0),
+            height_z: ParamLength::from_mm(20.0),
+            xy_align: chip_cam::FixedBoxXyAlign::CenterXy,
+            z_align: chip_cam::FixedBoxZAlign::CenterZ,
+        };
+        let doc = CadDocument::empty();
+        let resolved = setup.resolve(&doc, DisplayUnit::Millimeter).unwrap();
+
+        let mut b = ToolpathBuilder::new("op_gpu_sf");
+        b.rapid_to(DVec3::new(-25.0, 0.0, 10.0));
+        b.linear_to(DVec3::new(-25.0, 0.0, -3.0), 300.0, MotionRole::Plunge);
+        b.linear_to(DVec3::new(25.0, 0.0, -3.0), 600.0, MotionRole::Cut);
+        let tp = b.finish();
+
+        let sim = chip_sim::run_setup_simulation(&SetupSimulationInput {
+            doc: &doc,
+            setup: &resolved,
+            target_bodies: &[],
+            fixtures: &[],
+            operations: &[SimOperationInput {
+                op_id: "op_gpu_sf",
+                op_name: "GPU Ball Pass",
+                tool: ball_6mm,
+                fallback_spindle_rpm: 12_000.0,
+                intentional_edge_break_mm: 0.0,
+                toolpath: &tp,
+            }],
+            resolution: SimResolution::Standard,
+            kinematics: MachineKinematicsConfig::default(),
+            verify_config: SimVerificationConfig::default(),
+            initial_stock: None,
+            initial_raw_volume_mm3: None,
+            carried_over_from_setup: None,
+            cancel: None,
+            engine: chip_sim::SimEngineKind::Heightmap,
+            backend_choice: chip_sim::SimComputeBackendChoice::Gpu,
+            ..SetupSimulationInput::new(&doc, &resolved, &[])
+        })
+        .unwrap();
+        assert!(sim.active_backend.is_gpu);
+
+        let mut panel = SimulationPanelState::with_engine_and_gpu(
+            chip_sim::SimEngineKind::Heightmap,
+            Some(Arc::clone(&presentation_ctx)),
+        );
+        panel.install_headless_result(0, Arc::new(sim));
+
+        // 1. Default ByOperation uses zero-readback GpuGrid
+        let vis_gpu = panel.resolve_viewport_visuals_sync(&project, 0);
+        assert!(matches!(
+            vis_gpu.stock,
+            Some(SimStockRenderSource::GpuGrid {
+                color_mode: chip_sim::SimStockColorMode::ByOperation,
+                ..
+            })
+        ));
+
+        // 2. CuttingSpeedHeatmap seamlessly overrides to off-thread CpuMesh + SurfaceFinishReport
+        panel.set_stock_display_mode(
+            crate::panels::simulation::SimStockDisplayMode::CuttingSpeedHeatmap,
+        );
+        let vis_speed = panel.resolve_viewport_visuals_sync(&project, 0);
+        assert!(matches!(
+            vis_speed.stock,
+            Some(SimStockRenderSource::CpuMesh { .. })
+        ));
+        assert!(
+            panel
+                .active_surface_finish_report()
+                .is_some_and(|r| r.analyzed_vertex_count > 0)
+        );
+
+        // 3. FinishEstimateHeatmap stays on CpuMesh and updates without re-running simulation
+        let reqs_speed = panel.remesh_worker.processed_request_count();
+        panel.set_stock_display_mode(
+            crate::panels::simulation::SimStockDisplayMode::FinishEstimateHeatmap,
+        );
+        let vis_finish = panel.resolve_viewport_visuals_sync(&project, 0);
+        assert!(matches!(
+            vis_finish.stock,
+            Some(SimStockRenderSource::CpuMesh { .. })
+        ));
+        assert_eq!(
+            panel.remesh_worker.processed_request_count(),
+            reqs_speed + 1
+        );
+
+        // 4. Returning to ErrorHeatmap immediately restores direct GpuGrid with zero worker requests!
+        let reqs_finish = panel.remesh_worker.processed_request_count();
+        panel.set_stock_display_mode(crate::panels::simulation::SimStockDisplayMode::ErrorHeatmap);
+        let vis_err = panel.resolve_viewport_visuals_sync(&project, 0);
+        assert!(matches!(
+            vis_err.stock,
+            Some(SimStockRenderSource::GpuGrid {
+                color_mode: chip_sim::SimStockColorMode::ErrorHeatmap { .. },
+                ..
+            })
+        ));
+        assert_eq!(
+            panel.remesh_worker.processed_request_count(),
+            reqs_finish,
+            "returning to GpuGrid at the same cursor must reuse cached GPU handle with zero worker work"
+        );
     }
 }

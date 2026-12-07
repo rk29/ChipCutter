@@ -13,7 +13,7 @@ use std::{
 };
 
 use chip_cad::CadDocument;
-use chip_math::DVec3;
+use chip_math::{DVec3, DisplayUnit};
 use chip_project::{ProjectDocument, ToolpathCache};
 #[cfg(feature = "gpu-compute")]
 use chip_sim::GpuSimContext;
@@ -21,11 +21,11 @@ use chip_sim::{
     ActiveSimBackendInfo, SetupSimulationResult, SimComputeBackendChoice, SimDiagnostic,
     SimEngineKind, SimProgressSnapshot, SimProgressTracker, SimResolution, SimStockColorMode,
     SimStockMesh, SimTimingBreakdown, SimVerificationConfig, StockErrorReport, StockModelKind,
-    format_cycle_time_hms,
+    SurfaceFinishReport, default_surface_finish_material, format_cycle_time_hms,
 };
-use chip_tools::ToolId;
+use chip_tools::{ToolId, WorkpieceMaterialProfile};
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "gpu-compute")]
 use crate::viewport::GpuStockRenderHandle;
@@ -154,6 +154,167 @@ pub struct SimMetrologyReportJson {
     pub cumulative_error_report: Option<StockErrorReport>,
 }
 
+/// Unified 3D stock visualization mode for `[Simulation Timeline]`, `Simulate` menu, `Ctrl+K`
+/// Command Palette, and live GUI MCP visibility controls (`p38-m2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SimStockDisplayMode {
+    /// Uniform machined metallic shading (uncut raw stock slightly darker).
+    Metallic,
+    /// Distinct color per machining operation / tool.
+    #[default]
+    ByOperation,
+    /// Signed stock-vs-target deviation heatmap (Red = Gouge, Green = In-Tol, Blue = Excess).
+    ErrorHeatmap,
+    /// Effective peripheral cutting-speed heatmap (Violet = Rubbing, Green = Optimal, Red = Spike).
+    CuttingSpeedHeatmap,
+    /// Estimated surface finish / cusp-height heatmap (Teal/Green = Smooth, Yellow = Moderate, Red = Rough).
+    FinishEstimateHeatmap,
+}
+
+impl SimStockDisplayMode {
+    pub const ALL: [Self; 5] = [
+        Self::Metallic,
+        Self::ByOperation,
+        Self::ErrorHeatmap,
+        Self::CuttingSpeedHeatmap,
+        Self::FinishEstimateHeatmap,
+    ];
+
+    /// Compact segmented-button label (plain ASCII).
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Metallic => "Metallic",
+            Self::ByOperation => "By Op",
+            Self::ErrorHeatmap => "Error",
+            Self::CuttingSpeedHeatmap => "Speed",
+            Self::FinishEstimateHeatmap => "Finish",
+        }
+    }
+
+    /// Full human-readable display name (plain ASCII).
+    #[must_use]
+    pub const fn full_label(self) -> &'static str {
+        match self {
+            Self::Metallic => "Metallic",
+            Self::ByOperation => "By Operation",
+            Self::ErrorHeatmap => "Error Heatmap",
+            Self::CuttingSpeedHeatmap => "Cutting-Speed Heatmap",
+            Self::FinishEstimateHeatmap => "Finish-Estimate Heatmap",
+        }
+    }
+
+    /// Canonical machine-readable slug for MCP/JSON diagnostics.
+    #[must_use]
+    pub const fn as_slug(self) -> &'static str {
+        match self {
+            Self::Metallic => "metallic",
+            Self::ByOperation => "by_operation",
+            Self::ErrorHeatmap => "error_heatmap",
+            Self::CuttingSpeedHeatmap => "cutting_speed_heatmap",
+            Self::FinishEstimateHeatmap => "finish_estimate_heatmap",
+        }
+    }
+
+    /// Plain-ASCII tooltip explaining the mode and its color bands.
+    #[must_use]
+    pub const fn tooltip(self) -> &'static str {
+        match self {
+            Self::Metallic => "Uniform machined metallic shading with darker uncut raw stock",
+            Self::ByOperation => {
+                "Color machined stock surfaces by the operation that last cut them"
+            }
+            Self::ErrorHeatmap => {
+                "Signed stock-vs-target deviation heatmap (Red = Gouge, Green = Within Tolerance, Blue = Uncut Excess)"
+            }
+            Self::CuttingSpeedHeatmap => {
+                "Effective peripheral cutting-speed heatmap (Violet/Magenta = Center-Tip Rubbing, Amber = Under-Speed, Emerald = Optimal SFM, Orange/Red = Speed Spike)"
+            }
+            Self::FinishEstimateHeatmap => {
+                "Predicted surface finish and cusp-height heatmap (Teal/Emerald = Smooth Finish, Yellow = Moderate Cusp, Coral/Red = Rough Cusp, Rubbing, or Dwell)"
+            }
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn is_heatmap(self) -> bool {
+        matches!(
+            self,
+            Self::ErrorHeatmap | Self::CuttingSpeedHeatmap | Self::FinishEstimateHeatmap
+        )
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn is_surface_analysis_heatmap(self) -> bool {
+        matches!(
+            self,
+            Self::CuttingSpeedHeatmap | Self::FinishEstimateHeatmap
+        )
+    }
+}
+
+/// Snapshot describing the active floating 3D viewport stock-heatmap colorbar legend (`p38-m2`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewportStockHeatmapLegend {
+    pub mode: SimStockDisplayMode,
+    pub title: &'static str,
+    pub unit_label: &'static str,
+    pub low_label: String,
+    pub mid_label: String,
+    pub high_label: String,
+    pub summary_line: String,
+    pub color_mode: SimStockColorMode,
+}
+
+/// Deterministic hash of the material parameters that govern surface cutting-speed & rubbing thresholds.
+pub(crate) fn compute_material_profile_hash(material: &WorkpieceMaterialProfile) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    material.id.hash(&mut h);
+    material
+        .recommended_sfm_range_m_min
+        .0
+        .to_bits()
+        .hash(&mut h);
+    material
+        .recommended_sfm_range_m_min
+        .1
+        .to_bits()
+        .hash(&mut h);
+    material.min_chip_thickness_mm.to_bits().hash(&mut h);
+    h.finish()
+}
+
+/// Formats a canonical `m/min` surface cutting speed in the project's active display unit (`m/min` or `SFM`).
+pub(crate) fn format_surface_speed(vc_m_min: f64, unit: DisplayUnit) -> String {
+    let v = unit.surface_speed_from_m_min(vc_m_min);
+    let suffix = unit.surface_speed_suffix();
+    if v >= 100.0 {
+        format!("{v:.0} {suffix}")
+    } else {
+        format!("{v:.1} {suffix}")
+    }
+}
+
+/// Formats a canonical micron (`um`) surface cusp height in plain ASCII (`um` or `uin`).
+pub(crate) fn format_cusp_height(cusp_um: f64, unit: DisplayUnit) -> String {
+    match unit {
+        DisplayUnit::Millimeter => {
+            if cusp_um >= 100.0 {
+                format!("{cusp_um:.0} um")
+            } else {
+                format!("{cusp_um:.1} um")
+            }
+        }
+        DisplayUnit::Inch => {
+            let uin = cusp_um / 0.0254;
+            format!("{uin:.0} uin")
+        }
+    }
+}
+
 /// Interactive UI & background worker state for `[Simulation Timeline]` (`06-simulation.md`).
 pub struct SimulationPanelState {
     pub engine: SimEngineKind,
@@ -162,10 +323,13 @@ pub struct SimulationPanelState {
     pub mesh_skinning: bool,
     pub show_simulation: bool,
     pub show_machined_stock: bool,
+    pub stock_display_mode: SimStockDisplayMode,
     pub color_by_operation: bool,
     pub show_error_heatmap: bool,
     pub heatmap_tolerance_mm: f64,
     pub heatmap_max_scale_mm: f64,
+    pub finish_target_cusp_um: f64,
+    pub finish_max_cusp_um: f64,
     pub verify_config: SimVerificationConfig,
     pub show_cutter_assembly: bool,
     pub trail_up_to_cutter: bool,
@@ -173,6 +337,8 @@ pub struct SimulationPanelState {
     pub is_playing: bool,
     pub speed_multiplier: f64,
     pub current_time_sec: f64,
+
+    synced_legacy_flags: (bool, bool),
 
     next_run_id: u64,
     in_flight: Option<InFlightSim>,
@@ -196,6 +362,7 @@ pub struct SimulationPanelState {
 
     cached_error_report_key: Option<(u64, u32)>,
     cached_error_report: Option<StockErrorReport>,
+    cached_surface_finish_report: Option<SurfaceFinishReport>,
 
     cached_stock_meta: Option<StockMeshMeta>,
     cached_stock_rev: u64,
@@ -204,6 +371,8 @@ pub struct SimulationPanelState {
     gpu_ctx: Option<Arc<GpuSimContext>>,
     #[cfg(feature = "gpu-compute")]
     cached_gpu_handle: Option<Arc<GpuStockRenderHandle>>,
+    #[cfg(feature = "gpu-compute")]
+    cached_gpu_handle_key: Option<StockRemeshKey>,
 
     cached_tool_key: Option<(ToolId, bool)>,
     cached_tool_rev: u64,
@@ -265,10 +434,13 @@ impl Default for SimulationPanelState {
             mesh_skinning: true,
             show_simulation: true,
             show_machined_stock: true,
+            stock_display_mode: SimStockDisplayMode::ByOperation,
             color_by_operation: true,
             show_error_heatmap: false,
             heatmap_tolerance_mm: 0.05,
             heatmap_max_scale_mm: 1.0,
+            finish_target_cusp_um: 5.0,
+            finish_max_cusp_um: 30.0,
             verify_config: SimVerificationConfig::default(),
             show_cutter_assembly: true,
             trail_up_to_cutter: false,
@@ -276,6 +448,7 @@ impl Default for SimulationPanelState {
             is_playing: false,
             speed_multiplier: 1.0,
             current_time_sec: 0.0,
+            synced_legacy_flags: (true, false),
             next_run_id: 1,
             in_flight: None,
             tx,
@@ -295,6 +468,7 @@ impl Default for SimulationPanelState {
             repaint_ctx: None,
             cached_error_report_key: None,
             cached_error_report: None,
+            cached_surface_finish_report: None,
             cached_stock_meta: None,
             cached_stock_rev: 0,
             cached_stock_mesh: None,
@@ -302,6 +476,8 @@ impl Default for SimulationPanelState {
             gpu_ctx: None,
             #[cfg(feature = "gpu-compute")]
             cached_gpu_handle: None,
+            #[cfg(feature = "gpu-compute")]
+            cached_gpu_handle_key: None,
             cached_tool_key: None,
             cached_tool_rev: 0,
             cached_tool_mesh: None,
@@ -538,12 +714,80 @@ impl SimulationPanelState {
         self.cached_stock_run_identity = None;
         self.cached_error_report_key = None;
         self.cached_error_report = None;
+        self.cached_surface_finish_report = None;
         self.cached_stock_meta = None;
         self.cached_stock_mesh = None;
         #[cfg(feature = "gpu-compute")]
         {
             self.cached_gpu_handle = None;
+            self.cached_gpu_handle_key = None;
         }
+    }
+
+    /// Returns the effective stock display mode, transparently honoring direct writes to legacy
+    /// `show_error_heatmap` / `color_by_operation` fields for full backward compatibility.
+    #[must_use]
+    pub fn effective_stock_display_mode(&self) -> SimStockDisplayMode {
+        if (self.color_by_operation, self.show_error_heatmap) == self.synced_legacy_flags {
+            self.stock_display_mode
+        } else if self.show_error_heatmap {
+            SimStockDisplayMode::ErrorHeatmap
+        } else if self.color_by_operation {
+            SimStockDisplayMode::ByOperation
+        } else {
+            SimStockDisplayMode::Metallic
+        }
+    }
+
+    /// Synchronizes `stock_display_mode` with any external mutations to legacy boolean fields.
+    pub fn sync_legacy_display_flags(&mut self) {
+        let mode = self.effective_stock_display_mode();
+        self.set_stock_display_mode(mode);
+    }
+
+    /// Sets the active 3D stock visualization mode and keeps legacy `show_error_heatmap` and
+    /// `color_by_operation` booleans synchronized.
+    pub fn set_stock_display_mode(&mut self, mode: SimStockDisplayMode) {
+        self.stock_display_mode = mode;
+        match mode {
+            SimStockDisplayMode::Metallic => {
+                self.show_error_heatmap = false;
+                self.color_by_operation = false;
+            }
+            SimStockDisplayMode::ByOperation => {
+                self.show_error_heatmap = false;
+                self.color_by_operation = true;
+            }
+            SimStockDisplayMode::ErrorHeatmap => {
+                self.show_error_heatmap = true;
+            }
+            SimStockDisplayMode::CuttingSpeedHeatmap
+            | SimStockDisplayMode::FinishEstimateHeatmap => {
+                self.show_error_heatmap = false;
+            }
+        }
+        self.synced_legacy_flags = (self.color_by_operation, self.show_error_heatmap);
+    }
+
+    /// Returns the non-heatmap base display mode (`ByOperation` or `Metallic`) to restore when a
+    /// heatmap toggle is turned off.
+    #[must_use]
+    pub const fn non_heatmap_fallback_mode(&self) -> SimStockDisplayMode {
+        if self.color_by_operation {
+            SimStockDisplayMode::ByOperation
+        } else {
+            SimStockDisplayMode::Metallic
+        }
+    }
+
+    /// Returns the latest cached or result-embedded [`SurfaceFinishReport`], if available.
+    #[must_use]
+    pub fn active_surface_finish_report(&self) -> Option<&SurfaceFinishReport> {
+        self.cached_surface_finish_report.as_ref().or_else(|| {
+            self.active_result
+                .as_ref()
+                .and_then(|r| r.surface_finish_report.as_ref())
+        })
     }
 
     /// Returns the active [`StockErrorReport`] evaluated at `self.heatmap_tolerance_mm`,
@@ -564,34 +808,221 @@ impl SimulationPanelState {
         self.cached_error_report.as_ref().or(Some(base))
     }
 
-    fn active_stock_color_mode(&self) -> SimStockColorMode {
-        // On CPU, defer expensive per-vertex heatmap shading during live animation playback;
-        // on GPU direct rendering, Error Heatmap runs in < 0.1 ms in WGSL so it stays instant.
-        if self.show_error_heatmap && (!self.is_playing || self.is_gpu_direct_active()) {
-            let tol = self.heatmap_tolerance_mm.clamp(1e-4, 50.0);
-            let max_scale = self.heatmap_max_scale_mm.max(tol * 2.0);
-            SimStockColorMode::ErrorHeatmap {
-                tolerance_mm: tol,
-                max_scale_mm: max_scale,
+    /// Resolves the [`SimStockColorMode`] for `material`, deferring CPU-heavy heatmaps during
+    /// live playback while keeping GPU direct `ErrorHeatmap` instantaneous.
+    #[must_use]
+    pub fn active_stock_color_mode_for_material(
+        &self,
+        material: &WorkpieceMaterialProfile,
+    ) -> SimStockColorMode {
+        let mode = self.effective_stock_display_mode();
+        match mode {
+            SimStockDisplayMode::ErrorHeatmap
+                if !self.is_playing || self.is_gpu_direct_active() =>
+            {
+                let tol = self.heatmap_tolerance_mm.clamp(1e-4, 50.0);
+                let max_scale = self.heatmap_max_scale_mm.max(tol * 2.0);
+                SimStockColorMode::ErrorHeatmap {
+                    tolerance_mm: tol,
+                    max_scale_mm: max_scale,
+                }
             }
-        } else if self.color_by_operation {
-            SimStockColorMode::ByOperation
-        } else {
-            SimStockColorMode::Metallic
+            SimStockDisplayMode::CuttingSpeedHeatmap if !self.is_playing => {
+                let lo = material.recommended_sfm_range_m_min.0.max(1.0);
+                let hi = material.recommended_sfm_range_m_min.1.max(lo + 1.0);
+                let target = 0.5 * (lo + hi);
+                SimStockColorMode::CuttingSpeedHeatmap {
+                    min_m_min: lo,
+                    target_m_min: target,
+                    max_m_min: hi,
+                }
+            }
+            SimStockDisplayMode::FinishEstimateHeatmap if !self.is_playing => {
+                let target = self.finish_target_cusp_um.clamp(0.5, 50.0);
+                let max_cusp = self.finish_max_cusp_um.max(target + 1.0);
+                SimStockColorMode::FinishEstimateHeatmap {
+                    target_cusp_um: target,
+                    max_cusp_um: max_cusp,
+                }
+            }
+            SimStockDisplayMode::ByOperation => SimStockColorMode::ByOperation,
+            SimStockDisplayMode::Metallic => SimStockColorMode::Metallic,
+            _ => {
+                if self.color_by_operation {
+                    SimStockColorMode::ByOperation
+                } else {
+                    SimStockColorMode::Metallic
+                }
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn active_stock_color_mode(&self) -> SimStockColorMode {
+        let fallback = default_surface_finish_material();
+        self.active_stock_color_mode_for_material(&fallback)
+    }
+
+    /// Builds the floating viewport colorbar legend snapshot for the currently active stock
+    /// heatmap mode (`ErrorHeatmap`, `CuttingSpeedHeatmap`, or `FinishEstimateHeatmap`).
+    #[must_use]
+    pub fn active_viewport_heatmap_legend(
+        &self,
+        project: &ProjectDocument,
+        setup_idx: usize,
+    ) -> Option<ViewportStockHeatmapLegend> {
+        if !self.show_simulation || !self.show_machined_stock {
+            return None;
+        }
+        let res = self.active_result.as_ref()?;
+        if self.active_setup_idx != setup_idx {
+            return None;
+        }
+        let mode = self.effective_stock_display_mode();
+        if !mode.is_heatmap() {
+            return None;
+        }
+        let unit = project.display_units;
+        let material = project.effective_workpiece_material();
+
+        match mode {
+            SimStockDisplayMode::ErrorHeatmap => {
+                let tol = self.heatmap_tolerance_mm.clamp(1e-4, 50.0);
+                let max_scale = self.heatmap_max_scale_mm.max(tol * 2.0);
+                let err_ref = self
+                    .cached_error_report
+                    .as_ref()
+                    .or(res.error_report.as_ref());
+                let summary_line = if let Some(rep) = err_ref {
+                    format!(
+                        "In-Tol: {:.1}% | RMS: {}",
+                        rep.in_tolerance_surface_pct,
+                        unit.format_length(rep.rms_error_mm)
+                    )
+                } else {
+                    format!(
+                        "Band: +/-{} | Max: {}",
+                        unit.format_length(tol),
+                        unit.format_length(max_scale)
+                    )
+                };
+                Some(ViewportStockHeatmapLegend {
+                    mode,
+                    title: "Error Deviation Heatmap",
+                    unit_label: unit.suffix(),
+                    low_label: format!("-{} Gouge", unit.format_length(max_scale)),
+                    mid_label: format!("+/-{} Tol", unit.format_length(tol)),
+                    high_label: format!("+{} Excess", unit.format_length(max_scale)),
+                    summary_line,
+                    color_mode: SimStockColorMode::ErrorHeatmap {
+                        tolerance_mm: tol,
+                        max_scale_mm: max_scale,
+                    },
+                })
+            }
+            SimStockDisplayMode::CuttingSpeedHeatmap => {
+                let lo = material.recommended_sfm_range_m_min.0.max(1.0);
+                let hi = material.recommended_sfm_range_m_min.1.max(lo + 1.0);
+                let target = 0.5 * (lo + hi);
+                let spike = 1.35 * hi;
+                let summary_line = if let Some(rep) = self.active_surface_finish_report() {
+                    format!(
+                        "Med Vc: {} | Rub: {:.1}% | Spike: {:.1}%",
+                        format_surface_speed(rep.median_vc_m_min, unit),
+                        rep.rubbing_area_pct,
+                        rep.speed_spike_area_pct
+                    )
+                } else {
+                    "Computing surface cutting speed...".to_string()
+                };
+                Some(ViewportStockHeatmapLegend {
+                    mode,
+                    title: "Cutting-Speed Heatmap",
+                    unit_label: unit.surface_speed_suffix(),
+                    low_label: "0 Rub".to_string(),
+                    mid_label: format!(
+                        "{}-{} Opt",
+                        unit.surface_speed_from_m_min(lo).round() as i64,
+                        unit.surface_speed_from_m_min(hi).round() as i64
+                    ),
+                    high_label: format!("{} Spike", format_surface_speed(spike, unit)),
+                    summary_line,
+                    color_mode: SimStockColorMode::CuttingSpeedHeatmap {
+                        min_m_min: lo,
+                        target_m_min: target,
+                        max_m_min: hi,
+                    },
+                })
+            }
+            SimStockDisplayMode::FinishEstimateHeatmap => {
+                let target = self.finish_target_cusp_um.clamp(0.5, 50.0);
+                let max_cusp = self.finish_max_cusp_um.max(target + 1.0);
+                let unit_label = match unit {
+                    DisplayUnit::Millimeter => "um",
+                    DisplayUnit::Inch => "uin",
+                };
+                let summary_line = if let Some(rep) = self.active_surface_finish_report() {
+                    format!(
+                        "Cusp: {} | Dwell: {:.1}% | Score: {:.0}%",
+                        format_cusp_height(rep.median_estimated_cusp_um, unit),
+                        rep.dwell_area_pct,
+                        rep.estimated_finish_score * 100.0
+                    )
+                } else {
+                    "Computing surface finish estimate...".to_string()
+                };
+                Some(ViewportStockHeatmapLegend {
+                    mode,
+                    title: "Finish-Estimate Heatmap",
+                    unit_label,
+                    low_label: "0 Smooth".to_string(),
+                    mid_label: format!("{} Target", format_cusp_height(target, unit)),
+                    high_label: format!("{} Rough", format_cusp_height(max_cusp, unit)),
+                    summary_line,
+                    color_mode: SimStockColorMode::FinishEstimateHeatmap {
+                        target_cusp_um: target,
+                        max_cusp_um: max_cusp,
+                    },
+                })
+            }
+            SimStockDisplayMode::Metallic | SimStockDisplayMode::ByOperation => None,
         }
     }
 
     /// Extracts the preview stock mesh from the active [`SetupSimulationResult`] using this
     /// panel's active color mode and the requested `smooth_skinning` setting.
     pub fn extract_preview_mesh(&self, smooth_skinning: bool) -> Result<SimStockMesh, String> {
+        let material = default_surface_finish_material();
+        let (mesh, _) = self.extract_preview_mesh_for_material(smooth_skinning, &material)?;
+        Ok(mesh)
+    }
+
+    /// Extracts the preview stock mesh and optional [`SurfaceFinishReport`] using `material`.
+    pub fn extract_preview_mesh_for_material(
+        &self,
+        smooth_skinning: bool,
+        material: &WorkpieceMaterialProfile,
+    ) -> Result<(SimStockMesh, Option<SurfaceFinishReport>), String> {
         let Some(res) = self.active_result.as_ref() else {
             return Err("No active simulation result available for mesh extraction.".to_string());
         };
-        let color_mode = self.active_stock_color_mode();
-        Ok(res.extract_stock_mesh_with_options(
-            &res.final_stock,
-            chip_sim::SimMeshOptions::new(color_mode, smooth_skinning),
-        ))
+        let color_mode = self.active_stock_color_mode_for_material(material);
+        let opts = chip_sim::SimMeshOptions::new(color_mode, smooth_skinning);
+        if color_mode.is_surface_analysis_heatmap() {
+            Ok(
+                res.extract_stock_mesh_with_surface_analysis(
+                    &res.final_stock,
+                    opts,
+                    material,
+                    None,
+                ),
+            )
+        } else {
+            Ok((
+                res.extract_stock_mesh_with_options(&res.final_stock, opts),
+                None,
+            ))
+        }
     }
 
     /// Serializes the active single-setup simulation or completed multi-setup batch summary

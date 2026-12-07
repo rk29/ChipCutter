@@ -28,8 +28,8 @@ use crate::{
     viewport::{
         GuidanceHudAction, MeasureCardAction, ViewportHudAction, Wcs27PtOverlayTarget,
         draw_measure_hover_label, draw_measure_readout_card, draw_probed_pin_callout_overlay,
-        draw_reach_legend_overlay, draw_view_cube_overlay, draw_viewport_bottom_hud,
-        draw_viewport_guidance_hud, draw_wcs_origin_27pt_overlay,
+        draw_reach_legend_overlay, draw_sim_heatmap_legend_overlay, draw_view_cube_overlay,
+        draw_viewport_bottom_hud, draw_viewport_guidance_hud, draw_wcs_origin_27pt_overlay,
     },
 };
 
@@ -722,6 +722,18 @@ impl PaneBehavior<'_> {
                 self.app.workers.reach_in_flight_key.is_some(),
                 self.app.project.display_units,
             );
+        }
+
+        // Compact bottom-left Stock Heatmap Legend Pill (Error / Cutting Speed / Finish Estimate)
+        if let Some(legend) = self.app.active_sim_heatmap_legend() {
+            let measure_card_offset = if self.app.selection.pick_mode == ViewportPickMode::Measure
+                && self.app.selection.measure_state.result.is_some()
+            {
+                172.0
+            } else {
+                0.0
+            };
+            let _ = draw_sim_heatmap_legend_overlay(ui, avail, &legend, measure_card_offset);
         }
 
         if let Some(hud_act) = draw_viewport_bottom_hud(

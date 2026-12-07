@@ -663,6 +663,94 @@ fn embedded_gui_mcp_live_roundtrip_tools_undo_camera_visibility_and_focus() {
     assert!(!app.highlight().show_grid);
     assert!(app.sim_panel_mut().show_error_heatmap);
 
+    // 5b. Stock surface cutting-speed & finish-estimate heatmap visibility toggles + mutual exclusion
+    let vis_speed = call(
+        &mut app,
+        151,
+        "tools/call",
+        json!({
+            "name": "gui_set_visibility",
+            "arguments": {
+                "cutting_speed_heatmap": true
+            }
+        }),
+    );
+    assert_ne!(vis_speed["isError"], true);
+    let vis_speed_json: Value =
+        serde_json::from_str(vis_speed["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(vis_speed_json["visibility"]["cutting_speed_heatmap"], true);
+    assert_eq!(vis_speed_json["visibility"]["sim_heatmap"], false);
+    assert_eq!(vis_speed_json["visibility"]["finish_heatmap"], false);
+    assert!(!app.sim_panel_mut().show_error_heatmap);
+    assert_eq!(
+        app.sim_stock_display_mode(),
+        chip_gui::panels::simulation::SimStockDisplayMode::CuttingSpeedHeatmap
+    );
+
+    let state_speed = call(
+        &mut app,
+        152,
+        "tools/call",
+        json!({ "name": "gui_get_session_state", "arguments": {} }),
+    );
+    let state_speed_json: Value =
+        serde_json::from_str(state_speed["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        state_speed_json["visibility"]["cutting_speed_heatmap"],
+        true
+    );
+    assert_eq!(state_speed_json["visibility"]["finish_heatmap"], false);
+    assert_eq!(state_speed_json["visibility"]["sim_heatmap"], false);
+    assert_eq!(
+        state_speed_json["sim"]["stock_display_mode"],
+        "cutting_speed_heatmap"
+    );
+
+    let vis_finish = call(
+        &mut app,
+        153,
+        "tools/call",
+        json!({
+            "name": "gui_set_visibility",
+            "arguments": {
+                "finish_heatmap": true
+            }
+        }),
+    );
+    assert_ne!(vis_finish["isError"], true);
+    let vis_finish_json: Value =
+        serde_json::from_str(vis_finish["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(vis_finish_json["visibility"]["finish_heatmap"], true);
+    assert_eq!(
+        vis_finish_json["visibility"]["cutting_speed_heatmap"],
+        false
+    );
+    assert_eq!(vis_finish_json["visibility"]["sim_heatmap"], false);
+    assert_eq!(
+        app.sim_stock_display_mode(),
+        chip_gui::panels::simulation::SimStockDisplayMode::FinishEstimateHeatmap
+    );
+
+    // Clearing finish_heatmap restores non-heatmap stock display cleanly
+    let vis_clear = call(
+        &mut app,
+        154,
+        "tools/call",
+        json!({
+            "name": "gui_set_visibility",
+            "arguments": {
+                "finish_heatmap": false
+            }
+        }),
+    );
+    assert_ne!(vis_clear["isError"], true);
+    let vis_clear_json: Value =
+        serde_json::from_str(vis_clear["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(vis_clear_json["visibility"]["finish_heatmap"], false);
+    assert_eq!(vis_clear_json["visibility"]["cutting_speed_heatmap"], false);
+    assert_eq!(vis_clear_json["visibility"]["sim_heatmap"], false);
+    assert!(!app.sim_stock_display_mode().is_heatmap());
+
     // 6. Focus controls (`gui_focus_item`)
     let focus_op = call(
         &mut app,

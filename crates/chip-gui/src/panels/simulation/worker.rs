@@ -17,15 +17,17 @@ use chip_sim::{
     ScrubSnapshot, SetupSimulationInput, SetupSimulationResult, SimDiagnosticCounts, SimEngineKind,
     SimError, SimMeshOptions, SimOperationInput, SimProgressTracker, SimStockColorMode,
     SimStockMesh, SimulatedStock, SimulatedStockPlaybackExt, StockPlaybackCursor,
-    format_cycle_time_hms, run_setup_simulation,
+    SurfaceFinishReport, evaluate_mesh_surface_finish, format_cycle_time_hms, run_setup_simulation,
 };
 #[cfg(feature = "gpu-compute")]
 use chip_stock::GpuCheckpointCache;
-use chip_tools::Tool;
+use chip_stock::RotaryStockSpec;
+use chip_tools::{Tool, WorkpieceMaterialProfile};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use super::{
-    InFlightSim, MultiSetupSimEntry, MultiSetupSimSummary, SimTriggerArgs, SimulationPanelState,
+    InFlightSim, MultiSetupSimEntry, MultiSetupSimSummary, SimStockDisplayMode, SimTriggerArgs,
+    SimulationPanelState,
 };
 
 struct OwnedSimOp {
@@ -54,17 +56,19 @@ pub(super) enum SimWorkerMsg {
     },
 }
 
-/// Visual shading metadata used to detect when color-mode changes require re-tessellation
-/// even if the underlying stock solid has not changed.
+/// Visual shading metadata used to detect when color-mode or material changes require
+/// re-tessellation or surface-finish recoloring even if the underlying stock solid has not changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct StockMeshMeta {
     pub(super) run_id: u64,
     pub(super) result_ptr: usize,
-    pub(super) color_by_operation: bool,
-    pub(super) heatmap_active: bool,
+    pub(super) display_mode: SimStockDisplayMode,
     pub(super) mesh_skinning: bool,
     pub(super) tol_key: u32,
     pub(super) scale_key: u32,
+    pub(super) material_hash: u64,
+    pub(super) cusp_target_key: u32,
+    pub(super) cusp_max_key: u32,
 }
 
 /// Full submission deduplication key so idle frames never enqueue duplicate remesh work.
@@ -86,15 +90,20 @@ pub(super) struct StockRemeshRequest {
     pub(super) target_time_sec: f64,
     pub(super) scrub_snapshot: Option<ScrubSnapshot>,
     pub(super) color_mode: SimStockColorMode,
+    pub(super) material: WorkpieceMaterialProfile,
     pub(super) mesh_skinning: bool,
     pub(super) meta: StockMeshMeta,
+    pub(super) key: StockRemeshKey,
     pub(super) egui_ctx: Option<egui::Context>,
 }
 
 /// Payload produced by [`StockRemeshWorker`] (CPU indexed mesh or flat GPU stock snapshot uploaded
 /// strictly on the main UI thread so background threads never touch `eframe`'s presentation device).
 pub(super) enum StockRemeshPayload {
-    CpuMesh(Arc<SimStockMesh>),
+    CpuMesh {
+        mesh: Arc<SimStockMesh>,
+        surface_report: Option<SurfaceFinishReport>,
+    },
     #[cfg(feature = "gpu-compute")]
     GpuStockSnapshot(Arc<SimulatedStock>),
 }
@@ -105,9 +114,18 @@ pub(super) struct StockRemeshOutput {
     pub(super) run_id: u64,
     pub(super) result_ptr: usize,
     pub(super) meta: StockMeshMeta,
+    pub(super) key: StockRemeshKey,
     /// `Some(payload)` when stock geometry or shading mode changed; `None` when the requested
     /// timestamp required no stock mutation or color-mode remesh (e.g. air rapid / rotary slew).
     pub(super) payload: Option<StockRemeshPayload>,
+}
+
+struct CachedSurfaceBaseMesh {
+    run_identity: (u64, usize),
+    cursor: Option<StockPlaybackCursor>,
+    mesh_skinning: bool,
+    rotary: Option<RotaryStockSpec>,
+    mesh: SimStockMesh,
 }
 
 #[derive(Default)]
@@ -121,6 +139,9 @@ struct RemeshWorkerState {
     gpu_backend: Option<WgpuComputeBackend>,
     #[cfg(feature = "gpu-compute")]
     gpu_checkpoints: GpuCheckpointCache,
+    #[cfg(feature = "gpu-compute")]
+    last_gpu_snapshot_cursor: Option<StockPlaybackCursor>,
+    cached_surface_base: Option<CachedSurfaceBaseMesh>,
     last_meshed_meta: Option<StockMeshMeta>,
     has_emitted_mesh: bool,
     processed_requests: u64,
@@ -135,14 +156,70 @@ impl RemeshWorkerState {
         {
             self.gpu_backend = None;
             self.gpu_checkpoints.clear();
+            self.last_gpu_snapshot_cursor = None;
         }
+        self.cached_surface_base = None;
         self.last_meshed_meta = None;
         self.has_emitted_mesh = false;
+    }
+
+    fn surface_max_seg_idx(req: &StockRemeshRequest) -> Option<usize> {
+        if req.target_time_sec >= req.sim_result.timeline.total_time_sec - 1e-6 {
+            None
+        } else {
+            req.scrub_snapshot.as_ref().map(|s| s.global_seg_idx)
+        }
+    }
+
+    fn process_surface_heatmap_from_stock(
+        &mut self,
+        req: &StockRemeshRequest,
+        run_identity: (u64, usize),
+        extract_base: impl FnOnce() -> (SimStockMesh, Option<RotaryStockSpec>),
+    ) -> StockRemeshPayload {
+        let reuse_hit = self.cached_surface_base.as_ref().is_some_and(|c| {
+            c.run_identity == run_identity
+                && c.cursor == self.working_stock_cursor
+                && c.mesh_skinning == req.mesh_skinning
+        });
+        let (mut mesh, rotary) = if reuse_hit {
+            if let Some(c) = self.cached_surface_base.as_ref() {
+                (c.mesh.clone(), c.rotary)
+            } else {
+                extract_base()
+            }
+        } else {
+            let (base_mesh, rot) = extract_base();
+            self.cached_surface_base = Some(CachedSurfaceBaseMesh {
+                run_identity,
+                cursor: self.working_stock_cursor,
+                mesh_skinning: req.mesh_skinning,
+                rotary: rot,
+                mesh: base_mesh.clone(),
+            });
+            (base_mesh, rot)
+        };
+
+        let max_seg_idx = Self::surface_max_seg_idx(req);
+        let report = evaluate_mesh_surface_finish(
+            &mut mesh,
+            rotary,
+            &req.sim_result.timeline,
+            &req.sim_result.operation_profiles,
+            &req.material,
+            Some(req.color_mode),
+            max_seg_idx,
+        );
+        StockRemeshPayload::CpuMesh {
+            mesh: Arc::new(mesh),
+            surface_report: Some(report),
+        }
     }
 
     fn process(&mut self, req: &StockRemeshRequest) -> StockRemeshOutput {
         self.processed_requests += 1;
         let run_identity = (req.run_id, req.result_ptr);
+        let wants_surface_heatmap = req.color_mode.is_surface_analysis_heatmap();
 
         #[cfg(feature = "gpu-compute")]
         if req.sim_result.active_backend.is_gpu {
@@ -168,6 +245,8 @@ impl RemeshWorkerState {
                         .gpu_checkpoints
                         .capture_from_backend(&backend, total_spans);
                     self.gpu_backend = Some(backend);
+                    self.last_gpu_snapshot_cursor = None;
+                    self.cached_surface_base = None;
                     self.last_meshed_meta = None;
                     self.has_emitted_mesh = false;
                 }
@@ -191,18 +270,62 @@ impl RemeshWorkerState {
                 } else {
                     false
                 };
+                if stock_changed {
+                    self.cached_surface_base = None;
+                }
 
-                let needs_publish = stock_changed || !self.has_emitted_mesh;
-                let payload = if needs_publish {
-                    let snapshot = self
-                        .gpu_backend
-                        .as_ref()
-                        .map(|b| b.with_synced_cpu_stock(|s| Arc::new(s.clone())));
-                    self.last_meshed_meta = Some(req.meta);
-                    self.has_emitted_mesh = true;
-                    snapshot.map(StockRemeshPayload::GpuStockSnapshot)
+                let payload = if wants_surface_heatmap {
+                    let needs_surface_remesh = stock_changed
+                        || !self.has_emitted_mesh
+                        || self.last_meshed_meta != Some(req.meta);
+                    if needs_surface_remesh {
+                        let sim_result = Arc::clone(&req.sim_result);
+                        let color_mode = req.color_mode;
+                        let mesh_skinning = req.mesh_skinning;
+                        let mut opts = SimMeshOptions::new(color_mode, mesh_skinning);
+                        opts.include_vertex_op_idx = true;
+                        let reuse_hit = self.cached_surface_base.as_ref().is_some_and(|c| {
+                            c.run_identity == run_identity
+                                && c.cursor == self.working_stock_cursor
+                                && c.mesh_skinning == mesh_skinning
+                        });
+                        let base_pair = if reuse_hit {
+                            None
+                        } else {
+                            self.gpu_backend.as_ref().map(|b| {
+                                b.with_synced_cpu_stock(|s| {
+                                    (
+                                        sim_result.extract_stock_mesh_with_options(s, opts),
+                                        s.rotary_spec(),
+                                    )
+                                })
+                            })
+                        };
+                        let pl = self.process_surface_heatmap_from_stock(req, run_identity, || {
+                            base_pair.unwrap_or_else(|| (SimStockMesh::default(), None))
+                        });
+                        self.last_meshed_meta = Some(req.meta);
+                        self.has_emitted_mesh = true;
+                        Some(pl)
+                    } else {
+                        None
+                    }
                 } else {
-                    None
+                    let needs_publish = stock_changed
+                        || !self.has_emitted_mesh
+                        || self.last_gpu_snapshot_cursor != self.working_stock_cursor;
+                    if needs_publish {
+                        let snapshot = self
+                            .gpu_backend
+                            .as_ref()
+                            .map(|b| b.with_synced_cpu_stock(|s| Arc::new(s.clone())));
+                        self.last_gpu_snapshot_cursor = self.working_stock_cursor;
+                        self.last_meshed_meta = Some(req.meta);
+                        self.has_emitted_mesh = true;
+                        snapshot.map(StockRemeshPayload::GpuStockSnapshot)
+                    } else {
+                        None
+                    }
                 };
 
                 return StockRemeshOutput {
@@ -210,6 +333,7 @@ impl RemeshWorkerState {
                     run_id: req.run_id,
                     result_ptr: req.result_ptr,
                     meta: req.meta,
+                    key: req.key,
                     payload,
                 };
             }
@@ -221,12 +345,14 @@ impl RemeshWorkerState {
             {
                 self.gpu_backend = None;
                 self.gpu_checkpoints.clear();
+                self.last_gpu_snapshot_cursor = None;
             }
             self.working_stock_cursor = Some(StockPlaybackCursor {
                 seg_idx: req.sim_result.timeline.motion_spans.len(),
                 seg_u: 0.0,
             });
             self.working_stock = Some(req.sim_result.final_stock.clone());
+            self.cached_surface_base = None;
             self.last_meshed_meta = None;
             self.has_emitted_mesh = false;
         }
@@ -244,23 +370,56 @@ impl RemeshWorkerState {
         } else {
             false
         };
+        if stock_changed {
+            self.cached_surface_base = None;
+        }
 
         let needs_remesh =
             stock_changed || !self.has_emitted_mesh || self.last_meshed_meta != Some(req.meta);
 
         let payload = if needs_remesh {
-            let extracted =
-                self.working_stock
-                    .as_ref()
-                    .map_or_else(SimStockMesh::default, |work| {
-                        req.sim_result.extract_stock_mesh_with_options(
-                            work,
-                            SimMeshOptions::new(req.color_mode, req.mesh_skinning),
+            if wants_surface_heatmap {
+                let sim_result = Arc::clone(&req.sim_result);
+                let mut opts = SimMeshOptions::new(req.color_mode, req.mesh_skinning);
+                opts.include_vertex_op_idx = true;
+                let reuse_hit = self.cached_surface_base.as_ref().is_some_and(|c| {
+                    c.run_identity == run_identity
+                        && c.cursor == self.working_stock_cursor
+                        && c.mesh_skinning == req.mesh_skinning
+                });
+                let base_pair = if reuse_hit {
+                    None
+                } else {
+                    self.working_stock.as_ref().map(|work| {
+                        (
+                            sim_result.extract_stock_mesh_with_options(work, opts),
+                            work.rotary_spec(),
                         )
-                    });
-            self.last_meshed_meta = Some(req.meta);
-            self.has_emitted_mesh = true;
-            Some(StockRemeshPayload::CpuMesh(Arc::new(extracted)))
+                    })
+                };
+                let pl = self.process_surface_heatmap_from_stock(req, run_identity, || {
+                    base_pair.unwrap_or_else(|| (SimStockMesh::default(), None))
+                });
+                self.last_meshed_meta = Some(req.meta);
+                self.has_emitted_mesh = true;
+                Some(pl)
+            } else {
+                let extracted =
+                    self.working_stock
+                        .as_ref()
+                        .map_or_else(SimStockMesh::default, |work| {
+                            req.sim_result.extract_stock_mesh_with_options(
+                                work,
+                                SimMeshOptions::new(req.color_mode, req.mesh_skinning),
+                            )
+                        });
+                self.last_meshed_meta = Some(req.meta);
+                self.has_emitted_mesh = true;
+                Some(StockRemeshPayload::CpuMesh {
+                    mesh: Arc::new(extracted),
+                    surface_report: None,
+                })
+            }
         } else {
             None
         };
@@ -270,6 +429,7 @@ impl RemeshWorkerState {
             run_id: req.run_id,
             result_ptr: req.result_ptr,
             meta: req.meta,
+            key: req.key,
             payload,
         }
     }
@@ -420,7 +580,7 @@ impl StockRemeshWorker {
         st.compute_gpu_ctx.as_ref().map(Arc::as_ptr)
     }
 
-    #[cfg(all(test, feature = "gpu-compute"))]
+    #[cfg(test)]
     pub(super) fn processed_request_count(&self) -> u64 {
         self.wait_idle();
         let st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());

@@ -14,13 +14,18 @@ use chip_project::{
 };
 use chip_sim::{
     SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice, SimEngineKind,
-    SimOperationInput, SimResolution, SimStockMesh, SimVerificationConfig, TriDexelStock,
-    extract_tridexel_target_from_cad, run_setup_simulation, stock_shape_spec_from_cam,
+    SimOperationInput, SimResolution, SimStockMesh, SimVerificationConfig, SurfaceFinishReport,
+    TriDexelStock, extract_tridexel_target_from_cad, run_setup_simulation,
+    stock_shape_spec_from_cam,
 };
 
 use crate::{
     app::ChipCutterApp,
-    panels::simulation::{SimTriggerArgs, SimulationPanelState},
+    panels::simulation::{
+        SimPanelCtx, SimStockDisplayMode, SimTriggerArgs, SimulationPanelState,
+        ViewportStockHeatmapLegend,
+    },
+    viewport::draw_sim_heatmap_legend_overlay,
 };
 
 /// Result of filtered headless toolpath generation through [`ChipCutterApp::generate_filtered_and_wait_headless`].
@@ -92,6 +97,75 @@ impl ChipCutterApp {
     /// Mutable access to the active [`SimulationPanelState`].
     pub fn sim_panel_mut(&mut self) -> &mut SimulationPanelState {
         &mut self.sim_panel
+    }
+
+    /// Returns the active 3D simulation stock display mode.
+    #[must_use]
+    pub fn sim_stock_display_mode(&self) -> SimStockDisplayMode {
+        self.sim_panel.effective_stock_display_mode()
+    }
+
+    /// Sets the active 3D simulation stock display mode and resolves the resulting stock mesh,
+    /// surface-finish analysis, and viewport highlight state synchronously for deterministic
+    /// headless & BDD verification.
+    pub fn set_sim_stock_display_mode_headless(&mut self, mode: SimStockDisplayMode) {
+        self.sim_panel.show_simulation = true;
+        self.sim_panel.show_machined_stock = true;
+        self.sim_panel.set_stock_display_mode(mode);
+        let setup_idx = self.selection.active_setup_idx;
+        let vis = self
+            .sim_panel
+            .resolve_viewport_visuals_sync(&self.project, setup_idx);
+        self.highlight.sim_active = vis.sim_active;
+        self.highlight.sim_stock_source = vis.stock;
+        self.highlight.sim_tool_mesh = vis.cutter;
+        self.highlight.sim_trail_limit = vis.trail_limit;
+    }
+
+    /// Returns the latest cached or result-embedded [`SurfaceFinishReport`] on [`SimulationPanelState`].
+    #[must_use]
+    pub fn active_surface_finish_report(&self) -> Option<&SurfaceFinishReport> {
+        self.sim_panel.active_surface_finish_report()
+    }
+
+    /// Returns the active floating 3D viewport stock-heatmap legend snapshot when a stock heatmap
+    /// (`ErrorHeatmap`, `CuttingSpeedHeatmap`, or `FinishEstimateHeatmap`) is active.
+    #[must_use]
+    pub fn active_sim_heatmap_legend(&self) -> Option<ViewportStockHeatmapLegend> {
+        self.sim_panel
+            .active_viewport_heatmap_legend(&self.project, self.selection.active_setup_idx)
+    }
+
+    /// Draws the floating 3D viewport stock-heatmap legend pill into `ui` over `viewport_rect`
+    /// and returns its painted outer [`egui::Rect`] (or `None` if no stock heatmap is active).
+    pub fn draw_sim_heatmap_legend_headless(
+        &self,
+        ui: &mut egui::Ui,
+        viewport_rect: egui::Rect,
+    ) -> Option<egui::Rect> {
+        let legend = self.active_sim_heatmap_legend()?;
+        draw_sim_heatmap_legend_overlay(ui, viewport_rect, &legend, 0.0)
+    }
+
+    /// Draws the `[Simulation Timeline]` panel into `ui` for headless UI / layout-stability testing.
+    pub fn draw_sim_panel_headless(&mut self, ui: &mut egui::Ui) {
+        let eff = self.effective_cad_arc();
+        let cad_doc = eff.as_ref().map(|(d, _)| d);
+        let cad_rev = eff.as_ref().map_or(0, |(_, r)| *r);
+        let proj_dir = self.active_project_dir().map(Path::to_path_buf);
+        let _ = self.sim_panel.show_ui(
+            ui,
+            SimPanelCtx {
+                project: &self.project,
+                setup_idx: self.selection.active_setup_idx,
+                cad_doc,
+                cad_revision: cad_rev,
+                cache: &self.toolpath_cache,
+                project_dir: proj_dir.as_deref(),
+                preloaded_fixture_models: Some(&self.assets.fixture_models),
+                logs: &mut self.logs,
+            },
+        );
     }
 
     /// Triggers dirty toolpath generation through the real GUI [`chip_project::JobDispatcher`] and

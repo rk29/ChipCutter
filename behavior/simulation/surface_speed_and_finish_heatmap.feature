@@ -24,7 +24,6 @@ Feature: Surface Cutting-Speed and Finish-Estimate Heatmap
     And I re-run stock simulation for the setup with surface cutting-speed and finish analysis enabled
     Then remaining-stock metrology and collision verification diagnostics match identically with and without surface finish analysis
 
-  @ignore
   Scenario: Switching the 3D viewport between error, cutting-speed, and finish-estimate heatmaps updates the active display mode and legend cleanly
     Given an open desktop workspace with a completed stock simulation result
     When I switch the stock simulation viewport display between Error Heatmap, Cutting-Speed Heatmap, and Finish-Estimate Heatmap

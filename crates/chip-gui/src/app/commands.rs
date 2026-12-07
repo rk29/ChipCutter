@@ -14,6 +14,7 @@ use crate::{
             duplicate_operation_in_setup, move_operation_to_slot,
         },
         command_palette::CommandId,
+        simulation::SimStockDisplayMode,
     },
 };
 
@@ -305,6 +306,34 @@ impl ChipCutterApp {
             CommandId::RunSimulation => {
                 focus_workspace_pane(&mut self.tree, WorkspacePane::SimulationTimeline);
                 self.trigger_active_setup_simulation(ctx);
+            }
+            CommandId::ToggleCuttingSpeedHeatmap => {
+                if self.sim_panel.effective_stock_display_mode()
+                    == SimStockDisplayMode::CuttingSpeedHeatmap
+                {
+                    let fallback = self.sim_panel.non_heatmap_fallback_mode();
+                    self.sim_panel.set_stock_display_mode(fallback);
+                } else {
+                    self.sim_panel.show_simulation = true;
+                    self.sim_panel.show_machined_stock = true;
+                    self.sim_panel
+                        .set_stock_display_mode(SimStockDisplayMode::CuttingSpeedHeatmap);
+                }
+                self.sync_viewport_scene_state();
+            }
+            CommandId::ToggleFinishEstimateHeatmap => {
+                if self.sim_panel.effective_stock_display_mode()
+                    == SimStockDisplayMode::FinishEstimateHeatmap
+                {
+                    let fallback = self.sim_panel.non_heatmap_fallback_mode();
+                    self.sim_panel.set_stock_display_mode(fallback);
+                } else {
+                    self.sim_panel.show_simulation = true;
+                    self.sim_panel.show_machined_stock = true;
+                    self.sim_panel
+                        .set_stock_display_mode(SimStockDisplayMode::FinishEstimateHeatmap);
+                }
+                self.sync_viewport_scene_state();
             }
             CommandId::OpenGCodePreview => {
                 focus_workspace_pane(&mut self.tree, WorkspacePane::GCodePreview);

@@ -11,7 +11,7 @@ use crate::{
     app::ChipCutterApp,
     camera::OrbitMode,
     capture::CaptureView,
-    panels::{InspectorFocus, SetupTab},
+    panels::{InspectorFocus, SetupTab, simulation::SimStockDisplayMode},
     viewport::{
         encode_rgba_to_png, render_offscreen_rgba_headless, render_offscreen_rgba_on_device,
     },
@@ -40,6 +40,7 @@ impl ChipCutterApp {
             .active_result
             .as_ref()
             .map_or(0, |r| r.diagnostics.len());
+        let active_stock_mode = self.sim_panel.effective_stock_display_mode();
 
         json!({
             "project_path": self.session.project_file_path.as_ref().map(|p| p.display().to_string()),
@@ -66,7 +67,9 @@ impl ChipCutterApp {
                 "ghost_part": self.highlight.ghost_part,
                 "sim_stock": self.sim_panel.show_machined_stock,
                 "sim_cutter": self.sim_panel.show_cutter_assembly,
-                "sim_heatmap": self.sim_panel.show_error_heatmap,
+                "sim_heatmap": active_stock_mode == SimStockDisplayMode::ErrorHeatmap,
+                "cutting_speed_heatmap": active_stock_mode == SimStockDisplayMode::CuttingSpeedHeatmap,
+                "finish_heatmap": active_stock_mode == SimStockDisplayMode::FinishEstimateHeatmap,
                 "reach_heatmap": self.highlight.show_reach_heatmap,
                 "z_planes": self.overlay_prefs.show_z_planes,
                 "grid": self.highlight.show_grid,
@@ -75,6 +78,7 @@ impl ChipCutterApp {
                 "engine": self.sim_panel.engine,
                 "resolution": self.sim_panel.resolution,
                 "show_simulation": self.sim_panel.show_simulation,
+                "stock_display_mode": active_stock_mode.as_slug(),
                 "current_time_sec": self.sim_panel.current_time_sec,
                 "total_time_sec": total_sim_sec,
                 "progress": progress,
@@ -234,7 +238,37 @@ impl ChipCutterApp {
             self.sim_panel.show_cutter_assembly = v;
         }
         if let Some(v) = json_bool_any(args, &["sim_heatmap", "heatmap"]) {
-            self.sim_panel.show_error_heatmap = v;
+            if v {
+                self.sim_panel
+                    .set_stock_display_mode(SimStockDisplayMode::ErrorHeatmap);
+            } else if self.sim_panel.effective_stock_display_mode()
+                == SimStockDisplayMode::ErrorHeatmap
+            {
+                let fallback = self.sim_panel.non_heatmap_fallback_mode();
+                self.sim_panel.set_stock_display_mode(fallback);
+            }
+        }
+        if let Some(v) = json_bool_any(args, &["cutting_speed_heatmap"]) {
+            if v {
+                self.sim_panel
+                    .set_stock_display_mode(SimStockDisplayMode::CuttingSpeedHeatmap);
+            } else if self.sim_panel.effective_stock_display_mode()
+                == SimStockDisplayMode::CuttingSpeedHeatmap
+            {
+                let fallback = self.sim_panel.non_heatmap_fallback_mode();
+                self.sim_panel.set_stock_display_mode(fallback);
+            }
+        }
+        if let Some(v) = json_bool_any(args, &["finish_heatmap"]) {
+            if v {
+                self.sim_panel
+                    .set_stock_display_mode(SimStockDisplayMode::FinishEstimateHeatmap);
+            } else if self.sim_panel.effective_stock_display_mode()
+                == SimStockDisplayMode::FinishEstimateHeatmap
+            {
+                let fallback = self.sim_panel.non_heatmap_fallback_mode();
+                self.sim_panel.set_stock_display_mode(fallback);
+            }
         }
         if let Some(v) = json_bool_any(args, &["reach_heatmap"]) {
             self.highlight.show_reach_heatmap = v;
@@ -249,6 +283,7 @@ impl ChipCutterApp {
         self.sync_viewport_scene_state();
         ctx.request_repaint();
 
+        let active_stock_mode = self.sim_panel.effective_stock_display_mode();
         CallToolResult::json(&json!({
             "visibility": {
                 "toolpaths": self.highlight.show_toolpaths,
@@ -258,7 +293,9 @@ impl ChipCutterApp {
                 "ghost_part": self.highlight.ghost_part,
                 "sim_stock": self.sim_panel.show_machined_stock,
                 "sim_cutter": self.sim_panel.show_cutter_assembly,
-                "sim_heatmap": self.sim_panel.show_error_heatmap,
+                "sim_heatmap": active_stock_mode == SimStockDisplayMode::ErrorHeatmap,
+                "cutting_speed_heatmap": active_stock_mode == SimStockDisplayMode::CuttingSpeedHeatmap,
+                "finish_heatmap": active_stock_mode == SimStockDisplayMode::FinishEstimateHeatmap,
                 "reach_heatmap": self.highlight.show_reach_heatmap,
                 "z_planes": self.overlay_prefs.show_z_planes,
                 "grid": self.highlight.show_grid,

@@ -1,10 +1,14 @@
 use chip_cad::{MeasureSnapTarget, MeasurementResult};
 use chip_cam::{BoxAnchor27, ReachAnalysisResult, ResolvedStockGeometry};
 use chip_math::{Aabb3, DisplayUnit, RigidFrame3};
+use chip_sim::SimStockColorMode;
+use chip_stock::{
+    cutting_speed_to_heatmap_rgba, deviation_to_heatmap_rgba, finish_estimate_to_heatmap_rgba,
+};
 
 use crate::{
     camera::{CadCamera, StandardView},
-    panels::ViewportPickMode,
+    panels::{ViewportPickMode, simulation::ViewportStockHeatmapLegend},
     theme::ThemeTokens,
     viewport::{HighlightState, MeasureToolState, ProbedPinDatumVisual},
     widgets::{IconKind, hud_toggle_pill, icon_button, inline_icon, primary_icon_button},
@@ -1103,6 +1107,166 @@ pub fn draw_probed_pin_callout_overlay(
         egui::StrokeKind::Inside,
     );
     painter.galley(pos + egui::vec2(5.0, 2.5), galley, tok.text_primary);
+}
+
+/// Fixed width (`px`) of the floating 3D viewport stock heatmap legend pill.
+pub const SIM_HEATMAP_LEGEND_WIDTH_PX: f32 = 264.0;
+/// Fixed height (`px`) of the floating 3D viewport stock heatmap legend pill.
+pub const SIM_HEATMAP_LEGEND_HEIGHT_PX: f32 = 84.0;
+
+/// Draws a compact, non-intrusive floating **Stock Heatmap Scale Legend Pill** in the bottom-left
+/// of `viewport_rect` whenever `ErrorHeatmap`, `CuttingSpeedHeatmap`, or `FinishEstimateHeatmap`
+/// is active (`p38-m2`). Uses fixed outer geometry, `ThemeTokens`, and plain ASCII labels so
+/// switching modes across Dark/Light themes has zero layout drift.
+pub fn draw_sim_heatmap_legend_overlay(
+    ui: &mut egui::Ui,
+    viewport_rect: egui::Rect,
+    legend: &ViewportStockHeatmapLegend,
+    extra_bottom_offset_px: f32,
+) -> Option<egui::Rect> {
+    let box_w = SIM_HEATMAP_LEGEND_WIDTH_PX;
+    let box_h = SIM_HEATMAP_LEGEND_HEIGHT_PX;
+    let bottom_pad = 46.0 + extra_bottom_offset_px.max(0.0);
+    if viewport_rect.width() < box_w + 24.0 || viewport_rect.height() < box_h + bottom_pad + 36.0 {
+        return None;
+    }
+
+    let overlay_rect = egui::Rect::from_min_size(
+        egui::pos2(
+            viewport_rect.left() + 12.0,
+            viewport_rect.bottom() - box_h - bottom_pad,
+        ),
+        egui::vec2(box_w, box_h),
+    );
+
+    let tok = ThemeTokens::from_ui(ui);
+    let painter = ui.painter_at(overlay_rect);
+    painter.rect(
+        overlay_rect,
+        egui::CornerRadius::same(6),
+        tok.hud_bg,
+        egui::Stroke::new(1.0, tok.hud_border),
+        egui::StrokeKind::Inside,
+    );
+
+    let inner = overlay_rect.shrink2(egui::vec2(9.0, 7.0));
+    let title_y = inner.top() + 6.0;
+    painter.text(
+        egui::pos2(inner.left(), title_y),
+        egui::Align2::LEFT_CENTER,
+        legend.title,
+        egui::FontId::proportional(11.5),
+        tok.text_primary,
+    );
+    painter.text(
+        egui::pos2(inner.right(), title_y),
+        egui::Align2::RIGHT_CENTER,
+        format!("[{}]", legend.unit_label),
+        egui::FontId::monospace(10.0),
+        tok.text_secondary,
+    );
+
+    // Perceptual gradient bar sampled directly from the active heatmap ramp.
+    let bar_rect = egui::Rect::from_min_size(
+        egui::pos2(inner.left(), inner.top() + 18.0),
+        egui::vec2(inner.width(), 11.0),
+    );
+    let steps = 32usize;
+    let sw = bar_rect.width() / steps as f32;
+    for s in 0..steps {
+        let u = (s as f64 + 0.5) / steps as f64;
+        let rgba = match legend.color_mode {
+            SimStockColorMode::ErrorHeatmap {
+                tolerance_mm,
+                max_scale_mm,
+            } => {
+                let scale = max_scale_mm.max(tolerance_mm * 2.0);
+                let dev = (u * 2.0 - 1.0) * scale;
+                deviation_to_heatmap_rgba(dev, tolerance_mm, scale)
+            }
+            SimStockColorMode::CuttingSpeedHeatmap {
+                min_m_min,
+                target_m_min,
+                max_m_min,
+            } => {
+                let spike = 1.35 * max_m_min.max(min_m_min + 1.0);
+                cutting_speed_to_heatmap_rgba(u * spike, min_m_min, target_m_min, max_m_min)
+            }
+            SimStockColorMode::FinishEstimateHeatmap {
+                target_cusp_um,
+                max_cusp_um,
+            } => {
+                let hi = max_cusp_um.max(target_cusp_um + 1.0);
+                finish_estimate_to_heatmap_rgba(u * hi, target_cusp_um, hi)
+            }
+            SimStockColorMode::Metallic | SimStockColorMode::ByOperation => [0.55, 0.58, 0.62, 1.0],
+        };
+        let col = egui::Color32::from_rgb(
+            (rgba[0].clamp(0.0, 1.0) * 255.0) as u8,
+            (rgba[1].clamp(0.0, 1.0) * 255.0) as u8,
+            (rgba[2].clamp(0.0, 1.0) * 255.0) as u8,
+        );
+        let seg = egui::Rect::from_min_max(
+            egui::pos2(bar_rect.left() + s as f32 * sw, bar_rect.top()),
+            egui::pos2(
+                bar_rect.left() + (s + 1) as f32 * sw + 0.5,
+                bar_rect.bottom(),
+            ),
+        );
+        painter.rect_filled(seg, 0.0, col);
+    }
+    painter.rect_stroke(
+        bar_rect,
+        1.0,
+        egui::Stroke::new(1.0, tok.border),
+        egui::StrokeKind::Outside,
+    );
+
+    // Low / Mid / High tick labels aligned cleanly under the bar.
+    let tick_y = bar_rect.bottom() + 9.0;
+    painter.text(
+        egui::pos2(inner.left(), tick_y),
+        egui::Align2::LEFT_CENTER,
+        &legend.low_label,
+        egui::FontId::proportional(10.0),
+        tok.text_secondary,
+    );
+    painter.text(
+        egui::pos2(inner.center().x, tick_y),
+        egui::Align2::CENTER_CENTER,
+        &legend.mid_label,
+        egui::FontId::proportional(10.0),
+        tok.text_secondary,
+    );
+    painter.text(
+        egui::pos2(inner.right(), tick_y),
+        egui::Align2::RIGHT_CENTER,
+        &legend.high_label,
+        egui::FontId::proportional(10.0),
+        tok.text_secondary,
+    );
+
+    // Compact quantitative summary readout clipped cleanly inside the fixed pill rect.
+    let summary_rect = egui::Rect::from_min_max(
+        egui::pos2(inner.left(), inner.bottom() - 15.0),
+        egui::pos2(inner.right(), inner.bottom()),
+    );
+    let mut sum_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(summary_rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    sum_ui.add(
+        egui::Label::new(
+            egui::RichText::new(&legend.summary_line)
+                .monospace()
+                .size(10.0)
+                .color(tok.text_primary),
+        )
+        .truncate(),
+    );
+
+    Some(overlay_rect)
 }
 
 #[cfg(test)]
