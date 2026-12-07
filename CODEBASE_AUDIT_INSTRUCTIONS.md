@@ -32,7 +32,7 @@ Production crates and test harnesses must be named for **stable CNC/CAM domain c
   - Shipped library & binary crates (`crates/*/src/` across all 19 shipped crates).
   - Crate integration tests (`crates/*/tests/`) — catalog milestone-prefixed integration test files (`m101_*.rs`, `m127_*.rs`, `phase37_*.rs`) separately so they can be renamed to domain names opportunistically without conflating them with shipped library or `chip-bdd` harness leakage.
 - **Explicit exemptions (NOT leakage):**
-  - Roadmap and planning history: [`specs/10-roadmap.md`](specs/10-roadmap.md), `plans/*.md`, [`docs/progression-analysis.md`](docs/progression-analysis.md), [`docs/progression.html`](docs/progression.html), and Git commit messages.
+  - Roadmap, backlog, and planning history: [`specs/10-roadmap.md`](specs/10-roadmap.md), [`BACKLOG.md`](BACKLOG.md), [`PLANNING.md`](PLANNING.md), `plans/**/*.md`, [`docs/progression-analysis.md`](docs/progression-analysis.md), [`docs/progression.html`](docs/progression.html), and Git commit messages.
   - Persistence backward-compatibility comments referencing wire formats (`schema_version = 1 / 2`).
   - Standard CNC/G-code tokens (`M0`, `M3`, `M5`, `M6`, `M8`, `M9`, `M30`, `G54`–`G59`) and metric fastener threads (`M3`, `M6`, `M8`, `M10`).
 

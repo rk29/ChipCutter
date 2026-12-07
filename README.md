@@ -244,8 +244,9 @@ cargo run -p chip-cli -- posts clone grbl my_grbl --name "Shop GRBL"
 - [**`docs/tutorials/`**](docs/tutorials/README.md) — Illustrated step-by-step Getting Started, 2.5D, Helical Thread Milling, Two-Sided Flip Workholding & Soft Jaws, Modular Fixture Plates & Probed-Pin WCS, Per-Setup Model & Stock Orientation, Off-Axis Rotary & Rotary Module Fixtures, Global Tool Library & `Auto (Derived)` Presets, GPU Simulation & Feedrate Optimization, 3D Edge Deburring, Undercut/T-Slot/Dovetail/Lollipop Milling, 3-Axis Surface, 4th-Axis Rotary, Machine Definitions, Model Orientation/Scaling, Tri-Dexel Simulation & Error Metrics, & Production Workflow tutorials (`00`–`33`)
 - [**`ARCHITECTURE.md`**](ARCHITECTURE.md) — Architecture entry point & index into [`specs/01-architecture.md`](specs/01-architecture.md) and the full [`specs/`](specs/) design documentation
 - [**`DEVELOPMENT.md`**](DEVELOPMENT.md) — Workspace layout, platform build prerequisites, native Linux/macOS/Windows setup, and headless CI instructions
-- [**`specs/00-overview.md`**](specs/00-overview.md) — Product scope, non-goals, and full specification index (`00` through `12`)
-- [**`specs/10-roadmap.md`**](specs/10-roadmap.md) — Completed phases/milestones and future phases
+- [**`specs/00-overview.md`**](specs/00-overview.md) — Product scope, non-goals, and full specification index (`00` through `13`)
+- [**`specs/10-roadmap.md`**](specs/10-roadmap.md) — Concise phase roadmap linking to per-phase overviews and milestone plans in [`plans/`](plans/) (see [`PLANNING.md`](PLANNING.md))
+- [**`BACKLOG.md`**](BACKLOG.md) — Standalone backlog of unscheduled candidate features for future phases
 - [**`AGENTS.md`**](AGENTS.md) — Architectural invariants and contributor guidelines
 
 ---

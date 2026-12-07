@@ -179,8 +179,9 @@ All core geometry, CAM, simulation, post-processing, and project persistence cra
 | [`crates/chip-cli`](crates/chip-cli) | `chipcutter` headless CLI binary and Phase 1–5 golden end-to-end G-code snapshot suite |
 | [`crates/chip-gui`](crates/chip-gui) | `eframe` + `egui_tiles` + `wgpu` 4x MSAA 3D/2D CAD/CAM desktop application |
 | [`posts/`](posts) | Built-in TOML post-processor profiles (`grbl`, `grblhal_atc`, `linuxcnc`, `linuxcnc_4axis`, `grblhal_4axis`, `grbl_rotary_wrap`) |
-| [`specs/`](specs) | Authoritative subsystem architecture & algorithm specifications (`00-overview.md` – `12-behavior-testing.md`) |
-| [`plans/`](plans) | Milestone 1–24 engineering implementation plans (`01-milestone-1-plan.md` – `24-milestone-24-plan.md`) |
+| [`specs/`](specs) | Authoritative subsystem architecture & algorithm specifications (`00-overview.md` – `13-mcp-automation.md`, incl. concise `10-roadmap.md` phase index) |
+| [`plans/`](plans) | Per-phase directories (`pXXX-<short-name>/000-overview.md` and `NNN-<short-name>.md` milestone plans; see [`PLANNING.md`](PLANNING.md)) |
+| [`BACKLOG.md`](BACKLOG.md) | Standalone unscheduled future-phase backlog |
 
 ---
 

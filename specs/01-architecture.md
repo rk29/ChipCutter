@@ -18,8 +18,10 @@
 ChipCutter/
 ├── Cargo.toml                  # Workspace root, lints, & shared dependency versions (20 crates, Rust 2024)
 ├── deny.toml                   # License, wildcard, & advisory enforcement
-├── specs/                      # Living design specifications
-├── plans/                      # Sequential milestone implementation plans (`<nn>-milestone-<nn>-plan.md`)
+├── BACKLOG.md                  # Standalone unscheduled future-phase backlog
+├── PLANNING.md                 # Roadmap, backlog, & per-phase plan conventions
+├── specs/                      # Living design specifications (incl. concise `10-roadmap.md` phase index)
+├── plans/                      # Per-phase directories (`pXXX-<short-name>/000-overview.md` + `NNN-<short-name>.md` milestone plans)
 ├── posts/                      # 6 built-in TOML post-processor profiles (grbl, grbl_rotary_wrap, grblhal_atc, grblhal_4axis, linuxcnc, linuxcnc_4axis)
 ├── machines/                   # 7 built-in TOML machine definitions (generic, milo-1.5, milo-2.0, voron-cascade, carvera, carvera-air, carvera-z1)
 └── crates/

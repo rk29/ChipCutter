@@ -66,5 +66,7 @@
 | [07-post-processor.md](07-post-processor.md) | Typed CL-data IR, TOML post configs, ATC vs split-per-tool, all 6 built-in GRBL/grblHAL/LinuxCNC 3- & 4-axis posts |
 | [08-ui-viewport.md](08-ui-viewport.md) | `eframe` + `wgpu` + `egui_tiles` shell, Dark/Light design system, Viewport HUDs, Command Palette, Undo/Redo |
 | [09-persistence-cli.md](09-persistence-cli.md) | `.chip.toml` (`schema_version = 3`, auto-migrating v1/v2) & `.chipz` formats, headless CLI subcommands, testing strategy |
-| [10-roadmap.md](10-roadmap.md) | Shipped milestones and future roadmap |
+| [10-roadmap.md](10-roadmap.md) | Concise phase index linking to per-phase overviews/plans in [`plans/`](../plans/) (see [`PLANNING.md`](../PLANNING.md)) and unscheduled items in [`BACKLOG.md`](../BACKLOG.md) |
 | [11-sketches-vectors.md](11-sketches-vectors.md) | `chip-sketch` 2D Sketch Layers, parametric shapes, DXF/SVG importers, TrueType & Hershey text |
+| [12-behavior-testing.md](12-behavior-testing.md) | 3-driver Gherkin BDD harness (`chip-bdd`: `InProcess`, `CLI`, `GUI`), scenario authoring, and behavioral test governance |
+| [13-mcp-automation.md](13-mcp-automation.md) | Website CLI reference parity, `chipcutter-cli` Agent Skill, and standalone + embedded GUI MCP servers |

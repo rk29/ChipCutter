@@ -1,0 +1,24 @@
+[Roadmap](../../specs/10-roadmap.md) | [Backlog](../../BACKLOG.md)
+
+# Phase 28 — Full CLI ↔ GUI Feature Parity & Multi-Driver Behavioral Verification (Completed — M101–M105)
+
+Brought the `chipcutter` CLI to 100% non-visual feature parity with the desktop GUI and wired all applicable `behavior/**/*.feature` scenarios across all three BDD drivers (`InProcessDriver`, `CliDriver`, `GuiDriver`), driving `Not Yet Supported` from `104` (`cli`) and `145` (`gui`) down to **`0`** across every applicable scenario (`161/161` in-process, `146/146` CLI, `160/160` GUI) while preserving 100% backward compatibility with existing CLI flags, byte-for-byte golden G-code parity, zero `.feature` edits (Rule 5), and the Windows `768 KiB` CLI parser stack guard.
+
+### Milestone 101 — CLI Core Pipeline, Analysis, & Profile Parity ([`101-cli-pipeline-parity.md`](101-cli-pipeline-parity.md))
+- **Core Pipeline & Inspection Commands (`chip-cli`):** Add `generate` (`--emit-cl`, `--json`), `measure` (bores, pitches, parallel gaps, dihedral angles), `reach` (min-radius & flute/stickout reach), `advisor check|fix` (physics diagnostics & typed `MachinabilityFix` application), `posts` (`list|inspect|clone|edit|delete|export|import --config-dir`), `machines delete|edit --config-dir`, `tools calc|match-preset|materials`, and `simulate`/`inspect`/`reload-step` JSON & verification extensions (`--setup`, `--smooth-preview`, `--export-stock-stl`, `--probe-ray`, `--verify-tabs`).
+- **Windows `768 KiB` Stack Discipline (`chip-cli`):** Enforce boxed `Subcommand` enums and boxed `*Args` payloads (`size_of::<Cli>() <= 64`) with `#[inline(never)]` command dispatchers and expanded debug stack-size tests.
+
+### Milestone 102 — Composable CLI Authoring Nouns ([`102-cli-authoring-nouns.md`](102-cli-authoring-nouns.md))
+- **Full Scriptable Project Authoring (`chip-cli`, `chip-project`):** Add composable noun-verb subcommands matching the Project Tree View—`project` (`new|info|set-properties|swap-machine|add-model|remove-model|save`), `setup` (`list|inspect|add|duplicate|remove|reorder|set-stock|set-wcs|set-rotary|set-post`), `sketch` (`list|inspect|create|add-*|add-text|move-entity|set-construction|rebuild|extract-features`), `op` (`list|inspect|add|edit|select|suppress|duplicate|remove|reorder` across all 18 strategies), `keepout` (`list|add|edit|remove|link|unlink|apply-to-setup`), `tools` CRUD (`list|add|edit|duplicate|remove|prune-unused|sync-from-machine|preset`), and `workholding` extensions (`add-model|remove`, custom soft-jaw flags).
+
+### Milestone 103 — `BddDriver` Trait Expansion & 100% `CliDriver` Verification ([`103-bdd-cli-driver.md`](103-bdd-cli-driver.md))
+- **Domain-Action Driver Expansion (`chip-bdd`):** Expand `BddDriver` to cover all 14 remaining domain buckets (toolpath generation, measurement, reach, advisor fixes, profile CRUD, setup/sketch/keep-out authoring, feeds/material matching, and simulation extensions), migrate all `require_in_process_only` steps onto `world.driver`, and implement every action in `CliDriver` against real `chip_cli::run_from_args(...)` invocations.
+- **Zero-Backlog CLI Scoreboard (`chip-bdd`):** Drive `CliDriver` from `42/146` to **`146/146` Supported & Passing** (`0` Not Yet Supported, `15` Not Applicable) across `CHIP_BDD_SEEDS=3` without modifying any `.feature` file.
+
+### Milestone 104 — Headless `ChipCutterApp` Action Hooks & 100% `GuiDriver` Verification ([`104-headless-gui-driver.md`](104-headless-gui-driver.md))
+- **Dialog-Free Headless GUI API (`chip-gui`):** Expose `crates/chip-gui/src/app/headless_api.rs` with programmatic, non-`rfd` action methods and deterministic worker-settlement pollers (`generate_and_wait_headless`, `simulate_and_wait_headless`, import/reload/transform/wizard/validate/post/bundle/measure/reach/advisor/authoring hooks) preserving desktop UX and `$HOME` config isolation.
+- **Zero-Backlog GUI Scoreboard (`chip-bdd`):** Upgrade `GuiDriver` to drive a real headless `ChipCutterApp` across every `BddDriver` action, advancing `GuiDriver` from `15/160` to **`160/160` Supported & Passing** (`0` Not Yet Supported, `1` Not Applicable) across `CHIP_BDD_SEEDS=3`.
+
+### Milestone 105 — Multi-Driver Parity CI Gate, CLI Reference & Spec Sync, & Phase 28 Verification ([`105-multidriver-parity-gate.md`](105-multidriver-parity-gate.md))
+- **Strict Parity Enforcement (`chip-bdd`, `.github/workflows/ci.yml`):** Add `--fail-on-unsupported` to `bdd-report` and enforce `bdd-report --driver all --fail-on-unsupported` in CI so any new applicable scenario must maintain `cli` + `gui` parity.
+- **Spec & Docs Sync (`specs/`, `README.md`):** Synchronize `specs/09-persistence-cli.md`, `specs/10-roadmap.md`, `specs/12-behavior-testing.md`, and `README.md` CLI examples, and pass all workspace release verification gates.

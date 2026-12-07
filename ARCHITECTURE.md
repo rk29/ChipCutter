@@ -19,7 +19,9 @@ The living specification documents under [`specs/`](specs/) are the single sourc
 | [`specs/07-post-processor.md`](specs/07-post-processor.md) | Typed `ClEvent` IR, `.post.toml` profiles, ATC vs. split-by-tool, and controller dialects |
 | [`specs/08-ui-viewport.md`](specs/08-ui-viewport.md) | Desktop UI shell, theme tokens, 3D/2D viewport render stages, inspectors, and modals |
 | [`specs/09-persistence-cli.md`](specs/09-persistence-cli.md) | `.chip.toml` & `.chipz` formats, headless `chipcutter` CLI, and test suites |
-| [`specs/10-roadmap.md`](specs/10-roadmap.md) | Completed phases/milestones and future phases |
+| [`specs/10-roadmap.md`](specs/10-roadmap.md) | Concise phase index linking to per-phase overviews/plans in [`plans/`](plans/) and unscheduled ideas in [`BACKLOG.md`](BACKLOG.md) |
 | [`specs/11-sketches-vectors.md`](specs/11-sketches-vectors.md) | 2D Sketch Layers, parametric shapes, DXF/SVG import, and TrueType/Hershey typography |
+| [`specs/12-behavior-testing.md`](specs/12-behavior-testing.md) | 3-driver Gherkin BDD harness (`chip-bdd`), scenario authoring, and behavioral test governance |
+| [`specs/13-mcp-automation.md`](specs/13-mcp-automation.md) | Website CLI reference parity, `chipcutter-cli` Agent Skill, and standalone + embedded GUI MCP servers |
 
-For contributor build setup and architectural invariants, see [`DEVELOPMENT.md`](DEVELOPMENT.md) and [`AGENTS.md`](AGENTS.md).
+For contributor build setup, planning conventions, and architectural invariants, see [`DEVELOPMENT.md`](DEVELOPMENT.md), [`PLANNING.md`](PLANNING.md), [`BACKLOG.md`](BACKLOG.md), and [`AGENTS.md`](AGENTS.md).

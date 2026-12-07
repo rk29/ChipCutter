@@ -1,0 +1,32 @@
+[Roadmap](../../specs/10-roadmap.md) | [Backlog](../../BACKLOG.md)
+
+# Phase 16 — Toolpath Algorithm Quality & Engagement-Aware Feedrate Optimization (Completed — M56–M59)
+
+Phase 16 leveraged Phase 15's GPU-accelerated Ultra simulation and `chipcutter simulate --benchmark --json` metrology harness to systematically eliminate surface ridges, staircase lifting artifacts, chord gouges, and uncut rest islands across 4th-axis rotary, 3-axis surfacing, and 2.5D strategies, and introduced engagement-aware corner-slowdown and constant-chipload feedrate optimization:
+
+- **Verified v0.15.0 → Phase 16 GPU Benchmark Improvements (`±0.05 mm` tolerance, `0` critical errors across all benchmarks):**
+  - `12-simultaneous-4axis` (GPU Ultra): `In-Tol` `17.8%` → **`70.8%`** (`~97.6%` of machined area excluding 11 mm chuck/tailstock ends), `ErrVol` `3,735.9` → **`2,531.3 mm³`**, `RMS` `0.5291` → **`0.4827 mm`**, `max_gouge = 0.015 mm`.
+  - `09-rotary-shaft` (GPU Ultra): `In-Tol` `34.0%` → **`56.5%`**, `ErrVol` `5,090.5` → **`3,964.1 mm³`**, `RMS` `0.8843` → **`0.8011 mm`**, `max_gouge` `0.014` → **`0.004 mm`**.
+  - `10-rotary-axial` (GPU Ultra): `In-Tol` `16.1%` → **`36.4%`**, `ErrVol` `13,454.6` → **`12,518.7 mm³`**, `max_gouge` `0.019` → **`0.005 mm`**.
+  - `11-indexed-step` (GPU Ultra): Fixed STEP polar target rasterization & metrics (`RMS 0.0000*` bug → accurate `RMS = 9.1130 mm`, `In-Tol = 77.7%`, `max_gouge = 0.000 mm`).
+  - `09-3d-surface-finishing` (GPU Tri-Dexel Fine): **`gouge_volume`** **`65.1 mm³` → `0.00 mm³`**, **`max_gouge`** **`-0.146 mm` → `0.000 mm`** (100% gouge elimination), `In-Tol` `75.2%` → **`77.5%`**.
+  - `08-mesh-surfacing` & `08-3d-adaptive-waterline` (GPU Tri-Dexel Fine): `0.00 mm³` gouge (`max_gouge <= 0.001 mm`), `In-Tol` `53.2% / 54.5%` → **`55.2% / 55.4%`**.
+  - `05-adaptive-rest` (GPU Tri-Dexel Fine): `ErrVol` **`131.0` → `27.4 mm³`** (`-79.1%`), `RMS = 0.0346 mm`, `In-Tol = 99.6%`, `gouge_volume = 0.05 mm³`.
+  - `18-thread-milling` (GPU Tri-Dexel Fine): `0` critical errors, `In-Tol = 95.5%`, `RMS = 0.0823 mm`.
+
+### Milestone 56 — 4th-Axis Rotary Toolpath Quality & High-Fidelity Cylindrical Verification ([`056-rotary-toolpath-quality.md`](056-rotary-toolpath-quality.md))
+- **Eliminate Staircase Lifting & Coarse Grid Artifacts (`rotary4axis_sim.rs`, `rotary2linear.rs`):** Remove the quantized `sample_safe()` staircase lifts (`z_max + 0.06 * c_spread` and `r_max` jumps that caused `+0.52 mm` systematic bias and `17.8%` in-tolerance surface on `12-simultaneous-4axis` and `16.1–34.0%` on `09/10-rotary-*`). Evaluate exact `f64` `drop_cutter_z_with_scratch` directly along the spiral/flowline curve (backed by `chip-bvh`) paired with adaptive midpoint/sagitta chord subdivision (`<= 0.005 mm`) so convex ridges and helical flanks are both ridge-free and gouge-free.
+- **Slope-Compensated Cusp-Height Stepover & Gouge-Free Off-Centerline Tilt:** Scale rotary spiral/flowline stepover accurately for local axial flank slope and target cusp height, re-evaluate exact off-centerline drop-cutter heights after `c_cross` smoothing, and tighten rotary decimation tolerances so helical flutes finish smoothly without visible spiral ridges.
+- **High-Fidelity Cylindrical Verification (`chip-stock` CPU & GPU):** Tighten rotary pose subdivision (`<= 0.25°` / `<= 0.5 * du`, fast on Phase 15's GPU sweeper) to eliminate simulation-induced circumferential beading at Ultra resolution, and fix STEP solid polar target rasterization/metrics (`11-indexed-step` `RMS = 0.000` reporting bug).
+
+### Milestone 57 — 3-Axis Surface Finishing & Roughing Quality Polish ([`057-3axis-surface-quality.md`](057-3axis-surface-quality.md))
+- **Zero-Gouge Exact 3D Chord Refinement (`surface3d/finishing.rs`, `parallel3d.rs`, `scallop3d.rs`, `pencil3d.rs`):** Fix the `dz > 0.08 || xy_dist > 0.6` blind spot in `refine_convex_chords_3d` and tighten `Scallop3D` Eikonal grid resolution & iso-contour projection to eliminate the `-0.146 mm` / `65.1 mm³` gouge measured on `09-3d-surface-finishing` while driving `In-Tol %` dramatically upward.
+- **Local-Slope `Waterline3D`, `Adaptive3D` Rest Margins, & Sub-Cell `Pencil3D`:** Replace `Waterline3D`'s global area-radius intermediate stepdown heuristic with true local contour-offset (`dr`) slope refinement, tighten `Adaptive3D` + `Parallel3D` containment/boundary margins (`08-mesh-surfacing` & `08-3d-adaptive-waterline`), and add sub-cell parabolic ridge centering in `Pencil3D` for crisp concave fillet cleanup.
+
+### Milestone 58 — Engagement-Aware Feedrate Optimization & 2.5D Corner Cleanup ([`058-engagement-feed-optimization.md`](058-engagement-feed-optimization.md))
+- **Shared Feedrate Optimizer (`crates/chip-cam/src/feed_opt.rs`):** Implement curvature- and engagement-aware feedrate modulation supporting (1) exact internal-arc perimeter-to-centerline scaling `F_center = F_nom * (R_path - R_tool) / R_path` and lookahead deceleration ramps into sharp concave corners, (2) radial chip-thinning modulation across light vs. heavy engagements, and (3) smooth Z-ramp / rotary radius feed transitions.
+- **Schema-Safe Config, Inspector UI, & Timeline Telemetry (`chip-cam`, `chip-sim`, `chip-gui`):** Add optional `FeedOptimizationConfig` on `PassesParams` (default-compatible so Phase 1–2 golden G-code snapshots stay byte-identical), add a two-column **Feed Optimization** card in the Operation Inspector with hover tooltips, surface min/avg/max modulated feedrate telemetry in `SimulationTimeline`, and polish 2.5D Adaptive/Rest & V-Carve corner residuals (`05-adaptive-rest`).
+
+### Milestone 59 — Quantitative Quality Regression Suite, Sample Polish, Visual Verification, & Spec Sync ([`059-quality-regression-suite.md`](059-quality-regression-suite.md))
+- **Automated Quality Regression Gate (`chip-project`, `chip-cli`):** Add deterministic error-metric regression tests asserting hard thresholds on `RMS`, `max_gouge_mm`, `gouge_volume_mm3`, and `in_tolerance_surface_pct` across 4th-axis rotary, 3-axis surface, 2.5D adaptive/rest, and thread-milling benchmarks.
+- **Sample Polish, Visual Verification, & Docs Sync (`chip-project`, `docs/`, `specs/`):** Upgrade built-in 4th-axis & 3-axis sample projects to showcase crisp cusp-controlled finishing (updating affected Phase 5 golden snapshots transparently while keeping Phase 1–2 goldens byte-identical), visually verify before/after headless Vulkan screenshots (Ultra + Error Heatmap), and synchronize `specs/05-operations.md` and `specs/10-roadmap.md`.
