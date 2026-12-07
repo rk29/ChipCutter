@@ -50,6 +50,16 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.37.1" date="2026-12-07">
+      <description>
+        <p>Point release updating Linux Flatpak sandbox permissions for local MCP HTTP servers and scoped Documents access, alongside workholding parity and polish fixes:</p>
+        <ul>
+          <li>Updated the Linux Flatpak sandbox manifest to grant --share=network (enabling the opt-in local/LAN MCP HTTP servers) and scope host filesystem access from --filesystem=host to --filesystem=xdg-documents alongside xdg-desktop-portal.</li>
+          <li>Unified the canonical machinist parallels default to Thin3mm, expanded MCP workholding_add parameter parity with atomic dimension validation, and fixed vise overflow diagnostic severity.</li>
+          <li>Refactored BDD feature scenarios into composable domain steps and hardened Flatpak sandbox permission checks in CI and unit tests.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.37.0" date="2026-12-06">
       <description>
         <p>Feature release completing Phase 37 expanded workholding fixtures, built-in sample persistence, Sample Projects Gallery thumbnails, desktop MCP status bar controls, and unified simulation warning gating (M141–M145):</p>
