@@ -29,6 +29,7 @@
 | **P95 / Avg Prod File LOC** | **`1,676`** / **`656.2`** | `+13` / `+4.2` | **`-149`** / **`-43.6`** | Held flat within `+0.8%` across `440` shipped production `.rs` files despite shipping `+8,643` SLOC of new workholding & workspace features |
 | **Max `chip-bdd` File LOC** | **`2,098`** (`steps/cam.rs`) | **`±0`** | **`-1,453`** (`-40.9%`) | **`0` `chip-bdd` files exceed `2,500` LOC** (`402` LOC headroom preserved through Waves 1–5, Phase 37, & legacy mega-scenario decomposition) |
 | **Largest File Overall** | **`2,932`** (`project_integration.rs`) | `±0` | **`-619`** (`-17.4%`) | Traditional integration test file (`crates/chip-project/tests/project_integration.rs`, `25` tests) |
+| **LLM Token Usage** | **`4.94B`** total · **`32.1M`** out · **`96.0%`** hit | `+340.7M` (`+2.07M` out) | `+431.2M` (`+2.84M` out) | `21,537` model calls through `v0.37.0` (`4.71B` cache read, `195.3M` uncached input; `86.3` output tok/SLOC); full aggregate ledger ([`token-usage.json`](./token-usage.json)) reaches `5.13B` total / `33.4M` out (`89.8` output tok/SLOC) across `21` active UTC days |
 
 > **Methodology note:** Extracted deterministically across all `459` first-parent commits (`6441f7e → 5c981d6`) via [`scripts/update_progression.py`](../scripts/update_progression.py) using the same stateful Rust/WGSL comment+string lexer and brace-matched inline `#[cfg(test)] mod` scanner used in prior snapshots (reproducing all historical baselines without discontinuities). `Δ vs v0.36.0+cln` (`efd8e81`) isolates Waves 1–5 (`b2cf122..a3b3838`), Phase 37 (`M141–M145`, `6b29805..025e2ac`), legacy BDD scenario decomposition (`7b6af2d`), and final `v0.37.0` hardening (`dfae1dc`, `c582be4`, `c027347`, `5c981d6`), while `Δ vs v0.36.0` (`2c98f4f`) captures the entire `v0.36.0 → v0.37.0` release cycle (`28` commits, including Sawtooth #4). Combined Rust verification SLOC (`82,295` unit/integration + `61,089` `chip-bdd` = **`143,384`**, **`38.5%`** of all Rust SLOC) — or **`144,687` SLOC** including Gherkin `.feature` files — guards `228,649` SLOC of shipped non-test Rust code (a **`0.63:1`** verification-to-production ratio).
 
@@ -157,22 +158,51 @@ Tracked deterministically across every commit in [`scripts/update_progression.py
 | `2c98f4f` / `efd8e81` (`v0.36.0` / `v0.36.0+cln`) | `631` | `534` | `18` | `3.4%` | `1.18x` | **Pre-Wave 1 trough:** `114` commits (`c53c1b5..efd8e81`) added `+45` single-use steps with `0` newly reused steps |
 | `184bc73` (`#443`, Wave 1) | `682` | `572` | `21` | `3.7%` | `1.19x` | Planning-time `@ignore` Phase 37 scenarios (`+3` reused steps) |
 | `96fbe51` / `a3b3838` (`#445`/`#448`, Waves 3a–5) | `698` | `577` | `26` | `4.5%` | `1.21x` | Composable-step refinement of Phase 37 scenarios (`+5` reused steps, `+0.8 pp`) |
-| **`7b6af2d` / `5c981d6` (`v0.37.0`)** | **`757`** | **`623`** | **`30`** | **`4.8%`** | **`1.22x`** | **Legacy BDD split of `15` mega-scenarios (`+4` reused steps; `+12` / `+1.4 pp` vs `v0.36.0`)** |
+| **`7b6af2d` / `5c981d6` (`v0.37.0`)** | **`757`** | **`623`** | **`30`** | **`4.8%`** | **`1.22x`** | Legacy BDD split Batch 1 (`15` mega-scenarios across `7` files; `+4` reused steps, `+12` / `+1.4 pp` vs `v0.36.0`) |
+| **`5829476` (`v0.37.0+6`, Full Legacy Split)** | **`956`** | **`756`** | **`35`** | **`4.6%`** | **`1.26x`** | **Full legacy BDD split (`32` remaining `.feature` files, `+199` atomic steps, `+5` reused canonical steps — `235 / 956` = `24.6%` of all invocations; `avg_fn_cx` → `4.77`)** |
 
-#### Top 10 Reused Canonical BDD Steps at `v0.37.0` (`5c981d6` · `30` Reused Steps = `164 / 757` = `21.7%` of Invocations)
+#### Top 10 Reused Canonical BDD Steps at HEAD (`5829476` · `35` Reused Steps = `235 / 956` = `24.6%` of Invocations)
 
 | Rank | Kind | Canonical Step Text | Uses | Share |
 |---:|---|---|---:|---:|
-| 1 | `When` | `I generate toolpaths for the setup` | **67×** | `8.9%` |
-| 2 | `When` | `I run stock simulation for the setup` | **21×** | `2.8%` |
-| 3 | `When` | `I run volumetric 3D stock simulation for the setup` | **8×** | `1.1%` |
-| 4 | `When` | `I save the project file to disk and reload it` | **5×** | `0.7%` |
-| 5 | `Given` | `an open desktop workspace` | **4×** | `0.5%` |
-| 6 | `When` | `I attempt to generate toolpaths for the setup` | **4×** | `0.5%` |
-| 7 | `When` | `I validate the project` | **4×** | `0.5%` |
-| 8 | `Then` | `rapid moves clear all setup fixtures with zero fixture collisions` | **3×** | `0.4%` |
-| 9 | `Then` | `uncut bridge material remains at every generated tab location connecting the part to the surrounding stock` | **3×** | `0.4%` |
-| 10 | `When` | `I click the bottom status bar automation control` | **3×** | `0.4%` |
+| 1 | `When` | `I generate toolpaths for the setup` | **78×** | `8.2%` |
+| 2 | `When` | `I run stock simulation for the setup` | **22×** | `2.3%` |
+| 3 | `When` | `I validate the project` | **18×** | `1.9%` |
+| 4 | `Then` | `4th-axis rotary stock simulation reports zero collisions` | **10×** | `1.0%` |
+| 5 | `Then` | `stock simulation reports zero critical crashes or gouges` | **9×** | `0.9%` |
+| 6 | `When` | `I attempt to generate toolpaths for the setup` | **8×** | `0.8%` |
+| 7 | `When` | `I run volumetric 3D stock simulation for the setup` | **8×** | `0.8%` |
+| 8 | `Then` | `volumetric stock simulation reports zero critical collisions or gouges` | **7×** | `0.7%` |
+| 9 | `Then` | `project validation succeeds with zero errors` | **5×** | `0.5%` |
+| 10 | `When` | `I invoke Undo in the Project Browser` | **5×** | `0.5%` |
+
+### LLM Token Usage Breakdown (`2026-11-17` → `2026-12-07` · Aggregate Numeric Ledger)
+
+Tracked deterministically in the privacy-safe aggregate ledger [`docs/token-usage.json`](./token-usage.json) (strictly numeric UTC-hourly and per-model counters; zero host paths, conversation IDs, titles, or prompts) and aligned onto commits and tagged release windows via proportional intra-hour UTC interpolation in [`scripts/update_progression.py`](../scripts/update_progression.py):
+
+- **Cumulative Totals (Full Ledger, `21` active UTC days):** **`5.13B`** total tokens (`5,127,317,116`) across **`22,418`** model calls — split into **`4.89B`** prompt cache-read tokens (**`96.0%`** prompt cache hit ratio), **`201.3M`** uncached input tokens, and **`33.4M`** output tokens.
+- **Code Generation Efficiency:** **`89.4` output tokens / Rust SLOC** (`~13.7K` total tokens / Rust SLOC; `~628` non-cached input + output tokens / Rust SLOC thanks to `96.0%` cache reuse), reflecting both shipped production code (`310,944+` SLOC) and the `144.7k+`-SLOC test/BDD verification suite plus specs, plans, and tutorials.
+- **Peak Daily Spend:** **`2026-12-06`** (`957.2M` total, `7.16M` output, `4,807` calls, `96.5%` cache hit) — covering Phase 36 (`v0.36.0`), Sawtooth #4, Waves 1–5, Phase 37 (`M141–M145`), legacy BDD decomposition, and the `v0.37.0` release.
+
+#### Cumulative Per-Model Breakdown
+
+| Model | Calls | Uncached Input | Cache Read | Output | Total Tokens | Share |
+|---|---:|---:|---:|---:|---:|---:|
+| `gemini-4-neon-high` | `20,592` | `176.0M` | `4.47B` | `30.4M` | **`4.68B`** | **`91.21%`** |
+| `gemini-4-carbon-medium` | `1,523` | `17.1M` | `362.8M` | `2.28M` | **`382.2M`** | `7.45%` |
+| `unspecified` *(Day-1 legacy & compaction checkpoints)* | `294` | `8.11M` | `59.4M` | `700.8K` | **`68.2M`** | `1.33%` |
+| `gemini-4-hydrogen-tiered-high` | `9` | `26.7K` | `19.4K` | `7.7K` | **`53.7K`** | `<0.01%` |
+
+#### Notable Release-Window Token Spend
+
+| Release Window | Scope | Calls | Output Tokens | Total Tokens | Cache Hit % | Δ Rust SLOC |
+|---|---|---:|---:|---:|---:|---:|
+| **`v0.7.0`** | `M1–M28` initial core architecture (`81k` SLOC) | `3,147` | `4.13M` | **`706.6M`** | `94.3%` | `+81,107` |
+| **`v0.37.0`** | Sawtooth #4 + Waves 1–5 + `M141–M145` + BDD split (`28` commits) | `1,998` | `2.84M` | **`431.2M`** | `96.9%` | `+14,267` |
+| **`v0.36.0`** | `M136–M140` CLI Reference, Agent Skill, & `chip-mcp` (`53` tools) | `1,647` | `2.58M` | **`307.5M`** | `96.1%` | `+20,312` |
+| **`v0.28.0`** | `M101–M105` full 3-driver BDD migration (`161` scenarios) | `1,214` | `1.96M` | **`282.7M`** | `96.5%` | `+27,192` |
+| **`v0.32.0`** | `M120–M123` 4th-axis rotary safety, reach, & GPU metrology | `720` | `1.06M` | **`165.3M`** | `94.4%` | `+6,534` |
+| **`v0.33.0`–`v0.35.0`** | Global tools/presets, OBB pose/rotary chucks, 33 samples & 34 tutorials | `2,042` | `2.67M` | **`433.9M`** | `96.5%` | `+25,938` |
 
 ---
 
@@ -214,7 +244,7 @@ All five Phase 37 milestones plus final UX/fixture polish landed cleanly inside 
 1. **Apply `CODEBASE_AUDIT_INSTRUCTIONS.md`, Planning-Time `@ignore`, & Grow BDD Step Reuse in Phase 38:**
    - Carry the newly codified [`CODEBASE_AUDIT_INSTRUCTIONS.md`](../CODEBASE_AUDIT_INSTRUCTIONS.md) playbook and planning-time `@ignore` composable-step workflow into Phase 38 so every milestone begins with domain-level Gherkin specs (`@ignore`), reuses canonical shared steps (`30 / 623` / `4.8%` / `1.22x` baseline tracked automatically in `scripts/update_progression.py` & `docs/progression.html`) instead of bespoke mega-steps, and closes with `--fail-on-unsupported --fail-on-ignored` (`0` NYS, `0` `@ignore`) and `0` `cargo deny` warnings.
 2. **Keep the `2,500` LOC Upper Watch Ceiling & Focus on Conceptual Decomposition:**
-   - Retain **`2,500` physical LOC** as the upper watch ceiling (no artificial `< 2,200` LOC lowering) so cohesive modules like `carvera.rs` (`2,219` LOC) are never split arbitrarily. Focus instead on **conceptual decomposition** when a file genuinely mixes distinct responsibilities or approaches `2,500` LOC — for example, opportunistically extracting the `1,900` inline test SLOC from `chip-cam/src/workholding/mod.rs` (`2,183` LOC) into a sibling `tests.rs` module when next touched.
+   - Retain **`2,500` physical LOC** as the upper watch ceiling (no artificial `< 2,200` LOC lowering) so cohesive modules like `carvera.rs` (`2,219` LOC) are never split arbitrarily. Focus instead on **conceptual decomposition** when a file genuinely mixes distinct responsibilities or approaches `2,500` LOC (e.g., `chip-cam/src/workholding/mod.rs`'s `2,138` lines of inline tests were cleanly extracted to `workholding/tests.rs` in `2472fc4`, bringing `mod.rs` to `44` LOC).
 3. **Target Advanced 4-Axis Toolpath & Surface-Finish Optimization (`Backlog 7.1–7.3`) in Phase 38:**
    - Prioritize `7.2` (eccentric orbital helical finishing, sub-axis vs. empty-air distinction in `rotary_2linear`, and `z_part` flank-contact tracking in `rotary4axis_sim::probe_eccentric_void_tangent_c`), `7.1` (consistent 4-axis effective tool-tip surface velocity / `G93` inverse-time feed modulation), and `7.3` (surface cutting-speed & finish-estimate viewport heatmap) inside modular `rotary4axis_sim/` and `viewport/` submodules.
 4. **Prioritize High-Leverage Ecosystem Workflows (`Backlog 4.1–4.4`):**

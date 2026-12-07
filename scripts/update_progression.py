@@ -1,28 +1,45 @@
 #!/usr/bin/env python3
-"""Extract deterministic ChipCutter git progression telemetry through HEAD.
+"""Extract deterministic ChipCutter git progression & aggregate token telemetry through HEAD.
 
 Reproduces the exact SLOC/AST/complexity/BDD/modularity methodology used by
 `docs/progression.html` and `docs/progression-analysis.md` across every
-first-parent commit from initial commit `6441f7e` through the target ref.
+first-parent commit from initial commit `6441f7e` through the target ref,
+and monotonically refreshes/aligns the privacy-safe aggregate numeric token
+usage ledger (`docs/token-usage.json`).
 
 Usage:
     ./scripts/update_progression.py --print-summary
     ./scripts/update_progression.py --json-out /tmp/progression_data.json
-    ./scripts/update_progression.py --update-html docs/progression.html
+    ./scripts/update_progression.py --update-html
+    ./scripts/update_progression.py --update-html --no-ledger-refresh
 """
 
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_right
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+TOKEN_LEDGER_SCHEMA_VERSION = 1
+TOKEN_LEDGER_DESCRIPTION = (
+    "Aggregate UTC-hourly LLM token usage ledger for ChipCutter sessions and subagents "
+    "(strictly numeric; zero paths, conversation IDs, titles, or prompts)."
+)
+TOKEN_START_UTC = "2026-11-16T00:00:00Z"
+TOKEN_COUNTER_KEYS = ("calls", "input_tokens", "cache_read_tokens", "output_tokens")
+RE_CHIPCUTTER_ATTR = re.compile(
+    r"ChipCutter|chipcutter|chip-cam|chip-bdd|chip-gui|chip-cli|chip-project|chip-sim|chip-mcp"
+)
+RE_UTC_HOUR = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}$")
 
 RE_TRAIT = re.compile(r"\btrait\s+[A-Za-z_]\w*")
 RE_TYPE = re.compile(r"\b(?:struct|enum)\s+[A-Za-z_]\w*")
@@ -457,7 +474,470 @@ def load_existing_data(html_path: Path) -> dict[str, Any]:
     return json.loads(m.group(1))
 
 
-def build_progression_data(repo_dir: Path, ref: str, html_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+def resolve_antigravity_dir(cli_override: str | None) -> Path:
+    if cli_override:
+        return Path(cli_override).expanduser()
+    env_home = os.environ.get("ANTIGRAVITY_HOME", "").strip()
+    if env_home:
+        return Path(env_home).expanduser()
+    return Path.home() / ".gemini" / "antigravity-cli"
+
+
+def empty_token_counters() -> dict[str, int]:
+    return {k: 0 for k in TOKEN_COUNTER_KEYS}
+
+
+def normalize_token_counters(raw: Any) -> dict[str, int]:
+    if not isinstance(raw, dict):
+        return empty_token_counters()
+    return {k: max(0, int(raw.get(k) or 0)) for k in TOKEN_COUNTER_KEYS}
+
+
+def load_token_ledger(ledger_path: Path) -> dict[str, Any]:
+    if not ledger_path.is_file():
+        return {
+            "schema_version": TOKEN_LEDGER_SCHEMA_VERSION,
+            "description": TOKEN_LEDGER_DESCRIPTION,
+            "hourly": {},
+            "daily_by_model": {},
+            "by_model": {},
+        }
+    raw = json.loads(ledger_path.read_text(encoding="utf-8"))
+    hourly: dict[str, dict[str, int]] = {}
+    for hour_key, vals in (raw.get("hourly") or {}).items():
+        if isinstance(hour_key, str) and RE_UTC_HOUR.match(hour_key):
+            hourly[hour_key] = normalize_token_counters(vals)
+    daily_by_model: dict[str, dict[str, dict[str, int]]] = {}
+    for day_key, models_map in (raw.get("daily_by_model") or {}).items():
+        if isinstance(day_key, str) and isinstance(models_map, dict):
+            cleaned_models = {
+                str(m): normalize_token_counters(v) for m, v in models_map.items() if str(m).strip()
+            }
+            if cleaned_models:
+                daily_by_model[day_key] = cleaned_models
+    by_model: dict[str, dict[str, int]] = {}
+    for model_name, vals in (raw.get("by_model") or {}).items():
+        if str(model_name).strip():
+            by_model[str(model_name)] = normalize_token_counters(vals)
+    return {
+        "schema_version": TOKEN_LEDGER_SCHEMA_VERSION,
+        "description": TOKEN_LEDGER_DESCRIPTION,
+        "hourly": hourly,
+        "daily_by_model": daily_by_model,
+        "by_model": by_model,
+    }
+
+
+def serialize_token_ledger(ledger: dict[str, Any]) -> str:
+    def fmt_counter(c: dict[str, int]) -> str:
+        ordered = {k: int(c.get(k, 0)) for k in TOKEN_COUNTER_KEYS}
+        return json.dumps(ordered, separators=(", ", ": "))
+
+    lines: list[str] = [
+        "{",
+        f'  "schema_version": {TOKEN_LEDGER_SCHEMA_VERSION},',
+        f'  "description": {json.dumps(TOKEN_LEDGER_DESCRIPTION)},',
+        '  "hourly": {',
+    ]
+    hourly_items = sorted((ledger.get("hourly") or {}).items())
+    for idx, (hour_key, vals) in enumerate(hourly_items):
+        comma = "," if idx + 1 < len(hourly_items) else ""
+        lines.append(f"    {json.dumps(hour_key)}: {fmt_counter(vals)}{comma}")
+    lines.append("  },")
+
+    lines.append('  "daily_by_model": {')
+    day_items = sorted((ledger.get("daily_by_model") or {}).items())
+    for d_idx, (day_key, models_map) in enumerate(day_items):
+        d_comma = "," if d_idx + 1 < len(day_items) else ""
+        lines.append(f"    {json.dumps(day_key)}: {{")
+        m_items = sorted(models_map.items())
+        for m_idx, (model_name, vals) in enumerate(m_items):
+            m_comma = "," if m_idx + 1 < len(m_items) else ""
+            lines.append(f"      {json.dumps(model_name)}: {fmt_counter(vals)}{m_comma}")
+        lines.append(f"    }}{d_comma}")
+    lines.append("  },")
+
+    lines.append('  "by_model": {')
+    bm_items = sorted((ledger.get("by_model") or {}).items())
+    for idx, (model_name, vals) in enumerate(bm_items):
+        comma = "," if idx + 1 < len(bm_items) else ""
+        lines.append(f"    {json.dumps(model_name)}: {fmt_counter(vals)}{comma}")
+    lines.append("  }")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def scan_antigravity_token_usage(
+    ag_dir: Path,
+) -> tuple[dict[str, dict[str, int]], dict[str, dict[str, dict[str, int]]], dict[str, Any]]:
+    brain_dir = ag_dir / "brain"
+    if not brain_dir.is_dir():
+        return {}, {}, {
+            "source": "ledger-only (data directory not present)",
+            "scanned_transcripts": 0,
+            "chipcutter_trees": 0,
+            "chipcutter_transcripts": 0,
+            "excluded_trees": 0,
+            "excluded_transcripts": 0,
+        }
+
+    parent_of: dict[str, str] = {}
+    title_of: dict[str, str] = {}
+    db_path = ag_dir / "conversation_summaries.db"
+    if db_path.is_file():
+        try:
+            con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            try:
+                tables = {
+                    row[0]
+                    for row in con.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    ).fetchall()
+                }
+                if "conversation_parents" in tables:
+                    for cid, pid in con.execute(
+                        "SELECT conversation_id, parent_id FROM conversation_parents"
+                    ):
+                        if cid and pid:
+                            parent_of[str(cid)] = str(pid)
+                if "conversation_summaries" in tables:
+                    cols = {
+                        row[1]
+                        for row in con.execute("PRAGMA table_info(conversation_summaries)").fetchall()
+                    }
+                    if "parent_conversation_id" in cols:
+                        for cid, pid in con.execute(
+                            "SELECT conversation_id, parent_conversation_id "
+                            "FROM conversation_summaries WHERE parent_conversation_id != ''"
+                        ):
+                            if cid and pid and str(cid) not in parent_of:
+                                parent_of[str(cid)] = str(pid)
+                    if "title" in cols:
+                        for cid, title in con.execute(
+                            "SELECT conversation_id, title FROM conversation_summaries"
+                        ):
+                            if cid and title:
+                                title_of[str(cid)] = str(title)
+            finally:
+                con.close()
+        except sqlite3.Error:
+            pass
+
+    # Discover each transcript file at most once
+    transcript_by_cid: dict[str, Path] = {}
+    seen_real_paths: set[Path] = set()
+    for path in sorted(brain_dir.glob("*/.system_generated/logs/transcript.jsonl")):
+        try:
+            real_path = path.resolve()
+        except OSError:
+            continue
+        if real_path in seen_real_paths or not path.is_file():
+            continue
+        seen_real_paths.add(real_path)
+        cid = path.parents[2].name
+        transcript_by_cid[cid] = path
+
+    # Union-Find connected parent<->child conversation trees
+    uf: dict[str, str] = {}
+
+    def uf_find(x: str) -> str:
+        uf.setdefault(x, x)
+        while uf[x] != x:
+            uf[x] = uf[uf[x]]
+            x = uf[x]
+        return x
+
+    def uf_union(a: str, b: str) -> None:
+        ra, rb = uf_find(a), uf_find(b)
+        if ra != rb:
+            uf[ra] = rb
+
+    for cid in transcript_by_cid:
+        uf_find(cid)
+    for cid, pid in parent_of.items():
+        uf_union(cid, pid)
+
+    trees: dict[str, list[str]] = defaultdict(list)
+    for cid in transcript_by_cid:
+        trees[uf_find(cid)].append(cid)
+
+    # First pass: read raw transcript contents and determine ChipCutter attribution per tree
+    cid_raw: dict[str, str] = {}
+    cid_matches: dict[str, bool] = {}
+    for cid, path in transcript_by_cid.items():
+        try:
+            raw = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        cid_raw[cid] = raw
+        cid_matches[cid] = bool(
+            RE_CHIPCUTTER_ATTR.search(raw) or RE_CHIPCUTTER_ATTR.search(title_of.get(cid, ""))
+        )
+
+    hourly: dict[str, dict[str, int]] = {}
+    daily_by_model: dict[str, dict[str, dict[str, int]]] = {}
+    chip_trees = 0
+    chip_transcripts = 0
+    excl_trees = 0
+    excl_transcripts = 0
+
+    for _root, cids in trees.items():
+        tree_is_chip = any(cid_matches.get(c, False) for c in cids)
+        if not tree_is_chip:
+            excl_trees += 1
+            excl_transcripts += len(cids)
+            continue
+
+        tree_has_window_calls = False
+        for cid in cids:
+            raw = cid_raw.get(cid, "")
+            for line in raw.splitlines():
+                if not line.strip():
+                    continue
+                if "tokens" not in line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not (
+                    "input_tokens" in obj
+                    or "cache_read_tokens" in obj
+                    or "output_tokens" in obj
+                ):
+                    continue
+                created_at = str(obj.get("created_at") or "")
+                if not created_at or created_at < TOKEN_START_UTC:
+                    continue
+                hour_key = created_at[:13]
+                if not RE_UTC_HOUR.match(hour_key):
+                    continue
+                day_key = created_at[:10]
+                model_name = str(obj.get("model") or "").strip() or "unspecified"
+                in_tok = max(0, int(obj.get("input_tokens") or 0))
+                cache_tok = max(0, int(obj.get("cache_read_tokens") or 0))
+                out_tok = max(0, int(obj.get("output_tokens") or 0))
+
+                tree_has_window_calls = True
+                h_bucket = hourly.setdefault(hour_key, empty_token_counters())
+                h_bucket["calls"] += 1
+                h_bucket["input_tokens"] += in_tok
+                h_bucket["cache_read_tokens"] += cache_tok
+                h_bucket["output_tokens"] += out_tok
+
+                day_models = daily_by_model.setdefault(day_key, {})
+                m_bucket = day_models.setdefault(model_name, empty_token_counters())
+                m_bucket["calls"] += 1
+                m_bucket["input_tokens"] += in_tok
+                m_bucket["cache_read_tokens"] += cache_tok
+                m_bucket["output_tokens"] += out_tok
+
+        if tree_has_window_calls:
+            chip_trees += 1
+            chip_transcripts += len(cids)
+        else:
+            excl_trees += 1
+            excl_transcripts += len(cids)
+
+    attr_info = {
+        "source": "refreshed from local transcripts",
+        "scanned_transcripts": len(transcript_by_cid),
+        "chipcutter_trees": chip_trees,
+        "chipcutter_transcripts": chip_transcripts,
+        "excluded_trees": excl_trees,
+        "excluded_transcripts": excl_transcripts,
+    }
+    return hourly, daily_by_model, attr_info
+
+
+def merge_token_ledger(
+    existing: dict[str, Any],
+    scanned_hourly: dict[str, dict[str, int]],
+    scanned_daily_by_model: dict[str, dict[str, dict[str, int]]],
+) -> dict[str, Any]:
+    merged_hourly: dict[str, dict[str, int]] = {}
+    all_hours = sorted(set(existing.get("hourly") or {}) | set(scanned_hourly))
+    for h in all_hours:
+        ex_c = normalize_token_counters((existing.get("hourly") or {}).get(h))
+        sc_c = normalize_token_counters(scanned_hourly.get(h))
+        merged_hourly[h] = {k: max(ex_c[k], sc_c[k]) for k in TOKEN_COUNTER_KEYS}
+
+    merged_daily_by_model: dict[str, dict[str, dict[str, int]]] = {}
+    ex_dbm = existing.get("daily_by_model") or {}
+    all_days = sorted(set(ex_dbm) | set(scanned_daily_by_model))
+    for d in all_days:
+        ex_models = ex_dbm.get(d) or {}
+        sc_models = scanned_daily_by_model.get(d) or {}
+        day_out: dict[str, dict[str, int]] = {}
+        for m in sorted(set(ex_models) | set(sc_models)):
+            ex_c = normalize_token_counters(ex_models.get(m))
+            sc_c = normalize_token_counters(sc_models.get(m))
+            day_out[m] = {k: max(ex_c[k], sc_c[k]) for k in TOKEN_COUNTER_KEYS}
+        if day_out:
+            merged_daily_by_model[d] = day_out
+
+    merged_by_model: dict[str, dict[str, int]] = {}
+    if merged_daily_by_model:
+        for day_models in merged_daily_by_model.values():
+            for m, vals in day_models.items():
+                acc = merged_by_model.setdefault(m, empty_token_counters())
+                for k in TOKEN_COUNTER_KEYS:
+                    acc[k] += vals[k]
+    else:
+        for m, vals in (existing.get("by_model") or {}).items():
+            merged_by_model[m] = normalize_token_counters(vals)
+
+    return {
+        "schema_version": TOKEN_LEDGER_SCHEMA_VERSION,
+        "description": TOKEN_LEDGER_DESCRIPTION,
+        "hourly": merged_hourly,
+        "daily_by_model": merged_daily_by_model,
+        "by_model": dict(sorted(merged_by_model.items())),
+    }
+
+
+class HourlyTokenIndex:
+    """Cumulative UTC-hourly token lookup with proportional intra-hour interpolation."""
+
+    def __init__(self, hourly: dict[str, dict[str, int]]) -> None:
+        rows: list[tuple[int, int, int, int, int]] = []
+        for hour_key, vals in sorted(hourly.items()):
+            if not RE_UTC_HOUR.match(hour_key):
+                continue
+            dt = datetime.strptime(hour_key, "%Y-%m-%dT%H").replace(tzinfo=timezone.utc)
+            h_ts = int(dt.timestamp())
+            rows.append(
+                (
+                    h_ts,
+                    int(vals.get("calls", 0)),
+                    int(vals.get("input_tokens", 0)),
+                    int(vals.get("cache_read_tokens", 0)),
+                    int(vals.get("output_tokens", 0)),
+                )
+            )
+        self.starts: list[int] = [r[0] for r in rows]
+        self.rows = rows
+        self.pref_calls: list[int] = [0]
+        self.pref_in: list[int] = [0]
+        self.pref_cache: list[int] = [0]
+        self.pref_out: list[int] = [0]
+        for _, c, i_t, ca_t, o_t in rows:
+            self.pref_calls.append(self.pref_calls[-1] + c)
+            self.pref_in.append(self.pref_in[-1] + i_t)
+            self.pref_cache.append(self.pref_cache[-1] + ca_t)
+            self.pref_out.append(self.pref_out[-1] + o_t)
+
+    def cumulative_at(self, ts: int) -> tuple[int, int, int, int]:
+        if not self.starts:
+            return 0, 0, 0, 0
+        # idx is number of hours with hour_start <= ts
+        idx = bisect_right(self.starts, ts)
+        if idx == 0:
+            return 0, 0, 0, 0
+        last_i = idx - 1
+        last_start = self.starts[last_i]
+        if last_start + 3600 <= ts:
+            return (
+                self.pref_calls[idx],
+                self.pref_in[idx],
+                self.pref_cache[idx],
+                self.pref_out[idx],
+            )
+        # Proportional interpolation within the commit's containing UTC hour
+        frac = max(0.0, min(1.0, (ts - last_start) / 3600.0))
+        _, c, i_t, ca_t, o_t = self.rows[last_i]
+        return (
+            self.pref_calls[last_i] + int(round(c * frac)),
+            self.pref_in[last_i] + int(round(i_t * frac)),
+            self.pref_cache[last_i] + int(round(ca_t * frac)),
+            self.pref_out[last_i] + int(round(o_t * frac)),
+        )
+
+
+def build_token_usage_summary(ledger: dict[str, Any], head_rust_sloc: int) -> dict[str, Any]:
+    hourly = ledger.get("hourly") or {}
+    daily_acc: dict[str, dict[str, int]] = {}
+    tot_calls = tot_in = tot_cache = tot_out = 0
+    sorted_hours = sorted(hourly.keys())
+    for hour_key in sorted_hours:
+        vals = hourly[hour_key]
+        c = int(vals.get("calls", 0))
+        i_t = int(vals.get("input_tokens", 0))
+        ca_t = int(vals.get("cache_read_tokens", 0))
+        o_t = int(vals.get("output_tokens", 0))
+        tot_calls += c
+        tot_in += i_t
+        tot_cache += ca_t
+        tot_out += o_t
+        day_key = hour_key[:10]
+        d_bucket = daily_acc.setdefault(day_key, empty_token_counters())
+        d_bucket["calls"] += c
+        d_bucket["input_tokens"] += i_t
+        d_bucket["cache_read_tokens"] += ca_t
+        d_bucket["output_tokens"] += o_t
+
+    tot_all = tot_in + tot_cache + tot_out
+    prompt_denom = tot_in + tot_cache
+    cache_hit_pct = round(100.0 * tot_cache / prompt_denom, 1) if prompt_denom > 0 else 0.0
+
+    daily_list: list[dict[str, Any]] = []
+    for day_key in sorted(daily_acc):
+        d = daily_acc[day_key]
+        d_tot = d["input_tokens"] + d["cache_read_tokens"] + d["output_tokens"]
+        daily_list.append(
+            {
+                "date": day_key,
+                "calls": d["calls"],
+                "input_tokens": d["input_tokens"],
+                "cache_read_tokens": d["cache_read_tokens"],
+                "output_tokens": d["output_tokens"],
+                "total_tokens": d_tot,
+            }
+        )
+
+    active_days = sum(1 for d in daily_list if d["calls"] > 0)
+    by_model_list: list[dict[str, Any]] = []
+    for model_name, vals in (ledger.get("by_model") or {}).items():
+        m_in = int(vals.get("input_tokens", 0))
+        m_ca = int(vals.get("cache_read_tokens", 0))
+        m_out = int(vals.get("output_tokens", 0))
+        m_tot = m_in + m_ca + m_out
+        by_model_list.append(
+            {
+                "model": model_name,
+                "calls": int(vals.get("calls", 0)),
+                "input_tokens": m_in,
+                "cache_read_tokens": m_ca,
+                "output_tokens": m_out,
+                "total_tokens": m_tot,
+                "share_pct": round(100.0 * m_tot / tot_all, 2) if tot_all > 0 else 0.0,
+            }
+        )
+    by_model_list.sort(key=lambda item: (-item["total_tokens"], item["model"]))
+
+    return {
+        "calls": tot_calls,
+        "input_tokens": tot_in,
+        "cache_read_tokens": tot_cache,
+        "output_tokens": tot_out,
+        "total_tokens": tot_all,
+        "cache_hit_pct": cache_hit_pct,
+        "active_days": active_days,
+        "first_hour_utc": sorted_hours[0] if sorted_hours else "",
+        "last_hour_utc": sorted_hours[-1] if sorted_hours else "",
+        "output_tokens_per_sloc": round(tot_out / head_rust_sloc, 1) if head_rust_sloc > 0 else 0.0,
+        "total_tokens_per_sloc": round(tot_all / head_rust_sloc, 1) if head_rust_sloc > 0 else 0.0,
+        "by_model": by_model_list,
+        "daily": daily_list,
+    }
+
+
+def build_progression_data(
+    repo_dir: Path,
+    ref: str,
+    html_path: Path,
+    ledger: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     existing = load_existing_data(html_path)
     old_ms_map = {p["sha"]: p.get("ms_new", []) for p in existing.get("series", [])}
     old_rel_summaries = {r["tag"]: r["summary"] for r in existing.get("releases", [])}
@@ -526,6 +1006,8 @@ def build_progression_data(repo_dir: Path, ref: str, html_path: Path) -> tuple[d
     peak_max_file_loc = 0
     peak_max_file_name = ""
     head_details: dict[str, Any] = {}
+    token_index = HourlyTokenIndex((ledger or {}).get("hourly") or {})
+    prev_cum_calls = prev_cum_in = prev_cum_cache = prev_cum_out = 0
 
     for idx, (sha, ts, subj) in enumerate(commits):
         tag = tag_by_sha.get(sha, "")
@@ -620,6 +1102,19 @@ def build_progression_data(repo_dir: Path, ref: str, html_path: Path) -> tuple[d
             else 0.0
         )
 
+        raw_calls, raw_in, raw_cache, raw_out = token_index.cumulative_at(ts)
+        cum_calls = max(prev_cum_calls, raw_calls)
+        cum_in = max(prev_cum_in, raw_in)
+        cum_cache = max(prev_cum_cache, raw_cache)
+        cum_out = max(prev_cum_out, raw_out)
+        cum_tot = cum_in + cum_cache + cum_out
+        prev_cum_calls, prev_cum_in, prev_cum_cache, prev_cum_out = (
+            cum_calls,
+            cum_in,
+            cum_cache,
+            cum_out,
+        )
+
         pt = {
             "i": idx + 1,
             "sha": sha,
@@ -667,6 +1162,11 @@ def build_progression_data(repo_dir: Path, ref: str, html_path: Path) -> tuple[d
             "largest_loc": largest_loc,
             "largest_name": largest_name,
             "milestones": len(seen_milestones),
+            "cum_model_calls": cum_calls,
+            "cum_input_tokens": cum_in,
+            "cum_cache_read_tokens": cum_cache,
+            "cum_output_tokens": cum_out,
+            "cum_total_tokens": cum_tot,
             "c": [crate_sloc.get(cr, 0) for cr in all_crates],
         }
         series.append(pt)
@@ -705,6 +1205,21 @@ def build_progression_data(repo_dir: Path, ref: str, html_path: Path) -> tuple[d
             ms_in_rel.extend(series[k]["ms_new"])
         commits_in_rel = idx - prev_rel_idx
         summary = NEW_RELEASE_SUMMARIES.get(tag) or old_rel_summaries.get(tag) or pt["subj"]
+        d_calls = pt["cum_model_calls"] - (prev_pt["cum_model_calls"] if prev_pt else 0)
+        d_in_tok = pt["cum_input_tokens"] - (prev_pt["cum_input_tokens"] if prev_pt else 0)
+        d_cache_tok = pt["cum_cache_read_tokens"] - (prev_pt["cum_cache_read_tokens"] if prev_pt else 0)
+        d_out_tok = pt["cum_output_tokens"] - (prev_pt["cum_output_tokens"] if prev_pt else 0)
+        d_tot_tok = pt["cum_total_tokens"] - (prev_pt["cum_total_tokens"] if prev_pt else 0)
+        win_prompt = d_in_tok + d_cache_tok
+        if win_prompt > 0:
+            rel_cache_hit_pct = round(100.0 * d_cache_tok / win_prompt, 1)
+        else:
+            cum_prompt = pt["cum_input_tokens"] + pt["cum_cache_read_tokens"]
+            rel_cache_hit_pct = (
+                round(100.0 * pt["cum_cache_read_tokens"] / cum_prompt, 1)
+                if cum_prompt > 0
+                else 0.0
+            )
         rel = {
             "tag": tag,
             "idx": idx,
@@ -732,6 +1247,17 @@ def build_progression_data(repo_dir: Path, ref: str, html_path: Path) -> tuple[d
             "ms_range": fmt_ms_range(ms_in_rel),
             "max_file_loc": pt["max_file_loc"],
             "d_max_file": pt["max_file_loc"] - (prev_pt["max_file_loc"] if prev_pt else 0),
+            "cum_model_calls": pt["cum_model_calls"],
+            "cum_input_tokens": pt["cum_input_tokens"],
+            "cum_cache_read_tokens": pt["cum_cache_read_tokens"],
+            "cum_output_tokens": pt["cum_output_tokens"],
+            "cum_total_tokens": pt["cum_total_tokens"],
+            "delta_calls": d_calls,
+            "delta_input_tokens": d_in_tok,
+            "delta_cache_read_tokens": d_cache_tok,
+            "delta_output_tokens": d_out_tok,
+            "delta_total_tokens": d_tot_tok,
+            "cache_hit_pct": rel_cache_hit_pct,
             "summary": summary,
         }
         releases.append(rel)
@@ -811,9 +1337,12 @@ def build_progression_data(repo_dir: Path, ref: str, html_path: Path) -> tuple[d
         "top_reused_steps": head_details.get("top_reused_steps", []),
     }
 
+    token_usage = build_token_usage_summary(ledger or {}, head_pt["rust_sloc"])
+
     data = {
         "meta": meta,
         "bdd_step_reuse": bdd_step_reuse,
+        "token_usage": token_usage,
         "top_crates": top_crates,
         "other_crates": other_crates,
         "all_crates": all_crates,
@@ -824,7 +1353,11 @@ def build_progression_data(repo_dir: Path, ref: str, html_path: Path) -> tuple[d
     return data, head_details
 
 
-def print_summary(data: dict[str, Any], head_details: dict[str, Any]) -> None:
+def print_summary(
+    data: dict[str, Any],
+    head_details: dict[str, Any],
+    attribution: dict[str, Any] | None = None,
+) -> None:
     meta = data["meta"]
     series = data["series"]
     head = series[-1]
@@ -840,6 +1373,38 @@ def print_summary(data: dict[str, Any], head_details: dict[str, Any]) -> None:
     )
     for rank, item in enumerate(reuse.get("top_reused_steps", []), 1):
         print(f"  {rank:2d}. {item['count']:3d}x  {item['kind']:5s} {item['text']}")
+
+    tok = data.get("token_usage", {})
+    print("\n=== TOKEN USAGE (CUMULATIVE) ===")
+    if attribution:
+        print(
+            f"  Attribution: {attribution.get('source', 'unknown')} "
+            f"(scanned {attribution.get('scanned_transcripts', 0)} transcripts -> "
+            f"ChipCutter: {attribution.get('chipcutter_trees', 0)} trees / "
+            f"{attribution.get('chipcutter_transcripts', 0)} transcripts, "
+            f"excluded: {attribution.get('excluded_trees', 0)} trees / "
+            f"{attribution.get('excluded_transcripts', 0)} transcripts)"
+        )
+    print(
+        f"  Total: {tok.get('total_tokens', 0):,} tokens "
+        f"({tok.get('calls', 0):,} model calls across {tok.get('active_days', 0)} active UTC days, "
+        f"{tok.get('first_hour_utc', '-')} -> {tok.get('last_hour_utc', '-')})"
+    )
+    print(
+        f"  Split: input={tok.get('input_tokens', 0):,} · "
+        f"cache_read={tok.get('cache_read_tokens', 0):,} ({tok.get('cache_hit_pct', 0.0):.1f}% hit) · "
+        f"output={tok.get('output_tokens', 0):,}"
+    )
+    print(
+        f"  Density: {tok.get('output_tokens_per_sloc', 0.0):.1f} output tokens/SLOC · "
+        f"{tok.get('total_tokens_per_sloc', 0.0):,.1f} total tokens/SLOC"
+    )
+    for m in tok.get("by_model", []):
+        print(
+            f"    - {m['model']:30s} calls={m['calls']:6,d} "
+            f"total={m['total_tokens']:14,d} ({m['share_pct']:5.2f}%) "
+            f"in={m['input_tokens']:11,d} cache={m['cache_read_tokens']:14,d} out={m['output_tokens']:10,d}"
+        )
     print("\n=== DAILY TABLE (last 5 days) ===")
     by_day: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for pt in series:
@@ -911,6 +1476,26 @@ def main() -> int:
         default="docs/progression.html",
         help="Path to progression.html (read for existing summaries/annotations, written with --update-html)",
     )
+    parser.add_argument(
+        "--ledger",
+        default="docs/token-usage.json",
+        help="Path to aggregate numeric token ledger JSON (default: docs/token-usage.json)",
+    )
+    parser.add_argument(
+        "--antigravity-dir",
+        default=None,
+        help="Optional Antigravity CLI data directory (overrides ANTIGRAVITY_HOME and ~/.gemini/antigravity-cli)",
+    )
+    parser.add_argument(
+        "--no-ledger-refresh",
+        action="store_true",
+        help="Use committed --ledger as-is without scanning local transcripts",
+    )
+    parser.add_argument(
+        "--update-ledger",
+        action="store_true",
+        help="Write refreshed aggregate token ledger JSON to --ledger",
+    )
     parser.add_argument("--json-out", help="Write full DATA JSON snapshot to this file")
     parser.add_argument("--update-html", action="store_true", help="Replace `const DATA = ...;` in --html")
     parser.add_argument("--print-summary", action="store_true", help="Print summary tables to stdout")
@@ -918,8 +1503,32 @@ def main() -> int:
 
     repo_dir = Path(args.repo).resolve()
     html_path = (repo_dir / args.html).resolve() if not os.path.isabs(args.html) else Path(args.html)
+    ledger_path = (repo_dir / args.ledger).resolve() if not os.path.isabs(args.ledger) else Path(args.ledger)
 
-    data, head_details = build_progression_data(repo_dir, args.ref, html_path)
+    existing_ledger = load_token_ledger(ledger_path)
+    if args.no_ledger_refresh:
+        ledger = merge_token_ledger(existing_ledger, {}, {})
+        attribution: dict[str, Any] = {
+            "source": "ledger-only (--no-ledger-refresh)",
+            "scanned_transcripts": 0,
+            "chipcutter_trees": 0,
+            "chipcutter_transcripts": 0,
+            "excluded_trees": 0,
+            "excluded_transcripts": 0,
+        }
+    else:
+        ag_dir = resolve_antigravity_dir(args.antigravity_dir)
+        scanned_hourly, scanned_dbm, attribution = scan_antigravity_token_usage(ag_dir)
+        ledger = merge_token_ledger(existing_ledger, scanned_hourly, scanned_dbm)
+
+    if (args.update_html or args.update_ledger) and not args.no_ledger_refresh:
+        serialized_ledger = serialize_token_ledger(ledger)
+        if not ledger_path.exists() or ledger_path.read_text(encoding="utf-8") != serialized_ledger:
+            ledger_path.parent.mkdir(parents=True, exist_ok=True)
+            ledger_path.write_text(serialized_ledger, encoding="utf-8")
+            print(f"Updated token ledger at {ledger_path}", file=sys.stderr)
+
+    data, head_details = build_progression_data(repo_dir, args.ref, html_path, ledger=ledger)
 
     if args.json_out:
         out_path = Path(args.json_out)
@@ -930,8 +1539,8 @@ def main() -> int:
         update_html_data(html_path, data)
         print(f"Updated DATA block in {html_path}", file=sys.stderr)
 
-    if args.print_summary or (not args.json_out and not args.update_html):
-        print_summary(data, head_details)
+    if args.print_summary or (not args.json_out and not args.update_html and not args.update_ledger):
+        print_summary(data, head_details, attribution=attribution)
 
     return 0
 
