@@ -44,7 +44,8 @@ pub use server::{
     inspect_request_meta,
 };
 pub use transport::{
-    HttpServerHandle, HttpTransportError, MAX_TRACKED_SESSIONS, McpSessionInfo, McpSessionRegistry,
-    McpSessionsSnapshot, SessionChangeCallback, StdioTransportError, serve_stdio,
-    serve_stdio_with_io, start_http_server, start_http_server_with_hooks,
+    HttpServerHandle, HttpTransportError, MAX_REMEMBERED_CLIENTS, MAX_TRACKED_SESSIONS,
+    McpSessionInfo, McpSessionRegistry, McpSessionsSnapshot, SessionAttachOutcome,
+    SessionChangeCallback, StdioTransportError, serve_stdio, serve_stdio_with_io,
+    start_http_server, start_http_server_with_hooks,
 };

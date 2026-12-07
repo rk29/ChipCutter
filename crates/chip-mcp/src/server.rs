@@ -103,10 +103,14 @@ pub fn inspect_request_meta(req: &JsonRpcRequest) -> McpRequestMeta {
 }
 
 /// Parses a raw UTF-8 JSON-RPC message strictly for lightweight metadata inspection without
-/// acquiring any [`McpServer`] lock. Returns `None` for malformed JSON or non-request payloads.
+/// acquiring any [`McpServer`] lock. Returns `None` for malformed JSON, non-2.0 requests, or
+/// empty methods.
 #[must_use]
 pub fn inspect_raw_request_meta(raw: &str) -> Option<McpRequestMeta> {
     let req: JsonRpcRequest = serde_json::from_str(raw).ok()?;
+    if req.jsonrpc != "2.0" || req.method.trim().is_empty() {
+        return None;
+    }
     Some(inspect_request_meta(&req))
 }
 

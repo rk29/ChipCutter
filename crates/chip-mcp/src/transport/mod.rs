@@ -10,7 +10,7 @@ pub use http::{
     start_http_server_with_hooks,
 };
 pub use sessions::{
-    DEFAULT_SESSION_IDLE_TTL_SECS, MAX_TRACKED_SESSIONS, McpSessionInfo, McpSessionRegistry,
-    McpSessionsSnapshot,
+    DEFAULT_SESSION_IDLE_TTL_SECS, MAX_REMEMBERED_CLIENTS, MAX_TRACKED_SESSIONS, McpSessionInfo,
+    McpSessionRegistry, McpSessionsSnapshot, SessionAttachOutcome,
 };
 pub use stdio::{StdioTransportError, serve_stdio, serve_stdio_with_io};

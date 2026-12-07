@@ -29,7 +29,7 @@ use thiserror::Error;
 
 use crate::{
     backend::McpBackend,
-    protocol::MCP_SERVER_NAME,
+    protocol::{MAX_SANITIZED_CLIENT_LABEL_CHARS, MCP_SERVER_NAME, sanitize_printable_ascii},
     security::{
         HttpServerConfig, MAX_CONCURRENT_HTTP_REQUESTS, SecurityValidationError,
         ValidatedHttpServerConfig, generate_bearer_token, validate_http_request_security,
@@ -542,36 +542,48 @@ fn handle_connection<B: McpBackend>(
 
             let trimmed_body = body_str.trim();
             let req_meta = inspect_raw_request_meta(trimmed_body);
+            let ua_client_hint = req
+                .headers
+                .get("user-agent")
+                .and_then(|ua| extract_user_agent_client_name(ua));
+            let mut attached_session_id: Option<String> = None;
             let mut in_flight_guard: Option<InFlightToolGuard> = None;
 
-            if !matches!(req_meta, Some(McpRequestMeta::Initialize { .. })) {
-                if let Some(sid) = req_session_id {
-                    let tool_name = match &req_meta {
-                        Some(McpRequestMeta::ToolCall { tool_name }) => Some(tool_name.as_str()),
-                        _ => None,
-                    };
-                    let matched = session_registry
-                        .lock()
-                        .map(|mut reg| {
-                            let ok = reg.touch_request_at(sid, tool_name, Instant::now());
-                            if !ok {
-                                reg.record_stateless_request();
-                            }
-                            ok
-                        })
-                        .unwrap_or(false);
-                    if matched && tool_name.is_some() {
+            if let Some(meta) = &req_meta
+                && !matches!(meta, McpRequestMeta::Initialize { .. })
+            {
+                let (method, tool_name) = match meta {
+                    McpRequestMeta::ToolCall { tool_name } => {
+                        ("tools/call", Some(tool_name.as_str()))
+                    }
+                    McpRequestMeta::Other { method, .. } => (method.as_str(), None),
+                    McpRequestMeta::Initialize { .. } => ("initialize", None),
+                };
+                if !method.trim().is_empty()
+                    && let Ok(attach) = session_registry.lock().map(|mut reg| {
+                        reg.touch_or_attach_request_at(
+                            req_session_id,
+                            method,
+                            tool_name,
+                            ua_client_hint.as_deref(),
+                            Instant::now(),
+                        )
+                    })
+                    && let Some(sid) = attach.session_id
+                {
+                    if tool_name.is_some() {
                         in_flight_guard = Some(InFlightToolGuard {
                             registry: Arc::clone(session_registry),
-                            session_id: sid.to_string(),
+                            session_id: sid.clone(),
                             on_change: on_session_change.clone(),
                         });
-                        if let Some(cb) = on_session_change {
-                            cb();
-                        }
                     }
-                } else if let Ok(mut reg) = session_registry.lock() {
-                    reg.record_stateless_request();
+                    if (attach.newly_attached || tool_name.is_some())
+                        && let Some(cb) = on_session_change
+                    {
+                        cb();
+                    }
+                    attached_session_id = Some(sid);
                 }
             }
 
@@ -602,9 +614,13 @@ fn handle_connection<B: McpBackend>(
             }) = &req_meta
                 && matches!(&outcome, McpDispatchOutcome::Response(resp) if resp.error.is_none())
             {
+                let effective_name = client_name
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .or(ua_client_hint.as_deref());
                 let minted = session_registry.lock().ok().map(|mut reg| {
                     reg.register_session_at(
-                        client_name.as_deref(),
+                        effective_name,
                         client_version.as_deref(),
                         req_session_id,
                         Instant::now(),
@@ -619,6 +635,8 @@ fn handle_connection<B: McpBackend>(
                 } else {
                     req_session_id.unwrap_or(default_session_id).to_string()
                 }
+            } else if let Some(sid) = attached_session_id {
+                sid
             } else {
                 req_session_id.unwrap_or(default_session_id).to_string()
             };
@@ -671,6 +689,49 @@ fn handle_connection<B: McpBackend>(
             );
         }
     }
+}
+
+/// Extracts a meaningful, sanitized printable-ASCII client product label from an HTTP
+/// `User-Agent` header (e.g., `"Antigravity/2.4 (Linux)"` -> `Some("Antigravity")`),
+/// returning `None` for empty, non-printable, or generic HTTP transport library tokens.
+fn extract_user_agent_client_name(raw_ua: &str) -> Option<String> {
+    let trimmed = raw_ua.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let first_token = trimmed.split_whitespace().next()?;
+    let product = first_token.split('/').next().unwrap_or(first_token).trim();
+    let clean = sanitize_printable_ascii(product, MAX_SANITIZED_CLIENT_LABEL_CHARS);
+    if clean.is_empty() || !clean.bytes().any(|b| b.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let lower = clean.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "mozilla"
+            | "curl"
+            | "libcurl"
+            | "wget"
+            | "go-http-client"
+            | "reqwest"
+            | "hyper"
+            | "undici"
+            | "node"
+            | "axios"
+            | "got"
+            | "fetch"
+            | "urllib"
+            | "python-urllib"
+            | "python-requests"
+            | "python-httpx"
+            | "aiohttp"
+            | "okhttp"
+            | "apache-httpclient"
+            | "java"
+    ) {
+        return None;
+    }
+    Some(clean)
 }
 
 fn read_http_request(
@@ -1164,6 +1225,247 @@ mod tests {
             changes.load(Ordering::Relaxed) > changes_before_expiry,
             "background idle expiry pruner should invoke on_session_change"
         );
+
+        handle.shutdown();
+    }
+
+    #[test]
+    fn extract_user_agent_client_name_sanitizes_and_filters_generic_clients() {
+        assert_eq!(
+            extract_user_agent_client_name("Antigravity/2.4.0 (Linux x86_64)").as_deref(),
+            Some("Antigravity")
+        );
+        assert_eq!(
+            extract_user_agent_client_name("Claude-Code/1.9").as_deref(),
+            Some("Claude-Code")
+        );
+        assert_eq!(
+            extract_user_agent_client_name("  Evil\x1b\u{202E}✓Bot/9.0  ").as_deref(),
+            Some("Evil Bot")
+        );
+        assert_eq!(extract_user_agent_client_name("Go-http-client/1.1"), None);
+        assert_eq!(extract_user_agent_client_name("curl/8.5.0"), None);
+        assert_eq!(extract_user_agent_client_name("Mozilla/5.0"), None);
+        assert_eq!(extract_user_agent_client_name("   /1.0   "), None);
+        assert_eq!(extract_user_agent_client_name(""), None);
+    }
+
+    #[test]
+    fn http_revives_idle_expired_session_and_attaches_unknown_or_stateless_clients() {
+        let started = Arc::new((Mutex::new(false), Condvar::new()));
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        let changes = Arc::new(AtomicUsize::new(0));
+        let changes_cb = Arc::clone(&changes);
+
+        let backend = BlockingToolBackend {
+            started: Arc::clone(&started),
+            release: Arc::clone(&release),
+        };
+        let cfg = HttpServerConfig {
+            host: "127.0.0.1".to_string(),
+            port: 0,
+            session_idle_ttl: Duration::from_millis(120),
+            ..HttpServerConfig::default()
+        };
+        let mut handle = start_http_server_with_hooks(
+            McpServer::new(backend),
+            cfg,
+            Some(Arc::new(move || {
+                changes_cb.fetch_add(1, Ordering::Relaxed);
+            })),
+        )
+        .expect("start http server");
+        let addr = handle.bound_addr();
+
+        // 1. Initialize "Antigravity" -> let idle TTL expire -> revive via tools/call!
+        let init = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "clientInfo": { "name": "Antigravity", "version": "3.0" }
+            }
+        })
+        .to_string();
+        let (st, hdrs, _) = raw_http(
+            addr,
+            "POST",
+            "/mcp",
+            &[("Content-Type", "application/json")],
+            &init,
+        );
+        assert_eq!(st, 200);
+        let sid = hdrs.get("mcp-session-id").cloned().unwrap();
+        assert_eq!(handle.session_snapshot().active_count, 1);
+
+        thread::sleep(Duration::from_millis(240));
+        assert_eq!(handle.session_snapshot().active_count, 0);
+
+        // Blocking tool call with the expired Mcp-Session-Id revives "Antigravity" and sets in_flight_tool.
+        let changes_before_revive = changes.load(Ordering::Relaxed);
+        let sid_revive = sid.clone();
+        let revive_thread = thread::spawn(move || {
+            let body = json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": { "name": "slow_probe", "arguments": {} }
+            })
+            .to_string();
+            raw_http(
+                addr,
+                "POST",
+                "/mcp",
+                &[
+                    ("Content-Type", "application/json"),
+                    ("Mcp-Session-Id", sid_revive.as_str()),
+                ],
+                &body,
+            )
+        });
+        {
+            let (lock, cv) = &*started;
+            let mut st_guard = lock.lock().unwrap();
+            while !*st_guard {
+                st_guard = cv.wait(st_guard).unwrap();
+            }
+        }
+        let snap_reviving = handle.session_snapshot();
+        assert_eq!(snap_reviving.active_count, 1);
+        assert_eq!(snap_reviving.sessions[0].session_id, sid);
+        assert_eq!(snap_reviving.sessions[0].client_name, "Antigravity");
+        assert_eq!(
+            snap_reviving.sessions[0].client_version.as_deref(),
+            Some("3.0")
+        );
+        assert_eq!(
+            snap_reviving.sessions[0].in_flight_tool.as_deref(),
+            Some("slow_probe")
+        );
+        assert!(changes.load(Ordering::Relaxed) > changes_before_revive);
+
+        {
+            let (lock, cv) = &*release;
+            let mut rel = lock.lock().unwrap();
+            *rel = true;
+            cv.notify_all();
+        }
+        let (st_rev, hdrs_rev, _) = revive_thread.join().unwrap();
+        assert_eq!(st_rev, 200);
+        assert_eq!(
+            hdrs_rev.get("mcp-session-id").map(String::as_str),
+            Some(sid.as_str())
+        );
+        let snap_rev_done = handle.session_snapshot();
+        assert_eq!(snap_rev_done.active_count, 1);
+        assert!(snap_rev_done.sessions[0].in_flight_tool.is_none());
+
+        // 2. Initialized lone client omitting Mcp-Session-Id on follow-up tools/call refreshes existing session without duplicating.
+        let fast_call = json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": { "name": "fast_op", "arguments": {} }
+        })
+        .to_string();
+        let (st_f, hdrs_f, _) = raw_http(
+            addr,
+            "POST",
+            "/mcp",
+            &[("Content-Type", "application/json")],
+            &fast_call,
+        );
+        assert_eq!(st_f, 200);
+        assert_eq!(
+            hdrs_f.get("mcp-session-id").map(String::as_str),
+            Some(sid.as_str())
+        );
+        let snap_follow = handle.session_snapshot();
+        assert_eq!(snap_follow.active_count, 1);
+        assert_eq!(snap_follow.sessions[0].client_name, "Antigravity");
+        assert_eq!(snap_follow.sessions[0].tool_call_count, 2);
+
+        // 3. Explicit DELETE clears both active session and remembered_clients.
+        let (st_del, _, _) = raw_http(
+            addr,
+            "DELETE",
+            "/mcp",
+            &[("Mcp-Session-Id", sid.as_str())],
+            "",
+        );
+        assert_eq!(st_del, 204);
+        assert_eq!(handle.session_snapshot().active_count, 0);
+
+        // 4. Pre-restart / unrecognized Mcp-Session-Id attaches immediately using User-Agent hint.
+        let changes_before_unknown = changes.load(Ordering::Relaxed);
+        let (st_unk, hdrs_unk, _) = raw_http(
+            addr,
+            "POST",
+            "/mcp",
+            &[
+                ("Content-Type", "application/json"),
+                ("Mcp-Session-Id", "pre-restart-session-99"),
+                ("User-Agent", "Cursor/0.46.0 (Linux)"),
+            ],
+            &fast_call,
+        );
+        assert_eq!(st_unk, 200);
+        assert_eq!(
+            hdrs_unk.get("mcp-session-id").map(String::as_str),
+            Some("pre-restart-session-99")
+        );
+        let snap_unk = handle.session_snapshot();
+        assert_eq!(snap_unk.active_count, 1);
+        assert_eq!(snap_unk.sessions[0].client_name, "Cursor");
+        assert_eq!(snap_unk.sessions[0].tool_call_count, 1);
+        assert!(changes.load(Ordering::Relaxed) > changes_before_unknown);
+
+        // Delete so we can verify pure stateless behavior from 0 active sessions.
+        let (st_del2, _, _) = raw_http(
+            addr,
+            "DELETE",
+            "/mcp",
+            &[("Mcp-Session-Id", "pre-restart-session-99")],
+            "",
+        );
+        assert_eq!(st_del2, 204);
+        assert_eq!(handle.session_snapshot().active_count, 0);
+
+        // 5. Stateless ping without Mcp-Session-Id still leaves active_count == 0.
+        let ping = json!({ "jsonrpc": "2.0", "id": 4, "method": "ping" }).to_string();
+        let (st_ping, _, _) = raw_http(
+            addr,
+            "POST",
+            "/mcp",
+            &[("Content-Type", "application/json")],
+            &ping,
+        );
+        assert_eq!(st_ping, 200);
+        assert_eq!(handle.session_snapshot().active_count, 0);
+
+        // 6. Stateless tools/call without Mcp-Session-Id attaches synthetic session and notifies UI.
+        let changes_before_stateless = changes.load(Ordering::Relaxed);
+        let (st_sl, hdrs_sl, _) = raw_http(
+            addr,
+            "POST",
+            "/mcp",
+            &[
+                ("Content-Type", "application/json"),
+                ("User-Agent", "Go-http-client/1.1"),
+            ],
+            &fast_call,
+        );
+        assert_eq!(st_sl, 200);
+        assert_eq!(
+            hdrs_sl.get("mcp-session-id").map(String::as_str),
+            Some("stateless:MCP-Agent")
+        );
+        let snap_sl = handle.session_snapshot();
+        assert_eq!(snap_sl.active_count, 1);
+        assert_eq!(snap_sl.sessions[0].client_name, "MCP Agent");
+        assert_eq!(snap_sl.sessions[0].tool_call_count, 1);
+        assert!(changes.load(Ordering::Relaxed) > changes_before_stateless);
 
         handle.shutdown();
     }

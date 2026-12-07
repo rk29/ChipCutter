@@ -779,3 +779,237 @@ fn gui_mcp_e2e_session_tracking_in_flight_no_deadlock_delete_and_idle_expiry() {
 
     app.stop_embedded_mcp_server();
 }
+
+#[test]
+fn gui_mcp_e2e_status_bar_revives_expired_attaches_unknown_and_stateless_agents() {
+    use chip_gui::app::status_bar::StatusBarMcpPillState;
+
+    let ctx = egui::Context::default();
+    let mut app = ChipCutterApp::new_headless(&ctx);
+    let addr = app
+        .start_embedded_mcp_server_with_idle_ttl(
+            &ctx,
+            "127.0.0.1",
+            0,
+            None,
+            Duration::from_millis(450),
+        )
+        .expect("start loopback GUI MCP server");
+    let host = format!("127.0.0.1:{}", addr.port());
+    let port = addr.port();
+
+    assert_eq!(app.status_bar_snapshot().connected_agent_count, 0);
+    assert!(app.status_bar_snapshot().mcp_state.is_listening());
+
+    // 1. Initialize "Antigravity", wait for idle TTL expiry, then send tools/call with same Mcp-Session-Id.
+    let init_payload = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": MCP_PROTOCOL_VERSION,
+            "clientInfo": { "name": "Antigravity", "version": "2.1" }
+        }
+    })
+    .to_string();
+    let (st, head, _) = send_http(
+        addr,
+        "POST",
+        "/mcp",
+        &host,
+        &[("Content-Type", "application/json")],
+        &init_payload,
+    );
+    assert_eq!(st, 200);
+    let sid = extract_session_id_header(&head).expect("initialize must return Mcp-Session-Id");
+    assert_eq!(app.status_bar_snapshot().connected_agent_count, 1);
+
+    let expire_deadline = Instant::now() + Duration::from_secs(3);
+    while app.status_bar_snapshot().connected_agent_count > 0 {
+        assert!(
+            Instant::now() < expire_deadline,
+            "timed out waiting for idle session TTL expiry"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let expired_snap = app.status_bar_snapshot();
+    assert_eq!(expired_snap.connected_agent_count, 0);
+    assert!(expired_snap.mcp_state.is_listening());
+
+    let call_payload = json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": { "name": "gui_get_session_state", "arguments": {} }
+    })
+    .to_string();
+
+    let (st_rev, head_rev, _) = run_with_ui_pump(&mut app, &ctx, {
+        let host = host.clone();
+        let sid = sid.clone();
+        let body = call_payload.clone();
+        move || {
+            send_http(
+                addr,
+                "POST",
+                "/mcp",
+                &host,
+                &[
+                    ("Content-Type", "application/json"),
+                    ("Mcp-Session-Id", sid.as_str()),
+                ],
+                &body,
+            )
+        }
+    });
+    assert_eq!(st_rev, 200);
+    assert_eq!(
+        extract_session_id_header(&head_rev).as_deref(),
+        Some(sid.as_str())
+    );
+
+    let revived_snap = app.status_bar_snapshot();
+    assert_eq!(revived_snap.connected_agent_count, 1);
+    assert!(matches!(
+        revived_snap.mcp_state,
+        StatusBarMcpPillState::ConnectedAgents {
+            active_agent_count: 1,
+            ..
+        }
+    ));
+    assert_eq!(
+        revived_snap.mcp_pill_label,
+        format!("MCP: Antigravity ({port})")
+    );
+    assert!(revived_snap.mcp_tooltip.contains("Antigravity 2.1"));
+
+    // 2. Follow-up tools/call from the same lone client omitting Mcp-Session-Id refreshes without duplicating.
+    let (st_omitted, head_omitted, _) = run_with_ui_pump(&mut app, &ctx, {
+        let host = host.clone();
+        let body = call_payload.clone();
+        move || {
+            send_http(
+                addr,
+                "POST",
+                "/mcp",
+                &host,
+                &[("Content-Type", "application/json")],
+                &body,
+            )
+        }
+    });
+    assert_eq!(st_omitted, 200);
+    assert_eq!(
+        extract_session_id_header(&head_omitted).as_deref(),
+        Some(sid.as_str())
+    );
+    let tel_omitted = app.mcp_telemetry_snapshot();
+    assert_eq!(tel_omitted.sessions.active_count, 1);
+    assert_eq!(tel_omitted.sessions.sessions[0].client_name, "Antigravity");
+    assert_eq!(tel_omitted.sessions.sessions[0].tool_call_count, 2);
+
+    // 3. Explicit DELETE clears active session and remembered identity.
+    let (st_del, _, _) = send_http(
+        addr,
+        "DELETE",
+        "/mcp",
+        &host,
+        &[("Mcp-Session-Id", sid.as_str())],
+        "",
+    );
+    assert_eq!(st_del, 204);
+    assert_eq!(app.status_bar_snapshot().connected_agent_count, 0);
+
+    // Restart with a long TTL (simulating app restart for steps 4–5 and avoiding timer races).
+    let addr = app
+        .start_embedded_mcp_server_with_idle_ttl(
+            &ctx,
+            "127.0.0.1",
+            0,
+            None,
+            Duration::from_secs(60),
+        )
+        .expect("restart loopback GUI MCP server");
+    let host = format!("127.0.0.1:{}", addr.port());
+    let port = addr.port();
+
+    // 4. Pre-restart / unrecognized Mcp-Session-Id attaches immediately and updates status bar.
+    let (st_unk, head_unk, _) = run_with_ui_pump(&mut app, &ctx, {
+        let host = host.clone();
+        let body = call_payload.clone();
+        move || {
+            send_http(
+                addr,
+                "POST",
+                "/mcp",
+                &host,
+                &[
+                    ("Content-Type", "application/json"),
+                    ("Mcp-Session-Id", "pre-restart-agent-01"),
+                    ("User-Agent", "Antigravity/2.1 (Linux)"),
+                ],
+                &body,
+            )
+        }
+    });
+    assert_eq!(st_unk, 200);
+    assert_eq!(
+        extract_session_id_header(&head_unk).as_deref(),
+        Some("pre-restart-agent-01")
+    );
+    let unk_snap = app.status_bar_snapshot();
+    assert_eq!(unk_snap.connected_agent_count, 1);
+    assert!(unk_snap.mcp_state.is_connected());
+    assert_eq!(
+        unk_snap.mcp_pill_label,
+        format!("MCP: Antigravity ({port})")
+    );
+
+    let (st_del2, _, _) = send_http(
+        addr,
+        "DELETE",
+        "/mcp",
+        &host,
+        &[("Mcp-Session-Id", "pre-restart-agent-01")],
+        "",
+    );
+    assert_eq!(st_del2, 204);
+    assert_eq!(app.status_bar_snapshot().connected_agent_count, 0);
+
+    // 5. Stateless ping without Mcp-Session-Id stays listening (0 agents), while stateless
+    //    tools/call without Mcp-Session-Id attaches and transitions status bar to ConnectedAgents!
+    let ping_payload = json!({ "jsonrpc": "2.0", "id": 3, "method": "ping" }).to_string();
+    let (st_ping, _, _) = send_http(
+        addr,
+        "POST",
+        "/mcp",
+        &host,
+        &[("Content-Type", "application/json")],
+        &ping_payload,
+    );
+    assert_eq!(st_ping, 200);
+    assert_eq!(app.status_bar_snapshot().connected_agent_count, 0);
+    assert!(app.status_bar_snapshot().mcp_state.is_listening());
+
+    let (st_sl, _, _) = run_with_ui_pump(&mut app, &ctx, {
+        let host = host.clone();
+        let body = call_payload.clone();
+        move || {
+            send_http(
+                addr,
+                "POST",
+                "/mcp",
+                &host,
+                &[("Content-Type", "application/json")],
+                &body,
+            )
+        }
+    });
+    assert_eq!(st_sl, 200);
+    let sl_snap = app.status_bar_snapshot();
+    assert_eq!(sl_snap.connected_agent_count, 1);
+    assert!(sl_snap.mcp_state.is_connected());
+    assert_eq!(sl_snap.mcp_pill_label, format!("MCP: MCP Agent ({port})"));
+
+    app.stop_embedded_mcp_server();
+}
