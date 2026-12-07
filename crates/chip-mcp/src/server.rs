@@ -29,6 +29,87 @@ pub enum McpDispatchOutcome {
     NotificationAccepted,
 }
 
+/// Lightweight pre-dispatch request metadata extracted without locking [`McpServer`],
+/// enabling lock-isolated transport session tracking (`initialize` client identity and
+/// in-flight `tools/call` tool names).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum McpRequestMeta {
+    /// Client `initialize` handshake request carrying optional `clientInfo` fields.
+    Initialize {
+        client_name: Option<String>,
+        client_version: Option<String>,
+    },
+    /// Client `tools/call` invocation carrying the requested tool name.
+    ToolCall { tool_name: String },
+    /// Any other JSON-RPC request or notification.
+    Other {
+        method: String,
+        is_notification: bool,
+    },
+}
+
+/// Extracts [`McpRequestMeta`] from a parsed [`JsonRpcRequest`] without touching server locks.
+#[must_use]
+pub fn inspect_request_meta(req: &JsonRpcRequest) -> McpRequestMeta {
+    let is_notification = req.id.is_none();
+    if req.jsonrpc != "2.0" {
+        return McpRequestMeta::Other {
+            method: req.method.clone(),
+            is_notification,
+        };
+    }
+    match req.method.as_str() {
+        "initialize" if !is_notification => {
+            let client_info = req
+                .params
+                .as_ref()
+                .and_then(|p| p.get("clientInfo"))
+                .and_then(Value::as_object);
+            let client_name = client_info
+                .and_then(|obj| obj.get("name"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let client_version = client_info
+                .and_then(|obj| obj.get("version"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            McpRequestMeta::Initialize {
+                client_name,
+                client_version,
+            }
+        }
+        "tools/call" if !is_notification => {
+            let tool_name = req
+                .params
+                .as_ref()
+                .and_then(|p| p.get("name"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            match tool_name {
+                Some(name) => McpRequestMeta::ToolCall { tool_name: name },
+                None => McpRequestMeta::Other {
+                    method: req.method.clone(),
+                    is_notification,
+                },
+            }
+        }
+        _ => McpRequestMeta::Other {
+            method: req.method.clone(),
+            is_notification,
+        },
+    }
+}
+
+/// Parses a raw UTF-8 JSON-RPC message strictly for lightweight metadata inspection without
+/// acquiring any [`McpServer`] lock. Returns `None` for malformed JSON or non-request payloads.
+#[must_use]
+pub fn inspect_raw_request_meta(raw: &str) -> Option<McpRequestMeta> {
+    let req: JsonRpcRequest = serde_json::from_str(raw).ok()?;
+    Some(inspect_request_meta(&req))
+}
+
 /// Live session counters exposed for observability (e.g., GUI MCP Settings telemetry in M139).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct McpServerStats {

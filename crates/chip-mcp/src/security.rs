@@ -6,7 +6,7 @@ use std::{
     hash::{BuildHasher, Hasher},
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::atomic::{AtomicU64, Ordering},
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use sha2::{Digest, Sha256};
@@ -29,6 +29,8 @@ pub const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 pub const SOCKET_READ_TIMEOUT_SECS: u64 = 30;
 /// Maximum concurrent in-flight HTTP requests before returning `503 Service Unavailable`.
 pub const MAX_CONCURRENT_HTTP_REQUESTS: usize = 32;
+/// Default idle timeout before an inactive HTTP MCP client session expires (`120 s`).
+pub const DEFAULT_SESSION_IDLE_TTL_SECS: u64 = 120;
 
 /// Network bind scope classification derived from the validated bind IP.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +58,8 @@ pub struct HttpServerConfig {
     pub max_body_bytes: usize,
     /// Per-connection socket read timeout in seconds (default `30 s`).
     pub read_timeout_secs: u64,
+    /// Idle TTL before an inactive tracked MCP client session expires (default `120 s`).
+    pub session_idle_ttl: Duration,
 }
 
 impl Default for HttpServerConfig {
@@ -67,6 +71,7 @@ impl Default for HttpServerConfig {
             max_header_bytes: MAX_HEADER_BYTES,
             max_body_bytes: MAX_BODY_BYTES,
             read_timeout_secs: SOCKET_READ_TIMEOUT_SECS,
+            session_idle_ttl: Duration::from_secs(DEFAULT_SESSION_IDLE_TTL_SECS),
         }
     }
 }
@@ -130,7 +135,8 @@ impl HttpServerConfig {
             BindScope::Network
         };
 
-        if self.max_header_bytes == 0 || self.max_body_bytes == 0 {
+        if self.max_header_bytes == 0 || self.max_body_bytes == 0 || self.session_idle_ttl.is_zero()
+        {
             return Err(SecurityValidationError::InvalidLimit);
         }
 
@@ -141,6 +147,7 @@ impl HttpServerConfig {
             max_header_bytes: self.max_header_bytes,
             max_body_bytes: self.max_body_bytes,
             read_timeout_secs: self.read_timeout_secs.max(1),
+            session_idle_ttl: self.session_idle_ttl,
         })
     }
 }
@@ -154,6 +161,7 @@ pub struct ValidatedHttpServerConfig {
     pub max_header_bytes: usize,
     pub max_body_bytes: usize,
     pub read_timeout_secs: u64,
+    pub session_idle_ttl: Duration,
 }
 
 impl ValidatedHttpServerConfig {

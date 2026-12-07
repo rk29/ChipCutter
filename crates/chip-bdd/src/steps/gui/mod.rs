@@ -4,6 +4,7 @@
 
 mod browser_and_undo;
 mod browser_controls;
+mod mcp_agent_status;
 mod session_and_viewport;
 mod state;
 mod viewport_and_hover;
@@ -11,6 +12,7 @@ mod workspace_polish;
 
 use crate::registry::StepRegistry;
 
+pub use mcp_agent_status::McpAgentStatusCapture;
 pub use state::GuiState;
 #[cfg(test)]
 pub use viewport_and_hover::{
@@ -26,4 +28,5 @@ pub fn register(reg: &mut StepRegistry) {
     browser_controls::register(reg);
     session_and_viewport::register(reg);
     workspace_polish::register(reg);
+    mcp_agent_status::register(reg);
 }

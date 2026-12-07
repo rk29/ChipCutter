@@ -1,7 +1,10 @@
 //! Persistent docked Bottom Status Bar with active job progress/cancel, workspace telemetry,
 //! and clickable **MCP Server** toggle pill (`specs/13-mcp-automation.md` §8).
 
+use std::time::Duration;
+
 use chip_math::DisplayUnit;
+use chip_mcp::{FALLBACK_CLIENT_NAME, sanitize_client_label};
 use chip_sim::{SimComputeBackendChoice, SimEngineKind};
 use egui::{CornerRadius, FontId, Margin, Pos2, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
 
@@ -22,6 +25,11 @@ pub const STATUS_BAR_PANEL_ID: &str = "chipcutter_status_bar";
 /// Fixed single-line height of the docked bottom status bar in logical pixels.
 pub const STATUS_BAR_HEIGHT: f32 = 24.0;
 
+/// Maximum characters shown for the primary connected agent name inside the compact status bar pill.
+const MAX_PILL_AGENT_NAME_CHARS: usize = 18;
+/// Maximum connected agent lines rendered in the status bar hover tooltip.
+const MAX_TOOLTIP_AGENT_LINES: usize = 6;
+
 /// Live MCP status classification rendered in the bottom status bar's far-right toggle pill.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StatusBarMcpPillState {
@@ -35,7 +43,44 @@ pub enum StatusBarMcpPillState {
         port: u16,
         endpoint_url: String,
     },
+    ConnectedAgents {
+        port: u16,
+        endpoint_url: String,
+        active_agent_count: usize,
+        primary_agent_label: String,
+        in_flight_tool: Option<String>,
+        is_network_auth: bool,
+    },
     Error(String),
+}
+
+impl StatusBarMcpPillState {
+    /// Returns the semantic [`BadgeTone`] used to distinguish stopped, listening,
+    /// agent-connected, and error states visually in Dark and Light themes.
+    #[must_use]
+    pub(crate) const fn badge_tone(&self) -> BadgeTone {
+        match self {
+            Self::Off => BadgeTone::Neutral,
+            Self::RunningLoopback { .. } | Self::RunningNetwork { .. } => BadgeTone::Clean,
+            Self::ConnectedAgents { .. } => BadgeTone::Info,
+            Self::Error(_) => BadgeTone::Error,
+        }
+    }
+
+    /// Returns `true` when the server is running and waiting with zero connected agents.
+    #[must_use]
+    pub const fn is_listening(&self) -> bool {
+        matches!(
+            self,
+            Self::RunningLoopback { .. } | Self::RunningNetwork { .. }
+        )
+    }
+
+    /// Returns `true` when at least one external MCP agent session is actively connected.
+    #[must_use]
+    pub const fn is_connected(&self) -> bool {
+        matches!(self, Self::ConnectedAgents { .. })
+    }
 }
 
 /// Active background job classification displayed in the bottom status bar.
@@ -47,7 +92,7 @@ pub enum StatusBarJobKind {
 }
 
 /// Read-only structured snapshot of the bottom status bar telemetry (shared by UI rendering and
-/// headless/BDD verification).
+/// headless/BDD verification). Never stores or formats MCP bearer tokens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusBarSnapshot {
     pub dirty: bool,
@@ -59,12 +104,19 @@ pub struct StatusBarSnapshot {
     pub active_job_label: Option<String>,
     pub mcp_pill_label: String,
     pub mcp_state: StatusBarMcpPillState,
+    pub mcp_tooltip: String,
+    pub connected_agent_count: usize,
 }
 
 impl ChipCutterApp {
     /// Computes the current structured telemetry snapshot rendered in the bottom status bar.
     #[must_use]
     pub fn status_bar_snapshot(&self) -> StatusBarSnapshot {
+        let telemetry = self.mcp_telemetry_snapshot();
+        self.status_bar_snapshot_with_telemetry(&telemetry)
+    }
+
+    fn status_bar_snapshot_with_telemetry(&self, telemetry: &GuiMcpTelemetry) -> StatusBarSnapshot {
         let dirty = self.is_project_dirty();
         let active_setup = self.project.setups.get(self.selection.active_setup_idx);
         let setup_name = active_setup.map_or_else(|| "No Setup".to_string(), |s| s.name.clone());
@@ -124,8 +176,19 @@ impl ChipCutterApp {
             (None, None)
         };
 
-        let telemetry = self.mcp_telemetry_snapshot();
-        let (mcp_state, mcp_pill_label) = classify_mcp_pill(&telemetry);
+        let (mcp_state, mcp_pill_label) = classify_mcp_pill(telemetry);
+        let mcp_tooltip = format_mcp_pill_tooltip(
+            &mcp_state,
+            telemetry,
+            &self.session.prefs.mcp_bind_host,
+            self.session.prefs.mcp_port,
+        );
+        let connected_agent_count = match &mcp_state {
+            StatusBarMcpPillState::ConnectedAgents {
+                active_agent_count, ..
+            } => *active_agent_count,
+            _ => 0,
+        };
 
         StatusBarSnapshot {
             dirty,
@@ -137,6 +200,8 @@ impl ChipCutterApp {
             active_job_label,
             mcp_pill_label,
             mcp_state,
+            mcp_tooltip,
+            connected_agent_count,
         }
     }
 
@@ -226,8 +291,15 @@ impl ChipCutterApp {
     pub fn draw_bottom_status_bar(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let tok = ThemeTokens::for_theme(self.theme);
-        let snap = self.status_bar_snapshot();
         let telemetry = self.mcp_telemetry_snapshot();
+        let snap = self.status_bar_snapshot_with_telemetry(&telemetry);
+        if telemetry.sessions.active_count > 0
+            && let Some(next_expiry) = telemetry.sessions.next_expiry_in
+        {
+            ctx.request_repaint_after(
+                next_expiry.clamp(Duration::from_millis(250), Duration::from_secs(5)),
+            );
+        }
         let job_progress = resolve_toolbar_job_progress(
             self.workers.dispatcher.batch_progress(),
             self.sim_panel.in_flight_progress(),
@@ -332,9 +404,7 @@ impl ChipCutterApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
 
-                        if status_bar_mcp_pill(ui, &tok, &snap, &telemetry, &self.session.prefs)
-                            .clicked()
-                        {
+                        if status_bar_mcp_pill(ui, &tok, &snap).clicked() {
                             toggle_mcp_clicked = true;
                         }
 
@@ -402,6 +472,35 @@ impl ChipCutterApp {
     }
 }
 
+fn truncate_ascii_ellipsis(raw: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let clean = sanitize_client_label(raw);
+    if clean.len() <= max_chars {
+        return clean;
+    }
+    if max_chars <= 3 {
+        return ".".repeat(max_chars);
+    }
+    let mut prefix = clean[..(max_chars - 3)].trim_end().to_string();
+    if prefix.is_empty() {
+        prefix = clean[..(max_chars - 3)].to_string();
+    }
+    format!("{prefix}...")
+}
+
+fn format_compact_duration_ascii(d: Duration) -> String {
+    let secs = d.as_secs();
+    if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3600 {
+        format!("{}m {:02}s", secs / 60, secs % 60)
+    } else {
+        format!("{}h {:02}m", secs / 3600, (secs % 3600) / 60)
+    }
+}
+
 fn classify_mcp_pill(telemetry: &GuiMcpTelemetry) -> (StatusBarMcpPillState, String) {
     match &telemetry.status {
         GuiMcpStatus::Running {
@@ -410,9 +509,42 @@ fn classify_mcp_pill(telemetry: &GuiMcpTelemetry) -> (StatusBarMcpPillState, Str
             is_network_bind,
             ..
         } => {
+            let port = bound_addr.port();
+            let active_count = telemetry.sessions.active_count;
+            if active_count > 0 {
+                let primary_raw = telemetry
+                    .sessions
+                    .sessions
+                    .first()
+                    .map_or(FALLBACK_CLIENT_NAME, |s| s.client_name.as_str());
+                let primary_agent_label =
+                    truncate_ascii_ellipsis(primary_raw, MAX_PILL_AGENT_NAME_CHARS);
+                let in_flight_tool = telemetry
+                    .sessions
+                    .sessions
+                    .iter()
+                    .find_map(|s| s.in_flight_tool.clone());
+                let auth_suffix = if *is_network_bind { " [Auth]" } else { "" };
+                let label = if active_count == 1 {
+                    format!("MCP: {primary_agent_label} ({port}){auth_suffix}")
+                } else {
+                    format!("MCP: {active_count} Agents ({port}){auth_suffix}")
+                };
+                return (
+                    StatusBarMcpPillState::ConnectedAgents {
+                        port,
+                        endpoint_url: endpoint_url.clone(),
+                        active_agent_count: active_count,
+                        primary_agent_label,
+                        in_flight_tool,
+                        is_network_auth: *is_network_bind,
+                    },
+                    label,
+                );
+            }
+
             if *is_network_bind {
                 let host = bound_addr.ip().to_string();
-                let port = bound_addr.port();
                 let label = format!("MCP: {host}:{port} [Auth]");
                 (
                     StatusBarMcpPillState::RunningNetwork {
@@ -423,7 +555,6 @@ fn classify_mcp_pill(telemetry: &GuiMcpTelemetry) -> (StatusBarMcpPillState, Str
                     label,
                 )
             } else {
-                let port = bound_addr.port();
                 let label = format!("MCP: 127.0.0.1:{port}");
                 (
                     StatusBarMcpPillState::RunningLoopback {
@@ -439,6 +570,106 @@ fn classify_mcp_pill(telemetry: &GuiMcpTelemetry) -> (StatusBarMcpPillState, Str
             "MCP: Error".to_string(),
         ),
         GuiMcpStatus::Stopped => (StatusBarMcpPillState::Off, "MCP: Off".to_string()),
+    }
+}
+
+/// Formats the plain-ASCII hover tooltip for the status bar MCP pill.
+///
+/// Security invariant: never accepts or formats any MCP bearer token value.
+fn format_mcp_pill_tooltip(
+    state: &StatusBarMcpPillState,
+    telemetry: &GuiMcpTelemetry,
+    configured_host: &str,
+    configured_port: u16,
+) -> String {
+    let requires_bearer_auth = matches!(
+        telemetry.status,
+        GuiMcpStatus::Running {
+            requires_bearer_auth: true,
+            ..
+        }
+    );
+
+    match state {
+        StatusBarMcpPillState::RunningLoopback { endpoint_url, .. } => {
+            let mut lines = vec![
+                "Embedded MCP Server listening (Loopback)".to_string(),
+                "Connected agents: 0".to_string(),
+                format!("Endpoint: {endpoint_url}"),
+            ];
+            if requires_bearer_auth {
+                lines.push("Auth: Bearer auth active".to_string());
+            }
+            lines.push(format!("Total calls: {}", telemetry.total_calls));
+            lines.push("Click to stop embedded MCP server.".to_string());
+            lines.join("\n")
+        }
+        StatusBarMcpPillState::RunningNetwork { endpoint_url, .. } => {
+            let lines = [
+                "Embedded MCP Server listening (Network + Bearer Auth)".to_string(),
+                "Connected agents: 0".to_string(),
+                format!("Endpoint: {endpoint_url}"),
+                "Auth: Bearer auth active".to_string(),
+                format!("Total calls: {}", telemetry.total_calls),
+                "Click to stop embedded MCP server.".to_string(),
+            ];
+            lines.join("\n")
+        }
+        StatusBarMcpPillState::ConnectedAgents {
+            endpoint_url,
+            active_agent_count,
+            is_network_auth,
+            ..
+        } => {
+            let scope = if *is_network_auth {
+                "Network + Bearer Auth"
+            } else {
+                "Loopback"
+            };
+            let mut lines = vec![format!(
+                "Embedded MCP Server connected ({active_agent_count} active, {scope})"
+            )];
+            for session in telemetry
+                .sessions
+                .sessions
+                .iter()
+                .take(MAX_TOOLTIP_AGENT_LINES)
+            {
+                let name = session.display_name_with_version();
+                let dur = format_compact_duration_ascii(session.connected_duration());
+                let active_tool = match &session.in_flight_tool {
+                    Some(tool) => format!(", running {tool}"),
+                    None => String::new(),
+                };
+                lines.push(format!(
+                    "- {name} (connected {dur}, {} reqs, {} tools{active_tool})",
+                    session.request_count, session.tool_call_count
+                ));
+            }
+            let hidden = telemetry
+                .sessions
+                .sessions
+                .len()
+                .saturating_sub(MAX_TOOLTIP_AGENT_LINES);
+            if hidden > 0 {
+                lines.push(format!("... and {hidden} more connected agent(s)"));
+            }
+            lines.push(format!("Endpoint: {endpoint_url}"));
+            if *is_network_auth || requires_bearer_auth {
+                lines.push("Auth: Bearer auth active".to_string());
+            }
+            lines.push(format!("Total calls: {}", telemetry.total_calls));
+            lines.push("Click to stop embedded MCP server.".to_string());
+            lines.join("\n")
+        }
+        StatusBarMcpPillState::Error(err) => {
+            format!("Embedded MCP Server error: {err}\nClick to retry or open MCP Server settings.")
+        }
+        StatusBarMcpPillState::Off => {
+            format!(
+                "Embedded MCP Server stopped.\nConfigured endpoint: {configured_host}:{configured_port}\nClick to start."
+            )
+        }
     }
 }
 
@@ -515,45 +746,14 @@ fn status_bar_progress_bar(
     resp.on_hover_text(&progress.tooltip)
 }
 
-fn status_bar_mcp_pill(
-    ui: &mut Ui,
-    tok: &ThemeTokens,
-    snap: &StatusBarSnapshot,
-    telemetry: &GuiMcpTelemetry,
-    prefs: &crate::prefs::UserPreferences,
-) -> Response {
-    let (tone, dot_color, tooltip) = match &snap.mcp_state {
-        StatusBarMcpPillState::RunningLoopback { endpoint_url, .. } => (
-            BadgeTone::Clean,
-            tok.clean_fg,
-            format!(
-                "Embedded MCP Server running (Loopback)\nEndpoint: {endpoint_url}\nTotal calls: {}\nClick to stop.",
-                telemetry.total_calls
-            ),
-        ),
-        StatusBarMcpPillState::RunningNetwork { endpoint_url, .. } => (
-            BadgeTone::Clean,
-            tok.clean_fg,
-            format!(
-                "Embedded MCP Server running (Network + Bearer Auth)\nEndpoint: {endpoint_url}\nTotal calls: {}\nClick to stop.",
-                telemetry.total_calls
-            ),
-        ),
-        StatusBarMcpPillState::Error(err) => (
-            BadgeTone::Error,
-            tok.error_fg,
-            format!(
-                "Embedded MCP Server error: {err}\nClick to retry or open MCP Server settings."
-            ),
-        ),
-        StatusBarMcpPillState::Off => (
-            BadgeTone::Neutral,
-            tok.text_muted,
-            format!(
-                "Embedded MCP Server stopped.\nConfigured endpoint: {}:{}\nClick to start.",
-                prefs.mcp_bind_host, prefs.mcp_port
-            ),
-        ),
+fn status_bar_mcp_pill(ui: &mut Ui, tok: &ThemeTokens, snap: &StatusBarSnapshot) -> Response {
+    let tone = snap.mcp_state.badge_tone();
+    let dot_color = match &snap.mcp_state {
+        StatusBarMcpPillState::RunningLoopback { .. }
+        | StatusBarMcpPillState::RunningNetwork { .. } => tok.clean_fg,
+        StatusBarMcpPillState::ConnectedAgents { .. } => tok.info_fg,
+        StatusBarMcpPillState::Error(_) => tok.error_fg,
+        StatusBarMcpPillState::Off => tok.text_muted,
     };
 
     let (base_bg, base_border, base_fg) = tone.colors(tok);
@@ -592,7 +792,7 @@ fn status_bar_mcp_pill(
     }
 
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(tooltip)
+        .on_hover_text(&snap.mcp_tooltip)
 }
 
 #[cfg(test)]
@@ -750,5 +950,138 @@ mod tests {
             !app.workers.loading_in_flight,
             "clicking inline Cancel button must cancel in-flight CAD load"
         );
+    }
+
+    #[test]
+    fn mcp_pill_classification_preserves_zero_agent_labels_and_distinguishes_connected_agents() {
+        use std::net::SocketAddr;
+        use std::time::Instant;
+
+        use chip_mcp::{HttpServerConfig, McpSessionInfo, McpSessionsSnapshot};
+
+        let secret = "deadbeef_super_secret_bearer_token_9876543210";
+        let lo_addr = SocketAddr::from(([127, 0, 0, 1], 7843));
+        let net_addr = SocketAddr::from(([0, 0, 0, 0], 7849));
+
+        // 1. Stopped
+        let stopped = GuiMcpTelemetry::default();
+        let (st_off, lbl_off) = classify_mcp_pill(&stopped);
+        assert_eq!(st_off, StatusBarMcpPillState::Off);
+        assert_eq!(st_off.badge_tone(), BadgeTone::Neutral);
+        assert_eq!(lbl_off, "MCP: Off");
+
+        // 2. Listening loopback (0 agents)
+        let listening_lo = GuiMcpTelemetry {
+            status: GuiMcpStatus::Running {
+                bound_addr: lo_addr,
+                endpoint_url: "http://127.0.0.1:7843/mcp".to_string(),
+                requires_bearer_auth: false,
+                is_network_bind: false,
+            },
+            active_config: Some(HttpServerConfig::loopback(7843)),
+            total_calls: 0,
+            recent_calls: Default::default(),
+            sessions: McpSessionsSnapshot::default(),
+        };
+        let (st_lo, lbl_lo) = classify_mcp_pill(&listening_lo);
+        assert_eq!(st_lo.badge_tone(), BadgeTone::Clean);
+        assert_eq!(lbl_lo, "MCP: 127.0.0.1:7843");
+
+        // 3. Listening network (0 agents)
+        let listening_net = GuiMcpTelemetry {
+            status: GuiMcpStatus::Running {
+                bound_addr: net_addr,
+                endpoint_url: "http://0.0.0.0:7849/mcp".to_string(),
+                requires_bearer_auth: true,
+                is_network_bind: true,
+            },
+            active_config: Some(HttpServerConfig {
+                host: "0.0.0.0".to_string(),
+                port: 7849,
+                auth_token: Some(secret.to_string()),
+                ..HttpServerConfig::default()
+            }),
+            total_calls: 0,
+            recent_calls: Default::default(),
+            sessions: McpSessionsSnapshot::default(),
+        };
+        let (st_net, lbl_net) = classify_mcp_pill(&listening_net);
+        assert_eq!(st_net.badge_tone(), BadgeTone::Clean);
+        assert_eq!(lbl_net, "MCP: 0.0.0.0:7849 [Auth]");
+
+        // 4. Single connected agent (loopback) with long name -> truncated ASCII, Info tone
+        let now = Instant::now();
+        let mut connected_one = listening_lo.clone();
+        connected_one.sessions = McpSessionsSnapshot {
+            active_count: 1,
+            sessions: vec![McpSessionInfo {
+                session_id: "chipmcp-111111111111111111111111".to_string(),
+                client_name: "VeryLongExternalAutomationAgentName".to_string(),
+                client_version: Some("1.5.0".to_string()),
+                connected_at: now,
+                last_activity_at: now,
+                request_count: 4,
+                tool_call_count: 2,
+                in_flight_tool: Some("simulate".to_string()),
+            }],
+            next_expiry_in: Some(Duration::from_secs(120)),
+            stateless_request_count: 0,
+        };
+        let (st_c1, lbl_c1) = classify_mcp_pill(&connected_one);
+        assert_eq!(st_c1.badge_tone(), BadgeTone::Info);
+        assert!(lbl_c1.is_ascii());
+        assert_eq!(lbl_c1, "MCP: VeryLongExterna... (7843)");
+        let tip_c1 = format_mcp_pill_tooltip(&st_c1, &connected_one, "127.0.0.1", 7843);
+        assert!(tip_c1.contains("VeryLongExternalAutomationAgentName 1.5.0"));
+        assert!(tip_c1.contains("running simulate"));
+        assert!(tip_c1.contains("Click to stop embedded MCP server."));
+
+        // 5. Multiple connected agents in authenticated network mode -> zero bearer token exposure!
+        let mut connected_net_two = listening_net.clone();
+        connected_net_two.sessions = McpSessionsSnapshot {
+            active_count: 2,
+            sessions: vec![
+                McpSessionInfo {
+                    session_id: "chipmcp-aaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
+                    client_name: "Antigravity".to_string(),
+                    client_version: Some("2.0".to_string()),
+                    connected_at: now,
+                    last_activity_at: now,
+                    request_count: 3,
+                    tool_call_count: 1,
+                    in_flight_tool: None,
+                },
+                McpSessionInfo {
+                    session_id: "chipmcp-bbbbbbbbbbbbbbbbbbbbbbbb".to_string(),
+                    client_name: "Cursor".to_string(),
+                    client_version: None,
+                    connected_at: now,
+                    last_activity_at: now,
+                    request_count: 1,
+                    tool_call_count: 0,
+                    in_flight_tool: None,
+                },
+            ],
+            next_expiry_in: Some(Duration::from_secs(90)),
+            stateless_request_count: 0,
+        };
+        let (st_c2, lbl_c2) = classify_mcp_pill(&connected_net_two);
+        assert_eq!(st_c2.badge_tone(), BadgeTone::Info);
+        assert_eq!(lbl_c2, "MCP: 2 Agents (7849) [Auth]");
+        assert!(!lbl_c2.contains(secret));
+        let tip_c2 = format_mcp_pill_tooltip(&st_c2, &connected_net_two, "0.0.0.0", 7849);
+        assert!(tip_c2.contains("Bearer auth active"));
+        assert!(tip_c2.contains("Antigravity 2.0"));
+        assert!(tip_c2.contains("Cursor"));
+        assert!(!tip_c2.contains(secret));
+
+        // 6. Error
+        let err_tel = GuiMcpTelemetry {
+            status: GuiMcpStatus::Error("port in use".to_string()),
+            ..GuiMcpTelemetry::default()
+        };
+        let (st_err, lbl_err) = classify_mcp_pill(&err_tel);
+        assert_eq!(st_err.badge_tone(), BadgeTone::Error);
+        assert_eq!(lbl_err, "MCP: Error");
     }
 }

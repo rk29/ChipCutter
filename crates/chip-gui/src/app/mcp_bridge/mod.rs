@@ -26,7 +26,7 @@ use std::{
 
 use chip_mcp::{
     CallToolResult, DEFAULT_GUI_HTTP_PORT, DEFAULT_HTTP_HOST, HttpServerConfig, McpError,
-    ResourceContent,
+    McpSessionsSnapshot, ResourceContent,
 };
 use crossbeam_channel::Sender;
 use serde_json::{Value, json};
@@ -135,6 +135,7 @@ pub struct GuiMcpTelemetry {
     pub active_config: Option<HttpServerConfig>,
     pub total_calls: u64,
     pub recent_calls: VecDeque<GuiMcpActivityEntry>,
+    pub sessions: McpSessionsSnapshot,
 }
 
 /// Formats a ready-to-paste MCP client JSON configuration snippet for the given bind host,

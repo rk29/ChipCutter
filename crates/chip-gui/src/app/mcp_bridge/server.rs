@@ -6,9 +6,10 @@ use std::{
 
 use chip_mcp::{
     BackendCapabilities, BindScope, CallToolResult, HttpServerConfig, HttpServerHandle, McpBackend,
-    McpError, McpServer, PromptDefinition, PromptMessage, ResourceContent, ResourceDefinition,
-    ResourceTemplate, ToolDefinition, core_prompt_definitions, core_resource_templates,
-    core_static_resources, core_tool_definitions, render_core_prompt, start_http_server,
+    McpError, McpServer, McpSessionsSnapshot, PromptDefinition, PromptMessage, ResourceContent,
+    ResourceDefinition, ResourceTemplate, ToolDefinition, core_prompt_definitions,
+    core_resource_templates, core_static_resources, core_tool_definitions, render_core_prompt,
+    start_http_server_with_hooks,
 };
 use chip_project::TempExtractGuard;
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
@@ -188,6 +189,10 @@ impl GuiMcpHandle {
         self.http_handle.bound_addr()
     }
 
+    pub(crate) fn session_snapshot(&self) -> McpSessionsSnapshot {
+        self.http_handle.session_snapshot()
+    }
+
     pub(crate) fn shutdown(&mut self) {
         self.http_handle.shutdown();
     }
@@ -200,6 +205,7 @@ pub(crate) struct GuiMcpRuntime {
     pub launch_override: Option<McpLaunchOverride>,
     pub pending_jobs: Vec<PendingMcpJob>,
     pub temp_extract_guard: Option<TempExtractGuard>,
+    pub session_idle_ttl_override: Option<Duration>,
 }
 
 impl Default for GuiMcpRuntime {
@@ -210,6 +216,7 @@ impl Default for GuiMcpRuntime {
             launch_override: None,
             pending_jobs: Vec::new(),
             temp_extract_guard: None,
+            session_idle_ttl_override: None,
         }
     }
 }
@@ -228,14 +235,23 @@ impl Drop for GuiMcpRuntime {
 // ─────────────────────────────────────────────────────────────────────────────
 
 impl ChipCutterApp {
-    /// Returns a cloned snapshot of live embedded MCP status, total calls, and recent activity.
+    /// Returns a cloned snapshot of live embedded MCP status, total calls, recent activity, and
+    /// active connected client sessions without ever locking `McpServer<B>`.
     #[must_use]
     pub fn mcp_telemetry_snapshot(&self) -> GuiMcpTelemetry {
-        self.mcp
+        let mut snap = self
+            .mcp
             .telemetry
             .lock()
             .map(|g| g.clone())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        snap.sessions = self
+            .mcp
+            .handle
+            .as_ref()
+            .map(GuiMcpHandle::session_snapshot)
+            .unwrap_or_default();
+        snap
     }
 
     /// Returns `true` when the embedded desktop GUI MCP HTTP server is actively listening.
@@ -297,8 +313,11 @@ impl ChipCutterApp {
         let (req_tx, req_rx) = bounded(MCP_REQUEST_QUEUE_CAPACITY);
         let backend = GuiMcpBackend::new(req_tx, ctx.clone(), Arc::clone(&self.mcp.telemetry));
         let server = McpServer::new(backend);
+        let repaint_ctx = ctx.clone();
+        let on_session_change: chip_mcp::SessionChangeCallback =
+            Arc::new(move || repaint_ctx.request_repaint());
 
-        match start_http_server(server, config.clone()) {
+        match start_http_server_with_hooks(server, config.clone(), Some(on_session_change)) {
             Ok(http_handle) => {
                 let bound_addr = http_handle.bound_addr();
                 let endpoint_url = http_handle.endpoint_url();
@@ -344,6 +363,7 @@ impl ChipCutterApp {
     /// Builds the normalized [`HttpServerConfig`] corresponding to current `self.session.prefs`.
     #[must_use]
     pub fn mcp_http_config_from_prefs(&self) -> HttpServerConfig {
+        let default_cfg = HttpServerConfig::default();
         HttpServerConfig {
             host: self.session.prefs.mcp_bind_host.clone(),
             port: self.session.prefs.mcp_port,
@@ -355,8 +375,35 @@ impl ChipCutterApp {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string),
-            ..HttpServerConfig::default()
+            session_idle_ttl: self
+                .mcp
+                .session_idle_ttl_override
+                .unwrap_or(default_cfg.session_idle_ttl),
+            ..default_cfg
         }
+    }
+
+    /// Overrides the idle session TTL used for subsequent embedded MCP server starts in headless
+    /// or BDD tests without touching persisted disk preferences.
+    pub fn set_mcp_session_idle_ttl_headless(&mut self, ttl: Option<Duration>) {
+        self.mcp.session_idle_ttl_override = ttl;
+    }
+
+    /// Configures and starts the embedded MCP server in headless/BDD sessions with an explicit
+    /// idle-session TTL without mutating persisted disk preferences.
+    pub fn start_embedded_mcp_server_with_idle_ttl(
+        &mut self,
+        ctx: &egui::Context,
+        bind_host: impl Into<String>,
+        port: u16,
+        auth_token: Option<String>,
+        session_idle_ttl: Duration,
+    ) -> Result<SocketAddr, String> {
+        let host = bind_host.into();
+        self.configure_mcp_prefs_headless(host.clone(), port, auth_token.clone());
+        self.mcp.session_idle_ttl_override = Some(session_idle_ttl);
+        let cfg = self.mcp_http_config_from_prefs();
+        self.start_embedded_mcp_server(ctx, cfg)
     }
 
     /// Starts (or restarts if settings changed) the embedded HTTP MCP listener using the current

@@ -1144,6 +1144,55 @@ fn show_mcp_server_section(
             });
 
             ui.add_space(6.0);
+            let connected_count = sctx.mcp_telemetry.sessions.active_count;
+            let connected_color = if connected_count > 0 {
+                tok.info_fg
+            } else {
+                tok.text_muted
+            };
+            ui.label(
+                egui::RichText::new(format!("Connected Agents: {connected_count}"))
+                    .small()
+                    .color(connected_color),
+            );
+            if !sctx.mcp_telemetry.sessions.sessions.is_empty() {
+                ui.add_space(4.0);
+                egui::Frame::NONE
+                    .fill(tok.code_bg)
+                    .stroke(Stroke::new(1.0, tok.border))
+                    .corner_radius(CornerRadius::same(4))
+                    .inner_margin(egui::Margin::symmetric(8, 6))
+                    .show(ui, |ui| {
+                        for session in sctx.mcp_telemetry.sessions.sessions.iter().take(6) {
+                            let label = session.display_name_with_version();
+                            let active_tool = match &session.in_flight_tool {
+                                Some(tool) => format!(" [running {tool}]"),
+                                None => String::new(),
+                            };
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "- {label} ({} reqs, {} tools){active_tool}",
+                                    session.request_count, session.tool_call_count
+                                ))
+                                .small()
+                                .monospace()
+                                .color(tok.text_secondary),
+                            );
+                        }
+                        let hidden = sctx.mcp_telemetry.sessions.sessions.len().saturating_sub(6);
+                        if hidden > 0 {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "... and {hidden} more connected agent(s)"
+                                ))
+                                .small()
+                                .color(tok.text_muted),
+                            );
+                        }
+                    });
+            }
+
+            ui.add_space(6.0);
             ui.label(
                 egui::RichText::new(format!(
                     "Tool calls served: {}",
@@ -1470,6 +1519,26 @@ mod tests {
             active_config: Some(HttpServerConfig::loopback(7843)),
             total_calls: 0,
             recent_calls: Default::default(),
+            sessions: Default::default(),
+        };
+        let now = std::time::Instant::now();
+        let running_connected_telemetry = GuiMcpTelemetry {
+            sessions: chip_mcp::McpSessionsSnapshot {
+                active_count: 1,
+                sessions: vec![chip_mcp::McpSessionInfo {
+                    session_id: "chipmcp-1234567890abcdef12345678".to_string(),
+                    client_name: "Antigravity".to_string(),
+                    client_version: Some("1.0.0".to_string()),
+                    connected_at: now,
+                    last_activity_at: now,
+                    request_count: 3,
+                    tool_call_count: 1,
+                    in_flight_tool: Some("project_info".to_string()),
+                }],
+                next_expiry_in: Some(std::time::Duration::from_secs(120)),
+                stateless_request_count: 0,
+            },
+            ..running_localhost_telemetry.clone()
         };
 
         for theme in AppTheme::ALL {
@@ -1499,6 +1568,12 @@ mod tests {
                             "running_matching_config",
                             UserPreferences::default(),
                             running_localhost_telemetry.clone(),
+                            false,
+                        ),
+                        (
+                            "running_connected_agents",
+                            UserPreferences::default(),
+                            running_connected_telemetry.clone(),
                             false,
                         ),
                         (
@@ -1943,6 +2018,7 @@ mod tests {
             active_config: Some(HttpServerConfig::loopback(7843)),
             total_calls: 0,
             recent_calls: Default::default(),
+            sessions: Default::default(),
         };
         assert_eq!(
             click_button(&mut local_prefs, &running, "Stop Server"),

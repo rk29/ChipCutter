@@ -590,3 +590,192 @@ fn gui_mcp_e2e_live_authoring_controls_undo_redo_and_viewport_png_capture() {
 
     app.stop_embedded_mcp_server();
 }
+
+fn extract_session_id_header(head: &str) -> Option<String> {
+    head.lines().find_map(|line| {
+        let (k, v) = line.split_once(':')?;
+        if k.trim().eq_ignore_ascii_case("mcp-session-id") {
+            Some(v.trim().to_string())
+        } else {
+            None
+        }
+    })
+}
+
+#[test]
+fn gui_mcp_e2e_session_tracking_in_flight_no_deadlock_delete_and_idle_expiry() {
+    let ctx = egui::Context::default();
+    let mut app = ChipCutterApp::new_headless(&ctx);
+    let token = chip_mcp::generate_bearer_token();
+    let addr = app
+        .start_embedded_mcp_server_with_idle_ttl(
+            &ctx,
+            "127.0.0.1",
+            0,
+            Some(token.clone()),
+            Duration::from_millis(180),
+        )
+        .expect("start authenticated loopback GUI MCP server with short idle TTL");
+    let host = format!("127.0.0.1:{}", addr.port());
+    let auth_header = format!("Bearer {token}");
+
+    // 1. Initialize with hostile clientInfo -> captures per-client Mcp-Session-Id & sanitizes label.
+    let init_payload = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": MCP_PROTOCOL_VERSION,
+            "clientInfo": {
+                "name": "  Live\x1b\r\n\u{202E}✓MachinistBot  ",
+                "version": "4.2.1\t☑"
+            }
+        }
+    })
+    .to_string();
+    let (st, head, _) = send_http(
+        addr,
+        "POST",
+        "/mcp",
+        &host,
+        &[
+            ("Content-Type", "application/json"),
+            ("Authorization", auth_header.as_str()),
+        ],
+        &init_payload,
+    );
+    assert_eq!(st, 200);
+    let sid = extract_session_id_header(&head).expect("initialize must mint Mcp-Session-Id");
+
+    let tel1 = app.mcp_telemetry_snapshot();
+    assert_eq!(tel1.sessions.active_count, 1);
+    assert_eq!(tel1.sessions.sessions[0].client_name, "Live MachinistBot");
+    assert_eq!(
+        tel1.sessions.sessions[0].client_version.as_deref(),
+        Some("4.2.1")
+    );
+
+    // 2. Launch a live `gui_get_session_state` tool call on a background thread.
+    //    Wait until `in_flight_tool == Some("gui_get_session_state")` is visible to the UI thread
+    //    BEFORE pumping `step_mcp_headless`, proving status bar polling & rendering NEVER deadlock
+    //    while `McpServer::lock()` is held waiting on the UI thread!
+    let done = Arc::new(AtomicBool::new(false));
+    let done_w = Arc::clone(&done);
+    let sid_call = sid.clone();
+    let host_call = host.clone();
+    let auth_call = auth_header.clone();
+    let call_thread = std::thread::spawn(move || {
+        let body = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "gui_get_session_state", "arguments": {} }
+        })
+        .to_string();
+        let res = send_http(
+            addr,
+            "POST",
+            "/mcp",
+            &host_call,
+            &[
+                ("Content-Type", "application/json"),
+                ("Authorization", auth_call.as_str()),
+                ("Mcp-Session-Id", sid_call.as_str()),
+            ],
+            &body,
+        );
+        done_w.store(true, Ordering::Release);
+        res
+    });
+
+    let wait_deadline = Instant::now() + Duration::from_secs(5);
+    let mut saw_in_flight = false;
+    while Instant::now() < wait_deadline {
+        let snap = app.status_bar_snapshot();
+        if let chip_gui::app::status_bar::StatusBarMcpPillState::ConnectedAgents {
+            in_flight_tool: Some(ref tool),
+            ..
+        } = snap.mcp_state
+            && tool == "gui_get_session_state"
+        {
+            saw_in_flight = true;
+            assert!(snap.mcp_tooltip.contains("running gui_get_session_state"));
+            assert!(!snap.mcp_tooltip.contains(&token));
+            // Also render the status bar right while the tool call is blocked on the UI thread!
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    time: Some(0.2),
+                    ..Default::default()
+                },
+                |ui| {
+                    app.draw_bottom_status_bar(ui);
+                    egui::CentralPanel::default().show(ui, |_ui| {});
+                },
+            );
+            out.textures_delta.clear();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(
+        saw_in_flight,
+        "UI thread must observe in_flight_tool without deadlocking before pumping MCP queue"
+    );
+
+    // Now pump the UI thread to complete the tool call cleanly.
+    let pump_deadline = Instant::now() + Duration::from_secs(10);
+    while !done.load(Ordering::Acquire) {
+        assert!(Instant::now() < pump_deadline, "timed out pumping UI");
+        app.step_mcp_headless(&ctx);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let (st_call, _, _) = call_thread.join().expect("tool call thread panicked");
+    assert_eq!(st_call, 200);
+
+    let tel_after = app.mcp_telemetry_snapshot();
+    assert_eq!(tel_after.sessions.active_count, 1);
+    assert!(tel_after.sessions.sessions[0].in_flight_tool.is_none());
+    assert_eq!(tel_after.sessions.sessions[0].tool_call_count, 1);
+    assert!(tel_after.sessions.sessions[0].request_count >= 2);
+
+    // 3. Explicit DELETE /mcp removes the tracked session while keeping the server running.
+    let (st_del, _, _) = send_http(
+        addr,
+        "DELETE",
+        "/mcp",
+        &host,
+        &[
+            ("Authorization", auth_header.as_str()),
+            ("Mcp-Session-Id", sid.as_str()),
+        ],
+        "",
+    );
+    assert_eq!(st_del, 204);
+    assert!(app.is_mcp_server_running());
+    assert_eq!(app.mcp_telemetry_snapshot().sessions.active_count, 0);
+
+    // 4. Reconnect and let idle TTL expire automatically while server keeps running.
+    let (st_reinit, _, _) = send_http(
+        addr,
+        "POST",
+        "/mcp",
+        &host,
+        &[
+            ("Content-Type", "application/json"),
+            ("Authorization", auth_header.as_str()),
+        ],
+        &init_payload,
+    );
+    assert_eq!(st_reinit, 200);
+    assert_eq!(app.mcp_telemetry_snapshot().sessions.active_count, 1);
+
+    std::thread::sleep(Duration::from_millis(260));
+    assert!(app.is_mcp_server_running());
+    assert_eq!(app.mcp_telemetry_snapshot().sessions.active_count, 0);
+
+    app.stop_embedded_mcp_server();
+}

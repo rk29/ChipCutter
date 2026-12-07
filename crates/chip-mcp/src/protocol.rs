@@ -130,10 +130,19 @@ pub struct InitializeParams {
     pub client_info: Option<ImplementationInfo>,
 }
 
+/// Maximum length (in printable ASCII characters) retained for sanitized client names.
+pub const MAX_SANITIZED_CLIENT_LABEL_CHARS: usize = 64;
+/// Maximum length (in printable ASCII characters) retained for sanitized client versions.
+pub const MAX_SANITIZED_CLIENT_VERSION_CHARS: usize = 32;
+/// Fallback label used when an MCP client omits or provides an empty/non-printable name.
+pub const FALLBACK_CLIENT_NAME: &str = "MCP Agent";
+
 /// Client or server implementation metadata.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ImplementationInfo {
+    #[serde(default)]
     pub name: String,
+    #[serde(default)]
     pub version: String,
 }
 
@@ -380,5 +389,133 @@ pub fn negotiate_protocol_version(requested: Option<&str>) -> String {
     match requested.map(str::trim) {
         Some(MCP_PROTOCOL_FALLBACK_VERSION) => MCP_PROTOCOL_FALLBACK_VERSION.to_string(),
         _ => MCP_PROTOCOL_VERSION.to_string(),
+    }
+}
+
+/// Filters `raw` to printable ASCII (`0x20..=0x7E`), collapses control/whitespace runs to single
+/// ASCII spaces, trims outer whitespace, and caps length at `max_chars`.
+#[must_use]
+pub fn sanitize_printable_ascii(raw: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let mut out = String::with_capacity(raw.len().min(max_chars));
+    let mut pending_space = false;
+
+    for ch in raw.chars() {
+        if ch.is_whitespace() || ch.is_control() {
+            if !out.is_empty() {
+                pending_space = true;
+            }
+            continue;
+        }
+        let code = ch as u32;
+        if !(0x21..=0x7E).contains(&code) {
+            // Drop non-ASCII, bidi override/isolate controls, emoji, and exotic UI glyphs.
+            continue;
+        }
+        if pending_space {
+            if out.len() + 1 >= max_chars {
+                break;
+            }
+            out.push(' ');
+            pending_space = false;
+        }
+        if out.len() >= max_chars {
+            break;
+        }
+        out.push(ch);
+    }
+
+    while out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
+/// Strictly sanitizes an untrusted MCP `clientInfo.name` for safe display in desktop UI surfaces.
+///
+/// Retains printable ASCII (`0x20..=0x7E`) only, collapses control/whitespace runs to single ASCII
+/// spaces, trims, caps at [`MAX_SANITIZED_CLIENT_LABEL_CHARS`] (64 chars), and falls back to
+/// [`FALLBACK_CLIENT_NAME`] (`"MCP Agent"`) when empty.
+#[must_use]
+pub fn sanitize_client_label(raw: &str) -> String {
+    let cleaned = sanitize_printable_ascii(raw, MAX_SANITIZED_CLIENT_LABEL_CHARS);
+    if cleaned.is_empty() {
+        FALLBACK_CLIENT_NAME.to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// Strictly sanitizes an untrusted MCP `clientInfo.version` for safe display, returning `None`
+/// when missing or empty after stripping non-printable / non-ASCII characters.
+#[must_use]
+pub fn sanitize_client_version(raw: &str) -> Option<String> {
+    let cleaned = sanitize_printable_ascii(raw, MAX_SANITIZED_CLIENT_VERSION_CHARS);
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned)
+    }
+}
+
+/// Strictly sanitizes an untrusted MCP tool name for status telemetry display.
+#[must_use]
+pub fn sanitize_tool_label(raw: &str) -> Option<String> {
+    let cleaned = sanitize_printable_ascii(raw, MAX_SANITIZED_CLIENT_LABEL_CHARS);
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_client_label_strips_controls_bidi_unicode_and_caps_at_64_chars() {
+        assert_eq!(sanitize_client_label("  Claude\t\r\nCode  "), "Claude Code");
+        assert_eq!(
+            sanitize_client_label("Agent\u{202E}✓☑☐▾▸↳\u{200F} v2"),
+            "Agent v2"
+        );
+        assert_eq!(sanitize_client_label(""), FALLBACK_CLIENT_NAME);
+        assert_eq!(
+            sanitize_client_label("   \n\r\t\x00✓☑\u{202E}   "),
+            FALLBACK_CLIENT_NAME
+        );
+
+        let long = "A".repeat(120);
+        let sanitized = sanitize_client_label(&long);
+        assert_eq!(sanitized.len(), MAX_SANITIZED_CLIENT_LABEL_CHARS);
+        assert!(sanitized.bytes().all(|b| (0x20..=0x7E).contains(&b)));
+    }
+
+    #[test]
+    fn initialize_params_parses_with_missing_or_partial_client_info() {
+        let missing: InitializeParams =
+            serde_json::from_value(serde_json::json!({ "protocolVersion": "2025-03-26" }))
+                .unwrap_or_default();
+        assert!(missing.client_info.is_none());
+
+        let name_only: InitializeParams = serde_json::from_value(serde_json::json!({
+            "protocolVersion": "2025-03-26",
+            "clientInfo": { "name": "Cursor" }
+        }))
+        .unwrap_or_default();
+        let info = name_only.client_info.unwrap_or_default();
+        assert_eq!(info.name, "Cursor");
+        assert_eq!(info.version, "");
+
+        let empty_obj: InitializeParams = serde_json::from_value(serde_json::json!({
+            "clientInfo": {}
+        }))
+        .unwrap_or_default();
+        let info = empty_obj.client_info.unwrap_or_default();
+        assert_eq!(info.name, "");
+        assert_eq!(info.version, "");
     }
 }

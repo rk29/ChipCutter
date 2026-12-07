@@ -279,4 +279,5 @@ pub struct GuiState {
     pub missing_model: Option<MissingModelCapture>,
     pub vp_measure: Option<ViewportMeasureCapture>,
     pub workspace_polish: super::WorkspacePolishCapture,
+    pub mcp_agent_status: super::McpAgentStatusCapture,
 }

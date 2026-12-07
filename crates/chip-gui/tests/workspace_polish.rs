@@ -9,6 +9,12 @@
 //!   real egui pointer-click MCP server start/stop lifecycle, and mandatory non-loopback
 //!   bearer-token redirect to `Application Settings -> MCP Server`.
 
+use std::{
+    io::{Read as _, Write as _},
+    net::{SocketAddr, TcpStream},
+    time::Duration,
+};
+
 use chip_gui::{
     app::{
         ChipCutterApp,
@@ -535,4 +541,320 @@ fn opening_sample_or_project_resets_isometric_camera_and_frames_model_stock_and_
             && (fresh_app.camera().distance_mm - before_rebind_dist).abs() < 1e-9,
         "associative ReloadRebind must preserve user orbit/pan/zoom"
     );
+}
+
+fn send_mcp_http(
+    addr: SocketAddr,
+    method: &str,
+    host_header: &str,
+    extra_headers: &[(&str, &str)],
+    body: &str,
+) -> (u16, String, String) {
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
+        .expect("connect to embedded GUI MCP HTTP server");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut req = format!(
+        "{method} /mcp HTTP/1.1\r\nHost: {host_header}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        body.len()
+    );
+    for (k, v) in extra_headers {
+        req.push_str(k);
+        req.push_str(": ");
+        req.push_str(v);
+        req.push_str("\r\n");
+    }
+    req.push_str("\r\n");
+    req.push_str(body);
+    stream.write_all(req.as_bytes()).unwrap();
+    stream.flush().unwrap();
+
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).unwrap();
+    let (head, resp_body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
+    let status = head
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+    (status, head.to_string(), resp_body.to_string())
+}
+
+fn extract_mcp_session_id(head: &str) -> Option<String> {
+    head.lines().find_map(|line| {
+        let (k, v) = line.split_once(':')?;
+        if k.trim().eq_ignore_ascii_case("mcp-session-id") {
+            Some(v.trim().to_string())
+        } else {
+            None
+        }
+    })
+}
+
+#[test]
+fn status_bar_connected_agent_indicator_lifecycle_and_30_frame_dark_light_stability() {
+    for theme in [AppTheme::Dark, AppTheme::Light] {
+        let ctx = egui::Context::default();
+        apply_theme(&ctx, theme);
+        let mut app = ChipCutterApp::new_headless(&ctx);
+        app.configure_mcp_prefs_headless("127.0.0.1", 0, None);
+
+        let mut heights = Vec::with_capacity(30);
+        let mut sid_a = String::new();
+        let mut sid_b = String::new();
+
+        for frame in 0..30 {
+            match frame {
+                5 => {
+                    assert!(app.toggle_mcp_server_from_status_bar(&ctx));
+                    let snap = app.status_bar_snapshot();
+                    assert_eq!(snap.connected_agent_count, 0);
+                    assert!(snap.mcp_state.is_listening());
+                }
+                10 => {
+                    let addr = app.mcp_bound_addr().expect("running bound addr");
+                    let host = format!("127.0.0.1:{}", addr.port());
+                    let body = serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {
+                            "protocolVersion": chip_mcp::MCP_PROTOCOL_VERSION,
+                            "clientInfo": {
+                                "name": "  Antigravity\r\n\t\u{202E}✓☑Agent  ",
+                                "version": "3.1\t▾"
+                            }
+                        }
+                    })
+                    .to_string();
+                    let (st, head, _) = send_mcp_http(
+                        addr,
+                        "POST",
+                        &host,
+                        &[("Content-Type", "application/json")],
+                        &body,
+                    );
+                    assert_eq!(st, 200);
+                    sid_a = extract_mcp_session_id(&head).expect("session A id");
+
+                    let snap = app.status_bar_snapshot();
+                    assert_eq!(snap.connected_agent_count, 1);
+                    assert!(snap.mcp_state.is_connected());
+                    assert!(snap.mcp_pill_label.is_ascii());
+                    assert_eq!(
+                        snap.mcp_pill_label,
+                        format!("MCP: Antigravity Agent ({})", addr.port())
+                    );
+                    assert!(snap.mcp_tooltip.contains("Antigravity Agent 3.1"));
+                    assert!(!snap.mcp_tooltip.contains('✓'));
+                    assert!(!snap.mcp_tooltip.contains('\u{202E}'));
+                }
+                15 => {
+                    let addr = app.mcp_bound_addr().expect("running bound addr");
+                    let host = format!("127.0.0.1:{}", addr.port());
+                    let body = serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": 2,
+                        "method": "initialize",
+                        "params": {
+                            "protocolVersion": chip_mcp::MCP_PROTOCOL_VERSION,
+                            "clientInfo": { "name": "SecondBot", "version": "1.0" }
+                        }
+                    })
+                    .to_string();
+                    let (st, head, _) = send_mcp_http(
+                        addr,
+                        "POST",
+                        &host,
+                        &[("Content-Type", "application/json")],
+                        &body,
+                    );
+                    assert_eq!(st, 200);
+                    sid_b = extract_mcp_session_id(&head).expect("session B id");
+
+                    let snap = app.status_bar_snapshot();
+                    assert_eq!(snap.connected_agent_count, 2);
+                    assert_eq!(
+                        snap.mcp_pill_label,
+                        format!("MCP: 2 Agents ({})", addr.port())
+                    );
+                }
+                20 => {
+                    let addr = app.mcp_bound_addr().expect("running bound addr");
+                    let host = format!("127.0.0.1:{}", addr.port());
+                    let (st_a, _, _) = send_mcp_http(
+                        addr,
+                        "DELETE",
+                        &host,
+                        &[("Mcp-Session-Id", sid_a.as_str())],
+                        "",
+                    );
+                    assert_eq!(st_a, 204);
+                    let (st_b, _, _) = send_mcp_http(
+                        addr,
+                        "DELETE",
+                        &host,
+                        &[("Mcp-Session-Id", sid_b.as_str())],
+                        "",
+                    );
+                    assert_eq!(st_b, 204);
+
+                    let snap = app.status_bar_snapshot();
+                    assert!(app.is_mcp_server_running());
+                    assert_eq!(snap.connected_agent_count, 0);
+                    assert!(snap.mcp_state.is_listening());
+                    assert_eq!(
+                        snap.mcp_pill_label,
+                        format!("MCP: 127.0.0.1:{}", addr.port())
+                    );
+                }
+                25 => {
+                    assert!(!app.toggle_mcp_server_from_status_bar(&ctx));
+                    assert_eq!(app.status_bar_snapshot().mcp_pill_label, "MCP: Off");
+                }
+                _ => {}
+            }
+
+            let mut central_bottom = 0.0_f32;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 800.0),
+                    )),
+                    time: Some(frame as f64 * 0.016),
+                    ..Default::default()
+                },
+                |ui| {
+                    app.draw_bottom_status_bar(ui);
+                    let resp = egui::CentralPanel::default().show(ui, |_ui| {});
+                    central_bottom = resp.response.rect.bottom();
+                },
+            );
+            out.textures_delta.clear();
+            heights.push(800.0 - central_bottom);
+        }
+
+        let base = heights[2];
+        assert!(
+            (base - STATUS_BAR_HEIGHT).abs() <= 2.0,
+            "theme={theme:?}: expected status bar height near {STATUS_BAR_HEIGHT}, got {base}"
+        );
+        for (idx, &h) in heights.iter().enumerate().skip(3) {
+            let dh = (h - base).abs();
+            assert!(
+                dh <= 1.0,
+                "theme={theme:?} frame={idx}: status bar drifted across connected-agent states by dh={dh:.2} ({h:.2} vs {base:.2})"
+            );
+        }
+        app.stop_embedded_mcp_server();
+    }
+}
+
+#[test]
+fn status_bar_connected_agent_idle_ttl_and_network_bearer_non_leakage() {
+    let ctx = egui::Context::default();
+    let mut app = ChipCutterApp::new_headless(&ctx);
+    let secret_token = chip_mcp::generate_bearer_token();
+    let bound = app
+        .start_embedded_mcp_server_with_idle_ttl(
+            &ctx,
+            "0.0.0.0",
+            0,
+            Some(secret_token.clone()),
+            Duration::from_millis(120),
+        )
+        .expect("start authenticated network MCP server");
+    let connect_addr = SocketAddr::from(([127, 0, 0, 1], bound.port()));
+    let host_hdr = format!("192.168.1.42:{}", bound.port());
+    let auth_hdr = format!("Bearer {secret_token}");
+
+    let init_body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": chip_mcp::MCP_PROTOCOL_VERSION,
+            "clientInfo": { "name": "ShopFloorAgent", "version": "1.2" }
+        }
+    })
+    .to_string();
+    let (st, _, _) = send_mcp_http(
+        connect_addr,
+        "POST",
+        &host_hdr,
+        &[
+            ("Content-Type", "application/json"),
+            ("Authorization", auth_hdr.as_str()),
+        ],
+        &init_body,
+    );
+    assert_eq!(st, 200);
+
+    let snap_connected = app.status_bar_snapshot();
+    assert_eq!(snap_connected.connected_agent_count, 1);
+    assert!(matches!(
+        snap_connected.mcp_state,
+        StatusBarMcpPillState::ConnectedAgents {
+            is_network_auth: true,
+            ..
+        }
+    ));
+    assert_eq!(
+        snap_connected.mcp_pill_label,
+        format!("MCP: ShopFloorAgent ({}) [Auth]", bound.port())
+    );
+    assert!(snap_connected.mcp_tooltip.contains("Bearer auth active"));
+
+    let token_prefix = &secret_token[..16];
+    assert!(!snap_connected.mcp_pill_label.contains(&secret_token));
+    assert!(!snap_connected.mcp_pill_label.contains(token_prefix));
+    assert!(!snap_connected.mcp_tooltip.contains(&secret_token));
+    assert!(!snap_connected.mcp_tooltip.contains(token_prefix));
+
+    // Render a frame and verify neither rendered text nor session snapshot leaks the token.
+    let mut out = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            time: Some(0.5),
+            ..Default::default()
+        },
+        |ui| {
+            app.draw_bottom_status_bar(ui);
+            egui::CentralPanel::default().show(ui, |_ui| {});
+        },
+    );
+    out.textures_delta.clear();
+    let texts = collect_texts(&out.shapes);
+    assert!(
+        texts
+            .iter()
+            .any(|(t, _)| t == &snap_connected.mcp_pill_label)
+    );
+    for (t, _) in &texts {
+        assert!(!t.contains(&secret_token) && !t.contains(token_prefix));
+    }
+
+    // Wait past idle TTL and verify status bar reverts cleanly to listening [Auth] while running.
+    std::thread::sleep(Duration::from_millis(200));
+    let snap_reverted = app.status_bar_snapshot();
+    assert!(app.is_mcp_server_running());
+    assert_eq!(snap_reverted.connected_agent_count, 0);
+    assert!(matches!(
+        snap_reverted.mcp_state,
+        StatusBarMcpPillState::RunningNetwork { port, .. } if port == bound.port()
+    ));
+    assert_eq!(
+        snap_reverted.mcp_pill_label,
+        format!("MCP: 0.0.0.0:{} [Auth]", bound.port())
+    );
+    assert!(!snap_reverted.mcp_tooltip.contains(&secret_token));
+    assert!(!snap_reverted.mcp_tooltip.contains(token_prefix));
+
+    app.stop_embedded_mcp_server();
 }
