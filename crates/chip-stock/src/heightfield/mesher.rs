@@ -150,7 +150,11 @@ pub fn tessellate_stock_mesh_with_options(
 
     let cell_top_color = |vidx: usize, is_side: bool| -> [f32; 4] {
         match color_mode {
-            SimStockColorMode::Metallic => stock_cell_color(v_op[vidx], false, is_side),
+            SimStockColorMode::Metallic
+            | SimStockColorMode::CuttingSpeedHeatmap { .. }
+            | SimStockColorMode::FinishEstimateHeatmap { .. } => {
+                stock_cell_color(v_op[vidx], false, is_side)
+            }
             SimStockColorMode::ByOperation => stock_cell_color(v_op[vidx], true, is_side),
             SimStockColorMode::ErrorHeatmap {
                 tolerance_mm,
@@ -168,19 +172,27 @@ pub fn tessellate_stock_mesh_with_options(
         }
     };
     let is_heatmap = matches!(color_mode, SimStockColorMode::ErrorHeatmap { .. });
+    let want_op_idx = options.include_vertex_op_idx || color_mode.is_surface_analysis_heatmap();
 
     let mut mesh = SimStockMesh {
         vertices: Vec::with_capacity(vtotal / 2),
         indices: Vec::with_capacity(vtotal),
+        vertex_op_idx: if want_op_idx {
+            Vec::with_capacity(vtotal / 2)
+        } else {
+            Vec::new()
+        },
     };
 
+    #[allow(clippy::too_many_arguments)]
     let push_quad = |mesh: &mut SimStockMesh,
                      p0: [f32; 3],
                      p1: [f32; 3],
                      p2: [f32; 3],
                      p3: [f32; 3],
                      normal: [f32; 3],
-                     color: [f32; 4]| {
+                     color: [f32; 4],
+                     op_tag: u32| {
         let base = mesh.vertices.len() as u32;
         mesh.vertices.extend_from_slice(&[
             SimColoredVertex {
@@ -204,6 +216,10 @@ pub fn tessellate_stock_mesh_with_options(
                 color_rgba: color,
             },
         ]);
+        if want_op_idx {
+            mesh.vertex_op_idx
+                .extend_from_slice(&[op_tag, op_tag, op_tag, op_tag]);
+        }
         mesh.indices
             .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     };
@@ -266,14 +282,19 @@ pub fn tessellate_stock_mesh_with_options(
                 let col = cell_top_color(idx, false);
                 let mut run_end = vi + 1;
                 if is_flat {
-                    while run_end < vx {
+                    let max_run_len = if want_op_idx && op0 != UNCUT_OP_IDX {
+                        4
+                    } else {
+                        vx
+                    };
+                    while run_end < vx && (run_end - vi) < max_run_len {
                         let r_idx = row + run_end;
                         let same_col = if is_heatmap {
                             let rc = cell_top_color(r_idx, false);
                             (rc[0] - col[0]).abs() < 0.05
                                 && (rc[1] - col[1]).abs() < 0.05
                                 && (rc[2] - col[2]).abs() < 0.05
-                        } else if color_by_op {
+                        } else if color_by_op || want_op_idx {
                             v_op[r_idx] == op0
                         } else {
                             (v_op[r_idx] == UNCUT_OP_IDX) == (op0 == UNCUT_OP_IDX)
@@ -303,6 +324,7 @@ pub fn tessellate_stock_mesh_with_options(
                     [x0, y1, z0_w],
                     normal,
                     col,
+                    op0,
                 );
 
                 vi = run_end;
@@ -334,6 +356,7 @@ pub fn tessellate_stock_mesh_with_options(
                 match (left, right) {
                     (Some((lb, lt, lidx)), None) => {
                         let col = cell_top_color(lidx, true);
+                        let op_tag = if vi == vx { UNCUT_OP_IDX } else { v_op[lidx] };
                         let (lb_w, lt_w) = (z_wcs(lb), z_wcs(lt));
                         push_quad(
                             &mut mesh,
@@ -343,10 +366,12 @@ pub fn tessellate_stock_mesh_with_options(
                             [x, y0, lt_w],
                             [1.0, 0.0, 0.0],
                             col,
+                            op_tag,
                         );
                     }
                     (None, Some((rb, rt, ridx))) => {
                         let col = cell_top_color(ridx, true);
+                        let op_tag = if vi == 0 { UNCUT_OP_IDX } else { v_op[ridx] };
                         let (rb_w, rt_w) = (z_wcs(rb), z_wcs(rt));
                         push_quad(
                             &mut mesh,
@@ -356,6 +381,7 @@ pub fn tessellate_stock_mesh_with_options(
                             [x, y1, rt_w],
                             [-1.0, 0.0, 0.0],
                             col,
+                            op_tag,
                         );
                     }
                     (Some((lb, lt, lidx)), Some((rb, rt, ridx))) => {
@@ -371,6 +397,7 @@ pub fn tessellate_stock_mesh_with_options(
                                 [x, y0, lt_w],
                                 [1.0, 0.0, 0.0],
                                 col,
+                                v_op[ridx],
                             );
                         } else if rt > lt + 2e-4 {
                             let z_lo = z_wcs(lt.max(rb));
@@ -384,6 +411,7 @@ pub fn tessellate_stock_mesh_with_options(
                                 [x, y1, rt_w],
                                 [-1.0, 0.0, 0.0],
                                 col,
+                                v_op[lidx],
                             );
                         }
                     }
@@ -415,6 +443,7 @@ pub fn tessellate_stock_mesh_with_options(
                 match (front, back) {
                     (Some((fb, ft, fidx)), None) => {
                         let col = cell_top_color(fidx, true);
+                        let op_tag = if vj == vy { UNCUT_OP_IDX } else { v_op[fidx] };
                         let (fb_w, ft_w) = (z_wcs(fb), z_wcs(ft));
                         push_quad(
                             &mut mesh,
@@ -424,10 +453,12 @@ pub fn tessellate_stock_mesh_with_options(
                             [x1, y, ft_w],
                             [0.0, 1.0, 0.0],
                             col,
+                            op_tag,
                         );
                     }
                     (None, Some((bb, bt, bidx))) => {
                         let col = cell_top_color(bidx, true);
+                        let op_tag = if vj == 0 { UNCUT_OP_IDX } else { v_op[bidx] };
                         let (bb_w, bt_w) = (z_wcs(bb), z_wcs(bt));
                         push_quad(
                             &mut mesh,
@@ -437,6 +468,7 @@ pub fn tessellate_stock_mesh_with_options(
                             [x0, y, bt_w],
                             [0.0, -1.0, 0.0],
                             col,
+                            op_tag,
                         );
                     }
                     (Some((fb, ft, fidx)), Some((bb, bt, bidx))) => {
@@ -452,6 +484,7 @@ pub fn tessellate_stock_mesh_with_options(
                                 [x1, y, ft_w],
                                 [0.0, 1.0, 0.0],
                                 col,
+                                v_op[bidx],
                             );
                         } else if bt > ft + 2e-4 {
                             let z_lo = z_wcs(ft.max(bb));
@@ -465,6 +498,7 @@ pub fn tessellate_stock_mesh_with_options(
                                 [x0, y, bt_w],
                                 [0.0, -1.0, 0.0],
                                 col,
+                                v_op[fidx],
                             );
                         }
                     }
@@ -631,6 +665,7 @@ pub fn tessellate_stock_mesh_with_options(
                 corner_z[idx] = [z00, z10, z11, z01];
 
                 let col = cell_top_color(idx, false);
+                let op_tag = v_op[idx];
                 let base = mesh.vertices.len() as u32;
                 mesh.vertices.extend_from_slice(&[
                     SimColoredVertex {
@@ -654,6 +689,10 @@ pub fn tessellate_stock_mesh_with_options(
                         color_rgba: col,
                     },
                 ]);
+                if want_op_idx {
+                    mesh.vertex_op_idx
+                        .extend_from_slice(&[op_tag, op_tag, op_tag, op_tag]);
+                }
                 mesh.indices.extend_from_slice(&[
                     base,
                     base + 1,
@@ -677,6 +716,7 @@ pub fn tessellate_stock_mesh_with_options(
                 match (left, right) {
                     (Some(lidx), None) => {
                         let col = cell_top_color(lidx, true);
+                        let op_tag = if vi == vx { UNCUT_OP_IDX } else { v_op[lidx] };
                         let lb_w = z_wcs(v_zbot[lidx]);
                         let [_, lt0, lt1, _] = corner_z[lidx];
                         push_quad(
@@ -687,10 +727,12 @@ pub fn tessellate_stock_mesh_with_options(
                             [x, y0, z_wcs(lt0)],
                             [1.0, 0.0, 0.0],
                             col,
+                            op_tag,
                         );
                     }
                     (None, Some(ridx)) => {
                         let col = cell_top_color(ridx, true);
+                        let op_tag = if vi == 0 { UNCUT_OP_IDX } else { v_op[ridx] };
                         let rb_w = z_wcs(v_zbot[ridx]);
                         let [rt0, _, _, rt1] = corner_z[ridx];
                         push_quad(
@@ -701,6 +743,7 @@ pub fn tessellate_stock_mesh_with_options(
                             [x, y1, z_wcs(rt1)],
                             [-1.0, 0.0, 0.0],
                             col,
+                            op_tag,
                         );
                     }
                     (Some(lidx), Some(ridx)) => {
@@ -718,6 +761,7 @@ pub fn tessellate_stock_mesh_with_options(
                                 [x, y0, z_wcs(lt0.max(rt0))],
                                 [1.0, 0.0, 0.0],
                                 col,
+                                v_op[ridx],
                             );
                         } else if rt0 > lt0 + 2e-4 || rt1 > lt1 + 2e-4 {
                             let col = cell_top_color(lidx, false);
@@ -729,6 +773,7 @@ pub fn tessellate_stock_mesh_with_options(
                                 [x, y1, z_wcs(rt1.max(lt1))],
                                 [-1.0, 0.0, 0.0],
                                 col,
+                                v_op[lidx],
                             );
                         }
                     }
@@ -747,6 +792,7 @@ pub fn tessellate_stock_mesh_with_options(
                 match (front, back) {
                     (Some(fidx), None) => {
                         let col = cell_top_color(fidx, true);
+                        let op_tag = if vj == vy { UNCUT_OP_IDX } else { v_op[fidx] };
                         let fb_w = z_wcs(v_zbot[fidx]);
                         let [_, _, ft1, ft0] = corner_z[fidx];
                         push_quad(
@@ -757,10 +803,12 @@ pub fn tessellate_stock_mesh_with_options(
                             [x1, y, z_wcs(ft1)],
                             [0.0, 1.0, 0.0],
                             col,
+                            op_tag,
                         );
                     }
                     (None, Some(bidx)) => {
                         let col = cell_top_color(bidx, true);
+                        let op_tag = if vj == 0 { UNCUT_OP_IDX } else { v_op[bidx] };
                         let bb_w = z_wcs(v_zbot[bidx]);
                         let [bt0, bt1, _, _] = corner_z[bidx];
                         push_quad(
@@ -771,6 +819,7 @@ pub fn tessellate_stock_mesh_with_options(
                             [x0, y, z_wcs(bt0)],
                             [0.0, -1.0, 0.0],
                             col,
+                            op_tag,
                         );
                     }
                     (Some(fidx), Some(bidx)) => {
@@ -788,6 +837,7 @@ pub fn tessellate_stock_mesh_with_options(
                                 [x1, y, z_wcs(ft1.max(bt1))],
                                 [0.0, 1.0, 0.0],
                                 col,
+                                v_op[bidx],
                             );
                         } else if bt0 > ft0 + 2e-4 || bt1 > ft1 + 2e-4 {
                             let col = cell_top_color(fidx, false);
@@ -799,6 +849,7 @@ pub fn tessellate_stock_mesh_with_options(
                                 [x0, y, z_wcs(bt0.max(ft0))],
                                 [0.0, -1.0, 0.0],
                                 col,
+                                v_op[fidx],
                             );
                         }
                     }
@@ -839,10 +890,130 @@ pub fn tessellate_stock_mesh_with_options(
                 [x0, y0, zb0_w],
                 [0.0, 0.0, -1.0],
                 RAW_STOCK_SIDE_COLOR,
+                UNCUT_OP_IDX,
             );
             vi = run_end;
         }
     }
 
     mesh
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use chip_math::{Aabb3, DVec3};
+
+    use crate::{
+        cylindrical::CylindricalStock,
+        tridexel::TriDexelStock,
+        types::{Axis3, RotaryStockSpec, SimResolution, StockShapeSpec},
+    };
+
+    use super::*;
+
+    #[test]
+    fn vertex_op_idx_sidecar_is_empty_by_default_and_populated_on_request() {
+        let box_spec = StockShapeSpec::Box {
+            aabb_wcs: Aabb3::new(DVec3::new(0.0, 0.0, -10.0), DVec3::new(20.0, 20.0, 0.0)),
+        };
+
+        // 1. Heightfield (crisp + skinned)
+        let mut hf = HeightfieldStock::from_stock_spec(&box_spec, SimResolution::Standard).unwrap();
+        let center_idx = (hf.ny / 2) * hf.nx + (hf.nx / 2);
+        hf.z_stock[center_idx] -= 2.0;
+        hf.last_op_idx[center_idx] = 0;
+
+        let default_mesh = hf
+            .extract_mesh_with_options(SimMeshOptions::new(SimStockColorMode::ByOperation, false));
+        assert!(default_mesh.vertex_op_idx.is_empty());
+
+        for skin in [false, true] {
+            let tagged = hf.extract_mesh_with_options(SimMeshOptions::new(
+                SimStockColorMode::CuttingSpeedHeatmap {
+                    min_m_min: 100.0,
+                    target_m_min: 200.0,
+                    max_m_min: 300.0,
+                },
+                skin,
+            ));
+            assert_eq!(tagged.vertex_op_idx.len(), tagged.vertices.len());
+            assert!(tagged.vertex_op_idx.contains(&0));
+            assert!(tagged.vertex_op_idx.contains(&UNCUT_OP_IDX));
+        }
+
+        // 2. TriDexel (crisp + skinned)
+        let td = TriDexelStock::from_stock_spec(&box_spec, SimResolution::Standard).unwrap();
+        let td_default = td.extract_mesh_with_options(
+            None,
+            SimMeshOptions::new(SimStockColorMode::Metallic, false),
+        );
+        assert!(td_default.vertex_op_idx.is_empty());
+        for skin in [false, true] {
+            let td_tagged = td.extract_mesh_with_options(
+                None,
+                SimMeshOptions::new(
+                    SimStockColorMode::FinishEstimateHeatmap {
+                        target_cusp_um: 5.0,
+                        max_cusp_um: 30.0,
+                    },
+                    skin,
+                ),
+            );
+            assert_eq!(td_tagged.vertex_op_idx.len(), td_tagged.vertices.len());
+            assert!(td_tagged.vertex_op_idx.iter().all(|&op| op == UNCUT_OP_IDX));
+        }
+
+        // 3. Cylindrical (crisp + skinned)
+        let cyl_spec = StockShapeSpec::Cylinder {
+            axis: Axis3::X,
+            center_wcs: DVec3::ZERO,
+            radius_mm: 15.0,
+            min_axial_mm: -20.0,
+            max_axial_mm: 20.0,
+            aabb_wcs: Aabb3::new(
+                DVec3::new(-20.0, -15.0, -15.0),
+                DVec3::new(20.0, 15.0, 15.0),
+            ),
+        };
+        let rot = RotaryStockSpec {
+            axis: Axis3::X,
+            direction_sign: 1.0,
+            axis_letter: 'A',
+            center_wcs: DVec3::ZERO,
+            stock_u_min: -20.0,
+            stock_u_max: 20.0,
+            stock_outer_radius_mm: 15.0,
+            chuck_u_min: -40.0,
+            chuck_u_max: -20.0,
+            chuck_radius_mm: 25.0,
+        };
+        let mut cyl =
+            CylindricalStock::from_stock_spec(&cyl_spec, rot, SimResolution::Standard).unwrap();
+        cyl.r_stock[0] = 12.0;
+        cyl.last_op_idx[0] = 2;
+
+        let cyl_default = cyl.extract_mesh_with_options(
+            SimMeshOptions::new(SimStockColorMode::Metallic, false),
+            0.0,
+        );
+        assert!(cyl_default.vertex_op_idx.is_empty());
+
+        for skin in [false, true] {
+            let cyl_tagged = cyl.extract_mesh_with_options(
+                SimMeshOptions::new(
+                    SimStockColorMode::CuttingSpeedHeatmap {
+                        min_m_min: 100.0,
+                        target_m_min: 200.0,
+                        max_m_min: 300.0,
+                    },
+                    skin,
+                ),
+                0.0,
+            );
+            assert_eq!(cyl_tagged.vertex_op_idx.len(), cyl_tagged.vertices.len());
+            assert!(cyl_tagged.vertex_op_idx.contains(&2));
+            assert!(cyl_tagged.vertex_op_idx.contains(&UNCUT_OP_IDX));
+        }
+    }
 }

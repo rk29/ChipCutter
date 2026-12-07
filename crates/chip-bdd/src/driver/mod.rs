@@ -39,7 +39,7 @@ use chip_project::{
 };
 use chip_sim::{
     SetupSimulationResult, SimDiagnostic, SimDiagnosticCounts, SimEngineKind, SimIssueKind,
-    SimResolution, SimVerificationConfig,
+    SimResolution, SimVerificationConfig, SurfaceFinishReport,
 };
 use chip_sketch::{DxfImportReport, SketchTextSpec, SvgImportReport, VectorImportUnits};
 use chip_stock::StockErrorReport;
@@ -289,6 +289,7 @@ pub struct DriverSimResult {
     pub warning_count: usize,
     pub diagnostics: Vec<SimDiagnostic>,
     pub error_report: Option<StockErrorReport>,
+    pub surface_finish_report: Option<SurfaceFinishReport>,
     pub smooth_preview: Option<DriverSmoothPreviewSummary>,
     pub ray_probes: Vec<DriverRayProbeResult>,
     pub tab_verification: Option<DriverTabVerification>,
@@ -332,6 +333,7 @@ impl DriverSimResult {
             warning_count: counts.warnings,
             diagnostics: sim.diagnostics.clone(),
             error_report: sim.error_report.clone(),
+            surface_finish_report: sim.surface_finish_report.clone(),
             smooth_preview: None,
             ray_probes: Vec::new(),
             tab_verification: None,
@@ -392,6 +394,8 @@ pub struct DriverSimSetupRequest<'a> {
     pub initial_stock_from_part: bool,
     /// Extract raw vs. crease-preserving smoothed preview meshes and verify metrology invariance.
     pub smooth_preview: bool,
+    /// Evaluate surface cutting-speed, rubbing/dwell/spike, and theoretical finish roughness.
+    pub surface_finish: bool,
     /// Verify uncut holding-tab bridge Z material at every generated tab marker.
     pub verify_tabs: bool,
     /// Optional WCS rays `(origin, dir)` to probe solid stock spans in final stock.
@@ -431,6 +435,7 @@ impl<'a> DriverSimSetupRequest<'a> {
             verify_config,
             initial_stock_from_part: false,
             smooth_preview: false,
+            surface_finish: false,
             verify_tabs: false,
             probe_rays: Vec::new(),
             tolerance_mm: None,

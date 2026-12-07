@@ -53,5 +53,6 @@ pub use types::{
 };
 pub use visual::{
     MACHINED_METAL_COLOR, OPERATION_STOCK_PALETTE, RAW_STOCK_SIDE_COLOR, RAW_STOCK_TOP_COLOR,
-    SimStockColorMode, deviation_to_heatmap_rgba,
+    SimStockColorMode, cutting_speed_to_heatmap_rgba, deviation_to_heatmap_rgba,
+    finish_estimate_to_heatmap_rgba,
 };

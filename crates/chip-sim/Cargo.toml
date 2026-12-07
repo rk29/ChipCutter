@@ -19,6 +19,7 @@ chip-math.workspace = true
 chip-stock.workspace = true
 chip-tools.workspace = true
 chip-machines.workspace = true
+rayon.workspace = true
 serde.workspace = true
 
 [dev-dependencies]

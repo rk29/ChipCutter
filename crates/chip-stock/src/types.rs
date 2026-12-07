@@ -667,6 +667,10 @@ pub struct SimColoredVertex {
 pub struct SimMeshOptions {
     pub color_mode: SimStockColorMode,
     pub mesh_skinning: bool,
+    /// When `true`, meshers populate parallel [`SimStockMesh::vertex_op_idx`] tags
+    /// (`UNCUT_OP_IDX` for uncut raw stock faces, else cutting operation index) for
+    /// backend-agnostic surface-speed & finish post-passes.
+    pub include_vertex_op_idx: bool,
 }
 
 impl SimMeshOptions {
@@ -675,17 +679,21 @@ impl SimMeshOptions {
         Self {
             color_mode,
             mesh_skinning,
+            include_vertex_op_idx: color_mode.is_surface_analysis_heatmap(),
         }
+    }
+
+    #[inline]
+    pub const fn with_vertex_op_idx(mut self, include_vertex_op_idx: bool) -> Self {
+        self.include_vertex_op_idx = include_vertex_op_idx;
+        self
     }
 }
 
 impl From<SimStockColorMode> for SimMeshOptions {
     #[inline]
     fn from(color_mode: SimStockColorMode) -> Self {
-        Self {
-            color_mode,
-            mesh_skinning: false,
-        }
+        Self::new(color_mode, false)
     }
 }
 
@@ -694,6 +702,9 @@ impl From<SimStockColorMode> for SimMeshOptions {
 pub struct SimStockMesh {
     pub vertices: Vec<SimColoredVertex>,
     pub indices: Vec<u32>,
+    /// Optional parallel per-vertex cutting operation index (`UNCUT_OP_IDX` for uncut stock).
+    /// Empty when [`SimMeshOptions::include_vertex_op_idx`] was `false`.
+    pub vertex_op_idx: Vec<u32>,
 }
 
 /// Tracks the exact timeline position `(seg_idx, seg_u)` of an incrementally synchronized

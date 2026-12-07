@@ -3,6 +3,7 @@
 
 mod setup_sim;
 mod state;
+mod surface_finish;
 mod volumetric_and_collision;
 
 use crate::registry::StepRegistry;
@@ -15,5 +16,6 @@ pub use volumetric_and_collision::{verify_diagnostics_contain, verify_diagnostic
 /// Registers all stock simulation and crash/gouge verification BDD steps on `reg`.
 pub fn register(reg: &mut StepRegistry) {
     setup_sim::register(reg);
+    surface_finish::register(reg);
     volumetric_and_collision::register(reg);
 }

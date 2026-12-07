@@ -21,8 +21,10 @@ pub use envelope::{
     AnalyticCutterEnvelope, CutterEnvelopeShape, ToolAssemblyEnvelope, ToolAssemblyPart,
 };
 pub use feeds_speeds::{
-    ChipThinningHint, CuttingPreset, SurfaceSpeedPresetSpec, chipload_from_feed,
-    compute_adaptive_thinning_feed, compute_radial_chip_thinning, feed_from_chipload,
+    ChipThinningHint, CuttingPreset, SurfaceCutFlags, SurfaceFinishEstimate,
+    SurfaceSpeedPresetSpec, chipload_from_feed, classify_surface_cut,
+    compute_adaptive_thinning_feed, compute_radial_chip_thinning, effective_chipload_mm_tooth,
+    effective_cutting_speed_m_min, estimate_surface_finish, feed_from_chipload,
     rpm_from_surface_speed, surface_speed_from_rpm,
 };
 #[cfg(feature = "fusion-import")]

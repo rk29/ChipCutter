@@ -676,6 +676,7 @@ pub(crate) fn tool_simulate(
         verify_config.gouge_tol_mm = gt.max(1e-4);
     }
 
+    let surface_finish = arg_bool(args, "surface_finish").unwrap_or(false);
     let all_setups = arg_bool(args, "all_setups").unwrap_or(false);
     let report = if all_setups {
         let mut req =
@@ -685,6 +686,7 @@ pub(crate) fn tool_simulate(
         req.engine = engine;
         req.backend_choice = backend;
         req.verify_config = verify_config;
+        req.evaluate_surface_finish = surface_finish;
         let all = simulate_all_setups(&req)?;
         let mut passed = true;
         let setups_json: Vec<Value> = all
@@ -696,7 +698,7 @@ pub(crate) fn tool_simulate(
                     passed = false;
                 }
                 let setup_ref = project.setups.get(si);
-                json!({
+                let mut obj = json!({
                     "setup_id": setup_ref.map(|s| s.id.as_str()).unwrap_or(""),
                     "setup_name": setup_ref.map(|s| s.name.as_str()).unwrap_or(""),
                     "engine": res.engine,
@@ -709,7 +711,13 @@ pub(crate) fn tool_simulate(
                     "diagnostic_count": counts.total,
                     "issue_counts": counts,
                     "diagnostics": res.diagnostics,
-                })
+                });
+                if let Some(sf) = &res.surface_finish_report
+                    && let Some(map) = obj.as_object_mut()
+                {
+                    map.insert("surface_finish_report".to_string(), json!(sf));
+                }
+                obj
             })
             .collect();
         json!({
@@ -733,6 +741,7 @@ pub(crate) fn tool_simulate(
         req.engine = eff_engine;
         req.backend_choice = backend;
         req.verify_config = verify_config;
+        req.evaluate_surface_finish = surface_finish;
 
         let res = simulate_project_setup(&req)?;
         let counts = res.diagnostic_counts();
@@ -778,24 +787,31 @@ pub(crate) fn tool_simulate(
             None
         };
 
+        let mut setup_obj = json!({
+            "setup_id": project.setups[si].id,
+            "setup_name": project.setups[si].name,
+            "engine": res.engine,
+            "passed": counts.passed(),
+            "total_time_sec": res.timeline.total_time_sec,
+            "initial_stock_volume_mm3": res.initial_stock_volume_mm3,
+            "remaining_stock_volume_mm3": res.remaining_stock_volume_mm3,
+            "critical_error_count": counts.critical_errors,
+            "warning_count": counts.warnings,
+            "diagnostic_count": counts.total,
+            "issue_counts": counts,
+            "diagnostics": res.diagnostics,
+            "exported_stock_stl": exported_stl,
+        });
+        if let Some(sf) = &res.surface_finish_report
+            && let Some(map) = setup_obj.as_object_mut()
+        {
+            map.insert("surface_finish_report".to_string(), json!(sf));
+        }
+
         json!({
             "project_name": project.project_name,
             "passed": counts.passed(),
-            "setups": [{
-                "setup_id": project.setups[si].id,
-                "setup_name": project.setups[si].name,
-                "engine": res.engine,
-                "passed": counts.passed(),
-                "total_time_sec": res.timeline.total_time_sec,
-                "initial_stock_volume_mm3": res.initial_stock_volume_mm3,
-                "remaining_stock_volume_mm3": res.remaining_stock_volume_mm3,
-                "critical_error_count": counts.critical_errors,
-                "warning_count": counts.warnings,
-                "diagnostic_count": counts.total,
-                "issue_counts": counts,
-                "diagnostics": res.diagnostics,
-                "exported_stock_stl": exported_stl,
-            }],
+            "setups": [setup_obj],
         })
     };
 

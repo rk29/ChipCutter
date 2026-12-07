@@ -10,7 +10,12 @@ use chip_stock::{
 #[cfg(feature = "gpu-compute")]
 use chip_stock::{GpuCheckpointCache, SimStockBackend as _, WgpuComputeBackend};
 
+use chip_tools::WorkpieceMaterialProfile;
+
 use crate::{
+    surface_finish::{
+        SurfaceFinishReport, evaluate_mesh_surface_finish, evaluate_stock_surface_finish,
+    },
     timeline::{ScrubSnapshot, SimulationTimeline},
     verifier::{SimDiagnostic, SimDiagnosticCounts, SimIssueKind, SimSeverity},
     verify_common::{push_segment_sweep_chords, slice_segment_range},
@@ -51,6 +56,8 @@ pub struct SetupSimulationResult {
     pub diagnostics: Vec<SimDiagnostic>,
     /// Quantitative stock-vs-target error volume & surface deviation metrics (when 3D target model exists).
     pub error_report: Option<StockErrorReport>,
+    /// Optional backend-agnostic surface cutting-speed, rubbing/dwell/spike, and finish-estimate report.
+    pub surface_finish_report: Option<SurfaceFinishReport>,
     /// Display name of the preceding Setup from which starting stock was carried over (`None` for raw blank).
     pub carried_over_from_setup: Option<String>,
 }
@@ -197,6 +204,56 @@ impl SetupSimulationResult {
         options: SimMeshOptions,
     ) -> SimStockMesh {
         stock.extract_stock_mesh_with_options(self.target_tridexel_stock.as_ref(), options)
+    }
+
+    /// Evaluates surface cutting-speed, rubbing/dwell/spike, and theoretical finish-estimate
+    /// metrics for `stock` (at the full timeline or up to `max_seg_idx`) against `material`.
+    pub fn evaluate_surface_finish(
+        &self,
+        stock: &SimulatedStock,
+        material: &WorkpieceMaterialProfile,
+        max_seg_idx: Option<usize>,
+    ) -> SurfaceFinishReport {
+        evaluate_stock_surface_finish(
+            stock,
+            self.target_tridexel_stock.as_ref(),
+            &self.timeline,
+            &self.operation_profiles,
+            material,
+            max_seg_idx,
+        )
+    }
+
+    /// Tessellates `stock` with `options` and, when `options.color_mode` is
+    /// [`SimStockColorMode::CuttingSpeedHeatmap`] or [`SimStockColorMode::FinishEstimateHeatmap`],
+    /// runs the `SegmentBvh` surface-analysis post-pass in-place to paint vertex colors and return
+    /// the matching [`SurfaceFinishReport`].
+    pub fn extract_stock_mesh_with_surface_analysis(
+        &self,
+        stock: &SimulatedStock,
+        options: SimMeshOptions,
+        material: &WorkpieceMaterialProfile,
+        max_seg_idx: Option<usize>,
+    ) -> (SimStockMesh, Option<SurfaceFinishReport>) {
+        let mut opts = options;
+        if opts.color_mode.is_surface_analysis_heatmap() {
+            opts.include_vertex_op_idx = true;
+        }
+        let mut mesh = self.extract_stock_mesh_with_options(stock, opts);
+        if opts.color_mode.is_surface_analysis_heatmap() {
+            let report = evaluate_mesh_surface_finish(
+                &mut mesh,
+                stock.rotary_spec(),
+                &self.timeline,
+                &self.operation_profiles,
+                material,
+                Some(opts.color_mode),
+                max_seg_idx,
+            );
+            (mesh, Some(report))
+        } else {
+            (mesh, None)
+        }
     }
 
     /// Reconstructs the exact [`SimulatedStock`] state at `time_sec` by restoring the nearest
@@ -561,6 +618,7 @@ mod tests {
             operation_profiles: Vec::new(),
             diagnostics,
             error_report: None,
+            surface_finish_report: None,
             carried_over_from_setup: None,
         }
     }

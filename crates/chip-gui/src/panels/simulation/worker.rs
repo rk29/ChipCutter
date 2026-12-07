@@ -675,6 +675,7 @@ impl SimulationPanelState {
                     engine,
                     backend_choice,
                     verify_config,
+                    evaluate_surface_finish: false,
                     cancel: Some(&cancel_flag),
                     progress: Some(progress_tracker.full_scope()),
                 });
@@ -833,6 +834,7 @@ impl SimulationPanelState {
                 engine,
                 backend_choice,
                 verify_config,
+                evaluate_surface_finish: false,
                 cancel: Some(&cancel_flag),
                 progress: Some(progress_tracker.full_scope()),
             });

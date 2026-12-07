@@ -17,4 +17,6 @@ pub struct SimulationState {
     pub undercut_slot_height_mm: f64,
     pub rotary_valid_sim: Option<DriverSimResult>,
     pub rotary_chuck_sim: Option<DriverSimResult>,
+    pub baseline_sim_without_surface_finish: Option<DriverSimResult>,
+    pub surface_finish_rerun_sim: Option<DriverSimResult>,
 }

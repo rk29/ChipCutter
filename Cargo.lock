@@ -976,6 +976,7 @@ dependencies = [
  "chip-sketch",
  "chip-stock",
  "chip-tools",
+ "rayon",
  "serde",
 ]
 

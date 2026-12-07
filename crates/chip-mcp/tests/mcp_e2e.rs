@@ -1230,3 +1230,66 @@ fn portable_model_paths_cad_import_mesh_and_cad_import_2d() {
     assert!(!err);
     assert_eq!(val_def["error_count"], 0, "deferred 2d validate: {val_def}");
 }
+
+#[test]
+fn mcp_simulate_surface_finish_emits_report_and_preserves_metrology() {
+    let tmp = ScopedTempDir::new("surface_finish_report");
+    let mut backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
+        initial_project: None,
+        config_dir: Some(tmp.0.join("cfg")),
+        allow_write: true,
+    })
+    .unwrap();
+
+    let (err, sample_res) = backend_call_tool(
+        &mut backend,
+        "samples_manage",
+        json!({
+            "action": "load",
+            "slug": "machined-plate",
+            "output_dir": tmp.0.join("plate").display().to_string(),
+        }),
+    );
+    assert!(!err, "samples_manage load failed: {sample_res}");
+
+    let (err, sim_base) = backend_call_tool(
+        &mut backend,
+        "simulate",
+        json!({ "backend": "cpu", "resolution": "standard" }),
+    );
+    assert!(!err, "baseline simulate failed: {sim_base}");
+    assert!(
+        sim_base["setups"][0].get("surface_finish_report").is_none(),
+        "baseline simulate should omit surface_finish_report"
+    );
+
+    let (err, sim_sf) = backend_call_tool(
+        &mut backend,
+        "simulate",
+        json!({ "backend": "cpu", "resolution": "standard", "surface_finish": true }),
+    );
+    assert!(!err, "surface_finish simulate failed: {sim_sf}");
+    let sf = &sim_sf["setups"][0]["surface_finish_report"];
+    assert!(
+        sf.is_object(),
+        "expected structured surface_finish_report object: {sim_sf}"
+    );
+    assert!(
+        sf["analyzed_vertex_count"].as_u64().unwrap_or(0) > 0,
+        "expected analyzed_vertex_count > 0: {sf}"
+    );
+    assert!(
+        sf["median_vc_m_min"]
+            .as_f64()
+            .is_some_and(|v| v.is_finite() && v >= 0.0),
+        "expected finite median_vc_m_min: {sf}"
+    );
+    assert_eq!(
+        sim_base["setups"][0]["remaining_stock_volume_mm3"],
+        sim_sf["setups"][0]["remaining_stock_volume_mm3"]
+    );
+    assert_eq!(
+        sim_base["setups"][0]["diagnostics"],
+        sim_sf["setups"][0]["diagnostics"]
+    );
+}

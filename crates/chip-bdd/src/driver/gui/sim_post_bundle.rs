@@ -92,7 +92,7 @@ impl GuiDriver {
             auto_generate_if_needed: true,
         };
         let _permit = GuiWorkerPermit::acquire();
-        let sim = self
+        let mut sim = self
             .app
             .simulate_setup_with_options_headless(
                 &self.ctx,
@@ -101,6 +101,12 @@ impl GuiDriver {
                 HEADLESS_GUI_TIMEOUT,
             )
             .map_err(|e| StepError::Execution(format!("GUI simulate_setup failed: {e}")))?;
+
+        if req.surface_finish {
+            let material = self.app.project().effective_workpiece_material();
+            sim.surface_finish_report =
+                Some(sim.evaluate_surface_finish(&sim.final_stock, &material, None));
+        }
 
         let tol_mm = req.tolerance_mm.unwrap_or(req.verify_config.gouge_tol_mm);
         let smooth_preview = if req.smooth_preview {

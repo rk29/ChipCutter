@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::model::CoolantMode;
+use crate::{materials::WorkpieceMaterialProfile, model::CoolantMode};
 
 /// Radial chip thinning diagnostic when `stepover_mm < 0.5 * diameter_mm`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -275,5 +275,223 @@ impl CuttingPreset {
             self.ramp_feed_mm_min = 0.5 * new_feed;
             self.plunge_feed_mm_min = new_feed / 3.0;
         }
+    }
+}
+
+/// Per-vertex cutting-state flags classifying rubbing, dwell, and velocity spikes against a
+/// [`WorkpieceMaterialProfile`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SurfaceCutFlags {
+    /// Effective surface speed `Vc_eff < 0.25 * Vc_min` or local chipload `fz < min_chip_thickness_mm`.
+    pub is_rubbing: bool,
+    /// Local surface feed velocity dropped below `0.15 * nominal_feed_mm_min` (stall / corner dwell).
+    pub is_dwell: bool,
+    /// Local surface feed velocity exceeded `1.35 * nominal_feed_mm_min` or `Vc_eff > 1.35 * Vc_max`.
+    pub is_speed_spike: bool,
+}
+
+/// Deterministic theoretical surface finish & cusp-height estimate for a machined surface point.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct SurfaceFinishEstimate {
+    /// Combined theoretical scallop/cusp height plus rubbing/dwell roughness proxy (`µm`).
+    pub estimated_cusp_um: f64,
+    /// Normalized surface finish quality score in `[0.0, 1.0]` (`1.0` = smoothest).
+    pub finish_score: f64,
+}
+
+/// Computes effective peripheral cutting speed `Vc_eff = π * D_eff * RPM / 1000.0` (`m/min`).
+/// Returns `0.0` for center-tip zero-diameter contact (`D_eff <= 0.0`) or non-finite inputs.
+#[inline]
+pub fn effective_cutting_speed_m_min(effective_diameter_mm: f64, spindle_rpm: f64) -> f64 {
+    if !effective_diameter_mm.is_finite()
+        || !spindle_rpm.is_finite()
+        || effective_diameter_mm <= 0.0
+        || spindle_rpm <= 0.0
+    {
+        return 0.0;
+    }
+    (std::f64::consts::PI * effective_diameter_mm * spindle_rpm) / 1000.0
+}
+
+/// Computes local effective chipload `fz = v_surf / (RPM * max(flutes, 1))` (`mm/tooth`).
+/// Returns `0.0` for non-positive or non-finite inputs.
+#[inline]
+pub fn effective_chipload_mm_tooth(surface_feed_mm_min: f64, spindle_rpm: f64, flutes: u32) -> f64 {
+    let denom = spindle_rpm * f64::from(flutes.max(1));
+    if !surface_feed_mm_min.is_finite()
+        || !denom.is_finite()
+        || surface_feed_mm_min <= 0.0
+        || denom <= 1e-9
+    {
+        return 0.0;
+    }
+    surface_feed_mm_min / denom
+}
+
+/// Classifies rubbing, dwell, and speed-spike zones for a machined surface contact against
+/// `material`'s recommended cutting-speed envelope and minimum chip thickness.
+#[inline]
+pub fn classify_surface_cut(
+    vc_eff_m_min: f64,
+    chipload_mm_tooth: f64,
+    surface_feed_mm_min: f64,
+    nominal_feed_mm_min: f64,
+    material: &WorkpieceMaterialProfile,
+) -> SurfaceCutFlags {
+    let (vc_min, vc_max) = material.recommended_sfm_range_m_min;
+    let vc = if vc_eff_m_min.is_finite() {
+        vc_eff_m_min.max(0.0)
+    } else {
+        0.0
+    };
+    let fz = if chipload_mm_tooth.is_finite() {
+        chipload_mm_tooth.max(0.0)
+    } else {
+        0.0
+    };
+    let v_surf = if surface_feed_mm_min.is_finite() {
+        surface_feed_mm_min.max(0.0)
+    } else {
+        0.0
+    };
+    let v_nom = if nominal_feed_mm_min.is_finite() {
+        nominal_feed_mm_min.max(0.0)
+    } else {
+        0.0
+    };
+
+    let low_vc_rub = vc_min > 1e-6 && vc < 0.25 * vc_min;
+    let thin_chip_rub =
+        material.min_chip_thickness_mm > 1e-9 && fz < material.min_chip_thickness_mm;
+    let is_rubbing = low_vc_rub || thin_chip_rub;
+
+    let is_dwell = v_nom > 1e-6 && v_surf < 0.15 * v_nom;
+    let feed_spike = v_nom > 1e-6 && v_surf > 1.35 * v_nom;
+    let vc_spike = vc_max > 1e-6 && vc > 1.35 * vc_max;
+    let is_speed_spike = feed_spike || vc_spike;
+
+    SurfaceCutFlags {
+        is_rubbing,
+        is_dwell,
+        is_speed_spike,
+    }
+}
+
+/// Estimates theoretical surface finish roughness (`estimated_cusp_um` and `[0.0, 1.0]`
+/// `finish_score`) combining pass-spacing scallop cusp, feed-per-tooth cusp `fz^2 / (8 * R_eff)`,
+/// and rubbing/dwell/spike surface-smear penalties.
+#[inline]
+pub fn estimate_surface_finish(
+    effective_tip_radius_mm: f64,
+    pass_spacing_mm: f64,
+    chipload_mm_tooth: f64,
+    flags: SurfaceCutFlags,
+) -> SurfaceFinishEstimate {
+    let fz = if chipload_mm_tooth.is_finite() {
+        chipload_mm_tooth.max(0.0)
+    } else {
+        0.0
+    };
+    let stepover = if pass_spacing_mm.is_finite() {
+        pass_spacing_mm.max(0.0)
+    } else {
+        0.0
+    };
+
+    let scallop_mm = if effective_tip_radius_mm.is_finite()
+        && effective_tip_radius_mm > 1e-6
+        && effective_tip_radius_mm < 500.0
+        && stepover > 0.0
+    {
+        let half_s = 0.5 * stepover;
+        if half_s >= effective_tip_radius_mm {
+            effective_tip_radius_mm
+        } else {
+            effective_tip_radius_mm
+                - (effective_tip_radius_mm * effective_tip_radius_mm - half_s * half_s).sqrt()
+        }
+    } else {
+        0.0
+    };
+
+    let r_feed = if effective_tip_radius_mm.is_finite() {
+        effective_tip_radius_mm.clamp(0.2, 50.0)
+    } else {
+        1.0
+    };
+    let feed_cusp_mm = (fz * fz) / (8.0 * r_feed);
+
+    let mut cusp_um = (scallop_mm + feed_cusp_mm) * 1000.0;
+    if flags.is_rubbing {
+        cusp_um = cusp_um * 1.5 + 12.0;
+    }
+    if flags.is_dwell {
+        cusp_um += 8.0;
+    }
+    if flags.is_speed_spike {
+        cusp_um += 6.0;
+    }
+
+    let finish_score = (-cusp_um / 25.0).exp().clamp(0.0, 1.0);
+    SurfaceFinishEstimate {
+        estimated_cusp_um: cusp_um,
+        finish_score,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::materials::{ALUMINUM_6061_T6_ID, builtin_workpiece_material_by_id};
+
+    #[test]
+    fn effective_cutting_speed_and_rubbing_classification() {
+        let alu = builtin_workpiece_material_by_id(ALUMINUM_6061_T6_ID).unwrap();
+        // Ball-nose center-tip (D_eff = 0) gives 0 m/min and triggers rubbing
+        let vc_tip = effective_cutting_speed_m_min(0.0, 12_000.0);
+        assert_eq!(vc_tip, 0.0);
+        let fz_ok = effective_chipload_mm_tooth(1200.0, 12_000.0, 2);
+        assert!((fz_ok - 0.05).abs() < 1e-9);
+        let tip_flags = classify_surface_cut(vc_tip, fz_ok, 1200.0, 1200.0, &alu);
+        assert!(tip_flags.is_rubbing);
+        assert!(!tip_flags.is_dwell);
+        assert!(!tip_flags.is_speed_spike);
+
+        // Optimal wall cut (D_eff = 6 mm, 12000 RPM -> Vc ≈ 226 m/min) is clean
+        let vc_wall = effective_cutting_speed_m_min(6.0, 12_000.0);
+        assert!(vc_wall > alu.recommended_sfm_range_m_min.0);
+        let wall_flags = classify_surface_cut(vc_wall, fz_ok, 1200.0, 1200.0, &alu);
+        assert!(!wall_flags.is_rubbing);
+        assert!(!wall_flags.is_dwell);
+        assert!(!wall_flags.is_speed_spike);
+
+        // Dwell and speed-spike thresholds
+        let dwell_flags = classify_surface_cut(vc_wall, fz_ok, 100.0, 1200.0, &alu);
+        assert!(dwell_flags.is_dwell);
+        let spike_flags = classify_surface_cut(vc_wall, fz_ok, 1800.0, 1200.0, &alu);
+        assert!(spike_flags.is_speed_spike);
+    }
+
+    #[test]
+    fn surface_finish_estimate_penalizes_coarse_stepover_and_rubbing() {
+        let clean = SurfaceCutFlags::default();
+        let fine = estimate_surface_finish(3.0, 0.25, 0.04, clean);
+        let coarse = estimate_surface_finish(3.0, 1.2, 0.04, clean);
+        let rubbed = estimate_surface_finish(
+            3.0,
+            0.25,
+            0.04,
+            SurfaceCutFlags {
+                is_rubbing: true,
+                ..clean
+            },
+        );
+        assert!(coarse.estimated_cusp_um > fine.estimated_cusp_um);
+        assert!(coarse.finish_score < fine.finish_score);
+        assert!(rubbed.estimated_cusp_um > fine.estimated_cusp_um + 10.0);
+        assert!(rubbed.finish_score < fine.finish_score);
+        assert!((0.0..=1.0).contains(&fine.finish_score));
+        assert!((0.0..=1.0).contains(&rubbed.finish_score));
     }
 }

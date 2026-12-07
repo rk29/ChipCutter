@@ -72,6 +72,86 @@ pub enum CutterEnvelopeShape {
     },
 }
 
+impl CutterEnvelopeShape {
+    /// Computes the effective cutting contact diameter `D_eff(theta, dz)` (`mm`) where
+    /// `contact_normal_z` is the axial cosine `|n · a|` between the workpiece surface normal
+    /// and the stock-local spindle axis (`1.0` = flat bottom perpendicular to spindle, `0.0` =
+    /// vertical wall parallel to spindle) and `contact_z_above_tip_mm` is the axial contact
+    /// height `Δz >= 0` above the cutter tip (`mm`).
+    #[inline]
+    pub fn effective_contact_diameter_mm(
+        &self,
+        contact_normal_z: f64,
+        contact_z_above_tip_mm: f64,
+    ) -> f64 {
+        let cos_theta = if contact_normal_z.is_finite() {
+            contact_normal_z.abs().clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let sin_theta = (1.0 - cos_theta * cos_theta).max(0.0).sqrt();
+        let dz = if contact_z_above_tip_mm.is_finite() {
+            contact_z_above_tip_mm.max(0.0)
+        } else {
+            0.0
+        };
+
+        match *self {
+            Self::Ball { radius_mm } => 2.0 * radius_mm.max(0.0) * sin_theta,
+            Self::BullNose {
+                flat_radius_mm,
+                corner_radius_mm,
+            } => {
+                let r_flat = flat_radius_mm.max(0.0);
+                let r_c = corner_radius_mm.max(0.0);
+                2.0 * (r_flat + r_c * sin_theta)
+            }
+            Self::Conical {
+                tip_radius_mm,
+                upper_radius_mm,
+                tan_half_angle,
+                ..
+            } => {
+                let r_tip = tip_radius_mm.max(0.0);
+                let r_upper = upper_radius_mm.max(r_tip);
+                let r_dz = (r_tip + dz * tan_half_angle.max(0.0)).clamp(r_tip, r_upper);
+                2.0 * r_dz
+            }
+            Self::Lollipop {
+                flat_radius_mm,
+                sphere_radius_mm,
+                ..
+            } => 2.0 * (flat_radius_mm.max(0.0) + sphere_radius_mm.max(0.0) * sin_theta),
+            Self::Flat { radius_mm } => 2.0 * radius_mm.max(0.0),
+            Self::Face {
+                outer_radius_mm, ..
+            } => 2.0 * outer_radius_mm.max(0.0),
+            Self::SlotMill {
+                cutting_radius_mm, ..
+            }
+            | Self::ThreadMill {
+                cutting_radius_mm, ..
+            } => 2.0 * cutting_radius_mm.max(0.0),
+            Self::Dovetail {
+                bottom_radius_mm,
+                top_radius_mm,
+                cutting_height_mm,
+                tan_side_angle,
+                ..
+            } => {
+                let r_bot = bottom_radius_mm.max(0.0);
+                let r_top = top_radius_mm.clamp(0.0, r_bot);
+                if dz > 0.0 && dz <= cutting_height_mm {
+                    let r_dz = (r_bot - dz / tan_side_angle.max(1e-6)).clamp(r_top, r_bot);
+                    2.0 * r_dz
+                } else {
+                    2.0 * r_bot
+                }
+            }
+        }
+    }
+}
+
 /// Exact canonical `f64` millimeter analytic envelope covering all 10 [`CutterGeometry`] variants,
 /// including exact horizontal Minkowski disk dilation for radial/axial stock-to-leave and
 /// non-monotonic relieved-neck profiles (`ThreadMill`, `LollipopEndmill`, `SlotMill`, `DovetailCutter`).
@@ -668,6 +748,18 @@ impl AnalyticCutterEnvelope {
     #[inline]
     pub const fn shape(&self) -> CutterEnvelopeShape {
         self.shape
+    }
+
+    /// Computes the effective cutting contact diameter `D_eff(theta, dz)` (`mm`) for surface
+    /// cutting-speed evaluation (`Vc_eff = π * D_eff * RPM / 1000`).
+    #[inline]
+    pub fn effective_contact_diameter_mm(
+        &self,
+        contact_normal_z: f64,
+        contact_z_above_tip_mm: f64,
+    ) -> f64 {
+        self.shape
+            .effective_contact_diameter_mm(contact_normal_z, contact_z_above_tip_mm)
     }
 
     /// Maximum horizontal cutting envelope radius (`mm`), including any radial stock allowance.
@@ -2071,6 +2163,207 @@ mod tests {
         assert!(approx_eq(
             dove_dil.cutting_radius_at_dz(5.0).unwrap(),
             expected_r_top + 0.5,
+            1e-9
+        ));
+    }
+
+    #[test]
+    fn effective_contact_diameter_covers_all_envelope_shapes_and_boundaries() {
+        // Ball Ø10 mm (R = 5): 0 at flat center-tip, R at 30°, 2R at vertical wall
+        let ball = AnalyticCutterEnvelope::from_geometry(&CutterGeometry::BallEndmill {
+            diameter_mm: 10.0,
+            flute_length_mm: 20.0,
+            overall_length_mm: 60.0,
+            shank_diameter_mm: 10.0,
+            flutes: 2,
+        });
+        assert!(approx_eq(
+            ball.effective_contact_diameter_mm(1.0, 0.0),
+            0.0,
+            1e-12
+        ));
+        assert!(approx_eq(
+            ball.effective_contact_diameter_mm(-1.0, 0.0),
+            0.0,
+            1e-12
+        ));
+        assert!(approx_eq(
+            ball.effective_contact_diameter_mm(30.0_f64.to_radians().cos(), 0.5),
+            5.0,
+            1e-9
+        ));
+        assert!(approx_eq(
+            ball.effective_contact_diameter_mm(0.0, 5.0),
+            10.0,
+            1e-9
+        ));
+
+        // BullNose Ø10 mm, corner R = 2 mm (r_flat = 3 mm): 6 mm flat bottom, 10 mm vertical wall
+        let bull = AnalyticCutterEnvelope::from_geometry(&CutterGeometry::BullNoseEndmill {
+            diameter_mm: 10.0,
+            corner_radius_mm: 2.0,
+            flute_length_mm: 20.0,
+            overall_length_mm: 60.0,
+            shank_diameter_mm: 10.0,
+            flutes: 4,
+        });
+        assert!(approx_eq(
+            bull.effective_contact_diameter_mm(1.0, 0.0),
+            6.0,
+            1e-9
+        ));
+        assert!(approx_eq(
+            bull.effective_contact_diameter_mm(30.0_f64.to_radians().cos(), 0.3),
+            8.0,
+            1e-9
+        ));
+        assert!(approx_eq(
+            bull.effective_contact_diameter_mm(0.0, 2.0),
+            10.0,
+            1e-9
+        ));
+
+        // Conical / Chamfer 90° included (half angle 45°, tan = 1): tip D = 1 mm, upper D = 10 mm
+        let cham = AnalyticCutterEnvelope::from_geometry(&CutterGeometry::ChamferMill {
+            diameter_mm: 10.0,
+            tip_diameter_mm: 1.0,
+            included_angle_deg: 90.0,
+            flute_length_mm: 8.0,
+            overall_length_mm: 50.0,
+            shank_diameter_mm: 10.0,
+            flutes: 2,
+        });
+        assert!(approx_eq(
+            cham.effective_contact_diameter_mm(0.7, 0.0),
+            1.0,
+            1e-9
+        ));
+        assert!(approx_eq(
+            cham.effective_contact_diameter_mm(0.7, 2.0),
+            5.0,
+            1e-9
+        ));
+        assert!(approx_eq(
+            cham.effective_contact_diameter_mm(0.7, 20.0),
+            10.0,
+            1e-9
+        ));
+
+        // Lollipop Ø8 mm: symmetric across lower & upper hemispheres (`|cos(theta)|`)
+        let lolli = AnalyticCutterEnvelope::from_geometry(&CutterGeometry::LollipopEndmill {
+            diameter_mm: 8.0,
+            neck_diameter_mm: 3.0,
+            flute_length_mm: 8.0,
+            neck_length_mm: 20.0,
+            overall_length_mm: 60.0,
+            shank_diameter_mm: 6.0,
+            flutes: 3,
+        });
+        assert!(approx_eq(
+            lolli.effective_contact_diameter_mm(1.0, 0.0),
+            0.0,
+            1e-12
+        ));
+        assert!(approx_eq(
+            lolli.effective_contact_diameter_mm(-0.5, 6.0),
+            8.0 * 0.75_f64.sqrt(),
+            1e-9
+        ));
+        assert!(approx_eq(
+            lolli.effective_contact_diameter_mm(0.0, 4.0),
+            8.0,
+            1e-9
+        ));
+
+        // Flat, Face, SlotMill, ThreadMill -> outer cutting diameter
+        let flat = AnalyticCutterEnvelope::from_geometry(&CutterGeometry::FlatEndmill {
+            diameter_mm: 6.0,
+            flute_length_mm: 18.0,
+            overall_length_mm: 50.0,
+            shank_diameter_mm: 6.0,
+            flutes: 3,
+        });
+        assert!(approx_eq(
+            flat.effective_contact_diameter_mm(1.0, 0.0),
+            6.0,
+            1e-9
+        ));
+
+        let face = AnalyticCutterEnvelope::from_geometry(&CutterGeometry::FaceMill {
+            cutting_diameter_mm: 40.0,
+            outside_diameter_mm: 44.0,
+            corner_radius_mm: 0.8,
+            flute_length_mm: 10.0,
+            overall_length_mm: 45.0,
+            shank_diameter_mm: 20.0,
+            flutes: 5,
+        });
+        assert!(approx_eq(
+            face.effective_contact_diameter_mm(1.0, 0.0),
+            44.0,
+            1e-9
+        ));
+
+        let slot = AnalyticCutterEnvelope::from_geometry(&CutterGeometry::SlotMill {
+            diameter_mm: 12.0,
+            cutting_thickness_mm: 4.0,
+            corner_radius_mm: 0.2,
+            neck_diameter_mm: 5.0,
+            neck_length_mm: 18.0,
+            overall_length_mm: 55.0,
+            shank_diameter_mm: 6.0,
+            flutes: 4,
+        });
+        assert!(approx_eq(
+            slot.effective_contact_diameter_mm(0.0, 2.0),
+            12.0,
+            1e-9
+        ));
+
+        let thread = AnalyticCutterEnvelope::from_geometry(&CutterGeometry::ThreadMill {
+            diameter_mm: 8.0,
+            neck_diameter_mm: 4.5,
+            neck_length_mm: 20.0,
+            pitch_mm: 1.5,
+            teeth_count: 3,
+            thread_angle_deg: 60.0,
+            flute_length_mm: 5.0,
+            overall_length_mm: 55.0,
+            shank_diameter_mm: 8.0,
+            flutes: 3,
+        });
+        assert!(approx_eq(
+            thread.effective_contact_diameter_mm(0.0, 2.5),
+            8.0,
+            1e-9
+        ));
+
+        // Dovetail Ø12 mm, 60°, H = 5 mm: tapers along flank when 0 < dz <= H
+        let dove = AnalyticCutterEnvelope::from_geometry(&CutterGeometry::DovetailCutter {
+            diameter_mm: 12.0,
+            side_angle_deg: 60.0,
+            cutting_height_mm: 5.0,
+            corner_radius_mm: 0.0,
+            neck_diameter_mm: 5.5,
+            neck_length_mm: 18.0,
+            overall_length_mm: 58.0,
+            shank_diameter_mm: 6.0,
+            flutes: 4,
+        });
+        let tan60 = 3.0_f64.sqrt();
+        assert!(approx_eq(
+            dove.effective_contact_diameter_mm(1.0, 0.0),
+            12.0,
+            1e-9
+        ));
+        assert!(approx_eq(
+            dove.effective_contact_diameter_mm(0.5, 2.5),
+            2.0 * (6.0 - 2.5 / tan60),
+            1e-9
+        ));
+        assert!(approx_eq(
+            dove.effective_contact_diameter_mm(0.5, 5.0),
+            2.0 * (6.0 - 5.0 / tan60),
             1e-9
         ));
     }

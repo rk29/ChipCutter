@@ -26,7 +26,7 @@ pub mod workholding_plate;
 pub use chip_project::{load_primary_cad_for_project, load_project_or_chipz};
 use chip_sim::{
     ActiveSimBackendInfo, SimComputeBackendChoice, SimDiagnostic, SimEngineKind, SimResolution,
-    SimTimingBreakdown, StockErrorReport,
+    SimTimingBreakdown, StockErrorReport, SurfaceFinishReport,
 };
 use serde::Serialize;
 
@@ -136,6 +136,8 @@ pub struct SetupSimReportJson {
     pub diagnostics: Vec<SimDiagnostic>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_report: Option<StockErrorReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surface_finish_report: Option<SurfaceFinishReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub smooth_preview: Option<SmoothPreviewReportJson>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

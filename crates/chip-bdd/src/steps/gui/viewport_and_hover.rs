@@ -563,6 +563,7 @@ fn given_open_carryover_project_with_sketches_toolpaths_and_sim(
         engine: SimEngineKind::TriDexel,
         backend_choice: SimComputeBackendChoice::Cpu,
         verify_config: Default::default(),
+        evaluate_surface_finish: false,
         cancel: None,
         progress: None,
     })

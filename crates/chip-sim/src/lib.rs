@@ -11,6 +11,7 @@ pub(crate) mod cad_adapter;
 pub(crate) mod driver;
 pub mod progress;
 pub(crate) mod result;
+pub mod surface_finish;
 pub(crate) mod timeline;
 pub(crate) mod verifier;
 pub(crate) mod verify_common;
@@ -26,6 +27,7 @@ pub use chip_stock::{
     SimError, SimMeshOptions, SimResolution, SimStockBackend, SimStockColorMode, SimStockMesh,
     SimulatedStock, StockCheckpointSnapshot, StockErrorReport, StockModelKind, StockPlaybackCursor,
     StockShapeSpec, StockVerifyTolerances, SweepChord, SweepMotion, SweepToolSpec, TriDexelStock,
+    cutting_speed_to_heatmap_rgba, finish_estimate_to_heatmap_rgba,
     target_mesh_has_rotary_centerline_void,
 };
 #[cfg(feature = "gpu-compute")]
@@ -33,6 +35,10 @@ pub use chip_stock::{GpuSimContext, GpuStockBufferSnapshot, WgpuComputeBackend};
 pub use driver::{SetupSimulationInput, run_setup_simulation};
 pub use progress::{SimProgressScope, SimProgressSnapshot, SimProgressStage, SimProgressTracker};
 pub use result::{SetupSimulationResult, SimTimingBreakdown, SimulatedStockPlaybackExt};
+pub use surface_finish::{
+    OperationSurfaceFinishSummary, SurfaceFinishReport, default_surface_finish_material,
+    evaluate_mesh_surface_finish, evaluate_stock_surface_finish,
+};
 pub use timeline::{
     MachineKinematicsConfig, OperationTimelineSummary, ScrubSnapshot, SimOperationInput,
     SimulationTimeline, format_cycle_time_hms,

@@ -10,7 +10,7 @@ ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP ins
 | Binary | `chipcutter` (`v0.37.1`) |
 | Top-Level Commands | 25 |
 | Total Commands & Subcommands | 126 (114 executable leaves) |
-| Documented Arguments & Flags | 1092 |
+| Documented Arguments & Flags | 1093 |
 
 ## Quick Reference
 
@@ -2681,6 +2681,7 @@ chipcutter simulate [OPTIONS] <PROJECT>
 | `--benchmark` | flag | — | Print structured per-stage timing & throughput benchmark summary |
 | `--all-setups` | flag | — | Simulate all Setups sequentially with volumetric stock carryover and emit cumulative end-of-job metrology |
 | `--smooth-preview` | flag | — | Extract raw vs. crease-preserving smoothed display meshes and verify exact metrology invariance |
+| `--surface-finish` | flag | — | Evaluate per-vertex effective cutting speed, rubbing/dwell/spike zones, and theoretical finish roughness |
 | `--export-stock-stl <EXPORT_STOCK_STL>` | value | — | Export the final simulated stock mesh as a binary `.stl` file |
 | `--probe-ray <PROBE_RAYS>` | repeatable | — | Probe solid stock spans along a WCS ray `ox,oy,oz,dx,dy,dz` (repeatable) |
 | `--verify-tabs` | flag | — | Verify uncut holding-tab bridge Z material remains in final stock at every generated tab marker |

@@ -90,6 +90,7 @@ fn two_sided_vise_sample_generates_simulates_cpu_gpu_and_posts_cleanly() {
         engine: SimEngineKind::TriDexel,
         backend_choice: SimComputeBackendChoice::Cpu,
         verify_config: Default::default(),
+        evaluate_surface_finish: false,
         cancel: None,
         progress: None,
     })
@@ -152,6 +153,7 @@ fn two_sided_vise_sample_generates_simulates_cpu_gpu_and_posts_cleanly() {
         engine: SimEngineKind::TriDexel,
         backend_choice: SimComputeBackendChoice::Auto,
         verify_config: Default::default(),
+        evaluate_surface_finish: false,
         cancel: None,
         progress: None,
     })
@@ -316,6 +318,7 @@ fn flip_jig_wizard_e2e_three_setup_tridexel_simulation() {
         engine: SimEngineKind::TriDexel,
         backend_choice: SimComputeBackendChoice::Cpu,
         verify_config: Default::default(),
+        evaluate_surface_finish: false,
         cancel: None,
         progress: None,
     })

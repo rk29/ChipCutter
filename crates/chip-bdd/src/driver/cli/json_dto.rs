@@ -116,6 +116,8 @@ pub(super) struct SetupSimReportCliJson {
     #[serde(default)]
     pub(super) error_report: Option<StockErrorReport>,
     #[serde(default)]
+    pub(super) surface_finish_report: Option<chip_sim::SurfaceFinishReport>,
+    #[serde(default)]
     pub(super) smooth_preview: Option<SmoothPreviewCliJson>,
     #[serde(default)]
     pub(super) ray_probes: Vec<RayProbeResultCliJson>,
@@ -476,6 +478,7 @@ pub(super) fn convert_sim_report(s: SetupSimReportCliJson) -> DriverSimResult {
         warning_count: s.warning_count,
         diagnostics: s.diagnostics,
         error_report: s.error_report,
+        surface_finish_report: s.surface_finish_report,
         smooth_preview: s.smooth_preview.map(|sp| DriverSmoothPreviewSummary {
             raw_vertex_count: sp.raw_vertex_count,
             raw_triangle_count: sp.raw_triangle_count,

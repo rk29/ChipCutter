@@ -287,6 +287,9 @@ pub struct SimulateArgs {
     /// Extract raw vs. crease-preserving smoothed display meshes and verify exact metrology invariance.
     #[arg(long)]
     pub smooth_preview: bool,
+    /// Evaluate per-vertex effective cutting speed, rubbing/dwell/spike zones, and theoretical finish roughness.
+    #[arg(long)]
+    pub surface_finish: bool,
     /// Export the final simulated stock mesh as a binary `.stl` file.
     #[arg(long)]
     pub export_stock_stl: Option<PathBuf>,
@@ -863,6 +866,7 @@ fn verify_setup_tabs(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn simulate_setup_from_part_solid(
     proj_doc: &ProjectDocument,
     setup_idx: usize,
@@ -871,6 +875,7 @@ fn simulate_setup_from_part_solid(
     cache: &ToolpathCache,
     resolution: SimResolution,
     backend_choice: SimComputeBackendChoice,
+    surface_finish: bool,
 ) -> Result<SetupSimulationResult, Box<dyn std::error::Error>> {
     let setup = proj_doc
         .setups
@@ -906,6 +911,7 @@ fn simulate_setup_from_part_solid(
         Vec::new()
     };
 
+    let material = proj_doc.effective_workpiece_material();
     let mut input = SetupSimulationInput::new(cad_doc, &resolved, &sim_ops);
     input.target_bodies = &setup.target_bodies;
     input.fixtures = &resolved_fixtures;
@@ -914,6 +920,8 @@ fn simulate_setup_from_part_solid(
     input.backend_choice = backend_choice;
     input.kinematics = resolve_setup_kinematics(proj_doc, setup_idx, proj_dir);
     input.initial_stock = Some(&init_stock);
+    input.evaluate_surface_finish = surface_finish;
+    input.workpiece_material = Some(&material);
 
     Ok(run_setup_simulation(&input)?)
 }
@@ -1021,6 +1029,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
                     &cache,
                     sim_res_enum,
                     sim_backend,
+                    args.surface_finish,
                 )?
             } else {
                 let req = SetupSimRequest {
@@ -1030,6 +1039,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
                     engine: sim_engine,
                     backend_choice: sim_backend,
                     verify_config,
+                    evaluate_surface_finish: args.surface_finish,
                     ..SetupSimRequest::new(&proj_doc, s_idx, &cad_doc, 1, &cache)
                 };
                 simulate_project_setup(&req)?
@@ -1046,6 +1056,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
                     &cache,
                     sim_res_enum,
                     sim_backend,
+                    args.surface_finish,
                 )?;
                 pairs.push((s_idx, sim));
             }
@@ -1056,6 +1067,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
                 resolution: sim_res_enum,
                 engine: sim_engine,
                 backend_choice: sim_backend,
+                evaluate_surface_finish: args.surface_finish,
                 ..AllSetupsSimRequest::new(&proj_doc, &cad_doc, 1, &cache)
             })?;
             all_sims.into_iter().enumerate().collect()
@@ -1203,6 +1215,26 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
                     err.in_tolerance_surface_pct,
                     err.max_excess_mm,
                     err.max_gouge_mm
+                );
+            }
+            if let Some(sf) = &sim.surface_finish_report {
+                crate::cli_println!(
+                    "  Surface Speed & Finish ({} verts): Vc={:.1}/{:.1}/{:.1} m/min (min/med/max, rec {:.0}-{:.0}) | Feed={:.0}/{:.0}/{:.0} mm/min | Rubbing={:.1}% | Dwell={:.1}% | Spike={:.1}% | Cusp={:.1} um (P95 {:.1} um) | Score={:.2}",
+                    sf.analyzed_vertex_count,
+                    sf.min_vc_m_min,
+                    sf.median_vc_m_min,
+                    sf.max_vc_m_min,
+                    sf.material_recommended_vc_range_m_min.0,
+                    sf.material_recommended_vc_range_m_min.1,
+                    sf.min_surface_feed_mm_min,
+                    sf.median_surface_feed_mm_min,
+                    sf.max_surface_feed_mm_min,
+                    sf.rubbing_area_pct,
+                    sf.dwell_area_pct,
+                    sf.speed_spike_area_pct,
+                    sf.median_estimated_cusp_um,
+                    sf.p95_estimated_cusp_um,
+                    sf.estimated_finish_score
                 );
             }
             if let Some(sp) = &smooth_preview {
@@ -1660,6 +1692,7 @@ fn build_sim_report_json(
         warning_count: warn,
         diagnostics: sim.diagnostics,
         error_report: sim.error_report,
+        surface_finish_report: sim.surface_finish_report,
         smooth_preview: None,
         ray_probes: Vec::new(),
         tab_verification: None,

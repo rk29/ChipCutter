@@ -682,7 +682,7 @@ layout: null
 
   <section class="cli-hero">
     <div class="cli-shell">
-      <span class="hero-badge">chipcutter v0.37.1 · Auto-Generated from clap · 126 Commands · 1092 Arguments &amp; Flags</span>
+      <span class="hero-badge">chipcutter v0.37.1 · Auto-Generated from clap · 126 Commands · 1093 Arguments &amp; Flags</span>
       <h1>ChipCutter Headless CLI Reference</h1>
       <p class="cli-lead">ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP inspection, measurement, reach, advisor, generation, validation, simulation, G-code build, &amp; profile libraries)</p>
       <div class="cli-hero-links">
@@ -8910,12 +8910,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-0" id="cmd-simulate" data-cmd-slug="cmd-simulate" data-category="pipeline" data-search="chipcutter simulate cmd-simulate pipeline run headless cam stock removal (heightmap or tri-dexel) &amp; 5-rule crash/gouge + error-volume verification path to `.chip.toml` project file (or `.chipz` bundle) --setup optional setup filter (setup id, setup name, or 0-based index) --engine heightmap simulation engine (`heightmap` fast 2.5d z-dexel, or `tri-dexel` true 3d volumetric) --backend auto simulation compute backend (`auto` gpu with cpu fallback, `gpu`, or `cpu`) --resolution standard simulation resolution (`standard`, `fine`, `ultra`) --tolerance 0.05 surface deviation pass tolerance band in millimeters for error metrics (`±tolerance`) --benchmark print structured per-stage timing &amp; throughput benchmark summary --all-setups simulate all setups sequentially with volumetric stock carryover and emit cumulative end-of-job metrology --smooth-preview extract raw vs. crease-preserving smoothed display meshes and verify exact metrology invariance --export-stock-stl export the final simulated stock mesh as a binary `.stl` file --probe-ray probe solid stock spans along a wcs ray `ox,oy,oz,dx,dy,dz` (repeatable) --verify-tabs verify uncut holding-tab bridge z material remains in final stock at every generated tab marker --initial-stock-from-part initialize volumetric `tridexel` stock from the target part solid (for pre-machined 3d deburring/undercut verification) --cl-bundle optional path to a pre-generated json cl-data bundle (`chipcutter generate --emit-cl`) to simulate directly --gouge-tol optional target-part gouge verification tolerance in millimeters (defaults to 0.05 mm) --rotary-u-zone optional cylindrical rotary u-interval `u_min,u_max` for zone surface-quality metrology (repeatable) --json emit structured json simulation, backend, timing, and error-volume report to stdout --report optional path to write structured json simulation &amp; error-volume report">
+        <article class="cmd-card cmd-depth-0" id="cmd-simulate" data-cmd-slug="cmd-simulate" data-category="pipeline" data-search="chipcutter simulate cmd-simulate pipeline run headless cam stock removal (heightmap or tri-dexel) &amp; 5-rule crash/gouge + error-volume verification path to `.chip.toml` project file (or `.chipz` bundle) --setup optional setup filter (setup id, setup name, or 0-based index) --engine heightmap simulation engine (`heightmap` fast 2.5d z-dexel, or `tri-dexel` true 3d volumetric) --backend auto simulation compute backend (`auto` gpu with cpu fallback, `gpu`, or `cpu`) --resolution standard simulation resolution (`standard`, `fine`, `ultra`) --tolerance 0.05 surface deviation pass tolerance band in millimeters for error metrics (`±tolerance`) --benchmark print structured per-stage timing &amp; throughput benchmark summary --all-setups simulate all setups sequentially with volumetric stock carryover and emit cumulative end-of-job metrology --smooth-preview extract raw vs. crease-preserving smoothed display meshes and verify exact metrology invariance --surface-finish evaluate per-vertex effective cutting speed, rubbing/dwell/spike zones, and theoretical finish roughness --export-stock-stl export the final simulated stock mesh as a binary `.stl` file --probe-ray probe solid stock spans along a wcs ray `ox,oy,oz,dx,dy,dz` (repeatable) --verify-tabs verify uncut holding-tab bridge z material remains in final stock at every generated tab marker --initial-stock-from-part initialize volumetric `tridexel` stock from the target part solid (for pre-machined 3d deburring/undercut verification) --cl-bundle optional path to a pre-generated json cl-data bundle (`chipcutter generate --emit-cl`) to simulate directly --gouge-tol optional target-part gouge verification tolerance in millimeters (defaults to 0.05 mm) --rotary-u-zone optional cylindrical rotary u-interval `u_min,u_max` for zone surface-quality metrology (repeatable) --json emit structured json simulation, backend, timing, and error-volume report to stdout --report optional path to write structured json simulation &amp; error-volume report">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter simulate</code>
-                <span class="badge badge-muted">18 args</span>
+                <span class="badge badge-muted">19 args</span>
                 <span class="badge badge-cat">Pipeline</span>
               </div>
               <div class="cmd-summary-actions">
@@ -8994,6 +8994,12 @@ chipcutter --version</code></pre>
                       <td class="col-type"><span class="badge badge-flag">flag</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
                       <td class="col-desc">Extract raw vs. crease-preserving smoothed display meshes and verify exact metrology invariance</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--surface-finish</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Evaluate per-vertex effective cutting speed, rubbing/dwell/spike zones, and theoretical finish roughness</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--export-stock-stl &lt;EXPORT_STOCK_STL&gt;</code></td>

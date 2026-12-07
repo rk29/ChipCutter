@@ -291,6 +291,7 @@ pub fn tessellate_tridexel_stock_mesh_with_options(
 ) -> SimStockMesh {
     let color_mode = options.color_mode;
     let color_by_op = matches!(color_mode, SimStockColorMode::ByOperation);
+    let want_op_idx = options.include_vertex_op_idx || color_mode.is_surface_analysis_heatmap();
     let [nx, ny, nz] = stock.dims;
     if nx == 0 || ny == 0 || nz == 0 {
         return SimStockMesh::default();
@@ -601,15 +602,22 @@ pub fn tessellate_tridexel_stock_mesh_with_options(
         let mut mesh = SimStockMesh {
             vertices: Vec::with_capacity(nx * ny * 4),
             indices: Vec::with_capacity(nx * ny * 6),
+            vertex_op_idx: if want_op_idx {
+                Vec::with_capacity(nx * ny * 4)
+            } else {
+                Vec::new()
+            },
         };
 
+        #[allow(clippy::too_many_arguments)]
         let push_quad = |mesh: &mut SimStockMesh,
                          p0: [f32; 3],
                          p1: [f32; 3],
                          p2: [f32; 3],
                          p3: [f32; 3],
                          fallback_n: [f32; 3],
-                         color: [f32; 4]| {
+                         color: [f32; 4],
+                         op_tag: u32| {
             let v0 = DVec3::new(f64::from(p0[0]), f64::from(p0[1]), f64::from(p0[2]));
             let v1 = DVec3::new(f64::from(p1[0]), f64::from(p1[1]), f64::from(p1[2]));
             let v2 = DVec3::new(f64::from(p2[0]), f64::from(p2[1]), f64::from(p2[2]));
@@ -651,6 +659,10 @@ pub fn tessellate_tridexel_stock_mesh_with_options(
                     color_rgba: color,
                 },
             ]);
+            if want_op_idx {
+                mesh.vertex_op_idx
+                    .extend_from_slice(&[op_tag, op_tag, op_tag, op_tag]);
+            }
             mesh.indices
                 .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
         };
@@ -727,9 +739,9 @@ pub fn tessellate_tridexel_stock_mesh_with_options(
                             dw,
                         ))];
                         if lo && !hi {
-                            push_quad(&mut mesh, a, b, c, d, pos_n, col);
+                            push_quad(&mut mesh, a, b, c, d, pos_n, col, op);
                         } else {
-                            push_quad(&mut mesh, a, d, c, b, neg_n, col);
+                            push_quad(&mut mesh, a, d, c, b, neg_n, col, op);
                         }
                     }
                 }
@@ -744,7 +756,7 @@ pub fn tessellate_tridexel_stock_mesh_with_options(
         verts: [u32; 4],
         fallback_n: [f32; 3],
         color: [f32; 4],
-        is_uncut: bool,
+        op_idx: u32,
     }
 
     let mut dual_to_compact = vec![u32::MAX; dnx * dny * dnz];
@@ -841,7 +853,7 @@ pub fn tessellate_tridexel_stock_mesh_with_options(
                         verts,
                         fallback_n,
                         color: col,
-                        is_uncut: op == UNCUT_OP_IDX,
+                        op_idx: op,
                     });
                 }
             }
@@ -1039,7 +1051,7 @@ pub fn tessellate_tridexel_stock_mesh_with_options(
                     }
                 };
                 let p = cur_pos[v];
-                let col = if q.is_uncut
+                let col = if q.op_idx == UNCUT_OP_IDX
                     && !matches!(color_mode, SimStockColorMode::ErrorHeatmap { .. })
                 {
                     let top_blend = ((nc.z.abs() as f32 - 0.70) / 0.25).clamp(0.0, 1.0);
@@ -1068,5 +1080,19 @@ pub fn tessellate_tridexel_stock_mesh_with_options(
         indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
 
-    SimStockMesh { vertices, indices }
+    let vertex_op_idx = if want_op_idx {
+        let mut ops = Vec::with_capacity(num_quads * 4);
+        for q in &raw_quads {
+            ops.extend_from_slice(&[q.op_idx, q.op_idx, q.op_idx, q.op_idx]);
+        }
+        ops
+    } else {
+        Vec::new()
+    };
+
+    SimStockMesh {
+        vertices,
+        indices,
+        vertex_op_idx,
+    }
 }

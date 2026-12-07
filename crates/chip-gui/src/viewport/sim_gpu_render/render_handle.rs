@@ -301,6 +301,8 @@ impl TriDexelEmitUniforms {
                 tolerance_mm,
                 max_scale_mm,
             } => (2u32, tolerance_mm as f32, max_scale_mm as f32),
+            SimStockColorMode::CuttingSpeedHeatmap { .. }
+            | SimStockColorMode::FinishEstimateHeatmap { .. } => (0u32, 0.05_f32, 1.0_f32),
         };
         let mut op_palette = [[0.0_f32; 4]; 16];
         for (i, slot) in op_palette.iter_mut().enumerate() {
@@ -1139,7 +1141,11 @@ mod tests {
                 }
                 indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
             }
-            SimStockMesh { vertices, indices }
+            SimStockMesh {
+                vertices,
+                indices,
+                vertex_op_idx: Vec::new(),
+            }
         };
 
         let gpu_crisp_mesh = quads_to_mesh(&crisp_quads);

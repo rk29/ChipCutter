@@ -110,6 +110,7 @@ impl InProcessDriver {
                     .ok_or_else(|| StepError::MissingState(format!("tool '{}'", tid.0)))?;
                 sim_ops.push(SimOperationInput::from_operation(op, tool, tp));
             }
+            let material = req.project.effective_workpiece_material();
             let mut input = SetupSimulationInput::new(req.cad_doc, &resolved, &sim_ops);
             input.target_bodies = &setup.target_bodies;
             input.fixtures = &resolved_fixtures;
@@ -118,6 +119,8 @@ impl InProcessDriver {
             input.backend_choice = SimComputeBackendChoice::Cpu;
             input.verify_config = req.verify_config;
             input.kinematics = resolve_setup_kinematics(req.project, req.setup_idx, None);
+            input.evaluate_surface_finish = req.surface_finish;
+            input.workpiece_material = Some(&material);
             run_setup_simulation(&input)
                 .map_err(|e| StepError::Execution(format!("cl override sim failed: {e}")))?
         } else if req.initial_stock_from_part {
@@ -165,6 +168,7 @@ impl InProcessDriver {
             } else {
                 Vec::new()
             };
+            let material = req.project.effective_workpiece_material();
             let mut input = SetupSimulationInput::new(req.cad_doc, &resolved, &sim_ops);
             input.target_bodies = &setup.target_bodies;
             input.fixtures = &resolved_fixtures;
@@ -174,6 +178,8 @@ impl InProcessDriver {
             input.verify_config = req.verify_config;
             input.kinematics = resolve_setup_kinematics(req.project, req.setup_idx, None);
             input.initial_stock = Some(&init_stock);
+            input.evaluate_surface_finish = req.surface_finish;
+            input.workpiece_material = Some(&material);
             run_setup_simulation(&input)
                 .map_err(|e| StepError::Execution(format!("machined-part sim failed: {e}")))?
         } else {
@@ -188,6 +194,7 @@ impl InProcessDriver {
             sim_req.engine = req.engine;
             sim_req.backend_choice = SimComputeBackendChoice::Cpu;
             sim_req.verify_config = req.verify_config;
+            sim_req.evaluate_surface_finish = req.surface_finish;
             sim_req.kinematics = resolve_setup_kinematics(req.project, req.setup_idx, None);
 
             simulate_project_setup(&sim_req)
@@ -259,6 +266,7 @@ impl InProcessDriver {
             engine: SimEngineKind::TriDexel,
             backend_choice: SimComputeBackendChoice::Cpu,
             verify_config: Default::default(),
+            evaluate_surface_finish: false,
             cancel: None,
             progress: None,
         })

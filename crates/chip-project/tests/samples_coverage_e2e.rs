@@ -275,6 +275,7 @@ fn sample_flip_jig_softjaws_e2e_carryover_pins_and_soft_jaws() {
         engine: SimEngineKind::TriDexel,
         backend_choice: SimComputeBackendChoice::Cpu,
         verify_config: Default::default(),
+        evaluate_surface_finish: false,
         cancel: None,
         progress: None,
     })
@@ -1017,6 +1018,7 @@ fn sample_fixture_plate_dowel_flip_validates_generates_simulates_and_posts_clean
         engine: SimEngineKind::TriDexel,
         verify_config: chip_sim::SimVerificationConfig::default(),
         backend_choice: SimComputeBackendChoice::Cpu,
+        evaluate_surface_finish: false,
         cancel: None,
         progress: None,
     })
@@ -1520,6 +1522,7 @@ fn sample_multi_setup_oriented_stock_e2e_body_isolation_and_carryover() {
         engine: SimEngineKind::TriDexel,
         verify_config: chip_sim::SimVerificationConfig::default(),
         backend_choice: SimComputeBackendChoice::Cpu,
+        evaluate_surface_finish: false,
         cancel: None,
         progress: None,
     })

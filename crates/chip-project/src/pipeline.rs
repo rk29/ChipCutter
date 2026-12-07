@@ -129,6 +129,8 @@ pub struct SetupSimRequest<'a> {
     pub engine: SimEngineKind,
     pub backend_choice: SimComputeBackendChoice,
     pub verify_config: SimVerificationConfig,
+    /// When `true`, runs the backend-agnostic surface cutting-speed & finish-estimate post-pass.
+    pub evaluate_surface_finish: bool,
     pub cancel: Option<&'a AtomicBool>,
     pub progress: Option<SimProgressScope<'a>>,
 }
@@ -155,6 +157,7 @@ impl<'a> SetupSimRequest<'a> {
             engine: SimEngineKind::Heightmap,
             backend_choice: SimComputeBackendChoice::Cpu,
             verify_config: SimVerificationConfig::default(),
+            evaluate_surface_finish: false,
             cancel: None,
             progress: None,
         }
@@ -173,6 +176,8 @@ pub struct AllSetupsSimRequest<'a> {
     pub engine: SimEngineKind,
     pub backend_choice: SimComputeBackendChoice,
     pub verify_config: SimVerificationConfig,
+    /// When `true`, runs the backend-agnostic surface cutting-speed & finish-estimate post-pass.
+    pub evaluate_surface_finish: bool,
     pub cancel: Option<&'a AtomicBool>,
     pub progress: Option<SimProgressScope<'a>>,
 }
@@ -196,6 +201,7 @@ impl<'a> AllSetupsSimRequest<'a> {
             engine: SimEngineKind::Heightmap,
             backend_choice: SimComputeBackendChoice::Auto,
             verify_config: SimVerificationConfig::default(),
+            evaluate_surface_finish: false,
             cancel: None,
             progress: None,
         }
@@ -344,6 +350,7 @@ fn compute_setup_carryover_stock_with_cache(
             engine: SimEngineKind::TriDexel,
             backend_choice: req.backend_choice,
             verify_config: SimVerificationConfig::default(),
+            evaluate_surface_finish: false,
             cancel: req.cancel,
             progress: scope_for_setup(progress, progress_ranges, src_idx),
         };
@@ -468,6 +475,7 @@ pub fn compute_in_setup_carryover_stock(
     let td_req = SetupSimRequest {
         engine: SimEngineKind::TriDexel,
         verify_config: SimVerificationConfig::default(),
+        evaluate_surface_finish: false,
         progress: None,
         ..*req
     };
@@ -545,6 +553,8 @@ fn simulate_single_setup_inner(
     input.carried_over_from_setup = carryover.map(|c| c.source_setup_name.as_str());
     input.progress = req.progress;
     input.cancel = req.cancel;
+    input.evaluate_surface_finish = req.evaluate_surface_finish;
+    input.workpiece_material = Some(&material);
 
     run_setup_simulation(&input).map_err(|e| e.to_string())
 }
@@ -619,6 +629,7 @@ pub fn simulate_all_setups(
             engine: req.engine,
             backend_choice: req.backend_choice,
             verify_config: req.verify_config,
+            evaluate_surface_finish: req.evaluate_surface_finish,
             cancel: req.cancel,
             progress: setup_scope,
         };
@@ -1070,6 +1081,7 @@ mod tests {
             engine: SimEngineKind::TriDexel,
             backend_choice: SimComputeBackendChoice::Cpu,
             verify_config: chip_sim::SimVerificationConfig::default(),
+            evaluate_surface_finish: false,
             cancel: None,
             progress: Some(tracker.full_scope()),
         })

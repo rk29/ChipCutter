@@ -615,6 +615,7 @@ fn full_three_setup_e2e_cam_and_tridexel_carryover_simulation() {
         engine: SimEngineKind::TriDexel,
         backend_choice: SimComputeBackendChoice::Cpu,
         verify_config: Default::default(),
+        evaluate_surface_finish: false,
         cancel: None,
         progress: None,
     })
@@ -773,6 +774,7 @@ fn two_setup_non_pinned_wcs_four_pin_four_clamp_workflow_e2e() {
         engine: SimEngineKind::TriDexel,
         backend_choice: SimComputeBackendChoice::Cpu,
         verify_config: Default::default(),
+        evaluate_surface_finish: false,
         cancel: None,
         progress: None,
     })
@@ -878,6 +880,7 @@ fn smw_carvera_air_staggered_three_setup_vise_to_plate_flip_e2e_zero_collisions(
         engine: SimEngineKind::TriDexel,
         backend_choice: SimComputeBackendChoice::Cpu,
         verify_config: Default::default(),
+        evaluate_surface_finish: false,
         cancel: None,
         progress: None,
     })

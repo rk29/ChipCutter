@@ -20,7 +20,7 @@ use chip_stock::{
 };
 #[cfg(feature = "gpu-compute")]
 use chip_stock::{GpuSimContext, WgpuComputeBackend};
-use chip_tools::CutterGeometry;
+use chip_tools::{CutterGeometry, WorkpieceMaterialProfile};
 
 use crate::{
     cad_adapter::{
@@ -28,6 +28,7 @@ use crate::{
         extract_tridexel_target_from_cad, rotary_stock_spec_from_cam, stock_shape_spec_from_cam,
     },
     progress::{SimProgressScope, SimProgressStage},
+    surface_finish::{default_surface_finish_material, evaluate_stock_surface_finish},
     timeline::{MachineKinematicsConfig, SimOperationInput, SimulationTimeline},
     verifier::{SimDiagnostic, SimIssueKind, SimVerificationConfig},
     verify_common::{
@@ -66,6 +67,13 @@ pub struct SetupSimulationInput<'a> {
     /// Optional live completion progress reporter (`0%`–`100%`).
     pub progress: Option<SimProgressScope<'a>>,
     pub cancel: Option<&'a AtomicBool>,
+    /// When `true`, runs the backend-agnostic `SegmentBvh` surface cutting-speed & finish-estimate
+    /// post-pass over the final simulated stock mesh and attaches [`SetupSimulationResult::surface_finish_report`].
+    /// Zero overhead when `false` (default).
+    pub evaluate_surface_finish: bool,
+    /// Optional workpiece material profile used by surface cutting-speed & finish analysis
+    /// (`None` falls back to Aluminum 6061-T6 when `evaluate_surface_finish` is `true`).
+    pub workpiece_material: Option<&'a WorkpieceMaterialProfile>,
 }
 
 impl<'a> SetupSimulationInput<'a> {
@@ -94,7 +102,24 @@ impl<'a> SetupSimulationInput<'a> {
             gpu_ctx: None,
             progress: None,
             cancel: None,
+            evaluate_surface_finish: false,
+            workpiece_material: None,
         }
+    }
+
+    #[inline]
+    pub const fn with_surface_finish(mut self, evaluate_surface_finish: bool) -> Self {
+        self.evaluate_surface_finish = evaluate_surface_finish;
+        self
+    }
+
+    #[inline]
+    pub const fn with_workpiece_material(
+        mut self,
+        workpiece_material: &'a WorkpieceMaterialProfile,
+    ) -> Self {
+        self.workpiece_material = Some(workpiece_material);
+        self
     }
 
     #[inline]
@@ -657,6 +682,26 @@ pub fn run_setup_simulation_with_backend<B: SimStockBackend>(
     let active_backend = backend.backend_info();
     let (final_stock, target_tridexel_stock) = backend.into_parts();
     let diagnostics = coalescer.into_diagnostics();
+    let surface_finish_report = if input.evaluate_surface_finish {
+        let fallback_mat;
+        let mat = match input.workpiece_material {
+            Some(m) => m,
+            None => {
+                fallback_mat = default_surface_finish_material();
+                &fallback_mat
+            }
+        };
+        Some(evaluate_stock_surface_finish(
+            &final_stock,
+            target_tridexel_stock.as_ref(),
+            &timeline,
+            &operation_profiles,
+            mat,
+            None,
+        ))
+    } else {
+        None
+    };
     let total_ms = t_driver_start.elapsed().as_secs_f64() * 1000.0;
     let timing = SimTimingBreakdown {
         target_setup_ms: 0.0,
@@ -685,6 +730,7 @@ pub fn run_setup_simulation_with_backend<B: SimStockBackend>(
         operation_profiles,
         diagnostics,
         error_report,
+        surface_finish_report,
         carried_over_from_setup: input.carried_over_from_setup.map(ToString::to_string),
     })
 }

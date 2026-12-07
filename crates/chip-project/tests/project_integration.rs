@@ -2868,6 +2868,7 @@ fn milestone_62_two_sided_carryover_cache_invalidation_cpu_gpu_parity_and_async_
             engine: SimEngineKind::TriDexel,
             backend_choice,
             verify_config: Default::default(),
+            evaluate_surface_finish: false,
             cancel: None,
             progress: None,
         })

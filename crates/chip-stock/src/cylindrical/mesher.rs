@@ -1,7 +1,7 @@
 use chip_math::DVec3;
 
 use crate::{
-    types::{SimColoredVertex, SimMeshOptions, SimStockMesh},
+    types::{SimColoredVertex, SimMeshOptions, SimStockMesh, UNCUT_OP_IDX},
     visual::{RAW_STOCK_SIDE_COLOR, RAW_STOCK_TOP_COLOR, op_color},
     visual::{SimStockColorMode, deviation_to_heatmap_rgba},
 };
@@ -75,18 +75,28 @@ pub fn tessellate_cylindrical_stock_mesh_with_options(
 
     let heatmap_active = matches!(color_mode, SimStockColorMode::ErrorHeatmap { .. })
         && stock.r_target.iter().any(|&r| r >= 0.0 && r.is_finite());
+    let want_op_idx = options.include_vertex_op_idx || color_mode.is_surface_analysis_heatmap();
 
     let sample_r = |iu: usize, it: usize| -> f64 {
         let cu = (iu * step_u).min(nu - 1);
         let ct = (it * step_t) % nt;
         f64::from(stock.r_stock[cu * nt + ct].max(0.0))
     };
+    let sample_op = |iu: usize, it: usize| -> u32 {
+        let cu = (iu * step_u).min(nu - 1);
+        let ct = (it * step_t) % nt;
+        stock.last_op_idx[cu * nt + ct]
+    };
     let sample_color = |iu: usize, it: usize| -> [f32; 4] {
         let cu = (iu * step_u).min(nu - 1);
         let ct = (it * step_t) % nt;
         let idx = cu * nt + ct;
         match color_mode {
-            SimStockColorMode::Metallic => op_color(stock.last_op_idx[idx], false, false),
+            SimStockColorMode::Metallic
+            | SimStockColorMode::CuttingSpeedHeatmap { .. }
+            | SimStockColorMode::FinishEstimateHeatmap { .. } => {
+                op_color(stock.last_op_idx[idx], false, false)
+            }
             SimStockColorMode::ByOperation => op_color(stock.last_op_idx[idx], true, false),
             SimStockColorMode::ErrorHeatmap {
                 tolerance_mm,
@@ -108,10 +118,18 @@ pub fn tessellate_cylindrical_stock_mesh_with_options(
 
     let mut r_orig: Vec<f64> = Vec::with_capacity(su * st);
     let mut colors: Vec<[f32; 4]> = Vec::with_capacity(su * st);
+    let mut grid_ops: Vec<u32> = if want_op_idx {
+        Vec::with_capacity(su * st)
+    } else {
+        Vec::new()
+    };
     for iu in 0..su {
         for it in 0..st {
             r_orig.push(sample_r(iu, it));
             colors.push(sample_color(iu, it));
+            if want_op_idx {
+                grid_ops.push(sample_op(iu, it));
+            }
         }
     }
 
@@ -213,6 +231,7 @@ pub fn tessellate_cylindrical_stock_mesh_with_options(
 
     let mut vertices: Vec<SimColoredVertex>;
     let mut indices: Vec<u32>;
+    let mut vertex_op_idx: Vec<u32>;
 
     if !options.mesh_skinning {
         let mut normals = vec![DVec3::ZERO; su * st];
@@ -245,6 +264,11 @@ pub fn tessellate_cylindrical_stock_mesh_with_options(
         }
 
         vertices = Vec::with_capacity(su * st + 2 * (st + 1));
+        vertex_op_idx = if want_op_idx {
+            Vec::with_capacity(su * st + 2 * (st + 1))
+        } else {
+            Vec::new()
+        };
         for i in 0..(su * st) {
             let p = positions[i];
             let n = normals[i].normalize_or_zero();
@@ -253,6 +277,9 @@ pub fn tessellate_cylindrical_stock_mesh_with_options(
                 normal: [n.x as f32, n.y as f32, n.z as f32],
                 color_rgba: colors[i],
             });
+            if want_op_idx {
+                vertex_op_idx.push(grid_ops[i]);
+            }
         }
     } else {
         // Crease-aware per-corner smooth normals so sharp turned shoulders stay crisp while
@@ -299,6 +326,11 @@ pub fn tessellate_cylindrical_stock_mesh_with_options(
         };
 
         vertices = Vec::with_capacity(q_rows * st * 4 + 2 * (st + 1));
+        vertex_op_idx = if want_op_idx {
+            Vec::with_capacity(q_rows * st * 4 + 2 * (st + 1))
+        } else {
+            Vec::new()
+        };
         indices = Vec::with_capacity(q_rows * st * 6 + st * 6);
         for iu in 0..q_rows {
             for it in 0..st {
@@ -314,6 +346,9 @@ pub fn tessellate_cylindrical_stock_mesh_with_options(
                         normal: corner_normal(vu, vt, qn),
                         color_rgba: colors[vi],
                     });
+                    if want_op_idx {
+                        vertex_op_idx.push(grid_ops[vi]);
+                    }
                 }
                 indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
             }
@@ -354,6 +389,9 @@ pub fn tessellate_cylindrical_stock_mesh_with_options(
             ],
             color_rgba: center_color,
         });
+        if want_op_idx {
+            vertex_op_idx.push(UNCUT_OP_IDX);
+        }
 
         let ring_base = vertices.len() as u32;
         for it in 0..st {
@@ -372,6 +410,9 @@ pub fn tessellate_cylindrical_stock_mesh_with_options(
                 ],
                 color_rgba: ring_color,
             });
+            if want_op_idx {
+                vertex_op_idx.push(UNCUT_OP_IDX);
+            }
         }
         for it in 0..st {
             let a = ring_base + it as u32;
@@ -384,5 +425,9 @@ pub fn tessellate_cylindrical_stock_mesh_with_options(
         }
     }
 
-    SimStockMesh { vertices, indices }
+    SimStockMesh {
+        vertices,
+        indices,
+        vertex_op_idx,
+    }
 }

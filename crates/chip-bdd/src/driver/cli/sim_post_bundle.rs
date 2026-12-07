@@ -161,6 +161,9 @@ impl CliDriver {
         if req.smooth_preview {
             owned_args.push("--smooth-preview".to_string());
         }
+        if req.surface_finish {
+            owned_args.push("--surface-finish".to_string());
+        }
         if req.verify_tabs {
             owned_args.push("--verify-tabs".to_string());
         }

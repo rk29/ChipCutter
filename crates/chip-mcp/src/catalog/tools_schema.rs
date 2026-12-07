@@ -755,6 +755,7 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "tolerance_mm": { "type": "number", "description": "Surface deviation pass tolerance in mm (default 0.05)." },
                 "gouge_tol_mm": { "type": "number", "description": "Target-part gouge verification tolerance in mm (default 0.05)." },
                 "all_setups": { "type": "boolean", "description": "Simulate all Setups sequentially with volumetric stock carryover." },
+                "surface_finish": { "type": "boolean", "description": "Evaluate per-vertex effective cutting speed, rubbing/dwell/spike zones, and theoretical surface finish roughness." },
                 "verify_tabs": { "type": "boolean", "description": "Verify uncut holding-tab bridges remain intact." },
                 "export_stock_stl": { "type": "string", "description": "Optional path to export final stock mesh as binary STL (requires --allow-write)." },
                 "report_path": { "type": "string", "description": "Optional path to write JSON simulation report (requires --allow-write)." }

@@ -103,6 +103,8 @@ pub struct OperationTimelineSummary {
     pub tool_id: ToolId,
     pub tool_number: u32,
     pub tool_name: String,
+    #[serde(default)]
+    pub flutes: u32,
     pub spindle_rpm: f64,
     pub first_global_seg: usize,
     pub end_global_seg: usize,
@@ -436,6 +438,7 @@ impl SimulationTimeline {
                 tool_id: op.tool.id.clone(),
                 tool_number: op.tool.tool_number,
                 tool_name: op.tool.name.clone(),
+                flutes: op.tool.geometry.flutes().max(1),
                 spindle_rpm,
                 first_global_seg,
                 end_global_seg,

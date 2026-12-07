@@ -111,6 +111,7 @@ chipcutter simulate <project_or_chipz> [OPTIONS]
 | `--rotary-u-zone <u_min,u_max>` | — | Repeatable cylindrical rotary U-interval for zone surface-quality metrology. |
 | `--export-stock-stl <path.stl>` | — | Export the final simulated stock mesh as binary `.stl`. |
 | `--smooth-preview` | `false` | Extract raw vs. smoothed display meshes and assert volume metrology invariance. |
+| `--surface-finish` | `false` | Evaluate per-vertex effective cutting speed (`Vc_eff`), rubbing/dwell/spike percentages, and theoretical surface cusp/finish roughness (`surface_finish_report`). |
 | `--benchmark` | `false` | Print per-stage timing & segment throughput breakdown. |
 | `--json` | `false` | Emit structured `ProjectSimReportJson` to stdout. |
 | `--report <path.json>` | — | Write structured `ProjectSimReportJson` to disk. |
