@@ -667,7 +667,7 @@ fn format_model_read_error(path: &Path, err: &std::io::Error, in_flatpak_sandbox
             ))
     {
         format!(
-            "{base} (Hint: Flatpak single-file portal mounts cannot access sibling STEP/model files referenced by a .chip.toml project. Grant host filesystem access with `flatpak override --user --filesystem=host io.github.rk29.ChipCutter`, open a self-contained `.chipz` bundle, or use File -> Replace STEP Model to locate the model.)"
+            "{base} (Hint: Flatpak single-file portal mounts cannot access sibling STEP/model files referenced by a .chip.toml project outside Documents. Keep multi-file projects under your Documents folder (`xdg-documents`), grant folder access with `flatpak override --user --filesystem=<dir> io.github.rk29.ChipCutter`, open a self-contained `.chipz` bundle, or use File -> Replace STEP Model to locate the model.)"
         )
     } else {
         base
@@ -1056,17 +1056,66 @@ mod tests {
         assert!(app.gcode_panel.cached_files.is_empty());
     }
 
+    fn flatpak_manifest_finish_args(manifest: &str) -> Vec<&str> {
+        let mut in_finish_args = false;
+        let mut args = Vec::new();
+        for line in manifest.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            if !line.starts_with([' ', '\t']) {
+                in_finish_args = trimmed == "finish-args:";
+                continue;
+            }
+            if in_finish_args && let Some(item) = trimmed.strip_prefix("- ") {
+                args.push(item.trim().trim_matches(['\'', '"']));
+            }
+        }
+        args
+    }
+
     #[test]
-    fn flatpak_manifest_grants_host_filesystem_for_project_step_models() {
+    fn flatpak_manifest_grants_xdg_documents_filesystem_for_project_step_models() {
         let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../packaging/flatpak/io.github.rk29.ChipCutter.yml");
         let manifest = std::fs::read_to_string(&manifest_path)
             .expect("Flatpak manifest must exist in packaging/flatpak/");
+        let finish_args = flatpak_manifest_finish_args(&manifest);
         assert!(
-            manifest
-                .lines()
-                .any(|line| line.trim() == "- --filesystem=host"),
-            "Flatpak manifest must grant `--filesystem=host` in `finish-args` so `.chip.toml` projects can open sibling/referenced STEP models"
+            finish_args.contains(&"--filesystem=xdg-documents"),
+            "Flatpak manifest must grant `--filesystem=xdg-documents` in `finish-args` so `.chip.toml` projects under Documents can open sibling/referenced STEP models"
+        );
+        assert!(
+            !finish_args.contains(&"--filesystem=host"),
+            "Flatpak manifest must not grant blanket `--filesystem=host` in `finish-args`"
+        );
+    }
+
+    #[test]
+    fn flatpak_manifest_grants_network_access_for_local_mcp_servers() {
+        let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packaging/flatpak/io.github.rk29.ChipCutter.yml");
+        let manifest = std::fs::read_to_string(&manifest_path)
+            .expect("Flatpak manifest must exist in packaging/flatpak/");
+        let finish_args = flatpak_manifest_finish_args(&manifest);
+        assert!(
+            finish_args.contains(&"--share=network"),
+            "Flatpak manifest must grant `--share=network` in `finish-args` so local/LAN MCP HTTP servers work inside the Flatpak sandbox"
+        );
+
+        let build_args_only = "\
+finish-args:
+  - --share=ipc
+modules:
+  - name: chipcutter
+    build-options:
+      build-args:
+        - --share=network
+";
+        assert!(
+            !flatpak_manifest_finish_args(build_args_only).contains(&"--share=network"),
+            "finish-args parser must not match `--share=network` from module `build-args`"
         );
     }
 

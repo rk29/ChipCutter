@@ -27,7 +27,7 @@ ChipCutter is an offline desktop CAM (`chip-gui`) and CLI (`chipcutter`) applica
 - **Safe Output Paths & G-Code Emission:** Post-processor extensions and output filenames are restricted to single safe basenames with no path separators; operation/tool metadata is ASCII-sanitized before template substitution; control characters (`\r`, `\n`, `\0`) and non-finite (`NaN`/`±Inf`) numeric values are rejected before G-code emission.
 - **Bounded Archives & Parsers:** `.chipz`, `.3mf`, and Fusion `.tools` ZIP readers reject symlinks, zip-slip paths, excessive entry counts, and cumulative decompressed payloads exceeding strict byte limits (without trusting central-directory size headers alone). Parametric expressions, 3MF `<component>` DAGs, and DXF `INSERT` block grids enforce bounded depth/expansion limits.
 - **Private Temporary Extraction:** `.chipz` archives are extracted into exclusively created, owner-only (`0o700` on Unix) temporary directories.
-- **Flatpak Sandbox:** The Linux Flatpak package runs without `--share=network` or `--filesystem=host`, relying on `xdg-desktop-portal`.
+- **Flatpak Sandbox:** The Linux Flatpak package runs without `--filesystem=host`, scoping filesystem access to `--filesystem=xdg-documents` plus `xdg-desktop-portal` for files elsewhere, and grants `--share=network` solely for the opt-in local/LAN MCP HTTP server (stopped by default on launch; loopback-only by default; mandatory bearer token for non-loopback binds).
 
 ### Operator CNC Safety Notice
 

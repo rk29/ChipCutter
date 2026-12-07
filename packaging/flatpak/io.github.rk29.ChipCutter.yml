@@ -7,10 +7,11 @@ sdk-extensions:
 command: chip-gui
 finish-args:
   - --share=ipc
+  - --share=network
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
-  - --filesystem=host
+  - --filesystem=xdg-documents
 
 build-options:
   append-path: /usr/lib/sdk/rust-stable/bin
