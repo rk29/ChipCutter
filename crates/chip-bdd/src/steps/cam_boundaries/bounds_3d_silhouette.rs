@@ -31,7 +31,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_circular_dome_silhouette_finishing,
     );
     reg.then(
-        "the model silhouette matches the circular part outline without corner air-cuts and simulates without crashes or gouges",
+        "the model silhouette matches the circular part outline without corner air-cuts",
         then_circular_silhouette_no_corner_air_cuts,
     );
 
@@ -53,8 +53,8 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_adaptive3d_honors_box_containment_and_negative_offset,
     );
     reg.then(
-        "3D Adaptive roughing stays within the circular cylindrical raw stock footprint without crashes or gouges",
-        then_adaptive3d_honors_cylindrical_stock_and_sim,
+        "3D Adaptive roughing stays within the circular cylindrical raw stock footprint",
+        then_adaptive3d_honors_cylindrical_stock,
     );
 
     reg.given(
@@ -62,8 +62,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_hollow_ring_silhouette_fill_holes,
     );
     reg.then(
-        "filling through-holes machines inside the central through-hole void cleanly while keeping through-holes unfilled skips the interior void",
-        then_hollow_ring_fill_holes_toggles_interior_machining,
+        "filling through-holes machines inside the central through-hole void",
+        then_hollow_ring_filled_machines_interior_void,
+    );
+    reg.then(
+        "keeping through-holes unfilled skips the central through-hole void",
+        then_hollow_ring_unfilled_skips_interior_void,
     );
 }
 
@@ -195,17 +199,6 @@ fn then_circular_silhouette_no_corner_air_cuts(world: &mut BddWorld) -> Result<(
     let max_r_par = radius - tool_r + 0.35;
     verify_toolpath_within_radius(&tp_par, max_r_par, "Parallel3D ModelSilhouette")?;
     verify_toolpath_within_radius(&tp_sc, max_r_par + 0.3, "Scallop3D ModelSilhouette")?;
-
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    if sim.critical_error_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "Circular dome Parallel3D + Scallop3D had {} critical errors: {:#?}",
-            sim.critical_error_count, sim.diagnostics
-        )));
-    }
     Ok(())
 }
 
@@ -439,7 +432,7 @@ fn then_adaptive3d_honors_box_containment_and_negative_offset(
     Ok(())
 }
 
-fn then_adaptive3d_honors_cylindrical_stock_and_sim(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_adaptive3d_honors_cylindrical_stock(world: &mut BddWorld) -> Result<(), StepError> {
     let cyl_r = world.cam_boundaries.cyl_stock_r_mm;
     let tool_r = world.cam_boundaries.dome_tool_r_mm;
     let cyl_off = world.cam_boundaries.cyl_boundary_offset_mm;
@@ -467,19 +460,7 @@ fn then_adaptive3d_honors_cylindrical_stock_and_sim(world: &mut BddWorld) -> Res
 
     let tp_cyl = cached_toolpath(world, 0, 0, "op_a3d_cyl")?;
     let max_cyl_r = cyl_r + tool_r + cyl_off + 0.25;
-    verify_toolpath_within_radius(&tp_cyl, max_cyl_r, "Adaptive3D Cylindrical Z-Stock")?;
-
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    if sim.critical_error_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "Cylindrical Z-stock Adaptive3D had {} critical errors: {:#?}",
-            sim.critical_error_count, sim.diagnostics
-        )));
-    }
-    Ok(())
+    verify_toolpath_within_radius(&tp_cyl, max_cyl_r, "Adaptive3D Cylindrical Z-Stock")
 }
 
 // ── ModelSilhouette Fill Through-Holes Toggle ────────────────────────────────────────────────────
@@ -545,9 +526,62 @@ fn given_hollow_ring_silhouette_fill_holes(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-fn then_hollow_ring_fill_holes_toggles_interior_machining(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn cuts_inside_radius(tp: &GeneratedToolpath, probe_r: f64) -> bool {
+    tp.segments_wcs.iter().any(|s| {
+        is_cut_or_finish_motion(s)
+            && (s.start_wcs.x.hypot(s.start_wcs.y) < probe_r
+                || s.end_wcs.x.hypot(s.end_wcs.y) < probe_r)
+    })
+}
+
+fn then_hollow_ring_filled_machines_interior_void(world: &mut BddWorld) -> Result<(), StepError> {
+    let r_inner = world.cam_boundaries.ring_r_inner_mm;
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let doc = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let resolved = project.setups[0]
+        .resolve_immutable(doc, DisplayUnit::Millimeter)
+        .map_err(|e| StepError::Execution(format!("resolve ring setup: {e}")))?;
+    let surface = SurfaceMesh3D::from_cad_document(doc, &[], &resolved.frame);
+    let empty_sel = ExtractedSelectionSummary::default();
+
+    let cfg = MachiningBoundaryConfig::new(
+        MachiningBoundaryMode::ModelSilhouette,
+        ToolContainmentMode::ToolCenterOnBoundary,
+        0.5,
+    );
+    let res_filled =
+        resolve_3d_boundary_config_detailed(&surface, &resolved, &empty_sel, &cfg, 1.5);
+    if !res_filled
+        .nominal_region
+        .regions
+        .iter()
+        .all(|r| r.islands_cw.is_empty())
+        || !res_filled.effective_region.contains_point(DVec2::ZERO)
+    {
+        return Err(StepError::Assertion(
+            "silhouette_fill_holes=true must fill interior through-hole and include origin"
+                .to_string(),
+        ));
+    }
+
+    let tp_fill = cached_toolpath(world, 0, 0, "op_ring_fill")?;
+    let probe_r = 0.55 * r_inner;
+    if !cuts_inside_radius(&tp_fill, probe_r) {
+        return Err(StepError::Assertion(
+            "Adaptive3D must machine inside the through-hole when silhouette_fill_holes=true"
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn then_hollow_ring_unfilled_skips_interior_void(world: &mut BddWorld) -> Result<(), StepError> {
     let r_inner = world.cam_boundaries.ring_r_inner_mm;
     let project = world
         .project
@@ -568,21 +602,6 @@ fn then_hollow_ring_fill_holes_toggles_interior_machining(
         ToolContainmentMode::ToolCenterOnBoundary,
         0.5,
     );
-    let res_filled =
-        resolve_3d_boundary_config_detailed(&surface, &resolved, &empty_sel, &cfg, 1.5);
-    if !res_filled
-        .nominal_region
-        .regions
-        .iter()
-        .all(|r| r.islands_cw.is_empty())
-        || !res_filled.effective_region.contains_point(DVec2::ZERO)
-    {
-        return Err(StepError::Assertion(
-            "silhouette_fill_holes=true must fill interior through-hole and include origin"
-                .to_string(),
-        ));
-    }
-
     cfg.silhouette_fill_holes = false;
     let res_hollow =
         resolve_3d_boundary_config_detailed(&surface, &resolved, &empty_sel, &cfg, 1.5);
@@ -598,37 +617,12 @@ fn then_hollow_ring_fill_holes_toggles_interior_machining(
         )));
     }
 
-    let tp_fill = cached_toolpath(world, 0, 0, "op_ring_fill")?;
     let tp_keep = cached_toolpath(world, 1, 0, "op_ring_keep")?;
     let probe_r = 0.55 * r_inner;
-    let cuts_inside_hole = |tp: &GeneratedToolpath| -> bool {
-        tp.segments_wcs.iter().any(|s| {
-            is_cut_or_finish_motion(s)
-                && (s.start_wcs.x.hypot(s.start_wcs.y) < probe_r
-                    || s.end_wcs.x.hypot(s.end_wcs.y) < probe_r)
-        })
-    };
-    if !cuts_inside_hole(&tp_fill) {
-        return Err(StepError::Assertion(
-            "Adaptive3D must machine inside the through-hole when silhouette_fill_holes=true"
-                .to_string(),
-        ));
-    }
-    if cuts_inside_hole(&tp_keep) {
+    if cuts_inside_radius(&tp_keep, probe_r) {
         return Err(StepError::Assertion(
             "Adaptive3D must skip the through-hole when silhouette_fill_holes=false".to_string(),
         ));
-    }
-
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    if sim.critical_error_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "Filled-hole Adaptive3D had {} critical errors: {:#?}",
-            sim.critical_error_count, sim.diagnostics
-        )));
     }
     Ok(())
 }

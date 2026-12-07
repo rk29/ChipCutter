@@ -30,12 +30,32 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_open_clean_project_in_app,
     );
     reg.when(
-        "I edit the project, request to close, save the project to disk, and make another edit followed by confirming discard",
-        when_exercise_unsaved_changes_guard_lifecycle,
+        "I edit the open project in the desktop application",
+        when_edit_open_project_in_app,
+    );
+    reg.when(
+        "I request to close the desktop application",
+        when_request_close_desktop_app,
+    );
+    reg.when(
+        "I save the open project to disk in the desktop application",
+        when_save_open_project_in_app,
+    );
+    reg.when(
+        "I confirm discarding unsaved changes on close",
+        when_confirm_discard_on_close,
     );
     reg.then(
-        "unsaved edits trigger the close confirmation prompt, saving clears the unsaved prompt, and confirming discard allows closing without prompting",
-        then_verify_unsaved_changes_guard_lifecycle,
+        "unsaved edits trigger the close confirmation prompt",
+        then_unsaved_edits_trigger_close_prompt,
+    );
+    reg.then(
+        "saving the project clears the unsaved close confirmation prompt",
+        then_saving_clears_close_prompt,
+    );
+    reg.then(
+        "confirming discard allows closing without prompting again",
+        then_confirming_discard_allows_closing,
     );
 
     reg.given(
@@ -43,12 +63,20 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_saved_project_with_missing_step,
     );
     reg.when(
-        "I open the project and load a replacement STEP model to recover the missing part",
-        when_open_missing_model_and_recover_with_replacement,
+        "I open the project with the missing STEP model in the desktop application",
+        when_open_missing_model_project,
+    );
+    reg.when(
+        "I load a replacement STEP model to recover the missing part",
+        when_load_replacement_step_model,
     );
     reg.then(
-        "the application initially retains the missing part entry for recovery and rebinds the replacement STEP model with its updated path",
-        then_verify_missing_model_recovery_and_rebind,
+        "the desktop application initially retains the missing part entry for recovery",
+        then_app_retains_missing_part_entry,
+    );
+    reg.then(
+        "loading the replacement STEP model updates the model path and rebinds existing operations cleanly",
+        then_replacement_step_rebinds_cleanly,
     );
 
     reg.given(
@@ -56,12 +84,36 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_open_project_with_focused_op_in_app,
     );
     reg.when(
-        "I activate the viewport measurement tool, pick two parallel planar faces at generated heights, apply the measured depth to the operation's bottom height, and invoke Undo",
-        when_measure_two_faces_apply_bottom_z_and_undo,
+        "I activate the viewport measurement tool",
+        when_activate_viewport_measure_tool,
+    );
+    reg.when(
+        "I pick two parallel planar faces at generated heights in the 3D viewport",
+        when_pick_two_parallel_planar_faces,
+    );
+    reg.when(
+        "I apply the measured depth to the focused operation's bottom height",
+        when_apply_measured_depth_to_bottom_height,
+    );
+    reg.when(
+        "I undo applying the measured bottom height in the desktop application",
+        when_undo_measured_bottom_height,
+    );
+    reg.when(
+        "I clear the measurement and toggle measurement mode with keyboard shortcuts",
+        when_clear_measurement_and_toggle_shortcuts,
     );
     reg.then(
-        "the measurement tool reports the exact parallel gap and suggested bottom height, applies the depth to the operation's bottom height, and restores the prior height reference on Undo",
-        then_verify_viewport_measure_and_apply_bottom_z,
+        "the measurement tool reports the exact parallel gap and suggested bottom height",
+        then_measure_tool_reports_gap_and_suggested_bottom,
+    );
+    reg.then(
+        "applying the measured depth updates the operation's bottom height to the measured floor",
+        then_apply_updates_op_bottom_height,
+    );
+    reg.then(
+        "undoing restores the operation's prior bottom height reference",
+        then_undo_restores_op_bottom_height_reference,
     );
     reg.then(
         "pressing Escape or toggling the measurement shortcut cleanly enters and exits measurement mode",
@@ -75,14 +127,70 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
 fn given_open_clean_project_in_app(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_open_clean_project_in_app")?;
+    let suffix = world.rng.u32_range("session_guard_suffix", 100, 999);
     let (ctx, app) = new_headless_app();
+    let clean_initially_dirty = app.has_unsaved_changes();
+    let clean_initially_intercept = app.should_prompt_on_close();
     world.gui_state.app_ctx = Some(ctx);
     world.gui_state.app = Some(app);
+    world.gui_state.session_guard = Some(SessionGuardCapture {
+        suffix,
+        edit_count: 0,
+        clean_initially_dirty,
+        clean_initially_intercept,
+        dirty_after_edit: false,
+        intercept_after_edit: false,
+        modal_open_after_close_req: false,
+        dirty_after_save: true,
+        intercept_after_save: true,
+        intercept_after_second_edit: false,
+        intercept_after_discard_confirm: true,
+    });
     Ok(())
 }
 
-fn when_exercise_unsaved_changes_guard_lifecycle(world: &mut BddWorld) -> Result<(), StepError> {
-    let suffix = world.rng.u32_range("session_guard_suffix", 100, 999);
+fn when_edit_open_project_in_app(world: &mut BddWorld) -> Result<(), StepError> {
+    let (edit_count, suffix) = {
+        let cap = world
+            .gui_state
+            .session_guard
+            .as_ref()
+            .ok_or_else(|| StepError::Execution("missing session_guard capture".to_string()))?;
+        (cap.edit_count, cap.suffix)
+    };
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing headless app".to_string()))?;
+
+    if edit_count == 0 {
+        app.record_project_rename_edit("Rename Project", format!("Modified Part {suffix}"));
+        let dirty = app.has_unsaved_changes();
+        let intercept = app.should_prompt_on_close();
+        let cap = world
+            .gui_state
+            .session_guard
+            .as_mut()
+            .ok_or_else(|| StepError::Execution("missing session_guard capture".to_string()))?;
+        cap.dirty_after_edit = dirty;
+        cap.intercept_after_edit = intercept;
+        cap.edit_count = 1;
+    } else {
+        app.record_project_rename_edit("Second Edit", format!("Modified Again {suffix}"));
+        let intercept = app.should_prompt_on_close();
+        let cap = world
+            .gui_state
+            .session_guard
+            .as_mut()
+            .ok_or_else(|| StepError::Execution("missing session_guard capture".to_string()))?;
+        cap.intercept_after_second_edit = intercept;
+        cap.edit_count += 1;
+    }
+    Ok(())
+}
+
+fn when_request_close_desktop_app(world: &mut BddWorld) -> Result<(), StepError> {
     let ctx = world
         .gui_state
         .app_ctx
@@ -94,15 +202,29 @@ fn when_exercise_unsaved_changes_guard_lifecycle(world: &mut BddWorld) -> Result
         .as_mut()
         .ok_or_else(|| StepError::Execution("missing headless app".to_string()))?;
 
-    let clean_initially_dirty = app.has_unsaved_changes();
-    let clean_initially_intercept = app.should_prompt_on_close();
-
-    app.record_project_rename_edit("Rename Project", format!("Modified Part {suffix}"));
-    let dirty_after_edit = app.has_unsaved_changes();
-    let intercept_after_edit = app.should_prompt_on_close();
-
     app.trigger_app_close(&ctx);
-    let modal_open_after_close_req = app.is_unsaved_close_modal_open();
+    let modal_open = app.is_unsaved_close_modal_open();
+    let cap = world
+        .gui_state
+        .session_guard
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing session_guard capture".to_string()))?;
+    cap.modal_open_after_close_req = modal_open;
+    Ok(())
+}
+
+fn when_save_open_project_in_app(world: &mut BddWorld) -> Result<(), StepError> {
+    let suffix = world
+        .gui_state
+        .session_guard
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing session_guard capture".to_string()))?
+        .suffix;
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing headless app".to_string()))?;
 
     let tmp = create_private_temp_extract_dir("chipcutter_bdd_unsaved_guard")
         .map_err(|e| StepError::Execution(format!("temp dir creation failed: {e}")))?;
@@ -110,29 +232,38 @@ fn when_exercise_unsaved_changes_guard_lifecycle(world: &mut BddWorld) -> Result
     app.save_project_file(&save_path);
     let dirty_after_save = app.has_unsaved_changes();
     let intercept_after_save = app.should_prompt_on_close();
-
-    app.record_project_rename_edit("Second Edit", format!("Modified Again {suffix}"));
-    let intercept_after_second_edit = app.should_prompt_on_close();
-    app.confirm_discard_on_close();
-    let intercept_after_discard_confirm = app.should_prompt_on_close();
-
     let _ = std::fs::remove_dir_all(&tmp);
 
-    world.gui_state.session_guard = Some(SessionGuardCapture {
-        clean_initially_dirty,
-        clean_initially_intercept,
-        dirty_after_edit,
-        intercept_after_edit,
-        modal_open_after_close_req,
-        dirty_after_save,
-        intercept_after_save,
-        intercept_after_second_edit,
-        intercept_after_discard_confirm,
-    });
+    let cap = world
+        .gui_state
+        .session_guard
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing session_guard capture".to_string()))?;
+    cap.dirty_after_save = dirty_after_save;
+    cap.intercept_after_save = intercept_after_save;
     Ok(())
 }
 
-fn then_verify_unsaved_changes_guard_lifecycle(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_confirm_discard_on_close(world: &mut BddWorld) -> Result<(), StepError> {
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing headless app".to_string()))?;
+
+    app.confirm_discard_on_close();
+    let intercept_after_discard = app.should_prompt_on_close();
+
+    let cap = world
+        .gui_state
+        .session_guard
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing session_guard capture".to_string()))?;
+    cap.intercept_after_discard_confirm = intercept_after_discard;
+    Ok(())
+}
+
+fn then_unsaved_edits_trigger_close_prompt(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .session_guard
@@ -148,11 +279,29 @@ fn then_verify_unsaved_changes_guard_lifecycle(world: &mut BddWorld) -> Result<(
             "unsaved edit must mark project dirty and open close confirmation prompt: {cap:?}"
         )));
     }
+    Ok(())
+}
+
+fn then_saving_clears_close_prompt(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .session_guard
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing session_guard capture".to_string()))?;
     if cap.dirty_after_save || cap.intercept_after_save {
         return Err(StepError::Assertion(format!(
             "saving project must clear dirty state and close guard: {cap:?}"
         )));
     }
+    Ok(())
+}
+
+fn then_confirming_discard_allows_closing(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .session_guard
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing session_guard capture".to_string()))?;
     if !cap.intercept_after_second_edit || cap.intercept_after_discard_confirm {
         return Err(StepError::Assertion(format!(
             "confirming discard must clear close guard after subsequent edit: {cap:?}"
@@ -258,9 +407,7 @@ fn given_saved_project_with_missing_step(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-fn when_open_missing_model_and_recover_with_replacement(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn when_open_missing_model_project(world: &mut BddWorld) -> Result<(), StepError> {
     let ctx = world
         .gui_state
         .app_ctx
@@ -286,6 +433,25 @@ fn when_open_missing_model_and_recover_with_replacement(
     }
     cap.model_none_initially = app.effective_cad_doc_and_rev().is_none();
     cap.primary_entry_retained_initially = app.project().primary_part_model().is_some();
+    Ok(())
+}
+
+fn when_load_replacement_step_model(world: &mut BddWorld) -> Result<(), StepError> {
+    let ctx = world
+        .gui_state
+        .app_ctx
+        .clone()
+        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
+    let cap = world
+        .gui_state
+        .missing_model
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing missing_model state".to_string()))?;
 
     app.replace_step_model_with_rebind(cap.recovered_step_path.clone(), ctx.clone());
     let settled = app.wait_for_model_load_settled(&ctx, Duration::from_secs(15));
@@ -313,7 +479,7 @@ fn when_open_missing_model_and_recover_with_replacement(
     Ok(())
 }
 
-fn then_verify_missing_model_recovery_and_rebind(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_app_retains_missing_part_entry(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .missing_model
@@ -324,6 +490,15 @@ fn then_verify_missing_model_recovery_and_rebind(world: &mut BddWorld) -> Result
             "missing STEP project must load with no active CAD model while retaining primary entry: {cap:?}"
         )));
     }
+    Ok(())
+}
+
+fn then_replacement_step_rebinds_cleanly(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .missing_model
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing missing_model capture".to_string()))?;
     if cap.recovered_source_name.as_deref() != Some(cap.recovered_filename.as_str()) {
         return Err(StepError::Assertion(format!(
             "expected recovered source '{}', got {:?}",
@@ -397,7 +572,7 @@ fn run_shortcut_frame(app: &mut ChipCutterApp, ctx: &egui::Context, key: egui::K
     );
 }
 
-fn when_measure_two_faces_apply_bottom_z_and_undo(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_activate_viewport_measure_tool(world: &mut BddWorld) -> Result<(), StepError> {
     let ctx = world
         .gui_state
         .app_ctx
@@ -420,6 +595,20 @@ fn when_measure_two_faces_apply_bottom_z_and_undo(world: &mut BddWorld) -> Resul
         .pick_mode()
         .banner_text()
         .is_some_and(|b| b.contains("Measure"));
+    Ok(())
+}
+
+fn when_pick_two_parallel_planar_faces(world: &mut BddWorld) -> Result<(), StepError> {
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
+    let cap = world
+        .gui_state
+        .vp_measure
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing vp_measure state".to_string()))?;
 
     let top_plane = MeasureSnapTarget::BRepPlanarFace {
         face_id: FaceId(1),
@@ -436,7 +625,7 @@ fn when_measure_two_faces_apply_bottom_z_and_undo(world: &mut BddWorld) -> Resul
         area_mm2: 200.0,
     };
 
-    app.measure_state_mut().on_click_target(top_plane.clone());
+    app.measure_state_mut().on_click_target(top_plane);
     cap.single_pick_is_single_entity = matches!(
         app.measure_state().result,
         Some(MeasurementResult::SingleEntity { .. })
@@ -446,6 +635,20 @@ fn when_measure_two_faces_apply_bottom_z_and_undo(world: &mut BddWorld) -> Resul
     app.measure_state_mut().on_click_target(floor_plane);
     cap.pair_result = app.measure_state().result.clone();
     cap.suggested_bottom_z = app.measure_state().suggested_bottom_z_wcs();
+    Ok(())
+}
+
+fn when_apply_measured_depth_to_bottom_height(world: &mut BddWorld) -> Result<(), StepError> {
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
+    let cap = world
+        .gui_state
+        .vp_measure
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing vp_measure state".to_string()))?;
 
     if let Some(suggested_z) = cap.suggested_bottom_z {
         app.apply_measured_bottom_z(suggested_z);
@@ -459,6 +662,20 @@ fn when_measure_two_faces_apply_bottom_z_and_undo(world: &mut BddWorld) -> Resul
         cap.op_bottom_ref_after_apply = op.heights.bottom.reference;
         cap.op_bottom_offset_after_apply = op.heights.bottom.offset.value_mm;
     }
+    Ok(())
+}
+
+fn when_undo_measured_bottom_height(world: &mut BddWorld) -> Result<(), StepError> {
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
+    let cap = world
+        .gui_state
+        .vp_measure
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing vp_measure state".to_string()))?;
 
     app.undo();
     if let Some(op) = app
@@ -469,6 +686,33 @@ fn when_measure_two_faces_apply_bottom_z_and_undo(world: &mut BddWorld) -> Resul
     {
         cap.op_bottom_ref_after_undo = op.heights.bottom.reference;
     }
+    Ok(())
+}
+
+fn when_clear_measurement_and_toggle_shortcuts(world: &mut BddWorld) -> Result<(), StepError> {
+    let ctx = world
+        .gui_state
+        .app_ctx
+        .clone()
+        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
+    let cap = world
+        .gui_state
+        .vp_measure
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing vp_measure state".to_string()))?;
+
+    let top_plane = MeasureSnapTarget::BRepPlanarFace {
+        face_id: FaceId(1),
+        point_wcs: DVec3::new(10.0, 10.0, cap.top_z_mm),
+        normal_wcs: DVec3::Z,
+        z_wcs: cap.top_z_mm,
+        area_mm2: 500.0,
+    };
 
     // Third click restarts single-entity pick; clear resets anchors & result
     app.measure_state_mut().on_click_target(top_plane);
@@ -490,7 +734,9 @@ fn when_measure_two_faces_apply_bottom_z_and_undo(world: &mut BddWorld) -> Resul
     Ok(())
 }
 
-fn then_verify_viewport_measure_and_apply_bottom_z(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_measure_tool_reports_gap_and_suggested_bottom(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .vp_measure
@@ -532,6 +778,15 @@ fn then_verify_viewport_measure_and_apply_bottom_z(world: &mut BddWorld) -> Resu
             cap.floor_z_mm, cap.suggested_bottom_z
         )));
     }
+    Ok(())
+}
+
+fn then_apply_updates_op_bottom_height(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .vp_measure
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing vp_measure capture".to_string()))?;
     if cap.op_bottom_ref_after_apply != HeightReference::WcsOrigin
         || (cap.op_bottom_offset_after_apply - cap.floor_z_mm).abs() > 1e-9
     {
@@ -540,15 +795,19 @@ fn then_verify_viewport_measure_and_apply_bottom_z(world: &mut BddWorld) -> Resu
             cap.floor_z_mm, cap.op_bottom_ref_after_apply, cap.op_bottom_offset_after_apply
         )));
     }
+    Ok(())
+}
+
+fn then_undo_restores_op_bottom_height_reference(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .vp_measure
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing vp_measure capture".to_string()))?;
     if cap.op_bottom_ref_after_undo != HeightReference::FromSelection {
         return Err(StepError::Assertion(format!(
             "Undo must restore prior bottom height reference FromSelection, got {:?}",
             cap.op_bottom_ref_after_undo
-        )));
-    }
-    if !cap.third_click_restarts_single || !cap.clear_resets_state {
-        return Err(StepError::Assertion(format!(
-            "third click restart / clear_measurement failed: {cap:?}"
         )));
     }
     Ok(())
@@ -560,6 +819,11 @@ fn then_verify_measure_mode_shortcuts(world: &mut BddWorld) -> Result<(), StepEr
         .vp_measure
         .as_ref()
         .ok_or_else(|| StepError::Execution("missing vp_measure capture".to_string()))?;
+    if !cap.third_click_restarts_single || !cap.clear_resets_state {
+        return Err(StepError::Assertion(format!(
+            "third click restart / clear_measurement failed: {cap:?}"
+        )));
+    }
     if cap.mode_after_escape != ViewportPickMode::InspectEntity
         || cap.mode_after_first_m != ViewportPickMode::Measure
         || cap.mode_after_second_m != ViewportPickMode::InspectEntity

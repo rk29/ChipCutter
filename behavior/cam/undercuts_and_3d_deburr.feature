@@ -17,5 +17,5 @@ Feature: 3D Edge Deburring and Undercut Machining Safety
 
   Scenario: Configuring an undercut or underside deburr operation with an incompatible cutter, mismatched dovetail angle, or insufficient neck clearance is rejected with a clear error
     Given a setup containing an underside 3D deburr operation with a non-lollipop cutter, a dovetail operation with a mismatched cutter angle, and a T-slot operation with insufficient neck clearance
-    When I validate the undercut and deburr operations in the project
+    When I validate the project
     Then validation rejects each invalid configuration with a clear error explaining the cutter, angle, or neck clearance violation

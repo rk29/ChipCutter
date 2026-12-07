@@ -7,7 +7,9 @@ Feature: Workholding Fixtures and Reusable Keep-Out Regions
   Scenario: Adding workholding fixtures or a fixture-role model keeps fixtures excluded from target part bounds
     Given a 3D part model placed inside raw stock with generated dimensions
     When I add workholding fixtures and a fixture-role model extending beyond the part
+    And I validate the project
     Then the resolved target part bounds match only the target part model without fixture pollution
+    And project validation succeeds with zero errors
     And project validation recognizes the fixture-role model as workholding rather than a target part
 
   Scenario: Linking a reusable keep-out region excludes that area from cutting passes across linked operations
@@ -19,5 +21,6 @@ Feature: Workholding Fixtures and Reusable Keep-Out Regions
 
   Scenario: Configuring a keep-out region with a negative clearance margin fails project validation
     Given a setup with a 3D part model and a reusable keep-out region
-    When I configure a negative clearance margin on the keep-out region and validate the project
+    When I configure a negative clearance margin on the keep-out region
+    And I validate the project
     Then project validation fails with a keep-out clearance margin error

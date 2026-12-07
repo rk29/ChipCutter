@@ -25,7 +25,7 @@ use chip_project::{BundleError, ProjectIoError};
 use chip_project::{
     DiagnosticSeverity, ModelEntry, ModelRole, ProjectDocument, ProjectValidationReport,
     TempExtractGuard, compute_sha256_hex, create_private_temp_extract_dir, is_builtin_asset_uri,
-    is_builtin_sample_uri, load_primary_cad_for_project, validate_project,
+    is_builtin_sample_uri, load_primary_cad_for_project,
 };
 use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::default_starter_tool_library;
@@ -125,12 +125,20 @@ pub fn register(reg: &mut StepRegistry) {
         given_corrupted_and_future_project_files,
     );
     reg.when(
-        "I attempt to open both invalid project files",
-        when_attempt_open_invalid_project_files,
+        "I attempt to open the corrupted project file",
+        when_attempt_open_corrupted_project_file,
+    );
+    reg.when(
+        "I attempt to open the unsupported future format project file",
+        when_attempt_open_future_project_file,
     );
     reg.then(
-        "opening the corrupted project file fails with a parse error and opening the future format version fails with an unsupported version error",
-        then_verify_invalid_project_load_errors,
+        "opening the corrupted project file fails with a parse error",
+        then_corrupted_project_fails_with_parse_error,
+    );
+    reg.then(
+        "opening the future format project file fails with an unsupported version error",
+        then_future_project_fails_with_unsupported_version_error,
     );
 
     reg.given(
@@ -138,12 +146,20 @@ pub fn register(reg: &mut StepRegistry) {
         given_modified_and_missing_cad_projects,
     );
     reg.when(
-        "I validate both saved projects from disk",
-        when_validate_modified_and_missing_cad_projects,
+        "I validate the saved project whose referenced CAD file was modified on disk",
+        when_validate_modified_cad_project,
+    );
+    reg.when(
+        "I validate the saved project whose referenced CAD file is missing",
+        when_validate_missing_cad_project,
     );
     reg.then(
-        "project validation warns about the modified CAD file and reports an error for the missing CAD file",
-        then_verify_modified_and_missing_cad_diagnostics,
+        "project validation warns about the modified CAD file without failing",
+        then_validation_warns_about_modified_cad_file,
+    );
+    reg.then(
+        "project validation reports an error for the missing CAD file",
+        then_validation_reports_error_for_missing_cad_file,
     );
 
     // File 5: portable_chipz_bundles.feature
@@ -156,7 +172,7 @@ pub fn register(reg: &mut StepRegistry) {
         when_pack_and_unpack_chipz_bundle,
     );
     reg.then(
-        "the unpacked bundle preserves the CAD model, sketch, custom post-processor profile, and custom machine profile and passes project validation",
+        "the unpacked bundle preserves the CAD model, sketch, custom post-processor profile, and custom machine profile",
         then_verify_unpacked_chipz_bundle,
     );
 
@@ -165,12 +181,20 @@ pub fn register(reg: &mut StepRegistry) {
         given_corrupted_and_path_traversal_chipz_bundles,
     );
     reg.when(
-        "I attempt to unpack both unsafe portable .chipz bundles",
-        when_attempt_unpack_unsafe_chipz_bundles,
+        "I attempt to unpack the corrupted portable .chipz bundle",
+        when_attempt_unpack_corrupted_chipz_bundle,
+    );
+    reg.when(
+        "I attempt to unpack the path-traversal portable .chipz bundle",
+        when_attempt_unpack_traversal_chipz_bundle,
     );
     reg.then(
-        "unpacking the corrupted bundle fails with an archive error and unpacking the path-traversal bundle is rejected without writing outside the extraction directory",
-        then_verify_unsafe_chipz_rejections,
+        "unpacking the corrupted bundle fails with an archive error",
+        then_corrupted_bundle_fails_with_archive_error,
+    );
+    reg.then(
+        "unpacking the path-traversal bundle is rejected without writing outside the extraction directory",
+        then_traversal_bundle_rejected_without_escape,
     );
 
     // Built-in sample persistence (`builtin_sample_persistence.feature`)
@@ -546,23 +570,28 @@ fn given_corrupted_and_future_project_files(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-fn when_attempt_open_invalid_project_files(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_attempt_open_corrupted_project_file(world: &mut BddWorld) -> Result<(), StepError> {
     let corrupt_path = world
         .project_state
         .corrupt_path
         .clone()
         .ok_or_else(|| StepError::MissingState("corrupt_path".to_string()))?;
+
+    let corrupt_outcome = world.driver.open_project_file(&corrupt_path)?;
+    world.mark_driver_exercised();
+    world.project_state.corrupt_open_outcome = Some(corrupt_outcome);
+    Ok(())
+}
+
+fn when_attempt_open_future_project_file(world: &mut BddWorld) -> Result<(), StepError> {
     let future_path = world
         .project_state
         .future_path
         .clone()
         .ok_or_else(|| StepError::MissingState("future_path".to_string()))?;
 
-    let corrupt_outcome = world.driver.open_project_file(&corrupt_path)?;
     let future_outcome = world.driver.open_project_file(&future_path)?;
     world.mark_driver_exercised();
-
-    world.project_state.corrupt_open_outcome = Some(corrupt_outcome);
     world.project_state.future_open_outcome = Some(future_outcome);
     Ok(())
 }
@@ -594,15 +623,18 @@ pub fn verify_invalid_project_load_errors(
     }
 }
 
-fn then_verify_invalid_project_load_errors(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_corrupted_project_fails_with_parse_error(world: &mut BddWorld) -> Result<(), StepError> {
     match world.project_state.corrupt_open_outcome.as_ref() {
-        Some(DriverProjectOpenOutcome::ParseError(msg)) if !msg.trim().is_empty() => {}
-        other => {
-            return Err(StepError::Assertion(format!(
-                "corrupted project file must fail with parse error, got {other:?}"
-            )));
-        }
+        Some(DriverProjectOpenOutcome::ParseError(msg)) if !msg.trim().is_empty() => Ok(()),
+        other => Err(StepError::Assertion(format!(
+            "corrupted project file must fail with parse error, got {other:?}"
+        ))),
     }
+}
+
+fn then_future_project_fails_with_unsupported_version_error(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let expected = world.project_state.future_version_written;
     match world.project_state.future_open_outcome.as_ref() {
         Some(DriverProjectOpenOutcome::UnsupportedVersion { found, message })
@@ -658,7 +690,7 @@ fn given_modified_and_missing_cad_projects(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-fn when_validate_modified_and_missing_cad_projects(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_validate_modified_cad_project(world: &mut BddWorld) -> Result<(), StepError> {
     let proj_mod = world
         .project_state
         .modified_cad_project
@@ -669,6 +701,16 @@ fn when_validate_modified_and_missing_cad_projects(world: &mut BddWorld) -> Resu
         .modified_cad_dir
         .clone()
         .ok_or_else(|| StepError::MissingState("modified_cad_dir".to_string()))?;
+
+    let rep_mod = world
+        .driver
+        .validate_project(&proj_mod, Some(&dir_mod), None, None, None)?;
+    world.mark_driver_exercised();
+    world.project_state.modified_cad_report = Some(rep_mod);
+    Ok(())
+}
+
+fn when_validate_missing_cad_project(world: &mut BddWorld) -> Result<(), StepError> {
     let proj_miss = world
         .project_state
         .missing_cad_project
@@ -680,25 +722,16 @@ fn when_validate_modified_and_missing_cad_projects(world: &mut BddWorld) -> Resu
         .clone()
         .ok_or_else(|| StepError::MissingState("missing_cad_dir".to_string()))?;
 
-    let rep_mod = world
-        .driver
-        .validate_project(&proj_mod, Some(&dir_mod), None, None, None)?;
     let rep_miss = world
         .driver
         .validate_project(&proj_miss, Some(&dir_miss), None, None, None)?;
     world.mark_driver_exercised();
-
-    world.project_state.modified_cad_report = Some(rep_mod);
     world.project_state.missing_cad_report = Some(rep_miss);
     Ok(())
 }
 
-/// Verifies modified CAD triggers a Warning (`changed on disk`) and missing CAD triggers an Error
-/// (`cannot read model file`). Exposed publicly for negative unit testing.
-pub fn verify_modified_and_missing_cad_diagnostics(
-    mod_report: &ProjectValidationReport,
-    miss_report: &ProjectValidationReport,
-) -> Result<(), StepError> {
+/// Verifies modified CAD triggers a Warning (`changed on disk`) without failing validation.
+pub fn verify_modified_cad_warning(mod_report: &ProjectValidationReport) -> Result<(), StepError> {
     let has_mod_warn = mod_report.diagnostics.iter().any(|d| {
         d.severity == DiagnosticSeverity::Warning && d.message.contains("changed on disk")
     });
@@ -714,6 +747,11 @@ pub fn verify_modified_and_missing_cad_diagnostics(
             mod_report.error_count()
         )));
     }
+    Ok(())
+}
+
+/// Verifies missing CAD triggers an Error (`cannot read model file`) and fails validation.
+pub fn verify_missing_cad_error(miss_report: &ProjectValidationReport) -> Result<(), StepError> {
     let has_miss_err = miss_report.diagnostics.iter().any(|d| {
         d.severity == DiagnosticSeverity::Error && d.message.contains("cannot read model file")
     });
@@ -726,18 +764,35 @@ pub fn verify_modified_and_missing_cad_diagnostics(
     Ok(())
 }
 
-fn then_verify_modified_and_missing_cad_diagnostics(world: &mut BddWorld) -> Result<(), StepError> {
+/// Verifies modified CAD triggers a Warning (`changed on disk`) and missing CAD triggers an Error
+/// (`cannot read model file`). Exposed publicly for negative unit testing.
+#[cfg(test)]
+pub fn verify_modified_and_missing_cad_diagnostics(
+    mod_report: &ProjectValidationReport,
+    miss_report: &ProjectValidationReport,
+) -> Result<(), StepError> {
+    verify_modified_cad_warning(mod_report)?;
+    verify_missing_cad_error(miss_report)
+}
+
+fn then_validation_warns_about_modified_cad_file(world: &mut BddWorld) -> Result<(), StepError> {
     let mod_rep = world
         .project_state
         .modified_cad_report
         .as_ref()
         .ok_or_else(|| StepError::MissingState("modified_cad_report".to_string()))?;
+    verify_modified_cad_warning(mod_rep)
+}
+
+fn then_validation_reports_error_for_missing_cad_file(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let miss_rep = world
         .project_state
         .missing_cad_report
         .as_ref()
         .ok_or_else(|| StepError::MissingState("missing_cad_report".to_string()))?;
-    verify_modified_and_missing_cad_diagnostics(mod_rep, miss_rep)
+    verify_missing_cad_error(miss_rep)
 }
 
 // ── Portable `.chipz` pack & unpack ──────────────────────────────────────────────────────────────
@@ -867,18 +922,16 @@ fn when_pack_and_unpack_chipz_bundle(world: &mut BddWorld) -> Result<(), StepErr
             .pack_and_unpack_bundle(&project, &src_dir, &chipz_path, &extract_dir)?;
     world.mark_driver_exercised();
 
-    if world.project_state.builtin_sample_active {
-        let unpacked_cad =
-            load_primary_cad_for_project(&roundtrip.unpacked_project, Some(&roundtrip.extract_dir))
-                .map_err(|e| {
-                    StepError::Execution(format!("load primary CAD from unpacked bundle: {e}"))
-                })?;
-        world.project = Some(roundtrip.unpacked_project.clone());
-        world.cad_doc = Some(unpacked_cad);
-        world.cad_revision = world.cad_revision.saturating_add(1).max(1);
-        world.primary_model_bytes = None;
-        world.project_state.active_validation_dir = Some(roundtrip.extract_dir.clone());
-    }
+    let unpacked_cad =
+        load_primary_cad_for_project(&roundtrip.unpacked_project, Some(&roundtrip.extract_dir))
+            .map_err(|e| {
+                StepError::Execution(format!("load primary CAD from unpacked bundle: {e}"))
+            })?;
+    world.project = Some(roundtrip.unpacked_project.clone());
+    world.cad_doc = Some(unpacked_cad);
+    world.cad_revision = world.cad_revision.saturating_add(1).max(1);
+    world.primary_model_bytes = None;
+    world.project_state.active_validation_dir = Some(roundtrip.extract_dir.clone());
     world.project_state.bundle_roundtrip = Some(roundtrip);
     Ok(())
 }
@@ -957,18 +1010,6 @@ fn then_verify_unpacked_chipz_bundle(world: &mut BddWorld) -> Result<(), StepErr
             machine.travel_mm.x_mm, world.project_state.bundle_custom_machine_x_travel_mm
         )));
     }
-
-    let val = validate_project(
-        &roundtrip.unpacked_project,
-        Some(&roundtrip.extract_dir),
-        Some(&cad_doc),
-    );
-    if !val.is_valid() {
-        return Err(StepError::Assertion(format!(
-            "unpacked portable bundle failed project validation: {:?}",
-            val.diagnostics
-        )));
-    }
     Ok(())
 }
 
@@ -1001,33 +1042,37 @@ fn given_corrupted_and_path_traversal_chipz_bundles(world: &mut BddWorld) -> Res
     Ok(())
 }
 
-fn when_attempt_unpack_unsafe_chipz_bundles(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_attempt_unpack_corrupted_chipz_bundle(world: &mut BddWorld) -> Result<(), StepError> {
     let corrupt_path = world
         .project_state
         .corrupt_chipz_path
         .clone()
         .ok_or_else(|| StepError::MissingState("corrupt_chipz_path".to_string()))?;
-    let traversal_path = world
-        .project_state
-        .traversal_chipz_path
-        .clone()
-        .ok_or_else(|| StepError::MissingState("traversal_chipz_path".to_string()))?;
-
     let corrupt_out = alloc_temp_dir(world, "bdd_chipz_corrupt_out")?;
-    let traversal_parent = alloc_temp_dir(world, "bdd_chipz_trav_parent")?;
-    let traversal_out = traversal_parent.join("sandbox_extract");
 
     let corrupt_err = world
         .driver
         .attempt_unpack_bundle(&corrupt_path, &corrupt_out)?
         .err();
+    world.mark_driver_exercised();
+    world.project_state.corrupt_unpack_err = corrupt_err;
+    Ok(())
+}
+
+fn when_attempt_unpack_traversal_chipz_bundle(world: &mut BddWorld) -> Result<(), StepError> {
+    let traversal_path = world
+        .project_state
+        .traversal_chipz_path
+        .clone()
+        .ok_or_else(|| StepError::MissingState("traversal_chipz_path".to_string()))?;
+    let traversal_parent = alloc_temp_dir(world, "bdd_chipz_trav_parent")?;
+    let traversal_out = traversal_parent.join("sandbox_extract");
+
     let traversal_err = world
         .driver
         .attempt_unpack_bundle(&traversal_path, &traversal_out)?
         .err();
     world.mark_driver_exercised();
-
-    world.project_state.corrupt_unpack_err = corrupt_err;
     world.project_state.traversal_unpack_err = traversal_err;
     world.project_state.traversal_extract_dir = Some(traversal_out);
     Ok(())
@@ -1064,12 +1109,7 @@ pub fn verify_unsafe_chipz_rejections(
     Ok(())
 }
 
-fn then_verify_unsafe_chipz_rejections(world: &mut BddWorld) -> Result<(), StepError> {
-    let extract_dir = world
-        .project_state
-        .traversal_extract_dir
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("traversal_extract_dir".to_string()))?;
+fn then_corrupted_bundle_fails_with_archive_error(world: &mut BddWorld) -> Result<(), StepError> {
     let corrupt_err = world
         .project_state
         .corrupt_unpack_err
@@ -1082,6 +1122,15 @@ fn then_verify_unsafe_chipz_rejections(world: &mut BddWorld) -> Result<(), StepE
             "corrupted .chipz archive returned unexpected error: {corrupt_err:?}"
         )));
     }
+    Ok(())
+}
+
+fn then_traversal_bundle_rejected_without_escape(world: &mut BddWorld) -> Result<(), StepError> {
+    let extract_dir = world
+        .project_state
+        .traversal_extract_dir
+        .as_deref()
+        .ok_or_else(|| StepError::MissingState("traversal_extract_dir".to_string()))?;
     let traversal_err = world
         .project_state
         .traversal_unpack_err

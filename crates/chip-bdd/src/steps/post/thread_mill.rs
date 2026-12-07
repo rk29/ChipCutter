@@ -12,7 +12,7 @@ use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::{CutterGeometry, default_starter_tool_library};
 
 use crate::{
-    driver::{DriverGenerateRequest, DriverPostRequest},
+    driver::DriverPostRequest,
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
@@ -24,12 +24,20 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_internal_and_external_thread_mill_ops,
     );
     reg.when(
-        "I post the helical thread milling setup with both arc-splitting and native-helical post-processors",
-        when_post_thread_mill_with_split_and_native_profiles,
+        "I post the helical thread milling setup with an arc-splitting post-processor",
+        when_post_thread_mill_arc_splitting,
+    );
+    reg.when(
+        "I post the helical thread milling setup with a native-helical post-processor",
+        when_post_thread_mill_native_helical,
     );
     reg.then(
-        "every posted output emits synchronized helical arc moves in both cutting directions within line-length limits and splits arcs cleanly when required by the post-processor",
-        then_verify_thread_mill_helical_posting,
+        "the native-helical thread milling G-code emits synchronized helical arcs in both cutting directions within line-length limits",
+        then_verify_thread_mill_native_helical_posting,
+    );
+    reg.then(
+        "the arc-splitting thread milling G-code splits helical arcs cleanly within line-length limits",
+        then_verify_thread_mill_arc_splitting_posting,
     );
 }
 
@@ -53,14 +61,13 @@ fn count_helical_arc_lines(gcode: &str) -> usize {
         .count()
 }
 
-/// Verifies posted helical thread-milling outputs emit both G3/G2 helical arcs within line limits
-/// and split arcs cleanly when required by the post-processor.
-pub fn verify_thread_mill_helical_post(
-    split_outputs: &[(String, PostProfile, Vec<PostOutputFile>)],
+/// Verifies the native-helical output emits both G3/G2 helical arcs within line limits and
+/// returns its helical arc block count for arc-splitting comparison.
+pub fn verify_thread_mill_native_helical_post(
     native_output: &(String, PostProfile, Vec<PostOutputFile>),
     min_unsplit_arcs: usize,
     tool_number: u32,
-) -> Result<(), StepError> {
+) -> Result<usize, StepError> {
     let (native_id, native_profile, native_files) = native_output;
     if native_files.len() != 1 {
         return Err(StepError::Assertion(format!(
@@ -94,7 +101,21 @@ pub fn verify_thread_mill_helical_post(
             "{native_id}: missing tool change + length comp '{expected_t_h}'"
         )));
     }
+    Ok(native_helical_count)
+}
 
+/// Verifies arc-splitting outputs stay within line limits and split helical arcs into strictly
+/// more blocks than the native-helical baseline.
+pub fn verify_thread_mill_arc_splitting_post(
+    split_outputs: &[(String, PostProfile, Vec<PostOutputFile>)],
+    native_helical_count: usize,
+    tool_number: u32,
+) -> Result<(), StepError> {
+    if split_outputs.is_empty() {
+        return Err(StepError::Assertion(
+            "expected at least one arc-splitting thread milling output".to_string(),
+        ));
+    }
     for (post_id, profile, files) in split_outputs {
         if files.len() != 1 {
             return Err(StepError::Assertion(format!(
@@ -137,6 +158,23 @@ pub fn verify_thread_mill_helical_post(
                 )));
             }
         }
+    }
+    Ok(())
+}
+
+/// Verifies posted helical thread-milling outputs emit both G3/G2 helical arcs within line limits
+/// and split arcs cleanly when required by the post-processor.
+#[cfg(test)]
+pub fn verify_thread_mill_helical_post(
+    split_outputs: &[(String, PostProfile, Vec<PostOutputFile>)],
+    native_output: &(String, PostProfile, Vec<PostOutputFile>),
+    min_unsplit_arcs: usize,
+    tool_number: u32,
+) -> Result<(), StepError> {
+    let native_helical_count =
+        verify_thread_mill_native_helical_post(native_output, min_unsplit_arcs, tool_number)?;
+    if !split_outputs.is_empty() {
+        verify_thread_mill_arc_splitting_post(split_outputs, native_helical_count, tool_number)?;
     }
     Ok(())
 }
@@ -385,33 +423,15 @@ fn given_internal_and_external_thread_mill_ops(world: &mut BddWorld) -> Result<(
     Ok(())
 }
 
-fn when_post_thread_mill_with_split_and_native_profiles(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let mut project = world
+fn when_post_thread_mill_arc_splitting(world: &mut BddWorld) -> Result<(), StepError> {
+    let project = world
         .project
-        .take()
+        .as_ref()
         .ok_or_else(|| StepError::Execution("missing thread mill project".to_string()))?;
     let doc = world
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::Execution("missing thread mill CAD doc".to_string()))?;
-
-    let gen_out = world.driver.generate_project(DriverGenerateRequest {
-        project: &mut project,
-        cad_doc: doc,
-        cad_revision: world.cad_revision,
-        cache: &mut world.toolpath_cache,
-        model_bytes: None,
-        setup_filter: None,
-        op_filter: None,
-    })?;
-    if !gen_out.is_ok() {
-        return Err(StepError::Execution(format!(
-            "thread mill generation failed: {:?}",
-            gen_out.errors
-        )));
-    }
 
     let mut split_outputs = Vec::new();
     for post_id in ["grbl", "grblhal_atc"] {
@@ -424,7 +444,7 @@ fn when_post_thread_mill_with_split_and_native_profiles(
         let files = world
             .driver
             .post_project_setup(DriverPostRequest {
-                project: &project,
+                project,
                 setup_idx: 1,
                 cad_doc: doc,
                 cad_revision: world.cad_revision,
@@ -436,13 +456,27 @@ fn when_post_thread_mill_with_split_and_native_profiles(
             .map_err(|e| StepError::Execution(format!("post {post_id} failed: {e}")))?;
         split_outputs.push((post_id.to_string(), profile, files));
     }
+    world.mark_driver_exercised();
+    world.post_state.thread_posted_split = split_outputs;
+    Ok(())
+}
+
+fn when_post_thread_mill_native_helical(world: &mut BddWorld) -> Result<(), StepError> {
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing thread mill project".to_string()))?;
+    let doc = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing thread mill CAD doc".to_string()))?;
 
     let linuxcnc = resolve_post_profile("linuxcnc", None)
         .map_err(|e| StepError::Execution(format!("resolve linuxcnc profile failed: {e}")))?;
     let lc_files = world
         .driver
         .post_project_setup(DriverPostRequest {
-            project: &project,
+            project,
             setup_idx: 1,
             cad_doc: doc,
             cad_revision: world.cad_revision,
@@ -453,14 +487,11 @@ fn when_post_thread_mill_with_split_and_native_profiles(
         })?
         .map_err(|e| StepError::Execution(format!("post linuxcnc failed: {e}")))?;
     world.mark_driver_exercised();
-
-    world.project = Some(project);
-    world.post_state.thread_posted_split = split_outputs;
     world.post_state.thread_posted_native = Some(("linuxcnc".to_string(), linuxcnc, lc_files));
     Ok(())
 }
 
-fn then_verify_thread_mill_helical_posting(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_thread_mill_native_helical_posting(world: &mut BddWorld) -> Result<(), StepError> {
     let tm = world
         .post_state
         .thread_tool
@@ -472,10 +503,31 @@ fn then_verify_thread_mill_helical_posting(world: &mut BddWorld) -> Result<(), S
         .as_ref()
         .ok_or_else(|| StepError::Execution("missing native helical post output".to_string()))?;
     let min_unsplit_arcs = 2 * world.post_state.thread_revs;
-    verify_thread_mill_helical_post(
+    let _ = verify_thread_mill_native_helical_post(native, min_unsplit_arcs, tm.tool_number)?;
+    Ok(())
+}
+
+fn then_verify_thread_mill_arc_splitting_posting(world: &mut BddWorld) -> Result<(), StepError> {
+    let tm = world
+        .post_state
+        .thread_tool
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing thread mill tool".to_string()))?;
+    let native = world
+        .post_state
+        .thread_posted_native
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing native helical post output".to_string()))?;
+    let native_nc = native
+        .2
+        .first()
+        .ok_or_else(|| StepError::Execution("missing native helical output file".to_string()))?
+        .content
+        .as_str();
+    let native_helical_count = count_helical_arc_lines(native_nc);
+    verify_thread_mill_arc_splitting_post(
         &world.post_state.thread_posted_split,
-        native,
-        min_unsplit_arcs,
+        native_helical_count,
         tm.tool_number,
     )
 }

@@ -8,7 +8,8 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     Given a setup with a circular dome part in rectangular stock and 3-axis finishing operations using a model silhouette machining boundary with tool inside
     When I generate toolpaths for the setup
     And I run stock simulation for the setup
-    Then the model silhouette matches the circular part outline without corner air-cuts and simulates without crashes or gouges
+    Then the model silhouette matches the circular part outline without corner air-cuts
+    And stock simulation reports zero critical crashes or gouges
 
   Scenario: Selecting a region-based 3D machining boundary with no selected contours emits a fallback warning
     Given a setup with a circular dome part and a 3-axis finishing operation configured with a selected-region machining boundary but no selected contours
@@ -20,52 +21,64 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     When I generate toolpaths for the setup
     And I run stock simulation for the setup
     Then 3D Adaptive roughing honors tool inside, center, outside, and negative boundary offsets on box stock
-    And 3D Adaptive roughing stays within the circular cylindrical raw stock footprint without crashes or gouges
+    And 3D Adaptive roughing stays within the circular cylindrical raw stock footprint
+    And stock simulation reports zero critical crashes or gouges
 
   Scenario: Toggling through-hole filling on a model silhouette controls whether 3D roughing machines interior through-hole voids
     Given a setup with a hollow ring part and 3D Adaptive roughing operations comparing filled versus unfilled model silhouette through-holes
     When I generate toolpaths for the setup
     And I run stock simulation for the setup
-    Then filling through-holes machines inside the central through-hole void cleanly while keeping through-holes unfilled skips the interior void
+    Then filling through-holes machines inside the central through-hole void
+    And keeping through-holes unfilled skips the central through-hole void
+    And stock simulation reports zero critical crashes or gouges
 
   Scenario: Model bounding-box boundary with per-side offsets clears concave exterior bays while stopping short of extended raw stock ends
     Given a setup with a concave waisted part inside extended raw stock configured with model bounding-box facing and 3D Adaptive roughing operations
     When I generate toolpaths for the setup
     And I run stock simulation for the setup
-    Then the model bounding-box boundary applies signed per-side offsets, clears the concave exterior bays, stops short of the extended stock ends, and simulates cleanly
+    Then the model bounding-box boundary applies signed per-side offsets while preserving sharp corners
+    And the 3D Adaptive roughing toolpath clears the concave exterior bays while stopping short of the extended stock ends
+    And stock simulation reports zero critical crashes or gouges
 
   Scenario: Collapsing a model bounding-box boundary with excessive negative offsets warns clearly without generating invalid passes
     Given a setup with a concave waisted part and a 3D Adaptive roughing operation whose negative model bounding-box offsets collapse the machining region
     When I attempt to generate toolpaths for the setup
-    Then the collapsed model bounding-box boundary emits a clear diagnostic warning and produces no invalid cutting passes
+    Then the collapsed model bounding-box boundary emits a clear diagnostic warning
+    And toolpath generation produces no invalid cutting passes for the collapsed boundary
 
   Scenario: 3D undercut machining restricts passes to a selected machining boundary
     Given a setup with an overhanging wall part and 3D lollipop undercut operations restricted to a selected machining boundary with tool inside and tool outside containment
     When I generate toolpaths for the setup
     And I run volumetric 3D stock simulation for the setup
-    Then 3D undercut passes stay strictly within each configured containment boundary and simulate cleanly in volumetric stock simulation
+    Then 3D undercut passes stay strictly within each configured containment boundary
+    And volumetric stock simulation reports zero critical collisions or gouges
 
   Scenario: Auto-detected 3D edge deburring restricts chamfered edges to a selected machining boundary
     Given a setup with a machined plate part and auto-detected 3D edge deburring operations comparing full part coverage against a half-part selected machining boundary
     When I generate toolpaths for the setup
     And I run stock simulation for the setup
-    Then the restricted 3D edge deburring toolpath chamfers only sharp edges inside the selected boundary and simulates without crashes or gouges
+    Then the restricted 3D edge deburring toolpath chamfers only sharp edges inside the selected boundary
+    And stock simulation reports zero critical crashes or gouges
 
   Scenario: Facing a non-rectangular region with a raised boss clears the flat deck while avoiding the boss and empty quadrants
     Given a setup with an L-shaped part featuring a raised boss and a facing operation bound to the L-shaped region around the boss
     When I generate toolpaths for the setup
     And I run stock simulation for the setup
-    Then the facing toolpath clears the L-shaped deck to target depth while leaving the raised boss and empty quadrant untouched with zero crashes or gouges
+    Then the facing toolpath avoids the raised boss and empty quadrant with a finishing pass
+    And simulated stock clears the L-shaped deck to target depth while leaving the raised boss and empty quadrant untouched
+    And stock simulation reports zero critical crashes or gouges
 
   Scenario: Treating a 2D pocket outer boundary as open approaches from outside the boundary while closed pockets stay inside
     Given a pure-2D setup with rectangular pocket operations comparing closed containment against treating the outer boundary as open
     When I generate toolpaths for the setup
-    Then the closed 2D pocket stays strictly inside the pocket boundary while the open-boundary 2D pockets approach from outside the boundary
+    Then the closed 2D pocket stays strictly inside the pocket boundary
+    And the open-boundary 2D pockets approach from outside the boundary
 
   Scenario: Inside-out 2D Pocket with an internal island enters via helical ramp clear of the island regardless of stepover remainder
     Given a setup with an inside-out 2D Pocket operation around a central island whose channel width leaves a narrow stepover remainder
     When I generate toolpaths for the setup
-    Then the inside-out island pocket enters via a helical ramp and keeps every cutting pass clear of the central island
+    Then the inside-out island pocket enters via a helical ramp
+    And every cutting pass stays clear of the central island
 
   Scenario: 2D Adaptive rest machining finishes radial stock left around an internal circular island by an upstream rougher
     Given a setup with a pocketed part containing an internal circular island roughed by a larger endmill and rest-machined by a smaller 2D Adaptive endmill

@@ -32,8 +32,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_wavy_bar_model_bounding_box_ops,
     );
     reg.then(
-        "the model bounding-box boundary applies signed per-side offsets, clears the concave exterior bays, stops short of the extended stock ends, and simulates cleanly",
-        then_model_bounding_box_offsets_and_bay_clearing,
+        "the model bounding-box boundary applies signed per-side offsets while preserving sharp corners",
+        then_model_bounding_box_applies_signed_offsets,
+    );
+    reg.then(
+        "the 3D Adaptive roughing toolpath clears the concave exterior bays while stopping short of the extended stock ends",
+        then_model_bounding_box_clears_bays_stops_short,
     );
 
     reg.given(
@@ -41,8 +45,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_wavy_bar_collapsed_model_bounding_box,
     );
     reg.then(
-        "the collapsed model bounding-box boundary emits a clear diagnostic warning and produces no invalid cutting passes",
-        then_collapsed_model_bounding_box_warns_safely,
+        "the collapsed model bounding-box boundary emits a clear diagnostic warning",
+        then_collapsed_model_bounding_box_warns,
+    );
+    reg.then(
+        "toolpath generation produces no invalid cutting passes for the collapsed boundary",
+        then_collapsed_model_bounding_box_produces_no_passes,
     );
 
     reg.given(
@@ -50,8 +58,8 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_undercut3d_selected_regions,
     );
     reg.then(
-        "3D undercut passes stay strictly within each configured containment boundary and simulate cleanly in volumetric stock simulation",
-        then_undercut3d_respects_selected_regions_and_sim,
+        "3D undercut passes stay strictly within each configured containment boundary",
+        then_undercut3d_respects_selected_regions,
     );
 
     reg.given(
@@ -59,8 +67,8 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_deburr3d_selected_regions,
     );
     reg.then(
-        "the restricted 3D edge deburring toolpath chamfers only sharp edges inside the selected boundary and simulates without crashes or gouges",
-        then_deburr3d_restricted_to_selected_boundary_and_sim,
+        "the restricted 3D edge deburring toolpath chamfers only sharp edges inside the selected boundary",
+        then_deburr3d_restricted_to_selected_boundary,
     );
 }
 
@@ -146,7 +154,7 @@ fn given_wavy_bar_model_bounding_box_ops(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-fn then_model_bounding_box_offsets_and_bay_clearing(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_model_bounding_box_applies_signed_offsets(world: &mut BddWorld) -> Result<(), StepError> {
     let st = &world.cam_boundaries;
     let project = world
         .project
@@ -247,8 +255,11 @@ fn then_model_bounding_box_offsets_and_bay_clearing(world: &mut BddWorld) -> Res
             "per-side/effective ModelBoundingBox AABB mismatch: nb={nb:?}, eb={eb:?}"
         )));
     }
+    Ok(())
+}
 
-    // 3. Generated Adaptive3D clears concave bay while stopping short of extended stock ends
+fn then_model_bounding_box_clears_bays_stops_short(world: &mut BddWorld) -> Result<(), StepError> {
+    let st = &world.cam_boundaries;
     let tp_rough = cached_toolpath(world, 0, 1, "op_a3d_mb")?;
     let bay_y_thresh = st.wavy_y_end_mm - st.wavy_bay_depth_mm + 2.0;
     let cuts_bay = tp_rough.segments_wcs.iter().any(|s| {
@@ -271,17 +282,6 @@ fn then_model_bounding_box_offsets_and_bay_clearing(world: &mut BddWorld) -> Res
     if max_abs_x > x_limit {
         return Err(StepError::Assertion(format!(
             "ModelBoundingBox roughing extended to |X|={max_abs_x:.2} > limit {x_limit:.2} (towards extended stock ends)"
-        )));
-    }
-
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    if sim.critical_error_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "ModelBoundingBox Facing + Adaptive3D had {} critical errors: {:#?}",
-            sim.critical_error_count, sim.diagnostics
         )));
     }
     Ok(())
@@ -346,7 +346,7 @@ fn given_wavy_bar_collapsed_model_bounding_box(world: &mut BddWorld) -> Result<(
     Ok(())
 }
 
-fn then_collapsed_model_bounding_box_warns_safely(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_collapsed_model_bounding_box_warns(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
         .project
         .as_ref()
@@ -382,6 +382,16 @@ fn then_collapsed_model_bounding_box_warns_safely(world: &mut BddWorld) -> Resul
             res.warnings
         )));
     }
+    Ok(())
+}
+
+fn then_collapsed_model_bounding_box_produces_no_passes(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     if world.cam_2d.last_gen_errors.is_empty() {
         return Err(StepError::Assertion(
             "collapsed ModelBoundingBox toolpath generation must not silently succeed with invalid passes"
@@ -518,9 +528,7 @@ fn given_undercut3d_selected_regions(world: &mut BddWorld) -> Result<(), StepErr
     Ok(())
 }
 
-fn then_undercut3d_respects_selected_regions_and_sim(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn then_undercut3d_respects_selected_regions(world: &mut BddWorld) -> Result<(), StepError> {
     let st = &world.cam_boundaries;
     let half_w = 0.5 * st.u3d_win_w_mm;
     let r = st.u3d_tool_r_mm;
@@ -548,17 +556,6 @@ fn then_undercut3d_respects_selected_regions_and_sim(
     if !(min_out < st.u3d_win_cx_mm - half_w && max_out > st.u3d_win_cx_mm + half_w) {
         return Err(StepError::Assertion(format!(
             "Undercut3D ToolOutside expected to extend beyond nominal window, got [{min_out:.2}, {max_out:.2}]"
-        )));
-    }
-
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    if sim.critical_error_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "Undercut3D SelectedRegions volumetric sim had {} critical errors: {:#?}",
-            sim.critical_error_count, sim.diagnostics
         )));
     }
     Ok(())
@@ -655,9 +652,7 @@ fn given_deburr3d_selected_regions(world: &mut BddWorld) -> Result<(), StepError
     Ok(())
 }
 
-fn then_deburr3d_restricted_to_selected_boundary_and_sim(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn then_deburr3d_restricted_to_selected_boundary(world: &mut BddWorld) -> Result<(), StepError> {
     let split_x = world.cam_boundaries.deburr_split_x_mm;
     let tp_left = cached_toolpath(world, 0, 0, "op_deb_left")?;
     let tp_full = cached_toolpath(world, 1, 0, "op_deb_full")?;
@@ -690,17 +685,6 @@ fn then_deburr3d_restricted_to_selected_boundary_and_sim(
     if left_cut_count <= 10 {
         return Err(StepError::Assertion(format!(
             "Deburr3D SelectedRegions expected > 10 cut segments, got {left_cut_count}"
-        )));
-    }
-
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    if sim.critical_error_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "Deburr3D SelectedRegions had {} critical errors: {:#?}",
-            sim.critical_error_count, sim.diagnostics
         )));
     }
     Ok(())

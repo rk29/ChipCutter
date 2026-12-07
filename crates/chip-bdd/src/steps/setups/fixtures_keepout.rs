@@ -6,7 +6,7 @@ use chip_cam::{
     SegmentMotion3D, SharedAvoidRegion, StrategyParams, WcsOriginMode,
 };
 use chip_math::{Aabb2, DVec2, ParamLength};
-use chip_project::ModelRole;
+use chip_project::{ModelRole, TempExtractGuard, create_private_temp_extract_dir};
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
 
 use super::{
@@ -18,6 +18,7 @@ use crate::{
         project::{build_plate_project_and_doc_named, relative_box_stock_with_sheet},
         tools::find_flat_endmill_id,
     },
+    driver::DriverKind,
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
@@ -59,8 +60,8 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_setup_with_part_and_reusable_keepout,
     );
     reg.when(
-        "I configure a negative clearance margin on the keep-out region and validate the project",
-        when_set_negative_keepout_clearance_and_validate,
+        "I configure a negative clearance margin on the keep-out region",
+        when_set_negative_keepout_clearance,
     );
     reg.then(
         "project validation fails with a keep-out clearance margin error",
@@ -92,7 +93,7 @@ fn when_add_workholding_fixtures_and_fixture_model(world: &mut BddWorld) -> Resu
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let report = world.driver.add_workholding_fixtures(
+    let _report = world.driver.add_workholding_fixtures(
         &mut project,
         doc,
         model_ref,
@@ -104,14 +105,37 @@ fn when_add_workholding_fixtures_and_fixture_model(world: &mut BddWorld) -> Resu
         .map_err(|e| StepError::Execution(format!("resolve setup with fixtures: {e}")))?;
     world.mark_driver_exercised();
 
+    // Under CLI driver, materialize both part and fixture-role STEP files in a workspace dir so
+    // the subsequent canonical `And I validate the project` step finds all referenced model files.
+    if world.driver_kind == DriverKind::Cli
+        && let Some((model_name, bytes)) = model_ref
+    {
+        let dir = create_private_temp_extract_dir("bdd_cli_workholding_val")
+            .map_err(|e| StepError::Execution(format!("create validation dir: {e}")))?;
+        let part_rel = project
+            .primary_part_model()
+            .map_or(model_name, |m| m.path.as_str());
+        let part_path = dir.join(part_rel);
+        if let Some(parent) = part_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| StepError::Execution(format!("create model parent dir: {e}")))?;
+        }
+        std::fs::write(&part_path, bytes)
+            .map_err(|e| StepError::Execution(format!("write part STEP: {e}")))?;
+        std::fs::write(dir.join("tombstone_fixture.step"), bytes)
+            .map_err(|e| StepError::Execution(format!("write fixture STEP: {e}")))?;
+        world
+            .project_state
+            .temp_guards
+            .push(TempExtractGuard::new(dir.clone()));
+        world.project_state.active_validation_dir = Some(dir);
+    }
+
     world.project = Some(project);
     world.setups_state.fixture_model_id = Some(fix_model_id);
     world.setups_state.resolved_setup = Some(resolved);
-    world.setups_state.validation_reports.clear();
-    world
-        .setups_state
-        .validation_reports
-        .push(("fixtures_and_role".to_string(), report));
     Ok(())
 }
 
@@ -185,11 +209,11 @@ fn then_validation_recognizes_fixture_role_model(world: &mut BddWorld) -> Result
         )));
     }
 
-    let (_, report) = world
-        .setups_state
-        .validation_reports
-        .last()
-        .ok_or_else(|| StepError::MissingState("validation_reports".to_string()))?;
+    let report = world
+        .cam_2d
+        .validation_report
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
     if !report.is_valid() {
         return Err(StepError::Assertion(format!(
             "expected valid project with fixture-role model, got errors: {:?}",
@@ -505,7 +529,7 @@ fn given_setup_with_part_and_reusable_keepout(world: &mut BddWorld) -> Result<()
     Ok(())
 }
 
-fn when_set_negative_keepout_clearance_and_validate(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_set_negative_keepout_clearance(world: &mut BddWorld) -> Result<(), StepError> {
     let neg_margin = -world
         .rng
         .f64_step("neg_keepout_clearance_mm", 0.25, 4.0, 0.25);
@@ -515,10 +539,6 @@ fn when_set_negative_keepout_clearance_and_validate(world: &mut BddWorld) -> Res
         .project
         .as_mut()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
 
     let shared = project
         .avoid_regions
@@ -529,32 +549,17 @@ fn when_set_negative_keepout_clearance_and_validate(world: &mut BddWorld) -> Res
     } else {
         shared.radial_clearance = Some(ParamLength::from_mm(neg_margin));
     }
-
-    let proj_clone = project.clone();
-    let model_bytes = world.primary_model_bytes.clone();
-    let model_ref = model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let report = world
-        .driver
-        .validate_project(&proj_clone, None, Some(doc), model_ref, None)?;
-    world.mark_driver_exercised();
-    world.setups_state.validation_reports.clear();
-    world
-        .setups_state
-        .validation_reports
-        .push(("negative_keepout_clearance".to_string(), report));
     Ok(())
 }
 
 fn then_validation_fails_with_keepout_clearance_error(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let (_, report) = world
-        .setups_state
-        .validation_reports
-        .last()
-        .ok_or_else(|| StepError::MissingState("validation_reports".to_string()))?;
+    let report = world
+        .cam_2d
+        .validation_report
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
     verify_validation_report_has_error_matching(
         report,
         &["clearance", "must be finite and >= 0"],

@@ -8,29 +8,35 @@ Feature: Undercut Machining, 3D Deburring, and Thread Milling Verification
     Given a setup with an overhanging flange part and an auto-detected lollipop 3D edge deburring operation with underside back-chamfering enabled
     When I generate toolpaths for the setup
     And I run volumetric 3D stock simulation on the machined part
-    Then the lollipop deburring toolpath machines the underside overhang rims and removes measurable bevel material with zero critical diagnostics
+    Then the lollipop deburring toolpath machines the underside overhang rims and removes measurable bevel material
+    And volumetric stock simulation reports zero critical collisions or gouges
 
   Scenario: Auto-detected 3D edge deburring targets sharp upper edges while ignoring smooth fillets and vertical walls
     Given a setup with a machined plate part and an auto-detected 3D edge deburring operation configured to exclude vertical walls and smooth fillets
     When I generate toolpaths for the setup
     And I run volumetric 3D stock simulation on the machined part
-    Then the auto-detected 3D deburring toolpath cuts only sharp horizontal upper edges at the configured chamfer depth with zero critical diagnostics
+    Then the auto-detected 3D deburring toolpath cuts only sharp horizontal upper edges at the configured chamfer depth
+    And volumetric stock simulation reports zero critical collisions or gouges
 
   Scenario: 3D lollipop undercut machining clips passes to preserve neck clearance beneath overhanging lips and enters in open air
     Given a setup with a sloped overhanging underside wall and a 3D lollipop undercut operation configured with positive neck clearance
     When I generate toolpaths for the setup
     And I run volumetric 3D stock simulation for the setup
-    Then the 3D lollipop undercut passes preserve neck clearance beneath the overhanging lip, enter and exit in open air, and carve the undercut cavity while leaving the roof intact with zero critical diagnostics
+    Then the 3D lollipop undercut passes preserve neck clearance beneath the overhanging lip and enter and exit in open air
+    And volumetric stock simulation carves the undercut cavity while leaving the overhanging roof intact
+    And volumetric stock simulation reports zero critical collisions or gouges
 
   Scenario: Simulating a pre-drilled pilot hole followed by helical thread milling succeeds with zero gouge or reach diagnostics
     Given a setup with a machined plate part containing a cylindrical bore drilled to pilot size and followed by internal helical thread milling
     When I generate toolpaths for the setup
     And I run volumetric 3D stock simulation for the setup
-    Then simulating the pre-drilled helical thread milling sequence reports zero critical, gouge, or flute-reach diagnostics
+    Then volumetric stock simulation reports zero critical collisions or gouges
+    And volumetric stock simulation reports zero flute-reach diagnostics for the thread milling operation
 
   Scenario: Simulating a thread mill plunging into solid stock or exceeding neck reach reports critical diagnostics
     Given a setup with solid raw stock testing an un-drilled thread mill plunge and an over-depth thread mill exceeding cutter neck reach
-    When I simulate both fault-injected helical thread milling sequences
+    When I simulate the un-drilled helical thread milling plunge into solid stock
+    And I simulate the over-depth helical thread milling sequence exceeding cutter neck reach
     Then plunging a thread mill into solid stock reports a critical unsafe plunge diagnostic
     And threading deeper than cutter neck reach reports a flute-reach diagnostic
 

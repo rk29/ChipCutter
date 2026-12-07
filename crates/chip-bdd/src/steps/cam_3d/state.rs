@@ -8,7 +8,6 @@ use chip_cam::{
     ResolvedRotaryConfig,
 };
 use chip_machines::MachineDefinition;
-use chip_project::{BatchGenerationReport, ProjectValidationReport};
 
 /// State for 3-axis roughing/finishing machining boundaries & rest machining.
 #[derive(Debug, Clone)]
@@ -55,12 +54,6 @@ pub struct UndercutOpenAirState {
     pub dovetail_tool_r_mm: f64,
 }
 
-/// State for invalid undercut / underside deburr validation errors.
-#[derive(Debug, Clone)]
-pub struct UndercutValidationState {
-    pub validation_report: Option<ProjectValidationReport>,
-}
-
 /// State for 4th-axis rotary axial/angular bounds & chuck keep-out.
 #[derive(Debug, Clone)]
 pub struct RotaryBoundsState {
@@ -80,18 +73,13 @@ pub struct RotaryIndexedCarryoverState {
     pub angle_second_deg: f64,
 }
 
-/// State for inverted rotary angular span & wrapped chuck intrusion validation.
-#[derive(Debug, Clone)]
-pub struct RotaryValidationState {
-    pub validation_report: Option<ProjectValidationReport>,
-}
-
 /// State for operation suppression & upstream roughing rest invalidation.
 #[derive(Debug, Clone)]
 pub struct OperationLifecycleState {
     pub suppressed_op_name: String,
     pub suppressed_tool_number: u32,
-    pub regen_batch: Option<BatchGenerationReport>,
+    pub active_ops_generated_before_edit: bool,
+    pub suppressed_op_cached_before_edit: bool,
 }
 
 /// State for engagement-aware feedrate optimization vs baseline.
@@ -101,9 +89,7 @@ pub struct FeedOptComparisonState {
     pub min_feed_fraction: f64,
     pub tool_radius_mm: f64,
     pub baseline_pocket: Option<Arc<GeneratedToolpath>>,
-    pub optimized_pocket: Option<Arc<GeneratedToolpath>>,
     pub baseline_drill: Option<Arc<GeneratedToolpath>>,
-    pub optimized_drill: Option<Arc<GeneratedToolpath>>,
 }
 
 /// State for Machinability Advisor critical hazard detection & fix resolution.
@@ -123,10 +109,8 @@ pub struct Cam3dState {
     pub overhang_protection: Option<OverhangProtectionState>,
     pub deburr_wall: Option<DeburrWallClearanceState>,
     pub undercut_open_air: Option<UndercutOpenAirState>,
-    pub undercut_validation: Option<UndercutValidationState>,
     pub rotary_bounds: Option<RotaryBoundsState>,
     pub rotary_indexed: Option<RotaryIndexedCarryoverState>,
-    pub rotary_validation: Option<RotaryValidationState>,
     pub lifecycle: Option<OperationLifecycleState>,
     pub feed_opt: Option<FeedOptComparisonState>,
     pub advisor: Option<MachinabilityAdvisorState>,

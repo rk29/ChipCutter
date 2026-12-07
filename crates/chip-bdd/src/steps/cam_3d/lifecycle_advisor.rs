@@ -14,19 +14,18 @@ use chip_machines::{MachineDefinition, builtin_machine_definitions};
 use chip_math::{
     ArcPolyline2D, ArcSegment2D, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, ParamLength,
 };
-use chip_post::resolve_post_profile;
-use chip_project::{BatchGenerationReport, ProjectDocument, generate_project_blocking};
+#[cfg(test)]
+use chip_project::BatchGenerationReport;
+use chip_project::{ProjectDocument, generate_project_blocking};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::{ALUMINUM_6061_T6_ID, MILD_STEEL_1018_ID, ProjectMaterialSelection};
 
 use crate::{
-    driver::DriverPostRequest,
     registry::{StepError, StepRegistry},
     steps::{
         cad::build_parametric_plate_step,
         common::{
-            cached_toolpath, flat_endmill, generate_project_for_world, project_with_model,
-            rect_ccw_centered, twist_drill,
+            cached_toolpath, flat_endmill, project_with_model, rect_ccw_centered, twist_drill,
         },
     },
     world::BddWorld,
@@ -41,16 +40,20 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_setup_with_rough_rest_and_extra_generated_ops,
     );
     reg.when(
-        "I suppress the additional operation, regenerate toolpaths, and post G-code for the setup",
-        when_suppress_extra_op_regenerate_and_post,
+        "I suppress the additional operation in the setup",
+        when_suppress_extra_op,
     );
     reg.when(
         "I edit the upstream roughing operation parameters",
         when_edit_upstream_roughing_op,
     );
     reg.then(
-        "the suppressed operation is excluded from both generated toolpaths and posted G-code",
-        then_suppressed_op_excluded_from_gen_and_post,
+        "the suppressed operation is excluded from the generated toolpaths",
+        then_suppressed_op_excluded_from_generated_toolpaths,
+    );
+    reg.then(
+        "the suppressed operation is excluded from the posted G-code",
+        then_suppressed_op_excluded_from_posted_gcode,
     );
     reg.then(
         "both the edited roughing operation and the downstream rest machining operation are flagged out of date",
@@ -62,8 +65,8 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_setup_with_corner_arc_pocket_and_canned_drill,
     );
     reg.when(
-        "I generate toolpaths with engagement-aware feedrate optimization enabled and compare against unoptimized toolpaths",
-        when_generate_and_compare_feed_optimization,
+        "I enable engagement-aware feedrate optimization for the setup",
+        when_enable_feed_optimization_for_setup,
     );
     reg.then(
         "cutting moves entering sharp corners and concave arcs slow down below the nominal feedrate",
@@ -79,8 +82,16 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_setup_targeting_low_power_machine_with_aggressive_cut,
     );
     reg.when(
-        "I run the Machinability Advisor and apply the recommended fix for the critical hazard",
-        when_run_advisor_and_apply_recommended_fix,
+        "I run the Machinability Advisor on the setup",
+        when_run_advisor_on_setup,
+    );
+    reg.when(
+        "I apply the recommended Machinability Advisor fix for the critical hazard",
+        when_apply_recommended_advisor_fix,
+    );
+    reg.when(
+        "I re-run the Machinability Advisor on the setup",
+        when_rerun_advisor_on_setup,
     );
     reg.then(
         "the initial Machinability Advisor report flags a critical cutting hazard with a recommended fix",
@@ -226,87 +237,13 @@ fn given_setup_with_rough_rest_and_extra_generated_ops(
     world.cam_3d.lifecycle = Some(OperationLifecycleState {
         suppressed_op_name: extra_name,
         suppressed_tool_number: extra_tnum,
-        regen_batch: None,
+        active_ops_generated_before_edit: false,
+        suppressed_op_cached_before_edit: false,
     });
     Ok(())
 }
 
-fn when_suppress_extra_op_regenerate_and_post(world: &mut BddWorld) -> Result<(), StepError> {
-    // Suppress Op 2 via the active driver and clear cache so regeneration cleanly records every active op
-    {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let model_ref = world
-            .primary_model_bytes
-            .as_ref()
-            .map(|(n, b)| (n.as_str(), b.as_slice()));
-        let suppress_id = project.setups[world.active_setup_idx].operations[2]
-            .id
-            .clone();
-        world.driver.suppress_operation(
-            project,
-            world.active_setup_idx,
-            &suppress_id,
-            model_ref,
-        )?;
-    }
-    world.toolpath_cache.clear();
-    let regen_out = generate_project_for_world(world, None, None)?;
-    if !regen_out.is_ok() {
-        return Err(StepError::Execution(format!(
-            "regeneration after suppression failed: {:?}",
-            regen_out.errors
-        )));
-    }
-    let regen_batch = BatchGenerationReport {
-        generated: regen_out.generated,
-        errors: regen_out.errors,
-    };
-
-    // Post G-code for the setup using its resolved post profile
-    let files = {
-        let project = world
-            .project
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let cad_doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-        let model_ref = world
-            .primary_model_bytes
-            .as_ref()
-            .map(|(n, b)| (n.as_str(), b.as_slice()));
-        let setup = &project.setups[world.active_setup_idx];
-        let profile = resolve_post_profile(&setup.post_profile, None)
-            .map_err(|e| StepError::Execution(format!("resolve post profile: {e}")))?;
-        world
-            .driver
-            .post_project_setup(DriverPostRequest {
-                project,
-                setup_idx: world.active_setup_idx,
-                cad_doc,
-                cad_revision: world.cad_revision,
-                cache: &world.toolpath_cache,
-                model_bytes: model_ref,
-                post_profile: &profile,
-                program_stem: "bdd_lifecycle_job",
-            })?
-            .map_err(|e| StepError::Execution(format!("post_project_setup failed: {e}")))?
-    };
-    world.mark_driver_exercised();
-
-    world.posted_files = files;
-    if let Some(st) = world.cam_3d.lifecycle.as_mut() {
-        st.regen_batch = Some(regen_batch);
-    }
-    Ok(())
-}
-
-fn when_edit_upstream_roughing_op(world: &mut BddWorld) -> Result<(), StepError> {
-    let new_stepdown = world.rng.f64_step("s9_edited_stepdown_mm", 1.2, 2.0, 0.2);
+fn when_suppress_extra_op(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
         .project
         .as_mut()
@@ -315,12 +252,58 @@ fn when_edit_upstream_roughing_op(world: &mut BddWorld) -> Result<(), StepError>
         .primary_model_bytes
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let rough_id = project.setups[world.active_setup_idx].operations[0]
+    let suppress_id = project.setups[world.active_setup_idx].operations[2]
         .id
         .clone();
+    world
+        .driver
+        .suppress_operation(project, world.active_setup_idx, &suppress_id, model_ref)?;
+    world.mark_driver_exercised();
+    // Clear cache so the subsequent canonical generation cleanly records only active operations.
+    world.toolpath_cache.clear();
+    Ok(())
+}
+
+fn when_edit_upstream_roughing_op(world: &mut BddWorld) -> Result<(), StepError> {
+    let new_stepdown = world.rng.f64_step("s9_edited_stepdown_mm", 1.2, 2.0, 0.2);
+    let setup_idx = world.active_setup_idx;
+    let cad_rev = world.cad_revision;
+    let (active_cached, suppressed_cached) = {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let rough_ok = world
+            .toolpath_cache
+            .get_for_operation(project, setup_idx, 0, cad_rev)
+            .is_some();
+        let rest_ok = world
+            .toolpath_cache
+            .get_for_operation(project, setup_idx, 1, cad_rev)
+            .is_some();
+        let sup_present = world
+            .toolpath_cache
+            .get_for_operation(project, setup_idx, 2, cad_rev)
+            .is_some();
+        (rough_ok && rest_ok, sup_present)
+    };
+    if let Some(st) = world.cam_3d.lifecycle.as_mut() {
+        st.active_ops_generated_before_edit = active_cached;
+        st.suppressed_op_cached_before_edit = suppressed_cached;
+    }
+
+    let project = world
+        .project
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let model_ref = world
+        .primary_model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let rough_id = project.setups[setup_idx].operations[0].id.clone();
     let _invalidated = world.driver.edit_operation_stepdown(
         project,
-        world.active_setup_idx,
+        setup_idx,
         &rough_id,
         new_stepdown,
         model_ref,
@@ -329,26 +312,12 @@ fn when_edit_upstream_roughing_op(world: &mut BddWorld) -> Result<(), StepError>
     Ok(())
 }
 
-/// Verifies that the suppressed operation was excluded from both `regen_batch` and `posted_files`.
-/// Exposed publicly for negative unit testing.
-pub fn verify_suppressed_excluded_from_gen_and_post(
-    regen_batch: &BatchGenerationReport,
+/// Verifies that the suppressed operation was excluded from `posted_files`.
+fn verify_suppressed_excluded_from_posted_files(
     posted_files: &[chip_post::PostOutputFile],
     suppressed_op_name: &str,
     suppressed_tool_number: u32,
 ) -> Result<(), StepError> {
-    if regen_batch.generated.is_empty() {
-        return Err(StepError::Assertion(
-            "regeneration produced zero toolpaths for active operations".to_string(),
-        ));
-    }
-    if regen_batch.generated.iter().any(|(scope, op_id, _)| {
-        scope.contains(suppressed_op_name) || op_id.contains(suppressed_op_name)
-    }) {
-        return Err(StepError::Assertion(format!(
-            "suppressed operation '{suppressed_op_name}' appeared in regenerated batch"
-        )));
-    }
     if posted_files.is_empty() {
         return Err(StepError::Assertion(
             "posting produced zero G-code output files".to_string(),
@@ -375,6 +344,34 @@ pub fn verify_suppressed_excluded_from_gen_and_post(
         }
     }
     Ok(())
+}
+
+/// Verifies that the suppressed operation was excluded from both `regen_batch` and `posted_files`.
+/// Exposed publicly for negative unit testing.
+#[cfg(test)]
+pub fn verify_suppressed_excluded_from_gen_and_post(
+    regen_batch: &BatchGenerationReport,
+    posted_files: &[chip_post::PostOutputFile],
+    suppressed_op_name: &str,
+    suppressed_tool_number: u32,
+) -> Result<(), StepError> {
+    if regen_batch.generated.is_empty() {
+        return Err(StepError::Assertion(
+            "regeneration produced zero toolpaths for active operations".to_string(),
+        ));
+    }
+    if regen_batch.generated.iter().any(|(scope, op_id, _)| {
+        scope.contains(suppressed_op_name) || op_id.contains(suppressed_op_name)
+    }) {
+        return Err(StepError::Assertion(format!(
+            "suppressed operation '{suppressed_op_name}' appeared in regenerated batch"
+        )));
+    }
+    verify_suppressed_excluded_from_posted_files(
+        posted_files,
+        suppressed_op_name,
+        suppressed_tool_number,
+    )
 }
 
 /// Verifies that editing the upstream roughing op flagged both itself and the downstream rest op
@@ -433,18 +430,52 @@ pub fn verify_upstream_edit_flags_downstream_rest_dirty(
     Ok(())
 }
 
-fn then_suppressed_op_excluded_from_gen_and_post(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_suppressed_op_excluded_from_generated_toolpaths(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let st = world
         .cam_3d
         .lifecycle
         .as_ref()
         .ok_or_else(|| StepError::MissingState("lifecycle".to_string()))?;
-    let regen_batch = st
-        .regen_batch
+    let project = world
+        .project
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("regen_batch".to_string()))?;
-    verify_suppressed_excluded_from_gen_and_post(
-        regen_batch,
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let setup_idx = world.active_setup_idx;
+    let sup_op = &project.setups[setup_idx].operations[2];
+    if !sup_op.suppressed {
+        return Err(StepError::Assertion(format!(
+            "expected operation '{}' to be marked suppressed",
+            st.suppressed_op_name
+        )));
+    }
+    if !st.active_ops_generated_before_edit {
+        return Err(StepError::Assertion(
+            "regeneration did not produce toolpaths for active operations".to_string(),
+        ));
+    }
+    if st.suppressed_op_cached_before_edit
+        || world
+            .toolpath_cache
+            .get_for_operation(project, setup_idx, 2, world.cad_revision)
+            .is_some()
+    {
+        return Err(StepError::Assertion(format!(
+            "suppressed operation '{}' unexpectedly appeared in generated toolpaths",
+            st.suppressed_op_name
+        )));
+    }
+    Ok(())
+}
+
+fn then_suppressed_op_excluded_from_posted_gcode(world: &mut BddWorld) -> Result<(), StepError> {
+    let st = world
+        .cam_3d
+        .lifecycle
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("lifecycle".to_string()))?;
+    verify_suppressed_excluded_from_posted_files(
         &world.posted_files,
         &st.suppressed_op_name,
         st.suppressed_tool_number,
@@ -672,44 +703,27 @@ fn given_setup_with_corner_arc_pocket_and_canned_drill(
         min_feed_fraction: min_frac,
         tool_radius_mm: tool_r,
         baseline_pocket: None,
-        optimized_pocket: None,
         baseline_drill: None,
-        optimized_drill: None,
     });
     Ok(())
 }
 
-fn when_generate_and_compare_feed_optimization(world: &mut BddWorld) -> Result<(), StepError> {
-    let min_frac = world
-        .cam_3d
-        .feed_opt
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("feed_opt".to_string()))?
-        .min_feed_fraction;
+fn when_enable_feed_optimization_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-
-    // 1. Baseline generation with feed optimization disabled
-    {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        for op in &mut project.setups[setup_idx].operations {
-            op.passes.feed_optimization.enabled = false;
-        }
-    }
-    world.toolpath_cache.clear();
-    let base_out = generate_project_for_world(world, None, None)?;
-    if !base_out.is_ok() {
-        return Err(StepError::Execution(format!(
-            "baseline feedopt generation failed: {:?}",
-            base_out.errors
-        )));
-    }
     let base_pkt = cached_toolpath(world, setup_idx, 0, "baseline pocket")?;
     let base_drill = cached_toolpath(world, setup_idx, 1, "baseline drill")?;
+    let min_frac = {
+        let st = world
+            .cam_3d
+            .feed_opt
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("feed_opt".to_string()))?;
+        st.baseline_pocket = Some(base_pkt);
+        st.baseline_drill = Some(base_drill);
+        st.min_feed_fraction
+    };
 
-    // 2. Optimized generation with corner slowdown + internal arc scaling enabled on BOTH ops
+    // Enable corner slowdown + internal arc scaling on BOTH ops, then clear cache for next canonical generation.
     let opt_cfg = FeedOptimizationConfig {
         enabled: true,
         corner_slowdown: true,
@@ -720,35 +734,14 @@ fn when_generate_and_compare_feed_optimization(world: &mut BddWorld) -> Result<(
         chip_thinning_boost: false,
         max_thinning_multiplier: 1.5,
     };
-    {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        for op in &mut project.setups[setup_idx].operations {
-            op.passes.feed_optimization = opt_cfg.clone();
-        }
+    let project = world
+        .project
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    for op in &mut project.setups[setup_idx].operations {
+        op.passes.feed_optimization = opt_cfg.clone();
     }
     world.toolpath_cache.clear();
-    let opt_out = generate_project_for_world(world, None, None)?;
-    if !opt_out.is_ok() {
-        return Err(StepError::Execution(format!(
-            "optimized feedopt generation failed: {:?}",
-            opt_out.errors
-        )));
-    }
-    let opt_pkt = cached_toolpath(world, setup_idx, 0, "optimized pocket")?;
-    let opt_drill = cached_toolpath(world, setup_idx, 1, "optimized drill")?;
-
-    let st = world
-        .cam_3d
-        .feed_opt
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("feed_opt".to_string()))?;
-    st.baseline_pocket = Some(base_pkt);
-    st.optimized_pocket = Some(opt_pkt);
-    st.baseline_drill = Some(base_drill);
-    st.optimized_drill = Some(opt_drill);
     Ok(())
 }
 
@@ -894,6 +887,7 @@ pub fn verify_feed_opt_preserves_rapids_plunges_and_drills(
 }
 
 fn then_feed_opt_slows_corners_and_concave_arcs(world: &mut BddWorld) -> Result<(), StepError> {
+    let opt_pkt = cached_toolpath(world, world.active_setup_idx, 0, "optimized pocket")?;
     let st = world
         .cam_3d
         .feed_opt
@@ -903,13 +897,9 @@ fn then_feed_opt_slows_corners_and_concave_arcs(world: &mut BddWorld) -> Result<
         .baseline_pocket
         .as_ref()
         .ok_or_else(|| StepError::MissingState("baseline_pocket".to_string()))?;
-    let opt_pkt = st
-        .optimized_pocket
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("optimized_pocket".to_string()))?;
     verify_feed_opt_slows_corners_and_concave_arcs(
         base_pkt,
-        opt_pkt,
+        &opt_pkt,
         st.nominal_cut_feed_mm_min,
         st.min_feed_fraction,
     )
@@ -918,6 +908,8 @@ fn then_feed_opt_slows_corners_and_concave_arcs(world: &mut BddWorld) -> Result<
 fn then_feed_opt_preserves_rapids_plunges_and_drills(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    let opt_pkt = cached_toolpath(world, world.active_setup_idx, 0, "optimized pocket")?;
+    let opt_drill = cached_toolpath(world, world.active_setup_idx, 1, "optimized drill")?;
     let st = world
         .cam_3d
         .feed_opt
@@ -927,19 +919,11 @@ fn then_feed_opt_preserves_rapids_plunges_and_drills(
         .baseline_pocket
         .as_ref()
         .ok_or_else(|| StepError::MissingState("baseline_pocket".to_string()))?;
-    let opt_pkt = st
-        .optimized_pocket
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("optimized_pocket".to_string()))?;
     let base_drill = st
         .baseline_drill
         .as_ref()
         .ok_or_else(|| StepError::MissingState("baseline_drill".to_string()))?;
-    let opt_drill = st
-        .optimized_drill
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("optimized_drill".to_string()))?;
-    verify_feed_opt_preserves_rapids_plunges_and_drills(base_pkt, opt_pkt, base_drill, opt_drill)
+    verify_feed_opt_preserves_rapids_plunges_and_drills(base_pkt, &opt_pkt, base_drill, &opt_drill)
 }
 
 // ── Machinability Advisor Critical Hazard Detection & Fix ────────────────────────────────────────
@@ -1027,7 +1011,7 @@ fn given_setup_targeting_low_power_machine_with_aggressive_cut(
     Ok(())
 }
 
-fn when_run_advisor_and_apply_recommended_fix(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_run_advisor_on_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let machine = world
         .cam_3d
         .advisor
@@ -1035,41 +1019,25 @@ fn when_run_advisor_and_apply_recommended_fix(world: &mut BddWorld) -> Result<()
         .ok_or_else(|| StepError::MissingState("advisor".to_string()))?
         .machine
         .clone();
-    let outcome = {
+    let report = {
         let project = world
             .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let cad_doc = world.cad_doc.as_ref();
-        let model_ref = world
-            .primary_model_bytes
             .as_ref()
-            .map(|(n, b)| (n.as_str(), b.as_slice()));
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         world
             .driver
-            .apply_machinability_fixes(project, &machine, cad_doc, model_ref, false)?
+            .check_machinability_advisor(project, &machine)?
     };
     world.mark_driver_exercised();
 
-    let initial = outcome
-        .before
+    let initial = report
         .setups
         .get(world.active_setup_idx)
         .and_then(|s| s.operations.first())
         .cloned()
         .ok_or_else(|| {
-            StepError::Execution("before machinability report missing op 0".to_string())
+            StepError::Execution("initial machinability report missing op 0".to_string())
         })?;
-    let after = outcome
-        .after
-        .setups
-        .get(world.active_setup_idx)
-        .and_then(|s| s.operations.first())
-        .cloned()
-        .ok_or_else(|| {
-            StepError::Execution("after machinability report missing op 0".to_string())
-        })?;
-
     let primary_fix = initial
         .findings
         .iter()
@@ -1085,6 +1053,67 @@ fn when_run_advisor_and_apply_recommended_fix(world: &mut BddWorld) -> Result<()
     st.initial_report = Some(initial);
     st.applied_fix_kind = applied_kind;
     st.applied_fix = applied_fix;
+    Ok(())
+}
+
+fn when_apply_recommended_advisor_fix(world: &mut BddWorld) -> Result<(), StepError> {
+    let machine = world
+        .cam_3d
+        .advisor
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("advisor".to_string()))?
+        .machine
+        .clone();
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let cad_doc = world.cad_doc.as_ref();
+        let model_ref = world
+            .primary_model_bytes
+            .as_ref()
+            .map(|(n, b)| (n.as_str(), b.as_slice()));
+        let _outcome = world
+            .driver
+            .apply_machinability_fixes(project, &machine, cad_doc, model_ref, false)?;
+    }
+    world.mark_driver_exercised();
+    Ok(())
+}
+
+fn when_rerun_advisor_on_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    let machine = world
+        .cam_3d
+        .advisor
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("advisor".to_string()))?
+        .machine
+        .clone();
+    let report = {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        world
+            .driver
+            .check_machinability_advisor(project, &machine)?
+    };
+    world.mark_driver_exercised();
+
+    let after = report
+        .setups
+        .get(world.active_setup_idx)
+        .and_then(|s| s.operations.first())
+        .cloned()
+        .ok_or_else(|| {
+            StepError::Execution("after-fix machinability report missing op 0".to_string())
+        })?;
+    let st = world
+        .cam_3d
+        .advisor
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("advisor".to_string()))?;
     st.after_fix_report = Some(after);
     Ok(())
 }

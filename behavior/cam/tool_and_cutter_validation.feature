@@ -11,5 +11,7 @@ Feature: Tool Geometry and Operation Cutter Compatibility Validation
 
   Scenario: Assigning an incompatible cutter type to a machining operation is rejected with a clear error
     Given a setup containing machining operations assigned incompatible cutter types
-    When I validate the project and attempt toolpath generation for the setup
-    Then both project validation and toolpath generation reject every incompatible cutter assignment with a clear error
+    When I validate the project
+    And I attempt to generate toolpaths for the setup
+    Then project validation rejects every incompatible cutter assignment with a clear error
+    And toolpath generation rejects every incompatible cutter assignment with a clear error

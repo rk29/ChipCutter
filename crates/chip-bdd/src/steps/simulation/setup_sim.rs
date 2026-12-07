@@ -1,4 +1,4 @@
-//! Stock simulation & metrology BDD steps (shared `When` + Scenarios 5 & 6 `Then` assertions).
+//! Stock simulation & metrology BDD steps (shared `When` and canonical `Then` assertions).
 
 use chip_cam::{GeneratedToolpath, StrategyParams, TabProfileKind};
 use chip_math::{DVec2, DVec3};
@@ -11,10 +11,24 @@ use crate::{
 };
 
 pub fn register(reg: &mut StepRegistry) {
-    // Shared canonical When step (Rule 4 — used by Scenarios 5 & 6)
+    // Shared canonical When step
     reg.when(
         "I run stock simulation for the setup",
         when_run_stock_simulation_for_setup,
+    );
+
+    // Shared canonical zero-crash / zero-collision Then assertions
+    reg.then(
+        "stock simulation reports zero critical crashes or gouges",
+        then_stock_sim_zero_critical,
+    );
+    reg.then(
+        "volumetric stock simulation reports zero critical collisions or gouges",
+        then_volumetric_sim_zero_critical,
+    );
+    reg.then(
+        "4th-axis rotary stock simulation reports zero collisions",
+        then_rotary_sim_zero_collisions,
     );
 
     // Holding tab bridge material check
@@ -303,4 +317,39 @@ fn then_max_simulated_gouge_within_tolerance(world: &mut BddWorld) -> Result<(),
                 .and_then(|s| s.error_report.as_ref())
         });
     verify_error_report_gouge_within_tolerance(report, f3d.gouge_tolerance_mm)
+}
+
+fn verify_zero_critical_sim_diagnostics(world: &BddWorld, label: &str) -> Result<(), StepError> {
+    if world.driver_sim_results.is_empty() {
+        return Err(StepError::MissingState("driver_sim_results".to_string()));
+    }
+    for (idx, sim) in world.driver_sim_results.iter().enumerate() {
+        if sim.critical_error_count > 0 {
+            let details: Vec<String> = sim
+                .diagnostics
+                .iter()
+                .filter(|d| d.severity == chip_sim::SimSeverity::CriticalError)
+                .take(5)
+                .map(|d| format!("{:?}: {}", d.kind, d.message))
+                .collect();
+            return Err(StepError::Assertion(format!(
+                "{label} result[{idx}] reported {} critical diagnostic(s): {}",
+                sim.critical_error_count,
+                details.join("; ")
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn then_stock_sim_zero_critical(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_zero_critical_sim_diagnostics(world, "stock simulation")
+}
+
+fn then_volumetric_sim_zero_critical(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_zero_critical_sim_diagnostics(world, "volumetric stock simulation")
+}
+
+fn then_rotary_sim_zero_collisions(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_zero_critical_sim_diagnostics(world, "4th-axis rotary stock simulation")
 }

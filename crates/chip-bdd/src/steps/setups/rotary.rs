@@ -36,8 +36,8 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_standard_3axis_setup_with_3d_part,
     );
     reg.when(
-        "I assign a 4th-axis rotary operation to the 3-axis setup and validate the project",
-        when_assign_rotary_op_to_3axis_setup_and_validate,
+        "I assign a 4th-axis rotary operation to the 3-axis setup",
+        when_assign_rotary_op_to_3axis_setup,
     );
     reg.then(
         "project validation fails with a rotary setup requirement error",
@@ -240,9 +240,7 @@ fn given_standard_3axis_setup_with_3d_part(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-fn when_assign_rotary_op_to_3axis_setup_and_validate(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn when_assign_rotary_op_to_3axis_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let op_kind = world
         .rng
         .pick(
@@ -256,41 +254,22 @@ fn when_assign_rotary_op_to_3axis_setup_and_validate(
         .project
         .as_mut()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
 
     let tool_id = find_ball_endmill_id(project)?;
     let mut op = Operation::new("op_rot_bad", "Rotary Op On 3-Axis Setup", op_kind);
     op.tool_id = Some(tool_id);
     project.setups[0].operations.push(op);
-
-    let proj_clone = project.clone();
-    let model_bytes = world.primary_model_bytes.clone();
-    let model_ref = model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let report = world
-        .driver
-        .validate_project(&proj_clone, None, Some(doc), model_ref, None)?;
-    world.mark_driver_exercised();
-    world.setups_state.validation_reports.clear();
-    world
-        .setups_state
-        .validation_reports
-        .push(("rotary_on_3axis".to_string(), report));
     Ok(())
 }
 
 fn then_validation_fails_with_rotary_requirement_error(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let (_, report) = world
-        .setups_state
-        .validation_reports
-        .last()
-        .ok_or_else(|| StepError::MissingState("validation_reports".to_string()))?;
+    let report = world
+        .cam_2d
+        .validation_report
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
     verify_validation_report_has_error_matching(
         report,
         &["4th-axis rotary", "rotary"],

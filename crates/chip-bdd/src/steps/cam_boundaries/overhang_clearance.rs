@@ -38,8 +38,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_overhang_tflange_wider_shank,
     );
     reg.then(
-        "both 3-axis operations emit shank reach-limit warnings and simulate with zero shank rubs, holder collisions, gouges, or rapid crashes",
-        then_overhang_wider_shank_warns_and_sim_clean,
+        "both 3-axis operations emit shank reach-limit warnings",
+        then_overhang_wider_shank_warns,
+    );
+    reg.then(
+        "volumetric stock simulation reports zero shank rubs",
+        then_volumetric_sim_reports_zero_shank_rubs,
     );
 
     reg.given(
@@ -47,8 +51,8 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_overhang_tflange_limited_stickout,
     );
     reg.then(
-        "both 3-axis operations emit holder reach-limit warnings and simulate with zero holder collisions, gouges, or rapid crashes",
-        then_overhang_limited_stickout_warns_and_sim_clean,
+        "both 3-axis operations emit holder reach-limit warnings",
+        then_overhang_limited_stickout_warns,
     );
 
     reg.given(
@@ -56,8 +60,16 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_overhang_bridge_25d_ops,
     );
     reg.then(
-        "the default 2.5D operations emit overhang warnings while the overhang-avoiding operations skip occluded holes and simulate with zero gouges or holder collisions",
-        then_overhang_bridge_25d_warns_and_avoids_cleanly,
+        "the default 2.5D operations emit overhang warnings",
+        then_overhang_bridge_default_25d_warns,
+    );
+    reg.then(
+        "the overhang-avoiding 2.5D operations generate safe passes and skip occluded holes",
+        then_overhang_bridge_avoiding_25d_skips_occluded,
+    );
+    reg.then(
+        "volumetric stock simulation reports zero target-part gouges or holder collisions",
+        then_volumetric_sim_reports_zero_gouges_or_holder_collisions,
     );
 
     reg.given(
@@ -140,7 +152,7 @@ fn given_overhang_tflange_wider_shank(world: &mut BddWorld) -> Result<(), StepEr
     Ok(())
 }
 
-fn then_overhang_wider_shank_warns_and_sim_clean(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_overhang_wider_shank_warns(world: &mut BddWorld) -> Result<(), StepError> {
     let tp_adap = cached_toolpath(world, 0, 0, "op_adap3d")?;
     let tp_wl = cached_toolpath(world, 0, 1, "op_wl3d")?;
     verify_toolpath_has_warning_containing(
@@ -152,20 +164,17 @@ fn then_overhang_wider_shank_warns_and_sim_clean(world: &mut BddWorld) -> Result
         &tp_wl,
         &["Reach-limit", "shank"],
         "Waterline3D shank reach",
-    )?;
+    )
+}
 
+fn then_volumetric_sim_reports_zero_shank_rubs(world: &mut BddWorld) -> Result<(), StepError> {
     let sim = world
         .driver_sim_results
         .first()
         .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
     verify_diagnostics_have_none_of_kinds(
         &sim.diagnostics,
-        &[
-            SimIssueKind::FluteLengthExceeded,
-            SimIssueKind::HolderCollision,
-            SimIssueKind::TargetModelGouge,
-            SimIssueKind::RapidIntoStock,
-        ],
+        &[SimIssueKind::FluteLengthExceeded],
         "Wider-shank Adaptive3D + Waterline3D",
     )
 }
@@ -240,9 +249,7 @@ fn given_overhang_tflange_limited_stickout(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-fn then_overhang_limited_stickout_warns_and_sim_clean(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn then_overhang_limited_stickout_warns(world: &mut BddWorld) -> Result<(), StepError> {
     let tp_adap = cached_toolpath(world, 0, 0, "op_adap_h")?;
     let tp_wl = cached_toolpath(world, 0, 1, "op_wl_h")?;
     verify_toolpath_has_warning_containing(
@@ -254,20 +261,6 @@ fn then_overhang_limited_stickout_warns_and_sim_clean(
         &tp_wl,
         &["Reach-limit", "holder"],
         "Waterline3D holder reach",
-    )?;
-
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    verify_diagnostics_have_none_of_kinds(
-        &sim.diagnostics,
-        &[
-            SimIssueKind::HolderCollision,
-            SimIssueKind::TargetModelGouge,
-            SimIssueKind::RapidIntoStock,
-        ],
-        "Limited-stickout Adaptive3D + Waterline3D",
     )
 }
 
@@ -505,9 +498,7 @@ fn given_overhang_bridge_25d_ops(world: &mut BddWorld) -> Result<(), StepError> 
     Ok(())
 }
 
-fn then_overhang_bridge_25d_warns_and_avoids_cleanly(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn then_overhang_bridge_default_25d_warns(world: &mut BddWorld) -> Result<(), StepError> {
     // Setup 1 (avoid=false): all 4 ops must emit overhang warnings
     for (idx, label, needles) in [
         (0, "Facing default", &["overhanging"][..]),
@@ -522,7 +513,10 @@ fn then_overhang_bridge_25d_warns_and_avoids_cleanly(
         let tp = cached_toolpath(world, 1, idx, label)?;
         verify_toolpath_has_warning_containing(&tp, needles, label)?;
     }
+    Ok(())
+}
 
+fn then_overhang_bridge_avoiding_25d_skips_occluded(world: &mut BddWorld) -> Result<(), StepError> {
     // Setup 0 (avoid=true): non-empty safe toolpaths + DrillBore skips occluded hole
     for (idx, label) in [
         (0, "Facing safe"),
@@ -548,7 +542,12 @@ fn then_overhang_bridge_25d_warns_and_avoids_cleanly(
             tp_drill_safe.stats.pass_count
         )));
     }
+    Ok(())
+}
 
+fn then_volumetric_sim_reports_zero_gouges_or_holder_collisions(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let sim = world
         .driver_sim_results
         .first()

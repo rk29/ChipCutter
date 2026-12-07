@@ -18,7 +18,8 @@ Feature: Stock Simulation Crash and Gouge Detection
 
   Scenario: Striking a vise or clamp reports a critical fixture collision while shallow cutting within a spoilboard's allowed overcut does not
     Given a setup with raw stock, a workholding clamp overlapping the cut path, and a spoilboard with a positive allowed overcut
-    When I simulate a cut striking the workholding clamp and a shallow through-cut within the spoilboard's allowed overcut
+    When I simulate a cut striking the workholding clamp
+    And I simulate a shallow through-cut within the spoilboard's allowed overcut
     Then the clamp-striking simulation reports a critical fixture collision diagnostic
     And the shallow spoilboard overcut simulation reports no fixture collision diagnostics
 

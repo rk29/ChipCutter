@@ -12,6 +12,7 @@ Feature: Volumetric 3D and 4th-Axis Rotary Stock Simulation
 
   Scenario: 4th-axis rotary stock simulation removes material across rotary moves and detects rotary chuck collisions
     Given a 4th-axis rotary setup with a 3D part inside cylindrical stock and a rotary chuck keep-out zone
-    When I run 4th-axis rotary stock simulation for valid rotary cuts and for a rotary move entering the chuck keep-out zone
+    When I run 4th-axis rotary stock simulation for valid rotary cuts
+    And I run 4th-axis rotary stock simulation for a rotary move entering the chuck keep-out zone
     Then the valid rotary simulation removes stock material across the rotary moves with no chuck collision diagnostics
     And the rotary move entering the chuck keep-out zone reports a critical collision diagnostic

@@ -5,7 +5,7 @@ use chip_cam::{
     SetupBlock123Spec, StockAxis, VBlockSpec,
 };
 use chip_math::{Aabb2, DVec2, DVec3};
-use chip_project::{FlipJigConfig, ProjectValidationReport, SoftJawConfig};
+use chip_project::{FlipJigConfig, SoftJawConfig};
 use chip_sketch::SketchLayer;
 
 use crate::driver::{DriverFlipJigOutcome, DriverSimResult, DriverSoftJawOutcome};
@@ -23,9 +23,6 @@ pub struct SetupsState {
     pub resolved_setup: Option<ResolvedSetup>,
     pub baseline_resolved_setup: Option<ResolvedSetup>,
     pub stock_mode_checks: Vec<(String, ResolvedStockGeometry, StockExpectation)>,
-    pub validation_reports: Vec<(String, ProjectValidationReport)>,
-    pub last_generation_failed: Option<bool>,
-    pub last_generation_errors: Vec<String>,
     pub fixture_model_id: Option<String>,
     pub keepout_box_aabb_wcs: Option<Aabb2>,
     pub keepout_clearance_mm: f64,

@@ -28,12 +28,20 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_stock_modes_compute_exact_bounds,
     );
     reg.when(
-        "I configure fixed stock smaller than the part or with non-positive dimensions and validate the project",
-        when_configure_invalid_fixed_stock_and_validate,
+        "I configure fixed stock smaller than the part",
+        when_configure_fixed_stock_smaller_than_part,
     );
     reg.then(
-        "project validation fails with stock dimension errors",
-        then_validation_fails_with_stock_dimension_errors,
+        "project validation fails with an undersized stock error",
+        then_validation_fails_with_undersized_stock_error,
+    );
+    reg.when(
+        "I configure fixed stock with a non-positive dimension",
+        when_configure_fixed_stock_non_positive,
+    );
+    reg.then(
+        "project validation fails with a non-positive stock dimension error",
+        then_validation_fails_with_non_positive_stock_error,
     );
 
     reg.given(
@@ -41,12 +49,20 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_multi_setup_project_with_3d_part,
     );
     reg.when(
-        "I configure stock carryover to reference the same setup or a later setup and validate the project",
-        when_configure_invalid_carryover_and_validate,
+        "I configure stock carryover to reference the same setup",
+        when_configure_carryover_self_reference,
     );
     reg.then(
-        "project validation fails with stock carryover ordering errors",
-        then_validation_fails_with_carryover_ordering_errors,
+        "project validation fails with a self-referencing stock carryover error",
+        then_validation_fails_with_carryover_self_ref_error,
+    );
+    reg.when(
+        "I configure stock carryover to reference a later setup",
+        when_configure_carryover_later_setup,
+    );
+    reg.then(
+        "project validation fails with a forward stock carryover ordering error",
+        then_validation_fails_with_carryover_later_ref_error,
     );
 }
 
@@ -275,102 +291,79 @@ fn then_stock_modes_compute_exact_bounds(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-fn when_configure_invalid_fixed_stock_and_validate(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_configure_fixed_stock_smaller_than_part(world: &mut BddWorld) -> Result<(), StepError> {
     let [lx, ly, lz] = world.setups_state.part_size_xyz_mm;
     let shrink_axis = world.rng.usize_range("undersized_axis_idx", 0, 2);
     let shrink_mm = world.rng.f64_step("undersized_shrink_mm", 2.0, 8.0, 1.0);
-    let non_pos_val = -world.rng.f64_step("non_positive_stock_mm", 0.0, 6.0, 1.0);
 
     let project = world
         .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?
-        .clone();
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let model_bytes = world.primary_model_bytes.clone();
-    let model_ref = model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
 
-    // Case 1: FixedBox smaller than model on chosen axis
-    let mut proj_small = project.clone();
     let (wx, dy, hz) = match shrink_axis {
         0 => ((lx - shrink_mm).max(1.0), ly + 6.0, lz + 4.0),
         1 => (lx + 6.0, (ly - shrink_mm).max(1.0), lz + 4.0),
         _ => (lx + 6.0, ly + 6.0, (lz - shrink_mm).max(1.0)),
     };
-    proj_small.setups[0].stock = StockConfig::FixedBox {
+    project.setups[0].stock = StockConfig::FixedBox {
         width_x: ParamLength::from_mm(wx),
         depth_y: ParamLength::from_mm(dy),
         height_z: ParamLength::from_mm(hz),
         xy_align: FixedBoxXyAlign::CenterXy,
         z_align: FixedBoxZAlign::CenterZ,
     };
-    let rep_small = world
-        .driver
-        .validate_project(&proj_small, None, Some(doc), model_ref, None)?;
-
-    // Case 2: FixedBox with non-positive dimension
-    let mut proj_nonpos = project;
-    proj_nonpos.setups[0].stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(if shrink_axis == 0 {
-            non_pos_val
-        } else {
-            lx + 6.0
-        }),
-        depth_y: ParamLength::from_mm(if shrink_axis == 1 {
-            non_pos_val
-        } else {
-            ly + 6.0
-        }),
-        height_z: ParamLength::from_mm(if shrink_axis == 2 {
-            non_pos_val
-        } else {
-            lz + 4.0
-        }),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::CenterZ,
-    };
-    let rep_nonpos =
-        world
-            .driver
-            .validate_project(&proj_nonpos, None, Some(doc), model_ref, None)?;
-    world.mark_driver_exercised();
-
-    world.setups_state.validation_reports.clear();
-    world
-        .setups_state
-        .validation_reports
-        .push(("undersized_fixed_stock".to_string(), rep_small));
-    world
-        .setups_state
-        .validation_reports
-        .push(("non_positive_fixed_stock".to_string(), rep_nonpos));
     Ok(())
 }
 
-fn then_validation_fails_with_stock_dimension_errors(
+fn then_validation_fails_with_undersized_stock_error(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    if world.setups_state.validation_reports.len() < 2 {
-        return Err(StepError::MissingState(
-            "expected undersized + non-positive validation reports".to_string(),
-        ));
-    }
+    let report = world
+        .cam_2d
+        .validation_report
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
     verify_validation_report_has_error_matching(
-        &world.setups_state.validation_reports[0].1,
+        report,
         &["smaller than model", "stock"],
         "undersized fixed stock",
-    )?;
+    )
+}
+
+fn when_configure_fixed_stock_non_positive(world: &mut BddWorld) -> Result<(), StepError> {
+    let [lx, ly, lz] = world.setups_state.part_size_xyz_mm;
+    let bad_axis = world.rng.usize_range("non_positive_axis_idx", 0, 2);
+    let non_pos_val = -world.rng.f64_step("non_positive_stock_mm", 0.0, 6.0, 1.0);
+
+    let project = world
+        .project
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+
+    project.setups[0].stock = StockConfig::FixedBox {
+        width_x: ParamLength::from_mm(if bad_axis == 0 { non_pos_val } else { lx + 6.0 }),
+        depth_y: ParamLength::from_mm(if bad_axis == 1 { non_pos_val } else { ly + 6.0 }),
+        height_z: ParamLength::from_mm(if bad_axis == 2 { non_pos_val } else { lz + 4.0 }),
+        xy_align: FixedBoxXyAlign::CenterXy,
+        z_align: FixedBoxZAlign::CenterZ,
+    };
+    Ok(())
+}
+
+fn then_validation_fails_with_non_positive_stock_error(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let report = world
+        .cam_2d
+        .validation_report
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
     verify_validation_report_has_error_matching(
-        &world.setups_state.validation_reports[1].1,
+        report,
         &["must be finite and > 0", "stock dimension"],
         "non-positive fixed stock",
-    )?;
-    Ok(())
+    )
 }
 
 fn given_multi_setup_project_with_3d_part(world: &mut BddWorld) -> Result<(), StepError> {
@@ -384,66 +377,52 @@ fn given_multi_setup_project_with_3d_part(world: &mut BddWorld) -> Result<(), St
     Ok(())
 }
 
-fn when_configure_invalid_carryover_and_validate(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_configure_carryover_self_reference(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
         .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?
-        .clone();
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let model_bytes = world.primary_model_bytes.clone();
-    let model_ref = model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
-
-    // Case 1: self-reference (setup_1 -> setup_1)
-    let mut proj_self = project.clone();
-    proj_self.setups[0].carryover_from_setup_id = Some(proj_self.setups[0].id.clone());
-    let rep_self = world
-        .driver
-        .validate_project(&proj_self, None, Some(doc), model_ref, None)?;
-
-    // Case 2: forward/later reference (setup_1 -> setup_2)
-    let mut proj_later = project;
-    let s2_id = proj_later.setups[1].id.clone();
-    proj_later.setups[0].carryover_from_setup_id = Some(s2_id);
-    let rep_later = world
-        .driver
-        .validate_project(&proj_later, None, Some(doc), model_ref, None)?;
-    world.mark_driver_exercised();
-
-    world.setups_state.validation_reports.clear();
-    world
-        .setups_state
-        .validation_reports
-        .push(("carryover_self_ref".to_string(), rep_self));
-    world
-        .setups_state
-        .validation_reports
-        .push(("carryover_later_ref".to_string(), rep_later));
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let s1_id = project.setups[0].id.clone();
+    project.setups[0].carryover_from_setup_id = Some(s1_id);
     Ok(())
 }
 
-fn then_validation_fails_with_carryover_ordering_errors(
+fn then_validation_fails_with_carryover_self_ref_error(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    if world.setups_state.validation_reports.len() < 2 {
-        return Err(StepError::MissingState(
-            "carryover validation reports".to_string(),
-        ));
-    }
+    let report = world
+        .cam_2d
+        .validation_report
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
     verify_validation_report_has_error_matching(
-        &world.setups_state.validation_reports[0].1,
+        report,
         &["same setup", "self-reference", "carryover"],
         "carryover self-reference",
-    )?;
+    )
+}
+
+fn when_configure_carryover_later_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    let project = world
+        .project
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let s2_id = project.setups[1].id.clone();
+    project.setups[0].carryover_from_setup_id = Some(s2_id);
+    Ok(())
+}
+
+fn then_validation_fails_with_carryover_later_ref_error(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let report = world
+        .cam_2d
+        .validation_report
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
     verify_validation_report_has_error_matching(
-        &world.setups_state.validation_reports[1].1,
+        report,
         &["must precede", "carryover"],
         "carryover later-setup reference",
-    )?;
-    Ok(())
+    )
 }

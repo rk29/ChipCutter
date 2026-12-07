@@ -18,7 +18,6 @@ use chip_tools::{
     surface_speed_from_rpm,
 };
 
-use super::{when_attempt_generate_toolpaths_for_setup, when_validate_project};
 use crate::{
     driver::DriverFeedsCalcRequest,
     registry::{StepError, StepRegistry},
@@ -68,8 +67,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_invalid_and_traversal_fusion_archives,
     );
     reg.when(
-        "I attempt to import both invalid Fusion 360 tool libraries",
-        when_attempt_import_invalid_fusion_libraries,
+        "I attempt to import the malformed Fusion 360 tool library",
+        when_attempt_import_malformed_fusion_library,
+    );
+    reg.when(
+        "I attempt to import the path-traversal Fusion 360 tool archive",
+        when_attempt_import_traversal_fusion_archive,
     );
     reg.then(
         "importing the malformed file fails with a clear syntax or archive error",
@@ -93,13 +96,13 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a setup containing machining operations assigned incompatible cutter types",
         given_setup_with_incompatible_cutter_ops,
     );
-    reg.when(
-        "I validate the project and attempt toolpath generation for the setup",
-        when_validate_and_attempt_generate,
+    reg.then(
+        "project validation rejects every incompatible cutter assignment with a clear error",
+        then_validation_rejects_incompatible_cutters,
     );
     reg.then(
-        "both project validation and toolpath generation reject every incompatible cutter assignment with a clear error",
-        then_incompatible_cutters_rejected_both_ways,
+        "toolpath generation rejects every incompatible cutter assignment with a clear error",
+        then_generation_rejects_incompatible_cutters,
     );
 }
 
@@ -599,18 +602,23 @@ fn given_invalid_and_traversal_fusion_archives(world: &mut BddWorld) -> Result<(
     Ok(())
 }
 
-fn when_attempt_import_invalid_fusion_libraries(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_attempt_import_malformed_fusion_library(world: &mut BddWorld) -> Result<(), StepError> {
     let malformed = world.cam_2d.fusion_malformed_bytes.clone();
-    let traversal = world.cam_2d.fusion_traversal_bytes.clone();
     let res_malformed = world
         .driver
         .import_fusion_tools("json", &malformed, "Malformed Fusion")?;
+    world.mark_driver_exercised();
+    world.cam_2d.fusion_malformed_result = Some(res_malformed);
+    Ok(())
+}
+
+fn when_attempt_import_traversal_fusion_archive(world: &mut BddWorld) -> Result<(), StepError> {
+    let traversal = world.cam_2d.fusion_traversal_bytes.clone();
     let res_traversal =
         world
             .driver
             .import_fusion_tools("tools", &traversal, "Traversal Fusion")?;
     world.mark_driver_exercised();
-    world.cam_2d.fusion_malformed_result = Some(res_malformed);
     world.cam_2d.fusion_traversal_result = Some(res_traversal);
     Ok(())
 }
@@ -884,13 +892,7 @@ fn given_setup_with_incompatible_cutter_ops(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-fn when_validate_and_attempt_generate(world: &mut BddWorld) -> Result<(), StepError> {
-    when_validate_project(world)?;
-    when_attempt_generate_toolpaths_for_setup(world)?;
-    Ok(())
-}
-
-fn then_incompatible_cutters_rejected_both_ways(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_validation_rejects_incompatible_cutters(world: &mut BddWorld) -> Result<(), StepError> {
     let report = world
         .cam_2d
         .validation_report
@@ -909,7 +911,12 @@ fn then_incompatible_cutters_rejected_both_ways(world: &mut BddWorld) -> Result<
                 report.diagnostics
             )));
         }
+    }
+    Ok(())
+}
 
+fn then_generation_rejects_incompatible_cutters(world: &mut BddWorld) -> Result<(), StepError> {
+    for op_id in &world.cam_2d.incompatible_op_ids {
         let gen_rejected = world.cam_2d.last_gen_errors.iter().any(|(scope, msg)| {
             scope.contains(op_id.as_str()) && msg.to_ascii_lowercase().contains("incompatible")
         });

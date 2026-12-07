@@ -11,5 +11,6 @@ Feature: 4th-Axis Rotary Setup Configuration
 
   Scenario: Assigning a 4th-axis rotary operation to a standard 3-axis setup is rejected during validation
     Given a standard 3-axis setup with a 3D part model
-    When I assign a 4th-axis rotary operation to the 3-axis setup and validate the project
+    When I assign a 4th-axis rotary operation to the 3-axis setup
+    And I validate the project
     Then project validation fails with a rotary setup requirement error

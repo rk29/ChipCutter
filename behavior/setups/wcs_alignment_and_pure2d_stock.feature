@@ -7,9 +7,13 @@ Feature: Tilted CAD Work Coordinate System Alignment and Pure-2D Fixed-Box Stock
   Scenario: Aligning a setup work coordinate system to a planar face and linear edge on a tilted CAD model recovers exact part bounds and stock allowances
     Given a tilted 3D STEP model with generated part dimensions and a relative box stock with generated allowances
     When I align the setup work coordinate system to the model's primary planar face and longest linear edge with origin at stock top center
-    Then the resolved work coordinate system is orthonormal and right-handed and recovers the exact part dimensions and stock allowances
+    Then the resolved work coordinate system is orthonormal and right-handed
+    And the resolved setup recovers the exact part dimensions and stock allowances
 
   Scenario: Editing sketch geometry in a pure-2D fixed-box setup keeps stock and work coordinate system stationary while mapping sketch coordinates one-to-one
     Given a pure-2D project with a fixed-box raw stock and a sketch containing a circle at generated coordinates
-    When I move the circle to new generated sketch coordinates and re-resolve the setup
-    Then the raw stock bounds and work coordinate system origin remain completely stationary while the sketch coordinates map one-to-one into the work coordinate system
+    When I resolve the pure-2D setup before editing the sketch
+    And I move the circle to new generated sketch coordinates
+    And I re-resolve the pure-2D setup
+    Then the raw stock bounds and work coordinate system origin remain completely stationary
+    And the sketch coordinates map one-to-one into the work coordinate system before and after the edit

@@ -6,5 +6,9 @@ Feature: Undo and Redo Document History
 
   Scenario: Undoing and redoing document edits restores prior project states and clears redo history after a new edit
     Given an open project with Undo/Redo document history
-    When I perform sequential project edits, undo them, redo an edit, and then apply a new branching edit
-    Then Undo and Redo restore each exact prior project state and the new edit clears the remaining Redo history
+    When I perform sequential project edits to the open project
+    And I undo the recent project edits
+    And I redo the undone project edit
+    And I apply a new branching edit to the project
+    Then Undo and Redo restore each exact prior project state
+    And the new branching edit clears the remaining Redo history

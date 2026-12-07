@@ -66,12 +66,20 @@ pub fn register(reg: &mut StepRegistry) {
         given_project_with_multiple_reorderable_sections,
     );
     reg.when(
-        "I reorder items within their own sections and attempt cross-section drops in the Project Browser",
-        when_reorder_within_sections_and_try_cross_section_drops,
+        "I reorder items within their own sections in the Project Browser",
+        when_reorder_within_sections,
+    );
+    reg.when(
+        "I attempt cross-section drops between unrelated Project Browser sections",
+        when_attempt_cross_section_drops,
     );
     reg.then(
-        "same-section drag-and-drop reordering updates order while preserving selection focus and every cross-section drop is rejected",
-        then_verify_drag_reordering_and_cross_section_rejection,
+        "same-section drag-and-drop reordering updates item order and preserves selection focus",
+        then_verify_same_section_reordering,
+    );
+    reg.then(
+        "every cross-section drop in the Project Browser is rejected",
+        then_verify_cross_section_drops_rejected,
     );
 
     // File 7: undo_redo_document_history.feature
@@ -80,12 +88,28 @@ pub fn register(reg: &mut StepRegistry) {
         given_project_with_undo_history,
     );
     reg.when(
-        "I perform sequential project edits, undo them, redo an edit, and then apply a new branching edit",
-        when_perform_edits_undo_redo_and_branch,
+        "I perform sequential project edits to the open project",
+        when_perform_sequential_project_edits,
+    );
+    reg.when(
+        "I undo the recent project edits",
+        when_undo_recent_project_edits,
+    );
+    reg.when(
+        "I redo the undone project edit",
+        when_redo_undone_project_edit,
+    );
+    reg.when(
+        "I apply a new branching edit to the project",
+        when_apply_branching_project_edit,
     );
     reg.then(
-        "Undo and Redo restore each exact prior project state and the new edit clears the remaining Redo history",
-        then_verify_undo_redo_and_branch_clear,
+        "Undo and Redo restore each exact prior project state",
+        then_verify_undo_redo_state_restoration,
+    );
+    reg.then(
+        "the new branching edit clears the remaining Redo history",
+        then_verify_branching_edit_clears_redo,
     );
 
     // File 8: expression_input_and_units.feature
@@ -94,12 +118,20 @@ pub fn register(reg: &mut StepRegistry) {
         given_expression_input_with_scoped_vars,
     );
     reg.when(
-        "I enter valid mixed-unit and variable formula expressions and then enter an invalid formula expression",
-        when_enter_valid_and_invalid_expressions,
+        "I enter valid mixed-unit and variable formula expressions into the input",
+        when_enter_valid_expressions,
+    );
+    reg.when(
+        "I enter an invalid formula expression into the input",
+        when_enter_invalid_expression,
     );
     reg.then(
-        "the valid expressions evaluate to exact lengths while the invalid syntax reports an error without corrupting the stored value",
-        then_verify_expression_eval_and_error_safety,
+        "the valid mixed-unit and variable expressions evaluate to exact lengths",
+        then_verify_valid_expressions_evaluated,
+    );
+    reg.then(
+        "the invalid formula expression reports an error without corrupting the stored value",
+        then_verify_invalid_expression_safe,
     );
 
     // File 9: machine_switch_tool_swap.feature
@@ -108,12 +140,32 @@ pub fn register(reg: &mut StepRegistry) {
         given_project_for_machine_switch_tool_swap,
     );
     reg.when(
-        "I switch the target machine through the machine switch tool swap workflow and confirm the proposed replacements",
-        when_switch_machine_and_confirm_tool_swap,
+        "I initiate a target machine switch to review proposed tool replacements",
+        when_initiate_machine_switch_tool_swap,
+    );
+    reg.when(
+        "I confirm the proposed machine switch and tool replacements",
+        when_confirm_machine_switch_tool_swap,
+    );
+    reg.when(
+        "I undo the machine switch tool swap",
+        when_undo_machine_switch_tool_swap,
     );
     reg.then(
-        "compatible replacements are proposed, affected operations switch to the target machine tools and need regeneration, unused replaced tools are pruned, and Undo restores the prior machine and tools",
-        then_verify_machine_switch_tool_swap,
+        "compatible tool replacements are proposed for every affected cutting tool",
+        then_verify_tool_swap_proposals,
+    );
+    reg.then(
+        "the affected operations switch to the target machine tools and require regeneration",
+        then_verify_tool_swap_applied_and_dirty,
+    );
+    reg.then(
+        "unused replaced cutting tools are pruned from the project",
+        then_verify_tool_swap_pruned_unused,
+    );
+    reg.then(
+        "undoing the swap restores the prior machine profile and original operation tools",
+        then_verify_tool_swap_undo_restored,
     );
 
     // File 10: viewport_picking_and_camera.feature
@@ -122,12 +174,20 @@ pub fn register(reg: &mut StepRegistry) {
         given_open_cad_model_in_3d_viewport,
     );
     reg.when(
-        "I pick a planar face and a cylindrical bore in the 3D viewport for cutting targets and for keep-out targets",
-        when_pick_face_and_bore_for_cutting_and_keepout,
+        "I pick a planar face and a cylindrical bore in the 3D viewport for cutting targets",
+        when_pick_face_and_bore_for_cutting_targets,
+    );
+    reg.when(
+        "I pick a planar face and a cylindrical bore in the 3D viewport for keep-out targets",
+        when_pick_face_and_bore_for_keepout_targets,
     );
     reg.then(
-        "each viewport pick binds the exact targeted planar face or cylindrical bore into the matching cutting target or keep-out target",
-        then_verify_viewport_picks_bound_accurately,
+        "the cutting target viewport picks bind the exact targeted planar face and cylindrical bore",
+        then_verify_cutting_viewport_picks,
+    );
+    reg.then(
+        "the keep-out target viewport picks bind the exact targeted planar face and cylindrical bore",
+        then_verify_keepout_viewport_picks,
     );
 }
 
@@ -385,9 +445,7 @@ fn given_project_with_multiple_reorderable_sections(world: &mut BddWorld) -> Res
     Ok(())
 }
 
-fn when_reorder_within_sections_and_try_cross_section_drops(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn when_reorder_within_sections(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
         .project
         .as_mut()
@@ -444,7 +502,12 @@ fn when_reorder_within_sections_and_try_cross_section_drops(
     obs.expected_fixture_order = vec!["fix_2".to_string(), "fix_1".to_string()];
     obs.fixture_sel_after = sel_fix;
 
-    // 6. Attempt cross-section drops via resolve_drop_slot_for_section (MUST all return None!)
+    world.gui_state.drag_obs = obs;
+    Ok(())
+}
+
+fn when_attempt_cross_section_drops(world: &mut BddWorld) -> Result<(), StepError> {
+    // Attempt cross-section drops via resolve_drop_slot_for_section (MUST all return None!)
     let row_h = world.rng.f64_step("drag_row_height_px", 20.0, 28.0, 2.0) as f32;
     let rects = vec![
         Rect::from_min_size(Pos2::new(0.0, 0.0), egui::vec2(220.0, row_h)),
@@ -452,7 +515,7 @@ fn when_reorder_within_sections_and_try_cross_section_drops(
     ];
     let probe_pos = Pos2::new(60.0, row_h * 0.4);
 
-    obs.cross_section_slots = vec![
+    world.gui_state.drag_obs.cross_section_slots = vec![
         (
             "Operation(Setup 0) -> Operation(Setup 1)",
             resolve_drop_slot_for_section(
@@ -502,14 +565,13 @@ fn when_reorder_within_sections_and_try_cross_section_drops(
             ),
         ),
     ];
-
-    world.gui_state.drag_obs = obs;
     Ok(())
 }
 
-/// Verifies same-section reordering results, focus preservation, and cross-section drop rejection.
-/// Exposed publicly for negative unit testing.
-pub fn verify_drag_reorder_observations(obs: &DragReorderObservations) -> Result<(), StepError> {
+/// Verifies same-section reordering results and focus preservation.
+pub fn verify_same_section_reorder_observations(
+    obs: &DragReorderObservations,
+) -> Result<(), StepError> {
     if obs.setup_order_after != obs.expected_setup_order {
         return Err(StepError::Assertion(format!(
             "setup order {:?} != expected {:?}",
@@ -556,6 +618,11 @@ pub fn verify_drag_reorder_observations(obs: &DragReorderObservations) -> Result
             obs.fixture_order_after, obs.fixture_sel_after
         )));
     }
+    Ok(())
+}
+
+/// Verifies every cross-section drop attempt was rejected (`None`).
+pub fn verify_cross_section_drops_rejected(obs: &DragReorderObservations) -> Result<(), StepError> {
     if obs.cross_section_slots.is_empty() {
         return Err(StepError::Assertion(
             "no cross-section drop checks recorded".to_string(),
@@ -571,10 +638,20 @@ pub fn verify_drag_reorder_observations(obs: &DragReorderObservations) -> Result
     Ok(())
 }
 
-fn then_verify_drag_reordering_and_cross_section_rejection(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    verify_drag_reorder_observations(&world.gui_state.drag_obs)
+/// Verifies same-section reordering results, focus preservation, and cross-section drop rejection.
+/// Exposed publicly for negative unit testing.
+#[cfg(test)]
+pub fn verify_drag_reorder_observations(obs: &DragReorderObservations) -> Result<(), StepError> {
+    verify_same_section_reorder_observations(obs)?;
+    verify_cross_section_drops_rejected(obs)
+}
+
+fn then_verify_same_section_reordering(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_same_section_reorder_observations(&world.gui_state.drag_obs)
+}
+
+fn then_verify_cross_section_drops_rejected(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_cross_section_drops_rejected(&world.gui_state.drag_obs)
 }
 
 // ── Undo/Redo document history ───────────────────────────────────────────────────────────────────
@@ -583,11 +660,14 @@ fn given_project_with_undo_history(world: &mut BddWorld) -> Result<(), StepError
     world.require_gui("given_project_with_undo_history")?;
     let suffix = world.rng.u32_range("undo_job_suffix", 100, 999);
     let project = ProjectDocument::new(format!("Undo History Job {suffix}"));
+    world.gui_state.history = Some(UndoHistory::new(32));
+    world.gui_state.history_snaps = vec![project.clone()];
+    world.gui_state.history_checks.clear();
     world.project = Some(project);
     Ok(())
 }
 
-fn when_perform_edits_undo_redo_and_branch(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_perform_sequential_project_edits(world: &mut BddWorld) -> Result<(), StepError> {
     let suffix_a = world.rng.u32_range("undo_edit_a", 10, 99);
     let suffix_b = world.rng.u32_range("undo_edit_b", 100, 199);
     let suffix_c = world.rng.u32_range("undo_edit_c", 200, 299);
@@ -595,9 +675,11 @@ fn when_perform_edits_undo_redo_and_branch(world: &mut BddWorld) -> Result<(), S
         .project
         .as_mut()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-
-    let mut history = UndoHistory::new(32);
-    let snap_0 = project.clone();
+    let history = world
+        .gui_state
+        .history
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("history".to_string()))?;
 
     // Edit 1: add a sketch
     history.record_before_edit("Add Sketch", None, project);
@@ -606,7 +688,7 @@ fn when_perform_edits_undo_redo_and_branch(world: &mut BddWorld) -> Result<(), S
         format!("Sketch {suffix_a}"),
         "setup_1",
     ));
-    let snap_1 = project.clone();
+    world.gui_state.history_snaps.push(project.clone());
 
     // Edit 2: add an operation
     history.record_before_edit("Add Operation", None, project);
@@ -615,7 +697,7 @@ fn when_perform_edits_undo_redo_and_branch(world: &mut BddWorld) -> Result<(), S
         format!("Facing {suffix_b}"),
         OperationKind::Facing,
     ));
-    let snap_2 = project.clone();
+    world.gui_state.history_snaps.push(project.clone());
 
     // Edit 3: add a second setup
     history.record_before_edit("Add Setup", None, project);
@@ -624,41 +706,102 @@ fn when_perform_edits_undo_redo_and_branch(world: &mut BddWorld) -> Result<(), S
         format!("Setup 2 {suffix_c}"),
         WorkOffsetSlot::G55,
     ));
-    let snap_3 = project.clone();
+    world.gui_state.history_snaps.push(project.clone());
+    Ok(())
+}
 
-    let mut checks = Vec::new();
+fn when_undo_recent_project_edits(world: &mut BddWorld) -> Result<(), StepError> {
+    let project = world
+        .project
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let history = world
+        .gui_state
+        .history
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("history".to_string()))?;
+    if world.gui_state.history_snaps.len() < 4 {
+        return Err(StepError::MissingState("history_snaps".to_string()));
+    }
+    let snap_1 = &world.gui_state.history_snaps[1];
+    let snap_2 = &world.gui_state.history_snaps[2];
 
     // Undo Edit 3 -> must equal snap_2
     let u3 = history.undo(project);
-    checks.push((
+    world.gui_state.history_checks.push((
         "undo edit 3 label".to_string(),
         u3.as_deref() == Some("Add Setup"),
     ));
-    checks.push(("undo edit 3 state".to_string(), *project == snap_2));
+    world
+        .gui_state
+        .history_checks
+        .push(("undo edit 3 state".to_string(), *project == *snap_2));
 
     // Undo Edit 2 -> must equal snap_1
     let u2 = history.undo(project);
-    checks.push((
+    world.gui_state.history_checks.push((
         "undo edit 2 label".to_string(),
         u2.as_deref() == Some("Add Operation"),
     ));
-    checks.push(("undo edit 2 state".to_string(), *project == snap_1));
+    world
+        .gui_state
+        .history_checks
+        .push(("undo edit 2 state".to_string(), *project == *snap_1));
+    Ok(())
+}
+
+fn when_redo_undone_project_edit(world: &mut BddWorld) -> Result<(), StepError> {
+    let project = world
+        .project
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let history = world
+        .gui_state
+        .history
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("history".to_string()))?;
+    if world.gui_state.history_snaps.len() < 3 {
+        return Err(StepError::MissingState("history_snaps".to_string()));
+    }
+    let snap_2 = &world.gui_state.history_snaps[2];
 
     // Redo Edit 2 -> must equal snap_2 (while Edit 3 remains on redo stack!)
     let r2 = history.redo(project);
-    checks.push((
+    world.gui_state.history_checks.push((
         "redo edit 2 label".to_string(),
         r2.as_deref() == Some("Add Operation"),
     ));
-    checks.push(("redo edit 2 state".to_string(), *project == snap_2));
-    checks.push((
+    world
+        .gui_state
+        .history_checks
+        .push(("redo edit 2 state".to_string(), *project == *snap_2));
+    world.gui_state.history_checks.push((
         "redo edit 3 still pending before branch".to_string(),
         history.can_redo() && history.peek_redo_label() == Some("Add Setup"),
     ));
+    Ok(())
+}
+
+fn when_apply_branching_project_edit(world: &mut BddWorld) -> Result<(), StepError> {
+    let suffix_branch = world.rng.u32_range("undo_edit_branch", 200, 299);
+    let project = world
+        .project
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let history = world
+        .gui_state
+        .history
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("history".to_string()))?;
+    if world.gui_state.history_snaps.len() < 3 {
+        return Err(StepError::MissingState("history_snaps".to_string()));
+    }
+    let snap_0 = world.gui_state.history_snaps[0].clone();
+    let snap_2 = world.gui_state.history_snaps[2].clone();
 
     // New branching edit from snap_2 -> MUST clear remaining redo stack!
     history.record_before_edit("Rename Project Branch", None, project);
-    project.project_name = format!("Branched Job {suffix_c}");
+    project.project_name = format!("Branched Job {suffix_branch}");
     let can_redo_after = history.can_redo();
     let redo_lbl_after = history.peek_redo_label().map(str::to_string);
 
@@ -668,23 +811,20 @@ fn when_perform_edits_undo_redo_and_branch(world: &mut BddWorld) -> Result<(), S
     let _ = history.undo(project);
     let _ = history.undo(project);
     let restored_snap_0 = *project == snap_0 && !history.can_undo();
-    let _ = snap_3; // snap_3 was discarded by the branching edit
 
-    checks.push(("undo all to initial snapshot".to_string(), restored_snap_0));
-
-    world.gui_state.history_checks = checks;
+    world
+        .gui_state
+        .history_checks
+        .push(("undo all to initial snapshot".to_string(), restored_snap_0));
     world.gui_state.history_can_redo_after_branch = can_redo_after;
     world.gui_state.history_redo_label_after_branch = redo_lbl_after;
     world.gui_state.history_undo_branch_restored = restored_snap_2;
     Ok(())
 }
 
-/// Verifies Undo/Redo state restoration and Redo-stack clearing after a branching edit.
-/// Exposed publicly for negative unit testing.
-pub fn verify_undo_redo_history(
+/// Verifies Undo/Redo state restoration across edits and branch undo.
+pub fn verify_undo_redo_state_checks(
     checks: &[(String, bool)],
-    can_redo_after_branch: bool,
-    redo_label_after_branch: Option<&str>,
     undo_branch_restored: bool,
 ) -> Result<(), StepError> {
     if checks.is_empty() {
@@ -699,11 +839,6 @@ pub fn verify_undo_redo_history(
             )));
         }
     }
-    if can_redo_after_branch || redo_label_after_branch.is_some() {
-        return Err(StepError::Assertion(format!(
-            "branching edit did not clear Redo stack (can_redo={can_redo_after_branch}, label={redo_label_after_branch:?})"
-        )));
-    }
     if !undo_branch_restored {
         return Err(StepError::Assertion(
             "undoing the branching edit did not restore the pre-branch project state".to_string(),
@@ -712,12 +847,43 @@ pub fn verify_undo_redo_history(
     Ok(())
 }
 
-fn then_verify_undo_redo_and_branch_clear(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_undo_redo_history(
+/// Verifies a branching edit cleared any remaining Redo stack.
+pub fn verify_branch_clears_redo_stack(
+    can_redo_after_branch: bool,
+    redo_label_after_branch: Option<&str>,
+) -> Result<(), StepError> {
+    if can_redo_after_branch || redo_label_after_branch.is_some() {
+        return Err(StepError::Assertion(format!(
+            "branching edit did not clear Redo stack (can_redo={can_redo_after_branch}, label={redo_label_after_branch:?})"
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies Undo/Redo state restoration and Redo-stack clearing after a branching edit.
+/// Exposed publicly for negative unit testing.
+#[cfg(test)]
+pub fn verify_undo_redo_history(
+    checks: &[(String, bool)],
+    can_redo_after_branch: bool,
+    redo_label_after_branch: Option<&str>,
+    undo_branch_restored: bool,
+) -> Result<(), StepError> {
+    verify_undo_redo_state_checks(checks, undo_branch_restored)?;
+    verify_branch_clears_redo_stack(can_redo_after_branch, redo_label_after_branch)
+}
+
+fn then_verify_undo_redo_state_restoration(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_undo_redo_state_checks(
         &world.gui_state.history_checks,
+        world.gui_state.history_undo_branch_restored,
+    )
+}
+
+fn then_verify_branching_edit_clears_redo(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_branch_clears_redo_stack(
         world.gui_state.history_can_redo_after_branch,
         world.gui_state.history_redo_label_after_branch.as_deref(),
-        world.gui_state.history_undo_branch_restored,
     )
 }
 
@@ -752,6 +918,9 @@ fn given_expression_input_with_scoped_vars(world: &mut BddWorld) -> Result<(), S
     let var_expected = tool_d_mm * factor + stock_z_mm * 0.1;
 
     world.gui_state.expr_eval_ctx = Some(ctx);
+    world.gui_state.expr_egui_ctx = Some(egui::Context::default());
+    world.gui_state.expr_widget = Some(ExpressionInput::new(5.0, None));
+    world.gui_state.expr_time = 1.0;
     world.gui_state.expr_mixed_formula = mixed_formula;
     world.gui_state.expr_mixed_expected_mm = mixed_expected;
     world.gui_state.expr_var_formula = var_formula;
@@ -837,45 +1006,77 @@ fn drive_expr_input_submit(
     Ok(())
 }
 
-fn when_enter_valid_and_invalid_expressions(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_enter_valid_expressions(world: &mut BddWorld) -> Result<(), StepError> {
     let eval_ctx = world
         .gui_state
         .expr_eval_ctx
         .clone()
         .ok_or_else(|| StepError::MissingState("expr_eval_ctx".to_string()))?;
+    let egui_ctx = world
+        .gui_state
+        .expr_egui_ctx
+        .clone()
+        .ok_or_else(|| StepError::MissingState("expr_egui_ctx".to_string()))?;
     let mixed_formula = world.gui_state.expr_mixed_formula.clone();
     let var_formula = world.gui_state.expr_var_formula.clone();
-    let invalid_formula = world.gui_state.expr_invalid_formula.clone();
+    let mut time = world.gui_state.expr_time;
 
-    let egui_ctx = egui::Context::default();
-    let mut widget = ExpressionInput::new(5.0, None);
-    let mut time = 1.0_f64;
+    let widget = world
+        .gui_state
+        .expr_widget
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("expr_widget".to_string()))?;
 
     // 1. Mixed-unit formula
-    drive_expr_input_submit(&egui_ctx, &mut widget, &eval_ctx, &mut time, &mixed_formula)?;
-    world.gui_state.expr_mixed_actual_mm = widget.value_mm();
+    drive_expr_input_submit(&egui_ctx, widget, &eval_ctx, &mut time, &mixed_formula)?;
+    let mixed_actual = widget.value_mm();
 
     // 2. Variable formula
-    drive_expr_input_submit(&egui_ctx, &mut widget, &eval_ctx, &mut time, &var_formula)?;
-    world.gui_state.expr_var_actual_mm = widget.value_mm();
+    drive_expr_input_submit(&egui_ctx, widget, &eval_ctx, &mut time, &var_formula)?;
+    let var_actual = widget.value_mm();
 
-    // 3. Invalid formula -> evaluate_length_mm returns Err AND widget keeps previous valid value
-    world.gui_state.expr_invalid_eval_failed = evaluate_length_mm(&invalid_formula, &eval_ctx)
-        .is_err()
+    world.gui_state.expr_time = time;
+    world.gui_state.expr_mixed_actual_mm = mixed_actual;
+    world.gui_state.expr_var_actual_mm = var_actual;
+    Ok(())
+}
+
+fn when_enter_invalid_expression(world: &mut BddWorld) -> Result<(), StepError> {
+    let eval_ctx = world
+        .gui_state
+        .expr_eval_ctx
+        .clone()
+        .ok_or_else(|| StepError::MissingState("expr_eval_ctx".to_string()))?;
+    let egui_ctx = world
+        .gui_state
+        .expr_egui_ctx
+        .clone()
+        .ok_or_else(|| StepError::MissingState("expr_egui_ctx".to_string()))?;
+    let invalid_formula = world.gui_state.expr_invalid_formula.clone();
+    let mut time = world.gui_state.expr_time;
+
+    // Invalid formula -> evaluate_length_mm returns Err AND widget keeps previous valid value
+    let invalid_eval_failed = evaluate_length_mm(&invalid_formula, &eval_ctx).is_err()
         && ParamLength::parse(&invalid_formula, &eval_ctx).is_err();
-    drive_expr_input_submit(
-        &egui_ctx,
-        &mut widget,
-        &eval_ctx,
-        &mut time,
-        &invalid_formula,
-    )?;
-    world.gui_state.expr_value_after_invalid_mm = widget.value_mm();
-    world.gui_state.expr_text_after_invalid = widget.param.expr.clone();
+
+    let widget = world
+        .gui_state
+        .expr_widget
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("expr_widget".to_string()))?;
+    drive_expr_input_submit(&egui_ctx, widget, &eval_ctx, &mut time, &invalid_formula)?;
+    let value_after = widget.value_mm();
+    let text_after = widget.param.expr.clone();
+
+    world.gui_state.expr_time = time;
+    world.gui_state.expr_invalid_eval_failed = invalid_eval_failed;
+    world.gui_state.expr_value_after_invalid_mm = value_after;
+    world.gui_state.expr_text_after_invalid = text_after;
     Ok(())
 }
 
 /// Input snapshot verified by [`verify_expression_eval_and_error_safety`].
+#[cfg(test)]
 pub struct ExpressionEvalCheck<'a> {
     pub mixed_actual_mm: f64,
     pub mixed_expected_mm: f64,
@@ -887,53 +1088,87 @@ pub struct ExpressionEvalCheck<'a> {
     pub expected_preserved_expr: &'a str,
 }
 
-/// Verifies mixed-unit and variable formula evaluation accuracy plus error safety on invalid syntax.
-/// Exposed publicly for negative unit testing.
-pub fn verify_expression_eval_and_error_safety(
-    check: &ExpressionEvalCheck<'_>,
+/// Verifies mixed-unit and variable formula evaluation accuracy.
+pub fn verify_valid_expression_evaluations(
+    mixed_actual_mm: f64,
+    mixed_expected_mm: f64,
+    var_actual_mm: f64,
+    var_expected_mm: f64,
 ) -> Result<(), StepError> {
-    if (check.mixed_actual_mm - check.mixed_expected_mm).abs() > 1e-4 {
+    if (mixed_actual_mm - mixed_expected_mm).abs() > 1e-4 {
         return Err(StepError::Assertion(format!(
-            "mixed-unit expression evaluated to {:.6} mm, expected {:.6} mm",
-            check.mixed_actual_mm, check.mixed_expected_mm
+            "mixed-unit expression evaluated to {mixed_actual_mm:.6} mm, expected {mixed_expected_mm:.6} mm"
         )));
     }
-    if (check.var_actual_mm - check.var_expected_mm).abs() > 1e-4 {
+    if (var_actual_mm - var_expected_mm).abs() > 1e-4 {
         return Err(StepError::Assertion(format!(
-            "variable expression evaluated to {:.6} mm, expected {:.6} mm",
-            check.var_actual_mm, check.var_expected_mm
-        )));
-    }
-    if !check.invalid_eval_failed {
-        return Err(StepError::Assertion(
-            "invalid formula expression did not produce an evaluation error".to_string(),
-        ));
-    }
-    if (check.after_invalid_mm - check.var_expected_mm).abs() > 1e-4
-        || check.after_invalid_expr != Some(check.expected_preserved_expr)
-    {
-        return Err(StepError::Assertion(format!(
-            "invalid formula corrupted stored value/expr: got ({:.6} mm, {:?}), expected ({:.6} mm, Some({:?}))",
-            check.after_invalid_mm,
-            check.after_invalid_expr,
-            check.var_expected_mm,
-            check.expected_preserved_expr
+            "variable expression evaluated to {var_actual_mm:.6} mm, expected {var_expected_mm:.6} mm"
         )));
     }
     Ok(())
 }
 
-fn then_verify_expression_eval_and_error_safety(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_expression_eval_and_error_safety(&ExpressionEvalCheck {
-        mixed_actual_mm: world.gui_state.expr_mixed_actual_mm,
-        mixed_expected_mm: world.gui_state.expr_mixed_expected_mm,
-        var_actual_mm: world.gui_state.expr_var_actual_mm,
-        var_expected_mm: world.gui_state.expr_var_expected_mm,
-        invalid_eval_failed: world.gui_state.expr_invalid_eval_failed,
-        after_invalid_mm: world.gui_state.expr_value_after_invalid_mm,
-        after_invalid_expr: world.gui_state.expr_text_after_invalid.as_deref(),
-        expected_preserved_expr: &world.gui_state.expr_var_formula,
-    })
+/// Verifies invalid syntax produces an evaluation error without corrupting stored value/expr.
+pub fn verify_invalid_expression_preserves_value(
+    invalid_eval_failed: bool,
+    after_invalid_mm: f64,
+    after_invalid_expr: Option<&str>,
+    expected_preserved_mm: f64,
+    expected_preserved_expr: &str,
+) -> Result<(), StepError> {
+    if !invalid_eval_failed {
+        return Err(StepError::Assertion(
+            "invalid formula expression did not produce an evaluation error".to_string(),
+        ));
+    }
+    if (after_invalid_mm - expected_preserved_mm).abs() > 1e-4
+        || after_invalid_expr != Some(expected_preserved_expr)
+    {
+        return Err(StepError::Assertion(format!(
+            "invalid formula corrupted stored value/expr: got ({after_invalid_mm:.6} mm, {after_invalid_expr:?}), expected ({expected_preserved_mm:.6} mm, Some({expected_preserved_expr:?}))"
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies mixed-unit and variable formula evaluation accuracy plus error safety on invalid syntax.
+/// Exposed publicly for negative unit testing.
+#[cfg(test)]
+pub fn verify_expression_eval_and_error_safety(
+    check: &ExpressionEvalCheck<'_>,
+) -> Result<(), StepError> {
+    verify_valid_expression_evaluations(
+        check.mixed_actual_mm,
+        check.mixed_expected_mm,
+        check.var_actual_mm,
+        check.var_expected_mm,
+    )?;
+    verify_invalid_expression_preserves_value(
+        check.invalid_eval_failed,
+        check.after_invalid_mm,
+        check.after_invalid_expr,
+        check.var_expected_mm,
+        check.expected_preserved_expr,
+    )
+}
+
+fn then_verify_valid_expressions_evaluated(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_valid_expression_evaluations(
+        world.gui_state.expr_mixed_actual_mm,
+        world.gui_state.expr_mixed_expected_mm,
+        world.gui_state.expr_var_actual_mm,
+        world.gui_state.expr_var_expected_mm,
+    )
+}
+
+fn then_verify_invalid_expression_safe(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_invalid_expression_preserves_value(
+        world.gui_state.expr_invalid_eval_failed,
+        world.gui_state.expr_value_after_invalid_mm,
+        world.gui_state.expr_text_after_invalid.as_deref(),
+        world.gui_state.expr_var_expected_mm,
+        &world.gui_state.expr_var_formula,
+    )
 }
 
 // ── Machine switch tool swap ─────────────────────────────────────────────────────────────────────
@@ -1006,10 +1241,10 @@ fn given_project_for_machine_switch_tool_swap(world: &mut BddWorld) -> Result<()
     Ok(())
 }
 
-fn when_switch_machine_and_confirm_tool_swap(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_initiate_machine_switch_tool_swap(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
         .project
-        .as_mut()
+        .as_ref()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let source_machine = world
         .gui_state
@@ -1026,7 +1261,7 @@ fn when_switch_machine_and_confirm_tool_swap(world: &mut BddWorld) -> Result<(),
     let mut modal = MachineToolSwapModalState::default();
     modal.open_for_plan(
         source_machine.name.clone(),
-        target_machine.clone(),
+        target_machine,
         plan.clone(),
         true,
     );
@@ -1053,8 +1288,36 @@ fn when_switch_machine_and_confirm_tool_swap(world: &mut BddWorld) -> Result<(),
         )
     })?;
 
-    // Frame 2: click confirm button to obtain commit payload
-    time += 0.1;
+    world.gui_state.swap_plan = Some(plan);
+    world.gui_state.swap_modal = Some(modal);
+    world.gui_state.swap_egui_ctx = Some(ctx);
+    world.gui_state.swap_time = time;
+    world.gui_state.swap_confirm_rect = Some(confirm_rect);
+    Ok(())
+}
+
+fn when_confirm_machine_switch_tool_swap(world: &mut BddWorld) -> Result<(), StepError> {
+    let project = world
+        .project
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let ctx = world
+        .gui_state
+        .swap_egui_ctx
+        .clone()
+        .ok_or_else(|| StepError::MissingState("swap_egui_ctx".to_string()))?;
+    let confirm_rect = world
+        .gui_state
+        .swap_confirm_rect
+        .ok_or_else(|| StepError::MissingState("swap_confirm_rect".to_string()))?;
+    let modal = world
+        .gui_state
+        .swap_modal
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("swap_modal".to_string()))?;
+
+    let screen_size = egui::vec2(1024.0, 768.0);
+    let time = world.gui_state.swap_time + 0.1;
     let mut commit_opt = None;
     let _ = pump_ui_frame(
         &ctx,
@@ -1079,6 +1342,7 @@ fn when_switch_machine_and_confirm_tool_swap(world: &mut BddWorld) -> Result<(),
         commit.prune_replaced_unused,
     );
 
+    world.gui_state.swap_time = time;
     world.gui_state.swap_post_machine_id = project.machine_id.clone();
     world.gui_state.swap_post_op_tool_ids = project.setups[0]
         .operations
@@ -1091,8 +1355,23 @@ fn when_switch_machine_and_confirm_tool_swap(world: &mut BddWorld) -> Result<(),
         .all(|o| o.runtime_status == OperationStatus::Dirty);
     world.gui_state.swap_post_remaining_tool_ids =
         project.tools.iter().map(|t| t.id.clone()).collect();
+    world.gui_state.swap_history = Some(history);
+    world.gui_state.swap_commit = Some(commit);
+    world.gui_state.swap_summary = Some(summary);
+    Ok(())
+}
 
-    // Single Undo MUST restore previous machine + original tools atomically
+fn when_undo_machine_switch_tool_swap(world: &mut BddWorld) -> Result<(), StepError> {
+    let project = world
+        .project
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let history = world
+        .gui_state
+        .swap_history
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("swap_history".to_string()))?;
+
     let _ = history.undo(project);
     world.gui_state.swap_after_undo_machine_id = project.machine_id.clone();
     world.gui_state.swap_after_undo_op_tool_ids = project.setups[0]
@@ -1100,28 +1379,12 @@ fn when_switch_machine_and_confirm_tool_swap(world: &mut BddWorld) -> Result<(),
         .iter()
         .map(|o| o.tool_id.clone())
         .collect();
-
-    world.gui_state.swap_plan = Some(plan);
-    world.gui_state.swap_commit = Some(commit);
-    world.gui_state.swap_summary = Some(summary);
     Ok(())
 }
 
-/// Verifies compatible tool swap proposals, atomic machine/tool switch, dirty marking, unused
-/// tool pruning, and single-Undo restoration. Exposed publicly for negative unit testing.
-#[allow(clippy::too_many_arguments)]
-pub fn verify_machine_switch_tool_swap(
-    source_machine: &MachineDefinition,
+fn verify_tool_swap_proposals(
     target_machine: &MachineDefinition,
-    original_tool_ids: &[ToolId],
     plan: &MachineToolSwapPlan,
-    summary: &MachineToolSwapSummary,
-    post_machine_id: Option<&str>,
-    post_op_tool_ids: &[Option<ToolId>],
-    post_ops_all_dirty: bool,
-    post_remaining_tools: &[ToolId],
-    after_undo_machine_id: Option<&str>,
-    after_undo_op_tool_ids: &[Option<ToolId>],
 ) -> Result<(), StepError> {
     if plan.entries.is_empty() {
         return Err(StepError::Assertion(
@@ -1149,6 +1412,16 @@ pub fn verify_machine_switch_tool_swap(
             }
         }
     }
+    Ok(())
+}
+
+fn verify_tool_swap_applied_and_dirty(
+    target_machine: &MachineDefinition,
+    summary: &MachineToolSwapSummary,
+    post_machine_id: Option<&str>,
+    post_op_tool_ids: &[Option<ToolId>],
+    post_ops_all_dirty: bool,
+) -> Result<(), StepError> {
     if post_machine_id != Some(target_machine.id.as_str()) {
         return Err(StepError::Assertion(format!(
             "project machine_id {:?} != target '{}'",
@@ -1176,6 +1449,14 @@ pub fn verify_machine_switch_tool_swap(
             "swapped operations were not marked out-of-date (Dirty)".to_string(),
         ));
     }
+    Ok(())
+}
+
+fn verify_tool_swap_pruned_unused(
+    original_tool_ids: &[ToolId],
+    post_op_tool_ids: &[Option<ToolId>],
+    post_remaining_tools: &[ToolId],
+) -> Result<(), StepError> {
     for old_id in original_tool_ids {
         if !post_op_tool_ids.iter().any(|t| t.as_ref() == Some(old_id))
             && post_remaining_tools.contains(old_id)
@@ -1185,6 +1466,15 @@ pub fn verify_machine_switch_tool_swap(
             )));
         }
     }
+    Ok(())
+}
+
+fn verify_tool_swap_undo_restored(
+    source_machine: &MachineDefinition,
+    original_tool_ids: &[ToolId],
+    after_undo_machine_id: Option<&str>,
+    after_undo_op_tool_ids: &[Option<ToolId>],
+) -> Result<(), StepError> {
     if after_undo_machine_id != Some(source_machine.id.as_str()) {
         return Err(StepError::Assertion(format!(
             "Undo did not restore source machine '{}' (got {:?})",
@@ -1201,12 +1491,7 @@ pub fn verify_machine_switch_tool_swap(
     Ok(())
 }
 
-fn then_verify_machine_switch_tool_swap(world: &mut BddWorld) -> Result<(), StepError> {
-    let src = world
-        .gui_state
-        .swap_source_machine
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("swap_source_machine".to_string()))?;
+fn then_verify_tool_swap_proposals(world: &mut BddWorld) -> Result<(), StepError> {
     let dst = world
         .gui_state
         .swap_target_machine
@@ -1217,22 +1502,46 @@ fn then_verify_machine_switch_tool_swap(world: &mut BddWorld) -> Result<(), Step
         .swap_plan
         .as_ref()
         .ok_or_else(|| StepError::MissingState("swap_plan".to_string()))?;
+    verify_tool_swap_proposals(dst, plan)
+}
+
+fn then_verify_tool_swap_applied_and_dirty(world: &mut BddWorld) -> Result<(), StepError> {
+    let dst = world
+        .gui_state
+        .swap_target_machine
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("swap_target_machine".to_string()))?;
     let summary = world
         .gui_state
         .swap_summary
         .as_ref()
         .ok_or_else(|| StepError::MissingState("swap_summary".to_string()))?;
-
-    verify_machine_switch_tool_swap(
-        src,
+    verify_tool_swap_applied_and_dirty(
         dst,
-        &world.gui_state.swap_original_tool_ids,
-        plan,
         summary,
         world.gui_state.swap_post_machine_id.as_deref(),
         &world.gui_state.swap_post_op_tool_ids,
         world.gui_state.swap_post_ops_all_dirty,
+    )
+}
+
+fn then_verify_tool_swap_pruned_unused(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_tool_swap_pruned_unused(
+        &world.gui_state.swap_original_tool_ids,
+        &world.gui_state.swap_post_op_tool_ids,
         &world.gui_state.swap_post_remaining_tool_ids,
+    )
+}
+
+fn then_verify_tool_swap_undo_restored(world: &mut BddWorld) -> Result<(), StepError> {
+    let src = world
+        .gui_state
+        .swap_source_machine
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("swap_source_machine".to_string()))?;
+    verify_tool_swap_undo_restored(
+        src,
+        &world.gui_state.swap_original_tool_ids,
         world.gui_state.swap_after_undo_machine_id.as_deref(),
         &world.gui_state.swap_after_undo_op_tool_ids,
     )
@@ -1288,12 +1597,7 @@ fn given_open_cad_model_in_3d_viewport(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-fn when_pick_face_and_bore_for_cutting_and_keepout(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .vp_app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("vp_app".to_string()))?;
+fn viewport_pick_rays(world: &BddWorld) -> Result<(Ray3, Ray3), StepError> {
     let [_, _, lz] = world.gui_state.vp_plate_dims;
     let (px, py) = world.gui_state.vp_clear_planar_xy;
     let (hx, hy, hr) = world.gui_state.vp_target_hole_xyr;
@@ -1307,7 +1611,16 @@ fn when_pick_face_and_bore_for_cutting_and_keepout(world: &mut BddWorld) -> Resu
     let bore_wall_pt = DVec3::new(hx, hy + hr, lz * 0.5);
     let bore_ray = Ray3::new(bore_origin, (bore_wall_pt - bore_origin).normalize())
         .ok_or_else(|| StepError::Execution("invalid bore pick ray".to_string()))?;
+    Ok((planar_ray, bore_ray))
+}
 
+fn when_pick_face_and_bore_for_cutting_targets(world: &mut BddWorld) -> Result<(), StepError> {
+    let (planar_ray, bore_ray) = viewport_pick_rays(world)?;
+    let app = world
+        .gui_state
+        .vp_app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("vp_app".to_string()))?;
     let mm_per_px = 0.08;
 
     // 1. Cutting target: planar face on op 0 (Pocket2D)
@@ -1326,23 +1639,6 @@ fn when_pick_face_and_bore_for_cutting_and_keepout(world: &mut BddWorld) -> Resu
             setup_idx: 0,
             op_idx: 1,
         },
-        GeometryPickTarget::CuttingArea,
-    );
-    let _ = app.pick_viewport_ray_click(&bore_ray, mm_per_px);
-
-    // 3. Keep-out target (operation local avoid): planar face on op 0
-    app.set_headless_pick_state(
-        ViewportPickMode::OpPlanarFaces {
-            setup_idx: 0,
-            op_idx: 0,
-        },
-        GeometryPickTarget::AvoidKeepOut,
-    );
-    let _ = app.pick_viewport_ray_click(&planar_ray, mm_per_px);
-
-    // 4. Keep-out target (shared keep-out region 0): cylindrical bore
-    app.set_headless_pick_state(
-        ViewportPickMode::PickKeepOutGeometry { region_idx: 0 },
         GeometryPickTarget::CuttingArea,
     );
     let _ = app.pick_viewport_ray_click(&bore_ray, mm_per_px);
@@ -1366,6 +1662,36 @@ fn when_pick_face_and_bore_for_cutting_and_keepout(world: &mut BddWorld) -> Resu
                 }
                 _ => None,
             });
+    Ok(())
+}
+
+fn when_pick_face_and_bore_for_keepout_targets(world: &mut BddWorld) -> Result<(), StepError> {
+    let (planar_ray, bore_ray) = viewport_pick_rays(world)?;
+    let app = world
+        .gui_state
+        .vp_app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("vp_app".to_string()))?;
+    let mm_per_px = 0.08;
+
+    // 3. Keep-out target (operation local avoid): planar face on op 0
+    app.set_headless_pick_state(
+        ViewportPickMode::OpPlanarFaces {
+            setup_idx: 0,
+            op_idx: 0,
+        },
+        GeometryPickTarget::AvoidKeepOut,
+    );
+    let _ = app.pick_viewport_ray_click(&planar_ray, mm_per_px);
+
+    // 4. Keep-out target (shared keep-out region 0): cylindrical bore
+    app.set_headless_pick_state(
+        ViewportPickMode::PickKeepOutGeometry { region_idx: 0 },
+        GeometryPickTarget::CuttingArea,
+    );
+    let _ = app.pick_viewport_ray_click(&bore_ray, mm_per_px);
+
+    let proj = app.project();
     world.gui_state.vp_picked_op_avoid_face = proj.setups[0].operations[0]
         .avoid
         .selections
@@ -1384,8 +1710,69 @@ fn when_pick_face_and_bore_for_cutting_and_keepout(world: &mut BddWorld) -> Resu
     Ok(())
 }
 
+fn verify_viewport_pair_pick_bindings(
+    doc: &chip_cad::CadDocument,
+    expected_top_z: f64,
+    expected_hole_xyr: (f64, f64, f64),
+    planar_label: &str,
+    planar_face: Option<FaceId>,
+    bore_label: &str,
+    bore_face: Option<FaceId>,
+) -> Result<(), StepError> {
+    let fid = planar_face.ok_or_else(|| {
+        StepError::Assertion(format!("{planar_label}: no planar face binding recorded"))
+    })?;
+    let face = doc.face(fid).ok_or_else(|| {
+        StepError::Assertion(format!(
+            "{planar_label}: FaceId({}) not found in CAD doc",
+            fid.0
+        ))
+    })?;
+    match face.surface {
+        SurfaceKind::Plane { origin_mm, normal }
+            if (origin_mm.z - expected_top_z).abs() < 0.05 && normal.z.abs() > 0.99 => {}
+        other => {
+            return Err(StepError::Assertion(format!(
+                "{planar_label}: picked Face #{} is {other:?}, expected horizontal top plane at Z={expected_top_z:.2}",
+                fid.0
+            )));
+        }
+    }
+
+    let (hx, hy, hr) = expected_hole_xyr;
+    let bfid = bore_face.ok_or_else(|| {
+        StepError::Assertion(format!(
+            "{bore_label}: no cylindrical bore binding recorded"
+        ))
+    })?;
+    let bface = doc.face(bfid).ok_or_else(|| {
+        StepError::Assertion(format!(
+            "{bore_label}: FaceId({}) not found in CAD doc",
+            bfid.0
+        ))
+    })?;
+    match bface.surface {
+        SurfaceKind::Cylinder {
+            axis_origin_mm,
+            radius_mm,
+            is_internal: true,
+            ..
+        } if (axis_origin_mm.x - hx).abs() < 0.1
+            && (axis_origin_mm.y - hy).abs() < 0.1
+            && (radius_mm - hr).abs() < 0.05 =>
+        {
+            Ok(())
+        }
+        other => Err(StepError::Assertion(format!(
+            "{bore_label}: picked Face #{} is {other:?}, expected internal cylindrical bore at ({hx:.2}, {hy:.2}) R={hr:.2}",
+            bfid.0
+        ))),
+    }
+}
+
 /// Verifies picked CAD faces and cylindrical bores match exact top plane Z and target bore center/radius.
 /// Exposed publicly for negative unit testing.
+#[cfg(test)]
 pub fn verify_viewport_pick_bindings(
     doc: &chip_cad::CadDocument,
     expected_top_z: f64,
@@ -1395,72 +1782,54 @@ pub fn verify_viewport_pick_bindings(
     op_avoid_face: Option<FaceId>,
     shared_avoid_bore: Option<FaceId>,
 ) -> Result<(), StepError> {
-    let check_top_plane = |label: &str, fid_opt: Option<FaceId>| -> Result<(), StepError> {
-        let fid = fid_opt.ok_or_else(|| {
-            StepError::Assertion(format!("{label}: no planar face binding recorded"))
-        })?;
-        let face = doc.face(fid).ok_or_else(|| {
-            StepError::Assertion(format!("{label}: FaceId({}) not found in CAD doc", fid.0))
-        })?;
-        match face.surface {
-            SurfaceKind::Plane { origin_mm, normal }
-                if (origin_mm.z - expected_top_z).abs() < 0.05 && normal.z.abs() > 0.99 =>
-            {
-                Ok(())
-            }
-            other => Err(StepError::Assertion(format!(
-                "{label}: picked Face #{} is {other:?}, expected horizontal top plane at Z={expected_top_z:.2}",
-                fid.0
-            ))),
-        }
-    };
-
-    let (hx, hy, hr) = expected_hole_xyr;
-    let check_bore = |label: &str, fid_opt: Option<FaceId>| -> Result<(), StepError> {
-        let fid = fid_opt.ok_or_else(|| {
-            StepError::Assertion(format!("{label}: no cylindrical bore binding recorded"))
-        })?;
-        let face = doc.face(fid).ok_or_else(|| {
-            StepError::Assertion(format!("{label}: FaceId({}) not found in CAD doc", fid.0))
-        })?;
-        match face.surface {
-            SurfaceKind::Cylinder {
-                axis_origin_mm,
-                radius_mm,
-                is_internal: true,
-                ..
-            } if (axis_origin_mm.x - hx).abs() < 0.1
-                && (axis_origin_mm.y - hy).abs() < 0.1
-                && (radius_mm - hr).abs() < 0.05 =>
-            {
-                Ok(())
-            }
-            other => Err(StepError::Assertion(format!(
-                "{label}: picked Face #{} is {other:?}, expected internal cylindrical bore at ({hx:.2}, {hy:.2}) R={hr:.2}",
-                fid.0
-            ))),
-        }
-    };
-
-    check_top_plane("cutting planar face", cut_face)?;
-    check_bore("cutting cylindrical bore", cut_bore)?;
-    check_top_plane("operation keep-out planar face", op_avoid_face)?;
-    check_bore("shared keep-out cylindrical bore", shared_avoid_bore)?;
-    Ok(())
+    verify_viewport_pair_pick_bindings(
+        doc,
+        expected_top_z,
+        expected_hole_xyr,
+        "cutting planar face",
+        cut_face,
+        "cutting cylindrical bore",
+        cut_bore,
+    )?;
+    verify_viewport_pair_pick_bindings(
+        doc,
+        expected_top_z,
+        expected_hole_xyr,
+        "operation keep-out planar face",
+        op_avoid_face,
+        "shared keep-out cylindrical bore",
+        shared_avoid_bore,
+    )
 }
 
-fn then_verify_viewport_picks_bound_accurately(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_cutting_viewport_picks(world: &mut BddWorld) -> Result<(), StepError> {
     let doc = world
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    verify_viewport_pick_bindings(
+    verify_viewport_pair_pick_bindings(
         doc,
         world.gui_state.vp_plate_dims[2],
         world.gui_state.vp_target_hole_xyr,
+        "cutting planar face",
         world.gui_state.vp_picked_cut_face,
+        "cutting cylindrical bore",
         world.gui_state.vp_picked_cut_bore,
+    )
+}
+
+fn then_verify_keepout_viewport_picks(world: &mut BddWorld) -> Result<(), StepError> {
+    let doc = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    verify_viewport_pair_pick_bindings(
+        doc,
+        world.gui_state.vp_plate_dims[2],
+        world.gui_state.vp_target_hole_xyr,
+        "operation keep-out planar face",
         world.gui_state.vp_picked_op_avoid_face,
+        "shared keep-out cylindrical bore",
         world.gui_state.vp_picked_shared_avoid_bore,
     )
 }

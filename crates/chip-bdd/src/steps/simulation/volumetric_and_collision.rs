@@ -60,8 +60,12 @@ pub fn register(reg: &mut StepRegistry) {
         given_setup_with_clamp_and_spoilboard,
     );
     reg.when(
-        "I simulate a cut striking the workholding clamp and a shallow through-cut within the spoilboard's allowed overcut",
-        when_simulate_clamp_strike_and_spoilboard_overcut,
+        "I simulate a cut striking the workholding clamp",
+        when_simulate_clamp_strike,
+    );
+    reg.when(
+        "I simulate a shallow through-cut within the spoilboard's allowed overcut",
+        when_simulate_spoilboard_overcut,
     );
     reg.then(
         "the clamp-striking simulation reports a critical fixture collision diagnostic",
@@ -109,8 +113,12 @@ pub fn register(reg: &mut StepRegistry) {
         given_rotary_setup_with_cylindrical_stock_and_chuck,
     );
     reg.when(
-        "I run 4th-axis rotary stock simulation for valid rotary cuts and for a rotary move entering the chuck keep-out zone",
-        when_run_rotary_valid_and_chuck_collision_sims,
+        "I run 4th-axis rotary stock simulation for valid rotary cuts",
+        when_run_valid_rotary_stock_sim,
+    );
+    reg.when(
+        "I run 4th-axis rotary stock simulation for a rotary move entering the chuck keep-out zone",
+        when_run_chuck_intruding_rotary_sim,
     );
     reg.then(
         "the valid rotary simulation removes stock material across the rotary moves with no chuck collision diagnostics",
@@ -412,10 +420,8 @@ fn given_setup_with_clamp_and_spoilboard(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-fn when_simulate_clamp_strike_and_spoilboard_overcut(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let base_proj = world
+fn when_simulate_clamp_strike(world: &mut BddWorld) -> Result<(), StepError> {
+    let mut proj_clamp = world
         .project
         .as_ref()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?
@@ -428,17 +434,13 @@ fn when_simulate_clamp_strike_and_spoilboard_overcut(
     let model_ref = model_bytes
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let allowed_overcut = world.simulation.allowed_overcut_mm;
-    let shallow_overcut = world.simulation.shallow_overcut_mm;
-    let [lx, ly, _lz] = world.simulation.part_size_xyz_mm;
 
-    let tool_id = find_flat_endmill_id(&base_proj)?;
-    let preset_id = base_proj
+    let tool_id = find_flat_endmill_id(&proj_clamp)?;
+    let preset_id = proj_clamp
         .tool(&tool_id)
         .and_then(|t| t.presets.first().map(|p| p.id.clone()));
 
-    // Sub-run A: Clamp sitting directly on top of the stock while Facing sweeps through it
-    let mut proj_clamp = base_proj.clone();
+    // Clamp sitting directly on top of the stock while Facing sweeps through it
     proj_clamp.setups[0].auto_avoid_fixtures_on_rapids = false;
     let mut clamp = FixtureBody::default_toe_clamp(
         "fix_clamp_hit",
@@ -460,8 +462,8 @@ fn when_simulate_clamp_strike_and_spoilboard_overcut(
     proj_clamp.setups[0].fixtures.push(clamp);
 
     let mut op_clamp = Operation::new("op_hit_clamp", "Unprotected Facing", OperationKind::Facing);
-    op_clamp.tool_id = Some(tool_id.clone());
-    op_clamp.preset_id = preset_id.clone();
+    op_clamp.tool_id = Some(tool_id);
+    op_clamp.preset_id = preset_id;
     op_clamp.avoid.avoid_all_fixtures = false;
     op_clamp.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
     op_clamp.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
@@ -489,9 +491,35 @@ fn when_simulate_clamp_strike_and_spoilboard_overcut(
         SimEngineKind::Heightmap,
         SimVerificationConfig::default(),
     ))?;
+    world.mark_driver_exercised();
+    world.simulation.clamp_strike_sim = Some(sim_clamp);
+    Ok(())
+}
 
-    // Sub-run B: Spoilboard beneath StockBottom with allowed_overcut, cut shallowly within allowance
-    let mut proj_spoil = base_proj;
+fn when_simulate_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepError> {
+    let mut proj_spoil = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?
+        .clone();
+    let doc = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let allowed_overcut = world.simulation.allowed_overcut_mm;
+    let shallow_overcut = world.simulation.shallow_overcut_mm;
+    let [lx, ly, _lz] = world.simulation.part_size_xyz_mm;
+
+    let tool_id = find_flat_endmill_id(&proj_spoil)?;
+    let preset_id = proj_spoil
+        .tool(&tool_id)
+        .and_then(|t| t.presets.first().map(|p| p.id.clone()));
+
+    // Spoilboard beneath StockBottom with allowed_overcut, cut shallowly within allowance
     let mut spoilboard = FixtureBody::default_spoilboard("fix_spoil", "MDF Spoilboard");
     spoilboard.allowed_overcut = ParamLength::from_mm(allowed_overcut);
     proj_spoil.setups[0].fixtures.push(spoilboard);
@@ -560,8 +588,6 @@ fn when_simulate_clamp_strike_and_spoilboard_overcut(
         SimVerificationConfig::default(),
     ))?;
     world.mark_driver_exercised();
-
-    world.simulation.clamp_strike_sim = Some(sim_clamp);
     world.simulation.spoilboard_overcut_sim = Some(sim_spoil);
     Ok(())
 }
@@ -1060,7 +1086,7 @@ fn given_rotary_setup_with_cylindrical_stock_and_chuck(
     Ok(())
 }
 
-fn when_run_rotary_valid_and_chuck_collision_sims(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_run_valid_rotary_stock_sim(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world
         .project
         .take()
@@ -1074,7 +1100,6 @@ fn when_run_rotary_valid_and_chuck_collision_sims(world: &mut BddWorld) -> Resul
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    // Sub-run A: Generate & simulate the valid Rotary2Linear operation
     if world.driver_kind == crate::driver::DriverKind::InProcess {
         let batch = generate_project_blocking(
             &mut project,
@@ -1083,6 +1108,7 @@ fn when_run_rotary_valid_and_chuck_collision_sims(world: &mut BddWorld) -> Resul
             world.cad_revision,
         );
         if !batch.is_ok() {
+            world.project = Some(project);
             return Err(StepError::Execution(format!(
                 "valid rotary toolpath generation failed: {:?}",
                 batch.errors
@@ -1100,15 +1126,34 @@ fn when_run_rotary_valid_and_chuck_collision_sims(world: &mut BddWorld) -> Resul
         SimEngineKind::Heightmap,
         SimVerificationConfig::default(),
     ))?;
+    world.mark_driver_exercised();
 
-    // Sub-run B: Simulate a rotary move intentionally entering the rotary chuck keep-out zone
+    world.project = Some(project);
+    world.simulation.rotary_valid_sim = Some(valid_sim);
+    Ok(())
+}
+
+fn when_run_chuck_intruding_rotary_sim(world: &mut BddWorld) -> Result<(), StepError> {
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let doc = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+
     let resolved = project.setups[0]
         .resolve_with_sketches(doc, &project.sketches, project.display_units)
         .map_err(|e| StepError::Execution(format!("resolve rotary setup failed: {e}")))?;
     let rot = resolved.rotary.ok_or_else(|| {
         StepError::Execution("rotary config missing on resolved setup".to_string())
     })?;
-    let ball_id = find_ball_endmill_id(&project)?;
+    let ball_id = find_ball_endmill_id(project)?;
     let preset_id = project
         .tool(&ball_id)
         .and_then(|t| t.presets.first().map(|p| p.id.clone()));
@@ -1161,8 +1206,6 @@ fn when_run_rotary_valid_and_chuck_collision_sims(world: &mut BddWorld) -> Resul
     let chuck_sim = world.driver.simulate_setup(chuck_req)?;
     world.mark_driver_exercised();
 
-    world.project = Some(project);
-    world.simulation.rotary_valid_sim = Some(valid_sim);
     world.simulation.rotary_chuck_sim = Some(chuck_sim);
     Ok(())
 }

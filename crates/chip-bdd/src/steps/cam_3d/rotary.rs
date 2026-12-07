@@ -30,7 +30,7 @@ use crate::{
     world::BddWorld,
 };
 
-use super::state::{RotaryBoundsState, RotaryIndexedCarryoverState, RotaryValidationState};
+use super::state::{RotaryBoundsState, RotaryIndexedCarryoverState};
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // File 3: rotary_4axis_machining.feature
@@ -43,8 +43,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_rotary_surfacing_with_explicit_bounds_and_sector,
     );
     reg.then(
-        "every rotary cutting move stays within the configured axial and angular bounds and outside the rotary chuck keep-out clearance",
-        then_rotary_cuts_stay_within_bounds_and_clear_of_chuck,
+        "every rotary cutting move stays within the configured axial and angular bounds",
+        then_rotary_cuts_stay_within_axial_and_angular_bounds,
+    );
+    reg.then(
+        "every rotary move stays outside the rotary chuck keep-out clearance",
+        then_rotary_moves_stay_outside_chuck_clearance,
     );
 
     reg.given(
@@ -59,10 +63,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.given(
         "a 4th-axis rotary setup containing a rotary operation with an inverted angular span and a wrapped 2D operation intruding into the rotary chuck keep-out zone",
         given_rotary_setup_with_inverted_span_and_chuck_wrap,
-    );
-    reg.when(
-        "I validate the rotary operations in the project",
-        when_validate_rotary_ops,
     );
     reg.then(
         "validation fails with an error for the inverted rotary angular span",
@@ -213,22 +213,12 @@ fn given_rotary_surfacing_with_explicit_bounds_and_sector(
     Ok(())
 }
 
-/// Verifies every rotary cutting segment stays within `[effective_u_start, u_end]`, within
-/// `[start_angle_deg, end_angle_deg]`, and strictly clears the rotary chuck keep-out zone.
-/// Exposed publicly for negative unit testing.
-pub fn verify_rotary_bounds_and_chuck_clearance(
+/// Verifies every rotary cutting segment stays within `[effective_u_start, u_end]` and
+/// `[start_angle_deg, end_angle_deg]`.
+fn verify_rotary_axial_and_angular_bounds(
     tp: &GeneratedToolpath,
     st: &RotaryBoundsState,
 ) -> Result<(), StepError> {
-    validate_toolpath_rotary_chuck_clearance(
-        tp,
-        &st.resolved_rotary,
-        st.tool_d_mm,
-        None,
-        "4th-Axis Rotary Surfacing",
-    )
-    .map_err(|e| StepError::Assertion(format!("rotary chuck clearance failed: {e}")))?;
-
     let effective_u_min = st.explicit_u_start_mm.max(st.chuck_guard_u_mm);
     let effective_u_max = st.explicit_u_end_mm;
     let u_tol = 0.25;
@@ -272,7 +262,34 @@ pub fn verify_rotary_bounds_and_chuck_clearance(
     Ok(())
 }
 
-fn then_rotary_cuts_stay_within_bounds_and_clear_of_chuck(
+/// Verifies every rotary move strictly clears the rotary chuck keep-out zone.
+fn verify_rotary_chuck_clearance(
+    tp: &GeneratedToolpath,
+    st: &RotaryBoundsState,
+) -> Result<(), StepError> {
+    validate_toolpath_rotary_chuck_clearance(
+        tp,
+        &st.resolved_rotary,
+        st.tool_d_mm,
+        None,
+        "4th-Axis Rotary Surfacing",
+    )
+    .map_err(|e| StepError::Assertion(format!("rotary chuck clearance failed: {e}")))
+}
+
+/// Verifies every rotary cutting segment stays within `[effective_u_start, u_end]`, within
+/// `[start_angle_deg, end_angle_deg]`, and strictly clears the rotary chuck keep-out zone.
+/// Exposed publicly for negative unit testing.
+#[cfg(test)]
+pub fn verify_rotary_bounds_and_chuck_clearance(
+    tp: &GeneratedToolpath,
+    st: &RotaryBoundsState,
+) -> Result<(), StepError> {
+    verify_rotary_chuck_clearance(tp, st)?;
+    verify_rotary_axial_and_angular_bounds(tp, st)
+}
+
+fn then_rotary_cuts_stay_within_axial_and_angular_bounds(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let st = world
@@ -281,7 +298,17 @@ fn then_rotary_cuts_stay_within_bounds_and_clear_of_chuck(
         .as_ref()
         .ok_or_else(|| StepError::MissingState("rotary_bounds".to_string()))?;
     let tp = cached_toolpath(world, world.active_setup_idx, 0, "rotary surfacing")?;
-    verify_rotary_bounds_and_chuck_clearance(&tp, st)
+    verify_rotary_axial_and_angular_bounds(&tp, st)
+}
+
+fn then_rotary_moves_stay_outside_chuck_clearance(world: &mut BddWorld) -> Result<(), StepError> {
+    let st = world
+        .cam_3d
+        .rotary_bounds
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("rotary_bounds".to_string()))?;
+    let tp = cached_toolpath(world, world.active_setup_idx, 0, "rotary surfacing")?;
+    verify_rotary_chuck_clearance(&tp, st)
 }
 
 // ── Indexed Multi-Angle Rotary Stock Carryover ───────────────────────────────────────────────────
@@ -617,35 +644,7 @@ fn given_rotary_setup_with_inverted_span_and_chuck_wrap(
     world.cad_doc = Some(cad_doc);
     world.cad_revision = 1;
     world.active_setup_idx = 0;
-    world.cam_3d.rotary_validation = Some(RotaryValidationState {
-        validation_report: None,
-    });
-    Ok(())
-}
-
-fn when_validate_rotary_ops(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let model_bytes = world.primary_model_bytes.clone();
-    let model_ref = model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let report = world
-        .driver
-        .validate_project(project, None, Some(cad_doc), model_ref, None)?;
-    world.mark_driver_exercised();
-    let st = world
-        .cam_3d
-        .rotary_validation
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("rotary_validation".to_string()))?;
-    st.validation_report = Some(report);
+    world.cam_2d.validation_report = None;
     Ok(())
 }
 
@@ -688,12 +687,8 @@ pub fn verify_wrapped_chuck_intrusion_warning(
 }
 
 fn then_validation_fails_for_inverted_rotary_span(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_3d
-        .rotary_validation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_validation".to_string()))?;
-    let report = st
+    let report = world
+        .cam_2d
         .validation_report
         .as_ref()
         .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
@@ -701,12 +696,8 @@ fn then_validation_fails_for_inverted_rotary_span(world: &mut BddWorld) -> Resul
 }
 
 fn then_validation_warns_wrapped_chuck_intrusion(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_3d
-        .rotary_validation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_validation".to_string()))?;
-    let report = st
+    let report = world
+        .cam_2d
         .validation_report
         .as_ref()
         .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;

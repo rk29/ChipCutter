@@ -12,5 +12,6 @@ Feature: Setup Work Coordinate System Orientation and Origin
 
   Scenario: Selecting a 3D CAD feature work coordinate system mode on a pure-2D project is rejected with a clear error
     Given a pure-2D project with no 3D CAD model
-    When I configure the setup work coordinate system to reference a 3D CAD feature and validate the project
+    When I configure the setup work coordinate system to reference a 3D CAD feature
+    And I validate the project
     Then project validation fails with a clear work coordinate system error

@@ -41,8 +41,8 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_pure_2d_project_without_3d_model,
     );
     reg.when(
-        "I configure the setup work coordinate system to reference a 3D CAD feature and validate the project",
-        when_configure_3d_cad_feature_wcs_on_pure_2d_and_validate,
+        "I configure the setup work coordinate system to reference a 3D CAD feature",
+        when_configure_3d_cad_feature_wcs_on_pure_2d,
     );
     reg.then(
         "project validation fails with a clear work coordinate system error",
@@ -258,9 +258,7 @@ fn given_pure_2d_project_without_3d_model(world: &mut BddWorld) -> Result<(), St
     Ok(())
 }
 
-fn when_configure_3d_cad_feature_wcs_on_pure_2d_and_validate(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn when_configure_3d_cad_feature_wcs_on_pure_2d(world: &mut BddWorld) -> Result<(), StepError> {
     let use_origin_mode = world.rng.bool_choice("pure2d_test_origin_feature_mode");
     let project = world
         .project
@@ -293,7 +291,14 @@ fn when_configure_3d_cad_feature_wcs_on_pure_2d_and_validate(
             extra_z_rot_deg: 0.0,
         };
     }
+    Ok(())
+}
 
+fn then_validation_fails_with_wcs_error(world: &mut BddWorld) -> Result<(), StepError> {
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     // Also verify direct Setup::resolve returns CamError::Pure2dRequiresBoxWcs
     let empty_doc = CadDocument::empty();
     let direct_res = project.setups[0].resolve_with_sketches(
@@ -307,24 +312,11 @@ fn when_configure_3d_cad_feature_wcs_on_pure_2d_and_validate(
         )));
     }
 
-    let proj_clone = project.clone();
     let report = world
-        .driver
-        .validate_project(&proj_clone, None, None, None, None)?;
-    world.mark_driver_exercised();
-    world
-        .setups_state
-        .validation_reports
-        .push(("pure_2d_wcs".to_string(), report));
-    Ok(())
-}
-
-fn then_validation_fails_with_wcs_error(world: &mut BddWorld) -> Result<(), StepError> {
-    let (_, report) = world
-        .setups_state
-        .validation_reports
-        .last()
-        .ok_or_else(|| StepError::MissingState("validation_reports".to_string()))?;
+        .cam_2d
+        .validation_report
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
     verify_validation_report_has_error_matching(
         report,
         &["pure-2d", "wcs", "3d"],

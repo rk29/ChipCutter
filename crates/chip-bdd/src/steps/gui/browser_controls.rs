@@ -4,8 +4,8 @@ use chip_cam::{OperationStatus, Setup, WorkOffsetSlot};
 use egui::{Pos2, Rect};
 
 use super::state::{
-    ContextMenuCapture, InlineRenameCapture, KeepOutSetupHoverCapture, MAX_CONTROL_HOVER_SHIFT_PX,
-    OpHoverCapture,
+    ContextMenuCapture, ContextMenuUndoTarget, InlineRenameCapture, KeepOutSetupHoverCapture,
+    MAX_CONTROL_HOVER_SHIFT_PX, OpHoverCapture,
 };
 use crate::{
     builders::gui_harness::{
@@ -23,8 +23,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_project_with_hidden_op_in_browser,
     );
     reg.when(
-        "I move the pointer directly over the hidden operation's visibility control and click to toggle visibility",
-        when_hover_and_click_hidden_op_visibility,
+        "I hover over the hidden operation's visibility control in the Project Browser",
+        when_hover_hidden_op_visibility,
+    );
+    reg.when(
+        "I click the hidden operation's visibility control to toggle visibility",
+        when_click_hidden_op_visibility,
     );
     reg.then(
         "the operation's visibility and suppression controls remain stationary on hover with Delete and Duplicate positioned strictly to the left",
@@ -40,8 +44,16 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_project_with_keepout_and_setups_in_browser,
     );
     reg.when(
-        "I hover over the keep-out region's suppression control and compare single-setup versus multi-setup hover actions",
-        when_hover_keepout_and_compare_setup_hover_actions,
+        "I hover over and click the keep-out region's suppression control in the Project Browser",
+        when_hover_and_click_keepout_suppression,
+    );
+    reg.when(
+        "I hover over the single setup row in the Project Browser",
+        when_hover_single_setup_row,
+    );
+    reg.when(
+        "I add a second setup and hover over the first setup row in the Project Browser",
+        when_add_second_setup_and_hover_first_setup_row,
     );
     reg.then(
         "the keep-out suppression control stays stationary on hover with Delete leftmost and toggles suppression without deleting the keep-out region",
@@ -57,12 +69,32 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_project_with_named_op_for_rename,
     );
     reg.when(
-        "I start inline renaming on the operation, cancel with Escape, and then commit a new name with Enter and invoke Undo",
-        when_inline_rename_escape_enter_undo,
+        "I start inline renaming on the operation in the Project Browser",
+        when_start_inline_rename_on_operation,
+    );
+    reg.when(
+        "I type a temporary name and cancel inline renaming with Escape",
+        when_cancel_inline_rename_with_escape,
+    );
+    reg.when(
+        "I rename the operation inline to a new name and commit with Enter",
+        when_commit_inline_rename_with_enter,
+    );
+    reg.when(
+        "I invoke Undo in the Project Browser",
+        when_invoke_undo_in_browser,
     );
     reg.then(
-        "canceling inline rename preserves the original operation name, committing with Enter applies the new name, and Undo restores the original name",
-        then_verify_inline_rename_lifecycle,
+        "canceling inline rename preserves the original operation name",
+        then_cancel_inline_rename_preserves_original_name,
+    );
+    reg.then(
+        "committing inline rename with Enter applies the new operation name",
+        then_commit_inline_rename_applies_new_name,
+    );
+    reg.then(
+        "invoking Undo restores the original operation name",
+        then_undo_restores_original_operation_name,
     );
 
     reg.given(
@@ -70,12 +102,40 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_rich_project_for_context_menus,
     );
     reg.when(
-        "I run the Project Browser context menu actions for keep-out regions, setups, fixtures, tools, and tree expansion",
-        when_run_browser_context_menu_actions,
+        "I apply and suppress the keep-out region from its Project Browser context menu",
+        when_context_menu_apply_and_suppress_keepout,
+    );
+    reg.when(
+        "I duplicate the setup from its Project Browser context menu",
+        when_context_menu_duplicate_setup,
+    );
+    reg.when(
+        "I sync the embedded tool from the machine library via the Project Browser context menu",
+        when_context_menu_sync_tool_from_machine_library,
+    );
+    reg.when(
+        "I duplicate the fixture from its Project Browser context menu",
+        when_context_menu_duplicate_fixture,
+    );
+    reg.when(
+        "I collapse and expand all tree children from the project root context menu",
+        when_context_menu_collapse_and_expand_all,
     );
     reg.then(
-        "each context menu action updates the project, marks affected operations as out of date, collapses and expands tree children, and reverts cleanly on Undo",
-        then_verify_browser_context_menu_actions,
+        "applying and suppressing the keep-out region updates the operation and reverts cleanly on Undo",
+        then_verify_keepout_context_menu_actions,
+    );
+    reg.then(
+        "duplicating the setup or fixture updates the project and reverts cleanly on Undo",
+        then_verify_setup_and_fixture_duplicate_context_menu_actions,
+    );
+    reg.then(
+        "syncing the embedded tool from the machine library marks affected operations as out of date and reverts cleanly on Undo",
+        then_verify_tool_sync_context_menu_action,
+    );
+    reg.then(
+        "collapsing and expanding all tree children hides and reveals nested items in the Project Browser",
+        then_verify_collapse_and_expand_all_context_menu_actions,
     );
 }
 
@@ -109,10 +169,8 @@ pub fn verify_operation_hover_controls(cap: &OpHoverCapture) -> Result<(), StepE
     Ok(())
 }
 
-/// Verifies keep-out checkbox and setup hover controls stay stationary with Trash leftmost.
-pub fn verify_keepout_and_setup_hover_controls(
-    cap: &KeepOutSetupHoverCapture,
-) -> Result<(), StepError> {
+/// Verifies keep-out checkbox stays stationary on hover with Trash and Duplicate leftmost.
+pub fn verify_keepout_hover_controls(cap: &KeepOutSetupHoverCapture) -> Result<(), StepError> {
     let chk_shift = (cap.hovered_avoid_chk.center().x - cap.unhovered_avoid_chk.center().x).abs();
     if chk_shift >= MAX_CONTROL_HOVER_SHIFT_PX {
         return Err(StepError::Assertion(format!(
@@ -127,6 +185,11 @@ pub fn verify_keepout_and_setup_hover_controls(
             cap.hovered_avoid_trash, cap.hovered_avoid_dup, cap.unhovered_avoid_chk
         )));
     }
+    Ok(())
+}
+
+/// Verifies setup hover controls stay stationary when adding a second setup with Trash leftmost.
+pub fn verify_setup_hover_controls(cap: &KeepOutSetupHoverCapture) -> Result<(), StepError> {
     let gen_shift = (cap.s2_generate.center().x - cap.s1_generate.center().x).abs();
     if gen_shift >= MAX_CONTROL_HOVER_SHIFT_PX {
         return Err(StepError::Assertion(format!(
@@ -146,6 +209,15 @@ pub fn verify_keepout_and_setup_hover_controls(
         )));
     }
     Ok(())
+}
+
+/// Verifies keep-out checkbox and setup hover controls stay stationary with Trash leftmost.
+#[cfg(test)]
+pub fn verify_keepout_and_setup_hover_controls(
+    cap: &KeepOutSetupHoverCapture,
+) -> Result<(), StepError> {
+    verify_keepout_hover_controls(cap)?;
+    verify_setup_hover_controls(cap)
 }
 
 fn given_project_with_hidden_op_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
@@ -182,7 +254,7 @@ fn given_project_with_hidden_op_in_browser(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-fn when_hover_and_click_hidden_op_visibility(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_hover_hidden_op_visibility(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
         .project
         .clone()
@@ -227,13 +299,48 @@ fn when_hover_and_click_hidden_op_visibility(world: &mut BddWorld) -> Result<(),
     cap.hovered_eye = hovered_all[3];
     cap.hovered_chk = hovered_all[4];
 
-    let _ = h.step(click_btn(eye_pos, egui::PointerButton::Primary));
-    cap.count_after_first_click = h.project.setups.first().map_or(0, |s| s.operations.len());
-    cap.hidden_after_first_click = h.hidden.contains(&cap.op_id);
+    world.gui_state.browser = Some(h);
+    Ok(())
+}
+
+fn when_click_hidden_op_visibility(world: &mut BddWorld) -> Result<(), StepError> {
+    let eye_pos = world
+        .gui_state
+        .op_hover
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing op_hover state".to_string()))?
+        .unhovered_eye
+        .center();
+    let op_id = world
+        .gui_state
+        .op_hover
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing op_hover state".to_string()))?
+        .op_id
+        .clone();
+    let h = world
+        .gui_state
+        .browser
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
 
     let _ = h.step(click_btn(eye_pos, egui::PointerButton::Primary));
-    cap.count_after_second_click = h.project.setups.first().map_or(0, |s| s.operations.len());
-    cap.hidden_after_second_click = h.hidden.contains(&cap.op_id);
+    let count_first = h.project.setups.first().map_or(0, |s| s.operations.len());
+    let hidden_first = h.hidden.contains(&op_id);
+
+    let _ = h.step(click_btn(eye_pos, egui::PointerButton::Primary));
+    let count_second = h.project.setups.first().map_or(0, |s| s.operations.len());
+    let hidden_second = h.hidden.contains(&op_id);
+
+    let cap = world
+        .gui_state
+        .op_hover
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing op_hover state".to_string()))?;
+    cap.count_after_first_click = count_first;
+    cap.hidden_after_first_click = hidden_first;
+    cap.count_after_second_click = count_second;
+    cap.hidden_after_second_click = hidden_second;
     Ok(())
 }
 
@@ -304,10 +411,8 @@ fn given_project_with_keepout_and_setups_in_browser(world: &mut BddWorld) -> Res
     Ok(())
 }
 
-fn when_hover_keepout_and_compare_setup_hover_actions(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let mut project = world
+fn when_hover_and_click_keepout_suppression(world: &mut BddWorld) -> Result<(), StepError> {
+    let project = world
         .project
         .clone()
         .ok_or_else(|| StepError::Execution("missing project".to_string()))?;
@@ -317,7 +422,7 @@ fn when_hover_keepout_and_compare_setup_hover_actions(
         .as_mut()
         .ok_or_else(|| StepError::Execution("missing keepout_setup_hover state".to_string()))?;
 
-    let mut h = HeadlessBrowser::new(project.clone());
+    let mut h = HeadlessBrowser::new(project);
     let shapes_unhovered = h.step(Vec::new());
     let avoid_label = find_text_rect(&shapes_unhovered, &cap.avoid_name).ok_or_else(|| {
         StepError::Execution(format!("keep-out label '{}' not found", cap.avoid_name))
@@ -354,11 +459,27 @@ fn when_hover_keepout_and_compare_setup_hover_actions(
         .first()
         .is_some_and(|r| r.suppressed);
 
-    // Single-setup hover actions
+    world.gui_state.browser = Some(h);
+    Ok(())
+}
+
+fn when_hover_single_setup_row(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup1_name = world
+        .gui_state
+        .keepout_setup_hover
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing keepout_setup_hover state".to_string()))?
+        .setup1_name
+        .clone();
+    let h = world
+        .gui_state
+        .browser
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+
     let shapes_s1_base = h.step(vec![egui::Event::PointerMoved(Pos2::new(5.0, 5.0))]);
-    let setup_label = find_text_rect(&shapes_s1_base, &cap.setup1_name).ok_or_else(|| {
-        StepError::Execution(format!("setup label '{}' not found", cap.setup1_name))
-    })?;
+    let setup_label = find_text_rect(&shapes_s1_base, &setup1_name)
+        .ok_or_else(|| StepError::Execution(format!("setup label '{setup1_name}' not found")))?;
     let shapes_s1_hov = h.step(vec![egui::Event::PointerMoved(setup_label.center())]);
     let s1_btns =
         trailing_widget_clusters(&shapes_s1_hov, setup_label.center().y, setup_label.right());
@@ -367,10 +488,28 @@ fn when_hover_keepout_and_compare_setup_hover_actions(
             "single-setup hover should show 2 buttons [TopView, Generate]; got {s1_btns:?}"
         )));
     }
+
+    let cap = world
+        .gui_state
+        .keepout_setup_hover
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing keepout_setup_hover state".to_string()))?;
     cap.s1_top_view = s1_btns[0];
     cap.s1_generate = s1_btns[1];
+    Ok(())
+}
 
-    // Multi-setup hover actions
+fn when_add_second_setup_and_hover_first_setup_row(world: &mut BddWorld) -> Result<(), StepError> {
+    let mut project = world
+        .project
+        .clone()
+        .ok_or_else(|| StepError::Execution("missing project".to_string()))?;
+    let cap = world
+        .gui_state
+        .keepout_setup_hover
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing keepout_setup_hover state".to_string()))?;
+
     project
         .setups
         .push(Setup::new("setup_2", &cap.setup2_name, WorkOffsetSlot::G55));
@@ -393,6 +532,7 @@ fn when_hover_keepout_and_compare_setup_hover_actions(
     cap.s2_trash = s2_btns[0];
     cap.s2_top_view = s2_btns[1];
     cap.s2_generate = s2_btns[2];
+    world.gui_state.browser = Some(h2);
     Ok(())
 }
 
@@ -402,7 +542,7 @@ fn then_keepout_hover_stationary_and_toggles(world: &mut BddWorld) -> Result<(),
         .keepout_setup_hover
         .as_ref()
         .ok_or_else(|| StepError::Execution("missing keepout_setup_hover capture".to_string()))?;
-    verify_keepout_and_setup_hover_controls(cap)?;
+    verify_keepout_hover_controls(cap)?;
     if cap.avoid_count_after_click != 1 || !cap.avoid_suppressed_after_click {
         return Err(StepError::Assertion(format!(
             "clicking keep-out checkbox must suppress without deleting: count={}, suppressed={}",
@@ -420,7 +560,7 @@ fn then_setup_hover_controls_stationary_with_trash_leftmost(
         .keepout_setup_hover
         .as_ref()
         .ok_or_else(|| StepError::Execution("missing keepout_setup_hover capture".to_string()))?;
-    verify_keepout_and_setup_hover_controls(cap)
+    verify_setup_hover_controls(cap)
 }
 
 // ════════════════════════════════════════════════════════════════════════════════════════════════
@@ -457,65 +597,158 @@ fn given_project_with_named_op_for_rename(world: &mut BddWorld) -> Result<(), St
     Ok(())
 }
 
-fn when_inline_rename_escape_enter_undo(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_start_inline_rename_on_operation(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
         .project
         .clone()
         .ok_or_else(|| StepError::Execution("missing project".to_string()))?;
+    let original_name = world
+        .gui_state
+        .rename_capture
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing rename_capture".to_string()))?
+        .original_name
+        .clone();
+
+    let mut h = HeadlessBrowser::new(project);
+    let shapes = h.step(Vec::new());
+    let op_row = format!("1. {original_name}");
+    let op_pos = find_text_rect(&shapes, &op_row)
+        .ok_or_else(|| StepError::Execution(format!("operation row '{op_row}' not found")))?
+        .center();
+    let _ = h.step(click_btn(op_pos, egui::PointerButton::Primary));
+    let _ = h.step(vec![key_press(egui::Key::F2, egui::Modifiers::NONE)]);
+    world.gui_state.browser = Some(h);
+    Ok(())
+}
+
+fn when_cancel_inline_rename_with_escape(world: &mut BddWorld) -> Result<(), StepError> {
+    let cancelled_name = world
+        .gui_state
+        .rename_capture
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing rename_capture".to_string()))?
+        .cancelled_name
+        .clone();
+    let h = world
+        .gui_state
+        .browser
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+
+    let _ = h.step(vec![
+        egui::Event::Text(cancelled_name),
+        key_press(egui::Key::Escape, egui::Modifiers::NONE),
+    ]);
+    let name_after_escape = h
+        .project
+        .setups
+        .first()
+        .and_then(|s| s.operations.first())
+        .map_or_else(String::new, |o| o.name.clone());
+
     let cap = world
         .gui_state
         .rename_capture
         .as_mut()
         .ok_or_else(|| StepError::Execution("missing rename_capture".to_string()))?;
+    cap.name_after_escape = name_after_escape;
+    Ok(())
+}
 
-    let mut h = HeadlessBrowser::new(project);
-    let shapes = h.step(Vec::new());
-    let op_row = format!("1. {}", cap.original_name);
-    let op_pos = find_text_rect(&shapes, &op_row)
-        .ok_or_else(|| StepError::Execution(format!("operation row '{op_row}' not found")))?
-        .center();
-    let _ = h.step(click_btn(op_pos, egui::PointerButton::Primary));
+fn when_commit_inline_rename_with_enter(world: &mut BddWorld) -> Result<(), StepError> {
+    let committed_name = world
+        .gui_state
+        .rename_capture
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing rename_capture".to_string()))?
+        .committed_name
+        .clone();
+    let h = world
+        .gui_state
+        .browser
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
 
-    // Start F2 rename and cancel with Escape
-    let _ = h.step(vec![key_press(egui::Key::F2, egui::Modifiers::NONE)]);
-    let _ = h.step(vec![
-        egui::Event::Text(cap.cancelled_name.clone()),
-        key_press(egui::Key::Escape, egui::Modifiers::NONE),
-    ]);
-    cap.name_after_escape = h
-        .project
-        .setups
-        .first()
-        .and_then(|s| s.operations.first())
-        .map_or_else(String::new, |o| o.name.clone());
-
-    // Start F2 rename, select all, type committed name, press Enter
     let _ = h.step(Vec::new());
     let _ = h.step(vec![key_press(egui::Key::F2, egui::Modifiers::NONE)]);
     let _ = h.step(Vec::new());
     let _ = h.step(vec![
         key_press(egui::Key::A, egui::Modifiers::COMMAND),
-        egui::Event::Text(cap.committed_name.clone()),
+        egui::Event::Text(committed_name),
         key_press(egui::Key::Enter, egui::Modifiers::NONE),
     ]);
-    cap.name_after_enter = h
+    let name_after_enter = h
         .project
         .setups
         .first()
         .and_then(|s| s.operations.first())
         .map_or_else(String::new, |o| o.name.clone());
 
-    cap.undo_label = h.undo();
-    cap.name_after_undo = h
-        .project
-        .setups
-        .first()
-        .and_then(|s| s.operations.first())
-        .map_or_else(String::new, |o| o.name.clone());
+    let cap = world
+        .gui_state
+        .rename_capture
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing rename_capture".to_string()))?;
+    cap.name_after_enter = name_after_enter;
     Ok(())
 }
 
-fn then_verify_inline_rename_lifecycle(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_invoke_undo_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
+    let h = world
+        .gui_state
+        .browser
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+    let label = h.undo();
+
+    if let Some(cap) = world.gui_state.rename_capture.as_mut() {
+        cap.undo_label = label;
+        cap.name_after_undo = h
+            .project
+            .setups
+            .first()
+            .and_then(|s| s.operations.first())
+            .map_or_else(String::new, |o| o.name.clone());
+        return Ok(());
+    }
+    if let Some(cap) = world.gui_state.menu_capture.as_mut() {
+        let target = cap.last_action.take().ok_or_else(|| {
+            StepError::Execution(
+                "no preceding Project Browser context menu action to undo".to_string(),
+            )
+        })?;
+        match target {
+            ContextMenuUndoTarget::KeepOutSuppress => {
+                cap.suppress_undo_label = label;
+                cap.suppressed_after_undo = h
+                    .project
+                    .avoid_regions
+                    .first()
+                    .is_some_and(|r| r.suppressed);
+            }
+            ContextMenuUndoTarget::DuplicateSetup => {
+                cap.dup_setup_undo_label = label;
+                cap.setups_after_undo = h.project.setups.len();
+            }
+            ContextMenuUndoTarget::ToolSync => {
+                cap.tool_sync_undo_label = label;
+            }
+            ContextMenuUndoTarget::DuplicateFixture => {
+                cap.dup_fixture_undo_label = label;
+                cap.fixtures_after_undo = h.project.setups.first().map_or(0, |s| s.fixtures.len());
+            }
+        }
+        return Ok(());
+    }
+    Err(StepError::Execution(
+        "no active rename or context-menu browser capture for Undo".to_string(),
+    ))
+}
+
+fn then_cancel_inline_rename_preserves_original_name(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .rename_capture
@@ -527,12 +760,30 @@ fn then_verify_inline_rename_lifecycle(world: &mut BddWorld) -> Result<(), StepE
             cap.original_name, cap.name_after_escape
         )));
     }
+    Ok(())
+}
+
+fn then_commit_inline_rename_applies_new_name(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .rename_capture
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing rename_capture".to_string()))?;
     if cap.name_after_enter != cap.committed_name {
         return Err(StepError::Assertion(format!(
             "Enter must commit inline rename: expected '{}', got '{}'",
             cap.committed_name, cap.name_after_enter
         )));
     }
+    Ok(())
+}
+
+fn then_undo_restores_original_operation_name(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .rename_capture
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing rename_capture".to_string()))?;
     if cap.undo_label.as_deref() != Some("Rename Operation")
         || cap.name_after_undo != cap.original_name
     {
@@ -577,6 +828,7 @@ fn given_rich_project_for_context_menus(world: &mut BddWorld) -> Result<(), Step
         sketch_name,
         entity_name,
         op_name,
+        last_action: None,
         linked_after_apply: false,
         dirty_after_apply: false,
         suppressed_after_ctx: false,
@@ -620,36 +872,39 @@ fn click_context_item(
     Ok(())
 }
 
-fn when_run_browser_context_menu_actions(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_context_menu_apply_and_suppress_keepout(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
         .project
         .clone()
         .ok_or_else(|| StepError::Execution("missing project".to_string()))?;
-    let cap = world
-        .gui_state
-        .menu_capture
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    let (avoid_name, avoid_id) = {
+        let cap = world
+            .gui_state
+            .menu_capture
+            .as_ref()
+            .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+        (cap.avoid_name.clone(), cap.avoid_id.clone())
+    };
 
     let mut h = HeadlessBrowser::new(project);
     let _ = h.step(Vec::new());
 
     // 1. Keep-Out -> Apply to Active Setup Ops
-    click_context_item(&mut h, &cap.avoid_name, false, "Apply to Active Setup Ops")?;
-    cap.linked_after_apply = h
+    click_context_item(&mut h, &avoid_name, false, "Apply to Active Setup Ops")?;
+    let linked_after_apply = h
         .project
         .setups
         .first()
         .and_then(|s| s.operations.first())
-        .is_some_and(|op| op.avoid.shared_region_ids.contains(&cap.avoid_id));
-    cap.dirty_after_apply = h
+        .is_some_and(|op| op.avoid.shared_region_ids.contains(&avoid_id));
+    let dirty_after_apply = h
         .project
         .setups
         .first()
         .and_then(|s| s.operations.first())
         .is_some_and(|op| op.runtime_status == OperationStatus::Dirty);
 
-    // 2. Keep-Out -> Suppress + atomic Undo
+    // 2. Keep-Out -> Suppress
     if let Some(op) = h
         .project
         .setups
@@ -658,32 +913,67 @@ fn when_run_browser_context_menu_actions(world: &mut BddWorld) -> Result<(), Ste
     {
         op.runtime_status = OperationStatus::Clean;
     }
-    click_context_item(&mut h, &cap.avoid_name, false, "Suppress")?;
-    cap.suppressed_after_ctx = h
+    click_context_item(&mut h, &avoid_name, false, "Suppress")?;
+    let suppressed_after_ctx = h
         .project
         .avoid_regions
         .first()
         .is_some_and(|r| r.suppressed);
-    cap.dirty_after_suppress = h
+    let dirty_after_suppress = h
         .project
         .setups
         .first()
         .and_then(|s| s.operations.first())
         .is_some_and(|op| op.runtime_status == OperationStatus::Dirty);
-    cap.suppress_undo_label = h.undo();
-    cap.suppressed_after_undo = h
-        .project
-        .avoid_regions
-        .first()
-        .is_some_and(|r| r.suppressed);
 
-    // 3. Setup -> Duplicate Setup + Undo
-    click_context_item(&mut h, &cap.setup_name, false, "Duplicate Setup")?;
-    cap.setups_after_dup = h.project.setups.len();
-    cap.dup_setup_undo_label = h.undo();
-    cap.setups_after_undo = h.project.setups.len();
+    let cap = world
+        .gui_state
+        .menu_capture
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    cap.linked_after_apply = linked_after_apply;
+    cap.dirty_after_apply = dirty_after_apply;
+    cap.suppressed_after_ctx = suppressed_after_ctx;
+    cap.dirty_after_suppress = dirty_after_suppress;
+    cap.last_action = Some(ContextMenuUndoTarget::KeepOutSuppress);
+    world.gui_state.browser = Some(h);
+    Ok(())
+}
 
-    // 4. Expand Project Tools -> Sync from Machine Library + Undo
+fn when_context_menu_duplicate_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_name = world
+        .gui_state
+        .menu_capture
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?
+        .setup_name
+        .clone();
+    let h = world
+        .gui_state
+        .browser
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+
+    click_context_item(h, &setup_name, false, "Duplicate Setup")?;
+    let setups_after_dup = h.project.setups.len();
+
+    let cap = world
+        .gui_state
+        .menu_capture
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    cap.setups_after_dup = setups_after_dup;
+    cap.last_action = Some(ContextMenuUndoTarget::DuplicateSetup);
+    Ok(())
+}
+
+fn when_context_menu_sync_tool_from_machine_library(world: &mut BddWorld) -> Result<(), StepError> {
+    let h = world
+        .gui_state
+        .browser
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+
     if let Some(op) = h
         .project
         .setups
@@ -699,16 +989,38 @@ fn when_run_browser_context_menu_actions(world: &mut BddWorld) -> Result<(), Ste
         Pos2::new(tools_rect.left() - 26.5, tools_rect.center().y),
         egui::PointerButton::Primary,
     ));
-    click_context_item(&mut h, "T1 -", true, "Sync from Machine Library")?;
-    cap.dirty_after_tool_sync = h
+    click_context_item(h, "T1 -", true, "Sync from Machine Library")?;
+    let dirty_after_tool_sync = h
         .project
         .setups
         .first()
         .and_then(|s| s.operations.first())
         .is_some_and(|op| op.runtime_status == OperationStatus::Dirty);
-    cap.tool_sync_undo_label = h.undo();
 
-    // 5. Fixture -> Duplicate + Undo
+    let cap = world
+        .gui_state
+        .menu_capture
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    cap.dirty_after_tool_sync = dirty_after_tool_sync;
+    cap.last_action = Some(ContextMenuUndoTarget::ToolSync);
+    Ok(())
+}
+
+fn when_context_menu_duplicate_fixture(world: &mut BddWorld) -> Result<(), StepError> {
+    let fixture_name = world
+        .gui_state
+        .menu_capture
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?
+        .fixture_name
+        .clone();
+    let h = world
+        .gui_state
+        .browser
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+
     if let Some(op) = h
         .project
         .setups
@@ -717,31 +1029,65 @@ fn when_run_browser_context_menu_actions(world: &mut BddWorld) -> Result<(), Ste
     {
         op.runtime_status = OperationStatus::Clean;
     }
-    click_context_item(&mut h, &cap.fixture_name, false, "Duplicate")?;
-    cap.fixtures_after_dup = h.project.setups.first().map_or(0, |s| s.fixtures.len());
-    cap.dirty_after_fixture_dup = h
+    click_context_item(h, &fixture_name, false, "Duplicate")?;
+    let fixtures_after_dup = h.project.setups.first().map_or(0, |s| s.fixtures.len());
+    let dirty_after_fixture_dup = h
         .project
         .setups
         .first()
         .and_then(|s| s.operations.first())
         .is_some_and(|op| op.runtime_status == OperationStatus::Dirty);
-    cap.dup_fixture_undo_label = h.undo();
-    cap.fixtures_after_undo = h.project.setups.first().map_or(0, |s| s.fixtures.len());
 
-    // 6. Project Root -> Collapse All / Expand All
-    click_context_item(&mut h, &cap.project_name, false, "Collapse All")?;
-    let collapsed_shapes = h.step(Vec::new());
-    let op_row = format!("1. {}", cap.op_name);
-    cap.op_hidden_after_collapse = find_text_rect(&collapsed_shapes, &op_row).is_none();
-
-    click_context_item(&mut h, &cap.project_name, false, "Expand All")?;
-    let expanded_shapes = h.step(Vec::new());
-    cap.entity_visible_after_expand = find_text_rect(&expanded_shapes, &cap.entity_name).is_some();
-
+    let cap = world
+        .gui_state
+        .menu_capture
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    cap.fixtures_after_dup = fixtures_after_dup;
+    cap.dirty_after_fixture_dup = dirty_after_fixture_dup;
+    cap.last_action = Some(ContextMenuUndoTarget::DuplicateFixture);
     Ok(())
 }
 
-fn then_verify_browser_context_menu_actions(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_context_menu_collapse_and_expand_all(world: &mut BddWorld) -> Result<(), StepError> {
+    let (project_name, op_name, entity_name) = {
+        let cap = world
+            .gui_state
+            .menu_capture
+            .as_ref()
+            .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+        (
+            cap.project_name.clone(),
+            cap.op_name.clone(),
+            cap.entity_name.clone(),
+        )
+    };
+    let h = world
+        .gui_state
+        .browser
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+
+    click_context_item(h, &project_name, false, "Collapse All")?;
+    let collapsed_shapes = h.step(Vec::new());
+    let op_row = format!("1. {op_name}");
+    let op_hidden_after_collapse = find_text_rect(&collapsed_shapes, &op_row).is_none();
+
+    click_context_item(h, &project_name, false, "Expand All")?;
+    let expanded_shapes = h.step(Vec::new());
+    let entity_visible_after_expand = find_text_rect(&expanded_shapes, &entity_name).is_some();
+
+    let cap = world
+        .gui_state
+        .menu_capture
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    cap.op_hidden_after_collapse = op_hidden_after_collapse;
+    cap.entity_visible_after_expand = entity_visible_after_expand;
+    Ok(())
+}
+
+fn then_verify_keepout_context_menu_actions(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .menu_capture
@@ -763,19 +1109,24 @@ fn then_verify_browser_context_menu_actions(world: &mut BddWorld) -> Result<(), 
             "Keep-Out Suppress + Undo failed: {cap:?}"
         )));
     }
+    Ok(())
+}
+
+fn then_verify_setup_and_fixture_duplicate_context_menu_actions(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .menu_capture
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+
     if cap.setups_after_dup != 2
         || cap.dup_setup_undo_label.as_deref() != Some("Duplicate Setup")
         || cap.setups_after_undo != 1
     {
         return Err(StepError::Assertion(format!(
             "Duplicate Setup + Undo failed: {cap:?}"
-        )));
-    }
-    if !cap.dirty_after_tool_sync
-        || cap.tool_sync_undo_label.as_deref() != Some("Sync Tool from Machine Library")
-    {
-        return Err(StepError::Assertion(format!(
-            "Sync from Machine Library + Undo failed: {cap:?}"
         )));
     }
     if cap.fixtures_after_dup != 2
@@ -787,6 +1138,35 @@ fn then_verify_browser_context_menu_actions(world: &mut BddWorld) -> Result<(), 
             "Duplicate Fixture + Undo failed: {cap:?}"
         )));
     }
+    Ok(())
+}
+
+fn then_verify_tool_sync_context_menu_action(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .menu_capture
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+
+    if !cap.dirty_after_tool_sync
+        || cap.tool_sync_undo_label.as_deref() != Some("Sync Tool from Machine Library")
+    {
+        return Err(StepError::Assertion(format!(
+            "Sync from Machine Library + Undo failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn then_verify_collapse_and_expand_all_context_menu_actions(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .menu_capture
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+
     if !cap.op_hidden_after_collapse || !cap.entity_visible_after_expand {
         return Err(StepError::Assertion(format!(
             "Collapse All / Expand All failed: op_hidden={}, entity_visible={}",

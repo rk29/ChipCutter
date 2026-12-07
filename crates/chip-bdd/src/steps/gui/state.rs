@@ -6,14 +6,20 @@ use std::path::PathBuf;
 use chip_cad::{FaceId, MeasurementResult};
 use chip_cam::{HeightReference, OperationStatus};
 use chip_gui::{
+    ExpressionInput,
     app::ChipCutterApp,
-    panels::{InspectorFocus, ViewportPickMode, machine_tool_swap::MachineToolSwapCommit},
+    panels::{
+        InspectorFocus, ViewportPickMode,
+        machine_tool_swap::{MachineToolSwapCommit, MachineToolSwapModalState},
+    },
 };
 use chip_machines::MachineDefinition;
 use chip_math::EvalContext;
-use chip_project::{MachineToolSwapPlan, MachineToolSwapSummary};
+use chip_project::{MachineToolSwapPlan, MachineToolSwapSummary, ProjectDocument, UndoHistory};
 use chip_tools::ToolId;
 use egui::Rect;
+
+use crate::builders::gui_harness::HeadlessBrowser;
 
 /// Maximum permitted horizontal shift (`px`) for stationary Project Browser hover controls.
 pub const MAX_CONTROL_HOVER_SHIFT_PX: f32 = 0.5;
@@ -107,6 +113,14 @@ pub struct InlineRenameCapture {
     pub name_after_undo: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextMenuUndoTarget {
+    KeepOutSuppress,
+    DuplicateSetup,
+    ToolSync,
+    DuplicateFixture,
+}
+
 #[derive(Debug, Clone)]
 pub struct ContextMenuCapture {
     pub project_name: String,
@@ -117,6 +131,7 @@ pub struct ContextMenuCapture {
     pub sketch_name: String,
     pub entity_name: String,
     pub op_name: String,
+    pub last_action: Option<ContextMenuUndoTarget>,
     pub linked_after_apply: bool,
     pub dirty_after_apply: bool,
     pub suppressed_after_ctx: bool,
@@ -138,6 +153,8 @@ pub struct ContextMenuCapture {
 
 #[derive(Debug, Clone)]
 pub struct SessionGuardCapture {
+    pub suffix: u32,
+    pub edit_count: usize,
     pub clean_initially_dirty: bool,
     pub clean_initially_intercept: bool,
     pub dirty_after_edit: bool,
@@ -196,6 +213,8 @@ pub struct GuiState {
     pub drag_obs: DragReorderObservations,
 
     // Undo/Redo document history
+    pub history: Option<UndoHistory>,
+    pub history_snaps: Vec<ProjectDocument>,
     pub history_checks: Vec<(String, bool)>,
     pub history_can_redo_after_branch: bool,
     pub history_redo_label_after_branch: Option<String>,
@@ -203,6 +222,9 @@ pub struct GuiState {
 
     // Formula expression input & units
     pub expr_eval_ctx: Option<EvalContext>,
+    pub expr_egui_ctx: Option<egui::Context>,
+    pub expr_widget: Option<ExpressionInput>,
+    pub expr_time: f64,
     pub expr_mixed_formula: String,
     pub expr_mixed_expected_mm: f64,
     pub expr_mixed_actual_mm: f64,
@@ -219,6 +241,11 @@ pub struct GuiState {
     pub swap_target_machine: Option<MachineDefinition>,
     pub swap_original_tool_ids: Vec<ToolId>,
     pub swap_plan: Option<MachineToolSwapPlan>,
+    pub swap_modal: Option<MachineToolSwapModalState>,
+    pub swap_egui_ctx: Option<egui::Context>,
+    pub swap_time: f64,
+    pub swap_confirm_rect: Option<Rect>,
+    pub swap_history: Option<UndoHistory>,
     pub swap_commit: Option<MachineToolSwapCommit>,
     pub swap_summary: Option<MachineToolSwapSummary>,
     pub swap_post_machine_id: Option<String>,
@@ -238,11 +265,10 @@ pub struct GuiState {
     pub vp_picked_op_avoid_face: Option<FaceId>,
     pub vp_picked_shared_avoid_bore: Option<FaceId>,
 
-    // GUI Browser Hover & Controls
+    // GUI Browser Hover, Inline Rename & Context Menus
+    pub browser: Option<HeadlessBrowser>,
     pub op_hover: Option<OpHoverCapture>,
     pub keepout_setup_hover: Option<KeepOutSetupHoverCapture>,
-
-    // GUI Inline Rename & Context Menus
     pub rename_capture: Option<InlineRenameCapture>,
     pub menu_capture: Option<ContextMenuCapture>,
 

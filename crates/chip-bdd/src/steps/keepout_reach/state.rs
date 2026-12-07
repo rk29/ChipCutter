@@ -3,19 +3,15 @@
 
 use chip_cad::{CadDocument, FaceId};
 use chip_cam::{
-    GeneratedToolpath, Operation, ReachAnalysisResult, ResolvedSetup, Setup,
-    SetupMachinabilityReport,
+    GeneratedToolpath, ReachAnalysisResult, ResolvedSetup, Setup, SetupMachinabilityReport,
 };
 use chip_machines::MachineDefinition;
-use chip_project::{ProjectDocument, ProjectMachinabilityReport};
+use chip_project::{ProjectDocument, ProjectMachinabilityReport, ToolpathCache};
 use chip_sketch::SketchLayer;
 use chip_tools::Tool;
 
 #[derive(Debug, Clone)]
 pub struct RapidAvoidState {
-    pub project: ProjectDocument,
-    pub cad_doc: CadDocument,
-    pub step_bytes: Vec<u8>,
     pub clamp_id: String,
     pub lifts_off: usize,
     pub lifts_on: usize,
@@ -23,14 +19,16 @@ pub struct RapidAvoidState {
     pub collision_on: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct FixtureTrim25d3dState {
     pub project_25d: ProjectDocument,
     pub cad_25d: CadDocument,
     pub bytes_25d: Vec<u8>,
+    pub cache_25d: ToolpathCache,
     pub project_3d: ProjectDocument,
     pub cad_3d: CadDocument,
     pub bytes_3d: Vec<u8>,
+    pub cache_3d: ToolpathCache,
     pub checks: Vec<FixtureTrimSimCheck>,
 }
 
@@ -66,18 +64,6 @@ pub struct MultiOpKeepoutState {
     pub radial_clearance_mm: f64,
     pub contour_depth_mm: f64,
     pub vcarve_flat_depth_mm: f64,
-}
-
-#[derive(Debug, Clone)]
-pub struct FullBlockedKeepoutState {
-    pub doc: CadDocument,
-    pub stl_bytes: Vec<u8>,
-    pub setup_cfg: Setup,
-    pub sketches: Vec<SketchLayer>,
-    pub resolved: ResolvedSetup,
-    pub op: Operation,
-    pub tool: Tool,
-    pub gen_err_msg: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -144,8 +130,7 @@ pub struct AdvisorPowerDepthState {
 #[derive(Debug, Clone)]
 pub struct AdvisorHelicalBoreState {
     pub machine: MachineDefinition,
-    pub setup: Setup,
-    pub sketches: Vec<SketchLayer>,
+    pub project: ProjectDocument,
     pub rep_initial: Option<SetupMachinabilityReport>,
     pub rep_fixed: Option<SetupMachinabilityReport>,
 }
@@ -157,7 +142,6 @@ pub struct KeepoutReachState {
     pub rapid_avoid: Option<RapidAvoidState>,
     pub fixture_trim_25d_3d: Option<FixtureTrim25d3dState>,
     pub multi_op_keepout: Option<MultiOpKeepoutState>,
-    pub full_blocked_keepout: Option<FullBlockedKeepoutState>,
     pub rotary_axial_keepout: Option<RotaryAxialKeepoutState>,
     pub indexed_fixture_avoid: Option<IndexedFixtureAvoidState>,
     pub reach_corner_hole: Option<ReachCornerHoleState>,

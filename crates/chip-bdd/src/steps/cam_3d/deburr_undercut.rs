@@ -28,7 +28,7 @@ use crate::{
 
 use super::{
     geometry::build_extruded_xz_profile_step,
-    state::{DeburrWallClearanceState, UndercutOpenAirState, UndercutValidationState},
+    state::{DeburrWallClearanceState, UndercutOpenAirState},
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
@@ -58,10 +58,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.given(
         "a setup containing an underside 3D deburr operation with a non-lollipop cutter, a dovetail operation with a mismatched cutter angle, and a T-slot operation with insufficient neck clearance",
         given_setup_with_invalid_undercut_and_deburr_ops,
-    );
-    reg.when(
-        "I validate the undercut and deburr operations in the project",
-        when_validate_undercut_and_deburr_ops,
     );
     reg.then(
         "validation rejects each invalid configuration with a clear error explaining the cutter, angle, or neck clearance violation",
@@ -688,35 +684,7 @@ fn given_setup_with_invalid_undercut_and_deburr_ops(world: &mut BddWorld) -> Res
     world.cad_doc = Some(cad_doc);
     world.cad_revision = 1;
     world.active_setup_idx = 0;
-    world.cam_3d.undercut_validation = Some(UndercutValidationState {
-        validation_report: None,
-    });
-    Ok(())
-}
-
-fn when_validate_undercut_and_deburr_ops(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let model_bytes = world.primary_model_bytes.clone();
-    let model_ref = model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let report = world
-        .driver
-        .validate_project(project, None, Some(cad_doc), model_ref, None)?;
-    world.mark_driver_exercised();
-    let st = world
-        .cam_3d
-        .undercut_validation
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("undercut_validation".to_string()))?;
-    st.validation_report = Some(report);
+    world.cam_2d.validation_report = None;
     Ok(())
 }
 
@@ -768,12 +736,8 @@ pub fn verify_invalid_undercut_and_deburr_errors(
 fn then_validation_rejects_invalid_undercut_and_deburr_ops(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let st = world
-        .cam_3d
-        .undercut_validation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("undercut_validation".to_string()))?;
-    let report = st
+    let report = world
+        .cam_2d
         .validation_report
         .as_ref()
         .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;

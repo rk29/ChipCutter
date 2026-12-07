@@ -6,6 +6,8 @@ Feature: Operation Z Height Hierarchy Validation
 
   Scenario: Configuring inverted operation Z height planes fails before toolpath generation
     Given a setup with a 3D part model and a machining operation
-    When I invert an operation Z height plane order and validate and attempt toolpath generation
+    When I invert an operation Z height plane order
+    And I validate the project
+    And I attempt to generate toolpaths for the setup
     Then project validation rejects the inverted Z height planes
     And toolpath generation fails before producing a toolpath

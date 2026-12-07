@@ -34,8 +34,12 @@ pub fn register(reg: &mut StepRegistry) {
         given_project_targeting_split_by_tool_post,
     );
     reg.then(
-        "the posted output contains separate ordered G-code files per tool with setup header summaries and no automatic tool-change commands",
-        then_split_by_tool_files_ordered_with_headers_and_no_m6,
+        "the posted output contains separate ordered G-code files per tool with setup header summaries",
+        then_split_by_tool_files_ordered_with_headers,
+    );
+    reg.then(
+        "the split-by-tool G-code files contain no automatic tool-change commands",
+        then_split_by_tool_files_contain_no_m6,
     );
 
     // Inch units & native vs. expanded canned drill cycles
@@ -44,12 +48,20 @@ pub fn register(reg: &mut StepRegistry) {
         given_setup_with_generated_peck_drilling,
     );
     reg.when(
-        "I post the drilling setup with an inch native canned-cycle post-processor and with a cycle-expanding post-processor",
-        when_post_drilling_native_and_expanded_inch,
+        "I post the drilling setup with an inch native canned-cycle post-processor",
+        when_post_drilling_native_inch,
+    );
+    reg.when(
+        "I post the drilling setup with an inch cycle-expanding post-processor",
+        when_post_drilling_expanded_inch,
     );
     reg.then(
-        "the native output emits inch mode with canned drill cycles at scaled hole coordinates while the expanded output emits linear peck moves without canned cycle commands",
-        then_verify_inch_native_and_expanded_drilling,
+        "the native inch drilling output emits inch mode with canned drill cycles at scaled hole coordinates",
+        then_verify_inch_native_drilling,
+    );
+    reg.then(
+        "the expanded inch drilling output emits linear peck moves without canned cycle commands",
+        then_verify_inch_expanded_drilling,
     );
 
     // Simultaneous 4th-axis G93 vs. rotary-wrap linear-axis mapping
@@ -58,12 +70,20 @@ pub fn register(reg: &mut StepRegistry) {
         given_rotary_4axis_setup_with_simultaneous_op,
     );
     reg.when(
-        "I post the 4th-axis setup with a simultaneous 4th-axis post-processor and with a rotary-wrap post-processor",
-        when_post_rotary_4axis_and_wrap,
+        "I post the 4th-axis setup with a simultaneous 4th-axis post-processor",
+        when_post_rotary_4axis,
+    );
+    reg.when(
+        "I post the 4th-axis setup with a rotary-wrap post-processor",
+        when_post_rotary_wrap,
     );
     reg.then(
-        "the simultaneous 4th-axis G-code emits inverse-time feedrates with rotary axis motion and restores feed-per-minute mode while the rotary-wrap G-code maps rotary travel onto the configured linear axis",
-        then_verify_rotary_4axis_and_wrap,
+        "the simultaneous 4th-axis G-code emits inverse-time feedrates with rotary axis motion and restores feed-per-minute mode",
+        then_verify_rotary_4axis_gcode,
+    );
+    reg.then(
+        "the rotary-wrap G-code maps rotary travel onto the configured linear axis without raw rotary axis commands",
+        then_verify_rotary_wrap_gcode,
     );
 }
 
@@ -155,9 +175,8 @@ fn given_project_targeting_split_by_tool_post(world: &mut BddWorld) -> Result<()
     Ok(())
 }
 
-/// Verifies split-by-tool multi-file output: one ordered file per tool transition, complete setup
-/// header summaries, and zero `M6`/`M06` commands. Exposed publicly for negative unit testing.
-pub fn verify_split_by_tool_output(
+/// Verifies split-by-tool multi-file ordering, per-tool assignments, and setup header summaries.
+pub fn verify_split_by_tool_files_and_headers(
     files: &[PostOutputFile],
     expected_tools: &[u32],
     project_name: &str,
@@ -208,6 +227,18 @@ pub fn verify_split_by_tool_output(
                 )));
             }
         }
+    }
+    Ok(())
+}
+
+/// Verifies split-by-tool output files emit zero `M6`/`M06` automatic tool-change commands.
+pub fn verify_split_by_tool_no_m6(files: &[PostOutputFile]) -> Result<(), StepError> {
+    if files.is_empty() {
+        return Err(StepError::Assertion(
+            "expected at least one split-by-tool G-code file".to_string(),
+        ));
+    }
+    for file in files {
         for raw_line in file.content.lines() {
             let code = strip_gcode_comments(raw_line).trim().to_ascii_uppercase();
             for tok in code.split_whitespace() {
@@ -223,9 +254,20 @@ pub fn verify_split_by_tool_output(
     Ok(())
 }
 
-fn then_split_by_tool_files_ordered_with_headers_and_no_m6(
-    world: &mut BddWorld,
+/// Verifies split-by-tool multi-file output: one ordered file per tool transition, complete setup
+/// header summaries, and zero `M6`/`M06` commands. Exposed publicly for negative unit testing.
+#[cfg(test)]
+pub fn verify_split_by_tool_output(
+    files: &[PostOutputFile],
+    expected_tools: &[u32],
+    project_name: &str,
+    setup_name: &str,
 ) -> Result<(), StepError> {
+    verify_split_by_tool_files_and_headers(files, expected_tools, project_name, setup_name)?;
+    verify_split_by_tool_no_m6(files)
+}
+
+fn then_split_by_tool_files_ordered_with_headers(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
         .project
         .as_ref()
@@ -250,12 +292,16 @@ fn then_split_by_tool_files_ordered_with_headers_and_no_m6(
         expected_tools.push(tool.tool_number);
     }
 
-    verify_split_by_tool_output(
+    verify_split_by_tool_files_and_headers(
         &world.posted_files,
         &expected_tools,
         &project.project_name,
         &setup.name,
     )
+}
+
+fn then_split_by_tool_files_contain_no_m6(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_split_by_tool_no_m6(&world.posted_files)
 }
 
 // ── Inch units & native vs expanded canned drill cycles ──────────────────────────────────────────
@@ -428,7 +474,7 @@ fn given_setup_with_generated_peck_drilling(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-fn when_post_drilling_native_and_expanded_inch(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_post_drilling_native_inch(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
         .project
         .as_ref()
@@ -444,18 +490,11 @@ fn when_post_drilling_native_and_expanded_inch(world: &mut BddWorld) -> Result<(
 
     let base = resolve_post_profile("linuxcnc", None)
         .map_err(|e| StepError::Execution(format!("resolve linuxcnc post: {e}")))?;
-
     let mut native_inch = clone_post_profile(&base, "bdd_inch_native", "BDD Inch Native")
         .map_err(|e| StepError::Execution(format!("clone inch native post: {e}")))?;
     native_inch.units = PostUnits::Inch;
     native_inch.coord_decimals = 4;
     native_inch.expand_drill_cycles = false;
-
-    let mut expanded_inch = clone_post_profile(&base, "bdd_inch_expanded", "BDD Inch Expanded")
-        .map_err(|e| StepError::Execution(format!("clone inch expanded post: {e}")))?;
-    expanded_inch.units = PostUnits::Inch;
-    expanded_inch.coord_decimals = 4;
-    expanded_inch.expand_drill_cycles = true;
 
     let native_files = world
         .driver
@@ -470,6 +509,33 @@ fn when_post_drilling_native_and_expanded_inch(world: &mut BddWorld) -> Result<(
             program_stem: "bdd_drill_native_in",
         })?
         .map_err(|e| StepError::Execution(format!("native inch drill post failed: {e}")))?;
+    world.mark_driver_exercised();
+
+    world.post_state.drill_native_inch_files = native_files;
+    Ok(())
+}
+
+fn when_post_drilling_expanded_inch(world: &mut BddWorld) -> Result<(), StepError> {
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let cad_doc = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+
+    let base = resolve_post_profile("linuxcnc", None)
+        .map_err(|e| StepError::Execution(format!("resolve linuxcnc post: {e}")))?;
+    let mut expanded_inch = clone_post_profile(&base, "bdd_inch_expanded", "BDD Inch Expanded")
+        .map_err(|e| StepError::Execution(format!("clone inch expanded post: {e}")))?;
+    expanded_inch.units = PostUnits::Inch;
+    expanded_inch.coord_decimals = 4;
+    expanded_inch.expand_drill_cycles = true;
 
     let expanded_files = world
         .driver
@@ -486,29 +552,23 @@ fn when_post_drilling_native_and_expanded_inch(world: &mut BddWorld) -> Result<(
         .map_err(|e| StepError::Execution(format!("expanded inch drill post failed: {e}")))?;
     world.mark_driver_exercised();
 
-    world.post_state.drill_native_inch_files = native_files;
     world.post_state.drill_expanded_inch_files = expanded_files;
     Ok(())
 }
 
-/// Verifies inch (`G20`) native canned peck drill cycles (`G83`/`G80`) with inch-scaled coordinates
-/// vs expanded linear peck moves with zero canned cycle codes. Exposed publicly for negative tests.
-pub fn verify_inch_native_and_expanded_drill_gcode(
+/// Verifies inch (`G20`) native canned peck drill cycles (`G83`/`G80`) with inch-scaled coordinates.
+pub fn verify_inch_native_drill_gcode(
     native_files: &[PostOutputFile],
-    expanded_files: &[PostOutputFile],
     expected_holes_mm: &[[f64; 3]],
 ) -> Result<(), StepError> {
-    if native_files.len() != 1 || expanded_files.len() != 1 {
+    if native_files.len() != 1 {
         return Err(StepError::Assertion(format!(
-            "expected 1 native and 1 expanded G-code file, got {} and {}",
-            native_files.len(),
-            expanded_files.len()
+            "expected 1 native G-code file, got {}",
+            native_files.len()
         )));
     }
     let native_code = &native_files[0].content;
-    let expanded_code = &expanded_files[0].content;
 
-    // 1. Native output: G20 (not G21), G83 cycles matching every scaled hole, and G80 cancel.
     let mut native_has_g20 = false;
     let mut native_has_g80 = false;
     let mut g83_holes_in: Vec<[f64; 3]> = Vec::new();
@@ -586,8 +646,22 @@ pub fn verify_inch_native_and_expanded_drill_gcode(
             }
         }
     }
+    Ok(())
+}
 
-    // 2. Expanded output: G20, ZERO canned cycle commands (G73/G81/G82/G83), linear G1 plunges reaching bottom Z in inches.
+/// Verifies expanded inch (`G20`) peck drilling emits linear G1 plunges with zero canned cycle codes.
+pub fn verify_inch_expanded_drill_gcode(
+    expanded_files: &[PostOutputFile],
+    expected_holes_mm: &[[f64; 3]],
+) -> Result<(), StepError> {
+    if expanded_files.len() != 1 {
+        return Err(StepError::Assertion(format!(
+            "expected 1 expanded G-code file, got {}",
+            expanded_files.len()
+        )));
+    }
+    let expanded_code = &expanded_files[0].content;
+
     let mut exp_has_g20 = false;
     let mut g1_plunge_count = 0usize;
     let mut min_z_in = f64::INFINITY;
@@ -643,9 +717,27 @@ pub fn verify_inch_native_and_expanded_drill_gcode(
     Ok(())
 }
 
-fn then_verify_inch_native_and_expanded_drilling(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_inch_native_and_expanded_drill_gcode(
+/// Verifies inch (`G20`) native canned peck drill cycles (`G83`/`G80`) with inch-scaled coordinates
+/// vs expanded linear peck moves with zero canned cycle codes. Exposed publicly for negative tests.
+#[cfg(test)]
+pub fn verify_inch_native_and_expanded_drill_gcode(
+    native_files: &[PostOutputFile],
+    expanded_files: &[PostOutputFile],
+    expected_holes_mm: &[[f64; 3]],
+) -> Result<(), StepError> {
+    verify_inch_native_drill_gcode(native_files, expected_holes_mm)?;
+    verify_inch_expanded_drill_gcode(expanded_files, expected_holes_mm)
+}
+
+fn then_verify_inch_native_drilling(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_inch_native_drill_gcode(
         &world.post_state.drill_native_inch_files,
+        &world.post_state.expected_drill_holes_wcs_mm,
+    )
+}
+
+fn then_verify_inch_expanded_drilling(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_inch_expanded_drill_gcode(
         &world.post_state.drill_expanded_inch_files,
         &world.post_state.expected_drill_holes_wcs_mm,
     )
@@ -745,11 +837,48 @@ fn given_rotary_4axis_setup_with_simultaneous_op(world: &mut BddWorld) -> Result
     Ok(())
 }
 
-fn when_post_rotary_4axis_and_wrap(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_post_rotary_4axis(world: &mut BddWorld) -> Result<(), StepError> {
     let sim_post_id = *world
         .rng
         .pick("rotary_4axis_post_id", &["linuxcnc_4axis", "grblhal_4axis"])
         .ok_or_else(|| StepError::Execution("failed to pick 4-axis post profile".to_string()))?;
+
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let cad_doc = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+
+    let sim_prof = resolve_post_profile(sim_post_id, None)
+        .map_err(|e| StepError::Execution(format!("resolve '{sim_post_id}': {e}")))?;
+
+    let sim_files = world
+        .driver
+        .post_project_setup(DriverPostRequest {
+            project,
+            setup_idx: world.active_setup_idx,
+            cad_doc,
+            cad_revision: world.cad_revision,
+            cache: &world.toolpath_cache,
+            model_bytes: model_ref,
+            post_profile: &sim_prof,
+            program_stem: "bdd_rotary_4axis",
+        })?
+        .map_err(|e| StepError::Execution(format!("4-axis G93 post failed: {e}")))?;
+    world.mark_driver_exercised();
+
+    world.post_state.rotary_4axis_files = sim_files;
+    Ok(())
+}
+
+fn when_post_rotary_wrap(world: &mut BddWorld) -> Result<(), StepError> {
     let swap_target = *world
         .rng
         .pick(
@@ -771,27 +900,11 @@ fn when_post_rotary_4axis_and_wrap(world: &mut BddWorld) -> Result<(), StepError
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let sim_prof = resolve_post_profile(sim_post_id, None)
-        .map_err(|e| StepError::Execution(format!("resolve '{sim_post_id}': {e}")))?;
     let wrap_base = resolve_post_profile("grbl_rotary_wrap", None)
         .map_err(|e| StepError::Execution(format!("resolve grbl_rotary_wrap: {e}")))?;
     let mut wrap_prof = clone_post_profile(&wrap_base, "bdd_rotary_wrap", "BDD Rotary Wrap")
         .map_err(|e| StepError::Execution(format!("clone rotary wrap post: {e}")))?;
     wrap_prof.rotary.swap_linear_axis = Some(swap_target);
-
-    let sim_files = world
-        .driver
-        .post_project_setup(DriverPostRequest {
-            project,
-            setup_idx: world.active_setup_idx,
-            cad_doc,
-            cad_revision: world.cad_revision,
-            cache: &world.toolpath_cache,
-            model_bytes: model_ref,
-            post_profile: &sim_prof,
-            program_stem: "bdd_rotary_4axis",
-        })?
-        .map_err(|e| StepError::Execution(format!("4-axis G93 post failed: {e}")))?;
 
     let wrap_files = world
         .driver
@@ -808,27 +921,19 @@ fn when_post_rotary_4axis_and_wrap(world: &mut BddWorld) -> Result<(), StepError
         .map_err(|e| StepError::Execution(format!("rotary-wrap post failed: {e}")))?;
     world.mark_driver_exercised();
 
-    world.post_state.rotary_4axis_files = sim_files;
     world.post_state.rotary_wrap_files = wrap_files;
     world.post_state.rotary_wrap_swap_target = Some(swap_target);
     Ok(())
 }
 
-/// Verifies simultaneous 4th-axis `G93` inverse-time feedrates + `A` words + `G94` restoration,
-/// and rotary-wrap linear-axis substitution with zero `A` words. Exposed publicly for negative tests.
-pub fn verify_rotary_4axis_and_wrap_gcode(
-    sim_files: &[PostOutputFile],
-    wrap_files: &[PostOutputFile],
-    swap_target: SwapAxisTarget,
-) -> Result<(), StepError> {
-    if sim_files.is_empty() || wrap_files.is_empty() {
+/// Verifies simultaneous 4th-axis `G93` inverse-time feedrates + `A` words + `G94` restoration.
+pub fn verify_rotary_4axis_gcode(sim_files: &[PostOutputFile]) -> Result<(), StepError> {
+    if sim_files.is_empty() {
         return Err(StepError::Assertion(
-            "both simultaneous 4th-axis and rotary-wrap outputs must contain at least one file"
-                .to_string(),
+            "simultaneous 4th-axis output must contain at least one file".to_string(),
         ));
     }
 
-    // 1. Simultaneous 4th-axis G93 check
     let sim_content = &sim_files[0].content;
     let mut in_g93 = false;
     let mut saw_g93 = false;
@@ -875,8 +980,20 @@ pub fn verify_rotary_4axis_and_wrap_gcode(
                 .to_string(),
         ));
     }
+    Ok(())
+}
 
-    // 2. Rotary-wrap swapped linear axis check
+/// Verifies rotary-wrap linear-axis substitution with zero `A` words and zero `G93`.
+pub fn verify_rotary_wrap_gcode(
+    wrap_files: &[PostOutputFile],
+    swap_target: SwapAxisTarget,
+) -> Result<(), StepError> {
+    if wrap_files.is_empty() {
+        return Err(StepError::Assertion(
+            "rotary-wrap output must contain at least one file".to_string(),
+        ));
+    }
+
     let target_axis = match swap_target {
         SwapAxisTarget::ReplaceY => 'Y',
         SwapAxisTarget::ReplaceX => 'X',
@@ -927,16 +1044,28 @@ pub fn verify_rotary_4axis_and_wrap_gcode(
     Ok(())
 }
 
-fn then_verify_rotary_4axis_and_wrap(world: &mut BddWorld) -> Result<(), StepError> {
+/// Verifies simultaneous 4th-axis `G93` inverse-time feedrates + `A` words + `G94` restoration,
+/// and rotary-wrap linear-axis substitution with zero `A` words. Exposed publicly for negative tests.
+#[cfg(test)]
+pub fn verify_rotary_4axis_and_wrap_gcode(
+    sim_files: &[PostOutputFile],
+    wrap_files: &[PostOutputFile],
+    swap_target: SwapAxisTarget,
+) -> Result<(), StepError> {
+    verify_rotary_4axis_gcode(sim_files)?;
+    verify_rotary_wrap_gcode(wrap_files, swap_target)
+}
+
+fn then_verify_rotary_4axis_gcode(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_rotary_4axis_gcode(&world.post_state.rotary_4axis_files)
+}
+
+fn then_verify_rotary_wrap_gcode(world: &mut BddWorld) -> Result<(), StepError> {
     let swap_target = world
         .post_state
         .rotary_wrap_swap_target
         .ok_or_else(|| StepError::MissingState("rotary_wrap_swap_target".to_string()))?;
-    verify_rotary_4axis_and_wrap_gcode(
-        &world.post_state.rotary_4axis_files,
-        &world.post_state.rotary_wrap_files,
-        swap_target,
-    )
+    verify_rotary_wrap_gcode(&world.post_state.rotary_wrap_files, swap_target)
 }
 
 #[cfg(test)]

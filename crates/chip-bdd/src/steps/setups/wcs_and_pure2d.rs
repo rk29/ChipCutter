@@ -27,8 +27,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_align_wcs_to_tilted_face_and_edge,
     );
     reg.then(
-        "the resolved work coordinate system is orthonormal and right-handed and recovers the exact part dimensions and stock allowances",
-        then_verify_tilted_wcs_alignment,
+        "the resolved work coordinate system is orthonormal and right-handed",
+        then_verify_tilted_wcs_orthonormal,
+    );
+    reg.then(
+        "the resolved setup recovers the exact part dimensions and stock allowances",
+        then_verify_tilted_wcs_bounds_and_allowances,
     );
 
     reg.given(
@@ -36,30 +40,35 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_pure2d_fixed_box_and_sketch,
     );
     reg.when(
-        "I move the circle to new generated sketch coordinates and re-resolve the setup",
-        when_move_pure2d_sketch_circle_and_resolve,
+        "I resolve the pure-2D setup before editing the sketch",
+        when_resolve_pure2d_before_edit,
+    );
+    reg.when(
+        "I move the circle to new generated sketch coordinates",
+        when_move_pure2d_sketch_circle,
+    );
+    reg.when(
+        "I re-resolve the pure-2D setup",
+        when_resolve_pure2d_after_edit,
     );
     reg.then(
-        "the raw stock bounds and work coordinate system origin remain completely stationary while the sketch coordinates map one-to-one into the work coordinate system",
-        then_verify_pure2d_stock_stationary,
+        "the raw stock bounds and work coordinate system origin remain completely stationary",
+        then_verify_pure2d_stock_bounds_stationary,
+    );
+    reg.then(
+        "the sketch coordinates map one-to-one into the work coordinate system before and after the edit",
+        then_verify_pure2d_sketch_mapping_one_to_one,
     );
 }
 
 // ── Tilted CAD WCS Alignment & Pure-2D Fixed-Box Stock Stability ─────────────────────────────────
 
-/// Verifies a WCS aligned to a tilted STEP model is orthonormal, right-handed, and recovers
-/// exact part bounds and stock allowances at `StockBoxPoint::TOP_CENTER`.
-pub fn verify_tilted_wcs_alignment(
+fn verify_tilted_wcs_bounds_and_allowances(
     resolved: &ResolvedSetup,
     expected_dims_mm: [f64; 3],
     allowances_mm: [f64; 3], // [side_xy, top_z, bottom_z]
     tol_mm: f64,
 ) -> Result<(), StepError> {
-    if !resolved.frame.is_orthonormal_right_handed(1e-12) {
-        return Err(StepError::Assertion(
-            "resolved WCS frame is not orthonormal right-handed".to_string(),
-        ));
-    }
     let m_size = resolved.model_aabb_wcs.size();
     let [lx, ly, lz] = expected_dims_mm;
     let xy_ok = ((m_size.x - lx).abs() < tol_mm && (m_size.y - ly).abs() < tol_mm)
@@ -211,64 +220,32 @@ fn when_align_wcs_to_tilted_face_and_edge(world: &mut BddWorld) -> Result<(), St
     Ok(())
 }
 
-fn then_verify_tilted_wcs_alignment(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_tilted_wcs_orthonormal(world: &mut BddWorld) -> Result<(), StepError> {
     let resolved = world
         .setups_state
         .tilted_resolved
         .as_ref()
         .ok_or_else(|| StepError::Execution("missing resolved tilted setup".to_string()))?;
-    verify_tilted_wcs_alignment(
+    if !resolved.frame.is_orthonormal_right_handed(1e-12) {
+        return Err(StepError::Assertion(
+            "resolved WCS frame is not orthonormal right-handed".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn then_verify_tilted_wcs_bounds_and_allowances(world: &mut BddWorld) -> Result<(), StepError> {
+    let resolved = world
+        .setups_state
+        .tilted_resolved
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing resolved tilted setup".to_string()))?;
+    verify_tilted_wcs_bounds_and_allowances(
         resolved,
         world.setups_state.tilted_expected_dims_mm,
         world.setups_state.tilted_allowances_mm,
         TILTED_WCS_BOUND_TOL_MM,
     )
-}
-
-/// Verifies pure-2D fixed-box stock and WCS origin stay stationary across sketch edits while
-/// mapping sketch coordinates one-to-one into WCS.
-pub fn verify_pure2d_stock_stationary(
-    stock_dims: [f64; 3],
-    rs1: &ResolvedSetup,
-    hole1_expected: DVec2,
-    hole1_wcs: DVec3,
-    rs2: &ResolvedSetup,
-    hole2_expected: DVec2,
-    hole2_wcs: DVec3,
-) -> Result<(), StepError> {
-    let [w, d, h] = stock_dims;
-    let expected_aabb = Aabb3::new(DVec3::new(-0.5 * w, -d, -h), DVec3::new(0.5 * w, 0.0, 0.0));
-    let aabb1 = rs1.stock.aabb_wcs();
-    if aabb1.min.distance(expected_aabb.min) > 1e-6 || aabb1.max.distance(expected_aabb.max) > 1e-6
-    {
-        return Err(StepError::Assertion(format!(
-            "initial Pure-2D stock AABB {aabb1:?} does not match expected {expected_aabb:?}"
-        )));
-    }
-    if (hole1_wcs.x - hole1_expected.x).abs() > 1e-6
-        || (hole1_wcs.y - hole1_expected.y).abs() > 1e-6
-    {
-        return Err(StepError::Assertion(format!(
-            "initial sketch point {hole1_expected:?} did not map 1:1 to WCS; got {hole1_wcs:?}"
-        )));
-    }
-    if rs1.frame.origin_mm != rs2.frame.origin_mm || rs1.stock.aabb_wcs() != rs2.stock.aabb_wcs() {
-        return Err(StepError::Assertion(format!(
-            "Pure-2D fixed-box stock or WCS origin shifted after sketch edit: origin1={:?}, origin2={:?}, aabb1={:?}, aabb2={:?}",
-            rs1.frame.origin_mm,
-            rs2.frame.origin_mm,
-            rs1.stock.aabb_wcs(),
-            rs2.stock.aabb_wcs()
-        )));
-    }
-    if (hole2_wcs.x - hole2_expected.x).abs() > 1e-6
-        || (hole2_wcs.y - hole2_expected.y).abs() > 1e-6
-    {
-        return Err(StepError::Assertion(format!(
-            "moved sketch point {hole2_expected:?} did not map 1:1 to WCS; got {hole2_wcs:?}"
-        )));
-    }
-    Ok(())
 }
 
 fn given_pure2d_fixed_box_and_sketch(world: &mut BddWorld) -> Result<(), StepError> {
@@ -326,19 +303,15 @@ fn given_pure2d_fixed_box_and_sketch(world: &mut BddWorld) -> Result<(), StepErr
     Ok(())
 }
 
-fn when_move_pure2d_sketch_circle_and_resolve(world: &mut BddWorld) -> Result<(), StepError> {
-    let [w, d, _] = world.setups_state.pure2d_stock_dims_mm;
+fn when_resolve_pure2d_before_edit(world: &mut BddWorld) -> Result<(), StepError> {
     let x1 = world.setups_state.pure2d_initial_xy.x;
     let y1 = world.setups_state.pure2d_initial_xy.y;
-    let x2 = world.rng.f64_step("p2d_hole2_x_mm", 1.5, 0.35 * w, 0.5);
-    let y2 = world.rng.f64_step("p2d_hole2_y_mm", -(0.7 * d), -12.0, 2.0);
-
     let setup = world
         .setups_state
         .pure2d_setup
         .clone()
         .ok_or_else(|| StepError::Execution("missing pure2d setup".to_string()))?;
-    let mut sk = world
+    let sk = world
         .setups_state
         .pure2d_sketch
         .clone()
@@ -346,14 +319,30 @@ fn when_move_pure2d_sketch_circle_and_resolve(world: &mut BddWorld) -> Result<()
 
     let doc = CadDocument::empty();
     let mut proj1 = ProjectDocument::new("Pure-2D Bar Project");
-    proj1.setups = vec![setup.clone()];
+    proj1.setups = vec![setup];
     proj1.sketches = vec![sk.clone()];
     let rs1 = world.driver.resolve_setup(&proj1, 0, &doc, None)?;
+    world.mark_driver_exercised();
     let sk_frame1 = resolve_sketch_world_frame(false, &sk, &rs1);
     let hole1_wcs = rs1
         .frame
         .world_to_local_point(sk_frame1.local_to_world_point(DVec3::new(x1, y1, 0.0)));
 
+    world.setups_state.pure2d_first_resolved = Some(rs1);
+    world.setups_state.pure2d_first_hole_wcs = Some(hole1_wcs);
+    Ok(())
+}
+
+fn when_move_pure2d_sketch_circle(world: &mut BddWorld) -> Result<(), StepError> {
+    let [w, d, _] = world.setups_state.pure2d_stock_dims_mm;
+    let x2 = world.rng.f64_step("p2d_hole2_x_mm", 1.5, 0.35 * w, 0.5);
+    let y2 = world.rng.f64_step("p2d_hole2_y_mm", -(0.7 * d), -12.0, 2.0);
+
+    let sk = world
+        .setups_state
+        .pure2d_sketch
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing pure2d sketch".to_string()))?;
     let ent = sk
         .entities
         .first_mut()
@@ -364,7 +353,24 @@ fn when_move_pure2d_sketch_circle_and_resolve(world: &mut BddWorld) -> Result<()
         ParamLength::from_mm(5.0),
     );
     sk.rebuild_regions(None);
+    world.setups_state.pure2d_moved_xy = DVec2::new(x2, y2);
+    Ok(())
+}
 
+fn when_resolve_pure2d_after_edit(world: &mut BddWorld) -> Result<(), StepError> {
+    let moved = world.setups_state.pure2d_moved_xy;
+    let setup = world
+        .setups_state
+        .pure2d_setup
+        .clone()
+        .ok_or_else(|| StepError::Execution("missing pure2d setup".to_string()))?;
+    let sk = world
+        .setups_state
+        .pure2d_sketch
+        .clone()
+        .ok_or_else(|| StepError::Execution("missing pure2d sketch".to_string()))?;
+
+    let doc = CadDocument::empty();
     let mut proj2 = ProjectDocument::new("Pure-2D Bar Project");
     proj2.setups = vec![setup];
     proj2.sketches = vec![sk.clone()];
@@ -373,44 +379,71 @@ fn when_move_pure2d_sketch_circle_and_resolve(world: &mut BddWorld) -> Result<()
     let sk_frame2 = resolve_sketch_world_frame(false, &sk, &rs2);
     let hole2_wcs = rs2
         .frame
-        .world_to_local_point(sk_frame2.local_to_world_point(DVec3::new(x2, y2, 0.0)));
+        .world_to_local_point(sk_frame2.local_to_world_point(DVec3::new(moved.x, moved.y, 0.0)));
 
-    world.setups_state.pure2d_sketch = Some(sk);
-    world.setups_state.pure2d_first_resolved = Some(rs1);
-    world.setups_state.pure2d_first_hole_wcs = Some(hole1_wcs);
-    world.setups_state.pure2d_moved_xy = DVec2::new(x2, y2);
     world.setups_state.pure2d_second_resolved = Some(rs2);
     world.setups_state.pure2d_second_hole_wcs = Some(hole2_wcs);
     Ok(())
 }
 
-fn then_verify_pure2d_stock_stationary(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_pure2d_stock_bounds_stationary(world: &mut BddWorld) -> Result<(), StepError> {
+    let [w, d, h] = world.setups_state.pure2d_stock_dims_mm;
     let rs1 = world
         .setups_state
         .pure2d_first_resolved
         .as_ref()
         .ok_or_else(|| StepError::Execution("missing rs1".to_string()))?;
-    let hole1_wcs = world
-        .setups_state
-        .pure2d_first_hole_wcs
-        .ok_or_else(|| StepError::Execution("missing hole1_wcs".to_string()))?;
     let rs2 = world
         .setups_state
         .pure2d_second_resolved
         .as_ref()
         .ok_or_else(|| StepError::Execution("missing rs2".to_string()))?;
+
+    let expected_aabb = Aabb3::new(DVec3::new(-0.5 * w, -d, -h), DVec3::new(0.5 * w, 0.0, 0.0));
+    let aabb1 = rs1.stock.aabb_wcs();
+    if aabb1.min.distance(expected_aabb.min) > 1e-6 || aabb1.max.distance(expected_aabb.max) > 1e-6
+    {
+        return Err(StepError::Assertion(format!(
+            "initial Pure-2D stock AABB {aabb1:?} does not match expected {expected_aabb:?}"
+        )));
+    }
+    if rs1.frame.origin_mm != rs2.frame.origin_mm || rs1.stock.aabb_wcs() != rs2.stock.aabb_wcs() {
+        return Err(StepError::Assertion(format!(
+            "Pure-2D fixed-box stock or WCS origin shifted after sketch edit: origin1={:?}, origin2={:?}, aabb1={:?}, aabb2={:?}",
+            rs1.frame.origin_mm,
+            rs2.frame.origin_mm,
+            rs1.stock.aabb_wcs(),
+            rs2.stock.aabb_wcs()
+        )));
+    }
+    Ok(())
+}
+
+fn then_verify_pure2d_sketch_mapping_one_to_one(world: &mut BddWorld) -> Result<(), StepError> {
+    let hole1_expected = world.setups_state.pure2d_initial_xy;
+    let hole1_wcs = world
+        .setups_state
+        .pure2d_first_hole_wcs
+        .ok_or_else(|| StepError::Execution("missing hole1_wcs".to_string()))?;
+    let hole2_expected = world.setups_state.pure2d_moved_xy;
     let hole2_wcs = world
         .setups_state
         .pure2d_second_hole_wcs
         .ok_or_else(|| StepError::Execution("missing hole2_wcs".to_string()))?;
 
-    verify_pure2d_stock_stationary(
-        world.setups_state.pure2d_stock_dims_mm,
-        rs1,
-        world.setups_state.pure2d_initial_xy,
-        hole1_wcs,
-        rs2,
-        world.setups_state.pure2d_moved_xy,
-        hole2_wcs,
-    )
+    if (hole1_wcs.x - hole1_expected.x).abs() > 1e-6
+        || (hole1_wcs.y - hole1_expected.y).abs() > 1e-6
+    {
+        return Err(StepError::Assertion(format!(
+            "initial sketch point {hole1_expected:?} did not map 1:1 to WCS; got {hole1_wcs:?}"
+        )));
+    }
+    if (hole2_wcs.x - hole2_expected.x).abs() > 1e-6
+        || (hole2_wcs.y - hole2_expected.y).abs() > 1e-6
+    {
+        return Err(StepError::Assertion(format!(
+            "moved sketch point {hole2_expected:?} did not map 1:1 to WCS; got {hole2_wcs:?}"
+        )));
+    }
+    Ok(())
 }
