@@ -13,6 +13,7 @@ use chip_tools::Tool;
 #[derive(Debug, Clone)]
 pub struct RapidAvoidState {
     pub clamp_id: String,
+    pub rapid_avoid_enabled: bool,
     pub lifts_off: usize,
     pub lifts_on: usize,
     pub collision_off: bool,
@@ -112,11 +113,20 @@ pub struct ReachDepthNeckState {
     pub res_relieved: Option<ReachAnalysisResult>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdvisorMachineSlot {
+    FacingInitial,
+    FacingReduced,
+    LowerPower,
+    HigherPower,
+}
+
 #[derive(Debug, Clone)]
 pub struct AdvisorPowerDepthState {
     pub air: MachineDefinition,
     pub z1: MachineDefinition,
     pub milo: MachineDefinition,
+    pub active_slot: AdvisorMachineSlot,
     pub facing_proj: ProjectDocument,
     pub reduced_stepdown_mm: f64,
     pub reduced_stepover_mm: f64,

@@ -15,10 +15,10 @@ use crate::{
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // ── Workholding automation wizards ─────────────────────────────────────────────────────────
+    // ── Shared canonical base setup & workholding automation wizards ───────────────────────────
     reg.given(
-        "a setup with a 3D part model ready for two-sided machining",
-        given_setup_ready_for_two_sided_machining,
+        "a setup with a 3D part model",
+        given_setup_with_3d_part_model,
     );
     reg.when(
         "I run the Flip-Jig Wizard with generated pin diameter, pin count, and flip axis",
@@ -33,10 +33,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_flip_jig_creates_paired_carryover_setup,
     );
 
-    reg.given(
-        "a setup with a 3D part model ready for vise clamping",
-        given_setup_ready_for_vise_clamping,
-    );
     reg.when(
         "I run the Auto Soft-Jaw Wizard with generated jaw dimensions, grip depth, and part clearance",
         when_run_soft_jaw_wizard,
@@ -53,7 +49,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
 // ── Workholding Automation Wizards ───────────────────────────────────────────────────────────────
 
-fn given_setup_ready_for_two_sided_machining(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_setup_with_3d_part_model(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("flip_part_x_mm", 44.0, 72.0, 2.0);
     let ly = world.rng.f64_step("flip_part_y_mm", 34.0, 56.0, 2.0);
     let lz = world.rng.f64_step("flip_part_z_mm", 10.0, 18.0, 1.0);
@@ -253,27 +249,6 @@ fn then_flip_jig_creates_paired_carryover_setup(world: &mut BddWorld) -> Result<
             config.pin_count.count()
         )));
     }
-    Ok(())
-}
-
-fn given_setup_ready_for_vise_clamping(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("softjaw_part_x_mm", 30.0, 44.0, 2.0);
-    let ly = world.rng.f64_step("softjaw_part_y_mm", 24.0, 36.0, 2.0);
-    let lz = world.rng.f64_step("softjaw_part_z_mm", 12.0, 18.0, 1.0);
-    let (mut project, doc, step_bytes) = build_plate_project_and_doc_named(
-        "Auto Soft-Jaw Wizard Project",
-        "bdd_softjaw_part.step",
-        lx,
-        ly,
-        lz,
-    )?;
-    project.setups[0].wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.set_primary_model_bytes("bdd_softjaw_part.step", step_bytes);
-    world.setups_state.part_size_xyz_mm = [lx, ly, lz];
     Ok(())
 }
 

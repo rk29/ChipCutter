@@ -2,6 +2,28 @@
 
 use crate::driver::DriverSimResult;
 
+/// Pending fault-injection case configured prior to running volumetric simulation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThreadFaultKind {
+    NoPilot,
+    TooDeep,
+}
+
+/// Which overhang reach-limit warning variant is active for `both 3-axis operations emit reach-limit warnings`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverhangReachWarnKind {
+    Shank,
+    Holder,
+}
+
+/// Which diagnostic warning check is expected for `Then toolpath generation emits a diagnostic warning`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoundaryGenWarnKind {
+    EmptySelectedRegions,
+    CollapsedModelBoundingBox,
+    OverhangBridge25d,
+}
+
 /// Scenario state carried on [`crate::world::BddWorld`] for boundary, overhang, and undercut behaviors.
 #[derive(Default)]
 pub struct CamBoundariesState {
@@ -77,6 +99,9 @@ pub struct CamBoundariesState {
     pub lollipop_neck_clr_mm: f64,
 
     // Thread mill fault-injection state
+    pub pending_thread_fault: Option<ThreadFaultKind>,
+    pub overhang_reach_warn: Option<OverhangReachWarnKind>,
+    pub boundary_gen_warn: Option<BoundaryGenWarnKind>,
     pub tm_fault_no_pilot_z_mm: f64,
     pub tm_fault_too_deep_z_mm: f64,
     pub tm_no_pilot_sims: Vec<(&'static str, DriverSimResult)>,

@@ -3,11 +3,12 @@
 
 use std::sync::Arc;
 
-use chip_cad::CadDocument;
+use chip_cad::{CadDocument, CadKernel, MonstertruckKernel};
 use chip_cam::{
-    GeneratedToolpath, GeometrySelectionItem, MotionRole, SegmentMotion3D, ToolpathSegment3D,
+    FixedBoxXyAlign, FixedBoxZAlign, GeneratedToolpath, GeometrySelectionItem, MotionRole,
+    SegmentMotion3D, StockConfig, ToolpathSegment3D,
 };
-use chip_math::{Aabb2, DVec2};
+use chip_math::{Aabb2, DEFAULT_TESS_CHORD_TOL_MM, DVec2, ParamLength};
 use chip_project::{ProjectDocument, ToolpathCache};
 use chip_sim::{SimEngineKind, SimResolution, SimVerificationConfig};
 
@@ -243,6 +244,48 @@ pub fn sketch_layer_all(sketch_id: &str) -> GeometrySelectionItem {
         sub_layer: None,
         reverse: false,
         side_flip: false,
+    }
+}
+
+/// Parses STEP bytes into a [`CadDocument`] with default tessellation chord tolerance.
+pub fn load_step_doc(name: &str, step_bytes: &[u8]) -> Result<CadDocument, StepError> {
+    MonstertruckKernel
+        .load_step_bytes(name, step_bytes, DEFAULT_TESS_CHORD_TOL_MM)
+        .map_err(|e| StepError::Execution(format!("load STEP '{name}': {e}")))
+}
+
+/// Builds a symmetric `StockConfig::RelativeBox` with explicit top/bottom allowances and sheet thickness.
+#[must_use]
+pub fn relative_box_stock_z(
+    side_xy_mm: f64,
+    top_z_mm: f64,
+    bottom_z_mm: f64,
+    sheet_z_mm: f64,
+) -> StockConfig {
+    StockConfig::RelativeBox {
+        side_pos_x: ParamLength::from_mm(side_xy_mm),
+        side_neg_x: ParamLength::from_mm(side_xy_mm),
+        side_pos_y: ParamLength::from_mm(side_xy_mm),
+        side_neg_y: ParamLength::from_mm(side_xy_mm),
+        symmetric_xy: true,
+        top_offset_z: ParamLength::from_mm(top_z_mm),
+        bottom_offset_z: ParamLength::from_mm(bottom_z_mm),
+        sheet_thickness_z: ParamLength::from_mm(sheet_z_mm),
+        round_increment_mm: None,
+    }
+}
+
+/// Builds a center-XY, zero-top-allowance `StockConfig::FixedBox`.
+#[must_use]
+pub fn fixed_box_stock(width_x_mm: f64, depth_y_mm: f64, height_z_mm: f64) -> StockConfig {
+    StockConfig::FixedBox {
+        width_x: ParamLength::from_mm(width_x_mm),
+        depth_y: ParamLength::from_mm(depth_y_mm),
+        height_z: ParamLength::from_mm(height_z_mm),
+        xy_align: FixedBoxXyAlign::CenterXy,
+        z_align: FixedBoxZAlign::OffsetFromTop {
+            top_allowance: ParamLength::from_mm(0.0),
+        },
     }
 }
 

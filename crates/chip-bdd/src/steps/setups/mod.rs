@@ -15,7 +15,10 @@ mod wcs;
 mod wcs_and_pure2d;
 mod wizards;
 
-use crate::registry::StepRegistry;
+use crate::{
+    registry::{StepError, StepRegistry},
+    world::BddWorld,
+};
 
 pub use state::SetupsState;
 
@@ -29,4 +32,20 @@ pub fn register(reg: &mut StepRegistry) {
     expanded_workholding::register(reg);
     wizards::register(reg);
     rotary::register(reg);
+}
+
+pub(crate) fn try_sim_encroaching_parallels(world: &mut BddWorld) -> Option<Result<(), StepError>> {
+    expanded_workholding::try_sim_encroaching_parallels(world)
+}
+
+pub(crate) fn try_verify_safe_parallels_zero_collisions(
+    world: &mut BddWorld,
+) -> Option<Result<(), StepError>> {
+    expanded_workholding::try_verify_safe_parallels_zero_collisions(world)
+}
+
+pub(crate) fn try_verify_encroaching_parallels_collision(
+    world: &mut BddWorld,
+) -> Option<Result<(), StepError>> {
+    expanded_workholding::try_verify_encroaching_parallels_collision(world)
 }

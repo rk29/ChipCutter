@@ -11,20 +11,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chip_gui::{
-    app::{
-        ChipCutterApp,
-        status_bar::{STATUS_BAR_HEIGHT, StatusBarMcpPillState, StatusBarSnapshot},
-    },
-    theme::AppTheme,
+use chip_gui::app::{
+    ChipCutterApp,
+    status_bar::{STATUS_BAR_HEIGHT, StatusBarMcpPillState, StatusBarSnapshot},
 };
 use chip_mcp::{MCP_PROTOCOL_VERSION, generate_bearer_token};
 use serde_json::{Value, json};
 
 use crate::{
-    builders::gui_harness::{
-        collect_texts, find_text_rect_containing, new_headless_app_with_theme, pump_ui_frame,
-    },
+    builders::gui_harness::{collect_texts, find_text_rect_containing, pump_ui_frame},
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
@@ -50,29 +45,25 @@ pub struct McpAgentStatusCapture {
 
 pub(super) fn register(reg: &mut StepRegistry) {
     reg.given(
-        "an open desktop workspace with the local automation server running in local mode",
-        given_open_workspace_with_local_server_running,
+        "the local automation server is configured for authenticated network mode",
+        given_mcp_configured_for_authenticated_network_mode,
     );
     reg.given(
-        "an open desktop workspace with the local automation server running and an external automation agent connected",
-        given_open_workspace_with_server_and_agent_connected,
+        "the local automation server is running",
+        given_local_automation_server_is_running,
     );
     reg.given(
-        "an open desktop workspace with the local automation server running in authenticated network mode",
-        given_open_workspace_with_authenticated_network_server_running,
+        "an external automation agent is connected",
+        given_external_automation_agent_is_connected,
     );
 
     reg.when(
         "an external automation agent connects to the running automation server",
-        when_external_agent_connects_local,
+        when_external_agent_connects,
     );
     reg.when(
         "the connected automation agent disconnects or its idle session expires",
         when_connected_agent_disconnects_or_idle_expires,
-    );
-    reg.when(
-        "an external automation agent connects to the running automation server using the configured access token",
-        when_external_agent_connects_with_access_token,
     );
 
     reg.then(
@@ -258,36 +249,64 @@ fn call_tool_with_ui_pump(
     Ok(status)
 }
 
-fn pick_theme(world: &mut BddWorld) -> AppTheme {
-    if world.rng.usize_range("mcp_agent_theme_light", 0, 1) == 1 {
-        AppTheme::Light
-    } else {
-        AppTheme::Dark
-    }
+fn given_mcp_configured_for_authenticated_network_mode(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let app =
+        world.gui_state.app.as_mut().ok_or_else(|| {
+            StepError::Execution("missing open desktop workspace app".to_string())
+        })?;
+    let token = generate_bearer_token();
+    app.configure_mcp_prefs_headless("0.0.0.0", 0, Some(token.clone()));
+    world.gui_state.mcp_agent_status.auth_token = Some(token);
+    Ok(())
 }
 
-fn given_open_workspace_with_local_server_running(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_gui("given_open_workspace_with_local_server_running")?;
-    let theme = pick_theme(world);
-    let (ctx, mut app) = new_headless_app_with_theme(theme);
-    app.configure_mcp_prefs_headless("127.0.0.1", 0, None);
+fn given_local_automation_server_is_running(world: &mut BddWorld) -> Result<(), StepError> {
+    let ctx = world
+        .gui_state
+        .app_ctx
+        .clone()
+        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
+    let app =
+        world.gui_state.app.as_mut().ok_or_else(|| {
+            StepError::Execution("missing open desktop workspace app".to_string())
+        })?;
+    let auth_token = world.gui_state.mcp_agent_status.auth_token.clone();
 
     let mut cap = McpAgentStatusCapture {
         frame_time: 1.0,
+        auth_token: auth_token.clone(),
         ..Default::default()
     };
-    let _ = step_status_bar_frame(&ctx, &mut app, &mut cap);
-    if !app.toggle_mcp_server_from_status_bar(&ctx) {
-        return Err(StepError::Assertion(
-            "expected local embedded MCP server to start cleanly".to_string(),
-        ));
+
+    if let Some(token) = auth_token {
+        let bound = app
+            .start_embedded_mcp_server_with_idle_ttl(
+                &ctx,
+                "0.0.0.0",
+                0,
+                Some(token),
+                Duration::from_secs(60),
+            )
+            .map_err(StepError::Execution)?;
+        cap.bound_port = Some(bound.port());
+    } else {
+        app.configure_mcp_prefs_headless("127.0.0.1", 0, None);
+        let _ = step_status_bar_frame(&ctx, app, &mut cap);
+        if !app.toggle_mcp_server_from_status_bar(&ctx) {
+            return Err(StepError::Assertion(
+                "expected local embedded MCP server to start cleanly".to_string(),
+            ));
+        }
+        let bound = app.mcp_bound_addr().ok_or_else(|| {
+            StepError::Assertion("running MCP server missing bound addr".to_string())
+        })?;
+        cap.bound_port = Some(bound.port());
     }
-    let bound = app
-        .mcp_bound_addr()
-        .ok_or_else(|| StepError::Assertion("running MCP server missing bound addr".to_string()))?;
-    cap.bound_port = Some(bound.port());
+
     for _ in 0..3 {
-        let _ = step_status_bar_frame(&ctx, &mut app, &mut cap);
+        let _ = step_status_bar_frame(&ctx, app, &mut cap);
     }
 
     let snap = app.status_bar_snapshot();
@@ -298,18 +317,23 @@ fn given_open_workspace_with_local_server_running(world: &mut BddWorld) -> Resul
         )));
     }
 
-    world.gui_state.app_ctx = Some(ctx);
-    world.gui_state.app = Some(app);
     world.gui_state.mcp_agent_status = cap;
     Ok(())
 }
 
-fn given_open_workspace_with_server_and_agent_connected(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    world.require_gui("given_open_workspace_with_server_and_agent_connected")?;
-    let theme = pick_theme(world);
-    let (ctx, mut app) = new_headless_app_with_theme(theme);
+fn given_external_automation_agent_is_connected(world: &mut BddWorld) -> Result<(), StepError> {
+    let ctx = world
+        .gui_state
+        .app_ctx
+        .clone()
+        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
+    let app =
+        world.gui_state.app.as_mut().ok_or_else(|| {
+            StepError::Execution("missing open desktop workspace app".to_string())
+        })?;
+    if app.is_mcp_server_running() {
+        let _ = app.toggle_mcp_server_from_status_bar(&ctx);
+    }
     let bound = app
         .start_embedded_mcp_server_with_idle_ttl(
             &ctx,
@@ -338,7 +362,7 @@ fn given_open_workspace_with_server_and_agent_connected(
         ..Default::default()
     };
     for _ in 0..3 {
-        let _ = step_status_bar_frame(&ctx, &mut app, &mut cap);
+        let _ = step_status_bar_frame(&ctx, app, &mut cap);
     }
     if app.status_bar_snapshot().connected_agent_count != 1 {
         return Err(StepError::Assertion(
@@ -346,43 +370,15 @@ fn given_open_workspace_with_server_and_agent_connected(
         ));
     }
 
-    world.gui_state.app_ctx = Some(ctx);
-    world.gui_state.app = Some(app);
     world.gui_state.mcp_agent_status = cap;
     Ok(())
 }
 
-fn given_open_workspace_with_authenticated_network_server_running(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    world.require_gui("given_open_workspace_with_authenticated_network_server_running")?;
-    let theme = pick_theme(world);
-    let (ctx, mut app) = new_headless_app_with_theme(theme);
-    let token = generate_bearer_token();
-    let bound = app
-        .start_embedded_mcp_server_with_idle_ttl(
-            &ctx,
-            "0.0.0.0",
-            0,
-            Some(token.clone()),
-            Duration::from_secs(60),
-        )
-        .map_err(StepError::Execution)?;
-
-    let mut cap = McpAgentStatusCapture {
-        frame_time: 1.0,
-        bound_port: Some(bound.port()),
-        auth_token: Some(token),
-        ..Default::default()
-    };
-    for _ in 0..3 {
-        let _ = step_status_bar_frame(&ctx, &mut app, &mut cap);
+fn when_external_agent_connects(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.gui_state.mcp_agent_status.auth_token.is_some() {
+        return when_external_agent_connects_with_access_token(world);
     }
-
-    world.gui_state.app_ctx = Some(ctx);
-    world.gui_state.app = Some(app);
-    world.gui_state.mcp_agent_status = cap;
-    Ok(())
+    when_external_agent_connects_local(world)
 }
 
 fn when_external_agent_connects_local(world: &mut BddWorld) -> Result<(), StepError> {

@@ -3,10 +3,7 @@
 //! inside-out island pocket helical entry, `Adaptive2D` circular island rest machining,
 //! and `Contour2D` open-chain extension & stock-bound clipping.
 
-use chip_cad::{
-    CadDocument, CadKernel, MeshImportOptions, MonstertruckKernel, SurfaceKind,
-    load_mesh_cad_document,
-};
+use chip_cad::{CadDocument, MeshImportOptions, SurfaceKind, load_mesh_cad_document};
 use chip_cam::{
     AdaptiveClearingParams, BoxAnchor27, ContourCompensation, EntryStrategy, FixedBoxXyAlign,
     FixedBoxZAlign, GeometrySelectionItem, HeightReference, HeightSpec, MachiningBoundaryMode,
@@ -15,7 +12,7 @@ use chip_cam::{
     ToolContainmentMode, WcsOriginMode, WorkOffsetSlot,
 };
 use chip_fixtures::tutorial_adaptive_pocket_step;
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, ParamLength, approx_eq};
+use chip_math::{DVec2, ParamLength, approx_eq};
 use chip_project::ProjectDocument;
 use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
 
@@ -60,10 +57,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.given(
         "a setup with an inside-out 2D Pocket operation around a central island whose channel width leaves a narrow stepover remainder",
         given_inside_out_island_pocket_thin_leaf,
-    );
-    reg.then(
-        "the inside-out island pocket enters via a helical ramp",
-        then_inside_out_island_pocket_enters_via_helical_ramp,
     );
     reg.then(
         "every cutting pass stays clear of the central island",
@@ -328,15 +321,7 @@ fn given_pocket2d_closed_vs_open_outer_boundary(world: &mut BddWorld) -> Result<
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_FRONT_LEFT,
     };
-    setup.stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(stock_w),
-        depth_y: ParamLength::from_mm(stock_h),
-        height_z: ParamLength::from_mm(10.0),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::OffsetFromTop {
-            top_allowance: ParamLength::from_mm(0.0),
-        },
-    };
+    setup.stock = crate::steps::common::fixed_box_stock(stock_w, stock_h, 10.0);
 
     let sk = make_centered_rect_sketch(
         "sk_open",
@@ -495,15 +480,7 @@ fn given_inside_out_island_pocket_thin_leaf(world: &mut BddWorld) -> Result<(), 
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(outer_w + 16.0),
-        depth_y: ParamLength::from_mm(outer_h + 16.0),
-        height_z: ParamLength::from_mm(12.0),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::OffsetFromTop {
-            top_allowance: ParamLength::from_mm(0.0),
-        },
-    };
+    setup.stock = crate::steps::common::fixed_box_stock(outer_w + 16.0, outer_h + 16.0, 12.0);
 
     let tool = flat_endmill("t_isl", 1, tool_d)
         .flute_length(16.0)
@@ -543,7 +520,7 @@ fn given_inside_out_island_pocket_thin_leaf(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-fn then_inside_out_island_pocket_enters_via_helical_ramp(
+pub(super) fn then_inside_out_island_pocket_enters_via_helical_ramp(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let tp = cached_toolpath(world, 0, 0, "op_isl")?;
@@ -605,22 +582,10 @@ fn given_adaptive2d_rest_circular_island(world: &mut BddWorld) -> Result<(), Ste
     let rough_stl = world.rng.f64_step("rest_rough_stl_mm", 0.15, 0.30, 0.05);
     let step = tutorial_adaptive_pocket_step()
         .map_err(|e| StepError::Execution(format!("build tutorial adaptive STEP: {e}")))?;
-    let doc = MonstertruckKernel
-        .load_step_bytes("adap.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
-        .map_err(|e| StepError::Execution(format!("load tutorial adaptive STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("adap.step", step.as_bytes())?;
 
     let mut setup = Setup::new("setup_1", "Top", WorkOffsetSlot::G54);
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(0.0),
-        side_neg_x: ParamLength::from_mm(0.0),
-        side_pos_y: ParamLength::from_mm(0.0),
-        side_neg_y: ParamLength::from_mm(0.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(0.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(20.0),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, 20.0);
 
     let floor = doc
         .faces

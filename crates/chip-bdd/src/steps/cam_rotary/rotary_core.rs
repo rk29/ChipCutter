@@ -32,10 +32,18 @@ use super::{
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // Shared reusable rotary stock simulation step
+    // Shared reusable rotary stock simulation & assertion steps
     reg.when(
         "I run 4th-axis rotary stock simulation for the setup",
         when_run_rotary_stock_simulation_for_setup,
+    );
+    reg.then(
+        "every 2-linear-plus-rotary move stays locked to the rotary centerline",
+        then_rotary_2linear_centerline_locked,
+    );
+    reg.then(
+        "4th-axis rotary stock simulation removes substantial stock material",
+        then_rotary_sim_removes_substantial_material,
     );
 
     // R1
@@ -43,31 +51,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a 2-linear-plus-rotary setup with a 3D rotary shaft inside cylindrical stock configured for continuous spiral and axial-parallel machining across rotary axes",
         given_rotary_2linear_axes,
     );
-    reg.when(
-        "I generate the 2-linear-plus-rotary toolpaths across rotary axes",
-        when_gen_rotary_2linear_axes,
-    );
-    reg.when(
-        "I simulate the 2-linear-plus-rotary setups",
-        when_sim_rotary_2linear_axes,
-    );
-    reg.then(
-        "every 2-linear-plus-rotary move stays locked to the rotary centerline across rotary axes",
-        then_rotary_2linear_axes_centerline_locked,
-    );
-    reg.then(
-        "4th-axis rotary stock simulation removes substantial material across rotary axes",
-        then_rotary_2linear_axes_removes_material,
-    );
 
     // R2
     reg.given(
         "a 2-linear-plus-rotary setup with a wrapped 2D rectangular pocket sketch on cylindrical stock",
         given_wrapped_2d_pocket,
-    );
-    reg.then(
-        "every wrapped pocket move stays locked to the rotary centerline",
-        then_wrapped_2d_pocket_centerline_locked,
     );
     reg.then(
         "the wrapped pocket spans the expected rotary angle and cut radius while removing stock material",
@@ -83,23 +71,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "every indexed operation emits its rotary index angle and retracts to rotary clearance at entry and exit",
         then_indexed_four_flats_angles_and_retracts,
     );
-    reg.then(
-        "4th-axis rotary stock simulation removes substantial material across the four indexed flats",
-        then_indexed_four_flats_removes_material,
-    );
 
     // R4
     reg.given(
         "a simultaneous 4th-axis setup with a helical flute shaft configured for auto-tilt spiral and offset flowline machining across rotary axes",
         given_rotary_4axis_helical,
-    );
-    reg.when(
-        "I generate the simultaneous 4th-axis helical flute toolpaths across rotary axes",
-        when_gen_rotary_4axis_helical,
-    );
-    reg.when(
-        "I simulate the simultaneous 4th-axis helical flute setups",
-        when_sim_rotary_4axis_helical,
     );
     reg.then(
         "the simultaneous 4th-axis passes move smoothly off the rotary centerline across rotary axes",
@@ -109,25 +85,31 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the fixed-offset helical flowline honors the configured lateral offset",
         then_rotary_4axis_helical_lateral_offset,
     );
-    reg.then(
-        "4th-axis rotary stock simulation removes substantial helical flute material",
-        then_rotary_4axis_helical_removes_material,
-    );
 
     // R5
     reg.given(
         "a centerline-locked 2-linear-plus-rotary setup containing a simultaneous 4th-axis operation",
         given_sim4ax_on_2linear_setup,
     );
-    reg.then(
-        "rotary toolpath generation fails with an invalid rotary setup error",
-        then_rotary_reject_invalid_setup,
-    );
 }
 
 // ── Shared reusable rotary stock simulation step ─────────────────────────────────────────────────
 
 fn when_run_rotary_stock_simulation_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) = super::try_run_rotary_sim(world) {
+        return res;
+    }
+    if let Some(res) = crate::steps::orientation_workholding::try_sim_encroaching_rotary_pass(world)
+    {
+        return res;
+    }
+    if let Some(res) = crate::steps::simulation::try_sim_rotary_case(world) {
+        return res;
+    }
+    if world.simulation.enable_surface_finish {
+        return crate::steps::simulation::run_rotary_surface_finish_sim(world);
+    }
+
     let engines: &[SimEngineKind] = if world.cam_rotary.sim_both_engines {
         &[SimEngineKind::Heightmap, SimEngineKind::TriDexel]
     } else {
@@ -269,7 +251,7 @@ fn given_rotary_2linear_axes(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-fn when_gen_rotary_2linear_axes(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_gen_rotary_2linear_axes(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .cam_rotary
         .rotary_2lin_axes
@@ -332,7 +314,7 @@ fn when_gen_rotary_2linear_axes(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-fn when_sim_rotary_2linear_axes(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_sim_rotary_2linear_axes(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .cam_rotary
         .rotary_2lin_axes
@@ -371,6 +353,26 @@ fn when_sim_rotary_2linear_axes(world: &mut BddWorld) -> Result<(), StepError> {
     world.driver_sim_results = vec![sim_x, sim_y];
     world.cam_rotary.rotary_2lin_axes = Some(st);
     Ok(())
+}
+
+fn then_rotary_2linear_centerline_locked(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.cam_rotary.rotary_2lin_axes.is_some() {
+        return then_rotary_2linear_axes_centerline_locked(world);
+    }
+    then_wrapped_2d_pocket_centerline_locked(world)
+}
+
+fn then_rotary_sim_removes_substantial_material(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.cam_rotary.rotary_2lin_axes.is_some() {
+        return then_rotary_2linear_axes_removes_material(world);
+    }
+    if world.cam_rotary.indexed_four_flats.is_some() {
+        return then_indexed_four_flats_removes_material(world);
+    }
+    if world.cam_rotary.rotary_4ax_helical.is_some() {
+        return then_rotary_4axis_helical_removes_material(world);
+    }
+    super::rotary_hardening::then_box_stock_rotary_removes_material(world)
 }
 
 fn then_rotary_2linear_axes_centerline_locked(world: &mut BddWorld) -> Result<(), StepError> {
@@ -786,7 +788,7 @@ fn given_rotary_4axis_helical(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-fn when_gen_rotary_4axis_helical(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_gen_rotary_4axis_helical(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .cam_rotary
         .rotary_4ax_helical
@@ -849,7 +851,7 @@ fn when_gen_rotary_4axis_helical(world: &mut BddWorld) -> Result<(), StepError> 
     Ok(())
 }
 
-fn when_sim_rotary_4axis_helical(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_sim_rotary_4axis_helical(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .cam_rotary
         .rotary_4ax_helical
@@ -1056,7 +1058,7 @@ fn given_sim4ax_on_2linear_setup(world: &mut BddWorld) -> Result<(), StepError> 
     Ok(())
 }
 
-fn then_rotary_reject_invalid_setup(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_rotary_reject_invalid_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let err_msg = world
         .cam_2d
         .last_gen_errors

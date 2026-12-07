@@ -10,10 +10,10 @@ Feature: Per-Setup Model Orientation and Arbitrary Stock Placement
     And I orient and position the part in Setup 2 independently using Euler angles and linear placement
     And I generate toolpaths for the setup
     And I run stock simulation across all setups
-    And I invoke Undo to restore the prior model pose on Setup 2
+    And I invoke Undo
     Then Setup 1 and Setup 2 resolve independent part bounds without altering each other
     And two-setup volumetric carryover reduces Setup 2 starting stock with zero critical crashes or gouges
-    And Undo restores the prior model pose on Setup 2 without disturbing Setup 1
+    And Undo restores the prior project state
 
   Scenario: Arbitrary rotated and translated stock orientation promotes volumetric simulation, clears oriented toolpaths, and round-trips in project files
     Given a setup with a 3D part model and raw stock ready for arbitrary orientation and placement
@@ -23,4 +23,4 @@ Feature: Per-Setup Model Orientation and Arbitrary Stock Placement
     And I save the project file to disk and reload it
     Then tilted stock automatically selects volumetric stock simulation
     And facing and 3D roughing clear the oriented blank with zero rapid crashes or gouges
-    And the reloaded project preserves the exact raw stock pose
+    And reloading the saved project preserves the configured state identically

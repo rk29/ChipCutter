@@ -1,10 +1,7 @@
 //! 2D Adaptive, holding tabs, 3D ball-nose finishing, and V-Carve BDD steps plus shared
 //! canonical `When` toolpath generation.
 
-use chip_cad::{
-    CadDocument, CadKernel, MeshImportOptions, MonstertruckKernel, SurfaceKind,
-    load_mesh_cad_document,
-};
+use chip_cad::{CadDocument, MeshImportOptions, SurfaceKind, load_mesh_cad_document};
 use chip_cam::{
     AdaptiveClearingParams, BoxAnchor27, ContourCompensation, FixedBoxXyAlign, FixedBoxZAlign,
     FixtureBody, FixtureKind, FixtureZRef, GeneratedToolpath, GeometrySelectionItem,
@@ -14,9 +11,7 @@ use chip_cam::{
     WcsOriginMode, WorkOffsetSlot, check_segment_fixture_collision,
     resolve_setup_fixtures_parametric,
 };
-use chip_math::{
-    ArcPolyline2D, ArcSegment2D, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit, ParamLength,
-};
+use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, DVec3, DisplayUnit, ParamLength};
 use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::{CoolantMode, CuttingPreset, SurfaceSpeedPresetSpec, Tool};
@@ -48,7 +43,7 @@ pub fn register(reg: &mut StepRegistry) {
         given_adaptive_2d_with_fixture_clearance,
     );
     reg.then(
-        "every cutting pass remains outside the fixture boundary by at least the generated clearance margin",
+        "generated cutting passes stay clear of setup fixtures",
         then_cutting_passes_outside_fixture_margin,
     );
     reg.then(
@@ -56,18 +51,22 @@ pub fn register(reg: &mut StepRegistry) {
         then_rapids_retract_above_fixture_clearance_height,
     );
 
-    // Outer contour holding tabs (Active + two @ignore edge-case scenarios)
+    // Outer contour holding tabs (composable base + pass/tab modifiers)
     reg.given(
-        "a setup with an outer perimeter contour operation configured with triangular holding tabs shorter than the part height",
-        given_setup_with_outer_contour_triangular_tabs,
+        "a setup with an outer perimeter contour operation",
+        given_setup_with_outer_perimeter_contour_op,
     );
     reg.given(
-        "a setup with an outer perimeter contour operation configured with roughing passes, a finishing pass, and triangular holding tabs shorter than the part height",
-        given_setup_with_rough_and_finish_contour_triangular_tabs,
+        "roughing passes and a finishing pass",
+        given_roughing_passes_and_finishing_pass,
     );
     reg.given(
-        "a setup with an outer perimeter contour operation configured with automatic triangular holding tabs including a tab near the perimeter start point",
-        given_setup_with_automatic_tabs_near_perimeter_start,
+        "triangular holding tabs shorter than the part height",
+        given_triangular_holding_tabs,
+    );
+    reg.given(
+        "automatic triangular holding tabs including a tab near the perimeter start point",
+        given_automatic_triangular_tabs_near_perimeter_start,
     );
     reg.then(
         "the toolpath ramps over every generated tab location on every pass below the generated tab top height",
@@ -110,6 +109,13 @@ pub fn register(reg: &mut StepRegistry) {
 // ── Shared canonical toolpath generation (Rule 4) ────────────────────────────────────────────────
 
 fn when_generate_toolpaths_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) = crate::steps::cam_rotary::try_generate_rotary_toolpaths(world) {
+        return res;
+    }
+    if let Some(res) = crate::steps::keepout_reach::try_generate_keepout_toolpaths(world) {
+        return res;
+    }
+
     let mut project = world
         .project
         .take()
@@ -270,13 +276,7 @@ fn given_setup_with_pocketed_part_and_overlapping_fixture(
         .f64_step("adaptive_pocket_depth_mm", 4.0, 6.0, 0.5);
 
     let step = build_pocketed_plate_step(lx, ly, lz, pkt_margin, pkt_depth)?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_pocketed_plate.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load pocketed plate STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("bdd_pocketed_plate.step", step.as_bytes())?;
     let sha = compute_sha256_hex(step.as_bytes());
 
     let mut project = ProjectDocument::new("Adaptive Fixture Avoidance Project");
@@ -288,17 +288,7 @@ fn given_setup_with_pocketed_part_and_overlapping_fixture(
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(0.0),
-        side_neg_x: ParamLength::from_mm(0.0),
-        side_pos_y: ParamLength::from_mm(0.0),
-        side_neg_y: ParamLength::from_mm(0.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(0.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(lz),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, lz);
     setup.auto_avoid_fixtures_on_rapids = true;
 
     // Place a ToeClamp overlapping the +X outer edge of the pocket area (`x_wcs` near `+lx/2 - pkt_margin`),
@@ -627,6 +617,11 @@ fn dist_point_segment_2d(p: DVec2, a: DVec2, b: DVec2) -> f64 {
 }
 
 fn then_cutting_passes_outside_fixture_margin(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) =
+        crate::steps::fixture_plate::try_verify_toolpaths_clear_of_plate_hardware(world)
+    {
+        return res;
+    }
     let af = world
         .adaptive_fixture
         .as_ref()
@@ -669,31 +664,25 @@ fn then_rapids_retract_above_fixture_clearance_height(
 
 // ── Outer Contour Holding Tabs ───────────────────────────────────────────────────────────────────
 
-fn given_setup_with_outer_contour_triangular_tabs(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("tabs_part_x_mm", 56.0, 68.0, 2.0);
-    let ly = world.rng.f64_step("tabs_part_y_mm", 38.0, 48.0, 2.0);
-    let lz = world.rng.f64_step("tabs_part_z_mm", 8.0, 14.0, 1.0);
-    let tab_count = world.rng.u32_range("tabs_count", 3, 4);
-    let tab_width = world.rng.f64_step("tabs_width_mm", 5.0, 8.0, 0.5);
-    let tab_height = world
-        .rng
-        .f64_step("tabs_height_mm", 1.5, (lz * 0.35).max(2.0), 0.5);
-    let ramp_angle = world.rng.f64_step("tabs_ramp_angle_deg", 20.0, 40.0, 5.0);
-    let tool_d = world.rng.f64_step("tabs_tool_dia_mm", 3.0, 6.0, 1.0);
+struct OuterContourSpec<'a> {
+    project_title: &'a str,
+    step_name: &'a str,
+    setup_name: &'a str,
+    op_id: &'a str,
+    op_name: &'a str,
+}
 
-    let step =
-        build_parametric_plate_step("bdd_tabs_part.step", [lx, ly, lz], 0.0, &[], &[], false)?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_tabs_part.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load tabs part STEP: {e}")))?;
+fn build_outer_contour_plate_project(
+    world: &mut BddWorld,
+    dims: [f64; 3],
+    tool_d: f64,
+    spec: OuterContourSpec<'_>,
+) -> Result<(), StepError> {
+    let [lx, ly, lz] = dims;
+    let step = build_parametric_plate_step(spec.step_name, dims, 0.0, &[], &[], false)?;
+    let doc = crate::steps::common::load_step_doc(spec.step_name, step.as_bytes())?;
     let sha = compute_sha256_hex(step.as_bytes());
 
-    // Find bottom planar face's outer loop (bottom face has normal -Z -> loop winds CW from +Z,
-    // so LeftClimb offsets OUTSIDE the part cleanly!).
     let bottom_face = doc
         .faces
         .iter()
@@ -714,55 +703,128 @@ fn given_setup_with_outer_contour_triangular_tabs(world: &mut BddWorld) -> Resul
         .bind_loop(outer_loop_id)
         .ok_or_else(|| StepError::Execution("failed to bind outer contour loop".to_string()))?;
 
-    let mut project = ProjectDocument::new("Outer Contour Holding Tabs Project");
+    let mut project = ProjectDocument::new(spec.project_title);
     project
         .models
-        .push(ModelEntry::new("model_1", "bdd_tabs_part.step", &sha));
-    world.set_primary_model_bytes("bdd_tabs_part.step", step.into_bytes());
+        .push(ModelEntry::new("model_1", spec.step_name, &sha));
+    world.set_primary_model_bytes(spec.step_name, step.into_bytes());
     let tool = make_flat_endmill("bdd_tabs_flat", 1, tool_d);
     project.ensure_tool_embedded(&tool);
 
     let xy_margin = tool_d + 4.0;
-    let mut setup = Setup::new("setup_1", "Setup 1 — Contour Tabs", WorkOffsetSlot::G54);
+    let mut setup = Setup::new("setup_1", spec.setup_name, WorkOffsetSlot::G54);
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(xy_margin),
-        side_neg_x: ParamLength::from_mm(xy_margin),
-        side_pos_y: ParamLength::from_mm(xy_margin),
-        side_neg_y: ParamLength::from_mm(xy_margin),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(0.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(lz),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(xy_margin, 0.0, 0.0, lz);
 
     let resolved = setup
         .resolve_immutable(&doc, DisplayUnit::Millimeter)
         .map_err(|e| StepError::Execution(format!("resolve contour tabs setup: {e}")))?;
     let part_bottom_z_wcs = resolved.model_aabb_wcs.min.z;
 
-    let half_x = 0.5 * lx;
-    let half_y = 0.5 * ly;
-
-    // Place generated triangular holding tabs at well-separated straight-edge positions strictly
-    // away from corners and the longest-edge contour seam midpoint `(0, ±half_y)`.
-    let candidate_xy: Vec<DVec2> = vec![
-        DVec2::new(-half_x, world.rng.f64_step("tab_0_y_mm", -5.0, 5.0, 1.0)),
-        DVec2::new(half_x, world.rng.f64_step("tab_1_y_mm", -5.0, 5.0, 1.0)),
-        DVec2::new(world.rng.f64_step("tab_2_x_mm", -16.0, -11.0, 1.0), half_y),
-        DVec2::new(world.rng.f64_step("tab_3_x_mm", 11.0, 16.0, 1.0), -half_y),
-    ];
-
-    let sel_items = vec![GeometrySelectionItem::ClosedLoop {
-        binding: loop_binding.clone(),
+    let mut op = Operation::new(spec.op_id, spec.op_name, OperationKind::Contour2D);
+    op.tool_id = Some(tool.id.clone());
+    op.preset_id = tool.presets.first().map(|p| p.id.clone());
+    op.selections = vec![GeometrySelectionItem::ClosedLoop {
+        binding: loop_binding,
         reverse: false,
         side_flip: false,
     }];
+    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+    op.passes.multiple_depths = true;
+    op.passes.max_stepdown = ParamLength::from_mm((lz * 0.4).max(2.5));
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+    if let StrategyParams::Contour2D(p) = op.strategy_mut() {
+        p.compensation = ContourCompensation::LeftClimb;
+        p.roughing_passes = 1;
+        p.finish_passes = 0;
+    }
+    setup.operations.push(op);
+
+    let half_x = 0.5 * lx;
+    let half_y = 0.5 * ly;
+    let outer_contour_wcs = closed_polygon_polyline(&[
+        DVec2::new(-half_x, -half_y),
+        DVec2::new(half_x, -half_y),
+        DVec2::new(half_x, half_y),
+        DVec2::new(-half_x, half_y),
+    ]);
+    project.setups = vec![setup];
+
+    world.project = Some(project);
+    world.cad_doc = Some(doc);
+    world.cad_revision = 1;
+    world.active_setup_idx = 0;
+    world.holding_tabs = Some(HoldingTabsState {
+        part_height_mm: lz,
+        tab_count: 0,
+        tab_width_mm: 0.0,
+        tab_height_mm: 0.0,
+        ramp_angle_deg: 0.0,
+        part_bottom_z_wcs,
+        outer_contour_wcs,
+    });
+    Ok(())
+}
+
+fn given_setup_with_outer_perimeter_contour_op(world: &mut BddWorld) -> Result<(), StepError> {
+    let lx = world.rng.f64_step("tabs_part_x_mm", 56.0, 68.0, 2.0);
+    let ly = world.rng.f64_step("tabs_part_y_mm", 38.0, 48.0, 2.0);
+    let lz = world.rng.f64_step("tabs_part_z_mm", 8.0, 14.0, 1.0);
+    let tool_d = world.rng.f64_step("tabs_tool_dia_mm", 3.0, 6.0, 1.0);
+    build_outer_contour_plate_project(
+        world,
+        [lx, ly, lz],
+        tool_d,
+        OuterContourSpec {
+            project_title: "Outer Contour Holding Tabs Project",
+            step_name: "bdd_tabs_part.step",
+            setup_name: "Setup 1 — Contour Tabs",
+            op_id: "op_contour_tabs",
+            op_name: "Outer Profile + Tabs",
+        },
+    )
+}
+
+pub(crate) fn attach_manual_holding_tabs(
+    world: &mut BddWorld,
+    tab_count: u32,
+    tab_width: f64,
+    tab_height: f64,
+    profile: TabProfileKind,
+    ramp_angle_deg: f64,
+    candidate_xy: Vec<DVec2>,
+) -> Result<(), StepError> {
+    let part_bottom_z_wcs = world
+        .holding_tabs
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("holding_tabs".to_string()))?
+        .part_bottom_z_wcs;
+
+    let doc = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let project = world
+        .project
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let setup = project
+        .setups
+        .get_mut(world.active_setup_idx)
+        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let resolved = setup
+        .resolve_immutable(doc, DisplayUnit::Millimeter)
+        .map_err(|e| StepError::Execution(format!("resolve contour tabs setup: {e}")))?;
+    let op = setup
+        .operations
+        .first_mut()
+        .ok_or_else(|| StepError::MissingState("contour operation".to_string()))?;
     let extracted =
-        chip_cam::extract_selection_features_with_sketches(&doc, &[], &resolved, &sel_items)
+        chip_cam::extract_selection_features_with_sketches(doc, &[], &resolved, &op.selections)
             .map_err(|e| StepError::Execution(format!("extract outer contour for tabs: {e}")))?;
     let contour_poly = extracted
         .features
@@ -792,57 +854,58 @@ fn given_setup_with_outer_contour_triangular_tabs(world: &mut BddWorld) -> Resul
         });
     }
 
-    let mut op = Operation::new(
-        "op_contour_tabs",
-        "Outer Profile + Tabs",
-        OperationKind::Contour2D,
-    );
-    op.tool_id = Some(tool.id.clone());
-    op.preset_id = tool.presets.first().map(|p| p.id.clone());
-    op.selections = sel_items;
-    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-    op.passes.multiple_depths = true;
-    op.passes.max_stepdown = ParamLength::from_mm((lz * 0.4).max(2.5));
-    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
-    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
     if let StrategyParams::Contour2D(p) = op.strategy_mut() {
-        p.compensation = ContourCompensation::LeftClimb;
-        p.roughing_passes = 1;
-        p.finish_passes = 0;
         p.tabs.enabled = true;
         p.tabs.placement = TabPlacementMode::Manual;
         p.tabs.manual_anchors = manual_anchors;
-        p.tabs.profile = TabProfileKind::Triangular {
-            ramp_angle_deg: ramp_angle,
-        };
+        p.tabs.profile = profile;
         p.tabs.width = ParamLength::from_mm(tab_width);
         p.tabs.height = ParamLength::from_mm(tab_height);
     }
-    setup.operations.push(op);
-    let outer_contour_wcs = closed_polygon_polyline(&[
-        DVec2::new(-half_x, -half_y),
-        DVec2::new(half_x, -half_y),
-        DVec2::new(half_x, half_y),
-        DVec2::new(-half_x, half_y),
-    ]);
 
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.holding_tabs = Some(HoldingTabsState {
-        part_height_mm: lz,
-        tab_count,
-        tab_width_mm: tab_width,
-        tab_height_mm: tab_height,
-        ramp_angle_deg: ramp_angle,
-        part_bottom_z_wcs,
-        outer_contour_wcs,
-    });
+    if let Some(st) = world.holding_tabs.as_mut() {
+        st.tab_count = tab_count;
+        st.tab_width_mm = tab_width;
+        st.tab_height_mm = tab_height;
+        st.ramp_angle_deg = ramp_angle_deg;
+    }
     Ok(())
+}
+
+fn given_triangular_holding_tabs(world: &mut BddWorld) -> Result<(), StepError> {
+    let st = world
+        .holding_tabs
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("holding_tabs".to_string()))?;
+    let lz = st.part_height_mm;
+    let aabb = st.outer_contour_wcs.exact_aabb();
+    let half_x = 0.5 * aabb.size().x;
+    let half_y = 0.5 * aabb.size().y;
+
+    let tab_count = world.rng.u32_range("tabs_count", 3, 4);
+    let tab_width = world.rng.f64_step("tabs_width_mm", 5.0, 8.0, 0.5);
+    let tab_height = world
+        .rng
+        .f64_step("tabs_height_mm", 1.5, (lz * 0.35).max(2.0), 0.5);
+    let ramp_angle = world.rng.f64_step("tabs_ramp_angle_deg", 20.0, 40.0, 5.0);
+
+    let candidate_xy = vec![
+        DVec2::new(-half_x, world.rng.f64_step("tab_0_y_mm", -5.0, 5.0, 1.0)),
+        DVec2::new(half_x, world.rng.f64_step("tab_1_y_mm", -5.0, 5.0, 1.0)),
+        DVec2::new(world.rng.f64_step("tab_2_x_mm", -16.0, -11.0, 1.0), half_y),
+        DVec2::new(world.rng.f64_step("tab_3_x_mm", 11.0, 16.0, 1.0), -half_y),
+    ];
+    attach_manual_holding_tabs(
+        world,
+        tab_count,
+        tab_width,
+        tab_height,
+        TabProfileKind::Triangular {
+            ramp_angle_deg: ramp_angle,
+        },
+        ramp_angle,
+        candidate_xy,
+    )
 }
 
 /// Verifies `tp` emits triangular `TabRamp` segments ramping up to `tab_top_z` over every generated
@@ -962,10 +1025,7 @@ fn then_toolpath_ramps_over_all_tabs(world: &mut BddWorld) -> Result<(), StepErr
     verify_toolpath_ramps_over_tabs(&tp, st.tab_count, tab_top_z, tool_r)
 }
 
-fn given_setup_with_rough_and_finish_contour_triangular_tabs(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    given_setup_with_outer_contour_triangular_tabs(world)?;
+fn given_roughing_passes_and_finishing_pass(world: &mut BddWorld) -> Result<(), StepError> {
     let rough_passes = world.rng.u32_range("tabs_roughing_passes", 1, 2);
     let rough_stepover = world
         .rng
@@ -1152,7 +1212,7 @@ pub fn verify_all_radial_passes_ramp_over_tabs(
     Ok(())
 }
 
-fn given_setup_with_automatic_tabs_near_perimeter_start(
+fn given_automatic_triangular_tabs_near_perimeter_start(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     // Aspect ratio `ly / lx ≈ 0.70` with 5 automatic tabs places one automatic tab within ~1 mm
@@ -1172,87 +1232,30 @@ fn given_setup_with_automatic_tabs_near_perimeter_start(
         .f64_step("auto_tabs_ramp_angle_deg", 25.0, 40.0, 5.0);
     let tool_d = world.rng.f64_step("auto_tabs_tool_dia_mm", 3.0, 5.0, 1.0);
 
-    let step = build_parametric_plate_step(
-        "bdd_auto_tabs_part.step",
+    build_outer_contour_plate_project(
+        world,
         [lx, ly, lz],
-        0.0,
-        &[],
-        &[],
-        false,
+        tool_d,
+        OuterContourSpec {
+            project_title: "Automatic Tabs Seam Alignment Project",
+            step_name: "bdd_auto_tabs_part.step",
+            setup_name: "Setup 1 — Auto Tabs",
+            op_id: "op_auto_tabs",
+            op_name: "Outer Profile Auto Tabs",
+        },
     )?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_auto_tabs_part.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load auto-tabs part STEP: {e}")))?;
-    let sha = compute_sha256_hex(step.as_bytes());
 
-    let bottom_face = doc
-        .faces
-        .iter()
-        .find(|f| {
-            matches!(
-                f.surface,
-                SurfaceKind::Plane { origin_mm, normal }
-                if normal.z < -0.99 && origin_mm.z.abs() < 0.05
-            )
-        })
-        .ok_or_else(|| StepError::Execution("missing bottom planar face".to_string()))?;
-    let outer_loop_id = bottom_face
-        .outer_loop
-        .ok_or_else(|| StepError::Execution("bottom face missing outer_loop".to_string()))?;
-    let loop_binding = doc
-        .bind_loop(outer_loop_id)
-        .ok_or_else(|| StepError::Execution("failed to bind outer contour loop".to_string()))?;
-
-    let mut project = ProjectDocument::new("Automatic Tabs Seam Alignment Project");
-    project
-        .models
-        .push(ModelEntry::new("model_1", "bdd_auto_tabs_part.step", &sha));
-    world.set_primary_model_bytes("bdd_auto_tabs_part.step", step.into_bytes());
-    let tool = make_flat_endmill("bdd_auto_tabs_flat", 1, tool_d);
-    project.ensure_tool_embedded(&tool);
-
-    let xy_margin = tool_d + 4.0;
-    let mut setup = Setup::new("setup_1", "Setup 1 — Auto Tabs", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(xy_margin),
-        side_neg_x: ParamLength::from_mm(xy_margin),
-        side_pos_y: ParamLength::from_mm(xy_margin),
-        side_neg_y: ParamLength::from_mm(xy_margin),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(0.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(lz),
-        round_increment_mm: None,
-    };
-
-    let mut op = Operation::new(
-        "op_auto_tabs",
-        "Outer Profile Auto Tabs",
-        OperationKind::Contour2D,
-    );
-    op.tool_id = Some(tool.id.clone());
-    op.preset_id = tool.presets.first().map(|p| p.id.clone());
-    op.selections.push(GeometrySelectionItem::ClosedLoop {
-        binding: loop_binding,
-        reverse: false,
-        side_flip: false,
-    });
-    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+    let project = world
+        .project
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let setup = &mut project.setups[world.active_setup_idx];
+    let op = setup
+        .operations
+        .first_mut()
+        .ok_or_else(|| StepError::MissingState("auto-tabs contour operation".to_string()))?;
     op.passes.multiple_depths = false;
-    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
-    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
     if let StrategyParams::Contour2D(p) = op.strategy_mut() {
-        p.compensation = ContourCompensation::LeftClimb;
-        p.roughing_passes = 1;
-        p.finish_passes = 0;
         p.tabs.enabled = true;
         p.tabs.placement = TabPlacementMode::Automatic {
             count: tab_count,
@@ -1270,38 +1273,14 @@ fn given_setup_with_automatic_tabs_near_perimeter_start(
     op_multi.name = "Outer Profile Auto Tabs (Multi-Depth)".to_string();
     op_multi.passes.multiple_depths = true;
     op_multi.passes.max_stepdown = ParamLength::from_mm((tab_height * 0.45).max(0.5));
-
-    setup.operations.push(op);
     setup.operations.push(op_multi);
 
-    let resolved = setup
-        .resolve_immutable(&doc, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve auto-tabs setup: {e}")))?;
-    let part_bottom_z_wcs = resolved.model_aabb_wcs.min.z;
-
-    let half_x = 0.5 * lx;
-    let half_y = 0.5 * ly;
-    let outer_contour_wcs = closed_polygon_polyline(&[
-        DVec2::new(-half_x, -half_y),
-        DVec2::new(half_x, -half_y),
-        DVec2::new(half_x, half_y),
-        DVec2::new(-half_x, half_y),
-    ]);
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.holding_tabs = Some(HoldingTabsState {
-        part_height_mm: lz,
-        tab_count,
-        tab_width_mm: tab_width,
-        tab_height_mm: tab_height,
-        ramp_angle_deg: ramp_angle,
-        part_bottom_z_wcs,
-        outer_contour_wcs,
-    });
+    if let Some(st) = world.holding_tabs.as_mut() {
+        st.tab_count = tab_count;
+        st.tab_width_mm = tab_width;
+        st.tab_height_mm = tab_height;
+        st.ramp_angle_deg = ramp_angle;
+    }
     Ok(())
 }
 
@@ -1524,17 +1503,7 @@ fn given_setup_with_curved_3d_surface(world: &mut BddWorld) -> Result<(), StepEr
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(0.0),
-        side_neg_x: ParamLength::from_mm(0.0),
-        side_pos_y: ParamLength::from_mm(0.0),
-        side_neg_y: ParamLength::from_mm(0.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(0.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(base_h + amp),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, base_h + amp);
     project.setups = vec![setup];
 
     world.project = Some(project);

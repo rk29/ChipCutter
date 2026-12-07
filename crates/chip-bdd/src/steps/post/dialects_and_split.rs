@@ -1,14 +1,14 @@
 //! Split-by-tool posting, inch/canned-drill cycles, and 4th-axis rotary vs. rotary-wrap
 //! G-code dialect BDD steps (`behavior/post/split_by_tool_and_dialects.feature`).
 
-use chip_cad::{CadKernel, MonstertruckKernel, SurfaceKind};
+use chip_cad::SurfaceKind;
 use chip_cam::{
     BoxAnchor27, DrillCycleKind, GeometrySelectionItem, HoleMachiningMode, Operation,
     OperationKind, RotaryAxisKind, RotaryDirection, RotaryDriveMode, RotaryPatternMode, Setup,
     StockAxis, StockConfig, StrategyParams, WcsOriginMode, WorkOffsetSlot,
 };
 use chip_cl::ClEvent;
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, MM_PER_INCH, ParamLength};
+use chip_math::{MM_PER_INCH, ParamLength};
 use chip_post::{
     PostOutputFile, PostUnits, SwapAxisTarget, ToolChangeMode, builtin_post_profiles,
     clone_post_profile, resolve_post_profile,
@@ -47,14 +47,6 @@ pub fn register(reg: &mut StepRegistry) {
         "a setup containing a generated peck-drilling operation across cylindrical holes",
         given_setup_with_generated_peck_drilling,
     );
-    reg.when(
-        "I post the drilling setup with an inch native canned-cycle post-processor",
-        when_post_drilling_native_inch,
-    );
-    reg.when(
-        "I post the drilling setup with an inch cycle-expanding post-processor",
-        when_post_drilling_expanded_inch,
-    );
     reg.then(
         "the native inch drilling output emits inch mode with canned drill cycles at scaled hole coordinates",
         then_verify_inch_native_drilling,
@@ -68,14 +60,6 @@ pub fn register(reg: &mut StepRegistry) {
     reg.given(
         "a 4th-axis rotary setup containing a generated simultaneous rotary operation",
         given_rotary_4axis_setup_with_simultaneous_op,
-    );
-    reg.when(
-        "I post the 4th-axis setup with a simultaneous 4th-axis post-processor",
-        when_post_rotary_4axis,
-    );
-    reg.when(
-        "I post the 4th-axis setup with a rotary-wrap post-processor",
-        when_post_rotary_wrap,
     );
     reg.then(
         "the simultaneous 4th-axis G-code emits inverse-time feedrates with rotary axis motion and restores feed-per-minute mode",
@@ -135,13 +119,7 @@ fn given_project_targeting_split_by_tool_post(world: &mut BddWorld) -> Result<()
     let suffix = world.rng.u32_range("split_job_suffix", 100, 999);
     let step =
         build_parametric_plate_step("bdd_split_part.step", [lx, ly, lz], 0.0, &[], &[], false)?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_split_part.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load split part STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("bdd_split_part.step", step.as_bytes())?;
     let sha = compute_sha256_hex(step.as_bytes());
 
     let mut project = ProjectDocument::new(format!("Split Tool Job {suffix}"));
@@ -154,17 +132,7 @@ fn given_project_targeting_split_by_tool_post(world: &mut BddWorld) -> Result<()
         WorkOffsetSlot::G54,
     );
     setup.post_profile = profile.id;
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(2.0),
-        side_neg_x: ParamLength::from_mm(2.0),
-        side_pos_y: ParamLength::from_mm(2.0),
-        side_neg_y: ParamLength::from_mm(2.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(1.5),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(lz + 1.5),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(2.0, 1.5, 0.0, lz + 1.5);
     project.setups = vec![setup];
 
     world.project = Some(project);
@@ -358,13 +326,7 @@ fn given_setup_with_generated_peck_drilling(world: &mut BddWorld) -> Result<(), 
         &[],
         false,
     )?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_drill_plate.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load drill plate STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("bdd_drill_plate.step", step.as_bytes())?;
     let sha = compute_sha256_hex(step.as_bytes());
 
     let mut project = ProjectDocument::new("Inch Canned Drill Job");
@@ -379,17 +341,7 @@ fn given_setup_with_generated_peck_drilling(world: &mut BddWorld) -> Result<(), 
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(0.0),
-        side_neg_x: ParamLength::from_mm(0.0),
-        side_pos_y: ParamLength::from_mm(0.0),
-        side_neg_y: ParamLength::from_mm(0.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(0.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(lz),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, lz);
 
     let mut op = Operation::new("op_peck_drill", "Deep Peck Drill", OperationKind::DrillBore);
     op.tool_id = Some(drill.id.clone());
@@ -472,6 +424,26 @@ fn given_setup_with_generated_peck_drilling(world: &mut BddWorld) -> Result<(), 
     world.active_setup_idx = 0;
     world.post_state.expected_drill_holes_wcs_mm = expected_holes;
     Ok(())
+}
+
+pub(super) fn try_post_dialects(world: &mut BddWorld) -> Option<Result<(), StepError>> {
+    if !world.post_state.expected_drill_holes_wcs_mm.is_empty() {
+        return Some((|| {
+            when_post_drilling_native_inch(world)?;
+            when_post_drilling_expanded_inch(world)
+        })());
+    }
+    if world.project.as_ref().is_some_and(|p| {
+        p.setups
+            .first()
+            .is_some_and(|s| s.rotary.mode == RotaryDriveMode::Simultaneous4Axis)
+    }) {
+        return Some((|| {
+            when_post_rotary_4axis(world)?;
+            when_post_rotary_wrap(world)
+        })());
+    }
+    None
 }
 
 fn when_post_drilling_native_inch(world: &mut BddWorld) -> Result<(), StepError> {
@@ -757,13 +729,7 @@ fn given_rotary_4axis_setup_with_simultaneous_op(world: &mut BddWorld) -> Result
         &[],
         false,
     )?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_rotary_part.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load rotary STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("bdd_rotary_part.step", step.as_bytes())?;
     let sha = compute_sha256_hex(step.as_bytes());
 
     let mut project = ProjectDocument::new("4th-Axis Simultaneous Rotary Job");

@@ -67,10 +67,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "I add a low-profile vise preset to the setup",
         when_add_low_profile_vise_serrated,
     );
-    reg.then(
-        "project validation reports a jaw opening capacity error for the low-profile vise",
-        then_validation_reports_jaw_opening_error,
-    );
 
     // Matched machinist parallels
     reg.given(
@@ -81,21 +77,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "I add matched machinist parallels supporting the stock outer edges to the setup",
         when_add_matched_parallels,
     );
-    reg.when(
-        "I simulate a cutter pass encroaching into the matched machinist parallels",
-        when_simulate_encroaching_parallels_pass,
-    );
     reg.then(
         "the matched machinist parallels elevate the stock with an open central through-cut channel",
         then_parallels_elevate_stock_with_open_channel,
-    );
-    reg.then(
-        "the safe through-cut simulation reports zero fixture collisions",
-        then_safe_through_cut_zero_fixture_collisions,
-    );
-    reg.then(
-        "the encroaching cutter pass reports a critical fixture collision diagnostic",
-        then_encroaching_pass_reports_fixture_collision,
     );
 
     // 1-2-3 setup blocks
@@ -110,10 +94,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.then(
         "the 1-2-3 setup blocks match the selected face-up orientation height",
         then_block123_matches_orientation_height,
-    );
-    reg.then(
-        "reloading the saved project preserves the 1-2-3 setup block configuration identically",
-        then_reloaded_project_preserves_block123,
     );
 }
 
@@ -531,6 +511,7 @@ fn then_low_profile_vise_clamps_on_step_jaws_with_body(
 // ── Low-Profile Vise Jaw Opening Capacity Error ──────────────────────────────────────────────────
 
 fn given_setup_wider_than_low_profile_vise_capacity(world: &mut BddWorld) -> Result<(), StepError> {
+    world.cam_2d.expected_validation_error = Some(then_validation_reports_jaw_opening_error);
     let sx = world.rng.f64_step("lpv_over_stock_x_mm", 70.0, 96.0, 4.0);
     let sy = world.rng.f64_step("lpv_over_stock_y_mm", 136.0, 168.0, 4.0);
     let sz = world.rng.f64_step("lpv_over_stock_z_mm", 16.0, 24.0, 2.0);
@@ -739,6 +720,21 @@ fn when_add_matched_parallels(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
+pub(super) fn try_sim_encroaching_parallels(world: &mut BddWorld) -> Option<Result<(), StepError>> {
+    if world
+        .setups_state
+        .expanded_workholding
+        .pending_encroaching_parallels
+    {
+        world
+            .setups_state
+            .expanded_workholding
+            .pending_encroaching_parallels = false;
+        return Some(when_simulate_encroaching_parallels_pass(world));
+    }
+    None
+}
+
 fn when_simulate_encroaching_parallels_pass(world: &mut BddWorld) -> Result<(), StepError> {
     let base_proj = world
         .project
@@ -888,6 +884,34 @@ fn then_parallels_elevate_stock_with_open_channel(world: &mut BddWorld) -> Resul
     Ok(())
 }
 
+pub(super) fn try_verify_safe_parallels_zero_collisions(
+    world: &mut BddWorld,
+) -> Option<Result<(), StepError>> {
+    if world
+        .setups_state
+        .expanded_workholding
+        .expected_parallels
+        .is_some()
+    {
+        return Some(then_safe_through_cut_zero_fixture_collisions(world));
+    }
+    None
+}
+
+pub(super) fn try_verify_encroaching_parallels_collision(
+    world: &mut BddWorld,
+) -> Option<Result<(), StepError>> {
+    if world
+        .setups_state
+        .expanded_workholding
+        .encroaching_sim
+        .is_some()
+    {
+        return Some(then_encroaching_pass_reports_fixture_collision(world));
+    }
+    None
+}
+
 fn then_safe_through_cut_zero_fixture_collisions(world: &mut BddWorld) -> Result<(), StepError> {
     let sim = world
         .driver_sim_results
@@ -923,6 +947,7 @@ fn then_encroaching_pass_reports_fixture_collision(world: &mut BddWorld) -> Resu
 // ── 1-2-3 Setup Blocks ───────────────────────────────────────────────────────────────────────────
 
 fn given_setup_with_stock_and_op_across_stock(world: &mut BddWorld) -> Result<(), StepError> {
+    world.cam_2d.expected_reload_check = Some(then_reloaded_project_preserves_block123);
     let sx = world.rng.f64_step("b123_stock_x_mm", 84.0, 112.0, 4.0);
     let sy = world.rng.f64_step("b123_stock_y_mm", 76.0, 100.0, 4.0);
     let sz = world.rng.f64_step("b123_stock_z_mm", 16.0, 24.0, 2.0);

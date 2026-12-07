@@ -19,6 +19,14 @@ fn all_discovered_feature_steps_are_bound() {
             errors.join("\n  - ")
         );
     }
+    let unused = registry.unused_bindings(ALL_SCENARIOS);
+    if !unused.is_empty() {
+        panic!(
+            "Orphaned/unused step bindings detected in StepRegistry ({}):\n  - {}",
+            unused.len(),
+            unused.join("\n  - ")
+        );
+    }
 }
 
 #[test]

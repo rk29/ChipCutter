@@ -119,7 +119,8 @@ pub struct CadMeasureScenarioState {
     pub bore2_face: FaceId,
     pub bore2_diameter_mm: f64,
     pub expected_spacing_mm: f64,
-    pub last_result: Option<MeasurementResult>,
+    pub single_result: Option<MeasurementResult>,
+    pub pair_result: Option<MeasurementResult>,
 }
 
 /// Scenario state carried on [`crate::world::BddWorld`] for CAD, mesh import, transform,

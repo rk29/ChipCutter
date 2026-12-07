@@ -13,4 +13,4 @@ Feature: Helical Thread Milling
   Scenario: Configuring a thread mill with a pitch mismatch or insufficient pilot-hole clearance fails with a clear error
     Given a setup with thread milling operations that have a multi-form pitch mismatch or insufficient pilot-hole clearance
     When I attempt to generate toolpaths for the setup
-    Then toolpath generation fails for both thread milling operations with clear geometry errors
+    Then toolpath generation fails with an actionable error

@@ -13,7 +13,6 @@ Feature: Portable Project Bundles
 
   Scenario: Unpacking a corrupted or path-traversal portable project bundle is rejected with a clear error
     Given a corrupted portable .chipz bundle and a portable .chipz bundle containing an unsafe path-traversal entry
-    When I attempt to unpack the corrupted portable .chipz bundle
-    And I attempt to unpack the path-traversal portable .chipz bundle
+    When I attempt to unpack the invalid portable .chipz bundles
     Then unpacking the corrupted bundle fails with an archive error
     And unpacking the path-traversal bundle is rejected without writing outside the extraction directory

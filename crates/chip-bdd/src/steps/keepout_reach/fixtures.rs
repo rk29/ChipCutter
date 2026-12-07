@@ -1,12 +1,12 @@
 //! Domain-specific geometry builders, tool fixtures, and clearance helpers for
 //! fixture/keep-out avoidance and reach inspection BDD scenarios.
 
-use chip_cad::{CadDocument, CadKernel, FaceId, MonstertruckKernel, SurfaceKind};
+use chip_cad::{CadDocument, FaceId, SurfaceKind};
 use chip_cam::{
-    BoxAnchor27, GeneratedToolpath, ResolvedSetup, SegmentMotion3D, Setup, StockConfig,
-    WcsOriginMode, WorkOffsetSlot,
+    BoxAnchor27, GeneratedToolpath, ResolvedSetup, SegmentMotion3D, Setup, WcsOriginMode,
+    WorkOffsetSlot,
 };
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DisplayUnit, ParamLength};
+use chip_math::DisplayUnit;
 use monstertruck_modeling::{Face, Point3, Solid, Vector3, Wire, builder};
 
 use crate::{builders::geometry::serialize_solid_step_bytes, registry::StepError};
@@ -50,9 +50,7 @@ pub(super) fn build_filleted_l_plate_step(
         .map_err(|e| StepError::Execution(format!("attach L-plate bottom face: {e}")))?;
     let solid: Solid = builder::extrude(&bottom_face, Vector3::new(0.0, 0.0, pocket_depth_mm));
     let step_bytes = serialize_solid_step_bytes(solid, file_name)?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(file_name, &step_bytes, DEFAULT_TESS_CHORD_TOL_MM)
-        .map_err(|e| StepError::Execution(format!("load filleted L-plate STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc(file_name, &step_bytes)?;
     let fillet_face_id = doc
         .faces
         .iter()
@@ -81,17 +79,7 @@ pub(super) fn zero_margin_setup(doc: &CadDocument) -> Result<(Setup, ResolvedSet
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(0.0),
-        side_neg_x: ParamLength::from_mm(0.0),
-        side_pos_y: ParamLength::from_mm(0.0),
-        side_neg_y: ParamLength::from_mm(0.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(0.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(12.0),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, 12.0);
     let rs = setup
         .resolve(doc, DisplayUnit::Millimeter)
         .map_err(|e| StepError::Execution(format!("resolve reach setup: {e}")))?;

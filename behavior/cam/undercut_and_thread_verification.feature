@@ -23,7 +23,7 @@ Feature: Undercut Machining, 3D Deburring, and Thread Milling Verification
     When I generate toolpaths for the setup
     And I run volumetric 3D stock simulation for the setup
     Then the 3D lollipop undercut passes preserve neck clearance beneath the overhanging lip and enter and exit in open air
-    And volumetric stock simulation carves the undercut cavity while leaving the overhanging roof intact
+    And volumetric stock simulation carves the undercut cavity while preserving the overhanging roof
     And volumetric stock simulation reports zero critical collisions or gouges
 
   Scenario: Simulating a pre-drilled pilot hole followed by helical thread milling succeeds with zero gouge or reach diagnostics
@@ -35,10 +35,12 @@ Feature: Undercut Machining, 3D Deburring, and Thread Milling Verification
 
   Scenario: Simulating a thread mill plunging into solid stock or exceeding neck reach reports critical diagnostics
     Given a setup with solid raw stock testing an un-drilled thread mill plunge and an over-depth thread mill exceeding cutter neck reach
-    When I simulate the un-drilled helical thread milling plunge into solid stock
-    And I simulate the over-depth helical thread milling sequence exceeding cutter neck reach
+    When I configure an un-drilled helical thread milling plunge into solid stock
+    And I run volumetric 3D stock simulation for the setup
+    And I configure an over-depth helical thread milling pass exceeding cutter neck reach
+    And I run volumetric 3D stock simulation for the setup
     Then plunging a thread mill into solid stock reports a critical unsafe plunge diagnostic
-    And threading deeper than cutter neck reach reports a flute-reach diagnostic
+    And stock simulation reports a flute-reach diagnostic
 
   Scenario: Simulating an undercut slot or dovetail without a pre-slotted entry throat flags a critical neck collision
     Given a setup with raw stock containing T-slot and dovetail undercut operations without a preceding entry throat pre-slot

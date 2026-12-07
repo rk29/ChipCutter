@@ -31,17 +31,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "I configure fixed stock smaller than the part",
         when_configure_fixed_stock_smaller_than_part,
     );
-    reg.then(
-        "project validation fails with an undersized stock error",
-        then_validation_fails_with_undersized_stock_error,
-    );
     reg.when(
         "I configure fixed stock with a non-positive dimension",
         when_configure_fixed_stock_non_positive,
-    );
-    reg.then(
-        "project validation fails with a non-positive stock dimension error",
-        then_validation_fails_with_non_positive_stock_error,
     );
 
     reg.given(
@@ -52,17 +44,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "I configure stock carryover to reference the same setup",
         when_configure_carryover_self_reference,
     );
-    reg.then(
-        "project validation fails with a self-referencing stock carryover error",
-        then_validation_fails_with_carryover_self_ref_error,
-    );
     reg.when(
         "I configure stock carryover to reference a later setup",
         when_configure_carryover_later_setup,
-    );
-    reg.then(
-        "project validation fails with a forward stock carryover ordering error",
-        then_validation_fails_with_carryover_later_ref_error,
     );
 }
 
@@ -313,6 +297,8 @@ fn when_configure_fixed_stock_smaller_than_part(world: &mut BddWorld) -> Result<
         xy_align: FixedBoxXyAlign::CenterXy,
         z_align: FixedBoxZAlign::CenterZ,
     };
+    world.cam_2d.expected_validation_error =
+        Some(then_validation_fails_with_undersized_stock_error);
     Ok(())
 }
 
@@ -348,6 +334,8 @@ fn when_configure_fixed_stock_non_positive(world: &mut BddWorld) -> Result<(), S
         xy_align: FixedBoxXyAlign::CenterXy,
         z_align: FixedBoxZAlign::CenterZ,
     };
+    world.cam_2d.expected_validation_error =
+        Some(then_validation_fails_with_non_positive_stock_error);
     Ok(())
 }
 
@@ -378,6 +366,8 @@ fn given_multi_setup_project_with_3d_part(world: &mut BddWorld) -> Result<(), St
 }
 
 fn when_configure_carryover_self_reference(world: &mut BddWorld) -> Result<(), StepError> {
+    world.cam_2d.expected_validation_error =
+        Some(then_validation_fails_with_carryover_self_ref_error);
     let project = world
         .project
         .as_mut()
@@ -403,6 +393,8 @@ fn then_validation_fails_with_carryover_self_ref_error(
 }
 
 fn when_configure_carryover_later_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    world.cam_2d.expected_validation_error =
+        Some(then_validation_fails_with_carryover_later_ref_error);
     let project = world
         .project
         .as_mut()

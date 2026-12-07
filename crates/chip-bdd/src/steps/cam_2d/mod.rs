@@ -40,11 +40,39 @@ pub use tools_and_fusion::{
 };
 
 pub fn register(reg: &mut StepRegistry) {
-    // Shared canonical When steps (Rule 4)
+    // Shared canonical When & Then steps (Rule 4)
     reg.when("I validate the project", when_validate_project);
     reg.when(
         "I attempt to generate toolpaths for the setup",
         when_attempt_generate_toolpaths_for_setup,
+    );
+    reg.then(
+        "project validation reports a validation error",
+        then_project_validation_reports_error,
+    );
+    reg.then(
+        "project validation reports a validation warning",
+        then_project_validation_reports_warning,
+    );
+    reg.then(
+        "toolpath generation fails with an actionable error",
+        then_toolpath_generation_fails_with_error,
+    );
+    reg.then(
+        "importing the invalid file fails with an actionable error",
+        then_importing_invalid_file_fails,
+    );
+    reg.then(
+        "reloading the saved project preserves the configured state identically",
+        then_reloading_saved_project_preserves_state,
+    );
+    reg.then(
+        "Undo restores the prior project state",
+        then_undo_restores_prior_project_state,
+    );
+    reg.then(
+        "the imported model bounds match the generated dimensions within geometric tolerance",
+        then_imported_model_bounds_match,
     );
 
     tools_and_fusion::register(reg);
@@ -56,6 +84,12 @@ pub fn register(reg: &mut StepRegistry) {
 // ── Shared `cam_2d`-local canonical When steps ───────────────────────────────────────────────────
 
 pub(super) fn when_validate_project(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) = crate::steps::post::try_validate_against_target_machine(world) {
+        return res;
+    }
+    if let Some(res) = crate::steps::project::try_validate_modified_and_missing_cad(world) {
+        return res;
+    }
     let project = world
         .project
         .as_ref()
@@ -80,7 +114,119 @@ pub(super) fn when_validate_project(world: &mut BddWorld) -> Result<(), StepErro
 pub(super) fn when_attempt_generate_toolpaths_for_setup(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    if let Some(res) = crate::steps::cam_rotary::try_attempt_generate_rotary_toolpaths(world) {
+        return res;
+    }
     let outcome = generate_project_for_world(world, None, None)?;
     world.cam_2d.last_gen_errors = outcome.errors;
     Ok(())
+}
+
+pub(crate) fn try_attempt_import_invalid_fusion(
+    world: &mut BddWorld,
+) -> Option<Result<(), StepError>> {
+    tools_and_fusion::try_attempt_import_invalid_fusion(world)
+}
+
+/// Verifies `report` contains at least one `Severity::Error` diagnostic.
+/// Exposed publicly for Rule 4 negative unit tests.
+pub fn verify_validation_report_has_error(
+    report: Option<&chip_project::ProjectValidationReport>,
+) -> Result<(), StepError> {
+    let report = report.ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    if report.error_count() == 0 {
+        return Err(StepError::Assertion(format!(
+            "expected project validation to report at least one error, got {:?}",
+            report.diagnostics
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies `report` contains at least one `Severity::Warning` diagnostic.
+/// Exposed publicly for Rule 4 negative unit tests.
+pub fn verify_validation_report_has_warning(
+    report: Option<&chip_project::ProjectValidationReport>,
+) -> Result<(), StepError> {
+    let report = report.ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    let has_warn = report
+        .diagnostics
+        .iter()
+        .any(|d| d.severity == chip_project::DiagnosticSeverity::Warning);
+    if !has_warn {
+        return Err(StepError::Assertion(format!(
+            "expected project validation to report at least one warning, got {:?}",
+            report.diagnostics
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies `errors` is non-empty with at least one non-blank actionable error message.
+/// Exposed publicly for Rule 4 negative unit tests.
+pub fn verify_toolpath_generation_failed_actionably(
+    errors: &[(String, String)],
+) -> Result<(), StepError> {
+    if errors.is_empty() || errors.iter().all(|(_, msg)| msg.trim().is_empty()) {
+        return Err(StepError::Assertion(format!(
+            "expected toolpath generation to fail with an actionable error, got {errors:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn then_project_validation_reports_error(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(check) = world.cam_2d.expected_validation_error {
+        return check(world);
+    }
+    verify_validation_report_has_error(world.cam_2d.validation_report.as_ref())
+}
+
+fn then_project_validation_reports_warning(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(check) = world.cam_2d.expected_validation_warning {
+        return check(world);
+    }
+    verify_validation_report_has_warning(world.cam_2d.validation_report.as_ref())
+}
+
+fn then_toolpath_generation_fails_with_error(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) = crate::steps::cam_rotary::try_verify_rotary_gen_error(world) {
+        return res;
+    }
+    if let Some(check) = world.cam_2d.expected_gen_error {
+        return check(world);
+    }
+    verify_toolpath_generation_failed_actionably(&world.cam_2d.last_gen_errors)
+}
+
+fn then_importing_invalid_file_fails(world: &mut BddWorld) -> Result<(), StepError> {
+    let check = world
+        .cam_2d
+        .expected_import_error
+        .ok_or_else(|| StepError::MissingState("expected_import_error".to_string()))?;
+    check(world)
+}
+
+fn then_reloading_saved_project_preserves_state(world: &mut BddWorld) -> Result<(), StepError> {
+    let check = world
+        .cam_2d
+        .expected_reload_check
+        .ok_or_else(|| StepError::MissingState("expected_reload_check".to_string()))?;
+    check(world)
+}
+
+fn then_undo_restores_prior_project_state(world: &mut BddWorld) -> Result<(), StepError> {
+    let check = world
+        .cam_2d
+        .expected_undo_check
+        .ok_or_else(|| StepError::MissingState("expected_undo_check".to_string()))?;
+    check(world)
+}
+
+fn then_imported_model_bounds_match(world: &mut BddWorld) -> Result<(), StepError> {
+    let check = world
+        .cam_2d
+        .expected_model_bounds_check
+        .ok_or_else(|| StepError::MissingState("expected_model_bounds_check".to_string()))?;
+    check(world)
 }

@@ -2,13 +2,12 @@
 
 use std::{sync::Arc, time::Instant};
 
-use chip_cad::{CadKernel, MonstertruckKernel};
 use chip_cam::{
-    BoxAnchor27, HeightReference, HeightSpec, Operation, OperationKind, Setup, StockConfig,
-    StrategyParams, WcsOrientationMode, WcsOriginMode, WorkOffsetSlot,
+    BoxAnchor27, HeightReference, HeightSpec, Operation, OperationKind, Setup, StrategyParams,
+    WcsOrientationMode, WcsOriginMode, WorkOffsetSlot,
 };
 use chip_gui::ViewportRenderer;
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, ParamLength};
+use chip_math::ParamLength;
 use chip_project::{
     AllSetupsSimRequest, ModelEntry, ProjectDocument, ToolpathCache, compute_sha256_hex,
     generate_project_blocking, simulate_all_setups,
@@ -424,13 +423,7 @@ fn given_open_carryover_project_with_sketches_toolpaths_and_sim(
         &[],
         false,
     )?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_vp_part.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load viewport STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("bdd_vp_part.step", step.as_bytes())?;
     let sha = compute_sha256_hex(step.as_bytes());
 
     let mut project = ProjectDocument::new("Viewport Responsiveness Project");
@@ -456,17 +449,7 @@ fn given_open_carryover_project_with_sketches_toolpaths_and_sim(
     s1.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    s1.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(3.0),
-        side_neg_x: ParamLength::from_mm(3.0),
-        side_pos_y: ParamLength::from_mm(3.0),
-        side_neg_y: ParamLength::from_mm(3.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(1.5),
-        bottom_offset_z: ParamLength::from_mm(3.0),
-        sheet_thickness_z: ParamLength::from_mm(lz + 4.5),
-        round_increment_mm: None,
-    };
+    s1.stock = crate::steps::common::relative_box_stock_z(3.0, 1.5, 3.0, lz + 4.5);
     let mut op1 = Operation::new("op1_face", "Face Top", OperationKind::Facing);
     op1.tool_id = Some(flat_id.clone());
     op1.preset_id = preset_id.clone();
@@ -489,17 +472,7 @@ fn given_open_carryover_project_with_sketches_toolpaths_and_sim(
     s2.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    s2.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(3.0),
-        side_neg_x: ParamLength::from_mm(3.0),
-        side_pos_y: ParamLength::from_mm(3.0),
-        side_neg_y: ParamLength::from_mm(3.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(3.0),
-        bottom_offset_z: ParamLength::from_mm(1.5),
-        sheet_thickness_z: ParamLength::from_mm(lz + 4.5),
-        round_increment_mm: None,
-    };
+    s2.stock = crate::steps::common::relative_box_stock_z(3.0, 3.0, 1.5, lz + 4.5);
     s2.carryover_from_setup_id = Some("setup_1".to_string());
     let mut op2 = Operation::new("op2_face", "Face Back", OperationKind::Facing);
     op2.tool_id = Some(flat_id);

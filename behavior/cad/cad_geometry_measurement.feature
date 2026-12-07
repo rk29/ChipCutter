@@ -6,10 +6,10 @@ Feature: CAD Bore Diameter and Center-to-Center Measurement
 
   Scenario: Measuring a cylindrical bore reports its generated diameter within measurement tolerance
     Given an imported STEP model containing parallel cylindrical bores with generated diameters and spacing
-    When I measure a cylindrical bore with the measurement tool
+    When I measure the target CAD geometry with the measurement tool
     Then the reported bore diameter matches the generated diameter within measurement tolerance
 
   Scenario: Measuring a pair of parallel cylindrical bores reports their exact center-to-center spacing within measurement tolerance
     Given an imported STEP model containing parallel cylindrical bores with generated diameters and spacing
-    When I measure the pair of parallel cylindrical bores with the measurement tool
+    When I measure the target CAD geometry with the measurement tool
     Then the reported center-to-center spacing matches the generated bore spacing within measurement tolerance

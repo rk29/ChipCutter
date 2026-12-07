@@ -3,15 +3,15 @@
 //! hole rejection, and internal helical thread milling
 //! (`drilling_and_helical_boring.feature`, `helical_thread_milling.feature`).
 
-use chip_cad::{CadKernel, MonstertruckKernel, SurfaceKind};
+use chip_cad::SurfaceKind;
 use chip_cam::{
     ArcDir, BoxAnchor27, ClEvent, DrillCycleKind, GeneratedToolpath, GeometrySelectionItem,
     HeightReference, HeightSpec, HoleMachiningMode, MotionRole, Operation, OperationKind,
-    SegmentMotion3D, Setup, StockConfig, StrategyParams, ThreadCutDirection, ThreadFormKind,
-    ThreadHandedness, WcsOriginMode, WorkOffsetSlot, compute_thread_mill_centerline_feed,
+    SegmentMotion3D, Setup, StrategyParams, ThreadCutDirection, ThreadFormKind, ThreadHandedness,
+    WcsOriginMode, WorkOffsetSlot, compute_thread_mill_centerline_feed,
     compute_thread_minor_diameter_mm,
 };
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, ParamLength};
+use chip_math::ParamLength;
 use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
 use chip_tools::CoolantMode;
 
@@ -51,10 +51,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a setup with drilling and helical boring operations targeting a hole smaller than the assigned cutter diameter",
         given_setup_with_undersized_hole_for_drill_and_bore,
     );
-    reg.then(
-        "toolpath generation fails for both operations with a clear error stating the hole is smaller than the cutter",
-        then_undersized_hole_fails_for_both_ops,
-    );
 
     // File 6: helical_thread_milling.feature
     reg.given(
@@ -72,10 +68,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.given(
         "a setup with thread milling operations that have a multi-form pitch mismatch or insufficient pilot-hole clearance",
         given_setup_with_invalid_thread_mill_ops,
-    );
-    reg.then(
-        "toolpath generation fails for both thread milling operations with clear geometry errors",
-        then_invalid_thread_mill_ops_fail,
     );
 }
 
@@ -101,9 +93,7 @@ fn given_setup_with_peck_and_chipbreak_drilling(world: &mut BddWorld) -> Result<
     ];
     let step =
         build_parametric_plate_step("bdd_drill.step", [lx, ly, lz], 0.0, &holes, &[], false)?;
-    let doc = MonstertruckKernel
-        .load_step_bytes("bdd_drill.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
-        .map_err(|e| StepError::Execution(format!("load drill STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("bdd_drill.step", step.as_bytes())?;
     let sha = compute_sha256_hex(step.as_bytes());
 
     let mut hole_sels = Vec::new();
@@ -137,17 +127,7 @@ fn given_setup_with_peck_and_chipbreak_drilling(world: &mut BddWorld) -> Result<
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(0.0),
-        side_neg_x: ParamLength::from_mm(0.0),
-        side_pos_y: ParamLength::from_mm(0.0),
-        side_neg_y: ParamLength::from_mm(0.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(0.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(lz),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, lz);
 
     let make_drill_op = |id: &str, name: &str, kind: DrillCycleKind| {
         let mut op = Operation::new(id, name, OperationKind::DrillBore);
@@ -273,9 +253,7 @@ fn given_setup_with_deep_helical_bore(world: &mut BddWorld) -> Result<(), StepEr
         &[],
         false,
     )?;
-    let doc = MonstertruckKernel
-        .load_step_bytes("bdd_bore.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
-        .map_err(|e| StepError::Execution(format!("load bore STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("bdd_bore.step", step.as_bytes())?;
     let sha = compute_sha256_hex(step.as_bytes());
 
     let hole_face = doc
@@ -307,17 +285,7 @@ fn given_setup_with_deep_helical_bore(world: &mut BddWorld) -> Result<(), StepEr
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(0.0),
-        side_neg_x: ParamLength::from_mm(0.0),
-        side_pos_y: ParamLength::from_mm(0.0),
-        side_neg_y: ParamLength::from_mm(0.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(0.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(lz),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, lz);
 
     let mut op = Operation::new("op_bore", "Deep Helical Bore", OperationKind::DrillBore);
     op.tool_id = Some(tool.id.clone());
@@ -457,13 +425,7 @@ fn given_setup_with_undersized_hole_for_drill_and_bore(
         &[],
         false,
     )?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_small_hole.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load small hole STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("bdd_small_hole.step", step.as_bytes())?;
     let sha = compute_sha256_hex(step.as_bytes());
 
     let hole_face = doc
@@ -531,6 +493,7 @@ fn given_setup_with_undersized_hole_for_drill_and_bore(
     world.cad_doc = Some(doc);
     world.cad_revision = 1;
     world.active_setup_idx = 0;
+    world.cam_2d.expected_gen_error = Some(then_undersized_hole_fails_for_both_ops);
     Ok(())
 }
 
@@ -576,13 +539,7 @@ fn given_setup_with_internal_thread_milling(world: &mut BddWorld) -> Result<(), 
         &[],
         false,
     )?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_thread.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load thread STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("bdd_thread.step", step.as_bytes())?;
     let sha = compute_sha256_hex(step.as_bytes());
 
     let hole_face = doc
@@ -608,17 +565,7 @@ fn given_setup_with_internal_thread_milling(world: &mut BddWorld) -> Result<(), 
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(0.0),
-        side_neg_x: ParamLength::from_mm(0.0),
-        side_pos_y: ParamLength::from_mm(0.0),
-        side_neg_y: ParamLength::from_mm(0.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(0.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(lz),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, lz);
 
     let mut op = Operation::new(
         "op_thread",
@@ -775,13 +722,7 @@ fn given_setup_with_invalid_thread_mill_ops(world: &mut BddWorld) -> Result<(), 
         &[],
         false,
     )?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_bad_tm.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load bad tm STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("bdd_bad_tm.step", step.as_bytes())?;
     let sha = compute_sha256_hex(step.as_bytes());
 
     let hole_face = doc
@@ -848,6 +789,7 @@ fn given_setup_with_invalid_thread_mill_ops(world: &mut BddWorld) -> Result<(), 
     world.cad_doc = Some(doc);
     world.cad_revision = 1;
     world.active_setup_idx = 0;
+    world.cam_2d.expected_gen_error = Some(then_invalid_thread_mill_ops_fail);
     Ok(())
 }
 

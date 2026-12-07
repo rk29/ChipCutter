@@ -9,10 +9,11 @@ Feature: 4th-Axis Rotary Module Fixtures, Metric Fixture Plate Defaults, and Bal
     When I add a built-in 4th-axis rotary module fixture with configurable jaw chuck and tailstock to the setup
     And I generate toolpaths for the setup
     And I run stock simulation for the setup
-    And I simulate a cutter pass encroaching into the 4th-axis rotary assembly
+    And I configure a cutter pass encroaching into the setup fixture
+    And I run 4th-axis rotary stock simulation for the setup
     Then the rotary module fixture defaults to a four-jaw chuck and resolves headstock, chuck, and tailstock keep-out geometry
-    And the safe-clearance rotary simulation reports zero fixture collisions
-    And the encroaching rotary cutter pass reports a critical fixture collision diagnostic
+    And stock simulation reports zero fixture collisions
+    And stock simulation reports a critical fixture collision diagnostic
 
   Scenario: Metric modular fixture plate defaults to staggered combined holes, resolves friendly machine aliases, and balances clamps on opposite ends
     Given a part mounted on raw stock ready for a metric modular fixture plate flip setup
@@ -24,4 +25,5 @@ Feature: 4th-Axis Rotary Module Fixtures, Metric Fixture Plate Defaults, and Bal
     Then the metric modular fixture plate defaults to a staggered combined hole grid
     And the Makera Z1 machine alias resolves cleanly to the Makera Z1 profile
     And the two generated low-profile clamps are positioned on opposing ends or sides of the workpiece
-    And stock simulation across all setups reports zero fixture collisions and zero rapid crashes
+    And stock simulation reports zero fixture collisions
+    And stock simulation reports zero critical crashes or gouges

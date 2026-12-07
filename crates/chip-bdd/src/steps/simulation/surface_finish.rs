@@ -10,7 +10,7 @@ use chip_cam::{
     WorkOffsetSlot,
 };
 use chip_fixtures::sample_rotary_shaft_stl_bytes;
-use chip_gui::{panels::simulation::SimStockDisplayMode, theme::AppTheme};
+use chip_gui::panels::simulation::SimStockDisplayMode;
 use chip_math::{DisplayUnit, ParamLength};
 use chip_project::{
     ModelEntry, ProjectDocument, SetupSimRequest, ToolpathCache, compute_sha256_hex,
@@ -21,7 +21,7 @@ use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution, SimVerific
 use crate::{
     builders::{
         geometry::build_curved_dome_stl,
-        gui_harness::{collect_texts, new_headless_app_with_theme, pump_ui_frame},
+        gui_harness::{collect_texts, pump_ui_frame},
         project::relative_box_stock,
         tools::{ball_endmill, find_starter_ball_endmill},
     },
@@ -41,21 +41,13 @@ pub fn register(reg: &mut StepRegistry) {
         given_rotary_4axis_cylindrical_part_finishing,
     );
     reg.given(
-        "an open desktop workspace with a completed stock simulation result",
-        given_open_desktop_workspace_with_completed_stock_sim,
+        "a completed stock simulation result",
+        given_completed_stock_simulation_result,
     );
 
     reg.when(
-        "I run stock simulation for the setup with surface cutting-speed and finish analysis enabled",
-        when_run_stock_sim_with_surface_finish,
-    );
-    reg.when(
-        "I run 4th-axis rotary stock simulation for the setup with surface cutting-speed and finish analysis enabled",
-        when_run_rotary_sim_with_surface_finish,
-    );
-    reg.when(
-        "I re-run stock simulation for the setup with surface cutting-speed and finish analysis enabled",
-        when_rerun_stock_sim_with_surface_finish,
+        "I enable surface cutting-speed and finish analysis for stock simulation",
+        when_enable_surface_finish_analysis,
     );
     reg.when(
         "I switch the stock simulation viewport display between Error Heatmap, Cutting-Speed Heatmap, and Finish-Estimate Heatmap",
@@ -250,39 +242,44 @@ fn run_sim_with_surface_finish(
     Ok(sim)
 }
 
-fn when_run_stock_sim_with_surface_finish(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_enable_surface_finish_analysis(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(baseline) = world.driver_sim_results.pop() {
+        world.simulation.baseline_sim_without_surface_finish = Some(baseline);
+    }
+    world.simulation.enable_surface_finish = true;
+    Ok(())
+}
+
+pub(super) fn run_stock_surface_finish_sim(world: &mut BddWorld) -> Result<(), StepError> {
+    let is_rerun = world
+        .simulation
+        .baseline_sim_without_surface_finish
+        .is_some();
+    let (res, smooth) = if is_rerun {
+        (SimResolution::Fine, true)
+    } else {
+        (SimResolution::Standard, false)
+    };
+    let mut sim = run_sim_with_surface_finish(world, res, smooth)?;
+    world.sim_results.clear();
+    if let Some(full) = sim.full_result.take() {
+        world.sim_results.push(full);
+    }
+    if is_rerun {
+        world.simulation.surface_finish_rerun_sim = Some(sim);
+    } else {
+        world.driver_sim_results = vec![sim];
+    }
+    Ok(())
+}
+
+pub(super) fn run_rotary_surface_finish_sim(world: &mut BddWorld) -> Result<(), StepError> {
     let mut sim = run_sim_with_surface_finish(world, SimResolution::Standard, false)?;
     world.sim_results.clear();
     if let Some(full) = sim.full_result.take() {
         world.sim_results.push(full);
     }
     world.driver_sim_results = vec![sim];
-    Ok(())
-}
-
-fn when_run_rotary_sim_with_surface_finish(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut sim = run_sim_with_surface_finish(world, SimResolution::Standard, false)?;
-    world.sim_results.clear();
-    if let Some(full) = sim.full_result.take() {
-        world.sim_results.push(full);
-    }
-    world.driver_sim_results = vec![sim];
-    Ok(())
-}
-
-fn when_rerun_stock_sim_with_surface_finish(world: &mut BddWorld) -> Result<(), StepError> {
-    let baseline = world.driver_sim_results.pop().ok_or_else(|| {
-        StepError::MissingState("baseline simulation result before re-run".to_string())
-    })?;
-    world.simulation.baseline_sim_without_surface_finish = Some(baseline);
-
-    // Match the exact parameters used by `when_run_stock_simulation_for_setup` (`Fine`, `smooth_preview = true`)
-    let mut rerun = run_sim_with_surface_finish(world, SimResolution::Fine, true)?;
-    world.sim_results.clear();
-    if let Some(full) = rerun.full_result.take() {
-        world.sim_results.push(full);
-    }
-    world.simulation.surface_finish_rerun_sim = Some(rerun);
     Ok(())
 }
 
@@ -525,16 +522,9 @@ fn then_metrology_and_diagnostics_match_identically(world: &mut BddWorld) -> Res
 
 // ── Scenario 4: Viewport Stock Heatmap Mode Switching & Scale Legend Stability (`p38-m2`) ────
 
-fn given_open_desktop_workspace_with_completed_stock_sim(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    world.require_gui("given_open_desktop_workspace_with_completed_stock_sim")?;
+fn given_completed_stock_simulation_result(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_completed_stock_simulation_result")?;
 
-    let theme = if world.rng.bool_choice("sf_viewport_theme_light") {
-        AppTheme::Light
-    } else {
-        AppTheme::Dark
-    };
     let display_unit = if world.rng.bool_choice("sf_viewport_units_inch") {
         DisplayUnit::Inch
     } else {
@@ -578,13 +568,15 @@ fn given_open_desktop_workspace_with_completed_stock_sim(
     })
     .map_err(|e| StepError::Execution(format!("viewport heatmap setup simulation failed: {e}")))?;
 
-    let (ctx, mut app) = new_headless_app_with_theme(theme);
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("gui_state.app".to_string()))?;
     app.install_headless_scene(project, Arc::new(cad_doc), world.cad_revision, cache, 0);
     app.sim_panel_mut()
         .install_headless_result(0, Arc::new(sim));
 
-    world.gui_state.app_ctx = Some(ctx);
-    world.gui_state.app = Some(app);
     world.simulation.viewport_heatmap_unit = Some(display_unit);
     world.simulation.viewport_heatmap_observations.clear();
     Ok(())

@@ -7,7 +7,10 @@ mod profile_guards;
 mod state;
 mod thread_mill;
 
-use crate::registry::StepRegistry;
+use crate::{
+    registry::{StepError, StepRegistry},
+    world::BddWorld,
+};
 
 #[cfg(test)]
 pub use posting::verify_atc_tool_change_sequences;
@@ -19,4 +22,10 @@ pub fn register(reg: &mut StepRegistry) {
     dialects_and_split::register(reg);
     profile_guards::register(reg);
     thread_mill::register(reg);
+}
+
+pub(crate) fn try_validate_against_target_machine(
+    world: &mut BddWorld,
+) -> Option<Result<(), StepError>> {
+    profile_guards::try_validate_against_target_machine(world)
 }

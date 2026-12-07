@@ -6,24 +6,26 @@ Feature: Automatic Rapid Fixture Avoidance and Keep-Out Region Enforcement
 
   Scenario: Automatic rapid fixture avoidance lifts rapid moves safely over intermediate clamps to prevent fixture collisions
     Given a setup with multiple drilled holes and a toe clamp positioned across the rapid path between holes
-    When I generate toolpaths with automatic rapid fixture avoidance disabled
-    And I simulate the setup with automatic rapid fixture avoidance disabled
-    And I generate toolpaths with automatic rapid fixture avoidance enabled
-    And I simulate the setup with automatic rapid fixture avoidance enabled
+    When I disable automatic rapid fixture avoidance for the setup
+    And I generate toolpaths for the setup
+    And I run stock simulation for the setup
+    And I enable automatic rapid fixture avoidance for the setup
+    And I generate toolpaths for the setup
+    And I run stock simulation for the setup
     Then disabling automatic rapid fixture avoidance inserts zero rapid lifts and reports a fixture collision
     And enabling automatic rapid fixture avoidance lifts rapid moves over the clamp with zero fixture collisions
 
   Scenario: Enabling Avoid All Setup Fixtures trims 2.5D and 3D cutting moves around clamps while ignoring a spoilboard beneath the stock
     Given 2.5D and 3D setups with workholding clamps overlapping the machining zone, a spoilboard beneath the stock, and Avoid All Setup Fixtures enabled
-    When I generate toolpaths for the fixture-trimmed 2.5D and 3D setups
-    And I simulate the fixture-trimmed 2.5D and 3D setups
+    When I generate toolpaths for the setup
+    And I run stock simulation across all setups
     Then cutting passes remove expected material while ignoring the spoilboard beneath the stock
-    And fixture-trimmed simulations report zero fixture collisions or rapid crashes
+    And stock simulation reports zero fixture collisions
     And stock simulation reports zero critical crashes or gouges
 
   Scenario: Keep-out regions exclude blocked segments across contour, V-Carve, drilling, 3D surfacing, and 3D edge deburring operations
     Given contour, V-Carve, drilling, 3D surfacing, and 3D edge deburring operations paired with sketched keep-out regions
-    When I generate toolpaths for all keep-out protected operations
+    When I generate toolpaths for the setup
     Then every operation excludes cutting moves inside its inflated keep-out region
     And the drilling operation skips blocked holes with a warning
     And every operation still cuts its remaining unblocked areas
@@ -31,7 +33,7 @@ Feature: Automatic Rapid Fixture Avoidance and Keep-Out Region Enforcement
   Scenario: Excluding the entire cutting area with a keep-out region fails toolpath generation with a clear error
     Given a 3D surfacing operation whose keep-out region covers the entire machining area
     When I attempt to generate toolpaths for the setup
-    Then toolpath generation fails with an empty toolpath error
+    Then toolpath generation fails with an actionable error
 
   Scenario: A rotary axial keep-out zone splits rotary passes across the obstruction with safe radial retracts
     Given a 4th-axis rotary setup with a rotary axial keep-out band across the center of the workpiece

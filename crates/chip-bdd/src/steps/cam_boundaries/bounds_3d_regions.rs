@@ -2,7 +2,7 @@
 //! `ModelBoundingBox` signed per-side offsets & collapse guard, `Undercut3D` `SelectedRegions`,
 //! and `Deburr3D` auto-detected `SelectedRegions`.
 
-use chip_cad::{CadKernel, MeshImportOptions, MonstertruckKernel, load_mesh_cad_document};
+use chip_cad::{MeshImportOptions, load_mesh_cad_document};
 use chip_cam::{
     BoxAnchor27, Deburr3DParams, ExtractedSelectionSummary, GeometrySelectionItem, HeightReference,
     HeightSpec, MachiningBoundaryConfig, MachiningBoundaryMode, Operation, OperationKind,
@@ -10,7 +10,7 @@ use chip_cam::{
     Undercut3DParams, WcsOriginMode, WorkOffsetSlot, resolve_3d_boundary_config_detailed,
 };
 use chip_fixtures::sample_machined_plate_step;
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, DisplayUnit, ParamLength};
+use chip_math::{DVec2, DisplayUnit, ParamLength};
 use chip_tools::{CutterGeometry, default_starter_tool_library, starter_lollipop_6mm};
 
 use super::{
@@ -43,10 +43,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.given(
         "a setup with a concave waisted part and a 3D Adaptive roughing operation whose negative model bounding-box offsets collapse the machining region",
         given_wavy_bar_collapsed_model_bounding_box,
-    );
-    reg.then(
-        "the collapsed model bounding-box boundary emits a clear diagnostic warning",
-        then_collapsed_model_bounding_box_warns,
     );
     reg.then(
         "toolpath generation produces no invalid cutting passes for the collapsed boundary",
@@ -290,6 +286,8 @@ fn then_model_bounding_box_clears_bays_stops_short(world: &mut BddWorld) -> Resu
 // ── Collapsed ModelBoundingBox Guard ─────────────────────────────────────────────────────────────
 
 fn given_wavy_bar_collapsed_model_bounding_box(world: &mut BddWorld) -> Result<(), StepError> {
+    world.cam_boundaries.boundary_gen_warn =
+        Some(super::BoundaryGenWarnKind::CollapsedModelBoundingBox);
     let half_x = world.rng.f64_step("col_half_x_mm", 22.0, 28.0, 2.0);
     let collapse_neg = -(half_x + world.rng.f64_step("col_excess_mm", 2.0, 6.0, 1.0));
     let stl = build_wavy_concave_bar_stl(half_x, 14.0, 7.0, 10.0);
@@ -346,7 +344,9 @@ fn given_wavy_bar_collapsed_model_bounding_box(world: &mut BddWorld) -> Result<(
     Ok(())
 }
 
-fn then_collapsed_model_bounding_box_warns(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_collapsed_model_bounding_box_warns(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let project = world
         .project
         .as_ref()
@@ -441,17 +441,7 @@ fn given_undercut3d_selected_regions(world: &mut BddWorld) -> Result<(), StepErr
         setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
             anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
         };
-        setup.stock = StockConfig::RelativeBox {
-            side_pos_x: ParamLength::from_mm(0.0),
-            side_neg_x: ParamLength::from_mm(0.0),
-            side_pos_y: ParamLength::from_mm(0.0),
-            side_neg_y: ParamLength::from_mm(0.0),
-            symmetric_xy: true,
-            top_offset_z: ParamLength::from_mm(0.0),
-            bottom_offset_z: ParamLength::from_mm(0.0),
-            sheet_thickness_z: ParamLength::from_mm(20.0),
-            round_increment_mm: None,
-        };
+        setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, 20.0);
         let mut op = Operation::new(op_id, op_id, OperationKind::Undercut3D);
         op.tool_id = Some(lolli_6.id.clone());
         op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
@@ -567,9 +557,7 @@ fn given_deburr3d_selected_regions(world: &mut BddWorld) -> Result<(), StepError
     let shift_x = world.rng.f64_step("deburr_split_shift_mm", -4.0, 4.0, 2.0);
     let step = sample_machined_plate_step()
         .map_err(|e| StepError::Execution(format!("build sample plate STEP: {e}")))?;
-    let doc = MonstertruckKernel
-        .load_step_bytes("plate.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
-        .map_err(|e| StepError::Execution(format!("load sample plate STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("plate.step", step.as_bytes())?;
 
     let mut setup_left = Setup::new("s_deb_left", "Deburr Left Half", WorkOffsetSlot::G54);
     setup_left.wcs.origin = WcsOriginMode::ModelBoxPoint {

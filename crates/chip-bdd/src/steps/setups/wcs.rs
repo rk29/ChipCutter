@@ -5,14 +5,11 @@ use chip_cam::{
     BoxAnchor27, CamError, ResolvedSetup, StockConfig, WcsFeaturePointRef, WcsOrientationMode,
     WcsOriginMode,
 };
-use chip_math::{Aabb3, DVec3, DisplayUnit, ParamLength};
-use chip_project::ProjectDocument;
-use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
-use chip_tools::default_starter_tool_library;
+use chip_math::{Aabb3, DVec3, ParamLength};
 
 use super::helpers::verify_validation_report_has_error_matching;
 use crate::{
-    builders::{geometry::rect_ccw_polyline, project::build_plate_project_and_doc_named},
+    builders::project::build_plate_project_and_doc_named,
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
@@ -36,17 +33,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_part_bounds_match_generated_dims_in_wcs,
     );
 
-    reg.given(
-        "a pure-2D project with no 3D CAD model",
-        given_pure_2d_project_without_3d_model,
-    );
     reg.when(
         "I configure the setup work coordinate system to reference a 3D CAD feature",
         when_configure_3d_cad_feature_wcs_on_pure_2d,
-    );
-    reg.then(
-        "project validation fails with a clear work coordinate system error",
-        then_validation_fails_with_wcs_error,
     );
 }
 
@@ -231,34 +220,8 @@ fn then_part_bounds_match_generated_dims_in_wcs(world: &mut BddWorld) -> Result<
     Ok(())
 }
 
-fn given_pure_2d_project_without_3d_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let sheet_z = world.rng.f64_step("pure2d_sheet_z_mm", 6.0, 18.0, 1.0);
-    let rect_w = world.rng.f64_step("pure2d_rect_w_mm", 40.0, 80.0, 2.0);
-    let rect_h = world.rng.f64_step("pure2d_rect_h_mm", 30.0, 60.0, 2.0);
-    let starter = default_starter_tool_library();
-    let mut project = ProjectDocument::new_pure_2d_sheet(
-        "Pure-2D WCS Validation Project",
-        sheet_z,
-        DisplayUnit::Millimeter,
-        &starter.tools,
-    );
-    let mut sk = SketchLayer::new("sk_2d", "2D Layout", "setup_1");
-    sk.entities.push(SketchEntityEntry {
-        id: "e_rect".to_string(),
-        name: "Outer Profile".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(rect_ccw_polyline(0.0, 0.0, rect_w, rect_h)),
-    });
-    sk.rebuild_regions(None);
-    project.sketches.push(sk);
-
-    world.project = Some(project);
-    world.cad_doc = Some(CadDocument::empty());
-    Ok(())
-}
-
 fn when_configure_3d_cad_feature_wcs_on_pure_2d(world: &mut BddWorld) -> Result<(), StepError> {
+    world.cam_2d.expected_validation_error = Some(then_validation_fails_with_wcs_error);
     let use_origin_mode = world.rng.bool_choice("pure2d_test_origin_feature_mode");
     let project = world
         .project

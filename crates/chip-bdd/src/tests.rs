@@ -1898,3 +1898,147 @@ fn negative_fixture_plate_verifiers_catch_grid_drift_header_and_collision_defect
     };
     assert!(verify_toolpath_avoids_resolved_fixtures(&crashing_tp, &tool, &fixtures).is_err());
 }
+
+#[test]
+fn step_registry_unused_bindings_and_canonical_p38_m4_negative_assertions() {
+    use chip_project::{DiagnosticSeverity, ProjectValidationReport, ValidationDiagnostic};
+    use chip_sim::{SimDiagnostic, SimIssueKind, SimSeverity};
+
+    use crate::{
+        driver::DriverSimResult,
+        steps::{
+            cam_2d::{
+                verify_toolpath_generation_failed_actionably, verify_validation_report_has_error,
+                verify_validation_report_has_warning,
+            },
+            simulation::{
+                verify_zero_critical_diagnostics_in_results,
+                verify_zero_fixture_collisions_in_results,
+            },
+        },
+    };
+
+    // 1. StepRegistry::unused_bindings catches dead bindings and clears when matched.
+    let mut reg = StepRegistry::new();
+    reg.when("I run stock simulation for the setup", dummy_handler_a);
+    reg.when("an orphaned unused step handler", dummy_handler_b);
+    let specs = [ScenarioSpec {
+        id: "test_unused",
+        file_path: "behavior/test.feature",
+        feature_name: "Test",
+        feature_description: "As a CNC Machinist",
+        tags: &[],
+        execution_mode: ExecutionMode::Active,
+        scenario_name: "Checks unused bindings",
+        steps: &[StepSpec {
+            kind: StepKind::When,
+            text: "I run stock simulation for the setup",
+        }],
+    }];
+    let unused = reg.unused_bindings(&specs);
+    assert_eq!(unused, vec!["When an orphaned unused step handler"]);
+
+    // 2. Canonical validation error/warning negative assertions.
+    let mut clean_report = ProjectValidationReport::default();
+    assert!(matches!(
+        verify_validation_report_has_error(None),
+        Err(StepError::MissingState(_))
+    ));
+    assert!(matches!(
+        verify_validation_report_has_error(Some(&clean_report)),
+        Err(StepError::Assertion(_))
+    ));
+    assert!(matches!(
+        verify_validation_report_has_warning(Some(&clean_report)),
+        Err(StepError::Assertion(_))
+    ));
+    clean_report.diagnostics.push(ValidationDiagnostic {
+        severity: DiagnosticSeverity::Warning,
+        scope: "Setup 1".to_string(),
+        message: "stock exceeds travel".to_string(),
+    });
+    assert!(verify_validation_report_has_warning(Some(&clean_report)).is_ok());
+    assert!(matches!(
+        verify_validation_report_has_error(Some(&clean_report)),
+        Err(StepError::Assertion(_))
+    ));
+    clean_report.diagnostics.push(ValidationDiagnostic {
+        severity: DiagnosticSeverity::Error,
+        scope: "Setup 1".to_string(),
+        message: "incompatible cutter".to_string(),
+    });
+    assert!(verify_validation_report_has_error(Some(&clean_report)).is_ok());
+
+    // 3. Canonical toolpath generation actionable error negative assertion.
+    assert!(matches!(
+        verify_toolpath_generation_failed_actionably(&[]),
+        Err(StepError::Assertion(_))
+    ));
+    assert!(matches!(
+        verify_toolpath_generation_failed_actionably(&[("op".to_string(), "   ".to_string())]),
+        Err(StepError::Assertion(_))
+    ));
+    assert!(
+        verify_toolpath_generation_failed_actionably(&[(
+            "op".to_string(),
+            "pocket too narrow".to_string()
+        )])
+        .is_ok()
+    );
+
+    // 4. Canonical stock simulation zero-critical & zero-fixture-collision negative assertions.
+    assert!(matches!(
+        verify_zero_critical_diagnostics_in_results(&[], "test"),
+        Err(StepError::MissingState(_))
+    ));
+    assert!(matches!(
+        verify_zero_fixture_collisions_in_results(&[], "test"),
+        Err(StepError::MissingState(_))
+    ));
+    let mut sims = vec![DriverSimResult {
+        carried_over_from_setup: None,
+        stock_kind: "heightfield".to_string(),
+        initial_stock_volume_mm3: 1000.0,
+        starting_stock_volume_mm3: 1000.0,
+        remaining_stock_volume_mm3: 800.0,
+        removed_volume_mm3: 200.0,
+        total_time_sec: 10.0,
+        critical_error_count: 0,
+        warning_count: 0,
+        diagnostics: Vec::new(),
+        error_report: None,
+        surface_finish_report: None,
+        smooth_preview: None,
+        ray_probes: Vec::new(),
+        tab_verification: None,
+        rotary_zone_metrics: None,
+        full_result: None,
+    }];
+    assert!(verify_zero_critical_diagnostics_in_results(&sims, "test").is_ok());
+    assert!(verify_zero_fixture_collisions_in_results(&sims, "test").is_ok());
+
+    sims[0].critical_error_count = 1;
+    sims[0].diagnostics.push(SimDiagnostic {
+        severity: SimSeverity::CriticalError,
+        kind: SimIssueKind::FixtureCollision,
+        op_idx: 0,
+        op_id: "op_1".to_string(),
+        op_name: "Op 1".to_string(),
+        tool_number: 1,
+        global_seg_idx: 0,
+        timeline_time_sec: 1.0,
+        location_wcs: DVec3::ZERO,
+        max_excess_mm: 2.0,
+        message: "tool hit toe clamp".to_string(),
+        fixture_id: Some("fix_1".to_string()),
+        fixture_name: Some("Toe Clamp".to_string()),
+    });
+    assert!(matches!(
+        verify_zero_critical_diagnostics_in_results(&sims, "test"),
+        Err(StepError::Assertion(_))
+    ));
+    assert!(matches!(
+        verify_zero_fixture_collisions_in_results(&sims, "test"),
+        Err(StepError::Assertion(_))
+    ));
+}

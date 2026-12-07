@@ -2,15 +2,13 @@
 
 use std::time::Duration;
 
-use chip_cad::{
-    CadKernel, FaceId, MeasureSnapTarget, MeasurementResult, MonstertruckKernel, SurfaceKind,
-};
+use chip_cad::{FaceId, MeasureSnapTarget, MeasurementResult, SurfaceKind};
 use chip_cam::{GeometrySelectionItem, HeightReference, Operation, OperationKind, OperationStatus};
 use chip_gui::{
     app::ChipCutterApp,
     panels::{InspectorFocus, ViewportPickMode, command_palette::CommandId},
 };
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec3};
+use chip_math::DVec3;
 use chip_project::{
     ModelEntry, ProjectDocument, compute_sha256_hex, create_private_temp_extract_dir,
 };
@@ -96,10 +94,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_apply_measured_depth_to_bottom_height,
     );
     reg.when(
-        "I undo applying the measured bottom height in the desktop application",
-        when_undo_measured_bottom_height,
-    );
-    reg.when(
         "I clear the measurement and toggle measurement mode with keyboard shortcuts",
         when_clear_measurement_and_toggle_shortcuts,
     );
@@ -110,10 +104,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.then(
         "applying the measured depth updates the operation's bottom height to the measured floor",
         then_apply_updates_op_bottom_height,
-    );
-    reg.then(
-        "undoing restores the operation's prior bottom height reference",
-        then_undo_restores_op_bottom_height_reference,
     );
     reg.then(
         "pressing Escape or toggling the measurement shortcut cleanly enters and exits measurement mode",
@@ -329,13 +319,7 @@ fn given_saved_project_with_missing_step(world: &mut BddWorld) -> Result<(), Ste
         &[],
         false,
     )?;
-    let v1_doc = MonstertruckKernel
-        .load_step_bytes(
-            "original_part.step",
-            v1_step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load v1 STEP failed: {e}")))?;
+    let v1_doc = crate::steps::common::load_step_doc("original_part.step", v1_step.as_bytes())?;
     let bore_face = v1_doc
         .faces
         .iter()
@@ -556,6 +540,7 @@ fn given_open_project_with_focused_op_in_app(world: &mut BddWorld) -> Result<(),
         mode_after_first_m: ViewportPickMode::InspectEntity,
         mode_after_second_m: ViewportPickMode::Measure,
     });
+    world.cam_2d.expected_undo_check = Some(then_undo_restores_op_bottom_height_reference);
     Ok(())
 }
 
@@ -665,7 +650,7 @@ fn when_apply_measured_depth_to_bottom_height(world: &mut BddWorld) -> Result<()
     Ok(())
 }
 
-fn when_undo_measured_bottom_height(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_undo_measured_bottom_height(world: &mut BddWorld) -> Result<(), StepError> {
     let app = world
         .gui_state
         .app

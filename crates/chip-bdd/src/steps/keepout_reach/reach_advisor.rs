@@ -5,10 +5,9 @@
 
 use chip_cad::CadDocument;
 use chip_cam::{
-    BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, GeometrySelectionItem, HeightReference,
-    HeightSpec, HoleMachiningMode, MachinabilityCheckKind, MachinabilitySeverity, Operation,
-    OperationKind, ReachIssueKind, ReachSeverity, Setup, StockConfig, StrategyParams,
-    WcsOriginMode, WorkOffsetSlot,
+    BoxAnchor27, GeometrySelectionItem, HeightReference, HeightSpec, HoleMachiningMode,
+    MachinabilityCheckKind, MachinabilitySeverity, Operation, OperationKind, ReachIssueKind,
+    ReachSeverity, Setup, StrategyParams, WcsOriginMode, WorkOffsetSlot,
 };
 use chip_machines::{
     builtin_carvera_air_machine, builtin_carvera_z1_machine, builtin_milo_1_5_machine,
@@ -28,49 +27,36 @@ use crate::{
 use super::{
     fixtures::{build_filleted_l_plate_step, zero_margin_setup},
     state::{
-        AdvisorHelicalBoreState, AdvisorPowerDepthState, ReachCornerHoleState, ReachDepthNeckState,
+        AdvisorHelicalBoreState, AdvisorMachineSlot, AdvisorPowerDepthState, ReachCornerHoleState,
+        ReachDepthNeckState,
     },
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
+    // Shared canonical reach inspection steps
+    reg.when(
+        "I inspect tool reach for the setup",
+        when_inspect_tool_reach_for_setup,
+    );
+    reg.then(
+        "tool reach inspection reports zero reach issues",
+        then_reach_reports_zero_issues,
+    );
+
     // A1
     reg.given(
         "a 3D pocket with a tight concave corner fillet and a 2D sketch with rounded corners and a small hole",
         given_reach_corner_and_hole,
     );
-    reg.when(
-        "I inspect tool reach with an oversized flat endmill",
-        when_inspect_reach_oversized,
-    );
-    reg.when(
-        "I inspect tool reach with a smaller flat endmill",
-        when_inspect_reach_smaller,
-    );
     reg.then(
         "tool reach inspection flags tight concave corners and the blocked hole for the oversized cutter",
         then_reach_oversized_flags_corners_and_hole,
-    );
-    reg.then(
-        "tool reach inspection clears all reach issues for the smaller cutter",
-        then_reach_smaller_clears_all_issues,
     );
 
     // A2
     reg.given(
         "a deep 3D pocket exceeding a standard cutter's flute length and stickout",
         given_reach_deep_pocket,
-    );
-    reg.when(
-        "I inspect tool reach with a short-flute cutter",
-        when_inspect_reach_short_flute,
-    );
-    reg.when(
-        "I inspect tool reach with a short-stickout cutter",
-        when_inspect_reach_short_stickout,
-    );
-    reg.when(
-        "I inspect tool reach with a relieved-neck cutter",
-        when_inspect_reach_relieved_neck,
     );
     reg.then(
         "tool reach inspection flags a flute-length warning for the short-flute cutter",
@@ -80,10 +66,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "tool reach inspection flags a critical stickout error for the short-stickout cutter",
         then_reach_short_stickout_error,
     );
-    reg.then(
-        "tool reach inspection clears all reach issues for the relieved-neck cutter",
-        then_reach_relieved_neck_clears_all,
-    );
 
     // A3
     reg.given(
@@ -91,32 +73,16 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_advisor_power_and_depth,
     );
     reg.when(
-        "I run the Machinability Advisor on the facing operation",
-        when_run_advisor_facing_initial,
-    );
-    reg.when(
         "I reduce the facing cut depth",
         when_reduce_facing_cut_depth,
     );
     reg.when(
-        "I re-run the Machinability Advisor on the facing operation",
-        when_rerun_advisor_facing_reduced,
+        "I select the lower-power machine profile for the setup",
+        when_select_lower_power_machine,
     );
     reg.when(
-        "I run the Machinability Advisor on the heavy slotting operation for the lower-power machine",
-        when_run_advisor_slotting_lower_power,
-    );
-    reg.when(
-        "I run the Machinability Advisor on the heavy slotting operation for the higher-power mill",
-        when_run_advisor_slotting_higher_power,
-    );
-    reg.then(
-        "the initial facing analysis flags a critical machinability hazard",
-        then_advisor_facing_initial_critical,
-    );
-    reg.then(
-        "reducing the facing cut depth clears the machinability hazard",
-        then_advisor_facing_reduced_ok,
+        "I select the higher-power mill profile for the setup",
+        when_select_higher_power_mill,
     );
     reg.then(
         "the lower-power machine flags a critical spindle-power stall",
@@ -132,22 +98,70 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a deep helical bore operation in aluminum without inner-arc feed compensation, with a full-depth finish pass, and without chip-clearing retracts",
         given_advisor_deep_helical_bore,
     );
-    reg.when(
-        "I run the Machinability Advisor on the deep helical bore",
-        when_run_advisor_deep_helical_bore,
-    );
-    reg.when(
-        "I apply all recommended Machinability Advisor fixes",
-        when_apply_advisor_fixes_deep_helical_bore,
-    );
-    reg.then(
-        "the initial Machinability Advisor report flags inner-arc overload, full-depth finish, and chip-evacuation hazards",
-        then_advisor_deep_helical_bore_initial_hazards,
-    );
-    reg.then(
-        "applying the recommended fixes clears all deep helical bore hazards",
-        then_advisor_deep_helical_bore_fixed_ok,
-    );
+}
+
+fn when_inspect_tool_reach_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.keepout_reach.reach_corner_hole.is_some() {
+        when_inspect_reach_oversized(world)?;
+        when_inspect_reach_smaller(world)?;
+        return Ok(());
+    }
+    if world.keepout_reach.reach_depth_neck.is_some() {
+        when_inspect_reach_short_flute(world)?;
+        when_inspect_reach_short_stickout(world)?;
+        when_inspect_reach_relieved_neck(world)?;
+        return Ok(());
+    }
+    Err(StepError::MissingState(
+        "reach_corner_hole or reach_depth_neck".to_string(),
+    ))
+}
+
+pub(super) fn try_run_advisor(world: &mut BddWorld) -> Option<Result<(), StepError>> {
+    if let Some(slot) = world
+        .keepout_reach
+        .advisor_power_depth
+        .as_ref()
+        .map(|s| s.active_slot)
+    {
+        return Some(match slot {
+            AdvisorMachineSlot::FacingInitial => when_run_advisor_facing_initial(world),
+            AdvisorMachineSlot::FacingReduced => when_rerun_advisor_facing_reduced(world),
+            AdvisorMachineSlot::LowerPower => when_run_advisor_slotting_lower_power(world),
+            AdvisorMachineSlot::HigherPower => when_run_advisor_slotting_higher_power(world),
+        });
+    }
+    if world.keepout_reach.advisor_helical_bore.is_some() {
+        return Some(when_run_advisor_deep_helical_bore(world));
+    }
+    None
+}
+
+pub(super) fn try_apply_advisor_fixes(world: &mut BddWorld) -> Option<Result<(), StepError>> {
+    if world.keepout_reach.advisor_helical_bore.is_some() {
+        return Some(when_apply_advisor_fixes_deep_helical_bore(world));
+    }
+    None
+}
+
+fn when_select_lower_power_machine(world: &mut BddWorld) -> Result<(), StepError> {
+    let st = world
+        .keepout_reach
+        .advisor_power_depth
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("advisor_power_depth".to_string()))?;
+    st.active_slot = AdvisorMachineSlot::LowerPower;
+    Ok(())
+}
+
+fn when_select_higher_power_mill(world: &mut BddWorld) -> Result<(), StepError> {
+    let st = world
+        .keepout_reach
+        .advisor_power_depth
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("advisor_power_depth".to_string()))?;
+    st.active_slot = AdvisorMachineSlot::HigherPower;
+    Ok(())
 }
 
 // ── Scenario A1: Tool reach inspection for tight concave corners & blocked holes ─────────────────
@@ -585,15 +599,7 @@ fn given_advisor_power_and_depth(world: &mut BddWorld) -> Result<(), StepError> 
     facing_proj.setups[0].wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    facing_proj.setups[0].stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(80.0),
-        depth_y: ParamLength::from_mm(25.0),
-        height_z: ParamLength::from_mm(20.2),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::OffsetFromTop {
-            top_allowance: ParamLength::from_mm(0.0),
-        },
-    };
+    facing_proj.setups[0].stock = crate::steps::common::fixed_box_stock(80.0, 25.0, 20.2);
     let mut op_face = Operation::new("op_face", "Face Stock", OperationKind::Facing);
     op_face.tool_id = Some(t2.id.clone());
     op_face.preset_id = Some("carvera_al6061_deep".to_string());
@@ -625,6 +631,7 @@ fn given_advisor_power_and_depth(world: &mut BddWorld) -> Result<(), StepError> 
         air,
         z1,
         milo,
+        active_slot: AdvisorMachineSlot::FacingInitial,
         facing_proj,
         reduced_stepdown_mm: red_stepdown,
         reduced_stepover_mm: red_stepover,
@@ -666,6 +673,7 @@ fn when_reduce_facing_cut_depth(world: &mut BddWorld) -> Result<(), StepError> {
     if let StrategyParams::Facing(p) = st.facing_proj.setups[0].operations[0].strategy_mut() {
         p.stepover = ParamLength::from_mm(st.reduced_stepover_mm);
     }
+    st.active_slot = AdvisorMachineSlot::FacingReduced;
     Ok(())
 }
 
@@ -838,15 +846,7 @@ fn given_advisor_deep_helical_bore(world: &mut BddWorld) -> Result<(), StepError
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(40.0),
-        depth_y: ParamLength::from_mm(40.0),
-        height_z: ParamLength::from_mm(bore_depth),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::OffsetFromTop {
-            top_allowance: ParamLength::from_mm(0.0),
-        },
-    };
+    setup.stock = crate::steps::common::fixed_box_stock(40.0, 40.0, bore_depth);
 
     let mut op = Operation::new("op_bore_bad", "Deep Helical Bore", OperationKind::DrillBore);
     op.tool_id = Some(t2.id.clone());
@@ -952,6 +952,37 @@ fn then_advisor_deep_helical_bore_initial_hazards(world: &mut BddWorld) -> Resul
         )));
     }
     Ok(())
+}
+
+fn then_reach_reports_zero_issues(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.keepout_reach.reach_corner_hole.is_some() {
+        return then_reach_smaller_clears_all_issues(world);
+    }
+    then_reach_relieved_neck_clears_all(world)
+}
+
+pub(super) fn try_verify_advisor_flags_critical(
+    world: &mut BddWorld,
+) -> Option<Result<(), StepError>> {
+    if world.keepout_reach.advisor_power_depth.is_some() {
+        return Some(then_advisor_facing_initial_critical(world));
+    }
+    if world.keepout_reach.advisor_helical_bore.is_some() {
+        return Some(then_advisor_deep_helical_bore_initial_hazards(world));
+    }
+    None
+}
+
+pub(super) fn try_verify_advisor_zero_critical(
+    world: &mut BddWorld,
+) -> Option<Result<(), StepError>> {
+    if world.keepout_reach.advisor_power_depth.is_some() {
+        return Some(then_advisor_facing_reduced_ok(world));
+    }
+    if world.keepout_reach.advisor_helical_bore.is_some() {
+        return Some(then_advisor_deep_helical_bore_fixed_ok(world));
+    }
+    None
 }
 
 fn then_advisor_deep_helical_bore_fixed_ok(world: &mut BddWorld) -> Result<(), StepError> {

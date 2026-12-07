@@ -2,16 +2,14 @@
 //! wide inside-out), rectangular holding tabs, and 2D rest machining
 //! (`facing_and_pocket_2d.feature`, `contour_tabs_and_rest.feature`).
 
-use chip_cad::{CadDocument, CadKernel, MonstertruckKernel, SurfaceKind};
+use chip_cad::CadDocument;
 use chip_cam::{
-    BoxAnchor27, ContourCompensation, EntryStrategy, FixedBoxXyAlign, FixedBoxZAlign,
-    GeneratedToolpath, GeometrySelectionItem, HeightReference, HeightSpec, MachiningBoundaryMode,
-    ManualTabAnchor, MotionRole, Operation, OperationKind, PocketBoundaryMode, PocketPassOrder,
-    PocketStrategyKind, RestMachiningConfig, RestMachiningMode, SegmentMotion3D, Setup,
-    StockConfig, StrategyParams, TabPlacementMode, TabProfileKind, ToolContainmentMode,
-    WcsOriginMode, WorkOffsetSlot,
+    BoxAnchor27, EntryStrategy, GeneratedToolpath, GeometrySelectionItem, HeightReference,
+    HeightSpec, MachiningBoundaryMode, MotionRole, Operation, OperationKind, PocketBoundaryMode,
+    PocketPassOrder, PocketStrategyKind, RestMachiningConfig, RestMachiningMode, SegmentMotion3D,
+    Setup, StrategyParams, TabProfileKind, ToolContainmentMode, WcsOriginMode, WorkOffsetSlot,
 };
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit, ParamLength};
+use chip_math::{DVec2, ParamLength};
 use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 
@@ -20,11 +18,11 @@ use crate::{
     steps::{
         cad::build_parametric_plate_step,
         common::{
-            active_op_toolpath, cutting_xy_aabb, flat_endmill, is_cut_or_finish_motion,
-            rect_ccw_centered,
+            active_op_toolpath, cutting_xy_aabb, fixed_box_stock, flat_endmill,
+            is_cut_or_finish_motion, load_step_doc, rect_ccw_centered, relative_box_stock_z,
         },
     },
-    world::{BddWorld, HoldingTabsState},
+    world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
@@ -57,14 +55,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a setup with a wide enclosed inside-out 2D Pocket operation whose interior is much larger than the minimum helix diameter",
         given_setup_with_wide_inside_out_pocket_small_leaf,
     );
-    reg.then(
-        "toolpath generation fails with a clear error stating the pocket is too narrow for the cutter",
-        then_narrow_pocket_generation_fails,
-    );
 
     // File 4: contour_tabs_and_rest.feature
     reg.given(
-        "a setup with an outer perimeter contour operation configured with rectangular holding tabs shorter than the part height",
+        "rectangular holding tabs shorter than the part height",
         given_setup_with_outer_contour_rectangular_tabs,
     );
     reg.then(
@@ -94,9 +88,7 @@ fn given_setup_with_three_facing_boundaries(world: &mut BddWorld) -> Result<(), 
     let sel_h = ly - world.rng.f64_step("face_sel_inset_y_mm", 14.0, 18.0, 2.0);
 
     let step = build_parametric_plate_step("bdd_face.step", [lx, ly, lz], 0.0, &[], &[], false)?;
-    let doc = MonstertruckKernel
-        .load_step_bytes("bdd_face.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
-        .map_err(|e| StepError::Execution(format!("load facing STEP: {e}")))?;
+    let doc = load_step_doc("bdd_face.step", step.as_bytes())?;
     let sha = compute_sha256_hex(step.as_bytes());
 
     let tool = flat_endmill("face_flat", 1, tool_d)
@@ -133,17 +125,7 @@ fn given_setup_with_three_facing_boundaries(world: &mut BddWorld) -> Result<(), 
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(side_allow),
-        side_neg_x: ParamLength::from_mm(side_allow),
-        side_pos_y: ParamLength::from_mm(side_allow),
-        side_neg_y: ParamLength::from_mm(side_allow),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(top_allow),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(lz + top_allow),
-        round_increment_mm: None,
-    };
+    setup.stock = relative_box_stock_z(side_allow, top_allow, 0.0, lz + top_allow);
 
     let make_face_op = |id: &str,
                         name: &str,
@@ -346,15 +328,7 @@ fn given_setup_with_enclosed_and_outside_boss_pockets(
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(stock_x),
-        depth_y: ParamLength::from_mm(stock_y),
-        height_z: ParamLength::from_mm(stock_z),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::OffsetFromTop {
-            top_allowance: ParamLength::from_mm(0.0),
-        },
-    };
+    setup.stock = crate::steps::common::fixed_box_stock(stock_x, stock_y, stock_z);
 
     let mut op_enc = Operation::new("op_enc", "Enclosed Pocket", OperationKind::Pocket2D);
     op_enc.tool_id = Some(tool.id.clone());
@@ -468,6 +442,11 @@ pub fn verify_enclosed_pocket_helical_entry(
 }
 
 fn then_enclosed_pocket_uses_helical_entry(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) =
+        crate::steps::cam_boundaries::try_verify_inside_out_island_helical_entry(world)
+    {
+        return res;
+    }
     let st = &world.cam_2d;
     let tp = active_op_toolpath(world, 0)?;
     verify_enclosed_pocket_helical_entry(
@@ -573,15 +552,7 @@ fn given_setup_with_narrow_pocket(world: &mut BddWorld) -> Result<(), StepError>
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(60.0),
-        depth_y: ParamLength::from_mm(60.0),
-        height_z: ParamLength::from_mm(12.0),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::OffsetFromTop {
-            top_allowance: ParamLength::from_mm(0.0),
-        },
-    };
+    setup.stock = fixed_box_stock(60.0, 60.0, 12.0);
 
     let mut op = Operation::new("op_narrow", "Narrow Pocket", OperationKind::Pocket2D);
     op.tool_id = Some(tool.id.clone());
@@ -599,6 +570,7 @@ fn given_setup_with_narrow_pocket(world: &mut BddWorld) -> Result<(), StepError>
     world.cad_doc = Some(CadDocument::empty());
     world.cad_revision = 1;
     world.active_setup_idx = 0;
+    world.cam_2d.expected_gen_error = Some(then_narrow_pocket_generation_fails);
     Ok(())
 }
 
@@ -663,15 +635,7 @@ fn given_setup_with_wide_inside_out_pocket_small_leaf(
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(enc_w + 20.0),
-        depth_y: ParamLength::from_mm(enc_h + 20.0),
-        height_z: ParamLength::from_mm(14.0),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::OffsetFromTop {
-            top_allowance: ParamLength::from_mm(0.0),
-        },
-    };
+    setup.stock = fixed_box_stock(enc_w + 20.0, enc_h + 20.0, 14.0);
 
     let mut op = Operation::new("op_io_pkt", "Inside-Out Pocket", OperationKind::Pocket2D);
     op.tool_id = Some(tool.id.clone());
@@ -711,159 +675,35 @@ fn given_setup_with_wide_inside_out_pocket_small_leaf(
 // ── File 4: Rectangular Holding Tabs & 2D Rest Machining ─────────────────────────────────────────
 
 fn given_setup_with_outer_contour_rectangular_tabs(world: &mut BddWorld) -> Result<(), StepError> {
-    // Keep `lx > ly` strictly so the longest-edge contour seam sits on `y = ±half_y` near `x = 0`,
-    // cleanly separated from manual tab positions (the seam-crossing edge case is tracked separately).
-    let lx = world.rng.f64_step("rtabs_lx_mm", 56.0, 72.0, 4.0);
-    let ly = world.rng.f64_step("rtabs_ly_mm", 36.0, 48.0, 4.0);
-    let lz = world.rng.f64_step("rtabs_lz_mm", 8.0, 14.0, 2.0);
+    let st = world
+        .holding_tabs
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("holding_tabs".to_string()))?;
+    let lz = st.part_height_mm;
+    let aabb = st.outer_contour_wcs.exact_aabb();
+    let half_x = 0.5 * aabb.size().x;
+    let half_y = 0.5 * aabb.size().y;
+
     let tab_count = world.rng.u32_range("rtabs_count", 2, 4);
     let tab_width = world.rng.f64_step("rtabs_width_mm", 5.0, 8.0, 1.0);
     let tab_height = world
         .rng
         .f64_step("rtabs_height_mm", 2.0, (lz * 0.4).min(4.0), 0.5);
-    let tool_d = world.rng.f64_step("rtabs_tool_d_mm", 3.0, 5.0, 1.0);
-
-    let step = build_parametric_plate_step("bdd_rtabs.step", [lx, ly, lz], 0.0, &[], &[], false)?;
-    let doc = MonstertruckKernel
-        .load_step_bytes("bdd_rtabs.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
-        .map_err(|e| StepError::Execution(format!("load rectangular tabs STEP: {e}")))?;
-    let sha = compute_sha256_hex(step.as_bytes());
-
-    let bottom_face = doc
-        .faces
-        .iter()
-        .find(|f| {
-            matches!(
-                f.surface,
-                SurfaceKind::Plane { origin_mm, normal }
-                    if normal.z < -0.99 && origin_mm.z.abs() < 0.05
-            )
-        })
-        .ok_or_else(|| {
-            StepError::Execution("missing bottom face for rectangular tabs".to_string())
-        })?;
-    let outer_loop = bottom_face
-        .outer_loop
-        .ok_or_else(|| StepError::Execution("bottom face missing outer_loop".to_string()))?;
-    let loop_bind = doc
-        .bind_loop(outer_loop)
-        .ok_or_else(|| StepError::Execution("bind outer_loop".to_string()))?;
-
-    let tool = flat_endmill("rtabs_flat", 1, tool_d)
-        .overall_length(60.0)
-        .build();
-    let mut project = ProjectDocument::new("Rectangular Holding Tabs Project");
-    project
-        .models
-        .push(ModelEntry::new("model_1", "bdd_rtabs.step", &sha));
-    world.set_primary_model_bytes("bdd_rtabs.step", step.into_bytes());
-    project.ensure_tool_embedded(&tool);
-
-    let xy_margin = tool_d + 4.0;
-    let mut setup = Setup::new("setup_1", "Setup 1 — Rect Tabs", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(xy_margin),
-        side_neg_x: ParamLength::from_mm(xy_margin),
-        side_pos_y: ParamLength::from_mm(xy_margin),
-        side_neg_y: ParamLength::from_mm(xy_margin),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(0.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(lz),
-        round_increment_mm: None,
-    };
-
-    let resolved = setup
-        .resolve_immutable(&doc, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve rect tabs setup: {e}")))?;
-    let part_bottom_z_wcs = resolved.model_aabb_wcs.min.z;
-
-    let half_x = 0.5 * lx;
-    let half_y = 0.5 * ly;
-    let candidate_xy = [
+    let candidate_xy = vec![
         DVec2::new(-half_x, world.rng.f64_step("rtab_0_y", -4.0, 4.0, 1.0)),
         DVec2::new(half_x, world.rng.f64_step("rtab_1_y", -4.0, 4.0, 1.0)),
         DVec2::new(world.rng.f64_step("rtab_2_x", -14.0, -9.0, 1.0), half_y),
         DVec2::new(world.rng.f64_step("rtab_3_x", 9.0, 14.0, 1.0), -half_y),
     ];
-
-    let sel_items = vec![GeometrySelectionItem::ClosedLoop {
-        binding: loop_bind,
-        reverse: false,
-        side_flip: false,
-    }];
-    let extracted =
-        chip_cam::extract_selection_features_with_sketches(&doc, &[], &resolved, &sel_items)
-            .map_err(|e| StepError::Execution(format!("extract rect tabs contour: {e}")))?;
-    let contour_poly = extracted
-        .features
-        .iter()
-        .find_map(|f| match f {
-            chip_cam::ExtractedFeature25D::Contour { polyline_wcs, .. } => Some(polyline_wcs),
-            _ => None,
-        })
-        .ok_or_else(|| StepError::Execution("missing contour polyline".to_string()))?;
-    let perim = contour_poly.perimeter().max(1.0);
-    let mut manual_anchors = Vec::with_capacity(tab_count as usize);
-    for pt_xy in candidate_xy.into_iter().take(tab_count as usize) {
-        let proj = contour_poly
-            .project_point(pt_xy)
-            .ok_or_else(|| StepError::Execution("project rect tab anchor".to_string()))?;
-        let world_pt = resolved.frame.local_to_world_point(DVec3::new(
-            proj.point.x,
-            proj.point.y,
-            part_bottom_z_wcs,
-        ));
-        manual_anchors.push(ManualTabAnchor {
-            contour_index: 0,
-            s_norm: (proj.s_mm / perim).clamp(0.0, 1.0),
-            world_point_mm: world_pt,
-        });
-    }
-
-    let mut op = Operation::new(
-        "op_rect_tabs",
-        "Outer Contour Rect Tabs",
-        OperationKind::Contour2D,
-    );
-    op.tool_id = Some(tool.id.clone());
-    op.preset_id = tool.presets.first().map(|p| p.id.clone());
-    op.selections = sel_items;
-    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-    op.passes.multiple_depths = true;
-    op.passes.max_stepdown = ParamLength::from_mm((lz * 0.45).max(2.0));
-    if let StrategyParams::Contour2D(p) = op.strategy_mut() {
-        p.compensation = ContourCompensation::LeftClimb;
-        p.tabs.enabled = true;
-        p.tabs.placement = TabPlacementMode::Manual;
-        p.tabs.manual_anchors = manual_anchors;
-        p.tabs.profile = TabProfileKind::Rectangular;
-        p.tabs.width = ParamLength::from_mm(tab_width);
-        p.tabs.height = ParamLength::from_mm(tab_height);
-    }
-
-    setup.operations.push(op);
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    // Populate shared `holding_tabs` state so canonical `sim.rs` tab bridge assertion works seamlessly!
-    world.holding_tabs = Some(HoldingTabsState {
-        part_height_mm: lz,
+    crate::steps::cam::attach_manual_holding_tabs(
+        world,
         tab_count,
-        tab_width_mm: tab_width,
-        tab_height_mm: tab_height,
-        ramp_angle_deg: 90.0,
-        part_bottom_z_wcs,
-        outer_contour_wcs: contour_poly.clone(),
-    });
-    Ok(())
+        tab_width,
+        tab_height,
+        TabProfileKind::Rectangular,
+        90.0,
+        candidate_xy,
+    )
 }
 
 /// Verifies rectangular holding tabs emit vertical lift (`TabRamp`), horizontal bridge at `tab_top_z`,
@@ -1005,15 +845,7 @@ fn given_setup_with_2d_rest_machining(world: &mut BddWorld) -> Result<(), StepEr
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(pw + 20.0),
-        depth_y: ParamLength::from_mm(ph + 20.0),
-        height_z: ParamLength::from_mm(14.0),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::OffsetFromTop {
-            top_allowance: ParamLength::from_mm(0.0),
-        },
-    };
+    setup.stock = crate::steps::common::fixed_box_stock(pw + 20.0, ph + 20.0, 14.0);
 
     let mut op_rough = Operation::new("op_rough", "Rough Pocket", OperationKind::Pocket2D);
     op_rough.tool_id = Some(rough_tool.id.clone());

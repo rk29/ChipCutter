@@ -1,14 +1,14 @@
 //! BDD steps for 3D edge deburring wall clearance, open-air T-slot/dovetail undercut
 //! entry/exit, and invalid undercut/deburr validation (`undercuts_and_3d_deburr.feature`).
 
-use chip_cad::{CadDocument, CadKernel, MonstertruckKernel, OrientedEdgeUse};
+use chip_cad::{CadDocument, OrientedEdgeUse};
 use chip_cam::{
     BoxAnchor27, DovetailMode, FixedBoxXyAlign, FixedBoxZAlign, GeneratedToolpath,
     GeometrySelectionItem, HeightReference, HeightSpec, MotionRole, Operation, OperationKind,
     SegmentMotion3D, Setup, SlotUndercutMode, StockConfig, StrategyParams, UndercutEntryMode,
     WcsOriginMode, WorkOffsetSlot,
 };
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit, ParamLength};
+use chip_math::{DVec2, DVec3, DisplayUnit, ParamLength};
 use chip_project::{DiagnosticSeverity, ProjectDocument, ProjectValidationReport};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::CutterGeometry;
@@ -59,10 +59,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a setup containing an underside 3D deburr operation with a non-lollipop cutter, a dovetail operation with a mismatched cutter angle, and a T-slot operation with insufficient neck clearance",
         given_setup_with_invalid_undercut_and_deburr_ops,
     );
-    reg.then(
-        "validation rejects each invalid configuration with a clear error explaining the cutter, angle, or neck clearance violation",
-        then_validation_rejects_invalid_undercut_and_deburr_ops,
-    );
 }
 
 // ── 3D Edge Deburring Wall-Clearance Trimming ────────────────────────────────────────────────────
@@ -85,29 +81,14 @@ fn given_setup_with_stepped_shelf_adjacent_wall(world: &mut BddWorld) -> Result<
         (0.0, wall_h),
     ];
     let step_text = build_extruded_xz_profile_step(&profile, ly, "bdd_stepped_deburr.step")?;
-    let cad_doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_stepped_deburr.step",
-            step_text.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load stepped deburr STEP: {e}")))?;
+    let cad_doc =
+        crate::steps::common::load_step_doc("bdd_stepped_deburr.step", step_text.as_bytes())?;
 
     let mut setup = Setup::new("setup_1", "Setup 1 — 3D Deburr", WorkOffsetSlot::G54);
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
         anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(0.0),
-        side_neg_x: ParamLength::from_mm(0.0),
-        side_pos_y: ParamLength::from_mm(0.0),
-        side_neg_y: ParamLength::from_mm(0.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(0.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(wall_h),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, wall_h);
 
     let resolved = setup
         .resolve_immutable(&cad_doc, DisplayUnit::Millimeter)
@@ -545,13 +526,8 @@ fn given_setup_with_invalid_undercut_and_deburr_ops(world: &mut BddWorld) -> Res
         &[],
         false,
     )?;
-    let cad_doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_invalid_undercut.step",
-            step_text.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load plate STEP: {e}")))?;
+    let cad_doc =
+        crate::steps::common::load_step_doc("bdd_invalid_undercut.step", step_text.as_bytes())?;
 
     let chamfer_d = world.rng.f64_step("s5_chamfer_d_mm", 6.0, 8.0, 2.0);
     let target_dove_angle = world
@@ -585,17 +561,7 @@ fn given_setup_with_invalid_undercut_and_deburr_ops(world: &mut BddWorld) -> Res
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(0.0),
-        side_neg_x: ParamLength::from_mm(0.0),
-        side_pos_y: ParamLength::from_mm(0.0),
-        side_neg_y: ParamLength::from_mm(0.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(0.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(lz),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, lz);
 
     let mut sk = SketchLayer::new("sk_s5", "Slot Lines", &setup.id);
     sk.entities.push(SketchEntityEntry {
@@ -685,6 +651,8 @@ fn given_setup_with_invalid_undercut_and_deburr_ops(world: &mut BddWorld) -> Res
     world.cad_revision = 1;
     world.active_setup_idx = 0;
     world.cam_2d.validation_report = None;
+    world.cam_2d.expected_validation_error =
+        Some(then_validation_rejects_invalid_undercut_and_deburr_ops);
     Ok(())
 }
 

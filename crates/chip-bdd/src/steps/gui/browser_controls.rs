@@ -92,10 +92,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "committing inline rename with Enter applies the new operation name",
         then_commit_inline_rename_applies_new_name,
     );
-    reg.then(
-        "invoking Undo restores the original operation name",
-        then_undo_restores_original_operation_name,
-    );
 
     reg.given(
         "an open project in the Project Browser with a keep-out region, embedded tool, setup, fixture, sketch, and up-to-date operation",
@@ -594,6 +590,7 @@ fn given_project_with_named_op_for_rename(world: &mut BddWorld) -> Result<(), St
         undo_label: None,
         name_after_undo: String::new(),
     });
+    world.cam_2d.expected_undo_check = Some(then_undo_restores_original_operation_name);
     Ok(())
 }
 

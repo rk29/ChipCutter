@@ -72,16 +72,8 @@ pub fn register(reg: &mut StepRegistry) {
         given_project_with_uncovered_target_material,
     );
     reg.when(
-        "I switch the project to the uncovered workpiece material",
-        when_switch_project_to_uncovered_material,
-    );
-    reg.when(
         "I inspect the preset match summary and Machinability Advisor",
         when_inspect_preset_summary_and_advisor,
-    );
-    reg.when(
-        "I apply matching cutting presets to existing operations",
-        when_apply_matching_presets_to_existing_ops,
     );
     reg.then(
         "the preset match summary and Machinability Advisor report the material mismatch",
@@ -100,10 +92,6 @@ pub fn register(reg: &mut StepRegistry) {
     reg.when(
         "I save the physics-derived cutting preset onto the project tool",
         when_materialize_derived_preset_onto_tool,
-    );
-    reg.then(
-        "the reloaded project preserves the saved concrete cutting preset as an exact match for the active workpiece material",
-        then_reloaded_preset_is_exact_match,
     );
     reg.then(
         "the saved cutting preset has safe cutting parameters within the machine limits",
@@ -193,7 +181,9 @@ fn given_project_with_uncovered_target_material(world: &mut BddWorld) -> Result<
     Ok(())
 }
 
-fn when_switch_project_to_uncovered_material(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn when_switch_project_to_uncovered_material(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let uncovered_id = world
         .global_tools_derived_presets
         .mismatch_req
@@ -253,7 +243,9 @@ fn when_inspect_preset_summary_and_advisor(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-fn when_apply_matching_presets_to_existing_ops(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn when_apply_matching_presets_to_existing_ops(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let uncovered_id = world
         .global_tools_derived_presets
         .mismatch_req
@@ -563,6 +555,7 @@ fn given_project_with_presetless_cutter_for_material(
     world.global_tools_derived_presets.materialize_req = Some(req);
     world.global_tools_derived_presets.materialize_machine = Some(machine);
     world.global_tools_derived_presets.materialize_cutter = Some(cutter);
+    world.cam_2d.expected_reload_check = Some(then_reloaded_preset_is_exact_match);
     Ok(())
 }
 

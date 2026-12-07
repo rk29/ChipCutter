@@ -6,10 +6,7 @@ use chip_cam::{
 };
 use chip_math::{DVec3, ParamLength};
 
-use super::{
-    helpers::verify_validation_report_has_error_matching, state::RotaryExpectation,
-    stock::given_3d_part_model,
-};
+use super::{helpers::verify_validation_report_has_error_matching, state::RotaryExpectation};
 use crate::{
     builders::{project::build_plate_project_and_doc_named, tools::find_ball_endmill_id},
     registry::{StepError, StepRegistry},
@@ -31,17 +28,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_rotary_setup_establishes_centerline_clearance_and_chuck,
     );
 
-    reg.given(
-        "a standard 3-axis setup with a 3D part model",
-        given_standard_3axis_setup_with_3d_part,
-    );
     reg.when(
         "I assign a 4th-axis rotary operation to the 3-axis setup",
         when_assign_rotary_op_to_3axis_setup,
-    );
-    reg.then(
-        "project validation fails with a rotary setup requirement error",
-        then_validation_fails_with_rotary_requirement_error,
     );
 }
 
@@ -230,16 +219,6 @@ fn then_rotary_setup_establishes_centerline_clearance_and_chuck(
     verify_resolved_rotary_config(rot, exp)
 }
 
-fn given_standard_3axis_setup_with_3d_part(world: &mut BddWorld) -> Result<(), StepError> {
-    given_3d_part_model(world)?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    project.setups[0].rotary.mode = RotaryDriveMode::Disabled3Axis;
-    Ok(())
-}
-
 fn when_assign_rotary_op_to_3axis_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let op_kind = world
         .rng
@@ -254,11 +233,14 @@ fn when_assign_rotary_op_to_3axis_setup(world: &mut BddWorld) -> Result<(), Step
         .project
         .as_mut()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    project.setups[0].rotary.mode = RotaryDriveMode::Disabled3Axis;
 
     let tool_id = find_ball_endmill_id(project)?;
     let mut op = Operation::new("op_rot_bad", "Rotary Op On 3-Axis Setup", op_kind);
     op.tool_id = Some(tool_id);
     project.setups[0].operations.push(op);
+    world.cam_2d.expected_validation_error =
+        Some(then_validation_fails_with_rotary_requirement_error);
     Ok(())
 }
 

@@ -61,12 +61,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_add_standard_and_adaptive_ops_for_material,
     );
     reg.when(
-        "I switch the project workpiece material and apply matching cutting presets to existing operations",
-        when_switch_material_and_apply_matching_presets,
+        "I switch the project workpiece material",
+        when_switch_project_workpiece_material,
     );
     reg.when(
-        "I apply matching cutting presets to a mixed project with unmatched and already-matched operations",
-        when_apply_matching_presets_to_mixed_project,
+        "I apply matching cutting presets to existing operations",
+        when_apply_matching_cutting_presets,
     );
     reg.then(
         "newly added operations auto-match the active workpiece material preset",
@@ -267,6 +267,29 @@ fn when_add_standard_and_adaptive_ops_for_material(world: &mut BddWorld) -> Resu
         .and_then(|o| o.preset_id.clone());
     world.project = Some(project);
     Ok(())
+}
+
+fn when_switch_project_workpiece_material(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.global_tools_derived_presets.mismatch_req.is_some() {
+        return crate::steps::global_tools_derived_presets::when_switch_project_to_uncovered_material(
+            world,
+        );
+    }
+    world.materials.pending_material_switch = true;
+    Ok(())
+}
+
+fn when_apply_matching_cutting_presets(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.global_tools_derived_presets.mismatch_req.is_some() {
+        return crate::steps::global_tools_derived_presets::when_apply_matching_presets_to_existing_ops(
+            world,
+        );
+    }
+    if world.materials.pending_material_switch {
+        world.materials.pending_material_switch = false;
+        return when_switch_material_and_apply_matching_presets(world);
+    }
+    when_apply_matching_presets_to_mixed_project(world)
 }
 
 fn when_switch_material_and_apply_matching_presets(world: &mut BddWorld) -> Result<(), StepError> {

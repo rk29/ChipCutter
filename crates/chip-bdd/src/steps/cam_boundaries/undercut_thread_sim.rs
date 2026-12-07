@@ -1,20 +1,16 @@
 //! Undercut, 3D Deburr, and Thread-Milling Verification BDD steps (Scenarios 19–24)
 //! plus the shared machined-part volumetric simulation `When` step.
 
-use chip_cad::{
-    CadDocument, CadKernel, MeshImportOptions, MonstertruckKernel, SurfaceKind,
-    load_mesh_cad_document,
-};
+use chip_cad::{CadDocument, MeshImportOptions, SurfaceKind, load_mesh_cad_document};
 use chip_cam::{
-    BoxAnchor27, ClEvent, Deburr3DParams, DovetailMode, DovetailParams, FixedBoxXyAlign,
-    FixedBoxZAlign, GeneratedToolpath, GeometrySelectionItem, HeightReference, HeightSpec,
-    MotionRole, Operation, OperationKind, Setup, SlotUndercutMode, SlotUndercutParams,
-    SlotUndercutPreset, StockConfig, StrategyParams, ThreadCutDirection, ThreadFormKind,
-    ThreadHandedness, ThreadMillParams, ToolpathBuilder, Undercut3DParams, UndercutEntryMode,
-    WcsOriginMode, WorkOffsetSlot, XyArcMove,
+    BoxAnchor27, ClEvent, Deburr3DParams, DovetailMode, DovetailParams, GeneratedToolpath,
+    GeometrySelectionItem, HeightReference, HeightSpec, MotionRole, Operation, OperationKind,
+    Setup, SlotUndercutMode, SlotUndercutParams, SlotUndercutPreset, StrategyParams,
+    ThreadCutDirection, ThreadFormKind, ThreadHandedness, ThreadMillParams, ToolpathBuilder,
+    Undercut3DParams, UndercutEntryMode, WcsOriginMode, WorkOffsetSlot, XyArcMove,
 };
 use chip_fixtures::{sample_machined_plate_step, sample_overhang_flange_step};
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit, ParamLength};
+use chip_math::{DVec2, DVec3, DisplayUnit, ParamLength};
 use chip_project::ProjectDocument;
 use chip_sim::{SimEngineKind, SimIssueKind, SimResolution, SimSeverity, SimVerificationConfig};
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
@@ -68,10 +64,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the 3D lollipop undercut passes preserve neck clearance beneath the overhanging lip and enter and exit in open air",
         then_lollipop_undercut_preserves_neck_clearance_and_open_air,
     );
-    reg.then(
-        "volumetric stock simulation carves the undercut cavity while leaving the overhanging roof intact",
-        then_lollipop_undercut_carves_cavity_preserves_roof,
-    );
 
     reg.given(
         "a setup with a machined plate part containing a cylindrical bore drilled to pilot size and followed by internal helical thread milling",
@@ -87,20 +79,16 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_thread_mill_fault_injection_setup,
     );
     reg.when(
-        "I simulate the un-drilled helical thread milling plunge into solid stock",
-        when_simulate_thread_mill_no_pilot_fault,
+        "I configure an un-drilled helical thread milling plunge into solid stock",
+        when_configure_thread_mill_no_pilot_fault,
     );
     reg.when(
-        "I simulate the over-depth helical thread milling sequence exceeding cutter neck reach",
-        when_simulate_thread_mill_too_deep_fault,
+        "I configure an over-depth helical thread milling pass exceeding cutter neck reach",
+        when_configure_thread_mill_too_deep_fault,
     );
     reg.then(
         "plunging a thread mill into solid stock reports a critical unsafe plunge diagnostic",
         then_thread_mill_no_pilot_flags_unsafe_plunge,
-    );
-    reg.then(
-        "threading deeper than cutter neck reach reports a flute-reach diagnostic",
-        then_thread_mill_too_deep_flags_flute_reach,
     );
 
     reg.given(
@@ -145,29 +133,13 @@ fn given_lollipop_underside_deburr_setup(world: &mut BddWorld) -> Result<(), Ste
 
     let step = sample_overhang_flange_step()
         .map_err(|e| StepError::Execution(format!("build overhang flange STEP: {e}")))?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "overhang_flange.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load overhang flange STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("overhang_flange.step", step.as_bytes())?;
 
     let mut setup = Setup::new("s_lolli_deb", "Lollipop Underside", WorkOffsetSlot::G54);
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
         anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(0.0),
-        side_neg_x: ParamLength::from_mm(0.0),
-        side_pos_y: ParamLength::from_mm(0.0),
-        side_neg_y: ParamLength::from_mm(0.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(0.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(18.0),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, 18.0);
 
     let lolli_6 = starter_lollipop_6mm();
     let mut op = Operation::new(
@@ -235,9 +207,7 @@ fn given_auto_detect_sharp_edges_deburr_setup(world: &mut BddWorld) -> Result<()
 
     let step = sample_machined_plate_step()
         .map_err(|e| StepError::Execution(format!("build plate STEP: {e}")))?;
-    let doc = MonstertruckKernel
-        .load_step_bytes("plate.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
-        .map_err(|e| StepError::Execution(format!("load plate STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("plate.step", step.as_bytes())?;
 
     let mut setup = Setup::new("s_auto_deb", "Auto-Detect Sharp Edges", WorkOffsetSlot::G54);
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
@@ -337,17 +307,7 @@ fn given_lollipop_undercut_neck_clipping_setup(world: &mut BddWorld) -> Result<(
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
         anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(0.0),
-        side_neg_x: ParamLength::from_mm(0.0),
-        side_pos_y: ParamLength::from_mm(0.0),
-        side_neg_y: ParamLength::from_mm(0.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(0.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(20.0),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, 20.0);
 
     let lolli_6 = starter_lollipop_6mm();
     let (r_sphere, r_neck) = match lolli_6.geometry {
@@ -414,7 +374,7 @@ fn then_lollipop_undercut_preserves_neck_clearance_and_open_air(
     )
 }
 
-fn then_lollipop_undercut_carves_cavity_preserves_roof(
+pub(super) fn then_lollipop_undercut_carves_cavity_preserves_roof(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let st = &world.cam_boundaries;
@@ -469,9 +429,7 @@ fn given_pre_drilled_step_hole_thread_mill_setup(world: &mut BddWorld) -> Result
 
     let step = sample_machined_plate_step()
         .map_err(|e| StepError::Execution(format!("build plate STEP: {e}")))?;
-    let doc = MonstertruckKernel
-        .load_step_bytes("plate.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
-        .map_err(|e| StepError::Execution(format!("load plate STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("plate.step", step.as_bytes())?;
 
     let hole_face = doc
         .faces
@@ -657,15 +615,7 @@ fn make_thread_fault_setup() -> Setup {
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(30.0),
-        depth_y: ParamLength::from_mm(30.0),
-        height_z: ParamLength::from_mm(22.0),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::OffsetFromTop {
-            top_allowance: ParamLength::from_mm(0.0),
-        },
-    };
+    setup.stock = crate::steps::common::fixed_box_stock(30.0, 30.0, 22.0);
     setup
 }
 
@@ -676,6 +626,25 @@ fn find_starter_thread_mill() -> Result<chip_tools::Tool, StepError> {
         .find(|t| matches!(t.geometry, CutterGeometry::ThreadMill { .. }))
         .cloned()
         .ok_or_else(|| StepError::Execution("missing starter ThreadMill".to_string()))
+}
+
+fn when_configure_thread_mill_no_pilot_fault(world: &mut BddWorld) -> Result<(), StepError> {
+    world.cam_boundaries.pending_thread_fault = Some(super::ThreadFaultKind::NoPilot);
+    Ok(())
+}
+
+fn when_configure_thread_mill_too_deep_fault(world: &mut BddWorld) -> Result<(), StepError> {
+    world.cam_boundaries.pending_thread_fault = Some(super::ThreadFaultKind::TooDeep);
+    Ok(())
+}
+
+pub(super) fn try_run_thread_fault_volumetric_sim(
+    world: &mut BddWorld,
+) -> Option<Result<(), StepError>> {
+    match world.cam_boundaries.pending_thread_fault.take()? {
+        super::ThreadFaultKind::NoPilot => Some(when_simulate_thread_mill_no_pilot_fault(world)),
+        super::ThreadFaultKind::TooDeep => Some(when_simulate_thread_mill_too_deep_fault(world)),
+    }
 }
 
 fn when_simulate_thread_mill_no_pilot_fault(world: &mut BddWorld) -> Result<(), StepError> {
@@ -816,7 +785,9 @@ fn then_thread_mill_no_pilot_flags_unsafe_plunge(world: &mut BddWorld) -> Result
     Ok(())
 }
 
-fn then_thread_mill_too_deep_flags_flute_reach(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_thread_mill_too_deep_flags_flute_reach(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     if world.cam_boundaries.tm_too_deep_sims.is_empty() {
         return Err(StepError::MissingState("tm_too_deep_sims".to_string()));
     }
@@ -852,15 +823,7 @@ fn given_undercut_missing_preslot_setup(world: &mut BddWorld) -> Result<(), Step
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(lx),
-        depth_y: ParamLength::from_mm(ly),
-        height_z: ParamLength::from_mm(lz),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::OffsetFromTop {
-            top_allowance: ParamLength::from_mm(0.0),
-        },
-    };
+    setup.stock = crate::steps::common::fixed_box_stock(lx, ly, lz);
 
     let mut sk = SketchLayer::new("sk_nopre", "Undercut Centerlines", &setup.id);
     sk.anchor = SketchAnchor::SetupXy {

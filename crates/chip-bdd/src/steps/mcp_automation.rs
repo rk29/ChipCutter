@@ -107,10 +107,6 @@ pub fn register(reg: &mut StepRegistry) {
         "the authorized edit applies cleanly to the active project",
         then_authorized_edit_applied,
     );
-    reg.then(
-        "Undo restores the exact prior project state",
-        then_undo_restores_exact_prior_state,
-    );
 
     // ── Live desktop inspection, camera, visibility, & viewport PNG capture ──────────────────────
     reg.given(
@@ -390,6 +386,7 @@ fn given_token_protected_automation_server(world: &mut BddWorld) -> Result<(), S
         bearer_token,
         authorized_op_name,
     });
+    world.cam_2d.expected_undo_check = Some(then_undo_restores_exact_prior_state);
     Ok(())
 }
 

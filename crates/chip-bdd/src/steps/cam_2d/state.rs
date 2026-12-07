@@ -4,6 +4,8 @@ use chip_math::{Aabb2, ArcPolyline2D, DVec2};
 use chip_project::ProjectValidationReport;
 use chip_tools::{ChipThinningHint, CuttingPreset, FusionImportError, FusionImportReport};
 
+use crate::registry::StepHandler;
+
 /// Scenario state for Tool Library, Validation, and 2.5D CAM strategies carried on [`crate::world::BddWorld`].
 #[derive(Default)]
 pub struct Cam2dState {
@@ -50,6 +52,13 @@ pub struct Cam2dState {
     pub invalid_tool_names: Vec<String>,
     pub incompatible_op_ids: Vec<String>,
     pub last_gen_errors: Vec<(String, String)>,
+    pub expected_validation_error: Option<StepHandler>,
+    pub expected_validation_warning: Option<StepHandler>,
+    pub expected_gen_error: Option<StepHandler>,
+    pub expected_import_error: Option<StepHandler>,
+    pub expected_reload_check: Option<StepHandler>,
+    pub expected_undo_check: Option<StepHandler>,
+    pub expected_model_bounds_check: Option<StepHandler>,
 
     // Facing boundaries
     pub facing_part_x_mm: f64,

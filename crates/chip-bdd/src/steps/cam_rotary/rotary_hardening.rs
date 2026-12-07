@@ -48,31 +48,15 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a 4th-axis rotary setup with an eccentric crankshaft inside rectangular box stock configured for multi-depth continuous spiral roughing",
         given_box_stock_rotary_roughing,
     );
-    reg.when(
-        "I generate the box-stock rotary roughing toolpaths",
-        when_gen_box_stock_rotary,
-    );
-    reg.when(
-        "I run volumetric rotary stock simulation for the box-stock roughing setup",
-        when_sim_box_stock_rotary,
-    );
     reg.then(
         "the first roughing cut starts within one stepdown of the circumscribed corner radius with stock-aware turn skipping and bounded plunges",
         then_box_stock_rotary_passes_safe,
-    );
-    reg.then(
-        "volumetric rotary stock simulation removes substantial box-stock material",
-        then_box_stock_rotary_removes_material,
     );
 
     // Off-axis eccentric simultaneous 4-axis finishing
     reg.given(
         "a simultaneous 4th-axis setup with an eccentric multi-throw crankshaft inside box stock configured for roughing followed by ball-nose auto-tilt finishing",
         given_offaxis_eccentric_finishing,
-    );
-    reg.when(
-        "I run volumetric rotary stock simulation with underside probes for the eccentric setup",
-        when_sim_offaxis_eccentric,
     );
     reg.then(
         "the simultaneous 4-axis finish pass dips below centerline with lateral reach",
@@ -88,18 +72,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a rotary setup configured to test Machinability Advisor radial depth and preceding roughing allowance alongside a rotary cycle-time parity setup",
         given_rotary_advisor_and_parity,
     );
-    reg.when(
-        "I evaluate the rotary Machinability Advisor on the preceded roughing and finishing setup",
-        when_eval_rotary_advisor_preceded,
-    );
-    reg.when(
-        "I apply recommended Machinability Advisor fixes to the unroughed rotary finishing setup",
-        when_fix_rotary_advisor_unroughed,
-    );
-    reg.then(
-        "the preceded rotary finishing pass has zero critical advisor findings",
-        then_rotary_advisor_preceded_zero_critical,
-    );
     reg.then(
         "fixing the unroughed rotary finishing pass enables multiple depths and resolves critical findings",
         then_rotary_advisor_unroughed_fixed,
@@ -113,14 +85,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.given(
         "an eccentric rotary part for polar centerline-void diagnostics and a turned shaft with an unmachined chuck holding stub inside box stock",
         given_offaxis_warning_and_stub_metrology,
-    );
-    reg.when(
-        "I run polar cylindrical rotary stock simulations across both setups",
-        when_run_polar_rotary_sims,
-    );
-    reg.when(
-        "I run volumetric rotary stock simulations across both setups",
-        when_run_volumetric_rotary_sims,
     );
     reg.then(
         "polar rotary simulation emits a non-critical centerline-void warning recommending volumetric simulation while volumetric rotary simulation emits none",
@@ -296,7 +260,7 @@ fn given_box_stock_rotary_roughing(world: &mut BddWorld) -> Result<(), StepError
     Ok(())
 }
 
-fn when_gen_box_stock_rotary(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_gen_box_stock_rotary(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .cam_rotary
         .rotary_box_stock
@@ -353,7 +317,7 @@ fn when_gen_box_stock_rotary(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-fn when_sim_box_stock_rotary(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_sim_box_stock_rotary(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .cam_rotary
         .rotary_box_stock
@@ -425,7 +389,9 @@ fn then_box_stock_rotary_passes_safe(world: &mut BddWorld) -> Result<(), StepErr
     Ok(())
 }
 
-fn then_box_stock_rotary_removes_material(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_box_stock_rotary_removes_material(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let st = world
         .cam_rotary
         .rotary_box_stock
@@ -539,7 +505,7 @@ fn given_offaxis_eccentric_finishing(world: &mut BddWorld) -> Result<(), StepErr
     Ok(())
 }
 
-fn when_sim_offaxis_eccentric(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_sim_offaxis_eccentric(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let sim = simulate_setup_for_world_with(
         world,
@@ -783,7 +749,7 @@ fn given_rotary_advisor_and_parity(world: &mut BddWorld) -> Result<(), StepError
     Ok(())
 }
 
-fn when_eval_rotary_advisor_preceded(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_eval_rotary_advisor_preceded(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .cam_rotary
         .rotary_advisor_parity
@@ -807,7 +773,7 @@ fn when_eval_rotary_advisor_preceded(world: &mut BddWorld) -> Result<(), StepErr
     Ok(())
 }
 
-fn when_fix_rotary_advisor_unroughed(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_fix_rotary_advisor_unroughed(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .cam_rotary
         .rotary_advisor_parity
@@ -835,7 +801,9 @@ fn when_fix_rotary_advisor_unroughed(world: &mut BddWorld) -> Result<(), StepErr
     Ok(())
 }
 
-fn then_rotary_advisor_preceded_zero_critical(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_rotary_advisor_preceded_zero_critical(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let st = world
         .cam_rotary
         .rotary_advisor_parity
@@ -1062,7 +1030,7 @@ fn given_offaxis_warning_and_stub_metrology(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-fn when_run_polar_rotary_sims(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_run_polar_rotary_sims(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .cam_rotary
         .rotary_offaxis_metrology
@@ -1120,7 +1088,7 @@ fn when_run_polar_rotary_sims(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-fn when_run_volumetric_rotary_sims(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_run_volumetric_rotary_sims(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .cam_rotary
         .rotary_offaxis_metrology

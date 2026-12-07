@@ -2,12 +2,8 @@
 
 use std::collections::BTreeSet;
 
-use chip_cad::{CadKernel, MonstertruckKernel};
-use chip_cam::{
-    HeightReference, HeightSpec, Operation, OperationKind, Setup, StockConfig, WorkOffsetSlot,
-};
+use chip_cam::{HeightReference, HeightSpec, Operation, OperationKind, Setup, WorkOffsetSlot};
 use chip_machines::{MachineToolChangeKind, builtin_machine_definitions};
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, ParamLength};
 use chip_post::{PostOutputFile, ToolChangeMode, resolve_post_profile};
 use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex, generate_project_blocking};
 use chip_tools::{CoolantMode, CuttingPreset, SurfaceSpeedPresetSpec, Tool};
@@ -30,6 +26,14 @@ pub fn register(reg: &mut StepRegistry) {
         given_setup_with_distinct_tool_operations,
     );
     reg.when("I post G-code for the setup", when_post_gcode_for_setup);
+    reg.when(
+        "I post G-code for each configured post-processor",
+        when_post_gcode_for_each_configured_post,
+    );
+    reg.when(
+        "I attempt to post G-code for the setup",
+        when_attempt_post_gcode_for_setup,
+    );
     reg.then(
         "the posted G-code emits a valid ATC tool-change sequence referencing each generated tool number whenever the active tool changes",
         then_gcode_emits_valid_atc_tool_changes,
@@ -67,13 +71,7 @@ fn given_project_targeting_atc_machine(world: &mut BddWorld) -> Result<(), StepE
     let lz = world.rng.f64_step("atc_plate_z_mm", 10.0, 16.0, 2.0);
     let step =
         build_parametric_plate_step("bdd_atc_part.step", [lx, ly, lz], 0.0, &[], &[], false)?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_atc_part.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load ATC part STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("bdd_atc_part.step", step.as_bytes())?;
     let sha = compute_sha256_hex(step.as_bytes());
 
     let mut project = ProjectDocument::new("ATC Multi-Tool Project");
@@ -84,17 +82,7 @@ fn given_project_targeting_atc_machine(world: &mut BddWorld) -> Result<(), StepE
 
     let mut setup = Setup::new("setup_1", "Setup 1 — ATC Multi-Tool", WorkOffsetSlot::G54);
     setup.post_profile = post_profile.id.clone();
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(2.0),
-        side_neg_x: ParamLength::from_mm(2.0),
-        side_pos_y: ParamLength::from_mm(2.0),
-        side_neg_y: ParamLength::from_mm(2.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(1.5),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(lz + 1.5),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(2.0, 1.5, 0.0, lz + 1.5);
     project.setups = vec![setup];
 
     world.project = Some(project);
@@ -205,6 +193,25 @@ fn given_setup_with_distinct_tool_operations(world: &mut BddWorld) -> Result<(),
         st.expected_tool_sequence = tool_numbers;
     }
     Ok(())
+}
+
+fn when_post_gcode_for_each_configured_post(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) = crate::steps::fixture_plate::try_post_grbl_and_linuxcnc(world) {
+        return res;
+    }
+    if let Some(res) = super::dialects_and_split::try_post_dialects(world) {
+        return res;
+    }
+    if let Some(res) = super::thread_mill::try_post_thread_mill(world) {
+        return res;
+    }
+    Err(StepError::MissingState(
+        "configured post-processor pair".to_string(),
+    ))
+}
+
+fn when_attempt_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    super::profile_guards::when_attempt_post_empty_and_unsafe(world)
 }
 
 fn when_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), StepError> {

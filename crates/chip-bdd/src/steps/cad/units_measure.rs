@@ -1,9 +1,7 @@
 //! BDD steps for `behavior/cad/step_units_and_face_measurement.feature`.
 
-use chip_cad::{
-    CadDocument, CadKernel, MeasurementResult, MonstertruckKernel, StepUnitKind, SurfaceKind,
-};
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, MM_PER_INCH};
+use chip_cad::{CadDocument, MeasurementResult, StepUnitKind, SurfaceKind};
+use chip_math::MM_PER_INCH;
 
 use super::state::{DIHEDRAL_ANGLE_TOL_DEG, INCH_STEP_BOUND_TOL_MM, PARALLEL_GAP_TOL_MM};
 use crate::{
@@ -18,39 +16,19 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "an imperial inch STEP model with generated part dimensions",
         given_imperial_inch_step_model,
     );
-    reg.when(
-        "I import the imperial STEP model",
-        when_import_imperial_step_model,
-    );
-    reg.then(
-        "the imported model is recognized as inch units and its converted millimeter bounds match the generated dimensions within geometric tolerance",
-        then_verify_imperial_inch_bounds,
-    );
 
     reg.given(
         "an imported STEP model containing parallel planar faces separated by a generated gap",
         given_step_with_parallel_planar_faces,
-    );
-    reg.when(
-        "I measure the pair of parallel planar faces with the measurement tool",
-        when_measure_parallel_planar_faces,
-    );
-    reg.then(
-        "the reported parallel gap matches the generated face separation within measurement tolerance",
-        then_verify_parallel_planar_gap,
     );
 
     reg.given(
         "two planar faces meeting at a generated acute angle",
         given_two_angled_planar_faces,
     );
-    reg.when(
-        "I measure the pair of angled planar faces with the measurement tool",
-        when_measure_angled_planar_faces,
-    );
     reg.then(
-        "the reported dihedral angle and supplementary angle match the generated angle within measurement tolerance",
-        then_verify_angled_planar_dihedral,
+        "the measurement tool reports the exact generated CAD measurement within tolerance",
+        then_verify_generated_cad_measurement,
     );
 }
 
@@ -190,10 +168,11 @@ fn given_imperial_inch_step_model(world: &mut BddWorld) -> Result<(), StepError>
         ly_in * MM_PER_INCH,
         lz_in * MM_PER_INCH,
     ];
+    world.cam_2d.expected_model_bounds_check = Some(then_verify_imperial_inch_bounds);
     Ok(())
 }
 
-fn when_import_imperial_step_model(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_import_imperial_step_model(world: &mut BddWorld) -> Result<(), StepError> {
     let step_bytes = world
         .cad_state
         .inch_step_text
@@ -234,13 +213,7 @@ fn given_step_with_parallel_planar_faces(world: &mut BddWorld) -> Result<(), Ste
         &[(0.5 * lx, 0.5 * ly, 10.0, 4.0, gap_mm)],
         false,
     )?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "parallel_faces.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load parallel STEP failed: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("parallel_faces.step", step.as_bytes())?;
 
     let z_top = lz;
     let z_floor = lz - gap_mm;
@@ -276,7 +249,7 @@ fn given_step_with_parallel_planar_faces(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-fn when_measure_parallel_planar_faces(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_measure_parallel_planar_faces(world: &mut BddWorld) -> Result<(), StepError> {
     let doc = world
         .cad_doc
         .as_ref()
@@ -313,13 +286,7 @@ fn given_two_angled_planar_faces(world: &mut BddWorld) -> Result<(), StepError> 
     let acute_deg = world.rng.f64_step("bevel_acute_deg", 15.0, 75.0, 5.0);
     let plane_z = world.rng.f64_step("bevel_plane_z_mm", 8.0, 28.0, 2.0);
     let step = build_beveled_block_step(40.0, 30.0, plane_z, acute_deg)?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "beveled_block.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load beveled STEP failed: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("beveled_block.step", step.as_bytes())?;
 
     let horiz_face = doc
         .faces
@@ -351,7 +318,7 @@ fn given_two_angled_planar_faces(world: &mut BddWorld) -> Result<(), StepError> 
     Ok(())
 }
 
-fn when_measure_angled_planar_faces(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_measure_angled_planar_faces(world: &mut BddWorld) -> Result<(), StepError> {
     let doc = world
         .cad_doc
         .as_ref()
@@ -368,6 +335,13 @@ fn when_measure_angled_planar_faces(world: &mut BddWorld) -> Result<(), StepErro
     world.mark_driver_exercised();
     world.cad_state.angled_result = Some(res);
     Ok(())
+}
+
+fn then_verify_generated_cad_measurement(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.cad_state.parallel_result.is_some() {
+        return then_verify_parallel_planar_gap(world);
+    }
+    then_verify_angled_planar_dihedral(world)
 }
 
 fn then_verify_angled_planar_dihedral(world: &mut BddWorld) -> Result<(), StepError> {

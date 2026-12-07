@@ -3,14 +3,14 @@
 
 use std::sync::atomic::AtomicBool;
 
-use chip_cad::{CadKernel, MeshImportOptions, MonstertruckKernel, load_mesh_cad_document};
+use chip_cad::{MeshImportOptions, load_mesh_cad_document};
 use chip_cam::{
     BoxAnchor27, GeneratedToolpath, GeometrySelectionItem, HeightReference, HeightSpec,
     MachiningBoundaryMode, MotionRole, Operation, OperationKind, ParallelCutDirection,
-    RestMachiningMode, SegmentMotion3D, Setup, StockConfig, StrategyParams, ToolContainmentMode,
-    WcsOriginMode, WorkOffsetSlot, generate_operation_toolpath_with_rest,
+    RestMachiningMode, SegmentMotion3D, Setup, StrategyParams, ToolContainmentMode, WcsOriginMode,
+    WorkOffsetSlot, generate_operation_toolpath_with_rest,
 };
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DisplayUnit, ParamLength};
+use chip_math::{DisplayUnit, ParamLength};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 
 use crate::{
@@ -95,17 +95,7 @@ fn given_setup_with_bossed_3d_part_and_boundary(world: &mut BddWorld) -> Result<
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(2.0),
-        side_neg_x: ParamLength::from_mm(2.0),
-        side_pos_y: ParamLength::from_mm(2.0),
-        side_neg_y: ParamLength::from_mm(2.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(1.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(base_h + boss_h + 1.0),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(2.0, 1.0, 0.0, base_h + boss_h + 1.0);
 
     // Closed rectangular machining boundary sketch centered in WCS XY
     let sketch_id = "sk_machining_boundary".to_string();
@@ -457,13 +447,8 @@ fn given_setup_with_overhanging_roof_3d_part(world: &mut BddWorld) -> Result<(),
         (-base_half_x, base_h),
     ];
     let step_text = build_extruded_xz_profile_step(&profile, ly, "bdd_overhang_roof.step")?;
-    let cad_doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_overhang_roof.step",
-            step_text.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load overhang roof STEP: {e}")))?;
+    let cad_doc =
+        crate::steps::common::load_step_doc("bdd_overhang_roof.step", step_text.as_bytes())?;
 
     let mut setup = Setup::new(
         "setup_1",
@@ -473,17 +458,7 @@ fn given_setup_with_overhanging_roof_3d_part(world: &mut BddWorld) -> Result<(),
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(2.0),
-        side_neg_x: ParamLength::from_mm(2.0),
-        side_pos_y: ParamLength::from_mm(2.0),
-        side_neg_y: ParamLength::from_mm(2.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(0.5),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(roof_top_z + 0.5),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(2.0, 0.5, 0.0, roof_top_z + 0.5);
 
     let resolved = setup
         .resolve_immutable(&cad_doc, DisplayUnit::Millimeter)

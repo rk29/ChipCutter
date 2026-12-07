@@ -6,10 +6,10 @@ Feature: STEP Import Error Reporting
 
   Scenario: Importing an empty STEP file fails with a clear load error
     Given an empty STEP file on disk
-    When I attempt to import the STEP file
-    Then the CAD import fails with a clear load error indicating the file is empty
+    When I attempt to import the invalid file
+    Then importing the invalid file fails with an actionable error
 
   Scenario: Importing a malformed or geometry-less STEP file fails with a clear load error
     Given a malformed or geometry-less STEP file on disk
-    When I attempt to import the STEP file
-    Then the CAD import fails with a clear load error describing the import problem
+    When I attempt to import the invalid file
+    Then importing the invalid file fails with an actionable error

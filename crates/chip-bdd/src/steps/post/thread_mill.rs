@@ -2,8 +2,8 @@
 
 use chip_cad::CadDocument;
 use chip_cam::{
-    BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, GeometrySelectionItem, HeightReference,
-    Operation, OperationKind, Setup, StockConfig, WcsOriginMode, WorkOffsetSlot,
+    BoxAnchor27, GeometrySelectionItem, HeightReference, Operation, OperationKind, Setup,
+    WcsOriginMode, WorkOffsetSlot,
 };
 use chip_math::ParamLength;
 use chip_post::{PostOutputFile, PostProfile, resolve_post_profile};
@@ -22,14 +22,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.given(
         "a setup containing generated internal and external helical thread milling operations with a generated thread pitch",
         given_internal_and_external_thread_mill_ops,
-    );
-    reg.when(
-        "I post the helical thread milling setup with an arc-splitting post-processor",
-        when_post_thread_mill_arc_splitting,
-    );
-    reg.when(
-        "I post the helical thread milling setup with a native-helical post-processor",
-        when_post_thread_mill_native_helical,
     );
     reg.then(
         "the native-helical thread milling G-code emits synchronized helical arcs in both cutting directions within line-length limits",
@@ -237,15 +229,7 @@ fn given_internal_and_external_thread_mill_ops(world: &mut BddWorld) -> Result<(
     let rough_preset_id = rough_tool.presets.first().map(|p| p.id.clone());
     let preset_id = tm.presets.first().map(|p| p.id.clone());
 
-    let stock_cfg = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(120.0),
-        depth_y: ParamLength::from_mm(120.0),
-        height_z: ParamLength::from_mm(24.0),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::OffsetFromTop {
-            top_allowance: ParamLength::from_mm(0.0),
-        },
-    };
+    let stock_cfg = crate::steps::common::fixed_box_stock(120.0, 120.0, 24.0);
     let mut setup_prep = Setup::new(
         "setup_prep",
         "Setup 0 - Prep Pilot & Boss",
@@ -421,6 +405,16 @@ fn given_internal_and_external_thread_mill_ops(world: &mut BddWorld) -> Result<(
     world.post_state.thread_pitch_mm = pitch;
     world.post_state.thread_revs = revs;
     Ok(())
+}
+
+pub(super) fn try_post_thread_mill(world: &mut BddWorld) -> Option<Result<(), StepError>> {
+    if world.post_state.thread_tool.is_some() {
+        return Some((|| {
+            when_post_thread_mill_arc_splitting(world)?;
+            when_post_thread_mill_native_helical(world)
+        })());
+    }
+    None
 }
 
 fn when_post_thread_mill_arc_splitting(world: &mut BddWorld) -> Result<(), StepError> {

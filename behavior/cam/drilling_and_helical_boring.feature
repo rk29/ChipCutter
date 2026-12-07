@@ -18,4 +18,4 @@ Feature: Drilling Cycles and Helical Bore Milling
   Scenario: Attempting to drill or bore a hole smaller than the assigned cutter diameter fails with a clear error
     Given a setup with drilling and helical boring operations targeting a hole smaller than the assigned cutter diameter
     When I attempt to generate toolpaths for the setup
-    Then toolpath generation fails for both operations with a clear error stating the hole is smaller than the cutter
+    Then toolpath generation fails with an actionable error

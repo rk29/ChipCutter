@@ -12,7 +12,7 @@ Feature: Modular Fixture Plates, Dowel-Pin Flips, and Probed-Pin WCS
     And I run stock simulation for the setup
     Then misplaced dowel pins on threaded holes and clamps on reamed holes are rejected
     And valid grid-snapped pins and clamps pass fixture-plate slot validation
-    And generated toolpaths stay clear of the modular fixture plate hardware
+    And generated cutting passes stay clear of setup fixtures
     And stock simulation reports zero critical crashes or gouges
 
   Scenario: Vise-to-fixture-plate dowel flip workflow with localized facing and perimeter tabs
@@ -43,8 +43,7 @@ Feature: Modular Fixture Plates, Dowel-Pin Flips, and Probed-Pin WCS
     Given a setup with a 3D part model mounted on a modular fixture plate with a named reference dowel pin
     When I keep the setup work coordinate system at stock center with the opt-in probe macro header enabled
     And I generate toolpaths for the setup
-    And I post fixture-plate G-code for the GRBL controller
-    And I post fixture-plate G-code for the LinuxCNC controller
+    And I post G-code for each configured post-processor
     Then setup inspection reports the exact XY offset from the probed reference pin to the work coordinate system origin and part center
     And posted GRBL G-code headers report the pin-to-origin XY offset and opt-in probe macro within controller line-length limits
     And posted LinuxCNC G-code headers report the pin-to-origin XY offset and opt-in probe macro

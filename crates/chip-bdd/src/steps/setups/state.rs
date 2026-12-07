@@ -62,6 +62,7 @@ pub struct ExpandedWorkholdingState {
     pub expected_vblock: Option<VBlockSpec>,
     pub expected_parallels: Option<ParallelsSpec>,
     pub expected_block123: Option<SetupBlock123Spec>,
+    pub pending_encroaching_parallels: bool,
     pub encroaching_sim: Option<DriverSimResult>,
 }
 

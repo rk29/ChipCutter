@@ -19,20 +19,31 @@ pub struct ViewportHeatmapObservation {
     pub analyzed_vertex_count: usize,
 }
 
+/// Pending rotary cut case configured prior to running 4th-axis rotary stock simulation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RotarySimCase {
+    ValidCuts,
+    ChuckIntrusion,
+}
+
 /// Stock simulation BDD scenario state stored on `BddWorld`.
 #[derive(Debug, Default)]
 pub struct SimulationState {
     pub part_size_xyz_mm: [f64; 3],
     pub allowed_overcut_mm: f64,
     pub shallow_overcut_mm: f64,
+    pub pending_clamp_strike: bool,
+    pub pending_spoilboard_overcut: bool,
     pub clamp_strike_sim: Option<DriverSimResult>,
     pub spoilboard_overcut_sim: Option<DriverSimResult>,
     pub undercut_throat_width_mm: f64,
     pub undercut_slot_width_mm: f64,
     pub undercut_bottom_z_wcs: f64,
     pub undercut_slot_height_mm: f64,
+    pub pending_rotary_case: Option<RotarySimCase>,
     pub rotary_valid_sim: Option<DriverSimResult>,
     pub rotary_chuck_sim: Option<DriverSimResult>,
+    pub enable_surface_finish: bool,
     pub baseline_sim_without_surface_finish: Option<DriverSimResult>,
     pub surface_finish_rerun_sim: Option<DriverSimResult>,
     pub viewport_heatmap_unit: Option<DisplayUnit>,

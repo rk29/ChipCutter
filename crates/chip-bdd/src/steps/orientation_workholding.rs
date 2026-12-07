@@ -38,6 +38,7 @@ pub struct OrientationWorkholdingState {
     pub rotary_has_tailstock: bool,
     pub rotary_resolved_triangle_count: usize,
     pub rotary_resolved_span_u_mm: f64,
+    pub pending_rotary_encroach: bool,
     pub rotary_encroaching_collisions: Option<usize>,
 
     // SMW 20mm staggered default grid, Makera Z1 alias, opposing clamps
@@ -76,21 +77,9 @@ pub fn register(reg: &mut StepRegistry) {
         "I add a built-in 4th-axis rotary module fixture with configurable jaw chuck and tailstock to the setup",
         when_add_rotary_module_fixture_to_setup,
     );
-    reg.when(
-        "I simulate a cutter pass encroaching into the 4th-axis rotary assembly",
-        when_simulate_encroaching_rotary_cutter_pass,
-    );
     reg.then(
         "the rotary module fixture defaults to a four-jaw chuck and resolves headstock, chuck, and tailstock keep-out geometry",
         then_rotary_fixture_resolves_geometry_and_jaws,
-    );
-    reg.then(
-        "the safe-clearance rotary simulation reports zero fixture collisions",
-        then_safe_rotary_sim_zero_fixture_collisions,
-    );
-    reg.then(
-        "the encroaching rotary cutter pass reports a critical fixture collision diagnostic",
-        then_encroaching_rotary_sim_catches_fixture_collision,
     );
 
     reg.given(
@@ -121,10 +110,6 @@ pub fn register(reg: &mut StepRegistry) {
         "the two generated low-profile clamps are positioned on opposing ends or sides of the workpiece",
         then_two_clamps_positioned_on_opposing_sides,
     );
-    reg.then(
-        "stock simulation across all setups reports zero fixture collisions and zero rapid crashes",
-        then_all_setups_sim_zero_fixture_and_rapid_crashes,
-    );
 
     // ── per_setup_orientation_and_stock_placement.feature ──
     reg.given(
@@ -139,10 +124,6 @@ pub fn register(reg: &mut StepRegistry) {
         "I orient and position the part in Setup 2 independently using Euler angles and linear placement",
         when_orient_part_in_setup2_euler,
     );
-    reg.when(
-        "I invoke Undo to restore the prior model pose on Setup 2",
-        when_invoke_undo_setup2_model_pose,
-    );
     reg.then(
         "Setup 1 and Setup 2 resolve independent part bounds without altering each other",
         then_two_setups_resolve_independent_bounds,
@@ -150,10 +131,6 @@ pub fn register(reg: &mut StepRegistry) {
     reg.then(
         "two-setup volumetric carryover reduces Setup 2 starting stock with zero critical crashes or gouges",
         then_two_setup_carryover_reduces_stock_cleanly,
-    );
-    reg.then(
-        "Undo restores the prior model pose on Setup 2 without disturbing Setup 1",
-        then_undo_restores_setup2_pose,
     );
 
     reg.given(
@@ -171,10 +148,6 @@ pub fn register(reg: &mut StepRegistry) {
     reg.then(
         "facing and 3D roughing clear the oriented blank with zero rapid crashes or gouges",
         then_facing_and_roughing_clear_oriented_blank,
-    );
-    reg.then(
-        "the reloaded project preserves the exact raw stock pose",
-        then_reloaded_project_preserves_raw_stock_pose,
     );
 }
 
@@ -308,6 +281,16 @@ fn when_add_rotary_module_fixture_to_setup(world: &mut BddWorld) -> Result<(), S
     world.orientation_workholding.rotary_resolved_triangle_count = resolved_triangle_count;
     world.orientation_workholding.rotary_resolved_span_u_mm = resolved_span_u_mm;
     Ok(())
+}
+
+pub(crate) fn try_sim_encroaching_rotary_pass(
+    world: &mut BddWorld,
+) -> Option<Result<(), StepError>> {
+    if world.orientation_workholding.pending_rotary_encroach {
+        world.orientation_workholding.pending_rotary_encroach = false;
+        return Some(when_simulate_encroaching_rotary_cutter_pass(world));
+    }
+    None
 }
 
 fn when_simulate_encroaching_rotary_cutter_pass(world: &mut BddWorld) -> Result<(), StepError> {
@@ -446,6 +429,31 @@ fn rotary_outcome_from_world(world: &BddWorld) -> Result<RotaryFixtureOutcome, S
             .ok_or_else(|| StepError::MissingState("rotary_encroaching_collisions".to_string()))?,
         safe_fixture_collisions,
     })
+}
+
+pub(crate) fn try_verify_safe_rotary_zero_collisions(
+    world: &mut BddWorld,
+) -> Option<Result<(), StepError>> {
+    if world.orientation_workholding.rotary_req.is_some() {
+        return Some(then_safe_rotary_sim_zero_fixture_collisions(world));
+    }
+    if world.orientation_workholding.smw_req.is_some() {
+        return Some(then_all_setups_sim_zero_fixture_and_rapid_crashes(world));
+    }
+    None
+}
+
+pub(crate) fn try_verify_encroaching_rotary_collision(
+    world: &mut BddWorld,
+) -> Option<Result<(), StepError>> {
+    if world
+        .orientation_workholding
+        .rotary_encroaching_collisions
+        .is_some()
+    {
+        return Some(then_encroaching_rotary_sim_catches_fixture_collision(world));
+    }
+    None
 }
 
 fn then_rotary_fixture_resolves_geometry_and_jaws(world: &mut BddWorld) -> Result<(), StepError> {
@@ -742,6 +750,7 @@ fn given_two_setup_shared_model_carryover(world: &mut BddWorld) -> Result<(), St
     world.set_primary_model_bytes("part.step", step_text.into_bytes());
     world.active_setup_idx = 0;
     world.orientation_workholding.model_pose_req = Some(req);
+    world.cam_2d.expected_undo_check = Some(then_undo_restores_setup2_pose);
     Ok(())
 }
 
@@ -840,6 +849,13 @@ fn when_orient_part_in_setup2_euler(world: &mut BddWorld) -> Result<(), StepErro
     world.orientation_workholding.setup1_model_aabb_size = Some([s1_sz.x, s1_sz.y, s1_sz.z]);
     world.orientation_workholding.setup2_model_aabb_size = Some([s2_sz.x, s2_sz.y, s2_sz.z]);
     Ok(())
+}
+
+pub(crate) fn try_undo_setup2_pose(world: &mut BddWorld) -> Option<Result<(), StepError>> {
+    if world.orientation_workholding.model_pose_req.is_some() {
+        return Some(when_invoke_undo_setup2_model_pose(world));
+    }
+    None
 }
 
 fn when_invoke_undo_setup2_model_pose(world: &mut BddWorld) -> Result<(), StepError> {
@@ -1083,6 +1099,7 @@ fn given_setup_ready_for_oriented_stock(world: &mut BddWorld) -> Result<(), Step
     world.active_setup_idx = 0;
     world.orientation_workholding.oriented_stock_req = Some(req);
     world.orientation_workholding.oriented_stock_target_xf = Some(stock_xf);
+    world.cam_2d.expected_reload_check = Some(then_reloaded_project_preserves_raw_stock_pose);
     Ok(())
 }
 

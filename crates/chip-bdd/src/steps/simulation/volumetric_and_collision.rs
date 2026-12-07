@@ -60,20 +60,8 @@ pub fn register(reg: &mut StepRegistry) {
         given_setup_with_clamp_and_spoilboard,
     );
     reg.when(
-        "I simulate a cut striking the workholding clamp",
-        when_simulate_clamp_strike,
-    );
-    reg.when(
-        "I simulate a shallow through-cut within the spoilboard's allowed overcut",
-        when_simulate_spoilboard_overcut,
-    );
-    reg.then(
-        "the clamp-striking simulation reports a critical fixture collision diagnostic",
-        then_clamp_sim_reports_critical_fixture_collision,
-    );
-    reg.then(
-        "the shallow spoilboard overcut simulation reports no fixture collision diagnostics",
-        then_spoilboard_sim_reports_no_fixture_collision,
+        "I configure a shallow through-cut within the spoilboard's allowed overcut",
+        when_configure_spoilboard_overcut,
     );
 
     reg.given(
@@ -104,7 +92,7 @@ pub fn register(reg: &mut StepRegistry) {
         when_run_volumetric_stock_simulation,
     );
     reg.then(
-        "volumetric stock simulation removes material inside the undercut cavity while preserving the overhanging roof above it",
+        "volumetric stock simulation carves the undercut cavity while preserving the overhanging roof",
         then_volumetric_sim_preserves_overhanging_roof,
     );
 
@@ -113,12 +101,12 @@ pub fn register(reg: &mut StepRegistry) {
         given_rotary_setup_with_cylindrical_stock_and_chuck,
     );
     reg.when(
-        "I run 4th-axis rotary stock simulation for valid rotary cuts",
-        when_run_valid_rotary_stock_sim,
+        "I configure valid rotary cutting moves for the setup",
+        when_configure_valid_rotary_cuts,
     );
     reg.when(
-        "I run 4th-axis rotary stock simulation for a rotary move entering the chuck keep-out zone",
-        when_run_chuck_intruding_rotary_sim,
+        "I configure a rotary move entering the chuck keep-out zone",
+        when_configure_chuck_intruding_rotary_move,
     );
     reg.then(
         "the valid rotary simulation removes stock material across the rotary moves with no chuck collision diagnostics",
@@ -420,6 +408,40 @@ fn given_setup_with_clamp_and_spoilboard(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
+fn when_configure_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepError> {
+    world.simulation.pending_spoilboard_overcut = true;
+    Ok(())
+}
+
+pub(super) fn try_sim_clamp_or_spoilboard(world: &mut BddWorld) -> Option<Result<(), StepError>> {
+    if world.simulation.pending_clamp_strike {
+        world.simulation.pending_clamp_strike = false;
+        return Some(when_simulate_clamp_strike(world));
+    }
+    if world.simulation.pending_spoilboard_overcut {
+        world.simulation.pending_spoilboard_overcut = false;
+        return Some(when_simulate_spoilboard_overcut(world));
+    }
+    None
+}
+
+fn when_configure_valid_rotary_cuts(world: &mut BddWorld) -> Result<(), StepError> {
+    world.simulation.pending_rotary_case = Some(super::RotarySimCase::ValidCuts);
+    Ok(())
+}
+
+fn when_configure_chuck_intruding_rotary_move(world: &mut BddWorld) -> Result<(), StepError> {
+    world.simulation.pending_rotary_case = Some(super::RotarySimCase::ChuckIntrusion);
+    Ok(())
+}
+
+pub(super) fn try_sim_rotary_case(world: &mut BddWorld) -> Option<Result<(), StepError>> {
+    match world.simulation.pending_rotary_case.take()? {
+        super::RotarySimCase::ValidCuts => Some(when_run_valid_rotary_stock_sim(world)),
+        super::RotarySimCase::ChuckIntrusion => Some(when_run_chuck_intruding_rotary_sim(world)),
+    }
+}
+
 fn when_simulate_clamp_strike(world: &mut BddWorld) -> Result<(), StepError> {
     let mut proj_clamp = world
         .project
@@ -592,7 +614,7 @@ fn when_simulate_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepErro
     Ok(())
 }
 
-fn then_clamp_sim_reports_critical_fixture_collision(
+pub(super) fn then_clamp_sim_reports_critical_fixture_collision(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let sim = world
@@ -605,6 +627,15 @@ fn then_clamp_sim_reports_critical_fixture_collision(
         SimIssueKind::FixtureCollision,
         Some(SimSeverity::CriticalError),
     )
+}
+
+pub(super) fn try_verify_spoilboard_zero_fixture_collision(
+    world: &mut BddWorld,
+) -> Option<Result<(), StepError>> {
+    if world.simulation.spoilboard_overcut_sim.is_some() {
+        return Some(then_spoilboard_sim_reports_no_fixture_collision(world));
+    }
+    None
 }
 
 fn then_spoilboard_sim_reports_no_fixture_collision(world: &mut BddWorld) -> Result<(), StepError> {
@@ -755,6 +786,11 @@ fn given_setup_with_cut_deeper_than_flute_length(world: &mut BddWorld) -> Result
 }
 
 fn then_sim_reports_flute_reach_diagnostic(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) =
+        crate::steps::cam_boundaries::try_verify_thread_mill_too_deep_flute_reach(world)
+    {
+        return res;
+    }
     let sim = world
         .driver_sim_results
         .first()
@@ -859,6 +895,13 @@ fn given_setup_with_tslot_undercut_op(world: &mut BddWorld) -> Result<(), StepEr
 }
 
 fn when_run_volumetric_stock_simulation(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) = crate::steps::cam_rotary::try_run_volumetric_rotary_sim(world) {
+        return res;
+    }
+    if let Some(res) = crate::steps::cam_boundaries::try_run_thread_fault_volumetric_sim(world) {
+        return res;
+    }
+
     let project = world
         .project
         .as_ref()
@@ -948,6 +991,9 @@ pub fn verify_tridexel_preserves_overhanging_roof(
 }
 
 fn then_volumetric_sim_preserves_overhanging_roof(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) = crate::steps::cam_boundaries::try_verify_lollipop_undercut_roof(world) {
+        return res;
+    }
     let sim = world
         .driver_sim_results
         .first()

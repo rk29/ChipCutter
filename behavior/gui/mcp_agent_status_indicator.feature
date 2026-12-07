@@ -11,16 +11,22 @@ Feature: Status Bar Connected Automation Agent Indicator
     Then the bottom status bar displays the local automation server in listening state with zero connected agents
 
   Scenario: Connecting an automation agent updates the bottom status bar to indicate an active agent with sanitized client details
-    Given an open desktop workspace with the local automation server running in local mode
+    Given an open desktop workspace
+    And the local automation server is configured for local mode
+    And the local automation server is running
     When an external automation agent connects to the running automation server
     Then the bottom status bar displays an active connected-agent indicator with sanitized client details and stable layout
 
   Scenario: Disconnecting an automation agent or letting an idle session expire reverts the bottom status bar to listening while keeping the server running
-    Given an open desktop workspace with the local automation server running and an external automation agent connected
+    Given an open desktop workspace
+    And the local automation server is running
+    And an external automation agent is connected
     When the connected automation agent disconnects or its idle session expires
     Then the bottom status bar reverts to the listening indicator with zero connected agents while the automation server remains running
 
   Scenario: Network-bound automation server with an active connected agent never exposes the access token in the status bar indicator or hover details
-    Given an open desktop workspace with the local automation server running in authenticated network mode
-    When an external automation agent connects to the running automation server using the configured access token
+    Given an open desktop workspace
+    And the local automation server is configured for authenticated network mode
+    And the local automation server is running
+    When an external automation agent connects to the running automation server
     Then the bottom status bar shows an active authenticated connected-agent indicator without exposing the access token in its label or details

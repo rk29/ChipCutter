@@ -14,7 +14,7 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
   Scenario: Selecting a region-based 3D machining boundary with no selected contours emits a fallback warning
     Given a setup with a circular dome part and a 3-axis finishing operation configured with a selected-region machining boundary but no selected contours
     When I generate toolpaths for the setup
-    Then the generated 3-axis finishing toolpath includes a fallback warning for missing selected contours
+    Then toolpath generation emits a diagnostic warning
 
   Scenario: 3D Adaptive roughing honors tool containment modes, negative boundary offsets, and circular cylindrical-stock footprints
     Given a setup with a circular dome part comparing box-stock containment modes, a negative boundary offset, and cylindrical raw stock for 3D Adaptive roughing
@@ -43,7 +43,7 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
   Scenario: Collapsing a model bounding-box boundary with excessive negative offsets warns clearly without generating invalid passes
     Given a setup with a concave waisted part and a 3D Adaptive roughing operation whose negative model bounding-box offsets collapse the machining region
     When I attempt to generate toolpaths for the setup
-    Then the collapsed model bounding-box boundary emits a clear diagnostic warning
+    Then toolpath generation emits a diagnostic warning
     And toolpath generation produces no invalid cutting passes for the collapsed boundary
 
   Scenario: 3D undercut machining restricts passes to a selected machining boundary
@@ -77,7 +77,7 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
   Scenario: Inside-out 2D Pocket with an internal island enters via helical ramp clear of the island regardless of stepover remainder
     Given a setup with an inside-out 2D Pocket operation around a central island whose channel width leaves a narrow stepover remainder
     When I generate toolpaths for the setup
-    Then the inside-out island pocket enters via a helical ramp
+    Then the enclosed pocket enters via a helical ramp inside the pocket walls
     And every cutting pass stays clear of the central island
 
   Scenario: 2D Adaptive rest machining finishes radial stock left around an internal circular island by an upstream rougher

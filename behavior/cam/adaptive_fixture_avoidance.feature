@@ -8,5 +8,5 @@ Feature: 2D Adaptive Fixture Avoidance
     Given a setup containing a pocketed part and a fixture overlapping the outer machining area
     And a 2D Adaptive operation configured with a positive fixture clearance margin
     When I generate toolpaths for the setup
-    Then every cutting pass remains outside the fixture boundary by at least the generated clearance margin
+    Then generated cutting passes stay clear of setup fixtures
     And every rapid move traversing the fixture footprint retracts above the generated fixture clearance height

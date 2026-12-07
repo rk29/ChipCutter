@@ -11,13 +11,17 @@ use crate::{
 };
 
 pub fn register(reg: &mut StepRegistry) {
-    // Shared canonical When step
+    // Shared canonical When steps
     reg.when(
         "I run stock simulation for the setup",
         when_run_stock_simulation_for_setup,
     );
+    reg.when(
+        "I configure a cutter pass encroaching into the setup fixture",
+        when_configure_encroaching_fixture_pass,
+    );
 
-    // Shared canonical zero-crash / zero-collision Then assertions
+    // Shared canonical zero-crash / zero-collision / fixture-collision Then assertions
     reg.then(
         "stock simulation reports zero critical crashes or gouges",
         then_stock_sim_zero_critical,
@@ -29,6 +33,14 @@ pub fn register(reg: &mut StepRegistry) {
     reg.then(
         "4th-axis rotary stock simulation reports zero collisions",
         then_rotary_sim_zero_collisions,
+    );
+    reg.then(
+        "stock simulation reports zero fixture collisions",
+        then_stock_sim_zero_fixture_collisions,
+    );
+    reg.then(
+        "stock simulation reports a critical fixture collision diagnostic",
+        then_stock_sim_critical_fixture_collision,
     );
 
     // Holding tab bridge material check
@@ -44,7 +56,41 @@ pub fn register(reg: &mut StepRegistry) {
     );
 }
 
+fn when_configure_encroaching_fixture_pass(world: &mut BddWorld) -> Result<(), StepError> {
+    if world
+        .setups_state
+        .expanded_workholding
+        .expected_parallels
+        .is_some()
+    {
+        world
+            .setups_state
+            .expanded_workholding
+            .pending_encroaching_parallels = true;
+        return Ok(());
+    }
+    if world.orientation_workholding.rotary_req.is_some() {
+        world.orientation_workholding.pending_rotary_encroach = true;
+        return Ok(());
+    }
+    world.simulation.pending_clamp_strike = true;
+    Ok(())
+}
+
 fn when_run_stock_simulation_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) = crate::steps::keepout_reach::try_sim_rapid_avoid(world) {
+        return res;
+    }
+    if let Some(res) = crate::steps::setups::try_sim_encroaching_parallels(world) {
+        return res;
+    }
+    if let Some(res) = super::volumetric_and_collision::try_sim_clamp_or_spoilboard(world) {
+        return res;
+    }
+    if world.simulation.enable_surface_finish {
+        return super::surface_finish::run_stock_surface_finish_sim(world);
+    }
+
     let project = world
         .project
         .as_ref()
@@ -319,11 +365,16 @@ fn then_max_simulated_gouge_within_tolerance(world: &mut BddWorld) -> Result<(),
     verify_error_report_gouge_within_tolerance(report, f3d.gouge_tolerance_mm)
 }
 
-fn verify_zero_critical_sim_diagnostics(world: &BddWorld, label: &str) -> Result<(), StepError> {
-    if world.driver_sim_results.is_empty() {
+/// Verifies every simulation result in `sims` contains zero `CriticalError` diagnostics.
+/// Exposed publicly for Rule 4 negative unit tests.
+pub fn verify_zero_critical_diagnostics_in_results(
+    sims: &[crate::driver::DriverSimResult],
+    label: &str,
+) -> Result<(), StepError> {
+    if sims.is_empty() {
         return Err(StepError::MissingState("driver_sim_results".to_string()));
     }
-    for (idx, sim) in world.driver_sim_results.iter().enumerate() {
+    for (idx, sim) in sims.iter().enumerate() {
         if sim.critical_error_count > 0 {
             let details: Vec<String> = sim
                 .diagnostics
@@ -342,6 +393,30 @@ fn verify_zero_critical_sim_diagnostics(world: &BddWorld, label: &str) -> Result
     Ok(())
 }
 
+/// Verifies every simulation result in `sims` contains zero `FixtureCollision` diagnostics.
+/// Exposed publicly for Rule 4 negative unit tests.
+pub fn verify_zero_fixture_collisions_in_results(
+    sims: &[crate::driver::DriverSimResult],
+    label: &str,
+) -> Result<(), StepError> {
+    if sims.is_empty() {
+        return Err(StepError::MissingState("driver_sim_results".to_string()));
+    }
+    for (idx, sim) in sims.iter().enumerate() {
+        let count = sim.diagnostic_counts().fixture_collision;
+        if count > 0 {
+            return Err(StepError::Assertion(format!(
+                "{label} result[{idx}] reported {count} fixture collision diagnostic(s)"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn verify_zero_critical_sim_diagnostics(world: &BddWorld, label: &str) -> Result<(), StepError> {
+    verify_zero_critical_diagnostics_in_results(&world.driver_sim_results, label)
+}
+
 fn then_stock_sim_zero_critical(world: &mut BddWorld) -> Result<(), StepError> {
     verify_zero_critical_sim_diagnostics(world, "stock simulation")
 }
@@ -352,4 +427,38 @@ fn then_volumetric_sim_zero_critical(world: &mut BddWorld) -> Result<(), StepErr
 
 fn then_rotary_sim_zero_collisions(world: &mut BddWorld) -> Result<(), StepError> {
     verify_zero_critical_sim_diagnostics(world, "4th-axis rotary stock simulation")
+}
+
+fn then_stock_sim_zero_fixture_collisions(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) =
+        crate::steps::keepout_reach::try_verify_fixture_trimmed_zero_collisions(world)
+    {
+        return res;
+    }
+    if let Some(res) = crate::steps::setups::try_verify_safe_parallels_zero_collisions(world) {
+        return res;
+    }
+    if let Some(res) =
+        crate::steps::orientation_workholding::try_verify_safe_rotary_zero_collisions(world)
+    {
+        return res;
+    }
+    if let Some(res) =
+        super::volumetric_and_collision::try_verify_spoilboard_zero_fixture_collision(world)
+    {
+        return res;
+    }
+    verify_zero_fixture_collisions_in_results(&world.driver_sim_results, "stock simulation")
+}
+
+fn then_stock_sim_critical_fixture_collision(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) = crate::steps::setups::try_verify_encroaching_parallels_collision(world) {
+        return res;
+    }
+    if let Some(res) =
+        crate::steps::orientation_workholding::try_verify_encroaching_rotary_collision(world)
+    {
+        return res;
+    }
+    super::volumetric_and_collision::then_clamp_sim_reports_critical_fixture_collision(world)
 }

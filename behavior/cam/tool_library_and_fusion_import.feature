@@ -18,7 +18,6 @@ Feature: Tool Library Feeds, Speeds, and Fusion 360 Import
 
   Scenario: Importing a malformed or path-traversal Fusion 360 tool archive is rejected with a clear error
     Given a malformed Fusion 360 tool library file and a Fusion 360 tool archive containing an unsafe path-traversal entry
-    When I attempt to import the malformed Fusion 360 tool library
-    And I attempt to import the path-traversal Fusion 360 tool archive
+    When I attempt to import the invalid file
     Then importing the malformed file fails with a clear syntax or archive error
     And importing the path-traversal archive is rejected with an unsafe archive entry error

@@ -19,7 +19,7 @@ Feature: Local CAM automation and desktop assistant collaboration
     And I send an authorized edit request with the configured access token and invoke Undo
     Then unauthenticated network binds, unauthorized requests, and cross-origin requests are refused without modifying the project
     And the authorized edit applies cleanly to the active project
-    And Undo restores the exact prior project state
+    And Undo restores the prior project state
 
   @gui
   Scenario: Desktop automation inspects live session state, switches camera views, and captures a viewport preview

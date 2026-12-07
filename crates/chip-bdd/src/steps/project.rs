@@ -102,10 +102,6 @@ pub fn register(reg: &mut StepRegistry) {
         "I save the project file to disk and reload it",
         when_save_and_reload_project,
     );
-    reg.then(
-        "the reloaded project preserves all models, sketches, setups, fixtures, and tools with identical deterministic output",
-        then_verify_project_persistence_roundtrip,
-    );
 
     reg.given(
         "a legacy project file written in an older project format version",
@@ -125,12 +121,8 @@ pub fn register(reg: &mut StepRegistry) {
         given_corrupted_and_future_project_files,
     );
     reg.when(
-        "I attempt to open the corrupted project file",
-        when_attempt_open_corrupted_project_file,
-    );
-    reg.when(
-        "I attempt to open the unsupported future format project file",
-        when_attempt_open_future_project_file,
+        "I attempt to open the invalid project files",
+        when_attempt_open_invalid_project_files,
     );
     reg.then(
         "opening the corrupted project file fails with a parse error",
@@ -144,22 +136,6 @@ pub fn register(reg: &mut StepRegistry) {
     reg.given(
         "a saved project whose referenced CAD file was modified on disk and a saved project whose referenced CAD file is missing",
         given_modified_and_missing_cad_projects,
-    );
-    reg.when(
-        "I validate the saved project whose referenced CAD file was modified on disk",
-        when_validate_modified_cad_project,
-    );
-    reg.when(
-        "I validate the saved project whose referenced CAD file is missing",
-        when_validate_missing_cad_project,
-    );
-    reg.then(
-        "project validation warns about the modified CAD file without failing",
-        then_validation_warns_about_modified_cad_file,
-    );
-    reg.then(
-        "project validation reports an error for the missing CAD file",
-        then_validation_reports_error_for_missing_cad_file,
     );
 
     // File 5: portable_chipz_bundles.feature
@@ -181,12 +157,8 @@ pub fn register(reg: &mut StepRegistry) {
         given_corrupted_and_path_traversal_chipz_bundles,
     );
     reg.when(
-        "I attempt to unpack the corrupted portable .chipz bundle",
-        when_attempt_unpack_corrupted_chipz_bundle,
-    );
-    reg.when(
-        "I attempt to unpack the path-traversal portable .chipz bundle",
-        when_attempt_unpack_traversal_chipz_bundle,
+        "I attempt to unpack the invalid portable .chipz bundles",
+        when_attempt_unpack_invalid_chipz_bundles,
     );
     reg.then(
         "unpacking the corrupted bundle fails with an archive error",
@@ -310,6 +282,7 @@ fn given_rich_project_for_persistence(world: &mut BddWorld) -> Result<(), StepEr
     project.setups = setups;
 
     world.project = Some(project);
+    world.cam_2d.expected_reload_check = Some(then_verify_project_persistence_roundtrip);
     Ok(())
 }
 
@@ -570,6 +543,11 @@ fn given_corrupted_and_future_project_files(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
+fn when_attempt_open_invalid_project_files(world: &mut BddWorld) -> Result<(), StepError> {
+    when_attempt_open_corrupted_project_file(world)?;
+    when_attempt_open_future_project_file(world)
+}
+
 fn when_attempt_open_corrupted_project_file(world: &mut BddWorld) -> Result<(), StepError> {
     let corrupt_path = world
         .project_state
@@ -687,7 +665,24 @@ fn given_modified_and_missing_cad_projects(world: &mut BddWorld) -> Result<(), S
     world.project_state.modified_cad_project = Some(proj_mod);
     world.project_state.missing_cad_dir = Some(dir_miss);
     world.project_state.missing_cad_project = Some(proj_miss);
+    world.cam_2d.expected_validation_warning = Some(then_validation_warns_about_modified_cad_file);
+    world.cam_2d.expected_validation_error =
+        Some(then_validation_reports_error_for_missing_cad_file);
     Ok(())
+}
+
+pub(crate) fn try_validate_modified_and_missing_cad(
+    world: &mut BddWorld,
+) -> Option<Result<(), StepError>> {
+    if world.project_state.modified_cad_project.is_some()
+        && world.project_state.missing_cad_project.is_some()
+    {
+        return Some((|| {
+            when_validate_modified_cad_project(world)?;
+            when_validate_missing_cad_project(world)
+        })());
+    }
+    None
 }
 
 fn when_validate_modified_cad_project(world: &mut BddWorld) -> Result<(), StepError> {
@@ -1042,6 +1037,11 @@ fn given_corrupted_and_path_traversal_chipz_bundles(world: &mut BddWorld) -> Res
     Ok(())
 }
 
+fn when_attempt_unpack_invalid_chipz_bundles(world: &mut BddWorld) -> Result<(), StepError> {
+    when_attempt_unpack_corrupted_chipz_bundle(world)?;
+    when_attempt_unpack_traversal_chipz_bundle(world)
+}
+
 fn when_attempt_unpack_corrupted_chipz_bundle(world: &mut BddWorld) -> Result<(), StepError> {
     let corrupt_path = world
         .project_state
@@ -1170,13 +1170,7 @@ fn given_builtin_sample_project_with_part_and_fixture(
         .map_err(|e| StepError::Execution(format!("generate built-in sample STEP: {e}")))?
         .ok_or_else(|| StepError::Execution("ReachMeasureBosses missing STEP bytes".to_string()))?;
     let sha = compute_sha256_hex(&raw_bytes);
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            sample_id.spec().default_filename,
-            &raw_bytes,
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load built-in sample STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc(sample_id.spec().default_filename, &raw_bytes)?;
     let topo = TopologyGraph::build(&doc);
     let starter = default_starter_tool_library();
 

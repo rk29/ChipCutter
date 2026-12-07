@@ -10,7 +10,7 @@ Feature: 4th-Axis Rotary Setup Configuration
     Then the resolved setup establishes the expected rotary centerline, clearance radius outside the stock, and chuck keep-out zone
 
   Scenario: Assigning a 4th-axis rotary operation to a standard 3-axis setup is rejected during validation
-    Given a standard 3-axis setup with a 3D part model
+    Given a setup with a 3D part model
     When I assign a 4th-axis rotary operation to the 3-axis setup
     And I validate the project
-    Then project validation fails with a rotary setup requirement error
+    Then project validation reports a validation error

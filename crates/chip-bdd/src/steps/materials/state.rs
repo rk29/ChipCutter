@@ -19,6 +19,7 @@ pub struct MaterialsState {
     pub preset_id_after_undo: Option<String>,
 
     // Project workpiece material auto-match & selective update captures
+    pub pending_material_switch: bool,
     pub effective_initial_material_id: Option<String>,
     pub op0_initial_preset: Option<String>,
     pub op1_initial_preset: Option<String>,

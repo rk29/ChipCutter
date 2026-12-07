@@ -19,5 +19,5 @@ Feature: 4th-Axis Rotary Machining Bounds, Indexed Carryover, and Validation
   Scenario: Configuring an inverted rotary angular span fails validation and wrapped geometry intruding into the rotary chuck produces a warning
     Given a 4th-axis rotary setup containing a rotary operation with an inverted angular span and a wrapped 2D operation intruding into the rotary chuck keep-out zone
     When I validate the project
-    Then validation fails with an error for the inverted rotary angular span
-    And validation emits a warning that the wrapped geometry intrudes into the rotary chuck keep-out zone
+    Then project validation reports a validation error
+    And project validation reports a validation warning

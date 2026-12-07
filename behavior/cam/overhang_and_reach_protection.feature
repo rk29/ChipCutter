@@ -8,7 +8,7 @@ Feature: Overhang Avoidance and Cutter Reach Protection
     Given a setup with an overhanging T-flange part machined by 3D Adaptive roughing and 3D waterline operations using a reduced-flute wider-shank cutter
     When I generate toolpaths for the setup
     And I run volumetric 3D stock simulation for the setup
-    Then both 3-axis operations emit shank reach-limit warnings
+    Then both 3-axis operations emit reach-limit warnings
     And volumetric stock simulation reports zero shank rubs
     And volumetric stock simulation reports zero critical collisions or gouges
 
@@ -16,14 +16,14 @@ Feature: Overhang Avoidance and Cutter Reach Protection
     Given a setup with a tall overhanging T-flange part machined by 3D Adaptive roughing and 3D waterline operations using a limited-stickout cutter
     When I generate toolpaths for the setup
     And I run volumetric 3D stock simulation for the setup
-    Then both 3-axis operations emit holder reach-limit warnings
+    Then both 3-axis operations emit reach-limit warnings
     And volumetric stock simulation reports zero critical collisions or gouges
 
   Scenario: 2.5D operations beneath an overhanging bridge warn by default and stay clear when overhang avoidance is enabled
     Given a setup with an overhanging bridge part and lower-shelf facing, pocket, contour, and drilling operations comparing default overhang warnings against overhang avoidance
     When I generate toolpaths for the setup
     And I run volumetric 3D stock simulation for the setup
-    Then the default 2.5D operations emit overhang warnings
+    Then toolpath generation emits a diagnostic warning
     And the overhang-avoiding 2.5D operations generate safe passes and skip occluded holes
     And volumetric stock simulation reports zero target-part gouges or holder collisions
 

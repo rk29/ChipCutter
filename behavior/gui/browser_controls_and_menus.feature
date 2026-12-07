@@ -27,7 +27,7 @@ Feature: Project Browser Controls, Inline Renaming, and Context Menus
     And I invoke Undo in the Project Browser
     Then canceling inline rename preserves the original operation name
     And committing inline rename with Enter applies the new operation name
-    And invoking Undo restores the original operation name
+    And Undo restores the prior project state
 
   Scenario: Project Browser context menu actions apply or suppress keep-out regions, duplicate setups and fixtures, and sync tools from the machine library with Undo
     Given an open project in the Project Browser with a keep-out region, embedded tool, setup, fixture, sketch, and up-to-date operation

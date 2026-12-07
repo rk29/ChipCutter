@@ -2,14 +2,14 @@
 //! V-Carving, and V-Inlay Male Plugs
 //! (`chamfer_and_engraving.feature`, `vcarve_clearing_and_inlay.feature`).
 
-use chip_cad::{CadDocument, CadKernel, MonstertruckKernel, SurfaceKind};
+use chip_cad::{CadDocument, SurfaceKind};
 use chip_cam::{
     BoxAnchor27, ChamferSourceMode, ChamferTraceMode, ContourCompensation, GeneratedToolpath,
     GeometrySelectionItem, HeightReference, HeightSpec, MotionRole, Operation, OperationKind,
-    SegmentMotion3D, Setup, StockConfig, StrategyParams, VCarveClearingKind, VCarveInlayMode,
-    WcsOriginMode, WorkOffsetSlot,
+    SegmentMotion3D, Setup, StrategyParams, VCarveClearingKind, VCarveInlayMode, WcsOriginMode,
+    WorkOffsetSlot,
 };
-use chip_math::{ArcPolyline2D, DEFAULT_TESS_CHORD_TOL_MM, DVec2, ParamLength};
+use chip_math::{ArcPolyline2D, DVec2, ParamLength};
 use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use monstertruck_modeling::{Face, Point3, Shell, Solid, Vector3, Wire, builder};
@@ -165,13 +165,7 @@ fn given_setup_with_stepped_edge_chamfer(world: &mut BddWorld) -> Result<(), Ste
     let included_deg = 90.0;
 
     let step = build_stepped_boss_step(base_x, base_y, base_h, margin, boss_h)?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_stepped_boss.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load stepped boss STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("bdd_stepped_boss.step", step.as_bytes())?;
     let sha = compute_sha256_hex(step.as_bytes());
 
     let top_z_world = base_h + boss_h;
@@ -206,17 +200,7 @@ fn given_setup_with_stepped_edge_chamfer(world: &mut BddWorld) -> Result<(), Ste
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(0.0),
-        side_neg_x: ParamLength::from_mm(0.0),
-        side_pos_y: ParamLength::from_mm(0.0),
-        side_neg_y: ParamLength::from_mm(0.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(0.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(top_z_world),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, top_z_world);
 
     let mut op = Operation::new(
         "op_chamfer",

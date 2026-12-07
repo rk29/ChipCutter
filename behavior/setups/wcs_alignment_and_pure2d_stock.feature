@@ -11,9 +11,10 @@ Feature: Tilted CAD Work Coordinate System Alignment and Pure-2D Fixed-Box Stock
     And the resolved setup recovers the exact part dimensions and stock allowances
 
   Scenario: Editing sketch geometry in a pure-2D fixed-box setup keeps stock and work coordinate system stationary while mapping sketch coordinates one-to-one
-    Given a pure-2D project with a fixed-box raw stock and a sketch containing a circle at generated coordinates
-    When I resolve the pure-2D setup before editing the sketch
+    Given a pure-2D project with flat stock
+    And a sketch containing a circle at generated coordinates
+    When I resolve the pure-2D setup
     And I move the circle to new generated sketch coordinates
-    And I re-resolve the pure-2D setup
+    And I resolve the pure-2D setup
     Then the raw stock bounds and work coordinate system origin remain completely stationary
     And the sketch coordinates map one-to-one into the work coordinate system before and after the edit

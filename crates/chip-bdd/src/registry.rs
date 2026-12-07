@@ -256,4 +256,21 @@ impl StepRegistry {
             Err(errors)
         }
     }
+
+    /// Returns every registered `(StepKind, canonical)` entry that is never matched by any step
+    /// across `scenarios`. Used to mechanically prevent dead/orphaned step handlers.
+    #[must_use]
+    pub fn unused_bindings(&self, scenarios: &[ScenarioSpec]) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter(|entry| {
+                !scenarios.iter().any(|sc| {
+                    sc.steps
+                        .iter()
+                        .any(|step| entry.matches(step.kind, step.text))
+                })
+            })
+            .map(|entry| format!("{} {}", entry.kind, entry.canonical))
+            .collect()
+    }
 }

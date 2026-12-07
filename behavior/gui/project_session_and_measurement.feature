@@ -27,9 +27,9 @@ Feature: Project Session Guards, Missing Model Recovery, and Viewport Measuremen
     When I activate the viewport measurement tool
     And I pick two parallel planar faces at generated heights in the 3D viewport
     And I apply the measured depth to the focused operation's bottom height
-    And I undo applying the measured bottom height in the desktop application
+    And I invoke Undo
     And I clear the measurement and toggle measurement mode with keyboard shortcuts
     Then the measurement tool reports the exact parallel gap and suggested bottom height
     And applying the measured depth updates the operation's bottom height to the measured floor
-    And undoing restores the operation's prior bottom height reference
+    And Undo restores the prior project state
     And pressing Escape or toggling the measurement shortcut cleanly enters and exits measurement mode

@@ -4,8 +4,7 @@
 //! Contour/VCarve/Drill/Deburr3D/Waterline3D, and 100%-blocked EmptyToolpath).
 
 use chip_cad::{
-    CadDocument, CadKernel, MeshImportOptions, MonstertruckKernel, SurfaceKind,
-    find_same_diameter_holes, load_mesh_cad_document,
+    CadDocument, MeshImportOptions, SurfaceKind, find_same_diameter_holes, load_mesh_cad_document,
 };
 use chip_cam::{
     Adaptive3DParams, BoxAnchor27, Contour2DParams, Deburr3DParams, DrillBoreParams,
@@ -16,7 +15,7 @@ use chip_cam::{
     Waterline3DParams, WcsOriginMode, WorkOffsetSlot, extract_selection_features,
 };
 use chip_fixtures::{sample_multi_feature_bracket_step, sample_sculpted_dome_stl_bytes};
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, DisplayUnit, ParamLength};
+use chip_math::{DVec2, DisplayUnit, ParamLength};
 use chip_project::{
     ModelEntry, ProjectDocument, ToolpathCache, compute_sha256_hex, generate_project_blocking,
 };
@@ -47,20 +46,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_drill_holes_with_bridge_clamp,
     );
     reg.when(
-        "I generate toolpaths with automatic rapid fixture avoidance disabled",
-        when_gen_rapid_avoid_disabled,
+        "I disable automatic rapid fixture avoidance for the setup",
+        when_disable_rapid_avoid,
     );
     reg.when(
-        "I simulate the setup with automatic rapid fixture avoidance disabled",
-        when_sim_rapid_avoid_disabled,
-    );
-    reg.when(
-        "I generate toolpaths with automatic rapid fixture avoidance enabled",
-        when_gen_rapid_avoid_enabled,
-    );
-    reg.when(
-        "I simulate the setup with automatic rapid fixture avoidance enabled",
-        when_sim_rapid_avoid_enabled,
+        "I enable automatic rapid fixture avoidance for the setup",
+        when_enable_rapid_avoid,
     );
     reg.then(
         "disabling automatic rapid fixture avoidance inserts zero rapid lifts and reports a fixture collision",
@@ -76,31 +67,15 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "2.5D and 3D setups with workholding clamps overlapping the machining zone, a spoilboard beneath the stock, and Avoid All Setup Fixtures enabled",
         given_fixture_trimmed_25d_and_3d,
     );
-    reg.when(
-        "I generate toolpaths for the fixture-trimmed 2.5D and 3D setups",
-        when_gen_fixture_trimmed_25d_and_3d,
-    );
-    reg.when(
-        "I simulate the fixture-trimmed 2.5D and 3D setups",
-        when_sim_fixture_trimmed_25d_and_3d,
-    );
     reg.then(
         "cutting passes remove expected material while ignoring the spoilboard beneath the stock",
         then_fixture_trimmed_removes_expected_material,
-    );
-    reg.then(
-        "fixture-trimmed simulations report zero fixture collisions or rapid crashes",
-        then_fixture_trimmed_zero_collisions_and_crashes,
     );
 
     // K3
     reg.given(
         "contour, V-Carve, drilling, 3D surfacing, and 3D edge deburring operations paired with sketched keep-out regions",
         given_multi_op_keepout_scenarios,
-    );
-    reg.when(
-        "I generate toolpaths for all keep-out protected operations",
-        when_gen_multi_op_keepout,
     );
     reg.then(
         "every operation excludes cutting moves inside its inflated keep-out region",
@@ -119,10 +94,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.given(
         "a 3D surfacing operation whose keep-out region covers the entire machining area",
         given_fully_blocked_keepout_op,
-    );
-    reg.then(
-        "toolpath generation fails with an empty toolpath error",
-        then_fully_blocked_empty_toolpath,
     );
 }
 
@@ -148,13 +119,7 @@ fn given_drill_holes_with_bridge_clamp(world: &mut BddWorld) -> Result<(), StepE
         &[],
         false,
     )?;
-    let cad_doc = MonstertruckKernel
-        .load_step_bytes(
-            "rapid_avoid_plate.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load parametric plate STEP: {e}")))?;
+    let cad_doc = crate::steps::common::load_step_doc("rapid_avoid_plate.step", step.as_bytes())?;
 
     let drill = twist_drill("drill_6", 1, 6.0).stickout(40.0).build();
     let retract_z = world.rng.f64_step("retract_z_mm", 3.5, 4.5, 0.5);
@@ -171,17 +136,7 @@ fn given_drill_holes_with_bridge_clamp(world: &mut BddWorld) -> Result<(), StepE
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
         anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(0.0),
-        side_neg_x: ParamLength::from_mm(0.0),
-        side_pos_y: ParamLength::from_mm(0.0),
-        side_neg_y: ParamLength::from_mm(0.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(0.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(12.0),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, 12.0);
 
     let seed_hole = cad_doc
         .faces
@@ -277,11 +232,71 @@ fn given_drill_holes_with_bridge_clamp(world: &mut BddWorld) -> Result<(), StepE
     world.active_setup_idx = 0;
     world.keepout_reach.rapid_avoid = Some(RapidAvoidState {
         clamp_id,
+        rapid_avoid_enabled: false,
         lifts_off: 0,
         lifts_on: 0,
         collision_off: false,
         collision_on: false,
     });
+    Ok(())
+}
+
+fn when_disable_rapid_avoid(world: &mut BddWorld) -> Result<(), StepError> {
+    let st = world
+        .keepout_reach
+        .rapid_avoid
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?;
+    st.rapid_avoid_enabled = false;
+    Ok(())
+}
+
+fn when_enable_rapid_avoid(world: &mut BddWorld) -> Result<(), StepError> {
+    let st = world
+        .keepout_reach
+        .rapid_avoid
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?;
+    st.rapid_avoid_enabled = true;
+    Ok(())
+}
+
+pub(super) fn when_gen_rapid_avoid(world: &mut BddWorld) -> Result<(), StepError> {
+    let enabled = world
+        .keepout_reach
+        .rapid_avoid
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?
+        .rapid_avoid_enabled;
+    generate_rapid_avoid_mode(world, enabled)
+}
+
+pub(super) fn when_sim_rapid_avoid(world: &mut BddWorld) -> Result<(), StepError> {
+    let enabled = world
+        .keepout_reach
+        .rapid_avoid
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?
+        .rapid_avoid_enabled;
+    let sim = simulate_setup_for_world(
+        world,
+        0,
+        SimResolution::Standard,
+        SimEngineKind::Heightmap,
+        SimVerificationConfig::default(),
+    )?;
+    let st = world
+        .keepout_reach
+        .rapid_avoid
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?;
+    if enabled {
+        st.collision_on = sim
+            .diagnostic_counts()
+            .has_kind(SimIssueKind::FixtureCollision);
+    } else {
+        st.collision_off = sim.colliding_fixture_ids().contains(&st.clamp_id);
+    }
     Ok(())
 }
 
@@ -316,50 +331,6 @@ fn generate_rapid_avoid_mode(world: &mut BddWorld, enabled: bool) -> Result<(), 
     } else {
         st.lifts_off = lifts;
     }
-    Ok(())
-}
-
-fn when_gen_rapid_avoid_disabled(world: &mut BddWorld) -> Result<(), StepError> {
-    generate_rapid_avoid_mode(world, false)
-}
-
-fn when_sim_rapid_avoid_disabled(world: &mut BddWorld) -> Result<(), StepError> {
-    let sim = simulate_setup_for_world(
-        world,
-        0,
-        SimResolution::Standard,
-        SimEngineKind::Heightmap,
-        SimVerificationConfig::default(),
-    )?;
-    let st = world
-        .keepout_reach
-        .rapid_avoid
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?;
-    st.collision_off = sim.colliding_fixture_ids().contains(&st.clamp_id);
-    Ok(())
-}
-
-fn when_gen_rapid_avoid_enabled(world: &mut BddWorld) -> Result<(), StepError> {
-    generate_rapid_avoid_mode(world, true)
-}
-
-fn when_sim_rapid_avoid_enabled(world: &mut BddWorld) -> Result<(), StepError> {
-    let sim = simulate_setup_for_world(
-        world,
-        0,
-        SimResolution::Standard,
-        SimEngineKind::Heightmap,
-        SimVerificationConfig::default(),
-    )?;
-    let st = world
-        .keepout_reach
-        .rapid_avoid
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?;
-    st.collision_on = sim
-        .diagnostic_counts()
-        .has_kind(SimIssueKind::FixtureCollision);
     Ok(())
 }
 
@@ -514,17 +485,7 @@ fn given_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(), StepErro
     s3.wcs.origin = WcsOriginMode::ModelBoxPoint {
         anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
     };
-    s3.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(0.0),
-        side_neg_x: ParamLength::from_mm(0.0),
-        side_pos_y: ParamLength::from_mm(0.0),
-        side_neg_y: ParamLength::from_mm(0.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(1.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(12.0),
-        round_increment_mm: None,
-    };
+    s3.stock = crate::steps::common::relative_box_stock_z(0.0, 1.0, 0.0, 12.0);
     s3.auto_avoid_fixtures_on_rapids = true;
 
     let mut dome_clamp = FixtureBody::default_toe_clamp(
@@ -598,7 +559,7 @@ fn given_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(), StepErro
     Ok(())
 }
 
-fn when_gen_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_gen_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .keepout_reach
         .fixture_trim_25d_3d
@@ -637,7 +598,7 @@ fn when_gen_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-fn when_sim_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_sim_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .keepout_reach
         .fixture_trim_25d_3d
@@ -710,7 +671,9 @@ fn then_fixture_trimmed_removes_expected_material(world: &mut BddWorld) -> Resul
     Ok(())
 }
 
-fn then_fixture_trimmed_zero_collisions_and_crashes(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_fixture_trimmed_zero_collisions_and_crashes(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let st = world
         .keepout_reach
         .fixture_trim_25d_3d
@@ -775,7 +738,7 @@ fn given_multi_op_keepout_scenarios(world: &mut BddWorld) -> Result<(), StepErro
     Ok(())
 }
 
-fn when_gen_multi_op_keepout(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_gen_multi_op_keepout(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .keepout_reach
         .multi_op_keepout
@@ -897,9 +860,7 @@ fn when_gen_multi_op_keepout(world: &mut BddWorld) -> Result<(), StepError> {
     // 2. DrillBore + Deburr3D on bracket STEP
     let step = sample_multi_feature_bracket_step(false)
         .map_err(|e| StepError::Execution(format!("build bracket step: {e}")))?;
-    let doc_br = MonstertruckKernel
-        .load_step_bytes("bracket.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
-        .map_err(|e| StepError::Execution(format!("load bracket step: {e}")))?;
+    let doc_br = crate::steps::common::load_step_doc("bracket.step", step.as_bytes())?;
     let mut setup_br = Setup::new("s1", "Bracket Setup", WorkOffsetSlot::G54);
     setup_br.wcs.origin = WcsOriginMode::ModelBoxPoint {
         anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
@@ -1256,6 +1217,7 @@ fn given_fully_blocked_keepout_op(world: &mut BddWorld) -> Result<(), StepError>
     world.cad_doc = Some(doc);
     world.set_primary_model_bytes("sculpted_dome.stl", dome_stl);
     world.active_setup_idx = 0;
+    world.cam_2d.expected_gen_error = Some(then_fully_blocked_empty_toolpath);
     Ok(())
 }
 

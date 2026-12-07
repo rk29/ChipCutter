@@ -39,10 +39,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a setup with a circular dome part and a 3-axis finishing operation configured with a selected-region machining boundary but no selected contours",
         given_circular_dome_empty_selected_regions,
     );
-    reg.then(
-        "the generated 3-axis finishing toolpath includes a fallback warning for missing selected contours",
-        then_selected_regions_emits_fallback_warning,
-    );
 
     reg.given(
         "a setup with a circular dome part comparing box-stock containment modes, a negative boundary offset, and cylindrical raw stock for 3D Adaptive roughing",
@@ -205,6 +201,7 @@ fn then_circular_silhouette_no_corner_air_cuts(world: &mut BddWorld) -> Result<(
 // ── Empty SelectedRegions Fallback Warning ───────────────────────────────────────────────────────
 
 fn given_circular_dome_empty_selected_regions(world: &mut BddWorld) -> Result<(), StepError> {
+    world.cam_boundaries.boundary_gen_warn = Some(super::BoundaryGenWarnKind::EmptySelectedRegions);
     let radius = world.rng.f64_step("warn_dome_radius_mm", 16.0, 22.0, 1.0);
     let stl = build_circular_dome_boss_stl(radius, 6.0);
     let doc = load_mesh_cad_document(
@@ -254,7 +251,9 @@ fn given_circular_dome_empty_selected_regions(world: &mut BddWorld) -> Result<()
     Ok(())
 }
 
-fn then_selected_regions_emits_fallback_warning(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_selected_regions_emits_fallback_warning(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let tp_warn = cached_toolpath(world, 0, 0, "op_warn")?;
     verify_toolpath_has_warning_containing(
         &tp_warn,

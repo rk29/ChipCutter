@@ -2,7 +2,7 @@
 //! optimization, and Machinability Advisor critical hazard detection & fix resolution
 //! (`operation_lifecycle_and_advisor.feature`).
 
-use chip_cad::{CadDocument, CadKernel, MonstertruckKernel, SurfaceKind};
+use chip_cad::{CadDocument, SurfaceKind};
 use chip_cam::{
     BoxAnchor27, ClEvent, DrillCycleKind, FeedOptimizationConfig, FixedBoxXyAlign, FixedBoxZAlign,
     GeneratedToolpath, GeometrySelectionItem, HeightReference, HeightSpec, HoleMachiningMode,
@@ -11,9 +11,7 @@ use chip_cam::{
     StockConfig, StrategyParams, WcsOriginMode, WorkOffsetSlot,
 };
 use chip_machines::{MachineDefinition, builtin_machine_definitions};
-use chip_math::{
-    ArcPolyline2D, ArcSegment2D, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, ParamLength,
-};
+use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, DVec3, ParamLength};
 #[cfg(test)]
 use chip_project::BatchGenerationReport;
 use chip_project::{ProjectDocument, generate_project_blocking};
@@ -86,19 +84,15 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_run_advisor_on_setup,
     );
     reg.when(
-        "I apply the recommended Machinability Advisor fix for the critical hazard",
+        "I apply the recommended Machinability Advisor fixes",
         when_apply_recommended_advisor_fix,
     );
-    reg.when(
-        "I re-run the Machinability Advisor on the setup",
-        when_rerun_advisor_on_setup,
-    );
     reg.then(
-        "the initial Machinability Advisor report flags a critical cutting hazard with a recommended fix",
+        "the Machinability Advisor flags a critical cutting hazard",
         then_initial_advisor_flags_critical_hazard_with_fix,
     );
     reg.then(
-        "re-running the Machinability Advisor after applying the fix resolves that critical hazard",
+        "the Machinability Advisor reports zero critical hazards",
         then_advisor_after_fix_resolves_critical_hazard,
     );
 }
@@ -119,13 +113,7 @@ fn given_setup_with_rough_rest_and_extra_generated_ops(
 
     let step_text =
         build_parametric_plate_step("bdd_lifecycle.step", [lx, ly, lz], 0.0, &[], &[], false)?;
-    let cad_doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_lifecycle.step",
-            step_text.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load lifecycle plate STEP: {e}")))?;
+    let cad_doc = crate::steps::common::load_step_doc("bdd_lifecycle.step", step_text.as_bytes())?;
 
     let rough_tool = flat_endmill("bdd_s9_rough", 1, rough_d)
         .flute_length(20.0)
@@ -141,17 +129,7 @@ fn given_setup_with_rough_rest_and_extra_generated_ops(
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(2.0),
-        side_neg_x: ParamLength::from_mm(2.0),
-        side_pos_y: ParamLength::from_mm(2.0),
-        side_neg_y: ParamLength::from_mm(2.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(1.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(lz + 1.0),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(2.0, 1.0, 0.0, lz + 1.0);
 
     let mut sk = SketchLayer::new("sk_s9_pocket", "Pocket Boundary", &setup.id);
     sk.entities.push(SketchEntityEntry {
@@ -534,13 +512,8 @@ fn given_setup_with_corner_arc_pocket_and_canned_drill(
         &[],
         false,
     )?;
-    let cad_doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_feedopt_plate.step",
-            step_text.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load feedopt plate STEP: {e}")))?;
+    let cad_doc =
+        crate::steps::common::load_step_doc("bdd_feedopt_plate.step", step_text.as_bytes())?;
 
     let hole_face = cad_doc
         .faces
@@ -572,17 +545,7 @@ fn given_setup_with_corner_arc_pocket_and_canned_drill(
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(0.0),
-        side_neg_x: ParamLength::from_mm(0.0),
-        side_pos_y: ParamLength::from_mm(0.0),
-        side_neg_y: ParamLength::from_mm(0.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(0.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(lz),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, lz);
 
     // Closed CCW pocket contour with 3 sharp 90° corners AND 1 concave fillet arc of radius `fillet_r`
     // centered at `(hx - fillet_r, hy - fillet_r)`!
@@ -1012,6 +975,21 @@ fn given_setup_targeting_low_power_machine_with_aggressive_cut(
 }
 
 fn when_run_advisor_on_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) = crate::steps::keepout_reach::try_run_advisor(world) {
+        return res;
+    }
+    if let Some(res) = crate::steps::cam_rotary::try_run_rotary_advisor(world) {
+        return res;
+    }
+    let has_initial = world
+        .cam_3d
+        .advisor
+        .as_ref()
+        .is_some_and(|st| st.initial_report.is_some());
+    if has_initial {
+        return when_rerun_advisor_on_setup(world);
+    }
+
     let machine = world
         .cam_3d
         .advisor
@@ -1057,6 +1035,13 @@ fn when_run_advisor_on_setup(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn when_apply_recommended_advisor_fix(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) = crate::steps::keepout_reach::try_apply_advisor_fixes(world) {
+        return res;
+    }
+    if let Some(res) = crate::steps::cam_rotary::try_apply_rotary_advisor_fixes(world) {
+        return res;
+    }
+
     let machine = world
         .cam_3d
         .advisor
@@ -1164,6 +1149,9 @@ pub fn verify_advisor_fix_resolved_critical_hazard(
 fn then_initial_advisor_flags_critical_hazard_with_fix(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    if let Some(res) = crate::steps::keepout_reach::try_verify_advisor_flags_critical(world) {
+        return res;
+    }
     let st = world
         .cam_3d
         .advisor
@@ -1178,6 +1166,12 @@ fn then_initial_advisor_flags_critical_hazard_with_fix(
 }
 
 fn then_advisor_after_fix_resolves_critical_hazard(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) = crate::steps::keepout_reach::try_verify_advisor_zero_critical(world) {
+        return res;
+    }
+    if let Some(res) = crate::steps::cam_rotary::try_verify_rotary_advisor_zero_critical(world) {
+        return res;
+    }
     let st = world
         .cam_3d
         .advisor

@@ -3,7 +3,7 @@
 
 use std::sync::atomic::AtomicBool;
 
-use chip_cad::{CadKernel, MeshImportOptions, MonstertruckKernel, load_mesh_cad_document};
+use chip_cad::{MeshImportOptions, load_mesh_cad_document};
 use chip_cam::{
     BoxAnchor27, ClEvent, GeneratedToolpath, GeometrySelectionItem, HeightReference, HeightSpec,
     MachiningBoundaryMode, MotionRole, Operation, OperationKind, OperationRotaryMode,
@@ -13,7 +13,7 @@ use chip_cam::{
     generate_operation_toolpath_with_rest, rotary_chuck_guard_u,
     validate_toolpath_rotary_chuck_clearance,
 };
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DisplayUnit, ParamLength};
+use chip_math::{DisplayUnit, ParamLength};
 use chip_project::{DiagnosticSeverity, ProjectValidationReport};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 
@@ -63,14 +63,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.given(
         "a 4th-axis rotary setup containing a rotary operation with an inverted angular span and a wrapped 2D operation intruding into the rotary chuck keep-out zone",
         given_rotary_setup_with_inverted_span_and_chuck_wrap,
-    );
-    reg.then(
-        "validation fails with an error for the inverted rotary angular span",
-        then_validation_fails_for_inverted_rotary_span,
-    );
-    reg.then(
-        "validation emits a warning that the wrapped geometry intrudes into the rotary chuck keep-out zone",
-        then_validation_warns_wrapped_chuck_intrusion,
     );
 }
 
@@ -337,13 +329,8 @@ fn given_indexed_rotary_setup_with_sequential_rest_ops(
         &[],
         false,
     )?;
-    let cad_doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_indexed_bar.step",
-            step_text.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load indexed bar STEP: {e}")))?;
+    let cad_doc =
+        crate::steps::common::load_step_doc("bdd_indexed_bar.step", step_text.as_bytes())?;
 
     let tool = flat_endmill("bdd_s7_flat", 1, tool_d)
         .flute_length(22.0)
@@ -645,6 +632,8 @@ fn given_rotary_setup_with_inverted_span_and_chuck_wrap(
     world.cad_revision = 1;
     world.active_setup_idx = 0;
     world.cam_2d.validation_report = None;
+    world.cam_2d.expected_validation_error = Some(then_validation_fails_for_inverted_rotary_span);
+    world.cam_2d.expected_validation_warning = Some(then_validation_warns_wrapped_chuck_intrusion);
     Ok(())
 }
 

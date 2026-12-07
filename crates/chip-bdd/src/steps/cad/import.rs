@@ -2,14 +2,12 @@
 
 use std::sync::atomic::AtomicBool;
 
-use chip_cad::{
-    CadDocument, CadKernel, FaceId, MonstertruckKernel, SurfaceKind, group_coaxial_holes,
-};
+use chip_cad::{CadDocument, FaceId, SurfaceKind, group_coaxial_holes};
 use chip_cam::{
     GeometrySelectionItem, Operation, OperationKind, OperationStatus, Setup, WorkOffsetSlot,
     generate_operation_toolpath,
 };
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit};
+use chip_math::{DVec2, DVec3, DisplayUnit};
 use chip_project::{ModelEntry, OperationReloadOutcome, ProjectDocument, compute_sha256_hex};
 use chip_tools::{CoolantMode, CuttingPreset, SurfaceSpeedPresetSpec, Tool};
 
@@ -30,14 +28,7 @@ pub fn register(reg: &mut StepRegistry) {
         "a STEP model containing cylindrical through-holes and cylindrical counterbores with generated dimensions",
         given_step_model_with_holes_and_counterbores,
     );
-    reg.when(
-        "I import the STEP model into a project",
-        when_import_step_model_into_project,
-    );
-    reg.then(
-        "the imported model bounding box matches the generated model's exact vertical bounds within geometric tolerance",
-        then_imported_bbox_matches_vertical_bounds,
-    );
+    reg.when("I import the STEP model", when_import_step_model);
     reg.then(
         "every cylindrical bore and counterbore is closed without stray surface artifacts extending outside the generated part bounds",
         then_cylindrical_bores_and_counterbores_clean,
@@ -122,7 +113,15 @@ fn given_step_model_with_holes_and_counterbores(world: &mut BddWorld) -> Result<
         through_holes,
         counterbores,
     });
+    world.cam_2d.expected_model_bounds_check = Some(then_imported_bbox_matches_vertical_bounds);
     Ok(())
+}
+
+fn when_import_step_model(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.cad_state.inch_step_text.is_some() {
+        return super::units_measure::when_import_imperial_step_model(world);
+    }
+    when_import_step_model_into_project(world)
 }
 
 fn when_import_step_model_into_project(world: &mut BddWorld) -> Result<(), StepError> {
@@ -391,13 +390,7 @@ fn given_project_with_initial_step_and_hole_op(world: &mut BddWorld) -> Result<(
         &[],
         false,
     )?;
-    let doc_v1 = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_reload_v1.step",
-            step_v1.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load Rev 1 STEP: {e}")))?;
+    let doc_v1 = crate::steps::common::load_step_doc("bdd_reload_v1.step", step_v1.as_bytes())?;
 
     let cyl_ids_v1: Vec<FaceId> = doc_v1
         .faces

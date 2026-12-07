@@ -25,7 +25,7 @@ Feature: Operation Lifecycle, Feedrate Optimization, and Machinability Advisor
   Scenario: The Machinability Advisor flags critical cutting hazards against workpiece material and machine limits, and applying its recommended fix resolves the hazard
     Given a setup targeting a low-power desktop machine profile and a metal workpiece material with an overly aggressive cutting operation
     When I run the Machinability Advisor on the setup
-    And I apply the recommended Machinability Advisor fix for the critical hazard
-    And I re-run the Machinability Advisor on the setup
-    Then the initial Machinability Advisor report flags a critical cutting hazard with a recommended fix
-    And re-running the Machinability Advisor after applying the fix resolves that critical hazard
+    And I apply the recommended Machinability Advisor fixes
+    And I run the Machinability Advisor on the setup
+    Then the Machinability Advisor flags a critical cutting hazard
+    And the Machinability Advisor reports zero critical hazards

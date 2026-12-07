@@ -87,14 +87,6 @@ pub fn register(reg: &mut StepRegistry) {
         "I keep the setup work coordinate system at stock center with the opt-in probe macro header enabled",
         when_keep_center_wcs_with_probe_macro,
     );
-    reg.when(
-        "I post fixture-plate G-code for the GRBL controller",
-        when_post_fixture_plate_gcode_grbl,
-    );
-    reg.when(
-        "I post fixture-plate G-code for the LinuxCNC controller",
-        when_post_fixture_plate_gcode_linuxcnc,
-    );
     reg.then(
         "misplaced dowel pins on threaded holes and clamps on reamed holes are rejected",
         then_misplaced_plate_hardware_rejected,
@@ -102,10 +94,6 @@ pub fn register(reg: &mut StepRegistry) {
     reg.then(
         "valid grid-snapped pins and clamps pass fixture-plate slot validation",
         then_valid_plate_hardware_passes_slot_validation,
-    );
-    reg.then(
-        "generated toolpaths stay clear of the modular fixture plate hardware",
-        then_toolpaths_stay_clear_of_plate_hardware,
     );
     reg.then(
         "the wizard aligns grid-spaced dowel pins and clamps across the 180-degree flip",
@@ -544,6 +532,16 @@ fn when_keep_center_wcs_with_probe_macro(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
+pub(crate) fn try_post_grbl_and_linuxcnc(world: &mut BddWorld) -> Option<Result<(), StepError>> {
+    if world.fixture_plate.center_wcs_datum.is_some() {
+        return Some((|| {
+            when_post_fixture_plate_gcode_grbl(world)?;
+            when_post_fixture_plate_gcode_linuxcnc(world)
+        })());
+    }
+    None
+}
+
 fn when_post_fixture_plate_gcode_grbl(world: &mut BddWorld) -> Result<(), StepError> {
     let (project, cad_doc) = take_project_and_cad(world)?;
     let grbl = resolve_post_profile("grbl", None)
@@ -708,6 +706,15 @@ fn then_valid_plate_hardware_passes_slot_validation(world: &mut BddWorld) -> Res
         ),
     )?;
     verify_plate_grid_parity(&s.pin_grids, &s.clamp_grids).map_err(StepError::Assertion)
+}
+
+pub(crate) fn try_verify_toolpaths_clear_of_plate_hardware(
+    world: &mut BddWorld,
+) -> Option<Result<(), StepError>> {
+    if world.fixture_plate.plate_summary.is_some() {
+        return Some(then_toolpaths_stay_clear_of_plate_hardware(world));
+    }
+    None
 }
 
 fn then_toolpaths_stay_clear_of_plate_hardware(world: &mut BddWorld) -> Result<(), StepError> {

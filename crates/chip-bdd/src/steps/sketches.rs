@@ -1,15 +1,12 @@
 //! 2D sketches, parametric formulas, construction geometry, face-anchored 3D sketches,
 //! DXF/SVG vector import, and CAM typography BDD steps (`behavior/sketches/*.feature`, Rules 3 & 4).
 
-use chip_cad::{CadKernel, FaceId, MonstertruckKernel, SurfaceKind};
+use chip_cad::{FaceId, SurfaceKind};
 use chip_cam::{
-    BoxAnchor27, CamError, FixedBoxXyAlign, FixedBoxZAlign, Setup, StockConfig, WcsOriginMode,
-    WorkOffsetSlot, cad_binding_to_sketch_face, resolve_sketch_world_frame_with_doc,
+    BoxAnchor27, CamError, Setup, WcsOriginMode, WorkOffsetSlot, cad_binding_to_sketch_face,
+    resolve_sketch_world_frame_with_doc,
 };
-use chip_math::{
-    Aabb2, ArcPolyline2D, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit, MM_PER_INCH,
-    ParamLength,
-};
+use chip_math::{Aabb2, ArcPolyline2D, DVec2, DVec3, DisplayUnit, MM_PER_INCH, ParamLength};
 use chip_project::{CadReloadReport, ModelEntry, ProjectDocument, compute_sha256_hex};
 use chip_sketch::{
     DxfImportReport, FaceSketchOriginMode, HersheyFontKind, RectAnchorMode, SketchAnchor,
@@ -127,7 +124,7 @@ pub struct SketchesState {
 pub fn register(reg: &mut StepRegistry) {
     // Pure-2D parametric sketch & construction geometry
     reg.given(
-        "a pure-2D project with generated flat stock dimensions",
+        "a pure-2D project with flat stock",
         given_pure_2d_project_with_stock,
     );
     reg.when(
@@ -143,7 +140,7 @@ pub fn register(reg: &mut StepRegistry) {
         then_sketch_hole_locations_match_pattern,
     );
     reg.given(
-        "a pure-2D project with a 2D sketch containing a machinable shape and a helper shape",
+        "a 2D sketch containing a machinable shape and a helper shape",
         given_pure_2d_sketch_with_machinable_and_helper,
     );
     reg.when(
@@ -199,8 +196,8 @@ pub fn register(reg: &mut StepRegistry) {
         when_import_dxf_with_inch_override,
     );
     reg.then(
-        "the imported sketch dimensions match the generated inch dimensions converted to millimeters",
-        then_dxf_dimensions_match_mm,
+        "the imported sketch dimensions match the generated parameters",
+        then_imported_sketch_dimensions_match,
     );
     reg.then(
         "non-printing layer geometry is omitted from the imported sketch",
@@ -219,24 +216,12 @@ pub fn register(reg: &mut StepRegistry) {
         when_import_svg_with_dpi,
     );
     reg.then(
-        "the imported sketch canvas and shape dimensions match the generated pixel dimensions scaled by the configured DPI",
-        then_svg_dimensions_match_dpi,
-    );
-    reg.then(
         "the upper-quadrant shape is flipped into machining orientation",
         then_svg_upper_shape_flipped_y_up,
     );
     reg.given(
         "a malformed DXF or SVG vector file",
         given_malformed_dxf_or_svg_file,
-    );
-    reg.when(
-        "I attempt to import the malformed vector file",
-        when_attempt_import_malformed_vector,
-    );
-    reg.then(
-        "the vector import fails with a clear parse error",
-        then_vector_import_fails_with_parse_error,
     );
 
     // CAM Typography (outline & single-line)
@@ -277,15 +262,7 @@ fn make_pure_2d_setup(stock_x: f64, stock_y: f64, stock_z: f64) -> Setup {
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(stock_x),
-        depth_y: ParamLength::from_mm(stock_y),
-        height_z: ParamLength::from_mm(stock_z),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::OffsetFromTop {
-            top_allowance: ParamLength::from_mm(0.0),
-        },
-    };
+    setup.stock = crate::steps::common::fixed_box_stock(stock_x, stock_y, stock_z);
     setup
 }
 
@@ -710,13 +687,7 @@ fn build_face_anchored_project(
 
     let step_v1 =
         build_parametric_plate_step("bdd_face_sk_v1.step", [lx, ly, lz_v1], 0.0, &[], &[], false)?;
-    let doc_v1 = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_face_sk_v1.step",
-            step_v1.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load STEP for face-anchored sketch: {e}")))?;
+    let doc_v1 = crate::steps::common::load_step_doc("bdd_face_sk_v1.step", step_v1.as_bytes())?;
 
     let target_face_id = doc_v1
         .faces
@@ -1374,7 +1345,24 @@ fn given_malformed_dxf_or_svg_file(world: &mut BddWorld) -> Result<(), StepError
         dxf_error: None,
         svg_error: None,
     });
+    world.cam_2d.expected_import_error = Some(then_vector_import_fails_with_parse_error);
     Ok(())
+}
+
+fn then_imported_sketch_dimensions_match(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.sketches.dxf_import.is_some() {
+        return then_dxf_dimensions_match_mm(world);
+    }
+    then_svg_dimensions_match_dpi(world)
+}
+
+pub(crate) fn try_attempt_import_malformed_vector(
+    world: &mut BddWorld,
+) -> Option<Result<(), StepError>> {
+    if world.sketches.malformed_vector.is_some() {
+        return Some(when_attempt_import_malformed_vector(world));
+    }
+    None
 }
 
 fn when_attempt_import_malformed_vector(world: &mut BddWorld) -> Result<(), StepError> {

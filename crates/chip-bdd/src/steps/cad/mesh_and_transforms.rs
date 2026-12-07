@@ -4,14 +4,13 @@
 use std::{fmt::Write as _, fs, path::Path};
 
 use chip_cad::{
-    CadDocument, CadError, CadKernel, FaceId, MeasureSnapTarget, MeasurementResult, MeshUnitKind,
-    ModelTransform, MonstertruckKernel, SurfaceKind, TopologyGraph, encode_binary_stl,
-    group_coaxial_holes,
+    CadDocument, CadError, FaceId, MeasureSnapTarget, MeasurementResult, MeshUnitKind,
+    ModelTransform, SurfaceKind, TopologyGraph, encode_binary_stl, group_coaxial_holes,
 };
 #[cfg(test)]
 use chip_cam::OperationKind;
 use chip_cam::{Operation, OperationStatus};
-use chip_math::{Aabb3, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, MM_PER_INCH};
+use chip_math::{Aabb3, DVec2, DVec3, MM_PER_INCH};
 use chip_project::{CadReloadReport, OperationReloadOutcome, compute_sha256_hex};
 #[cfg(test)]
 use chip_tools::ToolId;
@@ -77,16 +76,8 @@ pub fn register(reg: &mut StepRegistry) {
         given_malformed_or_geometry_less_step_file_on_disk,
     );
     reg.when(
-        "I attempt to import the STEP file",
-        when_attempt_import_step_file,
-    );
-    reg.then(
-        "the CAD import fails with a clear load error indicating the file is empty",
-        then_cad_import_fails_empty_file,
-    );
-    reg.then(
-        "the CAD import fails with a clear load error describing the import problem",
-        then_cad_import_fails_malformed_or_no_geometry,
+        "I attempt to import the invalid file",
+        when_attempt_import_invalid_file,
     );
 
     // Mesh import & unit overrides & archive safety
@@ -98,21 +89,9 @@ pub fn register(reg: &mut StepRegistry) {
         "I import the triangle mesh with an inch unit override",
         when_import_triangle_mesh_inch_override,
     );
-    reg.then(
-        "the imported model part bounds match the generated dimensions converted to millimeters within geometric tolerance",
-        then_mesh_bounds_match_converted_mm,
-    );
     reg.given(
         "a malformed or path-traversal triangle mesh archive",
         given_malformed_or_path_traversal_mesh_archive,
-    );
-    reg.when(
-        "I attempt to import the triangle mesh archive",
-        when_attempt_import_mesh_archive,
-    );
-    reg.then(
-        "the triangle mesh import fails with a clear rejection error",
-        then_mesh_import_fails_with_rejection_error,
     );
 
     // Non-destructive model transform & scale validation
@@ -125,20 +104,12 @@ pub fn register(reg: &mut StepRegistry) {
         when_load_model_with_transform,
     );
     reg.then(
-        "the imported model part bounds reflect the applied orientation, scale, and placement transform within geometric tolerance",
-        then_model_bounds_reflect_transform,
-    );
-    reg.then(
         "the source CAD file on disk remains byte-for-byte unchanged",
         then_source_cad_file_unchanged_on_disk,
     );
     reg.when(
         "I attempt to apply a non-positive model scale factor",
         when_attempt_non_positive_scale,
-    );
-    reg.then(
-        "the model transform validation fails with a clear error",
-        then_model_transform_validation_fails,
     );
 
     // CAD bore & pair spacing measurement
@@ -147,16 +118,12 @@ pub fn register(reg: &mut StepRegistry) {
         given_imported_step_with_parallel_bores,
     );
     reg.when(
-        "I measure a cylindrical bore with the measurement tool",
-        when_measure_single_bore,
+        "I measure the target CAD geometry with the measurement tool",
+        when_measure_target_cad_geometry,
     );
     reg.then(
         "the reported bore diameter matches the generated diameter within measurement tolerance",
         then_reported_bore_diameter_matches,
-    );
-    reg.when(
-        "I measure the pair of parallel cylindrical bores with the measurement tool",
-        when_measure_pair_of_parallel_bores,
     );
     reg.then(
         "the reported center-to-center spacing matches the generated bore spacing within measurement tolerance",
@@ -343,6 +310,7 @@ fn given_empty_step_file_on_disk(world: &mut BddWorld) -> Result<(), StepError> 
         temp_file,
         import_error: None,
     });
+    world.cam_2d.expected_import_error = Some(then_cad_import_fails_empty_file);
     Ok(())
 }
 
@@ -375,7 +343,43 @@ fn given_malformed_or_geometry_less_step_file_on_disk(
         temp_file,
         import_error: None,
     });
+    world.cam_2d.expected_import_error = Some(then_cad_import_fails_malformed_or_no_geometry);
     Ok(())
+}
+
+fn when_attempt_import_invalid_file(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.cad_state.step_error.is_some() {
+        return when_attempt_import_step_file(world);
+    }
+    if world.cad_state.mesh_import.is_some() {
+        return when_attempt_import_mesh_archive(world);
+    }
+    if let Some(res) = crate::steps::sketches::try_attempt_import_malformed_vector(world) {
+        return res;
+    }
+    if let Some(res) = crate::steps::cam_2d::try_attempt_import_invalid_fusion(world) {
+        return res;
+    }
+    Err(StepError::MissingState(
+        "invalid file import scenario state".to_string(),
+    ))
+}
+
+fn when_measure_target_cad_geometry(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.cad_state.measurement.is_some() {
+        when_measure_single_bore(world)?;
+        when_measure_pair_of_parallel_bores(world)?;
+        return Ok(());
+    }
+    if world.cad_state.parallel_faces.is_some() {
+        return super::units_measure::when_measure_parallel_planar_faces(world);
+    }
+    if world.cad_state.angled_faces.is_some() {
+        return super::units_measure::when_measure_angled_planar_faces(world);
+    }
+    Err(StepError::MissingState(
+        "CAD geometry measurement scenario state".to_string(),
+    ))
 }
 
 fn when_attempt_import_step_file(world: &mut BddWorld) -> Result<(), StepError> {
@@ -573,6 +577,7 @@ fn given_triangle_mesh_box_in_inches(world: &mut BddWorld) -> Result<(), StepErr
         size_inches: size,
         import_error: None,
     });
+    world.cam_2d.expected_model_bounds_check = Some(then_mesh_bounds_match_converted_mm);
     Ok(())
 }
 
@@ -689,6 +694,7 @@ fn given_malformed_or_path_traversal_mesh_archive(world: &mut BddWorld) -> Resul
         size_inches: [0.0; 3],
         import_error: None,
     });
+    world.cam_2d.expected_import_error = Some(then_mesh_import_fails_with_rejection_error);
     Ok(())
 }
 
@@ -796,6 +802,7 @@ fn given_cad_model_file_on_disk(world: &mut BddWorld) -> Result<(), StepError> {
         applied_transform: None,
         validation_error: None,
     });
+    world.cam_2d.expected_model_bounds_check = Some(then_model_bounds_reflect_transform);
     Ok(())
 }
 
@@ -989,6 +996,7 @@ fn when_attempt_non_positive_scale(world: &mut BddWorld) -> Result<(), StepError
             }
         }
     }
+    world.cam_2d.expected_validation_error = Some(then_model_transform_validation_fails);
     Ok(())
 }
 
@@ -1044,13 +1052,7 @@ fn given_imported_step_with_parallel_bores(world: &mut BddWorld) -> Result<(), S
         &[],
         false,
     )?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_measure_plate.step",
-            step_text.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load measurement STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("bdd_measure_plate.step", step_text.as_bytes())?;
 
     let topo = TopologyGraph::build(&doc);
     let cyl_ids: Vec<FaceId> = doc
@@ -1088,7 +1090,8 @@ fn given_imported_step_with_parallel_bores(world: &mut BddWorld) -> Result<(), S
         bore2_face,
         bore2_diameter_mm: d2,
         expected_spacing_mm: expected_spacing,
-        last_result: None,
+        single_result: None,
+        pair_result: None,
     });
     Ok(())
 }
@@ -1114,7 +1117,7 @@ fn when_measure_single_bore(world: &mut BddWorld) -> Result<(), StepError> {
         .measure_single_bore(doc, model_ref, bore1_face)?;
     world.mark_driver_exercised();
     if let Some(st) = world.cad_state.measurement.as_mut() {
-        st.last_result = Some(res);
+        st.single_result = Some(res);
     }
     Ok(())
 }
@@ -1155,9 +1158,9 @@ fn then_reported_bore_diameter_matches(world: &mut BddWorld) -> Result<(), StepE
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_state.measurement".to_string()))?;
     let res = st
-        .last_result
+        .single_result
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("measurement.last_result".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("measurement.single_result".to_string()))?;
     verify_single_bore_diameter(res, st.bore1_diameter_mm, CAD_MEASURE_TOL_MM)
 }
 
@@ -1184,7 +1187,7 @@ fn when_measure_pair_of_parallel_bores(world: &mut BddWorld) -> Result<(), StepE
         .measure_bore_pair(doc, model_ref, bore1_face, bore2_face)?;
     world.mark_driver_exercised();
     if let Some(st) = world.cad_state.measurement.as_mut() {
-        st.last_result = Some(res);
+        st.pair_result = Some(res);
     }
     Ok(())
 }
@@ -1250,9 +1253,9 @@ fn then_reported_center_spacing_matches(world: &mut BddWorld) -> Result<(), Step
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_state.measurement".to_string()))?;
     let res = st
-        .last_result
+        .pair_result
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("measurement.last_result".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("measurement.pair_result".to_string()))?;
     verify_parallel_bore_spacing(
         res,
         st.expected_spacing_mm,

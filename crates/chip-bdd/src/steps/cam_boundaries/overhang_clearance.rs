@@ -2,10 +2,7 @@
 //! Wider-shank reach limits, limited-stickout holder clearance limits,
 //! overhanging bridge 2.5D warning vs avoidance, and standard prismatic bracket zero false warnings.
 
-use chip_cad::{
-    CadKernel, MeshImportOptions, MonstertruckKernel, SurfaceKind, find_same_diameter_holes,
-    load_mesh_cad_document,
-};
+use chip_cad::{MeshImportOptions, SurfaceKind, find_same_diameter_holes, load_mesh_cad_document};
 use chip_cam::{
     AxisAnchor, BoxAnchor27, ChamferSourceMode, ChamferTraceMode, ContourCompensation,
     GeometrySelectionItem, HeightReference, HeightSpec, HoleMachiningMode, MachiningBoundaryMode,
@@ -13,7 +10,7 @@ use chip_cam::{
     ToolContainmentMode, WcsOriginMode, WorkOffsetSlot,
 };
 use chip_fixtures::sample_multi_feature_bracket_step;
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, ParamLength};
+use chip_math::ParamLength;
 use chip_sim::SimIssueKind;
 use chip_sketch::{
     RectAnchorMode, SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef,
@@ -38,8 +35,8 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_overhang_tflange_wider_shank,
     );
     reg.then(
-        "both 3-axis operations emit shank reach-limit warnings",
-        then_overhang_wider_shank_warns,
+        "both 3-axis operations emit reach-limit warnings",
+        then_both_3axis_ops_emit_reach_limit_warnings,
     );
     reg.then(
         "volumetric stock simulation reports zero shank rubs",
@@ -50,18 +47,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a setup with a tall overhanging T-flange part machined by 3D Adaptive roughing and 3D waterline operations using a limited-stickout cutter",
         given_overhang_tflange_limited_stickout,
     );
-    reg.then(
-        "both 3-axis operations emit holder reach-limit warnings",
-        then_overhang_limited_stickout_warns,
-    );
 
     reg.given(
         "a setup with an overhanging bridge part and lower-shelf facing, pocket, contour, and drilling operations comparing default overhang warnings against overhang avoidance",
         given_overhang_bridge_25d_ops,
-    );
-    reg.then(
-        "the default 2.5D operations emit overhang warnings",
-        then_overhang_bridge_default_25d_warns,
     );
     reg.then(
         "the overhang-avoiding 2.5D operations generate safe passes and skip occluded holes",
@@ -84,7 +73,16 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
 // ── Wider-Shank Overhang Reach Limits ────────────────────────────────────────────────────────────
 
+fn then_both_3axis_ops_emit_reach_limit_warnings(world: &mut BddWorld) -> Result<(), StepError> {
+    match world.cam_boundaries.overhang_reach_warn {
+        Some(super::OverhangReachWarnKind::Shank) => then_overhang_wider_shank_warns(world),
+        Some(super::OverhangReachWarnKind::Holder) => then_overhang_limited_stickout_warns(world),
+        None => Err(StepError::MissingState("overhang_reach_warn".to_string())),
+    }
+}
+
 fn given_overhang_tflange_wider_shank(world: &mut BddWorld) -> Result<(), StepError> {
+    world.cam_boundaries.overhang_reach_warn = Some(super::OverhangReachWarnKind::Shank);
     let roof_top_z = world.rng.f64_step("shank_roof_top_z_mm", 15.5, 17.5, 0.5);
     let stl = build_overhanging_t_flange_stl(roof_top_z);
     let doc = load_mesh_cad_document("t_flange.stl", &stl, &MeshImportOptions::default())
@@ -182,6 +180,7 @@ fn then_volumetric_sim_reports_zero_shank_rubs(world: &mut BddWorld) -> Result<(
 // ── Limited-Stickout Holder Clearance Limits ─────────────────────────────────────────────────────
 
 fn given_overhang_tflange_limited_stickout(world: &mut BddWorld) -> Result<(), StepError> {
+    world.cam_boundaries.overhang_reach_warn = Some(super::OverhangReachWarnKind::Holder);
     let roof_top_z = world.rng.f64_step("holder_roof_top_z_mm", 21.0, 23.0, 0.5);
     let stl = build_overhanging_t_flange_stl(roof_top_z);
     let doc = load_mesh_cad_document("t_flange_tall.stl", &stl, &MeshImportOptions::default())
@@ -267,6 +266,7 @@ fn then_overhang_limited_stickout_warns(world: &mut BddWorld) -> Result<(), Step
 // ── 2.5D Operations Beneath Overhanging Bridge ───────────────────────────────────────────────────
 
 fn given_overhang_bridge_25d_ops(world: &mut BddWorld) -> Result<(), StepError> {
+    world.cam_boundaries.boundary_gen_warn = Some(super::BoundaryGenWarnKind::OverhangBridge25d);
     let bridge_half_y = world.rng.f64_step("bridge_half_y_mm", 4.5, 5.5, 0.5);
     let clear_hole_y = bridge_half_y + 6.5;
 
@@ -498,7 +498,9 @@ fn given_overhang_bridge_25d_ops(world: &mut BddWorld) -> Result<(), StepError> 
     Ok(())
 }
 
-fn then_overhang_bridge_default_25d_warns(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_overhang_bridge_default_25d_warns(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     // Setup 1 (avoid=false): all 4 ops must emit overhang warnings
     for (idx, label, needles) in [
         (0, "Facing default", &["overhanging"][..]),
@@ -570,9 +572,7 @@ fn given_prismatic_bracket_25d_ops(world: &mut BddWorld) -> Result<(), StepError
 
     let step = sample_multi_feature_bracket_step(false)
         .map_err(|e| StepError::Execution(format!("build prismatic bracket STEP: {e}")))?;
-    let doc = MonstertruckKernel
-        .load_step_bytes("bracket.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
-        .map_err(|e| StepError::Execution(format!("load prismatic bracket STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("bracket.step", step.as_bytes())?;
 
     let mut setup = Setup::new("setup_bracket", "Prismatic Bracket", WorkOffsetSlot::G54);
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint {

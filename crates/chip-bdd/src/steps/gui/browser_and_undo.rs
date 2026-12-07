@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use chip_cad::{CadKernel, FaceId, MonstertruckKernel, SurfaceKind};
+use chip_cad::{FaceId, SurfaceKind};
 use chip_cam::{
     FixtureBody, GeometrySelectionItem, Operation, OperationKind, OperationStatus,
     RestMachiningMode, Setup, SharedAvoidRegion, WorkOffsetSlot,
@@ -24,8 +24,7 @@ use chip_gui::{
 };
 use chip_machines::{MachineDefinition, builtin_machine_definitions};
 use chip_math::{
-    DEFAULT_TESS_CHORD_TOL_MM, DVec3, DisplayUnit, EvalContext, MM_PER_INCH, ParamLength, Ray3,
-    evaluate_length_mm,
+    DVec3, DisplayUnit, EvalContext, MM_PER_INCH, ParamLength, Ray3, evaluate_length_mm,
 };
 use chip_project::{
     MachineToolSwapPlan, MachineToolSwapSummary, ModelEntry, ProjectDocument, ToolSwapChoice,
@@ -82,6 +81,9 @@ pub fn register(reg: &mut StepRegistry) {
         then_verify_cross_section_drops_rejected,
     );
 
+    // Shared canonical Undo step (document history, machine switch swap, measured bottom height, setup pose)
+    reg.when("I invoke Undo", when_invoke_undo);
+
     // File 7: undo_redo_document_history.feature
     reg.given(
         "an open project with Undo/Redo document history",
@@ -90,10 +92,6 @@ pub fn register(reg: &mut StepRegistry) {
     reg.when(
         "I perform sequential project edits to the open project",
         when_perform_sequential_project_edits,
-    );
-    reg.when(
-        "I undo the recent project edits",
-        when_undo_recent_project_edits,
     );
     reg.when(
         "I redo the undone project edit",
@@ -147,10 +145,6 @@ pub fn register(reg: &mut StepRegistry) {
         "I confirm the proposed machine switch and tool replacements",
         when_confirm_machine_switch_tool_swap,
     );
-    reg.when(
-        "I undo the machine switch tool swap",
-        when_undo_machine_switch_tool_swap,
-    );
     reg.then(
         "compatible tool replacements are proposed for every affected cutting tool",
         then_verify_tool_swap_proposals,
@@ -162,10 +156,6 @@ pub fn register(reg: &mut StepRegistry) {
     reg.then(
         "unused replaced cutting tools are pruned from the project",
         then_verify_tool_swap_pruned_unused,
-    );
-    reg.then(
-        "undoing the swap restores the prior machine profile and original operation tools",
-        then_verify_tool_swap_undo_restored,
     );
 
     // File 10: viewport_picking_and_camera.feature
@@ -710,6 +700,19 @@ fn when_perform_sequential_project_edits(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
+fn when_invoke_undo(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) = crate::steps::orientation_workholding::try_undo_setup2_pose(world) {
+        return res;
+    }
+    if world.gui_state.vp_measure.is_some() {
+        return super::session_and_viewport::when_undo_measured_bottom_height(world);
+    }
+    if world.gui_state.swap_history.is_some() {
+        return when_undo_machine_switch_tool_swap(world);
+    }
+    when_undo_recent_project_edits(world)
+}
+
 fn when_undo_recent_project_edits(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
         .project
@@ -1238,6 +1241,7 @@ fn given_project_for_machine_switch_tool_swap(world: &mut BddWorld) -> Result<()
     world.gui_state.swap_source_machine = Some(source_machine);
     world.gui_state.swap_target_machine = Some(target_machine);
     world.project = Some(project);
+    world.cam_2d.expected_undo_check = Some(then_verify_tool_swap_undo_restored);
     Ok(())
 }
 
@@ -1562,15 +1566,10 @@ fn given_open_cad_model_in_3d_viewport(world: &mut BddWorld) -> Result<(), StepE
 
     let step =
         build_parametric_plate_step("bdd_vp_pick.step", [lx, ly, lz], 0.0, &holes, &[], false)?;
-    let doc = Arc::new(
-        MonstertruckKernel
-            .load_step_bytes(
-                "bdd_vp_pick.step",
-                step.as_bytes(),
-                DEFAULT_TESS_CHORD_TOL_MM,
-            )
-            .map_err(|e| StepError::Execution(format!("load viewport pick STEP: {e}")))?,
-    );
+    let doc = Arc::new(crate::steps::common::load_step_doc(
+        "bdd_vp_pick.step",
+        step.as_bytes(),
+    )?);
     let sha = compute_sha256_hex(step.as_bytes());
 
     let mut project = ProjectDocument::new("Viewport Picking Project");

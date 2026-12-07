@@ -9,9 +9,7 @@ use chip_math::{Aabb2, DVec2, ParamLength};
 use chip_project::{ModelRole, TempExtractGuard, create_private_temp_extract_dir};
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
 
-use super::{
-    helpers::verify_validation_report_has_error_matching, wcs::given_3d_part_in_raw_stock,
-};
+use super::helpers::verify_validation_report_has_error_matching;
 use crate::{
     builders::{
         geometry::rect_ccw_polyline,
@@ -39,7 +37,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 
     reg.given(
-        "a setup with a 3D part model and two machining operations over the same face",
+        "two machining operations over the same face",
         given_setup_with_two_ops_over_same_face,
     );
     reg.given(
@@ -56,16 +54,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 
     reg.given(
-        "a setup with a 3D part model and a reusable keep-out region",
+        "a reusable keep-out region in the setup",
         given_setup_with_part_and_reusable_keepout,
     );
     reg.when(
         "I configure a negative clearance margin on the keep-out region",
         when_set_negative_keepout_clearance,
-    );
-    reg.then(
-        "project validation fails with a keep-out clearance margin error",
-        then_validation_fails_with_keepout_clearance_error,
     );
 }
 
@@ -519,7 +513,6 @@ fn then_linked_ops_cutting_passes_stay_outside_keepout(
 }
 
 fn given_setup_with_part_and_reusable_keepout(world: &mut BddWorld) -> Result<(), StepError> {
-    given_3d_part_in_raw_stock(world)?;
     let project = world
         .project
         .as_mut()
@@ -530,6 +523,8 @@ fn given_setup_with_part_and_reusable_keepout(world: &mut BddWorld) -> Result<()
 }
 
 fn when_set_negative_keepout_clearance(world: &mut BddWorld) -> Result<(), StepError> {
+    world.cam_2d.expected_validation_error =
+        Some(then_validation_fails_with_keepout_clearance_error);
     let neg_margin = -world
         .rng
         .f64_step("neg_keepout_clearance_mm", 0.25, 4.0, 0.25);

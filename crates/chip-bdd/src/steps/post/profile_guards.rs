@@ -5,13 +5,11 @@
 
 use std::process::ExitCode;
 
-use chip_cad::{CadKernel, MonstertruckKernel};
 use chip_cam::{
-    BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, HeightReference, HeightSpec, Operation,
-    OperationKind, Setup, StockConfig, WcsOriginMode, WorkOffsetSlot,
+    BoxAnchor27, HeightReference, HeightSpec, Operation, OperationKind, Setup, WcsOriginMode,
+    WorkOffsetSlot,
 };
 use chip_machines::builtin_machine_definitions;
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, ParamLength};
 use chip_post::{PostError, builtin_post_profiles, clone_post_profile, resolve_post_profile};
 use chip_project::{
     DiagnosticSeverity, ModelEntry, ProjectDocument, ProjectValidationReport, TempExtractGuard,
@@ -27,30 +25,32 @@ use crate::{
 };
 
 pub fn register(reg: &mut StepRegistry) {
+    // Shared built-in profile guard & cloning steps (post-processor & machine profiles)
+    reg.when(
+        "I attempt to modify, delete, or overwrite the built-in profile",
+        when_attempt_modify_delete_or_overwrite_builtin_profile,
+    );
+    reg.when(
+        "I clone the built-in profile to a custom profile and update its settings",
+        when_clone_and_update_custom_profile,
+    );
+    reg.then(
+        "direct modification, deletion, and overwriting of the built-in profile are rejected",
+        then_builtin_profile_guards_reject_mutations,
+    );
+    reg.then(
+        "the cloned custom profile persists its updated settings",
+        then_cloned_custom_profile_persists_updates,
+    );
+
     // Built-in post-processor read-only guards & custom cloning
     reg.given(
         "a built-in read-only post-processor profile",
         given_builtin_readonly_post_profile,
     );
     reg.when(
-        "I attempt to modify, delete, or overwrite the built-in post-processor profile",
-        when_attempt_modify_delete_or_overwrite_builtin_post_profile,
-    );
-    reg.when(
-        "I clone the built-in post-processor profile to a custom profile and update its coordinate precision",
-        when_clone_and_update_custom_post_profile,
-    );
-    reg.when(
         "I delete the custom post-processor profile",
         when_delete_custom_post_profile,
-    );
-    reg.then(
-        "direct modification, deletion, and overwriting of the built-in post-processor profile are rejected",
-        then_builtin_post_profile_guards_reject_mutations,
-    );
-    reg.then(
-        "the cloned custom post-processor profile reloads with its updated coordinate precision",
-        then_cloned_custom_post_profile_reloads_with_updates,
     );
     reg.then(
         "the deleted custom post-processor profile is no longer listed",
@@ -61,14 +61,6 @@ pub fn register(reg: &mut StepRegistry) {
     reg.given(
         "a setup with no enabled operations and a custom post-processor profile containing unsafe injected control characters",
         given_empty_setup_and_unsafe_control_char_post,
-    );
-    reg.when(
-        "I attempt to post G-code for the empty setup",
-        when_attempt_post_empty_setup,
-    );
-    reg.when(
-        "I attempt to post G-code using the post-processor profile with unsafe injected control characters",
-        when_attempt_post_with_unsafe_control_chars,
     );
     reg.then(
         "G-code posting rejects the empty setup with a clear error",
@@ -98,39 +90,15 @@ pub fn register(reg: &mut StepRegistry) {
         "a built-in read-only machine profile",
         given_builtin_readonly_machine_profile,
     );
-    reg.when(
-        "I attempt to modify, delete, or overwrite the built-in machine profile",
-        when_attempt_modify_delete_or_overwrite_builtin_machine_profile,
-    );
-    reg.when(
-        "I clone the built-in machine profile to a custom machine and update its travel limits",
-        when_clone_and_update_custom_machine_profile,
-    );
-    reg.then(
-        "direct modification, deletion, and overwriting of the built-in machine profile are rejected",
-        then_builtin_machine_profile_guards_reject_mutations,
-    );
     reg.then(
         "the built-in machine profile remains read-only",
         then_builtin_machine_profile_remains_readonly,
-    );
-    reg.then(
-        "the cloned custom machine persists its updated travel limits and tool library",
-        then_cloned_custom_machine_persists_limits_and_tools,
     );
 
     // Machine travel-envelope validation
     reg.given(
         "a project whose setup raw stock exceeds the target machine's travel limits",
         given_project_with_stock_exceeding_machine_travel,
-    );
-    reg.when(
-        "I validate the project against its target machine profile",
-        when_validate_project_against_target_machine,
-    );
-    reg.then(
-        "project validation emits a travel-limit warning identifying the oversized stock and target machine",
-        then_verify_travel_limit_warning,
     );
 }
 
@@ -155,6 +123,36 @@ fn given_builtin_readonly_post_profile(world: &mut BddWorld) -> Result<(), StepE
     world.post_state.post_guard_custom_name = format!("Shop Custom {suffix}");
     world.post_state.post_guard_expected_decimals = custom_decimals;
     Ok(())
+}
+
+fn when_attempt_modify_delete_or_overwrite_builtin_profile(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    if world.post_state.builtin_machine.is_some() {
+        return when_attempt_modify_delete_or_overwrite_builtin_machine_profile(world);
+    }
+    when_attempt_modify_delete_or_overwrite_builtin_post_profile(world)
+}
+
+fn when_clone_and_update_custom_profile(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.post_state.builtin_machine.is_some() {
+        return when_clone_and_update_custom_machine_profile(world);
+    }
+    when_clone_and_update_custom_post_profile(world)
+}
+
+pub(super) fn when_attempt_post_empty_and_unsafe(world: &mut BddWorld) -> Result<(), StepError> {
+    when_attempt_post_empty_setup(world)?;
+    when_attempt_post_with_unsafe_control_chars(world)
+}
+
+pub(super) fn try_validate_against_target_machine(
+    world: &mut BddWorld,
+) -> Option<Result<(), StepError>> {
+    if world.post_state.travel_target_machine.is_some() {
+        return Some(when_validate_project_against_target_machine(world));
+    }
+    None
 }
 
 fn when_attempt_modify_delete_or_overwrite_builtin_post_profile(
@@ -267,6 +265,20 @@ fn then_builtin_post_profile_guards_reject_mutations(
     Ok(())
 }
 
+fn then_builtin_profile_guards_reject_mutations(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.post_state.builtin_machine.is_some() {
+        return then_builtin_machine_profile_guards_reject_mutations(world);
+    }
+    then_builtin_post_profile_guards_reject_mutations(world)
+}
+
+fn then_cloned_custom_profile_persists_updates(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.post_state.builtin_machine.is_some() {
+        return then_cloned_custom_machine_persists_limits_and_tools(world);
+    }
+    then_cloned_custom_post_profile_reloads_with_updates(world)
+}
+
 fn then_cloned_custom_post_profile_reloads_with_updates(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
@@ -318,13 +330,7 @@ fn given_empty_setup_and_unsafe_control_char_post(world: &mut BddWorld) -> Resul
 
     let step =
         build_parametric_plate_step("bdd_unsafe_part.step", [lx, ly, lz], 0.0, &[], &[], false)?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_unsafe_part.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load unsafe test STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("bdd_unsafe_part.step", step.as_bytes())?;
     let sha = compute_sha256_hex(step.as_bytes());
 
     let mut project = ProjectDocument::new("Unsafe Post Input Project");
@@ -345,17 +351,7 @@ fn given_empty_setup_and_unsafe_control_char_post(world: &mut BddWorld) -> Resul
 
     // Setup 1: valid setup with a generated facing op (used to test control-char injection)
     let mut setup_valid = Setup::new("setup_valid", "Valid Setup", WorkOffsetSlot::G54);
-    setup_valid.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(2.0),
-        side_neg_x: ParamLength::from_mm(2.0),
-        side_pos_y: ParamLength::from_mm(2.0),
-        side_neg_y: ParamLength::from_mm(2.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(1.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(lz + 1.0),
-        round_increment_mm: None,
-    };
+    setup_valid.stock = crate::steps::common::relative_box_stock_z(2.0, 1.0, 0.0, lz + 1.0);
     let mut op = Operation::new("op_face", "Face Top", OperationKind::Facing);
     op.tool_id = Some(flat.id.clone());
     op.preset_id = flat.presets.first().map(|p| p.id.clone());
@@ -547,17 +543,7 @@ fn given_saved_project_with_critical_sim_crash(world: &mut BddWorld) -> Result<(
     setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(0.0),
-        side_neg_x: ParamLength::from_mm(0.0),
-        side_pos_y: ParamLength::from_mm(0.0),
-        side_neg_y: ParamLength::from_mm(0.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(0.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(lz),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, lz);
 
     // Intentionally machine deep into the solid CAD part below ModelTop to trigger a CriticalError gouge.
     let mut op = Operation::new("op_crash_face", "Over-Deep Face", OperationKind::Facing);
@@ -831,20 +817,13 @@ fn given_project_with_stock_exceeding_machine_travel(
     let mut project = ProjectDocument::new("Oversized Stock Validation Job");
     project.machine_id = Some(machine.id.clone());
     let mut setup = Setup::new("setup_1", "Setup 1 — Oversized", WorkOffsetSlot::G54);
-    setup.stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(stock_x),
-        depth_y: ParamLength::from_mm(stock_y),
-        height_z: ParamLength::from_mm(stock_z),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::OffsetFromTop {
-            top_allowance: ParamLength::from_mm(0.0),
-        },
-    };
+    setup.stock = crate::steps::common::fixed_box_stock(stock_x, stock_y, stock_z);
     project.setups = vec![setup];
 
     world.project = Some(project);
     world.cad_doc = Some(chip_cad::CadDocument::empty());
     world.post_state.travel_target_machine = Some(machine);
+    world.cam_2d.expected_validation_warning = Some(then_verify_travel_limit_warning);
     Ok(())
 }
 

@@ -13,14 +13,12 @@ Feature: Split-by-Tool and Dialect Post-Processing
 
   Scenario: Posting with inch units and native canned drill cycles emits inch mode and canned drill cycles, while expanding cycles when required by the post-processor
     Given a setup containing a generated peck-drilling operation across cylindrical holes
-    When I post the drilling setup with an inch native canned-cycle post-processor
-    And I post the drilling setup with an inch cycle-expanding post-processor
+    When I post G-code for each configured post-processor
     Then the native inch drilling output emits inch mode with canned drill cycles at scaled hole coordinates
     And the expanded inch drilling output emits linear peck moves without canned cycle commands
 
   Scenario: Posting a simultaneous 4th-axis setup emits inverse-time feedrates, while a rotary-wrap post-processor maps rotary moves onto the configured linear axis
     Given a 4th-axis rotary setup containing a generated simultaneous rotary operation
-    When I post the 4th-axis setup with a simultaneous 4th-axis post-processor
-    And I post the 4th-axis setup with a rotary-wrap post-processor
+    When I post G-code for each configured post-processor
     Then the simultaneous 4th-axis G-code emits inverse-time feedrates with rotary axis motion and restores feed-per-minute mode
     And the rotary-wrap G-code maps rotary travel onto the configured linear axis without raw rotary axis commands

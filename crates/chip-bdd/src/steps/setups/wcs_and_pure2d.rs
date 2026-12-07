@@ -1,11 +1,11 @@
 //! BDD steps for `behavior/setups/wcs_alignment_and_pure2d_stock.feature`.
 
-use chip_cad::{CadDocument, CadKernel, MonstertruckKernel, SurfaceKind};
+use chip_cad::{CadDocument, SurfaceKind};
 use chip_cam::{
     AxisAnchor, BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, ResolvedSetup, Setup, StockConfig,
     WcsAxisRef, WcsOrientationMode, WcsOriginMode, WorkOffsetSlot, resolve_sketch_world_frame,
 };
-use chip_math::{Aabb3, DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, ParamLength};
+use chip_math::{Aabb3, DVec2, DVec3, ParamLength};
 use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 
@@ -36,20 +36,13 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 
     reg.given(
-        "a pure-2D project with a fixed-box raw stock and a sketch containing a circle at generated coordinates",
-        given_pure2d_fixed_box_and_sketch,
+        "a sketch containing a circle at generated coordinates",
+        given_pure2d_circle_sketch_at_generated_coords,
     );
-    reg.when(
-        "I resolve the pure-2D setup before editing the sketch",
-        when_resolve_pure2d_before_edit,
-    );
+    reg.when("I resolve the pure-2D setup", when_resolve_pure2d_setup);
     reg.when(
         "I move the circle to new generated sketch coordinates",
         when_move_pure2d_sketch_circle,
-    );
-    reg.when(
-        "I re-resolve the pure-2D setup",
-        when_resolve_pure2d_after_edit,
     );
     reg.then(
         "the raw stock bounds and work coordinate system origin remain completely stationary",
@@ -121,26 +114,10 @@ fn given_tilted_step_and_relative_stock(world: &mut BddWorld) -> Result<(), Step
     let bottom_z = world.rng.f64_step("stock_bottom_z_mm", 0.0, 2.0, 0.5);
 
     let step = build_tilted_stepped_plate_step([lx, ly, lz], tilt_x_deg, tilt_z_deg)?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "tilted_part.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load tilted STEP failed: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("tilted_part.step", step.as_bytes())?;
 
     let mut setup = Setup::new("setup_tilted", "Tilted Alignment", WorkOffsetSlot::G54);
-    setup.stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(side_xy),
-        side_neg_x: ParamLength::from_mm(side_xy),
-        side_pos_y: ParamLength::from_mm(side_xy),
-        side_neg_y: ParamLength::from_mm(side_xy),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(top_z),
-        bottom_offset_z: ParamLength::from_mm(bottom_z),
-        sheet_thickness_z: ParamLength::from_mm(lz),
-        round_increment_mm: None,
-    };
+    setup.stock = crate::steps::common::relative_box_stock_z(side_xy, top_z, bottom_z, lz);
 
     world.cad_doc = Some(doc);
     world.set_primary_model_bytes("tilted_part.step", step.into_bytes());
@@ -246,6 +223,17 @@ fn then_verify_tilted_wcs_bounds_and_allowances(world: &mut BddWorld) -> Result<
         world.setups_state.tilted_allowances_mm,
         TILTED_WCS_BOUND_TOL_MM,
     )
+}
+
+fn given_pure2d_circle_sketch_at_generated_coords(world: &mut BddWorld) -> Result<(), StepError> {
+    given_pure2d_fixed_box_and_sketch(world)
+}
+
+fn when_resolve_pure2d_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.setups_state.pure2d_first_resolved.is_none() {
+        return when_resolve_pure2d_before_edit(world);
+    }
+    when_resolve_pure2d_after_edit(world)
 }
 
 fn given_pure2d_fixed_box_and_sketch(world: &mut BddWorld) -> Result<(), StepError> {

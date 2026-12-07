@@ -35,26 +35,20 @@ use super::{
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
+    // Shared rotary gouge tolerance assertion
+    reg.then(
+        "4th-axis rotary stock simulation stays within configured gouge tolerance",
+        then_rotary_sim_within_gouge_tolerance,
+    );
+
     // R6
     reg.given(
         "a 4th-axis rotary setup with a stepped shaft configured with full stock-top and lowered outer radial top heights",
         given_stepped_shaft_ceiling,
     );
-    reg.when(
-        "I generate the rotary roughing operations at both radial top heights",
-        when_gen_stepped_ceiling,
-    );
-    reg.when(
-        "I simulate the lowered radial top height rotary roughing operations",
-        when_sim_stepped_ceiling,
-    );
     reg.then(
         "lowering the outer radial top height reduces roughing passes for both rotary modes",
         then_stepped_ceiling_reduces_passes,
-    );
-    reg.then(
-        "the lowered radial top height rotary simulations stay within gouge tolerance",
-        then_stepped_ceiling_within_gouge_tol,
     );
 
     // R7
@@ -62,23 +56,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a 4th-axis rotary setup with wrapped and indexed operations intruding into the rotary chuck keep-out zone",
         given_chuck_intruding_wrapped_and_indexed,
     );
-    reg.when(
-        "I attempt to generate the chuck-intruding wrapped and indexed rotary toolpaths",
-        when_attempt_gen_chuck_intruding,
-    );
-    reg.then(
-        "every chuck-intruding rotary operation is rejected with a rotary chuck keep-out error",
-        then_chuck_intruding_rejected,
-    );
 
     // R8
     reg.given(
         "a 4th-axis rotary setup with a wrapped 2D operation whose contour width exceeds a full circumference",
         given_wrap_over_360_setup,
-    );
-    reg.then(
-        "the generated wrapped toolpath succeeds and emits a full-circumference overlap warning",
-        then_wrap_over_360_warns,
     );
 
     // R9
@@ -86,27 +68,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "4th-axis rotary setups configured for simultaneous and 2-linear-plus-rotary cusp-height finishing",
         given_rotary_cusp_finishing,
     );
-    reg.when(
-        "I generate the cusp-height rotary finishing toolpaths",
-        when_gen_rotary_cusp_finishing,
-    );
-    reg.when(
-        "I simulate the cusp-height rotary finishing setups",
-        when_sim_rotary_cusp_finishing,
-    );
-    reg.then(
-        "both rotary finishing simulations stay within gouge and surface accuracy tolerances",
-        then_rotary_cusp_finishing_ok,
-    );
 
     // R10
     reg.given(
         "a 4th-axis rotary setup with a 3D shaft target and a rotary turning operation",
         given_rotary_metrology_setup,
-    );
-    reg.when(
-        "I run volumetric rotary stock simulation for the turning setup",
-        when_run_rotary_metrology_sim,
     );
     reg.when(
         "I evaluate rotary surface metrology across tighter and looser tolerances",
@@ -120,6 +86,13 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "in-tolerance surface coverage increases monotonically with looser tolerance",
         then_rotary_metrology_monotonic_coverage,
     );
+}
+
+fn then_rotary_sim_within_gouge_tolerance(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.cam_rotary.stepped_ceiling.is_some() {
+        return then_stepped_ceiling_within_gouge_tol(world);
+    }
+    then_rotary_cusp_finishing_ok(world)
 }
 
 // ── Scenario R6: Lowering outer radial top height on stepped rotary shaft ────────────────────────
@@ -212,7 +185,7 @@ fn given_stepped_shaft_ceiling(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-fn when_gen_stepped_ceiling(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_gen_stepped_ceiling(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .cam_rotary
         .stepped_ceiling
@@ -295,7 +268,7 @@ fn when_gen_stepped_ceiling(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-fn when_sim_stepped_ceiling(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_sim_stepped_ceiling(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .cam_rotary
         .stepped_ceiling
@@ -473,7 +446,7 @@ fn given_chuck_intruding_wrapped_and_indexed(world: &mut BddWorld) -> Result<(),
     Ok(())
 }
 
-fn when_attempt_gen_chuck_intruding(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_attempt_gen_chuck_intruding(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .cam_rotary
         .chuck_guard_cases
@@ -499,7 +472,7 @@ fn when_attempt_gen_chuck_intruding(world: &mut BddWorld) -> Result<(), StepErro
     Ok(())
 }
 
-fn then_chuck_intruding_rejected(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_chuck_intruding_rejected(world: &mut BddWorld) -> Result<(), StepError> {
     let st = world
         .cam_rotary
         .chuck_guard_cases
@@ -591,7 +564,7 @@ fn given_wrap_over_360_setup(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-fn then_wrap_over_360_warns(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_wrap_over_360_warns(world: &mut BddWorld) -> Result<(), StepError> {
     let tp = cached_toolpath(world, 0, 0, "wrap 360 toolpath")?;
     if !tp.warnings.iter().any(|w| w.contains("360°")) {
         return Err(StepError::Assertion(format!(
@@ -797,7 +770,7 @@ fn measure_cylindrical_zone(
     })
 }
 
-fn when_gen_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_gen_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .cam_rotary
         .rotary_cusp_quality
@@ -862,7 +835,7 @@ fn when_gen_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(), StepError>
     Ok(())
 }
 
-fn when_sim_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_sim_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .cam_rotary
         .rotary_cusp_quality
@@ -1022,7 +995,7 @@ fn given_rotary_metrology_setup(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-fn when_run_rotary_metrology_sim(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_run_rotary_metrology_sim(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .cam_rotary
         .rotary_metrology

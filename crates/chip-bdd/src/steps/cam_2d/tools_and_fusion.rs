@@ -2,12 +2,12 @@
 //! Fusion 360 `.tools`/`.json` import & path-traversal security, and cutter geometry/compatibility
 //! validation (`tool_library_and_fusion_import.feature`, `tool_and_cutter_validation.feature`).
 
-use chip_cad::{CadKernel, MonstertruckKernel, SurfaceKind};
+use chip_cad::SurfaceKind;
 use chip_cam::{
     BoxAnchor27, GeometrySelectionItem, Operation, OperationKind, Setup, WcsOriginMode,
     WorkOffsetSlot,
 };
-use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DisplayUnit, METERS_PER_FOOT, MM_PER_INCH};
+use chip_math::{DisplayUnit, METERS_PER_FOOT, MM_PER_INCH};
 use chip_project::{
     DiagnosticSeverity, ModelEntry, ProjectDocument, ProjectValidationReport, compute_sha256_hex,
 };
@@ -66,14 +66,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a malformed Fusion 360 tool library file and a Fusion 360 tool archive containing an unsafe path-traversal entry",
         given_invalid_and_traversal_fusion_archives,
     );
-    reg.when(
-        "I attempt to import the malformed Fusion 360 tool library",
-        when_attempt_import_malformed_fusion_library,
-    );
-    reg.when(
-        "I attempt to import the path-traversal Fusion 360 tool archive",
-        when_attempt_import_traversal_fusion_archive,
-    );
     reg.then(
         "importing the malformed file fails with a clear syntax or archive error",
         then_fusion_malformed_fails,
@@ -88,21 +80,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a project whose tool library contains cutters with invalid physical dimensions",
         given_project_with_invalid_dimension_cutters,
     );
-    reg.then(
-        "project validation fails with clear errors describing each invalid cutter dimension",
-        then_validation_reports_invalid_cutter_dimensions,
-    );
     reg.given(
         "a setup containing machining operations assigned incompatible cutter types",
         given_setup_with_incompatible_cutter_ops,
-    );
-    reg.then(
-        "project validation rejects every incompatible cutter assignment with a clear error",
-        then_validation_rejects_incompatible_cutters,
-    );
-    reg.then(
-        "toolpath generation rejects every incompatible cutter assignment with a clear error",
-        then_generation_rejects_incompatible_cutters,
     );
 }
 
@@ -602,6 +582,20 @@ fn given_invalid_and_traversal_fusion_archives(world: &mut BddWorld) -> Result<(
     Ok(())
 }
 
+pub(super) fn try_attempt_import_invalid_fusion(
+    world: &mut BddWorld,
+) -> Option<Result<(), StepError>> {
+    if !world.cam_2d.fusion_malformed_bytes.is_empty()
+        || !world.cam_2d.fusion_traversal_bytes.is_empty()
+    {
+        return Some((|| {
+            when_attempt_import_malformed_fusion_library(world)?;
+            when_attempt_import_traversal_fusion_archive(world)
+        })());
+    }
+    None
+}
+
 fn when_attempt_import_malformed_fusion_library(world: &mut BddWorld) -> Result<(), StepError> {
     let malformed = world.cam_2d.fusion_malformed_bytes.clone();
     let res_malformed = world
@@ -737,6 +731,8 @@ fn given_project_with_invalid_dimension_cutters(world: &mut BddWorld) -> Result<
     world.project = Some(project);
     world.cad_doc = None;
     world.cam_2d.invalid_tool_names = invalid_names;
+    world.cam_2d.expected_validation_error =
+        Some(then_validation_reports_invalid_cutter_dimensions);
     Ok(())
 }
 
@@ -792,13 +788,7 @@ fn given_setup_with_incompatible_cutter_ops(world: &mut BddWorld) -> Result<(), 
         &[],
         false,
     )?;
-    let doc = MonstertruckKernel
-        .load_step_bytes(
-            "bdd_incompat.step",
-            step.as_bytes(),
-            DEFAULT_TESS_CHORD_TOL_MM,
-        )
-        .map_err(|e| StepError::Execution(format!("load incompat STEP: {e}")))?;
+    let doc = crate::steps::common::load_step_doc("bdd_incompat.step", step.as_bytes())?;
     let sha = compute_sha256_hex(step.as_bytes());
 
     let hole_face = doc
@@ -889,6 +879,8 @@ fn given_setup_with_incompatible_cutter_ops(world: &mut BddWorld) -> Result<(), 
         "Bad Thread Mill".to_string(),
         "Bad Pocket".to_string(),
     ];
+    world.cam_2d.expected_validation_error = Some(then_validation_rejects_incompatible_cutters);
+    world.cam_2d.expected_gen_error = Some(then_generation_rejects_incompatible_cutters);
     Ok(())
 }
 

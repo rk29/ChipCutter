@@ -2,9 +2,7 @@
 
 use chip_cam::{HeightReference, HeightSpec, Operation, OperationKind};
 
-use super::{
-    helpers::verify_validation_report_has_error_matching, wcs::given_3d_part_in_raw_stock,
-};
+use super::helpers::verify_validation_report_has_error_matching;
 use crate::{
     builders::tools::find_flat_endmill_id,
     registry::{StepError, StepRegistry},
@@ -14,27 +12,18 @@ use crate::{
 pub(super) fn register(reg: &mut StepRegistry) {
     // ── Height hierarchy validation ────────────────────────────────────────────────────────────
     reg.given(
-        "a setup with a 3D part model and a machining operation",
-        given_setup_with_3d_part_and_operation,
+        "a machining operation in the setup",
+        given_machining_operation_in_setup,
     );
     reg.when(
         "I invert an operation Z height plane order",
         when_invert_height_planes,
     );
-    reg.then(
-        "project validation rejects the inverted Z height planes",
-        then_validation_rejects_inverted_heights,
-    );
-    reg.then(
-        "toolpath generation fails before producing a toolpath",
-        then_toolpath_generation_failed_without_toolpath,
-    );
 }
 
 // ── Operation Z Height Hierarchy Validation ──────────────────────────────────────────────────────
 
-fn given_setup_with_3d_part_and_operation(world: &mut BddWorld) -> Result<(), StepError> {
-    given_3d_part_in_raw_stock(world)?;
+fn given_machining_operation_in_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
         .project
         .as_mut()
@@ -54,6 +43,8 @@ fn given_setup_with_3d_part_and_operation(world: &mut BddWorld) -> Result<(), St
 }
 
 fn when_invert_height_planes(world: &mut BddWorld) -> Result<(), StepError> {
+    world.cam_2d.expected_validation_error = Some(then_validation_rejects_inverted_heights);
+    world.cam_2d.expected_gen_error = Some(then_toolpath_generation_failed_without_toolpath);
     let inversion_kind = world.rng.usize_range("height_inversion_pair", 0, 3);
     let delta_mm = world
         .rng
