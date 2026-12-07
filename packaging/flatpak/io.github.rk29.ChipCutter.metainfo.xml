@@ -50,6 +50,18 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.38.0" date="2026-12-07">
+      <description>
+        <p>Feature release completing Phase 38 Surface Cutting-Speed &amp; Finish-Estimate Heatmap, Live MCP Session Tracking &amp; Status Bar Connected-Agent Indicator, BDD Step Convergence, Planning Reorganization, and Windows DX12/FXC GPU Tri-Dexel Hardening (p38-m1–p38-m5):</p>
+        <ul>
+          <li>Added a full-stack Surface Cutting-Speed &amp; Finish-Estimate Heatmap (CuttingSpeed and SurfaceFinish overlay modes) across CPU and GPU simulation backends, headless CLI (--finish-stats / JSON metrics), MCP simulate and gui_set_visibility tools, and the 3D desktop viewport with color legends and interactive inspection.</li>
+          <li>Implemented lock-isolated Live MCP Session Tracking and a Status Bar Connected-Agent Indicator showing connected client identity, session revival after idle expiry, and automatic attachment for active HTTP clients.</li>
+          <li>Converged the 3-driver Gherkin BDD vocabulary from 778 down to 646 unique steps (12.54% step reuse, 1.56× reuse ratio) while maintaining 568/568 3-driver parity with zero unsupported and zero @ignore scenarios.</li>
+          <li>Reorganized roadmap, backlog, and milestone planning into PLANNING.md, standalone BACKLOG.md, concise specs/10-roadmap.md, and per-phase plans/pXXX-*/ directories.</li>
+          <li>Hardened GPU Tri-Dexel and stock-metrics WGSL shaders for Windows DX12/FXC compatibility and added an automated GPU Tri-Dexel self-test with safe CPU fallback.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.37.1" date="2026-12-07">
       <description>
         <p>Point release updating Linux Flatpak sandbox permissions for local MCP HTTP servers and scoped Documents access, alongside workholding parity and polish fixes:</p>
