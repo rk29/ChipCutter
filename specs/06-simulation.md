@@ -112,3 +112,17 @@ During simulation (and automatically during `chipcutter simulate` / `chipcutter 
    - Because `Setup.model_transform` composes rigidly into `ResolvedSetup.frame`, multi-setup `TriDexelStock::transform_to_frame(src.frame, dst.frame, ...)` automatically transfers Op 1's remaining machined stock onto an independently oriented Op 2 part with zero geometry duplication or alignment drift.
 3. **Rule 6 Collision Coverage for 4th-Axis Rotary Module Fixtures (M128):**
    - `FixtureKind::RotaryModule` (`CarveraAir4thAxis`, `MakeraZ14thAxis`, `Custom`) resolves to a watertight `TriMesh3D` + `FlatBvh` covering headstock, 3-jaw or 4-jaw chuck (`Forward` / `Reverse` jaws), optional tailstock, and base plate, participating directly in Rule 6 `FixtureCollision` across Heightfield, Tri-Dexel, and Cylindrical engines.
+
+---
+
+## Phase 38 (Completed — p38-m1–p38-m2) — Surface Cutting-Speed & Finish-Estimate Heatmap
+
+1. **Effective Contact Diameter & Cutting-Speed / Finish Physics (`chip-tools`):**
+   - Evaluates effective contact diameter $D_{\text{eff}}(\theta, \Delta z)$ across all `CutterEnvelopeShape` variants (accounting for ball-nose spherical contact angle and zero-SFM center-tip contact, bull-nose corner-radius transitions, chamfer/V-bit conical taper, and relieved-neck undercut profiles).
+   - Computes effective peripheral cutting speed $V_{c,\text{eff}}$ (`effective_cutting_speed_m_min`), effective chipload (`effective_chipload_mm_tooth`), rubbing/dwell/speed-spike classification (`SurfaceCutFlags`, `classify_surface_cut`) against `WorkpieceMaterialProfile`, and theoretical cusp/finish roughness (`estimate_surface_finish`).
+2. **Backend-Agnostic `rayon` + `SegmentBvh` Post-Pass (`chip-stock`, `chip-sim`, `chip-project`):**
+   - Preserves WebGPU's `8/8` storage-buffer ceiling and Windows FXC compiler budget with **zero WGSL shader changes**: CPU stock meshers (`HeightfieldStock`, `CylindricalStock`, `TriDexelStock`) emit an optional `SimStockMesh::vertex_op_idx: Vec<u32>` sidecar, and `crates/chip-sim/src/surface_finish.rs` executes a `rayon`-accelerated per-operation `chip-bvh::SegmentBvh` post-pass over the machined surface vertices (including 4th-axis inverse rotation and kinematics-limited combined linear + rotary surface velocity).
+   - Adds `SimStockColorMode::{CuttingSpeedHeatmap, FinishEstimateHeatmap}` with perceptual RGBA ramps (`cutting_speed_to_heatmap_rgba`, `finish_estimate_to_heatmap_rgba`) and structured `SurfaceFinishReport` + per-operation `OperationSurfaceFinishSummary` (`analyzed_vertex_count`, `min/median/p95/max_vc_m_min`, `min/median/max_surface_feed_mm_min`, `rubbing_area_pct`, `dwell_area_pct`, `speed_spike_area_pct`, `median_estimated_cusp_um`, `p95_estimated_cusp_um`, `estimated_finish_score`, `material_recommended_vc_range_m_min`, `per_operation`).
+   - Opt-in via `SetupSimulationInput::evaluate_surface_finish`; leaves `StockErrorReport` metrology and all 6 collision/gouge verification rules identically invariant across CPU and GPU backends.
+3. **CLI & MCP Parity (`chip-cli`, `chip-mcp`):**
+   - `chipcutter simulate --surface-finish` (with `--json` / `--report`) and `chip-mcp`'s `simulate` tool (`surface_finish: true`) emit structured `surface_finish_report` payloads alongside standard metrology and diagnostics.

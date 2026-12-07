@@ -119,12 +119,26 @@ Or pass `--config-dir <dir>` explicitly on `project`, `op`, `tools`, `machines`,
         "max_excess_mm": 0.0,
         "max_gouge_mm": 0.0
       },
-      "tab_verification": { "total_tabs": 4, "intact_tabs": 4, "failed_tabs": 0, "passed": true }
+      "tab_verification": { "total_tabs": 4, "intact_tabs": 4, "failed_tabs": 0, "passed": true },
+      "surface_finish_report": {
+        "analyzed_vertex_count": 12480,
+        "min_vc_m_min": 42.1,
+        "median_vc_m_min": 185.0,
+        "p95_vc_m_min": 212.4,
+        "max_vc_m_min": 220.0,
+        "rubbing_area_pct": 1.2,
+        "dwell_area_pct": 0.0,
+        "speed_spike_area_pct": 0.0,
+        "median_estimated_cusp_um": 3.8,
+        "p95_estimated_cusp_um": 9.4,
+        "estimated_finish_score": 88.5
+      }
     }
   ],
   "cumulative_error_report": null
 }
 ```
+*(Note: `surface_finish_report` is populated when `--surface-finish` is passed.)*
 
 ### `build` Output (`<output_dir>/build_summary.json`)
 ```json

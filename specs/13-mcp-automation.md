@@ -1,6 +1,6 @@
 # 13 — CLI Reference Parity, Agent Skills, & MCP Automation (`chip-mcp`)
 
-> **Status:** Implemented (**Phase 36 — Milestones 136–140**; extended in **Phase 37 — Milestones 142–144**). Ships `47` core CAM tools (`53` total with `6` live desktop GUI tools), `7` core + `1` GUI = `8` static resources, `2` resource templates, and `4` guided machinist prompts.
+> **Status:** Implemented (**Phase 36 — Milestones 136–140**; extended in **Phase 37 — Milestones 142–144** and **Phase 38 — Milestones p38-m1–p38-m3**). Ships `47` core CAM tools (`53` total with `6` live desktop GUI tools), `7` core + `1` GUI = `8` static resources, `2` resource templates, and `4` guided machinist prompts.
 
 ---
 
@@ -134,7 +134,7 @@ Both **`HeadlessMcpBackend`** (M138) and **`GuiMcpBackend`** (M139) delegate cor
 |---|---|
 | `gui_get_session_state` | Returns active project path, dirty flag, active setup/op/inspector focus, camera pose & projection, visibility toggles, simulation cursor/engine/status, and undo/redo depths. |
 | `gui_set_camera` | Switches viewport camera to standard presets (`iso`, `top`, `bottom`, `front`, `back`, `right`, `left`, `setup_top`, `sketch`, `fit`) or explicit `(eye_mm, target_mm, orthographic)` coordinates. |
-| `gui_set_visibility` | Toggles viewport layers (`toolpaths`, `rapids`, `stock`, `fixtures`, `ghost_part`, `sim_stock`, `sim_cutter`, `sim_heatmap`, `reach_heatmap`, `z_planes`, `grid`). |
+| `gui_set_visibility` | Toggles viewport layers (`toolpaths`, `rapids`, `stock`, `fixtures`, `ghost_part`, `sim_stock`, `sim_cutter`, `sim_heatmap`, `cutting_speed_heatmap`, `finish_heatmap`, `reach_heatmap`, `z_planes`, `grid`). |
 | `gui_focus_item` | Focuses Project, Setup (+ tab), Operation (+ tab), Sketch, Model, Fixture, Keep-Out, or Tool in the Project Tree & right Inspector. |
 | `gui_capture_viewport` | Renders the live 3D viewport via `render_offscreen_rgba_on_device` (using the active `wgpu` device or headless fallback), encodes PNG + base64, and returns an MCP `Image` (`image/png`) content block alongside camera/dimension metadata. |
 | `gui_undo_redo` | Invokes `ChipCutterApp::perform_undo()` or `perform_redo()` and reports the updated history depths. |
@@ -190,3 +190,16 @@ sequenceDiagram
 3. **Bottom Status Bar Clickable MCP Toggle (M144):**
    - Exposes a live **MCP Server** toggle pill on the docked `24 px` Bottom Status Bar (`app/status_bar.rs`, `STATUS_BAR_HEIGHT = 24.0`) showing `MCP: Off`, `MCP: 127.0.0.1:<port>`, `MCP: <host>:<port> [Auth]`, or `MCP: Error`.
    - Clicking the pill (`toggle_mcp_server_from_status_bar`) stops a running listener or validates the active `HttpServerConfig` (`prefs.mcp_bind_host`, `prefs.mcp_port`, `prefs.mcp_auth_token`) before starting; if `HttpServerConfig::validate()` rejects the configuration (e.g., `Network (0.0.0.0)` / non-loopback bind without a configured bearer token), the toggle strictly refuses to bind and opens `Application Settings -> MCP Server` (`SettingsSection::McpServer`) so the user can generate or supply a bearer token safely.
+
+---
+
+## 9. Phase 38 Extensions (Completed — p38-m1–p38-m3)
+
+1. **Lock-Isolated Bounded MCP Session Tracking (`chip-mcp/src/transport/sessions.rs`, `transport/http.rs`, `p38-m3`):**
+   - Adds `McpSessionRegistry` (`MAX_TRACKED_SESSIONS = 32`, configurable `HttpServerConfig::session_idle_ttl` defaulting to `DEFAULT_SESSION_IDLE_TTL_SECS = 120 s`) behind a dedicated `Arc<Mutex<McpSessionRegistry>>` completely isolated from `Arc<Mutex<McpServer<B>>>`, guaranteeing UI-thread polling of `HttpServerHandle::session_snapshot()` never blocks behind an in-flight `tools/call` waiting on the `egui` thread.
+   - Mints per-client opaque `Mcp-Session-Id` (`chipmcp-<24 hex>`) values on `initialize`, tracks per-session `request_count`, `tool_call_count`, and RAII-scoped `in_flight_tool`, honors explicit `DELETE /mcp` session teardown (`204 No Content`), evicts expired/least-recently-active sessions deterministically, preserves backward-compatible stateless `POST /mcp` calls (`stateless_request_count`), and invokes `SessionChangeCallback` (`on_session_change`) to trigger immediate GUI repaints.
+   - Strictly sanitizes untrusted `InitializeParams.clientInfo.{name, version}` and tool labels to printable ASCII (`0x20..=0x7E`, capped at `64` characters, falling back to `FALLBACK_CLIENT_NAME = "MCP Agent"`). Neither `McpSessionInfo` nor `McpSessionsSnapshot` ever stores or exposes HTTP bearer tokens.
+2. **Surface Cutting-Speed & Finish-Estimate `simulate` Output (`chip-mcp`, `p38-m1`):**
+   - Extends the core `simulate` tool schema and executor with optional `surface_finish: boolean` (default `false`), emitting structured `surface_finish_report` (`SurfaceFinishReport` + per-operation summaries) alongside existing `error_report` and 6-rule diagnostics without altering metrology or collision counts.
+3. **Live GUI Heatmap Visibility Parity (`chip-gui`, `p38-m2`):**
+   - Extends `gui_get_session_state` and `gui_set_visibility` with `cutting_speed_heatmap` and `finish_heatmap` boolean keys (mutually exclusive across `sim_heatmap`, `cutting_speed_heatmap`, and `finish_heatmap`, preserving backward-compatible `sim_heatmap` / `heatmap` aliases).

@@ -28,6 +28,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlparse
 
 TOKEN_LEDGER_SCHEMA_VERSION = 1
 TOKEN_LEDGER_DESCRIPTION = (
@@ -567,6 +568,59 @@ def serialize_token_ledger(ledger: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def parse_workspace_uris(raw: Any) -> list[str]:
+    """Parse `conversation_summaries.workspace_uris` (JSON list or plain string) into URI strings."""
+    if not raw:
+        return []
+    if isinstance(raw, str):
+        s = raw.strip()
+        if not s:
+            return []
+        try:
+            parsed = json.loads(s)
+        except json.JSONDecodeError:
+            return [s]
+        if isinstance(parsed, list):
+            return [str(u).strip() for u in parsed if str(u).strip()]
+        if isinstance(parsed, str) and parsed.strip():
+            return [parsed.strip()]
+        return []
+    if isinstance(raw, list):
+        return [str(u).strip() for u in raw if str(u).strip()]
+    return []
+
+
+def classify_tree_workspaces(uris: list[str]) -> str:
+    """Classify a conversation tree's workspace URIs into 'include', 'exclude', or 'fallback'.
+
+    1. Any URI containing `chipcutter` (case-insensitive) -> 'include'.
+    2. Any URI pointing to another specific project directory under `/workspace/<OtherProject>`
+       (path under `/workspace/`, not `/workspace` itself, and not containing `chipcutter`)
+       -> 'exclude' unconditionally (even if the transcript mentions `chipcutter`).
+    3. Generic `/workspace`, home directories (`/home/...`, `/var/home/...`), or empty URIs
+       -> 'fallback' to transcript/title `RE_CHIPCUTTER_ATTR` matching.
+    """
+    has_chipcutter = False
+    has_other_workspace_project = False
+    for u in uris:
+        s = u.strip()
+        if not s:
+            continue
+        path = unquote(urlparse(s).path) if "://" in s else s
+        norm_path = re.sub(r"/+", "/", path).rstrip("/") or "/"
+        low_u = s.lower()
+        low_p = norm_path.lower()
+        if "chipcutter" in low_p or "chipcutter" in low_u:
+            has_chipcutter = True
+        elif low_p.startswith("/workspace/") and len(low_p) > len("/workspace/"):
+            has_other_workspace_project = True
+    if has_chipcutter:
+        return "include"
+    if has_other_workspace_project:
+        return "exclude"
+    return "fallback"
+
+
 def scan_antigravity_token_usage(
     ag_dir: Path,
 ) -> tuple[dict[str, dict[str, int]], dict[str, dict[str, dict[str, int]]], dict[str, Any]]:
@@ -583,6 +637,7 @@ def scan_antigravity_token_usage(
 
     parent_of: dict[str, str] = {}
     title_of: dict[str, str] = {}
+    workspaces_of: dict[str, list[str]] = {}
     db_path = ag_dir / "conversation_summaries.db"
     if db_path.is_file():
         try:
@@ -618,6 +673,14 @@ def scan_antigravity_token_usage(
                         ):
                             if cid and title:
                                 title_of[str(cid)] = str(title)
+                    if "workspace_uris" in cols:
+                        for cid, raw_uris in con.execute(
+                            "SELECT conversation_id, workspace_uris FROM conversation_summaries"
+                        ):
+                            if cid and raw_uris:
+                                parsed_uris = parse_workspace_uris(raw_uris)
+                                if parsed_uris:
+                                    workspaces_of[str(cid)] = parsed_uris
             finally:
                 con.close()
         except sqlite3.Error:
@@ -661,6 +724,11 @@ def scan_antigravity_token_usage(
     for cid in transcript_by_cid:
         trees[uf_find(cid)].append(cid)
 
+    tree_workspaces: dict[str, list[str]] = defaultdict(list)
+    for cid, uris in workspaces_of.items():
+        if cid in uf:
+            tree_workspaces[uf_find(cid)].extend(uris)
+
     # First pass: read raw transcript contents and determine ChipCutter attribution per tree
     cid_raw: dict[str, str] = {}
     cid_matches: dict[str, bool] = {}
@@ -681,8 +749,14 @@ def scan_antigravity_token_usage(
     excl_trees = 0
     excl_transcripts = 0
 
-    for _root, cids in trees.items():
-        tree_is_chip = any(cid_matches.get(c, False) for c in cids)
+    for root, cids in trees.items():
+        ws_decision = classify_tree_workspaces(tree_workspaces.get(root, []))
+        if ws_decision == "include":
+            tree_is_chip = True
+        elif ws_decision == "exclude":
+            tree_is_chip = False
+        else:
+            tree_is_chip = any(cid_matches.get(c, False) for c in cids)
         if not tree_is_chip:
             excl_trees += 1
             excl_transcripts += len(cids)

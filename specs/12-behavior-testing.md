@@ -16,7 +16,7 @@ The system is governed by seven formal authoring rules in [behavior/RULES.md](..
 
 ## Directory Layout
 
-The behavioral catalog comprises **190 Active scenarios** (**0 `@ignore`**, **0 `@disabled`**) organized across 9 stable domain directories (plus formal personas and authoring rules):
+The behavioral catalog comprises **198 Active scenarios** (**0 `@ignore`**, **0 `@disabled`**) across **73 `.feature` files** organized into 9 stable domain directories (plus formal personas and authoring rules):
 
 ```text
 behavior/
@@ -122,21 +122,38 @@ When planning incoming phase behaviors before code exists, documenting desired b
 ### 4. Multi-Driver Architecture (`driver/`, `BddDriver`, Rule 5 & Rule 7)
 To verify the **exact same `behavior/**/*.feature` scenarios** across every user-interface boundary without duplicating or adding runner/driver tags to `.feature` files (Rule 5), `BddWorld` delegates user actions through the polymorphic `BddDriver` trait (`crates/chip-bdd/src/driver/mod.rs`):
 
-- **`InProcessDriver` (`in-process`, default):** Executes all 190 Active scenarios directly against ChipCutter's Rust workspace crates (`chip-cad`, `chip-sketch`, `chip-cam`, `chip-stock`, `chip-sim`, `chip-post`, `chip-project`, `chip-machines`, `chip-mcp`, `chip-gui`).
-- **`CliDriver` (`cli`):** Drives the real `chipcutter` CLI parser and command dispatcher (`chip_cli::run_from_args(...)`) plus standalone `chip-mcp` transports against scoped temporary project workspaces and isolated `--config-dir` roots on disk — asserting real exit codes, stdout/stderr, `--json` reports, `.chip.toml` authoring/migrations (including `builtin://sample/...` resolution), CL-data exports, `.nc`/`.ngc` G-code outputs, `.stl` exports, `.chipz` bundles, and standalone MCP automation workflows across all 170 applicable domain behaviors (`project`, `setup`, `sketch`, `op`, `keepout`, `inspect`, `measure`, `reach`, `advisor`, `generate`, `validate`, `simulate`, `build`, `reload-step`, `import-mesh`, `transform-model`, `import-2d`, `workholding`, `bundle`, `tools`, `machines`, `posts`, `mcp`). Returns `NotApplicableToDriver` solely for the 20 GUI-surface pointer/viewport/gallery/status-bar/history scenarios.
-- **`GuiDriver` (`gui`):** Drives a real headless **`ChipCutterApp::new_headless()`** instance via dialog-free programmatic action hooks in `crates/chip-gui/src/app/headless_api/` and its embedded opt-in Streamable HTTP MCP server (bypassing OS `rfd` dialogs, deterministically settling background `rayon` generation/simulation workers, and enforcing `suppress_prefs_save == true` + scoped config directories so `$HOME/.config/chipcutter` is never mutated), alongside headless `egui::Context` and offscreen `wgpu` viewport harnesses for `@gui` interaction, gallery, status bar, camera reset, and responsiveness checks. Executes all 189 applicable scenarios and returns `NotApplicableToDriver` solely for the 1 CLI-only `chipcutter build` on-disk scenario.
+- **`InProcessDriver` (`in-process`, default):** Executes all 198 Active scenarios directly against ChipCutter's Rust workspace crates (`chip-cad`, `chip-sketch`, `chip-cam`, `chip-stock`, `chip-sim`, `chip-post`, `chip-project`, `chip-machines`, `chip-mcp`, `chip-gui`).
+- **`CliDriver` (`cli`):** Drives the real `chipcutter` CLI parser and command dispatcher (`chip_cli::run_from_args(...)`) plus standalone `chip-mcp` transports against scoped temporary project workspaces and isolated `--config-dir` roots on disk — asserting real exit codes, stdout/stderr, `--json` reports, `.chip.toml` authoring/migrations (including `builtin://sample/...` resolution), CL-data exports, `.nc`/`.ngc` G-code outputs, `.stl` exports, `.chipz` bundles, and standalone MCP automation workflows across all 173 applicable domain behaviors (`project`, `setup`, `sketch`, `op`, `keepout`, `inspect`, `measure`, `reach`, `advisor`, `generate`, `validate`, `simulate`, `build`, `reload-step`, `import-mesh`, `transform-model`, `import-2d`, `workholding`, `bundle`, `tools`, `machines`, `posts`, `mcp`). Returns `NotApplicableToDriver` solely for the 25 GUI-surface pointer/viewport/gallery/status-bar/history scenarios.
+- **`GuiDriver` (`gui`):** Drives a real headless **`ChipCutterApp::new_headless()`** instance via dialog-free programmatic action hooks in `crates/chip-gui/src/app/headless_api/` and its embedded opt-in Streamable HTTP MCP server (bypassing OS `rfd` dialogs, deterministically settling background `rayon` generation/simulation workers, and enforcing `suppress_prefs_save == true` + scoped config directories so `$HOME/.config/chipcutter` is never mutated), alongside headless `egui::Context` and offscreen `wgpu` viewport harnesses for `@gui` interaction, gallery, status bar, camera reset, heatmap legend, and responsiveness checks. Executes all 197 applicable scenarios and returns `NotApplicableToDriver` solely for the 1 CLI-only `chipcutter build` on-disk scenario.
 
 #### Decomposed Atomic `BddDriver` Trait Surface
-`BddDriver` (`crates/chip-bdd/src/driver/mod.rs`) exposes **65 trait methods** (atomic domain primitives decomposed from earlier vertical slices, plus `kind()`, `require_gui()`, `require_in_process_only()`, and the CLI-only `run_cli_build_on_disk`), including Phase 37's expanded workholding primitives (`add_vise_preset`, `add_vblock_fixture`, `add_parallels_fixture`, `add_block123_fixture`) alongside CAD/mesh/vector/measurement, setups/workholding/wizards/orientation, sketches/keep-outs, CAM/reach/advisor/tools/profiles, validation/simulation/posting/bundles, and MCP automation primitives.
+`BddDriver` (`crates/chip-bdd/src/driver/mod.rs`) exposes **66 trait methods** (atomic domain primitives decomposed from earlier vertical slices, plus `kind()`, `require_gui()`, `require_in_process_only()`, and the CLI-only `run_cli_build_on_disk`), including Phase 37's expanded workholding primitives (`add_vise_preset`, `add_vblock_fixture`, `add_parallels_fixture`, `add_block123_fixture`) and Phase 38's surface-finish simulation / heatmap hooks alongside CAD/mesh/vector/measurement, setups/workholding/wizards/orientation, sketches/keep-outs, CAM/reach/advisor/tools/profiles, validation/simulation/posting/bundles, and MCP automation primitives.
 
-#### Multi-Driver Parity Scoreboard (Phase 37 — Completed)
-Every applicable scenario across the full **190-scenario** catalog runs and passes across all three drivers with **0 failed**, **0 `@ignore`**, and **0 `Not Yet Supported`** (`bdd-report --driver all --fail-on-unsupported --fail-on-ignored`):
+#### Multi-Driver Parity Scoreboard (Phase 38 — Completed)
+Every applicable scenario across the full **198-scenario** catalog runs and passes across all three drivers (**568/568** total executions) with **0 failed**, **0 `@ignore`**, and **0 `Not Yet Supported`** (`bdd-report --driver all --fail-on-unsupported --fail-on-ignored`):
 
 | Driver | Total | Applicable | Supported | Passed | Failed | Ignored | Disabled | Not Yet Supported | Not Applicable |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `in-process` | 190 | 190 | 190 | 190 | 0 | **0** | 0 | **0** | 0 |
-| `cli` | 190 | 170 | 170 | 170 | 0 | **0** | 0 | **0** | 20 |
-| `gui` | 190 | 189 | 189 | 189 | 0 | **0** | 0 | **0** | 1 |
+| `in-process` | 198 | 198 | 198 | 198 | 0 | **0** | 0 | **0** | 0 |
+| `cli` | 198 | 173 | 173 | 173 | 0 | **0** | 0 | **0** | 25 |
+| `gui` | 198 | 197 | 197 | 197 | 0 | **0** | 0 | **0** | 1 |
+
+#### Phase 38 BDD Additions & Canonical Step Convergence (`190` → `198` Active Scenarios; `p38-m1`–`p38-m4`)
+Phase 38 authored **8 new persona-grounded (`As a CNC Machinist`) scenarios** across two new `.feature` files, wired and untagged every scenario across its applicable drivers in `p38-m1`–`p38-m3`, and completed a Rule 5–approved canonical step convergence pass in `p38-m4`:
+- **`behavior/simulation/surface_speed_and_finish_heatmap.feature` (4 Active scenarios — scenarios 1–3 on `InProcess`, `CLI`, `GUI` untagged in `p38-m1`; scenario 4 on `InProcess` & `GUI`, `Not Applicable` on `CLI`, untagged in `p38-m2`):**
+  1. `Ball-nose finishing pass flags low-speed center-tip rubbing zones with quantitative surface speed and finish metrics`
+  2. `Simultaneous 4th-axis rotary machining evaluates combined linear and rotary surface velocity for spikes and dwell zones`
+  3. `Enabling surface cutting-speed and finish analysis leaves remaining-stock metrology and collision diagnostics unchanged`
+  4. `Switching the 3D viewport between error, cutting-speed, and finish-estimate heatmaps updates the active display mode and legend cleanly`
+- **`behavior/gui/mcp_agent_status_indicator.feature` (4 Active scenarios — `InProcess` & `GUI`, `Not Applicable` on `CLI`; all 4 untagged in `p38-m3`):**
+  5. `Starting the local automation server shows a listening status bar indicator with zero connected agents until an agent connects`
+  6. `Connecting an automation agent updates the bottom status bar to indicate an active agent with sanitized client details`
+  7. `Disconnecting an automation agent or letting an idle session expire reverts the bottom status bar to listening while keeping the server running`
+  8. `Network-bound automation server with an active connected agent never exposes the access token in the status bar indicator or hover details`
+- **Canonical Step Library & Reuse Convergence (`p38-m4`, Rule 4):**
+  - Eliminated all `13` single-use `When I simulate ...` variations and consolidated high-fragmentation `Given`/`When`/`Then` families onto reusable canonical execution and verification steps (e.g., `When I generate toolpaths for the setup` (`90×`), `When I run stock simulation for the setup` (`30×`), `When I validate the project` (`20×`), `Then project validation reports a validation error` (`15×`), `When I run volumetric 3D stock simulation for the setup` (`14×`), `When I run 4th-axis rotary stock simulation for the setup` (`13×`), `Then 4th-axis rotary stock simulation reports zero collisions` (`10×`), `Then stock simulation reports zero critical crashes or gouges` (`10×`), `Given an open desktop workspace` (`9×`)).
+  - Lifted exact `(StepKind, text)` reuse from `4.76%` (`1.267×`, `778` unique steps) to **`12.54%`** (`81 / 646` reused steps across `1,008` invocations, **`1.560×`** reuse ratio, **`-132`** unique steps) with zero dropped scenarios and zero weakened assertions.
+  - Enforced zero orphaned step bindings mechanically via `StepRegistry::unused_bindings` inside `all_discovered_feature_steps_are_bound`. When authoring new scenarios, prefer separating setup/fault preconditions (`Given`/`When`) from canonical execution and assertion steps rather than creating one-off combined step prose.
 
 #### Phase 37 BDD Additions (`179` → `190` Active Scenarios; `0` `@ignore`, `0` `Not Yet Supported`)
 Phase 37 authored **11 new persona-grounded (`As a CNC Machinist`) scenarios** tagged `@ignore` at planning time across **three new `.feature` files** with **zero modifications to any pre-existing `.feature` file** (strict Rule 5 compliance), then wired and untagged every scenario across its applicable drivers (`InProcess`, `CLI`, `GUI`) in M142–M144 and verified the zero-`@ignore` gate (`--fail-on-unsupported --fail-on-ignored`) in M145:

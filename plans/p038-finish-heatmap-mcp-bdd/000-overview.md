@@ -1,6 +1,6 @@
 [Roadmap](../../specs/10-roadmap.md) | [Backlog](../../BACKLOG.md)
 
-# Phase 38 — Surface Cutting-Speed Heatmap, Live MCP Agent Indicator, & BDD Step Convergence (Planned — p38-m1–p38-m5)
+# Phase 38 — Surface Cutting-Speed Heatmap, Live MCP Agent Indicator, & BDD Step Convergence (Completed — p38-m1–p38-m5)
 
 Delivers three complementary shop-floor verification, live-automation UX, and behavioral-test maintainability capabilities across `chip-tools`, `chip-stock`, `chip-sim`, `chip-cli`, `chip-mcp`, `chip-gui`, `chip-bdd`, and `behavior/`—introducing a physics-backed **Surface Cutting-Speed & Finish-Estimate Heatmap**, a lock-isolated **Status Bar Connected-Agent Indicator** for the embedded MCP server, and a structured **BDD Scenario Step Convergence & Canonical Reuse Cleanup** pass while preserving full three-driver BDD parity, `schema_version = 3` backward compatibility, and byte-for-byte golden G-code parity.
 
@@ -46,9 +46,9 @@ Delivers three complementary shop-floor verification, live-automation UX, and be
 
 ---
 
-## Phase Exit Criteria
+## Phase Exit Criteria (Verified)
 
-- All 8 incoming Phase 38 BDD scenarios (`behavior/simulation/surface_speed_and_finish_heatmap.feature` and `behavior/gui/mcp_agent_status_indicator.feature`) are implemented, verified across all applicable drivers, and untagged (**`0` `@ignore`**, **`0` `Not Yet Supported`** across `InProcess`, `CLI`, and `GUI`).
+- All 8 Phase 38 BDD scenarios (`behavior/simulation/surface_speed_and_finish_heatmap.feature` and `behavior/gui/mcp_agent_status_indicator.feature`) are implemented, verified across all applicable drivers, and untagged (**`198`** Active scenarios across `73` `.feature` files; **`568/568`** 3-driver parity — `198/198` `InProcess`, `173/173` `CLI`, `197/197` `GUI`; **`0` `@ignore`**, **`0` `Not Yet Supported`**).
 - `bdd-report --driver all --fail-on-unsupported --fail-on-ignored` exits `0` in `--release` mode across `CHIP_BDD_SEEDS=3`.
-- BDD step reuse metrics (`scripts/update_progression.py`) achieve **`>= 12%`** step reuse, **`>= 1.55×`** reuse ratio, and **`>= 100`** fewer unique step strings with zero dropped scenarios and zero weakened assertions.
-- Full `AGENTS.md` §4 checklist passes cleanly: `cargo fmt`, `cargo clippy` (default + `flatpak-portal`), `cargo deny check` (default + `flatpak-portal`), `WGPU_BACKEND=vulkan cargo test --locked --workspace`, GPU `TriDexel` parity, CLI/docs/skill parity, `ui_hygiene_guards`, and 30-frame Dark/Light GUI layout stability (`<= 1.0 px`).
+- BDD step reuse metrics (`scripts/update_progression.py`) achieved **`12.54%`** exact step reuse (`81 / 646` reused steps across `1,008` invocations), **`1.56×`** reuse ratio, and **`-132`** fewer unique step strings (`778` → `646`, `0` single-use `I simulate ...` variations) with zero dropped scenarios, zero weakened assertions, and zero orphaned step bindings.
+- Full `AGENTS.md` §4 release gate passes cleanly: `cargo fmt`, `cargo clippy` (default + `flatpak-portal`), `cargo deny check` (default + `flatpak-portal`), `WGPU_BACKEND=vulkan cargo test --locked --workspace`, Vulkan GPU `TriDexel` release parity, CLI/docs/skill parity, `ui_hygiene_guards`, and 30-frame Dark/Light GUI layout stability (`<= 1.0 px`).
