@@ -100,6 +100,24 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "15 legacy BDD mega-scenarios decomposed, 1,055 distinct tests (865 #[test] + 190 BDD scenarios, 549/549 3-driver parity, 0 NYS, 0 @ignore), "
         "all-time low avg_fn_cx 4.84"
     ),
+    "v0.37.1": (
+        "Patch Release (Flatpak Permissions, Full Legacy BDD Decomposition, Workholding Polish, & Telemetry): "
+        "added Flatpak --share=network for embedded MCP & scoped --filesystem=xdg-documents (6139db6), decomposed all 32 remaining legacy "
+        ".feature files into composable domain steps (5829476; 956 invocations, 35/756 = 4.6% / 1.26x, avg_fn_cx 4.84 -> 4.77), "
+        "extracted chip-cam/src/workholding/tests.rs & fixed vise overflow severity (2472fc4), unified Thin3mm parallels default & fixture parity (987b20a), "
+        "domain-renamed chip-bdd extended modules & builders (2d899a7), and added BDD step-reuse & aggregate token ledger telemetry (941265f, ee030c4); "
+        "190 BDD scenarios (549/549, 0 NYS, 0 @ignore), 1,057 distinct tests"
+    ),
+    "v0.38.0": (
+        "Phase 38 (p38-m1\u2013p38-m5) + Planning Reorganization & Pre-Release Hardening: Surface Cutting-Speed & Finish-Estimate Heatmap, "
+        "Live MCP Session Tracking & Status Bar Agent Indicator, & BDD Step Convergence \u2014 "
+        "pure-Rust Rayon/BVH Surface Cutting-Speed & Finish-Estimate post-pass across CPU/GPU/CLI/MCP/viewport with color legends (p38-m1\u2013p38-m2), "
+        "lock-isolated MCP session tracking, status bar connected-agent indicator, idle session revival, & active HTTP client auto-attach (p38-m3, e994373), "
+        "BDD step convergence from 778 -> 646 unique steps (81/646 = 12.54% reuse, 1.56x ratio, 1,008 invocations) at 198 scenarios (568/568, 0 NYS, 0 @ignore) (p38-m4), "
+        "PLANNING.md + standalone BACKLOG.md + per-phase plans/pXXX-*/ reorganization (25bb70d) & Phase 38 spec/telemetry sync (p38-m5), "
+        "and Windows DX12/FXC GPU Tri-Dexel/metrics WGSL hardening + automated GPU self-test (c1e4ca3); "
+        "1,097 distinct tests (899 #[test] + 198 BDD), all-time low avg_fn_cx 4.74, 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -132,6 +150,11 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "cd68cc3": [143],
     "6b29805": [144],
     "025e2ac": [145],
+    "663b942": [146],  # p38-m1
+    "7b8816d": [147],  # p38-m2
+    "629bf0c": [148],  # p38-m3
+    "419c78d": [149],  # p38-m4
+    "24847ee": [150],  # p38-m5
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -183,11 +206,24 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "detail": "M141\u2013M145 + legacy BDD split + polish: V-blocks/Inception vise/parallels/single 1-2-3 blocks + model-less fixture render, builtin:// persistence, iso fit, 33 JPEG thumbs (607.5 KB), 24 px status bar + Start/Stop MCP (stopped default), CODEBASE_AUDIT_INSTRUCTIONS.md; 190 BDD (549/549, 0 @ignore), 1,055 tests, Cx -> 4.84, 0 >2.5k",
         "kind": "milestone",
     },
+    {
+        "ts": 1796608593,
+        "label": "v0.37.1 \u00b7 Full BDD Split & Flatpak",
+        "detail": "Full legacy BDD split (32 files, 956 inv, 35/756 = 4.6% / 1.26x, Cx 4.84 -> 4.77), Thin3mm parallels & workholding/tests.rs split, aggregate token ledger telemetry, Flatpak network+xdg-documents permissions; 190 BDD (549/549), 1,057 tests",
+        "kind": "refactor",
+    },
+    {
+        "ts": 1796663854,
+        "label": "Phase 38 \u00b7 v0.38.0 Finish/MCP/BDD",
+        "detail": "p38-m1\u2013p38-m5 + PLANNING.md/BACKLOG.md reorg + MCP session revival + Windows DX12/FXC GPU Tri-Dexel hardening: Surface Cutting-Speed & Finish-Estimate Heatmap (CPU/GPU/CLI/MCP/viewport), lock-isolated MCP session tracking & Status Bar agent indicator, BDD step convergence (778 -> 646 unique, 81/646 = 12.54%, 1.56x, 1,008 inv), 198 BDD (568/568, 0 NYS, 0 @ignore), 1,097 tests, Cx -> 4.74, 0 >2.5k",
+        "kind": "milestone",
+    },
 ]
 
 # Superseded pre-tag annotation timestamps removed when merging existing progression.html data
 RETIRED_ANNOTATION_TS: set[int] = {
     1796570336,  # Pre-tag Phase 37 snapshot (superseded by tagged v0.37.0 at 5c981d6)
+    1796643448,  # Pre-tag Phase 38 snapshot (superseded by tagged v0.38.0 at 7333b2c)
 }
 
 # Explicit post-tag maintenance/cleanup labels for known HEAD snapshots
@@ -372,6 +408,8 @@ def analyze_feature(src: str) -> tuple[int, int, int, int, int, int]:
     feature_tags: set[str] = set()
     pending_tags: set[str] = set()
     seen_feature = False
+    cur_active = False
+    cur_cli_na = False
     for ln in src.splitlines():
         s = ln.strip()
         if s and not s.startswith("#"):
@@ -386,18 +424,25 @@ def analyze_feature(src: str) -> tuple[int, int, int, int, int, int]:
             seen_feature = True
         elif RE_SCENARIO.match(s):
             eff = feature_tags | pending_tags
+            cur_active = False
+            cur_cli_na = False
             if "@disabled" in eff:
                 disabled += 1
             elif "@ignore" in eff:
                 ignored += 1
             else:
                 active += 1
+                cur_active = True
                 if any(t in eff for t in ("@gui", "@gui-only", "@gui_only", "@cli-na", "@cli_na", "@no-cli")):
                     cli_na += 1
+                    cur_cli_na = True
                 if any(t in eff for t in ("@cli-only", "@cli_only", "@gui-na", "@gui_na", "@no-gui")):
                     gui_na += 1
             pending_tags = set()
         elif s and not s.startswith("#") and not s.startswith(("Rule:", "Background:")):
+            if cur_active and not cur_cli_na and "an open desktop workspace" in s:
+                cli_na += 1
+                cur_cli_na = True
             pending_tags = set()
     return fsl, active, ignored, disabled, cli_na, gui_na
 
@@ -451,9 +496,15 @@ def parse_milestones_from_subject(sha: str, subj: str, old_ms_map: dict[str, lis
     if any(w in low for w in ("plan", "roadmap", "specs", "docs:", "docs(", "release v")):
         return []
     found: set[int] = set()
-    for m in re.finditer(r"\b(?:M|milestone\s+)(\d+)\b", subj, re.I):
+    for m in re.finditer(r"(?<!-)\b(?:M|milestone\s+)(\d+)\b", subj, re.I):
         found.add(int(m.group(1)))
     return sorted(found)
+
+
+def fmt_ms_id(m: int) -> str:
+    if 146 <= m <= 150:
+        return f"p38-m{m - 145}"
+    return f"M{m}"
 
 
 def fmt_ms_range(ms_list: list[int]) -> str:
@@ -461,8 +512,8 @@ def fmt_ms_range(ms_list: list[int]) -> str:
         return "\u2014"
     lo, hi = min(ms_list), max(ms_list)
     if lo == hi:
-        return f"M{lo}"
-    return f"M{lo}\u2013M{hi}"
+        return fmt_ms_id(lo)
+    return f"{fmt_ms_id(lo)}\u2013{fmt_ms_id(hi)}"
 
 
 def load_existing_data(html_path: Path) -> dict[str, Any]:
@@ -1513,7 +1564,7 @@ def print_summary(
             f"max={r['max_file_loc']:,} ({r['d_max_file']:+d})"
         )
 
-    print("\n=== PHASE 32-37 COMMITS (since 74a6340) ===")
+    print("\n=== PHASE 32-38 COMMITS (since 74a6340) ===")
     start_idx = next(i for i, p in enumerate(series) if p["sha"] == "74a6340")
     for i in range(start_idx + 1, len(series)):
         p = series[i]
@@ -1523,7 +1574,7 @@ def print_summary(
         dt = p["tests"] - prev["tests"]
         dts = p["test_sloc"] - prev["test_sloc"]
         db = p["bdd_scenarios"] - prev["bdd_scenarios"]
-        ms = ",".join(f"M{m}" for m in p["ms_new"]) or (p["tag"] or "-")
+        ms = ",".join(fmt_ms_id(m) for m in p["ms_new"]) or (p["tag"] or "-")
         print(
             f"  #{p['i']:3d} `{p['sha']}` {ms:8s} dSLOC={ds:+6,d} (dPhys={dp:+6,d}) "
             f"dTest={dt:+3d} (dTSLOC={dts:+5,d}) dBDD={db:+2d} "
