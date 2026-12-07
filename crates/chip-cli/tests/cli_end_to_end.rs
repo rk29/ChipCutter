@@ -974,20 +974,36 @@ fn cli_simulate_backend_cpu_vs_gpu_json_and_benchmark_parity() {
 
         // Positive removed volume parity (catches silent zero-removal shader miscompilations,
         // e.g. Windows release-mode DX12/FXC optimization bugs on Tri-Dexel).
+        let cpu_init = cpu_setup["initial_stock_volume_mm3"].as_f64().unwrap();
+        let cpu_rem = cpu_setup["remaining_stock_volume_mm3"].as_f64().unwrap();
         let cpu_removed = cpu_setup["removed_volume_mm3"].as_f64().unwrap();
+        let gpu_init = gpu_setup["initial_stock_volume_mm3"].as_f64().unwrap();
+        let gpu_rem = gpu_setup["remaining_stock_volume_mm3"].as_f64().unwrap();
         let gpu_removed = gpu_setup["removed_volume_mm3"].as_f64().unwrap();
+        let gpu_adapter = gpu_setup["backend"]["adapter_name"]
+            .as_str()
+            .unwrap_or("<unknown>");
+        let gpu_api = gpu_setup["backend"]["backend_api"]
+            .as_str()
+            .unwrap_or("<unknown>");
         assert!(
             cpu_removed > 100.0,
-            "{engine}: expected positive CPU removed_volume_mm3, got {cpu_removed:.2}"
+            "{engine}: expected positive CPU removed_volume_mm3, got {cpu_removed:.2} \
+             (initial_stock_volume_mm3={cpu_init:.2}, remaining_stock_volume_mm3={cpu_rem:.2})"
         );
         assert!(
             gpu_removed > 100.0,
-            "{engine}: expected positive GPU removed_volume_mm3, got {gpu_removed:.2}"
+            "{engine}: expected positive GPU removed_volume_mm3, got {gpu_removed:.2} \
+             (initial_stock_volume_mm3={gpu_init:.2}, remaining_stock_volume_mm3={gpu_rem:.2}, \
+             adapter_name={gpu_adapter}, backend_api={gpu_api})"
         );
         let rel_removed_diff = (cpu_removed - gpu_removed).abs() / cpu_removed.max(1.0);
         assert!(
             rel_removed_diff < 0.01,
-            "{engine}: CPU vs GPU removed_volume_mm3 mismatch: cpu={cpu_removed:.2}, gpu={gpu_removed:.2}, rel_diff={:.4}%",
+            "{engine}: CPU vs GPU removed_volume_mm3 mismatch: \
+             cpu={cpu_removed:.2} (init={cpu_init:.2}, rem={cpu_rem:.2}), \
+             gpu={gpu_removed:.2} (init={gpu_init:.2}, rem={gpu_rem:.2}, \
+             adapter_name={gpu_adapter}, backend_api={gpu_api}), rel_diff={:.4}%",
             rel_removed_diff * 100.0
         );
 

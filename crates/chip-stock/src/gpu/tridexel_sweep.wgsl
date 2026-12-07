@@ -6,9 +6,10 @@
 // arrays), atomic Rules 1-4 + relieved-neck verification, and a lossless hybrid overflow bitset
 // safety valve for rare `> 4`-span rays.
 //
-// Split into two compact compute entry points for fast, reliable Windows FXC (`D3DCompile` SM 5.0)
+// Split into three compact compute entry points for fast, reliable Windows FXC (`D3DCompile` SM 5.0)
 // compilation without IR/inlining explosion:
-// - `main`: cardinal 3-axis and indexed 4th-axis linear chords (used by all 3-axis/indexed ops)
+// - `main`: cardinal 3-axis and indexed 4th-axis linear chords for standard cutters (depth <= 2)
+// - `main_threadmill`: cardinal ThreadMill undercut chords (lazily compiled on demand)
 // - `main_oriented`: general oriented 4th-axis rotary poses (lazily compiled on demand)
 
 const INLINE_K: u32 = 4u;
@@ -78,6 +79,11 @@ struct LocalSpans {
 struct SubtractResult {
     spans: LocalSpans,
     status: i32,
+}
+
+struct SubtractAcc {
+    spans: LocalSpans,
+    mutated: bool,
 }
 
 struct GpuToolProfile {
@@ -287,9 +293,40 @@ fn query_target_gouge(
     return best;
 }
 
-// Subtracts `[cut_min, cut_max]` from `ls` by value in scalar/vec4 registers (zero local arrays,
-// zero `ptr<function, ...>` / HLSL `inout` struct mutations, zero early `return`s inside loops
-// so Windows FXC release-mode optimization cannot miscompile span writeback).
+fn subtract_one_span_local(
+    acc_in: SubtractAcc,
+    s: FlatDexelSpan,
+    cut_min: f32,
+    cut_max: f32,
+    op_idx: u32,
+) -> SubtractAcc {
+    var out = acc_in.spans;
+    var mutated = acc_in.mutated;
+    if (cut_max <= s.min_local || cut_min >= s.max_local) {
+        out = push_local_span(out, s);
+    } else {
+        let ov_min = max(cut_min, s.min_local);
+        let ov_max = min(cut_max, s.max_local);
+        if (ov_max - ov_min <= 1e-7) {
+            out = push_local_span(out, s);
+        } else {
+            mutated = true;
+            if ((ov_min - s.min_local) > MIN_DEXEL_SPAN_MM) {
+                let lo_s = FlatDexelSpan(s.min_local, ov_min, set_max_op(s.op_packed, op_idx), 0u);
+                out = push_local_span(out, lo_s);
+            }
+            if ((s.max_local - ov_max) > MIN_DEXEL_SPAN_MM) {
+                let hi_s = FlatDexelSpan(ov_max, s.max_local, set_min_op(s.op_packed, op_idx), 0u);
+                out = push_local_span(out, hi_s);
+            }
+        }
+    }
+    return SubtractAcc(out, mutated);
+}
+
+// Straight-line fixed-K (`K = 4`) interval subtraction in scalar/vec4 registers (zero dynamic
+// loops, zero local arrays, zero `ptr<function, ...>` / HLSL `inout` struct mutations so Windows
+// FXC release-mode optimization cannot miscompile span writeback).
 // `status`: `0` = unchanged, `1` = mutated inline, `-1` = overflow (> 4 spans).
 fn subtract_interval_local(
     ls: LocalSpans,
@@ -301,36 +338,22 @@ fn subtract_interval_local(
     let n = ls.cnt;
     if (n > 0u && cut_max > cut_min + 1e-7) {
         let z = zero_span();
-        var out = LocalSpans(z, z, z, z, 0u);
-        var mutated = false;
-
-        for (var i: u32 = 0u; i < n; i = i + 1u) {
-            let s = get_local_span(ls, i);
-            if (cut_max <= s.min_local || cut_min >= s.max_local) {
-                out = push_local_span(out, s);
-            } else {
-                let ov_min = max(cut_min, s.min_local);
-                let ov_max = min(cut_max, s.max_local);
-                if (ov_max - ov_min <= 1e-7) {
-                    out = push_local_span(out, s);
-                } else {
-                    mutated = true;
-                    if ((ov_min - s.min_local) > MIN_DEXEL_SPAN_MM) {
-                        let lo_s = FlatDexelSpan(s.min_local, ov_min, set_max_op(s.op_packed, op_idx), 0u);
-                        out = push_local_span(out, lo_s);
-                    }
-                    if ((s.max_local - ov_max) > MIN_DEXEL_SPAN_MM) {
-                        let hi_s = FlatDexelSpan(ov_max, s.max_local, set_min_op(s.op_packed, op_idx), 0u);
-                        out = push_local_span(out, hi_s);
-                    }
-                }
-            }
+        var acc = SubtractAcc(LocalSpans(z, z, z, z, 0u), false);
+        acc = subtract_one_span_local(acc, ls.s0, cut_min, cut_max, op_idx);
+        if (n > 1u) {
+            acc = subtract_one_span_local(acc, ls.s1, cut_min, cut_max, op_idx);
+        }
+        if (n > 2u) {
+            acc = subtract_one_span_local(acc, ls.s2, cut_min, cut_max, op_idx);
+        }
+        if (n > 3u) {
+            acc = subtract_one_span_local(acc, ls.s3, cut_min, cut_max, op_idx);
         }
 
-        if (out.cnt > INLINE_K) {
+        if (acc.spans.cnt > INLINE_K) {
             result.status = -1;
-        } else if (mutated) {
-            result = SubtractResult(out, 1);
+        } else if (acc.mutated) {
+            result = SubtractResult(acc.spans, 1);
         }
     }
     return result;
@@ -819,7 +842,7 @@ fn eval_horizontal_ray_cylinder_interval(
     );
 }
 
-// Unified horizontal-plane cut interval evaluator (minimal capsule/profile call sites for FXC).
+// Horizontal-plane cut interval evaluator for standard (non-ThreadMill) cutters.
 fn eval_horizontal_ray_cut_interval(
     p0: vec3<f32>,
     p1: vec3<f32>,
@@ -829,7 +852,7 @@ fn eval_horizontal_ray_cut_interval(
     fixed_u: f32,
 ) -> Interval1D {
     let miss = Interval1D(false, 0.0, 0.0);
-    let max_h = horizontal_cut_max_height(prof);
+    let max_h = prof.flute_length_mm;
     let min_z = min(p0.z, p1.z);
     let max_z = max(p0.z, p1.z);
     // Half-open lower Z boundary `(min_z + 1e-6, max_z + max_h + 1e-6]` matches the planar
@@ -847,25 +870,9 @@ fn eval_horizontal_ray_cut_interval(
         }
     }
 
-    let is_tm = (prof.flags & PROF_FLAG_THREAD_MILL) != 0u;
     var has_hit = false;
     var lo: f32 = 1e30;
     var hi: f32 = -1e30;
-
-    var n_neck: u32 = 0u;
-    var qn0 = p0;
-    var qn1 = p1;
-    let r_neck = max(prof.neck_radius_mm - radial_shrink, 0.0);
-
-    var n_flute: u32 = 0u;
-    var n_crests: u32 = 0u;
-    var qf0 = p0;
-    var qf1 = p1;
-    var fiv = Interval1D(false, 0.0, 0.0);
-    let z_start = prof.param1;
-    let tooth_step = prof.param2;
-    let n_teeth = max(prof.teeth_count, 1u);
-    let r_crest = max(prof.cutting_radius_mm - radial_shrink, 0.0);
 
     var q0 = p0;
     var q1 = p1;
@@ -874,167 +881,82 @@ fn eval_horizontal_ray_cut_interval(
     var extra_lollipop: u32 = 0u;
     var r0_signed: f32 = 0.0;
     var r1_signed: f32 = 0.0;
-    var total_steps: u32 = 1u;
-    var prev_pt = p0;
-    var prev_rs: f32 = 0.0;
 
-    if (is_tm) {
-        if (is_flat_z) {
-            n_flute = 1u;
-        } else {
-            iv = clamp_unit_interval((pz - max_h - p0.z) / dz_span, (pz - p0.z) / dz_span);
-            if (!iv.valid) {
-                return miss;
-            }
-            if (r_neck > 1e-6 && prof.neck_length_mm > prof.flute_length_mm + 1e-6) {
-                let niv = clamp_unit_interval(
-                    (pz - prof.neck_length_mm - p0.z) / dz_span,
-                    (pz - prof.flute_length_mm - p0.z) / dz_span,
-                );
-                if (niv.valid) {
-                    qn0 = mix(p0, p1, niv.lo);
-                    qn1 = mix(p0, p1, niv.hi);
-                    n_neck = 1u;
-                }
-            }
-            fiv = clamp_unit_interval(
-                (pz - prof.flute_length_mm - p0.z) / dz_span,
-                (pz - p0.z) / dz_span,
-            );
-            if (fiv.valid) {
-                qf0 = mix(p0, p1, fiv.lo);
-                qf1 = mix(p0, p1, fiv.hi);
-                let sub_dz = abs(qf1.z - qf0.z);
-                if (sub_dz <= 1e-6) {
-                    n_flute = 1u;
-                } else {
-                    let step = max(min(u.dz_step_mm, 0.15 * tooth_step), 0.02);
-                    n_flute = clamp(u32(ceil(sub_dz / step)), 2u, 32u);
-                    if (r_crest > 1e-6) {
-                        n_crests = n_teeth;
-                    }
-                }
-            }
+    if (!is_flat_z) {
+        iv = clamp_unit_interval((pz - max_h - p0.z) / dz_span, (pz - p0.z) / dz_span);
+        if (!iv.valid) {
+            return miss;
         }
-        total_steps = n_neck + n_flute + n_crests;
-        prev_pt = qf0;
-        if (!is_flat_z && n_flute > 1u) {
-            prev_rs = thread_mill_tooth_radius_at_z(prof, pz - qf0.z) - radial_shrink;
-        }
-    } else {
-        if (!is_flat_z) {
-            iv = clamp_unit_interval((pz - max_h - p0.z) / dz_span, (pz - p0.z) / dz_span);
-            if (!iv.valid) {
-                return miss;
-            }
-            q0 = mix(p0, p1, iv.lo);
-            q1 = mix(p0, p1, iv.hi);
-            let has_relieved_neck = (prof.flags & PROF_FLAG_RELIEVED_NECK) != 0u;
+        q0 = mix(p0, p1, iv.lo);
+        q1 = mix(p0, p1, iv.hi);
+        let has_relieved_neck = (prof.flags & PROF_FLAG_RELIEVED_NECK) != 0u;
 
-            // Exact closed-form horizontal sweep for Ball endmills (zero midpoint-capsule over-cut!).
-            if (!has_relieved_neck && radial_shrink <= 1e-6 && prof.shape_kind == SHAPE_BALL) {
-                let r_ball = max(prof.cutting_radius_mm, 0.0);
-                let r_ball_h = min(r_ball, max_h);
-                if (r_ball_h > 1e-6) {
-                    let hiv = clamp_unit_interval(
-                        (pz - r_ball_h - p0.z) / dz_span,
-                        (pz - p0.z) / dz_span,
-                    );
-                    if (hiv.valid) {
-                        let cand = eval_horizontal_ray_swept_sphere_interval(
-                            mix(p0, p1, hiv.lo),
-                            mix(p0, p1, hiv.hi),
-                            r_ball,
-                            pz,
-                            fixed_u,
-                        );
-                        if (cand.valid) {
-                            lo = min(lo, cand.lo);
-                            hi = max(hi, cand.hi);
-                            has_hit = true;
-                        }
-                    }
-                }
-                // Reuse the single capsule call site below for any upper cylindrical flute span.
-                let civ = clamp_unit_interval(
-                    (pz - max_h - p0.z) / dz_span,
+        // Exact closed-form horizontal sweep for Ball endmills (zero midpoint-capsule over-cut!).
+        if (!has_relieved_neck && radial_shrink <= 1e-6 && prof.shape_kind == SHAPE_BALL) {
+            let r_ball = max(prof.cutting_radius_mm, 0.0);
+            let r_ball_h = min(r_ball, max_h);
+            if (r_ball_h > 1e-6) {
+                let hiv = clamp_unit_interval(
                     (pz - r_ball_h - p0.z) / dz_span,
+                    (pz - p0.z) / dz_span,
                 );
-                if (max_h > r_ball_h + 1e-6 && r_ball > 1e-6 && civ.valid) {
-                    q0 = mix(p0, p1, civ.lo);
-                    q1 = mix(p0, p1, civ.hi);
-                    n_sub = 1u;
-                } else {
-                    return Interval1D(has_hit && hi > lo, lo, hi);
-                }
-            } else {
-                for (var ep: u32 = 0u; ep < 2u; ep = ep + 1u) {
-                    let zq = select(q1.z, q0.z, ep == 0u);
-                    let rs = max(eval_radius_at_dz(prof, pz - zq), 0.0) - radial_shrink;
-                    if (ep == 0u) { r0_signed = rs; } else { r1_signed = rs; }
-                }
-                let r0 = max(r0_signed, 0.0);
-                let r1 = max(r1_signed, 0.0);
-                if (!has_relieved_neck && abs(r0 - r1) <= 1e-6 && r0 > 1e-6) {
-                    n_sub = 1u;
-                } else {
-                    let sub_dz = abs(q1.z - q0.z);
-                    let n_sub_z = u32(ceil(sub_dz / max(u.dz_step_mm, 0.05)));
-                    let n_sub_r = u32(ceil(abs(r1 - r0) / 0.015));
-                    n_sub = clamp(max(n_sub_z, n_sub_r), 2u, 32u);
-                    if (prof.shape_kind == SHAPE_LOLLIPOP) {
-                        extra_lollipop = 1u;
+                if (hiv.valid) {
+                    let cand = eval_horizontal_ray_swept_sphere_interval(
+                        mix(p0, p1, hiv.lo),
+                        mix(p0, p1, hiv.hi),
+                        r_ball,
+                        pz,
+                        fixed_u,
+                    );
+                    if (cand.valid) {
+                        lo = min(lo, cand.lo);
+                        hi = max(hi, cand.hi);
+                        has_hit = true;
                     }
                 }
             }
+            // Reuse the single capsule call site below for any upper cylindrical flute span.
+            let civ = clamp_unit_interval(
+                (pz - max_h - p0.z) / dz_span,
+                (pz - r_ball_h - p0.z) / dz_span,
+            );
+            if (max_h > r_ball_h + 1e-6 && r_ball > 1e-6 && civ.valid) {
+                q0 = mix(p0, p1, civ.lo);
+                q1 = mix(p0, p1, civ.hi);
+                n_sub = 1u;
+            } else {
+                return Interval1D(has_hit && hi > lo, lo, hi);
+            }
+        } else {
+            for (var ep: u32 = 0u; ep < 2u; ep = ep + 1u) {
+                let zq = select(q1.z, q0.z, ep == 0u);
+                let rs = max(eval_radius_at_dz(prof, pz - zq), 0.0) - radial_shrink;
+                if (ep == 0u) { r0_signed = rs; } else { r1_signed = rs; }
+            }
+            let r0 = max(r0_signed, 0.0);
+            let r1 = max(r1_signed, 0.0);
+            if (!has_relieved_neck && abs(r0 - r1) <= 1e-6 && r0 > 1e-6) {
+                n_sub = 1u;
+            } else {
+                let sub_dz = abs(q1.z - q0.z);
+                let n_sub_z = u32(ceil(sub_dz / max(u.dz_step_mm, 0.05)));
+                let n_sub_r = u32(ceil(abs(r1 - r0) / 0.015));
+                n_sub = clamp(max(n_sub_z, n_sub_r), 2u, 32u);
+                if (prof.shape_kind == SHAPE_LOLLIPOP) {
+                    extra_lollipop = 1u;
+                }
+            }
         }
-        total_steps = n_sub + extra_lollipop;
-        prev_pt = q0;
-        prev_rs = r0_signed;
     }
+
+    let total_steps = n_sub + extra_lollipop;
+    var prev_pt = q0;
+    var prev_rs = r0_signed;
 
     for (var s: u32 = 0u; s < total_steps; s = s + 1u) {
         var seg_ab = vec4<f32>(q0.xy, q1.xy);
         var seg_r = vec2<f32>(0.0, 0.0);
-        if (is_tm) {
-            if (s < n_neck) {
-                seg_ab = vec4<f32>(qn0.xy, qn1.xy);
-                seg_r = vec2<f32>(r_neck, r_neck);
-            } else if (s < n_neck + n_flute) {
-                let fi = s - n_neck;
-                if (is_flat_z) {
-                    seg_ab = vec4<f32>(p0.xy, p1.xy);
-                    let raw_r = eval_thread_mill_radius_at_dz(prof, pz - p0.z);
-                    let rr = select(0.0, max(raw_r - radial_shrink, 0.0), raw_r >= 0.0);
-                    seg_r = vec2<f32>(rr, rr);
-                } else {
-                    let u1 = f32(fi + 1u) / f32(max(n_flute, 1u));
-                    let next_pt = select(mix(qf0, qf1, u1), qf0, n_flute == 1u);
-                    let next_rs = thread_mill_tooth_radius_at_z(prof, pz - next_pt.z) - radial_shrink;
-                    if (n_flute == 1u) {
-                        seg_ab = vec4<f32>(qf0.xy, qf1.xy);
-                        let rr = max(next_rs, 0.0);
-                        seg_r = vec2<f32>(rr, rr);
-                    } else if (prev_rs > 1e-6 || next_rs > 1e-6) {
-                        let uz0 = select(0.0, (-prev_rs) / max(next_rs - prev_rs, 1e-12), prev_rs < 0.0);
-                        let uz1 = select(1.0, prev_rs / max(prev_rs - next_rs, 1e-12), next_rs < 0.0);
-                        seg_ab = vec4<f32>(mix(prev_pt, next_pt, uz0).xy, mix(prev_pt, next_pt, uz1).xy);
-                        seg_r = vec2<f32>(max(prev_rs, 0.0), max(next_rs, 0.0));
-                    }
-                    prev_pt = next_pt;
-                    prev_rs = next_rs;
-                }
-            } else {
-                let k = s - n_neck - n_flute;
-                let z_crest = z_start + (f32(k) + 0.5) * tooth_step;
-                let tc = (pz - z_crest - p0.z) / dz_span;
-                if (tc >= fiv.lo - 1e-6 && tc <= fiv.hi + 1e-6) {
-                    let pt = mix(p0, p1, clamp(tc, fiv.lo, fiv.hi)).xy;
-                    seg_ab = vec4<f32>(pt, pt);
-                    seg_r = vec2<f32>(r_crest, r_crest);
-                }
-            }
-        } else if (s < n_sub) {
+        if (s < n_sub) {
             let u1 = f32(s + 1u) / f32(max(n_sub, 1u));
             let next_pt = mix(q0, q1, u1);
             let z_eval = select(next_pt.z, 0.5 * (q0.z + q1.z), n_sub == 1u);
@@ -1061,6 +983,153 @@ fn eval_horizontal_ray_cut_interval(
                 let rr = max(prof.cutting_radius_mm - radial_shrink, 0.0);
                 seg_ab = vec4<f32>(pt, pt);
                 seg_r = vec2<f32>(rr, rr);
+            }
+        }
+        if (seg_r.x > 1e-6 || seg_r.y > 1e-6) {
+            let cand = intersect_horizontal_line_with_tapered_capsule_2d(
+                seg_ab.xy,
+                seg_r.x,
+                seg_ab.zw,
+                seg_r.y,
+                fixed_u,
+            );
+            if (cand.valid) {
+                lo = min(lo, cand.lo);
+                hi = max(hi, cand.hi);
+                has_hit = true;
+            }
+        }
+    }
+    return Interval1D(has_hit && hi > lo, lo, hi);
+}
+
+// Horizontal-plane cut interval evaluator dedicated to ThreadMill cutters (`main_threadmill`).
+fn eval_horizontal_ray_threadmill_interval(
+    p0: vec3<f32>,
+    p1: vec3<f32>,
+    prof: GpuToolProfile,
+    radial_shrink: f32,
+    pz: f32,
+    fixed_u: f32,
+) -> Interval1D {
+    let miss = Interval1D(false, 0.0, 0.0);
+    let max_h = prof.effective_reach_mm;
+    let min_z = min(p0.z, p1.z);
+    let max_z = max(p0.z, p1.z);
+    if (pz <= min_z + 1e-6 || pz > max_z + max_h + 1e-6) {
+        return miss;
+    }
+
+    let dz_span = p1.z - p0.z;
+    let is_flat_z = abs(dz_span) <= 1e-6;
+    if (is_flat_z) {
+        let dz = pz - p0.z;
+        if (dz <= 1e-6 || dz > max_h + 1e-6) {
+            return miss;
+        }
+    }
+
+    var has_hit = false;
+    var lo: f32 = 1e30;
+    var hi: f32 = -1e30;
+
+    var n_neck: u32 = 0u;
+    var qn0 = p0;
+    var qn1 = p1;
+    let r_neck = max(prof.neck_radius_mm - radial_shrink, 0.0);
+
+    var n_flute: u32 = 0u;
+    var n_crests: u32 = 0u;
+    var qf0 = p0;
+    var qf1 = p1;
+    var fiv = Interval1D(false, 0.0, 0.0);
+    let z_start = prof.param1;
+    let tooth_step = prof.param2;
+    let n_teeth = max(prof.teeth_count, 1u);
+    let r_crest = max(prof.cutting_radius_mm - radial_shrink, 0.0);
+
+    if (is_flat_z) {
+        n_flute = 1u;
+    } else {
+        let iv = clamp_unit_interval((pz - max_h - p0.z) / dz_span, (pz - p0.z) / dz_span);
+        if (!iv.valid) {
+            return miss;
+        }
+        if (r_neck > 1e-6 && prof.neck_length_mm > prof.flute_length_mm + 1e-6) {
+            let niv = clamp_unit_interval(
+                (pz - prof.neck_length_mm - p0.z) / dz_span,
+                (pz - prof.flute_length_mm - p0.z) / dz_span,
+            );
+            if (niv.valid) {
+                qn0 = mix(p0, p1, niv.lo);
+                qn1 = mix(p0, p1, niv.hi);
+                n_neck = 1u;
+            }
+        }
+        fiv = clamp_unit_interval(
+            (pz - prof.flute_length_mm - p0.z) / dz_span,
+            (pz - p0.z) / dz_span,
+        );
+        if (fiv.valid) {
+            qf0 = mix(p0, p1, fiv.lo);
+            qf1 = mix(p0, p1, fiv.hi);
+            let sub_dz = abs(qf1.z - qf0.z);
+            if (sub_dz <= 1e-6) {
+                n_flute = 1u;
+            } else {
+                let step = max(min(u.dz_step_mm, 0.15 * tooth_step), 0.02);
+                n_flute = clamp(u32(ceil(sub_dz / step)), 2u, 32u);
+                if (r_crest > 1e-6) {
+                    n_crests = n_teeth;
+                }
+            }
+        }
+    }
+
+    let total_steps = n_neck + n_flute + n_crests;
+    var prev_pt = qf0;
+    var prev_rs: f32 = 0.0;
+    if (!is_flat_z && n_flute > 1u) {
+        prev_rs = thread_mill_tooth_radius_at_z(prof, pz - qf0.z) - radial_shrink;
+    }
+
+    for (var s: u32 = 0u; s < total_steps; s = s + 1u) {
+        var seg_ab = vec4<f32>(p0.xy, p1.xy);
+        var seg_r = vec2<f32>(0.0, 0.0);
+        if (s < n_neck) {
+            seg_ab = vec4<f32>(qn0.xy, qn1.xy);
+            seg_r = vec2<f32>(r_neck, r_neck);
+        } else if (s < n_neck + n_flute) {
+            let fi = s - n_neck;
+            if (is_flat_z) {
+                let raw_r = eval_thread_mill_radius_at_dz(prof, pz - p0.z);
+                let rr = select(0.0, max(raw_r - radial_shrink, 0.0), raw_r >= 0.0);
+                seg_r = vec2<f32>(rr, rr);
+            } else {
+                let u1 = f32(fi + 1u) / f32(max(n_flute, 1u));
+                let next_pt = select(mix(qf0, qf1, u1), qf0, n_flute == 1u);
+                let next_rs = thread_mill_tooth_radius_at_z(prof, pz - next_pt.z) - radial_shrink;
+                if (n_flute == 1u) {
+                    seg_ab = vec4<f32>(qf0.xy, qf1.xy);
+                    let rr = max(next_rs, 0.0);
+                    seg_r = vec2<f32>(rr, rr);
+                } else if (prev_rs > 1e-6 || next_rs > 1e-6) {
+                    let uz0 = select(0.0, (-prev_rs) / max(next_rs - prev_rs, 1e-12), prev_rs < 0.0);
+                    let uz1 = select(1.0, prev_rs / max(prev_rs - next_rs, 1e-12), next_rs < 0.0);
+                    seg_ab = vec4<f32>(mix(prev_pt, next_pt, uz0).xy, mix(prev_pt, next_pt, uz1).xy);
+                    seg_r = vec2<f32>(max(prev_rs, 0.0), max(next_rs, 0.0));
+                }
+                prev_pt = next_pt;
+                prev_rs = next_rs;
+            }
+        } else {
+            let k = s - n_neck - n_flute;
+            let z_crest = z_start + (f32(k) + 0.5) * tooth_step;
+            let tc = (pz - z_crest - p0.z) / dz_span;
+            if (tc >= fiv.lo - 1e-6 && tc <= fiv.hi + 1e-6) {
+                let pt = mix(p0, p1, clamp(tc, fiv.lo, fiv.hi)).xy;
+                seg_ab = vec4<f32>(pt, pt);
+                seg_r = vec2<f32>(r_crest, r_crest);
             }
         }
         if (seg_r.x > 1e-6 || seg_r.y > 1e-6) {
@@ -1591,7 +1660,64 @@ fn oriented_bbox_hits_ray(ch: GpuSweepChord, prof: GpuToolProfile, verify: bool,
         && pv >= axis_get(bmin, v_ax) && pv <= axis_get(bmax, v_ax);
 }
 
-// === Entry Point 1: Cardinal 3-Axis & Indexed 4th-Axis Linear Chords ===
+fn verify_axial_holder_flute_neck(
+    mp0: vec3<f32>,
+    mp1: vec3<f32>,
+    px: f32,
+    py: f32,
+    s_sign: f32,
+    prof: GpuToolProfile,
+    ls: LocalSpans,
+    is_rapid: bool,
+    has_relieved_neck: bool,
+    shank_skin: f32,
+    neck_skin: f32,
+    chord_index: u32,
+    local_ray_idx: u32,
+) {
+    let p0_xy = mp0.xy;
+    let p1_xy = mp1.xy;
+    let d_xy = p1_xy - p0_xy;
+    let l2 = dot(d_xy, d_xy);
+    let q_xy = vec2<f32>(px, py);
+    var t_c: f32 = 0.0;
+    if (l2 > 1e-10) {
+        t_c = clamp(dot(q_xy - p0_xy, d_xy) / l2, 0.0, 1.0);
+    }
+    let c_xy = mix(p0_xy, p1_xy, t_c);
+    let dist_xy = length(q_xy - c_xy);
+    let z_tip_here = select(min(mp0.z, mp1.z), mp0.z + t_c * (mp1.z - mp0.z), l2 > 1e-10);
+    let top_span = get_local_span(ls, ls.cnt - 1u);
+    let top_z = select(-ls.s0.min_local, top_span.max_local, s_sign >= 0.0);
+
+    if (dist_xy <= prof.holder_radius_mm) {
+        let holder_z = z_tip_here + prof.stickout_length_mm;
+        let pen = top_z - holder_z;
+        if (pen > 0.05) {
+            record_violation(SLOT_HOLDER, pen, chord_index, local_ray_idx, s_sign * holder_z);
+        }
+    }
+    if (!is_rapid && dist_xy <= shank_skin) {
+        let reach_top = z_tip_here + prof.effective_reach_mm;
+        let rub = top_z - reach_top;
+        if (rub > 0.15) {
+            record_violation(SLOT_FLUTE, rub, chord_index, local_ray_idx, s_sign * reach_top);
+        }
+    }
+    if (has_relieved_neck && !is_rapid && dist_xy <= neck_skin) {
+        let neck_lo = z_tip_here + prof.flute_length_mm + 0.05;
+        let neck_hi = z_tip_here + prof.neck_length_mm;
+        if (neck_hi > neck_lo) {
+            let w_nk = map_cz_interval_to_w(Interval1D(true, neck_lo, neck_hi), s_sign);
+            let ov = query_overlap_local(ls, w_nk.lo, w_nk.hi);
+            if (ov > 0.10) {
+                record_violation(SLOT_NECK, ov, chord_index, local_ray_idx, s_sign * neck_lo);
+            }
+        }
+    }
+}
+
+// === Entry Point 1: Cardinal 3-Axis & Indexed 4th-Axis Linear Chords (Standard Cutters) ===
 @compute @workgroup_size(16, 16, 1)
 fn main(
     @builtin(global_invocation_id) gid: vec3<u32>,
@@ -1650,7 +1776,6 @@ fn main(
         let chord_index = ch.info.w;
         let verify = (flags & CHORD_FLAG_VERIFY) != 0u;
         let is_rapid = (flags & CHORD_FLAG_RAPID) != 0u;
-        let is_thread_mill = (prof.flags & PROF_FLAG_THREAD_MILL) != 0u;
         let has_relieved_neck = (prof.flags & PROF_FLAG_RELIEVED_NECK) != 0u;
         let rapid_tol = ch.sweep_and_tols.y;
         let gouge_tol = ch.sweep_and_tols.z;
@@ -1688,229 +1813,21 @@ fn main(
             }
 
             if (verify) {
-                let p0_xy = mp0.xy;
-                let p1_xy = mp1.xy;
-                let d_xy = p1_xy - p0_xy;
-                let l2 = dot(d_xy, d_xy);
-                let q_xy = vec2<f32>(px, py);
-                var t_c: f32 = 0.0;
-                if (l2 > 1e-10) {
-                    t_c = clamp(dot(q_xy - p0_xy, d_xy) / l2, 0.0, 1.0);
-                }
-                let c_xy = mix(p0_xy, p1_xy, t_c);
-                let dist_xy = length(q_xy - c_xy);
-                let z_tip_here = select(min(mp0.z, mp1.z), mp0.z + t_c * (mp1.z - mp0.z), l2 > 1e-10);
-                let top_span = get_local_span(ls, ls.cnt - 1u);
-                let top_z = select(-ls.s0.min_local, top_span.max_local, s_sign >= 0.0);
-
-                if (dist_xy <= prof.holder_radius_mm) {
-                    let holder_z = z_tip_here + prof.stickout_length_mm;
-                    let pen = top_z - holder_z;
-                    if (pen > 0.05) {
-                        record_violation(SLOT_HOLDER, pen, chord_index, local_ray_idx, s_sign * holder_z);
-                    }
-                }
-                if (!is_rapid && dist_xy <= shank_skin) {
-                    let reach_top = z_tip_here + prof.effective_reach_mm;
-                    let rub = top_z - reach_top;
-                    if (rub > 0.15) {
-                        record_violation(SLOT_FLUTE, rub, chord_index, local_ray_idx, s_sign * reach_top);
-                    }
-                }
-                if (has_relieved_neck && !is_rapid && dist_xy <= neck_skin) {
-                    let neck_lo = z_tip_here + prof.flute_length_mm + 0.05;
-                    let neck_hi = z_tip_here + prof.neck_length_mm;
-                    if (neck_hi > neck_lo) {
-                        let w_nk = map_cz_interval_to_w(Interval1D(true, neck_lo, neck_hi), s_sign);
-                        let ov = query_overlap_local(ls, w_nk.lo, w_nk.hi);
-                        if (ov > 0.10) {
-                            record_violation(SLOT_NECK, ov, chord_index, local_ray_idx, s_sign * neck_lo);
-                        }
-                    }
-                }
+                verify_axial_holder_flute_neck(
+                    mp0, mp1, px, py, s_sign, prof, ls, is_rapid, has_relieved_neck,
+                    shank_skin, neck_skin, chord_index, local_ray_idx,
+                );
             }
 
-            if (is_thread_mill) {
-                let p0_xy = mp0.xy;
-                let p1_xy = mp1.xy;
-                let q_xy = vec2<f32>(px, py);
-                let d_xy = p1_xy - p0_xy;
-                let len2 = dot(d_xy, d_xy);
-                var t_enter: f32 = 0.0;
-                var t_exit: f32 = 1.0;
-                var t_closest: f32 = 0.0;
-                var in_cyl = true;
-                if (len2 <= 1e-10) {
-                    if (length(q_xy - p0_xy) > r_cut + 1e-6) {
-                        in_cyl = false;
-                    }
-                } else {
-                    let f = p0_xy - q_xy;
-                    let b = 2.0 * dot(f, d_xy);
-                    let c = dot(f, f) - r_cut * r_cut;
-                    let disc = b * b - 4.0 * len2 * c;
-                    if (disc < 0.0) {
-                        in_cyl = false;
-                    } else {
-                        let sq = sqrt(disc);
-                        let inv2a = 0.5 / len2;
-                        let raw_t0 = (-b - sq) * inv2a;
-                        let raw_t1 = (-b + sq) * inv2a;
-                        if (raw_t1 < 0.0 || raw_t0 > 1.0) {
-                            in_cyl = false;
-                        } else {
-                            t_enter = max(raw_t0, 0.0);
-                            t_exit = min(raw_t1, 1.0);
-                            t_closest = clamp(-dot(f, d_xy) / len2, t_enter, t_exit);
-                        }
-                    }
-                }
-
-                if (in_cyl) {
-                    let dz_span = mp1.z - mp0.z;
-                    let z_start = prof.param1;
-                    let tooth_step = prof.param2;
-                    let tan_half = prof.param3;
-                    let n_teeth = max(prof.teeth_count, 1u);
-
-                    if (verify && u.has_target != 0u) {
-                        gouge_iv = map_cz_interval_to_w(
-                            eval_z_ray_cylinder_interval(
-                                mp0, mp1, px, py, neck_skin, prof.neck_length_mm,
-                            ),
-                            s_sign,
-                        );
-                    }
-
-                    let is_flat_tm = len2 <= 1e-10 || abs(dz_span) <= 1e-6;
-                    var tm_r_flat: f32 = 0.0;
-                    var do_teeth = true;
-                    if (is_flat_tm) {
-                        tm_r_flat = length(q_xy - mix(p0_xy, p1_xy, t_closest));
-                        if (tm_r_flat <= prof.neck_radius_mm + 1e-6) {
-                            cut_iv = map_cz_interval_to_w(
-                                Interval1D(true, min(mp0.z, mp1.z), max(mp0.z, mp1.z) + prof.neck_length_mm),
-                                s_sign,
-                            );
-                            do_teeth = false;
-                        } else if (tm_r_flat > r_cut + 1e-6) {
-                            do_teeth = false;
-                        }
-                    } else {
-                        var neck_lo: f32 = 1e30;
-                        var neck_hi: f32 = -1e30;
-                        for (var si: u32 = 0u; si < 6u; si = si + 1u) {
-                            let ts = eval_tm_sloped_sample_t(si, t_enter, t_exit, t_closest);
-                            let r = length(q_xy - mix(p0_xy, p1_xy, ts));
-                            if (r <= prof.neck_radius_mm + 1e-6) {
-                                let z_tip = mp0.z + ts * dz_span;
-                                neck_lo = min(neck_lo, z_tip);
-                                neck_hi = max(neck_hi, z_tip + prof.neck_length_mm);
-                            }
-                        }
-                        if (neck_hi > neck_lo + 1e-6) {
-                            cut_iv = map_cz_interval_to_w(Interval1D(true, neck_lo, neck_hi), s_sign);
-                        }
-                    }
-
-                    if (do_teeth) {
-                        let z_lo_tip = min(mp0.z, mp1.z);
-                        let z_hi_tip = max(mp0.z, mp1.z);
-                        let flat_half_w = max(r_cut - tm_r_flat, 0.0) * tan_half;
-                        if (verify && is_rapid) {
-                            for (var tk: u32 = 0u; tk < n_teeth; tk = tk + 1u) {
-                                let zk_lo = z_start + f32(tk) * tooth_step;
-                                let zk_hi = zk_lo + tooth_step;
-                                var t_iv = Interval1D(false, 0.0, 0.0);
-                                if (is_flat_tm) {
-                                    let z_crest = zk_lo + 0.5 * tooth_step;
-                                    let lo = max(z_crest - flat_half_w, zk_lo) + z_lo_tip;
-                                    let hi = min(z_crest + flat_half_w, zk_hi) + z_hi_tip;
-                                    if (hi > lo + 1e-6) {
-                                        t_iv = Interval1D(true, lo, hi);
-                                    }
-                                } else {
-                                    t_iv = eval_tm_sloped_tooth_interval(
-                                        mp0, mp1, q_xy, t_enter, t_exit, t_closest,
-                                        r_cut, tan_half, zk_lo, zk_hi,
-                                    );
-                                }
-                                if (t_iv.valid) {
-                                    let w_iv = map_cz_interval_to_w(t_iv, s_sign);
-                                    let ov = query_overlap_local(ls, w_iv.lo, w_iv.hi);
-                                    if (ov > rapid_tol) {
-                                        record_violation(SLOT_RAPID, ov, chord_index, local_ray_idx, w_iv.lo);
-                                    }
-                                }
-                            }
-                            if (cut_iv.valid) {
-                                let ov = query_overlap_local(ls, cut_iv.lo, cut_iv.hi);
-                                if (ov > rapid_tol) {
-                                    record_violation(SLOT_RAPID, ov, chord_index, local_ray_idx, cut_iv.lo);
-                                }
-                            }
-                        }
-                        for (var tk: u32 = 0u; tk < n_teeth; tk = tk + 1u) {
-                            let zk_lo = z_start + f32(tk) * tooth_step;
-                            let zk_hi = zk_lo + tooth_step;
-                            var t_iv = Interval1D(false, 0.0, 0.0);
-                            if (is_flat_tm) {
-                                let z_crest = zk_lo + 0.5 * tooth_step;
-                                let lo = max(z_crest - flat_half_w, zk_lo) + z_lo_tip;
-                                let hi = min(z_crest + flat_half_w, zk_hi) + z_hi_tip;
-                                if (hi > lo + 1e-6) {
-                                    t_iv = Interval1D(true, lo, hi);
-                                }
-                            } else {
-                                t_iv = eval_tm_sloped_tooth_interval(
-                                    mp0, mp1, q_xy, t_enter, t_exit, t_closest,
-                                    r_cut, tan_half, zk_lo, zk_hi,
-                                );
-                            }
-                            if (t_iv.valid) {
-                                let w_iv = map_cz_interval_to_w(t_iv, s_sign);
-                                let sub = subtract_interval_local(ls, w_iv.lo, w_iv.hi, op_idx);
-                                if (sub.status < 0) {
-                                    overflowed = true;
-                                    break;
-                                } else if (sub.status > 0) {
-                                    ls = sub.spans;
-                                    ray_mutated = true;
-                                }
-                            }
-                        }
-                        // Sloped neck rapid was already checked above; apply remaining neck cut below.
-                        if (verify && is_rapid) {
-                            if (!overflowed && cut_iv.valid) {
-                                let sub = subtract_interval_local(ls, cut_iv.lo, cut_iv.hi, op_idx);
-                                if (sub.status < 0) {
-                                    overflowed = true;
-                                } else if (sub.status > 0) {
-                                    ls = sub.spans;
-                                    ray_mutated = true;
-                                }
-                            }
-                            cut_iv = Interval1D(false, 0.0, 0.0);
-                        }
-                    }
-                }
-            } else {
-                // Single call site to `eval_z_ray_cut_interval` for both cut (eval_pass 0) & gouge (eval_pass 1).
-                for (var eval_pass: u32 = 0u; eval_pass < 2u; eval_pass = eval_pass + 1u) {
-                    let r_lim = select(r_inner_skin, r_cut, eval_pass == 0u);
-                    let z_iv = map_cz_interval_to_w(
-                        eval_z_ray_cut_interval(mp0, mp1, prof, px, py, r_lim),
-                        s_sign,
-                    );
-                    if (eval_pass == 0u) {
-                        cut_iv = z_iv;
-                        if (!cut_iv.valid || !verify || u.has_target == 0u) {
-                            break;
-                        }
-                    } else {
-                        gouge_iv = z_iv;
-                    }
-                }
+            cut_iv = map_cz_interval_to_w(
+                eval_z_ray_cut_interval(mp0, mp1, prof, px, py, r_cut),
+                s_sign,
+            );
+            if (cut_iv.valid && verify && u.has_target != 0u) {
+                gouge_iv = map_cz_interval_to_w(
+                    eval_z_ray_cut_interval(mp0, mp1, prof, px, py, r_inner_skin),
+                    s_sign,
+                );
             }
         } else {
             // === HORIZONTAL PLANES (orthogonal to cardinal spindle `s_sign * e_{s_ax}`) ===
@@ -1928,7 +1845,7 @@ fn main(
             );
             let pz = select(s_sign * pv, s_sign * pu, spindle_in_u);
             let pu_c = select(pu, pv, spindle_in_u);
-            let max_h = horizontal_cut_max_height(prof);
+            let max_h = prof.flute_length_mm;
             if (pu_c < min(mp0.y, mp1.y) - r_cut - 1e-3 || pu_c > max(mp0.y, mp1.y) + r_cut + 1e-3
                 || pz < min(mp0.z, mp1.z) - 1e-3 || pz > max(mp0.z, mp1.z) + max_h + 1e-3) {
                 continue;
@@ -1938,24 +1855,9 @@ fn main(
             gouge_skin = gouge_tol + wall_skin_tol;
             let flute_wall_skin = wall_skin_tol + max(gouge_tol - 0.02, 0.0);
             let do_h_gouge = verify && u.has_target != 0u && pz >= min(mp0.z, mp1.z) + gouge_tol;
-            // Single call site to `eval_horizontal_ray_cut_interval` for cut (eval_pass 0) & gouge (eval_pass 1).
-            for (var eval_pass: u32 = 0u; eval_pass < 2u; eval_pass = eval_pass + 1u) {
-                let shrink = select(flute_wall_skin, 0.0, eval_pass == 0u);
-                let w_iv = eval_horizontal_ray_cut_interval(mp0, mp1, prof, shrink, pz, pu_c);
-                if (eval_pass == 0u) {
-                    cut_iv = w_iv;
-                    if (!cut_iv.valid || !do_h_gouge) {
-                        break;
-                    }
-                    if (is_thread_mill) {
-                        gouge_iv = eval_horizontal_ray_cylinder_interval(
-                            mp0, mp1, neck_skin, prof.neck_length_mm, pz, pu_c,
-                        );
-                        break;
-                    }
-                } else {
-                    gouge_iv = w_iv;
-                }
+            cut_iv = eval_horizontal_ray_cut_interval(mp0, mp1, prof, 0.0, pz, pu_c);
+            if (cut_iv.valid && do_h_gouge) {
+                gouge_iv = eval_horizontal_ray_cut_interval(mp0, mp1, prof, flute_wall_skin, pz, pu_c);
             }
         }
 
@@ -1993,7 +1895,324 @@ fn main(
     }
 }
 
-// === Entry Point 2: General Oriented 4th-Axis Rotary Poses (Lazily Compiled) ===
+// === Entry Point 2: Cardinal ThreadMill Undercut Chords (Lazily Compiled) ===
+@compute @workgroup_size(16, 16, 1)
+fn main_threadmill(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(workgroup_id) wid: vec3<u32>,
+) {
+    let iu = gid.x;
+    let iv = gid.y;
+    if (iu >= u.nu || iv >= u.nv) {
+        return;
+    }
+
+    let tile_id = wid.y * u.tiles_u + wid.x;
+    let start = tile_data[tile_id];
+    let end = tile_data[tile_id + 1u];
+    if (start >= end) {
+        return;
+    }
+
+    let local_ray_idx = iv * u.nu + iu;
+    let global_ray_idx = u.plane_ray_offset + local_ray_idx;
+    let init_cnt = counts[global_ray_idx];
+    if (init_cnt == 0u) {
+        return;
+    }
+
+    let pu = (f32(iu) + 0.5) * u.du_mm;
+    let pv = (f32(iv) + 0.5) * u.dv_mm;
+    let list_base = u.num_tiles + 1u;
+
+    if (init_cnt > INLINE_K) {
+        for (var k: u32 = start; k < end; k = k + 1u) {
+            let ch = chords[tile_data[list_base + k]];
+            let prof = profiles[ch.info.y];
+            let verify = (ch.info.z & CHORD_FLAG_VERIFY) != 0u;
+            if (cardinal_bbox_hits_ray(ch, prof, verify, pu, pv)) {
+                flag_overflow_ray(local_ray_idx);
+                break;
+            }
+        }
+        return;
+    }
+
+    let slot_base = global_ray_idx * INLINE_K;
+    var ls = load_local_spans(slot_base, init_cnt);
+    var ray_mutated = false;
+    var overflowed = false;
+
+    for (var k: u32 = start; k < end; k = k + 1u) {
+        if (ls.cnt == 0u || overflowed) {
+            break;
+        }
+        let ch = chords[tile_data[list_base + k]];
+        let prof = profiles[ch.info.y];
+        let op_idx = ch.info.x;
+        let flags = ch.info.z;
+        let chord_index = ch.info.w;
+        let verify = (flags & CHORD_FLAG_VERIFY) != 0u;
+        let is_rapid = (flags & CHORD_FLAG_RAPID) != 0u;
+        let has_relieved_neck = (prof.flags & PROF_FLAG_RELIEVED_NECK) != 0u;
+        let rapid_tol = ch.sweep_and_tols.y;
+        let gouge_tol = ch.sweep_and_tols.z;
+        let wall_skin_tol = ch.sweep_and_tols.w;
+        let p0 = ch.p0_rot.xyz;
+        let p1 = ch.p1_rot.xyz;
+
+        let r_cut = prof.cutting_radius_mm;
+        let neck_skin = max(prof.neck_radius_mm - wall_skin_tol, 0.0);
+        let shank_skin = max(prof.shank_radius_mm - wall_skin_tol, 0.0);
+
+        let cardinal = (flags >> CHORD_CARDINAL_SHIFT) & CHORD_CARDINAL_MASK;
+        let s_ax = cardinal_axis(cardinal);
+        let s_sign = cardinal_sign(cardinal);
+        let u_ax = plane_u_axis(u.axis_id);
+        let v_ax = plane_v_axis(u.axis_id);
+
+        var cut_iv = Interval1D(false, 0.0, 0.0);
+        var gouge_iv = Interval1D(false, 0.0, 0.0);
+        var gouge_skin: f32 = gouge_tol;
+        var rapid_loc_mid = false;
+        var check_cut_rapid = true;
+
+        if (u.axis_id == s_ax) {
+            let mp0 = vec3<f32>(axis_get(p0, u_ax), axis_get(p0, v_ax), s_sign * axis_get(p0, s_ax));
+            let mp1 = vec3<f32>(axis_get(p1, u_ax), axis_get(p1, v_ax), s_sign * axis_get(p1, s_ax));
+            let px = pu;
+            let py = pv;
+            let r_chk = select(r_cut, max(r_cut, prof.holder_radius_mm), verify) + 1e-3;
+            if (px < min(mp0.x, mp1.x) - r_chk || px > max(mp0.x, mp1.x) + r_chk
+                || py < min(mp0.y, mp1.y) - r_chk || py > max(mp0.y, mp1.y) + r_chk) {
+                continue;
+            }
+
+            if (verify) {
+                verify_axial_holder_flute_neck(
+                    mp0, mp1, px, py, s_sign, prof, ls, is_rapid, has_relieved_neck,
+                    shank_skin, neck_skin, chord_index, local_ray_idx,
+                );
+            }
+
+            let p0_xy = mp0.xy;
+            let p1_xy = mp1.xy;
+            let q_xy = vec2<f32>(px, py);
+            let d_xy = p1_xy - p0_xy;
+            let len2 = dot(d_xy, d_xy);
+            var t_enter: f32 = 0.0;
+            var t_exit: f32 = 1.0;
+            var t_closest: f32 = 0.0;
+            var in_cyl = true;
+            if (len2 <= 1e-10) {
+                if (length(q_xy - p0_xy) > r_cut + 1e-6) {
+                    in_cyl = false;
+                }
+            } else {
+                let f = p0_xy - q_xy;
+                let b = 2.0 * dot(f, d_xy);
+                let c = dot(f, f) - r_cut * r_cut;
+                let disc = b * b - 4.0 * len2 * c;
+                if (disc < 0.0) {
+                    in_cyl = false;
+                } else {
+                    let sq = sqrt(disc);
+                    let inv2a = 0.5 / len2;
+                    let raw_t0 = (-b - sq) * inv2a;
+                    let raw_t1 = (-b + sq) * inv2a;
+                    if (raw_t1 < 0.0 || raw_t0 > 1.0) {
+                        in_cyl = false;
+                    } else {
+                        t_enter = max(raw_t0, 0.0);
+                        t_exit = min(raw_t1, 1.0);
+                        t_closest = clamp(-dot(f, d_xy) / len2, t_enter, t_exit);
+                    }
+                }
+            }
+
+            if (in_cyl) {
+                let dz_span = mp1.z - mp0.z;
+                let z_start = prof.param1;
+                let tooth_step = prof.param2;
+                let tan_half = prof.param3;
+                let n_teeth = max(prof.teeth_count, 1u);
+
+                if (verify && u.has_target != 0u) {
+                    gouge_iv = map_cz_interval_to_w(
+                        eval_z_ray_cylinder_interval(
+                            mp0, mp1, px, py, neck_skin, prof.neck_length_mm,
+                        ),
+                        s_sign,
+                    );
+                }
+
+                let is_flat_tm = len2 <= 1e-10 || abs(dz_span) <= 1e-6;
+                var tm_r_flat: f32 = 0.0;
+                var do_teeth = true;
+                if (is_flat_tm) {
+                    tm_r_flat = length(q_xy - mix(p0_xy, p1_xy, t_closest));
+                    if (tm_r_flat <= prof.neck_radius_mm + 1e-6) {
+                        cut_iv = map_cz_interval_to_w(
+                            Interval1D(true, min(mp0.z, mp1.z), max(mp0.z, mp1.z) + prof.neck_length_mm),
+                            s_sign,
+                        );
+                        do_teeth = false;
+                    } else if (tm_r_flat > r_cut + 1e-6) {
+                        do_teeth = false;
+                    }
+                } else {
+                    var neck_lo: f32 = 1e30;
+                    var neck_hi: f32 = -1e30;
+                    for (var si: u32 = 0u; si < 6u; si = si + 1u) {
+                        let ts = eval_tm_sloped_sample_t(si, t_enter, t_exit, t_closest);
+                        let r = length(q_xy - mix(p0_xy, p1_xy, ts));
+                        if (r <= prof.neck_radius_mm + 1e-6) {
+                            let z_tip = mp0.z + ts * dz_span;
+                            neck_lo = min(neck_lo, z_tip);
+                            neck_hi = max(neck_hi, z_tip + prof.neck_length_mm);
+                        }
+                    }
+                    if (neck_hi > neck_lo + 1e-6) {
+                        cut_iv = map_cz_interval_to_w(Interval1D(true, neck_lo, neck_hi), s_sign);
+                    }
+                }
+
+                if (do_teeth) {
+                    let z_lo_tip = min(mp0.z, mp1.z);
+                    let z_hi_tip = max(mp0.z, mp1.z);
+                    let flat_half_w = max(r_cut - tm_r_flat, 0.0) * tan_half;
+                    if (verify && is_rapid) {
+                        for (var tk: u32 = 0u; tk < n_teeth; tk = tk + 1u) {
+                            let zk_lo = z_start + f32(tk) * tooth_step;
+                            let zk_hi = zk_lo + tooth_step;
+                            var t_iv = Interval1D(false, 0.0, 0.0);
+                            if (is_flat_tm) {
+                                let z_crest = zk_lo + 0.5 * tooth_step;
+                                let lo = max(z_crest - flat_half_w, zk_lo) + z_lo_tip;
+                                let hi = min(z_crest + flat_half_w, zk_hi) + z_hi_tip;
+                                if (hi > lo + 1e-6) {
+                                    t_iv = Interval1D(true, lo, hi);
+                                }
+                            } else {
+                                t_iv = eval_tm_sloped_tooth_interval(
+                                    mp0, mp1, q_xy, t_enter, t_exit, t_closest,
+                                    r_cut, tan_half, zk_lo, zk_hi,
+                                );
+                            }
+                            if (t_iv.valid) {
+                                let w_iv = map_cz_interval_to_w(t_iv, s_sign);
+                                let ov = query_overlap_local(ls, w_iv.lo, w_iv.hi);
+                                if (ov > rapid_tol) {
+                                    record_violation(SLOT_RAPID, ov, chord_index, local_ray_idx, w_iv.lo);
+                                }
+                            }
+                        }
+                        if (cut_iv.valid) {
+                            let ov = query_overlap_local(ls, cut_iv.lo, cut_iv.hi);
+                            if (ov > rapid_tol) {
+                                record_violation(SLOT_RAPID, ov, chord_index, local_ray_idx, cut_iv.lo);
+                            }
+                            check_cut_rapid = false;
+                        }
+                    }
+                    for (var tk: u32 = 0u; tk < n_teeth; tk = tk + 1u) {
+                        let zk_lo = z_start + f32(tk) * tooth_step;
+                        let zk_hi = zk_lo + tooth_step;
+                        var t_iv = Interval1D(false, 0.0, 0.0);
+                        if (is_flat_tm) {
+                            let z_crest = zk_lo + 0.5 * tooth_step;
+                            let lo = max(z_crest - flat_half_w, zk_lo) + z_lo_tip;
+                            let hi = min(z_crest + flat_half_w, zk_hi) + z_hi_tip;
+                            if (hi > lo + 1e-6) {
+                                t_iv = Interval1D(true, lo, hi);
+                            }
+                        } else {
+                            t_iv = eval_tm_sloped_tooth_interval(
+                                mp0, mp1, q_xy, t_enter, t_exit, t_closest,
+                                r_cut, tan_half, zk_lo, zk_hi,
+                            );
+                        }
+                        if (t_iv.valid) {
+                            let w_iv = map_cz_interval_to_w(t_iv, s_sign);
+                            let sub = subtract_interval_local(ls, w_iv.lo, w_iv.hi, op_idx);
+                            if (sub.status < 0) {
+                                overflowed = true;
+                                break;
+                            } else if (sub.status > 0) {
+                                ls = sub.spans;
+                                ray_mutated = true;
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            let spindle_in_u = (u_ax == s_ax);
+            let other_ax = select(u_ax, v_ax, spindle_in_u);
+            let mp0 = vec3<f32>(
+                axis_get(p0, u.axis_id),
+                axis_get(p0, other_ax),
+                s_sign * axis_get(p0, s_ax),
+            );
+            let mp1 = vec3<f32>(
+                axis_get(p1, u.axis_id),
+                axis_get(p1, other_ax),
+                s_sign * axis_get(p1, s_ax),
+            );
+            let pz = select(s_sign * pv, s_sign * pu, spindle_in_u);
+            let pu_c = select(pu, pv, spindle_in_u);
+            let max_h = prof.effective_reach_mm;
+            if (pu_c < min(mp0.y, mp1.y) - r_cut - 1e-3 || pu_c > max(mp0.y, mp1.y) + r_cut + 1e-3
+                || pz < min(mp0.z, mp1.z) - 1e-3 || pz > max(mp0.z, mp1.z) + max_h + 1e-3) {
+                continue;
+            }
+
+            rapid_loc_mid = true;
+            gouge_skin = gouge_tol + wall_skin_tol;
+            let do_h_gouge = verify && u.has_target != 0u && pz >= min(mp0.z, mp1.z) + gouge_tol;
+            cut_iv = eval_horizontal_ray_threadmill_interval(mp0, mp1, prof, 0.0, pz, pu_c);
+            if (cut_iv.valid && do_h_gouge) {
+                gouge_iv = eval_horizontal_ray_cylinder_interval(
+                    mp0, mp1, neck_skin, prof.neck_length_mm, pz, pu_c,
+                );
+            }
+        }
+
+        if (gouge_iv.valid) {
+            let gh = query_target_gouge(global_ray_idx, gouge_iv.lo, gouge_iv.hi, gouge_skin);
+            if (gh.valid) {
+                record_violation(SLOT_GOUGE, gh.depth, chord_index, local_ray_idx, gh.coord);
+            }
+        }
+
+        if (!overflowed && cut_iv.valid) {
+            if (verify && is_rapid && check_cut_rapid) {
+                let ov = query_overlap_local(ls, cut_iv.lo, cut_iv.hi);
+                if (ov > rapid_tol) {
+                    let loc = select(cut_iv.lo, 0.5 * (cut_iv.lo + cut_iv.hi), rapid_loc_mid);
+                    record_violation(SLOT_RAPID, ov, chord_index, local_ray_idx, loc);
+                }
+            }
+            let sub = subtract_interval_local(ls, cut_iv.lo, cut_iv.hi, op_idx);
+            if (sub.status < 0) {
+                overflowed = true;
+            } else if (sub.status > 0) {
+                ls = sub.spans;
+                ray_mutated = true;
+            }
+        }
+    }
+
+    if (overflowed) {
+        flag_overflow_ray(local_ray_idx);
+    } else if (ray_mutated) {
+        store_local_spans(slot_base, ls);
+        counts[global_ray_idx] = ls.cnt;
+        atomicStore(&accum_and_overflow[WORD_MUTATED], 1u);
+    }
+}
+
+// === Entry Point 3: General Oriented 4th-Axis Rotary Poses (Lazily Compiled) ===
 @compute @workgroup_size(16, 16, 1)
 fn main_oriented(
     @builtin(global_invocation_id) gid: vec3<u32>,
@@ -2115,21 +2334,16 @@ fn main_oriented(
             }
         }
 
-        // Single call site to `eval_oriented_pose_cut_interval` for cut (eval_pass 0) & gouge (eval_pass 1).
-        var cut_iv = Interval1D(false, 0.0, 0.0);
-        for (var eval_pass: u32 = 0u; eval_pass < 2u; eval_pass = eval_pass + 1u) {
-            let r_lim = select(r_inner_skin, r_cut, eval_pass == 0u);
-            let w_iv = eval_oriented_pose_cut_interval(
-                v0, d_axis, spindle, a, b, c, h0, d_dot_s, prof, r_lim,
+        let cut_iv = eval_oriented_pose_cut_interval(
+            v0, d_axis, spindle, a, b, c, h0, d_dot_s, prof, r_cut,
+        );
+        if (cut_iv.valid && verify && u.has_target != 0u) {
+            let g_iv = eval_oriented_pose_cut_interval(
+                v0, d_axis, spindle, a, b, c, h0, d_dot_s, prof, r_inner_skin,
             );
-            if (eval_pass == 0u) {
-                cut_iv = w_iv;
-                if (!cut_iv.valid || !verify || u.has_target == 0u) {
-                    break;
-                }
-            } else if (w_iv.valid) {
+            if (g_iv.valid) {
                 let gh = query_target_gouge(
-                    global_ray_idx, w_iv.lo, w_iv.hi, gouge_tol + wall_skin_tol,
+                    global_ray_idx, g_iv.lo, g_iv.hi, gouge_tol + wall_skin_tol,
                 );
                 if (gh.valid) {
                     record_violation(SLOT_GOUGE, gh.depth, chord_index, local_ray_idx, gh.coord);

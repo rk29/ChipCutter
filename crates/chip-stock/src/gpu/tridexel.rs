@@ -39,7 +39,8 @@ use super::{
     types::{
         CHORD_CARDINAL_MASK, CHORD_CARDINAL_SHIFT, CHORD_FLAG_CHECK_HOLDER,
         CHORD_FLAG_ORIENTED_POSE, CHORD_FLAG_RAPID, CHORD_FLAG_VERIFY, GPU_TILE_SIZE,
-        GpuSweepChord, GpuToolProfile, GpuViolationAccum, TriDexelPlaneUniforms,
+        GpuSweepChord, GpuToolProfile, GpuViolationAccum, PROF_FLAG_FLAT_ENDMILL, SHAPE_FLAT,
+        TriDexelPlaneUniforms,
     },
 };
 
@@ -49,6 +50,13 @@ struct CpuShadow {
     stock: TriDexelStock,
     target: Option<TriDexelStock>,
     gpu_dirty: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TriDexelRunKind {
+    CardinalStandard,
+    CardinalThreadMill,
+    OrientedPose,
 }
 
 #[derive(Clone, Copy)]
@@ -112,6 +120,7 @@ pub(crate) struct GpuTriDexelState {
     render_snap_pool: Vec<TriDexelRenderSnapSlot>,
     profiles_buf: GrowableStorageBuffer,
     chords_buf: GrowableStorageBuffer,
+    shared_rebind_pending: bool,
     planes: [GpuPlaneDispatch; 3],
     gpu_chords_scratch: Vec<GpuSweepChord>,
     prim_chords_scratch: Vec<FlattenedPrimitive>,
@@ -376,6 +385,7 @@ impl GpuTriDexelState {
             render_snap_pool: Vec::new(),
             profiles_buf,
             chords_buf,
+            shared_rebind_pending: false,
             planes,
             gpu_chords_scratch: Vec::with_capacity(128),
             prim_chords_scratch: Vec::with_capacity(128),
@@ -535,6 +545,7 @@ impl GpuTriDexelState {
                     &plane.accum_and_overflow_buf,
                 );
             }
+            self.shared_rebind_pending = false;
         }
 
         let mut guard = self.cpu.lock().unwrap_or_else(|e| e.into_inner());
@@ -924,49 +935,48 @@ impl GpuTriDexelState {
         self.gpu_profiles_scratch
             .extend(profiles.iter().map(GpuToolProfile::from_tool_spec));
 
-        let shared_rebind = {
+        {
             let device = self.ctx.device();
             let queue = self.ctx.queue();
-            let mut rebind = false;
-            rebind |= self
-                .profiles_buf
-                .upload_slice(device, queue, &self.gpu_profiles_scratch);
-            rebind |= self
-                .chords_buf
-                .upload_slice(device, queue, &self.gpu_chords_scratch);
-            rebind
+            self.shared_rebind_pending |=
+                self.profiles_buf
+                    .upload_slice(device, queue, &self.gpu_profiles_scratch);
+            self.shared_rebind_pending |=
+                self.chords_buf
+                    .upload_slice(device, queue, &self.gpu_chords_scratch);
+        }
+
+        // Partition flattened primitives into maximal contiguous runs of standard cardinal,
+        // cardinal ThreadMill, and general oriented poses so each run dispatches its dedicated
+        // compact shader (`main` vs lazy `main_threadmill` vs lazy `main_oriented`) in exact
+        // chronological order with zero extra passes for pure batches.
+        let classify_run = |fc: &FlattenedPrimitive| -> TriDexelRunKind {
+            if matches!(fc.prim, SweptPrimitive::OrientedPose(_)) {
+                TriDexelRunKind::OrientedPose
+            } else if profiles
+                .get(fc.profile_idx)
+                .is_some_and(|t| t.profile.is_thread_mill)
+            {
+                TriDexelRunKind::CardinalThreadMill
+            } else {
+                TriDexelRunKind::CardinalStandard
+            }
         };
 
-        // Partition flattened primitives into maximal contiguous runs of `CardinalLinear` vs
-        // `OrientedPose` so each run dispatches its dedicated compact shader (`main` vs lazy
-        // `main_oriented`) in exact chronological order with zero extra passes for pure batches.
         let total_prims = self.prim_chords_scratch.len();
         let mut any_mutated = false;
         let mut merged_violations = chuck_violations;
         let mut run_start = 0usize;
-        let mut need_shared_rebind = shared_rebind;
         while run_start < total_prims {
-            let is_oriented = matches!(
-                self.prim_chords_scratch[run_start].prim,
-                SweptPrimitive::OrientedPose(_)
-            );
+            let run_kind = classify_run(&self.prim_chords_scratch[run_start]);
             let mut run_end = run_start + 1;
             while run_end < total_prims
-                && matches!(
-                    self.prim_chords_scratch[run_end].prim,
-                    SweptPrimitive::OrientedPose(_)
-                ) == is_oriented
+                && classify_run(&self.prim_chords_scratch[run_end]) == run_kind
             {
                 run_end += 1;
             }
-            let (run_mut, run_viol) = self.dispatch_primitive_run(
-                run_start..run_end,
-                is_oriented,
-                need_shared_rebind,
-                profiles,
-                verify,
-            );
-            need_shared_rebind = false;
+            let (run_mut, run_viol) =
+                self.dispatch_primitive_run(run_start..run_end, run_kind, profiles, verify);
             any_mutated |= run_mut;
             merged_violations.merge(run_viol);
             run_start = run_end;
@@ -986,8 +996,7 @@ impl GpuTriDexelState {
     fn dispatch_primitive_run(
         &mut self,
         run_range: std::ops::Range<usize>,
-        is_oriented: bool,
-        shared_rebind: bool,
+        run_kind: TriDexelRunKind,
         profiles: &[SweepToolSpec],
         verify: bool,
     ) -> (bool, SpanRuleViolations) {
@@ -1108,11 +1117,15 @@ impl GpuTriDexelState {
         }
 
         if !active_planes.iter().any(|&a| a) {
+            // Do NOT clear `self.shared_rebind_pending` here: if `profiles_buf` or `chords_buf`
+            // reallocated on an off-stock batch/run, the next active dispatch must still rebuild
+            // all 3 plane bind groups to reference the newly allocated storage buffers.
             return (false, SpanRuleViolations::default());
         }
 
         let device = self.ctx.device();
         let queue = self.ctx.queue();
+        let shared_rebind = self.shared_rebind_pending;
         for (ax_idx, plane) in self.planes.iter_mut().enumerate() {
             let mut plane_rebind = shared_rebind;
             if active_planes[ax_idx] {
@@ -1137,11 +1150,12 @@ impl GpuTriDexelState {
                 );
             }
         }
+        self.shared_rebind_pending = false;
 
-        let pipeline = if is_oriented {
-            self.ctx.tridexel_oriented_pipeline()
-        } else {
-            &self.ctx.tridexel_pipeline
+        let pipeline = match run_kind {
+            TriDexelRunKind::CardinalStandard => &self.ctx.tridexel_pipeline,
+            TriDexelRunKind::CardinalThreadMill => self.ctx.tridexel_threadmill_pipeline(),
+            TriDexelRunKind::OrientedPose => self.ctx.tridexel_oriented_pipeline(),
         };
         let accum_bytes = std::mem::size_of::<GpuViolationAccum>();
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1527,10 +1541,21 @@ impl GpuTriDexelState {
         (any_mut, merged_viol)
     }
 
+    pub(crate) fn try_with_synced_stock<R>(
+        &self,
+        f: impl FnOnce(&TriDexelStock) -> R,
+    ) -> Option<R> {
+        let mut guard = self.cpu.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.gpu_dirty && !self.sync_gpu_to_cpu_locked(&mut guard) {
+            return None;
+        }
+        Some(f(&guard.stock))
+    }
+
     pub(crate) fn with_synced_stock<R>(&self, f: impl FnOnce(&TriDexelStock) -> R) -> R {
         let mut guard = self.cpu.lock().unwrap_or_else(|e| e.into_inner());
         if guard.gpu_dirty {
-            self.sync_gpu_to_cpu_locked(&mut guard);
+            let _ = self.sync_gpu_to_cpu_locked(&mut guard);
         }
         f(&guard.stock)
     }
@@ -1541,7 +1566,7 @@ impl GpuTriDexelState {
     ) -> R {
         let mut guard = self.cpu.lock().unwrap_or_else(|e| e.into_inner());
         if guard.gpu_dirty {
-            self.sync_gpu_to_cpu_locked(&mut guard);
+            let _ = self.sync_gpu_to_cpu_locked(&mut guard);
         }
         f(&guard.stock, guard.target.as_ref())
     }
@@ -1576,20 +1601,20 @@ impl GpuTriDexelState {
         {
             let mut guard = self.cpu.lock().unwrap_or_else(|e| e.into_inner());
             if guard.gpu_dirty {
-                self.sync_gpu_to_cpu_locked(&mut guard);
+                let _ = self.sync_gpu_to_cpu_locked(&mut guard);
             }
         }
         let shadow = self.cpu.into_inner().unwrap_or_else(|e| e.into_inner());
         (shadow.stock, shadow.target)
     }
 
-    fn sync_gpu_to_cpu_locked(&self, guard: &mut CpuShadow) {
+    fn sync_gpu_to_cpu_locked(&self, guard: &mut CpuShadow) -> bool {
         let total_slots = self.total_rays * INLINE_DEXEL_SLOTS;
         let slots_bytes = total_slots * std::mem::size_of::<FlatDexelSpan>();
         let counts_bytes = self.total_rays * std::mem::size_of::<u32>();
         if slots_bytes == 0 || counts_bytes == 0 {
             guard.gpu_dirty = false;
-            return;
+            return true;
         }
         let mut encoder =
             self.ctx
@@ -1635,9 +1660,306 @@ impl GpuTriDexelState {
                     .copy_from_slice(&all_slots[slot_off..slot_off + rc * INLINE_DEXEL_SLOTS]);
                 p.counts.copy_from_slice(&all_counts[ray_off..ray_off + rc]);
             }
+            guard.gpu_dirty = false;
+            true
+        } else {
+            eprintln!(
+                "[chip-stock] GPU Tri-Dexel sync_gpu_to_cpu readback failed \
+                 (slots_ok={ok_s}, counts_ok={ok_c}, adapter={}, backend={})",
+                self.ctx.adapter_info().adapter_name,
+                self.ctx.adapter_info().backend_api
+            );
+            false
         }
-        guard.gpu_dirty = false;
     }
+}
+
+/// Runs a tiny, fast (<1 ms) once-per-context Tri-Dexel GPU sanity self-test exercising
+/// `tridexel_sweep.wgsl::main` (both axial and horizontal planes with `has_target = true` and
+/// `verify = true`, matching `cam-torture`) and `stock_metrics.wgsl::reduce_tridexel`.
+///
+/// Catches silent no-op shader miscompilations (e.g. Windows DX12/FXC optimization bugs) or
+/// broken GPU readbacks before any user simulation runs.
+pub(crate) fn run_tridexel_pipeline_self_test(ctx: &GpuSimContext) -> Result<(), String> {
+    let device = ctx.device();
+    let queue = ctx.queue();
+
+    // Minimal 1x1x2 Tri-Dexel box (`10 x 10 x 10 mm`, initial volume = 1000 mm³):
+    // - Plane X (`axis=0`, nu=1, nv=2, ray_offset=0): rays at (y=5, z=2.5) and (y=5, z=7.5)
+    // - Plane Y (`axis=1`, nu=1, nv=2, ray_offset=2): rays at (x=5, z=2.5) and (x=5, z=7.5)
+    // - Plane Z (`axis=2`, nu=1, nv=1, ray_offset=4): ray at (x=5, y=5)
+    // Target is the lower half (`z in [0, 5]`, volume = 500 mm³).
+    let dims = [1usize, 1, 2];
+    let origin_wcs = DVec3::ZERO;
+    let pitch_mm = DVec3::new(10.0, 10.0, 5.0);
+    let plane_ray_offsets = [0usize, 2, 4];
+    let total_rays = 5usize;
+
+    let uncut_span = |lo: f32, hi: f32| FlatDexelSpan {
+        min_local: lo,
+        max_local: hi,
+        op_packed: u32::MAX,
+        _pad: 0,
+    };
+    let mut m_slots = vec![FlatDexelSpan::ZERO; total_rays * INLINE_DEXEL_SLOTS];
+    for r in 0..total_rays {
+        m_slots[r * INLINE_DEXEL_SLOTS] = uncut_span(0.0, 10.0);
+    }
+    let m_counts = [1u32; 5];
+
+    let mut t_slots = vec![FlatDexelSpan::ZERO; total_rays * INLINE_DEXEL_SLOTS];
+    t_slots[0] = uncut_span(0.0, 10.0); // X ray 0 (z=2.5)
+    t_slots[2 * INLINE_DEXEL_SLOTS] = uncut_span(0.0, 10.0); // Y ray 0 (z=2.5)
+    t_slots[4 * INLINE_DEXEL_SLOTS] = uncut_span(0.0, 5.0); // Z ray 0 (x=5, y=5)
+    let t_counts = [1u32, 0, 1, 0, 1];
+
+    let m_slots_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("chip_td_selftest_m_slots"),
+        contents: bytemuck::cast_slice(&m_slots),
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+    });
+    let m_counts_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("chip_td_selftest_m_counts"),
+        contents: bytemuck::cast_slice(&m_counts),
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+    });
+    let t_slots_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("chip_td_selftest_t_slots"),
+        contents: bytemuck::cast_slice(&t_slots),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    let t_counts_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("chip_td_selftest_t_counts"),
+        contents: bytemuck::cast_slice(&t_counts),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+
+    // Step 1: verify initial volume via `stock_metrics.wgsl::reduce_tridexel`
+    let initial_vol = ctx
+        .reduce_tridexel_metrics(
+            dims,
+            origin_wcs,
+            pitch_mm,
+            plane_ray_offsets,
+            total_rays,
+            true,
+            0.05,
+            true,
+            None,
+            &m_slots_buf,
+            &m_counts_buf,
+            &t_slots_buf,
+            &t_counts_buf,
+        )?
+        .remaining_vol_mm3;
+    if !(initial_vol.is_finite() && (990.0..=1010.0).contains(&initial_vol)) {
+        return Err(format!(
+            "unexpected initial self-test volume: expected ~1000.0 mm³, got {initial_vol:.3}"
+        ));
+    }
+
+    // Step 2: sweep 1 flat endmill chord at z = 5.5 across [0..10] with `verify = true` and `has_target = true`
+    let profile = GpuToolProfile {
+        shape_kind: SHAPE_FLAT,
+        flags: PROF_FLAG_FLAT_ENDMILL,
+        teeth_count: 0,
+        _pad0: 0,
+        cutting_radius_mm: 6.0,
+        shank_radius_mm: 6.0,
+        holder_radius_mm: 10.0,
+        flute_length_mm: 20.0,
+        effective_reach_mm: 20.0,
+        stickout_length_mm: 30.0,
+        neck_radius_mm: 6.0,
+        neck_length_mm: 20.0,
+        param0: 0.0,
+        param1: 0.0,
+        param2: 0.0,
+        param3: 0.0,
+    };
+    let chord = GpuSweepChord {
+        p0_rot: [0.0, 5.0, 5.5, 0.0],
+        p1_rot: [10.0, 5.0, 5.5, 0.0],
+        arc_params: [0.0; 4],
+        sweep_and_tols: [0.0, 0.05, 0.05, 0.02],
+        meta: [1, 0, CHORD_FLAG_VERIFY, 0], // cardinal code 0 (+Z), non-rapid, verify = true
+    };
+    let tile_data = [0u32, 1, 0]; // 1 tile containing chord 0
+
+    let profiles_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("chip_td_selftest_profiles"),
+        contents: bytemuck::bytes_of(&profile),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    let chords_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("chip_td_selftest_chords"),
+        contents: bytemuck::bytes_of(&chord),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    let tile_data_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("chip_td_selftest_tile_data"),
+        contents: bytemuck::cast_slice(&tile_data),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+
+    let plane_specs: [(u32, u32, u32, u32, f32, f32); 3] = [
+        (0, 1, 2, 0, 10.0, 5.0),  // X plane
+        (1, 1, 2, 2, 10.0, 5.0),  // Y plane
+        (2, 1, 1, 4, 10.0, 10.0), // Z plane
+    ];
+    let accum_bytes = std::mem::size_of::<GpuViolationAccum>();
+    let accum_ov_bytes = ((ACCUM_WORDS + 1) * std::mem::size_of::<u32>()) as u64;
+
+    let mut uniform_bufs = Vec::with_capacity(3);
+    let mut accum_bufs = Vec::with_capacity(3);
+    let mut accum_rb_bufs = Vec::with_capacity(3);
+    let mut bind_groups = Vec::with_capacity(3);
+
+    for &(axis_id, nu, nv, ray_offset, du_mm, dv_mm) in &plane_specs {
+        let uniforms = TriDexelPlaneUniforms {
+            nu,
+            nv,
+            tiles_u: 1,
+            num_tiles: 1,
+            axis_id,
+            has_target: 1,
+            plane_ray_offset: ray_offset,
+            _pad0: 0,
+            du_mm,
+            dv_mm,
+            dz_step_mm: 1.25,
+            _pad1: 0.0,
+        };
+        let u_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("chip_td_selftest_uniforms"),
+            contents: bytemuck::bytes_of(&uniforms),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let a_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("chip_td_selftest_accum"),
+            size: accum_ov_bytes,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let rb_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("chip_td_selftest_accum_rb"),
+            size: accum_bytes as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let bg = build_td_bind_group(
+            device,
+            &ctx.tridexel_bgl,
+            &u_buf,
+            &m_slots_buf,
+            &m_counts_buf,
+            &t_slots_buf,
+            &t_counts_buf,
+            &profiles_buf,
+            &chords_buf,
+            &tile_data_buf,
+            &a_buf,
+        );
+        uniform_bufs.push(u_buf);
+        accum_bufs.push(a_buf);
+        accum_rb_bufs.push(rb_buf);
+        bind_groups.push(bg);
+    }
+    let _ = &uniform_bufs;
+
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("chip_td_selftest_enc"),
+    });
+    for i in 0..3 {
+        encoder.clear_buffer(&accum_bufs[i], 0, None);
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("chip_td_selftest_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&ctx.tridexel_pipeline);
+            pass.set_bind_group(0, &bind_groups[i], &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&accum_bufs[i], 0, &accum_rb_bufs[i], 0, accum_bytes as u64);
+    }
+    queue.submit(std::iter::once(encoder.finish()));
+
+    let mut raw0 = [0u8; std::mem::size_of::<GpuViolationAccum>()];
+    let mut raw1 = [0u8; std::mem::size_of::<GpuViolationAccum>()];
+    let mut raw2 = [0u8; std::mem::size_of::<GpuViolationAccum>()];
+    let read_ok = {
+        let mut entries: [(&wgpu::Buffer, usize, &mut [u8]); 3] = [
+            (&accum_rb_bufs[0], accum_bytes, &mut raw0),
+            (&accum_rb_bufs[1], accum_bytes, &mut raw1),
+            (&accum_rb_bufs[2], accum_bytes, &mut raw2),
+        ];
+        ctx.readback_bytes_batch(&mut entries)
+    };
+    if !read_ok.iter().all(|&ok| ok) {
+        return Err(format!(
+            "self-test accumulator readback failed: read_ok={read_ok:?}"
+        ));
+    }
+    let accums = [
+        *bytemuck::from_bytes::<GpuViolationAccum>(&raw0),
+        *bytemuck::from_bytes::<GpuViolationAccum>(&raw1),
+        *bytemuck::from_bytes::<GpuViolationAccum>(&raw2),
+    ];
+    for (ax_idx, acc) in accums.iter().enumerate() {
+        if acc.mutated_flag == 0 {
+            return Err(format!(
+                "self-test plane {ax_idx} reported mutated_flag == 0 (silent sweep no-op)"
+            ));
+        }
+        if acc.overflow_flag != 0 {
+            return Err(format!(
+                "self-test plane {ax_idx} unexpectedly set overflow_flag == {}",
+                acc.overflow_flag
+            ));
+        }
+    }
+
+    // Step 3: verify post-cut remaining volume & full target-comparison metrics
+    // Expected: X = 500 mm³, Y = 500 mm³, Z = 550 mm³ -> average = 516.67 mm³.
+    let post = ctx.reduce_tridexel_metrics(
+        dims,
+        origin_wcs,
+        pitch_mm,
+        plane_ray_offsets,
+        total_rays,
+        true,
+        0.05,
+        false,
+        None,
+        &m_slots_buf,
+        &m_counts_buf,
+        &t_slots_buf,
+        &t_counts_buf,
+    )?;
+    if !(post.remaining_vol_mm3.is_finite()
+        && post.remaining_vol_mm3 > 450.0
+        && post.remaining_vol_mm3 < 600.0)
+    {
+        return Err(format!(
+            "self-test remaining volume mismatch: expected ~516.67 mm³ (< initial {initial_vol:.2}), \
+             got {:.3} mm³",
+            post.remaining_vol_mm3
+        ));
+    }
+    if !(post.target_vol_mm3.is_finite() && (490.0..=510.0).contains(&post.target_vol_mm3)) {
+        return Err(format!(
+            "self-test target volume mismatch: expected ~500.0 mm³, got {:.3} mm³",
+            post.target_vol_mm3
+        ));
+    }
+    if post.sample_count == 0 {
+        return Err("self-test target comparison produced sample_count == 0".to_string());
+    }
+
+    Ok(())
 }
 
 pub fn build_tridexel_overflow_supplement_mesh(
@@ -1822,4 +2144,117 @@ fn build_td_bind_group(
             },
         ],
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use chip_math::DisplayUnit;
+    use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId};
+
+    use crate::{
+        RadialCutterProfile,
+        backend::{SimStockBackend, SimulatedStock},
+        gpu::WgpuComputeBackend,
+        types::{SimResolution, StockShapeSpec, SweepMotion},
+    };
+
+    use super::*;
+
+    fn flat_endmill_spec(diam_mm: f64) -> SweepToolSpec {
+        let tool = Tool {
+            id: ToolId("test_flat".to_string()),
+            tool_number: 1,
+            length_offset_number: 1,
+            diameter_offset_number: 1,
+            name: "Test Flat".to_string(),
+            vendor: None,
+            product_id: None,
+            native_unit: DisplayUnit::Millimeter,
+            spindle_direction: SpindleDirection::Cw,
+            default_coolant: CoolantMode::Mist,
+            stickout_length_mm: 24.0,
+            geometry: CutterGeometry::FlatEndmill {
+                diameter_mm: diam_mm,
+                flute_length_mm: 20.0,
+                overall_length_mm: 50.0,
+                shank_diameter_mm: diam_mm,
+                flutes: 3,
+            },
+            presets: Vec::new(),
+        };
+        SweepToolSpec {
+            profile: RadialCutterProfile::from_tool(&tool),
+            is_flat_endmill: true,
+        }
+    }
+
+    #[test]
+    fn gpu_tridexel_self_test_passes_on_active_adapter() {
+        let Some(ctx) = GpuSimContext::shared_headless() else {
+            return;
+        };
+        assert_eq!(ctx.verify_tridexel_pipeline(), Ok(()));
+    }
+
+    #[test]
+    fn gpu_tridexel_shared_rebind_survives_off_stock_reallocation_batch() {
+        let Some(ctx) = GpuSimContext::shared_headless() else {
+            return;
+        };
+        let stock = TriDexelStock::from_stock_spec(
+            &StockShapeSpec::Box {
+                aabb_wcs: Aabb3::new(DVec3::ZERO, DVec3::new(20.0, 20.0, 10.0)),
+            },
+            SimResolution::Standard,
+        )
+        .unwrap();
+        let init_vol = stock.compute_volume_mm3();
+        let mut backend =
+            WgpuComputeBackend::new(ctx, SimulatedStock::TriDexel(Box::new(stock)), None);
+        let profiles = [flat_endmill_spec(6.0)];
+
+        // Batch 1: >128 off-stock chords force `chords_buf` reallocation while `!active_planes.any()`.
+        let off_stock_chords: Vec<SweepChord> = (0..160)
+            .map(|i| SweepChord {
+                motion: SweepMotion::Linear {
+                    p0: DVec3::new(200.0 + f64::from(i), 200.0, 50.0),
+                    p1: DVec3::new(201.0 + f64::from(i), 200.0, 50.0),
+                    rotary_deg_0: 0.0,
+                    rotary_deg_1: 0.0,
+                },
+                op_idx: 1,
+                profile_idx: 0,
+                is_rapid: true,
+                verify_tol: StockVerifyTolerances::default(),
+            })
+            .collect();
+        let out_off = backend.sweep_batch(&off_stock_chords, &profiles, true);
+        assert!(!out_off.mutated);
+
+        // Batch 2: single cutting chord fits in the reallocated `chords_buf` (`reallocated == false`);
+        // plane bind groups MUST still be rebound to the new `chords_buf` so this cut mutates stock!
+        let cut_chord = [SweepChord {
+            motion: SweepMotion::Linear {
+                p0: DVec3::new(-2.0, 10.0, 5.0),
+                p1: DVec3::new(22.0, 10.0, 5.0),
+                rotary_deg_0: 0.0,
+                rotary_deg_1: 0.0,
+            },
+            op_idx: 1,
+            profile_idx: 0,
+            is_rapid: false,
+            verify_tol: StockVerifyTolerances::default(),
+        }];
+        let out_cut = backend.sweep_batch(&cut_chord, &profiles, true);
+        assert!(
+            out_cut.mutated,
+            "cutting batch after off-stock chords_buf reallocation must mutate stock (stale bind group regression)"
+        );
+        let after_vol = backend.compute_volume_mm3();
+        assert!(
+            after_vol < init_vol - 400.0,
+            "expected substantial volume removal after rebind, init={init_vol:.2}, after={after_vol:.2}"
+        );
+    }
 }

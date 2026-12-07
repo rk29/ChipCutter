@@ -48,12 +48,23 @@ pub struct WgpuComputeBackend {
 }
 
 impl WgpuComputeBackend {
-    /// Uploads `stock` (and optional `target_tridexel`) into GPU storage buffers using `ctx`.
-    pub fn new(
+    /// Uploads `stock` (and optional `target_tridexel`) into GPU storage buffers using `ctx`,
+    /// running the once-per-context Tri-Dexel GPU sanity self-test before returning a Tri-Dexel
+    /// backend so silent shader miscompilations fail closed with an explicit error.
+    pub fn try_new(
         ctx: Arc<GpuSimContext>,
         stock: SimulatedStock,
         target_tridexel: Option<TriDexelStock>,
-    ) -> Self {
+    ) -> Result<Self, String> {
+        if matches!(stock, SimulatedStock::TriDexel(_))
+            && let Err(err) = ctx.verify_tridexel_pipeline()
+        {
+            return Err(format!(
+                "GPU Tri-Dexel sanity self-test failed (adapter={}, backend={}): {err}",
+                ctx.adapter_info().adapter_name,
+                ctx.adapter_info().backend_api
+            ));
+        }
         let inner = match stock {
             SimulatedStock::Heightfield(hf) => GpuBackendInner::Heightfield(Box::new(
                 GpuHeightfieldState::new(Arc::clone(&ctx), hf),
@@ -65,7 +76,20 @@ impl WgpuComputeBackend {
                 GpuTriDexelState::new(Arc::clone(&ctx), *td, target_tridexel),
             )),
         };
-        Self { ctx, inner }
+        Ok(Self { ctx, inner })
+    }
+
+    /// Uploads `stock` (and optional `target_tridexel`) into GPU storage buffers using `ctx`.
+    /// Fails closed if the once-per-context Tri-Dexel GPU sanity self-test fails.
+    pub fn new(
+        ctx: Arc<GpuSimContext>,
+        stock: SimulatedStock,
+        target_tridexel: Option<TriDexelStock>,
+    ) -> Self {
+        match Self::try_new(ctx, stock, target_tridexel) {
+            Ok(backend) => backend,
+            Err(err) => panic!("{err}"),
+        }
     }
 
     /// Rasterizes a WCS-space [`TriMesh3D`] target solid directly onto this backend's GPU target
@@ -271,60 +295,57 @@ impl SimStockBackend for WgpuComputeBackend {
 
     fn compute_volume_mm3(&self) -> f64 {
         match &self.inner {
-            GpuBackendInner::Heightfield(hf) => {
-                self.ctx
-                    .reduce_heightfield_metrics(
-                        hf.nx(),
-                        hf.ny(),
-                        hf.origin_wcs(),
-                        hf.dx_mm(),
-                        hf.dy_mm(),
-                        0.05,
-                        true,
-                        hf.z_stock_buf(),
-                        hf.z_bottom_buf(),
-                        hf.z_target_buf(),
-                    )
-                    .remaining_vol_mm3
-            }
-            GpuBackendInner::Cylindrical(c) => {
-                self.ctx
-                    .reduce_cylindrical_metrics(
-                        c.nu(),
-                        c.ntheta(),
-                        c.rotary(),
-                        c.u_min(),
-                        c.du(),
-                        c.dtheta(),
-                        0.05,
-                        true,
-                        c.part_iu_window(),
-                        c.r_stock_buf(),
-                        c.r_target_buf(),
-                    )
-                    .remaining_vol_mm3
-            }
-            GpuBackendInner::TriDexel(td) => {
-                let inline_vol = self
-                    .ctx
-                    .reduce_tridexel_metrics(
-                        td.dims(),
-                        td.origin_wcs(),
-                        td.pitch_mm(),
-                        td.plane_ray_offsets(),
-                        td.total_rays(),
-                        td.has_target(),
-                        0.05,
-                        true,
-                        td.part_u_window(),
-                        td.m_slots_buf(),
-                        td.m_counts_buf(),
-                        td.t_slots_buf(),
-                        td.t_counts_buf(),
-                    )
-                    .remaining_vol_mm3;
-                inline_vol + td.overflow_volume_mm3()
-            }
+            GpuBackendInner::Heightfield(hf) => match self.ctx.reduce_heightfield_metrics(
+                hf.nx(),
+                hf.ny(),
+                hf.origin_wcs(),
+                hf.dx_mm(),
+                hf.dy_mm(),
+                0.05,
+                true,
+                hf.z_stock_buf(),
+                hf.z_bottom_buf(),
+                hf.z_target_buf(),
+            ) {
+                Ok(t) => t.remaining_vol_mm3,
+                Err(_) => f64::NAN,
+            },
+            GpuBackendInner::Cylindrical(c) => match self.ctx.reduce_cylindrical_metrics(
+                c.nu(),
+                c.ntheta(),
+                c.rotary(),
+                c.u_min(),
+                c.du(),
+                c.dtheta(),
+                0.05,
+                true,
+                c.part_iu_window(),
+                c.r_stock_buf(),
+                c.r_target_buf(),
+            ) {
+                Ok(t) => t.remaining_vol_mm3,
+                Err(_) => f64::NAN,
+            },
+            GpuBackendInner::TriDexel(td) => match self.ctx.reduce_tridexel_metrics(
+                td.dims(),
+                td.origin_wcs(),
+                td.pitch_mm(),
+                td.plane_ray_offsets(),
+                td.total_rays(),
+                td.has_target(),
+                0.05,
+                true,
+                td.part_u_window(),
+                td.m_slots_buf(),
+                td.m_counts_buf(),
+                td.t_slots_buf(),
+                td.t_counts_buf(),
+            ) {
+                Ok(t) => t.remaining_vol_mm3 + td.overflow_volume_mm3(),
+                Err(_) => td
+                    .try_with_synced_stock(|s| s.compute_volume_mm3())
+                    .unwrap_or(f64::NAN),
+            },
         }
     }
 
@@ -344,7 +365,8 @@ impl SimStockBackend for WgpuComputeBackend {
                     hf.z_bottom_buf(),
                     hf.z_target_buf(),
                 )
-                .quick_summary(),
+                .ok()
+                .and_then(|t| t.quick_summary()),
             GpuBackendInner::Cylindrical(c) => self
                 .ctx
                 .reduce_cylindrical_metrics(
@@ -360,7 +382,8 @@ impl SimStockBackend for WgpuComputeBackend {
                     c.r_stock_buf(),
                     c.r_target_buf(),
                 )
-                .quick_summary(),
+                .ok()
+                .and_then(|t| t.quick_summary()),
             GpuBackendInner::TriDexel(td) => {
                 if !td.has_target() {
                     return None;
@@ -370,21 +393,24 @@ impl SimStockBackend for WgpuComputeBackend {
                         t.map(|tgt| compute_tridexel_quick_error_summary(m, tgt))
                     });
                 }
-                let totals = self.ctx.reduce_tridexel_metrics(
-                    td.dims(),
-                    td.origin_wcs(),
-                    td.pitch_mm(),
-                    td.plane_ray_offsets(),
-                    td.total_rays(),
-                    true,
-                    0.05,
-                    false,
-                    td.part_u_window(),
-                    td.m_slots_buf(),
-                    td.m_counts_buf(),
-                    td.t_slots_buf(),
-                    td.t_counts_buf(),
-                );
+                let totals = self
+                    .ctx
+                    .reduce_tridexel_metrics(
+                        td.dims(),
+                        td.origin_wcs(),
+                        td.pitch_mm(),
+                        td.plane_ray_offsets(),
+                        td.total_rays(),
+                        true,
+                        0.05,
+                        false,
+                        td.part_u_window(),
+                        td.m_slots_buf(),
+                        td.m_counts_buf(),
+                        td.t_slots_buf(),
+                        td.t_counts_buf(),
+                    )
+                    .ok()?;
                 let rms = if totals.sample_count > 0 {
                     (totals.sum_sq / totals.sample_count as f64).sqrt()
                 } else {
@@ -416,7 +442,10 @@ impl SimStockBackend for WgpuComputeBackend {
                     hf.z_bottom_buf(),
                     hf.z_target_buf(),
                 )
-                .into_error_report(initial_stock_vol_mm3, tolerance_mm, per_operation, true),
+                .ok()
+                .and_then(|t| {
+                    t.into_error_report(initial_stock_vol_mm3, tolerance_mm, per_operation, true)
+                }),
             GpuBackendInner::Cylindrical(c) => self
                 .ctx
                 .reduce_cylindrical_metrics(
@@ -432,7 +461,10 @@ impl SimStockBackend for WgpuComputeBackend {
                     c.r_stock_buf(),
                     c.r_target_buf(),
                 )
-                .into_error_report(initial_stock_vol_mm3, tolerance_mm, per_operation, true),
+                .ok()
+                .and_then(|t| {
+                    t.into_error_report(initial_stock_vol_mm3, tolerance_mm, per_operation, true)
+                }),
             GpuBackendInner::TriDexel(td) => {
                 if !td.has_target() {
                     return None;
@@ -466,7 +498,15 @@ impl SimStockBackend for WgpuComputeBackend {
                         td.t_slots_buf(),
                         td.t_counts_buf(),
                     )
-                    .into_error_report(initial_stock_vol_mm3, tolerance_mm, per_operation, false)
+                    .ok()
+                    .and_then(|t| {
+                        t.into_error_report(
+                            initial_stock_vol_mm3,
+                            tolerance_mm,
+                            per_operation,
+                            false,
+                        )
+                    })
             }
         }
     }

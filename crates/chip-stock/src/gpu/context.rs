@@ -45,7 +45,9 @@ pub struct GpuSimContext {
     pub(crate) cylindrical_pipeline: wgpu::ComputePipeline,
     pub(crate) tridexel_bgl: wgpu::BindGroupLayout,
     pub(crate) tridexel_pipeline: wgpu::ComputePipeline,
+    tridexel_threadmill_pipeline: OnceLock<wgpu::ComputePipeline>,
     tridexel_oriented_pipeline: OnceLock<wgpu::ComputePipeline>,
+    tridexel_self_test: OnceLock<Result<(), String>>,
     pub(crate) bvh_common_bgl: wgpu::BindGroupLayout,
     pub(crate) bvh_td_bgl: wgpu::BindGroupLayout,
     pub(crate) bvh_cyl_bgl: wgpu::BindGroupLayout,
@@ -106,7 +108,9 @@ impl GpuSimContext {
             cylindrical_pipeline,
             tridexel_bgl,
             tridexel_pipeline,
+            tridexel_threadmill_pipeline: OnceLock::new(),
             tridexel_oriented_pipeline: OnceLock::new(),
+            tridexel_self_test: OnceLock::new(),
             bvh_common_bgl: bvh.common_bgl,
             bvh_td_bgl: bvh.td_bgl,
             bvh_cyl_bgl: bvh.cyl_bgl,
@@ -179,14 +183,21 @@ impl GpuSimContext {
             backend_api: format!("{backend:?}"),
         };
 
-        Some((
-            Arc::new(Self::from_shared(
-                Arc::new(device),
-                Arc::new(queue),
-                adapter_info,
-            )),
-            backend,
-        ))
+        let ctx = Arc::new(Self::from_shared(
+            Arc::new(device),
+            Arc::new(queue),
+            adapter_info,
+        ));
+        if let Err(err) = ctx.verify_tridexel_pipeline() {
+            eprintln!(
+                "[chip-stock] GPU Tri-Dexel self-test FAILED (adapter={}, backend={}): {err}; \
+                 disabling headless GPU compute context",
+                ctx.adapter_info.adapter_name, ctx.adapter_info.backend_api
+            );
+            return None;
+        }
+
+        Some((ctx, backend))
     }
 
     /// Returns a lazily-initialized headless [`GpuSimContext`] so repeated CLI/test simulations
@@ -258,15 +269,54 @@ impl GpuSimContext {
         &self.adapter_info
     }
 
+    /// Lazily compiles and caches the cardinal ThreadMill Tri-Dexel sweep pipeline
+    /// (`main_threadmill` in `tridexel_sweep.wgsl`) so standard 3-axis/indexed simulations only
+    /// compile the compact standard-cutter sweeper (`main`).
+    pub(crate) fn tridexel_threadmill_pipeline(&self) -> &wgpu::ComputePipeline {
+        self.tridexel_threadmill_pipeline.get_or_init(|| {
+            with_pipeline_compile_lock(|| {
+                build_tridexel_entry_pipeline(
+                    &self.device,
+                    &self.tridexel_bgl,
+                    "chip_tridexel_sweep_threadmill_wgsl",
+                    "chip_td_sweep_threadmill_layout",
+                    "chip_td_sweep_threadmill_pipeline",
+                    "main_threadmill",
+                )
+            })
+        })
+    }
+
     /// Lazily compiles and caches the 4th-axis oriented-pose Tri-Dexel sweep pipeline
     /// (`main_oriented` in `tridexel_sweep.wgsl`) so 3-axis/indexed simulations only compile the
     /// compact cardinal sweeper (`main`).
     pub(crate) fn tridexel_oriented_pipeline(&self) -> &wgpu::ComputePipeline {
         self.tridexel_oriented_pipeline.get_or_init(|| {
             with_pipeline_compile_lock(|| {
-                build_tridexel_oriented_pipeline(&self.device, &self.tridexel_bgl)
+                build_tridexel_entry_pipeline(
+                    &self.device,
+                    &self.tridexel_bgl,
+                    "chip_tridexel_sweep_oriented_wgsl",
+                    "chip_td_sweep_oriented_layout",
+                    "chip_td_sweep_oriented_pipeline",
+                    "main_oriented",
+                )
             })
         })
+    }
+
+    /// Runs (once per context) a fast, tiny Tri-Dexel cut + metrology sanity self-test exercising
+    /// `tridexel_sweep.wgsl::main` (both axial and horizontal planes with `has_target = true` and
+    /// `verify = true`) and `stock_metrics.wgsl::reduce_tridexel`. Returns `Err` if a driver or
+    /// shader compiler miscompiles the sweep into a no-op or fails readback.
+    pub fn verify_tridexel_pipeline(&self) -> Result<(), &str> {
+        match self
+            .tridexel_self_test
+            .get_or_init(|| super::tridexel::run_tridexel_pipeline_self_test(self))
+        {
+            Ok(()) => Ok(()),
+            Err(msg) => Err(msg.as_str()),
+        }
     }
 
     /// Synchronously maps `staging_buf` (after a copy command has been submitted to `queue`)
@@ -285,17 +335,45 @@ impl GpuSimContext {
         slice.map_async(wgpu::MapMode::Read, move |res| {
             let _ = tx.send(res);
         });
-        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        if let Err(err) = self.device.poll(wgpu::PollType::wait_indefinitely()) {
+            eprintln!(
+                "[chip-stock] GPU device.poll failed during readback_bytes ({byte_len}B, \
+                 adapter={}, backend={}): {err:?}",
+                self.adapter_info.adapter_name, self.adapter_info.backend_api
+            );
+            staging_buf.unmap();
+            return false;
+        }
         let ok = match rx.recv() {
             Ok(Ok(())) => {
                 if let Ok(mapped) = slice.get_mapped_range() {
                     dst[..byte_len].copy_from_slice(&mapped[..byte_len]);
                     true
                 } else {
+                    eprintln!(
+                        "[chip-stock] GPU readback_bytes get_mapped_range failed ({byte_len}B, \
+                         adapter={}, backend={})",
+                        self.adapter_info.adapter_name, self.adapter_info.backend_api
+                    );
                     false
                 }
             }
-            _ => false,
+            Ok(Err(err)) => {
+                eprintln!(
+                    "[chip-stock] GPU readback_bytes map_async error ({byte_len}B, \
+                     adapter={}, backend={}): {err:?}",
+                    self.adapter_info.adapter_name, self.adapter_info.backend_api
+                );
+                false
+            }
+            Err(err) => {
+                eprintln!(
+                    "[chip-stock] GPU readback_bytes callback channel closed ({byte_len}B, \
+                     adapter={}, backend={}): {err:?}",
+                    self.adapter_info.adapter_name, self.adapter_info.backend_api
+                );
+                false
+            }
         };
         staging_buf.unmap();
         ok
@@ -325,21 +403,55 @@ impl GpuSimContext {
             mapped_flags[idx] = true;
         }
 
-        if mapped_flags.iter().any(|&m| m) {
-            let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        if mapped_flags.iter().any(|&m| m)
+            && let Err(err) = self.device.poll(wgpu::PollType::wait_indefinitely())
+        {
+            eprintln!(
+                "[chip-stock] GPU device.poll failed during readback_bytes_batch \
+                 (adapter={}, backend={}): {err:?}",
+                self.adapter_info.adapter_name, self.adapter_info.backend_api
+            );
+            for (idx, (buf, _, _)) in entries.iter().enumerate().take(3) {
+                if mapped_flags[idx] {
+                    buf.unmap();
+                }
+            }
+            return results;
         }
 
         for (idx, (buf, byte_len, dst)) in entries.iter_mut().enumerate().take(3) {
             if !mapped_flags[idx] {
                 continue;
             }
-            if let Some(rx) = rxs[idx].take()
-                && matches!(rx.recv(), Ok(Ok(())))
-            {
-                let slice = buf.slice(0..*byte_len as u64);
-                if let Ok(mapped) = slice.get_mapped_range() {
-                    dst[..*byte_len].copy_from_slice(&mapped[..*byte_len]);
-                    results[idx] = true;
+            if let Some(rx) = rxs[idx].take() {
+                match rx.recv() {
+                    Ok(Ok(())) => {
+                        let slice = buf.slice(0..*byte_len as u64);
+                        if let Ok(mapped) = slice.get_mapped_range() {
+                            dst[..*byte_len].copy_from_slice(&mapped[..*byte_len]);
+                            results[idx] = true;
+                        } else {
+                            eprintln!(
+                                "[chip-stock] GPU readback_bytes_batch[{idx}] get_mapped_range \
+                                 failed ({byte_len}B, adapter={}, backend={})",
+                                self.adapter_info.adapter_name, self.adapter_info.backend_api
+                            );
+                        }
+                    }
+                    Ok(Err(err)) => {
+                        eprintln!(
+                            "[chip-stock] GPU readback_bytes_batch[{idx}] map_async error \
+                             ({byte_len}B, adapter={}, backend={}): {err:?}",
+                            self.adapter_info.adapter_name, self.adapter_info.backend_api
+                        );
+                    }
+                    Err(err) => {
+                        eprintln!(
+                            "[chip-stock] GPU readback_bytes_batch[{idx}] callback channel closed \
+                             ({byte_len}B, adapter={}, backend={}): {err:?}",
+                            self.adapter_info.adapter_name, self.adapter_info.backend_api
+                        );
+                    }
                 }
             }
             buf.unmap();
@@ -500,26 +612,30 @@ fn build_tridexel_pipeline(
     (bgl, pipeline)
 }
 
-fn build_tridexel_oriented_pipeline(
+fn build_tridexel_entry_pipeline(
     device: &wgpu::Device,
     bgl: &wgpu::BindGroupLayout,
+    shader_label: &'static str,
+    layout_label: &'static str,
+    pipeline_label: &'static str,
+    entry_point: &'static str,
 ) -> wgpu::ComputePipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("chip_tridexel_sweep_oriented_wgsl"),
+        label: Some(shader_label),
         source: wgpu::ShaderSource::Wgsl(include_str!("tridexel_sweep.wgsl").into()),
     });
 
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("chip_td_sweep_oriented_layout"),
+        label: Some(layout_label),
         bind_group_layouts: &[Some(bgl)],
         immediate_size: 0,
     });
 
     device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some("chip_td_sweep_oriented_pipeline"),
+        label: Some(pipeline_label),
         layout: Some(&layout),
         module: &shader,
-        entry_point: Some("main_oriented"),
+        entry_point: Some(entry_point),
         compilation_options: wgpu::PipelineCompilationOptions::default(),
         cache: None,
     })
@@ -973,27 +1089,28 @@ mod tests {
             .unwrap_or_else(|err| panic!("failed to validate WGSL shader `{label}`: {err}"));
 
         let check_fn = |fn_name: &str, func: &wgpu::naga::Function| {
-            if label == "tridexel_sweep.wgsl" {
+            // Guard ALL compute shaders against mid-loop early `return`s and `ptr<function, ...>`
+            // (`inout`) struct parameters, both of which can trigger Windows DX12/FXC (`cs_5_0`)
+            // release-mode miscompilations.
+            assert!(
+                !loop_contains_return(&func.body),
+                "WGSL shader `{label}` function `{fn_name}` contains a `return` inside a loop, \
+                 which can trigger Windows DX12/FXC release-mode miscompilation"
+            );
+            for arg in &func.arguments {
                 assert!(
-                    !loop_contains_return(&func.body),
-                    "WGSL shader `{label}` function `{fn_name}` contains a `return` inside a loop, \
-                     which can trigger Windows DX12/FXC release-mode miscompilation"
+                    !matches!(
+                        module.types[arg.ty].inner,
+                        wgpu::naga::TypeInner::Pointer {
+                            space: wgpu::naga::AddressSpace::Function,
+                            ..
+                        }
+                    ),
+                    "WGSL shader `{label}` function `{fn_name}` takes a `ptr<function, ...>` \
+                     (`inout`) parameter `{:?}`, which can trigger Windows DX12/FXC release-mode \
+                     miscompilation; pass and return by value instead",
+                    arg.name
                 );
-                for arg in &func.arguments {
-                    assert!(
-                        !matches!(
-                            module.types[arg.ty].inner,
-                            wgpu::naga::TypeInner::Pointer {
-                                space: wgpu::naga::AddressSpace::Function,
-                                ..
-                            }
-                        ),
-                        "WGSL shader `{label}` function `{fn_name}` takes a `ptr<function, ...>` \
-                         (`inout`) parameter `{:?}`, which can trigger Windows DX12/FXC release-mode \
-                         miscompilation; pass and return by value instead",
-                        arg.name
-                    );
-                }
             }
             if func.result.is_none() {
                 return;
@@ -1036,9 +1153,13 @@ mod tests {
                 "tridexel_sweep.wgsl" => 1_800,
                 _ => 1_800,
             };
+            let depth_cap = match (label, ep.name.as_str()) {
+                ("tridexel_sweep.wgsl", "main" | "main_oriented") => 2,
+                _ => 3,
+            };
             assert!(
-                stats.max_depth <= 3,
-                "WGSL shader `{label}` entry `{}` has inlined loop nesting depth {} (> 3), \
+                stats.max_depth <= depth_cap,
+                "WGSL shader `{label}` entry `{}` has inlined loop nesting depth {} (> {depth_cap}), \
                  which can hang or crash Windows FXC (`d3dcompiler_47.dll`)",
                 ep.name,
                 stats.max_depth

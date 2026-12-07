@@ -140,37 +140,38 @@ fn error_hist_bin(abs_err: f32) -> u32 {
     return clamp(1u + u32(floor(t)), 1u, 254u);
 }
 
-fn push_deviation(acc: ptr<function, ThreadAccum>, signed_dev: f32, loc: vec3<f32>, tol: f32) {
-    if (!is_finite_f32(signed_dev)) {
-        return;
-    }
-    let abs_d = abs(signed_dev);
-    (*acc).sample_count = (*acc).sample_count + 1u;
-    (*acc).sum_sq = (*acc).sum_sq + signed_dev * signed_dev;
-    (*acc).sum_abs = (*acc).sum_abs + abs_d;
-    (*acc).sum_signed = (*acc).sum_signed + signed_dev;
-    if (abs_d <= tol) {
-        (*acc).in_tol_count = (*acc).in_tol_count + 1u;
-    }
-    let bin = error_hist_bin(abs_d);
-    atomicAdd(&sh_hist[bin], 1u);
+fn push_deviation(acc_in: ThreadAccum, signed_dev: f32, loc: vec3<f32>, tol: f32) -> ThreadAccum {
+    var acc = acc_in;
+    if (is_finite_f32(signed_dev)) {
+        let abs_d = abs(signed_dev);
+        acc.sample_count = acc.sample_count + 1u;
+        acc.sum_sq = acc.sum_sq + signed_dev * signed_dev;
+        acc.sum_abs = acc.sum_abs + abs_d;
+        acc.sum_signed = acc.sum_signed + signed_dev;
+        if (abs_d <= tol) {
+            acc.in_tol_count = acc.in_tol_count + 1u;
+        }
+        let bin = error_hist_bin(abs_d);
+        atomicAdd(&sh_hist[bin], 1u);
 
-    if (signed_dev > 1e-6) {
-        (*acc).excess_sum_sq = (*acc).excess_sum_sq + signed_dev * signed_dev;
-        (*acc).excess_count = (*acc).excess_count + 1u;
-        if (signed_dev > (*acc).max_excess) {
-            (*acc).max_excess = signed_dev;
-            (*acc).max_excess_loc = loc;
-        }
-    } else if (signed_dev < -1e-6) {
-        let g = -signed_dev;
-        (*acc).gouge_sum_sq = (*acc).gouge_sum_sq + g * g;
-        (*acc).gouge_count = (*acc).gouge_count + 1u;
-        if (g > (*acc).max_gouge) {
-            (*acc).max_gouge = g;
-            (*acc).max_gouge_loc = loc;
+        if (signed_dev > 1e-6) {
+            acc.excess_sum_sq = acc.excess_sum_sq + signed_dev * signed_dev;
+            acc.excess_count = acc.excess_count + 1u;
+            if (signed_dev > acc.max_excess) {
+                acc.max_excess = signed_dev;
+                acc.max_excess_loc = loc;
+            }
+        } else if (signed_dev < -1e-6) {
+            let g = -signed_dev;
+            acc.gouge_sum_sq = acc.gouge_sum_sq + g * g;
+            acc.gouge_count = acc.gouge_count + 1u;
+            if (g > acc.max_gouge) {
+                acc.max_gouge = g;
+                acc.max_gouge_loc = loc;
+            }
         }
     }
+    return acc;
 }
 
 fn finalize_workgroup(lid: u32, wg_id: u32, acc: ThreadAccum, write_hist: bool) {
@@ -367,7 +368,7 @@ fn reduce_heightfield(
                         origin.y + (f32(iy) + 0.5) * dy,
                         origin.z + zt,
                     );
-                    push_deviation(&acc, dev, loc, tol);
+                    acc = push_deviation(acc, dev, loc, tol);
                 } else if (zm > zb + 1e-6) {
                     acc.excess_vol = acc.excess_vol + (zm - zb) * cell_area;
                 }
@@ -444,7 +445,7 @@ fn reduce_cylindrical(
                         + u_vec * (u_coord - u_center)
                         + e1 * (rt * cos(theta))
                         + e2 * (rt * sin(theta) * pol);
-                    push_deviation(&acc, dev, loc, tol);
+                    acc = push_deviation(acc, dev, loc, tol);
                 } else if (rm > 1e-6) {
                     acc.excess_vol = acc.excess_vol + factor * rm * rm;
                     let it = idx % ntheta;
@@ -454,7 +455,7 @@ fn reduce_cylindrical(
                         + u_vec * (u_coord - u_center)
                         + e1 * (rm * cos(theta))
                         + e2 * (rm * sin(theta) * pol);
-                    push_deviation(&acc, rm, loc, tol);
+                    acc = push_deviation(acc, rm, loc, tol);
                 }
             }
         }
@@ -534,65 +535,73 @@ fn td_signed_dev_at_target_endpoint(
     clip_lo: f32,
     clip_hi: f32,
 ) -> f32 {
+    var out: f32 = 0.0;
     if (upper_face) {
         let t_hi = ts.max_local;
-        for (var i: u32 = 0u; i < m_cnt; i = i + 1u) {
-            let ms = td_m_slots[m_base + i];
-            if (t_hi >= ms.min_local - 1e-6 && t_hi <= ms.max_local + 1e-6) {
-                return max(min(ms.max_local, clip_hi) - t_hi, 0.0);
-            }
-        }
+        var found_containing = false;
         var nearest_below = ts.min_local;
         for (var i: u32 = 0u; i < m_cnt; i = i + 1u) {
             let ms = td_m_slots[m_base + i];
+            if (!found_containing && t_hi >= ms.min_local - 1e-6 && t_hi <= ms.max_local + 1e-6) {
+                out = max(min(ms.max_local, clip_hi) - t_hi, 0.0);
+                found_containing = true;
+            }
             if (ms.max_local < t_hi) {
                 nearest_below = max(nearest_below, ms.max_local);
             }
         }
-        return -max(t_hi - nearest_below, 0.0);
-    }
-    let t_lo = ts.min_local;
-    for (var i: u32 = 0u; i < m_cnt; i = i + 1u) {
-        let ms = td_m_slots[m_base + i];
-        if (t_lo >= ms.min_local - 1e-6 && t_lo <= ms.max_local + 1e-6) {
-            return max(t_lo - max(ms.min_local, clip_lo), 0.0);
+        if (!found_containing) {
+            out = -max(t_hi - nearest_below, 0.0);
+        }
+    } else {
+        let t_lo = ts.min_local;
+        var found_containing = false;
+        var nearest_above = ts.max_local;
+        for (var i: u32 = 0u; i < m_cnt; i = i + 1u) {
+            let ms = td_m_slots[m_base + i];
+            if (!found_containing && t_lo >= ms.min_local - 1e-6 && t_lo <= ms.max_local + 1e-6) {
+                out = max(t_lo - max(ms.min_local, clip_lo), 0.0);
+                found_containing = true;
+            }
+            if (ms.min_local > t_lo) {
+                nearest_above = min(nearest_above, ms.min_local);
+            }
+        }
+        if (!found_containing) {
+            out = -max(nearest_above - t_lo, 0.0);
         }
     }
-    var nearest_above = ts.max_local;
-    for (var i: u32 = 0u; i < m_cnt; i = i + 1u) {
-        let ms = td_m_slots[m_base + i];
-        if (ms.min_local > t_lo) {
-            nearest_above = min(nearest_above, ms.min_local);
-        }
-    }
-    return -max(nearest_above - t_lo, 0.0);
+    return out;
 }
 
 fn td_dist_to_air_1d(m_base: u32, m_cnt: u32, coord: f32) -> f32 {
+    var dist: f32 = 0.0;
+    var resolved = false;
     for (var i: u32 = 0u; i < m_cnt; i = i + 1u) {
-        let s = td_m_slots[m_base + i];
-        if (coord < s.min_local) {
-            return 0.0;
-        }
-        if (coord <= s.max_local) {
-            return min(coord - s.min_local, s.max_local - coord);
+        if (!resolved) {
+            let s = td_m_slots[m_base + i];
+            if (coord < s.min_local) {
+                dist = 0.0;
+                resolved = true;
+            } else if (coord <= s.max_local) {
+                dist = min(coord - s.min_local, s.max_local - coord);
+                resolved = true;
+            }
         }
     }
-    return 0.0;
+    return dist;
 }
 
 fn td_dist_to_solid_1d(m_base: u32, m_cnt: u32, coord: f32) -> f32 {
-    if (m_cnt == 0u) {
-        return 1e30;
-    }
     var best: f32 = 1e30;
     for (var i: u32 = 0u; i < m_cnt; i = i + 1u) {
         let s = td_m_slots[m_base + i];
         if (coord >= s.min_local && coord <= s.max_local) {
-            return 0.0;
+            best = 0.0;
+        } else {
+            let d = select(coord - s.max_local, s.min_local - coord, coord < s.min_local);
+            best = min(best, d);
         }
-        let d = select(coord - s.max_local, s.min_local - coord, coord < s.min_local);
-        best = min(best, d);
     }
     return best;
 }
@@ -805,11 +814,11 @@ fn reduce_tridexel(
 
                         let d_hi_raw = td_signed_dev_at_target_endpoint(base, m_raw_cnt, ts, true, clip_lo, clip_hi);
                         let d_hi = td_refine_signed_dev(p_hi_loc, axis_id, true, ts, d_hi_raw);
-                        push_deviation(&acc, d_hi, origin + p_hi_loc, tol);
+                        acc = push_deviation(acc, d_hi, origin + p_hi_loc, tol);
 
                         let d_lo_raw = td_signed_dev_at_target_endpoint(base, m_raw_cnt, ts, false, clip_lo, clip_hi);
                         let d_lo = td_refine_signed_dev(p_lo_loc, axis_id, false, ts, d_lo_raw);
-                        push_deviation(&acc, d_lo, origin + p_lo_loc, tol);
+                        acc = push_deviation(acc, d_lo, origin + p_lo_loc, tol);
                     }
                 }
             }

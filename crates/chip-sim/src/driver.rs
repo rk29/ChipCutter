@@ -169,18 +169,34 @@ pub fn run_setup_simulation(
     )?;
 
     #[cfg(feature = "gpu-compute")]
-    let mut res = if let Some(ctx) = active_ctx {
-        let backend = WgpuComputeBackend::new(ctx, stock, target_td);
-        let target_setup_ms = t_setup.elapsed().as_secs_f64() * 1000.0;
-        let mut out = run_setup_simulation_with_backend(input, effective_engine, backend)?;
-        finalize_timing(&mut out.timing, target_setup_ms, t_total);
-        out
-    } else {
-        let backend = CpuExactBackend::new(stock, target_td);
-        let target_setup_ms = t_setup.elapsed().as_secs_f64() * 1000.0;
-        let mut out = run_setup_simulation_with_backend(input, effective_engine, backend)?;
-        finalize_timing(&mut out.timing, target_setup_ms, t_total);
-        out
+    let mut res = {
+        let gpu_ctx_ok = active_ctx.filter(|ctx| {
+            if matches!(stock, SimulatedStock::TriDexel(_))
+                && let Err(err) = ctx.verify_tridexel_pipeline()
+            {
+                eprintln!(
+                    "[chip-sim] GPU Tri-Dexel self-test failed (adapter={}, backend={}): {err}; \
+                     falling back to CPU backend",
+                    ctx.adapter_info().adapter_name,
+                    ctx.adapter_info().backend_api
+                );
+                return false;
+            }
+            true
+        });
+        if let Some(ctx) = gpu_ctx_ok {
+            let backend = WgpuComputeBackend::new(ctx, stock, target_td);
+            let target_setup_ms = t_setup.elapsed().as_secs_f64() * 1000.0;
+            let mut out = run_setup_simulation_with_backend(input, effective_engine, backend)?;
+            finalize_timing(&mut out.timing, target_setup_ms, t_total);
+            out
+        } else {
+            let backend = CpuExactBackend::new(stock, target_td);
+            let target_setup_ms = t_setup.elapsed().as_secs_f64() * 1000.0;
+            let mut out = run_setup_simulation_with_backend(input, effective_engine, backend)?;
+            finalize_timing(&mut out.timing, target_setup_ms, t_total);
+            out
+        }
     };
 
     #[cfg(not(feature = "gpu-compute"))]

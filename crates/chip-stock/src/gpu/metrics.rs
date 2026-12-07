@@ -231,10 +231,10 @@ impl GpuSimContext {
         z_stock_buf: &wgpu::Buffer,
         z_bottom_buf: &wgpu::Buffer,
         z_target_buf: &wgpu::Buffer,
-    ) -> ReducedMetricsTotals {
+    ) -> Result<ReducedMetricsTotals, String> {
         let num_wg = dispatch_count(nx * ny);
         if num_wg == 0 {
-            return empty_totals();
+            return Ok(empty_totals());
         }
         let uniforms = MetricsUniforms {
             dims: [nx as u32, ny as u32, 0, if volume_only { 2 } else { 0 }],
@@ -292,10 +292,10 @@ impl GpuSimContext {
         part_iu_window: Option<(usize, usize)>,
         r_stock_buf: &wgpu::Buffer,
         r_target_buf: &wgpu::Buffer,
-    ) -> ReducedMetricsTotals {
+    ) -> Result<ReducedMetricsTotals, String> {
         let num_wg = dispatch_count(nu * ntheta);
         if num_wg == 0 {
-            return empty_totals();
+            return Ok(empty_totals());
         }
         let (e1, e2, u_vec) = rotary.basis();
         let u_center = rotary.center_wcs.dot(u_vec);
@@ -346,13 +346,13 @@ impl GpuSimContext {
             &uniforms,
             num_wg,
             !volume_only,
-        );
+        )?;
         // Mirror CPU `has_target` guard: if no target solid was rasterized (`r_target` all `-1.0`),
         // clear sample_count so `quick_summary()` and `into_error_report(..., true)` return `None`.
         if !volume_only && totals.target_vol_mm3 <= 1e-9 {
             totals.sample_count = 0;
         }
-        totals
+        Ok(totals)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -371,10 +371,10 @@ impl GpuSimContext {
         m_counts_buf: &wgpu::Buffer,
         t_slots_buf: &wgpu::Buffer,
         t_counts_buf: &wgpu::Buffer,
-    ) -> ReducedMetricsTotals {
+    ) -> Result<ReducedMetricsTotals, String> {
         let num_wg = dispatch_count(total_rays);
         if num_wg == 0 {
-            return empty_totals();
+            return Ok(empty_totals());
         }
         let mut flags = 0u32;
         if has_target {
@@ -459,7 +459,7 @@ impl GpuSimContext {
         uniforms: &MetricsUniforms,
         num_wg: u32,
         read_hist: bool,
-    ) -> ReducedMetricsTotals {
+    ) -> Result<ReducedMetricsTotals, String> {
         let scratch = self
             .metrics_scratch
             .lock()
@@ -507,20 +507,43 @@ impl GpuSimContext {
         queue.submit(std::iter::once(enc.finish()));
 
         let mut partials = vec![GpuMetricsPartial::default(); num_wg as usize];
-        let _ = self.readback_bytes(
+        let partials_ok = self.readback_bytes(
             &scratch.partials_readback_buf,
             partials_bytes,
             bytemuck::cast_slice_mut(&mut partials),
         );
         let mut hist_bins = [0u32; GPU_METRICS_HIST_BINS];
-        if read_hist {
-            let _ = self.readback_bytes(
+        let hist_ok = if read_hist {
+            self.readback_bytes(
                 &scratch.hist_readback_buf,
                 hist_bytes,
                 bytemuck::cast_slice_mut(&mut hist_bins),
-            );
-        }
+            )
+        } else {
+            true
+        };
         drop(scratch);
+
+        if !partials_ok {
+            let msg = format!(
+                "GPU metrics partials readback failed ({partials_bytes}B, num_wg={num_wg}, \
+                 adapter={}, backend={})",
+                self.adapter_info().adapter_name,
+                self.adapter_info().backend_api
+            );
+            eprintln!("[chip-stock] {msg}");
+            return Err(msg);
+        }
+        if !hist_ok {
+            let msg = format!(
+                "GPU metrics histogram readback failed ({hist_bytes}B, num_wg={num_wg}, \
+                 adapter={}, backend={})",
+                self.adapter_info().adapter_name,
+                self.adapter_info().backend_api
+            );
+            eprintln!("[chip-stock] {msg}");
+            return Err(msg);
+        }
 
         let mut remaining_vol = 0.0_f64;
         let mut target_vol = 0.0_f64;
@@ -579,7 +602,7 @@ impl GpuSimContext {
 
         let histogram = GpuErrorHistogram::from_bins(hist_bins, max_excess.max(max_gouge));
 
-        ReducedMetricsTotals {
+        Ok(ReducedMetricsTotals {
             remaining_vol_mm3: remaining_vol,
             target_vol_mm3: target_vol,
             excess_vol_mm3: excess_vol,
@@ -599,7 +622,7 @@ impl GpuSimContext {
             excess_count,
             gouge_count,
             histogram,
-        }
+        })
     }
 }
 
