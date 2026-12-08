@@ -6,12 +6,12 @@ Feature: Workholding Automation Wizards
 
   Scenario: Running the Flip-Jig Wizard creates flip-invariant dowel registration holes and a paired 180-degree carryover setup
     Given a setup with a 3D part model
-    When I run the Flip-Jig Wizard with generated pin diameter, pin count, and flip axis
+    When I run the Flip-Jig wizard
     Then the generated dowel registration holes lie outside the part silhouette and remain invariant under a 180-degree flip
     And the wizard creates a paired 180-degree flipped setup with stock carryover and matching dowel keep-out bodies
 
   Scenario: Running the Auto Soft-Jaw Wizard creates a machinable soft-jaw setup and closed 3D-printable jaw meshes
     Given a setup with a 3D part model
-    When I run the Auto Soft-Jaw Wizard with generated jaw dimensions, grip depth, and part clearance
+    When I run the Auto Soft-Jaw wizard
     Then the wizard creates a machinable soft-jaw setup with clamping pocket geometry and machining operations
     And the generated fixed and movable 3D-printable jaw meshes are valid closed triangle meshes

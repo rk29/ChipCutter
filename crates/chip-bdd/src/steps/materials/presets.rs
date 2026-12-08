@@ -11,6 +11,7 @@ use chip_tools::{
 use crate::{
     builders::project::build_extrusion_bracket_preset_project,
     registry::{StepError, StepRegistry},
+    steps::params::MaterialMatchScope,
     world::BddWorld,
 };
 
@@ -21,23 +22,15 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "I apply a manual spindle override to the operation",
         when_apply_manual_spindle_override_to_operation,
     );
-    reg.when(
-        "I invoke Undo to restore the prior cutting preset",
-        when_invoke_undo_to_restore_prior_cutting_preset,
-    );
 
     // ── behavior/cam/workpiece_material_presets.feature ──────────────────────────────────────
     reg.given(
         "a cutting tool from the starter tool library with presets across multiple material families",
         given_starter_library_tool_with_presets,
     );
-    reg.when(
-        "I match cutting presets for exact built-in workpiece materials",
-        when_match_presets_for_exact_builtin_materials,
-    );
-    reg.when(
-        "I match a cutting preset for a related alloy without an exact preset",
-        when_match_preset_for_related_alloy_fallback,
+    reg.when_param(
+        "I match cutting presets for {scope:MaterialMatchScope}",
+        when_match_cutting_presets_for_scope,
     );
     reg.then(
         "each exact built-in material selects its matching cutting preset",
@@ -94,7 +87,9 @@ fn when_apply_manual_spindle_override_to_operation(world: &mut BddWorld) -> Resu
     Ok(())
 }
 
-fn when_invoke_undo_to_restore_prior_cutting_preset(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn when_invoke_undo_to_restore_prior_cutting_preset(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let pre_apply = world
         .materials
         .pre_apply_project
@@ -146,6 +141,20 @@ fn given_starter_library_tool_with_presets(world: &mut BddWorld) -> Result<(), S
         .ok_or_else(|| StepError::Execution("starter tool library is empty".to_string()))?;
     world.materials.starter_tool = Some(t1);
     Ok(())
+}
+
+fn when_match_cutting_presets_for_scope(
+    world: &mut BddWorld,
+    scope: MaterialMatchScope,
+) -> Result<(), StepError> {
+    match scope {
+        MaterialMatchScope::ExactBuiltinMaterials => {
+            when_match_presets_for_exact_builtin_materials(world)
+        }
+        MaterialMatchScope::RelatedAlloyFallback => {
+            when_match_preset_for_related_alloy_fallback(world)
+        }
+    }
 }
 
 fn when_match_presets_for_exact_builtin_materials(world: &mut BddWorld) -> Result<(), StepError> {

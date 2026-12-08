@@ -50,10 +50,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a Fusion 360 tool library archive containing supported metric and inch cutters with presets alongside an unsupported tool type",
         given_fusion_archive_supported_and_unsupported,
     );
-    reg.when(
-        "I import the Fusion 360 tool library",
-        when_import_fusion_library,
-    );
     reg.then(
         "every supported cutter and cutting preset is converted accurately to canonical millimeter dimensions",
         then_fusion_cutters_and_presets_converted,
@@ -61,18 +57,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.then(
         "the import report includes a warning for the unsupported tool type without failing the import",
         then_fusion_warns_on_unsupported_type,
-    );
-    reg.given(
-        "a malformed Fusion 360 tool library file and a Fusion 360 tool archive containing an unsafe path-traversal entry",
-        given_invalid_and_traversal_fusion_archives,
-    );
-    reg.then(
-        "importing the malformed file fails with a clear syntax or archive error",
-        then_fusion_malformed_fails,
-    );
-    reg.then(
-        "importing the path-traversal archive is rejected with an unsafe archive entry error",
-        then_fusion_traversal_rejected,
     );
 
     // File 2: tool_and_cutter_validation.feature
@@ -419,7 +403,7 @@ fn given_fusion_archive_supported_and_unsupported(world: &mut BddWorld) -> Resul
     Ok(())
 }
 
-fn when_import_fusion_library(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_import_fusion_library(world: &mut BddWorld) -> Result<(), StepError> {
     let bytes = world.cam_2d.fusion_archive_bytes.clone();
     let report = world
         .driver
@@ -568,7 +552,9 @@ fn then_fusion_warns_on_unsupported_type(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-fn given_invalid_and_traversal_fusion_archives(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn given_invalid_and_traversal_fusion_archives(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let suffix = world.rng.u32_range("fusion_bad_suffix", 100, 999);
     let malformed = format!("{{ \"data\": [ {{ \"type\": \"flat end mill\", \"broken_{suffix}");
     let valid_json = format!(
@@ -617,7 +603,7 @@ fn when_attempt_import_traversal_fusion_archive(world: &mut BddWorld) -> Result<
     Ok(())
 }
 
-fn then_fusion_malformed_fails(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_fusion_malformed_fails(world: &mut BddWorld) -> Result<(), StepError> {
     let res = world
         .cam_2d
         .fusion_malformed_result
@@ -651,7 +637,7 @@ pub fn verify_fusion_traversal_rejected(
     }
 }
 
-fn then_fusion_traversal_rejected(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_fusion_traversal_rejected(world: &mut BddWorld) -> Result<(), StepError> {
     let res = world
         .cam_2d
         .fusion_traversal_result

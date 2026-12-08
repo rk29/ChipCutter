@@ -15,8 +15,9 @@ use crate::{
     registry::{StepError, StepRegistry},
     steps::{
         common::generate_project_for_world,
-        params::{UndoRestoreScope, ValidationSeverity},
+        params::{HistoryRestoreAction, UndoRestoreScope, ValidationOutcome},
     },
+    template::StepArgs,
     world::BddWorld,
 };
 
@@ -51,24 +52,20 @@ pub fn register(reg: &mut StepRegistry) {
         when_attempt_generate_toolpaths_for_setup,
     );
     reg.then_param(
-        "project validation reports a validation {severity:ValidationSeverity}",
-        then_project_validation_reports_severity,
+        "project validation reports {outcome:ValidationOutcome}",
+        then_project_validation_reports_outcome,
     );
     reg.then(
         "toolpath generation fails with an actionable error",
         then_toolpath_generation_fails_with_error,
     );
     reg.then(
-        "importing the invalid file fails with an actionable error",
-        then_importing_invalid_file_fails,
-    );
-    reg.then(
         "reloading the saved project preserves the configured state identically",
         then_reloading_saved_project_preserves_state,
     );
-    reg.then_param(
-        "Undo restores the prior {scope:UndoRestoreScope}",
-        then_undo_restores_prior_scope,
+    reg.then_template(
+        "{history:HistoryRestoreAction} the prior {scope:UndoRestoreScope}",
+        then_history_restores_prior_scope,
     );
     reg.then(
         "the imported model bounds match the generated dimensions within geometric tolerance",
@@ -128,6 +125,24 @@ pub(crate) fn try_attempt_import_invalid_fusion(
     tools_and_fusion::try_attempt_import_invalid_fusion(world)
 }
 
+pub(crate) fn when_import_fusion_library(world: &mut BddWorld) -> Result<(), StepError> {
+    tools_and_fusion::when_import_fusion_library(world)
+}
+
+pub(crate) fn given_invalid_and_traversal_fusion_archives(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    tools_and_fusion::given_invalid_and_traversal_fusion_archives(world)
+}
+
+pub(crate) fn then_fusion_malformed_fails(world: &mut BddWorld) -> Result<(), StepError> {
+    tools_and_fusion::then_fusion_malformed_fails(world)
+}
+
+pub(crate) fn then_fusion_traversal_rejected(world: &mut BddWorld) -> Result<(), StepError> {
+    tools_and_fusion::then_fusion_traversal_rejected(world)
+}
+
 /// Verifies `report` contains at least one `Severity::Error` diagnostic.
 /// Exposed publicly for Rule 4 negative unit tests.
 pub fn verify_validation_report_has_error(
@@ -175,18 +190,21 @@ pub fn verify_toolpath_generation_failed_actionably(
     Ok(())
 }
 
-fn then_project_validation_reports_severity(
+fn then_project_validation_reports_outcome(
     world: &mut BddWorld,
-    severity: ValidationSeverity,
+    outcome: ValidationOutcome,
 ) -> Result<(), StepError> {
-    match severity {
-        ValidationSeverity::Error => {
+    match outcome {
+        ValidationOutcome::ZeroErrors => {
+            crate::steps::project::then_project_validation_succeeds_with_zero_errors(world)
+        }
+        ValidationOutcome::ValidationError => {
             if let Some(check) = world.cam_2d.expected_validation_error {
                 return check(world);
             }
             verify_validation_report_has_error(world.cam_2d.validation_report.as_ref())
         }
-        ValidationSeverity::Warning => {
+        ValidationOutcome::ValidationWarning => {
             if let Some(check) = world.cam_2d.expected_validation_warning {
                 return check(world);
             }
@@ -205,7 +223,7 @@ fn then_toolpath_generation_fails_with_error(world: &mut BddWorld) -> Result<(),
     verify_toolpath_generation_failed_actionably(&world.cam_2d.last_gen_errors)
 }
 
-fn then_importing_invalid_file_fails(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn then_importing_invalid_file_fails(world: &mut BddWorld) -> Result<(), StepError> {
     let check = world
         .cam_2d
         .expected_import_error
@@ -221,20 +239,30 @@ fn then_reloading_saved_project_preserves_state(world: &mut BddWorld) -> Result<
     check(world)
 }
 
-fn then_undo_restores_prior_scope(
+fn then_history_restores_prior_scope(
     world: &mut BddWorld,
-    scope: UndoRestoreScope,
+    args: &StepArgs,
 ) -> Result<(), StepError> {
-    match scope {
-        UndoRestoreScope::CuttingPreset => {
+    let history: HistoryRestoreAction = args.param("history")?;
+    let scope: UndoRestoreScope = args.param("scope")?;
+    match (history, scope) {
+        (HistoryRestoreAction::UndoRestores, UndoRestoreScope::CuttingPreset) => {
             crate::steps::materials::then_undo_restores_prior_cutting_preset(world)
         }
-        UndoRestoreScope::ProjectState => {
+        (HistoryRestoreAction::UndoRestores, UndoRestoreScope::ProjectState) => {
             let check = world
                 .cam_2d
                 .expected_undo_check
                 .ok_or_else(|| StepError::MissingState("expected_undo_check".to_string()))?;
             check(world)
+        }
+        (HistoryRestoreAction::UndoAndRedoRestore, UndoRestoreScope::ProjectState) => {
+            crate::steps::gui::then_verify_undo_redo_state_restoration(world)
+        }
+        (HistoryRestoreAction::UndoAndRedoRestore, UndoRestoreScope::CuttingPreset) => {
+            Err(StepError::InvalidParameter(
+                "Undo and Redo restore is only defined for project state".to_string(),
+            ))
         }
     }
 }

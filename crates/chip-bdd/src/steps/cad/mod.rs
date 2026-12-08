@@ -14,6 +14,8 @@ pub use import::{
     STEP_STRAY_BOUND_TOL_MM, STEP_Z_BOUND_TOL_MM, verify_step_bores_and_no_stray_artifacts,
     verify_step_vertical_bounds,
 };
+#[cfg(test)]
+pub use state::CadMeasureScenarioState;
 pub use state::CadState;
 
 /// Registers all CAD, mesh import, transform, unit, and measurement BDD steps on `reg`.

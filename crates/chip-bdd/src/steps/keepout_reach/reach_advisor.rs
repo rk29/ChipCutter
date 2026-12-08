@@ -22,8 +22,9 @@ use crate::{
     registry::{StepError, StepRegistry},
     steps::{
         common::{flat_endmill, make_single_setup_project},
-        params::MachinePowerTier,
+        params::{MachinePowerTier, SpindleStallOutcome, ToolReachFinding},
     },
+    template::StepArgs,
     world::BddWorld,
 };
 
@@ -41,9 +42,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "I inspect tool reach for the setup",
         when_inspect_tool_reach_for_setup,
     );
-    reg.then(
-        "tool reach inspection reports zero reach issues",
-        then_reach_reports_zero_issues,
+    reg.then_param(
+        "tool reach inspection reports {finding:ToolReachFinding}",
+        then_reach_inspection_reports_finding,
     );
 
     // A1
@@ -51,23 +52,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a 3D pocket with a tight concave corner fillet and a 2D sketch with rounded corners and a small hole",
         given_reach_corner_and_hole,
     );
-    reg.then(
-        "tool reach inspection flags tight concave corners and the blocked hole for the oversized cutter",
-        then_reach_oversized_flags_corners_and_hole,
-    );
 
     // A2
     reg.given(
         "a deep 3D pocket exceeding a standard cutter's flute length and stickout",
         given_reach_deep_pocket,
-    );
-    reg.then(
-        "tool reach inspection flags a flute-length warning for the short-flute cutter",
-        then_reach_short_flute_warning,
-    );
-    reg.then(
-        "tool reach inspection flags a critical stickout error for the short-stickout cutter",
-        then_reach_short_stickout_error,
     );
 
     // A3
@@ -83,13 +72,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "I select the {tier:MachinePowerTier} profile for the setup",
         when_select_machine_power_tier,
     );
-    reg.then(
-        "the lower-power machine flags a critical spindle-power stall",
-        then_advisor_lower_power_flags_stall,
-    );
-    reg.then(
-        "the higher-power mill reports no spindle-power stall",
-        then_advisor_higher_power_no_stall,
+    reg.then_template(
+        "the {tier:MachinePowerTier} {outcome:SpindleStallOutcome}",
+        then_machine_power_tier_stall_outcome,
     );
 
     // A4
@@ -97,6 +82,56 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a deep helical bore operation in aluminum without inner-arc feed compensation, with a full-depth finish pass, and without chip-clearing retracts",
         given_advisor_deep_helical_bore,
     );
+}
+
+fn then_reach_inspection_reports_finding(
+    world: &mut BddWorld,
+    finding: ToolReachFinding,
+) -> Result<(), StepError> {
+    match finding {
+        ToolReachFinding::ZeroIssues => then_reach_reports_zero_issues(world),
+        ToolReachFinding::CriticalStickoutError => then_reach_short_stickout_error(world),
+        ToolReachFinding::FluteLengthWarning => then_reach_short_flute_warning(world),
+        ToolReachFinding::TightCornersAndBlockedHole => {
+            then_reach_oversized_flags_corners_and_hole(world)
+        }
+    }
+}
+
+fn then_machine_power_tier_stall_outcome(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let tier: MachinePowerTier = args.param("tier")?;
+    let outcome: SpindleStallOutcome = args.param("outcome")?;
+    match (tier, outcome) {
+        (MachinePowerTier::LowerPowerMachine, SpindleStallOutcome::FlagsCriticalStall) => {
+            then_advisor_lower_power_flags_stall(world)
+        }
+        (MachinePowerTier::HigherPowerMill, SpindleStallOutcome::ReportsNoStall) => {
+            then_advisor_higher_power_no_stall(world)
+        }
+        (MachinePowerTier::LowerPowerMachine, SpindleStallOutcome::ReportsNoStall) => {
+            if then_advisor_lower_power_flags_stall(world).is_ok() {
+                Err(StepError::Assertion(
+                    "lower-power machine flagged a critical spindle-power stall, expected none"
+                        .to_string(),
+                ))
+            } else {
+                Ok(())
+            }
+        }
+        (MachinePowerTier::HigherPowerMill, SpindleStallOutcome::FlagsCriticalStall) => {
+            if then_advisor_higher_power_no_stall(world).is_ok() {
+                Err(StepError::Assertion(
+                    "higher-power mill reported no spindle-power stall, expected critical stall"
+                        .to_string(),
+                ))
+            } else {
+                Ok(())
+            }
+        }
+    }
 }
 
 fn when_select_machine_power_tier(

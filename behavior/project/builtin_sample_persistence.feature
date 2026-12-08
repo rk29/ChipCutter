@@ -10,7 +10,7 @@ Feature: Built-In Sample Project Persistence and Portable Archiving
     And I validate the project
     And I generate toolpaths for the setup
     Then the reloaded project restores both the part and fixture geometry without missing file errors
-    And project validation succeeds with zero errors
+    And project validation reports zero errors
     And every setup operation produces a valid toolpath
 
   Scenario: Exporting a built-in sample project as a portable archive packages its geometry files and reloads cleanly after unpacking
@@ -18,4 +18,4 @@ Feature: Built-In Sample Project Persistence and Portable Archiving
     When I pack the project into a portable .chipz bundle and unpack it into a new directory
     And I validate the project
     Then the unpacked portable .chipz bundle contains concrete geometry files on disk for the part and fixtures
-    And project validation succeeds with zero errors
+    And project validation reports zero errors

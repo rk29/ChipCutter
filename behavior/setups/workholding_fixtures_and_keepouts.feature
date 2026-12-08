@@ -5,11 +5,11 @@ Feature: Workholding Fixtures and Reusable Keep-Out Regions
   So that fixtures never pollute part stock calculations and keep-out clearance rules protect workholding consistently
 
   Scenario: Adding workholding fixtures or a fixture-role model keeps fixtures excluded from target part bounds
-    Given a 3D part model placed inside raw stock with generated dimensions
+    Given a 3D part model in relative box raw stock with generated dimensions
     When I add workholding fixtures and a fixture-role model extending beyond the part
     And I validate the project
     Then the resolved target part bounds match only the target part model without fixture pollution
-    And project validation succeeds with zero errors
+    And project validation reports zero errors
     And project validation recognizes the fixture-role model as workholding rather than a target part
 
   Scenario: Linking a reusable keep-out region excludes that area from cutting passes across linked operations

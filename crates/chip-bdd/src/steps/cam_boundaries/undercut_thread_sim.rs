@@ -26,9 +26,12 @@ use super::{
 use crate::{
     driver::DriverSimSetupRequest,
     registry::{StepError, StepRegistry},
-    steps::common::{
-        box_stl_bytes, cached_toolpath, is_cut_or_finish_motion, open_polyline, project_with_model,
-        simulate_setup_for_world_with, twist_drill,
+    steps::{
+        common::{
+            box_stl_bytes, cached_toolpath, is_cut_or_finish_motion, open_polyline,
+            project_with_model, simulate_setup_for_world_with, twist_drill,
+        },
+        params::ThreadMillFault,
     },
     world::BddWorld,
 };
@@ -37,10 +40,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.given(
         "a setup with an overhanging flange part and an auto-detected lollipop 3D edge deburring operation with underside back-chamfering enabled",
         given_lollipop_underside_deburr_setup,
-    );
-    reg.when(
-        "I run volumetric 3D stock simulation on the machined part",
-        when_run_volumetric_sim_on_machined_part,
     );
     reg.then(
         "the lollipop deburring toolpath machines the underside overhang rims and removes measurable bevel material",
@@ -69,41 +68,41 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a setup with a machined plate part containing a cylindrical bore drilled to pilot size and followed by internal helical thread milling",
         given_pre_drilled_step_hole_thread_mill_setup,
     );
-    reg.then(
-        "volumetric stock simulation reports zero flute-reach diagnostics for the thread milling operation",
-        then_pre_drilled_thread_mill_zero_flute_reach,
-    );
 
     reg.given(
         "a setup with solid raw stock testing an un-drilled thread mill plunge and an over-depth thread mill exceeding cutter neck reach",
         given_thread_mill_fault_injection_setup,
     );
-    reg.when(
-        "I configure an un-drilled helical thread milling plunge into solid stock",
-        when_configure_thread_mill_no_pilot_fault,
-    );
-    reg.when(
-        "I configure an over-depth helical thread milling pass exceeding cutter neck reach",
-        when_configure_thread_mill_too_deep_fault,
-    );
-    reg.then(
-        "plunging a thread mill into solid stock reports a critical unsafe plunge diagnostic",
-        then_thread_mill_no_pilot_flags_unsafe_plunge,
+    reg.when_param(
+        "I configure a helical thread milling {fault:ThreadMillFault}",
+        when_configure_thread_mill_fault,
     );
 
     reg.given(
         "a setup with raw stock containing T-slot and dovetail undercut operations without a preceding entry throat pre-slot",
         given_undercut_missing_preslot_setup,
     );
-    reg.then(
-        "volumetric stock simulation flags critical neck-reach collisions on both the T-slot and dovetail undercut operations",
-        then_undercut_missing_preslot_flags_neck_collisions,
-    );
+}
+
+fn when_configure_thread_mill_fault(
+    world: &mut BddWorld,
+    fault: ThreadMillFault,
+) -> Result<(), StepError> {
+    match fault {
+        ThreadMillFault::UnDrilledPlungeIntoSolidStock => {
+            when_configure_thread_mill_no_pilot_fault(world)
+        }
+        ThreadMillFault::OverDepthExceedingNeckReach => {
+            when_configure_thread_mill_too_deep_fault(world)
+        }
+    }
 }
 
 // ── Shared Machined-Part Volumetric Simulation `When` Step ───────────────────────────────────────
 
-fn when_run_volumetric_sim_on_machined_part(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_run_volumetric_sim_on_machined_part(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let lollipop_len_x = world.cam_boundaries.lollipop_wall_len_x_mm;
     let sim = simulate_setup_for_world_with(
@@ -498,7 +497,9 @@ fn given_pre_drilled_step_hole_thread_mill_setup(world: &mut BddWorld) -> Result
     Ok(())
 }
 
-fn then_pre_drilled_thread_mill_zero_flute_reach(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_pre_drilled_thread_mill_zero_flute_reach(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let sim = world
         .driver_sim_results
         .first()
@@ -769,7 +770,9 @@ fn when_simulate_thread_mill_too_deep_fault(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-fn then_thread_mill_no_pilot_flags_unsafe_plunge(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_thread_mill_no_pilot_flags_unsafe_plunge(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     if world.cam_boundaries.tm_no_pilot_sims.is_empty() {
         return Err(StepError::MissingState("tm_no_pilot_sims".to_string()));
     }
@@ -935,7 +938,7 @@ fn given_undercut_missing_preslot_setup(world: &mut BddWorld) -> Result<(), Step
     Ok(())
 }
 
-fn then_undercut_missing_preslot_flags_neck_collisions(
+pub(super) fn then_undercut_missing_preslot_flags_neck_collisions(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let sim = world

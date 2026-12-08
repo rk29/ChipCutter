@@ -15,7 +15,8 @@ use crate::{
         DriverSimSetupRequest,
     },
     registry::{StepError, StepRegistry},
-    steps::common::cached_toolpath,
+    steps::{common::cached_toolpath, params::PoseRotationMode},
+    template::StepArgs,
     workflows::orientation_workholding::{
         OrientedStockOutcome, OrientedStockRequest, PerSetupModelPoseOutcome,
         PerSetupModelPoseRequest, RotaryFixtureOutcome, RotaryFixtureRequest,
@@ -73,10 +74,6 @@ pub fn register(reg: &mut StepRegistry) {
         "a 4th-axis rotary setup with cylindrical stock and a built-in rotary machine profile",
         given_rotary_setup_for_module_fixture,
     );
-    reg.when(
-        "I add a built-in 4th-axis rotary module fixture with configurable jaw chuck and tailstock to the setup",
-        when_add_rotary_module_fixture_to_setup,
-    );
     reg.then(
         "the rotary module fixture defaults to a four-jaw chuck and resolves headstock, chuck, and tailstock keep-out geometry",
         then_rotary_fixture_resolves_geometry_and_jaws,
@@ -87,16 +84,8 @@ pub fn register(reg: &mut StepRegistry) {
         given_part_for_metric_plate_flip,
     );
     reg.when(
-        "I add a default metric modular fixture plate to the setup",
-        when_add_default_metric_fixture_plate,
-    );
-    reg.when(
         "I resolve the Makera Z1 machine alias",
         when_resolve_makera_z1_machine_alias,
-    );
-    reg.when(
-        "I run the modular fixture plate flip wizard with two clamps",
-        when_run_modular_plate_flip_wizard_two_clamps,
     );
     reg.then(
         "the metric modular fixture plate defaults to a staggered combined hole grid",
@@ -116,13 +105,9 @@ pub fn register(reg: &mut StepRegistry) {
         "a two-setup project sharing one 3D part model with stock carryover from Setup 1 to Setup 2",
         given_two_setup_shared_model_carryover,
     );
-    reg.when(
-        "I orient and position the part in Setup 1 using axis-angle rotation and linear placement",
-        when_orient_part_in_setup1_axis_angle,
-    );
-    reg.when(
-        "I orient and position the part in Setup 2 independently using Euler angles and linear placement",
-        when_orient_part_in_setup2_euler,
+    reg.when_template(
+        "I orient and position the part in Setup {setup:usize} using {rotation:PoseRotationMode} and linear placement",
+        when_orient_part_in_setup_pose,
     );
     reg.then(
         "Setup 1 and Setup 2 resolve independent part bounds without altering each other",
@@ -203,7 +188,9 @@ fn given_rotary_setup_for_module_fixture(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-fn when_add_rotary_module_fixture_to_setup(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn when_add_rotary_module_fixture_to_setup(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let req = world
         .orientation_workholding
         .rotary_req
@@ -511,7 +498,7 @@ fn given_part_for_metric_plate_flip(world: &mut BddWorld) -> Result<(), StepErro
     Ok(())
 }
 
-fn when_add_default_metric_fixture_plate(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn when_add_default_metric_fixture_plate(world: &mut BddWorld) -> Result<(), StepError> {
     let mut plate_proj = world
         .project
         .clone()
@@ -562,7 +549,9 @@ fn when_resolve_makera_z1_machine_alias(world: &mut BddWorld) -> Result<(), Step
     Ok(())
 }
 
-fn when_run_modular_plate_flip_wizard_two_clamps(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn when_run_modular_plate_flip_wizard_two_clamps(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let mut project = world
         .project
         .take()
@@ -752,6 +741,18 @@ fn given_two_setup_shared_model_carryover(world: &mut BddWorld) -> Result<(), St
     world.orientation_workholding.model_pose_req = Some(req);
     world.cam_2d.expected_undo_check = Some(then_undo_restores_setup2_pose);
     Ok(())
+}
+
+fn when_orient_part_in_setup_pose(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+    let setup = args.usize("setup")?;
+    let rotation: PoseRotationMode = args.param("rotation")?;
+    match (setup, rotation) {
+        (1, PoseRotationMode::AxisAngle) => when_orient_part_in_setup1_axis_angle(world),
+        (2, PoseRotationMode::EulerAngles) => when_orient_part_in_setup2_euler(world),
+        other => Err(StepError::InvalidParameter(format!(
+            "unsupported (setup, rotation) combination: {other:?}"
+        ))),
+    }
 }
 
 fn when_orient_part_in_setup1_axis_angle(world: &mut BddWorld) -> Result<(), StepError> {

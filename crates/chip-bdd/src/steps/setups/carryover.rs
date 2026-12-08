@@ -28,10 +28,6 @@ pub fn register(reg: &mut StepRegistry) {
         "Setup 2 flips the part 180 degrees and enables stock carryover from Setup 1",
         given_setup2_flips_180_with_carryover,
     );
-    reg.when(
-        "I run stock simulation across all setups",
-        when_run_stock_simulation_across_all_setups,
-    );
     reg.then(
         "Setup 2 begins from the stock already machined by Setup 1 rather than an uncut raw block",
         then_setup2_begins_from_setup1_remaining_stock,
@@ -172,7 +168,9 @@ fn given_setup2_flips_180_with_carryover(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-fn when_run_stock_simulation_across_all_setups(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_run_stock_simulation_across_all_setups(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     if let Some(res) = crate::steps::keepout_reach::try_sim_fixture_trimmed(world) {
         return res;
     }

@@ -25,7 +25,7 @@ use crate::{
         common::{
             cached_toolpath, flat_endmill, project_with_model, rect_ccw_centered, twist_drill,
         },
-        params::SuppressionOutput,
+        params::{AdvisorHazardOutcome, SuppressionOutput},
     },
     world::BddWorld,
 };
@@ -84,14 +84,24 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "I apply the recommended Machinability Advisor fixes",
         when_apply_recommended_advisor_fix,
     );
-    reg.then(
-        "the Machinability Advisor flags a critical cutting hazard",
-        then_initial_advisor_flags_critical_hazard_with_fix,
+    reg.then_param(
+        "the Machinability Advisor reports {outcome:AdvisorHazardOutcome}",
+        then_advisor_reports_hazard_outcome,
     );
-    reg.then(
-        "the Machinability Advisor reports zero critical hazards",
-        then_advisor_after_fix_resolves_critical_hazard,
-    );
+}
+
+fn then_advisor_reports_hazard_outcome(
+    world: &mut BddWorld,
+    outcome: AdvisorHazardOutcome,
+) -> Result<(), StepError> {
+    match outcome {
+        AdvisorHazardOutcome::CriticalCuttingHazard => {
+            then_initial_advisor_flags_critical_hazard_with_fix(world)
+        }
+        AdvisorHazardOutcome::ZeroCriticalHazards => {
+            then_advisor_after_fix_resolves_critical_hazard(world)
+        }
+    }
 }
 
 // ── Operation Suppression & Upstream Rest Invalidation ───────────────────────────────────────────

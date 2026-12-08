@@ -43,17 +43,13 @@ use crate::{
     registry::{StepError, StepRegistry},
     steps::{
         cad::build_parametric_plate_step,
-        params::{FormulaInputKind, ViewportPickRole},
+        params::{FormulaInputKind, HistoryAction, ViewportPickRole},
     },
     world::BddWorld,
 };
 
 pub fn register(reg: &mut StepRegistry) {
     // File 6: browser_tree_and_reordering.feature
-    reg.given(
-        "an open project in the Project Browser containing a model, sketch, keep-out region, tool, setup, fixture, and operation",
-        given_rich_project_in_browser,
-    );
     reg.when(
         "I select each item row in the Project Browser",
         when_select_each_item_row_in_browser,
@@ -63,10 +59,6 @@ pub fn register(reg: &mut StepRegistry) {
         then_verify_browser_selection_focuses_inspectors,
     );
 
-    reg.given(
-        "an open project with multiple setups, operations, sketches, keep-out regions, and fixtures in the Project Browser",
-        given_project_with_multiple_reorderable_sections,
-    );
     reg.when(
         "I reorder items within their own sections in the Project Browser",
         when_reorder_within_sections,
@@ -84,8 +76,11 @@ pub fn register(reg: &mut StepRegistry) {
         then_verify_cross_section_drops_rejected,
     );
 
-    // Shared canonical Undo step (document history, machine switch swap, measured bottom height, setup pose)
-    reg.when("I invoke Undo", when_invoke_undo);
+    // Shared canonical Undo/Redo history step
+    reg.when_param(
+        "I invoke {action:HistoryAction}",
+        when_invoke_history_action,
+    );
 
     // File 7: undo_redo_document_history.feature
     reg.given(
@@ -97,16 +92,8 @@ pub fn register(reg: &mut StepRegistry) {
         when_perform_sequential_project_edits,
     );
     reg.when(
-        "I redo the undone project edit",
-        when_redo_undone_project_edit,
-    );
-    reg.when(
         "I apply a new branching edit to the project",
         when_apply_branching_project_edit,
-    );
-    reg.then(
-        "Undo and Redo restore each exact prior project state",
-        then_verify_undo_redo_state_restoration,
     );
     reg.then(
         "the new branching edit clears the remaining Redo history",
@@ -203,7 +190,7 @@ fn then_verify_viewport_picks_for_role(
 
 // ── Project Browser selection -> inspector focus ─────────────────────────────────────────────────
 
-fn given_rich_project_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn given_rich_project_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_rich_project_in_browser")?;
     let suffix = world.rng.u32_range("browser_sel_suffix", 100, 999);
     let circle_dia = world.rng.f64_step("browser_sel_circle_mm", 12.0, 28.0, 4.0);
@@ -409,7 +396,9 @@ fn then_verify_browser_selection_focuses_inspectors(world: &mut BddWorld) -> Res
 
 // ── Drag-and-drop reordering & cross-section rejection ───────────────────────────────────────────
 
-fn given_project_with_multiple_reorderable_sections(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn given_project_with_multiple_reorderable_sections(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     world.require_gui("given_project_with_multiple_reorderable_sections")?;
     let suffix = world.rng.u32_range("drag_suffix", 100, 999);
     let mut project = ProjectDocument::new(format!("Drag Reorder Job {suffix}"));
@@ -718,7 +707,23 @@ fn when_perform_sequential_project_edits(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
+fn when_invoke_history_action(
+    world: &mut BddWorld,
+    action: HistoryAction,
+) -> Result<(), StepError> {
+    match action {
+        HistoryAction::Undo => when_invoke_undo(world),
+        HistoryAction::Redo => when_redo_undone_project_edit(world),
+    }
+}
+
 fn when_invoke_undo(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.gui_state.rename_capture.is_some() || world.gui_state.menu_capture.is_some() {
+        return super::browser_controls::when_invoke_undo_in_browser(world);
+    }
+    if world.materials.pre_apply_project.is_some() {
+        return crate::steps::materials::when_invoke_undo_to_restore_prior_cutting_preset(world);
+    }
     if let Some(res) = crate::steps::orientation_workholding::try_undo_setup2_pose(world) {
         return res;
     }
@@ -894,7 +899,9 @@ pub fn verify_undo_redo_history(
     verify_branch_clears_redo_stack(can_redo_after_branch, redo_label_after_branch)
 }
 
-fn then_verify_undo_redo_state_restoration(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn then_verify_undo_redo_state_restoration(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     verify_undo_redo_state_checks(
         &world.gui_state.history_checks,
         world.gui_state.history_undo_branch_restored,

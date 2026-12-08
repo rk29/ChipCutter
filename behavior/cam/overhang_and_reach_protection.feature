@@ -7,22 +7,22 @@ Feature: Overhang Avoidance and Cutter Reach Protection
   Scenario: 3-axis roughing and waterline operations with a wider-shank cutter warn of shank reach limits and avoid overhanging roofs
     Given a setup with an overhanging T-flange part machined by 3D Adaptive roughing and 3D waterline operations using a reduced-flute wider-shank cutter
     When I generate toolpaths for the setup
-    And I run volumetric 3D stock simulation for the setup
+    And I run volumetric 3D stock simulation
     Then both 3-axis operations emit reach-limit warnings
     And volumetric stock simulation reports zero shank rubs
-    And volumetric stock simulation reports zero critical collisions or gouges
+    And volumetric stock simulation reports zero critical crashes or gouges
 
   Scenario: 3-axis roughing and waterline operations with limited stickout warn of holder clearance limits and avoid tall overhanging roofs
-    Given a setup with a tall overhanging T-flange part machined by 3D Adaptive roughing and 3D waterline operations using a limited-stickout cutter
+    Given a setup with an overhanging T-flange part machined by 3D Adaptive roughing and 3D waterline operations using a limited-stickout cutter
     When I generate toolpaths for the setup
-    And I run volumetric 3D stock simulation for the setup
+    And I run volumetric 3D stock simulation
     Then both 3-axis operations emit reach-limit warnings
-    And volumetric stock simulation reports zero critical collisions or gouges
+    And volumetric stock simulation reports zero critical crashes or gouges
 
   Scenario: 2.5D operations beneath an overhanging bridge warn by default and stay clear when overhang avoidance is enabled
     Given a setup with an overhanging bridge part and lower-shelf facing, pocket, contour, and drilling operations comparing default overhang warnings against overhang avoidance
     When I generate toolpaths for the setup
-    And I run volumetric 3D stock simulation for the setup
+    And I run volumetric 3D stock simulation
     Then toolpath generation emits a diagnostic warning
     And the overhang-avoiding 2.5D operations generate safe passes and skip occluded holes
     And volumetric stock simulation reports zero target-part gouges or holder collisions

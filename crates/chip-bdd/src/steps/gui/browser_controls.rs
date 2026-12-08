@@ -3,9 +3,19 @@
 use chip_cam::{OperationStatus, Setup, WorkOffsetSlot};
 use egui::{Pos2, Rect};
 
-use super::state::{
-    ContextMenuCapture, ContextMenuUndoTarget, InlineRenameCapture, KeepOutSetupHoverCapture,
-    MAX_CONTROL_HOVER_SHIFT_PX, OpHoverCapture,
+use super::{
+    browser_and_undo::{
+        given_project_with_multiple_reorderable_sections, given_rich_project_in_browser,
+    },
+    state::{
+        ContextMenuCapture, ContextMenuUndoTarget, InlineRenameCapture, KeepOutSetupHoverCapture,
+        MAX_CONTROL_HOVER_SHIFT_PX, OpHoverCapture,
+    },
+    viewport_and_hover::{
+        given_open_project_with_sketch_in_browser,
+        then_clicking_toggles_visibility_without_deleting,
+        then_sketch_hover_stationary_and_no_overlap, when_move_pointer_over_sketch_visibility_icon,
+    },
 };
 use crate::{
     builders::gui_harness::{
@@ -13,87 +23,49 @@ use crate::{
         find_text_rect_containing, key_press, trailing_widget_clusters,
     },
     registry::{StepError, StepRegistry},
-    steps::params::{BrowserDupTarget, BrowserOpKind},
+    steps::params::{
+        BrowserDupTarget, BrowserHoverTarget, BrowserProjectFixture, BrowserRowKind,
+        BrowserRowToggleControl, InlineRenameAction, InlineRenameOutcome,
+    },
     world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // ── behavior/gui/browser_controls_and_menus.feature ──────────────────────────────────────
+    // ── Unified Project Browser fixtures, hover stationarity, click-toggle safety, & inline rename
     reg.given_param(
-        "an open project containing a {state:BrowserOpKind} operation in the Project Browser",
-        given_project_with_browser_op_kind,
+        "an open project with {fixture:BrowserProjectFixture} in the Project Browser",
+        given_project_with_browser_fixture,
     );
-    reg.when(
-        "I hover over the hidden operation's visibility control in the Project Browser",
-        when_hover_hidden_op_visibility,
+    reg.when_param(
+        "I hover over the {target:BrowserHoverTarget} in the Project Browser",
+        when_hover_browser_target,
     );
-    reg.when(
-        "I click the hidden operation's visibility control to toggle visibility",
-        when_click_hidden_op_visibility,
+    reg.when_param(
+        "I click the {control:BrowserRowToggleControl} in the Project Browser",
+        when_click_browser_toggle_control,
     );
-    reg.then(
-        "the operation's visibility and suppression controls remain stationary on hover with Delete and Duplicate positioned strictly to the left",
-        then_op_hover_controls_stationary_and_ordered,
+    reg.then_param(
+        "the {row:BrowserRowKind} hover controls remain stationary with Delete positioned strictly to the left",
+        then_browser_row_hover_controls_stationary,
     );
-    reg.then(
-        "clicking the visibility slot toggles the operation's visibility without deleting or duplicating it",
-        then_clicking_op_visibility_toggles_safely,
-    );
-
-    reg.given(
-        "an open project containing a keep-out region and setups in the Project Browser",
-        given_project_with_keepout_and_setups_in_browser,
-    );
-    reg.when(
-        "I hover over and click the keep-out region's suppression control in the Project Browser",
-        when_hover_and_click_keepout_suppression,
-    );
-    reg.when(
-        "I hover over the single setup row in the Project Browser",
-        when_hover_single_setup_row,
-    );
-    reg.when(
-        "I add a second setup and hover over the first setup row in the Project Browser",
-        when_add_second_setup_and_hover_first_setup_row,
-    );
-    reg.then(
-        "the keep-out suppression control stays stationary on hover with Delete leftmost and toggles suppression without deleting the keep-out region",
-        then_keepout_hover_stationary_and_toggles,
-    );
-    reg.then(
-        "adding a second setup keeps the setup action controls stationary while placing the Delete control leftmost",
-        then_setup_hover_controls_stationary_with_trash_leftmost,
+    reg.then_param(
+        "clicking the {control:BrowserRowToggleControl} toggles state without deleting the item",
+        then_clicking_browser_toggle_control_safely,
     );
 
     reg.when(
         "I start inline renaming on the operation in the Project Browser",
         when_start_inline_rename_on_operation,
     );
-    reg.when(
-        "I type a temporary name and cancel inline renaming with Escape",
-        when_cancel_inline_rename_with_escape,
+    reg.when_param(
+        "I finish inline renaming on the operation by {action:InlineRenameAction}",
+        when_finish_inline_rename_on_operation,
     );
-    reg.when(
-        "I rename the operation inline to a new name and commit with Enter",
-        when_commit_inline_rename_with_enter,
-    );
-    reg.when(
-        "I invoke Undo in the Project Browser",
-        when_invoke_undo_in_browser,
-    );
-    reg.then(
-        "canceling inline rename preserves the original operation name",
-        then_cancel_inline_rename_preserves_original_name,
-    );
-    reg.then(
-        "committing inline rename with Enter applies the new operation name",
-        then_commit_inline_rename_applies_new_name,
+    reg.then_param(
+        "inline renaming {outcome:InlineRenameOutcome} operation name",
+        then_verify_inline_rename_outcome,
     );
 
-    reg.given(
-        "an open project in the Project Browser with a keep-out region, embedded tool, setup, fixture, sketch, and up-to-date operation",
-        given_rich_project_for_context_menus,
-    );
     reg.when(
         "I apply and suppress the keep-out region from its Project Browser context menu",
         when_context_menu_apply_and_suppress_keepout,
@@ -128,13 +100,112 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-fn given_project_with_browser_op_kind(
+fn given_project_with_browser_fixture(
     world: &mut BddWorld,
-    kind: BrowserOpKind,
+    fixture: BrowserProjectFixture,
 ) -> Result<(), StepError> {
-    match kind {
-        BrowserOpKind::Hidden => given_project_with_hidden_op_in_browser(world),
-        BrowserOpKind::Named => given_project_with_named_op_for_rename(world),
+    match fixture {
+        BrowserProjectFixture::HiddenOperation => given_project_with_hidden_op_in_browser(world),
+        BrowserProjectFixture::NamedOperation => given_project_with_named_op_for_rename(world),
+        BrowserProjectFixture::KeepOutAndSetups => {
+            given_project_with_keepout_and_setups_in_browser(world)
+        }
+        BrowserProjectFixture::Sketch => given_open_project_with_sketch_in_browser(world),
+        BrowserProjectFixture::ContextMenuItems => given_rich_project_for_context_menus(world),
+        BrowserProjectFixture::InspectorSelectionHierarchy => given_rich_project_in_browser(world),
+        BrowserProjectFixture::MultipleReorderableSections => {
+            given_project_with_multiple_reorderable_sections(world)
+        }
+    }
+}
+
+fn when_hover_browser_target(
+    world: &mut BddWorld,
+    target: BrowserHoverTarget,
+) -> Result<(), StepError> {
+    match target {
+        BrowserHoverTarget::HiddenOpVisibility => when_hover_hidden_op_visibility(world),
+        BrowserHoverTarget::KeepOutSuppression => when_hover_keepout_suppression(world),
+        BrowserHoverTarget::SingleSetupRow => when_hover_single_setup_row(world),
+        BrowserHoverTarget::FirstSetupRowAfterAddingSecond => {
+            when_add_second_setup_and_hover_first_setup_row(world)
+        }
+        BrowserHoverTarget::SketchVisibility => {
+            when_move_pointer_over_sketch_visibility_icon(world)
+        }
+    }
+}
+
+fn when_click_browser_toggle_control(
+    world: &mut BddWorld,
+    control: BrowserRowToggleControl,
+) -> Result<(), StepError> {
+    match control {
+        BrowserRowToggleControl::OperationVisibility => when_click_hidden_op_visibility(world),
+        BrowserRowToggleControl::KeepOutSuppression => when_click_keepout_suppression(world),
+        BrowserRowToggleControl::SketchVisibility => Ok(()),
+    }
+}
+
+fn then_browser_row_hover_controls_stationary(
+    world: &mut BddWorld,
+    row: BrowserRowKind,
+) -> Result<(), StepError> {
+    match row {
+        BrowserRowKind::Operation => then_op_hover_controls_stationary_and_ordered(world),
+        BrowserRowKind::KeepOutRegion => {
+            let cap = world
+                .gui_state
+                .keepout_setup_hover
+                .as_ref()
+                .ok_or_else(|| {
+                    StepError::Execution("missing keepout_setup_hover capture".to_string())
+                })?;
+            verify_keepout_hover_controls(cap)
+        }
+        BrowserRowKind::Setup => then_setup_hover_controls_stationary_with_trash_leftmost(world),
+        BrowserRowKind::Sketch => then_sketch_hover_stationary_and_no_overlap(world),
+    }
+}
+
+fn then_clicking_browser_toggle_control_safely(
+    world: &mut BddWorld,
+    control: BrowserRowToggleControl,
+) -> Result<(), StepError> {
+    match control {
+        BrowserRowToggleControl::OperationVisibility => {
+            then_clicking_op_visibility_toggles_safely(world)
+        }
+        BrowserRowToggleControl::KeepOutSuppression => {
+            then_keepout_suppression_toggled_without_delete(world)
+        }
+        BrowserRowToggleControl::SketchVisibility => {
+            then_clicking_toggles_visibility_without_deleting(world)
+        }
+    }
+}
+
+fn when_finish_inline_rename_on_operation(
+    world: &mut BddWorld,
+    action: InlineRenameAction,
+) -> Result<(), StepError> {
+    match action {
+        InlineRenameAction::CancelWithEscape => when_cancel_inline_rename_with_escape(world),
+        InlineRenameAction::CommitWithEnter => when_commit_inline_rename_with_enter(world),
+    }
+}
+
+fn then_verify_inline_rename_outcome(
+    world: &mut BddWorld,
+    outcome: InlineRenameOutcome,
+) -> Result<(), StepError> {
+    match outcome {
+        InlineRenameOutcome::CancelsAndPreservesOriginal => {
+            then_cancel_inline_rename_preserves_original_name(world)
+        }
+        InlineRenameOutcome::CommitsAndAppliesNew => {
+            then_commit_inline_rename_applies_new_name(world)
+        }
     }
 }
 
@@ -420,7 +491,7 @@ fn given_project_with_keepout_and_setups_in_browser(world: &mut BddWorld) -> Res
     Ok(())
 }
 
-fn when_hover_and_click_keepout_suppression(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_hover_keepout_suppression(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
         .project
         .clone()
@@ -460,15 +531,38 @@ fn when_hover_and_click_keepout_suppression(world: &mut BddWorld) -> Result<(), 
     cap.hovered_avoid_dup = hovered_avoid[1];
     cap.hovered_avoid_chk = hovered_avoid[2];
 
+    world.gui_state.browser = Some(h);
+    Ok(())
+}
+
+fn when_click_keepout_suppression(world: &mut BddWorld) -> Result<(), StepError> {
+    let chk_pos = world
+        .gui_state
+        .keepout_setup_hover
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing keepout_setup_hover state".to_string()))?
+        .unhovered_avoid_chk
+        .center();
+    let h = world
+        .gui_state
+        .browser
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
     let _ = h.step(click_btn(chk_pos, egui::PointerButton::Primary));
-    cap.avoid_count_after_click = h.project.avoid_regions.len();
-    cap.avoid_suppressed_after_click = h
+    let count_after = h.project.avoid_regions.len();
+    let suppressed_after = h
         .project
         .avoid_regions
         .first()
         .is_some_and(|r| r.suppressed);
 
-    world.gui_state.browser = Some(h);
+    let cap = world
+        .gui_state
+        .keepout_setup_hover
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing keepout_setup_hover state".to_string()))?;
+    cap.avoid_count_after_click = count_after;
+    cap.avoid_suppressed_after_click = suppressed_after;
     Ok(())
 }
 
@@ -545,13 +639,12 @@ fn when_add_second_setup_and_hover_first_setup_row(world: &mut BddWorld) -> Resu
     Ok(())
 }
 
-fn then_keepout_hover_stationary_and_toggles(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_keepout_suppression_toggled_without_delete(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .keepout_setup_hover
         .as_ref()
         .ok_or_else(|| StepError::Execution("missing keepout_setup_hover capture".to_string()))?;
-    verify_keepout_hover_controls(cap)?;
     if cap.avoid_count_after_click != 1 || !cap.avoid_suppressed_after_click {
         return Err(StepError::Assertion(format!(
             "clicking keep-out checkbox must suppress without deleting: count={}, suppressed={}",
@@ -704,7 +797,7 @@ fn when_commit_inline_rename_with_enter(world: &mut BddWorld) -> Result<(), Step
     Ok(())
 }
 
-fn when_invoke_undo_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_invoke_undo_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
     let h = world
         .gui_state
         .browser

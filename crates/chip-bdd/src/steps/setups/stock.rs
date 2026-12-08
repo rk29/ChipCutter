@@ -6,19 +6,23 @@ use chip_cam::{
 };
 use chip_math::{DVec3, ParamLength};
 
-use super::{helpers::verify_validation_report_has_error_matching, state::StockExpectation};
+use super::{
+    helpers::verify_validation_report_has_error_matching,
+    rotary::given_3d_part_inside_cylindrical_stock, state::StockExpectation,
+    wcs::given_3d_part_in_raw_stock,
+};
 use crate::{
     builders::project::build_plate_project_and_doc_named,
     registry::{StepError, StepRegistry},
-    steps::params::InvalidCarryoverRef,
+    steps::params::{FixedStockFault, InvalidCarryoverRef, PartStockConfig},
     world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // ── Stock modes & validation ───────────────────────────────────────────────────────────────
-    reg.given(
-        "a 3D part model with generated dimensions",
-        given_3d_part_model,
+    reg.given_param(
+        "a 3D part model in {stock:PartStockConfig} with generated dimensions",
+        given_3d_part_model_in_stock,
     );
     reg.when(
         "I resolve the setup across relative box, fixed box, and cylindrical stock modes",
@@ -28,13 +32,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "each stock mode computes exact setup stock bounds matching the generated parameters",
         then_stock_modes_compute_exact_bounds,
     );
-    reg.when(
-        "I configure fixed stock smaller than the part",
-        when_configure_fixed_stock_smaller_than_part,
-    );
-    reg.when(
-        "I configure fixed stock with a non-positive dimension",
-        when_configure_fixed_stock_non_positive,
+    reg.when_param(
+        "I configure fixed stock {fault:FixedStockFault}",
+        when_configure_fixed_stock_fault,
     );
 
     reg.given(
@@ -45,6 +45,27 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "I configure stock carryover to reference {rel:InvalidCarryoverRef} setup",
         when_configure_invalid_carryover_ref,
     );
+}
+
+fn given_3d_part_model_in_stock(
+    world: &mut BddWorld,
+    stock: PartStockConfig,
+) -> Result<(), StepError> {
+    match stock {
+        PartStockConfig::Default => given_3d_part_model(world),
+        PartStockConfig::RelativeBox => given_3d_part_in_raw_stock(world),
+        PartStockConfig::Cylindrical => given_3d_part_inside_cylindrical_stock(world),
+    }
+}
+
+fn when_configure_fixed_stock_fault(
+    world: &mut BddWorld,
+    fault: FixedStockFault,
+) -> Result<(), StepError> {
+    match fault {
+        FixedStockFault::SmallerThanPart => when_configure_fixed_stock_smaller_than_part(world),
+        FixedStockFault::NonPositiveDimension => when_configure_fixed_stock_non_positive(world),
+    }
 }
 
 fn when_configure_invalid_carryover_ref(

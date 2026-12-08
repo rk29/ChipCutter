@@ -18,6 +18,6 @@ Feature: DXF and SVG 2D Vector Artwork Import
     And the upper-quadrant shape is flipped into machining orientation
 
   Scenario: Importing a malformed DXF or SVG file fails with a clear parse error
-    Given a malformed DXF or SVG vector file
+    Given a malformed DXF or SVG vector file on disk
     When I attempt to import the invalid file
-    Then importing the invalid file fails with an actionable error
+    Then attempting to import rejects the invalid file with a clear error

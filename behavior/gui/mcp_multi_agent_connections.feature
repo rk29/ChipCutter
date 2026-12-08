@@ -18,7 +18,7 @@ Feature: Multi-Agent Status Bar Active Connection Counts
     Then the bottom status bar displays 1 active connection
     When I connect 1 external automation agent to the running automation server
     Then the bottom status bar displays 2 active connections
-    And the bottom status bar displays a plural multi-agent indicator with sanitized details for all connected agents and stable layout
+    And the connected-agent details are sanitized with stable layout
 
   Scenario: Disconnecting connected automation agents decrements the active connection count back to listening
     Given an open desktop workspace

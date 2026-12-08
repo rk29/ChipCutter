@@ -5,7 +5,7 @@ Feature: 4th-Axis Rotary Setup Configuration
   So that 4th-axis rotary jobs have safe clearance envelopes and cannot be assigned to standard 3-axis setups
 
   Scenario: Enabling a 4th-axis rotary setup establishes the rotary centerline, clearance radius, and chuck keep-out zone
-    Given a 3D part model inside cylindrical stock with generated dimensions
+    Given a 3D part model in cylindrical stock with generated dimensions
     When I enable a 4th-axis rotary setup with generated axis, centerline offset, clearance offset, and chuck dimensions
     Then the resolved setup establishes the expected rotary centerline, clearance radius outside the stock, and chuck keep-out zone
 

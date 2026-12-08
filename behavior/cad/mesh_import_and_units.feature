@@ -10,6 +10,6 @@ Feature: Triangle Mesh Import, Unit Conversion, and Archive Safety
     Then the imported model bounds match the generated dimensions within geometric tolerance
 
   Scenario: Importing a malformed or path-traversal triangle mesh archive is rejected with a clear error
-    Given a malformed or path-traversal triangle mesh archive
+    Given a malformed or path-traversal triangle mesh archive on disk
     When I attempt to import the invalid file
-    Then importing the invalid file fails with an actionable error
+    Then attempting to import rejects the invalid file with a clear error

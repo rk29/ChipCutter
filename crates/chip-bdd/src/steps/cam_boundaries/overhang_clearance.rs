@@ -23,29 +23,24 @@ use super::{
 };
 use crate::{
     registry::{StepError, StepRegistry},
-    steps::common::{
-        cached_toolpath, find_starter_flat_endmill, flat_endmill, project_with_model, twist_drill,
+    steps::{
+        common::{
+            cached_toolpath, find_starter_flat_endmill, flat_endmill, project_with_model,
+            twist_drill,
+        },
+        params::OverhangReachCutter,
     },
     world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    reg.given(
-        "a setup with an overhanging T-flange part machined by 3D Adaptive roughing and 3D waterline operations using a reduced-flute wider-shank cutter",
-        given_overhang_tflange_wider_shank,
+    reg.given_param(
+        "a setup with an overhanging T-flange part machined by 3D Adaptive roughing and 3D waterline operations using a {cutter:OverhangReachCutter} cutter",
+        given_overhang_tflange_with_cutter,
     );
     reg.then(
         "both 3-axis operations emit reach-limit warnings",
         then_both_3axis_ops_emit_reach_limit_warnings,
-    );
-    reg.then(
-        "volumetric stock simulation reports zero shank rubs",
-        then_volumetric_sim_reports_zero_shank_rubs,
-    );
-
-    reg.given(
-        "a setup with a tall overhanging T-flange part machined by 3D Adaptive roughing and 3D waterline operations using a limited-stickout cutter",
-        given_overhang_tflange_limited_stickout,
     );
 
     reg.given(
@@ -56,10 +51,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the overhang-avoiding 2.5D operations generate safe passes and skip occluded holes",
         then_overhang_bridge_avoiding_25d_skips_occluded,
     );
-    reg.then(
-        "volumetric stock simulation reports zero target-part gouges or holder collisions",
-        then_volumetric_sim_reports_zero_gouges_or_holder_collisions,
-    );
 
     reg.given(
         "a setup with a standard non-overhanging prismatic bracket configured with facing, pocket, contour, drilling, and edge chamfering operations",
@@ -69,6 +60,16 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "none of the standard prismatic 2.5D operations emit false overhang warnings",
         then_prismatic_bracket_emits_zero_overhang_warnings,
     );
+}
+
+fn given_overhang_tflange_with_cutter(
+    world: &mut BddWorld,
+    cutter: OverhangReachCutter,
+) -> Result<(), StepError> {
+    match cutter {
+        OverhangReachCutter::ReducedFluteWiderShank => given_overhang_tflange_wider_shank(world),
+        OverhangReachCutter::LimitedStickout => given_overhang_tflange_limited_stickout(world),
+    }
 }
 
 // ── Wider-Shank Overhang Reach Limits ────────────────────────────────────────────────────────────
@@ -165,7 +166,9 @@ fn then_overhang_wider_shank_warns(world: &mut BddWorld) -> Result<(), StepError
     )
 }
 
-fn then_volumetric_sim_reports_zero_shank_rubs(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_volumetric_sim_reports_zero_shank_rubs(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let sim = world
         .driver_sim_results
         .first()
@@ -547,7 +550,7 @@ fn then_overhang_bridge_avoiding_25d_skips_occluded(world: &mut BddWorld) -> Res
     Ok(())
 }
 
-fn then_volumetric_sim_reports_zero_gouges_or_holder_collisions(
+pub(super) fn then_volumetric_sim_reports_zero_gouges_or_holder_collisions(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let sim = world

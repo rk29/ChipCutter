@@ -15,10 +15,6 @@ use crate::{
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // ── 4th-axis rotary setup configuration ────────────────────────────────────────────────────
-    reg.given(
-        "a 3D part model inside cylindrical stock with generated dimensions",
-        given_3d_part_inside_cylindrical_stock,
-    );
     reg.when(
         "I enable a 4th-axis rotary setup with generated axis, centerline offset, clearance offset, and chuck dimensions",
         when_enable_rotary_setup,
@@ -36,7 +32,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
 // ── 4th-Axis Rotary Setup Configuration ──────────────────────────────────────────────────────────
 
-fn given_3d_part_inside_cylindrical_stock(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn given_3d_part_inside_cylindrical_stock(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let lx = world.rng.f64_step("rot_part_x_mm", 36.0, 64.0, 2.0);
     let ly = world.rng.f64_step("rot_part_y_mm", 16.0, 26.0, 2.0);
     let lz = world.rng.f64_step("rot_part_z_mm", 16.0, 26.0, 2.0);

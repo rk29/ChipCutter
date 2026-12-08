@@ -81,6 +81,42 @@ pub(crate) fn try_verify_lollipop_undercut_roof(
     None
 }
 
+pub(crate) fn when_run_volumetric_sim_on_machined_part(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    undercut_thread_sim::when_run_volumetric_sim_on_machined_part(world)
+}
+
+pub(crate) fn then_pre_drilled_thread_mill_zero_flute_reach(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    undercut_thread_sim::then_pre_drilled_thread_mill_zero_flute_reach(world)
+}
+
+pub(crate) fn then_thread_mill_no_pilot_flags_unsafe_plunge(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    undercut_thread_sim::then_thread_mill_no_pilot_flags_unsafe_plunge(world)
+}
+
+pub(crate) fn then_undercut_missing_preslot_flags_neck_collisions(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    undercut_thread_sim::then_undercut_missing_preslot_flags_neck_collisions(world)
+}
+
+pub(crate) fn then_volumetric_sim_reports_zero_shank_rubs(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    overhang_clearance::then_volumetric_sim_reports_zero_shank_rubs(world)
+}
+
+pub(crate) fn then_volumetric_sim_reports_zero_gouges_or_holder_collisions(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    overhang_clearance::then_volumetric_sim_reports_zero_gouges_or_holder_collisions(world)
+}
+
 pub(crate) fn try_verify_inside_out_island_helical_entry(
     world: &mut BddWorld,
 ) -> Option<Result<(), StepError>> {

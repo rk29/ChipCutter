@@ -29,7 +29,7 @@ use crate::{
     },
     gen_ctx::GenCtx,
     registry::{StepError, StepRegistry},
-    steps::params::DowelPinZDatum,
+    steps::params::{DowelPinZDatum, PostDialect},
     world::BddWorld,
 };
 
@@ -65,16 +65,8 @@ pub fn register(reg: &mut StepRegistry) {
         given_setup_with_plate_and_named_ref_pin,
     );
     reg.when(
-        "I add a modular fixture plate with grid-snapped dowel pins and low-profile bolt-down clamps",
-        when_add_plate_with_grid_snapped_hardware,
-    );
-    reg.when(
         "I attempt to place a dowel pin on a threaded hole and a clamp on a reamed hole",
         when_attempt_incompatible_plate_slot_placement,
-    );
-    reg.when(
-        "I run the vise-to-fixture-plate dowel flip wizard with generated plate preset, flip axis, pin count, and clamp count",
-        when_run_plate_flip_wizard,
     );
     reg.when_param(
         "I anchor the setup work coordinate system to the reference dowel pin with a {datum:DowelPinZDatum} top Z datum",
@@ -120,14 +112,20 @@ pub fn register(reg: &mut StepRegistry) {
         "setup inspection reports the exact XY offset from the probed reference pin to the work coordinate system origin and part center",
         then_setup_inspect_reports_exact_pin_to_origin_offset,
     );
-    reg.then(
-        "posted GRBL G-code headers report the pin-to-origin XY offset and opt-in probe macro within controller line-length limits",
-        then_grbl_headers_report_offset_and_probe_macro,
+    reg.then_param(
+        "posted {dialect:PostDialect} G-code headers report the pin-to-origin XY offset and opt-in probe macro",
+        then_dialect_headers_report_offset_and_probe_macro,
     );
-    reg.then(
-        "posted LinuxCNC G-code headers report the pin-to-origin XY offset and opt-in probe macro",
-        then_linuxcnc_headers_report_offset_and_probe_macro,
-    );
+}
+
+fn then_dialect_headers_report_offset_and_probe_macro(
+    world: &mut BddWorld,
+    dialect: PostDialect,
+) -> Result<(), StepError> {
+    match dialect {
+        PostDialect::Grbl => then_grbl_headers_report_offset_and_probe_macro(world),
+        PostDialect::LinuxCnc => then_linuxcnc_headers_report_offset_and_probe_macro(world),
+    }
 }
 
 // ── Shared Setup / Driver Helpers ────────────────────────────────────────────────────────────
@@ -348,7 +346,9 @@ fn given_setup_with_plate_and_named_ref_pin(world: &mut BddWorld) -> Result<(), 
 
 // ── When Steps ───────────────────────────────────────────────────────────────────────────────
 
-fn when_add_plate_with_grid_snapped_hardware(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn when_add_plate_with_grid_snapped_hardware(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     // Select alternating-grid presets so invalid pin-on-threaded and clamp-on-reamed placements
     // are strictly rejected (`SmwMetric20mm` now defaults to `StaggeredCombined` where every slot
     // accepts both bolts and locating pin adapters).
@@ -444,7 +444,7 @@ fn when_attempt_incompatible_plate_slot_placement(world: &mut BddWorld) -> Resul
     Ok(())
 }
 
-fn when_run_plate_flip_wizard(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn when_run_plate_flip_wizard(world: &mut BddWorld) -> Result<(), StepError> {
     let preset = pick_one(
         &mut world.rng,
         "fp_s2_preset",

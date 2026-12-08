@@ -8,7 +8,7 @@ Feature: Outer Contour Rectangular Holding Tabs and 2D Rest Machining
     Given a setup with an outer perimeter contour operation
     And rectangular holding tabs shorter than the part height
     When I generate toolpaths for the setup
-    And I run stock simulation for the setup
+    And I run setup stock simulation
     Then the toolpath retracts vertically up and bridges horizontally across every generated rectangular tab location
     And uncut bridge material remains at every generated tab location connecting the part to the surrounding stock
 

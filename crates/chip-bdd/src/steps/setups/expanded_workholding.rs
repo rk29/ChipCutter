@@ -22,7 +22,13 @@ use crate::{
     },
     driver::{DriverGenerateRequest, DriverSimSetupRequest},
     registry::{StepError, StepRegistry},
-    steps::params::WorkholdingStockCase,
+    steps::{
+        fixture_plate::when_add_plate_with_grid_snapped_hardware,
+        orientation_workholding::{
+            when_add_default_metric_fixture_plate, when_add_rotary_module_fixture_to_setup,
+        },
+        params::{WorkholdingFixturePreset, WorkholdingStockCase},
+    },
     world::BddWorld,
 };
 
@@ -32,12 +38,13 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a setup with {stock_case:WorkholdingStockCase}",
         given_workholding_stock_case,
     );
+    // Consolidated workholding fixture preset additions
+    reg.when_param(
+        "I add {fixture:WorkholdingFixturePreset} to the setup",
+        when_add_workholding_fixture_preset,
+    );
 
     // V-Block workholding
-    reg.when(
-        "I add a V-block fixture with an overhead clamp to the setup",
-        when_add_vblock_with_overhead_clamp,
-    );
     reg.then(
         "the cylindrical stock seats accurately inside the V-cradle",
         then_cylindrical_stock_seats_in_v_cradle,
@@ -48,40 +55,50 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 
     // Low-profile vise preset within capacity + reversible step jaws
-    reg.when(
-        "I add a low-profile vise preset with reversible step jaws to the setup",
-        when_add_low_profile_vise_step_jaws,
-    );
     reg.then(
         "the low-profile vise clamps the stock on the reversible step jaws with its base body seated beneath the stock",
         then_low_profile_vise_clamps_on_step_jaws_with_body,
     );
 
-    // Low-profile vise capacity validation error
-    reg.when(
-        "I add a low-profile vise preset to the setup",
-        when_add_low_profile_vise_serrated,
-    );
-
     // Matched machinist parallels
-    reg.when(
-        "I add matched machinist parallels supporting the stock outer edges to the setup",
-        when_add_matched_parallels,
-    );
     reg.then(
         "the matched machinist parallels elevate the stock with an open central through-cut channel",
         then_parallels_elevate_stock_with_open_channel,
     );
 
     // 1-2-3 setup blocks
-    reg.when(
-        "I add 1-2-3 setup blocks in a selected face-up orientation to the setup",
-        when_add_block123_in_selected_orientation,
-    );
     reg.then(
         "the 1-2-3 setup blocks match the selected face-up orientation height",
         then_block123_matches_orientation_height,
     );
+}
+
+fn when_add_workholding_fixture_preset(
+    world: &mut BddWorld,
+    fixture: WorkholdingFixturePreset,
+) -> Result<(), StepError> {
+    match fixture {
+        WorkholdingFixturePreset::VBlockWithOverheadClamp => {
+            when_add_vblock_with_overhead_clamp(world)
+        }
+        WorkholdingFixturePreset::LowProfileViseStepJaws => {
+            when_add_low_profile_vise_step_jaws(world)
+        }
+        WorkholdingFixturePreset::LowProfileVise => when_add_low_profile_vise_serrated(world),
+        WorkholdingFixturePreset::MatchedParallels => when_add_matched_parallels(world),
+        WorkholdingFixturePreset::SetupBlocks123 => {
+            when_add_block123_in_selected_orientation(world)
+        }
+        WorkholdingFixturePreset::RotaryModuleWithChuckAndTailstock => {
+            when_add_rotary_module_fixture_to_setup(world)
+        }
+        WorkholdingFixturePreset::DefaultMetricFixturePlate => {
+            when_add_default_metric_fixture_plate(world)
+        }
+        WorkholdingFixturePreset::FixturePlateWithPinsAndClamps => {
+            when_add_plate_with_grid_snapped_hardware(world)
+        }
+    }
 }
 
 fn given_workholding_stock_case(

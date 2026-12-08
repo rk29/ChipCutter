@@ -8,20 +8,20 @@ Feature: Automatic Rapid Fixture Avoidance and Keep-Out Region Enforcement
     Given a setup with multiple drilled holes and a toe clamp positioned across the rapid path between holes
     When I disable automatic rapid fixture avoidance for the setup
     And I generate toolpaths for the setup
-    And I run stock simulation for the setup
+    And I run setup stock simulation
     And I enable automatic rapid fixture avoidance for the setup
     And I generate toolpaths for the setup
-    And I run stock simulation for the setup
+    And I run setup stock simulation
     Then disabling automatic rapid fixture avoidance inserts zero rapid lifts and reports a fixture collision
     And enabling automatic rapid fixture avoidance lifts rapid moves over the clamp with zero fixture collisions
 
   Scenario: Enabling Avoid All Setup Fixtures trims 2.5D and 3D cutting moves around clamps while ignoring a spoilboard beneath the stock
     Given 2.5D and 3D setups with workholding clamps overlapping the machining zone, a spoilboard beneath the stock, and Avoid All Setup Fixtures enabled
     When I generate toolpaths for the setup
-    And I run stock simulation across all setups
+    And I run multi-setup stock simulation
     Then cutting passes remove expected material while ignoring the spoilboard beneath the stock
-    And stock simulation reports zero fixture collisions
-    And stock simulation reports zero critical crashes or gouges
+    And setup stock simulation reports zero fixture collisions
+    And setup stock simulation reports zero critical crashes or gouges
 
   Scenario: Keep-out regions exclude blocked segments across contour, V-Carve, drilling, 3D surfacing, and 3D edge deburring operations
     Given contour, V-Carve, drilling, 3D surfacing, and 3D edge deburring operations paired with sketched keep-out regions
@@ -38,7 +38,7 @@ Feature: Automatic Rapid Fixture Avoidance and Keep-Out Region Enforcement
   Scenario: A rotary axial keep-out zone splits rotary passes across the obstruction with safe radial retracts
     Given a 4th-axis rotary setup with a rotary axial keep-out band across the center of the workpiece
     When I generate toolpaths for the setup
-    And I run 4th-axis rotary stock simulation for the setup
+    And I run 4th-axis rotary stock simulation
     Then rotary passes machine both sides of the axial keep-out band with safe radial retracts across the obstruction
     And 4th-axis rotary stock simulation reports zero collisions
 

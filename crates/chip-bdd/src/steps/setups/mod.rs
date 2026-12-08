@@ -34,6 +34,12 @@ pub fn register(reg: &mut StepRegistry) {
     rotary::register(reg);
 }
 
+pub(crate) fn when_run_stock_simulation_across_all_setups(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    carryover::when_run_stock_simulation_across_all_setups(world)
+}
+
 pub(crate) fn try_sim_encroaching_parallels(world: &mut BddWorld) -> Option<Result<(), StepError>> {
     expanded_workholding::try_sim_encroaching_parallels(world)
 }

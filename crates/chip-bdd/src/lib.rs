@@ -20,6 +20,8 @@ pub(crate) mod world;
 #[cfg(test)]
 mod param_negative_tests;
 #[cfg(test)]
+mod param_negative_tests_m4;
+#[cfg(test)]
 mod template_tests;
 #[cfg(test)]
 mod tests;

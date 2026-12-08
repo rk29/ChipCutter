@@ -11,6 +11,11 @@ use chip_project::{
 use crate::{
     builders::project::build_plate_project_and_doc_named,
     registry::{StepError, StepRegistry},
+    steps::{
+        fixture_plate::when_run_plate_flip_wizard,
+        orientation_workholding::when_run_modular_plate_flip_wizard_two_clamps,
+        params::WorkholdingWizardKind,
+    },
     world::BddWorld,
 };
 
@@ -20,9 +25,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a setup with a 3D part model",
         given_setup_with_3d_part_model,
     );
-    reg.when(
-        "I run the Flip-Jig Wizard with generated pin diameter, pin count, and flip axis",
-        when_run_flip_jig_wizard,
+    reg.when_param(
+        "I run the {wizard:WorkholdingWizardKind} wizard",
+        when_run_workholding_wizard,
     );
     reg.then(
         "the generated dowel registration holes lie outside the part silhouette and remain invariant under a 180-degree flip",
@@ -33,10 +38,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_flip_jig_creates_paired_carryover_setup,
     );
 
-    reg.when(
-        "I run the Auto Soft-Jaw Wizard with generated jaw dimensions, grip depth, and part clearance",
-        when_run_soft_jaw_wizard,
-    );
     reg.then(
         "the wizard creates a machinable soft-jaw setup with clamping pocket geometry and machining operations",
         then_soft_jaw_creates_machinable_setup,
@@ -45,6 +46,20 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the generated fixed and movable 3D-printable jaw meshes are valid closed triangle meshes",
         then_soft_jaw_stls_are_closed_meshes,
     );
+}
+
+fn when_run_workholding_wizard(
+    world: &mut BddWorld,
+    wizard: WorkholdingWizardKind,
+) -> Result<(), StepError> {
+    match wizard {
+        WorkholdingWizardKind::FlipJig => when_run_flip_jig_wizard(world),
+        WorkholdingWizardKind::AutoSoftJaw => when_run_soft_jaw_wizard(world),
+        WorkholdingWizardKind::ModularFixturePlateFlip => {
+            when_run_modular_plate_flip_wizard_two_clamps(world)
+        }
+        WorkholdingWizardKind::ViseToFixturePlateDowelFlip => when_run_plate_flip_wizard(world),
+    }
 }
 
 // ── Workholding Automation Wizards ───────────────────────────────────────────────────────────────

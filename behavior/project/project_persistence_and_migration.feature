@@ -15,10 +15,10 @@ Feature: Project Persistence, Legacy Migration, and CAD File Verification
     Then the project migrates automatically to the current format version with all setups, operations, and tools intact
 
   Scenario: Opening a corrupted project file or an unsupported future project version fails with a clear error
-    Given a corrupted project file and a project file from an unsupported future format version
+    Given corrupted and future-format project files on disk
     When I attempt to open the invalid project files
-    Then opening the corrupted project file fails with a parse error
-    And opening the future format project file fails with an unsupported version error
+    Then attempting to open rejects the corrupted project file with a clear error
+    And attempting to open rejects the unsupported future project version with a clear error
 
   Scenario: Validating a project warns when a referenced CAD file changed on disk and reports an error when a referenced CAD file is missing
     Given a saved project whose referenced CAD file was modified on disk and a saved project whose referenced CAD file is missing

@@ -5,18 +5,18 @@ Feature: Global Tool Library and Physics-Derived Material Presets
   So that I can machine any workpiece material with any cutter in my shop safely without losing manual overrides or duplicating tools per machine
 
   Scenario: Switching to a workpiece material without an authored preset flags the mismatch and upgrades to a physics-derived preset while preserving manual overrides
-    Given a project with an operation assigned a cutter whose authored cutting presets do not cover the target workpiece material
+    Given a project with an operation using a cutter without an authored cutting preset for the target workpiece material
     When I apply a manual spindle override to the operation
     And I switch the project workpiece material
     And I inspect the preset match summary and Machinability Advisor
     And I apply matching cutting presets to existing operations
-    And I invoke Undo to restore the prior cutting preset
+    And I invoke Undo
     Then the preset match summary and Machinability Advisor report the material mismatch
     And applying matching presets upgrades the operation to a safe physics-derived cutting preset while preserving the manual spindle override
     And Undo restores the prior cutting preset
 
   Scenario: Saving a physics-derived cutting preset onto a project tool persists cleanly across project save and reload
-    Given a project with an operation using a cutter that has no authored cutting preset for the active workpiece material
+    Given a project with an operation using a cutter without an authored cutting preset for the active workpiece material
     When I save the physics-derived cutting preset onto the project tool
     And I save the project file to disk and reload it
     Then reloading the saved project preserves the configured state identically

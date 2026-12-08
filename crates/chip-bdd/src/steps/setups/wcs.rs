@@ -16,10 +16,6 @@ use crate::{
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // ── WCS orientation & origin ───────────────────────────────────────────────────────────────
-    reg.given(
-        "a 3D part model placed inside raw stock with generated dimensions",
-        given_3d_part_in_raw_stock,
-    );
     reg.when(
         "I anchor the setup work coordinate system to a stock box point with a generated XYZ offset",
         when_anchor_wcs_to_stock_box_with_offset,

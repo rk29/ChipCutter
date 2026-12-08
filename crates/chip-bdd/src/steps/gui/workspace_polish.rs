@@ -27,6 +27,7 @@ use crate::{
         pump_ui_frame,
     },
     registry::{StepError, StepRegistry},
+    steps::params::GalleryFilterAction,
     world::BddWorld,
 };
 
@@ -62,26 +63,14 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the 3D viewport camera has been orbited, panned, and zoomed away from the default view",
         given_viewport_camera_perturbed_away_from_default,
     );
-    reg.given(
-        "the local automation server is configured for network mode without an access token",
-        given_mcp_configured_for_network_without_token,
-    );
 
     reg.when(
         "I open the Sample Projects Gallery dialog",
         when_open_sample_projects_gallery,
     );
-    reg.when(
-        "I switch Sample Projects Gallery category filters",
-        when_switch_sample_gallery_categories,
-    );
-    reg.when(
-        "I filter the Sample Projects Gallery with a search query",
-        when_filter_sample_gallery_with_search_query,
-    );
-    reg.when(
-        "I clear the Sample Projects Gallery filter",
-        when_clear_sample_gallery_filter,
+    reg.when_param(
+        "I update the Sample Projects Gallery filter by {action:GalleryFilterAction}",
+        when_update_sample_gallery_filter,
     );
     reg.when(
         "I open a project file or built-in sample containing a part model, raw stock, and enabled fixtures",
@@ -196,15 +185,6 @@ fn given_open_desktop_workspace(world: &mut BddWorld) -> Result<(), StepError> {
         frame_time: 1.0,
         ..Default::default()
     };
-    Ok(())
-}
-
-fn given_mcp_configured_for_network_without_token(world: &mut BddWorld) -> Result<(), StepError> {
-    let app =
-        world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
-    app.configure_mcp_prefs_headless("0.0.0.0", 0, None);
     Ok(())
 }
 
@@ -336,6 +316,17 @@ fn when_open_sample_projects_gallery(world: &mut BddWorld) -> Result<(), StepErr
     }
     world.gui_state.workspace_polish.gallery_settled_rect = Some(settled);
     Ok(())
+}
+
+fn when_update_sample_gallery_filter(
+    world: &mut BddWorld,
+    action: GalleryFilterAction,
+) -> Result<(), StepError> {
+    match action {
+        GalleryFilterAction::SwitchCategories => when_switch_sample_gallery_categories(world),
+        GalleryFilterAction::SearchQuery => when_filter_sample_gallery_with_search_query(world),
+        GalleryFilterAction::ClearFilter => when_clear_sample_gallery_filter(world),
+    }
 }
 
 fn when_switch_sample_gallery_categories(world: &mut BddWorld) -> Result<(), StepError> {

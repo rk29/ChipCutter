@@ -6,7 +6,7 @@ Feature: Outline and Single-Line Engraving Typography
 
   Scenario: Placing outline typography produces closed letter shapes with inner counter islands
     Given a pure-2D sketch prepared for lettering
-    When I place outline typography containing letters with enclosed counters at a generated height
+    When I place outline typography at a generated height
     Then the sketch produces closed letter shapes scaled to the generated height
     And each letter with an enclosed counter contains the expected number of inner islands
 

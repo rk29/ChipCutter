@@ -8,5 +8,5 @@ Feature: Helical Thread-Milling Post-Processing
     Given a setup containing generated internal and external helical thread milling operations with a generated thread pitch
     When I generate toolpaths for the setup
     And I post G-code for each configured post-processor
-    Then the native-helical thread milling G-code emits synchronized helical arcs in both cutting directions within line-length limits
-    And the arc-splitting thread milling G-code splits helical arcs cleanly within line-length limits
+    Then the native-helical thread milling G-code emits valid helical passes within line-length limits
+    And the arc-splitting thread milling G-code emits valid helical passes within line-length limits

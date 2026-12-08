@@ -22,7 +22,11 @@ use super::state::{
 use crate::{
     builders::geometry::{box_triangles, build_parametric_plate_step, build_stored_zip_bytes},
     registry::{StepError, StepRegistry},
-    steps::params::InchImportAsset,
+    steps::params::{
+        CadMeasurementMetric, FileLoadAction, InvalidAssetFault, InvalidAssetFixture,
+        InvalidAssetTarget,
+    },
+    template::StepArgs,
     world::BddWorld,
 };
 
@@ -56,43 +60,30 @@ enum TransformSourceKind {
 
 /// Registers all extended Domain 1 CAD/mesh/transform/measurement BDD steps.
 pub fn register(reg: &mut StepRegistry) {
-    // Missing feature reload
-    reg.when(
-        "I reload a revised STEP model in which that cylindrical bore has been removed",
-        when_reload_revised_step_with_removed_bore,
-    );
-    reg.then(
-        "the hole operation is flagged as needing re-selection",
-        then_hole_op_flagged_needs_reselection,
-    );
+    // Missing feature reload parameter preservation
     reg.then(
         "the hole operation preserves its configured tool, preset, and machining parameters",
         then_hole_op_preserves_machining_parameters,
     );
 
-    // STEP import errors
-    reg.given("an empty STEP file on disk", given_empty_step_file_on_disk);
-    reg.given(
-        "a malformed or geometry-less STEP file on disk",
-        given_malformed_or_geometry_less_step_file_on_disk,
+    // Unified invalid/malformed/path-traversal file & archive rejection
+    reg.given_param(
+        "{fixture:InvalidAssetFixture} on disk",
+        given_invalid_asset_fixture_on_disk,
     );
-    reg.when(
-        "I attempt to import the invalid file",
-        when_attempt_import_invalid_file,
+    reg.when_template(
+        "I attempt to {action:FileLoadAction} the invalid {target:InvalidAssetTarget}",
+        when_attempt_load_invalid_asset,
+    );
+    reg.then_template(
+        "attempting to {action:FileLoadAction} rejects the {fault:InvalidAssetFault} with a clear error",
+        then_attempt_load_rejects_fault,
     );
 
-    // Mesh & DXF import with inch unit override & archive safety
+    // Mesh import precondition
     reg.given(
         "a triangle mesh file with generated box dimensions in inches",
         given_triangle_mesh_box_in_inches,
-    );
-    reg.when_param(
-        "I import the {asset:InchImportAsset} with an inch unit override",
-        when_import_asset_with_inch_override,
-    );
-    reg.given(
-        "a malformed or path-traversal triangle mesh archive",
-        given_malformed_or_path_traversal_mesh_archive,
     );
 
     // Non-destructive model transform & scale validation
@@ -113,7 +104,7 @@ pub fn register(reg: &mut StepRegistry) {
         when_attempt_non_positive_scale,
     );
 
-    // CAD bore & pair spacing measurement
+    // CAD bore, spacing, parallel gap, & dihedral measurement
     reg.given(
         "an imported STEP model containing parallel cylindrical bores with generated diameters and spacing",
         given_imported_step_with_parallel_bores,
@@ -122,19 +113,110 @@ pub fn register(reg: &mut StepRegistry) {
         "I measure the target CAD geometry with the measurement tool",
         when_measure_target_cad_geometry,
     );
-    reg.then(
-        "the reported bore diameter matches the generated diameter within measurement tolerance",
-        then_reported_bore_diameter_matches,
+    reg.then_param(
+        "the measurement tool reports the exact generated {metric:CadMeasurementMetric} within tolerance",
+        then_measurement_tool_reports_metric,
     );
-    reg.then(
-        "the reported center-to-center spacing matches the generated bore spacing within measurement tolerance",
-        then_reported_center_spacing_matches,
-    );
+}
+
+fn given_invalid_asset_fixture_on_disk(
+    world: &mut BddWorld,
+    fixture: InvalidAssetFixture,
+) -> Result<(), StepError> {
+    match fixture {
+        InvalidAssetFixture::EmptyStepFile => given_empty_step_file_on_disk(world),
+        InvalidAssetFixture::MalformedStepFile => {
+            given_malformed_or_geometry_less_step_file_on_disk(world)
+        }
+        InvalidAssetFixture::InvalidMeshArchive => {
+            given_malformed_or_path_traversal_mesh_archive(world)
+        }
+        InvalidAssetFixture::MalformedVectorFile => {
+            crate::steps::sketches::given_malformed_dxf_or_svg_file(world)
+        }
+        InvalidAssetFixture::InvalidFusionArchives => {
+            crate::steps::cam_2d::given_invalid_and_traversal_fusion_archives(world)
+        }
+        InvalidAssetFixture::InvalidProjectFiles => {
+            crate::steps::project::given_corrupted_and_future_project_files(world)
+        }
+        InvalidAssetFixture::InvalidChipzBundles => {
+            crate::steps::project::given_corrupted_and_path_traversal_chipz_bundles(world)
+        }
+    }
+}
+
+fn when_attempt_load_invalid_asset(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+    let action: FileLoadAction = args.param("action")?;
+    let target: InvalidAssetTarget = args.param("target")?;
+    match (action, target) {
+        (FileLoadAction::Import, InvalidAssetTarget::File) => {
+            when_attempt_import_invalid_file(world)
+        }
+        (FileLoadAction::Open, InvalidAssetTarget::ProjectFiles) => {
+            crate::steps::project::when_attempt_open_invalid_project_files(world)
+        }
+        (FileLoadAction::Unpack, InvalidAssetTarget::ChipzBundles) => {
+            crate::steps::project::when_attempt_unpack_invalid_chipz_bundles(world)
+        }
+        other => Err(StepError::InvalidParameter(format!(
+            "unsupported invalid asset load pair: {other:?}"
+        ))),
+    }
+}
+
+fn then_attempt_load_rejects_fault(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+    let action: FileLoadAction = args.param("action")?;
+    let fault: InvalidAssetFault = args.param("fault")?;
+    match (action, fault) {
+        (FileLoadAction::Import, InvalidAssetFault::InvalidFile) => {
+            crate::steps::cam_2d::then_importing_invalid_file_fails(world)
+        }
+        (FileLoadAction::Import, InvalidAssetFault::MalformedFusionArchive) => {
+            crate::steps::cam_2d::then_fusion_malformed_fails(world)
+        }
+        (FileLoadAction::Import, InvalidAssetFault::PathTraversalFusionArchive) => {
+            crate::steps::cam_2d::then_fusion_traversal_rejected(world)
+        }
+        (FileLoadAction::Open, InvalidAssetFault::CorruptedProjectFile) => {
+            crate::steps::project::then_corrupted_project_fails_with_parse_error(world)
+        }
+        (FileLoadAction::Open, InvalidAssetFault::UnsupportedFutureProjectVersion) => {
+            crate::steps::project::then_future_project_fails_with_unsupported_version_error(world)
+        }
+        (FileLoadAction::Unpack, InvalidAssetFault::CorruptedChipzBundle) => {
+            crate::steps::project::then_corrupted_bundle_fails_with_archive_error(world)
+        }
+        (FileLoadAction::Unpack, InvalidAssetFault::PathTraversalChipzBundle) => {
+            crate::steps::project::then_traversal_bundle_rejected_without_escape(world)
+        }
+        other => Err(StepError::InvalidParameter(format!(
+            "unsupported invalid asset fault pair: {other:?}"
+        ))),
+    }
+}
+
+fn then_measurement_tool_reports_metric(
+    world: &mut BddWorld,
+    metric: CadMeasurementMetric,
+) -> Result<(), StepError> {
+    match metric {
+        CadMeasurementMetric::BoreDiameter => then_reported_bore_diameter_matches(world),
+        CadMeasurementMetric::BoreCenterSpacing => then_reported_center_spacing_matches(world),
+        CadMeasurementMetric::ParallelFaceGap => {
+            super::units_measure::then_verify_parallel_planar_gap(world)
+        }
+        CadMeasurementMetric::DihedralAngle => {
+            super::units_measure::then_verify_angled_planar_dihedral(world)
+        }
+    }
 }
 
 // ── 1. Associative CAD reload with missing feature ───────────────────────────────────────────────
 
-fn when_reload_revised_step_with_removed_bore(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_reload_revised_step_with_removed_bore(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let st = world
         .reload_rebind
         .as_ref()
@@ -263,7 +345,9 @@ pub fn verify_operation_parameters_preserved(
     Ok(())
 }
 
-fn then_hole_op_flagged_needs_reselection(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_hole_op_flagged_needs_reselection(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let project = world
         .project
         .as_ref()
@@ -582,19 +666,9 @@ fn given_triangle_mesh_box_in_inches(world: &mut BddWorld) -> Result<(), StepErr
     Ok(())
 }
 
-fn when_import_asset_with_inch_override(
+pub(super) fn when_import_triangle_mesh_inch_override(
     world: &mut BddWorld,
-    asset: InchImportAsset,
 ) -> Result<(), StepError> {
-    match asset {
-        InchImportAsset::DxfDrawing => {
-            crate::steps::sketches::when_import_dxf_with_inch_override(world)
-        }
-        InchImportAsset::TriangleMesh => when_import_triangle_mesh_inch_override(world),
-    }
-}
-
-fn when_import_triangle_mesh_inch_override(world: &mut BddWorld) -> Result<(), StepError> {
     let (file_name, bytes) = {
         let st = world
             .cad_state

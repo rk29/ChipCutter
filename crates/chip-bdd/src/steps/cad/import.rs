@@ -14,6 +14,7 @@ use chip_tools::{CoolantMode, CuttingPreset, SurfaceSpeedPresetSpec, Tool};
 use crate::{
     builders::{geometry::build_parametric_plate_step, tools::twist_drill},
     registry::{StepError, StepRegistry},
+    steps::params::{ImportAssetKind, OperationFlagStatus, StepRevisionChange},
     world::{BddWorld, ReloadRebindState, StepIntegrityState},
 };
 
@@ -23,34 +24,77 @@ pub const STEP_Z_BOUND_TOL_MM: f64 = 0.005;
 pub const STEP_STRAY_BOUND_TOL_MM: f64 = 0.02;
 
 pub fn register(reg: &mut StepRegistry) {
-    // STEP import geometric integrity
+    // STEP import geometric integrity + unified asset import template
     reg.given(
         "a STEP model containing cylindrical through-holes and cylindrical counterbores with generated dimensions",
         given_step_model_with_holes_and_counterbores,
     );
-    reg.when("I import the STEP model", when_import_step_model);
+    reg.when_param("I import the {asset:ImportAssetKind}", when_import_asset);
     reg.then(
         "every cylindrical bore and counterbore is closed without stray surface artifacts extending outside the generated part bounds",
         then_cylindrical_bores_and_counterbores_clean,
     );
 
-    // Associative CAD reload rebinding
+    // Associative CAD reload rebinding & post-reload hole status
     reg.given(
         "a project referencing an initial STEP model with a generated hole operation bound to a cylindrical bore",
         given_project_with_initial_step_and_hole_op,
     );
-    reg.when(
-        "I reload a revised STEP model in which that bore is moved within rebinding range",
-        when_reload_revised_step_with_moved_bore,
+    reg.when_param(
+        "I reload a revised STEP model with {change:StepRevisionChange}",
+        when_reload_revised_step_model,
     );
     reg.then(
         "the hole operation automatically rebinds to the moved bore in the revised model",
         then_hole_op_rebound_to_moved_bore,
     );
-    reg.then(
-        "the hole operation is flagged as out of date and needing regeneration",
-        then_hole_op_flagged_out_of_date,
+    reg.then_param(
+        "the hole operation is flagged as {status:OperationFlagStatus}",
+        then_hole_op_flagged_status,
     );
+}
+
+fn when_import_asset(world: &mut BddWorld, asset: ImportAssetKind) -> Result<(), StepError> {
+    match asset {
+        ImportAssetKind::StepModel => when_import_step_model(world),
+        ImportAssetKind::DxfInchOverride => {
+            crate::steps::sketches::when_import_dxf_with_inch_override(world)
+        }
+        ImportAssetKind::TriangleMeshInchOverride => {
+            super::mesh_and_transforms::when_import_triangle_mesh_inch_override(world)
+        }
+        ImportAssetKind::SvgWithDpiScale => crate::steps::sketches::when_import_svg_with_dpi(world),
+        ImportAssetKind::Fusion360ToolLibrary => {
+            crate::steps::cam_2d::when_import_fusion_library(world)
+        }
+    }
+}
+
+fn when_reload_revised_step_model(
+    world: &mut BddWorld,
+    change: StepRevisionChange,
+) -> Result<(), StepError> {
+    match change {
+        StepRevisionChange::MovedBore => when_reload_revised_step_with_moved_bore(world),
+        StepRevisionChange::RemovedBore => {
+            super::mesh_and_transforms::when_reload_revised_step_with_removed_bore(world)
+        }
+        StepRevisionChange::ShiftedTopPlanarFaceHeight => {
+            crate::steps::sketches::when_reload_step_with_changed_top_height(world)
+        }
+    }
+}
+
+fn then_hole_op_flagged_status(
+    world: &mut BddWorld,
+    status: OperationFlagStatus,
+) -> Result<(), StepError> {
+    match status {
+        OperationFlagStatus::OutOfDateNeedsRegen => then_hole_op_flagged_out_of_date(world),
+        OperationFlagStatus::NeedsReselection => {
+            super::mesh_and_transforms::then_hole_op_flagged_needs_reselection(world)
+        }
+    }
 }
 
 fn given_step_model_with_holes_and_counterbores(world: &mut BddWorld) -> Result<(), StepError> {

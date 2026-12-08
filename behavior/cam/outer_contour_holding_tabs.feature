@@ -8,7 +8,7 @@ Feature: Outer Contour Holding Tabs
     Given a setup with an outer perimeter contour operation
     And triangular holding tabs shorter than the part height
     When I generate toolpaths for the setup
-    And I run stock simulation for the setup
+    And I run setup stock simulation
     Then the toolpath ramps over every generated tab location on every pass below the generated tab top height
     And uncut bridge material remains at every generated tab location connecting the part to the surrounding stock
 
@@ -17,7 +17,7 @@ Feature: Outer Contour Holding Tabs
     And roughing passes and a finishing pass
     And triangular holding tabs shorter than the part height
     When I generate toolpaths for the setup
-    And I run stock simulation for the setup
+    And I run setup stock simulation
     Then uncut bridge material remains at every generated tab location connecting the part to the surrounding stock
 
   Scenario: Automatically placed holding tab markers align with the actual uncut tab bridges even near the perimeter start point

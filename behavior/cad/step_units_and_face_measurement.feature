@@ -12,9 +12,9 @@ Feature: Imperial STEP Unit Conversion and Planar Face Measurement
   Scenario: Measuring two parallel planar faces reports their exact parallel gap within measurement tolerance
     Given an imported STEP model containing parallel planar faces separated by a generated gap
     When I measure the target CAD geometry with the measurement tool
-    Then the measurement tool reports the exact generated CAD measurement within tolerance
+    Then the measurement tool reports the exact generated parallel face gap within tolerance
 
   Scenario: Measuring two angled planar faces reports their dihedral angle within measurement tolerance
     Given two planar faces meeting at a generated acute angle
     When I measure the target CAD geometry with the measurement tool
-    Then the measurement tool reports the exact generated CAD measurement within tolerance
+    Then the measurement tool reports the exact generated dihedral angle within tolerance

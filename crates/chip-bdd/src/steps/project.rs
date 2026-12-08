@@ -117,23 +117,6 @@ pub fn register(reg: &mut StepRegistry) {
     );
 
     reg.given(
-        "a corrupted project file and a project file from an unsupported future format version",
-        given_corrupted_and_future_project_files,
-    );
-    reg.when(
-        "I attempt to open the invalid project files",
-        when_attempt_open_invalid_project_files,
-    );
-    reg.then(
-        "opening the corrupted project file fails with a parse error",
-        then_corrupted_project_fails_with_parse_error,
-    );
-    reg.then(
-        "opening the future format project file fails with an unsupported version error",
-        then_future_project_fails_with_unsupported_version_error,
-    );
-
-    reg.given(
         "a saved project whose referenced CAD file was modified on disk and a saved project whose referenced CAD file is missing",
         given_modified_and_missing_cad_projects,
     );
@@ -152,23 +135,6 @@ pub fn register(reg: &mut StepRegistry) {
         then_verify_unpacked_chipz_bundle,
     );
 
-    reg.given(
-        "a corrupted portable .chipz bundle and a portable .chipz bundle containing an unsafe path-traversal entry",
-        given_corrupted_and_path_traversal_chipz_bundles,
-    );
-    reg.when(
-        "I attempt to unpack the invalid portable .chipz bundles",
-        when_attempt_unpack_invalid_chipz_bundles,
-    );
-    reg.then(
-        "unpacking the corrupted bundle fails with an archive error",
-        then_corrupted_bundle_fails_with_archive_error,
-    );
-    reg.then(
-        "unpacking the path-traversal bundle is rejected without writing outside the extraction directory",
-        then_traversal_bundle_rejected_without_escape,
-    );
-
     // Built-in sample persistence (`builtin_sample_persistence.feature`)
     reg.given(
         "a built-in sample project with synthetic part and fixture geometry",
@@ -177,10 +143,6 @@ pub fn register(reg: &mut StepRegistry) {
     reg.then(
         "the reloaded project restores both the part and fixture geometry without missing file errors",
         then_reloaded_project_restores_part_and_fixture_geometry,
-    );
-    reg.then(
-        "project validation succeeds with zero errors",
-        then_project_validation_succeeds_with_zero_errors,
     );
     reg.then(
         "every setup operation produces a valid toolpath",
@@ -512,7 +474,9 @@ fn then_verify_legacy_project_migrated(world: &mut BddWorld) -> Result<(), StepE
 
 // ── Corrupted & unsupported future project versions ──────────────────────────────────────────────
 
-fn given_corrupted_and_future_project_files(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn given_corrupted_and_future_project_files(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let future_delta = world.rng.u32_range("future_schema_delta", 1, 50);
     let future_ver = ProjectDocument::CURRENT_SCHEMA_VERSION + future_delta;
     let dir = alloc_temp_dir(world, "bdd_proj_invalid")?;
@@ -543,7 +507,9 @@ fn given_corrupted_and_future_project_files(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-fn when_attempt_open_invalid_project_files(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn when_attempt_open_invalid_project_files(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     when_attempt_open_corrupted_project_file(world)?;
     when_attempt_open_future_project_file(world)
 }
@@ -601,7 +567,9 @@ pub fn verify_invalid_project_load_errors(
     }
 }
 
-fn then_corrupted_project_fails_with_parse_error(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn then_corrupted_project_fails_with_parse_error(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     match world.project_state.corrupt_open_outcome.as_ref() {
         Some(DriverProjectOpenOutcome::ParseError(msg)) if !msg.trim().is_empty() => Ok(()),
         other => Err(StepError::Assertion(format!(
@@ -610,7 +578,7 @@ fn then_corrupted_project_fails_with_parse_error(world: &mut BddWorld) -> Result
     }
 }
 
-fn then_future_project_fails_with_unsupported_version_error(
+pub(crate) fn then_future_project_fails_with_unsupported_version_error(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let expected = world.project_state.future_version_written;
@@ -1010,7 +978,9 @@ fn then_verify_unpacked_chipz_bundle(world: &mut BddWorld) -> Result<(), StepErr
 
 // ── Corrupted & path-traversal `.chipz` rejection ────────────────────────────────────────────────
 
-fn given_corrupted_and_path_traversal_chipz_bundles(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn given_corrupted_and_path_traversal_chipz_bundles(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let suffix = world.rng.u32_range("zipslip_suffix", 100, 999);
     let dir = alloc_temp_dir(world, "bdd_chipz_unsafe")?;
 
@@ -1037,7 +1007,9 @@ fn given_corrupted_and_path_traversal_chipz_bundles(world: &mut BddWorld) -> Res
     Ok(())
 }
 
-fn when_attempt_unpack_invalid_chipz_bundles(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn when_attempt_unpack_invalid_chipz_bundles(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     when_attempt_unpack_corrupted_chipz_bundle(world)?;
     when_attempt_unpack_traversal_chipz_bundle(world)
 }
@@ -1109,7 +1081,9 @@ pub fn verify_unsafe_chipz_rejections(
     Ok(())
 }
 
-fn then_corrupted_bundle_fails_with_archive_error(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn then_corrupted_bundle_fails_with_archive_error(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let corrupt_err = world
         .project_state
         .corrupt_unpack_err
@@ -1125,7 +1099,9 @@ fn then_corrupted_bundle_fails_with_archive_error(world: &mut BddWorld) -> Resul
     Ok(())
 }
 
-fn then_traversal_bundle_rejected_without_escape(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn then_traversal_bundle_rejected_without_escape(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let extract_dir = world
         .project_state
         .traversal_extract_dir
@@ -1311,7 +1287,7 @@ fn then_reloaded_project_restores_part_and_fixture_geometry(
     Ok(())
 }
 
-fn then_project_validation_succeeds_with_zero_errors(
+pub(crate) fn then_project_validation_succeeds_with_zero_errors(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let report = world

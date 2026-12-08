@@ -20,6 +20,7 @@ use crate::{
     builders::project::ProjectBuilder,
     driver::DriverGlobalToolCatalogView,
     registry::{StepError, StepRegistry},
+    steps::params::UncoveredMaterialScope,
     workflows::tools_and_presets::{
         DerivedPresetMismatchOutcome, DerivedPresetMismatchRequest, GlobalToolCatalogOutcome,
         GlobalToolCatalogRequest, MaterializePresetOutcome, MaterializePresetRequest,
@@ -66,10 +67,10 @@ pub struct GlobalToolsDerivedPresetsState {
 
 /// Registers canonical composable step bindings for `global_tools_and_derived_presets.feature`.
 pub fn register(reg: &mut StepRegistry) {
-    // Material mismatch detection & physics-derived preset upgrade
-    reg.given(
-        "a project with an operation assigned a cutter whose authored cutting presets do not cover the target workpiece material",
-        given_project_with_uncovered_target_material,
+    // Material mismatch detection & physics-derived preset upgrade / materialization
+    reg.given_param(
+        "a project with an operation using a cutter without an authored cutting preset for the {scope:UncoveredMaterialScope} workpiece material",
+        given_project_with_uncovered_material_cutter,
     );
     reg.when(
         "I inspect the preset match summary and Machinability Advisor",
@@ -85,10 +86,6 @@ pub fn register(reg: &mut StepRegistry) {
     );
 
     // Materializing derived preset with canonical material_id persistence
-    reg.given(
-        "a project with an operation using a cutter that has no authored cutting preset for the active workpiece material",
-        given_project_with_presetless_cutter_for_material,
-    );
     reg.when(
         "I save the physics-derived cutting preset onto the project tool",
         when_materialize_derived_preset_onto_tool,
@@ -126,6 +123,16 @@ pub fn register(reg: &mut StepRegistry) {
 }
 
 // ── Material Mismatch Detection & Derived Preset Upgrade ─────────────────────────────────────────
+
+fn given_project_with_uncovered_material_cutter(
+    world: &mut BddWorld,
+    scope: UncoveredMaterialScope,
+) -> Result<(), StepError> {
+    match scope {
+        UncoveredMaterialScope::Target => given_project_with_uncovered_target_material(world),
+        UncoveredMaterialScope::Active => given_project_with_presetless_cutter_for_material(world),
+    }
+}
 
 fn given_project_with_uncovered_target_material(world: &mut BddWorld) -> Result<(), StepError> {
     let machine_id = (*world

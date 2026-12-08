@@ -5,12 +5,12 @@ Feature: Setup Stock Modes and Validation
   So that machining operations always reference physically valid raw stock
 
   Scenario: Configuring relative box, fixed box, and cylindrical stock modes computes exact setup stock bounds
-    Given a 3D part model with generated dimensions
+    Given a 3D part model in default stock with generated dimensions
     When I resolve the setup across relative box, fixed box, and cylindrical stock modes
     Then each stock mode computes exact setup stock bounds matching the generated parameters
 
   Scenario: Configuring fixed stock smaller than the part or with non-positive dimensions fails project validation
-    Given a 3D part model with generated dimensions
+    Given a 3D part model in default stock with generated dimensions
     When I configure fixed stock smaller than the part
     And I validate the project
     Then project validation reports a validation error

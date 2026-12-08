@@ -14,6 +14,7 @@ use chip_tools::{CutterGeometry, default_starter_tool_library};
 use crate::{
     driver::DriverPostRequest,
     registry::{StepError, StepRegistry},
+    steps::params::ThreadMillArcMode,
     world::BddWorld,
 };
 
@@ -23,14 +24,20 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a setup containing generated internal and external helical thread milling operations with a generated thread pitch",
         given_internal_and_external_thread_mill_ops,
     );
-    reg.then(
-        "the native-helical thread milling G-code emits synchronized helical arcs in both cutting directions within line-length limits",
-        then_verify_thread_mill_native_helical_posting,
+    reg.then_param(
+        "the {mode:ThreadMillArcMode} thread milling G-code emits valid helical passes within line-length limits",
+        then_verify_thread_mill_posting_for_mode,
     );
-    reg.then(
-        "the arc-splitting thread milling G-code splits helical arcs cleanly within line-length limits",
-        then_verify_thread_mill_arc_splitting_posting,
-    );
+}
+
+fn then_verify_thread_mill_posting_for_mode(
+    world: &mut BddWorld,
+    mode: ThreadMillArcMode,
+) -> Result<(), StepError> {
+    match mode {
+        ThreadMillArcMode::NativeHelical => then_verify_thread_mill_native_helical_posting(world),
+        ThreadMillArcMode::ArcSplitting => then_verify_thread_mill_arc_splitting_posting(world),
+    }
 }
 
 // ════════════════════════════════════════════════════════════════════════════════════════════════

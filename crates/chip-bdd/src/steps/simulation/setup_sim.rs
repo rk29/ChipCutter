@@ -7,45 +7,30 @@ use chip_sim::{SetupSimulationResult, SimEngineKind, SimResolution, SimVerificat
 use crate::{
     driver::DriverSimSetupRequest,
     registry::{StepError, StepRegistry},
-    steps::params::{CriticalSimDiagnostic, SimMode},
+    steps::params::{SimCleanOutcome, SimDiagSeverity, SimDiagnosticKind, SimScope, StockSimMode},
+    template::StepArgs,
     world::BddWorld,
 };
 
 pub fn register(reg: &mut StepRegistry) {
     // Shared canonical When steps
-    reg.when(
-        "I run stock simulation for the setup",
-        when_run_stock_simulation_for_setup,
-    );
     reg.when_param(
-        "I run {mode:SimMode} stock simulation for the setup",
-        when_run_specialized_stock_simulation,
+        "I run {mode:StockSimMode} stock simulation",
+        when_run_stock_simulation,
     );
     reg.when(
         "I configure a cutter pass encroaching into the setup fixture",
         when_configure_encroaching_fixture_pass,
     );
 
-    // Shared canonical zero-crash / zero-collision / critical-diagnostic Then assertions
-    reg.then(
-        "stock simulation reports zero critical crashes or gouges",
-        then_stock_sim_zero_critical,
+    // Shared canonical simulation diagnostic & clean-pass Then assertions
+    reg.then_template(
+        "{engine:SimScope} stock simulation reports {severity:SimDiagSeverity} {diag:SimDiagnosticKind} diagnostic(s)",
+        then_stock_sim_reports_diagnostic,
     );
-    reg.then(
-        "volumetric stock simulation reports zero critical collisions or gouges",
-        then_volumetric_sim_zero_critical,
-    );
-    reg.then(
-        "4th-axis rotary stock simulation reports zero collisions",
-        then_rotary_sim_zero_collisions,
-    );
-    reg.then(
-        "stock simulation reports zero fixture collisions",
-        then_stock_sim_zero_fixture_collisions,
-    );
-    reg.then_param(
-        "stock simulation reports a critical {diag:CriticalSimDiagnostic} diagnostic",
-        then_stock_sim_critical_diagnostic,
+    reg.then_template(
+        "{engine:SimScope} stock simulation reports zero {outcome:SimCleanOutcome}",
+        then_stock_sim_reports_zero,
     );
 
     // Holding tab bridge material check
@@ -422,16 +407,31 @@ fn verify_zero_critical_sim_diagnostics(world: &BddWorld, label: &str) -> Result
     verify_zero_critical_diagnostics_in_results(&world.driver_sim_results, label)
 }
 
-fn then_stock_sim_zero_critical(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_zero_critical_sim_diagnostics(world, "stock simulation")
-}
-
-fn then_volumetric_sim_zero_critical(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_zero_critical_sim_diagnostics(world, "volumetric stock simulation")
-}
-
-fn then_rotary_sim_zero_collisions(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_zero_critical_sim_diagnostics(world, "4th-axis rotary stock simulation")
+fn then_stock_sim_reports_zero(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+    let engine: SimScope = args.param("engine")?;
+    let outcome: SimCleanOutcome = args.param("outcome")?;
+    let scope_label = match engine {
+        SimScope::Setup => "setup stock simulation",
+        SimScope::Volumetric => "volumetric stock simulation",
+        SimScope::Rotary4thAxis => "4th-axis rotary stock simulation",
+    };
+    match outcome {
+        SimCleanOutcome::CriticalCrashesOrGouges | SimCleanOutcome::Collisions => {
+            verify_zero_critical_sim_diagnostics(world, scope_label)
+        }
+        SimCleanOutcome::FixtureCollisions => then_stock_sim_zero_fixture_collisions(world),
+        SimCleanOutcome::ShankRubs => {
+            crate::steps::cam_boundaries::then_volumetric_sim_reports_zero_shank_rubs(world)
+        }
+        SimCleanOutcome::TargetPartGougesOrHolderCollisions => {
+            crate::steps::cam_boundaries::then_volumetric_sim_reports_zero_gouges_or_holder_collisions(
+                world,
+            )
+        }
+        SimCleanOutcome::ThreadMillFluteReach => {
+            crate::steps::cam_boundaries::then_pre_drilled_thread_mill_zero_flute_reach(world)
+        }
+    }
 }
 
 fn then_stock_sim_zero_fixture_collisions(world: &mut BddWorld) -> Result<(), StepError> {
@@ -456,34 +456,61 @@ fn then_stock_sim_zero_fixture_collisions(world: &mut BddWorld) -> Result<(), St
     verify_zero_fixture_collisions_in_results(&world.driver_sim_results, "stock simulation")
 }
 
-fn when_run_specialized_stock_simulation(
-    world: &mut BddWorld,
-    mode: SimMode,
-) -> Result<(), StepError> {
+fn when_run_stock_simulation(world: &mut BddWorld, mode: StockSimMode) -> Result<(), StepError> {
     match mode {
-        SimMode::Volumetric3d => {
+        StockSimMode::Setup => when_run_stock_simulation_for_setup(world),
+        StockSimMode::Volumetric3d => {
             super::volumetric_and_collision::when_run_volumetric_stock_simulation(world)
         }
-        SimMode::Rotary4thAxis => {
+        StockSimMode::Rotary4thAxis => {
             crate::steps::cam_rotary::when_run_rotary_stock_simulation_for_setup(world)
+        }
+        StockSimMode::MultiSetup => {
+            crate::steps::setups::when_run_stock_simulation_across_all_setups(world)
+        }
+        StockSimMode::MachinedPartVolumetric3d => {
+            crate::steps::cam_boundaries::when_run_volumetric_sim_on_machined_part(world)
         }
     }
 }
 
-fn then_stock_sim_critical_diagnostic(
+fn then_stock_sim_reports_diagnostic(
     world: &mut BddWorld,
-    diag: CriticalSimDiagnostic,
+    args: &StepArgs,
 ) -> Result<(), StepError> {
+    let _engine: SimScope = args.param("engine")?;
+    let severity: SimDiagSeverity = args.param("severity")?;
+    let diag: SimDiagnosticKind = args.param("diag")?;
+
+    // Every diagnostic kind except `FluteReach` strictly requires critical severity.
+    if diag != SimDiagnosticKind::FluteReach && severity == SimDiagSeverity::Any {
+        return Err(StepError::InvalidParameter(format!(
+            "diagnostic `{diag:?}` requires critical severity qualifier"
+        )));
+    }
+
     match diag {
-        CriticalSimDiagnostic::FixtureCollision => then_stock_sim_critical_fixture_collision(world),
-        CriticalSimDiagnostic::RapidCrash => {
+        SimDiagnosticKind::FixtureCollision => then_stock_sim_critical_fixture_collision(world),
+        SimDiagnosticKind::RapidCrash => {
             super::volumetric_and_collision::then_sim_reports_critical_rapid_crash(world)
         }
-        CriticalSimDiagnostic::TargetPartGouge => {
+        SimDiagnosticKind::TargetPartGouge => {
             super::volumetric_and_collision::then_sim_reports_critical_target_gouge(world)
         }
-        CriticalSimDiagnostic::ToolHolderCollision => {
+        SimDiagnosticKind::ToolHolderCollision => {
             super::volumetric_and_collision::then_sim_reports_critical_holder_collision(world)
+        }
+        SimDiagnosticKind::FluteReach => {
+            super::volumetric_and_collision::then_sim_reports_flute_reach_diagnostic(world)
+        }
+        SimDiagnosticKind::ChuckCollision => {
+            super::volumetric_and_collision::then_rotary_chuck_sim_reports_critical_collision(world)
+        }
+        SimDiagnosticKind::UnsafePlunge => {
+            crate::steps::cam_boundaries::then_thread_mill_no_pilot_flags_unsafe_plunge(world)
+        }
+        SimDiagnosticKind::NeckReachCollision => {
+            crate::steps::cam_boundaries::then_undercut_missing_preslot_flags_neck_collisions(world)
         }
     }
 }

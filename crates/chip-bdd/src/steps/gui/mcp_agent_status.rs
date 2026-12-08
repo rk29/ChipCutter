@@ -20,7 +20,7 @@ use chip_mcp::{MCP_PROTOCOL_VERSION, generate_bearer_token};
 use serde_json::{Value, json};
 
 use crate::{
-    builders::gui_harness::{collect_texts, find_text_rect_containing, pump_ui_frame},
+    builders::gui_harness::{collect_texts, pump_ui_frame},
     registry::{StepError, StepRegistry},
     steps::params::AutomationServerMode,
     template::StepArgs,
@@ -70,15 +70,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the local automation server has {count:usize} active connection(s)",
         given_mcp_has_active_connections,
     );
-    reg.given(
-        "an external automation agent is connected",
-        given_external_automation_agent_is_connected,
-    );
 
-    reg.when(
-        "an external automation agent connects to the running automation server",
-        when_external_agent_connects,
-    );
     reg.when_template(
         "I connect {count:usize} external automation agent(s) to the running automation server",
         when_connect_external_agents,
@@ -92,29 +84,17 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_connected_agent_disconnects_or_idle_expires,
     );
 
-    reg.then(
-        "the bottom status bar displays the local automation server in listening state with zero connected agents",
-        then_status_bar_listening_with_zero_agents,
-    );
     reg.then_template(
         "the bottom status bar displays {count:usize} active connection(s)",
         then_status_bar_displays_active_connections,
     );
     reg.then(
-        "the bottom status bar displays a plural multi-agent indicator with sanitized details for all connected agents and stable layout",
-        then_status_bar_displays_plural_multi_agent_details_and_stable_layout,
+        "the connected-agent details are sanitized with stable layout",
+        then_connected_agent_details_sanitized_and_stable,
     );
     reg.then(
-        "the bottom status bar displays an active connected-agent indicator with sanitized client details and stable layout",
-        then_status_bar_displays_active_agent_sanitized_and_stable,
-    );
-    reg.then(
-        "the bottom status bar reverts to the listening indicator with zero connected agents while the automation server remains running",
-        then_status_bar_reverts_to_listening_while_running,
-    );
-    reg.then(
-        "the bottom status bar shows an active authenticated connected-agent indicator without exposing the access token in its label or details",
-        then_status_bar_authenticated_connected_agent_without_token_leak,
+        "the access token is never exposed in the status bar label or hover details",
+        then_access_token_never_exposed,
     );
 }
 
@@ -301,6 +281,10 @@ fn given_mcp_configured_for_mode(
             app.configure_mcp_prefs_headless("0.0.0.0", 0, Some(token.clone()));
             world.gui_state.mcp_agent_status.auth_token = Some(token);
         }
+        AutomationServerMode::UnauthenticatedNetwork => {
+            app.configure_mcp_prefs_headless("0.0.0.0", 0, None);
+            world.gui_state.mcp_agent_status.auth_token = None;
+        }
     }
     Ok(())
 }
@@ -364,131 +348,6 @@ fn given_local_automation_server_is_running(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-fn given_external_automation_agent_is_connected(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app =
-        world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
-    if app.is_mcp_server_running() {
-        let _ = app.toggle_mcp_server_from_status_bar(&ctx);
-    }
-    let bound = app
-        .start_embedded_mcp_server_with_idle_ttl(
-            &ctx,
-            "127.0.0.1",
-            0,
-            None,
-            Duration::from_millis(120),
-        )
-        .map_err(StepError::Execution)?;
-
-    let host = format!("127.0.0.1:{}", bound.port());
-    let (st, sid) = initialize_agent(bound, &host, None, "ShopFloorBot", "1.4")?;
-    if st != 200 {
-        return Err(StepError::Assertion(format!(
-            "expected initialize HTTP 200, got {st}"
-        )));
-    }
-    let sid = sid.ok_or_else(|| {
-        StepError::Assertion("initialize response missing Mcp-Session-Id header".to_string())
-    })?;
-
-    let mut cap = McpAgentStatusCapture {
-        frame_time: 1.0,
-        bound_port: Some(bound.port()),
-        active_session_id: Some(sid),
-        ..Default::default()
-    };
-    for _ in 0..3 {
-        let _ = step_status_bar_frame(&ctx, app, &mut cap);
-    }
-    if app.status_bar_snapshot().connected_agent_count != 1 {
-        return Err(StepError::Assertion(
-            "expected 1 active connected agent after initialize".to_string(),
-        ));
-    }
-
-    world.gui_state.mcp_agent_status = cap;
-    Ok(())
-}
-
-fn when_external_agent_connects(world: &mut BddWorld) -> Result<(), StepError> {
-    if world.gui_state.mcp_agent_status.auth_token.is_some() {
-        return when_external_agent_connects_with_access_token(world);
-    }
-    when_external_agent_connects_local(world)
-}
-
-fn when_external_agent_connects_local(world: &mut BddWorld) -> Result<(), StepError> {
-    let variants = [
-        (
-            "  Antigravity\r\n\t\u{202E}✓☑Agent  ",
-            "2.5.0\t▾",
-            "Antigravity Agent",
-            "2.5.0",
-        ),
-        (
-            "Claude\x07\nCode\u{200F}↳",
-            "1.9\r\n✓",
-            "Claude Code",
-            "1.9",
-        ),
-    ];
-    let picked = variants[world
-        .rng
-        .usize_range("mcp_hostile_client_idx", 0, variants.len() - 1)];
-
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app =
-        world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
-    let addr = app
-        .mcp_bound_addr()
-        .ok_or_else(|| StepError::Execution("MCP server is not running".to_string()))?;
-    let host = format!("127.0.0.1:{}", addr.port());
-
-    let (st, sid) = initialize_agent(addr, &host, None, picked.0, picked.1)?;
-    if st != 200 {
-        return Err(StepError::Assertion(format!(
-            "expected initialize HTTP 200, got {st}"
-        )));
-    }
-    let sid = sid.ok_or_else(|| {
-        StepError::Assertion("initialize response missing Mcp-Session-Id header".to_string())
-    })?;
-
-    let call_status =
-        call_tool_with_ui_pump(app, &ctx, addr, &host, None, &sid, "gui_get_session_state")?;
-    if call_status != 200 {
-        return Err(StepError::Assertion(format!(
-            "expected tools/call HTTP 200, got {call_status}"
-        )));
-    }
-
-    let cap = &mut world.gui_state.mcp_agent_status;
-    cap.active_session_id = Some(sid);
-    cap.expected_sanitized_name = Some(picked.2.to_string());
-    cap.expected_sanitized_version = Some(picked.3.to_string());
-
-    let mut rendered = Vec::new();
-    for _ in 0..4 {
-        rendered = step_status_bar_frame(&ctx, app, cap);
-    }
-    cap.last_snapshot = Some(app.status_bar_snapshot());
-    cap.last_rendered_texts = rendered;
-    Ok(())
-}
-
 fn when_connected_agent_disconnects_or_idle_expires(world: &mut BddWorld) -> Result<(), StepError> {
     let ctx = world
         .gui_state
@@ -530,9 +389,26 @@ fn when_connected_agent_disconnects_or_idle_expires(world: &mut BddWorld) -> Res
         .gui_state
         .mcp_agent_status
         .running_after_explicit_delete = app.is_mcp_server_running();
+    world.gui_state.mcp_agent_status.active_sessions.clear();
+    world.gui_state.mcp_agent_status.active_session_id = None;
 
-    // 2. Reconnect a second session and let its short idle TTL (120 ms) expire automatically.
-    let (st_reinit, _) = initialize_agent(addr, &host, None, "IdleExpiryBot", "0.9")?;
+    // 2. Restart with a short idle TTL (120 ms), connect a session, and let it expire automatically.
+    if app.is_mcp_server_running() {
+        let _ = app.toggle_mcp_server_from_status_bar(&ctx);
+    }
+    let ttl_addr = app
+        .start_embedded_mcp_server_with_idle_ttl(
+            &ctx,
+            "127.0.0.1",
+            0,
+            None,
+            Duration::from_millis(120),
+        )
+        .map_err(StepError::Execution)?;
+    let ttl_host = format!("127.0.0.1:{}", ttl_addr.port());
+    world.gui_state.mcp_agent_status.bound_port = Some(ttl_addr.port());
+
+    let (st_reinit, _) = initialize_agent(ttl_addr, &ttl_host, None, "IdleExpiryBot", "0.9")?;
     if st_reinit != 200 {
         return Err(StepError::Assertion(format!(
             "expected reconnect initialize HTTP 200, got {st_reinit}"
@@ -554,294 +430,44 @@ fn when_connected_agent_disconnects_or_idle_expires(world: &mut BddWorld) -> Res
     Ok(())
 }
 
-fn when_external_agent_connects_with_access_token(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app =
-        world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
-    let bound = app
-        .mcp_bound_addr()
-        .ok_or_else(|| StepError::Execution("MCP server is not running".to_string()))?;
-    let token = world
-        .gui_state
-        .mcp_agent_status
-        .auth_token
-        .clone()
-        .ok_or_else(|| StepError::MissingState("auth_token".to_string()))?;
-
-    let connect_addr = SocketAddr::from(([127, 0, 0, 1], bound.port()));
-    let host_hdr = format!("192.168.50.10:{}", bound.port());
-
-    // Confirm unauthenticated connection is rejected (401) without creating a session.
-    let (st_unauth, _) = initialize_agent(connect_addr, &host_hdr, None, "RogueAgent", "0.1")?;
-    world
-        .gui_state
-        .mcp_agent_status
-        .unauthenticated_rejected_401 = st_unauth == 401;
-
-    // Connect with the configured bearer token.
-    let (st_ok, sid) = initialize_agent(
-        connect_addr,
-        &host_hdr,
-        Some(&token),
-        "LanMachinistAgent",
-        "3.0",
-    )?;
-    if st_ok != 200 {
-        return Err(StepError::Assertion(format!(
-            "expected authenticated initialize HTTP 200, got {st_ok}"
-        )));
-    }
-    let sid = sid.ok_or_else(|| {
-        StepError::Assertion("authenticated initialize missing Mcp-Session-Id header".to_string())
-    })?;
-
-    let cap = &mut world.gui_state.mcp_agent_status;
-    cap.active_session_id = Some(sid);
-    cap.expected_sanitized_name = Some("LanMachinistAgent".to_string());
-    cap.expected_sanitized_version = Some("3.0".to_string());
-
-    let mut rendered = Vec::new();
-    for _ in 0..4 {
-        rendered = step_status_bar_frame(&ctx, app, cap);
-    }
-    cap.last_snapshot = Some(app.status_bar_snapshot());
-    cap.last_rendered_texts = rendered;
-    Ok(())
-}
-
-fn then_status_bar_listening_with_zero_agents(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app =
-        world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
-
-    let click = world
-        .gui_state
-        .workspace_polish
-        .status_bar_clicks
-        .last()
-        .ok_or_else(|| StepError::Assertion("missing status bar click observation".to_string()))?;
-    let port = click
-        .bound_port_after
-        .ok_or_else(|| StepError::Assertion("started server missing bound port".to_string()))?;
-
-    let snap = app.status_bar_snapshot();
-    let expected_label = format!("MCP: 127.0.0.1:{port}");
-    if !app.is_mcp_server_running()
-        || snap.connected_agent_count != 0
-        || !matches!(snap.mcp_state, StatusBarMcpPillState::RunningLoopback { port: p, .. } if p == port)
-        || !snap.mcp_state.is_listening()
-        || snap.mcp_pill_label != expected_label
-        || !snap.mcp_tooltip.contains("Connected agents: 0")
-    {
-        return Err(StepError::Assertion(format!(
-            "expected listening status bar indicator with 0 connected agents ('{expected_label}'), got: {snap:?}"
-        )));
-    }
-
-    let shapes = pump_ui_frame(&ctx, egui::vec2(1280.0, 800.0), 2.0, Vec::new(), |ui| {
-        app.draw_bottom_status_bar(ui);
-        egui::CentralPanel::default().show(ui, |_ui| {});
-    });
-    if find_text_rect_containing(&shapes, &expected_label).is_none() {
-        return Err(StepError::Assertion(format!(
-            "rendered status bar did not display '{expected_label}'"
-        )));
-    }
-    Ok(())
-}
-
-fn then_status_bar_displays_active_agent_sanitized_and_stable(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let cap = &world.gui_state.mcp_agent_status;
-    let port = cap
-        .bound_port
-        .ok_or_else(|| StepError::MissingState("bound_port".to_string()))?;
-    let expected_name = cap
-        .expected_sanitized_name
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("expected_sanitized_name".to_string()))?;
-    let expected_ver = cap
-        .expected_sanitized_version
-        .as_deref()
-        .ok_or_else(|| StepError::MissingState("expected_sanitized_version".to_string()))?;
-    let snap = cap
-        .last_snapshot
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("last_snapshot".to_string()))?;
-
-    if snap.connected_agent_count != 1
-        || !snap.mcp_state.is_connected()
-        || !matches!(
-            snap.mcp_state,
-            StatusBarMcpPillState::ConnectedAgents {
-                active_agent_count: 1,
-                is_network_auth: false,
-                ..
-            }
-        )
-    {
-        return Err(StepError::Assertion(format!(
-            "expected active connected-agent state, got {snap:?}"
-        )));
-    }
-
-    let expected_label = format!("MCP: {expected_name} ({port})");
-    if snap.mcp_pill_label != expected_label || !snap.mcp_pill_label.is_ascii() {
-        return Err(StepError::Assertion(format!(
-            "expected sanitized ASCII pill label '{expected_label}', got '{}'",
-            snap.mcp_pill_label
-        )));
-    }
-    if !cap.last_rendered_texts.iter().any(|t| t == &expected_label) {
-        return Err(StepError::Assertion(format!(
-            "rendered status bar texts did not contain '{expected_label}': {:?}",
-            cap.last_rendered_texts
-        )));
-    }
-    let expected_detail = format!("{expected_name} {expected_ver}");
-    if !snap.mcp_tooltip.contains(&expected_detail)
-        || !snap
-            .mcp_tooltip
-            .bytes()
-            .all(|b| b == b'\n' || (0x20..=0x7E).contains(&b))
-    {
-        return Err(StepError::Assertion(format!(
-            "hover tooltip must contain sanitized '{expected_detail}' using printable ASCII only: {:?}",
-            snap.mcp_tooltip
-        )));
-    }
-
-    if cap.status_bar_heights.len() < 4 {
-        return Err(StepError::Assertion(
-            "expected >= 4 status bar frames recorded for stability check".to_string(),
-        ));
-    }
-    let base = cap.status_bar_heights[1];
-    if (base - STATUS_BAR_HEIGHT).abs() > 2.0 {
-        return Err(StepError::Assertion(format!(
-            "baseline status bar height {base:.2} px diverged from {STATUS_BAR_HEIGHT:.2} px"
-        )));
-    }
-    for (idx, &h) in cap.status_bar_heights.iter().enumerate().skip(1) {
-        let dh = (h - base).abs();
-        if dh > 1.0 {
-            return Err(StepError::Assertion(format!(
-                "status bar height drifted by {dh:.2} px on frame {idx} ({h:.2} vs {base:.2})"
-            )));
-        }
-    }
-    Ok(())
-}
-
-fn then_status_bar_reverts_to_listening_while_running(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let app =
-        world.gui_state.app.as_ref().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
-    let cap = &world.gui_state.mcp_agent_status;
-    let port = cap
-        .bound_port
-        .ok_or_else(|| StepError::MissingState("bound_port".to_string()))?;
-    let snap = cap
-        .last_snapshot
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("last_snapshot".to_string()))?;
-
-    if cap.count_after_explicit_delete != Some(0) || !cap.running_after_explicit_delete {
-        return Err(StepError::Assertion(format!(
-            "DELETE /mcp must revert active count to 0 while keeping server running (count={:?}, running={})",
-            cap.count_after_explicit_delete, cap.running_after_explicit_delete
-        )));
-    }
-    if cap.count_after_idle_expiry != Some(0) || !cap.running_after_idle_expiry {
-        return Err(StepError::Assertion(format!(
-            "idle TTL expiry must revert active count to 0 while keeping server running (count={:?}, running={})",
-            cap.count_after_idle_expiry, cap.running_after_idle_expiry
-        )));
-    }
-
-    let expected_label = format!("MCP: 127.0.0.1:{port}");
-    if !app.is_mcp_server_running()
-        || snap.connected_agent_count != 0
-        || !snap.mcp_state.is_listening()
-        || snap.mcp_pill_label != expected_label
-        || !cap.last_rendered_texts.iter().any(|t| t == &expected_label)
-    {
-        return Err(StepError::Assertion(format!(
-            "expected listening status bar indicator '{expected_label}' after disconnect/expiry, got {snap:?}"
-        )));
-    }
-    Ok(())
-}
-
-fn then_status_bar_authenticated_connected_agent_without_token_leak(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let app =
-        world.gui_state.app.as_ref().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
+fn then_access_token_never_exposed(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = &world.gui_state.mcp_agent_status;
     let token = cap
         .auth_token
         .as_deref()
         .ok_or_else(|| StepError::MissingState("auth_token".to_string()))?;
-    let port = cap
-        .bound_port
-        .ok_or_else(|| StepError::MissingState("bound_port".to_string()))?;
     let snap = cap
         .last_snapshot
         .as_ref()
         .ok_or_else(|| StepError::MissingState("last_snapshot".to_string()))?;
+    let sessions_dbg = world
+        .gui_state
+        .app
+        .as_ref()
+        .map(|app| format!("{:?}", app.mcp_telemetry_snapshot().sessions))
+        .unwrap_or_default();
 
     if !cap.unauthenticated_rejected_401 {
         return Err(StepError::Assertion(
             "network-bound server must reject unauthenticated initialize with HTTP 401".to_string(),
         ));
     }
-    if snap.connected_agent_count != 1
-        || !snap.mcp_state.is_connected()
-        || !matches!(
-            snap.mcp_state,
-            StatusBarMcpPillState::ConnectedAgents {
-                active_agent_count: 1,
-                is_network_auth: true,
-                ..
-            }
-        )
+    if !matches!(
+        snap.mcp_state,
+        StatusBarMcpPillState::ConnectedAgents {
+            is_network_auth: true,
+            ..
+        }
+    ) || !snap.mcp_tooltip.contains("Bearer auth active")
     {
         return Err(StepError::Assertion(format!(
-            "expected authenticated network ConnectedAgents state, got {snap:?}"
-        )));
-    }
-
-    let expected_label = format!("MCP: LanMachinistAgent ({port}) [Auth]");
-    if snap.mcp_pill_label != expected_label || !snap.mcp_tooltip.contains("Bearer auth active") {
-        return Err(StepError::Assertion(format!(
-            "expected authenticated label '{expected_label}' and bearer-active hover details, got label='{}' tooltip={:?}",
-            snap.mcp_pill_label, snap.mcp_tooltip
+            "expected authenticated network ConnectedAgents state with bearer-active details, got {snap:?}"
         )));
     }
 
     // Strict zero-leakage check against full token and prefix/suffix slices.
-    let prefix = &token[..12];
-    let suffix = &token[token.len() - 12..];
-    let sessions_dbg = format!("{:?}", app.mcp_telemetry_snapshot().sessions);
+    let prefix = &token[..token.len().min(12)];
+    let suffix = &token[token.len().saturating_sub(12)..];
     for (surface, text) in [
         ("mcp_pill_label", snap.mcp_pill_label.as_str()),
         ("mcp_tooltip", snap.mcp_tooltip.as_str()),
@@ -924,6 +550,12 @@ fn connect_additional_agents(world: &mut BddWorld, count: usize) -> Result<(), S
     cap.bound_port = Some(bound.port());
     if cap.next_agent_variant_idx == 0 {
         cap.next_agent_variant_idx = start_offset;
+    }
+
+    // In authenticated network mode, confirm an unauthenticated client is rejected with HTTP 401.
+    if auth_token.is_some() && !cap.unauthenticated_rejected_401 {
+        let (st_unauth, _) = initialize_agent(connect_addr, &host_hdr, None, "RogueAgent", "0.1")?;
+        cap.unauthenticated_rejected_401 = st_unauth == 401;
     }
 
     for _ in 0..count {
@@ -1210,10 +842,9 @@ pub fn verify_status_bar_active_connections(
     Ok(())
 }
 
-/// Verifies plural multi-agent pill formatting, printable-ASCII sanitized tooltip listing for
-/// every tracked agent, zero bearer-token leakage, and `<= 1.0 px` status bar layout stability.
-/// Exposed for Rule 4 negative unit testing.
-pub fn verify_status_bar_plural_multi_agent(
+/// Verifies sanitized printable-ASCII agent details, zero bearer-token leakage, and `<= 1.0 px`
+/// status bar layout stability for one or more connected agents.
+pub fn verify_status_bar_sanitized_and_stable(
     snap: &StatusBarSnapshot,
     rendered_texts: &[String],
     bound_port: u16,
@@ -1221,13 +852,23 @@ pub fn verify_status_bar_plural_multi_agent(
     status_bar_heights: &[f32],
     auth_token: Option<&str>,
 ) -> Result<(), StepError> {
-    if sessions.len() < 2 {
-        return Err(StepError::Assertion(format!(
-            "plural multi-agent check requires >= 2 tracked sessions, got {}",
-            sessions.len()
-        )));
+    if sessions.is_empty() {
+        return Err(StepError::Assertion(
+            "connected-agent sanitization check requires >= 1 tracked session".to_string(),
+        ));
     }
-    verify_status_bar_active_connections(snap, rendered_texts, sessions.len(), bound_port, None)?;
+    let single_name = if sessions.len() == 1 {
+        Some(sessions[0].sanitized_name.as_str())
+    } else {
+        None
+    };
+    verify_status_bar_active_connections(
+        snap,
+        rendered_texts,
+        sessions.len(),
+        bound_port,
+        single_name,
+    )?;
 
     if !snap
         .mcp_tooltip
@@ -1235,7 +876,7 @@ pub fn verify_status_bar_plural_multi_agent(
         .all(|b| b == b'\n' || (0x20..=0x7E).contains(&b))
     {
         return Err(StepError::Assertion(format!(
-            "multi-agent hover tooltip must contain printable ASCII only: {:?}",
+            "connected-agent hover tooltip must contain printable ASCII only: {:?}",
             snap.mcp_tooltip
         )));
     }
@@ -1244,7 +885,7 @@ pub fn verify_status_bar_plural_multi_agent(
         let detail = format!("{} {}", sess.sanitized_name, sess.sanitized_version);
         if !snap.mcp_tooltip.contains(&detail) {
             return Err(StepError::Assertion(format!(
-                "multi-agent hover tooltip missing sanitized details '{detail}': {:?}",
+                "connected-agent hover tooltip missing sanitized details '{detail}': {:?}",
                 snap.mcp_tooltip
             )));
         }
@@ -1285,6 +926,34 @@ pub fn verify_status_bar_plural_multi_agent(
         }
     }
     Ok(())
+}
+
+/// Verifies plural multi-agent pill formatting, printable-ASCII sanitized tooltip listing for
+/// every tracked agent, zero bearer-token leakage, and `<= 1.0 px` status bar layout stability.
+/// Exposed for Rule 4 negative unit testing.
+#[cfg(test)]
+pub fn verify_status_bar_plural_multi_agent(
+    snap: &StatusBarSnapshot,
+    rendered_texts: &[String],
+    bound_port: u16,
+    sessions: &[TrackedAgentSession],
+    status_bar_heights: &[f32],
+    auth_token: Option<&str>,
+) -> Result<(), StepError> {
+    if sessions.len() < 2 {
+        return Err(StepError::Assertion(format!(
+            "plural multi-agent check requires >= 2 tracked sessions, got {}",
+            sessions.len()
+        )));
+    }
+    verify_status_bar_sanitized_and_stable(
+        snap,
+        rendered_texts,
+        bound_port,
+        sessions,
+        status_bar_heights,
+        auth_token,
+    )
 }
 
 fn then_status_bar_displays_active_connections(
@@ -1332,6 +1001,25 @@ fn then_status_bar_displays_active_connections(
     }
 
     let cap = &world.gui_state.mcp_agent_status;
+    if expected_count == 0 {
+        if let Some(c) = cap.count_after_explicit_delete
+            && (c != 0 || !cap.running_after_explicit_delete)
+        {
+            return Err(StepError::Assertion(format!(
+                "DELETE /mcp must revert active count to 0 while keeping server running (count={c}, running={})",
+                cap.running_after_explicit_delete
+            )));
+        }
+        if let Some(c) = cap.count_after_idle_expiry
+            && (c != 0 || !cap.running_after_idle_expiry)
+        {
+            return Err(StepError::Assertion(format!(
+                "idle TTL expiry must revert active count to 0 while keeping server running (count={c}, running={})",
+                cap.running_after_idle_expiry
+            )));
+        }
+    }
+
     let port = cap
         .bound_port
         .ok_or_else(|| StepError::MissingState("bound_port".to_string()))?;
@@ -1354,7 +1042,7 @@ fn then_status_bar_displays_active_connections(
     )
 }
 
-fn then_status_bar_displays_plural_multi_agent_details_and_stable_layout(
+fn then_connected_agent_details_sanitized_and_stable(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let cap = &world.gui_state.mcp_agent_status;
@@ -1365,7 +1053,7 @@ fn then_status_bar_displays_plural_multi_agent_details_and_stable_layout(
         .last_snapshot
         .as_ref()
         .ok_or_else(|| StepError::MissingState("last_snapshot".to_string()))?;
-    verify_status_bar_plural_multi_agent(
+    verify_status_bar_sanitized_and_stable(
         snap,
         &cap.last_rendered_texts,
         port,

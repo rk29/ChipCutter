@@ -8,5 +8,5 @@ Feature: 3D Ball-Nose Surface Finishing Gouge Accuracy
     Given a setup with a curved 3D part surface
     And a ball-nose 3D finishing operation configured with a positive gouge tolerance
     When I generate toolpaths for the setup
-    And I run stock simulation for the setup
+    And I run setup stock simulation
     Then the maximum simulated gouge depth into the target surface does not exceed the configured gouge tolerance

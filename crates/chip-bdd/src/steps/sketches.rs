@@ -18,7 +18,7 @@ use crate::{
     builders::geometry::{build_parametric_plate_step, build_synthetic_dxf_bytes},
     driver::DriverParametricSketchSpec,
     registry::{StepError, StepRegistry},
-    steps::params::SketchAnchorFace,
+    steps::params::{SketchAnchorFace, TypographyStyle},
     world::BddWorld,
 };
 
@@ -162,10 +162,6 @@ pub fn register(reg: &mut StepRegistry) {
         "a project with an imported STEP model and a 2D sketch anchored to {face:SketchAnchorFace}",
         given_project_with_face_anchored_sketch,
     );
-    reg.when(
-        "I reload a revised STEP model whose top planar face height has changed",
-        when_reload_step_with_changed_top_height,
-    );
     reg.then(
         "the face-anchored sketch rebinds to the revised top planar face",
         then_face_anchored_sketch_rebinds,
@@ -204,17 +200,9 @@ pub fn register(reg: &mut StepRegistry) {
         "a unitless SVG artwork with generated pixel dimensions and an upper-quadrant shape",
         given_unitless_svg_artwork,
     );
-    reg.when(
-        "I import the SVG artwork with a configured DPI scale",
-        when_import_svg_with_dpi,
-    );
     reg.then(
         "the upper-quadrant shape is flipped into machining orientation",
         then_svg_upper_shape_flipped_y_up,
-    );
-    reg.given(
-        "a malformed DXF or SVG vector file",
-        given_malformed_dxf_or_svg_file,
     );
 
     // CAM Typography (outline & single-line)
@@ -222,9 +210,9 @@ pub fn register(reg: &mut StepRegistry) {
         "a pure-2D sketch prepared for lettering",
         given_pure_2d_sketch_for_lettering,
     );
-    reg.when(
-        "I place outline typography containing letters with enclosed counters at a generated height",
-        when_place_outline_typography,
+    reg.when_param(
+        "I place {style:TypographyStyle} typography at a generated height",
+        when_place_typography,
     );
     reg.then(
         "the sketch produces closed letter shapes scaled to the generated height",
@@ -234,10 +222,6 @@ pub fn register(reg: &mut StepRegistry) {
         "each letter with an enclosed counter contains the expected number of inner islands",
         then_outline_typography_has_expected_islands,
     );
-    reg.when(
-        "I place single-line engraving typography at a generated height",
-        when_place_single_line_typography,
-    );
     reg.then(
         "the typography produces open single-pass strokes with no filled outline regions",
         then_single_line_produces_open_strokes_no_regions,
@@ -246,6 +230,13 @@ pub fn register(reg: &mut StepRegistry) {
         "the engraved strokes match the generated lettering height within tolerance",
         then_single_line_matches_height,
     );
+}
+
+fn when_place_typography(world: &mut BddWorld, style: TypographyStyle) -> Result<(), StepError> {
+    match style {
+        TypographyStyle::Outline => when_place_outline_typography(world),
+        TypographyStyle::SingleLineEngraving => when_place_single_line_typography(world),
+    }
 }
 
 // ── 6. Pure-2D parametric sketches & construction geometry ───────────────────────────────────────
@@ -762,7 +753,9 @@ fn given_project_with_top_face_anchored_sketch(world: &mut BddWorld) -> Result<(
     build_face_anchored_project(world, false)
 }
 
-fn when_reload_step_with_changed_top_height(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn when_reload_step_with_changed_top_height(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let st = world
         .sketches
         .face_anchored
@@ -1224,7 +1217,7 @@ fn given_unitless_svg_artwork(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-fn when_import_svg_with_dpi(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn when_import_svg_with_dpi(world: &mut BddWorld) -> Result<(), StepError> {
     let (bytes, dpi) = {
         let st = world
             .sketches
@@ -1318,7 +1311,7 @@ fn then_svg_upper_shape_flipped_y_up(world: &mut BddWorld) -> Result<(), StepErr
     Ok(())
 }
 
-fn given_malformed_dxf_or_svg_file(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn given_malformed_dxf_or_svg_file(world: &mut BddWorld) -> Result<(), StepError> {
     let kind = world
         .rng
         .pick(

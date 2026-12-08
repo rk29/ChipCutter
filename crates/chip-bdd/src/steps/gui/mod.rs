@@ -12,12 +12,15 @@ mod workspace_polish;
 
 use crate::registry::StepRegistry;
 
+pub(crate) use browser_and_undo::then_verify_undo_redo_state_restoration;
 pub use mcp_agent_status::McpAgentStatusCapture;
 #[cfg(test)]
 pub use mcp_agent_status::{
     TrackedAgentSession, verify_status_bar_active_connections, verify_status_bar_plural_multi_agent,
 };
 pub use state::GuiState;
+#[cfg(test)]
+pub use state::{InlineRenameCapture, KeepOutSetupHoverCapture, OpHoverCapture};
 #[cfg(test)]
 pub use viewport_and_hover::{
     verify_delete_control_no_overlap, verify_viewport_responsiveness,

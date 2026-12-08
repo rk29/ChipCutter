@@ -7,7 +7,7 @@ Feature: Workpiece Material Cutting Preset Matching
   Scenario: Selecting a workpiece material matches the closest cutting preset on a tool and falls back within the same material family
     Given a cutting tool from the starter tool library with presets across multiple material families
     When I match cutting presets for exact built-in workpiece materials
-    And I match a cutting preset for a related alloy without an exact preset
+    And I match cutting presets for a related alloy without an exact preset
     Then each exact built-in material selects its matching cutting preset
     And the related alloy falls back cleanly to a preset in the same material family
 
@@ -17,7 +17,7 @@ Feature: Workpiece Material Cutting Preset Matching
     And I apply a manual spindle override to the operation
     And I switch the project workpiece material
     And I apply matching cutting presets to existing operations
-    And I invoke Undo to restore the prior cutting preset
+    And I invoke Undo
     And I apply matching cutting presets to existing operations
     Then newly added operations auto-match the active workpiece material preset
     And applying matching presets updates unmatched operations while preserving manual overrides and leaving already-matched operations up to date

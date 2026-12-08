@@ -5,8 +5,7 @@ Feature: Project Browser Sketch Visibility Hover Safety
   So that I cannot accidentally delete a sketch while toggling its visibility
 
   Scenario: Hovering over a sketch visibility icon keeps it stationary and prevents Delete from appearing under the cursor
-    Given an open project containing a sketch in the Project Browser
-    When I move the pointer directly over the sketch row's visibility icon
-    Then the visibility icon remains at the exact same horizontal screen position as when the row was not hovered
-    And the hover-only delete control does not overlap the unhovered visibility icon's position
-    And clicking at that position toggles the sketch's visibility without deleting the sketch
+    Given an open project with a sketch in the Project Browser
+    When I hover over the sketch visibility control in the Project Browser
+    Then the sketch hover controls remain stationary with Delete positioned strictly to the left
+    And clicking the sketch visibility control toggles state without deleting the item

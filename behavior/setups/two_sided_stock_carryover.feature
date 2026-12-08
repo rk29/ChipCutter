@@ -8,6 +8,6 @@ Feature: Multi-Setup Stock Carryover
     Given a project with a part model inside raw stock thicker than the part
     And Setup 1 removes material from the top side of the stock
     And Setup 2 flips the part 180 degrees and enables stock carryover from Setup 1
-    When I run stock simulation across all setups
+    When I run multi-setup stock simulation
     Then Setup 2 begins from the stock already machined by Setup 1 rather than an uncut raw block
     And the simulated stock after Setup 2 preserves the cumulative material removed by both setups

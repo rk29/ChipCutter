@@ -37,28 +37,6 @@ pub const HW_GPU_FRAME_BUDGET_MS: f64 = 16.6;
 pub const SW_CPU_PREP_BUDGET_MS: f64 = 8.0;
 
 pub fn register(reg: &mut StepRegistry) {
-    // Project Browser sketch visibility hover safety
-    reg.given(
-        "an open project containing a sketch in the Project Browser",
-        given_open_project_with_sketch_in_browser,
-    );
-    reg.when(
-        "I move the pointer directly over the sketch row's visibility icon",
-        when_move_pointer_over_sketch_visibility_icon,
-    );
-    reg.then(
-        "the visibility icon remains at the exact same horizontal screen position as when the row was not hovered",
-        then_visibility_icon_horizontal_position_stationary,
-    );
-    reg.then(
-        "the hover-only delete control does not overlap the unhovered visibility icon's position",
-        then_delete_control_does_not_overlap_visibility_icon,
-    );
-    reg.then(
-        "clicking at that position toggles the sketch's visibility without deleting the sketch",
-        then_clicking_toggles_visibility_without_deleting,
-    );
-
     // Responsive 3D viewport navigation on multi-setup projects
     reg.given(
         "an open project with carryover-chained setups, sketches, generated toolpaths, and active 3D stock simulation",
@@ -76,7 +54,9 @@ pub fn register(reg: &mut StepRegistry) {
 
 // ── Project Browser Sketch Visibility Hover Safety ───────────────────────────────────────────────
 
-fn given_open_project_with_sketch_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn given_open_project_with_sketch_in_browser(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     world.require_gui("given_open_project_with_sketch_in_browser")?;
     let sketch_count = world.rng.usize_range("browser_sketch_count", 1, 3);
     let target_idx = world
@@ -127,7 +107,9 @@ fn given_open_project_with_sketch_in_browser(world: &mut BddWorld) -> Result<(),
     Ok(())
 }
 
-fn when_move_pointer_over_sketch_visibility_icon(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_move_pointer_over_sketch_visibility_icon(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let project = world
         .project
         .as_mut()
@@ -210,7 +192,7 @@ pub fn verify_delete_control_no_overlap(
     Ok(())
 }
 
-fn then_visibility_icon_horizontal_position_stationary(
+pub(super) fn then_sketch_hover_stationary_and_no_overlap(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let bh = world
@@ -223,26 +205,14 @@ fn then_visibility_icon_horizontal_position_stationary(
     let hov = bh
         .hovered_eye_rect
         .ok_or_else(|| StepError::MissingState("hovered_eye_rect".to_string()))?;
-    verify_visibility_icon_stationary(unhov, hov)
-}
-
-fn then_delete_control_does_not_overlap_visibility_icon(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let bh = world
-        .browser_hover
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("browser_hover".to_string()))?;
-    let unhov = bh
-        .unhovered_eye_rect
-        .ok_or_else(|| StepError::MissingState("unhovered_eye_rect".to_string()))?;
     let trash = bh
         .hovered_trash_rect
         .ok_or_else(|| StepError::MissingState("hovered_trash_rect".to_string()))?;
+    verify_visibility_icon_stationary(unhov, hov)?;
     verify_delete_control_no_overlap(unhov, trash)
 }
 
-fn then_clicking_toggles_visibility_without_deleting(
+pub(super) fn then_clicking_toggles_visibility_without_deleting(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let project = world

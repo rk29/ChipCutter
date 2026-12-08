@@ -23,7 +23,11 @@ use crate::{
     builders::tools::twist_drill,
     driver::DriverPostRequest,
     registry::{StepError, StepRegistry},
-    steps::cad::build_parametric_plate_step,
+    steps::{
+        cad::build_parametric_plate_step,
+        params::{InchDrillMode, InchDrillOutput},
+    },
+    template::StepArgs,
     world::BddWorld,
 };
 
@@ -43,13 +47,9 @@ pub fn register(reg: &mut StepRegistry) {
         "a setup containing a generated peck-drilling operation across cylindrical holes",
         given_setup_with_generated_peck_drilling,
     );
-    reg.then(
-        "the native inch drilling output emits inch mode with canned drill cycles at scaled hole coordinates",
-        then_verify_inch_native_drilling,
-    );
-    reg.then(
-        "the expanded inch drilling output emits linear peck moves without canned cycle commands",
-        then_verify_inch_expanded_drilling,
+    reg.then_template(
+        "the {mode:InchDrillMode} inch drilling output emits {output:InchDrillOutput}",
+        then_verify_inch_drilling_output,
     );
 
     // Simultaneous 4th-axis G93 vs. rotary-wrap linear-axis mapping
@@ -65,6 +65,25 @@ pub fn register(reg: &mut StepRegistry) {
         "the rotary-wrap G-code maps rotary travel onto the configured linear axis without raw rotary axis commands",
         then_verify_rotary_wrap_gcode,
     );
+}
+
+fn then_verify_inch_drilling_output(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let mode: InchDrillMode = args.param("mode")?;
+    let output: InchDrillOutput = args.param("output")?;
+    match (mode, output) {
+        (InchDrillMode::Native, InchDrillOutput::CannedCyclesAtScaledCoords) => {
+            then_verify_inch_native_drilling(world)
+        }
+        (InchDrillMode::Expanded, InchDrillOutput::ExpandedLinearPeckMoves) => {
+            then_verify_inch_expanded_drilling(world)
+        }
+        other => Err(StepError::InvalidParameter(format!(
+            "mismatched inch drilling (mode, output): {other:?}"
+        ))),
+    }
 }
 
 fn strip_gcode_comments(line: &str) -> String {

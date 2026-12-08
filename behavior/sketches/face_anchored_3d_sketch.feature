@@ -6,7 +6,7 @@ Feature: Face-Anchored 3D Sketches and Spindle Axis Alignment
 
   Scenario: Anchoring a 2D sketch to a planar CAD face aligns it with the face and rebinds when a revised STEP model is loaded
     Given a project with an imported STEP model and a 2D sketch anchored to its top planar face
-    When I reload a revised STEP model whose top planar face height has changed
+    When I reload a revised STEP model with a shifted top planar face height
     Then the face-anchored sketch rebinds to the revised top planar face
     And the sketch plane aligns with the revised planar face height and orientation
 

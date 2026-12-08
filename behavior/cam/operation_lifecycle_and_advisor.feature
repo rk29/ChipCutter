@@ -27,5 +27,5 @@ Feature: Operation Lifecycle, Feedrate Optimization, and Machinability Advisor
     When I run the Machinability Advisor on the setup
     And I apply the recommended Machinability Advisor fixes
     And I run the Machinability Advisor on the setup
-    Then the Machinability Advisor flags a critical cutting hazard
+    Then the Machinability Advisor reports a critical cutting hazard
     And the Machinability Advisor reports zero critical hazards

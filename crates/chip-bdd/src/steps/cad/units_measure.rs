@@ -26,10 +26,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "two planar faces meeting at a generated acute angle",
         given_two_angled_planar_faces,
     );
-    reg.then(
-        "the measurement tool reports the exact generated CAD measurement within tolerance",
-        then_verify_generated_cad_measurement,
-    );
 }
 
 // ════════════════════════════════════════════════════════════════════════════════════════════════
@@ -270,7 +266,7 @@ pub(super) fn when_measure_parallel_planar_faces(world: &mut BddWorld) -> Result
     Ok(())
 }
 
-fn then_verify_parallel_planar_gap(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_verify_parallel_planar_gap(world: &mut BddWorld) -> Result<(), StepError> {
     let res =
         world.cad_state.parallel_result.as_ref().ok_or_else(|| {
             StepError::Execution("missing parallel measurement result".to_string())
@@ -337,14 +333,7 @@ pub(super) fn when_measure_angled_planar_faces(world: &mut BddWorld) -> Result<(
     Ok(())
 }
 
-fn then_verify_generated_cad_measurement(world: &mut BddWorld) -> Result<(), StepError> {
-    if world.cad_state.parallel_result.is_some() {
-        return then_verify_parallel_planar_gap(world);
-    }
-    then_verify_angled_planar_dihedral(world)
-}
-
-fn then_verify_angled_planar_dihedral(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_verify_angled_planar_dihedral(world: &mut BddWorld) -> Result<(), StepError> {
     let res = world
         .cad_state
         .angled_result

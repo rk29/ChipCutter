@@ -367,10 +367,10 @@ fn negative_critical_sim_diagnostic_template_rejects_clean_and_wrong_kind_result
     clean.simulation.clamp_strike_sim = Some(make_driver_sim(Vec::new()));
 
     for step in [
-        "stock simulation reports a critical fixture collision diagnostic",
-        "stock simulation reports a critical rapid crash diagnostic",
-        "stock simulation reports a critical target-part gouge diagnostic",
-        "stock simulation reports a critical tool holder collision diagnostic",
+        "setup stock simulation reports a critical fixture collision diagnostic",
+        "setup stock simulation reports a critical rapid crash diagnostic",
+        "setup stock simulation reports a critical target-part gouge diagnostic",
+        "setup stock simulation reports a critical tool holder collision diagnostic",
     ] {
         let res = invoke_step(&reg, StepKind::Then, step, &mut clean);
         assert!(
@@ -394,9 +394,9 @@ fn negative_critical_sim_diagnostic_template_rejects_clean_and_wrong_kind_result
     )]));
 
     for step in [
-        "stock simulation reports a critical fixture collision diagnostic",
-        "stock simulation reports a critical target-part gouge diagnostic",
-        "stock simulation reports a critical tool holder collision diagnostic",
+        "setup stock simulation reports a critical fixture collision diagnostic",
+        "setup stock simulation reports a critical target-part gouge diagnostic",
+        "setup stock simulation reports a critical tool holder collision diagnostic",
     ] {
         let res = invoke_step(&reg, StepKind::Then, step, &mut mismatched);
         assert!(
@@ -408,7 +408,7 @@ fn negative_critical_sim_diagnostic_template_rejects_clean_and_wrong_kind_result
         invoke_step(
             &reg,
             StepKind::Then,
-            "stock simulation reports a critical rapid crash diagnostic",
+            "setup stock simulation reports a critical rapid crash diagnostic",
             &mut mismatched
         )
         .is_ok()

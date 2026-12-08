@@ -32,6 +32,7 @@ use crate::{
     },
     driver::{DriverSimResult, DriverSimSetupRequest},
     registry::{StepError, StepRegistry},
+    steps::params::RotarySimMoveCase,
     world::BddWorld,
 };
 
@@ -65,10 +66,6 @@ pub fn register(reg: &mut StepRegistry) {
         "a setup with uncut stock and a single-depth cut deeper than the cutter flute length",
         given_setup_with_cut_deeper_than_flute_length,
     );
-    reg.then(
-        "stock simulation reports a flute-reach diagnostic",
-        then_sim_reports_flute_reach_diagnostic,
-    );
 
     // ── Volumetric 3D & 4th-axis rotary simulation ─────────────────────────────────────────────
     reg.given(
@@ -84,21 +81,13 @@ pub fn register(reg: &mut StepRegistry) {
         "a 4th-axis rotary setup with a 3D part inside cylindrical stock and a rotary chuck keep-out zone",
         given_rotary_setup_with_cylindrical_stock_and_chuck,
     );
-    reg.when(
-        "I configure valid rotary cutting moves for the setup",
-        when_configure_valid_rotary_cuts,
-    );
-    reg.when(
-        "I configure a rotary move entering the chuck keep-out zone",
-        when_configure_chuck_intruding_rotary_move,
+    reg.when_param(
+        "I configure {moves:RotarySimMoveCase} for the setup",
+        when_configure_rotary_sim_moves,
     );
     reg.then(
         "the valid rotary simulation removes stock material across the rotary moves with no chuck collision diagnostics",
         then_valid_rotary_sim_removes_material_cleanly,
-    );
-    reg.then(
-        "the rotary move entering the chuck keep-out zone reports a critical collision diagnostic",
-        then_rotary_chuck_sim_reports_critical_collision,
     );
 
     // ── Metrology & smooth visual preview independence ─────────────────────────────────────────
@@ -114,6 +103,16 @@ pub fn register(reg: &mut StepRegistry) {
         "enabling smooth visual preview produces a display mesh while leaving remaining-stock metrology unchanged",
         then_smooth_visual_preview_preserves_metrology,
     );
+}
+
+fn when_configure_rotary_sim_moves(
+    world: &mut BddWorld,
+    moves: RotarySimMoveCase,
+) -> Result<(), StepError> {
+    match moves {
+        RotarySimMoveCase::ValidCuttingMoves => when_configure_valid_rotary_cuts(world),
+        RotarySimMoveCase::ChuckIntrudingMove => when_configure_chuck_intruding_rotary_move(world),
+    }
 }
 
 // ── Shared helpers ───────────────────────────────────────────────────────────────────────────────
@@ -773,7 +772,9 @@ fn given_setup_with_cut_deeper_than_flute_length(world: &mut BddWorld) -> Result
     Ok(())
 }
 
-fn then_sim_reports_flute_reach_diagnostic(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_sim_reports_flute_reach_diagnostic(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     if let Some(res) =
         crate::steps::cam_boundaries::try_verify_thread_mill_too_deep_flute_reach(world)
     {
@@ -1266,7 +1267,9 @@ fn then_valid_rotary_sim_removes_material_cleanly(world: &mut BddWorld) -> Resul
     verify_diagnostics_lack(&sim.diagnostics, SimIssueKind::HolderCollision)
 }
 
-fn then_rotary_chuck_sim_reports_critical_collision(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_rotary_chuck_sim_reports_critical_collision(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let sim = world
         .simulation
         .rotary_chuck_sim
