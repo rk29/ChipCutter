@@ -11,6 +11,7 @@ Any specific value mentioned in the setup (`Given` / `When`) of a scenario **MUS
 - Scenarios **SHOULD** specify values that define a behavioral contract or regime (for example: a `180°` flip for two-sided machining, `zero` stock-to-leave for a finishing pass, a `ball-nose` or `V-bit` cutter type, an `ATC`-capable machine profile, or a `hidden` operation row).
 - Scenarios **MUST NOT** hardcode arbitrary dimensions, counts, IDs, or names (for example: `5.0 mm` thickness, `102 × 102 × 6.0 mm` stock, `3.175 mm` tool diameter, `4` tabs, `2.0 mm` shift, `"G55"`, or `"Makera Carvera Air"`) when any valid value in the same equivalence class would behave the same way.
 - Arbitrary values needed to execute a scenario **MUST** be generated at test time within valid domain constraints (e.g., stock thicker than the part, cutter smaller than the pocket, shift within rebinding range), and `Then` assertions **MUST** verify outcomes against those generated values.
+- When a behavior depends on a small, behaviorally significant count (for example, `0`, `1`, or `2` active automation connections distinguishing listening, singular, and plural states) or a finite closed-set domain mode/outcome, scenarios **MAY** exercise typed parameterized step templates (`{name:usize}`/`u32`/`i32` or closed-set `StepParam` domain enums, with optional inline plural `(s)` suffixes such as `connection(s)`). Unconstrained string (`str`/`string`/`text`) and floating-point (`f32`/`f64`/`float`) wildcards **MUST NOT** be used in step templates (and are mechanically rejected by `chip-bdd`); `Scenario Outline:` tables **SHOULD NOT** be used where equivalence classes plus test-time `GenCtx` generation suffice.
 
 ## Rule 2: Unrelated Behaviors MUST Be Tested Independently
 
@@ -34,9 +35,11 @@ Every user-observable behavior **MUST** be covered by at least one scenario, inc
 
 Steps in a scenario **SHOULD** be written to be reusable across scenarios wherever possible rather than bespoke to a single scenario.
 
-- Scenarios **SHOULD** prefer a consistent, canonical phrasing for recurring setup, action, and verification steps (for example, `When I generate toolpaths for the setup`, `And I run stock simulation for the setup`, `When I post G-code for the setup`) and **SHOULD NOT** fuse distinct reusable actions into one-off compound steps.
+- Scenarios **SHOULD** prefer a consistent, canonical phrasing for recurring setup, action, and verification steps (for example, `When I generate toolpaths for the setup`, `When I run {mode:StockSimMode} stock simulation`, `Then project validation reports {outcome:ValidationOutcome}`, `Then the bottom status bar displays {count:usize} active connection(s)`) and **SHOULD NOT** fuse distinct reusable actions into one-off compound steps.
+- Where a recurring step varies strictly across a behaviorally significant integer count (`usize`/`u32`/`i32`) or a cohesive closed-set domain enum (`StepParam`), step authors **SHOULD** register a typed parameterized template (using optional inline `(s)` suffixes for singular/plural agreement when appropriate) rather than duplicating near-identical literal step bindings.
+- Every closed-set `StepParam` enum **MUST** represent one cohesive domain concept (never a catch-all mega-enum), **MUST NOT** introduce unconstrained `str`/`f64` wildcards, and **MUST** keep zero unused step bindings and zero unused enum variants (enforced mechanically by `chip-bdd`).
 - Test implementations **SHOULD** be built from a shared library of composable step definitions so that:
-  - the step library itself can be independently unit-tested, and
+  - the step library itself can be independently unit-tested (including negative assertion unit tests proving consolidated `Then` templates fail on defective state), and
   - adding new scenarios does not generate large amounts of duplicated test code.
 - Scenario-specific steps **MAY** be introduced only when a behavior genuinely has no matching canonical step in the shared library.
 

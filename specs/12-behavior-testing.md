@@ -16,7 +16,7 @@ The system is governed by seven formal authoring rules in [behavior/RULES.md](..
 
 ## Directory Layout
 
-The behavioral catalog comprises **198 Active scenarios** (**0 `@ignore`**, **0 `@disabled`**) across **73 `.feature` files** organized into 9 stable domain directories (plus formal personas and authoring rules):
+The behavioral catalog comprises **201 Active scenarios** (**0 `@ignore`**, **0 `@disabled`**) across **74 `.feature` files** organized into 9 stable domain directories (plus formal personas and authoring rules):
 
 ```text
 behavior/
@@ -57,7 +57,8 @@ generated_scenarios.rs  ──► one native `#[test] fn <domain>__<file>__<scen
         ├── DriverKind (InProcess | Cli | Gui) via `CHIP_BDD_DRIVER` / `--driver`
         ├── GenCtx (deterministic seeded PRNG; CHIP_BDD_SEED / CHIP_BDD_SEEDS)
         ├── BddWorld (typed scenario state + `Box<dyn BddDriver>` + `driver_invoked` guard)
-        └── StepRegistry (decoupled pattern/alias dispatch → composable `steps::*` functions)
+        └── StepRegistry (exact-literal + typed `template.rs` `{name:type}` / `(s)` dispatch
+                          + static ambiguity & `unused_enum_variants` audits → `steps::*`)
 ```
 
 ### Architecture Comparison & Rationale
@@ -111,32 +112,50 @@ When planning incoming phase behaviors before code exists, documenting desired b
   - `CHIP_BDD_SEEDS=<N>` (default `1`, e.g., `3` or `5` in thorough sweeps): Re-run every scenario across `N` distinct generated parameter sets to verify the equivalence class holds broadly rather than for one lucky number.
 - `GenCtx` records every generated parameter (`name -> value`) into an audit log attached to `BddWorld`. On any failure, the report prints the exact `CHIP_BDD_SEED`, scenario path, failing step, and full table of generated parameters so failures are immediately reproducible.
 
-### 3. Decoupled Step Registry & Shared Step Library (`registry.rs`, `steps/`, Rules 4 & 7)
-- `StepRegistry` maps `(StepKind, canonical_pattern)` — plus optional aliases — to pure synchronous Rust handlers `fn(&mut BddWorld) -> Result<(), StepError>`.
+### 3. Decoupled Step Registry, Parameterized Templates, & Shared Step Library (`template.rs`, `registry.rs`, `steps/`, Rules 1, 4 & 7)
+- `StepRegistry` maps both exact-literal `(StepKind, canonical_pattern | alias)` bindings (`fn(&mut BddWorld) -> Result<(), StepError>`) and **typed parameterized step templates** (`crates/chip-bdd/src/template.rs`, `fn(&mut BddWorld, &StepArgs) -> Result<(), StepError>`) registered via `given_template` / `when_template` / `then_template` (or single-parameter helpers `given_param` / `when_param` / `then_param`).
+- **Zero-Dependency Typed Template Grammar (`crates/chip-bdd/src/template.rs`):**
+  - Placeholders use `{name:type}` syntax (`name` matching `[a-z][a-z0-9_]*`), supporting strictly typed integer counts (`usize`, `u32`, `i32`) and closed-set domain enums implementing `StepParam` (`TYPE_NAME`, `VARIANTS`, `parse`, registered via `register_param_type` from cohesive modules in `crates/chip-bdd/src/steps/params/{cad_cam_post,gui_mcp,setups_sim}.rs`).
+  - Inline optional plural `(s)` suffixes attached to alphabetic stems (e.g., `connection(s)`, `agent(s)`, `diagnostic(s)`) match both singular and plural surface forms on word boundaries so `0 active connections`, `1 active connection`, and `2 active connections` resolve onto a single canonical template across both Rust (`chip-bdd`) and Python (`scripts/update_progression.py`).
+  - **Mechanical Rule 1 Wildcard Exclusion:** Unconstrained string (`str`, `string`, `text`) and floating-point (`f32`, `f64`, `float`) placeholder types are **deliberately excluded** and rejected at template registration time so arbitrary dimensions, names, or IDs can never leak into `.feature` files. Gherkin `Scenario Outline:` remains out of scope in favor of equivalence classes plus `GenCtx`.
+  - **Static Soundness & Dead-Variant Audits:** `StepRegistry::validate_templates()` rejects malformed templates, unregistered or disallowed placeholder types, literal-vs-template shadowing, and template-vs-template overlaps via bounded DFS witness generation (`MAX_WITNESS_VISITS`). `all_discovered_feature_steps_are_bound` additionally enforces **`0` `unused_bindings`** and **`0` `unused_enum_variants`** across the entire catalog.
 - Every step handler returns `Result<(), StepError>` (zero `unwrap`/`expect`/`unsafe`, respecting workspace lints) and exercises user-accessible application mechanisms wherever possible (Rule 7).
 - **Self-testing the test library (Rule 4):** `crates/chip-bdd` includes unit tests directly exercising:
   1. `GenCtx` determinism, range bounds, and parameter logging.
-  2. `StepRegistry` binding completeness (`all_discovered_feature_steps_are_bound`), ambiguity detection, and `ExecutionMode` handling (`Ignored` runs without failing the build; `Disabled` is skipped; dual `@ignore` + `@disabled` is rejected).
-  3. **Negative assertion unit tests** proving that key `Then` assertion steps genuinely fail when fed defective inputs (e.g., an out-of-bounds STEP Z-range, a fixture-colliding toolpath, a missing holding tab, an over-gouged 3D surface, a shifting browser eyeball, or missing ATC `M6` sequences).
+  2. `template_tests.rs` verification of `{name:type}` parsing, `(s)` pluralization, multi-word closed-set enum matching, mechanical rejection of `str`/`f64` wildcards, literal-vs-template and template-vs-template ambiguity witnesses, and `unused_enum_variants`.
+  3. `StepRegistry` binding completeness (`all_discovered_feature_steps_are_bound`), ambiguity detection, and `ExecutionMode` handling (`Ignored` runs without failing the build; `Disabled` is skipped; dual `@ignore` + `@disabled` is rejected).
+  4. **Negative assertion unit tests** (`tests.rs` & `param_negative_tests.rs`) proving that every consolidated `Then` assertion step/template genuinely fails when fed defective inputs (e.g., an out-of-bounds STEP Z-range, a fixture-colliding toolpath, a missing holding tab, an over-gouged 3D surface, a shifting browser eyeball, mismatched status bar connection counts, leaked network tokens, or missing ATC `M6` sequences).
 
 ### 4. Multi-Driver Architecture (`driver/`, `BddDriver`, Rule 5 & Rule 7)
 To verify the **exact same `behavior/**/*.feature` scenarios** across every user-interface boundary without duplicating or adding runner/driver tags to `.feature` files (Rule 5), `BddWorld` delegates user actions through the polymorphic `BddDriver` trait (`crates/chip-bdd/src/driver/mod.rs`):
 
-- **`InProcessDriver` (`in-process`, default):** Executes all 198 Active scenarios directly against ChipCutter's Rust workspace crates (`chip-cad`, `chip-sketch`, `chip-cam`, `chip-stock`, `chip-sim`, `chip-post`, `chip-project`, `chip-machines`, `chip-mcp`, `chip-gui`).
-- **`CliDriver` (`cli`):** Drives the real `chipcutter` CLI parser and command dispatcher (`chip_cli::run_from_args(...)`) plus standalone `chip-mcp` transports against scoped temporary project workspaces and isolated `--config-dir` roots on disk — asserting real exit codes, stdout/stderr, `--json` reports, `.chip.toml` authoring/migrations (including `builtin://sample/...` resolution), CL-data exports, `.nc`/`.ngc` G-code outputs, `.stl` exports, `.chipz` bundles, and standalone MCP automation workflows across all 173 applicable domain behaviors (`project`, `setup`, `sketch`, `op`, `keepout`, `inspect`, `measure`, `reach`, `advisor`, `generate`, `validate`, `simulate`, `build`, `reload-step`, `import-mesh`, `transform-model`, `import-2d`, `workholding`, `bundle`, `tools`, `machines`, `posts`, `mcp`). Returns `NotApplicableToDriver` solely for the 25 GUI-surface pointer/viewport/gallery/status-bar/history scenarios.
-- **`GuiDriver` (`gui`):** Drives a real headless **`ChipCutterApp::new_headless()`** instance via dialog-free programmatic action hooks in `crates/chip-gui/src/app/headless_api/` and its embedded opt-in Streamable HTTP MCP server (bypassing OS `rfd` dialogs, deterministically settling background `rayon` generation/simulation workers, and enforcing `suppress_prefs_save == true` + scoped config directories so `$HOME/.config/chipcutter` is never mutated), alongside headless `egui::Context` and offscreen `wgpu` viewport harnesses for `@gui` interaction, gallery, status bar, camera reset, heatmap legend, and responsiveness checks. Executes all 197 applicable scenarios and returns `NotApplicableToDriver` solely for the 1 CLI-only `chipcutter build` on-disk scenario.
+- **`InProcessDriver` (`in-process`, default):** Executes all 201 Active scenarios directly against ChipCutter's Rust workspace crates (`chip-cad`, `chip-sketch`, `chip-cam`, `chip-stock`, `chip-sim`, `chip-post`, `chip-project`, `chip-machines`, `chip-mcp`, `chip-gui`).
+- **`CliDriver` (`cli`):** Drives the real `chipcutter` CLI parser and command dispatcher (`chip_cli::run_from_args(...)`) plus standalone `chip-mcp` transports against scoped temporary project workspaces and isolated `--config-dir` roots on disk — asserting real exit codes, stdout/stderr, `--json` reports, `.chip.toml` authoring/migrations (including `builtin://sample/...` resolution), CL-data exports, `.nc`/`.ngc` G-code outputs, `.stl` exports, `.chipz` bundles, and standalone MCP automation workflows across all 173 applicable domain behaviors (`project`, `setup`, `sketch`, `op`, `keepout`, `inspect`, `measure`, `reach`, `advisor`, `generate`, `validate`, `simulate`, `build`, `reload-step`, `import-mesh`, `transform-model`, `import-2d`, `workholding`, `bundle`, `tools`, `machines`, `posts`, `mcp`). Returns `NotApplicableToDriver` solely for the 28 GUI-surface pointer/viewport/gallery/status-bar/history scenarios.
+- **`GuiDriver` (`gui`):** Drives a real headless **`ChipCutterApp::new_headless()`** instance via dialog-free programmatic action hooks in `crates/chip-gui/src/app/headless_api/` and its embedded opt-in Streamable HTTP MCP server (bypassing OS `rfd` dialogs, deterministically settling background `rayon` generation/simulation workers, and enforcing `suppress_prefs_save == true` + scoped config directories so `$HOME/.config/chipcutter` is never mutated), alongside headless `egui::Context` and offscreen `wgpu` viewport harnesses for `@gui` interaction, gallery, status bar, camera reset, heatmap legend, and responsiveness checks. Executes all 200 applicable scenarios and returns `NotApplicableToDriver` solely for the 1 CLI-only `chipcutter build` on-disk scenario.
 
 #### Decomposed Atomic `BddDriver` Trait Surface
 `BddDriver` (`crates/chip-bdd/src/driver/mod.rs`) exposes **66 trait methods** (atomic domain primitives decomposed from earlier vertical slices, plus `kind()`, `require_gui()`, `require_in_process_only()`, and the CLI-only `run_cli_build_on_disk`), including Phase 37's expanded workholding primitives (`add_vise_preset`, `add_vblock_fixture`, `add_parallels_fixture`, `add_block123_fixture`) and Phase 38's surface-finish simulation / heatmap hooks alongside CAD/mesh/vector/measurement, setups/workholding/wizards/orientation, sketches/keep-outs, CAM/reach/advisor/tools/profiles, validation/simulation/posting/bundles, and MCP automation primitives.
 
-#### Multi-Driver Parity Scoreboard (Phase 38 — Completed)
-Every applicable scenario across the full **198-scenario** catalog runs and passes across all three drivers (**568/568** total executions) with **0 failed**, **0 `@ignore`**, and **0 `Not Yet Supported`** (`bdd-report --driver all --fail-on-unsupported --fail-on-ignored`):
+#### Multi-Driver Parity Scoreboard (Phase 39 — Completed)
+Every applicable scenario across the full **201-scenario** catalog runs and passes across all three drivers (**574/574** total executions) with **0 failed**, **0 `@ignore`**, and **0 `Not Yet Supported`** (`bdd-report --driver all --fail-on-unsupported --fail-on-ignored`):
 
 | Driver | Total | Applicable | Supported | Passed | Failed | Ignored | Disabled | Not Yet Supported | Not Applicable |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `in-process` | 198 | 198 | 198 | 198 | 0 | **0** | 0 | **0** | 0 |
-| `cli` | 198 | 173 | 173 | 173 | 0 | **0** | 0 | **0** | 25 |
-| `gui` | 198 | 197 | 197 | 197 | 0 | **0** | 0 | **0** | 1 |
+| `in-process` | 201 | 201 | 201 | 201 | 0 | **0** | 0 | **0** | 0 |
+| `cli` | 201 | 173 | 173 | 173 | 0 | **0** | 0 | **0** | 28 |
+| `gui` | 201 | 200 | 200 | 200 | 0 | **0** | 0 | **0** | 1 |
+
+#### Phase 39 Parameterized Step Templates, Multi-Agent Scenarios, & Rule 5 Reuse Convergence (`198` → `201` Active Scenarios; `p39-m1`–`p39-m5`)
+Phase 39 shipped the zero-dependency typed parameterized step template engine (`crates/chip-bdd/src/template.rs`), authored and verified **3 new multi-agent status bar scenarios** (`As a CNC Machinist`), upgraded `scripts/update_progression.py` & `docs/progression.html` with template-aware reuse parity and BDD behavioral coverage/area charts, and completed a user-authorized Rule 5 convergence pass across `23` zero-edit families (`p39-m2`) plus `25` feature-converged families (`p39-m4`):
+- **`behavior/gui/mcp_multi_agent_connections.feature` (3 Active scenarios — `InProcess` & `GUI`, `Not Applicable` on `CLI`; all 3 untagged in `p39-m2`):**
+  1. `Starting the local automation server reports zero active connections in the bottom status bar`
+  2. `Connecting multiple concurrent automation agents updates the bottom status bar from singular to plural active connections`
+  3. `Disconnecting connected automation agents decrements the active connection count back to listening`
+- **Verified Phase 39 Template-Aware Step Reuse & Audit Health (`bdd-report --step-stats` & `update_progression.py --check-step-stats-parity`):**
+  - **Catalog:** **`201` Active scenarios** across **`74` `.feature` files** (`0` `@ignore`, `0` `@disabled`), **`1,031`** total step invocations, **`574/574`** 3-driver parity.
+  - **Parameterized templates:** **`59` registered templates** backed by **`58` closed-set `StepParam` domain enums** (`crates/chip-bdd/src/steps/params/`), matching **`334`** step invocations (e.g., `When I run {mode:StockSimMode} stock simulation` [`64×`], `Then {engine:SimScope} stock simulation reports zero {outcome:SimCleanOutcome}` [`35×`], `Then project validation reports {outcome:ValidationOutcome}` [`23×`], `When I invoke {action:HistoryAction}` [`12×`], `Then the bottom status bar displays {count:usize} active connection(s)` [`9×`], `When I add {fixture:WorkholdingFixturePreset} to the setup` [`8×`]).
+  - **Template-aware reuse lift:** **`110 / 531`** reused canonical steps (**`20.72%`** reuse, **`1.94×`** reuse ratio, **`421`** single-use canonical steps; exact-string baseline: `82 / 649` = `12.63%`, `1.59×`) — up from Phase 38's `81 / 646` (`12.54%`, `1.56×`), eliminating **`115`** net unique canonical steps while preserving `0` dropped scenarios and `0` weakened assertions.
+  - **Audit health:** **`0` unused bindings**, **`0` unused `StepParam` enum variants**, zero template ambiguities, and exact Rust↔Python telemetry parity.
 
 #### Phase 38 BDD Additions & Canonical Step Convergence (`190` → `198` Active Scenarios; `p38-m1`–`p38-m4`)
 Phase 38 authored **8 new persona-grounded (`As a CNC Machinist`) scenarios** across two new `.feature` files, wired and untagged every scenario across its applicable drivers in `p38-m1`–`p38-m3`, and completed a Rule 5–approved canonical step convergence pass in `p38-m4`:
@@ -178,8 +197,10 @@ Phase 37 authored **11 new persona-grounded (`As a CNC Machinist`) scenarios** t
 - **Fake-pass prevention:** `BddWorld` tracks a `driver_invoked` flag; for any non-`InProcess` driver (`cli` or `gui`), a scenario that completes its steps without invoking a real driver action is automatically reclassified as `UnsupportedByDriver` rather than falsely reporting `Passed`.
 - Driver selection is configured strictly out-of-band via `CHIP_BDD_DRIVER=<in-process|cli|gui|all>` or `bdd-report --driver <in-process|cli|gui|all>`.
 
-### 5. Multi-Driver Build Report Statistics & Strict Parity / Zero-`@ignore` Gates (`bdd-report`)
-`crates/chip-bdd` ships a companion report binary (`cargo run --release -p chip-bdd --bin bdd-report -- --driver <in-process|cli|gui|all> [--markdown <path>] [--fail-on-unsupported] [--fail-on-ignored]`) backed by `chip_bdd::SuiteReport`, `chip_bdd::MultiDriverReport`, and the shared compile-time catalog (`chip_bdd::catalog::ALL_SCENARIOS`):
+### 5. Multi-Driver Build Report, Step-Stats Telemetry, & Progression Parity (`bdd-report` & `update_progression.py`)
+`crates/chip-bdd` ships a companion report binary (`cargo run --release -p chip-bdd --bin bdd-report -- --driver <in-process|cli|gui|all> [--markdown <path>] [--fail-on-unsupported] [--fail-on-ignored] [--step-stats [--json]]`) backed by `chip_bdd::SuiteReport`, `chip_bdd::MultiDriverReport`, `chip_bdd::StepReuseStats`, and the shared compile-time catalog (`chip_bdd::catalog::ALL_SCENARIOS`):
+- **Instant Step-Stats & Template Telemetry (`--step-stats [--json]`):** Validates all registered templates (`StepRegistry::validate_templates()`) and prints catalog step reuse statistics—total/active/`@ignore`/`@disabled` scenarios, total step invocations, exact-string vs. template-aware unique/reused counts, reuse percentage, reuse ratio, registered parameterized template count and matched invocations, top canonical steps/templates (`[L]` literal vs. `[T]` parameterized), `unused_bindings`, and `unused_enum_variants`—without executing scenario bodies. Passing `--json` emits deterministic JSON for automated tooling and parity verification.
+- **Rust↔Python Telemetry Parity & Behavioral Coverage Dashboard (`scripts/update_progression.py` & `docs/progression.html`):** `scripts/update_progression.py` extracts registered templates and closed-set `StepParam` `VARIANTS` directly from `crates/chip-bdd/src/**/*.rs` git blobs, preserves pre-Phase-39 exact-string historical commits bit-for-bit, and switches seamlessly to template-aware accounting on commits registering parameterized templates. Running `python3 scripts/update_progression.py --check-step-stats-parity` (with optional `--bdd-stats-json <path>`) enforces exact numerical and per-canonical-entry agreement against `bdd-report --step-stats --json` at `HEAD`. `scripts/update_progression.py` and `docs/progression.html` also track and visualize per-commit **BDD Behavioral Coverage Trajectory** (`bdd_features`, `bdd_scenarios`, `bdd_active_scenarios`, `bdd_ignored_scenarios`, `bdd_disabled_scenarios`, `bdd_scenarios_per_feature`, `bdd_steps_per_scenario`, `bdd_scenarios_per_kloc`) and **BDD Coverage by Functional Area** (`bdd_coverage_by_area`).
 - Executes every `Active` and `Ignored` (`@ignore`) scenario across the selected driver(s) (honoring `CHIP_BDD_SEED`, `CHIP_BDD_SEEDS`, and `CHIP_BDD_DRIVER`) while skipping `Disabled` (`@disabled`) scenarios.
 - Prints a structured multi-driver parity scoreboard table to stdout and (when `GITHUB_STEP_SUMMARY` or `--markdown <path>` is set) emits a GitHub-Flavored Markdown parity table plus per-driver failure/ignored/disabled details:
   - Per-driver **Total**, **Applicable**, **Supported**, **Passed**, **Failed**, **Ignored**, **Disabled**, **Not Yet Supported**, and **Not Applicable** counts
@@ -202,8 +223,10 @@ Without leaking any environment tags into `.feature` files:
 
 - **Adding behaviors:** During phase planning, add new `.feature` files (or new `Scenario:` entries) tagged `@ignore` alongside `plans/pXXX-<short-name>/`, [`specs/10-roadmap.md`](10-roadmap.md), and [`BACKLOG.md`](../BACKLOG.md) (per [`PLANNING.md`](../PLANNING.md)), ensuring each `As a <Persona>` header matches `behavior/personas/*.md`. As each milestone implements the behavior across applicable drivers, bind its canonical steps in `crates/chip-bdd/src/steps/` and remove `@ignore`.
 - **Changing or removing behaviors:** Only modify an existing `Scenario:` when the product behavior intentionally changes; remove retired scenarios only at planned version boundaries with release-note traceability.
-- **Mechanical audits in `crates/chip-bdd`:** Built-in meta-tests automatically verify:
-  - Every `behavior/**/*.feature` file parses cleanly, zero step bindings are ambiguous, and every step in every `Active` scenario resolves to exactly one handler (`@ignore` and `@disabled` scenarios may temporarily have unbound steps until implemented).
+- **Mechanical audits in `crates/chip-bdd` & `scripts/`:** Built-in meta-tests automatically verify:
+  - Every `behavior/**/*.feature` file parses cleanly, `StepRegistry::validate_templates()` passes with zero malformed templates, disallowed `str`/`f64` wildcards, or literal/template ambiguities, and every step in every `Active` scenario resolves to exactly one handler (`@ignore` and `@disabled` scenarios may temporarily have unbound steps until implemented).
+  - Zero orphaned step bindings (`unused_bindings`) and zero globally unused closed-set `StepParam` enum variants (`unused_enum_variants`).
   - Every `Feature:` references a defined persona in `behavior/personas/`.
   - No forbidden runner/CI-mechanics tags leak into `.feature` files, and no scenario carries both `@ignore` and `@disabled`.
+  - `python3 scripts/update_progression.py --check-step-stats-parity` confirms exact Rust↔Python template reuse agreement at `HEAD`.
   - Phase completion and release gates run `bdd-report --driver all --fail-on-unsupported --fail-on-ignored` to enforce zero `Not Yet Supported` and zero remaining `@ignore` scenarios.
