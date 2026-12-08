@@ -11,6 +11,8 @@ use thiserror::Error;
 
 pub const BUILTIN_GRBL_TOML: &str = include_str!("../../../posts/grbl.post.toml");
 pub const BUILTIN_GRBLHAL_ATC_TOML: &str = include_str!("../../../posts/grblhal_atc.post.toml");
+pub const BUILTIN_CARVERA_TOML: &str = include_str!("../../../posts/carvera.post.toml");
+pub const BUILTIN_CARVERA_4AXIS_TOML: &str = include_str!("../../../posts/carvera_4axis.post.toml");
 pub const BUILTIN_LINUXCNC_TOML: &str = include_str!("../../../posts/linuxcnc.post.toml");
 pub const BUILTIN_LINUXCNC_4AXIS_TOML: &str =
     include_str!("../../../posts/linuxcnc_4axis.post.toml");
@@ -22,6 +24,8 @@ pub const BUILTIN_GRBL_ROTARY_WRAP_TOML: &str =
 pub const BUILTIN_POST_IDS: &[&str] = &[
     "grbl",
     "grblhal_atc",
+    "carvera",
+    "carvera_4axis",
     "linuxcnc",
     "linuxcnc_4axis",
     "grblhal_4axis",
@@ -430,13 +434,15 @@ fn map_post_preset_err(err: PresetStoreError<PostError>) -> PostError {
     }
 }
 
-/// Returns all built-in post profiles (`grbl`, `grblhal_atc`, `linuxcnc`, `linuxcnc_4axis`,
-/// `grblhal_4axis`, and `grbl_rotary_wrap`).
+/// Returns all built-in post profiles (`grbl`, `grblhal_atc`, `carvera`, `carvera_4axis`,
+/// `linuxcnc`, `linuxcnc_4axis`, `grblhal_4axis`, and `grbl_rotary_wrap`).
 pub fn builtin_post_profiles() -> Vec<PostProfile> {
-    let mut out = Vec::with_capacity(6);
+    let mut out = Vec::with_capacity(8);
     for (name, src) in [
         ("grbl.post.toml", BUILTIN_GRBL_TOML),
         ("grblhal_atc.post.toml", BUILTIN_GRBLHAL_ATC_TOML),
+        ("carvera.post.toml", BUILTIN_CARVERA_TOML),
+        ("carvera_4axis.post.toml", BUILTIN_CARVERA_4AXIS_TOML),
         ("linuxcnc.post.toml", BUILTIN_LINUXCNC_TOML),
         ("linuxcnc_4axis.post.toml", BUILTIN_LINUXCNC_4AXIS_TOML),
         ("grblhal_4axis.post.toml", BUILTIN_GRBLHAL_4AXIS_TOML),

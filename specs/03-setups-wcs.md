@@ -8,7 +8,7 @@ A ChipCutter project contains:
 
 Each `Setup` also stores:
 - **`target_bodies: Vec<BodyId>`**: Optional subset of target part bodies included in this Setup's stock bounds and 3D machining mesh (empty = all `ModelRole::Part` bodies in the document).
-- **`post_profile: String`**: Post-processor profile ID for this Setup (default `"grbl"`, e.g., `"grblhal_atc"`, `"linuxcnc"`, `"linuxcnc_4axis"`, `"grblhal_4axis"`, `"grbl_rotary_wrap"`, or a user clone).
+- **`post_profile: String`**: Post-processor profile ID for this Setup (default `"grbl"`, e.g., `"grblhal_atc"`, `"carvera"`, `"carvera_4axis"`, `"linuxcnc"`, `"linuxcnc_4axis"`, `"grblhal_4axis"`, `"grbl_rotary_wrap"`, or a user clone).
 - **Pure-2D Projects (`models = []`):** Router, engraver, front-panel, and signmaking projects require **no 3D model**—a Setup defines physical sheet/plate stock (`Fixed Size` or `Relative to Sketch Bounds`) and machines directly from 2D `SketchLayer` geometry.
 - Operations belong strictly to one Setup and inherit its WCS transform, stock geometry, optional rotary axis, fixtures, and Z clearance planes.
 - Setups can be post-processed individually (separate `.nc` files per clamping op, the default recommended workflow) or combined when using distinct work offsets (`G54`, `G55`, …) in a single multi-vise setup.

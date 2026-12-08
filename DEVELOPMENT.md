@@ -178,7 +178,7 @@ All core geometry, CAM, simulation, post-processing, and project persistence cra
 | [`crates/chip-project`](crates/chip-project) | Deterministic `.chip.toml` (`schema_version = 1 / 2 / 3`), `.chipz` portable bundles (incl. meshes/vectors/fonts), associative STEP + face-sketch reload, DAG wave `JobDispatcher`, and Undo/Redo |
 | [`crates/chip-cli`](crates/chip-cli) | `chipcutter` headless CLI binary and Phase 1–5 golden end-to-end G-code snapshot suite |
 | [`crates/chip-gui`](crates/chip-gui) | `eframe` + `egui_tiles` + `wgpu` 4x MSAA 3D/2D CAD/CAM desktop application |
-| [`posts/`](posts) | Built-in TOML post-processor profiles (`grbl`, `grblhal_atc`, `linuxcnc`, `linuxcnc_4axis`, `grblhal_4axis`, `grbl_rotary_wrap`) |
+| [`posts/`](posts) | Built-in TOML post-processor profiles (`grbl`, `grblhal_atc`, `carvera`, `carvera_4axis`, `linuxcnc`, `linuxcnc_4axis`, `grblhal_4axis`, `grbl_rotary_wrap`) |
 | [`specs/`](specs) | Authoritative subsystem architecture & algorithm specifications (`00-overview.md` – `13-mcp-automation.md`, incl. concise `10-roadmap.md` phase index) |
 | [`plans/`](plans) | Per-phase directories (`pXXX-<short-name>/000-overview.md` and `NNN-<short-name>.md` milestone plans; see [`PLANNING.md`](PLANNING.md)) |
 | [`BACKLOG.md`](BACKLOG.md) | Standalone unscheduled future-phase backlog |

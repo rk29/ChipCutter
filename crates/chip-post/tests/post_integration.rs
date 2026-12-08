@@ -393,6 +393,8 @@ fn builtin_post_profiles_resolve_without_repo_posts_directory() {
     for required in [
         "grbl",
         "grblhal_atc",
+        "carvera",
+        "carvera_4axis",
         "linuxcnc",
         "linuxcnc_4axis",
         "grblhal_4axis",
@@ -1142,4 +1144,140 @@ fn continuous_multiturn_interop_aligns_whole_turns_without_unwind_and_preserves_
             );
         }
     }
+}
+
+#[test]
+fn carvera_posts_emit_m6_g28_m2_without_g53_and_4axis_g93_g94() {
+    let (lib, op1, tp1, op2, tp2, op3, tp3) = build_synthetic_multi_tool_job();
+
+    // 1. 3-axis Carvera profile (`carvera`)
+    let carvera = resolve_post_profile("carvera", None).unwrap();
+    assert!(carvera.is_builtin);
+    assert!(!carvera.safe_home_z_on_end);
+    assert!(!carvera.rotary.enabled);
+
+    let input_3ax = SetupPostInput {
+        project_name: "carvera_bracket.chip.toml",
+        setup_name: "Setup 1 - Top Op",
+        wcs_slot: WorkOffsetSlot::G54,
+        wcs_origin_description: "Stock Top Front-Left".to_string(),
+        stock: PostStockSummary::Box {
+            size_mm: DVec3::new(104.0, 84.0, 15.0),
+        },
+        rotary: None,
+        fixture_datum: None,
+        clearance_z_wcs: 25.0,
+        retract_z_wcs: 15.0,
+        operations: vec![
+            OperationPostInput {
+                op_name: &op1,
+                tool: &lib.tools[6],
+                toolpath: &tp1,
+            },
+            OperationPostInput {
+                op_name: &op2,
+                tool: &lib.tools[0],
+                toolpath: &tp2,
+            },
+            OperationPostInput {
+                op_name: &op3,
+                tool: &lib.tools[5],
+                toolpath: &tp3,
+            },
+        ],
+    };
+
+    let files_3ax = post_process_setup(&input_3ax, &carvera, "carvera_bracket").unwrap();
+    assert_eq!(files_3ax.len(), 1);
+    assert_eq!(files_3ax[0].filename, "carvera_bracket.nc");
+    assert!(files_3ax[0].max_line_chars <= 80);
+    let nc3 = &files_3ax[0].content;
+    assert!(nc3.contains("T7 M6"), "missing T7 M6:\n{nc3}");
+    assert!(nc3.contains("T1 M6"), "missing T1 M6:\n{nc3}");
+    assert!(nc3.contains("T6 M6"), "missing T6 M6:\n{nc3}");
+    assert!(nc3.contains("\nG28\n"), "missing G28 park:\n{nc3}");
+    assert!(nc3.ends_with("M2\n"), "expected M2 footer:\n{nc3}");
+    assert!(!nc3.contains("G53"), "Carvera must never emit G53:\n{nc3}");
+
+    // 2. 4-axis Carvera profile (`carvera_4axis`)
+    let carvera4 = resolve_post_profile("carvera_4axis", None).unwrap();
+    assert!(carvera4.is_builtin);
+    assert!(!carvera4.safe_home_z_on_end);
+    assert!(carvera4.rotary.enabled);
+
+    let t1 = &lib.tools[0];
+    let mut b = ToolpathBuilder::new("op_carvera_rot");
+    b.push_event(ClEvent::OperationStart {
+        op_id: "op_carvera_rot".to_string(),
+        op_name: "Carvera Rotary Pass".to_string(),
+        strategy_name: "Rotary 4-Axis".to_string(),
+        est_time_sec: 12.0,
+    });
+    b.push_event(ClEvent::ToolChange {
+        tool_number: t1.tool_number,
+        length_offset: t1.length_offset_number,
+        diameter_offset: t1.diameter_offset_number,
+        tool_desc: t1.name.clone(),
+        is_first_tool: true,
+    });
+    b.push_event(ClEvent::SpindleStart {
+        rpm: 12_000.0,
+        direction: SpindleDirection::Cw,
+    });
+    b.rapid_to(DVec3::new(-20.0, 0.0, 30.0));
+    b.rotary_index_to(90.0, true, None);
+    b.linear_to(DVec3::new(-20.0, 0.0, 20.0), 300.0, MotionRole::Plunge);
+    b.rotary_linear_to(
+        DVec3::new(20.0, 0.0, 20.0),
+        270.0,
+        600.0,
+        20.0,
+        MotionRole::Cut,
+    );
+    b.rapid_to(DVec3::new(20.0, 0.0, 30.0));
+    b.push_event(ClEvent::OperationEnd);
+    let tp_rot = b.finish();
+
+    let input_4ax = SetupPostInput {
+        project_name: "carvera_rotary.chip.toml",
+        setup_name: "Setup 1 - A-Axis",
+        wcs_slot: WorkOffsetSlot::G54,
+        wcs_origin_description: "Stock Center".to_string(),
+        stock: PostStockSummary::Cylinder {
+            axis_label: 'X',
+            diameter_mm: 40.0,
+            length_mm: 60.0,
+        },
+        rotary: Some(PostRotarySetup {
+            axis_letter: 'A',
+            axis_label: "X Axis (A-Axis)",
+            mode_label: "Simultaneous 4-Axis (X+Y+Z+R)",
+            stock_outer_radius_mm: 20.0,
+            clearance_radius_mm: 30.0,
+            unwind_mode: RotaryUnwindMode::ContinuousMultiTurn,
+        }),
+        fixture_datum: None,
+        clearance_z_wcs: 32.0,
+        retract_z_wcs: 30.0,
+        operations: vec![OperationPostInput {
+            op_name: "Carvera Rotary Pass",
+            tool: t1,
+            toolpath: &tp_rot,
+        }],
+    };
+
+    let files_4ax = post_process_setup(&input_4ax, &carvera4, "carvera_rotary").unwrap();
+    assert_eq!(files_4ax.len(), 1);
+    assert_eq!(files_4ax[0].filename, "carvera_rotary.nc");
+    assert!(files_4ax[0].max_line_chars <= 80);
+    let nc4 = &files_4ax[0].content;
+    assert!(nc4.contains("T1 M6"), "missing T1 M6:\n{nc4}");
+    assert!(nc4.contains("G93"), "missing G93 inverse-time feed:\n{nc4}");
+    assert!(nc4.contains("\nG94\n"), "missing G94 restore:\n{nc4}");
+    assert!(nc4.contains("\nG28\n"), "missing G28 park:\n{nc4}");
+    assert!(nc4.ends_with("M2\n"), "expected M2 footer:\n{nc4}");
+    assert!(
+        !nc4.contains("G53"),
+        "Carvera 4-axis must never emit G53:\n{nc4}"
+    );
 }

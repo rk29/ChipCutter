@@ -22,7 +22,7 @@ ChipCutter/
 ├── PLANNING.md                 # Roadmap, backlog, & per-phase plan conventions
 ├── specs/                      # Living design specifications (incl. concise `10-roadmap.md` phase index)
 ├── plans/                      # Per-phase directories (`pXXX-<short-name>/000-overview.md` + `NNN-<short-name>.md` milestone plans)
-├── posts/                      # 6 built-in TOML post-processor profiles (grbl, grbl_rotary_wrap, grblhal_atc, grblhal_4axis, linuxcnc, linuxcnc_4axis)
+├── posts/                      # 8 built-in TOML post-processor profiles (grbl, grbl_rotary_wrap, grblhal_atc, grblhal_4axis, carvera, carvera_4axis, linuxcnc, linuxcnc_4axis)
 ├── machines/                   # 7 built-in TOML machine definitions (generic, milo-1.5, milo-2.0, voron-cascade, carvera, carvera-air, carvera-z1)
 └── crates/
     ├── chip-math/              # Canonical f64 mm units, tolerances, RigidFrame3, 2D/3D geometry, binary grid contours, cycle-time formatting, expression parser
@@ -38,7 +38,7 @@ ChipCutter/
     ├── chip-stock/             # Pure volumetric stock kernels (HeightfieldStock, TriDexelStock + rigid transfer, CylindricalStock), GPU BVH/metrics/compute sweeps & raw buffer snapshots, SimStockBackend
     ├── chip-cam/               # Setups, WCS, 18 strategies (2.5D, 3D Surface, Undercut/Deburr, ThreadMill, 4-Axis Rotary), boundary preview, 3D workholding & fixture avoidance, cutting physics & machinability advisor, reach analysis, strategy validation, feed optimization
     ├── chip-sim/               # Simulation driver, SimProgressTracker, stage timing, trapezoidal timeline, CAD target adapters, 6-rule verifier (incl. FixtureCollision)
-    ├── chip-post/              # 6 built-in + user TOML post profiles, modal state machine, rotary G93/G94/unwind math, swapped-axis wrap, quadrant-arc/drill expansion, comment sanitization (depends on `chip-cl`, zero `chip-cam` dep)
+    ├── chip-post/              # 8 built-in + user TOML post profiles, modal state machine, rotary G93/G94/unwind math, swapped-axis wrap, quadrant-arc/drill expansion, comment sanitization (depends on `chip-cl`, zero `chip-cam` dep)
     ├── chip-project/           # `.chip.toml` (schema_version = 3, auto-migrating v1/v2) & `.chipz` archives, headless mutations & Flip-Jig/Soft-Jaw wizards, associative reload, multi-setup/rotary carryover pipeline, DAG JobDispatcher, ToolpathCache, UndoHistory
     ├── chip-demos/             # Declarative SampleCatalog / SampleId registry and all built-in tutorial & sample project builders
     ├── chip-mcp/               # UI-agnostic MCP 2025-03-26 / 2024-11-05 JSON-RPC 2.0 core, stdio & hardened Streamable HTTP transports, shared McpBackend & 47-tool / 7-resource / 2-template / 4-prompt CAM catalog (zero new external deps)

@@ -485,7 +485,7 @@ pub fn validate_project_with_machine(
                     report.push_warning(
                         &setup_scope,
                         format!(
-                            "4th-axis rotary is active ({}-Axis), but selected post profile '{}' is 3-axis only (consider 'linuxcnc_4axis', 'grblhal_4axis', or 'grbl_rotary_wrap').",
+                            "4th-axis rotary is active ({}-Axis), but selected post profile '{}' is 3-axis only (consider 'carvera_4axis', 'linuxcnc_4axis', 'grblhal_4axis', or 'grbl_rotary_wrap').",
                             rot.axis_letter, prof.id
                         ),
                     );

@@ -5,7 +5,7 @@ manufacturer = "Makera"
 description = 'Desktop smart CNC with 6-tool automatic tool changer (ATC), fixed toolsetter, auto-probe/leveling, optional 4th-axis rotary module, and Makera 1/8" Essential Milling Bit Set (Extended).'
 tool_change = "automatic_atc"
 has_toolsetter = true
-default_post_profile = "grblhal_atc"
+default_post_profile = "carvera"
 
 [travel_mm]
 x_mm = 360.0
@@ -41,7 +41,7 @@ max_stock_diameter_mm = 92.0
 max_stock_length_mm = 240.0
 chuck_diameter_mm = 50.0
 chuck_length_mm = 20.0
-default_post_profile_4axis = "grblhal_4axis"
+default_post_profile_4axis = "carvera_4axis"
 
 [[tools]]
 id = "carvera_atc_t1_3175mm_12loc_1fl"

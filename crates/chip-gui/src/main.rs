@@ -120,7 +120,7 @@ struct GuiArgs {
     #[arg(long)]
     capture_sim_heatmap: bool,
 
-    /// Override active setup post-processor profile for G-Code Preview capture (`grbl`, `grblhal_atc`, `linuxcnc`).
+    /// Override active setup post-processor profile for G-Code Preview capture (`grbl`, `grblhal_atc`, `carvera`, `carvera_4axis`, `linuxcnc`, `linuxcnc_4axis`, `grblhal_4axis`, `grbl_rotary_wrap`).
     #[arg(long, value_parser = parse_capture_post_profile)]
     capture_post: Option<String>,
 

@@ -455,11 +455,21 @@ fn posts_crud_config_dir_builtin_readonly_and_env_isolation() {
     ]);
     assert!(list_out.success());
     let posts: Vec<Value> = serde_json::from_str(&list_out.stdout).unwrap();
-    assert!(posts.len() >= 6);
+    assert!(posts.len() >= 8);
     assert!(
         posts
             .iter()
             .any(|p| p["id"] == "grbl" && p["is_builtin"] == true)
+    );
+    assert!(
+        posts
+            .iter()
+            .any(|p| p["id"] == "carvera" && p["is_builtin"] == true)
+    );
+    assert!(
+        posts
+            .iter()
+            .any(|p| p["id"] == "carvera_4axis" && p["is_builtin"] == true)
     );
 
     // 3. Built-in read-only enforcement on edit, delete, and clone-into-builtin

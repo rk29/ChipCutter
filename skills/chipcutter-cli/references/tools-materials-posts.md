@@ -133,6 +133,8 @@ chipcutter machines import <src.machine.toml> [--id <custom_id>] [--config-dir <
 Built-in read-only post profile IDs:
 - **`grbl`** — GRBL 1.1 / FluidNC (`.nc`, split files by tool)
 - **`grblhal_atc`** — grblHAL / FluidNC ATC (`.nc`, single file `T# M6`)
+- **`carvera`** — Makera Carvera / Carvera Air / Z1 (`.nc`, single file `T# M6`, `G28`/`M2` postamble, no `G53 Z0` retract)
+- **`carvera_4axis`** — Makera Carvera / Carvera Air / Z1 4-Axis XYZA / `G93` (`.nc`, `G28`/`M2` postamble, no `G53 Z0` retract)
 - **`grblhal_4axis`** — grblHAL / FluidNC 4-Axis XYZA / `G93` (`.nc`)
 - **`grbl_rotary_wrap`** — GRBL 3-Axis Rotary Wrap Y-Swapped (`.nc`)
 - **`linuxcnc`** — LinuxCNC RS274NGC (`.ngc`, single file `T# M6` + `G43`)

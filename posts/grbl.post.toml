@@ -17,8 +17,8 @@ comment_style = "parentheses"
 
 emit_wcs_code = true
 allow_extended_wcs = false
-use_g43_length_offset = false
-use_cutter_comp_g41_g42 = false
+use_g43_length_offset = false       # G43 = tool length offset compensation
+use_cutter_comp_g41_g42 = false     # G41/G42 = left/right cutter radius compensation
 safe_home_z_on_end = false
 
 arc_center_mode = "incremental_ijk"
@@ -34,23 +34,28 @@ accel_mm_s2 = 500.0
 tool_change_time_sec = 0.0
 
 program_header = [
+    # G90 = absolute positioning, G94 = feed per minute, G17 = XY arc plane,
+    # {unit_code} = G21 (mm) or G20 (inches)
     "G90 G94 G17 {unit_code}",
+    # {wcs_code} = active work coordinate system (G54..G59)
     "{wcs_code}",
 ]
 
 operation_header = [
+    # Parenthesized G-code comment labeling each operation
     "({op_name} - {strategy_name})",
 ]
 
 tool_change_block = []
 
 spindle_start_block = [
+    # S = spindle speed (RPM), {spindle_dir} = M3 (CW) or M4 (CCW)
     "S{rpm} {spindle_dir}",
 ]
 
 operation_footer = []
 
 program_footer = [
-    "M5",
-    "M30",
+    "M5",                           # M5 = stop spindle
+    "M30",                          # M30 = end program and reset
 ]

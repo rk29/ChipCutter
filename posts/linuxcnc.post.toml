@@ -17,8 +17,8 @@ path_blend_tol_mm = 0.025
 
 emit_wcs_code = true
 allow_extended_wcs = true
-use_g43_length_offset = true
-use_cutter_comp_g41_g42 = true
+use_g43_length_offset = true        # G43 = apply tool length offset from tool table (H#)
+use_cutter_comp_g41_g42 = true      # G41/G42 = left/right cutter radius compensation
 safe_home_z_on_end = true
 
 arc_center_mode = "incremental_ijk"
@@ -34,33 +34,39 @@ accel_mm_s2 = 800.0
 tool_change_time_sec = 15.0
 
 program_header = [
-    "%",
+    "%",                            # Program start delimiter (RS274NGC)
+    # G17 = XY arc plane, {unit_code} = G21 (mm) or G20 (in), G40 = cancel cutter radius comp,
+    # G49 = cancel tool length offset, {wcs_code} = work offset (G54..G59.3),
+    # G80 = cancel canned cycles, G90 = absolute positioning, G94 = feed per minute,
+    # {blend_code} = G64 P<tol> path blending
     "G17 {unit_code} G40 G49 {wcs_code} G80 G90 G94 {blend_code}",
 ]
 
 operation_header = [
+    # Parenthesized G-code comment labeling each operation
     "( --- {op_name} [{strategy_name}] --- )",
 ]
 
 tool_change_block = [
-    "M9",
-    "M5",
-    "T{tool_number} M6",
-    "G43 H{length_offset}",
+    "M9",                           # M9 = all coolant off
+    "M5",                           # M5 = stop spindle before tool change
+    "T{tool_number} M6",            # T# = select tool number, M6 = execute tool change
+    "G43 H{length_offset}",         # G43 = apply tool length offset from tool table slot H#
 ]
 
 spindle_start_block = [
+    # S = spindle speed (RPM), {spindle_dir} = M3 (CW) or M4 (CCW)
     "S{rpm} {spindle_dir}",
 ]
 
 operation_footer = [
-    "G80",
+    "G80",                          # G80 = cancel active canned cycle (G81-G83 / G73)
 ]
 
 program_footer = [
-    "M9",
-    "M5",
-    "G53 G0 Z0",
-    "M2",
-    "%",
+    "M9",                           # M9 = all coolant off
+    "M5",                           # M5 = stop spindle
+    "G53 G0 Z0",                    # G53 = machine coordinates (non-modal), G0 Z0 = rapid retract Z to machine home
+    "M2",                           # M2 = end program
+    "%",                            # Program end delimiter (RS274NGC)
 ]

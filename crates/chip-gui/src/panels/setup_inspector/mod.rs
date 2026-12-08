@@ -631,7 +631,12 @@ fn post_profile_short_label(profile_id: &str) -> &str {
     match profile_id {
         "grbl" => "GRBL 1.1 / FluidNC",
         "grblhal_atc" => "grblHAL / FluidNC ATC",
+        "carvera" => "Makera Carvera (3-Axis / M6)",
+        "carvera_4axis" => "Makera Carvera 4-Axis (XYZA / G93)",
         "linuxcnc" => "LinuxCNC (RS274NGC)",
+        "linuxcnc_4axis" => "LinuxCNC 4-Axis (XYZA / G93)",
+        "grblhal_4axis" => "grblHAL / FluidNC 4-Axis (XYZA / G93)",
+        "grbl_rotary_wrap" => "GRBL 3-Axis Rotary Wrap (Y-Swapped)",
         other => other,
     }
 }
@@ -644,8 +649,23 @@ fn post_profile_summary(profile_id: &str) -> &'static str {
         "grblhal_atc" => {
             "Single .nc program with M6 tool-setter macro changes and expanded drill cycles."
         }
+        "carvera" => {
+            "Single .nc program for Makera Carvera / Air / Z1 with M6 tool changes, G28/M2 postamble, and no G53 Z0 retract."
+        }
+        "carvera_4axis" => {
+            "4-axis Makera Carvera / Air / Z1 (.nc) with A/B/C rotary output, G93 inverse-time feed, M6 changes, G28/M2 postamble, and no G53 Z0 retract."
+        }
         "linuxcnc" => {
             "RS274NGC (.ngc) with T# M6, G43 H# length offsets, G64 blending, and canned cycles."
+        }
+        "linuxcnc_4axis" => {
+            "4-axis LinuxCNC RS274NGC (.ngc) with A/B/C rotary output, G93 inverse-time feed, M6 + G43 H#, and G64 blending."
+        }
+        "grblhal_4axis" => {
+            "4-axis grblHAL / FluidNC (.nc) with A/B/C rotary output, G93 inverse-time feed, M6 macro, and <=80 chars/line."
+        }
+        "grbl_rotary_wrap" => {
+            "3-axis GRBL (.nc) wrapping rotary angles onto the Y axis with split files per tool and <=80 chars/line."
         }
         _ => "Custom TOML post-processor profile configured for this Setup.",
     }

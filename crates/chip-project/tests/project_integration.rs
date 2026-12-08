@@ -2077,7 +2077,7 @@ fn milo_1_5_and_carvera_air_end_to_end_machining_simulates_crash_free_with_zero_
     );
     let post4 =
         chip_post::resolve_post_profile(&carvera_proj.setups[0].post_profile, None).unwrap();
-    assert_eq!(post4.id, "grblhal_4axis");
+    assert_eq!(post4.id, "carvera_4axis");
     let files = post_process_project_setup(&SetupPostRequest {
         project: &carvera_proj,
         setup_idx: 0,
@@ -2091,6 +2091,9 @@ fn milo_1_5_and_carvera_air_end_to_end_machining_simulates_crash_free_with_zero_
     .unwrap();
     assert_eq!(files.len(), 1);
     assert!(files[0].content.contains("G93"));
+    assert!(files[0].content.contains("\nG28\n"));
+    assert!(files[0].content.ends_with("M2\n"));
+    assert!(!files[0].content.contains("G53"));
 }
 
 #[test]

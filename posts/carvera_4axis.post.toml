@@ -1,0 +1,77 @@
+# ChipCutter Post-Processor Profile: Makera Carvera / Carvera Air / Z1 4-Axis (XYZA / G93)
+# Single-file 4-axis Carvera output with A/B/C rotary axis, G93 inverse-time feed,
+# M6 tool changes, <=80 chars/line, and Makera Studio's G28/M2 postamble without G53 G0 Z0 retracts.
+
+schema_version = 1
+id = "carvera_4axis"
+name = "Makera Carvera 4-Axis (XYZA / G93)"
+description = "4-axis Makera Carvera / Carvera Air / Z1 post with A/B/C rotary output, automatic G93 inverse-time feed, M6 tool changes, <=80 chars/line, and no G53 Z0 retract."
+extension = "nc"
+
+units = "mm"
+coord_decimals = 3
+feed_decimals = 1
+spindle_decimals = 0
+suppress_trailing_zeros = true
+max_line_length = 80
+comment_style = "parentheses"
+
+emit_wcs_code = true
+allow_extended_wcs = true
+use_g43_length_offset = false       # G43 = tool length offset compensation
+use_cutter_comp_g41_g42 = false     # G41/G42 = left/right cutter radius compensation
+safe_home_z_on_end = false
+
+arc_center_mode = "incremental_ijk"
+max_arc_sweep_deg = 90.0
+allow_helical_arcs = true
+helical_linearize_tol_mm = 0.015
+
+expand_drill_cycles = true
+tool_change_mode = "m6"
+
+rapid_rate_mm_min = 4000.0
+accel_mm_s2 = 500.0
+tool_change_time_sec = 12.0
+
+program_header = [
+    # G90 = absolute positioning, G94 = feed per minute, G17 = XY arc plane,
+    # {unit_code} = G21 (mm) or G20 (inches)
+    "G90 G94 G17 {unit_code}",
+    # {wcs_code} = active work coordinate system (G54..G59, or extended G59.1..G59.3)
+    "{wcs_code}",
+]
+
+operation_header = [
+    # Parenthesized G-code comment labeling each operation
+    "({op_name} - {strategy_name})",
+]
+
+tool_change_block = [
+    "M5",                           # M5 = stop spindle before tool change
+    "T{tool_number} M6",            # T# = select tool number, M6 = run Carvera ATC / quick-change tool-setter routine
+]
+
+spindle_start_block = [
+    # S = spindle speed (RPM), {spindle_dir} = M3 (CW) or M4 (CCW)
+    "S{rpm} {spindle_dir}",
+]
+
+operation_footer = []
+
+program_footer = [
+    "G94",                          # G94 = restore feed-per-minute mode (cancels G93 inverse-time mode)
+    "M9",                           # M9 = all coolant off
+    "M5",                           # M5 = stop spindle
+    "G28",                          # G28 = return to Carvera clearance/park position
+    "M2",                           # M2 = end program (Makera Studio convention)
+]
+
+[rotary]
+enabled = true
+axis_letter = "A"
+angle_decimals = 3
+supports_g93_inverse_time = true    # G93 = inverse-time feed rate mode (F = 1 / move_time_min)
+use_g93_for_simultaneous = true     # Emit G93 on simultaneous linear + rotary moves
+max_rotary_feed_deg_min = 3600.0
+unwind_mode = "continuous_multi_turn"

@@ -5,7 +5,7 @@ manufacturer = "Makera"
 description = 'Compact desktop smart CNC with 150 W lever quick-change 1/8" spindle, auto tool-height probe, optional 4th-axis rotary module, and Makera 1/8" Essential Milling Bit Set (Extended) with conservative 150 W presets.'
 tool_change = "quick_change"
 has_toolsetter = true
-default_post_profile = "grblhal_atc"
+default_post_profile = "carvera"
 
 [travel_mm]
 x_mm = 200.0
@@ -41,7 +41,7 @@ max_stock_diameter_mm = 80.0
 max_stock_length_mm = 150.0
 chuck_diameter_mm = 50.0
 chuck_length_mm = 20.0
-default_post_profile_4axis = "grblhal_4axis"
+default_post_profile_4axis = "carvera_4axis"
 
 [[tools]]
 id = "carvera_z1_t1_3175mm_12loc_1fl"

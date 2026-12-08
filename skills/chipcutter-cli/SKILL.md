@@ -32,7 +32,7 @@ Bad CAM output breaks endmills, ruins stock, and damages spindles. Follow these 
    - Use **`--engine heightmap`** for standard 2.5D/3-axis top-down jobs.
    - Use **`--engine tri-dexel`** (full 3D volumetric stock) for undercuts (`slot-undercut`, `dovetail`, `undercut-3d`, `deburr-3d`), tilted stock (`Setup.stock_transform`), off-axis 4th-axis parts, and multi-setup carryover (`--all-setups`).
    - Cylindrical 4th-axis setups (`set-rotary` with cylindrical stock) automatically use the cylindrical simulation engine when not overridden to `tri-dexel`.
-7. **Never Mutate Built-In Profiles Directly:** Built-in machines (`generic`, `milo-1.5`, `milo-2.0`, `voron-cascade`, `carvera`, `carvera-air`, `carvera-z1`) and built-in post-processors (`grbl`, `grblhal_atc`, `grblhal_4axis`, `grbl_rotary_wrap`, `linuxcnc`, `linuxcnc_4axis`) are strictly read-only. Always `clone` into user config space before `edit` or `delete`.
+7. **Never Mutate Built-In Profiles Directly:** Built-in machines (`generic`, `milo-1.5`, `milo-2.0`, `voron-cascade`, `carvera`, `carvera-air`, `carvera-z1`) and built-in post-processors (`grbl`, `grblhal_atc`, `carvera`, `carvera_4axis`, `grblhal_4axis`, `grbl_rotary_wrap`, `linuxcnc`, `linuxcnc_4axis`) are strictly read-only. Always `clone` into user config space before `edit` or `delete`.
 
 ---
 

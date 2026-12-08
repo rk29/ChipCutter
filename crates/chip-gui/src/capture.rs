@@ -199,12 +199,14 @@ pub fn parse_capture_post_profile(raw: &str) -> Result<String, String> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "grbl" => Ok("grbl".to_string()),
         "grblhal_atc" | "grblhal-atc" | "grblhal" => Ok("grblhal_atc".to_string()),
+        "carvera" => Ok("carvera".to_string()),
+        "carvera_4axis" | "carvera-4axis" => Ok("carvera_4axis".to_string()),
         "linuxcnc" => Ok("linuxcnc".to_string()),
         "linuxcnc_4axis" | "linuxcnc-4axis" => Ok("linuxcnc_4axis".to_string()),
         "grblhal_4axis" | "grblhal-4axis" => Ok("grblhal_4axis".to_string()),
         "grbl_rotary_wrap" | "grbl-rotary-wrap" => Ok("grbl_rotary_wrap".to_string()),
         other => Err(format!(
-            "invalid --capture-post '{other}'; expected one of: grbl, grblhal_atc, linuxcnc"
+            "invalid --capture-post '{other}'; expected one of: grbl, grblhal_atc, carvera, carvera_4axis, linuxcnc, linuxcnc_4axis, grblhal_4axis, grbl_rotary_wrap"
         )),
     }
 }
@@ -439,6 +441,14 @@ mod tests {
         assert_eq!(
             parse_capture_post_profile("GRBLHAL-ATC"),
             Ok("grblhal_atc".to_string())
+        );
+        assert_eq!(
+            parse_capture_post_profile("Carvera"),
+            Ok("carvera".to_string())
+        );
+        assert_eq!(
+            parse_capture_post_profile("carvera-4axis"),
+            Ok("carvera_4axis".to_string())
         );
         assert_eq!(
             parse_capture_post_profile("LinuxCNC"),

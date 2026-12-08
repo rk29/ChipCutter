@@ -225,7 +225,7 @@ pub fn build_rotary_crankshaft_fixture_project(
 
     let setup = &mut proj.setups[0];
     setup.name = "Setup 1 — Carvera Air 4th-Axis Crankshaft (G54)".to_string();
-    setup.post_profile = "grblhal_4axis".to_string();
+    setup.post_profile = "carvera_4axis".to_string();
     // Clock the crankshaft 15 deg around X via per-Setup model_transform
     setup.model_transform = SetupModelTransform::with_euler_deg([15.0, 0.0, 0.0], [0.0, 0.0, 0.0]);
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
@@ -404,7 +404,7 @@ pub fn build_rotary_b_axis_fixture_project(
 
     let setup = &mut proj.setups[0];
     setup.name = "Setup 1 — Makera Z1 B-Axis Rotary (Y-Axis, G54)".to_string();
-    setup.post_profile = "grblhal_4axis".to_string();
+    setup.post_profile = "carvera_4axis".to_string();
     // Rotate X-aligned shaft STL by +90 deg around Z onto the Y (B) axis!
     setup.model_transform = SetupModelTransform::with_euler_deg([0.0, 0.0, 90.0], [0.0, 0.0, 0.0]);
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
@@ -711,7 +711,7 @@ pub fn build_aluminum_6063_deep_bore_project(available_tools: &[Tool]) -> Projec
 
     let setup = &mut proj.setups[0];
     setup.name = "Setup 1 — 20x20x125mm 6063-T5 Bar (G54)".to_string();
-    setup.post_profile = "grbl".to_string();
+    setup.post_profile = "carvera".to_string();
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
@@ -1042,7 +1042,7 @@ pub fn build_reach_measure_bosses_project(
 
     let setup = &mut proj.setups[0];
     setup.name = "Setup 1 — Acetal Reach & Boss Block (G54)".to_string();
-    setup.post_profile = "grbl".to_string();
+    setup.post_profile = "carvera".to_string();
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };

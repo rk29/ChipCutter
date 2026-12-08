@@ -118,7 +118,7 @@ When `setup_in.fixture_datum: Option<PostFixtureDatumSummary>` is populated (fro
 
 ---
 
-## Built-In Post-Processor Profiles (6 Compiled-In Profiles)
+## Built-In Post-Processor Profiles (8 Compiled-In Profiles)
 
 1. **`grbl` (`posts/grbl.post.toml`) — GRBL 1.1 / FluidNC (Split by Tool):**
    - Extension `.nc`, `units = "mm"`, `coord_decimals = 3`, `suppress_trailing_zeros = true`, `comment_style = "parentheses"`, `max_line_length = 80`.
@@ -130,17 +130,24 @@ When `setup_in.fixture_datum: Option<PostFixtureDatumSummary>` is populated (fro
    - Extension `.nc`, `comment_style = "parentheses"`, `max_line_length = 80`, `allow_extended_wcs = true`, `expand_drill_cycles = true`, `max_arc_sweep_deg = 90.0`.
    - Single combined file with `tool_change_mode = "m6"` (`M5`, `T{tool_number} M6`) and footer `M9`, `M5`, `G53 G0 Z0`, `M30`.
 
-3. **`linuxcnc` (`posts/linuxcnc.post.toml`) — LinuxCNC (RS274NGC):**
+3. **`carvera` (`posts/carvera.post.toml`) — Makera Carvera (3-Axis / M6):**
+   - Dedicated Makera Carvera / Carvera Air / Z1 single-file `.nc` profile (`<= 80` chars/line, `allow_extended_wcs = true`, `expand_drill_cycles = true`, `max_arc_sweep_deg = 90.0`, `tool_change_mode = "m6"`).
+   - Sets `safe_home_z_on_end = false` (omits `G53 G0 Z0` machine-coordinate retract) and uses Makera Studio's `M9`, `M5`, `G28`, `M2` postamble (`rapid_rate_mm_min = 4000.0`, `accel_mm_s2 = 500.0`, `tool_change_time_sec = 12.0`).
+
+4. **`carvera_4axis` (`posts/carvera_4axis.post.toml`) — Makera Carvera 4-Axis (XYZA / G93):**
+   - Extends `carvera` (`<= 80` chars/line, `feed_decimals = 1`, `M6`, expanded drill cycles, `safe_home_z_on_end = false`, no `G53 G0 Z0`) with `[rotary]` enabled (`axis_letter = "A"`, `angle_decimals = 3`, `supports_g93_inverse_time = true`, `use_g93_for_simultaneous = true`, `max_rotary_feed_deg_min = 3600.0`, `unwind_mode = "continuous_multi_turn"`) and `G94`, `M9`, `M5`, `G28`, `M2` in `program_footer`.
+
+5. **`linuxcnc` (`posts/linuxcnc.post.toml`) — LinuxCNC (RS274NGC):**
    - Extension `.ngc`, `coord_decimals = 4`, `feed_decimals = 1`, `suppress_trailing_zeros = false`, `comment_style = "parentheses"`, `path_blend_tol_mm = 0.025`.
    - Startup: `%` + `G17 G21 G40 G49 {wcs_code} G80 G90 G94 G64 P0.0250` (`G54`–`G59.3`).
    - Tool changes: `M9`, `M5`, `T{tool_number} M6`, `G43 H{length_offset}`; `use_cutter_comp_g41_g42 = true`; `max_arc_sweep_deg = 180.0`.
    - Native `G81`/`G82`/`G83`/`G73` canned cycles (`expand_drill_cycles = false`, auto-expanding decreasing-peck cycles), `operation_footer = ["G80"]`, program footer `M9`, `M5`, `G53 G0 Z0`, `M2`, `%`.
 
-4. **`linuxcnc_4axis` (`posts/linuxcnc_4axis.post.toml`) — LinuxCNC 4-Axis (XYZA / G93):**
+6. **`linuxcnc_4axis` (`posts/linuxcnc_4axis.post.toml`) — LinuxCNC 4-Axis (XYZA / G93):**
    - Extends the `linuxcnc` RS274NGC profile with `[rotary]` enabled (`axis_letter = "A"`, `angle_decimals = 3`, `supports_g93_inverse_time = true`, `use_g93_for_simultaneous = true`, `max_rotary_feed_deg_min = 7200.0`, `unwind_mode = "continuous_multi_turn"`) and `G94` restoration in `program_footer`.
 
-5. **`grblhal_4axis` (`posts/grblhal_4axis.post.toml`) — grblHAL / FluidNC 4-Axis (XYZA / G93):**
+7. **`grblhal_4axis` (`posts/grblhal_4axis.post.toml`) — grblHAL / FluidNC 4-Axis (XYZA / G93):**
    - Extends `grblhal_atc` (`<= 80` chars/line, `feed_decimals = 1`, `M6`, expanded drill cycles, `G53 G0 Z0`, `M30`) with `[rotary]` enabled (`axis_letter = "A"`, `angle_decimals = 3`, `supports_g93_inverse_time = true`, `use_g93_for_simultaneous = true`, `max_rotary_feed_deg_min = 3600.0`, `unwind_mode = "continuous_multi_turn"`) and `G94` in `program_footer`.
 
-6. **`grbl_rotary_wrap` (`posts/grbl_rotary_wrap.post.toml`) — GRBL 3-Axis Rotary Wrap (Y-Swapped):**
+8. **`grbl_rotary_wrap` (`posts/grbl_rotary_wrap.post.toml`) — GRBL 3-Axis Rotary Wrap (Y-Swapped):**
    - Based on `grbl` (`<= 80` chars/line, `split_files_by_tool`, expanded drill cycles, `M5`, `M30`) with `[rotary]` enabled and `swap_linear_axis = "replace_y"`, mapping rotary angular commands (`theta_rad * R_eff`) onto linear `Y` travel for standard 3-axis GRBL controllers running a rotary chuck on the Y stepper driver.
