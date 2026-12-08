@@ -1,6 +1,6 @@
 [Roadmap](../../specs/10-roadmap.md) | [Backlog](../../BACKLOG.md)
 
-# Phase 40 — Composable Contextual BDD World, Kebab-Case Enums, & Step Builders (Planned — p40-m1–p40-m5)
+# Phase 40 — Composable Contextual BDD World, Kebab-Case Enums, & Step Builders (Completed — p40-m1–p40-m5)
 
 Introduces a **cursor-based composable `BddWorld` builder architecture** (`WorldCursor`, `ModelFeatures`, `OpContextParams`, `ContextSimPlan`, and multi-model `CliDriver` materialization) paired with **uniform single-token `kebab-case` `StepParam` enum tokens** and **mechanical explicit-contrasting-modifier audits**—collapsing ChipCutter's remaining monolithic single-use `Given` permutations across `cam/`, `simulation/`, `setups/`, and `post/` into concise, machinist-readable contextual building blocks while strictly preserving Rule 1 equivalence-class discipline, Rule 2 single-behavior cohesion, Rule 6 domain vocabulary, and `100%` three-driver parity (`InProcess`, `CLI`, `GUI`).
 
@@ -31,18 +31,19 @@ Introduces a **cursor-based composable `BddWorld` builder architecture** (`World
 
 ---
 
-## Quantitative Baseline & Phase Targets
+## Quantitative Baseline, Targets, & Verified Outcomes
 
-| Metric | Phase 39 Baseline (`v0.39.0`) | Target After `p40-m4` / `p40-m5` |
-|---|---|---|
-| Feature files / Active scenarios | `74` files / `201` Active | `74` files / `>= 202` Active (`0` dropped behaviors; Scenario 3 split cleanly under Rule 2) |
-| Single-use `Given` templates/steps | `146` | **`<= 60`** |
-| Template-aware reuse % (`count >= 2`) | `20.72%` (`110 / 531`) | **`>= 26.0%`** |
-| Template-aware reuse ratio (`inv / unique`) | `1.94×` (`1,031 / 531`) | **`>= 2.40×`** |
-| Unused bindings / unused `StepParam` variants | `0` / `0` | **`0` / `0`** |
-| Non-`kebab-case` `StepParam` variants | `136` / `177` (across `58` enums) | **`0`** (strict global enforcement) |
-| Ambiguous adjacent contextual op pairs | n/a | **`0`** (mechanically enforced) |
-| 3-driver parity & `@ignore` count | `574/574`, `0` NYS, `0` `@ignore` | **`100%` passing**, **`0` NYS**, **`0` `@ignore`** |
+| Metric | Phase 39 Baseline (`v0.39.0`) | Target After `p40-m4` / `p40-m5` | Verified (`p40-m5`) |
+|---|---|---|---|
+| Feature files / Active scenarios | `74` files / `201` Active | `74` files / `>= 202` Active (`0` dropped behaviors; Scenario 3 split cleanly under Rule 2) | **`74` files / `202` Active** (`0` `@ignore`, `0` `@disabled`) |
+| Single-use `Given` templates/steps | `146` | **`<= 60`** | **`34`** (`-76.7%`) |
+| Template-aware reuse % (`count >= 2`) | `20.72%` (`110 / 531`) | **`>= 26.0%`** | **`27.29%`** (`116 / 425`) |
+| Template-aware reuse ratio (`inv / unique`) | `1.94×` (`1,031 / 531`) | **`>= 2.40×`** | **`3.25×`** (`1,381 / 425`) |
+| Parameterized templates / matched invocations | `59` templates / `334` inv (`58` enums) | Expanded contextual templates | **`68` templates / `805` inv** (`67` enums / `371` variants) |
+| Unused bindings / unused `StepParam` variants | `0` / `0` | **`0` / `0`** | **`0` / `0`** |
+| Non-`kebab-case` `StepParam` variants | `136` / `177` (across `58` enums) | **`0`** (strict global enforcement) | **`0`** / `371` (strict global enforcement) |
+| Ambiguous adjacent contextual op pairs | n/a | **`0`** (mechanically enforced) | **`0`** (mechanically enforced) |
+| 3-driver parity & `@ignore` count | `574/574`, `0` NYS, `0` `@ignore` | **`100%` passing**, **`0` NYS**, **`0` `@ignore`** | **`577/577`** (`202` in-process, `174` cli, `201` gui), **`0` NYS**, **`0` `@ignore`** |
 
 ---
 
@@ -68,13 +69,15 @@ Introduces a **cursor-based composable `BddWorld` builder architecture** (`World
 
 ---
 
-## Phase Exit Criteria
+## Phase Exit Criteria (Verified)
 
-- Mandatory User Go/No-Go checkpoint after `p40-m2` completed and explicitly approved before `p40-m3`–`p40-m5` execution.
-- All Active scenarios (`>= 202`, `0` dropped behaviors, `0` `@ignore`, `0` `@disabled`, `0` `Not Yet Supported`) pass `100%` across `InProcess`, `CLI`, and `GUI` under `CHIP_BDD_SEEDS=3`.
-- Quantitative reuse and hygiene targets met and confirmed identically by `bdd-report --step-stats --json` and `python3 scripts/update_progression.py --check-step-stats-parity`:
-  - `single-use Givens <= 60` (down from `146`)
-  - `template_reuse_pct >= 26.0%` (up from `20.72%`)
-  - `template_reuse_ratio >= 2.40×` (up from `1.94×`)
-  - `unused_bindings == 0`, `unused_enum_variants == 0`, `0` non-`kebab-case` `StepParam` variants, and `0` ambiguous adjacent contextual operation pairs.
-- Full `AGENTS.md` §4 release gate passes cleanly (formatting, Clippy default + `flatpak-portal`, `cargo deny check` default + `flatpak-portal`, `WGPU_BACKEND=vulkan cargo test --locked --workspace`, Python `unittest`, `--check-step-stats-parity`, `--release` `CHIP_BDD_SEEDS=3` 3-driver `bdd-report`, and on release the progression dashboard refresh & verification sequence).
+- [x] Mandatory User Go/No-Go checkpoint after `p40-m2` completed and explicitly approved before `p40-m3`–`p40-m5` execution.
+- [x] All **`202` Active scenarios** across **`74` `.feature` files** (`0` dropped behaviors, `0` `@ignore`, `0` `@disabled`, `0` `Not Yet Supported`) pass `100%` (**`577/577`**: `202` `in-process` + `174` `cli` + `201` `gui`) across `InProcess`, `CLI`, and `GUI` under `CHIP_BDD_SEEDS=3`.
+- [x] Quantitative reuse and hygiene targets exceeded and confirmed identically by `bdd-report --step-stats --json` and `python3 scripts/update_progression.py --check-step-stats-parity`:
+  - `single-use Givens = 34` (target `<= 60`, down from `146`)
+  - `template_reuse_pct = 27.29%` (`116 / 425`; target `>= 26.0%`, up from `20.72%`)
+  - `template_reuse_ratio = 3.25×` (`1,381 / 425`; target `>= 2.40×`, up from `1.94×`)
+  - `68` registered parameterized templates matching `805` invocations across `67` cohesive `StepParam` enums (`371` variants)
+  - `unused_bindings == 0`, `unused_enum_variants == 0`, `0` non-`kebab-case` `StepParam` variants (strictly enforced globally), and `0` ambiguous adjacent contextual operation pairs (`no_ambiguous_adjacent_contextual_ops`).
+- [x] Six redundant top-level `BddWorld` shadow state structs retired (`TwoSidedCarryoverState`, `AdaptiveFixtureState`, `HoldingTabsState`, `Finishing3dState`, `VCarveState`, `AtcPostState`), `setup_sim.rs` cross-module peeks replaced by declarative `ContextSimPlan`, and max `crates/chip-bdd/` `.rs` file LOC remains strictly below `2,500` (`2,044` LOC).
+- [x] Full `AGENTS.md` §4 release gate passes cleanly (formatting, Clippy default + `flatpak-portal`, `cargo deny check` default + `flatpak-portal`, `WGPU_BACKEND=vulkan cargo test --locked --workspace`, Python `unittest`, `--check-step-stats-parity`, read-only `--print-summary --no-ledger-refresh`, and `--release` `CHIP_BDD_SEEDS=3` 3-driver `bdd-report --driver all --fail-on-unsupported --fail-on-ignored`). Progression dashboard HTML refresh (`--update-html`) is deferred strictly to the `v0.40.0` release step per `AGENTS.md`.

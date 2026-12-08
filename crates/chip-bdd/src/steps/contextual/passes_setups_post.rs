@@ -728,7 +728,16 @@ pub(super) fn apply_keepout_preset(
             let clr_offset = world
                 .rng
                 .f64_step("clearance_radial_offset_mm", 8.5, 11.0, 0.5);
-            let stock_r = 17.0;
+            let (stock_r, stock_len) =
+                world
+                    .cursor
+                    .model_features
+                    .as_ref()
+                    .map_or((17.0, 60.0), |f| {
+                        let r = (f.outer_radius_mm.unwrap_or(15.0) + 2.0).max(17.0);
+                        let len = f.size_mm.x.max(60.0);
+                        (r, len)
+                    });
 
             let setup_id = {
                 let setup = active_setup_mut(world)?;
@@ -738,7 +747,7 @@ pub(super) fn apply_keepout_preset(
                 setup.stock = StockConfig::FixedCylinder {
                     axis: StockAxis::X,
                     diameter: ParamLength::from_mm(2.0 * stock_r),
-                    length: ParamLength::from_mm(60.0),
+                    length: ParamLength::from_mm(stock_len),
                     axial_top_offset: ParamLength::from_mm(0.0),
                 };
                 setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
@@ -772,11 +781,13 @@ pub(super) fn apply_keepout_preset(
                                 p.pattern = RotaryPatternMode::ContinuousSpiral;
                                 p.stepover = ParamLength::from_mm(2.5);
                                 p.use_cusp_height = false;
+                                p.axial_boundary = Default::default();
                             }
                             StrategyParams::Rotary4AxisSim(p) => {
                                 p.pattern = Rotary4AxisPattern::HelicalFlowline;
                                 p.stepover = ParamLength::from_mm(3.0);
                                 p.use_cusp_height = false;
+                                p.axial_boundary = Default::default();
                             }
                             _ => {}
                         }

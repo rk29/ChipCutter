@@ -292,10 +292,10 @@ impl ArcSegment2D {
             }
             Self::Arc {
                 start,
+                end,
                 center,
                 radius,
                 ccw,
-                ..
             } => {
                 if radius <= 1e-12 {
                     return None;
@@ -304,8 +304,18 @@ impl ArcSegment2D {
                 let sweep = self.signed_sweep_rad();
                 let th0 = a0 + sweep * a;
                 let th1 = a0 + sweep * b;
-                let p0 = center + DVec2::new(th0.cos(), th0.sin()) * radius;
-                let p1 = center + DVec2::new(th1.cos(), th1.sin()) * radius;
+                // Preserve exact original endpoints at `a == 0.0` / `b == 1.0` so splitting a closed
+                // loop never introduces 1-ULP seams between adjacent segments.
+                let p0 = if a <= 0.0 {
+                    start
+                } else {
+                    center + DVec2::new(th0.cos(), th0.sin()) * radius
+                };
+                let p1 = if b >= 1.0 {
+                    end
+                } else {
+                    center + DVec2::new(th1.cos(), th1.sin()) * radius
+                };
                 if (sweep * (b - a)).abs() * radius <= 1e-12 {
                     None
                 } else {
@@ -704,27 +714,34 @@ impl ArcPolyline2D {
             return true;
         }
 
-        // Subdivide any arc >= 150° into minor arcs (< 90°) so every circular cap is strictly convex
-        let mut minor_segs = Vec::with_capacity(self.segments.len() + 4);
-        for seg in &self.segments {
-            if matches!(seg, ArcSegment2D::Arc { .. }) && seg.signed_sweep_rad().abs() > 2.6 {
+        // Subdivide any arc > 2.0 rad (~115°) iteratively so every minor arc has sweep <= 2.0 rad
+        // (e.g. a 360° full circle splits into four 90° arcs, and a 180° semicircle into two 90° arcs)
+        // and every circular segment cap is strictly convex.
+        let mut minor_segs = Vec::with_capacity(self.segments.len() + 8);
+        let mut stack: Vec<ArcSegment2D> = self.segments.iter().rev().copied().collect();
+        while let Some(seg) = stack.pop() {
+            if matches!(seg, ArcSegment2D::Arc { .. }) && seg.signed_sweep_rad().abs() > 2.0 {
                 let (h0, h1) = seg.split_at(0.5);
-                if let Some(s0) = h0 {
-                    minor_segs.push(s0);
-                }
                 if let Some(s1) = h1 {
-                    minor_segs.push(s1);
+                    stack.push(s1);
+                }
+                if let Some(s0) = h0 {
+                    stack.push(s0);
                 }
             } else {
-                minor_segs.push(*seg);
+                minor_segs.push(seg);
             }
         }
 
-        // 1. Standard ray-casting parity across segment chords
+        // 1. Standard ray-casting parity across the closed chord vertex ring (watertight by
+        //    construction: every edge connects `minor_segs[i].start()` to the next segment's
+        //    `start()`, so 1-ULP CAD endpoint rounding can never leak a horizontal ray; equivalent
+        //    to evaluating at `pt' = (pt.x + ε_x, pt.y + ε_y)` with `0 < ε_y << ε_x`).
         let mut inside = false;
-        for seg in &minor_segs {
-            let a = seg.start();
-            let b = seg.end();
+        let n_minor = minor_segs.len();
+        for i in 0..n_minor {
+            let a = minor_segs[i].start();
+            let b = minor_segs[(i + 1) % n_minor].start();
             if (a.y > pt.y) != (b.y > pt.y) {
                 let x_intersect = a.x + (pt.y - a.y) * (b.x - a.x) / (b.y - a.y);
                 if pt.x < x_intersect {
@@ -733,7 +750,9 @@ impl ArcPolyline2D {
             }
         }
 
-        // 2. Toggle parity for any strictly convex minor circular segment cap containing `pt`
+        // 2. Toggle parity for any strictly convex minor circular segment cap containing `pt`,
+        //    using the exact same `(ε_x, ε_y)` tie-break (`0 < ε_y << ε_x`) when `pt` lies on a
+        //    chord (`cross == 0`) so diamond and circular-cap ownership never leave a zero-width gap.
         for seg in &minor_segs {
             if let ArcSegment2D::Arc {
                 start,
@@ -747,9 +766,20 @@ impl ArcPolyline2D {
                 let chord = end - start;
                 let rel = pt - start;
                 let cross = chord.x * rel.y - chord.y * rel.x;
-                // For a minor CCW arc, the circular cap lies to the RIGHT of chord `start -> end` (`cross < 0`);
-                // for a minor CW arc, the circular cap lies to the LEFT of chord `start -> end` (`cross > 0`).
-                let in_cap = if ccw { cross < 0.0 } else { cross > 0.0 };
+                let eff_cross = if cross.abs() > 1e-12 {
+                    cross
+                } else if chord.y.abs() > 1e-12 {
+                    -chord.y
+                } else {
+                    chord.x
+                };
+                // For a minor CCW arc, the circular cap lies to the RIGHT of chord `start -> end` (`eff_cross < 0`);
+                // for a minor CW arc, the circular cap lies to the LEFT of chord `start -> end` (`eff_cross > 0`).
+                let in_cap = if ccw {
+                    eff_cross < 0.0
+                } else {
+                    eff_cross > 0.0
+                };
                 if in_cap {
                     inside = !inside;
                 }
@@ -912,5 +942,79 @@ mod tests {
         let closest =
             closest_point_on_segment_2d(DVec2::new(5.0, 3.0), DVec2::ZERO, DVec2::new(10.0, 0.0));
         assert!(closest.distance(DVec2::new(5.0, 0.0)) < 1e-12);
+    }
+
+    #[test]
+    fn contains_point_handles_full_360_circles_diameters_and_quadrant_chords() {
+        let center = DVec2::new(15.2, 0.0);
+        let r = 2.75;
+        let full_arc_circle = ArcPolyline2D {
+            segments: vec![ArcSegment2D::Arc {
+                start: DVec2::new(center.x + r, center.y),
+                end: DVec2::new(center.x + r, center.y),
+                center,
+                radius: r,
+                ccw: true,
+            }],
+            closed: true,
+        };
+        let two_semi_circle = ArcPolyline2D::circle(center, r);
+
+        for poly in [&full_arc_circle, &two_semi_circle] {
+            // Exact center, horizontal/vertical diameter points, and exact 45° quadrant-chord points
+            for pt in [
+                center,
+                DVec2::new(center.x + 0.01, center.y),
+                DVec2::new(center.x - 1.5, center.y),
+                DVec2::new(center.x, center.y + 1.5),
+                DVec2::new(center.x, center.y - 1.5),
+                DVec2::new(center.x + 0.5 * r, center.y + 0.5 * r),
+                DVec2::new(center.x - 0.5 * r, center.y + 0.5 * r),
+                DVec2::new(center.x - 0.5 * r, center.y - 0.5 * r),
+                DVec2::new(center.x + 0.5 * r, center.y - 0.5 * r),
+            ] {
+                assert!(
+                    poly.contains_point(pt),
+                    "expected point {pt:?} inside circle (center={center:?}, r={r})"
+                );
+            }
+            for pt in [
+                DVec2::new(center.x + r + 0.05, center.y),
+                DVec2::new(center.x - r - 0.05, center.y),
+                DVec2::new(center.x, center.y + r + 0.05),
+                DVec2::new(center.x + 0.8 * r, center.y + 0.8 * r),
+            ] {
+                assert!(
+                    !poly.contains_point(pt),
+                    "expected point {pt:?} outside circle (center={center:?}, r={r})"
+                );
+            }
+        }
+
+        // Regression test: CW hole loop made of two 180° arcs where one arc's fitted center has a
+        // 1e-15 floating-point Y perturbation (splitting must preserve exact endpoints so the ray
+        // at y == 0.0 never leaks through a 1-ULP seam).
+        let perturbed_cw_hole = ArcPolyline2D {
+            segments: vec![
+                ArcSegment2D::Arc {
+                    start: DVec2::new(17.949_999_999_999_99, 0.0),
+                    end: DVec2::new(12.450_000_000_000_003, 0.0),
+                    center: DVec2::new(15.199_999_999_999_996, 0.0),
+                    radius: 2.749_999_999_999_99,
+                    ccw: false,
+                },
+                ArcSegment2D::Arc {
+                    start: DVec2::new(12.449_999_999_999_996, 0.0),
+                    end: DVec2::new(17.949_999_999_999_996, 0.0),
+                    center: DVec2::new(15.199_999_999_999_996, -3.552_713_678_800_501e-15),
+                    radius: 2.749_999_999_999_998_2,
+                    ccw: false,
+                },
+            ],
+            closed: true,
+        };
+        assert!(perturbed_cw_hole.contains_point(DVec2::new(15.21, 0.0)));
+        assert!(perturbed_cw_hole.contains_point(DVec2::new(15.20, 0.0)));
+        assert!(!perturbed_cw_hole.contains_point(DVec2::new(18.0, 0.0)));
     }
 }

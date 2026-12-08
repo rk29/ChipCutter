@@ -108,7 +108,10 @@ Audit both the Gherkin feature files and their Rust step bindings:
 
 1. **Step Reuse Ratio, Parameterized Template Health, & Compound Step Detection:**
    - **Automated Historical & Live Template Telemetry:** Template-aware BDD step reuse statistics (`bdd_reused_steps`, `bdd_step_reuse_pct`, `bdd_reuse_ratio`, `bdd_step_invocations`, `bdd_unique_steps`, parameterized templates `[T]`, and BDD behavioral coverage/area metrics) are tracked across full Git history in [`scripts/update_progression.py`](scripts/update_progression.py), [`docs/progression.html`](docs/progression.html), and [`docs/progression-analysis.md`](docs/progression-analysis.md). Run `cargo run --locked -p chip-bdd --bin bdd-report -- --step-stats` for live Rust template/audit statistics and `python3 scripts/update_progression.py --check-step-stats-parity` to verify exact Rust↔Python agreement at `HEAD` (plus `python3 scripts/update_progression.py --print-summary` for historical release deltas).
-   - **Parameterized Template Hygiene (`crates/chip-bdd/src/template.rs` & `steps/params/`):** Verify **`0` unused step bindings**, **`0` unused closed-set `StepParam` enum variants**, zero template ambiguities (`validate_templates()`), strict Rule 1 exclusion of unconstrained `str`/`f64` wildcards, and cohesive domain `StepParam` enums (flag any catch-all mega-enum bundling unrelated actions or concepts).
+   - **Parameterized Template, Global `kebab-case`, & Contextual Builder Hygiene (`crates/chip-bdd/src/{template.rs,registry.rs,context.rs,steps/params/,steps/simulation/setup_sim.rs}`):**
+     - Verify **`0` unused step bindings**, **`0` unused closed-set `StepParam` enum variants**, **`0` non-`kebab-case` `StepParam` variants** (`^[a-z0-9]+(-[a-z0-9]+)*$`, enforced globally by `StepRegistry::validate_templates()` and `is_valid_kebab_case`), zero template ambiguities, strict Rule 1 exclusion of unconstrained `str`/`f64` wildcards, and cohesive domain `StepParam` enums (flag any catch-all mega-enum bundling unrelated actions or concepts).
+     - Verify **`0` ambiguous adjacent contextual operation pairs** via `no_ambiguous_adjacent_contextual_ops` (`audit_no_ambiguous_adjacent_contextual_ops` in `crates/chip-bdd/tests/behavior_scenarios.rs`).
+     - Verify **`WorldCursor` & `ContextSimPlan` hygiene**: confirm `crates/chip-bdd/src/steps/simulation/setup_sim.rs` consumes `world.cursor.sim_plan` via `apply_sim_plan_to_request` with zero cross-module side-channel peeks, contextual `Then` steps resolve contrasted setups/operations via semantic `SetupTag`/`OpTag` lookups rather than fragile positional array indices, multi-model CLI setups register assets in `world.model_files`, and no retired top-level shadow state structs creep back into `BddWorld`.
    - Compute total step lines (`Given`/`When`/`Then`/`And`/`But`), exact and template-aware unique canonical steps, reused steps (`> 1×`), reuse percentage, and reuse ratio (`total / unique`).
    - Flag **compound multi-action `When` steps** (e.g., a single `When` line chaining unrelated actions with ` and ` instead of separate reusable `When`/`And` steps).
    - Flag **multi-invariant `Then` steps** (conflating unrelated postconditions into one bespoke assertion string).
@@ -165,9 +168,15 @@ PY
 rg -n '@(ignore|disabled)\b' behavior/
 rg --files-without-match '^\s*As a ' behavior/ -g '*.feature' || true
 
-# Live Rust parameterized template reuse stats, audit health (0 unused bindings / 0 unused variants), & Rust<->Python parity
+# Live Rust parameterized template reuse stats, audit health (0 unused bindings / 0 unused variants / 0 non-kebab variants), & Rust<->Python parity
 cargo run --locked -p chip-bdd --bin bdd-report -- --step-stats
 python3 scripts/update_progression.py --check-step-stats-parity
+
+# Verify mechanical contextual-op contrast audit and global kebab-case / cursor tests
+cargo test --locked -p chip-bdd --test behavior_scenarios no_ambiguous_adjacent_contextual_ops
+
+# Check WorldCursor / ContextSimPlan hygiene in setup_sim.rs (flag any cross-module shadow-state peeks)
+rg -n 'world\.(cam_|setups_state|keepout_reach|post_state|orientation_workholding)' crates/chip-bdd/src/steps/simulation/setup_sim.rs || true
 
 # Inspect closed-set StepParam enums for cohesion (flag any catch-all mega-enum)
 rg -n 'pub enum ' crates/chip-bdd/src/steps/params/
@@ -178,7 +187,7 @@ WGPU_BACKEND=vulkan cargo run --release --locked -p chip-bdd --bin bdd-report --
 
 ### 2.3 Shared Builder Duplication Audit (`crates/chip-bdd/src/builders/`)
 
-Check [`crates/chip-bdd/src/builders/`](crates/chip-bdd/src/builders/mod.rs) (`geometry.rs`, `gui_harness.rs`, `project.rs`, `tools.rs`) against `crates/chip-bdd/src/steps/` and `crates/chip-bdd/src/driver/` for duplicated setup scaffolding:
+Check [`crates/chip-bdd/src/builders/`](crates/chip-bdd/src/builders/mod.rs) (`geometry.rs`, `gui_harness.rs`, `model_archetypes.rs`, `project.rs`, `tools.rs`, `world_context.rs`) against `crates/chip-bdd/src/steps/` and `crates/chip-bdd/src/driver/` for duplicated setup scaffolding:
 
 - Synthetic STEP/mesh/sketch geometry builders (e.g., repeated box/pocket/bore/rotary blank generators).
 - Tool, cutter geometry, and cutting-preset constructors.
@@ -387,7 +396,7 @@ Every completed codebase audit must produce a structured Markdown report contain
 | Max `chip-bdd` File LOC | `<N>` (`<path>`) | `<= 2,500` upper watch ceiling (conceptual decomposition) | Pass / Watch / Fail |
 | Workspace `avg_fn_cx` | `<X.XX>` | `<= 5.00` hard / `< 4.90` target | Pass / Watch / Fail |
 | BDD 3-Driver Parity & `@ignore` | `<pass>/<total>`, `<N>` NYS, `<M>` `@ignore` | `0` NYS, `0` `@ignore` pre-release | Pass / Watch / Fail |
-| BDD Step Reuse & Templates (`bdd-report --step-stats` & `--check-step-stats-parity`) | `<reused>/<unique>` (`<pct>%`), `<inv>` steps, `<ratio>x`, `<T>` templates, `<0>` unused bindings / `<0>` unused variants | Trend upward via cohesive templates; exact Rust↔Python parity; `0` unused bindings/variants | Pass / Watch / Fail |
+| BDD Step Reuse, Templates, & Contextual Hygiene (`bdd-report --step-stats` & `--check-step-stats-parity`) | `<reused>/<unique>` (`<pct>%`), `<inv>` steps, `<ratio>x`, `<T>` templates, `<0>` unused bindings / `<0>` unused variants / `<0>` non-kebab / `<0>` ambiguous ops | Trend upward via cohesive `kebab-case` templates & `WorldCursor`/`ContextSimPlan`; exact Rust↔Python parity; `0` audit violations | Pass / Watch / Fail |
 | Static Guards (`ui_hygiene`, `fxc_wgsl`, `cli_docs`, `cli_skill`, `docs_samples`) | `<pass>/<total>` | `100%` passing | Pass / Fail |
 | `cargo clippy` (default + `flatpak-portal`) & `cargo deny` | `<0>` warnings / `<0>` advisories | `0` warnings / `0` advisories | Pass / Fail |
 
@@ -397,7 +406,7 @@ Every completed codebase audit must produce a structured Markdown report contain
 
 ## 3. Axis 2 — BDD Composition, `BddDriver` Surface, & Builder Duplication
 - **`BddDriver` Trait Classification:** counts by Tier 1 / Tier 2 / Tier 3 / Tier 4 (list every Tier 3–4 method with `path:line`).
-- **Step Reuse, Parameterized Templates, & Rules 1–7:** total steps, exact vs. template-aware unique canonical steps, reuse ratio, single-use %, parameterized template count & `StepParam` enum cohesion audit (no mega-enums, `0` unused bindings, `0` unused variants, `--check-step-stats-parity` status), compound `When`/`Then` findings (`path:line`), Rule 1–7 violations, `@ignore`/`@disabled` inventory.
+- **Step Reuse, Parameterized Templates, Contextual Hygiene, & Rules 1–7:** total steps, exact vs. template-aware unique canonical steps, reuse ratio, single-use `Given` count, parameterized template count & `StepParam` enum cohesion audit (no mega-enums, `0` unused bindings, `0` unused variants, `0` non-`kebab-case` variants, `0` ambiguous adjacent contextual ops via `no_ambiguous_adjacent_contextual_ops`, `--check-step-stats-parity` status), `WorldCursor`/`ContextSimPlan` hygiene (`setup_sim.rs` peek audit & zero retired shadow state regressions), compound `When`/`Then` findings (`path:line`), Rule 1–7 violations, `@ignore`/`@disabled` inventory.
 - **Shared Builder Duplication:** table of duplicated helper families (`path:line` occurrences -> proposed `builders/*.rs` home).
 
 ## 4. Axis 3 — Domain-Summary Duplication & Cross-Surface Drift
