@@ -5,6 +5,7 @@ use chip_math::DVec2;
 use chip_sim::{SetupSimulationResult, SimEngineKind, SimResolution, SimVerificationConfig};
 
 use crate::{
+    context::OpTag,
     driver::DriverSimSetupRequest,
     registry::{StepError, StepRegistry},
     steps::params::{SimCleanOutcome, SimDiagSeverity, SimDiagnosticKind, SimScope, StockSimMode},
@@ -77,7 +78,7 @@ fn when_run_stock_simulation_for_setup(world: &mut BddWorld) -> Result<(), StepE
     if let Some(res) = super::volumetric_and_collision::try_sim_clamp_or_spoilboard(world) {
         return res;
     }
-    if world.simulation.enable_surface_finish {
+    if world.cursor.sim_plan.surface_finish {
         return super::surface_finish::run_stock_surface_finish_sim(world);
     }
 
@@ -94,11 +95,6 @@ fn when_run_stock_simulation_for_setup(world: &mut BddWorld) -> Result<(), StepE
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let mut verify_config = SimVerificationConfig::default();
-    if let Some(f3d) = &world.finishing_3d {
-        verify_config.gouge_tol_mm = f3d.gouge_tolerance_mm;
-    }
-
     let mut req = DriverSimSetupRequest::new(
         project,
         world.active_setup_idx,
@@ -108,14 +104,10 @@ fn when_run_stock_simulation_for_setup(world: &mut BddWorld) -> Result<(), StepE
         model_ref,
         SimResolution::Fine,
         SimEngineKind::Heightmap,
-        verify_config,
+        SimVerificationConfig::default(),
     );
     req.extra_model_files = (!world.model_files.is_empty()).then_some(&world.model_files);
-    req.verify_tabs = world.holding_tabs.is_some();
     req.smooth_preview = true;
-    if let Some(f3d) = &world.finishing_3d {
-        req.tolerance_mm = Some(f3d.gouge_tolerance_mm);
-    }
     crate::builders::world_context::apply_sim_plan_to_request(&world.cursor.sim_plan, &mut req);
 
     let mut sim = world.driver.simulate_setup(req)?;
@@ -201,10 +193,13 @@ pub fn verify_uncut_tab_bridges_in_stock(
 }
 
 fn then_uncut_bridge_remains_at_all_tabs(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .holding_tabs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("holding_tabs".to_string()))?;
+    let params = world.cursor.op_params_by_tag(OpTag::OuterContour)?;
+    let part_bottom_z_wcs = params
+        .part_bottom_z_wcs
+        .ok_or_else(|| StepError::MissingState("OpContextParams.part_bottom_z_wcs".to_string()))?;
+    let tab_height_mm = params
+        .tab_height_mm
+        .ok_or_else(|| StepError::MissingState("OpContextParams.tab_height_mm".to_string()))?;
     let project = world
         .project
         .as_ref()
@@ -232,13 +227,7 @@ fn then_uncut_bridge_remains_at_all_tabs(world: &mut BddWorld) -> Result<(), Ste
         .as_ref()
         .or_else(|| world.sim_results.first())
     {
-        verify_uncut_tab_bridges_in_stock(
-            full_sim,
-            &tp,
-            st.part_bottom_z_wcs,
-            st.tab_height_mm,
-            tool_r,
-        )?;
+        verify_uncut_tab_bridges_in_stock(full_sim, &tp, part_bottom_z_wcs, tab_height_mm, tool_r)?;
     } else if let Some(tv) = &driver_sim.tab_verification {
         if tv.total_tabs == 0 {
             return Err(StepError::Assertion(
@@ -281,7 +270,7 @@ fn then_uncut_bridge_remains_at_all_tabs(world: &mut BddWorld) -> Result<(), Ste
             expected_offsets.push(tool_r + radial_leave + (f_idx as f64) * finish_step);
         }
 
-        let tab_top_z = st.part_bottom_z_wcs + st.tab_height_mm;
+        let tab_top_z = part_bottom_z_wcs + tab_height_mm;
         crate::steps::cam::verify_all_radial_passes_ramp_over_tabs(
             &tp,
             &expected_offsets,
@@ -327,10 +316,13 @@ fn verify_error_report_gouge_within_tolerance(
 }
 
 fn then_max_simulated_gouge_within_tolerance(world: &mut BddWorld) -> Result<(), StepError> {
-    let f3d = world
-        .finishing_3d
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("finishing_3d".to_string()))?;
+    let gouge_tol = world
+        .cursor
+        .sim_plan
+        .gouge_tolerance_override_mm
+        .ok_or_else(|| {
+            StepError::MissingState("ContextSimPlan.gouge_tolerance_override_mm".to_string())
+        })?;
     let report = world
         .driver_sim_results
         .first()
@@ -341,7 +333,7 @@ fn then_max_simulated_gouge_within_tolerance(world: &mut BddWorld) -> Result<(),
                 .first()
                 .and_then(|s| s.error_report.as_ref())
         });
-    verify_error_report_gouge_within_tolerance(report, f3d.gouge_tolerance_mm)
+    verify_error_report_gouge_within_tolerance(report, gouge_tol)
 }
 
 /// Verifies every simulation result in `sims` contains zero `CriticalError` diagnostics.

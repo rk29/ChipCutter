@@ -1,30 +1,20 @@
 //! 2D Adaptive, holding tabs, 3D ball-nose finishing, and V-Carve BDD steps plus shared
 //! canonical `When` toolpath generation.
 
-use chip_cad::{CadDocument, MeshImportOptions, SurfaceKind, load_mesh_cad_document};
 use chip_cam::{
-    AdaptiveClearingParams, BoxAnchor27, ContourCompensation, FixedBoxXyAlign, FixedBoxZAlign,
-    FixtureBody, FixtureKind, FixtureZRef, GeneratedToolpath, GeometrySelectionItem,
-    HeightReference, HeightSpec, MachiningBoundaryMode, ManualTabAnchor, MotionRole, Operation,
-    OperationKind, ParallelCutDirection, PocketStrategyKind, ResolvedFixtureSolid, SegmentMotion3D,
-    Setup, StockConfig, StrategyParams, TabPlacementMode, TabProfileKind, ToolContainmentMode,
-    WcsOriginMode, WorkOffsetSlot, check_segment_fixture_collision,
+    GeneratedToolpath, ManualTabAnchor, MotionRole, ResolvedFixtureSolid, SegmentMotion3D,
+    StrategyParams, TabProfileKind, check_segment_fixture_collision,
     resolve_setup_fixtures_parametric,
 };
-use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, DVec3, DisplayUnit, ParamLength};
-use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
-use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
-use chip_tools::{CoolantMode, CuttingPreset, SurfaceSpeedPresetSpec, Tool};
+use chip_math::{DVec2, DVec3, DisplayUnit, ParamLength};
+use chip_tools::Tool;
 
 use crate::{
-    builders::{
-        geometry::{build_curved_dome_stl, build_parametric_plate_step, build_pocketed_plate_step},
-        tools::{ball_endmill, chamfer_mill, flat_endmill},
-    },
+    context::OpTag,
     driver::DriverGenerateRequest,
     registry::{StepError, StepRegistry},
     steps::params::HoldingTabShape,
-    world::{AdaptiveFixtureState, BddWorld, Finishing3dState, HoldingTabsState, VCarveState},
+    world::BddWorld,
 };
 
 pub fn register(reg: &mut StepRegistry) {
@@ -34,15 +24,7 @@ pub fn register(reg: &mut StepRegistry) {
         when_generate_toolpaths_for_setup,
     );
 
-    // 2D Adaptive fixture avoidance
-    reg.given(
-        "a setup containing a pocketed part and a fixture overlapping the outer machining area",
-        given_setup_with_pocketed_part_and_overlapping_fixture,
-    );
-    reg.given(
-        "a 2D Adaptive operation configured with a positive fixture clearance margin",
-        given_adaptive_2d_with_fixture_clearance,
-    );
+    // 2D Adaptive fixture avoidance assertions
     reg.then(
         "generated cutting passes stay clear of setup fixtures",
         then_cutting_passes_outside_fixture_margin,
@@ -52,22 +34,10 @@ pub fn register(reg: &mut StepRegistry) {
         then_rapids_retract_above_fixture_clearance_height,
     );
 
-    // Outer contour holding tabs (composable base + pass/tab modifiers)
-    reg.given(
-        "a setup with an outer perimeter contour operation",
-        given_setup_with_outer_perimeter_contour_op,
-    );
-    reg.given(
-        "roughing passes and a finishing pass",
-        given_roughing_passes_and_finishing_pass,
-    );
+    // Outer contour holding tabs (composable tab modifier + assertions)
     reg.given_param(
         "{shape:HoldingTabShape} holding tabs shorter than the part height",
         given_holding_tabs_shorter_than_part_height,
-    );
-    reg.given(
-        "automatic triangular holding tabs including a tab near the perimeter start point",
-        given_automatic_triangular_tabs_near_perimeter_start,
     );
     reg.then(
         "the toolpath ramps over every generated tab location on every pass below the generated tab top height",
@@ -78,25 +48,7 @@ pub fn register(reg: &mut StepRegistry) {
         then_tab_markers_align_with_ramp_centers,
     );
 
-    // 3D ball-nose finishing gouge accuracy
-    reg.given(
-        "a setup with a curved 3D part surface",
-        given_setup_with_curved_3d_surface,
-    );
-    reg.given(
-        "a ball-nose 3D finishing operation configured with a positive gouge tolerance",
-        given_ball_nose_3d_finishing_op,
-    );
-
-    // V-Carve corner ramping
-    reg.given(
-        "a setup on flat stock thicker than the maximum carve depth with a closed vector contour containing acute interior corners",
-        given_setup_with_flat_stock_and_acute_vector_contour,
-    );
-    reg.given(
-        "a V-Carve operation using a V-bit cutter",
-        given_vcarve_operation_with_vbit,
-    );
+    // V-Carve corner ramping assertions
     reg.then(
         "the toolpath ramps upward into each acute corner matching the generated V-bit angle",
         then_vcarve_ramps_upward_into_acute_corners,
@@ -193,232 +145,7 @@ fn active_first_toolpath(world: &BddWorld) -> Result<std::sync::Arc<GeneratedToo
         .ok_or_else(|| StepError::MissingState("cached toolpath for setup op 0".to_string()))
 }
 
-fn make_flat_endmill(id: &str, tool_number: u32, diameter_mm: f64) -> Tool {
-    flat_endmill(id, tool_number, diameter_mm)
-        .flutes(3)
-        .flute_length(20.0)
-        .stickout(28.0)
-        .overall_length(55.0)
-        .coolant(CoolantMode::AirBlast)
-        .with_preset(CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
-            id: "bdd_al_flat",
-            name: "Aluminum 6061",
-            material: "Aluminum 6061",
-            diameter_mm,
-            flutes: 3,
-            surface_speed_m_min: 180.0,
-            chipload_mm_tooth: 0.025,
-            default_stepdown_mm: 3.0,
-            default_stepover_mm: diameter_mm * 0.4,
-            coolant_override: Some(CoolantMode::AirBlast),
-        }))
-        .build()
-}
-
-fn make_ball_endmill(id: &str, tool_number: u32, diameter_mm: f64) -> Tool {
-    ball_endmill(id, tool_number, diameter_mm)
-        .name(format!("{diameter_mm:.2}mm Ball Endmill"))
-        .flutes(2)
-        .flute_length(16.0)
-        .stickout(30.0)
-        .overall_length(55.0)
-        .coolant(CoolantMode::Mist)
-        .with_preset(CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
-            id: "bdd_al_ball",
-            name: "Aluminum 6061 3D Finish",
-            material: "Aluminum 6061",
-            diameter_mm,
-            flutes: 2,
-            surface_speed_m_min: 200.0,
-            chipload_mm_tooth: 0.020,
-            default_stepdown_mm: 0.8,
-            default_stepover_mm: diameter_mm * 0.12,
-            coolant_override: Some(CoolantMode::Mist),
-        }))
-        .build()
-}
-
-fn make_vbit_tool(id: &str, tool_number: u32, outer_dia_mm: f64, angle_deg: f64) -> Tool {
-    chamfer_mill(id, tool_number, outer_dia_mm, angle_deg)
-        .name(format!("{outer_dia_mm:.1}mm {angle_deg:.0}° V-Bit"))
-        .tip_diameter(0.1)
-        .flutes(2)
-        .flute_length(18.0)
-        .stickout(30.0)
-        .overall_length(50.0)
-        .shank_diameter(6.35)
-        .coolant(CoolantMode::Disabled)
-        .with_preset(CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
-            id: "bdd_vcarve_wood",
-            name: "Hardwood V-Carve",
-            material: "Hardwood",
-            diameter_mm: outer_dia_mm,
-            flutes: 2,
-            surface_speed_m_min: 300.0,
-            chipload_mm_tooth: 0.04,
-            default_stepdown_mm: 3.0,
-            default_stepover_mm: 1.0,
-            coolant_override: None,
-        }))
-        .build()
-}
-
-// ── 2D Adaptive Fixture Avoidance ────────────────────────────────────────────────────────────────
-
-fn given_setup_with_pocketed_part_and_overlapping_fixture(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("adaptive_plate_x_mm", 90.0, 110.0, 4.0);
-    let ly = world.rng.f64_step("adaptive_plate_y_mm", 74.0, 92.0, 4.0);
-    let lz = world.rng.f64_step("adaptive_plate_z_mm", 14.0, 20.0, 2.0);
-    let pkt_margin = world
-        .rng
-        .f64_step("adaptive_pocket_margin_mm", 7.0, 10.0, 1.0);
-    let pkt_depth = world
-        .rng
-        .f64_step("adaptive_pocket_depth_mm", 4.0, 6.0, 0.5);
-
-    let step = build_pocketed_plate_step(lx, ly, lz, pkt_margin, pkt_depth)?;
-    let doc = crate::steps::common::load_step_doc("bdd_pocketed_plate.step", step.as_bytes())?;
-    let sha = compute_sha256_hex(step.as_bytes());
-
-    let mut project = ProjectDocument::new("Adaptive Fixture Avoidance Project");
-    project
-        .models
-        .push(ModelEntry::new("model_1", "bdd_pocketed_plate.step", &sha));
-
-    let mut setup = Setup::new("setup_1", "Setup 1 — Adaptive Fixture", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, lz);
-    setup.auto_avoid_fixtures_on_rapids = true;
-
-    // Place a ToeClamp overlapping the +X outer edge of the pocket area (`x_wcs` near `+lx/2 - pkt_margin`),
-    // centered in Y so adaptive passes must cut cleanly around the clamp while rapids lift over its stud!
-    let clamp_nose_x = 0.5 * lx - pkt_margin - 6.0;
-    let clamp_y = world.rng.f64_step("fixture_clamp_y_mm", -6.0, 6.0, 2.0);
-    let mut clamp = FixtureBody::default_toe_clamp(
-        "fix_toe_clamp",
-        "Overlapping Toe Clamp",
-        DVec2::new(clamp_nose_x, clamp_y),
-        0.0,
-    );
-    if let FixtureKind::ToeClamp {
-        z_reference,
-        z_offset,
-        strap_length,
-        strap_width,
-        strap_height,
-        nose_overhang,
-        stud_diameter,
-        stud_height_above_strap,
-        ..
-    } = &mut clamp.kind
-    {
-        *z_reference = FixtureZRef::StockTop;
-        *z_offset = ParamLength::from_mm(0.0);
-        *strap_length = ParamLength::from_mm(28.0);
-        *strap_width = ParamLength::from_mm(12.0);
-        *strap_height = ParamLength::from_mm(8.0);
-        *nose_overhang = ParamLength::from_mm(4.0);
-        *stud_diameter = ParamLength::from_mm(8.0);
-        *stud_height_above_strap = ParamLength::from_mm(12.0);
-    }
-    setup.fixtures.push(clamp);
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.set_primary_model_bytes("bdd_pocketed_plate.step", step.into_bytes());
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.adaptive_fixture = Some(AdaptiveFixtureState {
-        fixture_id: "fix_toe_clamp".to_string(),
-        clearance_margin_mm: 0.0,
-        resolved_fixtures: Vec::new(),
-        expected_fixture_clearance_z_wcs: 0.0,
-        tool_radius_mm: 0.0,
-    });
-    Ok(())
-}
-
-fn given_adaptive_2d_with_fixture_clearance(world: &mut BddWorld) -> Result<(), StepError> {
-    let margin = world
-        .rng
-        .f64_step("fixture_clearance_margin_mm", 1.5, 3.5, 0.5);
-    let tool_d = world.rng.f64_step("adaptive_tool_dia_mm", 4.0, 6.0, 1.0);
-
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-
-    let tool = make_flat_endmill("bdd_adaptive_flat", 1, tool_d);
-    project.ensure_tool_embedded(&tool);
-
-    // Find the recessed pocket floor planar face (+Z normal, below max.z)
-    let pocket_floor_face = cad_doc
-        .faces
-        .iter()
-        .find(|f| {
-            matches!(
-                f.surface,
-                SurfaceKind::Plane { origin_mm, normal }
-                if normal.z > 0.99 && origin_mm.z < cad_doc.aabb_mm.max.z - 1.0 && origin_mm.z > cad_doc.aabb_mm.min.z + 1.0
-            )
-        })
-        .ok_or_else(|| {
-            StepError::Execution("could not locate pocket floor face in STEP model".to_string())
-        })?
-        .id;
-    let binding = cad_doc
-        .bind_face(pocket_floor_face)
-        .ok_or_else(|| StepError::Execution("failed to bind pocket floor face".to_string()))?;
-
-    let setup = project
-        .setups
-        .get_mut(world.active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
-    for fix in &mut setup.fixtures {
-        fix.clearance_margin = ParamLength::from_mm(margin);
-    }
-
-    let mut op = Operation::new(
-        "op_adaptive_2d",
-        "2D Adaptive Pocket",
-        OperationKind::Pocket2D,
-    );
-    op.tool_id = Some(tool.id.clone());
-    op.preset_id = tool.presets.first().map(|p| p.id.clone());
-    op.selections
-        .push(GeometrySelectionItem::PlanarFace { binding });
-    op.avoid.avoid_all_fixtures = true;
-    op.avoid.radial_clearance = ParamLength::from_mm(margin);
-    op.avoid.axial_clearance = ParamLength::from_mm(margin);
-    op.passes.multiple_depths = false;
-    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
-    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-    if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
-        let adaptive = AdaptiveClearingParams {
-            optimal_load: ParamLength::from_mm(tool_d * 0.30),
-            ..Default::default()
-        };
-        p.strategy = PocketStrategyKind::Adaptive(adaptive);
-    }
-
-    setup.operations.push(op);
-
-    if let Some(af) = world.adaptive_fixture.as_mut() {
-        af.clearance_margin_mm = margin;
-        af.tool_radius_mm = 0.5 * tool_d;
-    }
-    Ok(())
-}
+// ── 2D Adaptive Fixture Avoidance Assertions ─────────────────────────────────────────────────────
 
 /// Verifies every non-rapid cutting move remains outside every fixture's XY footprint by at least
 /// `tool_radius_mm + clearance_margin_mm` (within `0.05 mm` polygonal chord tolerance) and has zero
@@ -587,19 +314,6 @@ fn distance_point_to_fixture_mesh_xy(p: DVec2, fix: &ResolvedFixtureSolid) -> f6
     best
 }
 
-fn closed_polygon_polyline(pts: &[DVec2]) -> ArcPolyline2D {
-    let mut segments = Vec::with_capacity(pts.len());
-    for i in 0..pts.len() {
-        let start = pts[i];
-        let end = pts[(i + 1) % pts.len()];
-        segments.push(ArcSegment2D::Line { start, end });
-    }
-    ArcPolyline2D {
-        segments,
-        closed: true,
-    }
-}
-
 fn point_in_triangle_2d(p: DVec2, a: DVec2, b: DVec2, c: DVec2) -> bool {
     let c1 = (b - a).perp_dot(p - a);
     let c2 = (c - b).perp_dot(p - b);
@@ -667,145 +381,20 @@ fn then_rapids_retract_above_fixture_clearance_height(
 
 // ── Outer Contour Holding Tabs ───────────────────────────────────────────────────────────────────
 
-struct OuterContourSpec<'a> {
-    project_title: &'a str,
-    step_name: &'a str,
-    setup_name: &'a str,
-    op_id: &'a str,
-    op_name: &'a str,
-}
-
-fn build_outer_contour_plate_project(
-    world: &mut BddWorld,
-    dims: [f64; 3],
-    tool_d: f64,
-    spec: OuterContourSpec<'_>,
-) -> Result<(), StepError> {
-    let [lx, ly, lz] = dims;
-    let step = build_parametric_plate_step(spec.step_name, dims, 0.0, &[], &[], false)?;
-    let doc = crate::steps::common::load_step_doc(spec.step_name, step.as_bytes())?;
-    let sha = compute_sha256_hex(step.as_bytes());
-
-    let bottom_face = doc
-        .faces
-        .iter()
-        .find(|f| {
-            matches!(
-                f.surface,
-                SurfaceKind::Plane { origin_mm, normal }
-                if normal.z < -0.99 && origin_mm.z.abs() < 0.05
-            )
-        })
-        .ok_or_else(|| {
-            StepError::Execution("could not find bottom planar face for contour tabs".to_string())
-        })?;
-    let outer_loop_id = bottom_face
-        .outer_loop
-        .ok_or_else(|| StepError::Execution("bottom planar face has no outer_loop".to_string()))?;
-    let loop_binding = doc
-        .bind_loop(outer_loop_id)
-        .ok_or_else(|| StepError::Execution("failed to bind outer contour loop".to_string()))?;
-
-    let mut project = ProjectDocument::new(spec.project_title);
-    project
-        .models
-        .push(ModelEntry::new("model_1", spec.step_name, &sha));
-    world.set_primary_model_bytes(spec.step_name, step.into_bytes());
-    let tool = make_flat_endmill("bdd_tabs_flat", 1, tool_d);
-    project.ensure_tool_embedded(&tool);
-
-    let xy_margin = tool_d + 4.0;
-    let mut setup = Setup::new("setup_1", spec.setup_name, WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = crate::steps::common::relative_box_stock_z(xy_margin, 0.0, 0.0, lz);
-
-    let resolved = setup
-        .resolve_immutable(&doc, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve contour tabs setup: {e}")))?;
-    let part_bottom_z_wcs = resolved.model_aabb_wcs.min.z;
-
-    let mut op = Operation::new(spec.op_id, spec.op_name, OperationKind::Contour2D);
-    op.tool_id = Some(tool.id.clone());
-    op.preset_id = tool.presets.first().map(|p| p.id.clone());
-    op.selections = vec![GeometrySelectionItem::ClosedLoop {
-        binding: loop_binding,
-        reverse: false,
-        side_flip: false,
-    }];
-    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-    op.passes.multiple_depths = true;
-    op.passes.max_stepdown = ParamLength::from_mm((lz * 0.4).max(2.5));
-    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
-    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-    if let StrategyParams::Contour2D(p) = op.strategy_mut() {
-        p.compensation = ContourCompensation::LeftClimb;
-        p.roughing_passes = 1;
-        p.finish_passes = 0;
-    }
-    setup.operations.push(op);
-
-    let half_x = 0.5 * lx;
-    let half_y = 0.5 * ly;
-    let outer_contour_wcs = closed_polygon_polyline(&[
-        DVec2::new(-half_x, -half_y),
-        DVec2::new(half_x, -half_y),
-        DVec2::new(half_x, half_y),
-        DVec2::new(-half_x, half_y),
-    ]);
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.holding_tabs = Some(HoldingTabsState {
-        part_height_mm: lz,
-        tab_count: 0,
-        tab_width_mm: 0.0,
-        tab_height_mm: 0.0,
-        ramp_angle_deg: 0.0,
-        part_bottom_z_wcs,
-        outer_contour_wcs,
-    });
-    Ok(())
-}
-
-fn given_setup_with_outer_perimeter_contour_op(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("tabs_part_x_mm", 56.0, 68.0, 2.0);
-    let ly = world.rng.f64_step("tabs_part_y_mm", 38.0, 48.0, 2.0);
-    let lz = world.rng.f64_step("tabs_part_z_mm", 8.0, 14.0, 1.0);
-    let tool_d = world.rng.f64_step("tabs_tool_dia_mm", 3.0, 6.0, 1.0);
-    build_outer_contour_plate_project(
-        world,
-        [lx, ly, lz],
-        tool_d,
-        OuterContourSpec {
-            project_title: "Outer Contour Holding Tabs Project",
-            step_name: "bdd_tabs_part.step",
-            setup_name: "Setup 1 — Contour Tabs",
-            op_id: "op_contour_tabs",
-            op_name: "Outer Profile + Tabs",
-        },
-    )
-}
-
 pub(crate) fn attach_manual_holding_tabs(
     world: &mut BddWorld,
     tab_count: u32,
     tab_width: f64,
     tab_height: f64,
     profile: TabProfileKind,
-    ramp_angle_deg: f64,
     candidate_xy: Vec<DVec2>,
 ) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.op_by_tag(OpTag::OuterContour)?;
     let part_bottom_z_wcs = world
-        .holding_tabs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("holding_tabs".to_string()))?
-        .part_bottom_z_wcs;
+        .cursor
+        .op_params((setup_idx, op_idx))
+        .and_then(|p| p.part_bottom_z_wcs)
+        .ok_or_else(|| StepError::MissingState("OpContextParams.part_bottom_z_wcs".to_string()))?;
 
     let doc = world
         .cad_doc
@@ -817,14 +406,14 @@ pub(crate) fn attach_manual_holding_tabs(
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let setup = project
         .setups
-        .get_mut(world.active_setup_idx)
+        .get_mut(setup_idx)
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
     let resolved = setup
         .resolve_immutable(doc, DisplayUnit::Millimeter)
         .map_err(|e| StepError::Execution(format!("resolve contour tabs setup: {e}")))?;
     let op = setup
         .operations
-        .first_mut()
+        .get_mut(op_idx)
         .ok_or_else(|| StepError::MissingState("contour operation".to_string()))?;
     let extracted =
         chip_cam::extract_selection_features_with_sketches(doc, &[], &resolved, &op.selections)
@@ -859,19 +448,18 @@ pub(crate) fn attach_manual_holding_tabs(
 
     if let StrategyParams::Contour2D(p) = op.strategy_mut() {
         p.tabs.enabled = true;
-        p.tabs.placement = TabPlacementMode::Manual;
+        p.tabs.placement = chip_cam::TabPlacementMode::Manual;
         p.tabs.manual_anchors = manual_anchors;
         p.tabs.profile = profile;
         p.tabs.width = ParamLength::from_mm(tab_width);
         p.tabs.height = ParamLength::from_mm(tab_height);
     }
 
-    if let Some(st) = world.holding_tabs.as_mut() {
-        st.tab_count = tab_count;
-        st.tab_width_mm = tab_width;
-        st.tab_height_mm = tab_height;
-        st.ramp_angle_deg = ramp_angle_deg;
-    }
+    let params = world.cursor.op_params_mut((setup_idx, op_idx));
+    params.tab_count = Some(tab_count);
+    params.tab_width_mm = Some(tab_width);
+    params.tab_height_mm = Some(tab_height);
+    world.cursor.sim_plan.verify_tabs = true;
     Ok(())
 }
 
@@ -888,14 +476,10 @@ fn given_holding_tabs_shorter_than_part_height(
 }
 
 fn given_triangular_holding_tabs(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .holding_tabs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("holding_tabs".to_string()))?;
-    let lz = st.part_height_mm;
-    let aabb = st.outer_contour_wcs.exact_aabb();
-    let half_x = 0.5 * aabb.size().x;
-    let half_y = 0.5 * aabb.size().y;
+    let features = world.cursor.require_model_features()?.clone();
+    let lz = features.size_mm.z;
+    let half_x = 0.5 * features.size_mm.x;
+    let half_y = 0.5 * features.size_mm.y;
 
     let tab_count = world.rng.u32_range("tabs_count", 3, 4);
     let tab_width = world.rng.f64_step("tabs_width_mm", 5.0, 8.0, 0.5);
@@ -918,7 +502,6 @@ fn given_triangular_holding_tabs(world: &mut BddWorld) -> Result<(), StepError> 
         TabProfileKind::Triangular {
             ramp_angle_deg: ramp_angle,
         },
-        ramp_angle,
         candidate_xy,
     )
 }
@@ -1019,10 +602,16 @@ pub fn verify_toolpath_ramps_over_tabs(
 }
 
 fn then_toolpath_ramps_over_all_tabs(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .holding_tabs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("holding_tabs".to_string()))?;
+    let params = world.cursor.op_params_by_tag(OpTag::OuterContour)?;
+    let tab_count = params
+        .tab_count
+        .ok_or_else(|| StepError::MissingState("OpContextParams.tab_count".to_string()))?;
+    let tab_height = params
+        .tab_height_mm
+        .ok_or_else(|| StepError::MissingState("OpContextParams.tab_height_mm".to_string()))?;
+    let part_bottom_z = params
+        .part_bottom_z_wcs
+        .ok_or_else(|| StepError::MissingState("OpContextParams.part_bottom_z_wcs".to_string()))?;
     let project = world
         .project
         .as_ref()
@@ -1036,33 +625,8 @@ fn then_toolpath_ramps_over_all_tabs(world: &mut BddWorld) -> Result<(), StepErr
         .tool(tool_id)
         .ok_or_else(|| StepError::MissingState("contour tool".to_string()))?;
     let tool_r = 0.5 * tool.geometry.cutting_diameter_mm();
-    let tab_top_z = st.part_bottom_z_wcs + st.tab_height_mm;
-    verify_toolpath_ramps_over_tabs(&tp, st.tab_count, tab_top_z, tool_r)
-}
-
-fn given_roughing_passes_and_finishing_pass(world: &mut BddWorld) -> Result<(), StepError> {
-    let rough_passes = world.rng.u32_range("tabs_roughing_passes", 1, 2);
-    let rough_stepover = world
-        .rng
-        .f64_step("tabs_roughing_stepover_mm", 1.0, 1.6, 0.2);
-    let finish_stepover = world.rng.f64_step("tabs_finish_stepover_mm", 0.2, 0.4, 0.1);
-
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let op = project
-        .setups
-        .get_mut(world.active_setup_idx)
-        .and_then(|s| s.operations.first_mut())
-        .ok_or_else(|| StepError::MissingState("contour operation".to_string()))?;
-    if let StrategyParams::Contour2D(p) = op.strategy_mut() {
-        p.roughing_passes = rough_passes;
-        p.roughing_stepover = ParamLength::from_mm(rough_stepover);
-        p.finish_passes = 1;
-        p.finish_stepover = ParamLength::from_mm(finish_stepover);
-    }
-    Ok(())
+    let tab_top_z = part_bottom_z + tab_height;
+    verify_toolpath_ramps_over_tabs(&tp, tab_count, tab_top_z, tool_r)
 }
 
 /// Verifies every configured radial pass (each roughing pass and finishing pass) cutting below
@@ -1227,78 +791,6 @@ pub fn verify_all_radial_passes_ramp_over_tabs(
     Ok(())
 }
 
-fn given_automatic_triangular_tabs_near_perimeter_start(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    // Aspect ratio `ly / lx ≈ 0.70` with 5 automatic tabs places one automatic tab within ~1 mm
-    // of the shifted longest-edge perimeter start point (`s = 0`).
-    let lx = world.rng.f64_step("auto_tabs_part_x_mm", 56.0, 68.0, 4.0);
-    let ly = ((lx * 0.7).round() / 2.0).round() * 2.0;
-    world
-        .rng
-        .record_param("auto_tabs_part_y_mm", format!("{ly:.4}"));
-    let lz = world.rng.f64_step("auto_tabs_part_z_mm", 8.0, 12.0, 2.0);
-    let tab_count = 5u32;
-    world.rng.record_param("auto_tabs_count", "5");
-    let tab_width = world.rng.f64_step("auto_tabs_width_mm", 5.5, 7.5, 0.5);
-    let tab_height = world.rng.f64_step("auto_tabs_height_mm", 1.5, 2.5, 0.5);
-    let ramp_angle = world
-        .rng
-        .f64_step("auto_tabs_ramp_angle_deg", 25.0, 40.0, 5.0);
-    let tool_d = world.rng.f64_step("auto_tabs_tool_dia_mm", 3.0, 5.0, 1.0);
-
-    build_outer_contour_plate_project(
-        world,
-        [lx, ly, lz],
-        tool_d,
-        OuterContourSpec {
-            project_title: "Automatic Tabs Seam Alignment Project",
-            step_name: "bdd_auto_tabs_part.step",
-            setup_name: "Setup 1 — Auto Tabs",
-            op_id: "op_auto_tabs",
-            op_name: "Outer Profile Auto Tabs",
-        },
-    )?;
-
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let setup = &mut project.setups[world.active_setup_idx];
-    let op = setup
-        .operations
-        .first_mut()
-        .ok_or_else(|| StepError::MissingState("auto-tabs contour operation".to_string()))?;
-    op.passes.multiple_depths = false;
-    if let StrategyParams::Contour2D(p) = op.strategy_mut() {
-        p.tabs.enabled = true;
-        p.tabs.placement = TabPlacementMode::Automatic {
-            count: tab_count,
-            by_spacing: false,
-            target_spacing: ParamLength::from_mm(50.0),
-        };
-        p.tabs.profile = TabProfileKind::Triangular {
-            ramp_angle_deg: ramp_angle,
-        };
-        p.tabs.width = ParamLength::from_mm(tab_width);
-        p.tabs.height = ParamLength::from_mm(tab_height);
-    }
-    let mut op_multi = op.clone();
-    op_multi.id = "op_auto_tabs_multi".to_string();
-    op_multi.name = "Outer Profile Auto Tabs (Multi-Depth)".to_string();
-    op_multi.passes.multiple_depths = true;
-    op_multi.passes.max_stepdown = ParamLength::from_mm((tab_height * 0.45).max(0.5));
-    setup.operations.push(op_multi);
-
-    if let Some(st) = world.holding_tabs.as_mut() {
-        st.tab_count = tab_count;
-        st.tab_width_mm = tab_width;
-        st.tab_height_mm = tab_height;
-        st.ramp_angle_deg = ramp_angle;
-    }
-    Ok(())
-}
-
 /// Verifies every displayed holding tab marker in `tp.tab_markers_wcs` aligns within
 /// `max_center_offset_mm` along the contour tangent with an actual lifted tab ramp apex center
 /// in `tp.segments_wcs`. Exposed publicly for negative unit testing.
@@ -1418,10 +910,16 @@ pub fn verify_tab_markers_align_with_ramp_centers(
 }
 
 fn then_tab_markers_align_with_ramp_centers(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .holding_tabs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("holding_tabs".to_string()))?;
+    let params = world.cursor.op_params_by_tag(OpTag::OuterContour)?;
+    let tab_count = params
+        .tab_count
+        .ok_or_else(|| StepError::MissingState("OpContextParams.tab_count".to_string()))?;
+    let tab_height = params
+        .tab_height_mm
+        .ok_or_else(|| StepError::MissingState("OpContextParams.tab_height_mm".to_string()))?;
+    let part_bottom_z = params
+        .part_bottom_z_wcs
+        .ok_or_else(|| StepError::MissingState("OpContextParams.part_bottom_z_wcs".to_string()))?;
     let project = world
         .project
         .as_ref()
@@ -1430,7 +928,7 @@ fn then_tab_markers_align_with_ramp_centers(world: &mut BddWorld) -> Result<(), 
         .setups
         .get(world.active_setup_idx)
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
-    let tab_top_z = st.part_bottom_z_wcs + st.tab_height_mm;
+    let tab_top_z = part_bottom_z + tab_height;
 
     for (op_idx, op) in setup.operations.iter().enumerate() {
         let (_, tp) = world
@@ -1448,11 +946,10 @@ fn then_tab_markers_align_with_ramp_centers(world: &mut BddWorld) -> Result<(), 
             .ok_or_else(|| StepError::MissingState(format!("contour op {op_idx} tool")))?;
         let tool_r = 0.5 * tool.geometry.cutting_diameter_mm();
 
-        if tp.tab_markers_wcs.len() != st.tab_count as usize {
+        if tp.tab_markers_wcs.len() != tab_count as usize {
             return Err(StepError::Assertion(format!(
-                "op '{}' expected {} holding tab markers, got {}",
+                "op '{}' expected {tab_count} holding tab markers, got {}",
                 op.name,
-                st.tab_count,
                 tp.tab_markers_wcs.len()
             )));
         }
@@ -1492,207 +989,7 @@ fn then_tab_markers_align_with_ramp_centers(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-// ── 3D Ball-Nose Surface Finishing Gouge Accuracy ────────────────────────────────────────────────
-
-fn given_setup_with_curved_3d_surface(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("dome_x_mm", 44.0, 60.0, 4.0);
-    let ly = world.rng.f64_step("dome_y_mm", 44.0, 60.0, 4.0);
-    let base_h = world.rng.f64_step("dome_base_h_mm", 5.0, 8.0, 1.0);
-    let amp = world.rng.f64_step("dome_amp_mm", 6.0, 10.0, 1.0);
-
-    let stl_bytes = build_curved_dome_stl(lx, ly, base_h, amp, 28);
-    let doc = load_mesh_cad_document(
-        "bdd_curved_dome.stl",
-        &stl_bytes,
-        &MeshImportOptions::default(),
-    )
-    .map_err(|e| StepError::Execution(format!("load curved dome STL: {e}")))?;
-    let sha = compute_sha256_hex(&stl_bytes);
-
-    let mut project = ProjectDocument::new("3D Ball-Nose Finishing Project");
-    project
-        .models
-        .push(ModelEntry::new("model_1", "bdd_curved_dome.stl", &sha));
-
-    let mut setup = Setup::new("setup_1", "Setup 1 — 3D Finishing", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, base_h + amp);
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.set_primary_model_bytes("bdd_curved_dome.stl", stl_bytes);
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    Ok(())
-}
-
-fn given_ball_nose_3d_finishing_op(world: &mut BddWorld) -> Result<(), StepError> {
-    let ball_d = world.rng.f64_step("ball_nose_diameter_mm", 3.0, 6.0, 1.0);
-    let gouge_tol = world.rng.f64_step("gouge_tolerance_mm", 0.03, 0.06, 0.01);
-
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-
-    let ball = make_ball_endmill("bdd_ball_finish", 1, ball_d);
-    project.ensure_tool_embedded(&ball);
-
-    let mut op = Operation::new(
-        "op_3d_finish",
-        "3D Ball-Nose Parallel Finish",
-        OperationKind::Parallel3D,
-    );
-    op.tool_id = Some(ball.id.clone());
-    op.preset_id = ball.presets.first().map(|p| p.id.clone());
-    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
-    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-    if let StrategyParams::Parallel3D(p) = op.strategy_mut() {
-        p.boundary.boundary_mode = MachiningBoundaryMode::ModelSilhouette;
-        p.boundary.tool_containment = ToolContainmentMode::ToolCenterOnBoundary;
-        p.stepover = ParamLength::from_mm((ball_d * 0.20).clamp(0.5, 1.2));
-        p.cut_direction = ParallelCutDirection::ZigZag;
-    }
-
-    let setup = project
-        .setups
-        .get_mut(world.active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
-    setup.operations.push(op);
-
-    world.finishing_3d = Some(Finishing3dState {
-        gouge_tolerance_mm: gouge_tol,
-    });
-    Ok(())
-}
-
-// ── V-Carve Acute Corner Depth Ramping ───────────────────────────────────────────────────────────
-
-fn given_setup_with_flat_stock_and_acute_vector_contour(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    // Generate an isosceles triangle with all 3 interior angles strictly acute (`< 80°`):
-    // base in [20..30], height in [20..30] (ratio h/base in [0.8..1.25] -> all angles in [43°, 74°]!).
-    let base = world
-        .rng
-        .f64_step("vcarve_triangle_base_mm", 20.0, 28.0, 2.0);
-    let height = world
-        .rng
-        .f64_step("vcarve_triangle_height_mm", base * 0.85, base * 1.15, 1.0);
-    let stock_thick = world
-        .rng
-        .f64_step("vcarve_stock_thickness_mm", 18.0, 26.0, 2.0);
-
-    // Centered CCW triangle vertices
-    let v0 = DVec2::new(-0.5 * base, -height / 3.0);
-    let v1 = DVec2::new(0.5 * base, -height / 3.0);
-    let v2 = DVec2::new(0.0, 2.0 * height / 3.0);
-    let contour = closed_polygon_polyline(&[v0, v1, v2]);
-
-    let mut sk = SketchLayer::new("sk_vcarve", "Acute Vector Artwork", "setup_1");
-    sk.entities.push(SketchEntityEntry {
-        id: "ent_acute_tri".to_string(),
-        name: "Acute Triangle".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(contour.clone()),
-    });
-    sk.rebuild_regions(None);
-    if sk.regions.is_empty() {
-        return Err(StepError::Execution(
-            "acute triangle sketch produced zero closed regions".to_string(),
-        ));
-    }
-
-    let mut project = ProjectDocument::new("V-Carve Corner Ramping Project");
-    project.sketches.push(sk);
-
-    let mut setup = Setup::new("setup_1", "Setup 1 — V-Carve", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm((base * 2.4).max(80.0)),
-        depth_y: ParamLength::from_mm((height * 2.4).max(80.0)),
-        height_z: ParamLength::from_mm(stock_thick),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::OffsetFromTop {
-            top_allowance: ParamLength::from_mm(0.0),
-        },
-    };
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(CadDocument::empty());
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.vcarve = Some(VCarveState {
-        stock_thickness_mm: stock_thick,
-        vbit_angle_deg: 0.0,
-        vbit_tip_diameter_mm: 0.1,
-        vbit_outer_diameter_mm: 0.0,
-        top_z_wcs: 0.0,
-        acute_corners_xy: vec![v0, v1, v2],
-    });
-    Ok(())
-}
-
-fn given_vcarve_operation_with_vbit(world: &mut BddWorld) -> Result<(), StepError> {
-    let angle_deg = world
-        .rng
-        .pick("vbit_included_angle_deg", &[60.0_f64, 75.0_f64, 90.0_f64])
-        .copied()
-        .unwrap_or(60.0);
-    // Wide enough V-bit so cone reaches full inscribed depth cleanly without flat-clamping
-    let outer_dia = world.rng.f64_step("vbit_outer_dia_mm", 22.0, 28.0, 2.0);
-
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-
-    let vbit = make_vbit_tool("bdd_vbit", 1, outer_dia, angle_deg);
-    project.ensure_tool_embedded(&vbit);
-
-    let region_id = project
-        .sketches
-        .first()
-        .and_then(|sk| sk.regions.first())
-        .map(|r| r.id.clone())
-        .ok_or_else(|| StepError::MissingState("vcarve sketch region".to_string()))?;
-
-    let mut op = Operation::new("op_vcarve", "Acute Corner V-Carve", OperationKind::VCarve);
-    op.tool_id = Some(vbit.id.clone());
-    op.preset_id = vbit.presets.first().map(|p| p.id.clone());
-    op.passes.multiple_depths = false;
-    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
-    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-    op.selections.push(GeometrySelectionItem::SketchRegion {
-        sketch_id: "sk_vcarve".to_string(),
-        region_id,
-    });
-    if let StrategyParams::VCarve(vp) = op.strategy_mut() {
-        vp.flat_depth = None;
-    }
-
-    let setup = project
-        .setups
-        .get_mut(world.active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
-    setup.operations.push(op);
-
-    if let Some(vc) = world.vcarve.as_mut() {
-        vc.vbit_angle_deg = angle_deg;
-        vc.vbit_outer_diameter_mm = outer_dia;
-        vc.vbit_tip_diameter_mm = 0.1;
-    }
-    Ok(())
-}
+// ── V-Carve Acute Corner Depth Ramping Assertions ────────────────────────────────────────────────
 
 /// Computes minimum Euclidean distance from point `p` to a closed linear polygon boundary.
 fn distance_to_polygon_boundary(p: DVec2, verts: &[DVec2]) -> f64 {
@@ -1707,14 +1004,25 @@ fn distance_to_polygon_boundary(p: DVec2, verts: &[DVec2]) -> f64 {
 }
 
 fn then_vcarve_ramps_upward_into_acute_corners(world: &mut BddWorld) -> Result<(), StepError> {
-    let vc = world
-        .vcarve
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("vcarve".to_string()))?;
+    let params = world.cursor.op_params_by_tag(OpTag::PrimaryRough)?;
+    let vbit_angle_deg = params
+        .vcarve_angle_deg
+        .ok_or_else(|| StepError::MissingState("OpContextParams.vcarve_angle_deg".to_string()))?;
+    let vbit_tip_diameter_mm = params.vcarve_tip_dia_mm.unwrap_or(0.1);
+    let stock_thickness_mm = params.vcarve_stock_thickness_mm.ok_or_else(|| {
+        StepError::MissingState("OpContextParams.vcarve_stock_thickness_mm".to_string())
+    })?;
+    let acute_corners_xy = &params.vcarve_acute_corners_xy;
+    if acute_corners_xy.len() < 3 {
+        return Err(StepError::MissingState(
+            "OpContextParams.vcarve_acute_corners_xy".to_string(),
+        ));
+    }
+    let top_z_wcs = 0.0;
     let tp = active_first_toolpath(world)?;
 
-    let tan_half = (0.5 * vc.vbit_angle_deg.to_radians()).tan();
-    let r_tip = 0.5 * vc.vbit_tip_diameter_mm;
+    let tan_half = (0.5 * vbit_angle_deg.to_radians()).tan();
+    let r_tip = 0.5 * vbit_tip_diameter_mm;
 
     let cut_segs: Vec<_> = tp
         .segments_wcs
@@ -1732,33 +1040,32 @@ fn then_vcarve_ramps_upward_into_acute_corners(world: &mut BddWorld) -> Result<(
         .iter()
         .map(|s| s.start_wcs.z.min(s.end_wcs.z))
         .fold(f64::INFINITY, f64::min);
-    if deepest_z >= vc.top_z_wcs - 0.5 {
+    if deepest_z >= top_z_wcs - 0.5 {
         return Err(StepError::Assertion(format!(
             "V-Carve did not carve below stock top (deepest_z={deepest_z:.3} mm)"
         )));
     }
-    if vc.top_z_wcs - deepest_z >= vc.stock_thickness_mm {
+    if top_z_wcs - deepest_z >= stock_thickness_mm {
         return Err(StepError::Assertion(format!(
             "V-Carve depth {:.3} mm exceeded stock thickness {:.3} mm",
-            vc.top_z_wcs - deepest_z,
-            vc.stock_thickness_mm
+            top_z_wcs - deepest_z,
+            stock_thickness_mm
         )));
     }
 
     // 2. For every acute corner vertex, verify there is a cutting endpoint reaching the corner near Z = top_z
     //    AND cutting segments climbing upward into that corner match `depth = (dist_to_wall - r_tip) / tan(angle/2)`.
-    for (idx, &corner) in vc.acute_corners_xy.iter().enumerate() {
+    for (idx, &corner) in acute_corners_xy.iter().enumerate() {
         let reached_corner = cut_segs.iter().any(|s| {
             let endpoints = [s.start_wcs, s.end_wcs];
             endpoints.iter().any(|pt| {
-                DVec2::new(pt.x, pt.y).distance(corner) <= 0.35
-                    && (vc.top_z_wcs - pt.z).abs() <= 0.35
+                DVec2::new(pt.x, pt.y).distance(corner) <= 0.35 && (top_z_wcs - pt.z).abs() <= 0.35
             })
         });
         if !reached_corner {
             return Err(StepError::Assertion(format!(
                 "V-Carve toolpath did not ramp upward to acute corner #{idx} ({:.2}, {:.2}) at Z={:.2}",
-                corner.x, corner.y, vc.top_z_wcs
+                corner.x, corner.y, top_z_wcs
             )));
         }
 
@@ -1770,13 +1077,12 @@ fn then_vcarve_ramps_upward_into_acute_corners(world: &mut BddWorld) -> Result<(
             let d0 = p0.distance(corner);
             let d1 = p1.distance(corner);
             let dz = (seg.end_wcs.z - seg.start_wcs.z).abs();
-            // Any sloped segment within 8 mm of the corner climbing toward/from it
             if (d0 < 8.0 || d1 < 8.0) && dz > 0.15 {
                 let mid = seg.sample_point(0.5);
                 let dist_wall =
-                    distance_to_polygon_boundary(DVec2::new(mid.x, mid.y), &vc.acute_corners_xy);
+                    distance_to_polygon_boundary(DVec2::new(mid.x, mid.y), acute_corners_xy);
                 let expected_depth = ((dist_wall - r_tip).max(0.0)) / tan_half;
-                let actual_depth = (vc.top_z_wcs - mid.z).max(0.0);
+                let actual_depth = (top_z_wcs - mid.z).max(0.0);
                 if (actual_depth - expected_depth).abs() <= 0.25 {
                     verified_angle_match = true;
                     break;
@@ -1786,7 +1092,7 @@ fn then_vcarve_ramps_upward_into_acute_corners(world: &mut BddWorld) -> Result<(
         if !verified_angle_match {
             return Err(StepError::Assertion(format!(
                 "V-Carve ramp into acute corner #{idx} ({:.2}, {:.2}) did not match generated V-bit angle {:.1}°",
-                corner.x, corner.y, vc.vbit_angle_deg
+                corner.x, corner.y, vbit_angle_deg
             )));
         }
     }
@@ -1795,14 +1101,22 @@ fn then_vcarve_ramps_upward_into_acute_corners(world: &mut BddWorld) -> Result<(
 }
 
 fn then_vcarve_groove_stays_inside_boundary(world: &mut BddWorld) -> Result<(), StepError> {
-    let vc = world
-        .vcarve
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("vcarve".to_string()))?;
+    let params = world.cursor.op_params_by_tag(OpTag::PrimaryRough)?;
+    let vbit_angle_deg = params
+        .vcarve_angle_deg
+        .ok_or_else(|| StepError::MissingState("OpContextParams.vcarve_angle_deg".to_string()))?;
+    let vbit_tip_diameter_mm = params.vcarve_tip_dia_mm.unwrap_or(0.1);
+    let acute_corners_xy = &params.vcarve_acute_corners_xy;
+    if acute_corners_xy.len() < 3 {
+        return Err(StepError::MissingState(
+            "OpContextParams.vcarve_acute_corners_xy".to_string(),
+        ));
+    }
+    let top_z_wcs = 0.0;
     let tp = active_first_toolpath(world)?;
 
-    let tan_half = (0.5 * vc.vbit_angle_deg.to_radians()).tan();
-    let r_tip = 0.5 * vc.vbit_tip_diameter_mm;
+    let tan_half = (0.5 * vbit_angle_deg.to_radians()).tan();
+    let r_tip = 0.5 * vbit_tip_diameter_mm;
     let boundary_tol = 0.15;
 
     for (seg_idx, seg) in tp.segments_wcs.iter().enumerate() {
@@ -1813,18 +1127,18 @@ fn then_vcarve_groove_stays_inside_boundary(world: &mut BddWorld) -> Result<(), 
         let steps = ((len / 0.5).ceil() as usize).clamp(2, 32);
         for k in 0..=steps {
             let p = seg.sample_point(k as f64 / steps as f64);
-            let depth = vc.top_z_wcs - p.z;
+            let depth = top_z_wcs - p.z;
             if depth <= 1e-3 {
                 continue;
             }
             let p_xy = DVec2::new(p.x, p.y);
             let inside = point_in_triangle_2d(
                 p_xy,
-                vc.acute_corners_xy[0],
-                vc.acute_corners_xy[1],
-                vc.acute_corners_xy[2],
+                acute_corners_xy[0],
+                acute_corners_xy[1],
+                acute_corners_xy[2],
             );
-            let dist_wall = distance_to_polygon_boundary(p_xy, &vc.acute_corners_xy);
+            let dist_wall = distance_to_polygon_boundary(p_xy, acute_corners_xy);
             if !inside && dist_wall > boundary_tol {
                 return Err(StepError::Assertion(format!(
                     "V-Carve cutting point #{seg_idx} ({:.2}, {:.2}, {:.2}) exited the closed vector boundary by {:.3} mm",

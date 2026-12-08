@@ -7,7 +7,6 @@
 mod bounds_25d;
 mod bounds_3d_regions;
 mod bounds_3d_silhouette;
-mod geometry;
 mod overhang_clearance;
 mod state;
 mod undercut_thread_sim;

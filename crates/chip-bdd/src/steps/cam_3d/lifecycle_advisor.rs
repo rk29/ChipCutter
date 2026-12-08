@@ -2,42 +2,26 @@
 //! optimization, and Machinability Advisor critical hazard detection & fix resolution
 //! (`operation_lifecycle_and_advisor.feature`).
 
-use chip_cad::{CadDocument, SurfaceKind};
 use chip_cam::{
-    BoxAnchor27, ClEvent, DrillCycleKind, FeedOptimizationConfig, FixedBoxXyAlign, FixedBoxZAlign,
-    GeneratedToolpath, GeometrySelectionItem, HeightReference, HeightSpec, HoleMachiningMode,
-    MachinabilityCheckKind, MachinabilitySeverity, MotionRole, Operation, OperationKind,
-    OperationMachinabilityReport, OperationStatus, PocketStrategyKind, RestMachiningMode, Setup,
-    StockConfig, StrategyParams, WcsOriginMode, WorkOffsetSlot,
+    ClEvent, FeedOptimizationConfig, GeneratedToolpath, MachinabilityCheckKind,
+    MachinabilitySeverity, MotionRole, OperationMachinabilityReport, OperationStatus,
 };
-use chip_machines::{MachineDefinition, builtin_machine_definitions};
-use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, DVec3, ParamLength};
+use chip_math::{DVec3, ParamLength};
 #[cfg(test)]
 use chip_project::BatchGenerationReport;
-use chip_project::{ProjectDocument, generate_project_blocking};
-use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
-use chip_tools::{ALUMINUM_6061_T6_ID, MILD_STEEL_1018_ID, ProjectMaterialSelection};
+use chip_project::ProjectDocument;
 
 use crate::{
     registry::{StepError, StepRegistry},
     steps::{
-        cad::build_parametric_plate_step,
-        common::{
-            cached_toolpath, flat_endmill, project_with_model, rect_ccw_centered, twist_drill,
-        },
+        common::cached_toolpath,
         params::{AdvisorHazardOutcome, SuppressionOutput},
     },
     world::BddWorld,
 };
 
-use super::state::{FeedOptComparisonState, MachinabilityAdvisorState, OperationLifecycleState};
-
 pub(super) fn register(reg: &mut StepRegistry) {
-    // File 4: operation_lifecycle_and_advisor.feature
-    reg.given(
-        "a setup containing an upstream roughing operation, a downstream rest machining operation, and an additional milling operation with generated toolpaths",
-        given_setup_with_rough_rest_and_extra_generated_ops,
-    );
+    // File 4: operation_lifecycle_and_advisor.feature When & Then steps
     reg.when(
         "I suppress the additional operation in the setup",
         when_suppress_extra_op,
@@ -55,10 +39,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_edited_rough_and_downstream_rest_flagged_dirty,
     );
 
-    reg.given(
-        "a setup containing a pocket operation with sharp corners and tight concave arcs alongside a canned drill cycle operation",
-        given_setup_with_corner_arc_pocket_and_canned_drill,
-    );
     reg.when(
         "I enable engagement-aware feedrate optimization for the setup",
         when_enable_feed_optimization_for_setup,
@@ -72,10 +52,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_feed_opt_preserves_rapids_plunges_and_drills,
     );
 
-    reg.given(
-        "a setup targeting a low-power desktop machine profile and a metal workpiece material with an overly aggressive cutting operation",
-        given_setup_targeting_low_power_machine_with_aggressive_cut,
-    );
     reg.when(
         "I run the Machinability Advisor on the setup",
         when_run_advisor_on_setup,
@@ -105,128 +81,6 @@ fn then_advisor_reports_hazard_outcome(
 }
 
 // ── Operation Suppression & Upstream Rest Invalidation ───────────────────────────────────────────
-
-fn given_setup_with_rough_rest_and_extra_generated_ops(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("s9_plate_x_mm", 70.0, 90.0, 10.0);
-    let ly = world.rng.f64_step("s9_plate_y_mm", 60.0, 80.0, 10.0);
-    let lz = world.rng.f64_step("s9_plate_z_mm", 12.0, 18.0, 2.0);
-    let pocket_w = world.rng.f64_step("s9_pocket_w_mm", 34.0, 44.0, 2.0);
-    let pocket_h = world.rng.f64_step("s9_pocket_h_mm", 28.0, 36.0, 2.0);
-    let rough_d = world.rng.f64_step("s9_rough_d_mm", 8.0, 10.0, 2.0);
-    let rest_d = world.rng.f64_step("s9_rest_d_mm", 3.0, 4.0, 1.0);
-    let extra_tnum = world.rng.u32_range("s9_extra_tnum", 7, 15);
-
-    let step_text =
-        build_parametric_plate_step("bdd_lifecycle.step", [lx, ly, lz], 0.0, &[], &[], false)?;
-    let cad_doc = crate::steps::common::load_step_doc("bdd_lifecycle.step", step_text.as_bytes())?;
-
-    let rough_tool = flat_endmill("bdd_s9_rough", 1, rough_d)
-        .flute_length(20.0)
-        .build();
-    let rest_tool = flat_endmill("bdd_s9_rest", 2, rest_d)
-        .flute_length(16.0)
-        .build();
-    let extra_tool = flat_endmill("bdd_s9_extra", extra_tnum, 6.0)
-        .flute_length(18.0)
-        .build();
-
-    let mut setup = Setup::new("setup_1", "Setup 1 — Lifecycle", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = crate::steps::common::relative_box_stock_z(2.0, 1.0, 0.0, lz + 1.0);
-
-    let mut sk = SketchLayer::new("sk_s9_pocket", "Pocket Boundary", &setup.id);
-    sk.entities.push(SketchEntityEntry {
-        id: "ent_s9_pkt".to_string(),
-        name: "Pocket Rect".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(rect_ccw_centered(0.0, 0.0, pocket_w, pocket_h)),
-    });
-    sk.rebuild_regions(None);
-
-    let pkt_sel = GeometrySelectionItem::SketchEntity {
-        sketch_id: "sk_s9_pocket".to_string(),
-        entity_id: "ent_s9_pkt".to_string(),
-        reverse: false,
-        side_flip: false,
-    };
-
-    // Op 0: Upstream pocket roughing
-    let mut op_rough = Operation::new("op_s9_rough", "Pocket Roughing", OperationKind::Pocket2D);
-    op_rough.tool_id = Some(rough_tool.id.clone());
-    op_rough.preset_id = rough_tool.presets.first().map(|p| p.id.clone());
-    op_rough.selections = vec![pkt_sel.clone()];
-    op_rough.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op_rough.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -5.0);
-    op_rough.passes.max_stepdown = ParamLength::from_mm(2.5);
-    op_rough.passes.stock_to_leave_radial = ParamLength::from_mm(0.4);
-    op_rough.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-
-    // Op 1: Downstream rest machining referencing preceding roughing
-    let mut op_rest = Operation::new("op_s9_rest", "Pocket Rest Cleanup", OperationKind::Pocket2D);
-    op_rest.tool_id = Some(rest_tool.id.clone());
-    op_rest.preset_id = rest_tool.presets.first().map(|p| p.id.clone());
-    op_rest.selections = vec![pkt_sel];
-    op_rest.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op_rest.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -5.0);
-    op_rest.passes.max_stepdown = ParamLength::from_mm(2.5);
-    op_rest.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
-    op_rest.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-    op_rest.passes.rest_machining.mode = RestMachiningMode::FromPrecedingOperations {
-        source_op_ids: vec![op_rough.id.clone()],
-    };
-
-    // Op 2: Additional facing operation to be suppressed
-    let extra_name = "Extra Top Facing Op".to_string();
-    let mut op_extra = Operation::new("op_s9_extra", &extra_name, OperationKind::Facing);
-    op_extra.tool_id = Some(extra_tool.id.clone());
-    op_extra.preset_id = extra_tool.presets.first().map(|p| p.id.clone());
-    op_extra.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_extra.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
-
-    setup.operations = vec![op_rough, op_rest, op_extra];
-
-    let mut project = project_with_model(
-        world,
-        "Operation Lifecycle & Rest Invalidation Project",
-        "bdd_lifecycle.step",
-        step_text.as_bytes(),
-        setup,
-    );
-    project.ensure_tool_embedded(&rough_tool);
-    project.ensure_tool_embedded(&rest_tool);
-    project.ensure_tool_embedded(&extra_tool);
-    project.sketches.push(sk);
-
-    // Initial full generation so all 3 operations start clean & cached
-    let init_batch = generate_project_blocking(
-        &mut project,
-        &cad_doc,
-        &mut world.toolpath_cache,
-        world.cad_revision,
-    );
-    if !init_batch.is_ok() {
-        return Err(StepError::Execution(format!(
-            "initial lifecycle generation errors: {:?}",
-            init_batch.errors
-        )));
-    }
-
-    world.project = Some(project);
-    world.cad_doc = Some(cad_doc);
-    world.active_setup_idx = 0;
-    world.cam_3d.lifecycle = Some(OperationLifecycleState {
-        suppressed_op_name: extra_name,
-        suppressed_tool_number: extra_tnum,
-        active_ops_generated_before_edit: false,
-        suppressed_op_cached_before_edit: false,
-    });
-    Ok(())
-}
 
 fn when_suppress_extra_op(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
@@ -498,198 +352,6 @@ fn then_edited_rough_and_downstream_rest_flagged_dirty(
 
 // ── Engagement-Aware Feedrate Optimization ───────────────────────────────────────────────────────
 
-fn given_setup_with_corner_arc_pocket_and_canned_drill(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let tool_d = world.rng.f64_step("s10_mill_d_mm", 4.0, 6.0, 2.0);
-    let tool_r = 0.5 * tool_d;
-    let drill_d = world.rng.f64_step("s10_drill_d_mm", 4.0, 6.0, 1.0);
-    let nom_feed = world
-        .rng
-        .f64_step("s10_nom_feed_mm_min", 700.0, 1100.0, 100.0);
-    let plunge_feed = world
-        .rng
-        .f64_step("s10_plunge_feed_mm_min", 200.0, 320.0, 40.0);
-    let min_frac = world.rng.f64_step("s10_min_feed_frac", 0.35, 0.50, 0.05);
-    // Fillet radius on one corner sized strictly inside `(1.5 * tool_r, 3.0 * tool_r)` so the offset
-    // toolpath arc radius `R_arc = fillet_r - tool_r` is strictly in `(tool_r, 4 * tool_r)`? Wait:
-    // internal_arc_feed_scale triggers for `tool_r < R_arc < 4.0 * tool_r`!
-    // So if contour corner fillet radius is `R_wall = 2.6 * tool_r`, offset interior path arc radius
-    // is `R_arc = R_wall - tool_r = 1.6 * tool_r`, which is strictly in `(tool_r, 4 * tool_r)`!
-    let fillet_r = (2.6 * tool_r).max(tool_r + 2.5);
-
-    let lx = 80.0;
-    let ly = 70.0;
-    let lz = 16.0;
-    let hole_x = world.rng.f64_step("s10_hole_x_mm", 22.0, 30.0, 2.0);
-    let hole_y = world.rng.f64_step("s10_hole_y_mm", 18.0, 24.0, 2.0);
-    let step_text = build_parametric_plate_step(
-        "bdd_feedopt_plate.step",
-        [lx, ly, lz],
-        0.0,
-        &[(0.5 * lx + hole_x, 0.5 * ly + hole_y, 0.5 * drill_d)],
-        &[],
-        false,
-    )?;
-    let cad_doc =
-        crate::steps::common::load_step_doc("bdd_feedopt_plate.step", step_text.as_bytes())?;
-
-    let hole_face = cad_doc
-        .faces
-        .iter()
-        .find(|f| {
-            matches!(
-                f.surface,
-                SurfaceKind::Cylinder {
-                    is_internal: true,
-                    ..
-                }
-            )
-        })
-        .ok_or_else(|| StepError::Execution("missing cylindrical hole face".to_string()))?;
-    let hole_binding = cad_doc
-        .bind_face(hole_face.id)
-        .ok_or_else(|| StepError::Execution("failed to bind cylindrical hole face".to_string()))?;
-
-    let mill = flat_endmill("bdd_s10_mill", 1, tool_d)
-        .flute_length(18.0)
-        .build();
-    let drill = twist_drill("bdd_s10_drill", 2, drill_d)
-        .flute_length(24.0)
-        .stickout(30.0)
-        .overall_length(58.0)
-        .build();
-
-    let mut setup = Setup::new("setup_1", "Setup 1 — Feed Opt", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, lz);
-
-    // Closed CCW pocket contour with 3 sharp 90° corners AND 1 concave fillet arc of radius `fillet_r`
-    // centered at `(hx - fillet_r, hy - fillet_r)`!
-    let hx = 18.0;
-    let hy = 15.0;
-    let r = fillet_r;
-    let arc_center = DVec2::new(hx - r, hy - r);
-    let poly = ArcPolyline2D {
-        segments: vec![
-            // Bottom edge: (-hx, -hy) -> (hx, -hy) (sharp 90° corners at both ends)
-            ArcSegment2D::Line {
-                start: DVec2::new(-hx, -hy),
-                end: DVec2::new(hx, -hy),
-            },
-            // Right edge: (hx, -hy) -> (hx, hy - r)
-            ArcSegment2D::Line {
-                start: DVec2::new(hx, -hy),
-                end: DVec2::new(hx, hy - r),
-            },
-            // Concave top-right fillet arc (CCW)
-            ArcSegment2D::Arc {
-                start: DVec2::new(hx, hy - r),
-                end: DVec2::new(hx - r, hy),
-                center: arc_center,
-                radius: r,
-                ccw: true,
-            },
-            // Top edge: (hx - r, hy) -> (-hx, hy)
-            ArcSegment2D::Line {
-                start: DVec2::new(hx - r, hy),
-                end: DVec2::new(-hx, hy),
-            },
-            // Left edge: (-hx, hy) -> (-hx, -hy)
-            ArcSegment2D::Line {
-                start: DVec2::new(-hx, hy),
-                end: DVec2::new(-hx, -hy),
-            },
-        ],
-        closed: true,
-    };
-    let mut sk = SketchLayer::new("sk_s10", "Corner & Arc Pocket", &setup.id);
-    sk.entities.push(SketchEntityEntry {
-        id: "ent_s10_pkt".to_string(),
-        name: "Mixed Corner Arc Loop".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(poly),
-    });
-    sk.rebuild_regions(None);
-
-    // Op 0: Contour-parallel pocket pass offsetting INWARD so all 90° interior corners stay sharp
-    // and the concave top-right fillet arc stays an internal G17 arc of radius `fillet_r - tool_r`!
-    let mut op_pkt = Operation::new("op_s10_pkt", "Corner & Arc Pocket", OperationKind::Pocket2D);
-    op_pkt.tool_id = Some(mill.id.clone());
-    op_pkt.preset_id = mill.presets.first().map(|p| p.id.clone());
-    op_pkt.feed_overrides.cutting_feed_mm_min = Some(nom_feed);
-    op_pkt.feed_overrides.plunge_feed_mm_min = Some(plunge_feed);
-    op_pkt.selections = vec![GeometrySelectionItem::SketchEntity {
-        sketch_id: "sk_s10".to_string(),
-        entity_id: "ent_s10_pkt".to_string(),
-        reverse: false,
-        side_flip: false,
-    }];
-    op_pkt.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_pkt.heights.bottom = HeightSpec::new(HeightReference::StockTop, -3.0);
-    op_pkt.passes.multiple_depths = false;
-    op_pkt.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
-    op_pkt.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-    op_pkt.passes.feed_optimization = FeedOptimizationConfig::default();
-    op_pkt.linking.lead_in.enabled = false;
-    op_pkt.linking.lead_out.enabled = false;
-    op_pkt.linking.entry_mode = chip_cam::EntryStrategy::Plunge;
-    if let StrategyParams::Pocket2D(p) = op_pkt.strategy_mut() {
-        p.strategy = PocketStrategyKind::ContourParallel;
-        p.stepover = ParamLength::from_mm(0.55 * tool_d);
-    }
-
-    // Op 1: Canned drill cycle operation
-    let mut op_drill = Operation::new(
-        "op_s10_drill",
-        "Canned Peck Drill",
-        OperationKind::DrillBore,
-    );
-    op_drill.tool_id = Some(drill.id.clone());
-    op_drill.preset_id = drill.presets.first().map(|p| p.id.clone());
-    op_drill.feed_overrides.plunge_feed_mm_min = Some(plunge_feed);
-    op_drill.selections = vec![GeometrySelectionItem::CylindricalHole {
-        binding: hole_binding,
-    }];
-    op_drill.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_drill.heights.bottom = HeightSpec::new(HeightReference::StockTop, -10.0);
-    op_drill.passes.feed_optimization = FeedOptimizationConfig::default();
-    if let StrategyParams::DrillBore(p) = op_drill.strategy_mut() {
-        p.mode = HoleMachiningMode::Drill;
-        p.cycle_kind = DrillCycleKind::DeepPeck;
-        p.peck_depth = ParamLength::from_mm(3.0);
-    }
-
-    setup.operations = vec![op_pkt, op_drill];
-
-    let mut project = project_with_model(
-        world,
-        "Feedrate Optimization Project",
-        "bdd_feedopt_plate.step",
-        step_text.as_bytes(),
-        setup,
-    );
-    project.ensure_tool_embedded(&mill);
-    project.ensure_tool_embedded(&drill);
-    project.sketches.push(sk);
-
-    world.project = Some(project);
-    world.cad_doc = Some(cad_doc);
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.cam_3d.feed_opt = Some(FeedOptComparisonState {
-        nominal_cut_feed_mm_min: nom_feed,
-        min_feed_fraction: min_frac,
-        tool_radius_mm: tool_r,
-        baseline_pocket: None,
-        baseline_drill: None,
-    });
-    Ok(())
-}
-
 fn when_enable_feed_optimization_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let base_pkt = cached_toolpath(world, setup_idx, 0, "baseline pocket")?;
@@ -909,89 +571,6 @@ fn then_feed_opt_preserves_rapids_plunges_and_drills(
 }
 
 // ── Machinability Advisor Critical Hazard Detection & Fix ────────────────────────────────────────
-
-fn given_setup_targeting_low_power_machine_with_aggressive_cut(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let low_power_machines: Vec<MachineDefinition> = builtin_machine_definitions()
-        .into_iter()
-        .filter(|m| m.spindle.power_watts.is_some_and(|w| w <= 350.0))
-        .collect();
-    let machine = world
-        .rng
-        .pick("s11_low_power_machine", &low_power_machines)
-        .cloned()
-        .ok_or_else(|| {
-            StepError::Execution("no built-in low-power machine profile found".to_string())
-        })?;
-
-    let material_id = world
-        .rng
-        .pick(
-            "s11_workpiece_material",
-            &[ALUMINUM_6061_T6_ID, MILD_STEEL_1018_ID],
-        )
-        .copied()
-        .unwrap_or(ALUMINUM_6061_T6_ID);
-
-    let tool_d = world.rng.f64_step("s11_tool_d_mm", 5.0, 6.0, 1.0);
-    let aggressive_stepdown = world.rng.f64_step("s11_stepdown_mm", 3.0, 4.5, 0.5);
-    let aggressive_feed = world.rng.f64_step("s11_feed_mm_min", 900.0, 1200.0, 100.0);
-    let rpm =
-        (machine.spindle.max_rpm * 0.7).clamp(machine.spindle.min_rpm, machine.spindle.max_rpm);
-    world.rng.record_param("s11_rpm", format!("{rpm:.1}"));
-
-    let mut project = ProjectDocument::new("Machinability Advisor Hazard Project");
-    project.machine_id = Some(machine.id.clone());
-    project.workpiece_material = Some(ProjectMaterialSelection::builtin(material_id));
-
-    let tool = flat_endmill("bdd_s11_flat", 1, tool_d)
-        .flute_length(16.0)
-        .build();
-    project.ensure_tool_embedded(&tool);
-
-    let mut setup = Setup::new("setup_1", "Setup 1 — Machinability", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(80.0),
-        depth_y: ParamLength::from_mm(80.0),
-        height_z: ParamLength::from_mm(20.0),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::CenterZ,
-    };
-
-    let mut op = Operation::new(
-        "op_s11_heavy",
-        "Aggressive Heavy Slot",
-        OperationKind::Contour2D,
-    );
-    op.tool_id = Some(tool.id.clone());
-    op.feed_overrides.spindle_rpm = Some(rpm);
-    op.feed_overrides.cutting_feed_mm_min = Some(aggressive_feed);
-    op.feed_overrides.plunge_feed_mm_min = Some(300.0);
-    op.passes.multiple_depths = true;
-    op.passes.max_stepdown = ParamLength::from_mm(aggressive_stepdown);
-    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -10.0);
-
-    setup.operations = vec![op];
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(CadDocument::empty());
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.cam_3d.advisor = Some(MachinabilityAdvisorState {
-        machine,
-        initial_report: None,
-        applied_fix_kind: None,
-        applied_fix: None,
-        after_fix_report: None,
-    });
-    Ok(())
-}
 
 fn when_run_advisor_on_setup(world: &mut BddWorld) -> Result<(), StepError> {
     if let Some(res) = crate::steps::keepout_reach::try_run_advisor(world) {

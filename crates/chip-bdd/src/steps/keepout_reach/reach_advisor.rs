@@ -5,36 +5,21 @@
 
 use chip_cad::CadDocument;
 use chip_cam::{
-    BoxAnchor27, GeometrySelectionItem, HeightReference, HeightSpec, HoleMachiningMode,
-    MachinabilityCheckKind, MachinabilitySeverity, Operation, OperationKind, ReachIssueKind,
-    ReachSeverity, Setup, StrategyParams, WcsOriginMode, WorkOffsetSlot,
+    MachinabilityCheckKind, MachinabilitySeverity, ReachIssueKind, ReachSeverity, StrategyParams,
 };
-use chip_machines::{
-    builtin_carvera_air_machine, builtin_carvera_z1_machine, builtin_milo_1_5_machine,
-};
-use chip_math::{DisplayUnit, ParamLength};
-use chip_project::ProjectDocument;
-use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
-use chip_tools::{ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, ProjectMaterialSelection};
+use chip_math::ParamLength;
 
 use crate::{
-    builders::tools::lollipop_endmill,
     registry::{StepError, StepRegistry},
     steps::{
-        common::{flat_endmill, make_single_setup_project},
+        common::make_single_setup_project,
         params::{MachinePowerTier, SpindleStallOutcome, ToolReachFinding},
     },
     template::StepArgs,
     world::BddWorld,
 };
 
-use super::{
-    fixtures::{build_filleted_l_plate_step, zero_margin_setup},
-    state::{
-        AdvisorHelicalBoreState, AdvisorMachineSlot, AdvisorPowerDepthState, ReachCornerHoleState,
-        ReachDepthNeckState,
-    },
-};
+use super::state::AdvisorMachineSlot;
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // Shared canonical reach inspection steps
@@ -47,23 +32,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_reach_inspection_reports_finding,
     );
 
-    // A1
-    reg.given(
-        "a 3D pocket with a tight concave corner fillet and a 2D sketch with rounded corners and a small hole",
-        given_reach_corner_and_hole,
-    );
-
-    // A2
-    reg.given(
-        "a deep 3D pocket exceeding a standard cutter's flute length and stickout",
-        given_reach_deep_pocket,
-    );
-
     // A3
-    reg.given(
-        "a facing operation with excessive cut depth on a desktop router and a heavy slotting operation evaluated on both a lower-power machine and a higher-power mill",
-        given_advisor_power_and_depth,
-    );
     reg.when(
         "I reduce the facing cut depth",
         when_reduce_facing_cut_depth,
@@ -75,12 +44,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.then_template(
         "the {tier:MachinePowerTier} {outcome:SpindleStallOutcome}",
         then_machine_power_tier_stall_outcome,
-    );
-
-    // A4
-    reg.given(
-        "a deep helical bore operation in aluminum without inner-arc feed compensation, with a full-depth finish pass, and without chip-clearing retracts",
-        given_advisor_deep_helical_bore,
     );
 }
 
@@ -209,83 +172,6 @@ fn when_select_higher_power_mill(world: &mut BddWorld) -> Result<(), StepError> 
 }
 
 // ── Scenario A1: Tool reach inspection for tight concave corners & blocked holes ─────────────────
-
-fn given_reach_corner_and_hole(world: &mut BddWorld) -> Result<(), StepError> {
-    let fillet_r = world.rng.f64_step("fillet_radius_mm", 1.8, 2.4, 0.2);
-    let pocket_depth = world.rng.f64_step("pocket_depth_mm", 8.0, 12.0, 1.0);
-    let big_d = 2.0 * fillet_r + world.rng.f64_step("big_extra_d_mm", 1.5, 2.5, 0.5);
-    let small_d = (2.0 * fillet_r - 0.8).max(1.5);
-    let hole_d = 2.0 * fillet_r;
-
-    let (doc_3d, step_bytes, fillet_face_id) =
-        build_filleted_l_plate_step("reach_corner.step", fillet_r, pocket_depth)?;
-    let (setup_3d, rs_3d) = zero_margin_setup(&doc_3d)?;
-
-    let mut sk = SketchLayer::new("sk_1", "Panel", "setup_1");
-    sk.entities.push(SketchEntityEntry {
-        id: "r1".to_string(),
-        name: "Pocket".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::Rectangle {
-            anchor: RectAnchorMode::FrontLeft,
-            x: ParamLength::from_mm(0.0),
-            y: ParamLength::from_mm(0.0),
-            width: ParamLength::from_mm(50.0),
-            height: ParamLength::from_mm(30.0),
-            corner_radius: ParamLength::from_mm(fillet_r),
-            rotation_deg: 0.0,
-        },
-    });
-    sk.entities.push(SketchEntityEntry {
-        id: "c1".to_string(),
-        name: "Small Hole".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_circle(
-            ParamLength::from_mm(25.0),
-            ParamLength::from_mm(15.0),
-            ParamLength::from_mm(hole_d),
-        ),
-    });
-
-    let setup_2d = Setup::new("setup_1", "Pure 2D", WorkOffsetSlot::G54);
-    let rs_2d = setup_2d
-        .resolve_with_sketches(
-            &CadDocument::empty(),
-            &[sk.clone()],
-            DisplayUnit::Millimeter,
-        )
-        .map_err(|e| StepError::Execution(format!("resolve 2d reach setup: {e}")))?;
-
-    let big_tool = flat_endmill("big_flat", 1, big_d)
-        .flute_length(18.0)
-        .stickout(25.0)
-        .build();
-    let small_tool = flat_endmill("small_flat", 2, small_d)
-        .flute_length(18.0)
-        .stickout(25.0)
-        .build();
-
-    world.keepout_reach.reach_corner_hole = Some(ReachCornerHoleState {
-        doc_3d,
-        step_bytes,
-        fillet_face_id,
-        setup_3d,
-        rs_3d,
-        sketch_2d: sk,
-        setup_2d,
-        rs_2d,
-        fillet_r_mm: fillet_r,
-        big_tool,
-        small_tool,
-        res_3d_big: None,
-        res_3d_small: None,
-        res_2d_big: None,
-        res_2d_small: None,
-    });
-    Ok(())
-}
 
 fn inspect_reach_corner_and_hole_for_tool(
     world: &mut BddWorld,
@@ -436,38 +322,6 @@ fn then_reach_smaller_clears_all_issues(world: &mut BddWorld) -> Result<(), Step
 
 // ── Scenario A2: Tool reach inspection for deep pocket LOC, stickout & relieved neck ─────────────
 
-fn given_reach_deep_pocket(world: &mut BddWorld) -> Result<(), StepError> {
-    let depth = world.rng.f64_step("deep_pocket_depth_mm", 16.0, 22.0, 2.0);
-    let (doc, step_bytes, _fillet_face_id) =
-        build_filleted_l_plate_step("reach_deep.step", 4.0, depth)?;
-    let (setup, rs) = zero_margin_setup(&doc)?;
-
-    let short_flute = flat_endmill("short_flute", 1, 6.0)
-        .flute_length(depth - 5.0)
-        .stickout(depth + 6.0)
-        .build();
-    let short_stickout = flat_endmill("short_stick", 2, 6.0)
-        .flute_length(depth - 5.0)
-        .stickout(depth - 3.0)
-        .build();
-    let relieved = lollipop_endmill("relieved_neck", 2, 6.0, 4.0, 5.0, depth + 2.5, depth + 7.0);
-
-    world.keepout_reach.reach_depth_neck = Some(ReachDepthNeckState {
-        doc,
-        step_bytes,
-        setup,
-        rs,
-        pocket_depth_mm: depth,
-        short_flute_tool: short_flute,
-        short_stickout_tool: short_stickout,
-        relieved_tool: relieved,
-        res_flute: None,
-        res_stickout: None,
-        res_relieved: None,
-    });
-    Ok(())
-}
-
 enum DeepPocketToolChoice {
     ShortFlute,
     ShortStickout,
@@ -611,82 +465,6 @@ fn then_reach_relieved_neck_clears_all(world: &mut BddWorld) -> Result<(), StepE
 }
 
 // ── Scenario A3: Machinability Advisor spindle-power stall & cut-depth deflection ────────────────
-
-fn given_advisor_power_and_depth(world: &mut BddWorld) -> Result<(), StepError> {
-    let air = builtin_carvera_air_machine();
-    let z1 = builtin_carvera_z1_machine();
-    let milo = builtin_milo_1_5_machine();
-
-    let agg_stepdown = world.rng.f64_step("agg_facing_stepdown_mm", 4.1, 4.8, 0.1);
-    let agg_stepover = world
-        .rng
-        .f64_step("agg_facing_stepover_mm", 0.50, 0.60, 0.02);
-    let red_stepdown = world
-        .rng
-        .f64_step("red_facing_stepdown_mm", 1.8, 2.05, 0.05);
-    let red_stepover = world
-        .rng
-        .f64_step("red_facing_stepover_mm", 0.26, 0.30, 0.02);
-    let slot_stepdown = world.rng.f64_step("slot_stepdown_mm", 2.8, 3.6, 0.2);
-    let slot_feed = world.rng.f64_step("slot_feed_mm_min", 780.0, 880.0, 20.0);
-
-    let t2 = air
-        .tools
-        .iter()
-        .find(|t| t.tool_number == 2)
-        .ok_or_else(|| StepError::Execution("Carvera Air missing T2".to_string()))?
-        .clone();
-    let mut facing_proj = ProjectDocument::new("Facing Deflection");
-    facing_proj.machine_id = Some(air.id.clone());
-    facing_proj.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID));
-    facing_proj.tools = vec![t2.clone()];
-    facing_proj.setups[0].wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    facing_proj.setups[0].stock = crate::steps::common::fixed_box_stock(80.0, 25.0, 20.2);
-    let mut op_face = Operation::new("op_face", "Face Stock", OperationKind::Facing);
-    op_face.tool_id = Some(t2.id.clone());
-    op_face.preset_id = Some("carvera_al6061_deep".to_string());
-    op_face.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_face.heights.bottom = HeightSpec::new(HeightReference::StockTop, -8.08);
-    op_face.passes.max_stepdown = ParamLength::from_mm(agg_stepdown);
-    if let StrategyParams::Facing(p) = op_face.strategy_mut() {
-        p.stepover = ParamLength::from_mm(agg_stepover);
-    }
-    facing_proj.setups[0].operations.push(op_face);
-
-    let em6 = milo
-        .tools
-        .iter()
-        .find(|t| t.tool_number == 1)
-        .ok_or_else(|| StepError::Execution("Milo missing T1".to_string()))?
-        .clone();
-    let mut slotting_proj = ProjectDocument::new("Heavy Slotting");
-    slotting_proj.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6061_T6_ID));
-    slotting_proj.tools = vec![em6.clone()];
-    let mut op_slot = Operation::new("op_slot", "Full Slot", OperationKind::Contour2D);
-    op_slot.tool_id = Some(em6.id.clone());
-    op_slot.feed_overrides.spindle_rpm = Some(12_000.0);
-    op_slot.feed_overrides.cutting_feed_mm_min = Some(slot_feed);
-    op_slot.passes.max_stepdown = ParamLength::from_mm(slot_stepdown);
-    slotting_proj.setups[0].operations.push(op_slot);
-
-    world.keepout_reach.advisor_power_depth = Some(AdvisorPowerDepthState {
-        air,
-        z1,
-        milo,
-        active_slot: AdvisorMachineSlot::FacingInitial,
-        facing_proj,
-        reduced_stepdown_mm: red_stepdown,
-        reduced_stepover_mm: red_stepover,
-        slotting_proj,
-        rep_face_bad: None,
-        rep_face_ok: None,
-        rep_z1: None,
-        rep_milo: None,
-    });
-    Ok(())
-}
 
 fn when_run_advisor_facing_initial(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
@@ -860,72 +638,6 @@ fn then_advisor_higher_power_no_stall(world: &mut BddWorld) -> Result<(), StepEr
 }
 
 // ── Scenario A4: Deep helical bore hazards & applying all recommended fixes ──────────────────────
-
-fn given_advisor_deep_helical_bore(world: &mut BddWorld) -> Result<(), StepError> {
-    let machine = builtin_carvera_air_machine();
-    let t2 = machine
-        .tools
-        .iter()
-        .find(|t| t.tool_number == 2)
-        .ok_or_else(|| StepError::Execution("Carvera Air missing T2".to_string()))?
-        .clone();
-
-    let bore_d = world.rng.f64_step("bore_diam_mm", 4.8, 5.2, 0.1);
-    let bore_depth = world.rng.f64_step("bore_depth_mm", 19.6, 21.6, 0.4);
-
-    let mut sk = SketchLayer::new("sk_holes", "Holes", "setup_1");
-    sk.entities.push(SketchEntityEntry {
-        id: "c1".to_string(),
-        name: "Deep Hole".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_circle(
-            ParamLength::from_mm(0.0),
-            ParamLength::from_mm(0.0),
-            ParamLength::from_mm(bore_d),
-        ),
-    });
-
-    let mut setup = Setup::new("setup_1", "Deep Bore Setup", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = crate::steps::common::fixed_box_stock(40.0, 40.0, bore_depth);
-
-    let mut op = Operation::new("op_bore_bad", "Deep Helical Bore", OperationKind::DrillBore);
-    op.tool_id = Some(t2.id.clone());
-    op.preset_id = Some("carvera_al6061_deep".to_string());
-    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -bore_depth);
-    op.selections.push(GeometrySelectionItem::SketchEntity {
-        sketch_id: "sk_holes".to_string(),
-        entity_id: "c1".to_string(),
-        reverse: false,
-        side_flip: false,
-    });
-    if let StrategyParams::DrillBore(p) = op.strategy_mut() {
-        p.mode = HoleMachiningMode::HelicalBore;
-        p.bore_finish_pass = true;
-        p.bore_inner_arc_feed_comp = false;
-        p.bore_chip_clear_depth = None;
-    }
-    setup.operations = vec![op];
-
-    let mut project = ProjectDocument::new("Deep Helical Bore Advisor");
-    project.machine_id = Some(machine.id.clone());
-    project.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID));
-    project.tools = machine.tools.clone();
-    project.setups = vec![setup];
-    project.sketches = vec![sk];
-
-    world.keepout_reach.advisor_helical_bore = Some(AdvisorHelicalBoreState {
-        machine,
-        project,
-        rep_initial: None,
-        rep_fixed: None,
-    });
-    Ok(())
-}
 
 fn when_run_advisor_deep_helical_bore(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world

@@ -44,6 +44,10 @@ pub enum OpTag {
     OpenPocketAdaptive,
     RestFinish,
     FaultOp,
+    OutsideBoss,
+    DeepPeck,
+    ChipBreak,
+    OuterContour,
 }
 
 /// Fault class intentionally injected into a contextual operation for crash/gouge verification.
@@ -75,6 +79,14 @@ pub struct OpContextParams {
     pub island_half_mm: Option<f64>,
     pub fault_kind: Option<SimFaultKind>,
     pub fault_depth_mm: Option<f64>,
+    pub tab_count: Option<u32>,
+    pub tab_width_mm: Option<f64>,
+    pub tab_height_mm: Option<f64>,
+    pub part_bottom_z_wcs: Option<f64>,
+    pub vcarve_angle_deg: Option<f64>,
+    pub vcarve_tip_dia_mm: Option<f64>,
+    pub vcarve_stock_thickness_mm: Option<f64>,
+    pub vcarve_acute_corners_xy: Vec<DVec2>,
 }
 
 /// Declarative simulation plan configured by contextual `Given`/`When` steps and consumed by
@@ -115,6 +127,30 @@ pub enum ModelArchetype {
     LShapedRaisedBoss,
     PocketedPlateWithIsland,
     PrismaticBlock,
+    PocketedPlate,
+    ThroughHolePlate,
+    DeepBorePlate,
+    ThreadedBorePlate,
+    SteppedBossPlate,
+    CurvedDome,
+    BossedCurvedPlate,
+    OverhangingRoof,
+    SteppedShelfWall,
+    OverhangingTFlange,
+    TallOverhangingTFlange,
+    OverhangingBridge,
+    PrismaticBracket,
+    OverhangFlange,
+    SlopedOverhangingWall,
+    FilletedPocketPlate,
+    DeepFilletedPocketPlate,
+    RotaryShaft,
+    HelicalFluteShaft,
+    LobedRotaryShaft,
+    RotarySquareBar,
+    BoxCrankshaft,
+    EccentricCrankshaft,
+    EccentricVoidShaft,
 }
 
 impl ModelArchetype {
@@ -128,6 +164,30 @@ impl ModelArchetype {
         Self::LShapedRaisedBoss,
         Self::PocketedPlateWithIsland,
         Self::PrismaticBlock,
+        Self::PocketedPlate,
+        Self::ThroughHolePlate,
+        Self::DeepBorePlate,
+        Self::ThreadedBorePlate,
+        Self::SteppedBossPlate,
+        Self::CurvedDome,
+        Self::BossedCurvedPlate,
+        Self::OverhangingRoof,
+        Self::SteppedShelfWall,
+        Self::OverhangingTFlange,
+        Self::TallOverhangingTFlange,
+        Self::OverhangingBridge,
+        Self::PrismaticBracket,
+        Self::OverhangFlange,
+        Self::SlopedOverhangingWall,
+        Self::FilletedPocketPlate,
+        Self::DeepFilletedPocketPlate,
+        Self::RotaryShaft,
+        Self::HelicalFluteShaft,
+        Self::LobedRotaryShaft,
+        Self::RotarySquareBar,
+        Self::BoxCrankshaft,
+        Self::EccentricCrankshaft,
+        Self::EccentricVoidShaft,
     ];
 
     /// Canonical `kebab-case` Gherkin token for this archetype.
@@ -142,6 +202,30 @@ impl ModelArchetype {
             Self::LShapedRaisedBoss => "l-shaped-raised-boss",
             Self::PocketedPlateWithIsland => "pocketed-plate-with-island",
             Self::PrismaticBlock => "prismatic-block",
+            Self::PocketedPlate => "pocketed-plate",
+            Self::ThroughHolePlate => "through-hole-plate",
+            Self::DeepBorePlate => "deep-bore-plate",
+            Self::ThreadedBorePlate => "threaded-bore-plate",
+            Self::SteppedBossPlate => "stepped-boss-plate",
+            Self::CurvedDome => "curved-dome",
+            Self::BossedCurvedPlate => "bossed-curved-plate",
+            Self::OverhangingRoof => "overhanging-roof",
+            Self::SteppedShelfWall => "stepped-shelf-wall",
+            Self::OverhangingTFlange => "overhanging-t-flange",
+            Self::TallOverhangingTFlange => "tall-overhanging-t-flange",
+            Self::OverhangingBridge => "overhanging-bridge",
+            Self::PrismaticBracket => "prismatic-bracket",
+            Self::OverhangFlange => "overhang-flange",
+            Self::SlopedOverhangingWall => "sloped-overhanging-wall",
+            Self::FilletedPocketPlate => "filleted-pocket-plate",
+            Self::DeepFilletedPocketPlate => "deep-filleted-pocket-plate",
+            Self::RotaryShaft => "rotary-shaft",
+            Self::HelicalFluteShaft => "helical-flute-shaft",
+            Self::LobedRotaryShaft => "lobed-rotary-shaft",
+            Self::RotarySquareBar => "rotary-square-bar",
+            Self::BoxCrankshaft => "box-crankshaft",
+            Self::EccentricCrankshaft => "eccentric-crankshaft",
+            Self::EccentricVoidShaft => "eccentric-void-shaft",
         }
     }
 
@@ -157,6 +241,30 @@ impl ModelArchetype {
             "l-shaped-raised-boss" => Some(Self::LShapedRaisedBoss),
             "pocketed-plate-with-island" => Some(Self::PocketedPlateWithIsland),
             "prismatic-block" => Some(Self::PrismaticBlock),
+            "pocketed-plate" => Some(Self::PocketedPlate),
+            "through-hole-plate" => Some(Self::ThroughHolePlate),
+            "deep-bore-plate" => Some(Self::DeepBorePlate),
+            "threaded-bore-plate" => Some(Self::ThreadedBorePlate),
+            "stepped-boss-plate" => Some(Self::SteppedBossPlate),
+            "curved-dome" => Some(Self::CurvedDome),
+            "bossed-curved-plate" => Some(Self::BossedCurvedPlate),
+            "overhanging-roof" => Some(Self::OverhangingRoof),
+            "stepped-shelf-wall" => Some(Self::SteppedShelfWall),
+            "overhanging-t-flange" => Some(Self::OverhangingTFlange),
+            "tall-overhanging-t-flange" => Some(Self::TallOverhangingTFlange),
+            "overhanging-bridge" => Some(Self::OverhangingBridge),
+            "prismatic-bracket" => Some(Self::PrismaticBracket),
+            "overhang-flange" => Some(Self::OverhangFlange),
+            "sloped-overhanging-wall" => Some(Self::SlopedOverhangingWall),
+            "filleted-pocket-plate" => Some(Self::FilletedPocketPlate),
+            "deep-filleted-pocket-plate" => Some(Self::DeepFilletedPocketPlate),
+            "rotary-shaft" => Some(Self::RotaryShaft),
+            "helical-flute-shaft" => Some(Self::HelicalFluteShaft),
+            "lobed-rotary-shaft" => Some(Self::LobedRotaryShaft),
+            "rotary-square-bar" => Some(Self::RotarySquareBar),
+            "box-crankshaft" => Some(Self::BoxCrankshaft),
+            "eccentric-crankshaft" => Some(Self::EccentricCrankshaft),
+            "eccentric-void-shaft" => Some(Self::EccentricVoidShaft),
             _ => None,
         }
     }
@@ -173,6 +281,30 @@ impl ModelArchetype {
             Self::LShapedRaisedBoss => "l_shaped_boss.stl",
             Self::PocketedPlateWithIsland => "pocketed_plate_island.step",
             Self::PrismaticBlock => "prismatic_block.step",
+            Self::PocketedPlate => "pocketed_plate.step",
+            Self::ThroughHolePlate => "through_hole_plate.step",
+            Self::DeepBorePlate => "deep_bore_plate.step",
+            Self::ThreadedBorePlate => "threaded_bore_plate.step",
+            Self::SteppedBossPlate => "stepped_boss_plate.step",
+            Self::CurvedDome => "curved_dome.stl",
+            Self::BossedCurvedPlate => "bossed_curved_plate.stl",
+            Self::OverhangingRoof => "overhanging_roof.step",
+            Self::SteppedShelfWall => "stepped_shelf_wall.step",
+            Self::OverhangingTFlange => "overhanging_t_flange.stl",
+            Self::TallOverhangingTFlange => "tall_overhanging_t_flange.stl",
+            Self::OverhangingBridge => "overhanging_bridge.stl",
+            Self::PrismaticBracket => "prismatic_bracket.step",
+            Self::OverhangFlange => "overhang_flange.step",
+            Self::SlopedOverhangingWall => "sloped_overhanging_wall.stl",
+            Self::FilletedPocketPlate => "filleted_pocket_plate.step",
+            Self::DeepFilletedPocketPlate => "deep_filleted_pocket_plate.step",
+            Self::RotaryShaft => "rotary_shaft.stl",
+            Self::HelicalFluteShaft => "helical_flute_shaft.stl",
+            Self::LobedRotaryShaft => "lobed_rotary_shaft.stl",
+            Self::RotarySquareBar => "rotary_square_bar.step",
+            Self::BoxCrankshaft => "box_crankshaft.stl",
+            Self::EccentricCrankshaft => "eccentric_crankshaft.stl",
+            Self::EccentricVoidShaft => "eccentric_void_shaft.stl",
         }
     }
 
@@ -180,14 +312,38 @@ impl ModelArchetype {
     #[must_use]
     pub const fn format(self) -> ModelFormat {
         match self {
-            Self::MachinedPlate | Self::PocketedPlateWithIsland | Self::PrismaticBlock => {
-                ModelFormat::Step
-            }
+            Self::MachinedPlate
+            | Self::PocketedPlateWithIsland
+            | Self::PrismaticBlock
+            | Self::PocketedPlate
+            | Self::ThroughHolePlate
+            | Self::DeepBorePlate
+            | Self::ThreadedBorePlate
+            | Self::SteppedBossPlate
+            | Self::OverhangingRoof
+            | Self::SteppedShelfWall
+            | Self::PrismaticBracket
+            | Self::OverhangFlange
+            | Self::FilletedPocketPlate
+            | Self::DeepFilletedPocketPlate
+            | Self::RotarySquareBar => ModelFormat::Step,
             Self::CircularDome
             | Self::HollowRing
             | Self::ConcaveWaisted
             | Self::OverhangingWall
-            | Self::LShapedRaisedBoss => ModelFormat::Stl,
+            | Self::LShapedRaisedBoss
+            | Self::CurvedDome
+            | Self::BossedCurvedPlate
+            | Self::OverhangingTFlange
+            | Self::TallOverhangingTFlange
+            | Self::OverhangingBridge
+            | Self::SlopedOverhangingWall
+            | Self::RotaryShaft
+            | Self::HelicalFluteShaft
+            | Self::LobedRotaryShaft
+            | Self::BoxCrankshaft
+            | Self::EccentricCrankshaft
+            | Self::EccentricVoidShaft => ModelFormat::Stl,
         }
     }
 }
@@ -226,7 +382,26 @@ pub struct ModelFeatures {
     pub island_radius_mm: Option<f64>,
     pub pocket_bounds_xy: Option<(DVec2, DVec2)>,
     pub pocket_floor_z_mm: Option<f64>,
+    pub pocket_margin_mm: Option<f64>,
     pub through_holes: Vec<ThroughHoleDescriptor>,
+    /// Optional ISO thread specification `(major_d_mm, minor_d_mm, pitch_mm)` for threaded bore plates.
+    pub thread_spec_mm: Option<(f64, f64, f64)>,
+    /// Optional recommended bore endmill diameter for `DeepBorePlate`.
+    pub bore_tool_d_mm: Option<f64>,
+    /// Optional overhanging roof dimensions `(roof_half_x, stem_half_x, base_h, roof_bot_z, roof_top_z)` in model coordinates.
+    pub overhang_roof_spec: Option<[f64; 5]>,
+    /// Optional stepped shelf-wall dimensions `(wall_w, shelf_h, wall_h)` in model coordinates.
+    pub stepped_wall_spec: Option<[f64; 3]>,
+    /// Optional bridge half-width in Y for `OverhangingBridge`.
+    pub bridge_half_y_mm: Option<f64>,
+    /// Optional concave corner fillet radius for `FilletedPocketPlate` / `DeepFilletedPocketPlate`.
+    pub fillet_radius_mm: Option<f64>,
+    /// Optional concave fillet face ID for tool reach verification.
+    pub fillet_face_id: Option<chip_cad::FaceId>,
+    /// Optional pocket depth for `FilletedPocketPlate` / `DeepFilletedPocketPlate`.
+    pub pocket_depth_mm: Option<f64>,
+    /// Optional eccentric crankpin Y offset for `EccentricVoidShaft`.
+    pub eccentric_pin_y_mm: Option<f64>,
 }
 
 impl ModelFeatures {

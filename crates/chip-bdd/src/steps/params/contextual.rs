@@ -44,6 +44,30 @@ impl StepParam for ModelArchetype {
         "l-shaped-raised-boss",
         "pocketed-plate-with-island",
         "prismatic-block",
+        "pocketed-plate",
+        "through-hole-plate",
+        "deep-bore-plate",
+        "threaded-bore-plate",
+        "stepped-boss-plate",
+        "curved-dome",
+        "bossed-curved-plate",
+        "overhanging-roof",
+        "stepped-shelf-wall",
+        "overhanging-t-flange",
+        "tall-overhanging-t-flange",
+        "overhanging-bridge",
+        "prismatic-bracket",
+        "overhang-flange",
+        "sloped-overhanging-wall",
+        "filleted-pocket-plate",
+        "deep-filleted-pocket-plate",
+        "rotary-shaft",
+        "helical-flute-shaft",
+        "lobed-rotary-shaft",
+        "rotary-square-bar",
+        "box-crankshaft",
+        "eccentric-crankshaft",
+        "eccentric-void-shaft",
     ];
     const REQUIRE_KEBAB_CASE: bool = true;
 
@@ -59,6 +83,9 @@ impl StepParam for ModelArchetype {
 pub enum SetupKind {
     ThreeAxis,
     Pure2D,
+    FourAxisRotary,
+    TwoLinearPlusRotary,
+    Indexed3Plus1,
 }
 
 impl SetupKind {
@@ -67,19 +94,31 @@ impl SetupKind {
         match self {
             Self::ThreeAxis => ContextSetupKind::ThreeAxis,
             Self::Pure2D => ContextSetupKind::Pure2D,
+            Self::FourAxisRotary => ContextSetupKind::FourAxisRotary,
+            Self::TwoLinearPlusRotary => ContextSetupKind::TwoLinearPlusRotary,
+            Self::Indexed3Plus1 => ContextSetupKind::Indexed3Plus1,
         }
     }
 }
 
 impl StepParam for SetupKind {
     const TYPE_NAME: &'static str = "SetupKind";
-    const VARIANTS: &'static [&'static str] = &["3-axis", "pure-2d"];
+    const VARIANTS: &'static [&'static str] = &[
+        "3-axis",
+        "pure-2d",
+        "4-axis-rotary",
+        "2-linear-plus-rotary",
+        "indexed-3-plus-1",
+    ];
     const REQUIRE_KEBAB_CASE: bool = true;
 
     fn parse(token: &str) -> Option<Self> {
         match token {
             "3-axis" => Some(Self::ThreeAxis),
             "pure-2d" => Some(Self::Pure2D),
+            "4-axis-rotary" => Some(Self::FourAxisRotary),
+            "2-linear-plus-rotary" => Some(Self::TwoLinearPlusRotary),
+            "indexed-3-plus-1" => Some(Self::Indexed3Plus1),
             _ => None,
         }
     }
@@ -92,9 +131,11 @@ impl StepParam for SetupKind {
 pub enum StockPreset {
     RectangularBox,
     ExtendedRectangularBox,
+    FacingAllowanceBox,
     ExactModelBox,
     Cylindrical,
     DeepRectangularBox,
+    RectangularBoxRotary,
 }
 
 impl StockPreset {
@@ -103,9 +144,11 @@ impl StockPreset {
         match self {
             Self::RectangularBox => ContextStockPreset::RectangularBox,
             Self::ExtendedRectangularBox => ContextStockPreset::ExtendedRectangularBox,
+            Self::FacingAllowanceBox => ContextStockPreset::FacingAllowanceBox,
             Self::ExactModelBox => ContextStockPreset::ExactModelBox,
             Self::Cylindrical => ContextStockPreset::Cylindrical,
             Self::DeepRectangularBox => ContextStockPreset::DeepRectangularBox,
+            Self::RectangularBoxRotary => ContextStockPreset::RectangularBoxRotary,
         }
     }
 }
@@ -115,9 +158,11 @@ impl StepParam for StockPreset {
     const VARIANTS: &'static [&'static str] = &[
         "rectangular-box",
         "extended-rectangular-box",
+        "facing-allowance-box",
         "exact-model-box",
         "cylindrical",
         "deep-rectangular-box",
+        "rectangular-box-rotary",
     ];
     const REQUIRE_KEBAB_CASE: bool = true;
 
@@ -125,9 +170,11 @@ impl StepParam for StockPreset {
         match token {
             "rectangular-box" => Some(Self::RectangularBox),
             "extended-rectangular-box" => Some(Self::ExtendedRectangularBox),
+            "facing-allowance-box" => Some(Self::FacingAllowanceBox),
             "exact-model-box" => Some(Self::ExactModelBox),
             "cylindrical" => Some(Self::Cylindrical),
             "deep-rectangular-box" => Some(Self::DeepRectangularBox),
+            "rectangular-box-rotary" => Some(Self::RectangularBoxRotary),
             _ => None,
         }
     }
@@ -138,22 +185,56 @@ impl StepParam for StockPreset {
 /// Semantic cutter equivalence class for contextual operation steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CutterClass {
+    FlatEndmill,
+    BallNose,
+    SmallerBallNose,
+    ChamferMill,
+    VBit,
+    TwistDrill,
+    LargerTwistDrill,
+    ThreadMill,
+    PitchMismatchedThreadMill,
+    OversizedThreadMill,
     Lollipop,
+    SlotMill,
+    WideNeckSlotMill,
+    DovetailCutter,
+    MismatchedAngleDovetailCutter,
     LargerFlatEndmill,
     SmallerFlatEndmill,
     ShortStickoutEndmill,
     ShortFluteEndmill,
+    ReducedFluteWiderShank,
+    LimitedStickout,
 }
 
 impl CutterClass {
     #[must_use]
     pub const fn to_context(self) -> ContextCutterClass {
         match self {
+            Self::FlatEndmill => ContextCutterClass::FlatEndmill,
+            Self::BallNose => ContextCutterClass::BallEndmill,
+            Self::SmallerBallNose => ContextCutterClass::SmallerBallEndmill,
+            Self::ChamferMill => ContextCutterClass::ChamferMill,
+            Self::VBit => ContextCutterClass::VBit,
+            Self::TwistDrill => ContextCutterClass::TwistDrill,
+            Self::LargerTwistDrill => ContextCutterClass::LargerTwistDrill,
+            Self::ThreadMill => ContextCutterClass::ThreadMill,
+            Self::PitchMismatchedThreadMill => ContextCutterClass::PitchMismatchedThreadMill,
+            Self::OversizedThreadMill => ContextCutterClass::OversizedThreadMill,
             Self::Lollipop => ContextCutterClass::Lollipop,
+            Self::SlotMill => ContextCutterClass::SlotMill,
+            Self::WideNeckSlotMill => ContextCutterClass::WideNeckSlotMill,
+            Self::DovetailCutter => ContextCutterClass::DovetailCutter,
+            Self::MismatchedAngleDovetailCutter => {
+                ContextCutterClass::MismatchedAngleDovetailCutter
+            }
             Self::LargerFlatEndmill => ContextCutterClass::LargerFlatEndmill,
             Self::SmallerFlatEndmill => ContextCutterClass::SmallerFlatEndmill,
             Self::ShortStickoutEndmill => ContextCutterClass::ShortStickoutEndmill,
             Self::ShortFluteEndmill => ContextCutterClass::ShortFluteEndmill,
+            Self::ReducedFluteWiderShank => ContextCutterClass::ReducedFluteWiderShank,
+            Self::LimitedStickout => ContextCutterClass::LimitedStickout,
         }
     }
 }
@@ -161,21 +242,53 @@ impl CutterClass {
 impl StepParam for CutterClass {
     const TYPE_NAME: &'static str = "CutterClass";
     const VARIANTS: &'static [&'static str] = &[
+        "flat-endmill",
+        "ball-nose",
+        "smaller-ball-nose",
+        "chamfer-mill",
+        "v-bit",
+        "twist-drill",
+        "larger-twist-drill",
+        "thread-mill",
+        "pitch-mismatched-thread-mill",
+        "oversized-thread-mill",
         "lollipop",
+        "slot-mill",
+        "wide-neck-slot-mill",
+        "dovetail-cutter",
+        "mismatched-angle-dovetail-cutter",
         "larger-flat-endmill",
         "smaller-flat-endmill",
         "short-stickout-endmill",
         "short-flute-endmill",
+        "reduced-flute-wider-shank",
+        "limited-stickout",
     ];
     const REQUIRE_KEBAB_CASE: bool = true;
 
     fn parse(token: &str) -> Option<Self> {
         match token {
+            "flat-endmill" => Some(Self::FlatEndmill),
+            "ball-nose" => Some(Self::BallNose),
+            "smaller-ball-nose" => Some(Self::SmallerBallNose),
+            "chamfer-mill" => Some(Self::ChamferMill),
+            "v-bit" => Some(Self::VBit),
+            "twist-drill" => Some(Self::TwistDrill),
+            "larger-twist-drill" => Some(Self::LargerTwistDrill),
+            "thread-mill" => Some(Self::ThreadMill),
+            "pitch-mismatched-thread-mill" => Some(Self::PitchMismatchedThreadMill),
+            "oversized-thread-mill" => Some(Self::OversizedThreadMill),
             "lollipop" => Some(Self::Lollipop),
+            "slot-mill" => Some(Self::SlotMill),
+            "wide-neck-slot-mill" => Some(Self::WideNeckSlotMill),
+            "dovetail-cutter" => Some(Self::DovetailCutter),
+            "mismatched-angle-dovetail-cutter" => Some(Self::MismatchedAngleDovetailCutter),
             "larger-flat-endmill" => Some(Self::LargerFlatEndmill),
             "smaller-flat-endmill" => Some(Self::SmallerFlatEndmill),
             "short-stickout-endmill" => Some(Self::ShortStickoutEndmill),
             "short-flute-endmill" => Some(Self::ShortFluteEndmill),
+            "reduced-flute-wider-shank" => Some(Self::ReducedFluteWiderShank),
+            "limited-stickout" => Some(Self::LimitedStickout),
             _ => None,
         }
     }
@@ -189,12 +302,23 @@ pub enum CamOpKind {
     Parallel3D,
     Scallop3D,
     Adaptive3D,
+    Waterline3D,
     Facing,
     Undercut3D,
+    SlotUndercut,
+    Dovetail,
     Deburr3D,
     Pocket2D,
     Adaptive2D,
     Contour2D,
+    Drilling,
+    HelicalBore,
+    HelicalThreadMill,
+    EdgeChamfer,
+    CurveTrace,
+    VCarve,
+    Rotary2Linear,
+    Rotary4AxisSim,
 }
 
 impl CamOpKind {
@@ -204,11 +328,20 @@ impl CamOpKind {
             Self::Parallel3D => OperationKind::Parallel3D,
             Self::Scallop3D => OperationKind::Scallop3D,
             Self::Adaptive3D => OperationKind::Adaptive3D,
+            Self::Waterline3D => OperationKind::Waterline3D,
             Self::Facing => OperationKind::Facing,
             Self::Undercut3D => OperationKind::Undercut3D,
+            Self::SlotUndercut => OperationKind::SlotUndercut,
+            Self::Dovetail => OperationKind::Dovetail,
             Self::Deburr3D => OperationKind::Deburr3D,
             Self::Pocket2D | Self::Adaptive2D => OperationKind::Pocket2D,
             Self::Contour2D => OperationKind::Contour2D,
+            Self::Drilling | Self::HelicalBore => OperationKind::DrillBore,
+            Self::HelicalThreadMill => OperationKind::ThreadMill,
+            Self::EdgeChamfer | Self::CurveTrace => OperationKind::ChamferTrace,
+            Self::VCarve => OperationKind::VCarve,
+            Self::Rotary2Linear => OperationKind::Rotary2Linear,
+            Self::Rotary4AxisSim => OperationKind::Rotary4AxisSim,
         }
     }
 
@@ -218,12 +351,23 @@ impl CamOpKind {
             Self::Parallel3D => "3D Parallel",
             Self::Scallop3D => "3D Scallop",
             Self::Adaptive3D => "3D Adaptive",
+            Self::Waterline3D => "3D Waterline",
             Self::Facing => "Facing",
             Self::Undercut3D => "3D Undercut",
+            Self::SlotUndercut => "T-Slot Undercut",
+            Self::Dovetail => "Dovetail Undercut",
             Self::Deburr3D => "3D Edge Deburring",
             Self::Pocket2D => "2D Pocket",
             Self::Adaptive2D => "2D Adaptive",
             Self::Contour2D => "2D Contour",
+            Self::Drilling => "Drilling",
+            Self::HelicalBore => "Helical Bore",
+            Self::HelicalThreadMill => "Helical Thread Mill",
+            Self::EdgeChamfer => "Edge Chamfer",
+            Self::CurveTrace => "Curve Trace",
+            Self::VCarve => "V-Carve",
+            Self::Rotary2Linear => "Rotary 2-Linear",
+            Self::Rotary4AxisSim => "Simultaneous 4-Axis",
         }
     }
 }
@@ -234,12 +378,23 @@ impl StepParam for CamOpKind {
         "3d-parallel",
         "3d-scallop",
         "3d-adaptive",
+        "3d-waterline",
         "facing",
         "3d-undercut",
+        "slot-undercut",
+        "dovetail",
         "3d-edge-deburring",
         "2d-pocket",
         "2d-adaptive",
         "2d-contour",
+        "drilling",
+        "helical-bore",
+        "helical-thread-mill",
+        "edge-chamfer",
+        "curve-trace",
+        "v-carve",
+        "rotary-2-linear",
+        "rotary-4-axis-sim",
     ];
     const REQUIRE_KEBAB_CASE: bool = true;
 
@@ -248,12 +403,23 @@ impl StepParam for CamOpKind {
             "3d-parallel" => Some(Self::Parallel3D),
             "3d-scallop" => Some(Self::Scallop3D),
             "3d-adaptive" => Some(Self::Adaptive3D),
+            "3d-waterline" => Some(Self::Waterline3D),
             "facing" => Some(Self::Facing),
             "3d-undercut" => Some(Self::Undercut3D),
+            "slot-undercut" => Some(Self::SlotUndercut),
+            "dovetail" => Some(Self::Dovetail),
             "3d-edge-deburring" => Some(Self::Deburr3D),
             "2d-pocket" => Some(Self::Pocket2D),
             "2d-adaptive" => Some(Self::Adaptive2D),
             "2d-contour" => Some(Self::Contour2D),
+            "drilling" => Some(Self::Drilling),
+            "helical-bore" => Some(Self::HelicalBore),
+            "helical-thread-mill" => Some(Self::HelicalThreadMill),
+            "edge-chamfer" => Some(Self::EdgeChamfer),
+            "curve-trace" => Some(Self::CurveTrace),
+            "v-carve" => Some(Self::VCarve),
+            "rotary-2-linear" => Some(Self::Rotary2Linear),
+            "rotary-4-axis-sim" => Some(Self::Rotary4AxisSim),
             _ => None,
         }
     }
@@ -310,6 +476,7 @@ pub enum BoundaryModifier {
     CollapsedNegativeOffsets,
     HalfPartRegion,
     LShapedDeckAroundBoss,
+    InsetBossRegion,
 }
 
 impl StepParam for BoundaryModifier {
@@ -326,6 +493,7 @@ impl StepParam for BoundaryModifier {
         "collapsed-negative-offsets",
         "half-part-region",
         "l-shaped-deck-around-boss",
+        "inset-boss-region",
     ];
     const REQUIRE_KEBAB_CASE: bool = true;
 
@@ -342,6 +510,7 @@ impl StepParam for BoundaryModifier {
             "collapsed-negative-offsets" => Some(Self::CollapsedNegativeOffsets),
             "half-part-region" => Some(Self::HalfPartRegion),
             "l-shaped-deck-around-boss" => Some(Self::LShapedDeckAroundBoss),
+            "inset-boss-region" => Some(Self::InsetBossRegion),
             _ => None,
         }
     }
@@ -359,6 +528,61 @@ pub enum OpPassModifier {
     RestMachiningFromPrevious,
     OpenChainTangentialExtension,
     ClipToStockBounds,
+    EnclosedHelicalPocket,
+    OutsideBossToStock,
+    UndersizedNarrowPocket,
+    WideInsideOutPocket,
+    OuterPerimeterProfile,
+    RoughingAndFinishingPasses,
+    AutomaticSeamTabs,
+    SharpCornerPocket,
+    FixtureAvoidanceClearance,
+    DeepPeckBreakthrough,
+    ChipBreakingBreakthrough,
+    InnerArcFeedAndChipClear,
+    CenterlineFeedCompensation,
+    TwoStageFlatClearing,
+    MaleInlayPlug,
+    AcuteCornerContour,
+    PositiveGougeTolerance,
+    ShelfWallClearance,
+    OpenEndedUndercut,
+    UndersideBackChamfer,
+    LifecyclePregeneratedExtra,
+    CornerAndConcaveArcPocket,
+    AggressiveLowPowerCut,
+    OverhangAvoidanceComparison,
+    AutoDetectSharpUpperEdges,
+    PositiveNeckClearance,
+    PilotHoleThroughPlate,
+    PreDrilledInternalThread,
+    ThreadMillFaultTarget,
+    MissingPreslotUndercut,
+    ReachCornerAndHoleComparison,
+    ReachDeepPocketComparison,
+    ExcessiveDepthRouterFacing,
+    HeavySlottingPowerComparison,
+    UncompensatedDeepHelicalBore,
+    ExplicitAxialSectorTowardChuck,
+    IndexedInitialAngle,
+    IndexedRestCarryoverAngle,
+    InvertedAngularSpan,
+    WrappedChuckIntrusion,
+    DualAxisSpiralAndAxial,
+    WrappedCylindricalPocket,
+    IndexedFourShaftFlats,
+    DualAxisAutoTiltAndFlowline,
+    SteppedRadialTopCeiling,
+    ChuckIntrudingWrapAndIndex,
+    Over360WrappedContour,
+    CuspHeightRotaryFinishing,
+    RotaryTurningMetrology,
+    BoxStockSpiralRoughing,
+    EccentricMultiDepthRoughing,
+    EccentricAutoTiltFinishing,
+    RotaryAdvisorAndCycleParity,
+    PolarVoidAndStubMetrology,
+    OverhangingRoofTslotUndercut,
 }
 
 impl StepParam for OpPassModifier {
@@ -371,6 +595,61 @@ impl StepParam for OpPassModifier {
         "rest-machining-from-previous",
         "open-chain-tangential-extension",
         "clip-to-stock-bounds",
+        "enclosed-helical-pocket",
+        "outside-boss-to-stock",
+        "undersized-narrow-pocket",
+        "wide-inside-out-pocket",
+        "outer-perimeter-profile",
+        "roughing-and-finishing-passes",
+        "automatic-seam-tabs",
+        "sharp-corner-pocket",
+        "fixture-avoidance-clearance",
+        "deep-peck-breakthrough",
+        "chip-breaking-breakthrough",
+        "inner-arc-feed-and-chip-clear",
+        "centerline-feed-compensation",
+        "two-stage-flat-clearing",
+        "male-inlay-plug",
+        "acute-corner-contour",
+        "positive-gouge-tolerance",
+        "shelf-wall-clearance",
+        "open-ended-undercut",
+        "underside-back-chamfer",
+        "lifecycle-pregenerated-extra",
+        "corner-and-concave-arc-pocket",
+        "aggressive-low-power-cut",
+        "overhang-avoidance-comparison",
+        "auto-detect-sharp-upper-edges",
+        "positive-neck-clearance",
+        "pilot-hole-through-plate",
+        "pre-drilled-internal-thread",
+        "thread-mill-fault-target",
+        "missing-preslot-undercut",
+        "reach-corner-and-hole-comparison",
+        "reach-deep-pocket-comparison",
+        "excessive-depth-router-facing",
+        "heavy-slotting-power-comparison",
+        "uncompensated-deep-helical-bore",
+        "explicit-axial-sector-toward-chuck",
+        "indexed-initial-angle",
+        "indexed-rest-carryover-angle",
+        "inverted-angular-span",
+        "wrapped-chuck-intrusion",
+        "dual-axis-spiral-and-axial",
+        "wrapped-cylindrical-pocket",
+        "indexed-four-shaft-flats",
+        "dual-axis-auto-tilt-and-flowline",
+        "stepped-radial-top-ceiling",
+        "chuck-intruding-wrap-and-index",
+        "over-360-wrapped-contour",
+        "cusp-height-rotary-finishing",
+        "rotary-turning-metrology",
+        "box-stock-spiral-roughing",
+        "eccentric-multi-depth-roughing",
+        "eccentric-auto-tilt-finishing",
+        "rotary-advisor-and-cycle-parity",
+        "polar-void-and-stub-metrology",
+        "overhanging-roof-tslot-undercut",
     ];
     const REQUIRE_KEBAB_CASE: bool = true;
 
@@ -383,6 +662,61 @@ impl StepParam for OpPassModifier {
             "rest-machining-from-previous" => Some(Self::RestMachiningFromPrevious),
             "open-chain-tangential-extension" => Some(Self::OpenChainTangentialExtension),
             "clip-to-stock-bounds" => Some(Self::ClipToStockBounds),
+            "enclosed-helical-pocket" => Some(Self::EnclosedHelicalPocket),
+            "outside-boss-to-stock" => Some(Self::OutsideBossToStock),
+            "undersized-narrow-pocket" => Some(Self::UndersizedNarrowPocket),
+            "wide-inside-out-pocket" => Some(Self::WideInsideOutPocket),
+            "outer-perimeter-profile" => Some(Self::OuterPerimeterProfile),
+            "roughing-and-finishing-passes" => Some(Self::RoughingAndFinishingPasses),
+            "automatic-seam-tabs" => Some(Self::AutomaticSeamTabs),
+            "sharp-corner-pocket" => Some(Self::SharpCornerPocket),
+            "fixture-avoidance-clearance" => Some(Self::FixtureAvoidanceClearance),
+            "deep-peck-breakthrough" => Some(Self::DeepPeckBreakthrough),
+            "chip-breaking-breakthrough" => Some(Self::ChipBreakingBreakthrough),
+            "inner-arc-feed-and-chip-clear" => Some(Self::InnerArcFeedAndChipClear),
+            "centerline-feed-compensation" => Some(Self::CenterlineFeedCompensation),
+            "two-stage-flat-clearing" => Some(Self::TwoStageFlatClearing),
+            "male-inlay-plug" => Some(Self::MaleInlayPlug),
+            "acute-corner-contour" => Some(Self::AcuteCornerContour),
+            "positive-gouge-tolerance" => Some(Self::PositiveGougeTolerance),
+            "shelf-wall-clearance" => Some(Self::ShelfWallClearance),
+            "open-ended-undercut" => Some(Self::OpenEndedUndercut),
+            "underside-back-chamfer" => Some(Self::UndersideBackChamfer),
+            "lifecycle-pregenerated-extra" => Some(Self::LifecyclePregeneratedExtra),
+            "corner-and-concave-arc-pocket" => Some(Self::CornerAndConcaveArcPocket),
+            "aggressive-low-power-cut" => Some(Self::AggressiveLowPowerCut),
+            "overhang-avoidance-comparison" => Some(Self::OverhangAvoidanceComparison),
+            "auto-detect-sharp-upper-edges" => Some(Self::AutoDetectSharpUpperEdges),
+            "positive-neck-clearance" => Some(Self::PositiveNeckClearance),
+            "pilot-hole-through-plate" => Some(Self::PilotHoleThroughPlate),
+            "pre-drilled-internal-thread" => Some(Self::PreDrilledInternalThread),
+            "thread-mill-fault-target" => Some(Self::ThreadMillFaultTarget),
+            "missing-preslot-undercut" => Some(Self::MissingPreslotUndercut),
+            "reach-corner-and-hole-comparison" => Some(Self::ReachCornerAndHoleComparison),
+            "reach-deep-pocket-comparison" => Some(Self::ReachDeepPocketComparison),
+            "excessive-depth-router-facing" => Some(Self::ExcessiveDepthRouterFacing),
+            "heavy-slotting-power-comparison" => Some(Self::HeavySlottingPowerComparison),
+            "uncompensated-deep-helical-bore" => Some(Self::UncompensatedDeepHelicalBore),
+            "explicit-axial-sector-toward-chuck" => Some(Self::ExplicitAxialSectorTowardChuck),
+            "indexed-initial-angle" => Some(Self::IndexedInitialAngle),
+            "indexed-rest-carryover-angle" => Some(Self::IndexedRestCarryoverAngle),
+            "inverted-angular-span" => Some(Self::InvertedAngularSpan),
+            "wrapped-chuck-intrusion" => Some(Self::WrappedChuckIntrusion),
+            "dual-axis-spiral-and-axial" => Some(Self::DualAxisSpiralAndAxial),
+            "wrapped-cylindrical-pocket" => Some(Self::WrappedCylindricalPocket),
+            "indexed-four-shaft-flats" => Some(Self::IndexedFourShaftFlats),
+            "dual-axis-auto-tilt-and-flowline" => Some(Self::DualAxisAutoTiltAndFlowline),
+            "stepped-radial-top-ceiling" => Some(Self::SteppedRadialTopCeiling),
+            "chuck-intruding-wrap-and-index" => Some(Self::ChuckIntrudingWrapAndIndex),
+            "over-360-wrapped-contour" => Some(Self::Over360WrappedContour),
+            "cusp-height-rotary-finishing" => Some(Self::CuspHeightRotaryFinishing),
+            "rotary-turning-metrology" => Some(Self::RotaryTurningMetrology),
+            "box-stock-spiral-roughing" => Some(Self::BoxStockSpiralRoughing),
+            "eccentric-multi-depth-roughing" => Some(Self::EccentricMultiDepthRoughing),
+            "eccentric-auto-tilt-finishing" => Some(Self::EccentricAutoTiltFinishing),
+            "rotary-advisor-and-cycle-parity" => Some(Self::RotaryAdvisorAndCycleParity),
+            "polar-void-and-stub-metrology" => Some(Self::PolarVoidAndStubMetrology),
+            "overhanging-roof-tslot-undercut" => Some(Self::OverhangingRoofTslotUndercut),
             _ => None,
         }
     }
@@ -394,7 +728,9 @@ impl StepParam for OpPassModifier {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FixturePreset {
     WorkholdingClampOverlappingCut,
+    WorkholdingClampWithClearance,
     SpoilboardWithAllowedOvercut,
+    RotaryChuckKeepout,
 }
 
 impl FixturePreset {
@@ -404,7 +740,11 @@ impl FixturePreset {
             Self::WorkholdingClampOverlappingCut => {
                 ContextFixtureSpec::WorkholdingClampOverlappingCut
             }
+            Self::WorkholdingClampWithClearance => {
+                ContextFixtureSpec::WorkholdingClampWithClearance
+            }
             Self::SpoilboardWithAllowedOvercut => ContextFixtureSpec::SpoilboardWithAllowedOvercut,
+            Self::RotaryChuckKeepout => ContextFixtureSpec::RotaryChuckKeepout,
         }
     }
 }
@@ -413,14 +753,18 @@ impl StepParam for FixturePreset {
     const TYPE_NAME: &'static str = "FixturePreset";
     const VARIANTS: &'static [&'static str] = &[
         "workholding-clamp-overlapping-cut",
+        "workholding-clamp-with-clearance",
         "spoilboard-with-allowed-overcut",
+        "rotary-chuck-keepout",
     ];
     const REQUIRE_KEBAB_CASE: bool = true;
 
     fn parse(token: &str) -> Option<Self> {
         match token {
             "workholding-clamp-overlapping-cut" => Some(Self::WorkholdingClampOverlappingCut),
+            "workholding-clamp-with-clearance" => Some(Self::WorkholdingClampWithClearance),
             "spoilboard-with-allowed-overcut" => Some(Self::SpoilboardWithAllowedOvercut),
+            "rotary-chuck-keepout" => Some(Self::RotaryChuckKeepout),
             _ => None,
         }
     }

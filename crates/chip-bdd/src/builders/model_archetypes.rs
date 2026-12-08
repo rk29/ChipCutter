@@ -8,13 +8,26 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use chip_cad::{
-    CadDocument, CadKernel, MeshImportOptions, MonstertruckKernel, load_mesh_cad_document,
+    CadDocument, CadKernel, FaceId, MeshImportOptions, MonstertruckKernel, SurfaceKind,
+    load_mesh_cad_document,
 };
-use chip_fixtures::{sample_machined_plate_step, tutorial_adaptive_pocket_step};
+use chip_cam::{ThreadFormKind, compute_thread_minor_diameter_mm};
+use chip_fixtures::{
+    sample_helical_flute_shaft_stl_bytes, sample_machined_plate_step,
+    sample_multi_feature_bracket_step, sample_overhang_flange_step, sample_rotary_shaft_stl_bytes,
+    tutorial_adaptive_pocket_step,
+};
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3};
+use monstertruck_modeling::{Face, Point3, Shell, Solid, Vector3, Wire, builder};
 
 use crate::{
-    builders::geometry::{build_block_step_and_doc_named, encode_binary_stl, push_box_tris},
+    builders::geometry::{
+        build_block_step_and_doc_named, build_box_crankshaft_stl, build_curved_dome_stl,
+        build_eccentric_throw_crankshaft_stl, build_parametric_plate_step,
+        build_pocketed_plate_step, build_rotary_shaft_stl, encode_binary_stl,
+        encode_binary_stl_f32, push_box_tris, push_x_cylinder_tris, serialize_solid_step,
+        serialize_solid_step_bytes,
+    },
     context::{ModelArchetype, ModelFeatures, ModelFormat, ThroughHoleDescriptor},
     gen_ctx::GenCtx,
     registry::StepError,
@@ -43,6 +56,30 @@ pub fn build_model_archetype(
         ModelArchetype::LShapedRaisedBoss => build_l_shaped_raised_boss(rng),
         ModelArchetype::PocketedPlateWithIsland => build_pocketed_plate_with_island(),
         ModelArchetype::PrismaticBlock => build_prismatic_block(rng, false),
+        ModelArchetype::PocketedPlate => build_pocketed_plate(rng),
+        ModelArchetype::ThroughHolePlate => build_through_hole_plate(rng),
+        ModelArchetype::DeepBorePlate => build_deep_bore_plate(rng),
+        ModelArchetype::ThreadedBorePlate => build_threaded_bore_plate(rng),
+        ModelArchetype::SteppedBossPlate => build_stepped_boss_plate(rng),
+        ModelArchetype::CurvedDome => build_curved_dome(rng),
+        ModelArchetype::BossedCurvedPlate => build_bossed_curved_plate(rng),
+        ModelArchetype::OverhangingRoof => build_overhanging_roof(rng),
+        ModelArchetype::SteppedShelfWall => build_stepped_shelf_wall(rng),
+        ModelArchetype::OverhangingTFlange => build_overhanging_t_flange(rng, false),
+        ModelArchetype::TallOverhangingTFlange => build_overhanging_t_flange(rng, true),
+        ModelArchetype::OverhangingBridge => build_overhanging_bridge(rng),
+        ModelArchetype::PrismaticBracket => build_prismatic_bracket(),
+        ModelArchetype::OverhangFlange => build_overhang_flange(),
+        ModelArchetype::SlopedOverhangingWall => build_sloped_overhanging_wall(rng),
+        ModelArchetype::FilletedPocketPlate => build_filleted_pocket_plate(rng, false),
+        ModelArchetype::DeepFilletedPocketPlate => build_filleted_pocket_plate(rng, true),
+        ModelArchetype::RotaryShaft => build_sample_rotary_shaft(),
+        ModelArchetype::HelicalFluteShaft => build_helical_flute_shaft(),
+        ModelArchetype::LobedRotaryShaft => build_lobed_rotary_shaft(rng),
+        ModelArchetype::RotarySquareBar => build_rotary_square_bar(rng),
+        ModelArchetype::BoxCrankshaft => build_box_crankshaft(),
+        ModelArchetype::EccentricCrankshaft => build_eccentric_crankshaft(),
+        ModelArchetype::EccentricVoidShaft => build_eccentric_void_shaft(rng),
     }
 }
 
@@ -281,6 +318,515 @@ fn build_pocketed_plate_with_island() -> Result<GeneratedArchetype, StepError> {
     })
 }
 
+fn build_pocketed_plate(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
+    let lx = rng.f64_step("adaptive_plate_x_mm", 90.0, 110.0, 4.0);
+    let ly = rng.f64_step("adaptive_plate_y_mm", 74.0, 92.0, 4.0);
+    let lz = rng.f64_step("adaptive_plate_z_mm", 14.0, 20.0, 2.0);
+    let pkt_margin = rng.f64_step("adaptive_pocket_margin_mm", 7.0, 10.0, 1.0);
+    let pkt_depth = rng.f64_step("adaptive_pocket_depth_mm", 4.0, 6.0, 0.5);
+
+    let file_name = ModelArchetype::PocketedPlate.default_file_name();
+    let step = build_pocketed_plate_step(lx, ly, lz, pkt_margin, pkt_depth)?;
+    let doc = MonstertruckKernel
+        .load_step_bytes(file_name, step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+        .map_err(|e| StepError::Execution(format!("load pocketed plate STEP: {e}")))?;
+
+    let mut features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::PocketedPlate),
+        file_name,
+        ModelFormat::Step,
+        doc.aabb_mm.min,
+        doc.aabb_mm.max,
+    );
+    features.pocket_margin_mm = Some(pkt_margin);
+    features.pocket_floor_z_mm = Some(lz - pkt_depth);
+    features.pocket_bounds_xy = Some((
+        DVec2::new(pkt_margin, pkt_margin),
+        DVec2::new(lx - pkt_margin, ly - pkt_margin),
+    ));
+
+    Ok(GeneratedArchetype {
+        doc,
+        bytes: step.into_bytes(),
+        features,
+    })
+}
+
+fn build_through_hole_plate(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
+    let lx = rng.f64_step("drill_lx_mm", 64.0, 84.0, 4.0);
+    let ly = rng.f64_step("drill_ly_mm", 48.0, 64.0, 4.0);
+    let lz = rng.f64_step("drill_lz_mm", 10.0, 18.0, 2.0);
+    // Keep hole diameter in [5.0..6.0] mm so `larger-twist-drill` / `larger-flat-endmill` (10 mm)
+    // is always strictly oversized when testing undersized-hole rejection.
+    let hole_d = rng.f64_step("drill_dia_mm", 5.0, 6.0, 0.5);
+    let r = 0.5 * hole_d;
+    let holes = [(0.3 * lx, 0.5 * ly, r), (0.7 * lx, 0.5 * ly, r)];
+    let file_name = ModelArchetype::ThroughHolePlate.default_file_name();
+    let step = build_parametric_plate_step(file_name, [lx, ly, lz], 0.0, &holes, &[], false)?;
+    let doc = MonstertruckKernel
+        .load_step_bytes(file_name, step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+        .map_err(|e| StepError::Execution(format!("load through-hole plate STEP: {e}")))?;
+
+    let mut features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::ThroughHolePlate),
+        file_name,
+        ModelFormat::Step,
+        DVec3::ZERO,
+        DVec3::new(lx, ly, lz),
+    );
+    features.through_holes = holes
+        .iter()
+        .map(|&(cx, cy, hr)| ThroughHoleDescriptor {
+            center_xy: DVec2::new(cx, cy),
+            radius_mm: hr,
+        })
+        .collect();
+
+    Ok(GeneratedArchetype {
+        doc,
+        bytes: step.into_bytes(),
+        features,
+    })
+}
+
+fn build_deep_bore_plate(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
+    let tool_d = rng.f64_step("bore_tool_d_mm", 4.0, 6.0, 1.0);
+    let hole_d = (tool_d * rng.f64_range("bore_dia_ratio", 1.48, 1.72) * 2.0).round() * 0.5;
+    let lz = rng.f64_step("bore_depth_mm", 18.0, 26.0, 2.0);
+    let lx = 50.0;
+    let ly = 50.0;
+    let file_name = ModelArchetype::DeepBorePlate.default_file_name();
+    let step = build_parametric_plate_step(
+        file_name,
+        [lx, ly, lz],
+        0.0,
+        &[(0.5 * lx, 0.5 * ly, 0.5 * hole_d)],
+        &[],
+        false,
+    )?;
+    let doc = MonstertruckKernel
+        .load_step_bytes(file_name, step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+        .map_err(|e| StepError::Execution(format!("load deep bore plate STEP: {e}")))?;
+
+    let mut features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::DeepBorePlate),
+        file_name,
+        ModelFormat::Step,
+        DVec3::ZERO,
+        DVec3::new(lx, ly, lz),
+    );
+    features.through_holes.push(ThroughHoleDescriptor {
+        center_xy: DVec2::new(0.5 * lx, 0.5 * ly),
+        radius_mm: 0.5 * hole_d,
+    });
+    features.bore_tool_d_mm = Some(tool_d);
+
+    Ok(GeneratedArchetype {
+        doc,
+        bytes: step.into_bytes(),
+        features,
+    })
+}
+
+fn build_threaded_bore_plate(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
+    let &(major_d, pitch, _tool_d) = rng
+        .pick(
+            "thread_iso_spec",
+            &[
+                (8.0_f64, 1.25_f64, 4.8_f64),
+                (10.0_f64, 1.5_f64, 6.0_f64),
+                (12.0_f64, 1.75_f64, 7.2_f64),
+            ],
+        )
+        .ok_or_else(|| StepError::Execution("pick ISO thread spec".to_string()))?;
+    let minor_d =
+        compute_thread_minor_diameter_mm(ThreadFormKind::InternalHole, major_d, pitch, 60.0);
+    let lz = rng.f64_step("thread_plate_z_mm", 12.0, 18.0, 2.0);
+    let lx = 56.0;
+    let ly = 56.0;
+    let file_name = ModelArchetype::ThreadedBorePlate.default_file_name();
+    let step = build_parametric_plate_step(
+        file_name,
+        [lx, ly, lz],
+        0.0,
+        &[(0.5 * lx, 0.5 * ly, 0.5 * minor_d)],
+        &[],
+        false,
+    )?;
+    let doc = MonstertruckKernel
+        .load_step_bytes(file_name, step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+        .map_err(|e| StepError::Execution(format!("load threaded bore plate STEP: {e}")))?;
+
+    let mut features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::ThreadedBorePlate),
+        file_name,
+        ModelFormat::Step,
+        DVec3::ZERO,
+        DVec3::new(lx, ly, lz),
+    );
+    features.through_holes.push(ThroughHoleDescriptor {
+        center_xy: DVec2::new(0.5 * lx, 0.5 * ly),
+        radius_mm: 0.5 * minor_d,
+    });
+    features.thread_spec_mm = Some((major_d, minor_d, pitch));
+
+    Ok(GeneratedArchetype {
+        doc,
+        bytes: step.into_bytes(),
+        features,
+    })
+}
+
+fn build_stepped_boss_plate(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
+    let base_x = rng.f64_step("chamf_base_x_mm", 64.0, 80.0, 4.0);
+    let base_y = rng.f64_step("chamf_base_y_mm", 52.0, 68.0, 4.0);
+    let base_h = rng.f64_step("chamf_base_h_mm", 6.0, 10.0, 2.0);
+    let margin = rng.f64_step("chamf_margin_mm", 10.0, 14.0, 2.0);
+    let boss_h = rng.f64_step("chamf_boss_h_mm", 6.0, 10.0, 1.0);
+    let top_z = base_h + boss_h;
+
+    let file_name = ModelArchetype::SteppedBossPlate.default_file_name();
+    let step = build_stepped_boss_step_named(file_name, base_x, base_y, base_h, margin, boss_h)?;
+    let doc = MonstertruckKernel
+        .load_step_bytes(file_name, step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+        .map_err(|e| StepError::Execution(format!("load stepped boss plate STEP: {e}")))?;
+
+    let mut features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::SteppedBossPlate),
+        file_name,
+        ModelFormat::Step,
+        DVec3::ZERO,
+        DVec3::new(base_x, base_y, top_z),
+    );
+    features.deck_z_mm = Some(base_h);
+    features.boss_top_z_mm = Some(top_z);
+    features.boss_bounds_xy = Some((
+        DVec2::new(margin, margin),
+        DVec2::new(base_x - margin, base_y - margin),
+    ));
+
+    Ok(GeneratedArchetype {
+        doc,
+        bytes: step.into_bytes(),
+        features,
+    })
+}
+
+fn build_stepped_boss_step_named(
+    file_name: &str,
+    base_x: f64,
+    base_y: f64,
+    base_h: f64,
+    margin: f64,
+    boss_h: f64,
+) -> Result<String, StepError> {
+    let v0 = builder::vertex(Point3::new(0.0, 0.0, 0.0));
+    let v1 = builder::vertex(Point3::new(base_x, 0.0, 0.0));
+    let v2 = builder::vertex(Point3::new(base_x, base_y, 0.0));
+    let v3 = builder::vertex(Point3::new(0.0, base_y, 0.0));
+    let outer_wire: Wire = vec![
+        builder::line(&v0, &v1),
+        builder::line(&v1, &v2),
+        builder::line(&v2, &v3),
+        builder::line(&v3, &v0),
+    ]
+    .into();
+    let base_face = builder::try_attach_plane(vec![outer_wire])
+        .map_err(|e| StepError::Execution(format!("stepped base plane: {e}")))?;
+    let base_solid = builder::extrude(&base_face, Vector3::new(0.0, 0.0, base_h));
+    let mut shell_faces: Vec<Face> = base_solid
+        .into_boundaries()
+        .into_iter()
+        .next()
+        .ok_or_else(|| StepError::Execution("missing base shell".to_string()))?
+        .into_iter()
+        .collect();
+    let old_top = shell_faces
+        .pop()
+        .ok_or_else(|| StepError::Execution("empty base shell".to_string()))?;
+    let mut step_wires = old_top.boundaries();
+
+    let b0 = builder::vertex(Point3::new(margin, margin, base_h));
+    let b1 = builder::vertex(Point3::new(base_x - margin, margin, base_h));
+    let b2 = builder::vertex(Point3::new(base_x - margin, base_y - margin, base_h));
+    let b3 = builder::vertex(Point3::new(margin, base_y - margin, base_h));
+    let boss_wire: Wire = vec![
+        builder::line(&b0, &b1),
+        builder::line(&b1, &b2),
+        builder::line(&b2, &b3),
+        builder::line(&b3, &b0),
+    ]
+    .into();
+    let boss_base = builder::try_attach_plane(vec![boss_wire])
+        .map_err(|e| StepError::Execution(format!("boss base plane: {e}")))?;
+    let boss_solid = builder::extrude(&boss_base, Vector3::new(0.0, 0.0, boss_h));
+    let mut boss_faces: Vec<Face> = boss_solid
+        .into_boundaries()
+        .into_iter()
+        .next()
+        .ok_or_else(|| StepError::Execution("missing boss shell".to_string()))?
+        .into_iter()
+        .collect();
+    let boss_bottom = boss_faces.remove(0);
+    let boss_footprint_wire = boss_bottom
+        .boundaries()
+        .into_iter()
+        .next()
+        .ok_or_else(|| StepError::Execution("missing boss footprint wire".to_string()))?;
+    step_wires.push(boss_footprint_wire);
+
+    let step_face = builder::try_attach_plane(step_wires)
+        .map_err(|e| StepError::Execution(format!("stepped flange face: {e}")))?;
+    shell_faces.push(step_face);
+    shell_faces.extend(boss_faces);
+
+    let shell: Shell = shell_faces.into();
+    let solid = Solid::try_new(vec![shell])
+        .map_err(|e| StepError::Execution(format!("non-manifold stepped boss solid: {e}")))?;
+    serialize_solid_step(solid, file_name)
+}
+
+fn build_curved_dome(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
+    let lx = rng.f64_step("dome_x_mm", 44.0, 60.0, 4.0);
+    let ly = rng.f64_step("dome_y_mm", 44.0, 60.0, 4.0);
+    let base_h = rng.f64_step("dome_base_h_mm", 5.0, 8.0, 1.0);
+    let amp = rng.f64_step("dome_amp_mm", 6.0, 10.0, 1.0);
+
+    let bytes = build_curved_dome_stl(lx, ly, base_h, amp, 28);
+    let file_name = ModelArchetype::CurvedDome.default_file_name();
+    let doc = load_mesh_cad_document(file_name, &bytes, &MeshImportOptions::default())
+        .map_err(|e| StepError::Execution(format!("load curved dome STL: {e}")))?;
+
+    let mut features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::CurvedDome),
+        file_name,
+        ModelFormat::Stl,
+        doc.aabb_mm.min,
+        doc.aabb_mm.max,
+    );
+    features.base_height_mm = Some(base_h);
+
+    Ok(GeneratedArchetype {
+        doc,
+        bytes,
+        features,
+    })
+}
+
+fn build_bossed_curved_plate(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
+    let lx = rng.f64_step("s1_part_x_mm", 60.0, 76.0, 4.0);
+    let ly = rng.f64_step("s1_part_y_mm", 56.0, 72.0, 4.0);
+    let base_h = rng.f64_step("s1_base_h_mm", 5.0, 8.0, 1.0);
+    let boss_h = rng.f64_step("s1_boss_h_mm", 6.0, 9.0, 1.0);
+    let boss_r = rng.f64_step("s1_boss_r_mm", 7.0, 10.0, 1.0);
+
+    let bytes = build_bossed_plate_stl(lx, ly, base_h, boss_r, boss_h, 36);
+    let file_name = ModelArchetype::BossedCurvedPlate.default_file_name();
+    let doc = load_mesh_cad_document(file_name, &bytes, &MeshImportOptions::default())
+        .map_err(|e| StepError::Execution(format!("load bossed plate STL: {e}")))?;
+
+    let mut features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::BossedCurvedPlate),
+        file_name,
+        ModelFormat::Stl,
+        doc.aabb_mm.min,
+        doc.aabb_mm.max,
+    );
+    features.base_height_mm = Some(base_h);
+    features.boss_top_z_mm = Some(base_h + boss_h);
+    features.island_radius_mm = Some(boss_r);
+
+    Ok(GeneratedArchetype {
+        doc,
+        bytes,
+        features,
+    })
+}
+
+fn build_overhanging_roof(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
+    let base_half_x = rng.f64_step("s2_base_half_x_mm", 34.0, 42.0, 2.0);
+    let roof_half_x = rng.f64_step("s2_roof_half_x_mm", 18.0, 24.0, 2.0);
+    let overhang_wing = rng.f64_step("s2_overhang_wing_mm", 7.0, 10.0, 1.0);
+    let stem_half_x = (roof_half_x - overhang_wing).max(6.0);
+    let ly = rng.f64_step("s2_part_ly_mm", 28.0, 38.0, 2.0);
+    let base_h = rng.f64_step("s2_base_h_mm", 4.0, 6.0, 1.0);
+    let cavity_h = rng.f64_step("s2_cavity_h_mm", 7.0, 10.0, 1.0);
+    let roof_t = rng.f64_step("s2_roof_t_mm", 4.0, 6.0, 1.0);
+
+    let roof_bot_z = base_h + cavity_h;
+    let roof_top_z = roof_bot_z + roof_t;
+    let profile = [
+        (-base_half_x, 0.0),
+        (base_half_x, 0.0),
+        (base_half_x, base_h),
+        (stem_half_x, base_h),
+        (stem_half_x, roof_bot_z),
+        (roof_half_x, roof_bot_z),
+        (roof_half_x, roof_top_z),
+        (-roof_half_x, roof_top_z),
+        (-roof_half_x, roof_bot_z),
+        (-stem_half_x, roof_bot_z),
+        (-stem_half_x, base_h),
+        (-base_half_x, base_h),
+    ];
+    let file_name = ModelArchetype::OverhangingRoof.default_file_name();
+    let step = build_extruded_xz_profile_step(&profile, ly, file_name)?;
+    let doc = MonstertruckKernel
+        .load_step_bytes(file_name, step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+        .map_err(|e| StepError::Execution(format!("load overhang roof STEP: {e}")))?;
+
+    let mut features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::OverhangingRoof),
+        file_name,
+        ModelFormat::Step,
+        doc.aabb_mm.min,
+        doc.aabb_mm.max,
+    );
+    features.overhang_roof_spec = Some([roof_half_x, stem_half_x, base_h, roof_bot_z, roof_top_z]);
+
+    Ok(GeneratedArchetype {
+        doc,
+        bytes: step.into_bytes(),
+        features,
+    })
+}
+
+fn build_stepped_shelf_wall(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
+    let lx = rng.f64_step("s3_part_x_mm", 54.0, 72.0, 4.0);
+    let ly = rng.f64_step("s3_part_y_mm", 32.0, 46.0, 2.0);
+    let wall_w = rng.f64_step("s3_wall_w_mm", 12.0, 18.0, 2.0);
+    let shelf_h = rng.f64_step("s3_shelf_h_mm", 8.0, 12.0, 2.0);
+    let wall_extra = rng.f64_step("s3_wall_extra_h_mm", 12.0, 18.0, 2.0);
+    let wall_h = shelf_h + wall_extra;
+
+    let profile = [
+        (0.0, 0.0),
+        (lx, 0.0),
+        (lx, shelf_h),
+        (wall_w, shelf_h),
+        (wall_w, wall_h),
+        (0.0, wall_h),
+    ];
+    let file_name = ModelArchetype::SteppedShelfWall.default_file_name();
+    let step = build_extruded_xz_profile_step(&profile, ly, file_name)?;
+    let doc = MonstertruckKernel
+        .load_step_bytes(file_name, step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+        .map_err(|e| StepError::Execution(format!("load stepped shelf wall STEP: {e}")))?;
+
+    let mut features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::SteppedShelfWall),
+        file_name,
+        ModelFormat::Step,
+        doc.aabb_mm.min,
+        doc.aabb_mm.max,
+    );
+    features.stepped_wall_spec = Some([wall_w, shelf_h, wall_h]);
+
+    Ok(GeneratedArchetype {
+        doc,
+        bytes: step.into_bytes(),
+        features,
+    })
+}
+
+fn build_bossed_plate_stl(
+    lx: f64,
+    ly: f64,
+    base_h: f64,
+    boss_r: f64,
+    boss_h: f64,
+    grid_n: usize,
+) -> Vec<u8> {
+    let half_x = 0.5 * lx;
+    let half_y = 0.5 * ly;
+    let dx = lx / grid_n as f64;
+    let dy = ly / grid_n as f64;
+    let top_z = |x: f64, y: f64| -> f64 {
+        let r = x.hypot(y);
+        if r <= boss_r {
+            let u = (r / boss_r).clamp(0.0, 1.0);
+            base_h + boss_h * (0.75 + 0.25 * (1.0 - u * u))
+        } else {
+            base_h
+        }
+    };
+
+    let mut tris: Vec<[[f32; 3]; 3]> = Vec::with_capacity(grid_n * grid_n * 2 + grid_n * 8 + 2);
+    for iy in 0..grid_n {
+        let y0 = -half_y + iy as f64 * dy;
+        let y1 = -half_y + (iy + 1) as f64 * dy;
+        for ix in 0..grid_n {
+            let x0 = -half_x + ix as f64 * dx;
+            let x1 = -half_x + (ix + 1) as f64 * dx;
+            let p00 = [x0 as f32, y0 as f32, top_z(x0, y0) as f32];
+            let p10 = [x1 as f32, y0 as f32, top_z(x1, y0) as f32];
+            let p11 = [x1 as f32, y1 as f32, top_z(x1, y1) as f32];
+            let p01 = [x0 as f32, y1 as f32, top_z(x0, y1) as f32];
+            tris.push([p00, p10, p11]);
+            tris.push([p00, p11, p01]);
+        }
+    }
+    let b00 = [-half_x as f32, -half_y as f32, 0.0];
+    let b10 = [half_x as f32, -half_y as f32, 0.0];
+    let b11 = [half_x as f32, half_y as f32, 0.0];
+    let b01 = [-half_x as f32, half_y as f32, 0.0];
+    tris.push([b00, b11, b10]);
+    tris.push([b00, b01, b11]);
+    for ix in 0..grid_n {
+        let x0 = -half_x + ix as f64 * dx;
+        let x1 = -half_x + (ix + 1) as f64 * dx;
+        let f0 = [x0 as f32, -half_y as f32, 0.0];
+        let f1 = [x1 as f32, -half_y as f32, 0.0];
+        let f2 = [x1 as f32, -half_y as f32, top_z(x1, -half_y) as f32];
+        let f3 = [x0 as f32, -half_y as f32, top_z(x0, -half_y) as f32];
+        tris.push([f0, f2, f1]);
+        tris.push([f0, f3, f2]);
+        let k0 = [x0 as f32, half_y as f32, 0.0];
+        let k1 = [x1 as f32, half_y as f32, 0.0];
+        let k2 = [x1 as f32, half_y as f32, top_z(x1, half_y) as f32];
+        let k3 = [x0 as f32, half_y as f32, top_z(x0, half_y) as f32];
+        tris.push([k0, k1, k2]);
+        tris.push([k0, k2, k3]);
+    }
+    for iy in 0..grid_n {
+        let y0 = -half_y + iy as f64 * dy;
+        let y1 = -half_y + (iy + 1) as f64 * dy;
+        let l0 = [-half_x as f32, y0 as f32, 0.0];
+        let l1 = [-half_x as f32, y1 as f32, 0.0];
+        let l2 = [-half_x as f32, y1 as f32, top_z(-half_x, y1) as f32];
+        let l3 = [-half_x as f32, y0 as f32, top_z(-half_x, y0) as f32];
+        tris.push([l0, l1, l2]);
+        tris.push([l0, l2, l3]);
+        let r0 = [half_x as f32, y0 as f32, 0.0];
+        let r1 = [half_x as f32, y1 as f32, 0.0];
+        let r2 = [half_x as f32, y1 as f32, top_z(half_x, y1) as f32];
+        let r3 = [half_x as f32, y0 as f32, top_z(half_x, y0) as f32];
+        tris.push([r0, r2, r1]);
+        tris.push([r0, r3, r2]);
+    }
+    encode_binary_stl_f32(&tris)
+}
+
+fn build_extruded_xz_profile_step(
+    xz_pts: &[(f64, f64)],
+    ly: f64,
+    filename: &str,
+) -> Result<String, StepError> {
+    let verts: Vec<_> = xz_pts
+        .iter()
+        .map(|&(x, z)| builder::vertex(Point3::new(x, 0.0, z)))
+        .collect();
+    let mut edges = Vec::with_capacity(verts.len());
+    for i in 0..verts.len() {
+        edges.push(builder::line(&verts[i], &verts[(i + 1) % verts.len()]));
+    }
+    let profile_wire: Wire = edges.into();
+    let front_face = builder::try_attach_plane(vec![profile_wire.inverse()])
+        .map_err(|e| StepError::Execution(format!("attach extruded XZ profile plane: {e}")))?;
+    let solid = builder::extrude(&front_face, Vector3::new(0.0, ly, 0.0));
+    serialize_solid_step(solid, filename)
+}
+
 // ── Procedural STL Mesh Encoders ─────────────────────────────────────────────────────────────────
 
 fn encode_circular_dome_boss_stl(radius_mm: f64, base_h: f64) -> Vec<u8> {
@@ -433,4 +979,401 @@ fn encode_extruded_yz_prism_stl(
         tris.push([c1, DVec3::new(x1, ya, za), DVec3::new(x1, yb, zb)]);
     }
     encode_binary_stl(&tris)
+}
+
+fn build_overhanging_t_flange(
+    rng: &mut GenCtx,
+    tall: bool,
+) -> Result<GeneratedArchetype, StepError> {
+    let roof_top_z = if tall {
+        rng.f64_step("holder_roof_top_z_mm", 21.0, 23.0, 0.5)
+    } else {
+        rng.f64_step("shank_roof_top_z_mm", 15.5, 17.5, 0.5)
+    };
+    let mut tris = Vec::new();
+    push_box_tris(&mut tris, -22.0, -16.0, 0.0, 22.0, 16.0, 2.0);
+    push_box_tris(&mut tris, -4.0, -4.0, 2.0, 4.0, 4.0, 10.0);
+    push_box_tris(&mut tris, -12.0, -8.0, 10.0, 12.0, 8.0, roof_top_z);
+    let bytes = encode_binary_stl(&tris);
+    let archetype = if tall {
+        ModelArchetype::TallOverhangingTFlange
+    } else {
+        ModelArchetype::OverhangingTFlange
+    };
+    let file_name = archetype.default_file_name();
+    let doc = load_mesh_cad_document(file_name, &bytes, &MeshImportOptions::default())
+        .map_err(|e| StepError::Execution(format!("load T-flange STL: {e}")))?;
+    let features = ModelFeatures::from_bounds(
+        Some(archetype),
+        file_name,
+        ModelFormat::Stl,
+        DVec3::new(-22.0, -16.0, 0.0),
+        DVec3::new(22.0, 16.0, roof_top_z),
+    );
+    Ok(GeneratedArchetype {
+        doc,
+        bytes,
+        features,
+    })
+}
+
+fn build_overhanging_bridge(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
+    let bridge_half_y = rng.f64_step("bridge_half_y_mm", 4.5, 5.5, 0.5);
+    let mut tris = Vec::new();
+    push_box_tris(&mut tris, -24.0, -18.0, 0.0, 24.0, 18.0, 4.0);
+    push_box_tris(&mut tris, -24.0, -18.0, 4.0, -18.0, 18.0, 20.0);
+    push_box_tris(&mut tris, 18.0, -18.0, 4.0, 24.0, 18.0, 20.0);
+    push_box_tris(
+        &mut tris,
+        -18.0,
+        -bridge_half_y,
+        14.0,
+        18.0,
+        bridge_half_y,
+        20.0,
+    );
+    let bytes = encode_binary_stl(&tris);
+    let file_name = ModelArchetype::OverhangingBridge.default_file_name();
+    let doc = load_mesh_cad_document(file_name, &bytes, &MeshImportOptions::default())
+        .map_err(|e| StepError::Execution(format!("load bridge STL: {e}")))?;
+    let mut features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::OverhangingBridge),
+        file_name,
+        ModelFormat::Stl,
+        DVec3::new(-24.0, -18.0, 0.0),
+        DVec3::new(24.0, 18.0, 20.0),
+    );
+    features.bridge_half_y_mm = Some(bridge_half_y);
+    Ok(GeneratedArchetype {
+        doc,
+        bytes,
+        features,
+    })
+}
+
+fn build_prismatic_bracket() -> Result<GeneratedArchetype, StepError> {
+    let step = sample_multi_feature_bracket_step(false)
+        .map_err(|e| StepError::Execution(format!("build prismatic bracket STEP: {e}")))?;
+    let file_name = ModelArchetype::PrismaticBracket.default_file_name();
+    let kernel = MonstertruckKernel;
+    let doc = kernel
+        .load_step_bytes(file_name, step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+        .map_err(|e| StepError::Execution(format!("load prismatic bracket STEP: {e}")))?;
+    let features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::PrismaticBracket),
+        file_name,
+        ModelFormat::Step,
+        doc.aabb_mm.min,
+        doc.aabb_mm.max,
+    );
+    Ok(GeneratedArchetype {
+        doc,
+        bytes: step.into_bytes(),
+        features,
+    })
+}
+
+fn build_overhang_flange() -> Result<GeneratedArchetype, StepError> {
+    let step = sample_overhang_flange_step()
+        .map_err(|e| StepError::Execution(format!("build overhang flange STEP: {e}")))?;
+    let file_name = ModelArchetype::OverhangFlange.default_file_name();
+    let kernel = MonstertruckKernel;
+    let doc = kernel
+        .load_step_bytes(file_name, step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+        .map_err(|e| StepError::Execution(format!("load overhang flange STEP: {e}")))?;
+    let features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::OverhangFlange),
+        file_name,
+        ModelFormat::Step,
+        doc.aabb_mm.min,
+        doc.aabb_mm.max,
+    );
+    Ok(GeneratedArchetype {
+        doc,
+        bytes: step.into_bytes(),
+        features,
+    })
+}
+
+fn build_sloped_overhanging_wall(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
+    let len_x = rng.f64_step("lolli_wall_len_x_mm", 52.0, 64.0, 4.0);
+    let prof_yz = [
+        (0.0, 0.0),
+        (14.0, 0.0),
+        (14.0, 10.0),
+        (20.0, 16.0),
+        (20.0, 20.0),
+        (0.0, 20.0),
+    ];
+    let bytes = encode_extruded_yz_prism_stl(&prof_yz, 0.0, len_x, (7.0, 10.0));
+    let file_name = ModelArchetype::SlopedOverhangingWall.default_file_name();
+    let doc = load_mesh_cad_document(file_name, &bytes, &MeshImportOptions::default())
+        .map_err(|e| StepError::Execution(format!("load overhang prism STL: {e}")))?;
+    let features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::SlopedOverhangingWall),
+        file_name,
+        ModelFormat::Stl,
+        DVec3::ZERO,
+        DVec3::new(len_x, 20.0, 20.0),
+    );
+    Ok(GeneratedArchetype {
+        doc,
+        bytes,
+        features,
+    })
+}
+
+fn build_filleted_pocket_plate(
+    rng: &mut GenCtx,
+    deep: bool,
+) -> Result<GeneratedArchetype, StepError> {
+    let (archetype, fillet_r, pocket_depth) = if deep {
+        (
+            ModelArchetype::DeepFilletedPocketPlate,
+            4.0,
+            rng.f64_step("deep_pocket_depth_mm", 16.0, 22.0, 2.0),
+        )
+    } else {
+        (
+            ModelArchetype::FilletedPocketPlate,
+            rng.f64_step("fillet_radius_mm", 1.8, 2.4, 0.2),
+            rng.f64_step("pocket_depth_mm", 8.0, 12.0, 1.0),
+        )
+    };
+    let file_name = archetype.default_file_name();
+    let (doc, bytes, fillet_face_id) =
+        build_filleted_l_plate_step_bytes(file_name, fillet_r, pocket_depth)?;
+    let mut features = ModelFeatures::from_bounds(
+        Some(archetype),
+        file_name,
+        ModelFormat::Step,
+        doc.aabb_mm.min,
+        doc.aabb_mm.max,
+    );
+    features.fillet_radius_mm = Some(fillet_r);
+    features.fillet_face_id = Some(fillet_face_id);
+    features.pocket_depth_mm = Some(pocket_depth);
+    Ok(GeneratedArchetype {
+        doc,
+        bytes,
+        features,
+    })
+}
+
+fn build_filleted_l_plate_step_bytes(
+    file_name: &str,
+    fillet_r_mm: f64,
+    pocket_depth_mm: f64,
+) -> Result<(CadDocument, Vec<u8>, FaceId), StepError> {
+    let r = fillet_r_mm;
+    let inv_sqrt2 = std::f64::consts::FRAC_1_SQRT_2;
+    let p0 = builder::vertex(Point3::new(0.0, 0.0, 0.0));
+    let p1 = builder::vertex(Point3::new(40.0, 0.0, 0.0));
+    let p2 = builder::vertex(Point3::new(40.0, 20.0, 0.0));
+    let p3 = builder::vertex(Point3::new(20.0 + r, 20.0, 0.0));
+    let p4 = builder::vertex(Point3::new(20.0, 20.0 + r, 0.0));
+    let p5 = builder::vertex(Point3::new(20.0, 40.0, 0.0));
+    let p6 = builder::vertex(Point3::new(0.0, 40.0, 0.0));
+
+    let arc_mid = Point3::new(
+        20.0 + r * (1.0 - inv_sqrt2),
+        20.0 + r * (1.0 - inv_sqrt2),
+        0.0,
+    );
+    let fillet_arc = builder::circle_arc(&p3, &p4, arc_mid);
+    let wire: Wire = vec![
+        builder::line(&p0, &p1),
+        builder::line(&p1, &p2),
+        builder::line(&p2, &p3),
+        fillet_arc,
+        builder::line(&p4, &p5),
+        builder::line(&p5, &p6),
+        builder::line(&p6, &p0),
+    ]
+    .into();
+    let bottom_face: Face = builder::try_attach_plane(vec![wire])
+        .map_err(|e| StepError::Execution(format!("attach L-plate bottom face: {e}")))?;
+    let solid: Solid = builder::extrude(&bottom_face, Vector3::new(0.0, 0.0, pocket_depth_mm));
+    let step_bytes = serialize_solid_step_bytes(solid, file_name)?;
+    let kernel = MonstertruckKernel;
+    let doc = kernel
+        .load_step_bytes(file_name, &step_bytes, DEFAULT_TESS_CHORD_TOL_MM)
+        .map_err(|e| StepError::Execution(format!("load filleted L-plate STEP: {e}")))?;
+    let fillet_face_id = doc
+        .faces
+        .iter()
+        .find(|f| {
+            matches!(
+                f.surface,
+                SurfaceKind::Cylinder {
+                    radius_mm,
+                    is_internal: true,
+                    ..
+                } if (radius_mm - fillet_r_mm).abs() < 0.05
+            )
+        })
+        .ok_or_else(|| {
+            StepError::Execution(format!(
+                "filleted L-plate STEP missing concave R{fillet_r_mm:.2} cylinder face"
+            ))
+        })?
+        .id;
+    Ok((doc, step_bytes, fillet_face_id))
+}
+
+fn build_sample_rotary_shaft() -> Result<GeneratedArchetype, StepError> {
+    let bytes = sample_rotary_shaft_stl_bytes();
+    let file_name = ModelArchetype::RotaryShaft.default_file_name();
+    let doc = load_mesh_cad_document(file_name, &bytes, &MeshImportOptions::default())
+        .map_err(|e| StepError::Execution(format!("load rotary shaft STL: {e}")))?;
+    let features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::RotaryShaft),
+        file_name,
+        ModelFormat::Stl,
+        doc.aabb_mm.min,
+        doc.aabb_mm.max,
+    );
+    Ok(GeneratedArchetype {
+        doc,
+        bytes,
+        features,
+    })
+}
+
+fn build_helical_flute_shaft() -> Result<GeneratedArchetype, StepError> {
+    let bytes = sample_helical_flute_shaft_stl_bytes();
+    let file_name = ModelArchetype::HelicalFluteShaft.default_file_name();
+    let doc = load_mesh_cad_document(file_name, &bytes, &MeshImportOptions::default())
+        .map_err(|e| StepError::Execution(format!("load helical flute shaft STL: {e}")))?;
+    let features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::HelicalFluteShaft),
+        file_name,
+        ModelFormat::Stl,
+        doc.aabb_mm.min,
+        doc.aabb_mm.max,
+    );
+    Ok(GeneratedArchetype {
+        doc,
+        bytes,
+        features,
+    })
+}
+
+fn build_lobed_rotary_shaft(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
+    let shaft_len = rng.f64_step("s6_shaft_len_mm", 70.0, 90.0, 5.0);
+    let base_r = rng.f64_step("s6_shaft_base_r_mm", 9.0, 12.0, 1.0);
+    let lobe_amp = rng.f64_step("s6_lobe_amp_mm", 2.0, 3.5, 0.5);
+    let bytes = build_rotary_shaft_stl(shaft_len, base_r, lobe_amp, 24, 36);
+    let file_name = ModelArchetype::LobedRotaryShaft.default_file_name();
+    let doc = load_mesh_cad_document(file_name, &bytes, &MeshImportOptions::default())
+        .map_err(|e| StepError::Execution(format!("load lobed rotary shaft STL: {e}")))?;
+    let mut features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::LobedRotaryShaft),
+        file_name,
+        ModelFormat::Stl,
+        doc.aabb_mm.min,
+        doc.aabb_mm.max,
+    );
+    features.outer_radius_mm = Some(base_r + lobe_amp);
+    Ok(GeneratedArchetype {
+        doc,
+        bytes,
+        features,
+    })
+}
+
+fn build_rotary_square_bar(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
+    let bar_len = rng.f64_step("s7_bar_len_mm", 44.0, 56.0, 4.0);
+    let bar_side = rng.f64_step("s7_bar_side_mm", 14.0, 18.0, 2.0);
+    let file_name = ModelArchetype::RotarySquareBar.default_file_name();
+    let step_text = build_parametric_plate_step(
+        file_name,
+        [bar_len, bar_side, bar_side],
+        -0.5 * bar_side,
+        &[],
+        &[],
+        false,
+    )?;
+    let bytes = step_text.into_bytes();
+    let kernel = MonstertruckKernel;
+    let doc = kernel
+        .load_step_bytes(file_name, &bytes, DEFAULT_TESS_CHORD_TOL_MM)
+        .map_err(|e| StepError::Execution(format!("load rotary square bar STEP: {e}")))?;
+    let features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::RotarySquareBar),
+        file_name,
+        ModelFormat::Step,
+        doc.aabb_mm.min,
+        doc.aabb_mm.max,
+    );
+    Ok(GeneratedArchetype {
+        doc,
+        bytes,
+        features,
+    })
+}
+
+fn build_box_crankshaft() -> Result<GeneratedArchetype, StepError> {
+    let bytes = build_box_crankshaft_stl();
+    let file_name = ModelArchetype::BoxCrankshaft.default_file_name();
+    let doc = load_mesh_cad_document(file_name, &bytes, &MeshImportOptions::default())
+        .map_err(|e| StepError::Execution(format!("load box crankshaft STL: {e}")))?;
+    let features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::BoxCrankshaft),
+        file_name,
+        ModelFormat::Stl,
+        doc.aabb_mm.min,
+        doc.aabb_mm.max,
+    );
+    Ok(GeneratedArchetype {
+        doc,
+        bytes,
+        features,
+    })
+}
+
+fn build_eccentric_crankshaft() -> Result<GeneratedArchetype, StepError> {
+    let bytes = build_eccentric_throw_crankshaft_stl();
+    let file_name = ModelArchetype::EccentricCrankshaft.default_file_name();
+    let doc = load_mesh_cad_document(file_name, &bytes, &MeshImportOptions::default())
+        .map_err(|e| StepError::Execution(format!("load eccentric crankshaft STL: {e}")))?;
+    let features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::EccentricCrankshaft),
+        file_name,
+        ModelFormat::Stl,
+        doc.aabb_mm.min,
+        doc.aabb_mm.max,
+    );
+    Ok(GeneratedArchetype {
+        doc,
+        bytes,
+        features,
+    })
+}
+
+fn build_eccentric_void_shaft(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
+    let pin_y = rng.f64_step("ecc_pin_y_mm", 9.0, 11.0, 1.0);
+    let mut ecc_tris = Vec::new();
+    push_x_cylinder_tris(&mut ecc_tris, 8.0, 22.0, 0.0, 0.0, 8.0, 36);
+    push_x_cylinder_tris(&mut ecc_tris, 22.0, 26.0, 0.5 * pin_y, 0.0, 11.0, 36);
+    push_x_cylinder_tris(&mut ecc_tris, 26.0, 42.0, pin_y, 0.0, 5.0, 36);
+    push_x_cylinder_tris(&mut ecc_tris, 42.0, 46.0, 0.5 * pin_y, 0.0, 11.0, 36);
+    push_x_cylinder_tris(&mut ecc_tris, 46.0, 60.0, 0.0, 0.0, 8.0, 36);
+    let bytes = chip_cad::encode_binary_stl("bdd_ecc_void", &ecc_tris);
+    let file_name = ModelArchetype::EccentricVoidShaft.default_file_name();
+    let doc = load_mesh_cad_document(file_name, &bytes, &MeshImportOptions::default())
+        .map_err(|e| StepError::Execution(format!("load eccentric void shaft STL: {e}")))?;
+    let mut features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::EccentricVoidShaft),
+        file_name,
+        ModelFormat::Stl,
+        doc.aabb_mm.min,
+        doc.aabb_mm.max,
+    );
+    features.eccentric_pin_y_mm = Some(pin_y);
+    Ok(GeneratedArchetype {
+        doc,
+        bytes,
+        features,
+    })
 }

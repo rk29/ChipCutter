@@ -1,35 +1,25 @@
-//! Undercut, 3D Deburr, and Thread-Milling Verification BDD steps (Scenarios 19–24)
-//! plus the shared machined-part volumetric simulation `When` step.
+//! Undercut, 3D Deburr, and Thread-Milling Verification BDD `When`/`Then` steps
+//! (`undercut_and_thread_verification.feature`) plus the shared machined-part volumetric
+//! simulation `When` step.
 
-use chip_cad::{CadDocument, MeshImportOptions, SurfaceKind, load_mesh_cad_document};
+use chip_cad::CadDocument;
 use chip_cam::{
-    BoxAnchor27, ClEvent, Deburr3DParams, DovetailMode, DovetailParams, GeneratedToolpath,
-    GeometrySelectionItem, HeightReference, HeightSpec, MotionRole, Operation, OperationKind,
-    Setup, SlotUndercutMode, SlotUndercutParams, SlotUndercutPreset, StrategyParams,
-    ThreadCutDirection, ThreadFormKind, ThreadHandedness, ThreadMillParams, ToolpathBuilder,
-    Undercut3DParams, UndercutEntryMode, WcsOriginMode, WorkOffsetSlot, XyArcMove,
+    BoxAnchor27, ClEvent, GeneratedToolpath, MotionRole, Operation, OperationKind, Setup,
+    ToolpathBuilder, WcsOriginMode, WorkOffsetSlot, XyArcMove,
 };
-use chip_fixtures::{sample_machined_plate_step, sample_overhang_flange_step};
-use chip_math::{DVec2, DVec3, DisplayUnit, ParamLength};
+use chip_math::{DVec2, DVec3};
 use chip_project::ProjectDocument;
 use chip_sim::{SimEngineKind, SimIssueKind, SimResolution, SimSeverity, SimVerificationConfig};
-use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
-use chip_tools::{
-    CutterGeometry, SpindleDirection, default_starter_tool_library, starter_dovetail_60deg_12mm,
-    starter_lollipop_6mm, starter_tslot_12mm,
-};
+use chip_tools::{CutterGeometry, SpindleDirection, default_starter_tool_library};
 
-use super::{
-    geometry::build_extruded_yz_prism_stl,
-    verify::{verify_diagnostics_report_issue, verify_lollipop_neck_clipping_and_open_air},
-};
+use super::verify::{verify_diagnostics_report_issue, verify_lollipop_neck_clipping_and_open_air};
 use crate::{
+    builders::world_context::apply_sim_plan_to_request,
     driver::DriverSimSetupRequest,
     registry::{StepError, StepRegistry},
     steps::{
         common::{
-            box_stl_bytes, cached_toolpath, is_cut_or_finish_motion, open_polyline,
-            project_with_model, simulate_setup_for_world_with, twist_drill,
+            cached_toolpath, is_cut_or_finish_motion, simulate_setup_for_world_with, twist_drill,
         },
         params::ThreadMillFault,
     },
@@ -37,50 +27,21 @@ use crate::{
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    reg.given(
-        "a setup with an overhanging flange part and an auto-detected lollipop 3D edge deburring operation with underside back-chamfering enabled",
-        given_lollipop_underside_deburr_setup,
-    );
     reg.then(
         "the lollipop deburring toolpath machines the underside overhang rims and removes measurable bevel material",
         then_lollipop_underside_deburr_removes_bevel,
-    );
-
-    reg.given(
-        "a setup with a machined plate part and an auto-detected 3D edge deburring operation configured to exclude vertical walls and smooth fillets",
-        given_auto_detect_sharp_edges_deburr_setup,
     );
     reg.then(
         "the auto-detected 3D deburring toolpath cuts only sharp horizontal upper edges at the configured chamfer depth",
         then_auto_detect_sharp_edges_at_depth,
     );
-
-    reg.given(
-        "a setup with a sloped overhanging underside wall and a 3D lollipop undercut operation configured with positive neck clearance",
-        given_lollipop_undercut_neck_clipping_setup,
-    );
     reg.then(
         "the 3D lollipop undercut passes preserve neck clearance beneath the overhanging lip and enter and exit in open air",
         then_lollipop_undercut_preserves_neck_clearance_and_open_air,
     );
-
-    reg.given(
-        "a setup with a machined plate part containing a cylindrical bore drilled to pilot size and followed by internal helical thread milling",
-        given_pre_drilled_step_hole_thread_mill_setup,
-    );
-
-    reg.given(
-        "a setup with solid raw stock testing an un-drilled thread mill plunge and an over-depth thread mill exceeding cutter neck reach",
-        given_thread_mill_fault_injection_setup,
-    );
     reg.when_param(
         "I configure a helical thread milling {fault:ThreadMillFault}",
         when_configure_thread_mill_fault,
-    );
-
-    reg.given(
-        "a setup with raw stock containing T-slot and dovetail undercut operations without a preceding entry throat pre-slot",
-        given_undercut_missing_preslot_setup,
     );
 }
 
@@ -90,10 +51,12 @@ fn when_configure_thread_mill_fault(
 ) -> Result<(), StepError> {
     match fault {
         ThreadMillFault::UnDrilledPlungeIntoSolidStock => {
-            when_configure_thread_mill_no_pilot_fault(world)
+            world.cam_boundaries.pending_thread_fault = Some(super::ThreadFaultKind::NoPilot);
+            Ok(())
         }
         ThreadMillFault::OverDepthExceedingNeckReach => {
-            when_configure_thread_mill_too_deep_fault(world)
+            world.cam_boundaries.pending_thread_fault = Some(super::ThreadFaultKind::TooDeep);
+            Ok(())
         }
     }
 }
@@ -104,7 +67,7 @@ pub(super) fn when_run_volumetric_sim_on_machined_part(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let lollipop_len_x = world.cam_boundaries.lollipop_wall_len_x_mm;
+    let sim_plan = world.cursor.sim_plan.clone();
     let sim = simulate_setup_for_world_with(
         world,
         setup_idx,
@@ -112,12 +75,8 @@ pub(super) fn when_run_volumetric_sim_on_machined_part(
         SimEngineKind::TriDexel,
         SimVerificationConfig::default(),
         |req| {
+            apply_sim_plan_to_request(&sim_plan, req);
             req.initial_stock_from_part = true;
-            if lollipop_len_x > 0.0 {
-                let mid_x = 0.5 * lollipop_len_x;
-                req.probe_rays
-                    .push((DVec3::new(mid_x, -5.0, 18.0), DVec3::Y));
-            }
         },
     )?;
     world.driver_sim_results = vec![sim];
@@ -125,53 +84,6 @@ pub(super) fn when_run_volumetric_sim_on_machined_part(
 }
 
 // ── Lollipop Underside Back-Chamfer ──────────────────────────────────────────────────────────────
-
-fn given_lollipop_underside_deburr_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    let chamfer_w = world.rng.f64_step("lolli_deburr_w_mm", 0.4, 0.6, 0.1);
-    let wall_clr = world.rng.f64_step("lolli_deburr_clr_mm", 0.12, 0.20, 0.04);
-
-    let step = sample_overhang_flange_step()
-        .map_err(|e| StepError::Execution(format!("build overhang flange STEP: {e}")))?;
-    let doc = crate::steps::common::load_step_doc("overhang_flange.step", step.as_bytes())?;
-
-    let mut setup = Setup::new("s_lolli_deb", "Lollipop Underside", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-        anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
-    };
-    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, 18.0);
-
-    let lolli_6 = starter_lollipop_6mm();
-    let mut op = Operation::new(
-        "op_deburr_underside",
-        "Lollipop Back-Chamfer",
-        OperationKind::Deburr3D,
-    );
-    op.tool_id = Some(lolli_6.id.clone());
-    op.strategy = Some(StrategyParams::Deburr3D(Deburr3DParams {
-        chamfer_width: ParamLength::from_mm(chamfer_w),
-        wall_clearance: ParamLength::from_mm(wall_clr),
-        auto_detect_edges: true,
-        min_dihedral_angle_deg: 15.0,
-        exclude_vertical_edges: true,
-        allow_underside_back_chamfer: true,
-        ..Deburr3DParams::default()
-    }));
-    setup.operations.push(op);
-
-    let mut project = project_with_model(
-        world,
-        "Lollipop Back-Chamfer",
-        "overhang_flange.step",
-        step.as_bytes(),
-        setup,
-    );
-    project.ensure_tool_embedded(&lolli_6);
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.active_setup_idx = 0;
-    Ok(())
-}
 
 fn then_lollipop_underside_deburr_removes_bevel(world: &mut BddWorld) -> Result<(), StepError> {
     let tp = cached_toolpath(world, 0, 0, "op_deburr_underside")?;
@@ -199,60 +111,6 @@ fn then_lollipop_underside_deburr_removes_bevel(world: &mut BddWorld) -> Result<
 }
 
 // ── Auto-Detect Sharp Edges Ignores Smooth Fillets & Vertical Walls ──────────────────────────────
-
-fn given_auto_detect_sharp_edges_deburr_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    let chamfer_w = world.rng.f64_step("auto_deb_w_mm", 0.4, 0.6, 0.1);
-    let tip_off = world.rng.f64_step("auto_deb_tip_off_mm", 0.6, 0.9, 0.1);
-
-    let step = sample_machined_plate_step()
-        .map_err(|e| StepError::Execution(format!("build plate STEP: {e}")))?;
-    let doc = crate::steps::common::load_step_doc("plate.step", step.as_bytes())?;
-
-    let mut setup = Setup::new("s_auto_deb", "Auto-Detect Sharp Edges", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-        anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
-    };
-    let resolved = setup
-        .resolve(&doc, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve plate setup: {e}")))?;
-    let top_z = resolved.model_aabb_wcs.max.z;
-
-    let lib = default_starter_tool_library();
-    let chamfer_90 = lib
-        .tools
-        .iter()
-        .find(|t| matches!(t.geometry, CutterGeometry::ChamferMill { .. }))
-        .ok_or_else(|| StepError::Execution("missing starter ChamferMill".to_string()))?
-        .clone();
-
-    let mut op = Operation::new("op_auto_deburr", "Auto Deburr", OperationKind::Deburr3D);
-    op.tool_id = Some(chamfer_90.id.clone());
-    op.strategy = Some(StrategyParams::Deburr3D(Deburr3DParams {
-        chamfer_width: ParamLength::from_mm(chamfer_w),
-        tip_offset: ParamLength::from_mm(tip_off),
-        wall_clearance: ParamLength::from_mm(0.15),
-        auto_detect_edges: true,
-        min_dihedral_angle_deg: 15.0,
-        exclude_vertical_edges: true,
-        ..Deburr3DParams::default()
-    }));
-    setup.operations.push(op);
-
-    let mut project = project_with_model(
-        world,
-        "Auto Sharp Deburr",
-        "plate.step",
-        step.as_bytes(),
-        setup,
-    );
-    project.ensure_tool_embedded(&chamfer_90);
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.active_setup_idx = 0;
-    world.cam_boundaries.auto_deburr_expected_z_mm = top_z - chamfer_w - tip_off;
-    Ok(())
-}
 
 fn then_auto_detect_sharp_edges_at_depth(world: &mut BddWorld) -> Result<(), StepError> {
     let expected_z = world.cam_boundaries.auto_deburr_expected_z_mm;
@@ -285,79 +143,6 @@ fn then_auto_detect_sharp_edges_at_depth(world: &mut BddWorld) -> Result<(), Ste
 }
 
 // ── 3D Lollipop Undercut Neck Clipping & Open-Air Entry ──────────────────────────────────────────
-
-fn given_lollipop_undercut_neck_clipping_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    let len_x = world.rng.f64_step("lolli_wall_len_x_mm", 52.0, 64.0, 4.0);
-    let neck_clr = world.rng.f64_step("lolli_neck_clr_mm", 0.20, 0.35, 0.05);
-
-    let prof_yz = [
-        (0.0, 0.0),
-        (14.0, 0.0),
-        (14.0, 10.0),
-        (20.0, 16.0),
-        (20.0, 20.0),
-        (0.0, 20.0),
-    ];
-    let stl = build_extruded_yz_prism_stl(&prof_yz, 0.0, len_x, (7.0, 10.0));
-    let doc = load_mesh_cad_document("overhang_prism.stl", &stl, &MeshImportOptions::default())
-        .map_err(|e| StepError::Execution(format!("load overhang prism STL: {e}")))?;
-
-    let mut setup = Setup::new("s_u3d_clip", "3D Undercut Neck Clip", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-        anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
-    };
-    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, 20.0);
-
-    let lolli_6 = starter_lollipop_6mm();
-    let (r_sphere, r_neck) = match lolli_6.geometry {
-        CutterGeometry::LollipopEndmill {
-            diameter_mm,
-            neck_diameter_mm,
-            ..
-        } => (0.5 * diameter_mm, 0.5 * neck_diameter_mm),
-        _ => {
-            return Err(StepError::Execution(
-                "starter_lollipop_6mm was not a LollipopEndmill".to_string(),
-            ));
-        }
-    };
-
-    let mut op = Operation::new("op_u3d", "3D Lollipop Undercut", OperationKind::Undercut3D);
-    op.tool_id = Some(lolli_6.id.clone());
-    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-    op.strategy = Some(StrategyParams::Undercut3D(Undercut3DParams {
-        z_stepdown: ParamLength::from_mm(0.35),
-        use_cusp_height: false,
-        target_cusp: ParamLength::from_mm(0.025),
-        min_overhang_angle_deg: 5.0,
-        neck_clearance: ParamLength::from_mm(neck_clr),
-        stock_to_leave: ParamLength::from_mm(0.0),
-        lead_out_distance: ParamLength::from_mm(4.0),
-        climb_direction: true,
-        ..Undercut3DParams::default()
-    }));
-    setup.operations.push(op);
-
-    let mut project = project_with_model(
-        world,
-        "3D Lollipop Neck Clip",
-        "overhang_prism.stl",
-        &stl,
-        setup,
-    );
-    project.ensure_tool_embedded(&lolli_6);
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.active_setup_idx = 0;
-    world.cam_boundaries.lollipop_wall_len_x_mm = len_x;
-    world.cam_boundaries.lollipop_lip_y_mm = 20.0;
-    world.cam_boundaries.lollipop_r_sphere_mm = r_sphere;
-    world.cam_boundaries.lollipop_r_neck_mm = r_neck;
-    world.cam_boundaries.lollipop_neck_clr_mm = neck_clr;
-    Ok(())
-}
 
 fn then_lollipop_undercut_preserves_neck_clearance_and_open_air(
     world: &mut BddWorld,
@@ -422,90 +207,26 @@ pub(super) fn then_lollipop_undercut_carves_cavity_preserves_roof(
 
 // ── Pre-Drilled STEP Hole + Helical Thread Milling ───────────────────────────────────────────────
 
-fn given_pre_drilled_step_hole_thread_mill_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    let thread_depth = world.rng.f64_step("tm_depth_mm", 8.5, 11.5, 1.0);
-    let radial_passes = world.rng.u32_range("tm_radial_passes", 1, 2);
-
-    let step = sample_machined_plate_step()
-        .map_err(|e| StepError::Execution(format!("build plate STEP: {e}")))?;
-    let doc = crate::steps::common::load_step_doc("plate.step", step.as_bytes())?;
-
-    let hole_face = doc
-        .faces
-        .iter()
-        .find(|f| {
-            matches!(f.surface, SurfaceKind::Cylinder { radius_mm, .. } if (radius_mm - 4.0).abs() < 0.05)
-        })
-        .ok_or_else(|| StepError::Execution("missing Ø8mm cylindrical bore in sample plate".to_string()))?;
-    let binding = doc
-        .bind_face(hole_face.id)
-        .ok_or_else(|| StepError::Execution("failed to bind Ø8mm bore face".to_string()))?;
-    let hole_sel = vec![GeometrySelectionItem::CylindricalHole { binding }];
-
-    let drill_8 = twist_drill("t_drill_8", 6, 8.0).flute_length(28.0).build();
-    let lib = default_starter_tool_library();
-    let tm_475 = lib
-        .tools
-        .iter()
-        .find(|t| matches!(t.geometry, CutterGeometry::ThreadMill { .. }))
-        .ok_or_else(|| StepError::Execution("missing starter ThreadMill".to_string()))?
-        .clone();
-
-    let mut setup = Setup::new("s_step_tm", "STEP Thread Setup", WorkOffsetSlot::G54);
-
-    let mut op_drill = Operation::new("op_drill_8", "Drill Pilot", OperationKind::DrillBore);
-    op_drill.tool_id = Some(drill_8.id.clone());
-    op_drill.selections = hole_sel.clone();
-    op_drill.heights.bottom = HeightSpec::new(HeightReference::StockBottom, -3.5);
-
-    let mut op_tm = Operation::new("op_tm_m9", "Thread Mill", OperationKind::ThreadMill);
-    op_tm.tool_id = Some(tm_475.id.clone());
-    op_tm.selections = hole_sel;
-    op_tm.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op_tm.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -thread_depth);
-    op_tm.strategy = Some(StrategyParams::ThreadMill(ThreadMillParams {
-        form: ThreadFormKind::InternalHole,
-        handedness: ThreadHandedness::RightHand,
-        cut_direction: ThreadCutDirection::Climb,
-        standard_preset: None,
-        major_diameter: ParamLength::from_mm(9.0),
-        pitch: ParamLength::from_mm(1.0),
-        pitch_diameter_offset: ParamLength::from_mm(0.0),
-        radial_passes,
-        spring_passes: 1,
-        lead_in_clearance: ParamLength::from_mm(0.5),
-        compensate_centerline_feed: true,
-        optimize_hole_order: true,
-    }));
-
-    setup.operations.push(op_drill);
-    setup.operations.push(op_tm);
-
-    let mut project = project_with_model(
-        world,
-        "STEP Thread Mill",
-        "plate.step",
-        step.as_bytes(),
-        setup,
-    );
-    project.ensure_tool_embedded(&drill_8);
-    project.ensure_tool_embedded(&tm_475);
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.active_setup_idx = 0;
-    Ok(())
-}
-
 pub(super) fn then_pre_drilled_thread_mill_zero_flute_reach(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    let tm_op_id = world
+        .project
+        .as_ref()
+        .and_then(|p| p.setups.get(world.active_setup_idx))
+        .and_then(|s| {
+            s.operations
+                .iter()
+                .find(|o| o.kind == OperationKind::ThreadMill)
+                .map(|o| o.id.as_str())
+        })
+        .unwrap_or("op_tm_m9");
     let sim = world
         .driver_sim_results
         .first()
         .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
     let bad_tm = sim.diagnostics.iter().any(|d| {
-        d.op_id == "op_tm_m9"
+        d.op_id == tm_op_id
             && matches!(
                 d.kind,
                 SimIssueKind::FluteLengthExceeded | SimIssueKind::TargetModelGouge
@@ -601,16 +322,6 @@ fn build_internal_helical_thread_tp(
     b.finish()
 }
 
-fn given_thread_mill_fault_injection_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    world.cam_boundaries.tm_fault_no_pilot_z_mm =
-        -world.rng.f64_step("tm_no_pilot_depth_mm", 7.0, 9.5, 0.5);
-    world.cam_boundaries.tm_fault_too_deep_z_mm =
-        -world.rng.f64_step("tm_too_deep_depth_mm", 17.5, 19.5, 0.5);
-    world.cam_boundaries.tm_no_pilot_sims.clear();
-    world.cam_boundaries.tm_too_deep_sims.clear();
-    Ok(())
-}
-
 fn make_thread_fault_setup() -> Setup {
     let mut setup = Setup::new("setup_1", "Thread Fault Stock", WorkOffsetSlot::G54);
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
@@ -627,16 +338,6 @@ fn find_starter_thread_mill() -> Result<chip_tools::Tool, StepError> {
         .find(|t| matches!(t.geometry, CutterGeometry::ThreadMill { .. }))
         .cloned()
         .ok_or_else(|| StepError::Execution("missing starter ThreadMill".to_string()))
-}
-
-fn when_configure_thread_mill_no_pilot_fault(world: &mut BddWorld) -> Result<(), StepError> {
-    world.cam_boundaries.pending_thread_fault = Some(super::ThreadFaultKind::NoPilot);
-    Ok(())
-}
-
-fn when_configure_thread_mill_too_deep_fault(world: &mut BddWorld) -> Result<(), StepError> {
-    world.cam_boundaries.pending_thread_fault = Some(super::ThreadFaultKind::TooDeep);
-    Ok(())
 }
 
 pub(super) fn try_run_thread_fault_volumetric_sim(
@@ -807,136 +508,6 @@ pub(super) fn then_thread_mill_too_deep_flags_flute_reach(
 }
 
 // ── Missing Entry Throat Pre-Slot Triggers T-Slot & Dovetail Neck Collisions ─────────────────────
-
-fn given_undercut_missing_preslot_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("nopre_lx_mm", 68.0, 84.0, 4.0);
-    let ly = world.rng.f64_step("nopre_ly_mm", 60.0, 72.0, 4.0);
-    let lz = world.rng.f64_step("nopre_lz_mm", 22.0, 28.0, 2.0);
-    let half_x = 0.5 * lx;
-
-    let stl = box_stl_bytes(-half_x, -0.5 * ly, -lz, half_x, 0.5 * ly, 0.0);
-    let doc = load_mesh_cad_document(
-        "solid_undercut_block.stl",
-        &stl,
-        &MeshImportOptions::default(),
-    )
-    .map_err(|e| StepError::Execution(format!("load solid block STL: {e}")))?;
-
-    let mut setup = Setup::new("s_nopre", "Missing Pre-Slot Setup", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = crate::steps::common::fixed_box_stock(lx, ly, lz);
-
-    let mut sk = SketchLayer::new("sk_nopre", "Undercut Centerlines", &setup.id);
-    sk.anchor = SketchAnchor::SetupXy {
-        setup_id: setup.id.clone(),
-        plane_ref: SketchPlaneRef::StockTop,
-        z_offset: ParamLength::from_mm(0.0),
-    };
-    sk.entities.push(SketchEntityEntry {
-        id: "e_tslot".to_string(),
-        name: "T-Slot Centerline".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(open_polyline(&[
-            DVec2::new(-half_x, -14.0),
-            DVec2::new(half_x, -14.0),
-        ])),
-    });
-    sk.entities.push(SketchEntityEntry {
-        id: "e_dovetail".to_string(),
-        name: "Dovetail Centerline".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(open_polyline(&[
-            DVec2::new(-half_x, 14.0),
-            DVec2::new(half_x, 14.0),
-        ])),
-    });
-    sk.rebuild_regions(None);
-
-    let tslot_tool = starter_tslot_12mm();
-    let dovetail_tool = starter_dovetail_60deg_12mm();
-
-    let mut op_tslot = Operation::new(
-        "op_tslot_no_preslot",
-        "T-Slot Without Pre-Slot",
-        OperationKind::SlotUndercut,
-    );
-    op_tslot.tool_id = Some(tslot_tool.id.clone());
-    op_tslot
-        .selections
-        .push(GeometrySelectionItem::SketchEntity {
-            sketch_id: sk.id.clone(),
-            entity_id: "e_tslot".to_string(),
-            reverse: false,
-            side_flip: false,
-        });
-    op_tslot.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_tslot.heights.bottom = HeightSpec::new(HeightReference::StockTop, -13.0);
-    op_tslot.strategy = Some(StrategyParams::SlotUndercut(SlotUndercutParams {
-        mode: SlotUndercutMode::TSlot,
-        preset: SlotUndercutPreset::Custom,
-        slot_width: ParamLength::from_mm(14.0),
-        throat_width: ParamLength::from_mm(9.0),
-        slot_height: ParamLength::from_mm(5.0),
-        radial_stepover: ParamLength::from_mm(1.5),
-        axial_stepdown: ParamLength::from_mm(3.0),
-        finish_allowance: ParamLength::from_mm(0.0),
-        entry_mode: UndercutEntryMode::OpenEnd,
-        entry_extension: ParamLength::from_mm(8.0),
-        ..Default::default()
-    }));
-
-    let mut op_dove = Operation::new(
-        "op_dovetail_no_preslot",
-        "Dovetail Without Pre-Slot",
-        OperationKind::Dovetail,
-    );
-    op_dove.tool_id = Some(dovetail_tool.id.clone());
-    op_dove
-        .selections
-        .push(GeometrySelectionItem::SketchEntity {
-            sketch_id: sk.id.clone(),
-            entity_id: "e_dovetail".to_string(),
-            reverse: false,
-            side_flip: false,
-        });
-    op_dove.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_dove.heights.bottom = HeightSpec::new(HeightReference::StockTop, -10.0);
-    op_dove.strategy = Some(StrategyParams::Dovetail(DovetailParams {
-        mode: DovetailMode::InternalSlot,
-        top_throat_width: ParamLength::from_mm(9.0),
-        dovetail_depth: ParamLength::from_mm(4.5),
-        side_angle_deg: 60.0,
-        radial_stepover: ParamLength::from_mm(0.8),
-        finish_allowance: ParamLength::from_mm(0.0),
-        spring_pass: false,
-        entry_mode: UndercutEntryMode::OpenEnd,
-        entry_extension: ParamLength::from_mm(8.0),
-        climb_direction: true,
-    }));
-
-    setup.operations.push(op_tslot);
-    setup.operations.push(op_dove);
-
-    let mut project = project_with_model(
-        world,
-        "Missing Pre-Slot Fault",
-        "solid_undercut_block.stl",
-        &stl,
-        setup,
-    );
-    project.sketches.push(sk);
-    project.ensure_tool_embedded(&tslot_tool);
-    project.ensure_tool_embedded(&dovetail_tool);
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.active_setup_idx = 0;
-    Ok(())
-}
 
 pub(super) fn then_undercut_missing_preslot_flags_neck_collisions(
     world: &mut BddWorld,

@@ -5,7 +5,10 @@ Feature: Box-Stock and Eccentric 4th-Axis Rotary Safety, Reach, Advisor, and Met
   So that rectangular-blank and eccentric multi-throw rotary parts machine safely, efficiently, and with trustworthy verification metrics
 
   Scenario: Box-stock rotary roughing starts from the circumscribed corner radius with stock-aware multi-depth skipping and zero corner crashes
-    Given a 4th-axis rotary setup with an eccentric crankshaft inside rectangular box stock configured for multi-depth continuous spiral roughing
+    Given a box-crankshaft 3D model
+    And a 4-axis-rotary setup with rectangular-box-rotary stock
+    And a rotary-2-linear operation with a smaller-flat-endmill cutter
+    And the operation uses box-stock-spiral-roughing
     When I generate toolpaths for the setup
     And I run volumetric 3D stock simulation
     Then the first roughing cut starts within one stepdown of the circumscribed corner radius with stock-aware turn skipping and bounded plunges
@@ -13,7 +16,12 @@ Feature: Box-Stock and Eccentric 4th-Axis Rotary Safety, Reach, Advisor, and Met
     And 4th-axis rotary stock simulation reports zero collisions
 
   Scenario: Off-axis simultaneous 4-axis finishing reaches eccentric cylinder undersides cleanly with zero gouges in volumetric rotary simulation
-    Given a simultaneous 4th-axis setup with an eccentric multi-throw crankshaft inside box stock configured for roughing followed by ball-nose auto-tilt finishing
+    Given a eccentric-crankshaft 3D model
+    And a 4-axis-rotary setup with rectangular-box-rotary stock
+    And a rotary-2-linear operation with a smaller-flat-endmill cutter
+    And the operation uses eccentric-multi-depth-roughing
+    And a rotary-4-axis-sim operation with a smaller-ball-nose cutter
+    And the operation uses eccentric-auto-tilt-finishing
     When I generate toolpaths for the setup
     And I run volumetric 3D stock simulation
     Then the simultaneous 4-axis finish pass dips below centerline with lateral reach
@@ -21,7 +29,10 @@ Feature: Box-Stock and Eccentric 4th-Axis Rotary Safety, Reach, Advisor, and Met
     And 4th-axis rotary stock simulation reports zero collisions
 
   Scenario: Rotary Machinability Advisor evaluates radial depth and preceding roughing allowance while rotary cycle-time estimates match simulation
-    Given a rotary setup configured to test Machinability Advisor radial depth and preceding roughing allowance alongside a rotary cycle-time parity setup
+    Given a helical-flute-shaft 3D model
+    And a 4-axis-rotary setup with cylindrical stock
+    And a rotary-2-linear operation with a ball-nose cutter
+    And the operation uses rotary-advisor-and-cycle-parity
     When I run the Machinability Advisor on the setup
     And I apply the recommended Machinability Advisor fixes
     And I generate toolpaths for the setup
@@ -31,7 +42,10 @@ Feature: Box-Stock and Eccentric 4th-Axis Rotary Safety, Reach, Advisor, and Met
     And the generated rotary cycle time matches simulated cycle time within ten percent
 
   Scenario: Off-axis polar rotary simulation warns to use volumetric simulation and rotary metrology separates the chuck holding stub from the machined part
-    Given an eccentric rotary part for polar centerline-void diagnostics and a turned shaft with an unmachined chuck holding stub inside box stock
+    Given a eccentric-void-shaft 3D model
+    And a 4-axis-rotary setup with rectangular-box-rotary stock
+    And a rotary-2-linear operation with a flat-endmill cutter
+    And the operation uses polar-void-and-stub-metrology
     When I run 4th-axis rotary stock simulation
     And I run volumetric 3D stock simulation
     Then polar rotary simulation emits a non-critical centerline-void warning recommending volumetric simulation while volumetric rotary simulation emits none

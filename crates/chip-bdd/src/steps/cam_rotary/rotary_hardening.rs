@@ -5,58 +5,25 @@
 //! - Rotary Machinability Advisor radial depth + preceding-op allowance + cycle-time parity,
 //! - Off-axis polar centerline-void warning + part-window vs. holding-stub metrology.
 
-use chip_cad::{MeshImportOptions, encode_binary_stl, load_mesh_cad_document};
-use chip_cam::{
-    AxisAnchor, BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, GeneratedToolpath, HeightReference,
-    HeightSpec, MachinabilitySeverity, MotionRole, Operation, OperationKind, Rotary4AxisPattern,
-    RotaryAxialBoundaryMode, RotaryAxisKind, RotaryDriveMode, RotaryPatternMode, RotaryTiltMode,
-    Setup, StockAxis, StockConfig, StrategyParams, ToolContainmentMode, ToolpathBuilder,
-    WcsOriginMode, WorkOffsetSlot, toolpath::SegmentMotion3D,
-};
-use chip_fixtures::sample_helical_flute_shaft_stl_bytes;
-use chip_machines::builtin_carvera_air_machine;
-use chip_math::{DVec3, ParamLength};
+use chip_cam::{GeneratedToolpath, MachinabilitySeverity, MotionRole, toolpath::SegmentMotion3D};
+use chip_math::DVec3;
 use chip_project::ToolpathCache;
 use chip_sim::{SimEngineKind, SimIssueKind, SimResolution, SimSeverity, SimVerificationConfig};
-use chip_tools::{ALUMINUM_6061_T6_ID, ProjectMaterialSelection, Tool};
 
 use crate::{
-    builders::{
-        geometry::{
-            build_box_crankshaft_stl, build_eccentric_throw_crankshaft_stl, push_x_cylinder_tris,
-        },
-        tools::{ball_endmill, flat_endmill},
-    },
     driver::{DriverRayProbeResult, DriverSimSetupRequest},
     registry::{StepError, StepRegistry},
     steps::common::{
-        cached_toolpath, find_starter_ball_endmill, find_starter_flat_endmill,
-        generate_for_project, make_single_setup_project, simulate_project_setup,
+        cached_toolpath, generate_for_project, make_single_setup_project, simulate_project_setup,
         simulate_setup_for_world_with,
     },
     world::BddWorld,
 };
 
-use super::state::{
-    RotaryAdvisorParityState, RotaryBoxStockState, RotaryOffAxisMetrologyState,
-    RotaryOffAxisReachState,
-};
-
 pub(super) fn register(reg: &mut StepRegistry) {
-    // Box-stock rotary corner safety & stock-aware skipping
-    reg.given(
-        "a 4th-axis rotary setup with an eccentric crankshaft inside rectangular box stock configured for multi-depth continuous spiral roughing",
-        given_box_stock_rotary_roughing,
-    );
     reg.then(
         "the first roughing cut starts within one stepdown of the circumscribed corner radius with stock-aware turn skipping and bounded plunges",
         then_box_stock_rotary_passes_safe,
-    );
-
-    // Off-axis eccentric simultaneous 4-axis finishing
-    reg.given(
-        "a simultaneous 4th-axis setup with an eccentric multi-throw crankshaft inside box stock configured for roughing followed by ball-nose auto-tilt finishing",
-        given_offaxis_eccentric_finishing,
     );
     reg.then(
         "the simultaneous 4-axis finish pass dips below centerline with lateral reach",
@@ -66,12 +33,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "volumetric rotary stock simulation confirms gouges within tolerance and clean eccentric undersides",
         then_offaxis_eccentric_sim_clean,
     );
-
-    // Rotary Machinability Advisor + cycle-time parity
-    reg.given(
-        "a rotary setup configured to test Machinability Advisor radial depth and preceding roughing allowance alongside a rotary cycle-time parity setup",
-        given_rotary_advisor_and_parity,
-    );
     reg.then(
         "fixing the unroughed rotary finishing pass enables multiple depths and resolves critical findings",
         then_rotary_advisor_unroughed_fixed,
@@ -79,12 +40,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.then(
         "the generated rotary cycle time matches simulated cycle time within ten percent",
         then_rotary_cycle_time_parity_ok,
-    );
-
-    // Polar centerline-void warning + part-window vs. holding-stub metrology
-    reg.given(
-        "an eccentric rotary part for polar centerline-void diagnostics and a turned shaft with an unmachined chuck holding stub inside box stock",
-        given_offaxis_warning_and_stub_metrology,
     );
     reg.then(
         "polar rotary simulation emits a non-critical centerline-void warning recommending volumetric simulation while volumetric rotary simulation emits none",
@@ -96,27 +51,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Tool & toolpath metric helpers ──────────────────────────────────────────────────────────────
-
-fn make_flat_3175_tool(id: &str, tool_number: u32) -> Tool {
-    flat_endmill(id, tool_number, 3.175)
-        .name("3.175mm Flat Endmill")
-        .flutes(3)
-        .flute_length(24.0)
-        .stickout(30.0)
-        .overall_length(50.0)
-        .build()
-}
-
-fn make_ball_3175_tool(id: &str, tool_number: u32) -> Tool {
-    ball_endmill(id, tool_number, 3.175)
-        .name("3.175mm Ball Endmill")
-        .flutes(2)
-        .flute_length(24.0)
-        .stickout(30.0)
-        .overall_length(50.0)
-        .build()
-}
+// ── Toolpath metric helpers ──────────────────────────────────────────────────────────────────────
 
 fn measure_rotary_tp_metrics(tp: &GeneratedToolpath) -> (f64, f64, usize) {
     let mut first_cut_z: Option<f64> = None;
@@ -167,98 +102,6 @@ fn underside_excess_from_z_ray(probe: &DriverRayProbeResult, cz: f64, r: f64) ->
 }
 
 // ── Box-stock rotary roughing ────────────────────────────────────────────────────────────────────
-
-fn given_box_stock_rotary_roughing(world: &mut BddWorld) -> Result<(), StepError> {
-    let stl = build_box_crankshaft_stl();
-    let doc = load_mesh_cad_document("box_crankshaft.stl", &stl, &MeshImportOptions::default())
-        .map_err(|e| StepError::Execution(format!("load box crankshaft: {e}")))?;
-    let tool = make_flat_3175_tool("t_flat_box_rot", 1);
-
-    let max_stepdown = world.rng.f64_step("box_stepdown_mm", 1.8, 2.2, 0.2);
-    let stepover = world.rng.f64_step("box_stepover_mm", 2.0, 2.4, 0.2);
-    let r_stock = 20.0_f64.hypot(20.0);
-
-    let make_setup = |id: &str, mode: RotaryDriveMode| {
-        let mut s = Setup::new(id, "Box Stock Rotary Crankshaft", WorkOffsetSlot::G54);
-        s.wcs.origin = WcsOriginMode::StockBoxPoint {
-            anchor: BoxAnchor27::VOLUMETRIC_CENTER,
-        };
-        s.stock = StockConfig::FixedBox {
-            width_x: ParamLength::from_mm(60.0),
-            depth_y: ParamLength::from_mm(40.0),
-            height_z: ParamLength::from_mm(40.0),
-            xy_align: FixedBoxXyAlign::CenterXy,
-            z_align: FixedBoxZAlign::CenterZ,
-        };
-        s.rotary.mode = mode;
-        s.rotary.axis = RotaryAxisKind::XAxis;
-        s.rotary.clearance_radial_offset = ParamLength::from_mm(10.0);
-        s
-    };
-
-    let mut op_2l = Operation::new(
-        "op_box_2l",
-        "Box Rough 2-Linear",
-        OperationKind::Rotary2Linear,
-    );
-    op_2l.tool_id = Some(tool.id.clone());
-    op_2l.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_2l.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, 0.0);
-    op_2l.passes.multiple_depths = true;
-    op_2l.passes.max_stepdown = ParamLength::from_mm(max_stepdown);
-    op_2l.passes.even_stepdowns = false;
-    if let StrategyParams::Rotary2Linear(p) = op_2l.strategy_mut() {
-        p.pattern = RotaryPatternMode::ContinuousSpiral;
-        p.axial_boundary.axial_boundary_mode = RotaryAxialBoundaryMode::ModelBounds;
-        p.use_cusp_height = false;
-        p.stepover = ParamLength::from_mm(stepover);
-        p.smoothing_tolerance = ParamLength::from_mm(0.008);
-    }
-
-    let mut op_4a = Operation::new(
-        "op_box_4a",
-        "Box Rough 4-Axis Sim",
-        OperationKind::Rotary4AxisSim,
-    );
-    op_4a.tool_id = Some(tool.id.clone());
-    op_4a.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_4a.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, 0.0);
-    op_4a.passes.multiple_depths = true;
-    op_4a.passes.max_stepdown = ParamLength::from_mm(max_stepdown);
-    op_4a.passes.even_stepdowns = false;
-    if let StrategyParams::Rotary4AxisSim(p) = op_4a.strategy_mut() {
-        p.pattern = Rotary4AxisPattern::SimultaneousSpiral;
-        p.tilt_mode = RotaryTiltMode::SurfaceNormalAutoTilt;
-        p.max_tilt_deg = 12.0;
-        p.axial_boundary.axial_boundary_mode = RotaryAxialBoundaryMode::ModelBounds;
-        p.use_cusp_height = false;
-        p.stepover = ParamLength::from_mm(stepover);
-        p.smoothing_tolerance = ParamLength::from_mm(0.008);
-    }
-
-    world.cam_rotary.rotary_box_stock = Some(RotaryBoxStockState {
-        doc,
-        stl_bytes: stl,
-        tool,
-        setup_2l: make_setup("s_box_2l", RotaryDriveMode::TwoLinearPlusRotary),
-        setup_4a: make_setup("s_box_4a", RotaryDriveMode::Simultaneous4Axis),
-        op_2l,
-        op_4a,
-        r_stock_mm: r_stock,
-        max_stepdown_mm: max_stepdown,
-        stepover_mm: stepover,
-        proj_2l: None,
-        cache_2l: ToolpathCache::new(8),
-        first_cut_z_2l: 0.0,
-        first_cut_z_4a: 0.0,
-        turns_2l: 0.0,
-        turns_4a: 0.0,
-        plunges_2l: 0,
-        plunges_4a: 0,
-        sim_removed_mm3: 0.0,
-    });
-    Ok(())
-}
 
 pub(super) fn when_gen_box_stock_rotary(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
@@ -408,103 +251,6 @@ pub(super) fn then_box_stock_rotary_removes_material(
 
 // ── Off-axis eccentric simultaneous 4-axis finishing ─────────────────────────────────────────────
 
-fn given_offaxis_eccentric_finishing(world: &mut BddWorld) -> Result<(), StepError> {
-    let stl = build_eccentric_throw_crankshaft_stl();
-    let doc = load_mesh_cad_document(
-        "eccentric_crankshaft.stl",
-        &stl,
-        &MeshImportOptions::default(),
-    )
-    .map_err(|e| StepError::Execution(format!("load eccentric crankshaft: {e}")))?;
-    let rough_tool = make_flat_3175_tool("t_flat_ecc", 1);
-    let finish_tool = make_ball_3175_tool("t_ball_ecc", 2);
-
-    let cusp = world.rng.f64_step("ecc_cusp_mm", 0.04, 0.05, 0.005);
-    let rough_stepdown = world.rng.f64_step("ecc_rough_stepdown_mm", 3.0, 3.6, 0.3);
-
-    let mut setup = Setup::new(
-        "s_ecc_4ax",
-        "Eccentric Crankshaft 4-Axis",
-        WorkOffsetSlot::G54,
-    );
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27 {
-            x: AxisAnchor::Min,
-            y: AxisAnchor::Center,
-            z: AxisAnchor::Center,
-        },
-    };
-    setup.stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(60.0),
-        depth_y: ParamLength::from_mm(40.0),
-        height_z: ParamLength::from_mm(40.0),
-        xy_align: FixedBoxXyAlign::OffsetFromFrontLeft {
-            dx: ParamLength::from_mm(8.0),
-            dy: ParamLength::from_mm(12.0),
-        },
-        z_align: FixedBoxZAlign::CenterZ,
-    };
-    setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
-    setup.rotary.axis = RotaryAxisKind::XAxis;
-    setup.rotary.clearance_radial_offset = ParamLength::from_mm(10.0);
-
-    let mut op_rough = Operation::new(
-        "op_ecc_rough",
-        "Crankshaft Rough",
-        OperationKind::Rotary2Linear,
-    );
-    op_rough.tool_id = Some(rough_tool.id.clone());
-    op_rough.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_rough.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-    op_rough.passes.multiple_depths = true;
-    op_rough.passes.max_stepdown = ParamLength::from_mm(rough_stepdown);
-    op_rough.passes.stock_to_leave_radial = ParamLength::from_mm(0.4);
-    op_rough.passes.stock_to_leave_axial = ParamLength::from_mm(0.4);
-    if let StrategyParams::Rotary2Linear(p) = op_rough.strategy_mut() {
-        p.pattern = RotaryPatternMode::ContinuousSpiral;
-        p.axial_boundary.axial_boundary_mode = RotaryAxialBoundaryMode::ModelBounds;
-        p.axial_boundary.axial_containment = ToolContainmentMode::ToolCenterOnBoundary;
-        p.stepover = ParamLength::from_mm(2.2);
-        p.use_cusp_height = false;
-    }
-
-    let mut op_finish = Operation::new(
-        "op_ecc_finish",
-        "Crankshaft 4-Axis Finish",
-        OperationKind::Rotary4AxisSim,
-    );
-    op_finish.tool_id = Some(finish_tool.id.clone());
-    op_finish.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_finish.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-    op_finish.passes.multiple_depths = false;
-    if let StrategyParams::Rotary4AxisSim(p) = op_finish.strategy_mut() {
-        p.pattern = Rotary4AxisPattern::SimultaneousSpiral;
-        p.tilt_mode = RotaryTiltMode::SurfaceNormalAutoTilt;
-        p.max_tilt_deg = 20.0;
-        p.axial_boundary.axial_boundary_mode = RotaryAxialBoundaryMode::ModelBounds;
-        p.axial_boundary.axial_containment = ToolContainmentMode::ToolCenterOnBoundary;
-        p.use_cusp_height = true;
-        p.cusp_height = ParamLength::from_mm(cusp);
-        p.smoothing_tolerance = ParamLength::from_mm(0.008);
-    }
-
-    let proj = make_single_setup_project(
-        "Eccentric 4-Axis Reach",
-        Some(("eccentric_crankshaft.stl", stl.as_slice())),
-        setup,
-        Vec::new(),
-        vec![rough_tool, finish_tool],
-        vec![op_rough, op_finish],
-    );
-    world.set_primary_model_bytes("eccentric_crankshaft.stl", stl);
-    world.project = Some(proj);
-    world.cad_doc = Some(doc);
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.cam_rotary.rotary_offaxis_reach = Some(RotaryOffAxisReachState::default());
-    Ok(())
-}
-
 pub(super) fn when_sim_offaxis_eccentric(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let sim = simulate_setup_for_world_with(
@@ -605,149 +351,6 @@ fn then_offaxis_eccentric_sim_clean(world: &mut BddWorld) -> Result<(), StepErro
 }
 
 // ── Rotary Machinability Advisor & Cycle-Time Parity ─────────────────────────────────────────────
-
-fn given_rotary_advisor_and_parity(world: &mut BddWorld) -> Result<(), StepError> {
-    let machine = builtin_carvera_air_machine();
-    let flat_tool = make_flat_3175_tool("t_flat_adv_rot", 1);
-    let ball_tool = make_ball_3175_tool("t_ball_adv_rot", 2);
-
-    let stock_diam = world.rng.f64_step("adv_rot_diam_mm", 36.0, 40.0, 2.0);
-    let parity_stepover = world.rng.f64_step("parity_stepover_mm", 4.0, 5.0, 0.5);
-
-    let make_rotary_setup = |id: &str| {
-        let mut s = Setup::new(id, "Rotary Advisor Setup", WorkOffsetSlot::G54);
-        s.wcs.origin = WcsOriginMode::StockBoxPoint {
-            anchor: BoxAnchor27::VOLUMETRIC_CENTER,
-        };
-        s.stock = StockConfig::FixedCylinder {
-            axis: StockAxis::X,
-            diameter: ParamLength::from_mm(stock_diam),
-            length: ParamLength::from_mm(80.0),
-            axial_top_offset: ParamLength::from_mm(0.0),
-        };
-        s.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
-        s.rotary.axis = RotaryAxisKind::XAxis;
-        s.rotary.clearance_radial_offset = ParamLength::from_mm(10.0);
-        s
-    };
-
-    let mut op_rough = Operation::new("op_adv_rough", "Rotary Rough", OperationKind::Rotary2Linear);
-    op_rough.tool_id = Some(flat_tool.id.clone());
-    op_rough.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_rough.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, 0.0);
-    op_rough.passes.multiple_depths = true;
-    op_rough.passes.max_stepdown = ParamLength::from_mm(0.45);
-    op_rough.passes.stock_to_leave_radial = ParamLength::from_mm(0.35);
-    op_rough.passes.stock_to_leave_axial = ParamLength::from_mm(0.35);
-    op_rough.feed_overrides.spindle_rpm = Some(12_000.0);
-    op_rough.feed_overrides.cutting_feed_mm_min = Some(500.0);
-    if let StrategyParams::Rotary2Linear(p) = op_rough.strategy_mut() {
-        p.stepover = ParamLength::from_mm(1.0);
-        p.use_cusp_height = false;
-    }
-
-    let mut op_finish = Operation::new(
-        "op_adv_finish",
-        "Rotary Finish",
-        OperationKind::Rotary4AxisSim,
-    );
-    op_finish.tool_id = Some(ball_tool.id.clone());
-    op_finish.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_finish.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, 0.0);
-    op_finish.passes.multiple_depths = false;
-    op_finish.feed_overrides.spindle_rpm = Some(12_000.0);
-    op_finish.feed_overrides.cutting_feed_mm_min = Some(600.0);
-    if let StrategyParams::Rotary4AxisSim(p) = op_finish.strategy_mut() {
-        p.stepover = ParamLength::from_mm(0.6);
-        p.use_cusp_height = false;
-    }
-
-    // Cycle-time parity project (helical flute shaft + single Rotary2Linear op)
-    let parity_stl = sample_helical_flute_shaft_stl_bytes();
-    let parity_doc = load_mesh_cad_document(
-        "helical_flute_parity.stl",
-        &parity_stl,
-        &MeshImportOptions::default(),
-    )
-    .map_err(|e| StepError::Execution(format!("load helical flute parity: {e}")))?;
-    let parity_model_ref = Some(("helical_flute_parity.stl", parity_stl.as_slice()));
-
-    let mut proj_preceded = make_single_setup_project(
-        "Rotary Advisor Preceded",
-        parity_model_ref,
-        make_rotary_setup("s_prec"),
-        Vec::new(),
-        vec![flat_tool, ball_tool.clone()],
-        vec![op_rough, op_finish.clone()],
-    );
-    proj_preceded.machine_id = Some(machine.id.clone());
-    proj_preceded.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6061_T6_ID));
-
-    let mut proj_unroughed = make_single_setup_project(
-        "Rotary Advisor Unroughed",
-        parity_model_ref,
-        make_rotary_setup("s_unr"),
-        Vec::new(),
-        vec![ball_tool],
-        vec![op_finish],
-    );
-    proj_unroughed.machine_id = Some(machine.id.clone());
-    proj_unroughed.workpiece_material =
-        Some(ProjectMaterialSelection::builtin(ALUMINUM_6061_T6_ID));
-
-    let ball_6 = find_starter_ball_endmill(6.0)?;
-
-    let mut s_par = Setup::new("s_rot_parity", "Rotary Parity Setup", WorkOffsetSlot::G54);
-    s_par.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
-    };
-    s_par.stock = StockConfig::FixedCylinder {
-        axis: StockAxis::X,
-        diameter: ParamLength::from_mm(42.0),
-        length: ParamLength::from_mm(80.0),
-        axial_top_offset: ParamLength::from_mm(0.0),
-    };
-    s_par.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
-    s_par.rotary.axis = RotaryAxisKind::XAxis;
-    s_par.rotary.clearance_radial_offset = ParamLength::from_mm(12.0);
-
-    let mut op_par = Operation::new("op_rot_par", "Rotary Parity", OperationKind::Rotary2Linear);
-    op_par.tool_id = Some(ball_6.id.clone());
-    op_par.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_par.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-    op_par.passes.multiple_depths = true;
-    op_par.passes.max_stepdown = ParamLength::from_mm(4.0);
-    if let StrategyParams::Rotary2Linear(p) = op_par.strategy_mut() {
-        p.stepover = ParamLength::from_mm(parity_stepover);
-        p.use_cusp_height = false;
-    }
-
-    let parity_proj = make_single_setup_project(
-        "Rotary Cycle Time Parity",
-        Some(("helical_flute_parity.stl", parity_stl.as_slice())),
-        s_par,
-        Vec::new(),
-        vec![ball_6],
-        vec![op_par],
-    );
-
-    world.set_primary_model_bytes("helical_flute_parity.stl", parity_stl);
-    world.project = Some(parity_proj);
-    world.cad_doc = Some(parity_doc);
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.cam_rotary.sim_both_engines = false;
-    world.cam_rotary.rotary_advisor_parity = Some(RotaryAdvisorParityState {
-        machine,
-        proj_preceded,
-        proj_unroughed,
-        rep_preceded: None,
-        rep_unroughed_before: None,
-        rep_unroughed_after: None,
-        unroughed_multi_depths_after: false,
-    });
-    Ok(())
-}
 
 pub(super) fn when_eval_rotary_advisor_preceded(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
@@ -883,152 +486,6 @@ fn then_rotary_cycle_time_parity_ok(world: &mut BddWorld) -> Result<(), StepErro
 }
 
 // ── Polar centerline-void warning + part-window vs. holding-stub metrology ───────────────────────
-
-fn make_box_stub_setup(y_pad_pos: f64, y_pad_neg: f64, z_pad: f64) -> Setup {
-    let mut setup = Setup::new("s_stub_rot", "Rotary Box + Stub", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27 {
-            x: AxisAnchor::Min,
-            y: AxisAnchor::Center,
-            z: AxisAnchor::Center,
-        },
-    };
-    setup.stock = StockConfig::RelativeBox {
-        side_neg_x: ParamLength::from_mm(8.0),
-        side_pos_x: ParamLength::from_mm(0.0),
-        side_pos_y: ParamLength::from_mm(y_pad_pos),
-        side_neg_y: ParamLength::from_mm(y_pad_neg),
-        symmetric_xy: false,
-        top_offset_z: ParamLength::from_mm(z_pad),
-        bottom_offset_z: ParamLength::from_mm(z_pad),
-        sheet_thickness_z: ParamLength::from_mm(12.0),
-        round_increment_mm: None,
-    };
-    setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
-    setup.rotary.axis = RotaryAxisKind::XAxis;
-    setup.rotary.chuck_length = ParamLength::from_mm(20.0);
-    setup.rotary.chuck_diameter = ParamLength::from_mm(65.0);
-    setup
-}
-
-fn given_offaxis_warning_and_stub_metrology(world: &mut BddWorld) -> Result<(), StepError> {
-    let flat_6 = find_starter_flat_endmill(5.5, 6.5)?;
-    let pin_y = world.rng.f64_step("ecc_pin_y_mm", 9.0, 11.0, 1.0);
-    let stub_r = world.rng.f64_step("stub_shaft_r_mm", 11.5, 12.5, 0.5);
-
-    // 1. Eccentric crankshaft with open centerline at crankpin (Y = pin_y, R = 5 mm)
-    let mut ecc_tris = Vec::new();
-    push_x_cylinder_tris(&mut ecc_tris, 8.0, 22.0, 0.0, 0.0, 8.0, 36);
-    push_x_cylinder_tris(&mut ecc_tris, 22.0, 26.0, 0.5 * pin_y, 0.0, 11.0, 36);
-    push_x_cylinder_tris(&mut ecc_tris, 26.0, 42.0, pin_y, 0.0, 5.0, 36);
-    push_x_cylinder_tris(&mut ecc_tris, 42.0, 46.0, 0.5 * pin_y, 0.0, 11.0, 36);
-    push_x_cylinder_tris(&mut ecc_tris, 46.0, 60.0, 0.0, 0.0, 8.0, 36);
-    let ecc_stl = encode_binary_stl("bdd_ecc_void", &ecc_tris);
-    let ecc_doc = load_mesh_cad_document("ecc_void.stl", &ecc_stl, &MeshImportOptions::default())
-        .map_err(|e| StepError::Execution(format!("load ecc_void: {e}")))?;
-
-    let y_max = (0.5 * pin_y + 11.0).max(pin_y + 5.0);
-    let y_min = (-8.0_f64).min(0.5 * pin_y - 11.0);
-    let ecc_setup = make_box_stub_setup((20.0 - y_max).max(1.0), (20.0 + y_min).max(1.0), 9.0);
-    let mut op_air = Operation::new("op_air", "Rotary Air Check", OperationKind::Rotary2Linear);
-    op_air.tool_id = Some(flat_6.id.clone());
-    op_air.feed_overrides.spindle_rpm = Some(12_000.0);
-    let ecc_proj = make_single_setup_project(
-        "Eccentric Polar Warning",
-        Some(("ecc_void.stl", ecc_stl.as_slice())),
-        ecc_setup,
-        Vec::new(),
-        vec![flat_6.clone()],
-        vec![op_air],
-    );
-    let mut b_air = ToolpathBuilder::new("op_air");
-    b_air.rotary_rapid_to(DVec3::new(30.0, 0.0, 35.0), 0.0);
-    b_air.rotary_linear_to(
-        DVec3::new(40.0, 0.0, 35.0),
-        90.0,
-        800.0,
-        35.0,
-        MotionRole::Cut,
-    );
-    let ecc_air_tp = b_air.finish();
-
-    // 2. Centered shaft spanning X:[8..60] inside X:[0..60] x 40 x 40 mm box blank (8 mm holding stub)
-    let mut stub_tris = Vec::new();
-    push_x_cylinder_tris(&mut stub_tris, 8.0, 60.0, 0.0, 0.0, stub_r, 64);
-    let stub_stl = encode_binary_stl("bdd_stub_shaft", &stub_tris);
-    let stub_doc =
-        load_mesh_cad_document("stub_shaft.stl", &stub_stl, &MeshImportOptions::default())
-            .map_err(|e| StepError::Execution(format!("load stub_shaft: {e}")))?;
-
-    let pad = 20.0 - stub_r;
-    let stub_setup = make_box_stub_setup(pad, pad, pad);
-    let mut op_turn = Operation::new("op_turn", "Rotary Turn Part", OperationKind::Rotary2Linear);
-    op_turn.tool_id = Some(flat_6.id.clone());
-    op_turn.feed_overrides.spindle_rpm = Some(12_000.0);
-    let stub_proj = make_single_setup_project(
-        "Stubbed Shaft Metrology",
-        Some(("stub_shaft.stl", stub_stl.as_slice())),
-        stub_setup,
-        Vec::new(),
-        vec![flat_6],
-        vec![op_turn],
-    );
-
-    let mut b_turn = ToolpathBuilder::new("op_turn");
-    b_turn.rotary_rapid_to(DVec3::new(11.0, 0.0, 32.0), 0.0);
-    let mut cur_deg = 0.0_f64;
-    for &z in &[24.0, 18.0, stub_r] {
-        b_turn.rotary_linear_to(DVec3::new(11.0, 0.0, z), cur_deg, 600.0, z, MotionRole::Cut);
-        cur_deg += 360.0;
-        b_turn.rotary_linear_to(
-            DVec3::new(11.0, 0.0, z),
-            cur_deg,
-            1200.0,
-            z,
-            MotionRole::Cut,
-        );
-        let n_revs = 18usize;
-        for rev in 0..n_revs {
-            let x_next = 11.0 + 52.0 * ((rev + 1) as f64 / n_revs as f64);
-            cur_deg += 360.0;
-            b_turn.rotary_linear_to(
-                DVec3::new(x_next, 0.0, z),
-                cur_deg,
-                1200.0,
-                z,
-                MotionRole::Cut,
-            );
-        }
-        cur_deg += 360.0;
-        b_turn.rotary_linear_to(
-            DVec3::new(63.0, 0.0, z),
-            cur_deg,
-            1200.0,
-            z,
-            MotionRole::Cut,
-        );
-        b_turn.rotary_rapid_to(DVec3::new(63.0, 0.0, 32.0), cur_deg);
-        b_turn.rotary_rapid_to(DVec3::new(11.0, 0.0, 32.0), cur_deg);
-    }
-    let stub_turn_tp = b_turn.finish();
-
-    world.cam_rotary.rotary_offaxis_metrology = Some(RotaryOffAxisMetrologyState {
-        eccentric_doc: ecc_doc,
-        eccentric_stl: ecc_stl,
-        eccentric_proj: ecc_proj,
-        eccentric_air_tp: ecc_air_tp,
-        stub_doc,
-        stub_stl,
-        stub_proj,
-        stub_turn_tp,
-        polar_has_void_warn: false,
-        polar_warn_mentions_tridexel: false,
-        td_eccentric_has_void_warn: false,
-        stub_td_report: None,
-        stub_cyl_report: None,
-    });
-    Ok(())
-}
 
 pub(super) fn when_run_polar_rotary_sims(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world

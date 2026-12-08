@@ -18,7 +18,6 @@ use chip_tools::{
 use crate::{
     builders::geometry::{build_block_step_and_doc, build_block_step_and_doc_named},
     registry::StepError,
-    world::BddWorld,
 };
 
 // ── 1. Stock Configuration Helpers ───────────────────────────────────────────────────────────────
@@ -278,26 +277,6 @@ pub fn build_plate_project_with_stock(
         lz + top_extra + bottom_extra,
     );
     Ok((project, doc, step_bytes))
-}
-
-/// Builds a [`ProjectDocument`] bound to `model_file`/`bytes` with a single `setup`, and
-/// registers the model bytes on `world.primary_model_bytes`.
-#[must_use]
-pub fn project_with_model(
-    world: &mut BddWorld,
-    name: &str,
-    model_file: &str,
-    bytes: &[u8],
-    setup: Setup,
-) -> ProjectDocument {
-    let mut project = ProjectDocument::new(name);
-    let sha = compute_sha256_hex(bytes);
-    project
-        .models
-        .push(ModelEntry::new("model_1", model_file, &sha));
-    world.set_primary_model_bytes(model_file, bytes.to_vec());
-    project.setups = vec![setup];
-    project
 }
 
 /// Builds a standalone single-setup [`ProjectDocument`] with optional model entry, sketches,

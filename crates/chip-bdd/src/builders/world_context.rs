@@ -8,16 +8,17 @@
 
 use chip_cad::CadDocument;
 use chip_cam::{
-    BoxAnchor27, FixtureBody, FixtureKind, FixtureZRef, GeometrySelectionItem, HeightReference,
-    HeightSpec, MachiningBoundaryConfig, MachiningBoundaryMode, Operation, OperationKind,
-    PocketStrategyKind, Setup, StockAxis, StockConfig, StrategyParams, ToolContainmentMode,
-    WcsOriginMode, WorkOffsetSlot,
+    AxisAnchor, BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, FixtureBody, FixtureKind,
+    FixtureZRef, GeometrySelectionItem, HeightReference, HeightSpec, MachiningBoundaryConfig,
+    MachiningBoundaryMode, Operation, OperationKind, PocketStrategyKind, RotaryAxisKind,
+    RotaryConfig, RotaryDirection, RotaryDriveMode, RotaryUnwindMode, Setup, StockAxis,
+    StockConfig, StrategyParams, ToolContainmentMode, WcsOriginMode, WorkOffsetSlot,
 };
 use chip_math::{DVec2, DVec3, ParamLength};
 use chip_project::{ModelEntry, compute_sha256_hex};
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
 use chip_tools::{
-    CutterGeometry, Tool, ToolId, default_starter_tool_library, starter_lollipop_6mm,
+    CoolantMode, CutterGeometry, Tool, ToolId, default_starter_tool_library, starter_lollipop_6mm,
 };
 
 use crate::{
@@ -25,7 +26,10 @@ use crate::{
         geometry::{make_centered_rect_sketch, rect_ccw_polyline},
         model_archetypes::{build_model_archetype, build_prismatic_block},
         project::{fixed_box_stock, fixed_cylinder_stock, relative_box_stock_with_sheet},
-        tools::{ball_endmill, custom_flat_endmill_with_preset, flat_endmill},
+        tools::{
+            ball_endmill, chamfer_mill, custom_flat_endmill_with_preset, dovetail_cutter,
+            flat_endmill, slot_mill, thread_mill, twist_drill,
+        },
     },
     context::{
         ContextSimPlan, ModelArchetype, ModelFeatures, OpContextParams, OpTag, SetupTag,
@@ -42,6 +46,9 @@ use crate::{
 pub enum ContextSetupKind {
     ThreeAxis,
     Pure2D,
+    FourAxisRotary,
+    TwoLinearPlusRotary,
+    Indexed3Plus1,
 }
 
 /// Stock geometry preset auto-sized from [`ModelFeatures`] (or `GenCtx` for pure-2D setups).
@@ -49,9 +56,11 @@ pub enum ContextSetupKind {
 pub enum ContextStockPreset {
     RectangularBox,
     ExtendedRectangularBox,
+    FacingAllowanceBox,
     ExactModelBox,
     Cylindrical,
     DeepRectangularBox,
+    RectangularBoxRotary,
 }
 
 /// Semantic cutter equivalence class resolved or embedded onto the active project.
@@ -59,12 +68,25 @@ pub enum ContextStockPreset {
 pub enum ContextCutterClass {
     FlatEndmill,
     BallEndmill,
+    SmallerBallEndmill,
     ChamferMill,
+    VBit,
+    TwistDrill,
+    LargerTwistDrill,
+    ThreadMill,
+    PitchMismatchedThreadMill,
+    OversizedThreadMill,
     Lollipop,
+    SlotMill,
+    WideNeckSlotMill,
+    DovetailCutter,
+    MismatchedAngleDovetailCutter,
     LargerFlatEndmill,
     SmallerFlatEndmill,
     ShortStickoutEndmill,
     ShortFluteEndmill,
+    ReducedFluteWiderShank,
+    LimitedStickout,
 }
 
 /// Boundary modifier applied to the active operation in [`WorldCursor`].
@@ -97,7 +119,9 @@ impl Default for ContextBoundarySpec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ContextFixtureSpec {
     WorkholdingClampOverlappingCut,
+    WorkholdingClampWithClearance,
     SpoilboardWithAllowedOvercut,
+    RotaryChuckKeepout,
 }
 
 /// Fault modifier applied to the active operation for simulation hazard scenarios.
@@ -204,7 +228,14 @@ pub fn add_contextual_setup(
         world.cad_doc = Some(generated.doc);
         world.cursor.active_model_id = Some("model_prismatic_block".to_string());
         world.cursor.model_features = Some(generated.features);
-    } else if kind == ContextSetupKind::Pure2D && world.cad_doc.is_none() {
+    } else if matches!(
+        kind,
+        ContextSetupKind::Pure2D
+            | ContextSetupKind::FourAxisRotary
+            | ContextSetupKind::TwoLinearPlusRotary
+            | ContextSetupKind::Indexed3Plus1
+    ) && world.cad_doc.is_none()
+    {
         world.cad_doc = Some(CadDocument::empty());
     }
 
@@ -217,6 +248,34 @@ pub fn add_contextual_setup(
     let (stock, wcs_origin) = build_stock_and_wcs(world, kind, stock_preset, features.as_ref());
     setup.stock = stock;
     setup.wcs.origin = wcs_origin;
+    if matches!(
+        kind,
+        ContextSetupKind::FourAxisRotary
+            | ContextSetupKind::TwoLinearPlusRotary
+            | ContextSetupKind::Indexed3Plus1
+    ) {
+        let drive_mode = match kind {
+            ContextSetupKind::TwoLinearPlusRotary => RotaryDriveMode::TwoLinearPlusRotary,
+            ContextSetupKind::Indexed3Plus1 => RotaryDriveMode::Indexed3Plus1,
+            _ => RotaryDriveMode::Simultaneous4Axis,
+        };
+        let stock_d = match &setup.stock {
+            StockConfig::FixedCylinder { diameter, .. } => diameter.value_mm,
+            _ => 40.0,
+        };
+        setup.rotary = RotaryConfig {
+            mode: drive_mode,
+            axis: RotaryAxisKind::XAxis,
+            direction: RotaryDirection::RightHandCcw,
+            axis_letter_override: None,
+            center_offset_wcs: [ParamLength::from_mm(0.0), ParamLength::from_mm(0.0)],
+            clearance_radial_offset: ParamLength::from_mm(12.0),
+            chuck_end_positive: false,
+            chuck_length: ParamLength::from_mm(0.0),
+            chuck_diameter: ParamLength::from_mm(stock_d + 16.0),
+            unwind_mode: RotaryUnwindMode::ContinuousMultiTurn,
+        };
+    }
 
     let setup_idx = {
         let project = world.ensure_contextual_project();
@@ -255,45 +314,135 @@ fn build_stock_and_wcs(
         );
     }
 
+    if matches!(
+        kind,
+        ContextSetupKind::FourAxisRotary
+            | ContextSetupKind::TwoLinearPlusRotary
+            | ContextSetupKind::Indexed3Plus1
+    ) {
+        return build_rotary_stock_and_wcs(world, stock_preset, features);
+    }
+
     let part_z = features.map_or(16.0, |f| f.size_mm.z.max(4.0));
     match stock_preset {
         ContextStockPreset::RectangularBox => {
-            let margin_xy =
-                if features.and_then(|f| f.archetype) == Some(ModelArchetype::CircularDome) {
+            let archetype = features.and_then(|f| f.archetype);
+            if matches!(
+                archetype,
+                Some(ModelArchetype::BossedCurvedPlate | ModelArchetype::OverhangingRoof)
+            ) {
+                let top_extra = if archetype == Some(ModelArchetype::OverhangingRoof) {
+                    0.5
+                } else {
+                    1.0
+                };
+                (
+                    relative_box_stock_with_sheet(2.0, top_extra, 0.0, part_z + top_extra),
+                    WcsOriginMode::ModelBoxPoint {
+                        anchor: BoxAnchor27::TOP_CENTER,
+                    },
+                )
+            } else if archetype == Some(ModelArchetype::OverhangingTFlange) {
+                (
+                    relative_box_stock_with_sheet(4.0, 0.5, 0.0, part_z + 0.5),
+                    WcsOriginMode::ModelBoxPoint {
+                        anchor: BoxAnchor27 {
+                            x: AxisAnchor::Center,
+                            y: AxisAnchor::Center,
+                            z: AxisAnchor::Min,
+                        },
+                    },
+                )
+            } else if archetype == Some(ModelArchetype::PrismaticBracket) {
+                let side_allow = world.rng.f64_step("bracket_side_allow_mm", 1.5, 3.0, 0.5);
+                let top_allow = world.rng.f64_step("bracket_top_allow_mm", 0.5, 1.5, 0.5);
+                (
+                    relative_box_stock_with_sheet(side_allow, top_allow, 0.0, part_z + top_allow),
+                    WcsOriginMode::ModelBoxPoint {
+                        anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
+                    },
+                )
+            } else {
+                let margin_xy = if archetype == Some(ModelArchetype::CircularDome) {
                     world.rng.f64_step("ctx_dome_box_margin_mm", 7.0, 9.0, 1.0)
                 } else {
                     4.0
                 };
-            let top_extra = 1.0;
+                let top_extra = 1.0;
+                (
+                    relative_box_stock_with_sheet(margin_xy, top_extra, 0.0, part_z + top_extra),
+                    WcsOriginMode::StockBoxPoint {
+                        anchor: BoxAnchor27::TOP_CENTER,
+                    },
+                )
+            }
+        }
+        ContextStockPreset::ExactModelBox => {
+            let anchor = match features.and_then(|f| f.archetype) {
+                Some(
+                    ModelArchetype::PocketedPlate
+                    | ModelArchetype::ThroughHolePlate
+                    | ModelArchetype::DeepBorePlate
+                    | ModelArchetype::ThreadedBorePlate
+                    | ModelArchetype::SteppedBossPlate
+                    | ModelArchetype::CurvedDome
+                    | ModelArchetype::FilletedPocketPlate
+                    | ModelArchetype::DeepFilletedPocketPlate,
+                ) => BoxAnchor27::TOP_CENTER,
+                Some(ModelArchetype::OverhangingBridge) => BoxAnchor27 {
+                    x: AxisAnchor::Center,
+                    y: AxisAnchor::Center,
+                    z: AxisAnchor::Min,
+                },
+                _ => BoxAnchor27::BOTTOM_FRONT_LEFT,
+            };
+            let wcs = match anchor {
+                BoxAnchor27::TOP_CENTER => WcsOriginMode::StockBoxPoint { anchor },
+                _ => WcsOriginMode::ModelBoxPoint { anchor },
+            };
+            (relative_box_stock_with_sheet(0.0, 0.0, 0.0, part_z), wcs)
+        }
+        ContextStockPreset::FacingAllowanceBox => {
+            let top_allow = world.rng.f64_step("face_top_allow_mm", 1.5, 3.0, 0.5);
+            let side_allow = world.rng.f64_step("face_side_allow_mm", 8.0, 12.0, 2.0);
             (
-                relative_box_stock_with_sheet(margin_xy, top_extra, 0.0, part_z + top_extra),
+                relative_box_stock_with_sheet(side_allow, top_allow, 0.0, part_z + top_allow),
                 WcsOriginMode::StockBoxPoint {
                     anchor: BoxAnchor27::TOP_CENTER,
                 },
             )
         }
-        ContextStockPreset::ExactModelBox => (
-            relative_box_stock_with_sheet(0.0, 0.0, 0.0, part_z),
-            WcsOriginMode::ModelBoxPoint {
-                anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
-            },
-        ),
-        ContextStockPreset::ExtendedRectangularBox => (
-            StockConfig::RelativeBox {
-                symmetric_xy: false,
-                side_pos_x: ParamLength::from_mm(18.0),
-                side_neg_x: ParamLength::from_mm(18.0),
-                side_pos_y: ParamLength::from_mm(6.0),
-                side_neg_y: ParamLength::from_mm(6.0),
-                top_offset_z: ParamLength::from_mm(1.5),
-                bottom_offset_z: ParamLength::from_mm(0.0),
-                sheet_thickness_z: ParamLength::from_mm(part_z + 1.5),
-                round_increment_mm: None,
-            },
-            WcsOriginMode::ModelBoxPoint {
-                anchor: BoxAnchor27::TOP_CENTER,
-            },
-        ),
+        ContextStockPreset::ExtendedRectangularBox => {
+            if features.and_then(|f| f.archetype) == Some(ModelArchetype::TallOverhangingTFlange) {
+                (
+                    relative_box_stock_with_sheet(10.0, 0.5, 0.0, part_z + 0.5),
+                    WcsOriginMode::ModelBoxPoint {
+                        anchor: BoxAnchor27 {
+                            x: AxisAnchor::Center,
+                            y: AxisAnchor::Center,
+                            z: AxisAnchor::Min,
+                        },
+                    },
+                )
+            } else {
+                (
+                    StockConfig::RelativeBox {
+                        symmetric_xy: false,
+                        side_pos_x: ParamLength::from_mm(18.0),
+                        side_neg_x: ParamLength::from_mm(18.0),
+                        side_pos_y: ParamLength::from_mm(6.0),
+                        side_neg_y: ParamLength::from_mm(6.0),
+                        top_offset_z: ParamLength::from_mm(1.5),
+                        bottom_offset_z: ParamLength::from_mm(0.0),
+                        sheet_thickness_z: ParamLength::from_mm(part_z + 1.5),
+                        round_increment_mm: None,
+                    },
+                    WcsOriginMode::ModelBoxPoint {
+                        anchor: BoxAnchor27::TOP_CENTER,
+                    },
+                )
+            }
+        }
         ContextStockPreset::Cylindrical => {
             let part_r = features.and_then(|f| f.outer_radius_mm).unwrap_or_else(|| {
                 features.map_or(16.0, |f| f.half_size_xy().x.hypot(f.half_size_xy().y))
@@ -307,7 +456,7 @@ fn build_stock_and_wcs(
                 },
             )
         }
-        ContextStockPreset::DeepRectangularBox => {
+        ContextStockPreset::DeepRectangularBox | ContextStockPreset::RectangularBoxRotary => {
             let top_extra = 2.0;
             let deep_z = part_z.max(22.0) + top_extra;
             (
@@ -320,6 +469,96 @@ fn build_stock_and_wcs(
     }
 }
 
+fn build_rotary_stock_and_wcs(
+    world: &mut BddWorld,
+    stock_preset: ContextStockPreset,
+    features: Option<&ModelFeatures>,
+) -> (StockConfig, WcsOriginMode) {
+    let archetype = features.and_then(|f| f.archetype);
+    match stock_preset {
+        ContextStockPreset::RectangularBoxRotary => {
+            if archetype == Some(ModelArchetype::EccentricCrankshaft) {
+                (
+                    StockConfig::FixedBox {
+                        width_x: ParamLength::from_mm(60.0),
+                        depth_y: ParamLength::from_mm(40.0),
+                        height_z: ParamLength::from_mm(40.0),
+                        xy_align: FixedBoxXyAlign::OffsetFromFrontLeft {
+                            dx: ParamLength::from_mm(8.0),
+                            dy: ParamLength::from_mm(12.0),
+                        },
+                        z_align: FixedBoxZAlign::CenterZ,
+                    },
+                    WcsOriginMode::StockBoxPoint {
+                        anchor: BoxAnchor27 {
+                            x: AxisAnchor::Min,
+                            y: AxisAnchor::Center,
+                            z: AxisAnchor::Center,
+                        },
+                    },
+                )
+            } else {
+                (
+                    StockConfig::FixedBox {
+                        width_x: ParamLength::from_mm(60.0),
+                        depth_y: ParamLength::from_mm(40.0),
+                        height_z: ParamLength::from_mm(40.0),
+                        xy_align: FixedBoxXyAlign::CenterXy,
+                        z_align: FixedBoxZAlign::CenterZ,
+                    },
+                    WcsOriginMode::StockBoxPoint {
+                        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
+                    },
+                )
+            }
+        }
+        _ => match archetype {
+            Some(ModelArchetype::LobedRotaryShaft) => {
+                let len = features.map_or(80.0, |f| f.size_mm.x);
+                let max_r = features.and_then(|f| f.outer_radius_mm).unwrap_or(13.0);
+                let stock_d = 2.0 * (max_r + 2.0);
+                (
+                    fixed_cylinder_stock(StockAxis::X, stock_d, len, 0.0),
+                    WcsOriginMode::ModelBoxPoint {
+                        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
+                    },
+                )
+            }
+            Some(ModelArchetype::RotarySquareBar) => {
+                let len = features.map_or(48.0, |f| f.size_mm.x);
+                let side = features.map_or(16.0, |f| f.size_mm.y);
+                let stock_d = ((side * std::f64::consts::SQRT_2) + 8.0).ceil();
+                (
+                    fixed_cylinder_stock(StockAxis::X, stock_d, len + 8.0, 0.0),
+                    WcsOriginMode::ModelBoxPoint {
+                        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
+                    },
+                )
+            }
+            Some(ModelArchetype::PrismaticBlock) => {
+                let lx = features.map_or(48.0, |f| f.size_mm.x);
+                let ly = features.map_or(16.0, |f| f.size_mm.y);
+                let lz = features.map_or(16.0, |f| f.size_mm.z);
+                world.simulation.part_size_xyz_mm = [lx, ly, lz];
+                let stock_dia = (ly.hypot(lz) + 12.0).ceil();
+                let stock_len = lx + 12.0;
+                (
+                    fixed_cylinder_stock(StockAxis::X, stock_dia, stock_len, 6.0),
+                    WcsOriginMode::ModelBoxPoint {
+                        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
+                    },
+                )
+            }
+            _ => (
+                fixed_cylinder_stock(StockAxis::X, 42.0, 80.0, 0.0),
+                WcsOriginMode::StockBoxPoint {
+                    anchor: BoxAnchor27::VOLUMETRIC_CENTER,
+                },
+            ),
+        },
+    }
+}
+
 // ── 3. Tool Resolution & Embedding ───────────────────────────────────────────────────────────────
 
 /// Resolves or creates a cutter for `cutter_class`, embeds it into `world.project`, updates
@@ -328,7 +567,8 @@ pub fn resolve_or_embed_cutter(
     world: &mut BddWorld,
     cutter_class: ContextCutterClass,
 ) -> Result<ToolId, StepError> {
-    let tool = build_cutter_for_class(&mut world.rng, cutter_class)?;
+    let features = world.cursor.model_features.clone();
+    let tool = build_cutter_for_class(&mut world.rng, cutter_class, features.as_ref())?;
     let tool_id = tool.id.clone();
     let project = world.ensure_contextual_project();
     project.ensure_tool_embedded(&tool);
@@ -339,20 +579,134 @@ pub fn resolve_or_embed_cutter(
 fn build_cutter_for_class(
     rng: &mut GenCtx,
     cutter_class: ContextCutterClass,
+    features: Option<&ModelFeatures>,
 ) -> Result<Tool, StepError> {
     match cutter_class {
-        ContextCutterClass::FlatEndmill => Ok(flat_endmill("ctx_flat_6", 1, 6.0)
-            .flute_length(22.0)
-            .stickout(30.0)
-            .build()),
-        ContextCutterClass::BallEndmill => {
-            Ok(ball_endmill("ctx_ball_6", 2, 6.0).stickout(32.0).build())
+        ContextCutterClass::FlatEndmill => {
+            if let Some(d) = features.and_then(|f| f.bore_tool_d_mm) {
+                Ok(flat_endmill("ctx_bore_flat", 1, d)
+                    .flute_length(22.0)
+                    .stickout(30.0)
+                    .overall_length(60.0)
+                    .build())
+            } else {
+                Ok(flat_endmill("ctx_flat_6", 1, 6.0)
+                    .flute_length(22.0)
+                    .stickout(30.0)
+                    .build())
+            }
         }
-        ContextCutterClass::ChamferMill => default_starter_tool_library()
-            .tools
-            .into_iter()
-            .find(|t| matches!(t.geometry, CutterGeometry::ChamferMill { .. }))
-            .ok_or_else(|| StepError::Execution("missing starter ChamferMill".to_string())),
+        ContextCutterClass::BallEndmill => {
+            if features.and_then(|f| f.archetype) == Some(ModelArchetype::OverhangingRoof) {
+                let ball_d = rng.f64_step("s2_ball_d_mm", 3.0, 5.0, 1.0);
+                Ok(ball_endmill("ctx_ball_overhang", 2, ball_d)
+                    .flute_length(20.0)
+                    .stickout(32.0)
+                    .build())
+            } else {
+                Ok(ball_endmill("ctx_ball_6", 2, 6.0).stickout(32.0).build())
+            }
+        }
+        ContextCutterClass::SmallerBallEndmill => {
+            let finish_d = rng.f64_step("s1_finish_tool_d_mm", 3.0, 4.0, 1.0);
+            Ok(ball_endmill("ctx_ball_small", 22, finish_d)
+                .flute_length(18.0)
+                .stickout(30.0)
+                .build())
+        }
+        ContextCutterClass::SlotMill => Ok(slot_mill("ctx_slot_12", 8, 12.0, 3.5, 5.0, 20.0)),
+        ContextCutterClass::WideNeckSlotMill => {
+            let throat_w = rng.f64_step("s5_throat_w_mm", 7.0, 9.0, 0.5);
+            let oversized_neck_d = throat_w + rng.f64_step("s5_neck_excess_mm", 0.5, 1.5, 0.5);
+            Ok(slot_mill(
+                "ctx_slot_wide_neck",
+                28,
+                14.0,
+                4.0,
+                oversized_neck_d,
+                18.0,
+            ))
+        }
+        ContextCutterClass::DovetailCutter => Ok(dovetail_cutter(
+            "ctx_dove_60",
+            9,
+            12.0,
+            60.0,
+            6.0,
+            5.0,
+            18.0,
+        )),
+        ContextCutterClass::MismatchedAngleDovetailCutter => Ok(dovetail_cutter(
+            "ctx_dove_45",
+            29,
+            12.0,
+            45.0,
+            6.0,
+            5.0,
+            18.0,
+        )),
+        ContextCutterClass::ChamferMill => {
+            if features.and_then(|f| f.archetype) == Some(ModelArchetype::SteppedBossPlate) {
+                let tip_dia = rng.f64_step("chamf_tip_dia_mm", 0.2, 0.8, 0.2);
+                Ok(chamfer_mill("ctx_chamf_90", 4, 10.0, 90.0)
+                    .tip_diameter(tip_dia)
+                    .flute_length(18.0)
+                    .shank_diameter(6.35)
+                    .build())
+            } else {
+                default_starter_tool_library()
+                    .tools
+                    .into_iter()
+                    .find(|t| matches!(t.geometry, CutterGeometry::ChamferMill { .. }))
+                    .ok_or_else(|| StepError::Execution("missing starter ChamferMill".to_string()))
+            }
+        }
+        ContextCutterClass::VBit => Ok(chamfer_mill("ctx_vbit_60", 5, 12.7, 60.0)
+            .tip_diameter(0.1)
+            .flute_length(18.0)
+            .shank_diameter(6.35)
+            .build()),
+        ContextCutterClass::TwistDrill => {
+            let drill_d = features
+                .and_then(|f| f.through_holes.first())
+                .map_or(6.0, |h| 2.0 * h.radius_mm);
+            let point_angle = *rng
+                .pick("drill_point_angle_deg", &[118.0_f64, 135.0_f64])
+                .ok_or_else(|| StepError::Execution("pick drill point angle".to_string()))?;
+            Ok(twist_drill("ctx_drill", 6, drill_d)
+                .point_angle(point_angle)
+                .coolant(CoolantMode::Flood)
+                .flute_length(32.0)
+                .overall_length(75.0)
+                .build())
+        }
+        ContextCutterClass::LargerTwistDrill => Ok(twist_drill("ctx_drill_10", 16, 10.0)
+            .point_angle(118.0)
+            .coolant(CoolantMode::Flood)
+            .flute_length(32.0)
+            .overall_length(75.0)
+            .build()),
+        ContextCutterClass::ThreadMill => {
+            let (major_d, _minor_d, pitch) = features
+                .and_then(|f| f.thread_spec_mm)
+                .unwrap_or((10.0, 8.376, 1.5));
+            let tool_d = (major_d * 0.6 * 10.0).round() * 0.1;
+            Ok(thread_mill("ctx_tm_1", 7, tool_d, pitch, 1))
+        }
+        ContextCutterClass::PitchMismatchedThreadMill => {
+            let (_major_d, _minor_d, pitch) = features
+                .and_then(|f| f.thread_spec_mm)
+                .unwrap_or((10.0, 8.376, 1.5));
+            let bad_pitch = pitch + rng.f64_step("tm_pitch_mismatch_mm", 0.25, 0.75, 0.25);
+            Ok(thread_mill("ctx_tm_pitch_bad", 17, 6.0, bad_pitch, 4))
+        }
+        ContextCutterClass::OversizedThreadMill => {
+            let (_major_d, minor_d, pitch) = features
+                .and_then(|f| f.thread_spec_mm)
+                .unwrap_or((10.0, 8.376, 1.5));
+            let oversized_d = minor_d + rng.f64_step("tm_oversize_delta_mm", 0.5, 2.0, 0.5);
+            Ok(thread_mill("ctx_tm_oversize", 18, oversized_d, pitch, 1))
+        }
         ContextCutterClass::Lollipop => Ok(starter_lollipop_6mm()),
         ContextCutterClass::LargerFlatEndmill => Ok(flat_endmill("ctx_flat_10", 10, 10.0)
             .flute_length(22.0)
@@ -382,6 +736,15 @@ fn build_cutter_for_class(
                 30.0,
             ))
         }
+        ContextCutterClass::ReducedFluteWiderShank => Ok(flat_endmill("ctx_reduced_shank", 1, 4.0)
+            .flute_length(8.0)
+            .shank_diameter(8.0)
+            .stickout(18.0)
+            .build()),
+        ContextCutterClass::LimitedStickout => Ok(flat_endmill("ctx_limited_stickout", 3, 6.0)
+            .flute_length(14.0)
+            .stickout(18.0)
+            .build()),
     }
 }
 
@@ -432,8 +795,12 @@ pub fn append_contextual_operation(
     let setup_idx = world.cursor.require_setup_idx()?;
     let default_cutter = match kind {
         OperationKind::Parallel3D | OperationKind::Scallop3D => ContextCutterClass::BallEndmill,
-        OperationKind::Deburr3D => ContextCutterClass::ChamferMill,
+        OperationKind::Deburr3D | OperationKind::ChamferTrace => ContextCutterClass::ChamferMill,
         OperationKind::Undercut3D => ContextCutterClass::Lollipop,
+        OperationKind::SlotUndercut => ContextCutterClass::SlotMill,
+        OperationKind::Dovetail => ContextCutterClass::DovetailCutter,
+        OperationKind::VCarve => ContextCutterClass::VBit,
+        OperationKind::ThreadMill => ContextCutterClass::ThreadMill,
         _ => ContextCutterClass::FlatEndmill,
     };
     let tool_id = resolve_or_embed_cutter(world, cutter.unwrap_or(default_cutter))?;
@@ -570,6 +937,37 @@ pub fn add_fixture_to_active_setup(
     spec: ContextFixtureSpec,
 ) -> Result<usize, StepError> {
     let _setup_idx = world.cursor.require_setup_idx()?;
+    if spec == ContextFixtureSpec::RotaryChuckKeepout {
+        let archetype = world
+            .cursor
+            .model_features
+            .as_ref()
+            .and_then(|f| f.archetype);
+        let (chuck_len, chuck_dia_override, clr_offset) = match archetype {
+            Some(ModelArchetype::LobedRotaryShaft) => (
+                world.rng.f64_step("s6_chuck_len_mm", 14.0, 20.0, 2.0),
+                None,
+                5.0,
+            ),
+            Some(ModelArchetype::PrismaticBlock) => (
+                world.rng.f64_step("rotsim_chuck_len_mm", 18.0, 26.0, 2.0),
+                Some(world.rng.f64_step("rotsim_chuck_dia_mm", 60.0, 76.0, 4.0)),
+                10.0,
+            ),
+            _ => (20.0, None, 10.0),
+        };
+        let setup = active_setup_mut(world)?;
+        let stock_d = match &setup.stock {
+            StockConfig::FixedCylinder { diameter, .. } => diameter.value_mm,
+            _ => 40.0,
+        };
+        setup.rotary.chuck_end_positive = false;
+        setup.rotary.chuck_length = ParamLength::from_mm(chuck_len);
+        setup.rotary.chuck_diameter =
+            ParamLength::from_mm(chuck_dia_override.unwrap_or(stock_d + 16.0));
+        setup.rotary.clearance_radial_offset = ParamLength::from_mm(clr_offset);
+        return Ok(0);
+    }
     let fixture = match spec {
         ContextFixtureSpec::WorkholdingClampOverlappingCut => {
             let mut clamp = FixtureBody::default_toe_clamp(
@@ -591,7 +989,50 @@ pub fn add_fixture_to_active_setup(
             }
             clamp
         }
-        ContextFixtureSpec::SpoilboardWithAllowedOvercut => {
+        ContextFixtureSpec::WorkholdingClampWithClearance => {
+            let features = world.cursor.require_model_features()?.clone();
+            let lx = features.size_mm.x;
+            let pkt_margin = features.pocket_margin_mm.unwrap_or(8.0);
+            let clamp_nose_x = 0.5 * lx - pkt_margin - 6.0;
+            let clamp_y = world.rng.f64_step("fixture_clamp_y_mm", -6.0, 6.0, 2.0);
+            let mut clamp = FixtureBody::default_toe_clamp(
+                "fix_toe_clamp",
+                "Overlapping Toe Clamp",
+                DVec2::new(clamp_nose_x, clamp_y),
+                0.0,
+            );
+            if let FixtureKind::ToeClamp {
+                z_reference,
+                z_offset,
+                strap_length,
+                strap_width,
+                strap_height,
+                nose_overhang,
+                stud_diameter,
+                stud_height_above_strap,
+                ..
+            } = &mut clamp.kind
+            {
+                *z_reference = FixtureZRef::StockTop;
+                *z_offset = ParamLength::from_mm(0.0);
+                *strap_length = ParamLength::from_mm(28.0);
+                *strap_width = ParamLength::from_mm(12.0);
+                *strap_height = ParamLength::from_mm(8.0);
+                *nose_overhang = ParamLength::from_mm(4.0);
+                *stud_diameter = ParamLength::from_mm(8.0);
+                *stud_height_above_strap = ParamLength::from_mm(12.0);
+            }
+            world.adaptive_fixture = Some(crate::world::AdaptiveFixtureState {
+                fixture_id: "fix_toe_clamp".to_string(),
+                clearance_margin_mm: 0.0,
+                resolved_fixtures: Vec::new(),
+                expected_fixture_clearance_z_wcs: 0.0,
+                tool_radius_mm: 0.0,
+            });
+            clamp
+        }
+        ContextFixtureSpec::SpoilboardWithAllowedOvercut
+        | ContextFixtureSpec::RotaryChuckKeepout => {
             let allowed = world
                 .rng
                 .f64_step("ctx_spoilboard_allowed_overcut_mm", 0.8, 1.8, 0.2);
@@ -608,8 +1049,15 @@ pub fn add_fixture_to_active_setup(
     };
 
     let setup = active_setup_mut(world)?;
-    if spec == ContextFixtureSpec::WorkholdingClampOverlappingCut {
-        setup.auto_avoid_fixtures_on_rapids = false;
+    match spec {
+        ContextFixtureSpec::WorkholdingClampOverlappingCut => {
+            setup.auto_avoid_fixtures_on_rapids = false;
+        }
+        ContextFixtureSpec::WorkholdingClampWithClearance => {
+            setup.auto_avoid_fixtures_on_rapids = true;
+        }
+        ContextFixtureSpec::SpoilboardWithAllowedOvercut
+        | ContextFixtureSpec::RotaryChuckKeepout => {}
     }
     setup.fixtures.push(fixture);
     let idx = setup.fixtures.len().saturating_sub(1);

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use chip_cad::CadDocument;
 use chip_cam::ResolvedFixtureSolid;
-use chip_math::{ArcPolyline2D, DVec2};
+use chip_math::DVec2;
 use chip_post::PostOutputFile;
 use chip_project::{ProjectDocument, ToolpathCache};
 use chip_sim::SetupSimulationResult;
@@ -73,36 +73,6 @@ pub struct AdaptiveFixtureState {
     pub tool_radius_mm: f64,
 }
 
-/// Holding tabs state: outer contour with generated triangular holding tabs.
-#[derive(Debug, Clone)]
-pub struct HoldingTabsState {
-    pub part_height_mm: f64,
-    pub tab_count: u32,
-    pub tab_width_mm: f64,
-    pub tab_height_mm: f64,
-    pub ramp_angle_deg: f64,
-    pub part_bottom_z_wcs: f64,
-    pub outer_contour_wcs: ArcPolyline2D,
-}
-
-/// 3D surface finishing state: curved surface finishing with ball-nose cutter and gouge tolerance.
-#[derive(Debug, Clone)]
-pub struct Finishing3dState {
-    pub gouge_tolerance_mm: f64,
-}
-
-/// V-Carve engraving state: acute interior corner contour & V-bit geometry.
-#[derive(Debug, Clone)]
-pub struct VCarveState {
-    pub stock_thickness_mm: f64,
-    pub vbit_angle_deg: f64,
-    pub vbit_tip_diameter_mm: f64,
-    pub vbit_outer_diameter_mm: f64,
-    pub top_z_wcs: f64,
-    /// Vertices of the closed contour that form acute interior corners (`< 90°`).
-    pub acute_corners_xy: Vec<DVec2>,
-}
-
 /// ATC post-processing state: ATC-capable machine & multi-tool setup expectations.
 #[derive(Debug, Clone)]
 pub struct AtcPostState {
@@ -162,9 +132,6 @@ pub struct BddWorld {
     pub reload_rebind: Option<ReloadRebindState>,
     pub two_sided: Option<TwoSidedCarryoverState>,
     pub adaptive_fixture: Option<AdaptiveFixtureState>,
-    pub holding_tabs: Option<HoldingTabsState>,
-    pub finishing_3d: Option<Finishing3dState>,
-    pub vcarve: Option<VCarveState>,
     pub atc_post: Option<AtcPostState>,
     pub browser_hover: Option<BrowserHoverState>,
     pub viewport_perf: Option<ViewportPerfState>,
@@ -217,9 +184,6 @@ impl BddWorld {
             reload_rebind: None,
             two_sided: None,
             adaptive_fixture: None,
-            holding_tabs: None,
-            finishing_3d: None,
-            vcarve: None,
             atc_post: None,
             browser_hover: None,
             viewport_perf: None,

@@ -8,7 +8,7 @@ use chip_project::{DiagnosticSeverity, ProjectValidationReport, ValidationDiagno
 use chip_tools::{ChipThinningHint, CuttingPreset, FusionImportReport, SurfaceSpeedPresetSpec};
 
 use super::*;
-use crate::{registry::StepError, steps::common::open_polyline};
+use crate::{builders::geometry::open_polyline, registry::StepError};
 
 #[test]
 fn negative_feeds_and_speeds_and_thinning_assertions_reject_wrong_values() {

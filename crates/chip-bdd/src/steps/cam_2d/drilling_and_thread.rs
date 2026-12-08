@@ -3,41 +3,22 @@
 //! hole rejection, and internal helical thread milling
 //! (`drilling_and_helical_boring.feature`, `helical_thread_milling.feature`).
 
-use chip_cad::SurfaceKind;
 use chip_cam::{
-    ArcDir, BoxAnchor27, ClEvent, DrillCycleKind, GeneratedToolpath, GeometrySelectionItem,
-    HeightReference, HeightSpec, HoleMachiningMode, MotionRole, Operation, OperationKind,
-    SegmentMotion3D, Setup, StrategyParams, ThreadCutDirection, ThreadFormKind, ThreadHandedness,
-    WcsOriginMode, WorkOffsetSlot, compute_thread_mill_centerline_feed,
-    compute_thread_minor_diameter_mm,
+    ArcDir, ClEvent, DrillCycleKind, GeneratedToolpath, MotionRole, SegmentMotion3D,
+    ThreadFormKind, compute_thread_mill_centerline_feed,
 };
-use chip_math::ParamLength;
-use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
-use chip_tools::CoolantMode;
 
 use crate::{
-    builders::tools::thread_mill,
     registry::{StepError, StepRegistry},
-    steps::{
-        cad::build_parametric_plate_step,
-        common::{active_op_toolpath, flat_endmill, twist_drill},
-    },
+    steps::common::active_op_toolpath,
     world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // File 5: drilling_and_helical_boring.feature
-    reg.given(
-        "a setup with a through-hole plate configured with deep peck drilling and chip-breaking drilling operations with drill-tip breakthrough enabled",
-        given_setup_with_peck_and_chipbreak_drilling,
-    );
+    // File 5: drilling_and_helical_boring.feature assertions
     reg.then(
         "each drilling operation emits its configured drilling cycle with tip breakthrough depth past the bottom of the plate",
         then_drilling_emits_cycles_with_tip_breakthrough,
-    );
-    reg.given(
-        "a setup with a deep cylindrical bore configured for helical bore milling with inner-arc feed compensation and a chip-clear retract depth",
-        given_setup_with_deep_helical_bore,
     );
     reg.then(
         "the helical bore toolpath reduces centerline feedrates proportionally to the inner orbit radius",
@@ -47,16 +28,8 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the toolpath performs intermediate chip-clear retracts to the retract plane between deep helical stages",
         then_helical_bore_performs_chip_clear_retracts,
     );
-    reg.given(
-        "a setup with drilling and helical boring operations targeting a hole smaller than the assigned cutter diameter",
-        given_setup_with_undersized_hole_for_drill_and_bore,
-    );
 
-    // File 6: helical_thread_milling.feature
-    reg.given(
-        "a setup with a pre-drilled pilot hole configured for internal helical thread milling with centerline feed compensation",
-        given_setup_with_internal_thread_milling,
-    );
+    // File 6: helical_thread_milling.feature assertions
     reg.then(
         "the thread milling toolpath enters and exits tangentially with helical arcs at the configured thread pitch",
         then_thread_mill_has_tangential_helical_passes_at_pitch,
@@ -65,106 +38,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the cutting pass feedrate is scaled by the centerline-to-major-diameter compensation ratio",
         then_thread_mill_scales_centerline_feed,
     );
-    reg.given(
-        "a setup with thread milling operations that have a multi-form pitch mismatch or insufficient pilot-hole clearance",
-        given_setup_with_invalid_thread_mill_ops,
-    );
 }
 
-// ── File 5: Drilling & Helical Bore Milling ──────────────────────────────────────────────────────
-
-fn given_setup_with_peck_and_chipbreak_drilling(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("drill_lx_mm", 64.0, 84.0, 4.0);
-    let ly = world.rng.f64_step("drill_ly_mm", 48.0, 64.0, 4.0);
-    let lz = world.rng.f64_step("drill_lz_mm", 10.0, 18.0, 2.0);
-    let drill_d = world.rng.f64_step("drill_dia_mm", 5.0, 8.0, 1.0);
-    let point_angle = *world
-        .rng
-        .pick("drill_point_angle_deg", &[118.0_f64, 135.0_f64])
-        .ok_or_else(|| StepError::Execution("pick drill point angle".to_string()))?;
-    let extra = world
-        .rng
-        .f64_step("drill_breakthrough_extra_mm", 0.5, 1.5, 0.25);
-    let peck_q = world.rng.f64_step("drill_peck_q_mm", 2.0, 4.0, 0.5);
-
-    let holes = [
-        (0.3 * lx, 0.5 * ly, 0.5 * drill_d),
-        (0.7 * lx, 0.5 * ly, 0.5 * drill_d),
-    ];
-    let step =
-        build_parametric_plate_step("bdd_drill.step", [lx, ly, lz], 0.0, &holes, &[], false)?;
-    let doc = crate::steps::common::load_step_doc("bdd_drill.step", step.as_bytes())?;
-    let sha = compute_sha256_hex(step.as_bytes());
-
-    let mut hole_sels = Vec::new();
-    for f in &doc.faces {
-        if matches!(f.surface, SurfaceKind::Cylinder { .. })
-            && let Some(binding) = doc.bind_face(f.id)
-        {
-            hole_sels.push(GeometrySelectionItem::CylindricalHole { binding });
-        }
-    }
-    if hole_sels.is_empty() {
-        return Err(StepError::Execution(
-            "failed to find cylindrical through-holes in drill plate".to_string(),
-        ));
-    }
-
-    let drill = twist_drill("bdd_drill_1", 1, drill_d)
-        .point_angle(point_angle)
-        .coolant(CoolantMode::Flood)
-        .flute_length(32.0)
-        .overall_length(75.0)
-        .build();
-    let mut project = ProjectDocument::new("Drilling Cycles & Tip Breakthrough Project");
-    project
-        .models
-        .push(ModelEntry::new("model_1", "bdd_drill.step", &sha));
-    world.set_primary_model_bytes("bdd_drill.step", step.into_bytes());
-    project.ensure_tool_embedded(&drill);
-
-    let mut setup = Setup::new("setup_1", "Setup 1 — Drilling", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, lz);
-
-    let make_drill_op = |id: &str, name: &str, kind: DrillCycleKind| {
-        let mut op = Operation::new(id, name, OperationKind::DrillBore);
-        op.tool_id = Some(drill.id.clone());
-        op.preset_id = drill.presets.first().map(|p| p.id.clone());
-        op.selections = hole_sels.clone();
-        op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-        op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-        if let StrategyParams::DrillBore(p) = op.strategy_mut() {
-            p.mode = HoleMachiningMode::Drill;
-            p.cycle_kind = kind;
-            p.peck_depth = ParamLength::from_mm(peck_q);
-            p.chip_break_retract = ParamLength::from_mm(0.6);
-            p.tip_breakthrough = true;
-            p.breakthrough_extra = ParamLength::from_mm(extra);
-        }
-        op
-    };
-
-    setup.operations = vec![
-        make_drill_op("op_peck", "Deep Peck Drill", DrillCycleKind::DeepPeck),
-        make_drill_op("op_chip", "Chip-Breaking Drill", DrillCycleKind::ChipBreak),
-    ];
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.cam_2d.drill_plate_thick_mm = lz;
-    world.cam_2d.drill_dia_mm = drill_d;
-    world.cam_2d.drill_point_angle_deg = point_angle;
-    world.cam_2d.drill_breakthrough_extra_mm = extra;
-    world.cam_2d.drill_peck_depth_mm = peck_q;
-    world.cam_2d.drill_hole_count = holes.len();
-    Ok(())
-}
+// ── File 5: Drilling & Helical Bore Milling Assertions ───────────────────────────────────────────
 
 /// Verifies emitted `ClEvent::DrillCycle` kind, count, peck depth, and exact tip-cone breakthrough Z.
 /// Exposed publicly for negative unit testing.
@@ -233,91 +109,6 @@ fn then_drilling_emits_cycles_with_tip_breakthrough(world: &mut BddWorld) -> Res
         expected_z,
         st.drill_peck_depth_mm,
     )?;
-    Ok(())
-}
-
-fn given_setup_with_deep_helical_bore(world: &mut BddWorld) -> Result<(), StepError> {
-    let tool_d = world.rng.f64_step("bore_tool_d_mm", 4.0, 6.0, 1.0);
-    // Keep `hole_d` in `[1.45 * tool_d, 1.75 * tool_d]` so single-core helical bore runs clean Z stages!
-    let hole_d = (tool_d * world.rng.f64_range("bore_dia_ratio", 1.48, 1.72) * 2.0).round() * 0.5;
-    let lz = world.rng.f64_step("bore_depth_mm", 18.0, 26.0, 2.0);
-    let stage_depth = world.rng.f64_step("bore_chip_clear_mm", 5.0, 7.0, 1.0);
-
-    let lx = 50.0;
-    let ly = 50.0;
-    let step = build_parametric_plate_step(
-        "bdd_bore.step",
-        [lx, ly, lz],
-        0.0,
-        &[(0.5 * lx, 0.5 * ly, 0.5 * hole_d)],
-        &[],
-        false,
-    )?;
-    let doc = crate::steps::common::load_step_doc("bdd_bore.step", step.as_bytes())?;
-    let sha = compute_sha256_hex(step.as_bytes());
-
-    let hole_face = doc
-        .faces
-        .iter()
-        .find(|f| matches!(f.surface, SurfaceKind::Cylinder { .. }))
-        .ok_or_else(|| StepError::Execution("missing cylinder face for bore".to_string()))?;
-    let hole_bind = doc
-        .bind_face(hole_face.id)
-        .ok_or_else(|| StepError::Execution("bind bore cylinder face".to_string()))?;
-
-    let tool = flat_endmill("bore_flat", 1, tool_d)
-        .overall_length(60.0)
-        .build();
-    let base_cut_feed = tool
-        .presets
-        .first()
-        .map_or(800.0, |p| p.cutting_feed_mm_min);
-    let base_ramp_feed = tool.presets.first().map_or(400.0, |p| p.ramp_feed_mm_min);
-
-    let mut project = ProjectDocument::new("Deep Helical Bore Milling Project");
-    project
-        .models
-        .push(ModelEntry::new("model_1", "bdd_bore.step", &sha));
-    world.set_primary_model_bytes("bdd_bore.step", step.into_bytes());
-    project.ensure_tool_embedded(&tool);
-
-    let mut setup = Setup::new("setup_1", "Setup 1 — Helical Bore", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, lz);
-
-    let mut op = Operation::new("op_bore", "Deep Helical Bore", OperationKind::DrillBore);
-    op.tool_id = Some(tool.id.clone());
-    op.preset_id = tool.presets.first().map(|p| p.id.clone());
-    op.selections
-        .push(GeometrySelectionItem::CylindricalHole { binding: hole_bind });
-    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-    op.heights.feed = HeightSpec::new(HeightReference::ModelTop, 2.0);
-    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
-    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-    if let StrategyParams::DrillBore(p) = op.strategy_mut() {
-        p.mode = HoleMachiningMode::HelicalBore;
-        p.bore_inner_arc_feed_comp = true;
-        p.bore_chip_clear_depth = Some(ParamLength::from_mm(stage_depth));
-        p.bore_finish_pass = false;
-    }
-
-    setup.operations.push(op);
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.cam_2d.bore_depth_mm = lz;
-    world.cam_2d.bore_hole_d_mm = hole_d;
-    world.cam_2d.bore_tool_d_mm = tool_d;
-    world.cam_2d.bore_base_cut_feed = base_cut_feed;
-    world.cam_2d.bore_base_ramp_feed = base_ramp_feed;
-    world.cam_2d.bore_chip_clear_depth_mm = stage_depth;
-    world.cam_2d.bore_r_plane_z_wcs = 2.0;
     Ok(())
 }
 
@@ -410,94 +201,9 @@ fn then_helical_bore_performs_chip_clear_retracts(world: &mut BddWorld) -> Resul
     Ok(())
 }
 
-fn given_setup_with_undersized_hole_for_drill_and_bore(
+pub(crate) fn then_undersized_hole_fails_for_both_ops(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let hole_d = world.rng.f64_step("small_hole_d_mm", 4.0, 6.0, 1.0);
-    let tool_d = hole_d + world.rng.f64_step("oversize_tool_delta_mm", 2.0, 4.0, 1.0);
-    let lz = 12.0;
-
-    let step = build_parametric_plate_step(
-        "bdd_small_hole.step",
-        [50.0, 50.0, lz],
-        0.0,
-        &[(25.0, 25.0, 0.5 * hole_d)],
-        &[],
-        false,
-    )?;
-    let doc = crate::steps::common::load_step_doc("bdd_small_hole.step", step.as_bytes())?;
-    let sha = compute_sha256_hex(step.as_bytes());
-
-    let hole_face = doc
-        .faces
-        .iter()
-        .find(|f| matches!(f.surface, SurfaceKind::Cylinder { .. }))
-        .ok_or_else(|| StepError::Execution("missing cylinder face".to_string()))?;
-    let hole_bind = doc
-        .bind_face(hole_face.id)
-        .ok_or_else(|| StepError::Execution("bind cylinder face".to_string()))?;
-
-    let big_drill = twist_drill("big_drill", 1, tool_d)
-        .point_angle(118.0)
-        .coolant(CoolantMode::Flood)
-        .flute_length(32.0)
-        .overall_length(75.0)
-        .build();
-    let big_endmill = flat_endmill("big_endmill", 2, tool_d)
-        .overall_length(60.0)
-        .build();
-
-    let mut project = ProjectDocument::new("Undersized Hole Error Project");
-    project
-        .models
-        .push(ModelEntry::new("model_1", "bdd_small_hole.step", &sha));
-    world.set_primary_model_bytes("bdd_small_hole.step", step.into_bytes());
-    project.ensure_tool_embedded(&big_drill);
-    project.ensure_tool_embedded(&big_endmill);
-
-    let mut setup = Setup::new("setup_1", "Setup 1 — Undersized Hole", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-
-    let mut op_drill = Operation::new(
-        "op_small_drill",
-        "Oversized Drill",
-        OperationKind::DrillBore,
-    );
-    op_drill.tool_id = Some(big_drill.id.clone());
-    op_drill.preset_id = big_drill.presets.first().map(|p| p.id.clone());
-    op_drill
-        .selections
-        .push(GeometrySelectionItem::CylindricalHole {
-            binding: hole_bind.clone(),
-        });
-    if let StrategyParams::DrillBore(p) = op_drill.strategy_mut() {
-        p.mode = HoleMachiningMode::Drill;
-    }
-
-    let mut op_bore = Operation::new("op_small_bore", "Oversized Bore", OperationKind::DrillBore);
-    op_bore.tool_id = Some(big_endmill.id.clone());
-    op_bore.preset_id = big_endmill.presets.first().map(|p| p.id.clone());
-    op_bore
-        .selections
-        .push(GeometrySelectionItem::CylindricalHole { binding: hole_bind });
-    if let StrategyParams::DrillBore(p) = op_bore.strategy_mut() {
-        p.mode = HoleMachiningMode::HelicalBore;
-    }
-
-    setup.operations = vec![op_drill, op_bore];
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.cam_2d.expected_gen_error = Some(then_undersized_hole_fails_for_both_ops);
-    Ok(())
-}
-
-fn then_undersized_hole_fails_for_both_ops(world: &mut BddWorld) -> Result<(), StepError> {
     for op_name in ["Oversized Drill", "Oversized Bore"] {
         let matched = world.cam_2d.last_gen_errors.iter().any(|(scope, msg)| {
             let lower = msg.to_ascii_lowercase();
@@ -513,96 +219,7 @@ fn then_undersized_hole_fails_for_both_ops(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-// ── File 6: Helical Thread Milling ───────────────────────────────────────────────────────────────
-
-fn given_setup_with_internal_thread_milling(world: &mut BddWorld) -> Result<(), StepError> {
-    let &(major_d, pitch, tool_d) = world
-        .rng
-        .pick(
-            "thread_iso_spec",
-            &[
-                (8.0_f64, 1.25_f64, 4.8_f64),
-                (10.0_f64, 1.5_f64, 6.0_f64),
-                (12.0_f64, 1.75_f64, 7.2_f64),
-            ],
-        )
-        .ok_or_else(|| StepError::Execution("pick ISO thread spec".to_string()))?;
-    let minor_d =
-        compute_thread_minor_diameter_mm(ThreadFormKind::InternalHole, major_d, pitch, 60.0);
-    let lz = world.rng.f64_step("thread_plate_z_mm", 12.0, 18.0, 2.0);
-
-    let step = build_parametric_plate_step(
-        "bdd_thread.step",
-        [56.0, 56.0, lz],
-        0.0,
-        &[(28.0, 28.0, 0.5 * minor_d)],
-        &[],
-        false,
-    )?;
-    let doc = crate::steps::common::load_step_doc("bdd_thread.step", step.as_bytes())?;
-    let sha = compute_sha256_hex(step.as_bytes());
-
-    let hole_face = doc
-        .faces
-        .iter()
-        .find(|f| matches!(f.surface, SurfaceKind::Cylinder { .. }))
-        .ok_or_else(|| StepError::Execution("missing pilot hole cylinder face".to_string()))?;
-    let hole_bind = doc
-        .bind_face(hole_face.id)
-        .ok_or_else(|| StepError::Execution("bind pilot hole face".to_string()))?;
-
-    let tm = thread_mill("bdd_tm_1", 1, tool_d, pitch, 1);
-    let edge_feed = tm.presets.first().map_or(600.0, |p| p.cutting_feed_mm_min);
-
-    let mut project = ProjectDocument::new("Helical Thread Milling Project");
-    project
-        .models
-        .push(ModelEntry::new("model_1", "bdd_thread.step", &sha));
-    world.set_primary_model_bytes("bdd_thread.step", step.into_bytes());
-    project.ensure_tool_embedded(&tm);
-
-    let mut setup = Setup::new("setup_1", "Setup 1 — Thread Mill", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, lz);
-
-    let mut op = Operation::new(
-        "op_thread",
-        "Internal Thread Mill",
-        OperationKind::ThreadMill,
-    );
-    op.tool_id = Some(tm.id.clone());
-    op.preset_id = tm.presets.first().map(|p| p.id.clone());
-    op.selections
-        .push(GeometrySelectionItem::CylindricalHole { binding: hole_bind });
-    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -(lz * 0.75));
-    if let StrategyParams::ThreadMill(p) = op.strategy_mut() {
-        p.form = ThreadFormKind::InternalHole;
-        p.handedness = ThreadHandedness::RightHand;
-        p.cut_direction = ThreadCutDirection::Climb;
-        p.major_diameter = ParamLength::from_mm(major_d);
-        p.pitch = ParamLength::from_mm(pitch);
-        p.radial_passes = 2;
-        p.spring_passes = 0;
-        p.compensate_centerline_feed = true;
-    }
-
-    setup.operations.push(op);
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.cam_2d.thread_major_d_mm = major_d;
-    world.cam_2d.thread_minor_d_mm = minor_d;
-    world.cam_2d.thread_pitch_mm = pitch;
-    world.cam_2d.thread_tool_d_mm = tool_d;
-    world.cam_2d.thread_edge_feed_mm_min = edge_feed;
-    Ok(())
-}
+// ── File 6: Helical Thread Milling Assertions ────────────────────────────────────────────────────
 
 /// Verifies thread milling has tangential helical LeadIn/LeadOut arcs and CCW rising helix at `pitch`.
 /// Exposed publicly for negative unit testing.
@@ -706,94 +323,7 @@ fn then_thread_mill_scales_centerline_feed(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-fn given_setup_with_invalid_thread_mill_ops(world: &mut BddWorld) -> Result<(), StepError> {
-    let major_d = 10.0;
-    let target_pitch = 1.5;
-    let minor_d =
-        compute_thread_minor_diameter_mm(ThreadFormKind::InternalHole, major_d, target_pitch, 60.0);
-    let bad_pitch = target_pitch + world.rng.f64_step("tm_pitch_mismatch_mm", 0.25, 0.75, 0.25);
-    let oversized_d = minor_d + world.rng.f64_step("tm_oversize_delta_mm", 0.5, 2.0, 0.5);
-
-    let step = build_parametric_plate_step(
-        "bdd_bad_tm.step",
-        [50.0, 50.0, 14.0],
-        0.0,
-        &[(25.0, 25.0, 0.5 * minor_d)],
-        &[],
-        false,
-    )?;
-    let doc = crate::steps::common::load_step_doc("bdd_bad_tm.step", step.as_bytes())?;
-    let sha = compute_sha256_hex(step.as_bytes());
-
-    let hole_face = doc
-        .faces
-        .iter()
-        .find(|f| matches!(f.surface, SurfaceKind::Cylinder { .. }))
-        .ok_or_else(|| StepError::Execution("missing cylinder face".to_string()))?;
-    let hole_bind = doc
-        .bind_face(hole_face.id)
-        .ok_or_else(|| StepError::Execution("bind cylinder face".to_string()))?;
-
-    let multi_mismatch_tm = thread_mill("tm_pitch_bad", 1, 6.0, bad_pitch, 4);
-    let oversized_tm = thread_mill("tm_oversize", 2, oversized_d, target_pitch, 1);
-
-    let mut project = ProjectDocument::new("Invalid Thread Mill Config Project");
-    project
-        .models
-        .push(ModelEntry::new("model_1", "bdd_bad_tm.step", &sha));
-    world.set_primary_model_bytes("bdd_bad_tm.step", step.into_bytes());
-    project.ensure_tool_embedded(&multi_mismatch_tm);
-    project.ensure_tool_embedded(&oversized_tm);
-
-    let mut setup = Setup::new("setup_1", "Setup 1 — Invalid Thread", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-
-    let mut op_pitch = Operation::new(
-        "op_tm_pitch_bad",
-        "Pitch Mismatch",
-        OperationKind::ThreadMill,
-    );
-    op_pitch.tool_id = Some(multi_mismatch_tm.id.clone());
-    op_pitch.preset_id = multi_mismatch_tm.presets.first().map(|p| p.id.clone());
-    op_pitch
-        .selections
-        .push(GeometrySelectionItem::CylindricalHole {
-            binding: hole_bind.clone(),
-        });
-    if let StrategyParams::ThreadMill(p) = op_pitch.strategy_mut() {
-        p.major_diameter = ParamLength::from_mm(major_d);
-        p.pitch = ParamLength::from_mm(target_pitch);
-    }
-
-    let mut op_clear = Operation::new(
-        "op_tm_clearance_bad",
-        "Insufficient Pilot Clearance",
-        OperationKind::ThreadMill,
-    );
-    op_clear.tool_id = Some(oversized_tm.id.clone());
-    op_clear.preset_id = oversized_tm.presets.first().map(|p| p.id.clone());
-    op_clear
-        .selections
-        .push(GeometrySelectionItem::CylindricalHole { binding: hole_bind });
-    if let StrategyParams::ThreadMill(p) = op_clear.strategy_mut() {
-        p.major_diameter = ParamLength::from_mm(major_d);
-        p.pitch = ParamLength::from_mm(target_pitch);
-    }
-
-    setup.operations = vec![op_pitch, op_clear];
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.cam_2d.expected_gen_error = Some(then_invalid_thread_mill_ops_fail);
-    Ok(())
-}
-
-fn then_invalid_thread_mill_ops_fail(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn then_invalid_thread_mill_ops_fail(world: &mut BddWorld) -> Result<(), StepError> {
     let pitch_err = world.cam_2d.last_gen_errors.iter().any(|(scope, msg)| {
         scope.contains("Pitch Mismatch") && msg.to_ascii_lowercase().contains("pitch")
     });

@@ -5,7 +5,10 @@ Feature: Surface Cutting-Speed and Finish-Estimate Heatmap
   So that I can spot low-speed rubbing zones, dwell marks, and rough finish areas before cutting metal or wood
 
   Scenario: Ball-nose finishing pass flags low-speed center-tip rubbing zones with quantitative surface speed and finish metrics
-    Given a setup with a curved 3D part model inside raw stock and a ball-nose finishing pass
+    Given a curved-dome 3D model
+    And a 3-axis setup with rectangular-box stock
+    And a 3d-parallel operation with a ball-nose cutter
+    And a model-silhouette boundary with tool-center
     When I generate toolpaths for the setup
     And I enable surface cutting-speed and finish analysis for stock simulation
     And I run setup stock simulation
@@ -13,14 +16,18 @@ Feature: Surface Cutting-Speed and Finish-Estimate Heatmap
     And stock simulation flags low-speed center-tip rubbing on shallow surfaces cut near the ball-nose tip
 
   Scenario: Simultaneous 4th-axis rotary machining evaluates combined linear and rotary surface velocity for spikes and dwell zones
-    Given a 4th-axis rotary setup with a cylindrical part and a simultaneous 4th-axis finishing pass
+    Given a rotary-shaft 3D model
+    And a 4-axis-rotary setup with cylindrical stock
+    And a rotary-4-axis-sim operation with a ball-nose cutter
     When I generate toolpaths for the setup
     And I enable surface cutting-speed and finish analysis for stock simulation
     And I run 4th-axis rotary stock simulation
     Then stock simulation reports combined linear-and-rotary effective surface velocity along with dwell and speed-spike percentages
 
   Scenario: Enabling surface cutting-speed and finish analysis leaves remaining-stock metrology and collision diagnostics unchanged
-    Given a setup with a 3D part model inside larger raw stock and a facing operation
+    Given a prismatic-block 3D model
+    And a 3-axis setup with facing-allowance-box stock
+    And a facing operation with a flat-endmill cutter
     When I generate toolpaths for the setup
     And I run setup stock simulation
     And I enable surface cutting-speed and finish analysis for stock simulation

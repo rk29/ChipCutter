@@ -3,40 +3,21 @@
 
 use std::sync::atomic::AtomicBool;
 
-use chip_cad::{MeshImportOptions, load_mesh_cad_document};
 use chip_cam::{
-    BoxAnchor27, GeneratedToolpath, GeometrySelectionItem, HeightReference, HeightSpec,
-    MachiningBoundaryMode, MotionRole, Operation, OperationKind, ParallelCutDirection,
-    RestMachiningMode, SegmentMotion3D, Setup, StrategyParams, ToolContainmentMode, WcsOriginMode,
-    WorkOffsetSlot, generate_operation_toolpath_with_rest,
+    GeneratedToolpath, MotionRole, RestMachiningMode, SegmentMotion3D,
+    generate_operation_toolpath_with_rest,
 };
-use chip_math::{DisplayUnit, ParamLength};
-use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 
 use crate::{
     registry::{StepError, StepRegistry},
-    steps::common::{
-        ball_endmill, cached_toolpath, cutting_path_length_mm, flat_endmill,
-        is_cut_or_finish_motion, project_with_model, rect_ccw_centered,
-    },
+    steps::common::{cached_toolpath, cutting_path_length_mm, is_cut_or_finish_motion},
     world::BddWorld,
 };
 
-use super::{
-    geometry::{build_bossed_plate_stl, build_extruded_xz_profile_step},
-    state::{OverhangProtectionState, SurfaceBoundaryRestState},
-};
+use super::state::OverhangProtectionState;
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // File 1: surface_3d_and_overhangs.feature
-    reg.given(
-        "a setup with a curved 3D part containing a raised boss and a selected machining boundary inside the part",
-        given_setup_with_bossed_3d_part_and_boundary,
-    );
-    reg.given(
-        "a 3-axis roughing operation followed by a smaller ball-nose 3-axis finishing operation with rest machining inside that machining boundary",
-        given_3axis_roughing_and_rest_finishing_ops,
-    );
+    // File 1: surface_3d_and_overhangs.feature assertions
     reg.then(
         "both the 3-axis roughing and finishing cutting passes stay strictly within the configured machining boundary",
         then_3axis_ops_stay_within_machining_boundary,
@@ -45,187 +26,13 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the rest-machined 3-axis finishing pass focuses on remaining stock around the boss and skips already cleared flat areas",
         then_rest_3axis_finishing_focuses_on_boss_and_skips_flats,
     );
-
-    reg.given(
-        "a setup with a 3D part featuring an overhanging roof above a lower floor",
-        given_setup_with_overhanging_roof_3d_part,
-    );
-    reg.given(
-        "a 3-axis finishing operation covering both the overhanging roof and the lower floor",
-        given_3axis_finishing_over_roof_and_floor,
-    );
     reg.then(
         "no 3-axis finishing cutting pass plunges vertically through the overhanging roof or dives steeply off the overhang cliff",
         then_no_vertical_plunge_through_overhang_roof,
     );
 }
 
-// ── 3-Axis Roughing/Finishing Boundaries & Rest Machining ────────────────────────────────────────
-
-fn given_setup_with_bossed_3d_part_and_boundary(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("s1_part_x_mm", 60.0, 76.0, 4.0);
-    let ly = world.rng.f64_step("s1_part_y_mm", 56.0, 72.0, 4.0);
-    let base_h = world.rng.f64_step("s1_base_h_mm", 5.0, 8.0, 1.0);
-    let boss_h = world.rng.f64_step("s1_boss_h_mm", 6.0, 9.0, 1.0);
-    let boss_r = world.rng.f64_step("s1_boss_r_mm", 7.0, 10.0, 1.0);
-    let margin = world.rng.f64_step("s1_boundary_inset_mm", 6.0, 9.0, 1.0);
-
-    let bx = (0.5 * lx - margin).max(boss_r + 12.0);
-    let by = (0.5 * ly - margin).max(boss_r + 12.0);
-    world
-        .rng
-        .record_param("s1_boundary_half_x_mm", format!("{bx:.4}"));
-    world
-        .rng
-        .record_param("s1_boundary_half_y_mm", format!("{by:.4}"));
-
-    let stl_bytes = build_bossed_plate_stl(lx, ly, base_h, boss_r, boss_h, 36);
-    let cad_doc = load_mesh_cad_document(
-        "bdd_bossed_part.stl",
-        &stl_bytes,
-        &MeshImportOptions::default(),
-    )
-    .map_err(|e| StepError::Execution(format!("load bossed STL: {e}")))?;
-
-    let mut setup = Setup::new(
-        "setup_1",
-        "Setup 1 — 3D Boundary & Rest",
-        WorkOffsetSlot::G54,
-    );
-    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = crate::steps::common::relative_box_stock_z(2.0, 1.0, 0.0, base_h + boss_h + 1.0);
-
-    // Closed rectangular machining boundary sketch centered in WCS XY
-    let sketch_id = "sk_machining_boundary".to_string();
-    let entity_id = "ent_boundary_rect".to_string();
-    let mut sk = SketchLayer::new(&sketch_id, "Machining Boundary", &setup.id);
-    sk.entities.push(SketchEntityEntry {
-        id: entity_id.clone(),
-        name: "Boundary Rectangle".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(rect_ccw_centered(0.0, 0.0, 2.0 * bx, 2.0 * by)),
-    });
-    sk.rebuild_regions(None);
-
-    let mut project = project_with_model(
-        world,
-        "3D Boundary & Rest Machining Project",
-        "bdd_bossed_part.stl",
-        &stl_bytes,
-        setup,
-    );
-    project.sketches.push(sk);
-
-    world.project = Some(project);
-    world.cad_doc = Some(cad_doc);
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.cam_3d.surface_boundary_rest = Some(SurfaceBoundaryRestState {
-        boundary_half_x_mm: bx,
-        boundary_half_y_mm: by,
-        boss_radius_mm: boss_r,
-        rough_tool_d_mm: 0.0,
-        finish_tool_d_mm: 0.0,
-        sketch_id,
-        sketch_entity_id: entity_id,
-    });
-    Ok(())
-}
-
-fn given_3axis_roughing_and_rest_finishing_ops(world: &mut BddWorld) -> Result<(), StepError> {
-    let rough_d = world.rng.f64_step("s1_rough_tool_d_mm", 8.0, 10.0, 2.0);
-    let finish_d = world.rng.f64_step("s1_finish_tool_d_mm", 3.0, 4.0, 1.0);
-    let radial_stl = world.rng.f64_step("s1_rough_radial_stl_mm", 0.3, 0.5, 0.1);
-    let axial_stl = world.rng.f64_step("s1_rough_axial_stl_mm", 0.3, 0.5, 0.1);
-
-    let (sketch_id, entity_id) = {
-        let st = world
-            .cam_3d
-            .surface_boundary_rest
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("surface_boundary_rest".to_string()))?;
-        st.rough_tool_d_mm = rough_d;
-        st.finish_tool_d_mm = finish_d;
-        (st.sketch_id.clone(), st.sketch_entity_id.clone())
-    };
-
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-
-    let rough_tool = flat_endmill("bdd_s1_rough", 1, rough_d)
-        .flute_length(20.0)
-        .build();
-    let finish_tool = ball_endmill("bdd_s1_finish", 2, finish_d)
-        .flute_length(18.0)
-        .build();
-    project.ensure_tool_embedded(&rough_tool);
-    project.ensure_tool_embedded(&finish_tool);
-
-    let boundary_sel = GeometrySelectionItem::SketchEntity {
-        sketch_id,
-        entity_id,
-        reverse: false,
-        side_flip: false,
-    };
-
-    // Op 0: Adaptive3D roughing inside the selected boundary
-    let mut op_rough = Operation::new(
-        "op_s1_rough",
-        "3D Adaptive Rough",
-        OperationKind::Adaptive3D,
-    );
-    op_rough.tool_id = Some(rough_tool.id.clone());
-    op_rough.preset_id = rough_tool.presets.first().map(|p| p.id.clone());
-    op_rough.selections = vec![boundary_sel.clone()];
-    op_rough.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_rough.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-    op_rough.passes.stock_to_leave_radial = ParamLength::from_mm(radial_stl);
-    op_rough.passes.stock_to_leave_axial = ParamLength::from_mm(axial_stl);
-    if let StrategyParams::Adaptive3D(p) = op_rough.strategy_mut() {
-        p.boundary.boundary_mode = MachiningBoundaryMode::SelectedRegions;
-        p.boundary.tool_containment = ToolContainmentMode::ToolInsideBoundary;
-        p.boundary.boundary_offset = ParamLength::from_mm(0.0);
-        p.max_roughing_stepdown = ParamLength::from_mm(3.0);
-        p.fine_stepdown = ParamLength::from_mm(0.0);
-    }
-
-    // Op 1: Parallel3D finishing with Rest Machining from preceding roughing inside the same boundary
-    let mut op_finish = Operation::new(
-        "op_s1_finish_rest",
-        "3D Parallel Rest Finish",
-        OperationKind::Parallel3D,
-    );
-    op_finish.tool_id = Some(finish_tool.id.clone());
-    op_finish.preset_id = finish_tool.presets.first().map(|p| p.id.clone());
-    op_finish.selections = vec![boundary_sel];
-    op_finish.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.2);
-    op_finish.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-    op_finish.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
-    op_finish.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-    op_finish.passes.rest_machining.mode = RestMachiningMode::FromPrecedingOperations {
-        source_op_ids: vec![op_rough.id.clone()],
-    };
-    if let StrategyParams::Parallel3D(p) = op_finish.strategy_mut() {
-        p.boundary.boundary_mode = MachiningBoundaryMode::SelectedRegions;
-        p.boundary.tool_containment = ToolContainmentMode::ToolInsideBoundary;
-        p.boundary.boundary_offset = ParamLength::from_mm(0.0);
-        p.stepover = ParamLength::from_mm(0.35 * finish_d);
-        p.pass_angle_deg = 0.0;
-        p.cut_direction = ParallelCutDirection::ZigZag;
-    }
-
-    let setup = project
-        .setups
-        .get_mut(world.active_setup_idx)
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
-    setup.operations = vec![op_rough, op_finish];
-    Ok(())
-}
+// ── 3-Axis Roughing/Finishing Boundaries & Rest Machining Assertions ─────────────────────────────
 
 /// Verifies every cutting move in `tp` stays inside `[-hx + tool_r, +hx - tool_r] x [-hy + tool_r, +hy - tool_r]`
 /// within `tol_mm`. Exposed publicly for negative unit testing.
@@ -416,116 +223,7 @@ fn then_rest_3axis_finishing_focuses_on_boss_and_skips_flats(
     )
 }
 
-// ── 3-Axis Finishing Overhang Roof Protection ────────────────────────────────────────────────────
-
-fn given_setup_with_overhanging_roof_3d_part(world: &mut BddWorld) -> Result<(), StepError> {
-    let base_half_x = world.rng.f64_step("s2_base_half_x_mm", 34.0, 42.0, 2.0);
-    let roof_half_x = world.rng.f64_step("s2_roof_half_x_mm", 18.0, 24.0, 2.0);
-    let overhang_wing = world.rng.f64_step("s2_overhang_wing_mm", 7.0, 10.0, 1.0);
-    let stem_half_x = (roof_half_x - overhang_wing).max(6.0);
-    let ly = world.rng.f64_step("s2_part_ly_mm", 28.0, 38.0, 2.0);
-    let base_h = world.rng.f64_step("s2_base_h_mm", 4.0, 6.0, 1.0);
-    let cavity_h = world.rng.f64_step("s2_cavity_h_mm", 7.0, 10.0, 1.0);
-    let roof_t = world.rng.f64_step("s2_roof_t_mm", 4.0, 6.0, 1.0);
-
-    let roof_bot_z = base_h + cavity_h;
-    let roof_top_z = roof_bot_z + roof_t;
-
-    // Extruded symmetric T-overhang above a wide exposed lower floor
-    let profile = [
-        (-base_half_x, 0.0),
-        (base_half_x, 0.0),
-        (base_half_x, base_h),
-        (stem_half_x, base_h),
-        (stem_half_x, roof_bot_z),
-        (roof_half_x, roof_bot_z),
-        (roof_half_x, roof_top_z),
-        (-roof_half_x, roof_top_z),
-        (-roof_half_x, roof_bot_z),
-        (-stem_half_x, roof_bot_z),
-        (-stem_half_x, base_h),
-        (-base_half_x, base_h),
-    ];
-    let step_text = build_extruded_xz_profile_step(&profile, ly, "bdd_overhang_roof.step")?;
-    let cad_doc =
-        crate::steps::common::load_step_doc("bdd_overhang_roof.step", step_text.as_bytes())?;
-
-    let mut setup = Setup::new(
-        "setup_1",
-        "Setup 1 — Overhang Finishing",
-        WorkOffsetSlot::G54,
-    );
-    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = crate::steps::common::relative_box_stock_z(2.0, 0.5, 0.0, roof_top_z + 0.5);
-
-    let resolved = setup
-        .resolve_immutable(&cad_doc, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve overhang setup: {e}")))?;
-    let z_shift = resolved.model_aabb_wcs.max.z - roof_top_z;
-
-    let project = project_with_model(
-        world,
-        "3D Finishing Overhang Protection Project",
-        "bdd_overhang_roof.step",
-        step_text.as_bytes(),
-        setup,
-    );
-    world.project = Some(project);
-    world.cad_doc = Some(cad_doc);
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.cam_3d.overhang_protection = Some(OverhangProtectionState {
-        roof_half_x_mm: roof_half_x,
-        stem_half_x_mm: stem_half_x,
-        part_ly_mm: ly,
-        base_top_z_wcs: base_h + z_shift,
-        roof_bottom_z_wcs: roof_bot_z + z_shift,
-        roof_top_z_wcs: roof_top_z + z_shift,
-        finish_tool_d_mm: 0.0,
-    });
-    Ok(())
-}
-
-fn given_3axis_finishing_over_roof_and_floor(world: &mut BddWorld) -> Result<(), StepError> {
-    let ball_d = world.rng.f64_step("s2_ball_d_mm", 3.0, 5.0, 1.0);
-    if let Some(st) = world.cam_3d.overhang_protection.as_mut() {
-        st.finish_tool_d_mm = ball_d;
-    }
-
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let tool = ball_endmill("bdd_s2_ball", 1, ball_d)
-        .flute_length(20.0)
-        .build();
-    project.ensure_tool_embedded(&tool);
-
-    let mut op = Operation::new(
-        "op_s2_finish",
-        "Parallel 3D Overhang Finish",
-        OperationKind::Parallel3D,
-    );
-    op.tool_id = Some(tool.id.clone());
-    op.preset_id = tool.presets.first().map(|p| p.id.clone());
-    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.2);
-    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
-    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-    if let StrategyParams::Parallel3D(p) = op.strategy_mut() {
-        p.boundary.boundary_mode = MachiningBoundaryMode::ModelSilhouette;
-        p.boundary.tool_containment = ToolContainmentMode::ToolCenterOnBoundary;
-        p.stepover = ParamLength::from_mm(0.55 * ball_d);
-        // Pass along X so scanlines cross directly over the overhanging roof cliff onto the exposed lower floor
-        p.pass_angle_deg = 0.0;
-        p.cut_direction = ParallelCutDirection::ZigZag;
-    }
-
-    project.setups[world.active_setup_idx].operations = vec![op];
-    Ok(())
-}
+// ── 3-Axis Finishing Overhang Roof Protection Assertions ─────────────────────────────────────────
 
 /// Verifies that 3-axis finishing covers both the overhanging roof and exposed lower floor,
 /// NEVER plunges through the overhanging roof footprint below `roof_top_z_wcs`, and NEVER dives

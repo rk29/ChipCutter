@@ -433,7 +433,59 @@ fn model_archetypes_produce_deterministic_valid_geometry_and_model_features() {
                     assert_eq!(f.pocket_floor_z_mm, Some(10.0));
                     assert!(f.island_center_xy.is_some());
                 }
-                ModelArchetype::MachinedPlate | ModelArchetype::PrismaticBlock => {}
+                ModelArchetype::PocketedPlate => {
+                    assert!(f.pocket_floor_z_mm.is_some());
+                    assert!(f.pocket_bounds_xy.is_some());
+                }
+                ModelArchetype::ThroughHolePlate => {
+                    assert!(!f.through_holes.is_empty());
+                }
+                ModelArchetype::DeepBorePlate => {
+                    assert!(f.bore_tool_d_mm.is_some());
+                    assert!(!f.through_holes.is_empty());
+                }
+                ModelArchetype::ThreadedBorePlate => {
+                    assert!(f.thread_spec_mm.is_some());
+                    assert!(!f.through_holes.is_empty());
+                }
+                ModelArchetype::SteppedBossPlate => {
+                    assert!(f.boss_top_z_mm.is_some());
+                    assert!(f.boss_bounds_xy.is_some());
+                }
+                ModelArchetype::OverhangingRoof => {
+                    assert!(f.overhang_roof_spec.is_some());
+                }
+                ModelArchetype::SteppedShelfWall => {
+                    assert!(f.stepped_wall_spec.is_some());
+                }
+                ModelArchetype::OverhangingBridge => {
+                    assert!(f.bridge_half_y_mm.is_some());
+                }
+                ModelArchetype::FilletedPocketPlate | ModelArchetype::DeepFilletedPocketPlate => {
+                    assert!(f.fillet_radius_mm.is_some());
+                    assert!(f.fillet_face_id.is_some());
+                    assert!(f.pocket_depth_mm.is_some());
+                }
+                ModelArchetype::LobedRotaryShaft => {
+                    assert!(f.outer_radius_mm.is_some());
+                }
+                ModelArchetype::EccentricVoidShaft => {
+                    assert!(f.eccentric_pin_y_mm.is_some());
+                }
+                ModelArchetype::MachinedPlate
+                | ModelArchetype::PrismaticBlock
+                | ModelArchetype::CurvedDome
+                | ModelArchetype::BossedCurvedPlate
+                | ModelArchetype::OverhangingTFlange
+                | ModelArchetype::TallOverhangingTFlange
+                | ModelArchetype::PrismaticBracket
+                | ModelArchetype::OverhangFlange
+                | ModelArchetype::SlopedOverhangingWall
+                | ModelArchetype::RotaryShaft
+                | ModelArchetype::HelicalFluteShaft
+                | ModelArchetype::RotarySquareBar
+                | ModelArchetype::BoxCrankshaft
+                | ModelArchetype::EccentricCrankshaft => {}
             }
         }
     }
@@ -915,4 +967,85 @@ fn pilot_contextual_params_enforce_kebab_case_and_resolve_with_implicit_init() {
             "Then `{then_text}` must return MissingState on an uninitialized WorldCursor"
         );
     }
+
+    // Verify p40-m3 retired shadow-state Then steps (`holding_tabs`, `finishing_3d`, `vcarve`)
+    // also return clean MissingState when WorldCursor / ContextSimPlan are uninitialized.
+    for then_text in [
+        "the maximum simulated gouge depth into the target surface does not exceed the configured gouge tolerance",
+        "uncut bridge material remains at every generated tab location connecting the part to the surrounding stock",
+        "the toolpath ramps over every generated tab location on every pass below the generated tab top height",
+        "the toolpath ramps upward into each acute corner matching the generated V-bit angle",
+    ] {
+        let resolved = match reg.resolve(StepKind::Then, then_text) {
+            Ok(r) => r,
+            Err(e) => panic!("failed to resolve p40-m3 Then `{then_text}`: {e}"),
+        };
+        assert!(
+            matches!(
+                resolved.invoke(&mut empty_world),
+                Err(StepError::MissingState(_))
+            ),
+            "Then `{then_text}` must return MissingState without WorldCursor / ContextSimPlan"
+        );
+    }
+
+    // Verify rotary contextual composition + declarative ContextSimPlan surface_finish & probe_rays.
+    let mut world_rot = test_world("ctx::p40_m3_rotary_and_sim_plan", 0);
+    for text in [
+        "a lobed-rotary-shaft 3D model",
+        "a 4-axis-rotary setup with cylindrical stock",
+        "a rotary-chuck-keepout fixture",
+        "a rotary-2-linear operation with a ball-nose cutter",
+        "the operation uses explicit-axial-sector-toward-chuck",
+    ] {
+        let resolved = match reg.resolve(StepKind::Given, text) {
+            Ok(r) => r,
+            Err(e) => panic!("failed to resolve rotary Given `{text}`: {e}"),
+        };
+        if let Err(e) = resolved.invoke(&mut world_rot) {
+            panic!("failed to invoke rotary Given `{text}`: {e}");
+        }
+    }
+    let rotary_chuck_len = world_rot
+        .project
+        .as_ref()
+        .and_then(|p| p.setups.first())
+        .map_or(0.0, |s| s.rotary.chuck_length.value_mm);
+    assert!(
+        rotary_chuck_len >= 14.0,
+        "rotary-chuck-keepout fixture must configure positive chuck length, got {rotary_chuck_len}"
+    );
+    assert!(world_rot.cam_3d.rotary_bounds.is_some());
+
+    // Verify `When I enable surface cutting-speed and finish analysis for stock simulation` writes
+    // directly into `world.cursor.sim_plan.surface_finish`.
+    let sf_step = match reg.resolve(
+        StepKind::When,
+        "I enable surface cutting-speed and finish analysis for stock simulation",
+    ) {
+        Ok(r) => r,
+        Err(e) => panic!("failed to resolve surface finish When step: {e}"),
+    };
+    if let Err(e) = sf_step.invoke(&mut world_rot) {
+        panic!("surface finish When step failed: {e}");
+    }
+    assert!(world_rot.cursor.sim_plan.surface_finish);
+
+    // Verify declarative probe_rays populated by overhanging-roof-tslot-undercut transfer onto
+    // DriverSimSetupRequest cleanly.
+    let mut world_tslot = test_world("ctx::p40_m3_tslot_probe_rays", 0);
+    for text in [
+        "a pure-2d setup with deep-rectangular-box stock",
+        "a slot-undercut operation with a slot-mill cutter",
+        "the operation uses overhanging-roof-tslot-undercut",
+    ] {
+        let resolved = match reg.resolve(StepKind::Given, text) {
+            Ok(r) => r,
+            Err(e) => panic!("failed to resolve tslot Given `{text}`: {e}"),
+        };
+        if let Err(e) = resolved.invoke(&mut world_tslot) {
+            panic!("failed to invoke tslot Given `{text}`: {e}");
+        }
+    }
+    assert_eq!(world_tslot.cursor.sim_plan.probe_rays.len(), 4);
 }

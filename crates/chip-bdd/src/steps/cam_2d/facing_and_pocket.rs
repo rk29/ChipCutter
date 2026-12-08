@@ -2,42 +2,21 @@
 //! wide inside-out), rectangular holding tabs, and 2D rest machining
 //! (`facing_and_pocket_2d.feature`, `contour_tabs_and_rest.feature`).
 
-use chip_cad::CadDocument;
-use chip_cam::{
-    BoxAnchor27, EntryStrategy, GeneratedToolpath, GeometrySelectionItem, HeightReference,
-    HeightSpec, MachiningBoundaryMode, MotionRole, Operation, OperationKind, PocketBoundaryMode,
-    PocketPassOrder, PocketStrategyKind, RestMachiningConfig, RestMachiningMode, SegmentMotion3D,
-    Setup, StrategyParams, TabProfileKind, ToolContainmentMode, WcsOriginMode, WorkOffsetSlot,
-};
-use chip_math::{DVec2, ParamLength};
-use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
-use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
+use chip_cam::{GeneratedToolpath, MotionRole, SegmentMotion3D, TabProfileKind};
+use chip_math::DVec2;
 
 use crate::{
+    context::OpTag,
     registry::{StepError, StepRegistry},
-    steps::{
-        cad::build_parametric_plate_step,
-        common::{
-            active_op_toolpath, cutting_xy_aabb, fixed_box_stock, flat_endmill,
-            is_cut_or_finish_motion, load_step_doc, rect_ccw_centered, relative_box_stock_z,
-        },
-    },
+    steps::common::{active_op_toolpath, cutting_xy_aabb, is_cut_or_finish_motion},
     world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // File 3: facing_and_pocket_2d.feature
-    reg.given(
-        "a setup on a part with stock allowance configured with facing operations for stock box, model silhouette, and selected region boundaries",
-        given_setup_with_three_facing_boundaries,
-    );
+    // File 3: facing_and_pocket_2d.feature assertions
     reg.then(
         "each facing toolpath machines the top allowance cleanly within its configured boundary and tool containment",
         then_facing_boundaries_and_containment_respected,
-    );
-    reg.given(
-        "a setup with an enclosed pocket operation and an outside-boss clearing operation to the stock boundary",
-        given_setup_with_enclosed_and_outside_boss_pockets,
     );
     reg.then(
         "the enclosed pocket enters via a helical ramp inside the pocket walls",
@@ -47,23 +26,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the outside-boss pocket enters from open air outside the stock edge while clearing around the raised boss without gouging it",
         then_outside_boss_pocket_uses_open_air_entry_and_spares_boss,
     );
-    reg.given(
-        "a setup with a 2D Pocket operation whose pocket is narrower than the assigned cutter diameter",
-        given_setup_with_narrow_pocket,
-    );
-    reg.given(
-        "a setup with a wide enclosed inside-out 2D Pocket operation whose interior is much larger than the minimum helix diameter",
-        given_setup_with_wide_inside_out_pocket_small_leaf,
-    );
 
-    // File 4: contour_tabs_and_rest.feature
+    // File 4: contour_tabs_and_rest.feature assertions
     reg.then(
         "the toolpath retracts vertically up and bridges horizontally across every generated rectangular tab location",
         then_toolpath_retracts_vertically_over_rectangular_tabs,
-    );
-    reg.given(
-        "a setup with a pocket roughed by a larger cutter followed by a 2D rest machining finishing operation using a smaller cutter",
-        given_setup_with_2d_rest_machining,
     );
     reg.then(
         "the rest machining toolpath cuts only the tight corner material left uncut by the larger roughing cutter",
@@ -71,121 +38,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── File 3: Facing & 2D Pocket ───────────────────────────────────────────────────────────────────
-
-fn given_setup_with_three_facing_boundaries(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("face_lx_mm", 56.0, 76.0, 4.0);
-    let ly = world.rng.f64_step("face_ly_mm", 44.0, 60.0, 4.0);
-    let lz = world.rng.f64_step("face_lz_mm", 12.0, 18.0, 2.0);
-    let top_allow = world.rng.f64_step("face_top_allow_mm", 1.5, 3.0, 0.5);
-    let side_allow = world.rng.f64_step("face_side_allow_mm", 8.0, 12.0, 2.0);
-    let tool_d = world.rng.f64_step("face_tool_d_mm", 4.0, 8.0, 2.0);
-    let sel_w = lx - world.rng.f64_step("face_sel_inset_x_mm", 16.0, 22.0, 2.0);
-    let sel_h = ly - world.rng.f64_step("face_sel_inset_y_mm", 14.0, 18.0, 2.0);
-
-    let step = build_parametric_plate_step("bdd_face.step", [lx, ly, lz], 0.0, &[], &[], false)?;
-    let doc = load_step_doc("bdd_face.step", step.as_bytes())?;
-    let sha = compute_sha256_hex(step.as_bytes());
-
-    let tool = flat_endmill("face_flat", 1, tool_d)
-        .overall_length(60.0)
-        .build();
-    let mut project = ProjectDocument::new("Facing Boundary Modes Project");
-    project
-        .models
-        .push(ModelEntry::new("model_1", "bdd_face.step", &sha));
-    world.set_primary_model_bytes("bdd_face.step", step.into_bytes());
-    project.ensure_tool_embedded(&tool);
-
-    let mut sk = SketchLayer::new("sk_face_sel", "Facing Region", "setup_1");
-    sk.entities.push(SketchEntityEntry {
-        id: "ent_face_rect".to_string(),
-        name: "Selected Region".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(rect_ccw_centered(0.0, 0.0, sel_w, sel_h)),
-    });
-    sk.rebuild_regions(None);
-    let reg_id = sk
-        .regions
-        .first()
-        .map(|r| r.id.clone())
-        .ok_or_else(|| StepError::Execution("missing facing sketch region".to_string()))?;
-    project.sketches.push(sk);
-
-    let mut setup = Setup::new(
-        "setup_1",
-        "Setup 1 — Facing Boundaries",
-        WorkOffsetSlot::G54,
-    );
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = relative_box_stock_z(side_allow, top_allow, 0.0, lz + top_allow);
-
-    let make_face_op = |id: &str,
-                        name: &str,
-                        mode: MachiningBoundaryMode,
-                        containment: ToolContainmentMode,
-                        sels: Vec<GeometrySelectionItem>| {
-        let mut op = Operation::new(id, name, OperationKind::Facing);
-        op.tool_id = Some(tool.id.clone());
-        op.preset_id = tool.presets.first().map(|p| p.id.clone());
-        op.selections = sels;
-        op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-        op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
-        op.passes.multiple_depths = false;
-        if let StrategyParams::Facing(p) = op.strategy_mut() {
-            p.boundary.boundary_mode = mode;
-            p.boundary.tool_containment = containment;
-            p.boundary.boundary_offset = ParamLength::from_mm(0.0);
-            p.stepover = ParamLength::from_mm(tool_d * 0.65);
-            p.pass_extension = ParamLength::from_mm(tool_d * 0.5);
-        }
-        op
-    };
-
-    let op_stock = make_face_op(
-        "op_face_stock",
-        "Face StockBox",
-        MachiningBoundaryMode::StockBox,
-        ToolContainmentMode::ToolOutsideBoundary,
-        Vec::new(),
-    );
-    let op_sil = make_face_op(
-        "op_face_sil",
-        "Face ModelSilhouette",
-        MachiningBoundaryMode::ModelSilhouette,
-        ToolContainmentMode::ToolCenterOnBoundary,
-        Vec::new(),
-    );
-    let op_sel = make_face_op(
-        "op_face_sel",
-        "Face SelectedRegion",
-        MachiningBoundaryMode::SelectedRegions,
-        ToolContainmentMode::ToolInsideBoundary,
-        vec![GeometrySelectionItem::SketchRegion {
-            sketch_id: "sk_face_sel".to_string(),
-            region_id: reg_id,
-        }],
-    );
-
-    setup.operations = vec![op_stock, op_sil, op_sel];
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.cam_2d.facing_part_x_mm = lx;
-    world.cam_2d.facing_part_y_mm = ly;
-    world.cam_2d.facing_top_allow_mm = top_allow;
-    world.cam_2d.facing_side_allow_mm = side_allow;
-    world.cam_2d.facing_sel_w_mm = sel_w;
-    world.cam_2d.facing_sel_h_mm = sel_h;
-    world.cam_2d.facing_tool_r_mm = 0.5 * tool_d;
-    Ok(())
-}
+// ── File 3: Facing & 2D Pocket Assertions ────────────────────────────────────────────────────────
 
 /// Verifies facing cutting-pass XY bounds and Z depth against expected containment half-extents.
 /// Exposed publicly for negative unit testing.
@@ -265,120 +118,6 @@ fn then_facing_boundaries_and_containment_respected(world: &mut BddWorld) -> Res
         "SelectedRegions ToolInsideBoundary",
     )?;
 
-    Ok(())
-}
-
-fn given_setup_with_enclosed_and_outside_boss_pockets(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let tool_d = world.rng.f64_step("pkt_tool_d_mm", 4.0, 6.0, 1.0);
-    let stock_x = world.rng.f64_step("pkt_stock_x_mm", 80.0, 100.0, 4.0);
-    let stock_y = world.rng.f64_step("pkt_stock_y_mm", 68.0, 84.0, 4.0);
-    let stock_z = world.rng.f64_step("pkt_stock_z_mm", 14.0, 20.0, 2.0);
-    let enc_w = world.rng.f64_step("pkt_enc_w_mm", 32.0, 44.0, 4.0);
-    let enc_h = world.rng.f64_step("pkt_enc_h_mm", 26.0, 36.0, 2.0);
-    let boss_w = world.rng.f64_step("pkt_boss_w_mm", 22.0, 30.0, 2.0);
-    let boss_h = world.rng.f64_step("pkt_boss_h_mm", 18.0, 26.0, 2.0);
-    let depth = world.rng.f64_step("pkt_depth_mm", 4.0, 7.0, 1.0);
-
-    let tool = flat_endmill("pkt_flat", 1, tool_d)
-        .overall_length(60.0)
-        .build();
-    let mut project = ProjectDocument::new("2D Pocket Enclosed & Outside Boss Project");
-    project.ensure_tool_embedded(&tool);
-
-    let mut sk_enc = SketchLayer::new("sk_enc", "Enclosed Pocket", "setup_1");
-    sk_enc.entities.push(SketchEntityEntry {
-        id: "ent_enc".to_string(),
-        name: "Enclosed Cavity".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(rect_ccw_centered(0.0, 0.0, enc_w, enc_h)),
-    });
-    sk_enc.rebuild_regions(None);
-    let enc_reg = sk_enc
-        .regions
-        .first()
-        .map(|r| r.id.clone())
-        .ok_or_else(|| StepError::Execution("missing enclosed pocket region".to_string()))?;
-
-    let mut sk_boss = SketchLayer::new("sk_boss", "Raised Boss", "setup_1");
-    sk_boss.entities.push(SketchEntityEntry {
-        id: "ent_boss".to_string(),
-        name: "Central Boss".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(rect_ccw_centered(0.0, 0.0, boss_w, boss_h)),
-    });
-    sk_boss.rebuild_regions(None);
-    let boss_reg = sk_boss
-        .regions
-        .first()
-        .map(|r| r.id.clone())
-        .ok_or_else(|| StepError::Execution("missing boss region".to_string()))?;
-
-    project.sketches.push(sk_enc);
-    project.sketches.push(sk_boss);
-
-    let mut setup = Setup::new("setup_1", "Setup 1 — 2D Pockets", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = crate::steps::common::fixed_box_stock(stock_x, stock_y, stock_z);
-
-    let mut op_enc = Operation::new("op_enc", "Enclosed Pocket", OperationKind::Pocket2D);
-    op_enc.tool_id = Some(tool.id.clone());
-    op_enc.preset_id = tool.presets.first().map(|p| p.id.clone());
-    op_enc.selections.push(GeometrySelectionItem::SketchRegion {
-        sketch_id: "sk_enc".to_string(),
-        region_id: enc_reg,
-    });
-    op_enc.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_enc.heights.bottom = HeightSpec::new(HeightReference::StockTop, -depth);
-    op_enc.passes.multiple_depths = false;
-    op_enc.linking.entry_mode = EntryStrategy::HelicalRamp;
-    op_enc.linking.ramp_angle_deg = 3.0;
-    op_enc.linking.min_ramp_diameter = ParamLength::from_mm(tool_d * 0.4);
-    if let StrategyParams::Pocket2D(p) = op_enc.strategy_mut() {
-        p.boundary_mode = PocketBoundaryMode::SelectedPockets;
-        p.strategy = PocketStrategyKind::ContourParallel;
-        p.pass_order = PocketPassOrder::OutsideIn;
-        p.stepover = ParamLength::from_mm(tool_d * 0.45);
-    }
-
-    let mut op_boss = Operation::new("op_boss", "Outside Boss Clear", OperationKind::Pocket2D);
-    op_boss.tool_id = Some(tool.id.clone());
-    op_boss.preset_id = tool.presets.first().map(|p| p.id.clone());
-    op_boss
-        .selections
-        .push(GeometrySelectionItem::SketchRegion {
-            sketch_id: "sk_boss".to_string(),
-            region_id: boss_reg,
-        });
-    op_boss.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_boss.heights.bottom = HeightSpec::new(HeightReference::StockTop, -depth);
-    op_boss.passes.multiple_depths = false;
-    if let StrategyParams::Pocket2D(p) = op_boss.strategy_mut() {
-        p.boundary_mode = PocketBoundaryMode::ClearOutsideSelectedToStock;
-        p.strategy = PocketStrategyKind::ContourParallel;
-        p.stepover = ParamLength::from_mm(tool_d * 0.5);
-    }
-
-    setup.operations = vec![op_enc, op_boss];
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(CadDocument::empty());
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.cam_2d.pocket_stock_x_mm = stock_x;
-    world.cam_2d.pocket_stock_y_mm = stock_y;
-    world.cam_2d.pocket_enclosed_w_mm = enc_w;
-    world.cam_2d.pocket_enclosed_h_mm = enc_h;
-    world.cam_2d.pocket_boss_w_mm = boss_w;
-    world.cam_2d.pocket_boss_h_mm = boss_h;
-    world.cam_2d.pocket_tool_r_mm = 0.5 * tool_d;
-    world.cam_2d.pocket_depth_mm = depth;
     Ok(())
 }
 
@@ -517,60 +256,7 @@ fn then_outside_boss_pocket_uses_open_air_entry_and_spares_boss(
     Ok(())
 }
 
-fn given_setup_with_narrow_pocket(world: &mut BddWorld) -> Result<(), StepError> {
-    let tool_d = world.rng.f64_step("narrow_tool_d_mm", 6.0, 12.0, 2.0);
-    let pocket_w = tool_d * world.rng.f64_range("narrow_ratio", 0.55, 0.85);
-    let pocket_h = tool_d * 3.0;
-
-    let tool = flat_endmill("narrow_flat", 1, tool_d)
-        .overall_length(60.0)
-        .build();
-    let mut project = ProjectDocument::new("Narrow Pocket Error Project");
-    project.ensure_tool_embedded(&tool);
-
-    let mut sk = SketchLayer::new("sk_narrow", "Narrow Slot", "setup_1");
-    sk.entities.push(SketchEntityEntry {
-        id: "ent_narrow".to_string(),
-        name: "Narrow Pocket".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(rect_ccw_centered(0.0, 0.0, pocket_w, pocket_h)),
-    });
-    sk.rebuild_regions(None);
-    let reg_id = sk
-        .regions
-        .first()
-        .map(|r| r.id.clone())
-        .ok_or_else(|| StepError::Execution("missing narrow pocket region".to_string()))?;
-    project.sketches.push(sk);
-
-    let mut setup = Setup::new("setup_1", "Setup 1 — Narrow Pocket", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = fixed_box_stock(60.0, 60.0, 12.0);
-
-    let mut op = Operation::new("op_narrow", "Narrow Pocket", OperationKind::Pocket2D);
-    op.tool_id = Some(tool.id.clone());
-    op.preset_id = tool.presets.first().map(|p| p.id.clone());
-    op.selections.push(GeometrySelectionItem::SketchRegion {
-        sketch_id: "sk_narrow".to_string(),
-        region_id: reg_id,
-    });
-    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -4.0);
-    setup.operations.push(op);
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(CadDocument::empty());
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.cam_2d.expected_gen_error = Some(then_narrow_pocket_generation_fails);
-    Ok(())
-}
-
-fn then_narrow_pocket_generation_fails(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn then_narrow_pocket_generation_fails(world: &mut BddWorld) -> Result<(), StepError> {
     let matched = world.cam_2d.last_gen_errors.iter().any(|(_, msg)| {
         let lower = msg.to_ascii_lowercase();
         lower.contains("cannot accommodate cutter")
@@ -586,101 +272,15 @@ fn then_narrow_pocket_generation_fails(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-fn given_setup_with_wide_inside_out_pocket_small_leaf(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    // Wide enclosed pocket (`> 5 * tool_d`) whose half-height modulo `stepover` leaves a thin
-    // innermost leaf offset ring (`< min_helix_r`), exercising the inside-out helical entry defect
-    // where `collect_tree_inside_out` checks only the innermost collapsed leaf ring instead of the
-    // full collision-free eroded cavity.
-    let tool_d = world.rng.f64_step("io_pkt_tool_d_mm", 4.0, 6.0, 1.0);
-    let stepover = tool_d * 0.45;
-    let rings = world.rng.u32_range("io_pkt_rings", 4, 6) as f64;
-    let finish_step = 0.2;
-    let leaf_rem = tool_d * 0.04; // strictly positive, strictly < min_helix_r (0.2 * tool_d)
-    let enc_h = 2.0 * (0.5 * tool_d + finish_step + rings * stepover + leaf_rem);
-    let enc_w = enc_h + world.rng.f64_step("io_pkt_extra_w_mm", 8.0, 16.0, 2.0);
-    let depth = world.rng.f64_step("io_pkt_depth_mm", 4.0, 6.0, 1.0);
-
-    let tool = flat_endmill("io_pkt_flat", 1, tool_d)
-        .overall_length(60.0)
-        .build();
-    let mut project = ProjectDocument::new("Inside-Out Wide Pocket Helical Entry Project");
-    project.ensure_tool_embedded(&tool);
-
-    let mut sk = SketchLayer::new("sk_io_pkt", "Wide Pocket", "setup_1");
-    sk.entities.push(SketchEntityEntry {
-        id: "ent_io_pkt".to_string(),
-        name: "Wide Enclosed Pocket".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(rect_ccw_centered(0.0, 0.0, enc_w, enc_h)),
-    });
-    sk.rebuild_regions(None);
-    let reg_id =
-        sk.regions.first().map(|r| r.id.clone()).ok_or_else(|| {
-            StepError::Execution("missing wide inside-out pocket region".to_string())
-        })?;
-    project.sketches.push(sk);
-
-    let mut setup = Setup::new(
-        "setup_1",
-        "Setup 1 — Inside-Out Pocket",
-        WorkOffsetSlot::G54,
-    );
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = fixed_box_stock(enc_w + 20.0, enc_h + 20.0, 14.0);
-
-    let mut op = Operation::new("op_io_pkt", "Inside-Out Pocket", OperationKind::Pocket2D);
-    op.tool_id = Some(tool.id.clone());
-    op.preset_id = tool.presets.first().map(|p| p.id.clone());
-    op.selections.push(GeometrySelectionItem::SketchRegion {
-        sketch_id: "sk_io_pkt".to_string(),
-        region_id: reg_id,
-    });
-    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -depth);
-    op.passes.multiple_depths = false;
-    op.linking.entry_mode = EntryStrategy::HelicalRamp;
-    op.linking.min_ramp_diameter = ParamLength::from_mm(tool_d * 0.4);
-    if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
-        p.boundary_mode = PocketBoundaryMode::SelectedPockets;
-        p.strategy = PocketStrategyKind::ContourParallel;
-        p.pass_order = PocketPassOrder::InsideOut;
-        p.stepover = ParamLength::from_mm(stepover);
-        p.finish_wall_pass = true;
-        p.finish_wall_stepover = ParamLength::from_mm(finish_step);
-    }
-
-    setup.operations.push(op);
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(CadDocument::empty());
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.cam_2d.pocket_enclosed_w_mm = enc_w;
-    world.cam_2d.pocket_enclosed_h_mm = enc_h;
-    world.cam_2d.pocket_tool_r_mm = 0.5 * tool_d;
-    world.cam_2d.pocket_depth_mm = depth;
-    Ok(())
-}
-
 // ── File 4: Rectangular Holding Tabs & 2D Rest Machining ─────────────────────────────────────────
 
 pub(crate) fn given_setup_with_outer_contour_rectangular_tabs(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let st = world
-        .holding_tabs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("holding_tabs".to_string()))?;
-    let lz = st.part_height_mm;
-    let aabb = st.outer_contour_wcs.exact_aabb();
-    let half_x = 0.5 * aabb.size().x;
-    let half_y = 0.5 * aabb.size().y;
+    let features = world.cursor.require_model_features()?.clone();
+    let lz = features.size_mm.z;
+    let half_x = 0.5 * features.size_mm.x;
+    let half_y = 0.5 * features.size_mm.y;
 
     let tab_count = world.rng.u32_range("rtabs_count", 2, 4);
     let tab_width = world.rng.f64_step("rtabs_width_mm", 5.0, 8.0, 1.0);
@@ -699,7 +299,6 @@ pub(crate) fn given_setup_with_outer_contour_rectangular_tabs(
         tab_width,
         tab_height,
         TabProfileKind::Rectangular,
-        90.0,
         candidate_xy,
     )
 }
@@ -780,10 +379,16 @@ pub fn verify_rectangular_tab_vertical_retracts(
 fn then_toolpath_retracts_vertically_over_rectangular_tabs(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let st = world
-        .holding_tabs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("holding_tabs".to_string()))?;
+    let params = world.cursor.op_params_by_tag(OpTag::OuterContour)?;
+    let tab_count = params
+        .tab_count
+        .ok_or_else(|| StepError::MissingState("OpContextParams.tab_count".to_string()))?;
+    let tab_height = params
+        .tab_height_mm
+        .ok_or_else(|| StepError::MissingState("OpContextParams.tab_height_mm".to_string()))?;
+    let part_bottom_z = params
+        .part_bottom_z_wcs
+        .ok_or_else(|| StepError::MissingState("OpContextParams.part_bottom_z_wcs".to_string()))?;
     let project = world
         .project
         .as_ref()
@@ -796,106 +401,13 @@ fn then_toolpath_retracts_vertically_over_rectangular_tabs(
     let tool = project
         .tool(tool_id)
         .ok_or_else(|| StepError::MissingState("rect tab tool".to_string()))?;
-    let tab_top_z = st.part_bottom_z_wcs + st.tab_height_mm;
+    let tab_top_z = part_bottom_z + tab_height;
     verify_rectangular_tab_vertical_retracts(
         &tp,
-        st.tab_count,
+        tab_count,
         tab_top_z,
         0.5 * tool.geometry.cutting_diameter_mm(),
     )
-}
-
-fn given_setup_with_2d_rest_machining(world: &mut BddWorld) -> Result<(), StepError> {
-    let pw = world.rng.f64_step("rest_pw_mm", 44.0, 60.0, 4.0);
-    let ph = world.rng.f64_step("rest_ph_mm", 36.0, 52.0, 4.0);
-    let d_rough = world.rng.f64_step("rest_d_rough_mm", 10.0, 14.0, 2.0);
-    let d_finish = world.rng.f64_step("rest_d_finish_mm", 3.0, 4.0, 0.5);
-    let depth = world.rng.f64_step("rest_depth_mm", 4.0, 7.0, 1.0);
-
-    let rough_tool = flat_endmill("rest_rough", 1, d_rough)
-        .overall_length(60.0)
-        .build();
-    let finish_tool = flat_endmill("rest_finish", 2, d_finish)
-        .overall_length(60.0)
-        .build();
-
-    let mut project = ProjectDocument::new("2D Rest Machining Project");
-    project.ensure_tool_embedded(&rough_tool);
-    project.ensure_tool_embedded(&finish_tool);
-
-    let mut sk = SketchLayer::new("sk_rest", "Sharp-Corner Pocket", "setup_1");
-    sk.entities.push(SketchEntityEntry {
-        id: "ent_rest_pkt".to_string(),
-        name: "Square-Corner Pocket".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(rect_ccw_centered(0.0, 0.0, pw, ph)),
-    });
-    sk.rebuild_regions(None);
-    let reg_id = sk
-        .regions
-        .first()
-        .map(|r| r.id.clone())
-        .ok_or_else(|| StepError::Execution("missing rest pocket region".to_string()))?;
-    project.sketches.push(sk);
-
-    let mut setup = Setup::new("setup_1", "Setup 1 — 2D Rest", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = crate::steps::common::fixed_box_stock(pw + 20.0, ph + 20.0, 14.0);
-
-    let mut op_rough = Operation::new("op_rough", "Rough Pocket", OperationKind::Pocket2D);
-    op_rough.tool_id = Some(rough_tool.id.clone());
-    op_rough.preset_id = rough_tool.presets.first().map(|p| p.id.clone());
-    op_rough
-        .selections
-        .push(GeometrySelectionItem::SketchRegion {
-            sketch_id: "sk_rest".to_string(),
-            region_id: reg_id.clone(),
-        });
-    op_rough.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_rough.heights.bottom = HeightSpec::new(HeightReference::StockTop, -depth);
-    op_rough.passes.multiple_depths = false;
-    if let StrategyParams::Pocket2D(p) = op_rough.strategy_mut() {
-        p.stepover = ParamLength::from_mm(d_rough * 0.45);
-    }
-
-    let mut op_rest = Operation::new("op_rest", "Rest Corner Finish", OperationKind::Pocket2D);
-    op_rest.tool_id = Some(finish_tool.id.clone());
-    op_rest.preset_id = finish_tool.presets.first().map(|p| p.id.clone());
-    op_rest
-        .selections
-        .push(GeometrySelectionItem::SketchRegion {
-            sketch_id: "sk_rest".to_string(),
-            region_id: reg_id,
-        });
-    op_rest.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_rest.heights.bottom = HeightSpec::new(HeightReference::StockTop, -depth);
-    op_rest.passes.multiple_depths = false;
-    op_rest.passes.rest_machining = RestMachiningConfig {
-        mode: RestMachiningMode::FromPrecedingOperations {
-            source_op_ids: vec!["op_rough".to_string()],
-        },
-        rest_overlap: ParamLength::from_mm(0.3),
-        min_rest_thickness: ParamLength::from_mm(0.05),
-    };
-    if let StrategyParams::Pocket2D(p) = op_rest.strategy_mut() {
-        p.stepover = ParamLength::from_mm(d_finish * 0.4);
-    }
-
-    setup.operations = vec![op_rough, op_rest];
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(CadDocument::empty());
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.cam_2d.rest_pocket_w_mm = pw;
-    world.cam_2d.rest_pocket_h_mm = ph;
-    world.cam_2d.rest_rough_d_mm = d_rough;
-    world.cam_2d.rest_finish_d_mm = d_finish;
-    Ok(())
 }
 
 /// Verifies 2D rest machining cuts tight corners without cutting inside the cleared central core.

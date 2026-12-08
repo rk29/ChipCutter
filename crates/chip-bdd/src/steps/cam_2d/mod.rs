@@ -26,18 +26,26 @@ pub use chamfer_and_vcarve::{
     EdgeChamferExpectation, verify_curve_trace_strokes,
     verify_edge_chamfer_kinematics_and_floor_clearance, verify_inlay_mirrored_plug_preservation,
 };
+pub(crate) use drilling_and_thread::{
+    then_invalid_thread_mill_ops_fail, then_undersized_hole_fails_for_both_ops,
+};
 #[cfg(test)]
 pub use drilling_and_thread::{
     verify_drill_cycles_and_tip_breakthrough, verify_helical_bore_inner_arc_feed,
     verify_thread_mill_helical_entry_exit_and_pitch,
 };
-pub(crate) use facing_and_pocket::given_setup_with_outer_contour_rectangular_tabs;
+pub(crate) use facing_and_pocket::{
+    given_setup_with_outer_contour_rectangular_tabs, then_narrow_pocket_generation_fails,
+};
 #[cfg(test)]
 pub use facing_and_pocket::{
     verify_enclosed_pocket_helical_entry, verify_facing_bounds_and_z,
     verify_rectangular_tab_vertical_retracts, verify_rest_cuts_restricted_to_corners,
 };
 pub use state::Cam2dState;
+pub(crate) use tools_and_fusion::{
+    then_generation_rejects_incompatible_cutters, then_validation_rejects_incompatible_cutters,
+};
 #[cfg(test)]
 pub use tools_and_fusion::{
     verify_coupled_feeds_and_speeds, verify_fusion_traversal_rejected,

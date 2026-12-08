@@ -5,7 +5,10 @@ Feature: Outer Contour Holding Tabs
   So that the finished part remains attached to the surrounding stock at final breakthrough
 
   Scenario: Outer contour profiling preserves triangular holding tabs along the perimeter
-    Given a setup with an outer perimeter contour operation
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    And a 2d-contour operation
+    And the operation uses outer-perimeter-profile
     And triangular holding tabs shorter than the part height
     When I generate toolpaths for the setup
     And I run setup stock simulation
@@ -13,15 +16,21 @@ Feature: Outer Contour Holding Tabs
     And uncut bridge material remains at every generated tab location connecting the part to the surrounding stock
 
   Scenario: Outer contour with both roughing and finishing passes preserves holding tabs across all passes
-    Given a setup with an outer perimeter contour operation
-    And roughing passes and a finishing pass
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    And a 2d-contour operation
+    And the operation uses outer-perimeter-profile
+    And the operation uses roughing-and-finishing-passes
     And triangular holding tabs shorter than the part height
     When I generate toolpaths for the setup
     And I run setup stock simulation
     Then uncut bridge material remains at every generated tab location connecting the part to the surrounding stock
 
   Scenario: Automatically placed holding tab markers align with the actual uncut tab bridges even near the perimeter start point
-    Given a setup with an outer perimeter contour operation
-    And automatic triangular holding tabs including a tab near the perimeter start point
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    And a 2d-contour operation
+    And the operation uses outer-perimeter-profile
+    And the operation uses automatic-seam-tabs
     When I generate toolpaths for the setup
     Then every displayed holding tab marker aligns with the corresponding lifted tab ramp center in the toolpath

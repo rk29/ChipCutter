@@ -1,0 +1,684 @@
+//! Contextual `Given` pass modifiers for 3D surfacing, undercuts, 3D edge deburring,
+//! operation lifecycle, feedrate optimization, and Machinability Advisor (`cam_3d`).
+
+use chip_cad::OrientedEdgeUse;
+use chip_cam::{
+    BoxAnchor27, DovetailMode, EntryStrategy, FeedOptimizationConfig, FixedBoxXyAlign,
+    FixedBoxZAlign, GeometrySelectionItem, HeightReference, HeightSpec, OperationKind,
+    ParallelCutDirection, PocketStrategyKind, SlotUndercutMode, StockConfig, StrategyParams,
+    UndercutEntryMode, WcsOriginMode,
+};
+use chip_machines::{MachineDefinition, builtin_machine_definitions};
+use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, DVec3, DisplayUnit, ParamLength};
+use chip_project::generate_project_blocking;
+use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
+use chip_tools::{
+    ALUMINUM_6061_T6_ID, CutterGeometry, MILD_STEEL_1018_ID, ProjectMaterialSelection,
+};
+
+use crate::{
+    builders::{
+        geometry::open_polyline,
+        tools::{ball_endmill, chamfer_mill, dovetail_cutter, flat_endmill, slot_mill},
+        world_context::{active_op_mut, active_setup_mut},
+    },
+    registry::StepError,
+    steps::{
+        cam_3d::{
+            DeburrWallClearanceState, FeedOptComparisonState, MachinabilityAdvisorState,
+            OperationLifecycleState, UndercutOpenAirState,
+        },
+        params::OpPassModifier,
+    },
+    world::BddWorld,
+};
+
+/// Dispatches 3D/undercut/lifecycle/feed-opt/advisor [`OpPassModifier`] variants on the active operation.
+pub(super) fn apply_3d_pass_modifier(
+    world: &mut BddWorld,
+    modifier: OpPassModifier,
+) -> Result<(), StepError> {
+    match modifier {
+        OpPassModifier::PositiveGougeTolerance => apply_positive_gouge_tolerance(world),
+        OpPassModifier::ShelfWallClearance => apply_shelf_wall_clearance(world),
+        OpPassModifier::OpenEndedUndercut => apply_open_ended_undercut(world),
+        OpPassModifier::UndersideBackChamfer => apply_underside_back_chamfer(world),
+        OpPassModifier::LifecyclePregeneratedExtra => apply_lifecycle_pregenerated_extra(world),
+        OpPassModifier::CornerAndConcaveArcPocket => apply_corner_and_concave_arc_pocket(world),
+        OpPassModifier::AggressiveLowPowerCut => apply_aggressive_low_power_cut(world),
+        other => Err(StepError::InvalidParameter(format!(
+            "unsupported 3D pass modifier `{other:?}`"
+        ))),
+    }
+}
+
+fn apply_positive_gouge_tolerance(world: &mut BddWorld) -> Result<(), StepError> {
+    let ball_d = world.rng.f64_step("ball_nose_diameter_mm", 3.0, 6.0, 1.0);
+    let gouge_tol = world.rng.f64_step("gouge_tolerance_mm", 0.03, 0.06, 0.01);
+
+    let ball = ball_endmill("ctx_ball_finish", 1, ball_d)
+        .flute_length(16.0)
+        .stickout(30.0)
+        .overall_length(55.0)
+        .build();
+    let ball_id = ball.id.clone();
+    let ball_preset = ball.presets.first().map(|p| p.id.clone());
+
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.ensure_tool_embedded(&ball);
+    }
+
+    let op = active_op_mut(world)?;
+    op.tool_id = Some(ball_id);
+    op.preset_id = ball_preset;
+    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+    if let StrategyParams::Parallel3D(p) = op.strategy_mut() {
+        p.stepover = ParamLength::from_mm((ball_d * 0.20).clamp(0.5, 1.2));
+        p.cut_direction = ParallelCutDirection::ZigZag;
+    }
+
+    world.cursor.sim_plan.gouge_tolerance_override_mm = Some(gouge_tol);
+    Ok(())
+}
+
+fn apply_shelf_wall_clearance(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, _op_idx) = world.cursor.require_op_coords()?;
+    let features = world.cursor.require_model_features()?.clone();
+    let [wall_w, shelf_h, wall_h] = features
+        .stepped_wall_spec
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.stepped_wall_spec".to_string()))?;
+
+    let cutter_d = world.rng.f64_step("s3_chamfer_d_mm", 6.0, 8.0, 2.0);
+    let chamfer_w = world.rng.f64_step("s3_chamfer_w_mm", 0.4, 0.7, 0.1);
+    let tip_offset = world.rng.f64_step("s3_tip_offset_mm", 0.5, 0.8, 0.1);
+    let wall_clear = world.rng.f64_step("s3_wall_clearance_mm", 0.10, 0.20, 0.05);
+
+    let (wall_x_wcs, wall_top_z_wcs, shelf_z_wcs, edge_id, edge_binding, body_id) = {
+        let doc = world
+            .cad_doc
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let setup = project
+            .setups
+            .get(setup_idx)
+            .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+        let resolved = setup
+            .resolve_immutable(doc, DisplayUnit::Millimeter)
+            .map_err(|e| StepError::Execution(format!("resolve stepped deburr setup: {e}")))?;
+        let wall_pt = resolved
+            .frame
+            .world_to_local_point(DVec3::new(wall_w, 0.0, wall_h));
+        let shelf_pt = resolved
+            .frame
+            .world_to_local_point(DVec3::new(wall_w, 0.0, shelf_h));
+
+        let target_edge = doc
+            .edges
+            .iter()
+            .find(|edge| {
+                let b_min = resolved.frame.world_to_local_point(edge.aabb_mm.min);
+                let b_max = resolved.frame.world_to_local_point(edge.aabb_mm.max);
+                let z_lo = b_min.z.min(b_max.z);
+                let z_hi = b_min.z.max(b_max.z);
+                let x_lo = b_min.x.min(b_max.x);
+                let x_hi = b_min.x.max(b_max.x);
+                let y_lo = b_min.y.min(b_max.y);
+                let y_hi = b_min.y.max(b_max.y);
+                (z_lo - shelf_pt.z).abs() < 0.05
+                    && (z_hi - shelf_pt.z).abs() < 0.05
+                    && (x_lo - wall_pt.x).abs() < 0.05
+                    && (x_hi - x_lo) > 15.0
+                    && (y_hi - y_lo) < 0.05
+                    && y_lo.abs() < 0.05
+            })
+            .ok_or_else(|| {
+                StepError::Execution("failed to locate stepped shelf edge meeting wall".to_string())
+            })?;
+        let edge_binding = doc
+            .bind_edge(target_edge.id)
+            .ok_or_else(|| StepError::Execution("failed to bind stepped shelf edge".to_string()))?;
+        let body_id = doc
+            .bodies
+            .first()
+            .map(|b| b.id)
+            .ok_or_else(|| StepError::Execution("missing CAD body for deburr".to_string()))?;
+        (
+            wall_pt.x,
+            wall_pt.z,
+            shelf_pt.z,
+            target_edge.id,
+            edge_binding,
+            body_id,
+        )
+    };
+
+    let tool = chamfer_mill("ctx_s3_chamfer", 1, cutter_d, 90.0)
+        .flutes(4)
+        .flute_length(0.5 * cutter_d + 2.0)
+        .stickout(24.0)
+        .overall_length(50.0)
+        .build();
+    let tool_id = tool.id.clone();
+    let preset_id = tool.presets.first().map(|p| p.id.clone());
+
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.ensure_tool_embedded(&tool);
+    }
+
+    let op = active_op_mut(world)?;
+    op.tool_id = Some(tool_id);
+    op.preset_id = preset_id;
+    op.selections = vec![GeometrySelectionItem::OpenChain {
+        body_id,
+        start_edge: edge_binding.clone(),
+        end_edge: edge_binding,
+        resolved_edges: vec![OrientedEdgeUse {
+            edge_id,
+            forward: true,
+        }],
+        reverse: false,
+        side_flip: false,
+    }];
+    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+    if let StrategyParams::Deburr3D(p) = op.strategy_mut() {
+        p.auto_detect_edges = false;
+        p.chamfer_width = ParamLength::from_mm(chamfer_w);
+        p.tip_offset = ParamLength::from_mm(tip_offset);
+        p.wall_clearance = ParamLength::from_mm(wall_clear);
+        p.edge_extension = ParamLength::from_mm(0.0);
+    }
+
+    world.cam_3d.deburr_wall = Some(DeburrWallClearanceState {
+        wall_x_wcs,
+        wall_top_z_wcs,
+        shelf_top_z_wcs: shelf_z_wcs,
+        wall_clearance_mm: wall_clear,
+        chamfer_width_mm: chamfer_w,
+        tip_offset_mm: tip_offset,
+        cutter_diameter_mm: cutter_d,
+    });
+    Ok(())
+}
+
+fn apply_open_ended_undercut(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let op_kind = world
+        .project
+        .as_ref()
+        .and_then(|p| p.setups.get(setup_idx))
+        .and_then(|s| s.operations.get(op_idx))
+        .map(|o| o.kind)
+        .ok_or_else(|| StepError::MissingState("active undercut op".to_string()))?;
+
+    // Initialize shared centered box stock on the first open-ended undercut op in this setup.
+    let (half_x, setup_id) = if let Some(ref st) = world.cam_3d.undercut_open_air {
+        let sid = world
+            .project
+            .as_ref()
+            .and_then(|p| p.setups.get(setup_idx))
+            .map(|s| s.id.clone())
+            .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+        (st.stock_half_x_mm, sid)
+    } else {
+        let lx = world.rng.f64_step("s4_stock_x_mm", 80.0, 110.0, 10.0);
+        let ly = world.rng.f64_step("s4_stock_y_mm", 70.0, 90.0, 10.0);
+        let lz = world.rng.f64_step("s4_stock_z_mm", 22.0, 28.0, 2.0);
+        let setup = active_setup_mut(world)?;
+        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        };
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(lx),
+            depth_y: ParamLength::from_mm(ly),
+            height_z: ParamLength::from_mm(lz),
+            xy_align: FixedBoxXyAlign::CenterXy,
+            z_align: FixedBoxZAlign::CenterZ,
+        };
+        let sid = setup.id.clone();
+        world.cam_3d.undercut_open_air = Some(UndercutOpenAirState {
+            stock_half_x_mm: 0.5 * lx,
+            stock_top_z_wcs: 0.0,
+            tslot_tool_r_mm: 0.0,
+            dovetail_tool_r_mm: 0.0,
+        });
+        (0.5 * lx, sid)
+    };
+
+    let entry_mode = world
+        .rng
+        .pick(
+            "s4_entry_mode",
+            &[
+                UndercutEntryMode::OpenEnd,
+                UndercutEntryMode::BothEndsThrough,
+            ],
+        )
+        .copied()
+        .unwrap_or(UndercutEntryMode::OpenEnd);
+
+    let sk_id = format!("sk_open_undercut_{}_{}", setup_idx + 1, op_idx + 1);
+    let y_line = if op_kind == OperationKind::SlotUndercut {
+        -15.0
+    } else {
+        15.0
+    };
+    let mut sk = SketchLayer::new(&sk_id, "Undercut Centerline", &setup_id);
+    sk.entities.push(SketchEntityEntry {
+        id: "ent_axis".to_string(),
+        name: "Undercut Axis".to_string(),
+        sub_layer: None,
+        is_construction: false,
+        entity: SketchEntity::new_polyline(open_polyline(&[
+            DVec2::new(-half_x, y_line),
+            DVec2::new(half_x, y_line),
+        ])),
+    });
+    sk.rebuild_regions(None);
+
+    match op_kind {
+        OperationKind::SlotUndercut => {
+            let tslot_tool_d = world.rng.f64_step("s4_tslot_tool_d_mm", 10.0, 12.0, 2.0);
+            let tslot_width =
+                tslot_tool_d + world.rng.f64_step("s4_tslot_extra_w_mm", 2.0, 3.0, 0.5);
+            let tslot_throat = world.rng.f64_step("s4_tslot_throat_w_mm", 8.0, 9.0, 0.5);
+            let tslot_neck_d = (tslot_throat - (tslot_width - tslot_tool_d) - 1.5).clamp(4.0, 5.5);
+            let tslot_height = world.rng.f64_step("s4_tslot_height_mm", 5.0, 6.5, 0.5);
+            let tslot_depth = world.rng.f64_step("s4_tslot_depth_mm", 12.0, 15.0, 1.0);
+
+            let tool = slot_mill(
+                "ctx_s4_tslot",
+                1,
+                tslot_tool_d,
+                3.5,
+                tslot_neck_d,
+                tslot_depth + 4.0,
+            );
+            let tool_id = tool.id.clone();
+            let preset_id = tool.presets.first().map(|p| p.id.clone());
+
+            {
+                let project = world
+                    .project
+                    .as_mut()
+                    .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+                project.ensure_tool_embedded(&tool);
+                project.sketches.push(sk);
+            }
+
+            let op = active_op_mut(world)?;
+            op.tool_id = Some(tool_id);
+            op.preset_id = preset_id;
+            op.selections = vec![GeometrySelectionItem::SketchEntity {
+                sketch_id: sk_id,
+                entity_id: "ent_axis".to_string(),
+                reverse: false,
+                side_flip: false,
+            }];
+            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+            op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -tslot_depth);
+            if let StrategyParams::SlotUndercut(p) = op.strategy_mut() {
+                p.mode = SlotUndercutMode::TSlot;
+                p.slot_width = ParamLength::from_mm(tslot_width);
+                p.throat_width = ParamLength::from_mm(tslot_throat);
+                p.slot_height = ParamLength::from_mm(tslot_height);
+                p.entry_mode = entry_mode;
+                p.entry_extension = ParamLength::from_mm(0.5 * tslot_tool_d + 2.5);
+            }
+            if let Some(st) = world.cam_3d.undercut_open_air.as_mut() {
+                st.tslot_tool_r_mm = 0.5 * tslot_tool_d;
+            }
+            Ok(())
+        }
+        OperationKind::Dovetail => {
+            let dove_angle = world
+                .rng
+                .pick("s4_dovetail_angle_deg", &[45.0_f64, 60.0_f64])
+                .copied()
+                .unwrap_or(60.0);
+            let dove_depth = world.rng.f64_step("s4_dovetail_depth_mm", 3.5, 4.5, 0.5);
+            let dove_tool_d = (2.0 * dove_depth / dove_angle.to_radians().tan() + 6.5).ceil();
+            let dove_top_d =
+                CutterGeometry::dovetail_top_diameter_mm(dove_tool_d, dove_angle, dove_depth, 0.2);
+            let dove_throat = (dove_top_d + 2.0).ceil();
+            let dove_neck_d = (dove_top_d - 1.5).max(3.5);
+            let dove_bottom_z = -(dove_depth + 6.0);
+
+            let tool = dovetail_cutter(
+                "ctx_s4_dove",
+                2,
+                dove_tool_d,
+                dove_angle,
+                dove_depth + 1.0,
+                dove_neck_d,
+                dove_bottom_z.abs() + 4.0,
+            );
+            let tool_id = tool.id.clone();
+            let preset_id = tool.presets.first().map(|p| p.id.clone());
+
+            {
+                let project = world
+                    .project
+                    .as_mut()
+                    .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+                project.ensure_tool_embedded(&tool);
+                project.sketches.push(sk);
+            }
+
+            let op = active_op_mut(world)?;
+            op.tool_id = Some(tool_id);
+            op.preset_id = preset_id;
+            op.selections = vec![GeometrySelectionItem::SketchEntity {
+                sketch_id: sk_id,
+                entity_id: "ent_axis".to_string(),
+                reverse: false,
+                side_flip: false,
+            }];
+            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+            op.heights.bottom = HeightSpec::new(HeightReference::StockTop, dove_bottom_z);
+            if let StrategyParams::Dovetail(p) = op.strategy_mut() {
+                p.mode = DovetailMode::InternalSlot;
+                p.side_angle_deg = dove_angle;
+                p.top_throat_width = ParamLength::from_mm(dove_throat);
+                p.dovetail_depth = ParamLength::from_mm(dove_depth);
+                p.entry_mode = entry_mode;
+                p.entry_extension = ParamLength::from_mm(0.5 * dove_tool_d + 2.5);
+            }
+            if let Some(st) = world.cam_3d.undercut_open_air.as_mut() {
+                st.dovetail_tool_r_mm = 0.5 * dove_tool_d;
+            }
+            Ok(())
+        }
+        other => Err(StepError::InvalidParameter(format!(
+            "open-ended-undercut requires slot-undercut or dovetail operation, got `{other:?}`"
+        ))),
+    }
+}
+
+fn apply_underside_back_chamfer(world: &mut BddWorld) -> Result<(), StepError> {
+    let chamfer_w = world.rng.f64_step("lolli_deburr_w_mm", 0.4, 0.6, 0.1);
+    let wall_clr = world.rng.f64_step("lolli_deburr_clr_mm", 0.12, 0.20, 0.04);
+    let op = active_op_mut(world)?;
+    if let StrategyParams::Deburr3D(p) = op.strategy_mut() {
+        p.auto_detect_edges = true;
+        p.chamfer_width = ParamLength::from_mm(chamfer_w);
+        p.wall_clearance = ParamLength::from_mm(wall_clr);
+        p.min_dihedral_angle_deg = 15.0;
+        p.exclude_vertical_edges = true;
+        p.allow_underside_back_chamfer = true;
+    }
+    Ok(())
+}
+
+fn apply_lifecycle_pregenerated_extra(world: &mut BddWorld) -> Result<(), StepError> {
+    let extra_tnum = world.rng.u32_range("s9_extra_tnum", 7, 15);
+    let extra_name = "Extra Top Facing Op".to_string();
+    let extra_tool = flat_endmill("ctx_s9_extra", extra_tnum, 6.0)
+        .flute_length(18.0)
+        .build();
+    let extra_tool_id = extra_tool.id.clone();
+    let extra_preset = extra_tool.presets.first().map(|p| p.id.clone());
+
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.ensure_tool_embedded(&extra_tool);
+    }
+
+    {
+        let op = active_op_mut(world)?;
+        op.name = extra_name.clone();
+        op.tool_id = Some(extra_tool_id);
+        op.preset_id = extra_preset;
+        op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+        op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    }
+
+    // Ensure the upstream roughing pocket has positive radial stock to leave and multiple depths
+    // so editing its stepdown invalidates both roughing and downstream rest machining cleanly.
+    if let Some(project) = world.project.as_mut()
+        && let Some(setup) = project.setups.get_mut(world.active_setup_idx)
+        && let Some(rough_op) = setup.operations.first_mut()
+    {
+        rough_op.passes.multiple_depths = true;
+        rough_op.passes.max_stepdown = ParamLength::from_mm(2.5);
+        rough_op.passes.stock_to_leave_radial = ParamLength::from_mm(0.4);
+    }
+
+    let mut project = world
+        .project
+        .take()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let cad_doc = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let init_batch = generate_project_blocking(
+        &mut project,
+        cad_doc,
+        &mut world.toolpath_cache,
+        world.cad_revision,
+    );
+    world.project = Some(project);
+    if !init_batch.is_ok() {
+        return Err(StepError::Execution(format!(
+            "initial lifecycle generation errors: {:?}",
+            init_batch.errors
+        )));
+    }
+
+    world.cam_3d.lifecycle = Some(OperationLifecycleState {
+        suppressed_op_name: extra_name,
+        suppressed_tool_number: extra_tnum,
+        active_ops_generated_before_edit: false,
+        suppressed_op_cached_before_edit: false,
+    });
+    Ok(())
+}
+
+fn apply_corner_and_concave_arc_pocket(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let tool_d = world.rng.f64_step("s10_mill_d_mm", 4.0, 6.0, 2.0);
+    let tool_r = 0.5 * tool_d;
+    let nom_feed = world
+        .rng
+        .f64_step("s10_nom_feed_mm_min", 700.0, 1100.0, 100.0);
+    let plunge_feed = world
+        .rng
+        .f64_step("s10_plunge_feed_mm_min", 200.0, 320.0, 40.0);
+    let min_frac = world.rng.f64_step("s10_min_feed_frac", 0.35, 0.50, 0.05);
+    let fillet_r = (2.6 * tool_r).max(tool_r + 2.5);
+
+    let setup_id = world
+        .project
+        .as_ref()
+        .and_then(|p| p.setups.get(setup_idx))
+        .map(|s| s.id.clone())
+        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+
+    let mill = flat_endmill("ctx_s10_mill", 1, tool_d)
+        .flute_length(18.0)
+        .build();
+    let mill_id = mill.id.clone();
+    let mill_preset = mill.presets.first().map(|p| p.id.clone());
+
+    let hx = 18.0;
+    let hy = 15.0;
+    let r = fillet_r;
+    let arc_center = DVec2::new(hx - r, hy - r);
+    let poly = ArcPolyline2D {
+        segments: vec![
+            ArcSegment2D::Line {
+                start: DVec2::new(-hx, -hy),
+                end: DVec2::new(hx, -hy),
+            },
+            ArcSegment2D::Line {
+                start: DVec2::new(hx, -hy),
+                end: DVec2::new(hx, hy - r),
+            },
+            ArcSegment2D::Arc {
+                start: DVec2::new(hx, hy - r),
+                end: DVec2::new(hx - r, hy),
+                center: arc_center,
+                radius: r,
+                ccw: true,
+            },
+            ArcSegment2D::Line {
+                start: DVec2::new(hx - r, hy),
+                end: DVec2::new(-hx, hy),
+            },
+            ArcSegment2D::Line {
+                start: DVec2::new(-hx, hy),
+                end: DVec2::new(-hx, -hy),
+            },
+        ],
+        closed: true,
+    };
+
+    let sk_id = format!("sk_s10_{}_{}", setup_idx + 1, op_idx + 1);
+    let mut sk = SketchLayer::new(&sk_id, "Corner & Arc Pocket", &setup_id);
+    sk.entities.push(SketchEntityEntry {
+        id: "ent_s10_pkt".to_string(),
+        name: "Mixed Corner Arc Loop".to_string(),
+        sub_layer: None,
+        is_construction: false,
+        entity: SketchEntity::new_polyline(poly),
+    });
+    sk.rebuild_regions(None);
+
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.ensure_tool_embedded(&mill);
+        project.sketches.push(sk);
+    }
+
+    let op = active_op_mut(world)?;
+    op.tool_id = Some(mill_id);
+    op.preset_id = mill_preset;
+    op.feed_overrides.cutting_feed_mm_min = Some(nom_feed);
+    op.feed_overrides.plunge_feed_mm_min = Some(plunge_feed);
+    op.selections = vec![GeometrySelectionItem::SketchEntity {
+        sketch_id: sk_id,
+        entity_id: "ent_s10_pkt".to_string(),
+        reverse: false,
+        side_flip: false,
+    }];
+    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -3.0);
+    op.passes.multiple_depths = false;
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+    op.passes.feed_optimization = FeedOptimizationConfig::default();
+    op.linking.lead_in.enabled = false;
+    op.linking.lead_out.enabled = false;
+    op.linking.entry_mode = EntryStrategy::Plunge;
+    if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
+        p.strategy = PocketStrategyKind::ContourParallel;
+        p.stepover = ParamLength::from_mm(0.55 * tool_d);
+    }
+
+    world.cam_3d.feed_opt = Some(FeedOptComparisonState {
+        nominal_cut_feed_mm_min: nom_feed,
+        min_feed_fraction: min_frac,
+        tool_radius_mm: tool_r,
+        baseline_pocket: None,
+        baseline_drill: None,
+    });
+    Ok(())
+}
+
+fn apply_aggressive_low_power_cut(world: &mut BddWorld) -> Result<(), StepError> {
+    let low_power_machines: Vec<MachineDefinition> = builtin_machine_definitions()
+        .into_iter()
+        .filter(|m| m.spindle.power_watts.is_some_and(|w| w <= 350.0))
+        .collect();
+    let machine = world
+        .rng
+        .pick("s11_low_power_machine", &low_power_machines)
+        .cloned()
+        .ok_or_else(|| {
+            StepError::Execution("no built-in low-power machine profile found".to_string())
+        })?;
+    let material_id = world
+        .rng
+        .pick(
+            "s11_workpiece_material",
+            &[ALUMINUM_6061_T6_ID, MILD_STEEL_1018_ID],
+        )
+        .copied()
+        .unwrap_or(ALUMINUM_6061_T6_ID);
+    let tool_d = world.rng.f64_step("s11_tool_d_mm", 5.0, 6.0, 1.0);
+    let aggressive_stepdown = world.rng.f64_step("s11_stepdown_mm", 3.0, 4.5, 0.5);
+    let aggressive_feed = world.rng.f64_step("s11_feed_mm_min", 900.0, 1200.0, 100.0);
+    let rpm =
+        (machine.spindle.max_rpm * 0.7).clamp(machine.spindle.min_rpm, machine.spindle.max_rpm);
+    world.rng.record_param("s11_rpm", format!("{rpm:.1}"));
+
+    let tool = flat_endmill("ctx_s11_flat", 1, tool_d)
+        .flute_length(16.0)
+        .build();
+    let tool_id = tool.id.clone();
+
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.machine_id = Some(machine.id.clone());
+        project.workpiece_material = Some(ProjectMaterialSelection::builtin(material_id));
+        project.ensure_tool_embedded(&tool);
+    }
+
+    {
+        let setup = active_setup_mut(world)?;
+        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        };
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(80.0),
+            depth_y: ParamLength::from_mm(80.0),
+            height_z: ParamLength::from_mm(20.0),
+            xy_align: FixedBoxXyAlign::CenterXy,
+            z_align: FixedBoxZAlign::CenterZ,
+        };
+    }
+
+    let op = active_op_mut(world)?;
+    op.tool_id = Some(tool_id);
+    op.feed_overrides.spindle_rpm = Some(rpm);
+    op.feed_overrides.cutting_feed_mm_min = Some(aggressive_feed);
+    op.feed_overrides.plunge_feed_mm_min = Some(300.0);
+    op.passes.multiple_depths = true;
+    op.passes.max_stepdown = ParamLength::from_mm(aggressive_stepdown);
+    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -10.0);
+
+    world.cam_3d.advisor = Some(MachinabilityAdvisorState {
+        machine,
+        initial_report: None,
+        applied_fix_kind: None,
+        applied_fix: None,
+        after_fix_report: None,
+    });
+    Ok(())
+}

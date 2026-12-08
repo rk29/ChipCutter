@@ -5,6 +5,10 @@
 
 mod boundaries_and_passes;
 mod fixtures_and_faults;
+mod passes_2d;
+mod passes_3d;
+mod passes_reach;
+mod passes_rotary;
 mod setup_and_ops;
 
 use crate::registry::StepRegistry;

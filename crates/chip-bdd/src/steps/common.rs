@@ -13,16 +13,9 @@ use chip_project::{ProjectDocument, ToolpathCache};
 use chip_sim::{SimEngineKind, SimResolution, SimVerificationConfig};
 
 pub use crate::builders::{
-    geometry::{
-        box_stl_bytes, build_stored_zip_bytes, closed_polygon_polyline, encode_binary_stl,
-        make_centered_rect_sketch, make_rect_sketch, open_polyline, push_box_tris,
-        rect_ccw_centered, rect_ccw_polyline, serialize_solid_step,
-    },
-    project::{make_single_setup_project, project_with_model},
-    tools::{
-        ball_endmill, chamfer_mill, find_starter_ball_endmill, find_starter_flat_endmill,
-        flat_endmill, twist_drill,
-    },
+    geometry::{box_stl_bytes, build_stored_zip_bytes, make_rect_sketch},
+    project::make_single_setup_project,
+    tools::{ball_endmill, chamfer_mill, flat_endmill, twist_drill},
 };
 use crate::{
     driver::{

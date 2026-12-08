@@ -2,16 +2,8 @@
 //! Fusion 360 `.tools`/`.json` import & path-traversal security, and cutter geometry/compatibility
 //! validation (`tool_library_and_fusion_import.feature`, `tool_and_cutter_validation.feature`).
 
-use chip_cad::SurfaceKind;
-use chip_cam::{
-    BoxAnchor27, GeometrySelectionItem, Operation, OperationKind, Setup, WcsOriginMode,
-    WorkOffsetSlot,
-};
 use chip_math::{DisplayUnit, METERS_PER_FOOT, MM_PER_INCH};
-use chip_project::{
-    DiagnosticSeverity, ModelEntry, ProjectDocument, ProjectValidationReport, compute_sha256_hex,
-};
-use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
+use chip_project::{DiagnosticSeverity, ProjectDocument, ProjectValidationReport};
 use chip_tools::{
     ChipThinningHint, CoolantMode, CutterGeometry, CuttingPreset, FusionImportError,
     FusionImportReport, chipload_from_feed, feed_from_chipload, rpm_from_surface_speed,
@@ -21,10 +13,7 @@ use chip_tools::{
 use crate::{
     driver::DriverFeedsCalcRequest,
     registry::{StepError, StepRegistry},
-    steps::{
-        cad::build_parametric_plate_step,
-        common::{build_stored_zip_bytes, flat_endmill, rect_ccw_centered, twist_drill},
-    },
+    steps::common::{build_stored_zip_bytes, flat_endmill, twist_drill},
     world::BddWorld,
 };
 
@@ -63,10 +52,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.given(
         "a project whose tool library contains cutters with invalid physical dimensions",
         given_project_with_invalid_dimension_cutters,
-    );
-    reg.given(
-        "a setup containing machining operations assigned incompatible cutter types",
-        given_setup_with_incompatible_cutter_ops,
     );
 }
 
@@ -759,118 +744,9 @@ fn then_validation_reports_invalid_cutter_dimensions(
     verify_invalid_cutter_diagnostics(report, &world.cam_2d.invalid_tool_names)
 }
 
-fn given_setup_with_incompatible_cutter_ops(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("incompat_lx_mm", 60.0, 80.0, 4.0);
-    let ly = world.rng.f64_step("incompat_ly_mm", 50.0, 70.0, 4.0);
-    let lz = world.rng.f64_step("incompat_lz_mm", 12.0, 18.0, 2.0);
-    let hole_r = world.rng.f64_step("incompat_hole_r_mm", 3.0, 5.0, 0.5);
-    let tool_d = world.rng.f64_step("incompat_tool_d_mm", 4.0, 6.0, 1.0);
-
-    let step = build_parametric_plate_step(
-        "bdd_incompat.step",
-        [lx, ly, lz],
-        0.0,
-        &[(0.5 * lx, 0.5 * ly, hole_r)],
-        &[],
-        false,
-    )?;
-    let doc = crate::steps::common::load_step_doc("bdd_incompat.step", step.as_bytes())?;
-    let sha = compute_sha256_hex(step.as_bytes());
-
-    let hole_face = doc
-        .faces
-        .iter()
-        .find(|f| matches!(f.surface, SurfaceKind::Cylinder { .. }))
-        .ok_or_else(|| StepError::Execution("missing cylinder face".to_string()))?;
-    let hole_bind = doc
-        .bind_face(hole_face.id)
-        .ok_or_else(|| StepError::Execution("bind cylinder face".to_string()))?;
-
-    let flat = flat_endmill("incompat_flat", 1, tool_d)
-        .overall_length(60.0)
-        .build();
-    let drill = twist_drill("incompat_drill", 2, tool_d)
-        .point_angle(118.0)
-        .coolant(CoolantMode::Flood)
-        .flute_length(32.0)
-        .overall_length(75.0)
-        .build();
-
-    let mut project = ProjectDocument::new("Incompatible Cutter Project");
-    project
-        .models
-        .push(ModelEntry::new("model_1", "bdd_incompat.step", &sha));
-    world.set_primary_model_bytes("bdd_incompat.step", step.into_bytes());
-    project.ensure_tool_embedded(&flat);
-    project.ensure_tool_embedded(&drill);
-
-    let mut sk = SketchLayer::new("sk_incompat", "Pocket Sketch", "setup_1");
-    sk.entities.push(SketchEntityEntry {
-        id: "ent_rect".to_string(),
-        name: "Rect".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(rect_ccw_centered(0.0, 0.0, 24.0, 24.0)),
-    });
-    sk.rebuild_regions(None);
-    let reg_id = sk
-        .regions
-        .first()
-        .map(|r| r.id.clone())
-        .ok_or_else(|| StepError::Execution("missing sketch region".to_string()))?;
-    project.sketches.push(sk);
-
-    let mut setup = Setup::new("setup_1", "Setup 1 — Incompatible", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-
-    // Op 1: VCarve assigned a FlatEndmill (incompatible!)
-    let mut op_vcarve = Operation::new("op_bad_vcarve", "Bad VCarve", OperationKind::VCarve);
-    op_vcarve.tool_id = Some(flat.id.clone());
-    op_vcarve.preset_id = flat.presets.first().map(|p| p.id.clone());
-    op_vcarve
-        .selections
-        .push(GeometrySelectionItem::SketchRegion {
-            sketch_id: "sk_incompat".to_string(),
-            region_id: reg_id.clone(),
-        });
-
-    // Op 2: ThreadMill assigned a FlatEndmill (incompatible!)
-    let mut op_tm = Operation::new("op_bad_tm", "Bad Thread Mill", OperationKind::ThreadMill);
-    op_tm.tool_id = Some(flat.id.clone());
-    op_tm.preset_id = flat.presets.first().map(|p| p.id.clone());
-    op_tm
-        .selections
-        .push(GeometrySelectionItem::CylindricalHole { binding: hole_bind });
-
-    // Op 3: Pocket2D assigned a TwistDrill (incompatible!)
-    let mut op_pkt = Operation::new("op_bad_pkt", "Bad Pocket", OperationKind::Pocket2D);
-    op_pkt.tool_id = Some(drill.id.clone());
-    op_pkt.preset_id = drill.presets.first().map(|p| p.id.clone());
-    op_pkt.selections.push(GeometrySelectionItem::SketchRegion {
-        sketch_id: "sk_incompat".to_string(),
-        region_id: reg_id,
-    });
-
-    setup.operations = vec![op_vcarve, op_tm, op_pkt];
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.cam_2d.incompatible_op_ids = vec![
-        "Bad VCarve".to_string(),
-        "Bad Thread Mill".to_string(),
-        "Bad Pocket".to_string(),
-    ];
-    world.cam_2d.expected_validation_error = Some(then_validation_rejects_incompatible_cutters);
-    world.cam_2d.expected_gen_error = Some(then_generation_rejects_incompatible_cutters);
-    Ok(())
-}
-
-fn then_validation_rejects_incompatible_cutters(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn then_validation_rejects_incompatible_cutters(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let report = world
         .cam_2d
         .validation_report
@@ -893,7 +769,9 @@ fn then_validation_rejects_incompatible_cutters(world: &mut BddWorld) -> Result<
     Ok(())
 }
 
-fn then_generation_rejects_incompatible_cutters(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn then_generation_rejects_incompatible_cutters(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     for op_id in &world.cam_2d.incompatible_op_ids {
         let gen_rejected = world.cam_2d.last_gen_errors.iter().any(|(scope, msg)| {
             scope.contains(op_id.as_str()) && msg.to_ascii_lowercase().contains("incompatible")

@@ -5,20 +5,30 @@ Feature: Tool Reach Inspection and Machinability Advisor Diagnostics
   So that tooling and cutting parameters are verified before machining begins
 
   Scenario: Tool reach inspection flags tight concave corners and blocked holes for an oversized cutter and clears them for a smaller cutter
-    Given a 3D pocket with a tight concave corner fillet and a 2D sketch with rounded corners and a small hole
+    Given a filleted-pocket-plate 3D model
+    And a 3-axis setup with exact-model-box stock
+    And a 2d-pocket operation with a larger-flat-endmill cutter
+    And the operation uses reach-corner-and-hole-comparison
     When I inspect tool reach for the setup
     Then tool reach inspection reports tight concave corners and a blocked hole
     And tool reach inspection reports zero reach issues
 
   Scenario: Tool reach inspection flags flute-length and stickout limits on a deep pocket while clearing a relieved-neck cutter
-    Given a deep 3D pocket exceeding a standard cutter's flute length and stickout
+    Given a deep-filleted-pocket-plate 3D model
+    And a 3-axis setup with exact-model-box stock
+    And a 2d-pocket operation with a short-flute-endmill cutter
+    And the operation uses reach-deep-pocket-comparison
     When I inspect tool reach for the setup
     Then tool reach inspection reports a flute-length warning
     And tool reach inspection reports a critical stickout error
     And tool reach inspection reports zero reach issues
 
   Scenario: The Machinability Advisor flags spindle-power stall on a lower-power machine that passes on a higher-power mill and clears deflection hazards once cut depth is reduced
-    Given a facing operation with excessive cut depth on a desktop router and a heavy slotting operation evaluated on both a lower-power machine and a higher-power mill
+    Given a pure-2d setup with rectangular-box stock
+    And a facing operation with a flat-endmill cutter
+    And the operation uses excessive-depth-router-facing
+    And a 2d-contour operation with a flat-endmill cutter
+    And the operation uses heavy-slotting-power-comparison
     When I run the Machinability Advisor on the setup
     And I reduce the facing cut depth
     And I run the Machinability Advisor on the setup
@@ -32,7 +42,9 @@ Feature: Tool Reach Inspection and Machinability Advisor Diagnostics
     And the higher-power mill reports no spindle-power stall
 
   Scenario: The Machinability Advisor flags inner-arc overload, full-depth finish, and chip-evacuation hazards on deep helical bores, and applying its recommended fixes clears all hazards
-    Given a deep helical bore operation in aluminum without inner-arc feed compensation, with a full-depth finish pass, and without chip-clearing retracts
+    Given a pure-2d setup with deep-rectangular-box stock
+    And a helical-bore operation with a flat-endmill cutter
+    And the operation uses uncompensated-deep-helical-bore
     When I run the Machinability Advisor on the setup
     And I apply the recommended Machinability Advisor fixes
     Then the Machinability Advisor reports a critical cutting hazard

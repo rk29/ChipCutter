@@ -3,34 +3,21 @@
 //! over-360° wrap overlap warning, cusp-height finishing quality oracle, and
 //! per-operation metrology tolerance sweep).
 
-use chip_cad::{MeshImportOptions, load_mesh_cad_document};
-use chip_cam::{
-    BoxAnchor27, HeightReference, HeightSpec, MotionRole, Operation, OperationKind,
-    OperationRotaryMode, Rotary4AxisPattern, Rotary4AxisSimParams, RotaryAxialBoundaryConfig,
-    RotaryAxialBoundaryMode, RotaryAxisKind, RotaryDriveMode, RotaryPatternMode, RotaryTiltMode,
-    Setup, StockAxis, StockConfig, StrategyParams, ToolpathBuilder, WcsOriginMode, WorkOffsetSlot,
-};
-use chip_fixtures::{sample_helical_flute_shaft_stl_bytes, sample_rotary_shaft_stl_bytes};
-use chip_math::{DVec3, DisplayUnit, ParamLength};
-use chip_project::{ModelEntry, ProjectDocument, ToolpathCache, compute_sha256_hex};
+use chip_cam::{Operation, OperationKind};
+use chip_project::ToolpathCache;
 use chip_sim::{SetupSimulationResult, SimEngineKind, SimResolution, SimVerificationConfig};
 
 use crate::{
     driver::{DriverSimResult, DriverSimSetupRequest},
     registry::{StepError, StepRegistry},
     steps::common::{
-        cached_toolpath, find_starter_ball_endmill, find_starter_flat_endmill,
-        generate_for_project, make_centered_rect_sketch, make_single_setup_project,
-        simulate_project_setup, sketch_layer_all,
+        cached_toolpath, generate_for_project, make_single_setup_project, simulate_project_setup,
     },
     world::BddWorld,
 };
 
 use super::{
-    state::{
-        CeilingSimMetric, ChuckGuardCasesState, RotaryCuspQualityState, RotaryMetrologyState,
-        RotaryZoneQualityMetrics, SteppedCeilingState,
-    },
+    state::{CeilingSimMetric, RotaryZoneQualityMetrics},
     verify::{verify_monotonic_tolerance_coverage, verify_rotary_zone_quality_metrics},
 };
 
@@ -42,38 +29,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 
     // R6
-    reg.given(
-        "a 4th-axis rotary setup with a stepped shaft configured with full stock-top and lowered outer radial top heights",
-        given_stepped_shaft_ceiling,
-    );
     reg.then(
         "lowering the outer radial top height reduces roughing passes for both rotary modes",
         then_stepped_ceiling_reduces_passes,
     );
 
-    // R7
-    reg.given(
-        "a 4th-axis rotary setup with wrapped and indexed operations intruding into the rotary chuck keep-out zone",
-        given_chuck_intruding_wrapped_and_indexed,
-    );
-
-    // R8
-    reg.given(
-        "a 4th-axis rotary setup with a wrapped 2D operation whose contour width exceeds a full circumference",
-        given_wrap_over_360_setup,
-    );
-
-    // R9
-    reg.given(
-        "4th-axis rotary setups configured for simultaneous and 2-linear-plus-rotary cusp-height finishing",
-        given_rotary_cusp_finishing,
-    );
-
     // R10
-    reg.given(
-        "a 4th-axis rotary setup with a 3D shaft target and a rotary turning operation",
-        given_rotary_metrology_setup,
-    );
     reg.when(
         "I evaluate rotary surface metrology across tighter and looser tolerances",
         when_eval_rotary_metrology_tolerances,
@@ -96,94 +57,6 @@ fn then_rotary_sim_within_gouge_tolerance(world: &mut BddWorld) -> Result<(), St
 }
 
 // ── Scenario R6: Lowering outer radial top height on stepped rotary shaft ────────────────────────
-
-fn given_stepped_shaft_ceiling(world: &mut BddWorld) -> Result<(), StepError> {
-    let stl = sample_rotary_shaft_stl_bytes();
-    let doc = load_mesh_cad_document("rotary_shaft.stl", &stl, &MeshImportOptions::default())
-        .map_err(|e| StepError::Execution(format!("load rotary shaft: {e}")))?;
-    let ball_6mm = find_starter_ball_endmill(6.0)?;
-
-    let stock_diam = world.rng.f64_step("stock_diam_mm", 42.0, 44.0, 0.5);
-    let lowered_r = world.rng.f64_step("lowered_top_radius_mm", 16.0, 17.5, 0.5);
-    let stepdown = world.rng.f64_step("stepdown_mm", 1.8, 2.2, 0.2);
-
-    let mut setup = Setup::new("setup_ceil", "Stepped Shaft Ceiling", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
-    };
-    setup.stock = StockConfig::FixedCylinder {
-        axis: StockAxis::X,
-        diameter: ParamLength::from_mm(stock_diam),
-        length: ParamLength::from_mm(80.0),
-        axial_top_offset: ParamLength::from_mm(0.0),
-    };
-    setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
-    setup.rotary.axis = RotaryAxisKind::XAxis;
-    setup.rotary.clearance_radial_offset = ParamLength::from_mm(12.0);
-    let _resolved = setup
-        .resolve(&doc, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve stepped ceiling setup: {e}")))?;
-
-    let groove_boundary = RotaryAxialBoundaryConfig {
-        axial_boundary_mode: RotaryAxialBoundaryMode::ExplicitRange,
-        explicit_u_start: ParamLength::from_mm(-2.0),
-        explicit_u_end: ParamLength::from_mm(7.0),
-        ..Default::default()
-    };
-
-    let mut op_2l_full =
-        Operation::new("op_2l_full", "2Lin Full Top", OperationKind::Rotary2Linear);
-    op_2l_full.tool_id = Some(ball_6mm.id.clone());
-    op_2l_full.passes.multiple_depths = true;
-    op_2l_full.passes.max_stepdown = ParamLength::from_mm(stepdown);
-    op_2l_full.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    if let StrategyParams::Rotary2Linear(p) = op_2l_full.strategy_mut() {
-        p.pattern = RotaryPatternMode::ContinuousSpiral;
-        p.stepover = ParamLength::from_mm(2.0);
-        p.axial_boundary = groove_boundary.clone();
-    }
-    let mut op_2l_low = op_2l_full.clone();
-    op_2l_low.id = "op_2l_low".to_string();
-    op_2l_low.heights.top = HeightSpec::new(HeightReference::WcsOrigin, lowered_r);
-
-    let mut op_4a_full =
-        Operation::new("op_4a_full", "4Ax Full Top", OperationKind::Rotary4AxisSim);
-    op_4a_full.tool_id = Some(ball_6mm.id.clone());
-    op_4a_full.passes.multiple_depths = true;
-    op_4a_full.passes.max_stepdown = ParamLength::from_mm(stepdown);
-    op_4a_full.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_4a_full.strategy = Some(StrategyParams::Rotary4AxisSim(Rotary4AxisSimParams {
-        pattern: Rotary4AxisPattern::SimultaneousSpiral,
-        tilt_mode: RotaryTiltMode::SurfaceNormalAutoTilt,
-        stepover: ParamLength::from_mm(2.0),
-        axial_boundary: groove_boundary,
-        ..Default::default()
-    }));
-    let mut op_4a_low = op_4a_full.clone();
-    op_4a_low.id = "op_4a_low".to_string();
-    op_4a_low.heights.top = HeightSpec::new(HeightReference::WcsOrigin, lowered_r);
-
-    world.cam_rotary.stepped_ceiling = Some(SteppedCeilingState {
-        doc,
-        stl_bytes: stl,
-        tool: ball_6mm,
-        setup_cfg: setup,
-        op_2l_full,
-        op_2l_low,
-        op_4a_full,
-        op_4a_low,
-        pass_2l_full: 0,
-        pass_2l_low: 0,
-        pass_4a_full: 0,
-        pass_4a_low: 0,
-        proj_2l_low: None,
-        cache_2l_low: ToolpathCache::new(8),
-        proj_4a_low: None,
-        cache_4a_low: ToolpathCache::new(8),
-        sim_checks: Vec::new(),
-    });
-    Ok(())
-}
 
 pub(super) fn when_gen_stepped_ceiling(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
@@ -361,91 +234,6 @@ fn then_stepped_ceiling_within_gouge_tol(world: &mut BddWorld) -> Result<(), Ste
 
 // ── Scenario R7: Chuck keep-out guard on wrapped and indexed operations ──────────────────────────
 
-fn given_chuck_intruding_wrapped_and_indexed(world: &mut BddWorld) -> Result<(), StepError> {
-    let stl = sample_rotary_shaft_stl_bytes();
-    let doc = load_mesh_cad_document("rotary_shaft.stl", &stl, &MeshImportOptions::default())
-        .map_err(|e| StepError::Execution(format!("load rotary shaft: {e}")))?;
-    let flat_6mm = find_starter_flat_endmill(5.5, 6.5)?;
-
-    let chuck_len = world.rng.f64_step("chuck_length_mm", 18.0, 24.0, 2.0);
-    let idx_angle = world.rng.f64_step("indexed_angle_deg", 30.0, 270.0, 30.0);
-    let cut_depth = world.rng.f64_step("cut_depth_mm", 1.5, 2.5, 0.5);
-
-    let mut cases = Vec::new();
-    for (chuck_pos, x_center) in [(false, -36.0), (true, 36.0)] {
-        let mut setup = Setup::new("setup_chuck_guard", "Chuck Guard", WorkOffsetSlot::G54);
-        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-            anchor: BoxAnchor27::VOLUMETRIC_CENTER,
-        };
-        setup.stock = StockConfig::FixedCylinder {
-            axis: StockAxis::X,
-            diameter: ParamLength::from_mm(40.0),
-            length: ParamLength::from_mm(80.0),
-            axial_top_offset: ParamLength::from_mm(0.0),
-        };
-        setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
-        setup.rotary.axis = RotaryAxisKind::XAxis;
-        setup.rotary.chuck_end_positive = chuck_pos;
-        setup.rotary.chuck_length = ParamLength::from_mm(chuck_len);
-        setup.rotary.clearance_radial_offset = ParamLength::from_mm(10.0);
-
-        let sk = make_centered_rect_sketch(
-            "sk_chuck_hit",
-            "Chuck Hit",
-            &setup.id,
-            x_center,
-            0.0,
-            14.0,
-            14.0,
-        );
-        let sketches = vec![sk];
-        let _resolved = setup
-            .resolve_with_sketches(&doc, &sketches, DisplayUnit::Millimeter)
-            .map_err(|e| StepError::Execution(format!("resolve chuck guard setup: {e}")))?;
-
-        let mut op_wrap = Operation::new("op_wrap_hit", "Wrap Chuck Hit", OperationKind::Pocket2D);
-        op_wrap.tool_id = Some(flat_6mm.id.clone());
-        op_wrap.selections.push(sketch_layer_all("sk_chuck_hit"));
-        op_wrap.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-        op_wrap.heights.bottom = HeightSpec::new(HeightReference::StockTop, -cut_depth);
-        op_wrap.rotary = OperationRotaryMode::WrapCylinder {
-            wrap_radius: ParamLength::from_mm(20.0),
-            axial_offset: ParamLength::from_mm(0.0),
-            angle_offset_deg: 0.0,
-        };
-
-        let mut op_idx = op_wrap.clone();
-        op_idx.id = "op_idx_hit".to_string();
-        op_idx.name = "Indexed Chuck Hit".to_string();
-        op_idx.rotary = OperationRotaryMode::Indexed3Plus1 {
-            angle_deg: idx_angle,
-        };
-
-        let end_lbl = if chuck_pos { "+U" } else { "-U" };
-        cases.push((
-            setup.clone(),
-            sketches.clone(),
-            op_wrap,
-            format!("WrapCylinder ({end_lbl} chuck)"),
-        ));
-        cases.push((
-            setup,
-            sketches,
-            op_idx,
-            format!("Indexed3Plus1 ({end_lbl} chuck)"),
-        ));
-    }
-
-    world.cam_rotary.chuck_guard_cases = Some(ChuckGuardCasesState {
-        doc,
-        stl_bytes: stl,
-        tool: flat_6mm,
-        cases,
-        results: Vec::new(),
-    });
-    Ok(())
-}
-
 pub(super) fn when_attempt_gen_chuck_intruding(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .cam_rotary
@@ -499,71 +287,6 @@ pub(super) fn then_chuck_intruding_rejected(world: &mut BddWorld) -> Result<(), 
 
 // ── Scenario R8: WrapCylinder > 360° overlap warning ─────────────────────────────────────────────
 
-fn given_wrap_over_360_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    let stl = sample_rotary_shaft_stl_bytes();
-    let cad_doc = load_mesh_cad_document("rotary_shaft.stl", &stl, &MeshImportOptions::default())
-        .map_err(|e| StepError::Execution(format!("load rotary shaft: {e}")))?;
-    let flat_6mm = find_starter_flat_endmill(5.5, 6.5)?;
-
-    let wrap_r = world.rng.f64_step("wrap_radius_mm", 18.0, 22.0, 1.0);
-    let circ = std::f64::consts::TAU * wrap_r;
-    let over_factor = world.rng.f64_step("over_wrap_factor", 1.15, 1.35, 0.05);
-    let wide_h = circ * over_factor;
-    let cut_depth = world.rng.f64_step("cut_depth_mm", 1.2, 2.0, 0.2);
-
-    let mut project = ProjectDocument::new("Over 360 Wrap");
-    let sha = compute_sha256_hex(&stl);
-    project
-        .models
-        .push(ModelEntry::new("model_1", "rotary_shaft.stl", &sha));
-    world.set_primary_model_bytes("rotary_shaft.stl", stl);
-    project.tools.push(flat_6mm.clone());
-    let setup = &mut project.setups[0];
-    setup.id = "setup_wrap_360".to_string();
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
-    };
-    setup.stock = StockConfig::FixedCylinder {
-        axis: StockAxis::X,
-        diameter: ParamLength::from_mm(2.0 * wrap_r),
-        length: ParamLength::from_mm(80.0),
-        axial_top_offset: ParamLength::from_mm(0.0),
-    };
-    setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
-    setup.rotary.axis = RotaryAxisKind::XAxis;
-    setup.rotary.chuck_end_positive = false;
-    setup.rotary.chuck_length = ParamLength::from_mm(20.0);
-    setup.rotary.clearance_radial_offset = ParamLength::from_mm(10.0);
-
-    let sk = make_centered_rect_sketch(
-        "sk_wide",
-        "Over 360 Wrap",
-        &setup.id,
-        0.0,
-        0.0,
-        12.0,
-        wide_h,
-    );
-    project.sketches.push(sk);
-
-    let mut op = Operation::new("op_wrap_360", "Wrap Over 360", OperationKind::Pocket2D);
-    op.tool_id = Some(flat_6mm.id.clone());
-    op.selections.push(sketch_layer_all("sk_wide"));
-    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -cut_depth);
-    op.rotary = OperationRotaryMode::WrapCylinder {
-        wrap_radius: ParamLength::from_mm(wrap_r),
-        axial_offset: ParamLength::from_mm(0.0),
-        angle_offset_deg: 0.0,
-    };
-    project.setups[0].operations.push(op);
-
-    world.project = Some(project);
-    world.cad_doc = Some(cad_doc);
-    world.active_setup_idx = 0;
-    Ok(())
-}
-
 pub(super) fn then_wrap_over_360_warns(world: &mut BddWorld) -> Result<(), StepError> {
     let tp = cached_toolpath(world, 0, 0, "wrap 360 toolpath")?;
     if !tp.warnings.iter().any(|w| w.contains("360°")) {
@@ -576,119 +299,6 @@ pub(super) fn then_wrap_over_360_warns(world: &mut BddWorld) -> Result<(), StepE
 }
 
 // ── Scenario R9: Rotary finishing with cusp-height control quality oracle ────────────────────────
-
-fn given_rotary_cusp_finishing(world: &mut BddWorld) -> Result<(), StepError> {
-    let ball_6 = find_starter_ball_endmill(6.0)?;
-    let cusp = world.rng.f64_step("cusp_height_mm", 0.014, 0.018, 0.002);
-    let gouge_tol = world
-        .rng
-        .f64_step("gouge_tolerance_mm", 0.025, 0.035, 0.005);
-    let stock_diam = world.rng.f64_step("stock_diam_mm", 41.5, 43.0, 0.5);
-    let chuck_len = world.rng.f64_step("chuck_length_mm", 18.0, 22.0, 2.0);
-
-    let stl_4ax = sample_helical_flute_shaft_stl_bytes();
-    let doc_4ax =
-        load_mesh_cad_document("helical_flute.stl", &stl_4ax, &MeshImportOptions::default())
-            .map_err(|e| StepError::Execution(format!("load helical flute: {e}")))?;
-    let mut setup_4ax = Setup::new("s_4ax_cusp", "4-Axis Quality", WorkOffsetSlot::G54);
-    setup_4ax.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
-    };
-    setup_4ax.stock = StockConfig::FixedCylinder {
-        axis: StockAxis::X,
-        diameter: ParamLength::from_mm(stock_diam),
-        length: ParamLength::from_mm(80.0),
-        axial_top_offset: ParamLength::from_mm(0.0),
-    };
-    setup_4ax.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
-    setup_4ax.rotary.axis = RotaryAxisKind::XAxis;
-    setup_4ax.rotary.chuck_length = ParamLength::from_mm(chuck_len);
-    setup_4ax.rotary.chuck_diameter = ParamLength::from_mm(65.0);
-    let _resolved_4ax = setup_4ax
-        .resolve(&doc_4ax, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve 4ax cusp setup: {e}")))?;
-
-    let mut op_4ax = Operation::new(
-        "op_4ax_fin",
-        "4-Axis Helical Finish (Cusp)",
-        OperationKind::Rotary4AxisSim,
-    );
-    op_4ax.tool_id = Some(ball_6.id.clone());
-    op_4ax.passes.multiple_depths = false;
-    op_4ax.strategy = Some(StrategyParams::Rotary4AxisSim(Rotary4AxisSimParams {
-        pattern: Rotary4AxisPattern::SimultaneousSpiral,
-        tilt_mode: RotaryTiltMode::SurfaceNormalAutoTilt,
-        max_tilt_deg: 18.0,
-        tilt_smoothing_window: 3,
-        use_cusp_height: true,
-        cusp_height: ParamLength::from_mm(cusp),
-        stepover: ParamLength::from_mm(1.5),
-        axial_boundary: RotaryAxialBoundaryConfig {
-            axial_margin_start: ParamLength::from_mm(11.0),
-            axial_margin_end: ParamLength::from_mm(11.0),
-            ..Default::default()
-        },
-        ..Default::default()
-    }));
-
-    let stl_2lin = sample_rotary_shaft_stl_bytes();
-    let doc_2lin =
-        load_mesh_cad_document("rotary_shaft.stl", &stl_2lin, &MeshImportOptions::default())
-            .map_err(|e| StepError::Execution(format!("load rotary shaft: {e}")))?;
-    let mut setup_2lin = Setup::new("s_2lin_cusp", "2-Linear Quality", WorkOffsetSlot::G54);
-    setup_2lin.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
-    };
-    setup_2lin.stock = StockConfig::FixedCylinder {
-        axis: StockAxis::X,
-        diameter: ParamLength::from_mm(stock_diam),
-        length: ParamLength::from_mm(80.0),
-        axial_top_offset: ParamLength::from_mm(0.0),
-    };
-    setup_2lin.rotary.mode = RotaryDriveMode::TwoLinearPlusRotary;
-    setup_2lin.rotary.axis = RotaryAxisKind::XAxis;
-    setup_2lin.rotary.chuck_length = ParamLength::from_mm(chuck_len);
-    setup_2lin.rotary.chuck_diameter = ParamLength::from_mm(65.0);
-    let _resolved_2lin = setup_2lin
-        .resolve(&doc_2lin, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve 2lin cusp setup: {e}")))?;
-
-    let mut op_2lin = Operation::new(
-        "op_2lin_fin",
-        "Rotary 2-Linear Finish (Cusp)",
-        OperationKind::Rotary2Linear,
-    );
-    op_2lin.tool_id = Some(ball_6.id.clone());
-    op_2lin.passes.multiple_depths = false;
-    if let StrategyParams::Rotary2Linear(p) = op_2lin.strategy_mut() {
-        p.pattern = RotaryPatternMode::ContinuousSpiral;
-        p.use_cusp_height = true;
-        p.cusp_height = ParamLength::from_mm(cusp);
-        p.stepover = ParamLength::from_mm(1.5);
-        p.axial_boundary.axial_margin_start = ParamLength::from_mm(34.0);
-        p.axial_boundary.axial_margin_end = ParamLength::from_mm(8.0);
-    }
-
-    world.cam_rotary.rotary_cusp_quality = Some(RotaryCuspQualityState {
-        doc_4ax,
-        stl_4ax,
-        doc_2lin,
-        stl_2lin,
-        tool: ball_6,
-        setup_4ax_cfg: setup_4ax,
-        setup_2lin_cfg: setup_2lin,
-        op_4ax,
-        op_2lin,
-        gouge_tol_mm: gouge_tol,
-        proj_4ax: None,
-        cache_4ax: ToolpathCache::new(8),
-        proj_2lin: None,
-        cache_2lin: ToolpathCache::new(8),
-        metrics_4ax: None,
-        metrics_2lin: None,
-    });
-    Ok(())
-}
 
 fn driver_sim_to_rotary_zone_metrics(
     sim: &DriverSimResult,
@@ -931,69 +541,6 @@ fn then_rotary_cusp_finishing_ok(world: &mut BddWorld) -> Result<(), StepError> 
 }
 
 // ── Scenario R10: Rotary stock simulation per-op metrology & monotonic tolerance sweep ───────────
-
-fn given_rotary_metrology_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    let stl = sample_rotary_shaft_stl_bytes();
-    let doc = load_mesh_cad_document("rotary_shaft.stl", &stl, &MeshImportOptions::default())
-        .map_err(|e| StepError::Execution(format!("load rotary shaft: {e}")))?;
-    let flat_6mm = find_starter_flat_endmill(5.5, 6.5)?;
-
-    let stock_diam = world.rng.f64_step("stock_diam_mm", 42.0, 46.0, 1.0);
-    let cut_r = world.rng.f64_step("turn_radius_mm", 18.5, 19.5, 0.5);
-    let tight_tol = world.rng.f64_step("tight_tol_mm", 0.01, 0.02, 0.005);
-    let loose_tol = world.rng.f64_step("loose_tol_mm", 3.0, 6.0, 1.0);
-
-    let mut setup = Setup::new("s_shaft_err", "Rotary Shaft Error", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
-    };
-    setup.stock = StockConfig::FixedCylinder {
-        axis: StockAxis::X,
-        diameter: ParamLength::from_mm(stock_diam),
-        length: ParamLength::from_mm(80.0),
-        axial_top_offset: ParamLength::from_mm(0.0),
-    };
-    setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
-    setup.rotary.axis = RotaryAxisKind::XAxis;
-    let _resolved = setup
-        .resolve(&doc, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve metrology setup: {e}")))?;
-
-    let mut b = ToolpathBuilder::new("op_turn");
-    b.rotary_rapid_to(DVec3::new(-10.0, 0.0, 30.0), 0.0);
-    b.rotary_linear_to(
-        DVec3::new(-10.0, 0.0, cut_r),
-        0.0,
-        400.0,
-        cut_r,
-        MotionRole::Plunge,
-    );
-    b.rotary_linear_to(
-        DVec3::new(10.0, 0.0, cut_r),
-        360.0,
-        800.0,
-        cut_r,
-        MotionRole::Cut,
-    );
-    b.rotary_rapid_to(DVec3::new(10.0, 0.0, 30.0), 360.0);
-    let tp = b.finish();
-
-    world.cam_rotary.rotary_metrology = Some(RotaryMetrologyState {
-        doc,
-        stl_bytes: stl,
-        tool: flat_6mm,
-        setup_cfg: setup,
-        toolpath: tp,
-        op_name: "Rotary Rough".to_string(),
-        tight_tol_mm: tight_tol,
-        loose_tol_mm: loose_tol,
-        proj: None,
-        report: None,
-        tight_report: None,
-        loose_report: None,
-    });
-    Ok(())
-}
 
 pub(super) fn when_run_rotary_metrology_sim(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world

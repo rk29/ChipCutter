@@ -17,7 +17,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<MaterialMatchScope>();
     reg.register_param::<SpindleStallOutcome>();
     reg.register_param::<AdvisorHazardOutcome>();
-    reg.register_param::<OverhangReachCutter>();
     reg.register_param::<ThreadMillFault>();
     reg.register_param::<UncoveredMaterialScope>();
     reg.register_param::<InvalidAssetFixture>();
@@ -353,28 +352,6 @@ impl StepParam for AdvisorHazardOutcome {
         match token {
             "a critical cutting hazard" => Some(Self::CriticalCuttingHazard),
             "zero critical hazards" => Some(Self::ZeroCriticalHazards),
-            _ => None,
-        }
-    }
-}
-
-// ── OverhangReachCutter ──────────────────────────────────────────────────────────────────────────
-
-/// Cutter reach limitation configuration tested on the overhanging T-flange part.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OverhangReachCutter {
-    ReducedFluteWiderShank,
-    LimitedStickout,
-}
-
-impl StepParam for OverhangReachCutter {
-    const TYPE_NAME: &'static str = "OverhangReachCutter";
-    const VARIANTS: &'static [&'static str] = &["reduced-flute wider-shank", "limited-stickout"];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "reduced-flute wider-shank" => Some(Self::ReducedFluteWiderShank),
-            "limited-stickout" => Some(Self::LimitedStickout),
             _ => None,
         }
     }

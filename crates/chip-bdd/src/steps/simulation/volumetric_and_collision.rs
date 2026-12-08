@@ -2,13 +2,10 @@
 //! smooth visual preview BDD steps.
 
 use chip_cam::{
-    BoxAnchor27, FixtureKind, GeometrySelectionItem, HeightReference, HeightSpec, MotionRole,
-    Operation, OperationKind, PocketStrategyKind, Rotary2LinearParams, RotaryAxisKind,
-    RotaryConfig, RotaryDirection, RotaryDriveMode, RotaryPatternMode, SlotUndercutMode,
-    SlotUndercutParams, SlotUndercutPreset, StockAxis, StrategyParams, ToolpathBuilder,
-    UndercutEntryMode, WcsOriginMode,
+    FixtureKind, GeometrySelectionItem, HeightReference, HeightSpec, MotionRole, Operation,
+    OperationKind, PocketStrategyKind, StrategyParams, ToolpathBuilder,
 };
-use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, DVec3, ParamLength};
+use chip_math::{DVec2, DVec3, ParamLength};
 use chip_project::generate_project_blocking;
 #[cfg(test)]
 use chip_sim::SetupSimulationResult;
@@ -18,15 +15,11 @@ use chip_sim::{
 };
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
 use chip_stock::{Axis3, SimMeshOptions, SimStockColorMode, StockErrorReport, TriDexelStock};
-use chip_tools::CutterGeometry;
 
 use crate::{
     builders::{
         geometry::rect_ccw_polyline,
-        project::{
-            build_plate_project_and_doc_named, build_plate_project_with_stock, fixed_cylinder_stock,
-        },
-        tools::{find_ball_endmill_id, find_flat_endmill_id, slot_mill},
+        tools::find_ball_endmill_id,
         world_context::{ContextCutterClass, resolve_or_embed_cutter},
     },
     driver::{DriverSimResult, DriverSimSetupRequest},
@@ -43,18 +36,9 @@ pub fn register(reg: &mut StepRegistry) {
     );
 
     // ── Volumetric 3D & 4th-axis rotary simulation ─────────────────────────────────────────────
-    reg.given(
-        "a setup with raw stock and a T-slot undercut operation machined beneath an overhanging roof",
-        given_setup_with_tslot_undercut_op,
-    );
     reg.then(
         "volumetric stock simulation carves the undercut cavity while preserving the overhanging roof",
         then_volumetric_sim_preserves_overhanging_roof,
-    );
-
-    reg.given(
-        "a 4th-axis rotary setup with a 3D part inside cylindrical stock and a rotary chuck keep-out zone",
-        given_rotary_setup_with_cylindrical_stock_and_chuck,
     );
     reg.when_param(
         "I configure {moves:RotarySimMoveCase} for the setup",
@@ -66,10 +50,6 @@ pub fn register(reg: &mut StepRegistry) {
     );
 
     // ── Metrology & smooth visual preview independence ─────────────────────────────────────────
-    reg.given(
-        "a setup with a 3D part model inside larger raw stock and a facing operation",
-        given_setup_with_part_in_larger_stock_and_facing,
-    );
     reg.then(
         "stock simulation reports finite remaining-stock volume, removed volume, and surface deviation metrology",
         then_sim_reports_finite_metrology,
@@ -498,100 +478,6 @@ pub(super) fn then_sim_reports_flute_reach_diagnostic(
 
 // ── Volumetric 3D Overhanging Roof Preservation ──────────────────────────────────────────────────
 
-fn given_setup_with_tslot_undercut_op(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("tslot_stock_x_mm", 64.0, 84.0, 4.0);
-    let ly = world.rng.f64_step("tslot_stock_y_mm", 48.0, 64.0, 4.0);
-    let lz = world.rng.f64_step("tslot_stock_z_mm", 22.0, 28.0, 2.0);
-    // Keep physically valid neck clearance for Ø12 mm T-slot cutter (Ø5 mm neck):
-    // `(0.5 * slot_width - 6.0) + 2.5 < 0.5 * throat_width` => `slot_width < throat_width + 7.0`.
-    let throat_width = world.rng.f64_step("tslot_throat_mm", 8.5, 9.5, 0.5);
-    let slot_width = world.rng.f64_step("tslot_width_mm", 13.5, 14.5, 0.5);
-    let slot_height = world.rng.f64_step("tslot_height_mm", 5.0, 6.0, 0.5);
-    let bottom_depth = world.rng.f64_step("tslot_bottom_depth_mm", 13.0, 15.0, 0.5);
-
-    let (mut project, doc, step_bytes) = build_plate_project_with_stock(
-        "Volumetric Undercut Sim Project",
-        "bdd_tslot_block.step",
-        [lx, ly, lz],
-        0.0,
-        0.0,
-        0.0,
-    )?;
-    world.set_primary_model_bytes("bdd_tslot_block.step", step_bytes);
-
-    // Ensure a Ø12 mm T-slot cutter (`SlotMill`) is embedded in project tools
-    let slot_tool = project
-        .tools
-        .iter()
-        .find(|t| matches!(t.geometry, CutterGeometry::SlotMill { diameter_mm, .. } if (diameter_mm - 12.0).abs() <= 1.0))
-        .cloned()
-        .unwrap_or_else(|| slot_mill("bdd_tslot_12mm", 93, 12.0, 4.0, 5.0, 18.0));
-    let tool_id = slot_tool.id.clone();
-    let preset_id = slot_tool.presets.first().map(|p| p.id.clone());
-    project.ensure_tool_embedded(&slot_tool);
-
-    // Through-stock centerline sketch running open-to-open along X (`y = 0`)
-    let half_x = 0.5 * lx;
-    let mut sk = SketchLayer::new("sk_tslot_center", "T-Slot Centerline", "setup_1");
-    sk.anchor = SketchAnchor::SetupXy {
-        setup_id: "setup_1".to_string(),
-        plane_ref: SketchPlaneRef::StockTop,
-        z_offset: ParamLength::from_mm(0.0),
-    };
-    sk.entities.push(SketchEntityEntry {
-        id: "e_center".to_string(),
-        name: "Through T-Slot Line".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(ArcPolyline2D {
-            segments: vec![ArcSegment2D::Line {
-                start: DVec2::new(-half_x, 0.0),
-                end: DVec2::new(half_x, 0.0),
-            }],
-            closed: false,
-        }),
-    });
-    sk.rebuild_regions(None);
-    project.sketches.push(sk);
-
-    let params = SlotUndercutParams {
-        mode: SlotUndercutMode::TSlot,
-        preset: SlotUndercutPreset::Custom,
-        slot_width: ParamLength::from_mm(slot_width),
-        throat_width: ParamLength::from_mm(throat_width),
-        slot_height: ParamLength::from_mm(slot_height),
-        radial_stepover: ParamLength::from_mm(1.5),
-        axial_stepdown: ParamLength::from_mm(3.0),
-        finish_allowance: ParamLength::from_mm(0.0),
-        entry_mode: UndercutEntryMode::OpenEnd,
-        entry_extension: ParamLength::from_mm(8.0),
-        ..Default::default()
-    };
-
-    let mut op = Operation::new("op_tslot", "T-Slot Undercut", OperationKind::SlotUndercut);
-    op.tool_id = Some(tool_id);
-    op.preset_id = preset_id;
-    op.selections.push(GeometrySelectionItem::SketchEntity {
-        sketch_id: "sk_tslot_center".to_string(),
-        entity_id: "e_center".to_string(),
-        reverse: false,
-        side_flip: false,
-    });
-    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -bottom_depth);
-    op.strategy = Some(StrategyParams::SlotUndercut(params));
-    project.setups[0].operations.push(op);
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.simulation.part_size_xyz_mm = [lx, ly, lz];
-    world.simulation.undercut_throat_width_mm = throat_width;
-    world.simulation.undercut_slot_width_mm = slot_width;
-    world.simulation.undercut_bottom_z_wcs = -bottom_depth;
-    world.simulation.undercut_slot_height_mm = slot_height;
-    Ok(())
-}
-
 pub(super) fn when_run_volumetric_stock_simulation(world: &mut BddWorld) -> Result<(), StepError> {
     if let Some(res) = crate::steps::cam_rotary::try_run_volumetric_rotary_sim(world) {
         return res;
@@ -613,20 +499,6 @@ pub(super) fn when_run_volumetric_stock_simulation(world: &mut BddWorld) -> Resu
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let probe_rays = if world.cam_boundaries.lollipop_wall_len_x_mm > 0.0 {
-        let mid_x = 0.5 * world.cam_boundaries.lollipop_wall_len_x_mm;
-        vec![(DVec3::new(mid_x, -100.0, 18.0), DVec3::Y)]
-    } else {
-        let wing_y = 0.25
-            * (world.simulation.undercut_throat_width_mm + world.simulation.undercut_slot_width_mm);
-        vec![
-            (DVec3::new(0.0, wing_y, -100.0), DVec3::Z),
-            (DVec3::new(0.0, -wing_y, -100.0), DVec3::Z),
-            (DVec3::new(-8.0, wing_y, -100.0), DVec3::Z),
-            (DVec3::new(8.0, -wing_y, -100.0), DVec3::Z),
-        ]
-    };
-
     let mut req = DriverSimSetupRequest::new(
         project,
         world.active_setup_idx,
@@ -638,7 +510,7 @@ pub(super) fn when_run_volumetric_stock_simulation(world: &mut BddWorld) -> Resu
         SimEngineKind::TriDexel,
         SimVerificationConfig::default(),
     );
-    req.probe_rays = probe_rays;
+    crate::builders::world_context::apply_sim_plan_to_request(&world.cursor.sim_plan, &mut req);
 
     let sim = world.driver.simulate_setup(req)?;
     world.mark_driver_exercised();
@@ -758,77 +630,6 @@ fn then_volumetric_sim_preserves_overhanging_roof(world: &mut BddWorld) -> Resul
 }
 
 // ── 4th-Axis Rotary Simulation & Chuck Collisions ────────────────────────────────────────────────
-
-fn given_rotary_setup_with_cylindrical_stock_and_chuck(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("rotsim_part_x_mm", 40.0, 56.0, 4.0);
-    let ly = world.rng.f64_step("rotsim_part_y_mm", 14.0, 20.0, 2.0);
-    let lz = world.rng.f64_step("rotsim_part_z_mm", 14.0, 20.0, 2.0);
-    let chuck_len = world.rng.f64_step("rotsim_chuck_len_mm", 18.0, 26.0, 2.0);
-    let chuck_dia = world.rng.f64_step("rotsim_chuck_dia_mm", 60.0, 76.0, 4.0);
-
-    let (mut project, doc, step_bytes) = build_plate_project_and_doc_named(
-        "4th-Axis Rotary Sim Project",
-        "bdd_rotary_sim.step",
-        lx,
-        ly,
-        lz,
-    )?;
-
-    let stock_dia = (ly.hypot(lz) + 12.0).ceil();
-    let stock_len = lx + 12.0;
-
-    let setup = &mut project.setups[0];
-    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
-    };
-    setup.stock = fixed_cylinder_stock(StockAxis::X, stock_dia, stock_len, 6.0);
-    setup.rotary = RotaryConfig {
-        mode: RotaryDriveMode::TwoLinearPlusRotary,
-        axis: RotaryAxisKind::XAxis,
-        direction: RotaryDirection::RightHandCcw,
-        axis_letter_override: None,
-        center_offset_wcs: [ParamLength::from_mm(0.0), ParamLength::from_mm(0.0)],
-        clearance_radial_offset: ParamLength::from_mm(10.0),
-        chuck_end_positive: false,
-        chuck_length: ParamLength::from_mm(chuck_len),
-        chuck_diameter: ParamLength::from_mm(chuck_dia),
-        unwind_mode: chip_cam::RotaryUnwindMode::ContinuousMultiTurn,
-    };
-
-    let ball_id = find_ball_endmill_id(&project)?;
-    let preset_id = project
-        .tool(&ball_id)
-        .and_then(|t| t.presets.first().map(|p| p.id.clone()));
-
-    let params = Rotary2LinearParams {
-        pattern: RotaryPatternMode::ContinuousSpiral,
-        stepover: ParamLength::from_mm(2.0),
-        axial_sample_step: ParamLength::from_mm(0.25),
-        angular_sample_deg: 1.5,
-        ..Default::default()
-    };
-
-    let mut op = Operation::new(
-        "op_rot_surf",
-        "Rotary 2-Linear Surface",
-        OperationKind::Rotary2Linear,
-    );
-    op.tool_id = Some(ball_id);
-    op.preset_id = preset_id;
-    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, 0.0);
-    op.passes.multiple_depths = false;
-    op.strategy = Some(StrategyParams::Rotary2Linear(params));
-    project.setups[0].operations.push(op);
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.set_primary_model_bytes("bdd_rotary_sim.step", step_bytes);
-    world.simulation.part_size_xyz_mm = [lx, ly, lz];
-    Ok(())
-}
 
 fn when_run_valid_rotary_stock_sim(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world
@@ -997,42 +798,6 @@ pub(super) fn then_rotary_chuck_sim_reports_critical_collision(
 }
 
 // ── Metrology & Smooth Visual Preview Independence ───────────────────────────────────────────────
-
-fn given_setup_with_part_in_larger_stock_and_facing(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("metro_part_x_mm", 44.0, 66.0, 2.0);
-    let ly = world.rng.f64_step("metro_part_y_mm", 34.0, 52.0, 2.0);
-    let lz = world.rng.f64_step("metro_part_z_mm", 10.0, 16.0, 1.0);
-    let top_extra = world.rng.f64_step("metro_top_extra_mm", 1.5, 3.0, 0.5);
-    let xy_margin = world.rng.f64_step("metro_xy_margin_mm", 2.0, 4.0, 0.5);
-
-    let (mut project, doc, step_bytes) = build_plate_project_with_stock(
-        "Simulation Metrology Project",
-        "bdd_metrology_part.step",
-        [lx, ly, lz],
-        xy_margin,
-        top_extra,
-        0.0,
-    )?;
-    world.set_primary_model_bytes("bdd_metrology_part.step", step_bytes);
-    let tool_id = find_flat_endmill_id(&project)?;
-    let preset_id = project
-        .tool(&tool_id)
-        .and_then(|t| t.presets.first().map(|p| p.id.clone()));
-
-    let mut op = Operation::new("op_face_metro", "Face To Part Top", OperationKind::Facing);
-    op.tool_id = Some(tool_id);
-    op.preset_id = preset_id;
-    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op.passes.multiple_depths = false;
-    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-    project.setups[0].operations.push(op);
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.simulation.part_size_xyz_mm = [lx, ly, lz];
-    Ok(())
-}
 
 /// Verifies that `sim` reports valid finite volume and surface deviation metrology.
 /// Exposed publicly for negative unit tests.

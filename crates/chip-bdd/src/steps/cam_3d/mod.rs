@@ -3,7 +3,6 @@
 //! and the Machinability Advisor (`Rule 3`, `Rule 4`, `Rule 7`).
 
 mod deburr_undercut;
-mod geometry;
 mod lifecycle_advisor;
 mod rotary;
 mod state;
@@ -13,6 +12,7 @@ mod tests;
 
 use crate::registry::StepRegistry;
 
+pub(crate) use deburr_undercut::then_validation_rejects_invalid_undercut_and_deburr_ops;
 #[cfg(test)]
 pub use deburr_undercut::{
     verify_deburr3d_wall_clearance, verify_invalid_undercut_and_deburr_errors,
@@ -24,6 +24,9 @@ pub use lifecycle_advisor::{
     verify_feed_opt_preserves_rapids_plunges_and_drills,
     verify_feed_opt_slows_corners_and_concave_arcs, verify_initial_advisor_critical_hazard,
     verify_suppressed_excluded_from_gen_and_post, verify_upstream_edit_flags_downstream_rest_dirty,
+};
+pub(crate) use rotary::{
+    then_validation_fails_for_inverted_rotary_span, then_validation_warns_wrapped_chuck_intrusion,
 };
 #[cfg(test)]
 pub use rotary::{

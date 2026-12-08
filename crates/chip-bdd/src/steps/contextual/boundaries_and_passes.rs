@@ -3,9 +3,9 @@
 
 use chip_cam::{
     BoxAnchor27, ContourCompensation, EntryStrategy, GeometrySelectionItem, HeightReference,
-    HeightSpec, MachiningBoundaryMode, PocketBoundaryMode, PocketPassOrder, PocketStrategyKind,
-    RestMachiningConfig, RestMachiningMode, StockConfig, StrategyParams, ToolContainmentMode,
-    WcsOriginMode,
+    HeightSpec, MachiningBoundaryMode, ParallelCutDirection, PocketBoundaryMode, PocketPassOrder,
+    PocketStrategyKind, RestMachiningConfig, RestMachiningMode, StockConfig, StrategyParams,
+    ToolContainmentMode, WcsOriginMode,
 };
 use chip_math::{DVec2, DisplayUnit, ParamLength};
 use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
@@ -66,6 +66,19 @@ pub(super) fn apply_boundary_modifier(
         (BoundaryMode::FullPart, None) => {
             world.cursor.tag_op(OpTag::FullPart, setup_idx, op_idx);
             Ok(())
+        }
+        (BoundaryMode::ModelSilhouette, Some(BoundaryModifier::ToolCenter)) => {
+            apply_boundary_to_active_op(
+                world,
+                ContextBoundarySpec {
+                    mode: MachiningBoundaryMode::ModelSilhouette,
+                    containment: ToolContainmentMode::ToolCenterOnBoundary,
+                    offset_mm: 0.0,
+                    silhouette_fill_holes: true,
+                    ..ContextBoundarySpec::default()
+                },
+                Some(OpTag::ToolCenter),
+            )
         }
         (BoundaryMode::ModelSilhouette, Some(BoundaryModifier::ToolInside)) => {
             apply_boundary_to_active_op(
@@ -245,17 +258,52 @@ pub(super) fn apply_boundary_modifier(
         (
             BoundaryMode::SelectedRegion,
             Some(modifier @ (BoundaryModifier::ToolInside | BoundaryModifier::ToolOutside)),
-        ) => apply_overhanging_wall_selected_region(world, modifier),
+        ) => {
+            let archetype = world
+                .cursor
+                .model_features
+                .as_ref()
+                .and_then(|f| f.archetype);
+            if archetype == Some(ModelArchetype::PrismaticBlock)
+                && modifier == BoundaryModifier::ToolInside
+            {
+                apply_centered_inset_selected_region(world)
+            } else {
+                apply_overhanging_wall_selected_region(world, modifier)
+            }
+        }
         (BoundaryMode::SelectedRegion, Some(BoundaryModifier::HalfPartRegion)) => {
             apply_half_part_selected_region(world)
         }
         (BoundaryMode::SelectedRegion, Some(BoundaryModifier::LShapedDeckAroundBoss)) => {
             apply_l_shaped_deck_selected_region(world)
         }
+        (BoundaryMode::SelectedRegion, Some(BoundaryModifier::InsetBossRegion)) => {
+            apply_inset_boss_selected_region(world)
+        }
         (other_mode, other_mod) => Err(StepError::InvalidParameter(format!(
             "unsupported boundary combination ({other_mode:?}, {other_mod:?})"
         ))),
     }
+}
+
+fn apply_centered_inset_selected_region(world: &mut BddWorld) -> Result<(), StepError> {
+    let features = world.cursor.require_model_features()?.clone();
+    let sel_w = features.size_mm.x - world.rng.f64_step("face_sel_inset_x_mm", 16.0, 22.0, 2.0);
+    let sel_h = features.size_mm.y - world.rng.f64_step("face_sel_inset_y_mm", 14.0, 18.0, 2.0);
+    world.cam_2d.facing_sel_w_mm = sel_w;
+    world.cam_2d.facing_sel_h_mm = sel_h;
+    apply_boundary_to_active_op(
+        world,
+        ContextBoundarySpec {
+            mode: MachiningBoundaryMode::SelectedRegions,
+            containment: ToolContainmentMode::ToolInsideBoundary,
+            offset_mm: 0.0,
+            selected_rect_xy: Some((DVec2::ZERO, DVec2::new(sel_w, sel_h))),
+            ..ContextBoundarySpec::default()
+        },
+        Some(OpTag::ToolInside),
+    )
 }
 
 fn apply_overhanging_wall_selected_region(
@@ -442,7 +490,57 @@ fn apply_l_shaped_deck_selected_region(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-// ── 2.5D Operation Pass Modifiers ────────────────────────────────────────────────────────────────
+fn apply_inset_boss_selected_region(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let features = world.cursor.require_model_features()?.clone();
+    let boss_r = features.island_radius_mm.unwrap_or(8.0);
+    let margin = world.rng.f64_step("s1_boundary_inset_mm", 6.0, 9.0, 1.0);
+    let bx = (0.5 * features.size_mm.x - margin).max(boss_r + 12.0);
+    let by = (0.5 * features.size_mm.y - margin).max(boss_r + 12.0);
+    let radial_stl = world.rng.f64_step("s1_rough_radial_stl_mm", 0.3, 0.5, 0.1);
+    let axial_stl = world.rng.f64_step("s1_rough_axial_stl_mm", 0.3, 0.5, 0.1);
+
+    let rough_d = world
+        .cursor
+        .op_params((setup_idx, op_idx))
+        .and_then(|p| p.tool_radius_mm)
+        .map_or(10.0, |r| 2.0 * r);
+
+    apply_boundary_to_active_op(
+        world,
+        ContextBoundarySpec {
+            mode: MachiningBoundaryMode::SelectedRegions,
+            containment: ToolContainmentMode::ToolInsideBoundary,
+            offset_mm: 0.0,
+            selected_rect_xy: Some((DVec2::ZERO, DVec2::new(2.0 * bx, 2.0 * by))),
+            ..ContextBoundarySpec::default()
+        },
+        Some(OpTag::PrimaryRough),
+    )?;
+
+    let op = active_op_mut(world)?;
+    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(radial_stl);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(axial_stl);
+    if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
+        p.max_roughing_stepdown = ParamLength::from_mm(3.0);
+        p.fine_stepdown = ParamLength::from_mm(0.0);
+    }
+
+    world.cam_3d.surface_boundary_rest = Some(crate::steps::cam_3d::SurfaceBoundaryRestState {
+        boundary_half_x_mm: bx,
+        boundary_half_y_mm: by,
+        boss_radius_mm: boss_r,
+        rough_tool_d_mm: rough_d,
+        finish_tool_d_mm: 0.0,
+        sketch_id: format!("sk_bnd_{}_{}", setup_idx + 1, op_idx + 1),
+        sketch_entity_id: "rect_1".to_string(),
+    });
+    Ok(())
+}
+
+// ── 2.5D & 3D Operation Pass Modifiers ───────────────────────────────────────────────────────────
 
 fn given_op_pass_modifier(world: &mut BddWorld, modifier: OpPassModifier) -> Result<(), StepError> {
     match modifier {
@@ -453,6 +551,52 @@ fn given_op_pass_modifier(world: &mut BddWorld, modifier: OpPassModifier) -> Res
         OpPassModifier::RestMachiningFromPrevious => apply_rest_machining_from_previous(world),
         OpPassModifier::OpenChainTangentialExtension => apply_contour_open_chain(world, false),
         OpPassModifier::ClipToStockBounds => apply_contour_open_chain(world, true),
+        OpPassModifier::PositiveGougeTolerance
+        | OpPassModifier::ShelfWallClearance
+        | OpPassModifier::OpenEndedUndercut
+        | OpPassModifier::UndersideBackChamfer
+        | OpPassModifier::LifecyclePregeneratedExtra
+        | OpPassModifier::CornerAndConcaveArcPocket
+        | OpPassModifier::AggressiveLowPowerCut => {
+            super::passes_3d::apply_3d_pass_modifier(world, modifier)
+        }
+        OpPassModifier::OverhangAvoidanceComparison
+        | OpPassModifier::AutoDetectSharpUpperEdges
+        | OpPassModifier::PositiveNeckClearance
+        | OpPassModifier::PilotHoleThroughPlate
+        | OpPassModifier::PreDrilledInternalThread
+        | OpPassModifier::ThreadMillFaultTarget
+        | OpPassModifier::MissingPreslotUndercut
+        | OpPassModifier::ReachCornerAndHoleComparison
+        | OpPassModifier::ReachDeepPocketComparison
+        | OpPassModifier::ExcessiveDepthRouterFacing
+        | OpPassModifier::HeavySlottingPowerComparison
+        | OpPassModifier::UncompensatedDeepHelicalBore => {
+            super::passes_reach::apply_reach_pass_modifier(world, modifier)
+        }
+        OpPassModifier::ExplicitAxialSectorTowardChuck
+        | OpPassModifier::IndexedInitialAngle
+        | OpPassModifier::IndexedRestCarryoverAngle
+        | OpPassModifier::InvertedAngularSpan
+        | OpPassModifier::WrappedChuckIntrusion
+        | OpPassModifier::DualAxisSpiralAndAxial
+        | OpPassModifier::WrappedCylindricalPocket
+        | OpPassModifier::IndexedFourShaftFlats
+        | OpPassModifier::DualAxisAutoTiltAndFlowline
+        | OpPassModifier::SteppedRadialTopCeiling
+        | OpPassModifier::ChuckIntrudingWrapAndIndex
+        | OpPassModifier::Over360WrappedContour
+        | OpPassModifier::CuspHeightRotaryFinishing
+        | OpPassModifier::RotaryTurningMetrology
+        | OpPassModifier::BoxStockSpiralRoughing
+        | OpPassModifier::EccentricMultiDepthRoughing
+        | OpPassModifier::EccentricAutoTiltFinishing
+        | OpPassModifier::RotaryAdvisorAndCycleParity
+        | OpPassModifier::PolarVoidAndStubMetrology
+        | OpPassModifier::OverhangingRoofTslotUndercut => {
+            super::passes_rotary::apply_rotary_pass_modifier(world, modifier)
+        }
+        other => super::passes_2d::apply_2d_pass_modifier(world, other),
     }
 }
 
@@ -652,22 +796,72 @@ fn apply_rest_machining_from_previous(world: &mut BddWorld) -> Result<(), StepEr
                 .to_string(),
         )
     })?;
-    let prev_op_id = world
+    let (prev_op_id, prev_selections, prev_heights, prev_multi_depths, prev_3d_boundary) = world
         .project
         .as_ref()
         .and_then(|p| p.setups.get(setup_idx))
         .and_then(|s| s.operations.get(prev_op_idx))
-        .map(|o| o.id.clone())
+        .map(|o| {
+            let bnd = match &o.strategy {
+                Some(StrategyParams::Adaptive3D(p)) => Some(p.boundary.clone()),
+                _ => None,
+            };
+            (
+                o.id.clone(),
+                o.selections.clone(),
+                o.heights.clone(),
+                o.passes.multiple_depths,
+                bnd,
+            )
+        })
         .ok_or_else(|| StepError::MissingState(format!("preceding op {prev_op_idx}")))?;
 
+    let finish_d = world
+        .cursor
+        .op_params((setup_idx, op_idx))
+        .and_then(|p| p.tool_radius_mm)
+        .map_or(3.0, |r| 2.0 * r);
+
     let op = active_op_mut(world)?;
+    let is_3d_parallel = matches!(op.strategy, Some(StrategyParams::Parallel3D(_)))
+        || op.kind == chip_cam::OperationKind::Parallel3D;
+    let inherited_2d_pocket =
+        !is_3d_parallel && op.selections.is_empty() && !prev_selections.is_empty();
+    if is_3d_parallel {
+        if op.selections.is_empty() && !prev_selections.is_empty() {
+            op.selections = prev_selections;
+        }
+        op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.2);
+        op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+        op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+        op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+        if let StrategyParams::Parallel3D(p) = op.strategy_mut() {
+            if let Some(bnd) = prev_3d_boundary {
+                p.boundary = bnd;
+            }
+            p.stepover = ParamLength::from_mm(0.35 * finish_d);
+            p.pass_angle_deg = 0.0;
+            p.cut_direction = ParallelCutDirection::ZigZag;
+        }
+    } else if inherited_2d_pocket {
+        op.selections = prev_selections;
+        op.heights = prev_heights;
+        op.passes.multiple_depths = prev_multi_depths;
+        if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
+            p.stepover = ParamLength::from_mm(finish_d * 0.4);
+        }
+    }
     op.passes.rest_machining = RestMachiningConfig {
         mode: RestMachiningMode::FromPrecedingOperations {
             source_op_ids: vec![prev_op_id],
         },
         rest_overlap: ParamLength::from_mm(0.30),
-        min_rest_thickness: ParamLength::from_mm(0.08),
+        min_rest_thickness: ParamLength::from_mm(if inherited_2d_pocket { 0.05 } else { 0.08 }),
     };
+    if is_3d_parallel && let Some(st) = world.cam_3d.surface_boundary_rest.as_mut() {
+        st.finish_tool_d_mm = finish_d;
+    }
+    world.cam_2d.rest_finish_d_mm = finish_d;
     world.cursor.tag_op(OpTag::RestFinish, setup_idx, op_idx);
     Ok(())
 }

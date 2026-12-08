@@ -2,34 +2,20 @@
 //! plus scenarios R1–R5 (2-linear+rotary, wrapped 2D pocket, indexed 3+1 four flats,
 //! simultaneous 4th-axis helical flutes, and simultaneous-on-2-linear rejection).
 
-use chip_cad::{CadDocument, MeshImportOptions, load_mesh_cad_document};
-use chip_cam::{
-    AxisAnchor, BoxAnchor27, HeightReference, HeightSpec, Operation, OperationKind,
-    OperationRotaryMode, Rotary4AxisPattern, RotaryAxisKind, RotaryCutDirection, RotaryDriveMode,
-    RotaryPatternMode, RotaryTiltMode, SegmentMotion3D, Setup, StockAxis, StockConfig,
-    StrategyParams, WcsOrientationMode, WcsOriginMode, WorkOffsetSlot,
-};
-use chip_fixtures::{sample_helical_flute_shaft_stl_bytes, sample_rotary_shaft_stl_bytes};
-use chip_math::{DisplayUnit, ParamLength};
-use chip_project::{ModelEntry, ProjectDocument, ToolpathCache, compute_sha256_hex};
+use chip_cam::{RotaryAxisKind, SegmentMotion3D};
+use chip_project::ToolpathCache;
 use chip_sim::{SimEngineKind, SimResolution, SimVerificationConfig};
 
 use crate::{
     registry::{StepError, StepRegistry},
     steps::common::{
-        cached_toolpath, find_starter_ball_endmill, find_starter_flat_endmill,
-        generate_for_project, make_centered_rect_sketch, make_single_setup_project,
-        simulate_project_setup, simulate_setup_for_world, sketch_layer_all,
+        cached_toolpath, generate_for_project, make_single_setup_project, simulate_project_setup,
+        simulate_setup_for_world,
     },
     world::BddWorld,
 };
 
-use super::{
-    state::{
-        IndexedFourFlatsState, Rotary2LinearAxesState, Rotary4AxisHelicalState, WrapPocketState,
-    },
-    verify::{verify_indexed_rotary_retract_and_angle, verify_rotary_centerline_lock},
-};
+use super::verify::{verify_indexed_rotary_retract_and_angle, verify_rotary_centerline_lock};
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // Shared reusable rotary stock simulation & assertion steps
@@ -42,37 +28,19 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_rotary_sim_removes_substantial_material,
     );
 
-    // R1
-    reg.given(
-        "a 2-linear-plus-rotary setup with a 3D rotary shaft inside cylindrical stock configured for continuous spiral and axial-parallel machining across rotary axes",
-        given_rotary_2linear_axes,
-    );
-
     // R2
-    reg.given(
-        "a 2-linear-plus-rotary setup with a wrapped 2D rectangular pocket sketch on cylindrical stock",
-        given_wrapped_2d_pocket,
-    );
     reg.then(
         "the wrapped pocket spans the expected rotary angle and cut radius while removing stock material",
         then_wrapped_2d_pocket_span_and_removal,
     );
 
     // R3
-    reg.given(
-        "a 4th-axis rotary setup with a 3D rotary shaft and indexed 3+1 pocket operations across all four shaft faces",
-        given_indexed_four_flats,
-    );
     reg.then(
         "every indexed operation emits its rotary index angle and retracts to rotary clearance at entry and exit",
         then_indexed_four_flats_angles_and_retracts,
     );
 
     // R4
-    reg.given(
-        "a simultaneous 4th-axis setup with a helical flute shaft configured for auto-tilt spiral and offset flowline machining across rotary axes",
-        given_rotary_4axis_helical,
-    );
     reg.then(
         "the simultaneous 4th-axis passes move smoothly off the rotary centerline across rotary axes",
         then_rotary_4axis_helical_off_centerline,
@@ -80,12 +48,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.then(
         "the fixed-offset helical flowline honors the configured lateral offset",
         then_rotary_4axis_helical_lateral_offset,
-    );
-
-    // R5
-    reg.given(
-        "a centerline-locked 2-linear-plus-rotary setup containing a simultaneous 4th-axis operation",
-        given_sim4ax_on_2linear_setup,
     );
 }
 
@@ -104,7 +66,7 @@ pub(crate) fn when_run_rotary_stock_simulation_for_setup(
     if let Some(res) = crate::steps::simulation::try_sim_rotary_case(world) {
         return res;
     }
-    if world.simulation.enable_surface_finish {
+    if world.cursor.sim_plan.surface_finish {
         return crate::steps::simulation::run_rotary_surface_finish_sim(world);
     }
 
@@ -131,123 +93,6 @@ pub(crate) fn when_run_rotary_stock_simulation_for_setup(
 }
 
 // ── Scenario R1: 2-linear-plus-rotary across X and Y axes ────────────────────────────────────────
-
-fn given_rotary_2linear_axes(world: &mut BddWorld) -> Result<(), StepError> {
-    let stl = sample_rotary_shaft_stl_bytes();
-    let doc = load_mesh_cad_document("rotary_shaft.stl", &stl, &MeshImportOptions::default())
-        .map_err(|e| StepError::Execution(format!("load rotary shaft: {e}")))?;
-    let ball_6mm = find_starter_ball_endmill(6.0)?;
-
-    let stock_diam = world.rng.f64_step("stock_diam_mm", 41.0, 44.0, 0.5);
-    let clearance_offset = world
-        .rng
-        .f64_step("clearance_radial_offset_mm", 10.0, 14.0, 1.0);
-    let spiral_stepover = world.rng.f64_step("spiral_stepover_mm", 1.5, 2.0, 0.25);
-    let stepdown = world.rng.f64_step("max_stepdown_mm", 2.5, 3.5, 0.5);
-
-    let mut setup_x = Setup::new("setup_rot_x", "Rotary Shaft X/A", WorkOffsetSlot::G54);
-    setup_x.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27 {
-            x: AxisAnchor::Center,
-            y: AxisAnchor::Center,
-            z: AxisAnchor::Center,
-        },
-    };
-    setup_x.stock = StockConfig::FixedCylinder {
-        axis: StockAxis::X,
-        diameter: ParamLength::from_mm(stock_diam),
-        length: ParamLength::from_mm(80.0),
-        axial_top_offset: ParamLength::from_mm(0.0),
-    };
-    setup_x.rotary.mode = RotaryDriveMode::TwoLinearPlusRotary;
-    setup_x.rotary.axis = RotaryAxisKind::XAxis;
-    setup_x.rotary.clearance_radial_offset = ParamLength::from_mm(clearance_offset);
-    let resolved_x = setup_x
-        .resolve(&doc, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve setup_x: {e}")))?;
-
-    let mut setup_y = Setup::new("setup_rot_y", "Rotary Shaft Y/B", WorkOffsetSlot::G54);
-    setup_y.wcs.orientation = WcsOrientationMode::ModelOrientation {
-        flip_z: false,
-        flip_x: false,
-        clock_90: 1,
-        extra_z_rot_deg: 0.0,
-    };
-    setup_y.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27 {
-            x: AxisAnchor::Center,
-            y: AxisAnchor::Center,
-            z: AxisAnchor::Center,
-        },
-    };
-    setup_y.stock = StockConfig::FixedCylinder {
-        axis: StockAxis::Y,
-        diameter: ParamLength::from_mm(stock_diam),
-        length: ParamLength::from_mm(80.0),
-        axial_top_offset: ParamLength::from_mm(0.0),
-    };
-    setup_y.rotary.mode = RotaryDriveMode::TwoLinearPlusRotary;
-    setup_y.rotary.axis = RotaryAxisKind::YAxis;
-    setup_y.rotary.clearance_radial_offset = ParamLength::from_mm(clearance_offset);
-    let resolved_y = setup_y
-        .resolve(&doc, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve setup_y: {e}")))?;
-
-    let mut op_spiral = Operation::new(
-        "op_rot_spiral",
-        "Rotary Spiral",
-        OperationKind::Rotary2Linear,
-    );
-    op_spiral.tool_id = Some(ball_6mm.id.clone());
-    op_spiral.passes.multiple_depths = true;
-    op_spiral.passes.max_stepdown = ParamLength::from_mm(stepdown);
-    if let StrategyParams::Rotary2Linear(p) = op_spiral.strategy_mut() {
-        p.pattern = RotaryPatternMode::ContinuousSpiral;
-        p.stepover = ParamLength::from_mm(spiral_stepover);
-        p.axial_boundary.axial_margin_start = ParamLength::from_mm(34.0);
-        p.axial_boundary.axial_margin_end = ParamLength::from_mm(8.0);
-        p.angular_sample_deg = 5.0;
-        p.axial_sample_step = ParamLength::from_mm(1.0);
-    }
-
-    let mut op_axial = Operation::new(
-        "op_rot_axial",
-        "Rotary Axial Parallel",
-        OperationKind::Rotary2Linear,
-    );
-    op_axial.tool_id = Some(ball_6mm.id.clone());
-    if let StrategyParams::Rotary2Linear(p) = op_axial.strategy_mut() {
-        p.pattern = RotaryPatternMode::AxialParallel;
-        p.cut_direction = RotaryCutDirection::ZigZag;
-        p.stepover = ParamLength::from_mm(3.0);
-        p.axial_boundary.axial_margin_start = ParamLength::from_mm(34.0);
-        p.axial_boundary.axial_margin_end = ParamLength::from_mm(8.0);
-        p.angular_sample_deg = 5.0;
-        p.axial_sample_step = ParamLength::from_mm(1.0);
-    }
-
-    world.cam_rotary.rotary_2lin_axes = Some(Rotary2LinearAxesState {
-        doc,
-        stl_bytes: stl,
-        tool: ball_6mm,
-        setup_x_cfg: setup_x,
-        setup_y_cfg: setup_y,
-        setup_x: resolved_x,
-        setup_y: resolved_y,
-        op_spiral,
-        op_axial,
-        proj_x: None,
-        cache_x: ToolpathCache::new(16),
-        proj_y: None,
-        cache_y: ToolpathCache::new(16),
-        tp_x_spiral: None,
-        tp_x_axial: None,
-        tp_y_spiral: None,
-        sim_x_removed_mm3: 0.0,
-        sim_y_removed_mm3: 0.0,
-    });
-    Ok(())
-}
 
 pub(super) fn when_gen_rotary_2linear_axes(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
@@ -428,78 +273,6 @@ fn then_rotary_2linear_axes_removes_material(world: &mut BddWorld) -> Result<(),
 
 // ── Scenario R2: Wrapped 2D rectangular pocket ───────────────────────────────────────────────────
 
-fn given_wrapped_2d_pocket(world: &mut BddWorld) -> Result<(), StepError> {
-    let wrap_r = world.rng.f64_step("wrap_radius_mm", 18.0, 23.0, 1.0);
-    let pocket_w = world.rng.f64_step("pocket_axial_w_mm", 18.0, 26.0, 2.0);
-    let pocket_h = world.rng.f64_step("pocket_arc_h_mm", 16.0, 22.0, 2.0);
-    let pocket_depth = world.rng.f64_step("pocket_depth_mm", 1.5, 2.5, 0.5);
-    let clr_offset = world.rng.f64_step("clearance_offset_mm", 8.0, 12.0, 1.0);
-
-    let flat_small = find_starter_flat_endmill(1.0, 3.9)?;
-    let tool_r = 0.5 * flat_small.geometry.cutting_diameter_mm();
-
-    let mut project = ProjectDocument::new("Wrapped Cylinder Pocket");
-    project.tools.push(flat_small.clone());
-    let setup = &mut project.setups[0];
-    setup.id = "setup_wrap_2d".to_string();
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
-    };
-    setup.stock = StockConfig::FixedCylinder {
-        axis: StockAxis::X,
-        diameter: ParamLength::from_mm(2.0 * wrap_r),
-        length: ParamLength::from_mm(80.0),
-        axial_top_offset: ParamLength::from_mm(0.0),
-    };
-    setup.rotary.mode = RotaryDriveMode::TwoLinearPlusRotary;
-    setup.rotary.axis = RotaryAxisKind::XAxis;
-    setup.rotary.clearance_radial_offset = ParamLength::from_mm(clr_offset);
-
-    let sk = make_centered_rect_sketch(
-        "sk_wrap_slot",
-        "Wrap Slot",
-        &setup.id,
-        0.0,
-        0.0,
-        pocket_w,
-        pocket_h,
-    );
-    project.sketches.push(sk);
-
-    let mut op = Operation::new("op_wrap_pocket", "Wrapped Slot", OperationKind::Pocket2D);
-    op.tool_id = Some(flat_small.id.clone());
-    op.selections.push(sketch_layer_all("sk_wrap_slot"));
-    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -pocket_depth);
-    op.rotary = OperationRotaryMode::WrapCylinder {
-        wrap_radius: ParamLength::from_mm(wrap_r),
-        axial_offset: ParamLength::from_mm(0.0),
-        angle_offset_deg: 0.0,
-    };
-    project.setups[0].operations.push(op);
-
-    let cad_doc = CadDocument::empty();
-    let resolved = project.setups[0]
-        .resolve_with_sketches(&cad_doc, &project.sketches, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve wrap setup: {e}")))?;
-    let resolved_rotary = resolved
-        .rotary
-        .ok_or_else(|| StepError::Execution("missing resolved rotary config".to_string()))?;
-
-    world.project = Some(project);
-    world.cad_doc = Some(cad_doc);
-    world.active_setup_idx = 0;
-    world.cam_rotary.sim_both_engines = false;
-    world.cam_rotary.wrap_pocket = Some(WrapPocketState {
-        wrap_radius_mm: wrap_r,
-        pocket_arc_height_mm: pocket_h,
-        pocket_depth_mm: pocket_depth,
-        tool_radius_mm: tool_r,
-        resolved_rotary,
-    });
-    Ok(())
-}
-
 fn then_wrapped_2d_pocket_centerline_locked(world: &mut BddWorld) -> Result<(), StepError> {
     let st = world
         .cam_rotary
@@ -563,85 +336,6 @@ fn then_wrapped_2d_pocket_span_and_removal(world: &mut BddWorld) -> Result<(), S
 
 // ── Scenario R3: Indexed 3+1 across four shaft faces ─────────────────────────────────────────────
 
-fn given_indexed_four_flats(world: &mut BddWorld) -> Result<(), StepError> {
-    let stl = sample_rotary_shaft_stl_bytes();
-    let cad_doc = load_mesh_cad_document("rotary_shaft.stl", &stl, &MeshImportOptions::default())
-        .map_err(|e| StepError::Execution(format!("load rotary shaft: {e}")))?;
-    let flat_6mm = find_starter_flat_endmill(5.5, 6.5)?;
-
-    let clr_offset = world.rng.f64_step("clearance_offset_mm", 10.0, 14.0, 1.0);
-    let stepdown = world.rng.f64_step("stepdown_mm", 1.8, 2.4, 0.2);
-    let cut_depth = world.rng.f64_step("flat_cut_depth_mm", 4.4, 5.0, 0.2);
-
-    let mut project = ProjectDocument::new("Indexed Four Flats");
-    let sha = compute_sha256_hex(&stl);
-    project
-        .models
-        .push(ModelEntry::new("model_1", "rotary_shaft.stl", &sha));
-    world.set_primary_model_bytes("rotary_shaft.stl", stl);
-    project.tools.push(flat_6mm.clone());
-    let setup = &mut project.setups[0];
-    setup.id = "setup_idx_3p1".to_string();
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
-    };
-    setup.stock = StockConfig::FixedCylinder {
-        axis: StockAxis::X,
-        diameter: ParamLength::from_mm(40.0),
-        length: ParamLength::from_mm(80.0),
-        axial_top_offset: ParamLength::from_mm(0.0),
-    };
-    setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
-    setup.rotary.axis = RotaryAxisKind::XAxis;
-    setup.rotary.clearance_radial_offset = ParamLength::from_mm(clr_offset);
-
-    let sk = make_centered_rect_sketch(
-        "sk_flats",
-        "Wrench Flats",
-        &setup.id,
-        -15.5,
-        0.0,
-        18.0,
-        36.0,
-    );
-    project.sketches.push(sk);
-
-    let angles = vec![0.0_f64, 90.0, 180.0, 270.0];
-    for (idx, &angle_deg) in angles.iter().enumerate() {
-        let mut op = Operation::new(
-            format!("op_flat_{idx}"),
-            format!("Indexed Flat {angle_deg:.0}°"),
-            OperationKind::Pocket2D,
-        );
-        op.tool_id = Some(flat_6mm.id.clone());
-        op.selections.push(sketch_layer_all("sk_flats"));
-        op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.5);
-        op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -cut_depth);
-        op.passes.multiple_depths = true;
-        op.passes.max_stepdown = ParamLength::from_mm(stepdown);
-        op.rotary = OperationRotaryMode::Indexed3Plus1 { angle_deg };
-        project.setups[0].operations.push(op);
-    }
-
-    let resolved = project.setups[0]
-        .resolve_with_sketches(&cad_doc, &project.sketches, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve indexed setup: {e}")))?;
-    let rot = resolved
-        .rotary
-        .ok_or_else(|| StepError::Execution("missing resolved rotary".to_string()))?;
-    let safe_z = rot.center_wcs.z + rot.clearance_radius_mm;
-
-    world.project = Some(project);
-    world.cad_doc = Some(cad_doc);
-    world.active_setup_idx = 0;
-    world.cam_rotary.sim_both_engines = false;
-    world.cam_rotary.indexed_four_flats = Some(IndexedFourFlatsState {
-        expected_angles_deg: angles,
-        safe_z_wcs: safe_z,
-    });
-    Ok(())
-}
-
 fn then_indexed_four_flats_angles_and_retracts(world: &mut BddWorld) -> Result<(), StepError> {
     let st = world
         .cam_rotary
@@ -671,120 +365,6 @@ fn then_indexed_four_flats_removes_material(world: &mut BddWorld) -> Result<(), 
 }
 
 // ── Scenario R4: Simultaneous 4th-axis off-centerline helical flutes ─────────────────────────────
-
-fn given_rotary_4axis_helical(world: &mut BddWorld) -> Result<(), StepError> {
-    let stl = sample_helical_flute_shaft_stl_bytes();
-    let doc = load_mesh_cad_document(
-        "helical_flute_shaft.stl",
-        &stl,
-        &MeshImportOptions::default(),
-    )
-    .map_err(|e| StepError::Execution(format!("load helical flute shaft: {e}")))?;
-    let ball_6mm = find_starter_ball_endmill(6.0)?;
-
-    let stock_diam = world.rng.f64_step("stock_diam_mm", 41.5, 43.5, 0.5);
-    let max_tilt = world.rng.f64_step("max_tilt_deg", 16.0, 20.0, 1.0);
-    let lateral_off = world.rng.f64_step("lateral_offset_mm", 2.0, 3.0, 0.25);
-    let stepover = world.rng.f64_step("spiral_stepover_mm", 1.8, 2.2, 0.2);
-    let clr_offset = world.rng.f64_step("clearance_offset_mm", 10.0, 14.0, 1.0);
-
-    let mut setup_x = Setup::new("s_4ax_x", "Simultaneous 4-Axis X/A", WorkOffsetSlot::G54);
-    setup_x.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
-    };
-    setup_x.stock = StockConfig::FixedCylinder {
-        axis: StockAxis::X,
-        diameter: ParamLength::from_mm(stock_diam),
-        length: ParamLength::from_mm(80.0),
-        axial_top_offset: ParamLength::from_mm(0.0),
-    };
-    setup_x.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
-    setup_x.rotary.axis = RotaryAxisKind::XAxis;
-    setup_x.rotary.clearance_radial_offset = ParamLength::from_mm(clr_offset);
-    let resolved_x = setup_x
-        .resolve(&doc, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve 4ax setup_x: {e}")))?;
-
-    let mut setup_y = Setup::new("s_4ax_y", "Simultaneous 4-Axis Y/B", WorkOffsetSlot::G54);
-    setup_y.wcs.orientation = WcsOrientationMode::ModelOrientation {
-        flip_z: false,
-        flip_x: false,
-        clock_90: 1,
-        extra_z_rot_deg: 0.0,
-    };
-    setup_y.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
-    };
-    setup_y.stock = StockConfig::FixedCylinder {
-        axis: StockAxis::Y,
-        diameter: ParamLength::from_mm(stock_diam),
-        length: ParamLength::from_mm(80.0),
-        axial_top_offset: ParamLength::from_mm(0.0),
-    };
-    setup_y.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
-    setup_y.rotary.axis = RotaryAxisKind::YAxis;
-    setup_y.rotary.clearance_radial_offset = ParamLength::from_mm(clr_offset);
-    let resolved_y = setup_y
-        .resolve(&doc, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve 4ax setup_y: {e}")))?;
-
-    let mut op_spiral = Operation::new(
-        "op_4ax_spiral",
-        "Simultaneous 4-Axis Spiral",
-        OperationKind::Rotary4AxisSim,
-    );
-    op_spiral.tool_id = Some(ball_6mm.id.clone());
-    op_spiral.passes.multiple_depths = true;
-    op_spiral.passes.max_stepdown = ParamLength::from_mm(3.0);
-    if let StrategyParams::Rotary4AxisSim(p) = op_spiral.strategy_mut() {
-        p.pattern = Rotary4AxisPattern::SimultaneousSpiral;
-        p.tilt_mode = RotaryTiltMode::SurfaceNormalAutoTilt;
-        p.max_tilt_deg = max_tilt;
-        p.tilt_smoothing_window = 3;
-        p.stepover = ParamLength::from_mm(stepover);
-        p.axial_boundary.axial_margin_start = ParamLength::from_mm(12.0);
-        p.axial_boundary.axial_margin_end = ParamLength::from_mm(12.0);
-    }
-
-    let mut op_flow = Operation::new(
-        "op_4ax_flow",
-        "Simultaneous 4-Axis Flowline",
-        OperationKind::Rotary4AxisSim,
-    );
-    op_flow.tool_id = Some(ball_6mm.id.clone());
-    op_flow.passes.multiple_depths = false;
-    if let StrategyParams::Rotary4AxisSim(p) = op_flow.strategy_mut() {
-        p.pattern = Rotary4AxisPattern::HelicalFlowline;
-        p.cut_direction = RotaryCutDirection::ZigZag;
-        p.tilt_mode = RotaryTiltMode::FixedLateralOffset;
-        p.lateral_offset = ParamLength::from_mm(lateral_off);
-        p.stepover = ParamLength::from_mm(4.0);
-        p.axial_boundary.axial_margin_start = ParamLength::from_mm(12.0);
-        p.axial_boundary.axial_margin_end = ParamLength::from_mm(12.0);
-    }
-
-    world.cam_rotary.rotary_4ax_helical = Some(Rotary4AxisHelicalState {
-        doc,
-        stl_bytes: stl,
-        tool: ball_6mm,
-        setup_x_cfg: setup_x,
-        setup_y_cfg: setup_y,
-        setup_x: resolved_x,
-        setup_y: resolved_y,
-        op_spiral,
-        op_flow,
-        lateral_offset_mm: lateral_off,
-        proj_x: None,
-        cache_x: ToolpathCache::new(16),
-        proj_y: None,
-        cache_y: ToolpathCache::new(16),
-        tp_x_spiral: None,
-        tp_x_flow: None,
-        tp_y_spiral: None,
-        sim_x_removed_mm3: 0.0,
-    });
-    Ok(())
-}
 
 pub(super) fn when_gen_rotary_4axis_helical(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
@@ -994,67 +574,6 @@ fn then_rotary_4axis_helical_removes_material(world: &mut BddWorld) -> Result<()
 }
 
 // ── Scenario R5: Simultaneous 4th-axis rejected on 2-linear-plus-rotary setup ────────────────────
-
-fn given_sim4ax_on_2linear_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    let stl = sample_helical_flute_shaft_stl_bytes();
-    let doc = load_mesh_cad_document(
-        "helical_flute_shaft.stl",
-        &stl,
-        &MeshImportOptions::default(),
-    )
-    .map_err(|e| StepError::Execution(format!("load helical shaft: {e}")))?;
-    let ball_6mm = find_starter_ball_endmill(6.0)?;
-
-    let stock_diam = world.rng.f64_step("stock_diam_mm", 40.0, 46.0, 1.0);
-    let use_y = world.rng.bool_choice("use_y_rotary_axis");
-
-    let mut setup = Setup::new("s_2lin_reject", "2-Linear Only", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
-    };
-    setup.stock = StockConfig::FixedCylinder {
-        axis: if use_y { StockAxis::Y } else { StockAxis::X },
-        diameter: ParamLength::from_mm(stock_diam),
-        length: ParamLength::from_mm(80.0),
-        axial_top_offset: ParamLength::from_mm(0.0),
-    };
-    setup.rotary.mode = RotaryDriveMode::TwoLinearPlusRotary;
-    setup.rotary.axis = if use_y {
-        RotaryAxisKind::YAxis
-    } else {
-        RotaryAxisKind::XAxis
-    };
-    let _resolved = setup
-        .resolve(&doc, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve 2-linear setup: {e}")))?;
-
-    let mut op = Operation::new(
-        "op_4ax_reject",
-        "Simultaneous 4-Axis Spiral",
-        OperationKind::Rotary4AxisSim,
-    );
-    op.tool_id = Some(ball_6mm.id.clone());
-    if let StrategyParams::Rotary4AxisSim(p) = op.strategy_mut() {
-        p.pattern = Rotary4AxisPattern::SimultaneousSpiral;
-        p.tilt_mode = RotaryTiltMode::SurfaceNormalAutoTilt;
-    }
-
-    let proj = make_single_setup_project(
-        "Rotary Reject",
-        Some(("helical_flute_shaft.stl", stl.as_slice())),
-        setup,
-        Vec::new(),
-        vec![ball_6mm],
-        vec![op],
-    );
-    world.set_primary_model_bytes("helical_flute_shaft.stl", stl);
-    world.project = Some(proj);
-    world.cad_doc = Some(doc);
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.cam_2d.last_gen_errors.clear();
-    Ok(())
-}
 
 pub(super) fn then_rotary_reject_invalid_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let err_msg = world

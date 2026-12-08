@@ -41,7 +41,6 @@ pub struct SimulationState {
     pub pending_rotary_case: Option<RotarySimCase>,
     pub rotary_valid_sim: Option<DriverSimResult>,
     pub rotary_chuck_sim: Option<DriverSimResult>,
-    pub enable_surface_finish: bool,
     pub baseline_sim_without_surface_finish: Option<DriverSimResult>,
     pub surface_finish_rerun_sim: Option<DriverSimResult>,
     pub viewport_heatmap_unit: Option<DisplayUnit>,

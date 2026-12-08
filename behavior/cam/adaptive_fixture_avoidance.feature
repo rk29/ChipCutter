@@ -5,8 +5,11 @@ Feature: 2D Adaptive Fixture Avoidance
   So that the cutter does not collide with clamps or locating hardware
 
   Scenario: 2D Adaptive clearing respects an overlapping fixture and its clearance margin
-    Given a setup containing a pocketed part and a fixture overlapping the outer machining area
-    And a 2D Adaptive operation configured with a positive fixture clearance margin
+    Given a pocketed-plate 3D model
+    And a 3-axis setup with exact-model-box stock
+    And a workholding-clamp-with-clearance fixture
+    And a 2d-adaptive operation
+    And the operation uses fixture-avoidance-clearance
     When I generate toolpaths for the setup
     Then generated cutting passes stay clear of setup fixtures
     And every rapid move traversing the fixture footprint retracts above the generated fixture clearance height

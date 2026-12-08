@@ -2,29 +2,28 @@
 
 use std::sync::Arc;
 
-use chip_cad::{MeshImportOptions, load_mesh_cad_document};
 use chip_cam::{
-    BoxAnchor27, HeightReference, HeightSpec, MachiningBoundaryMode, Operation, OperationKind,
-    ParallelCutDirection, Rotary4AxisPattern, RotaryAxisKind, RotaryDriveMode, RotaryTiltMode,
-    Setup, StockAxis, StockConfig, StrategyParams, ToolContainmentMode, WcsOriginMode,
-    WorkOffsetSlot,
+    HeightReference, HeightSpec, MachiningBoundaryMode, OperationKind, ParallelCutDirection,
+    StrategyParams, ToolContainmentMode,
 };
-use chip_fixtures::sample_rotary_shaft_stl_bytes;
 use chip_gui::panels::simulation::SimStockDisplayMode;
 use chip_math::{DisplayUnit, ParamLength};
 use chip_project::{
-    ModelEntry, ProjectDocument, SetupSimRequest, ToolpathCache, compute_sha256_hex,
-    generate_project_blocking, resolve_setup_kinematics, simulate_project_setup,
+    SetupSimRequest, ToolpathCache, generate_project_blocking, resolve_setup_kinematics,
+    simulate_project_setup,
 };
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution, SimVerificationConfig};
 
 use crate::{
     builders::{
-        geometry::build_curved_dome_stl,
         gui_harness::{collect_texts, pump_ui_frame},
-        project::relative_box_stock,
-        tools::{ball_endmill, find_starter_ball_endmill},
+        world_context::{
+            ContextBoundarySpec, ContextCutterClass, ContextSetupKind, ContextStockPreset,
+            active_op_mut, add_contextual_setup, append_contextual_operation,
+            apply_boundary_to_active_op, attach_model_archetype,
+        },
     },
+    context::ModelArchetype,
     driver::DriverSimSetupRequest,
     registry::{StepError, StepRegistry},
     steps::simulation::state::ViewportHeatmapObservation,
@@ -32,14 +31,6 @@ use crate::{
 };
 
 pub fn register(reg: &mut StepRegistry) {
-    reg.given(
-        "a setup with a curved 3D part model inside raw stock and a ball-nose finishing pass",
-        given_curved_3d_part_with_ball_nose_finishing,
-    );
-    reg.given(
-        "a 4th-axis rotary setup with a cylindrical part and a simultaneous 4th-axis finishing pass",
-        given_rotary_4axis_cylindrical_part_finishing,
-    );
     reg.given(
         "a completed stock simulation result",
         given_completed_stock_simulation_result,
@@ -76,126 +67,6 @@ pub fn register(reg: &mut StepRegistry) {
     );
 }
 
-fn given_curved_3d_part_with_ball_nose_finishing(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("sf_dome_lx_mm", 44.0, 56.0, 4.0);
-    let ly = world.rng.f64_step("sf_dome_ly_mm", 36.0, 48.0, 4.0);
-    let base_h = 8.0;
-    let amp = world.rng.f64_step("sf_dome_amp_mm", 6.0, 10.0, 2.0);
-    let stl_bytes = build_curved_dome_stl(lx, ly, base_h, amp, 20);
-    let model_name = "curved_dome_sf.stl";
-    let cad_doc = load_mesh_cad_document(model_name, &stl_bytes, &MeshImportOptions::default())
-        .map_err(|e| StepError::Execution(format!("load curved dome STL: {e}")))?;
-
-    let ball_d = 6.0;
-    let tool = ball_endmill("bdd_sf_ball_6", 1, ball_d)
-        .flute_length(22.0)
-        .build();
-
-    let mut setup = Setup::new("setup_sf_dome", "Curved Dome Finish", WorkOffsetSlot::G54);
-    setup.stock = relative_box_stock(3.0, 1.5, 0.0);
-
-    let mut op = Operation::new(
-        "op_sf_ball_finish",
-        "Parallel 3D Ball Finish",
-        OperationKind::Parallel3D,
-    );
-    op.tool_id = Some(tool.id.clone());
-    op.preset_id = tool.presets.first().map(|p| p.id.clone());
-    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
-    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-    if let StrategyParams::Parallel3D(p) = op.strategy_mut() {
-        p.boundary.boundary_mode = MachiningBoundaryMode::ModelSilhouette;
-        p.boundary.tool_containment = ToolContainmentMode::ToolCenterOnBoundary;
-        p.stepover = ParamLength::from_mm(1.2);
-        p.pass_angle_deg = 0.0;
-        p.cut_direction = ParallelCutDirection::ZigZag;
-    }
-    setup.operations = vec![op];
-
-    let mut project = ProjectDocument::new("BDD Surface Finish Ball Nose");
-    let sha = compute_sha256_hex(&stl_bytes);
-    project
-        .models
-        .push(ModelEntry::new("model_dome", model_name, &sha));
-    project.ensure_tool_embedded(&tool);
-    project.setups = vec![setup];
-
-    world.cad_doc = Some(cad_doc);
-    world.cad_revision = 1;
-    world.primary_model_bytes = Some((model_name.to_string(), stl_bytes));
-    world.project = Some(project);
-    world.active_setup_idx = 0;
-    world.toolpath_cache = ToolpathCache::new(16);
-    world.sim_results.clear();
-    world.driver_sim_results.clear();
-    Ok(())
-}
-
-fn given_rotary_4axis_cylindrical_part_finishing(world: &mut BddWorld) -> Result<(), StepError> {
-    let stl_bytes = sample_rotary_shaft_stl_bytes();
-    let model_name = "rotary_shaft_sf.stl";
-    let cad_doc = load_mesh_cad_document(model_name, &stl_bytes, &MeshImportOptions::default())
-        .map_err(|e| StepError::Execution(format!("load rotary shaft STL: {e}")))?;
-    let ball_6mm = find_starter_ball_endmill(6.0)?;
-
-    let mut setup = Setup::new(
-        "setup_sf_rotary",
-        "Rotary 4-Axis Finish",
-        WorkOffsetSlot::G54,
-    );
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
-    };
-    setup.stock = StockConfig::FixedCylinder {
-        axis: StockAxis::X,
-        diameter: ParamLength::from_mm(42.0),
-        length: ParamLength::from_mm(80.0),
-        axial_top_offset: ParamLength::from_mm(0.0),
-    };
-    setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
-    setup.rotary.axis = RotaryAxisKind::XAxis;
-    setup.rotary.clearance_radial_offset = ParamLength::from_mm(12.0);
-
-    let mut op = Operation::new(
-        "op_sf_4ax_finish",
-        "Simultaneous 4-Axis Spiral Finish",
-        OperationKind::Rotary4AxisSim,
-    );
-    op.tool_id = Some(ball_6mm.id.clone());
-    op.preset_id = ball_6mm.presets.first().map(|p| p.id.clone());
-    op.passes.multiple_depths = false;
-    if let StrategyParams::Rotary4AxisSim(p) = op.strategy_mut() {
-        p.pattern = Rotary4AxisPattern::SimultaneousSpiral;
-        p.tilt_mode = RotaryTiltMode::SurfaceNormalAutoTilt;
-        p.max_tilt_deg = 12.0;
-        p.tilt_smoothing_window = 3;
-        p.stepover = ParamLength::from_mm(2.5);
-        p.axial_boundary.axial_margin_start = ParamLength::from_mm(14.0);
-        p.axial_boundary.axial_margin_end = ParamLength::from_mm(14.0);
-    }
-    setup.operations = vec![op];
-
-    let mut project = ProjectDocument::new("BDD Surface Finish 4-Axis Rotary");
-    let sha = compute_sha256_hex(&stl_bytes);
-    project
-        .models
-        .push(ModelEntry::new("model_shaft", model_name, &sha));
-    project.ensure_tool_embedded(&ball_6mm);
-    project.setups = vec![setup];
-
-    world.cad_doc = Some(cad_doc);
-    world.cad_revision = 1;
-    world.primary_model_bytes = Some((model_name.to_string(), stl_bytes));
-    world.project = Some(project);
-    world.active_setup_idx = 0;
-    world.toolpath_cache = ToolpathCache::new(16);
-    world.sim_results.clear();
-    world.driver_sim_results.clear();
-    Ok(())
-}
-
 fn run_sim_with_surface_finish(
     world: &mut BddWorld,
     resolution: SimResolution,
@@ -214,11 +85,6 @@ fn run_sim_with_surface_finish(
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let mut verify_config = SimVerificationConfig::default();
-    if let Some(f3d) = &world.finishing_3d {
-        verify_config.gouge_tol_mm = f3d.gouge_tolerance_mm;
-    }
-
     let mut req = DriverSimSetupRequest::new(
         project,
         world.active_setup_idx,
@@ -228,14 +94,11 @@ fn run_sim_with_surface_finish(
         model_ref,
         resolution,
         SimEngineKind::Heightmap,
-        verify_config,
+        SimVerificationConfig::default(),
     );
-    req.verify_tabs = world.holding_tabs.is_some();
     req.smooth_preview = smooth_preview;
     req.surface_finish = true;
-    if let Some(f3d) = &world.finishing_3d {
-        req.tolerance_mm = Some(f3d.gouge_tolerance_mm);
-    }
+    crate::builders::world_context::apply_sim_plan_to_request(&world.cursor.sim_plan, &mut req);
 
     let sim = world.driver.simulate_setup(req)?;
     world.mark_driver_exercised();
@@ -246,7 +109,7 @@ fn when_enable_surface_finish_analysis(world: &mut BddWorld) -> Result<(), StepE
     if let Some(baseline) = world.driver_sim_results.pop() {
         world.simulation.baseline_sim_without_surface_finish = Some(baseline);
     }
-    world.simulation.enable_surface_finish = true;
+    world.cursor.sim_plan.surface_finish = true;
     Ok(())
 }
 
@@ -531,7 +394,43 @@ fn given_completed_stock_simulation_result(world: &mut BddWorld) -> Result<(), S
         DisplayUnit::Millimeter
     };
 
-    given_curved_3d_part_with_ball_nose_finishing(world)?;
+    attach_model_archetype(world, ModelArchetype::CurvedDome)?;
+    add_contextual_setup(
+        world,
+        ContextSetupKind::ThreeAxis,
+        ContextStockPreset::RectangularBox,
+        None,
+    )?;
+    append_contextual_operation(
+        world,
+        OperationKind::Parallel3D,
+        "Parallel 3D Ball Finish",
+        Some(ContextCutterClass::BallEndmill),
+        None,
+    )?;
+    {
+        let op = active_op_mut(world)?;
+        op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+        op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+        op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+        op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+        if let StrategyParams::Parallel3D(p) = op.strategy_mut() {
+            p.stepover = ParamLength::from_mm(1.2);
+            p.pass_angle_deg = 0.0;
+            p.cut_direction = ParallelCutDirection::ZigZag;
+        }
+    }
+    apply_boundary_to_active_op(
+        world,
+        ContextBoundarySpec {
+            mode: MachiningBoundaryMode::ModelSilhouette,
+            containment: ToolContainmentMode::ToolCenterOnBoundary,
+            offset_mm: 0.0,
+            silhouette_fill_holes: true,
+            ..ContextBoundarySpec::default()
+        },
+        None,
+    )?;
     let mut project = world
         .project
         .take()
