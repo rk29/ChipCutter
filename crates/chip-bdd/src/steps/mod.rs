@@ -7,6 +7,7 @@ pub mod cam_3d;
 pub mod cam_boundaries;
 pub mod cam_rotary;
 pub(crate) mod common;
+pub mod contextual;
 pub mod fixture_plate;
 pub mod global_tools_derived_presets;
 pub mod gui;
@@ -28,6 +29,7 @@ use crate::registry::StepRegistry;
 pub fn build_default_registry() -> StepRegistry {
     let mut reg = StepRegistry::new();
     params::register_all(&mut reg);
+    contextual::register(&mut reg);
     cad::register(&mut reg);
     sketches::register(&mut reg);
     setups::register(&mut reg);

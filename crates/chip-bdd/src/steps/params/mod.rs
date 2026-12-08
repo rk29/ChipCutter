@@ -6,12 +6,14 @@
 //! extract and validate every token deterministically.
 
 mod cad_cam_post;
+mod contextual;
 mod gui_mcp;
 mod setups_sim;
 
 use crate::registry::StepRegistry;
 
 pub use cad_cam_post::*;
+pub use contextual::*;
 pub use gui_mcp::*;
 pub use setups_sim::*;
 
@@ -20,4 +22,5 @@ pub fn register_all(reg: &mut StepRegistry) {
     gui_mcp::register(reg);
     setups_sim::register(reg);
     cad_cam_post::register(reg);
+    contextual::register(reg);
 }

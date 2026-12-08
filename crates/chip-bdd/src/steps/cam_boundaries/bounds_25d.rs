@@ -1,37 +1,19 @@
-//! 2.5D Machining Boundary BDD steps (Scenarios 9–14):
+//! 2.5D Machining Boundary `Then` assertions (`machining_boundaries_25d_and_3d.feature` Scenarios 10–15):
 //! L-shape Facing with raised boss, `Pocket2D` closed vs open outer boundary,
 //! inside-out island pocket helical entry, `Adaptive2D` circular island rest machining,
 //! and `Contour2D` open-chain extension & stock-bound clipping.
 
-use chip_cad::{CadDocument, MeshImportOptions, SurfaceKind, load_mesh_cad_document};
-use chip_cam::{
-    AdaptiveClearingParams, BoxAnchor27, ContourCompensation, EntryStrategy, FixedBoxXyAlign,
-    FixedBoxZAlign, GeometrySelectionItem, HeightReference, HeightSpec, MachiningBoundaryMode,
-    MotionRole, Operation, OperationKind, PocketBoundaryMode, PocketPassOrder, PocketStrategyKind,
-    RestMachiningConfig, RestMachiningMode, SegmentMotion3D, Setup, StockConfig, StrategyParams,
-    ToolContainmentMode, WcsOriginMode, WorkOffsetSlot,
-};
-use chip_fixtures::tutorial_adaptive_pocket_step;
-use chip_math::{DVec2, ParamLength, approx_eq};
-use chip_project::ProjectDocument;
-use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
+use chip_cam::{MotionRole, SegmentMotion3D};
 
 use super::verify::verify_cut_x_span_within;
 use crate::{
+    context::OpTag,
     registry::{StepError, StepRegistry},
-    steps::common::{
-        box_stl_bytes, cached_toolpath, closed_polygon_polyline, encode_binary_stl, flat_endmill,
-        make_centered_rect_sketch, open_polyline, project_with_model, push_box_tris,
-        rect_ccw_centered, seg_role,
-    },
+    steps::common::{cached_toolpath, seg_role},
     world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    reg.given(
-        "a setup with an L-shaped part featuring a raised boss and a facing operation bound to the L-shaped region around the boss",
-        given_facing_l_shape_with_raised_boss,
-    );
     reg.then(
         "the facing toolpath avoids the raised boss and empty quadrant with a finishing pass",
         then_facing_l_shape_toolpath_avoids_boss_and_quadrant,
@@ -39,11 +21,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.then(
         "simulated stock clears the L-shaped deck to target depth while leaving the raised boss and empty quadrant untouched",
         then_facing_l_shape_sim_clears_deck_leaves_boss_untouched,
-    );
-
-    reg.given(
-        "a pure-2D setup with rectangular pocket operations comparing closed containment against treating the outer boundary as open",
-        given_pocket2d_closed_vs_open_outer_boundary,
     );
     reg.then(
         "the closed 2D pocket stays strictly inside the pocket boundary",
@@ -53,37 +30,17 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the open-boundary 2D pockets approach from outside the boundary",
         then_pocket2d_open_approaches_outside_boundary,
     );
-
-    reg.given(
-        "a setup with an inside-out 2D Pocket operation around a central island whose channel width leaves a narrow stepover remainder",
-        given_inside_out_island_pocket_thin_leaf,
-    );
     reg.then(
         "every cutting pass stays clear of the central island",
         then_inside_out_island_pocket_passes_clear_of_island,
-    );
-
-    reg.given(
-        "a setup with a pocketed part containing an internal circular island roughed by a larger endmill and rest-machined by a smaller 2D Adaptive endmill",
-        given_adaptive2d_rest_circular_island,
     );
     reg.then(
         "the rest-machined 2D Adaptive operation emits finishing arcs that remove the remaining radial stock around the circular island",
         then_adaptive2d_rest_finishes_circular_island,
     );
-
-    reg.given(
-        "a setup with an open-chain 2D contour operation configured with a positive open-chain tangential extension",
-        given_contour2d_open_chain_extension,
-    );
     reg.then(
         "the open-chain 2D contour cutting pass extends tangentially beyond both original endpoints by the generated extension distance",
         then_contour2d_extends_tangentially,
-    );
-
-    reg.given(
-        "a setup with an oversized open-chain 2D contour operation extending past raw stock with clip to stock bounds enabled",
-        given_contour2d_clip_to_stock_bounds,
     );
     reg.then(
         "the clipped 2D contour cutting pass trims cleanly to the raw stock footprint without overtravel",
@@ -93,132 +50,27 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
 // ── Facing L-Shape with Raised Boss ──────────────────────────────────────────────────────────────
 
-fn given_facing_l_shape_with_raised_boss(world: &mut BddWorld) -> Result<(), StepError> {
-    let arm = world.rng.f64_step("l_arm_mm", 38.0, 44.0, 2.0);
-    let deck_z = world.rng.f64_step("l_deck_z_mm", 9.0, 11.0, 1.0);
-    let boss_h = world.rng.f64_step("l_boss_h_mm", 5.0, 7.0, 1.0);
-    let boss_w = world.rng.f64_step("l_boss_w_mm", 10.0, 14.0, 2.0);
-    let boss_top_z = deck_z + boss_h;
-    let boss_c = 0.5 * arm;
-    let boss_min = boss_c - 0.5 * boss_w;
-    let boss_max = boss_c + 0.5 * boss_w;
-    let full = 2.0 * arm;
-
-    let mut tris = Vec::new();
-    push_box_tris(&mut tris, 0.0, 0.0, 0.0, full, arm, deck_z);
-    push_box_tris(&mut tris, 0.0, arm, 0.0, arm, full, deck_z);
-    push_box_tris(
-        &mut tris, boss_min, boss_min, deck_z, boss_max, boss_max, boss_top_z,
-    );
-    let stl = encode_binary_stl(&tris);
-    let doc = load_mesh_cad_document("l_boss.stl", &stl, &MeshImportOptions::default())
-        .map_err(|e| StepError::Execution(format!("load L-boss STL: {e}")))?;
-
-    let mut setup = Setup::new("s_l_boss", "L-Boss Setup", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-        anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
-    };
-    setup.stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(full),
-        depth_y: ParamLength::from_mm(full),
-        height_z: ParamLength::from_mm(boss_top_z),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::OffsetFromBottom {
-            bottom_allowance: ParamLength::from_mm(0.0),
-        },
-    };
-
-    let mut sk = SketchLayer::new("sk_l_boss", "L-Shape + Raised Boss", &setup.id);
-    let pts = [
-        DVec2::new(0.0, 0.0),
-        DVec2::new(full, 0.0),
-        DVec2::new(full, arm),
-        DVec2::new(arm, arm),
-        DVec2::new(arm, full),
-        DVec2::new(0.0, full),
-    ];
-    sk.entities.push(SketchEntityEntry {
-        id: "e_l_outer".to_string(),
-        name: "L Outer".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(closed_polygon_polyline(&pts)),
-    });
-    sk.entities.push(SketchEntityEntry {
-        id: "e_boss".to_string(),
-        name: "Raised Boss".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::Rectangle {
-            anchor: RectAnchorMode::Center,
-            x: ParamLength::from_mm(boss_c),
-            y: ParamLength::from_mm(boss_c),
-            width: ParamLength::from_mm(boss_w),
-            height: ParamLength::from_mm(boss_w),
-            corner_radius: ParamLength::from_mm(0.0),
-            rotation_deg: 0.0,
-        },
-    });
-    sk.rebuild_regions(None);
-    let l_region_id = sk
-        .regions
-        .iter()
-        .find(|r| !r.islands_cw.is_empty())
-        .ok_or_else(|| StepError::Execution("missing L-shape region with boss island".to_string()))?
-        .id
-        .clone();
-
-    let tool = flat_endmill("t_face_6", 1, 6.0)
-        .flute_length(24.0)
-        .stickout(30.0)
-        .build();
-    let mut op = Operation::new(
-        "op_face_l",
-        "Face L-Deck Around Boss",
-        OperationKind::Facing,
-    );
-    op.tool_id = Some(tool.id.clone());
-    op.selections.push(GeometrySelectionItem::SketchRegion {
-        sketch_id: sk.id.clone(),
-        region_id: l_region_id,
-    });
-    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, deck_z);
-    op.passes.multiple_depths = true;
-    op.passes.max_stepdown = ParamLength::from_mm(2.0);
-    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
-    if let StrategyParams::Facing(p) = op.strategy_mut() {
-        p.boundary.boundary_mode = MachiningBoundaryMode::SelectedRegions;
-        p.boundary.tool_containment = ToolContainmentMode::ToolOutsideBoundary;
-        p.boundary.boundary_offset = ParamLength::from_mm(0.0);
-        p.stepover = ParamLength::from_mm(4.0);
-        p.pass_extension = ParamLength::from_mm(2.0);
-        p.finishing_stepdown = Some(ParamLength::from_mm(0.4));
-    }
-    setup.operations.push(op);
-
-    let mut project = project_with_model(world, "L-Shape Facing", "l_boss.stl", &stl, setup);
-    project.sketches.push(sk);
-    project.ensure_tool_embedded(&tool);
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.active_setup_idx = 0;
-    world.cam_boundaries.l_arm_mm = arm;
-    world.cam_boundaries.l_deck_z_mm = deck_z;
-    world.cam_boundaries.l_boss_top_z_mm = boss_top_z;
-    world.cam_boundaries.l_boss_min_mm = boss_min;
-    world.cam_boundaries.l_boss_max_mm = boss_max;
-    world.cam_boundaries.l_tool_r_mm = 3.0;
-    Ok(())
-}
-
 fn then_facing_l_shape_toolpath_avoids_boss_and_quadrant(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let st = &world.cam_boundaries;
-    let tp = cached_toolpath(world, 0, 0, "op_face_l")?;
+    let features = world.cursor.require_model_features()?;
+    let arm = features
+        .l_arm_mm
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.l_arm_mm".to_string()))?;
+    let boss_top_z = features
+        .boss_top_z_mm
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.boss_top_z_mm".to_string()))?;
+    let (boss_min, boss_max) = features
+        .boss_bounds_xy
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.boss_bounds_xy".to_string()))?;
+
+    let (s_idx, o_idx) = world.cursor.op_by_tag(OpTag::RestrictedRegion)?;
+    let tool_r = world
+        .cursor
+        .op_params((s_idx, o_idx))
+        .and_then(|p| p.tool_radius_mm)
+        .ok_or_else(|| StepError::MissingState("RestrictedRegion tool_radius_mm".to_string()))?;
+    let tp = cached_toolpath(world, s_idx, o_idx, "FacingLShape")?;
 
     if !tp
         .segments_wcs
@@ -230,12 +82,12 @@ fn then_facing_l_shape_toolpath_avoids_boss_and_quadrant(
         ));
     }
 
-    let missing_lim = st.l_arm_mm + st.l_tool_r_mm + 4.5;
+    let missing_lim = arm + tool_r + 4.5;
     for seg in &tp.segments_wcs {
         if matches!(seg.motion, SegmentMotion3D::Rapid) {
             continue;
         }
-        if seg.start_wcs.z > st.l_boss_top_z_mm - 0.1 && seg.end_wcs.z > st.l_boss_top_z_mm - 0.1 {
+        if seg.start_wcs.z > boss_top_z - 0.1 && seg.end_wcs.z > boss_top_z - 0.1 {
             continue;
         }
         for k in 0..=16 {
@@ -246,13 +98,13 @@ fn then_facing_l_shape_toolpath_avoids_boss_and_quadrant(
                     p.x, p.y, p.z
                 )));
             }
-            let clamped_x = p.x.clamp(st.l_boss_min_mm, st.l_boss_max_mm);
-            let clamped_y = p.y.clamp(st.l_boss_min_mm, st.l_boss_max_mm);
+            let clamped_x = p.x.clamp(boss_min.x, boss_max.x);
+            let clamped_y = p.y.clamp(boss_min.y, boss_max.y);
             let dist_to_boss = (p.x - clamped_x).hypot(p.y - clamped_y);
-            if dist_to_boss < st.l_tool_r_mm - 0.05 {
+            if dist_to_boss < tool_r - 0.05 {
                 return Err(StepError::Assertion(format!(
-                    "Facing pass gouged raised boss keep-out at ({:.2}, {:.2}, {:.2}) (dist={dist_to_boss:.3} < tool_r={:.2})",
-                    p.x, p.y, p.z, st.l_tool_r_mm
+                    "Facing pass gouged raised boss keep-out at ({:.2}, {:.2}, {:.2}) (dist={dist_to_boss:.3} < tool_r={tool_r:.2})",
+                    p.x, p.y, p.z
                 )));
             }
         }
@@ -263,7 +115,17 @@ fn then_facing_l_shape_toolpath_avoids_boss_and_quadrant(
 fn then_facing_l_shape_sim_clears_deck_leaves_boss_untouched(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let st = &world.cam_boundaries;
+    let features = world.cursor.require_model_features()?;
+    let arm = features
+        .l_arm_mm
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.l_arm_mm".to_string()))?;
+    let deck_z = features
+        .deck_z_mm
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.deck_z_mm".to_string()))?;
+    let boss_top_z = features
+        .boss_top_z_mm
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.boss_top_z_mm".to_string()))?;
+
     let sim = world
         .driver_sim_results
         .first()
@@ -275,33 +137,31 @@ fn then_facing_l_shape_sim_clears_deck_leaves_boss_untouched(
             .map(|s| s.exit_wcs[2])
             .ok_or_else(|| StepError::Assertion(format!("{label} missing from stock")))
     };
-    let boss_c = 0.5 * st.l_arm_mm;
+    let boss_c = 0.5 * arm;
     let z_boss = sample_probe_z(0, "boss center")?;
-    if z_boss < st.l_boss_top_z_mm - 0.1 {
+    if z_boss < boss_top_z - 0.1 {
         return Err(StepError::Assertion(format!(
             "Raised boss center gouged: expected >= {:.2}, got {z_boss:.3}",
-            st.l_boss_top_z_mm - 0.1
+            boss_top_z - 0.1
         )));
     }
-    let far = 1.6 * st.l_arm_mm;
+    let far = 1.6 * arm;
     for (probe_idx, label, x, y) in [
         (1usize, "lower-right arm", far, boss_c),
         (2usize, "upper-left arm", boss_c, far),
         (3usize, "lower-left corner", 5.0, 5.0),
     ] {
         let z_deck = sample_probe_z(probe_idx, label)?;
-        if (z_deck - st.l_deck_z_mm).abs() > 0.15 {
+        if (z_deck - deck_z).abs() > 0.15 {
             return Err(StepError::Assertion(format!(
-                "L-shape {label} ({x:.1}, {y:.1}) expected cleared to {:.2}, got {z_deck:.3}",
-                st.l_deck_z_mm
+                "L-shape {label} ({x:.1}, {y:.1}) expected cleared to {deck_z:.2}, got {z_deck:.3}"
             )));
         }
     }
     let z_missing = sample_probe_z(4, "missing quadrant probe")?;
-    if z_missing < st.l_boss_top_z_mm - 0.1 {
+    if z_missing < boss_top_z - 0.1 {
         return Err(StepError::Assertion(format!(
-            "Missing quadrant ({far:.1}, {far:.1}) must stay untouched at {:.2}, got {z_missing:.3}",
-            st.l_boss_top_z_mm
+            "Missing quadrant ({far:.1}, {far:.1}) must stay untouched at {boss_top_z:.2}, got {z_missing:.3}"
         )));
     }
     Ok(())
@@ -309,101 +169,33 @@ fn then_facing_l_shape_sim_clears_deck_leaves_boss_untouched(
 
 // ── Pocket2D Closed vs Open Outer Boundary ───────────────────────────────────────────────────────
 
-fn given_pocket2d_closed_vs_open_outer_boundary(world: &mut BddWorld) -> Result<(), StepError> {
-    let stock_w = world.rng.f64_step("open_pkt_stock_w_mm", 60.0, 72.0, 4.0);
-    let stock_h = world.rng.f64_step("open_pkt_stock_h_mm", 50.0, 62.0, 4.0);
-    let pkt_w = world.rng.f64_step("open_pkt_w_mm", 26.0, 34.0, 2.0);
-    let pkt_h = world.rng.f64_step("open_pkt_h_mm", 18.0, 24.0, 2.0);
-    let cx = 0.5 * stock_w;
-    let cy = 0.5 * stock_h;
-
-    let mut setup = Setup::new("s_2d_open", "2D Open Sketch Setup", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_FRONT_LEFT,
-    };
-    setup.stock = crate::steps::common::fixed_box_stock(stock_w, stock_h, 10.0);
-
-    let sk = make_centered_rect_sketch(
-        "sk_open",
-        "Boundary Sketch",
-        &setup.id,
-        cx,
-        cy,
-        pkt_w,
-        pkt_h,
-    );
-    let tool = flat_endmill("t_open_6", 1, 6.0)
-        .flute_length(20.0)
-        .stickout(28.0)
-        .build();
-
-    let make_op = |id: &str, open_outer: bool, strategy: PocketStrategyKind| {
-        let mut op = Operation::new(id, id, OperationKind::Pocket2D);
-        op.tool_id = Some(tool.id.clone());
-        op.selections.push(GeometrySelectionItem::SketchEntity {
-            sketch_id: sk.id.clone(),
-            entity_id: "rect_1".to_string(),
-            reverse: false,
-            side_flip: false,
-        });
-        op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-        op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -4.0);
-        op.passes.multiple_depths = false;
-        op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
-        op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-        if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
-            p.treat_outer_boundary_as_open = open_outer;
-            p.strategy = strategy;
-            p.stepover = ParamLength::from_mm(2.4);
-        }
-        op
-    };
-
-    setup.operations.push(make_op(
-        "op_closed",
-        false,
-        PocketStrategyKind::ContourParallel,
-    ));
-    setup.operations.push(make_op(
-        "op_open_cp",
-        true,
-        PocketStrategyKind::ContourParallel,
-    ));
-    setup.operations.push(make_op(
-        "op_open_ad",
-        true,
-        PocketStrategyKind::Adaptive(AdaptiveClearingParams::default()),
-    ));
-
-    let mut project = ProjectDocument::new("2D Open Outer Pocket");
-    project.setups = vec![setup];
-    project.sketches.push(sk);
-    project.ensure_tool_embedded(&tool);
-
-    world.project = Some(project);
-    world.cad_doc = Some(CadDocument::empty());
-    world.active_setup_idx = 0;
-    world.cam_boundaries.open_pkt_min_x_mm = cx - 0.5 * pkt_w;
-    world.cam_boundaries.open_pkt_max_x_mm = cx + 0.5 * pkt_w;
-    world.cam_boundaries.open_pkt_min_y_mm = cy - 0.5 * pkt_h;
-    world.cam_boundaries.open_pkt_max_y_mm = cy + 0.5 * pkt_h;
-    world.cam_boundaries.open_pkt_tool_r_mm = 3.0;
-    Ok(())
-}
-
 fn then_pocket2d_closed_stays_inside_boundary(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.cam_boundaries;
-    let r = st.open_pkt_tool_r_mm;
-    let tp_closed = cached_toolpath(world, 0, 0, "op_closed")?;
+    let (s_idx, o_idx) = world.cursor.op_by_tag(OpTag::ClosedPocket)?;
+    let params = world.cursor.op_params_by_tag(OpTag::ClosedPocket)?;
+    let center = params
+        .region_center_xy_mm
+        .ok_or_else(|| StepError::MissingState("ClosedPocket region_center_xy_mm".to_string()))?;
+    let size = params
+        .region_size_xy_mm
+        .ok_or_else(|| StepError::MissingState("ClosedPocket region_size_xy_mm".to_string()))?;
+    let r = params
+        .tool_radius_mm
+        .ok_or_else(|| StepError::MissingState("ClosedPocket tool_radius_mm".to_string()))?;
+    let min_x = center.x - 0.5 * size.x;
+    let max_x = center.x + 0.5 * size.x;
+    let min_y = center.y - 0.5 * size.y;
+    let max_y = center.y + 0.5 * size.y;
+
+    let tp_closed = cached_toolpath(world, s_idx, o_idx, "ClosedPocket")?;
     for seg in &tp_closed.segments_wcs {
         if matches!(seg.motion, SegmentMotion3D::Rapid) {
             continue;
         }
         for p in [seg.start_wcs, seg.end_wcs] {
-            if p.x < st.open_pkt_min_x_mm + r - 0.1
-                || p.x > st.open_pkt_max_x_mm - r + 0.1
-                || p.y < st.open_pkt_min_y_mm + r - 0.1
-                || p.y > st.open_pkt_max_y_mm - r + 0.1
+            if p.x < min_x + r - 0.1
+                || p.x > max_x - r + 0.1
+                || p.y < min_y + r - 0.1
+                || p.y > max_y - r + 0.1
             {
                 return Err(StepError::Assertion(format!(
                     "Closed pocket escaped inset boundary at ({:.2}, {:.2})",
@@ -416,15 +208,30 @@ fn then_pocket2d_closed_stays_inside_boundary(world: &mut BddWorld) -> Result<()
 }
 
 fn then_pocket2d_open_approaches_outside_boundary(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.cam_boundaries;
-    for (idx, label) in [(1, "ContourParallel open"), (2, "Adaptive2D open")] {
-        let tp_open = cached_toolpath(world, 0, idx, label)?;
+    for (tag, label) in [
+        (OpTag::OpenPocket, "ContourParallel open"),
+        (OpTag::OpenPocketAdaptive, "Adaptive2D open"),
+    ] {
+        let (s_idx, o_idx) = world.cursor.op_by_tag(tag)?;
+        let params = world.cursor.op_params_by_tag(tag)?;
+        let center = params
+            .region_center_xy_mm
+            .ok_or_else(|| StepError::MissingState(format!("{label} region_center_xy_mm")))?;
+        let size = params
+            .region_size_xy_mm
+            .ok_or_else(|| StepError::MissingState(format!("{label} region_size_xy_mm")))?;
+        let min_x = center.x - 0.5 * size.x;
+        let max_x = center.x + 0.5 * size.x;
+        let min_y = center.y - 0.5 * size.y;
+        let max_y = center.y + 0.5 * size.y;
+
+        let tp_open = cached_toolpath(world, s_idx, o_idx, label)?;
         let entered_outside = tp_open.segments_wcs.iter().any(|seg| {
             !matches!(seg.motion, SegmentMotion3D::Rapid)
-                && (seg.start_wcs.x < st.open_pkt_min_x_mm - 0.5
-                    || seg.start_wcs.x > st.open_pkt_max_x_mm + 0.5
-                    || seg.start_wcs.y < st.open_pkt_min_y_mm - 0.5
-                    || seg.start_wcs.y > st.open_pkt_max_y_mm + 0.5)
+                && (seg.start_wcs.x < min_x - 0.5
+                    || seg.start_wcs.x > max_x + 0.5
+                    || seg.start_wcs.y < min_y - 0.5
+                    || seg.start_wcs.y > max_y + 0.5)
         });
         if !entered_outside {
             return Err(StepError::Assertion(format!(
@@ -437,93 +244,11 @@ fn then_pocket2d_open_approaches_outside_boundary(world: &mut BddWorld) -> Resul
 
 // ── Inside-Out Island Pocket Helical Entry ───────────────────────────────────────────────────────
 
-fn given_inside_out_island_pocket_thin_leaf(world: &mut BddWorld) -> Result<(), StepError> {
-    let tool_d = world.rng.f64_step("isl_tool_d_mm", 3.5, 5.0, 0.5);
-    let tool_r = 0.5 * tool_d;
-    let stepover = tool_d * 0.45;
-    let island_half = world.rng.f64_step("isl_half_mm", 4.5, 6.5, 0.5);
-    let rem = world.rng.f64_step("isl_sliver_rem_mm", 0.10, 0.25, 0.05);
-    let channel_w = 2.0 * tool_r + 2.0 * (2.0 * stepover + rem);
-    let outer_w = 2.0 * (island_half + channel_w);
-    let outer_h = outer_w + 6.0;
-
-    let mut sk = SketchLayer::new("sk_isl", "Island Pocket", "setup_1");
-    sk.entities.push(SketchEntityEntry {
-        id: "ent_outer".to_string(),
-        name: "Outer".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(rect_ccw_centered(0.0, 0.0, outer_w, outer_h)),
-    });
-    sk.entities.push(SketchEntityEntry {
-        id: "ent_island".to_string(),
-        name: "Island".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(rect_ccw_centered(
-            0.0,
-            0.0,
-            2.0 * island_half,
-            2.0 * island_half,
-        )),
-    });
-    sk.rebuild_regions(None);
-    let annular_reg = sk
-        .regions
-        .iter()
-        .find(|r| !r.islands_cw.is_empty())
-        .ok_or_else(|| StepError::Execution("missing annular island pocket region".to_string()))?
-        .id
-        .clone();
-
-    let mut setup = Setup::new("setup_1", "Top", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = crate::steps::common::fixed_box_stock(outer_w + 16.0, outer_h + 16.0, 12.0);
-
-    let tool = flat_endmill("t_isl", 1, tool_d)
-        .flute_length(16.0)
-        .stickout(25.0)
-        .build();
-    let mut op = Operation::new("op_isl", "Island Inside-Out", OperationKind::Pocket2D);
-    op.tool_id = Some(tool.id.clone());
-    op.preset_id = Some("al_flat".to_string());
-    op.selections.push(GeometrySelectionItem::SketchRegion {
-        sketch_id: "sk_isl".to_string(),
-        region_id: annular_reg,
-    });
-    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -4.0);
-    op.passes.multiple_depths = false;
-    op.linking.entry_mode = EntryStrategy::HelicalRamp;
-    op.linking.min_ramp_diameter = ParamLength::from_mm(tool_d * 0.4);
-    if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
-        p.boundary_mode = PocketBoundaryMode::SelectedPockets;
-        p.strategy = PocketStrategyKind::ContourParallel;
-        p.pass_order = PocketPassOrder::InsideOut;
-        p.stepover = ParamLength::from_mm(stepover);
-        p.finish_wall_pass = false;
-    }
-    setup.operations.push(op);
-
-    let mut project = ProjectDocument::new("Inside-Out Island Pocket");
-    project.setups = vec![setup];
-    project.sketches.push(sk);
-    project.ensure_tool_embedded(&tool);
-
-    world.project = Some(project);
-    world.cad_doc = Some(CadDocument::empty());
-    world.active_setup_idx = 0;
-    world.cam_boundaries.island_half_mm = island_half;
-    world.cam_boundaries.island_tool_r_mm = tool_r;
-    Ok(())
-}
-
 pub(super) fn then_inside_out_island_pocket_enters_via_helical_ramp(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let tp = cached_toolpath(world, 0, 0, "op_isl")?;
+    let (s_idx, o_idx) = world.cursor.op_by_tag(OpTag::PrimaryRough)?;
+    let tp = cached_toolpath(world, s_idx, o_idx, "InsideOutIsland")?;
 
     let helical_arcs = tp
         .segments_wcs
@@ -549,9 +274,15 @@ pub(super) fn then_inside_out_island_pocket_enters_via_helical_ramp(
 fn then_inside_out_island_pocket_passes_clear_of_island(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let island_half = world.cam_boundaries.island_half_mm;
-    let tool_r = world.cam_boundaries.island_tool_r_mm;
-    let tp = cached_toolpath(world, 0, 0, "op_isl")?;
+    let (s_idx, o_idx) = world.cursor.op_by_tag(OpTag::PrimaryRough)?;
+    let params = world.cursor.op_params_by_tag(OpTag::PrimaryRough)?;
+    let island_half = params
+        .island_half_mm
+        .ok_or_else(|| StepError::MissingState("PrimaryRough island_half_mm".to_string()))?;
+    let tool_r = params
+        .tool_radius_mm
+        .ok_or_else(|| StepError::MissingState("PrimaryRough tool_radius_mm".to_string()))?;
+    let tp = cached_toolpath(world, s_idx, o_idx, "InsideOutIsland")?;
 
     for seg in &tp.segments_wcs {
         if matches!(seg.motion, SegmentMotion3D::Rapid)
@@ -578,86 +309,21 @@ fn then_inside_out_island_pocket_passes_clear_of_island(
 
 // ── 2D Adaptive Rest Around Circular Island ──────────────────────────────────────────────────────
 
-fn given_adaptive2d_rest_circular_island(world: &mut BddWorld) -> Result<(), StepError> {
-    let rough_stl = world.rng.f64_step("rest_rough_stl_mm", 0.15, 0.30, 0.05);
-    let step = tutorial_adaptive_pocket_step()
-        .map_err(|e| StepError::Execution(format!("build tutorial adaptive STEP: {e}")))?;
-    let doc = crate::steps::common::load_step_doc("adap.step", step.as_bytes())?;
-
-    let mut setup = Setup::new("setup_1", "Top", WorkOffsetSlot::G54);
-    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, 20.0);
-
-    let floor = doc
-        .faces
-        .iter()
-        .find(|f| {
-            matches!(
-                f.surface,
-                SurfaceKind::Plane { origin_mm, normal }
-                if normal.z > 0.99 && approx_eq(origin_mm.z, 10.0, 1e-2)
-            )
-        })
-        .ok_or_else(|| StepError::Execution("missing pocket floor face at Z=10".to_string()))?;
-    let bind = doc
-        .bind_face(floor.id)
-        .ok_or_else(|| StepError::Execution("failed to bind pocket floor face".to_string()))?;
-
-    let t10 = flat_endmill("t10_rough", 10, 10.0)
-        .flute_length(22.0)
-        .stickout(30.0)
-        .build();
-    let t3 = flat_endmill("t3_rest", 3, 3.0)
-        .flute_length(12.0)
-        .stickout(18.0)
-        .build();
-
-    let mut op1 = Operation::new_adaptive_2d("op1", "Rough");
-    op1.tool_id = Some(t10.id.clone());
-    op1.passes.stock_to_leave_radial = ParamLength::from_mm(rough_stl);
-    op1.selections.push(GeometrySelectionItem::PlanarFace {
-        binding: bind.clone(),
-    });
-
-    let mut op2 = Operation::new_adaptive_2d("op2", "Rest");
-    op2.tool_id = Some(t3.id.clone());
-    op2.selections
-        .push(GeometrySelectionItem::PlanarFace { binding: bind });
-    op2.passes.rest_machining = RestMachiningConfig {
-        mode: RestMachiningMode::FromPrecedingOperations {
-            source_op_ids: vec!["op1".to_string()],
-        },
-        rest_overlap: ParamLength::from_mm(0.30),
-        min_rest_thickness: ParamLength::from_mm(0.08),
-    };
-    if let StrategyParams::Pocket2D(p) = op2.strategy_mut() {
-        p.strategy = PocketStrategyKind::Adaptive(AdaptiveClearingParams::default());
-    }
-
-    setup.operations.push(op1);
-    setup.operations.push(op2);
-
-    let mut project = project_with_model(
-        world,
-        "Adaptive Rest Island",
-        "adap.step",
-        step.as_bytes(),
-        setup,
-    );
-    project.ensure_tool_embedded(&t10);
-    project.ensure_tool_embedded(&t3);
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.active_setup_idx = 0;
-    world.cam_boundaries.rest_island_radius_mm = 8.0; // Ø16 mm circular island in tutorial_adaptive_pocket_step
-    world.cam_boundaries.rest_finish_tool_r_mm = 1.5;
-    Ok(())
-}
-
 fn then_adaptive2d_rest_finishes_circular_island(world: &mut BddWorld) -> Result<(), StepError> {
-    let expected_arc_r =
-        world.cam_boundaries.rest_island_radius_mm + world.cam_boundaries.rest_finish_tool_r_mm;
-    let tp2 = cached_toolpath(world, 0, 1, "op2")?;
+    let island_r = world
+        .cursor
+        .require_model_features()?
+        .island_radius_mm
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.island_radius_mm".to_string()))?;
+    let (rest_s, rest_o) = world.cursor.op_by_tag(OpTag::RestFinish)?;
+    let tool_r = world
+        .cursor
+        .op_params((rest_s, rest_o))
+        .and_then(|p| p.tool_radius_mm)
+        .ok_or_else(|| StepError::MissingState("RestFinish tool_radius_mm".to_string()))?;
+    let expected_arc_r = island_r + tool_r;
+
+    let tp2 = cached_toolpath(world, rest_s, rest_o, "RestFinish")?;
     let island_fin_segs = tp2
         .segments_wcs
         .iter()
@@ -680,101 +346,21 @@ fn then_adaptive2d_rest_finishes_circular_island(world: &mut BddWorld) -> Result
     Ok(())
 }
 
-// ── Scenarios 13 & 14: Contour2D Open-Chain Extension & Clip to Stock Bounds ─────────────────────
-
-fn build_contour_plate_project(
-    world: &mut BddWorld,
-    lx: f64,
-    ly: f64,
-    line_x0: f64,
-    line_x1: f64,
-    extension_mm: f64,
-    clip_to_stock: bool,
-) -> Result<(ProjectDocument, CadDocument), StepError> {
-    let stl = box_stl_bytes(0.0, 0.0, 0.0, lx, ly, 10.0);
-    let doc = load_mesh_cad_document("stock_plate.stl", &stl, &MeshImportOptions::default())
-        .map_err(|e| StepError::Execution(format!("load stock plate STL: {e}")))?;
-
-    let mut setup = Setup::new("s_cnt", "Contour Setup", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-        anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
-    };
-    setup.stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(lx),
-        depth_y: ParamLength::from_mm(ly),
-        height_z: ParamLength::from_mm(10.0),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::OffsetFromBottom {
-            bottom_allowance: ParamLength::from_mm(0.0),
-        },
-    };
-
-    let mid_y = 0.5 * ly;
-    let mut sk = SketchLayer::new("sk_cnt", "Open Chain", &setup.id);
-    sk.entities.push(SketchEntityEntry {
-        id: "e_line".to_string(),
-        name: "Open Line".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(open_polyline(&[
-            DVec2::new(line_x0, mid_y),
-            DVec2::new(line_x1, mid_y),
-        ])),
-    });
-    sk.rebuild_regions(None);
-
-    let tool = flat_endmill("t_cnt_6", 1, 6.0)
-        .flute_length(20.0)
-        .stickout(28.0)
-        .build();
-    let mut op = Operation::new("op_cnt", "Open Chain Contour", OperationKind::Contour2D);
-    op.tool_id = Some(tool.id.clone());
-    op.selections.push(GeometrySelectionItem::SketchEntity {
-        sketch_id: sk.id.clone(),
-        entity_id: "e_line".to_string(),
-        reverse: false,
-        side_flip: false,
-    });
-    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -3.0);
-    op.passes.multiple_depths = false;
-    op.linking.lead_in.enabled = false;
-    if let StrategyParams::Contour2D(p) = op.strategy_mut() {
-        p.compensation = ContourCompensation::CenterOff;
-        p.open_chain_extension = ParamLength::from_mm(extension_mm);
-        p.clip_to_stock_bounds = clip_to_stock;
-    }
-    setup.operations.push(op);
-
-    let mut project = project_with_model(world, "Contour Bounds", "stock_plate.stl", &stl, setup);
-    project.sketches.push(sk);
-    project.ensure_tool_embedded(&tool);
-    Ok((project, doc))
-}
-
-fn given_contour2d_open_chain_extension(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("cnt_ext_lx_mm", 46.0, 58.0, 2.0);
-    let ly = world.rng.f64_step("cnt_ext_ly_mm", 36.0, 44.0, 2.0);
-    let inset = world.rng.f64_step("cnt_ext_inset_mm", 4.0, 7.0, 1.0);
-    let ext = world.rng.f64_step("cnt_ext_mm", 4.0, 8.0, 1.0);
-    let x0 = inset;
-    let x1 = lx - inset;
-
-    let (project, doc) = build_contour_plate_project(world, lx, ly, x0, x1, ext, false)?;
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.active_setup_idx = 0;
-    world.cam_boundaries.contour_line_x0_mm = x0;
-    world.cam_boundaries.contour_line_x1_mm = x1;
-    world.cam_boundaries.contour_ext_mm = ext;
-    Ok(())
-}
+// ── Contour2D Open-Chain Extension & Clip to Stock Bounds ────────────────────────────────────────
 
 fn then_contour2d_extends_tangentially(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.cam_boundaries;
-    let tp = cached_toolpath(world, 0, 0, "op_cnt")?;
-    let expected_min = st.contour_line_x0_mm - st.contour_ext_mm;
-    let expected_max = st.contour_line_x1_mm + st.contour_ext_mm;
+    let (s_idx, o_idx) = world.cursor.op_by_tag(OpTag::PrimaryRough)?;
+    let params = world.cursor.op_params_by_tag(OpTag::PrimaryRough)?;
+    let (x0, x1) = params
+        .open_line_x_span_mm
+        .ok_or_else(|| StepError::MissingState("PrimaryRough open_line_x_span_mm".to_string()))?;
+    let ext = params
+        .extension_mm
+        .ok_or_else(|| StepError::MissingState("PrimaryRough extension_mm".to_string()))?;
+
+    let tp = cached_toolpath(world, s_idx, o_idx, "OpenChainContour")?;
+    let expected_min = x0 - ext;
+    let expected_max = x1 + ext;
     let (obs_min, obs_max) = verify_cut_x_span_within(
         &tp,
         expected_min - 1e-2,
@@ -789,22 +375,10 @@ fn then_contour2d_extends_tangentially(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-fn given_contour2d_clip_to_stock_bounds(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("cnt_clip_lx_mm", 46.0, 58.0, 2.0);
-    let ly = world.rng.f64_step("cnt_clip_ly_mm", 36.0, 44.0, 2.0);
-    let over = world.rng.f64_step("cnt_clip_over_mm", 8.0, 14.0, 2.0);
-
-    let (project, doc) = build_contour_plate_project(world, lx, ly, -over, lx + over, 0.0, true)?;
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.active_setup_idx = 0;
-    world.cam_boundaries.contour_stock_lx_mm = lx;
-    Ok(())
-}
-
 fn then_contour2d_clips_to_stock_bounds(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.cam_boundaries.contour_stock_lx_mm;
-    let tp = cached_toolpath(world, 0, 0, "op_cnt")?;
+    let (s_idx, o_idx) = world.cursor.op_by_tag(OpTag::PrimaryRough)?;
+    let lx = world.cursor.require_model_features()?.size_mm.x;
+    let tp = cached_toolpath(world, s_idx, o_idx, "ClippedContour")?;
     let (obs_min, obs_max) =
         verify_cut_x_span_within(&tp, -1e-3, lx + 1e-3, "Contour2D clip_to_stock_bounds")?;
     if ((obs_max - obs_min) - lx).abs() > 1e-2 {

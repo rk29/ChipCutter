@@ -30,8 +30,6 @@ pub enum RotarySimCase {
 #[derive(Debug, Default)]
 pub struct SimulationState {
     pub part_size_xyz_mm: [f64; 3],
-    pub allowed_overcut_mm: f64,
-    pub shallow_overcut_mm: f64,
     pub pending_clamp_strike: bool,
     pub pending_spoilboard_overcut: bool,
     pub clamp_strike_sim: Option<DriverSimResult>,

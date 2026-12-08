@@ -795,3 +795,124 @@ fn adjacent_contextual_op_audit_detects_bare_duplicates_and_accepts_contrasted_p
     ];
     assert!(audit_no_ambiguous_adjacent_contextual_ops(&good).is_ok());
 }
+
+// ── 6. Pilot Contextual Step Registry, Kebab-Case Enforcement, & Cursor-Driven Then Guards ───────
+
+#[test]
+fn pilot_contextual_params_enforce_kebab_case_and_resolve_with_implicit_init() {
+    let reg = crate::build_default_registry();
+    let contextual_types = [
+        "ModelArchetype",
+        "SetupKind",
+        "StockPreset",
+        "CutterClass",
+        "CamOpKind",
+        "BoundaryMode",
+        "BoundaryModifier",
+        "OpPassModifier",
+        "FixturePreset",
+        "SimFaultMode",
+    ];
+    for type_name in contextual_types {
+        let Some(spec) = reg.param_types().get(type_name) else {
+            panic!("missing contextual StepParam `{type_name}` in default registry");
+        };
+        assert!(
+            spec.kebab_only,
+            "contextual StepParam `{type_name}` must enforce strict kebab-case"
+        );
+        for &variant in spec.variants {
+            assert!(
+                is_valid_kebab_case(variant),
+                "contextual variant `{type_name}::\"{variant}\"` must be strict kebab-case"
+            );
+        }
+    }
+
+    // Verify implicit project initialization via root contextual steps (3D model, 3-axis setup, pure-2d setup).
+    let mut world_3d = test_world("ctx::pilot_implicit_3d", 0);
+    for text in [
+        "a circular-dome 3D model",
+        "a 3-axis setup with cylindrical stock",
+        "a 3d-adaptive operation with tool-outside stock-box boundary",
+    ] {
+        let resolved = match reg.resolve(StepKind::Given, text) {
+            Ok(r) => r,
+            Err(e) => panic!("failed to resolve contextual Given `{text}`: {e}"),
+        };
+        if let Err(e) = resolved.invoke(&mut world_3d) {
+            panic!("failed to invoke contextual Given `{text}`: {e}");
+        }
+    }
+    assert!(world_3d.project.is_some());
+    assert!(world_3d.cad_doc.is_some());
+    assert_eq!(
+        world_3d
+            .cursor
+            .setup_by_tag(SetupTag::CylindricalStock)
+            .ok(),
+        Some(0)
+    );
+    assert_eq!(
+        world_3d.cursor.op_by_tag(OpTag::ToolOutside).ok(),
+        Some((0, 0))
+    );
+    assert!(
+        world_3d
+            .cursor
+            .op_params_by_tag(OpTag::ToolOutside)
+            .ok()
+            .and_then(|p| p.cyl_stock_radius_mm)
+            .is_some_and(|r| r > 16.0)
+    );
+
+    let mut world_2d = test_world("ctx::pilot_implicit_2d", 0);
+    for text in [
+        "a pure-2d setup with rectangular-box stock",
+        "a 2d-pocket operation",
+        "the operation uses closed-outer-boundary",
+        "a 2d-adaptive operation",
+        "the operation uses open-outer-boundary",
+    ] {
+        let resolved = match reg.resolve(StepKind::Given, text) {
+            Ok(r) => r,
+            Err(e) => panic!("failed to resolve pure-2d Given `{text}`: {e}"),
+        };
+        if let Err(e) = resolved.invoke(&mut world_2d) {
+            panic!("failed to invoke pure-2d Given `{text}`: {e}");
+        }
+    }
+    assert_eq!(
+        world_2d.cursor.op_by_tag(OpTag::ClosedPocket).ok(),
+        Some((0, 0))
+    );
+    assert_eq!(
+        world_2d.cursor.op_by_tag(OpTag::OpenPocketAdaptive).ok(),
+        Some((0, 1))
+    );
+
+    // Negative cursor guard (Rule 4): migrated Then steps fail cleanly with MissingState on an empty world.
+    let mut empty_world = test_world("ctx::pilot_missing_state", 0);
+    for then_text in [
+        "the model silhouette matches the circular part outline without corner air-cuts",
+        "3D Adaptive roughing honors tool inside, center, outside, and negative boundary offsets on box stock",
+        "3D Adaptive roughing stays within the circular cylindrical raw stock footprint",
+        "the model bounding-box boundary applies signed per-side offsets while preserving sharp corners",
+        "3D undercut passes stay strictly within each configured containment boundary",
+        "the restricted 3D edge deburring toolpath chamfers only sharp edges inside the selected boundary",
+        "the closed 2D pocket stays strictly inside the pocket boundary",
+        "the clipped 2D contour cutting pass trims cleanly to the raw stock footprint without overtravel",
+    ] {
+        let resolved = match reg.resolve(StepKind::Then, then_text) {
+            Ok(r) => r,
+            Err(e) => panic!("failed to resolve Then `{then_text}`: {e}"),
+        };
+        assert!(
+            matches!(
+                resolved.invoke(&mut empty_world),
+                Err(StepError::MissingState(_))
+            ),
+            "Then `{then_text}` must return MissingState on an uninitialized WorldCursor"
+        );
+    }
+}

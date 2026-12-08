@@ -120,7 +120,13 @@ pub(crate) fn then_volumetric_sim_reports_zero_gouges_or_holder_collisions(
 pub(crate) fn try_verify_inside_out_island_helical_entry(
     world: &mut BddWorld,
 ) -> Option<Result<(), StepError>> {
-    if world.cam_boundaries.island_half_mm > 0.0 {
+    if world
+        .cursor
+        .op_params_by_tag(crate::context::OpTag::PrimaryRough)
+        .ok()
+        .and_then(|p| p.island_half_mm)
+        .is_some()
+    {
         return Some(bounds_25d::then_inside_out_island_pocket_enters_via_helical_ramp(world));
     }
     None

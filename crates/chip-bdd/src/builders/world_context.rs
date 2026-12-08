@@ -6,8 +6,6 @@
 //! [`OpContextParams`], attach boundary/fixture/fault modifiers to the active slot, and apply
 //! [`ContextSimPlan`] to [`DriverSimSetupRequest`].
 
-#![allow(dead_code)] // Wired into contextual step bindings in p40-m2; exercised by context_tests in p40-m1.
-
 use chip_cad::CadDocument;
 use chip_cam::{
     BoxAnchor27, FixtureBody, FixtureKind, FixtureZRef, GeometrySelectionItem, HeightReference,
@@ -51,6 +49,7 @@ pub enum ContextSetupKind {
 pub enum ContextStockPreset {
     RectangularBox,
     ExtendedRectangularBox,
+    ExactModelBox,
     Cylindrical,
     DeepRectangularBox,
 }
@@ -156,6 +155,7 @@ pub fn attach_model_archetype(
 
 /// Registers an additional disk-backed CAD or fixture model file into `world.project.models` and
 /// `world.model_files` so multi-model `CliDriver` workspaces materialize every referenced file.
+#[allow(dead_code)] // Exercised by multi-model scenarios in p40-m3 and context_tests.
 pub fn attach_secondary_model_bytes(
     world: &mut BddWorld,
     model_id: &str,
@@ -258,7 +258,12 @@ fn build_stock_and_wcs(
     let part_z = features.map_or(16.0, |f| f.size_mm.z.max(4.0));
     match stock_preset {
         ContextStockPreset::RectangularBox => {
-            let margin_xy = 4.0;
+            let margin_xy =
+                if features.and_then(|f| f.archetype) == Some(ModelArchetype::CircularDome) {
+                    world.rng.f64_step("ctx_dome_box_margin_mm", 7.0, 9.0, 1.0)
+                } else {
+                    4.0
+                };
             let top_extra = 1.0;
             (
                 relative_box_stock_with_sheet(margin_xy, top_extra, 0.0, part_z + top_extra),
@@ -267,6 +272,12 @@ fn build_stock_and_wcs(
                 },
             )
         }
+        ContextStockPreset::ExactModelBox => (
+            relative_box_stock_with_sheet(0.0, 0.0, 0.0, part_z),
+            WcsOriginMode::ModelBoxPoint {
+                anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
+            },
+        ),
         ContextStockPreset::ExtendedRectangularBox => (
             StockConfig::RelativeBox {
                 symmetric_xy: false,
@@ -625,6 +636,8 @@ pub fn apply_fault_to_active_op(
             let crash_depth = world
                 .rng
                 .f64_step("ctx_rapid_crash_depth_mm", 1.5, 3.0, 0.5);
+            let required_top = crash_depth + 3.0;
+            ensure_min_relative_stock_top_extra(world, required_top)?;
             let sk_id = format!("sk_fault_rapid_{}_{}", setup_idx + 1, op_idx + 1);
             let mut sk = SketchLayer::new(&sk_id, "Two Disjoint Pockets", &setup_id);
             sk.anchor = SketchAnchor::SetupXy {
@@ -690,7 +703,17 @@ pub fn apply_fault_to_active_op(
             params.fault_depth_mm = Some(gouge_depth);
         }
         ContextFaultSpec::ShortStickoutDeepPocket => {
-            let tool_id = resolve_or_embed_cutter(world, ContextCutterClass::ShortStickoutEndmill)?;
+            let existing_tool = world
+                .project
+                .as_ref()
+                .and_then(|p| p.setups.get(setup_idx))
+                .and_then(|s| s.operations.get(op_idx))
+                .and_then(|op| op.tool_id.clone())
+                .filter(|id| id.0 == "ctx_short_stickout");
+            let tool_id = match existing_tool {
+                Some(id) => id,
+                None => resolve_or_embed_cutter(world, ContextCutterClass::ShortStickoutEndmill)?,
+            };
             let stickout = world
                 .project
                 .as_ref()
@@ -750,7 +773,17 @@ pub fn apply_fault_to_active_op(
             params.fault_depth_mm = Some(cut_depth);
         }
         ContextFaultSpec::ExceedingFluteDepth => {
-            let tool_id = resolve_or_embed_cutter(world, ContextCutterClass::ShortFluteEndmill)?;
+            let existing_tool = world
+                .project
+                .as_ref()
+                .and_then(|p| p.setups.get(setup_idx))
+                .and_then(|s| s.operations.get(op_idx))
+                .and_then(|op| op.tool_id.clone())
+                .filter(|id| id.0 == "ctx_short_flute");
+            let tool_id = match existing_tool {
+                Some(id) => id,
+                None => resolve_or_embed_cutter(world, ContextCutterClass::ShortFluteEndmill)?,
+            };
             let flute_len = world
                 .project
                 .as_ref()
@@ -758,6 +791,7 @@ pub fn apply_fault_to_active_op(
                 .map_or(5.0, |t| t.geometry.flute_length_mm());
             let excess = world.rng.f64_step("ctx_flute_excess_mm", 2.0, 4.0, 0.5);
             let cut_depth = flute_len + excess;
+            ensure_min_relative_stock_top_extra(world, cut_depth + 2.0)?;
 
             let op = active_op_mut(world)?;
             op.kind = OperationKind::Facing;
@@ -772,6 +806,31 @@ pub fn apply_fault_to_active_op(
     }
 
     world.cursor.tag_op(OpTag::FaultOp, setup_idx, op_idx);
+    Ok(())
+}
+
+fn ensure_min_relative_stock_top_extra(
+    world: &mut BddWorld,
+    min_top_extra_mm: f64,
+) -> Result<(), StepError> {
+    let part_z = world
+        .cursor
+        .model_features
+        .as_ref()
+        .map_or(16.0, |f| f.size_mm.z.max(4.0));
+    let setup = active_setup_mut(world)?;
+    if let StockConfig::RelativeBox {
+        top_offset_z,
+        bottom_offset_z,
+        sheet_thickness_z,
+        ..
+    } = &mut setup.stock
+        && top_offset_z.value_mm < min_top_extra_mm
+    {
+        *top_offset_z = ParamLength::from_mm(min_top_extra_mm);
+        *sheet_thickness_z =
+            ParamLength::from_mm(part_z + min_top_extra_mm + bottom_offset_z.value_mm);
+    }
     Ok(())
 }
 

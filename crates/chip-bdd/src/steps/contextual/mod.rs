@@ -1,0 +1,17 @@
+//! Composable contextual BDD `Given` step templates driven by [`crate::context::WorldCursor`]
+//! and [`crate::context::ModelFeatures`] (`Phase 40`, Rule 1 & Rule 4).
+//!
+//! Zero `unsafe`, zero `.unwrap()`, zero `.expect()` across all step implementations.
+
+mod boundaries_and_passes;
+mod fixtures_and_faults;
+mod setup_and_ops;
+
+use crate::registry::StepRegistry;
+
+/// Registers all reusable contextual `Given` step templates on `reg`.
+pub fn register(reg: &mut StepRegistry) {
+    setup_and_ops::register(reg);
+    boundaries_and_passes::register(reg);
+    fixtures_and_faults::register(reg);
+}

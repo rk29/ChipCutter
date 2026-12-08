@@ -1,36 +1,22 @@
-//! 3D Machining Boundary BDD steps (Scenarios 5–8):
+//! 3D Machining Boundary `Then` assertions (`machining_boundaries_25d_and_3d.feature` Scenarios 6–9):
 //! `ModelBoundingBox` signed per-side offsets & collapse guard, `Undercut3D` `SelectedRegions`,
 //! and `Deburr3D` auto-detected `SelectedRegions`.
 
-use chip_cad::{MeshImportOptions, load_mesh_cad_document};
 use chip_cam::{
-    BoxAnchor27, Deburr3DParams, ExtractedSelectionSummary, GeometrySelectionItem, HeightReference,
-    HeightSpec, MachiningBoundaryConfig, MachiningBoundaryMode, Operation, OperationKind,
-    SegmentMotion3D, Setup, StockConfig, StrategyParams, SurfaceMesh3D, ToolContainmentMode,
-    Undercut3DParams, WcsOriginMode, WorkOffsetSlot, resolve_3d_boundary_config_detailed,
+    ExtractedSelectionSummary, MachiningBoundaryConfig, MachiningBoundaryMode, SegmentMotion3D,
+    SurfaceMesh3D, ToolContainmentMode, resolve_3d_boundary_config_detailed,
 };
-use chip_fixtures::sample_machined_plate_step;
 use chip_math::{DVec2, DisplayUnit, ParamLength};
-use chip_tools::{CutterGeometry, default_starter_tool_library, starter_lollipop_6mm};
 
-use super::{
-    geometry::{build_extruded_yz_prism_stl, build_wavy_concave_bar_stl},
-    verify::verify_cut_x_span_within,
-};
+use super::verify::verify_cut_x_span_within;
 use crate::{
+    context::{OpTag, SetupTag},
     registry::{StepError, StepRegistry},
-    steps::common::{
-        cached_toolpath, flat_endmill, is_cut_or_finish_motion, make_centered_rect_sketch,
-        project_with_model,
-    },
+    steps::common::{cached_toolpath, is_cut_or_finish_motion},
     world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    reg.given(
-        "a setup with a concave waisted part inside extended raw stock configured with model bounding-box facing and 3D Adaptive roughing operations",
-        given_wavy_bar_model_bounding_box_ops,
-    );
     reg.then(
         "the model bounding-box boundary applies signed per-side offsets while preserving sharp corners",
         then_model_bounding_box_applies_signed_offsets,
@@ -39,28 +25,13 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the 3D Adaptive roughing toolpath clears the concave exterior bays while stopping short of the extended stock ends",
         then_model_bounding_box_clears_bays_stops_short,
     );
-
-    reg.given(
-        "a setup with a concave waisted part and a 3D Adaptive roughing operation whose negative model bounding-box offsets collapse the machining region",
-        given_wavy_bar_collapsed_model_bounding_box,
-    );
     reg.then(
         "toolpath generation produces no invalid cutting passes for the collapsed boundary",
         then_collapsed_model_bounding_box_produces_no_passes,
     );
-
-    reg.given(
-        "a setup with an overhanging wall part and 3D lollipop undercut operations restricted to a selected machining boundary with tool inside and tool outside containment",
-        given_undercut3d_selected_regions,
-    );
     reg.then(
         "3D undercut passes stay strictly within each configured containment boundary",
         then_undercut3d_respects_selected_regions,
-    );
-
-    reg.given(
-        "a setup with a machined plate part and auto-detected 3D edge deburring operations comparing full part coverage against a half-part selected machining boundary",
-        given_deburr3d_selected_regions,
     );
     reg.then(
         "the restricted 3D edge deburring toolpath chamfers only sharp edges inside the selected boundary",
@@ -70,88 +41,28 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
 // ── ModelBoundingBox Per-Side Offsets & Concave Bay Clearing ─────────────────────────────────────
 
-fn given_wavy_bar_model_bounding_box_ops(world: &mut BddWorld) -> Result<(), StepError> {
-    let half_x = world.rng.f64_step("wavy_half_x_mm", 25.0, 30.0, 1.0);
-    let y_end = world.rng.f64_step("wavy_y_end_mm", 13.0, 16.0, 1.0);
-    let bay_depth = world.rng.f64_step("wavy_bay_depth_mm", 6.5, 8.0, 0.5);
-    let height = world.rng.f64_step("wavy_height_mm", 9.0, 11.0, 1.0);
-    let x_neg_off = world.rng.f64_step("wavy_x_neg_off_mm", 2.0, 3.5, 0.5);
-    let x_pos_off = -world.rng.f64_step("wavy_x_pos_off_mm", 2.0, 3.5, 0.5);
-    let y_neg_off = world.rng.f64_step("wavy_y_neg_off_mm", 1.0, 2.0, 0.5);
-    let y_pos_off = -world.rng.f64_step("wavy_y_pos_off_mm", 1.5, 3.0, 0.5);
-
-    let stl = build_wavy_concave_bar_stl(half_x, y_end, bay_depth, height);
-    let doc = load_mesh_cad_document("wavy_bar.stl", &stl, &MeshImportOptions::default())
-        .map_err(|e| StepError::Execution(format!("load wavy bar STL: {e}")))?;
-
-    let mut setup = Setup::new("s_wavy_bar", "Wavy Bar Setup", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = StockConfig::RelativeBox {
-        symmetric_xy: false,
-        side_pos_x: ParamLength::from_mm(18.0),
-        side_neg_x: ParamLength::from_mm(18.0),
-        side_pos_y: ParamLength::from_mm(6.0),
-        side_neg_y: ParamLength::from_mm(6.0),
-        top_offset_z: ParamLength::from_mm(1.5),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(height + 1.5),
-        round_increment_mm: None,
-    };
-
-    let flat_4 = flat_endmill("t_flat_4", 1, 4.0)
-        .flute_length(18.0)
-        .stickout(26.0)
-        .build();
-
-    let mut face_op = Operation::new("op_face_mb", "Face Model Bounds", OperationKind::Facing);
-    face_op.tool_id = Some(flat_4.id.clone());
-    face_op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    face_op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    if let StrategyParams::Facing(p) = face_op.strategy_mut() {
-        p.boundary.boundary_mode = MachiningBoundaryMode::ModelBoundingBox;
-        p.boundary.tool_containment = ToolContainmentMode::ToolCenterOnBoundary;
-        p.boundary.model_bounds_offset_x_neg = ParamLength::from_mm(1.0);
-        p.boundary.model_bounds_offset_x_pos = ParamLength::from_mm(1.0);
-    }
-
-    let mut rough_op = Operation::new("op_a3d_mb", "Rough Model Bounds", OperationKind::Adaptive3D);
-    rough_op.tool_id = Some(flat_4.id.clone());
-    rough_op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    rough_op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-    if let StrategyParams::Adaptive3D(p) = rough_op.strategy_mut() {
-        p.boundary.boundary_mode = MachiningBoundaryMode::ModelBoundingBox;
-        p.boundary.tool_containment = ToolContainmentMode::ToolOutsideBoundary;
-        p.boundary.boundary_offset = ParamLength::from_mm(0.5);
-        p.boundary.model_bounds_offset_y_neg = ParamLength::from_mm(1.0);
-        p.boundary.model_bounds_offset_y_pos = ParamLength::from_mm(1.0);
-        p.max_roughing_stepdown = ParamLength::from_mm(5.0);
-        p.fine_stepdown = ParamLength::from_mm(0.0);
-    }
-
-    setup.operations.push(face_op);
-    setup.operations.push(rough_op);
-
-    let mut project = project_with_model(world, "Wavy Bar", "wavy_bar.stl", &stl, setup);
-    project.ensure_tool_embedded(&flat_4);
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.active_setup_idx = 0;
-    world.cam_boundaries.wavy_half_x_mm = half_x;
-    world.cam_boundaries.wavy_y_end_mm = y_end;
-    world.cam_boundaries.wavy_bay_depth_mm = bay_depth;
-    world.cam_boundaries.wavy_tool_r_mm = 2.0;
-    world.cam_boundaries.wavy_x_neg_off_mm = x_neg_off;
-    world.cam_boundaries.wavy_x_pos_off_mm = x_pos_off;
-    world.cam_boundaries.wavy_y_neg_off_mm = y_neg_off;
-    world.cam_boundaries.wavy_y_pos_off_mm = y_pos_off;
-    Ok(())
-}
-
 fn then_model_bounding_box_applies_signed_offsets(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.cam_boundaries;
+    let features = world.cursor.require_model_features()?;
+    let half_x = features.half_size_xy().x;
+    let y_end = features
+        .y_end_mm
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.y_end_mm".to_string()))?;
+    let bay_depth = features
+        .bay_depth_mm
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.bay_depth_mm".to_string()))?;
+
+    let (face_s, face_o) = world.cursor.op_by_tag(OpTag::FullPart)?;
+    let face_params = world
+        .cursor
+        .op_params((face_s, face_o))
+        .ok_or_else(|| StepError::MissingState("FullPart op_params".to_string()))?;
+    let tool_r = face_params
+        .tool_radius_mm
+        .ok_or_else(|| StepError::MissingState("FullPart tool_radius_mm".to_string()))?;
+    let [x_neg_off, x_pos_off, y_neg_off, y_pos_off] = face_params
+        .per_side_offsets_mm
+        .ok_or_else(|| StepError::MissingState("FullPart per_side_offsets_mm".to_string()))?;
+
     let project = world
         .project
         .as_ref()
@@ -160,7 +71,10 @@ fn then_model_bounding_box_applies_signed_offsets(world: &mut BddWorld) -> Resul
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let resolved = project.setups[0]
+    let resolved = project
+        .setups
+        .get(face_s)
+        .ok_or_else(|| StepError::MissingState(format!("setup {face_s}")))?
         .resolve_immutable(doc, DisplayUnit::Millimeter)
         .map_err(|e| StepError::Execution(format!("resolve wavy bar setup: {e}")))?;
     let surface = SurfaceMesh3D::from_cad_document(doc, &[], &resolved.frame);
@@ -172,13 +86,8 @@ fn then_model_bounding_box_applies_signed_offsets(world: &mut BddWorld) -> Resul
         ToolContainmentMode::ToolCenterOnBoundary,
         0.0,
     );
-    let res_nom = resolve_3d_boundary_config_detailed(
-        &surface,
-        &resolved,
-        &empty_sel,
-        &cfg_nom,
-        st.wavy_tool_r_mm,
-    );
+    let res_nom =
+        resolve_3d_boundary_config_detailed(&surface, &resolved, &empty_sel, &cfg_nom, tool_r);
     if !res_nom.warnings.is_empty()
         || res_nom.nominal_region.regions.len() != 1
         || res_nom.nominal_region.regions[0].outer_ccw.segments.len() != 4
@@ -187,7 +96,7 @@ fn then_model_bounding_box_applies_signed_offsets(world: &mut BddWorld) -> Resul
             "ModelBoundingBox must emit a warning-free 4-segment rectangle".to_string(),
         ));
     }
-    let bay_probe = DVec2::new(0.0, st.wavy_y_end_mm - 0.45 * st.wavy_bay_depth_mm);
+    let bay_probe = DVec2::new(0.0, y_end - 0.45 * bay_depth);
     if !res_nom.nominal_region.contains_point(bay_probe) {
         return Err(StepError::Assertion(format!(
             "ModelBoundingBox must contain concave bay probe {bay_probe:?}"
@@ -202,7 +111,7 @@ fn then_model_bounding_box_applies_signed_offsets(world: &mut BddWorld) -> Resul
             ToolContainmentMode::ToolCenterOnBoundary,
             0.0,
         ),
-        st.wavy_tool_r_mm,
+        tool_r,
     );
     if res_sil.nominal_region.contains_point(bay_probe) {
         return Err(StepError::Assertion(format!(
@@ -216,17 +125,12 @@ fn then_model_bounding_box_applies_signed_offsets(world: &mut BddWorld) -> Resul
         ToolContainmentMode::ToolOutsideBoundary,
         1.0,
     );
-    cfg_sides.model_bounds_offset_x_neg = ParamLength::from_mm(st.wavy_x_neg_off_mm);
-    cfg_sides.model_bounds_offset_x_pos = ParamLength::from_mm(st.wavy_x_pos_off_mm);
-    cfg_sides.model_bounds_offset_y_neg = ParamLength::from_mm(st.wavy_y_neg_off_mm);
-    cfg_sides.model_bounds_offset_y_pos = ParamLength::from_mm(st.wavy_y_pos_off_mm);
-    let res_sides = resolve_3d_boundary_config_detailed(
-        &surface,
-        &resolved,
-        &empty_sel,
-        &cfg_sides,
-        st.wavy_tool_r_mm,
-    );
+    cfg_sides.model_bounds_offset_x_neg = ParamLength::from_mm(x_neg_off);
+    cfg_sides.model_bounds_offset_x_pos = ParamLength::from_mm(x_pos_off);
+    cfg_sides.model_bounds_offset_y_neg = ParamLength::from_mm(y_neg_off);
+    cfg_sides.model_bounds_offset_y_pos = ParamLength::from_mm(y_pos_off);
+    let res_sides =
+        resolve_3d_boundary_config_detailed(&surface, &resolved, &empty_sel, &cfg_sides, tool_r);
     if !res_sides.warnings.is_empty()
         || res_sides.effective_region.regions.len() != 1
         || res_sides.effective_region.regions[0]
@@ -241,9 +145,9 @@ fn then_model_bounding_box_applies_signed_offsets(world: &mut BddWorld) -> Resul
     }
     let nb = res_sides.nominal_region.regions[0].outer_ccw.exact_aabb();
     let eb = res_sides.effective_region.regions[0].outer_ccw.exact_aabb();
-    let delta = st.wavy_tool_r_mm + 1.0;
-    if (nb.min.x - (-st.wavy_half_x_mm - st.wavy_x_neg_off_mm)).abs() > 1e-2
-        || (nb.max.x - (st.wavy_half_x_mm + st.wavy_x_pos_off_mm)).abs() > 1e-2
+    let delta = tool_r + 1.0;
+    if (nb.min.x - (-half_x - x_neg_off)).abs() > 1e-2
+        || (nb.max.x - (half_x + x_pos_off)).abs() > 1e-2
         || (eb.min.x - (nb.min.x - delta)).abs() > 1e-2
         || (eb.max.x - (nb.max.x + delta)).abs() > 1e-2
     {
@@ -255,12 +159,27 @@ fn then_model_bounding_box_applies_signed_offsets(world: &mut BddWorld) -> Resul
 }
 
 fn then_model_bounding_box_clears_bays_stops_short(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.cam_boundaries;
-    let tp_rough = cached_toolpath(world, 0, 1, "op_a3d_mb")?;
-    let bay_y_thresh = st.wavy_y_end_mm - st.wavy_bay_depth_mm + 2.0;
+    let features = world.cursor.require_model_features()?;
+    let half_x = features.half_size_xy().x;
+    let y_end = features
+        .y_end_mm
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.y_end_mm".to_string()))?;
+    let bay_depth = features
+        .bay_depth_mm
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.bay_depth_mm".to_string()))?;
+
+    let (rough_s, rough_o) = world.cursor.op_by_tag(OpTag::PrimaryRough)?;
+    let tool_r = world
+        .cursor
+        .op_params((rough_s, rough_o))
+        .and_then(|p| p.tool_radius_mm)
+        .ok_or_else(|| StepError::MissingState("PrimaryRough tool_radius_mm".to_string()))?;
+    let tp_rough = cached_toolpath(world, rough_s, rough_o, "PrimaryRough")?;
+
+    let bay_y_thresh = y_end - bay_depth + 2.0;
     let cuts_bay = tp_rough.segments_wcs.iter().any(|s| {
         is_cut_or_finish_motion(s)
-            && s.end_wcs.x.abs() < 0.4 * st.wavy_half_x_mm
+            && s.end_wcs.x.abs() < 0.4 * half_x
             && s.end_wcs.y.abs() > bay_y_thresh
     });
     if !cuts_bay {
@@ -274,7 +193,7 @@ fn then_model_bounding_box_clears_bays_stops_short(world: &mut BddWorld) -> Resu
         .filter(|s| !matches!(s.motion, SegmentMotion3D::Rapid))
         .map(|s| s.start_wcs.x.abs().max(s.end_wcs.x.abs()))
         .fold(0.0_f64, f64::max);
-    let x_limit = st.wavy_half_x_mm + st.wavy_tool_r_mm + 1.5;
+    let x_limit = half_x + tool_r + 1.5;
     if max_abs_x > x_limit {
         return Err(StepError::Assertion(format!(
             "ModelBoundingBox roughing extended to |X|={max_abs_x:.2} > limit {x_limit:.2} (towards extended stock ends)"
@@ -285,68 +204,16 @@ fn then_model_bounding_box_clears_bays_stops_short(world: &mut BddWorld) -> Resu
 
 // ── Collapsed ModelBoundingBox Guard ─────────────────────────────────────────────────────────────
 
-fn given_wavy_bar_collapsed_model_bounding_box(world: &mut BddWorld) -> Result<(), StepError> {
-    world.cam_boundaries.boundary_gen_warn =
-        Some(super::BoundaryGenWarnKind::CollapsedModelBoundingBox);
-    let half_x = world.rng.f64_step("col_half_x_mm", 22.0, 28.0, 2.0);
-    let collapse_neg = -(half_x + world.rng.f64_step("col_excess_mm", 2.0, 6.0, 1.0));
-    let stl = build_wavy_concave_bar_stl(half_x, 14.0, 7.0, 10.0);
-    let doc = load_mesh_cad_document("wavy_collapsed.stl", &stl, &MeshImportOptions::default())
-        .map_err(|e| StepError::Execution(format!("load wavy STL: {e}")))?;
-
-    let mut setup = Setup::new("s_col", "Collapsed Bounds Setup", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = StockConfig::RelativeBox {
-        symmetric_xy: true,
-        side_pos_x: ParamLength::from_mm(4.0),
-        side_neg_x: ParamLength::from_mm(4.0),
-        side_pos_y: ParamLength::from_mm(4.0),
-        side_neg_y: ParamLength::from_mm(4.0),
-        top_offset_z: ParamLength::from_mm(1.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(11.0),
-        round_increment_mm: None,
-    };
-
-    let flat_4 = flat_endmill("t_flat_col", 1, 4.0)
-        .flute_length(18.0)
-        .stickout(26.0)
-        .build();
-    let mut op = Operation::new(
-        "op_collapsed",
-        "Collapsed Model Bounds",
-        OperationKind::Adaptive3D,
-    );
-    op.tool_id = Some(flat_4.id.clone());
-    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-    if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
-        p.boundary = MachiningBoundaryConfig::new(
-            MachiningBoundaryMode::ModelBoundingBox,
-            ToolContainmentMode::ToolOutsideBoundary,
-            5.0,
-        );
-        p.boundary.model_bounds_offset_x_neg = ParamLength::from_mm(collapse_neg);
-        p.boundary.model_bounds_offset_x_pos = ParamLength::from_mm(collapse_neg);
-    }
-    setup.operations.push(op);
-
-    let mut project =
-        project_with_model(world, "Collapsed Bounds", "wavy_collapsed.stl", &stl, setup);
-    project.ensure_tool_embedded(&flat_4);
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.active_setup_idx = 0;
-    world.cam_boundaries.collapsed_neg_x_mm = collapse_neg;
-    Ok(())
-}
-
 pub(super) fn then_collapsed_model_bounding_box_warns(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    let setup_idx = world.cursor.setup_by_tag(SetupTag::Primary)?;
+    let params = world.cursor.op_params_by_tag(OpTag::PrimaryRough)?;
+    let [collapse_neg_x_neg, collapse_neg_x_pos, _, _] = params
+        .per_side_offsets_mm
+        .ok_or_else(|| StepError::MissingState("collapsed per_side_offsets_mm".to_string()))?;
+    let tool_r = params.tool_radius_mm.unwrap_or(3.0);
+
     let project = world
         .project
         .as_ref()
@@ -355,7 +222,10 @@ pub(super) fn then_collapsed_model_bounding_box_warns(
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let resolved = project.setups[0]
+    let resolved = project
+        .setups
+        .get(setup_idx)
+        .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?
         .resolve_immutable(doc, DisplayUnit::Millimeter)
         .map_err(|e| StepError::Execution(format!("resolve collapsed setup: {e}")))?;
     let surface = SurfaceMesh3D::from_cad_document(doc, &[], &resolved.frame);
@@ -366,10 +236,10 @@ pub(super) fn then_collapsed_model_bounding_box_warns(
         ToolContainmentMode::ToolOutsideBoundary,
         5.0,
     );
-    cfg.model_bounds_offset_x_neg = ParamLength::from_mm(world.cam_boundaries.collapsed_neg_x_mm);
-    cfg.model_bounds_offset_x_pos = ParamLength::from_mm(world.cam_boundaries.collapsed_neg_x_mm);
+    cfg.model_bounds_offset_x_neg = ParamLength::from_mm(collapse_neg_x_neg);
+    cfg.model_bounds_offset_x_pos = ParamLength::from_mm(collapse_neg_x_pos);
 
-    let res = resolve_3d_boundary_config_detailed(&surface, &resolved, &empty_sel, &cfg, 2.0);
+    let res = resolve_3d_boundary_config_detailed(&surface, &resolved, &empty_sel, &cfg, tool_r);
     if !res.nominal_region.is_empty() || !res.effective_region.is_empty() {
         return Err(StepError::Assertion(
             "collapsed ModelBoundingBox must produce empty nominal and effective regions"
@@ -388,6 +258,7 @@ pub(super) fn then_collapsed_model_bounding_box_warns(
 fn then_collapsed_model_bounding_box_produces_no_passes(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    let (s_idx, o_idx) = world.cursor.op_by_tag(OpTag::PrimaryRough)?;
     let project = world
         .project
         .as_ref()
@@ -400,7 +271,7 @@ fn then_collapsed_model_bounding_box_produces_no_passes(
     }
     if world
         .toolpath_cache
-        .get_for_operation(project, 0, 0, world.cad_revision)
+        .get_for_operation(project, s_idx, o_idx, world.cad_revision)
         .is_some()
     {
         return Err(StepError::Assertion(
@@ -412,122 +283,31 @@ fn then_collapsed_model_bounding_box_produces_no_passes(
 
 // ── Undercut3D SelectedRegions ───────────────────────────────────────────────────────────────────
 
-fn given_undercut3d_selected_regions(world: &mut BddWorld) -> Result<(), StepError> {
-    let wall_len = world.rng.f64_step("u3d_wall_len_mm", 38.0, 44.0, 2.0);
-    let win_w = world.rng.f64_step("u3d_win_w_mm", 14.0, 18.0, 1.0);
-    let out_off = world.rng.f64_step("u3d_out_off_mm", 0.5, 1.5, 0.5);
-    let win_cx = 0.5 * wall_len;
-
-    let prof_yz = [
-        (0.0, 0.0),
-        (18.0, 0.0),
-        (18.0, 11.0),
-        (20.0, 16.0),
-        (20.0, 20.0),
-        (0.0, 20.0),
-    ];
-    let stl = build_extruded_yz_prism_stl(&prof_yz, 0.0, wall_len, (10.0, 10.0));
-    let doc = load_mesh_cad_document("overhang_u3d.stl", &stl, &MeshImportOptions::default())
-        .map_err(|e| StepError::Execution(format!("load overhang wall STL: {e}")))?;
-
-    let lolli_6 = starter_lollipop_6mm();
-
-    let make_u3d_setup = |setup_id: &str,
-                          sk_id: &str,
-                          op_id: &str,
-                          containment: ToolContainmentMode,
-                          offset_mm: f64| {
-        let mut setup = Setup::new(setup_id, setup_id, WorkOffsetSlot::G54);
-        setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-            anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
-        };
-        setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, 20.0);
-        let mut op = Operation::new(op_id, op_id, OperationKind::Undercut3D);
-        op.tool_id = Some(lolli_6.id.clone());
-        op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-        op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-        op.selections.push(GeometrySelectionItem::SketchLayerAll {
-            sketch_id: sk_id.to_string(),
-            sub_layer: None,
-            reverse: false,
-            side_flip: false,
-        });
-        op.strategy = Some(StrategyParams::Undercut3D(Undercut3DParams {
-            boundary: MachiningBoundaryConfig::new(
-                MachiningBoundaryMode::SelectedRegions,
-                containment,
-                offset_mm,
-            ),
-            z_stepdown: ParamLength::from_mm(0.5),
-            ..Undercut3DParams::default()
-        }));
-        setup.operations.push(op);
-        setup
-    };
-
-    let setup_in = make_u3d_setup(
-        "s_u3d_in",
-        "sk_u3d_in",
-        "op_u3d_in",
-        ToolContainmentMode::ToolInsideBoundary,
-        0.0,
-    );
-    let setup_out = make_u3d_setup(
-        "s_u3d_out",
-        "sk_u3d_out",
-        "op_u3d_out",
-        ToolContainmentMode::ToolOutsideBoundary,
-        out_off,
-    );
-
-    let mut project = project_with_model(
-        world,
-        "Undercut3D Bounds",
-        "overhang_u3d.stl",
-        &stl,
-        setup_in,
-    );
-    project.setups.push(setup_out);
-    project.sketches.push(make_centered_rect_sketch(
-        "sk_u3d_in",
-        "Boundary Sketch",
-        "s_u3d_in",
-        win_cx,
-        22.0,
-        win_w,
-        14.0,
-    ));
-    project.sketches.push(make_centered_rect_sketch(
-        "sk_u3d_out",
-        "Boundary Sketch",
-        "s_u3d_out",
-        win_cx,
-        22.0,
-        win_w,
-        14.0,
-    ));
-    project.ensure_tool_embedded(&lolli_6);
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.active_setup_idx = 0;
-    world.cam_boundaries.u3d_win_cx_mm = win_cx;
-    world.cam_boundaries.u3d_win_w_mm = win_w;
-    world.cam_boundaries.u3d_tool_r_mm = 3.0;
-    world.cam_boundaries.u3d_out_offset_mm = out_off;
-    Ok(())
-}
-
 fn then_undercut3d_respects_selected_regions(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.cam_boundaries;
-    let half_w = 0.5 * st.u3d_win_w_mm;
-    let r = st.u3d_tool_r_mm;
+    let (in_s, in_o) = world.cursor.op_by_tag(OpTag::ToolInside)?;
+    let (out_s, out_o) = world.cursor.op_by_tag(OpTag::ToolOutside)?;
 
-    let tp_in = cached_toolpath(world, 0, 0, "op_u3d_in")?;
+    let in_params = world.cursor.op_params_by_tag(OpTag::ToolInside)?;
+    let out_params = world.cursor.op_params_by_tag(OpTag::ToolOutside)?;
+    let win_cx = in_params
+        .region_center_xy_mm
+        .map(|c| c.x)
+        .ok_or_else(|| StepError::MissingState("ToolInside region_center_xy_mm".to_string()))?;
+    let win_w = in_params
+        .region_size_xy_mm
+        .map(|s| s.x)
+        .ok_or_else(|| StepError::MissingState("ToolInside region_size_xy_mm".to_string()))?;
+    let half_w = 0.5 * win_w;
+    let r = in_params
+        .tool_radius_mm
+        .ok_or_else(|| StepError::MissingState("ToolInside tool_radius_mm".to_string()))?;
+    let out_offset = out_params.boundary_offset_mm.unwrap_or(0.0);
+
+    let tp_in = cached_toolpath(world, in_s, in_o, "UndercutToolInside")?;
     let (min_in, max_in) = verify_cut_x_span_within(
         &tp_in,
-        st.u3d_win_cx_mm - half_w + r - 0.15,
-        st.u3d_win_cx_mm + half_w - r + 0.15,
+        win_cx - half_w + r - 0.15,
+        win_cx + half_w - r + 0.15,
         "Undercut3D ToolInsideBoundary",
     )?;
     if max_in - min_in <= 4.0 {
@@ -536,14 +316,14 @@ fn then_undercut3d_respects_selected_regions(world: &mut BddWorld) -> Result<(),
         )));
     }
 
-    let tp_out = cached_toolpath(world, 1, 0, "op_u3d_out")?;
+    let tp_out = cached_toolpath(world, out_s, out_o, "UndercutToolOutside")?;
     let (min_out, max_out) = verify_cut_x_span_within(
         &tp_out,
-        st.u3d_win_cx_mm - half_w - r - st.u3d_out_offset_mm - 0.15,
-        st.u3d_win_cx_mm + half_w + r + st.u3d_out_offset_mm + 0.15,
+        win_cx - half_w - r - out_offset - 0.15,
+        win_cx + half_w + r + out_offset + 0.15,
         "Undercut3D ToolOutsideBoundary",
     )?;
-    if !(min_out < st.u3d_win_cx_mm - half_w && max_out > st.u3d_win_cx_mm + half_w) {
+    if !(min_out < win_cx - half_w && max_out > win_cx + half_w) {
         return Err(StepError::Assertion(format!(
             "Undercut3D ToolOutside expected to extend beyond nominal window, got [{min_out:.2}, {max_out:.2}]"
         )));
@@ -553,97 +333,17 @@ fn then_undercut3d_respects_selected_regions(world: &mut BddWorld) -> Result<(),
 
 // ── Deburr3D Auto-Detect SelectedRegions ─────────────────────────────────────────────────────────
 
-fn given_deburr3d_selected_regions(world: &mut BddWorld) -> Result<(), StepError> {
-    let shift_x = world.rng.f64_step("deburr_split_shift_mm", -4.0, 4.0, 2.0);
-    let step = sample_machined_plate_step()
-        .map_err(|e| StepError::Execution(format!("build sample plate STEP: {e}")))?;
-    let doc = crate::steps::common::load_step_doc("plate.step", step.as_bytes())?;
-
-    let mut setup_left = Setup::new("s_deb_left", "Deburr Left Half", WorkOffsetSlot::G54);
-    setup_left.wcs.origin = WcsOriginMode::ModelBoxPoint {
-        anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
-    };
-    let resolved = setup_left
-        .resolve(&doc, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve plate setup: {e}")))?;
-    let aabb = resolved.model_aabb_wcs;
-    let split_x = 0.5 * (aabb.min.x + aabb.max.x) + shift_x;
-
-    let lib = default_starter_tool_library();
-    let chamfer_90 = lib
-        .tools
-        .iter()
-        .find(|t| matches!(t.geometry, CutterGeometry::ChamferMill { .. }))
-        .ok_or_else(|| StepError::Execution("missing starter ChamferMill".to_string()))?
-        .clone();
-
-    let left_w = (split_x - (-10.0)).max(10.0);
-    let left_cx = -10.0 + 0.5 * left_w;
-    let sk_left = make_centered_rect_sketch(
-        "sk_deb_left",
-        "Boundary Sketch",
-        "s_deb_left",
-        left_cx,
-        0.5 * (aabb.min.y + aabb.max.y),
-        left_w,
-        aabb.size().y + 20.0,
-    );
-
-    let mut op_left = Operation::new("op_deb_left", "Deburr Left Half", OperationKind::Deburr3D);
-    op_left.tool_id = Some(chamfer_90.id.clone());
-    op_left
-        .selections
-        .push(GeometrySelectionItem::SketchLayerAll {
-            sketch_id: "sk_deb_left".to_string(),
-            sub_layer: None,
-            reverse: false,
-            side_flip: false,
-        });
-    op_left.strategy = Some(StrategyParams::Deburr3D(Deburr3DParams {
-        boundary: MachiningBoundaryConfig::new(
-            MachiningBoundaryMode::SelectedRegions,
-            ToolContainmentMode::ToolCenterOnBoundary,
-            0.0,
-        ),
-        auto_detect_edges: true,
-        ..Deburr3DParams::default()
-    }));
-    setup_left.operations.push(op_left);
-
-    let mut setup_full = Setup::new("s_deb_full", "Deburr Full", WorkOffsetSlot::G54);
-    setup_full.wcs.origin = WcsOriginMode::ModelBoxPoint {
-        anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
-    };
-    let mut op_full = Operation::new("op_deb_full", "Deburr Full", OperationKind::Deburr3D);
-    op_full.tool_id = Some(chamfer_90.id.clone());
-    op_full.strategy = Some(StrategyParams::Deburr3D(Deburr3DParams {
-        auto_detect_edges: true,
-        ..Deburr3DParams::default()
-    }));
-    setup_full.operations.push(op_full);
-
-    let mut project = project_with_model(
-        world,
-        "Deburr Bounds",
-        "plate.step",
-        step.as_bytes(),
-        setup_left,
-    );
-    project.setups.push(setup_full);
-    project.sketches.push(sk_left);
-    project.ensure_tool_embedded(&chamfer_90);
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.active_setup_idx = 0;
-    world.cam_boundaries.deburr_split_x_mm = split_x;
-    Ok(())
-}
-
 fn then_deburr3d_restricted_to_selected_boundary(world: &mut BddWorld) -> Result<(), StepError> {
-    let split_x = world.cam_boundaries.deburr_split_x_mm;
-    let tp_left = cached_toolpath(world, 0, 0, "op_deb_left")?;
-    let tp_full = cached_toolpath(world, 1, 0, "op_deb_full")?;
+    let (full_s, full_o) = world.cursor.op_by_tag(OpTag::FullPart)?;
+    let (left_s, left_o) = world.cursor.op_by_tag(OpTag::RestrictedRegion)?;
+    let split_x = world
+        .cursor
+        .op_params((left_s, left_o))
+        .and_then(|p| p.split_x_mm)
+        .ok_or_else(|| StepError::MissingState("RestrictedRegion split_x_mm".to_string()))?;
+
+    let tp_left = cached_toolpath(world, left_s, left_o, "DeburrRestricted")?;
+    let tp_full = cached_toolpath(world, full_s, full_o, "DeburrFull")?;
 
     let full_max_x = tp_full
         .segments_wcs

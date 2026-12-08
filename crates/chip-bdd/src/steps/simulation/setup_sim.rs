@@ -1,7 +1,7 @@
 //! Stock simulation & metrology BDD steps (shared `When` and canonical `Then` assertions).
 
 use chip_cam::{GeneratedToolpath, StrategyParams, TabProfileKind};
-use chip_math::{DVec2, DVec3};
+use chip_math::DVec2;
 use chip_sim::{SetupSimulationResult, SimEngineKind, SimResolution, SimVerificationConfig};
 
 use crate::{
@@ -116,19 +116,7 @@ fn when_run_stock_simulation_for_setup(world: &mut BddWorld) -> Result<(), StepE
     if let Some(f3d) = &world.finishing_3d {
         req.tolerance_mm = Some(f3d.gouge_tolerance_mm);
     }
-    if world.cam_boundaries.l_arm_mm > 0.0 {
-        let boss_c = 0.5 * world.cam_boundaries.l_arm_mm;
-        let far = 1.6 * world.cam_boundaries.l_arm_mm;
-        for (x, y) in [
-            (boss_c, boss_c),
-            (far, boss_c),
-            (boss_c, far),
-            (5.0, 5.0),
-            (far, far),
-        ] {
-            req.probe_rays.push((DVec3::new(x, y, -100.0), DVec3::Z));
-        }
-    }
+    crate::builders::world_context::apply_sim_plan_to_request(&world.cursor.sim_plan, &mut req);
 
     let mut sim = world.driver.simulate_setup(req)?;
     world.mark_driver_exercised();

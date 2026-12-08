@@ -679,17 +679,37 @@ fn negative_through_hole_fill_behavior_template_rejects_inverted_toolpath_state(
     let reg = build_default_registry();
     let mut world = fresh_world("neg/through_hole");
 
-    // Set up the real hollow ring project & CAD doc via the canonical Given step.
-    if let Err(err) = invoke_step(
-        &reg,
-        StepKind::Given,
-        "a setup with a hollow ring part and 3D Adaptive roughing operations comparing filled versus unfilled model silhouette through-holes",
-        &mut world,
-    ) {
-        panic!("hollow ring setup failed: {err}");
+    // Set up the real hollow ring project & CAD doc via the composable contextual Given steps.
+    for step_text in [
+        "a hollow-ring 3D model",
+        "a 3-axis setup with rectangular-box stock",
+        "a 3d-adaptive operation with a smaller-flat-endmill cutter",
+        "a model-silhouette boundary with filled-through-holes",
+        "a 3d-adaptive operation with a smaller-flat-endmill cutter",
+        "a model-silhouette boundary with unfilled-through-holes",
+    ] {
+        if let Err(err) = invoke_step(&reg, StepKind::Given, step_text, &mut world) {
+            panic!("hollow ring contextual step `{step_text}` failed: {err}");
+        }
     }
 
-    let r_inner = world.cam_boundaries.ring_r_inner_mm;
+    let r_inner = match world
+        .cursor
+        .require_model_features()
+        .ok()
+        .and_then(|f| f.inner_hole_radius_mm)
+    {
+        Some(r) => r,
+        None => panic!("missing hollow ring ModelFeatures.inner_hole_radius_mm"),
+    };
+    let (fill_s, fill_o) = match world.cursor.op_by_tag(crate::context::OpTag::FilledHoles) {
+        Ok(c) => c,
+        Err(e) => panic!("missing FilledHoles OpTag: {e}"),
+    };
+    let (keep_s, keep_o) = match world.cursor.op_by_tag(crate::context::OpTag::UnfilledHoles) {
+        Ok(c) => c,
+        Err(e) => panic!("missing UnfilledHoles OpTag: {e}"),
+    };
 
     // Build TWO intentionally inverted defective toolpaths:
     // 1. `tp_skips_center`: cuts only on the outer rim (far outside r_inner), violating `FilledMachinesInside`!
@@ -714,24 +734,26 @@ fn negative_through_hole_fill_behavior_template_rejects_inverted_toolpath_state(
     b_inner.linear_to(DVec3::new(1.0, 0.0, -2.0), 800.0, MotionRole::Cut);
     let tp_cuts_center = Arc::new(b_inner.finish());
 
-    let (hash_fill, hash_keep) = {
+    let (fill_id, keep_id, hash_fill, hash_keep) = {
         let Some(project) = world.project.as_ref() else {
             panic!("missing hollow ring project");
         };
+        let fill_id = project.setups[fill_s].operations[fill_o].id.clone();
+        let keep_id = project.setups[keep_s].operations[keep_o].id.clone();
         let snap = world
             .toolpath_cache
             .snapshot_hashes(project, world.cad_revision);
-        match (snap.op_hash(0, 0), snap.op_hash(1, 0)) {
-            (Some(hf), Some(hk)) => (hf, hk),
+        match (snap.op_hash(fill_s, fill_o), snap.op_hash(keep_s, keep_o)) {
+            (Some(hf), Some(hk)) => (fill_id, keep_id, hf, hk),
             other => panic!("missing hollow ring operation hashes: {other:?}"),
         }
     };
     world
         .toolpath_cache
-        .insert("op_ring_fill", hash_fill, tp_skips_center);
+        .insert(&fill_id, hash_fill, tp_skips_center);
     world
         .toolpath_cache
-        .insert("op_ring_keep", hash_keep, tp_cuts_center);
+        .insert(&keep_id, hash_keep, tp_cuts_center);
 
     // Inverted filled toolpath (skips central void) MUST fail `FilledMachinesInside`.
     assert!(matches!(

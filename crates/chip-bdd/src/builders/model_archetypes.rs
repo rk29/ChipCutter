@@ -5,8 +5,6 @@
 //! [`CadDocument`], raw disk bytes, and structured [`ModelFeatures`] metadata so downstream
 //! contextual builders and `Then` assertions auto-size from exact generated dimensions.
 
-#![allow(dead_code)] // Wired into contextual step bindings in p40-m2; exercised by context_tests in p40-m1.
-
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use chip_cad::{

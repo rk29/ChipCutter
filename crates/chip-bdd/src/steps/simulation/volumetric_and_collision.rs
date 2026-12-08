@@ -2,11 +2,11 @@
 //! smooth visual preview BDD steps.
 
 use chip_cam::{
-    BoxAnchor27, FixtureBody, FixtureKind, FixtureZRef, GeometrySelectionItem, HeightReference,
-    HeightSpec, MotionRole, Operation, OperationKind, PocketStrategyKind, Rotary2LinearParams,
-    RotaryAxisKind, RotaryConfig, RotaryDirection, RotaryDriveMode, RotaryPatternMode,
-    SlotUndercutMode, SlotUndercutParams, SlotUndercutPreset, StockAxis, StrategyParams,
-    ToolpathBuilder, UndercutEntryMode, WcsOriginMode,
+    BoxAnchor27, FixtureKind, GeometrySelectionItem, HeightReference, HeightSpec, MotionRole,
+    Operation, OperationKind, PocketStrategyKind, Rotary2LinearParams, RotaryAxisKind,
+    RotaryConfig, RotaryDirection, RotaryDriveMode, RotaryPatternMode, SlotUndercutMode,
+    SlotUndercutParams, SlotUndercutPreset, StockAxis, StrategyParams, ToolpathBuilder,
+    UndercutEntryMode, WcsOriginMode,
 };
 use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, DVec3, ParamLength};
 use chip_project::generate_project_blocking;
@@ -26,9 +26,8 @@ use crate::{
         project::{
             build_plate_project_and_doc_named, build_plate_project_with_stock, fixed_cylinder_stock,
         },
-        tools::{
-            custom_flat_endmill_with_preset, find_ball_endmill_id, find_flat_endmill_id, slot_mill,
-        },
+        tools::{find_ball_endmill_id, find_flat_endmill_id, slot_mill},
+        world_context::{ContextCutterClass, resolve_or_embed_cutter},
     },
     driver::{DriverSimResult, DriverSimSetupRequest},
     registry::{StepError, StepRegistry},
@@ -37,34 +36,10 @@ use crate::{
 };
 
 pub fn register(reg: &mut StepRegistry) {
-    // ── Crash & gouge detection (6-rule verification) ──────────────────────────────────────────
-    reg.given(
-        "a setup with uncut raw stock and an operation whose rapid clearance height drops below the stock top",
-        given_setup_with_rapid_below_stock_top,
-    );
-
-    reg.given(
-        "a setup with a 3D part model and an operation cutting deeper into the part than the gouge tolerance",
-        given_setup_cutting_deeper_than_gouge_tol,
-    );
-
-    reg.given(
-        "a setup with raw stock, a workholding clamp overlapping the cut path, and a spoilboard with a positive allowed overcut",
-        given_setup_with_clamp_and_spoilboard,
-    );
+    // ── Crash & gouge detection (6-rule verification — contextual Given builders in steps/contextual) ──
     reg.when(
         "I configure a shallow through-cut within the spoilboard's allowed overcut",
         when_configure_spoilboard_overcut,
-    );
-
-    reg.given(
-        "a setup with deep uncut stock and a cutter whose stickout is shorter than the cut depth",
-        given_setup_with_short_stickout_cutter,
-    );
-
-    reg.given(
-        "a setup with uncut stock and a single-depth cut deeper than the cutter flute length",
-        given_setup_with_cut_deeper_than_flute_length,
     );
 
     // ── Volumetric 3D & 4th-axis rotary simulation ─────────────────────────────────────────────
@@ -214,90 +189,7 @@ pub fn verify_sim_has_no_diagnostic(
     verify_diagnostics_lack(&sim.diagnostics, forbidden_kind)
 }
 
-// ── Rapid Crash Detection ────────────────────────────────────────────────────────────────────────
-
-fn given_setup_with_rapid_below_stock_top(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("rapid_part_x_mm", 56.0, 74.0, 2.0);
-    let ly = world.rng.f64_step("rapid_part_y_mm", 40.0, 56.0, 2.0);
-    let lz = world.rng.f64_step("rapid_part_z_mm", 14.0, 20.0, 1.0);
-    let crash_depth = world.rng.f64_step("rapid_crash_depth_mm", 1.5, 3.0, 0.5);
-    let top_extra = crash_depth + 3.0;
-
-    let (mut project, doc, step_bytes) = build_plate_project_with_stock(
-        "Rapid Crash Sim Project",
-        "bdd_rapid_crash.step",
-        [lx, ly, lz],
-        2.0,
-        top_extra,
-        0.0,
-    )?;
-    world.set_primary_model_bytes("bdd_rapid_crash.step", step_bytes);
-    let tool_id = find_flat_endmill_id(&project)?;
-    let preset_id = project
-        .tool(&tool_id)
-        .and_then(|t| t.presets.first().map(|p| p.id.clone()));
-
-    // Two disjoint interior pockets separated by an uncut central island so the G0 linking rapid
-    // at `Clearance/Retract = StockTop - crash_depth` sweeps directly through solid uncut stock!
-    let mut sk = SketchLayer::new("sk_two_pockets", "Two Disjoint Pockets", "setup_1");
-    sk.anchor = SketchAnchor::SetupXy {
-        setup_id: "setup_1".to_string(),
-        plane_ref: SketchPlaneRef::StockTop,
-        z_offset: ParamLength::from_mm(0.0),
-    };
-    sk.entities.push(SketchEntityEntry {
-        id: "e_pocket_left".to_string(),
-        name: "Left Pocket".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(rect_ccw_polyline(-22.0, -8.0, -10.0, 8.0)),
-    });
-    sk.entities.push(SketchEntityEntry {
-        id: "e_pocket_right".to_string(),
-        name: "Right Pocket".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(rect_ccw_polyline(10.0, -8.0, 22.0, 8.0)),
-    });
-    sk.rebuild_regions(None);
-    if sk.regions.len() < 2 {
-        return Err(StepError::Execution(format!(
-            "expected 2 disjoint pocket regions, got {}",
-            sk.regions.len()
-        )));
-    }
-    let selections: Vec<GeometrySelectionItem> = sk
-        .regions
-        .iter()
-        .map(|r| GeometrySelectionItem::SketchRegion {
-            sketch_id: "sk_two_pockets".to_string(),
-            region_id: r.id.clone(),
-        })
-        .collect();
-    project.sketches.push(sk);
-
-    let mut op = Operation::new("op_low_rapid", "Low Rapid Pockets", OperationKind::Pocket2D);
-    op.tool_id = Some(tool_id);
-    op.preset_id = preset_id;
-    op.selections = selections;
-    // Valid monotonic height hierarchy (Clearance >= Retract >= Feed >= Top >= Bottom),
-    // but Clearance/Retract intentionally lie BELOW StockTop so G0 rapids sweep through uncut stock!
-    op.heights.clearance = HeightSpec::new(HeightReference::StockTop, -crash_depth);
-    op.heights.retract = HeightSpec::new(HeightReference::StockTop, -crash_depth);
-    op.heights.feed = HeightSpec::new(HeightReference::StockTop, -(crash_depth + 0.4));
-    op.heights.top = HeightSpec::new(HeightReference::StockTop, -(crash_depth + 0.5));
-    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -(crash_depth + 1.5));
-    op.passes.multiple_depths = false;
-    if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
-        p.strategy = PocketStrategyKind::ContourParallel;
-    }
-    project.setups[0].operations.push(op);
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.simulation.part_size_xyz_mm = [lx, ly, lz];
-    Ok(())
-}
+// ── Rapid Crash & Target-Part Gouge Diagnostics ──────────────────────────────────────────────────
 
 pub(super) fn then_sim_reports_critical_rapid_crash(world: &mut BddWorld) -> Result<(), StepError> {
     let sim = world
@@ -309,45 +201,6 @@ pub(super) fn then_sim_reports_critical_rapid_crash(world: &mut BddWorld) -> Res
         SimIssueKind::RapidIntoStock,
         Some(SimSeverity::CriticalError),
     )
-}
-
-// ── Target-Part Gouge Detection ──────────────────────────────────────────────────────────────────
-
-fn given_setup_cutting_deeper_than_gouge_tol(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("gouge_part_x_mm", 44.0, 64.0, 2.0);
-    let ly = world.rng.f64_step("gouge_part_y_mm", 34.0, 52.0, 2.0);
-    let lz = world.rng.f64_step("gouge_part_z_mm", 12.0, 18.0, 1.0);
-    let top_extra = world.rng.f64_step("gouge_top_extra_mm", 1.0, 2.5, 0.5);
-    let gouge_depth = world.rng.f64_step("gouge_excess_mm", 0.6, 2.0, 0.2);
-
-    let (mut project, doc, step_bytes) = build_plate_project_with_stock(
-        "Target Gouge Sim Project",
-        "bdd_target_gouge.step",
-        [lx, ly, lz],
-        2.0,
-        top_extra,
-        0.0,
-    )?;
-    world.set_primary_model_bytes("bdd_target_gouge.step", step_bytes);
-    let tool_id = find_flat_endmill_id(&project)?;
-    let preset_id = project
-        .tool(&tool_id)
-        .and_then(|t| t.presets.first().map(|p| p.id.clone()));
-
-    let mut op = Operation::new("op_gouge_face", "Over-Deep Facing", OperationKind::Facing);
-    op.tool_id = Some(tool_id);
-    op.preset_id = preset_id;
-    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    // Intentionally plunge deeper than ModelTop by `gouge_depth` (> 0.05 mm gouge tolerance)
-    op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -gouge_depth);
-    op.passes.multiple_depths = false;
-    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-    project.setups[0].operations.push(op);
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.simulation.part_size_xyz_mm = [lx, ly, lz];
-    Ok(())
 }
 
 pub(super) fn then_sim_reports_critical_target_gouge(
@@ -365,33 +218,6 @@ pub(super) fn then_sim_reports_critical_target_gouge(
 }
 
 // ── Clamp Strike vs Spoilboard Allowed Overcut ───────────────────────────────────────────────────
-
-fn given_setup_with_clamp_and_spoilboard(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("fixsim_part_x_mm", 48.0, 68.0, 2.0);
-    let ly = world.rng.f64_step("fixsim_part_y_mm", 38.0, 54.0, 2.0);
-    let lz = world.rng.f64_step("fixsim_part_z_mm", 8.0, 12.0, 1.0);
-    let allowed_overcut = world
-        .rng
-        .f64_step("spoilboard_allowed_overcut_mm", 0.8, 1.8, 0.2);
-    let shallow_frac = world.rng.f64_range("spoilboard_shallow_frac", 0.25, 0.65);
-    let shallow_overcut = (allowed_overcut * shallow_frac).max(0.15);
-
-    let (project, doc, step_bytes) = build_plate_project_with_stock(
-        "Fixture Collision & Spoilboard Project",
-        "bdd_fix_spoilboard.step",
-        [lx, ly, lz],
-        3.0,
-        1.0,
-        0.0,
-    )?;
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.set_primary_model_bytes("bdd_fix_spoilboard.step", step_bytes);
-    world.simulation.part_size_xyz_mm = [lx, ly, lz];
-    world.simulation.allowed_overcut_mm = allowed_overcut;
-    world.simulation.shallow_overcut_mm = shallow_overcut;
-    Ok(())
-}
 
 fn when_configure_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepError> {
     world.simulation.pending_spoilboard_overcut = true;
@@ -428,6 +254,8 @@ pub(super) fn try_sim_rotary_case(world: &mut BddWorld) -> Option<Result<(), Ste
 }
 
 fn when_simulate_clamp_strike(world: &mut BddWorld) -> Result<(), StepError> {
+    let tool_id = resolve_or_embed_cutter(world, ContextCutterClass::FlatEndmill)?;
+    let setup_idx = world.cursor.active_setup_idx.unwrap_or(0);
     let mut proj_clamp = world
         .project
         .as_ref()
@@ -442,31 +270,19 @@ fn when_simulate_clamp_strike(world: &mut BddWorld) -> Result<(), StepError> {
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let tool_id = find_flat_endmill_id(&proj_clamp)?;
     let preset_id = proj_clamp
         .tool(&tool_id)
         .and_then(|t| t.presets.first().map(|p| p.id.clone()));
 
-    // Clamp sitting directly on top of the stock while Facing sweeps through it
-    proj_clamp.setups[0].auto_avoid_fixtures_on_rapids = false;
-    let mut clamp = FixtureBody::default_toe_clamp(
-        "fix_clamp_hit",
-        "Struck Toe Clamp",
-        DVec2::new(0.0, 0.0),
-        0.0,
-    );
-    if let FixtureKind::ToeClamp {
-        z_reference,
-        strap_height,
-        stud_height_above_strap,
-        ..
-    } = &mut clamp.kind
-    {
-        *z_reference = FixtureZRef::StockTop;
-        *strap_height = ParamLength::from_mm(8.0);
-        *stud_height_above_strap = ParamLength::from_mm(10.0);
-    }
-    proj_clamp.setups[0].fixtures.push(clamp);
+    let setup = proj_clamp
+        .setups
+        .get_mut(setup_idx)
+        .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
+    // Keep only non-spoilboard clamping fixtures attached by contextual Given steps.
+    setup
+        .fixtures
+        .retain(|f| !matches!(f.kind, FixtureKind::Spoilboard { .. }));
+    setup.auto_avoid_fixtures_on_rapids = false;
 
     let mut op_clamp = Operation::new("op_hit_clamp", "Unprotected Facing", OperationKind::Facing);
     op_clamp.tool_id = Some(tool_id);
@@ -475,7 +291,7 @@ fn when_simulate_clamp_strike(world: &mut BddWorld) -> Result<(), StepError> {
     op_clamp.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
     op_clamp.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
     op_clamp.passes.multiple_depths = false;
-    proj_clamp.setups[0].operations.push(op_clamp);
+    setup.operations.push(op_clamp);
 
     let mut cache_clamp = chip_project::ToolpathCache::new(16);
     if world.driver_kind == crate::driver::DriverKind::InProcess {
@@ -489,7 +305,7 @@ fn when_simulate_clamp_strike(world: &mut BddWorld) -> Result<(), StepError> {
     }
     let sim_clamp = world.driver.simulate_setup(DriverSimSetupRequest::new(
         &proj_clamp,
-        0,
+        setup_idx,
         doc,
         1,
         &cache_clamp,
@@ -504,6 +320,18 @@ fn when_simulate_clamp_strike(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn when_simulate_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepError> {
+    let tool_id = resolve_or_embed_cutter(world, ContextCutterClass::FlatEndmill)?;
+    let setup_idx = world.cursor.active_setup_idx.unwrap_or(0);
+    let shallow_overcut = world
+        .cursor
+        .sim_plan
+        .spoilboard_shallow_overcut_mm
+        .ok_or_else(|| {
+            StepError::MissingState("ContextSimPlan.spoilboard_shallow_overcut_mm".to_string())
+        })?;
+    let features = world.cursor.require_model_features()?;
+    let (lx, ly) = (features.size_mm.x, features.size_mm.y);
+
     let mut proj_spoil = world
         .project
         .as_ref()
@@ -517,25 +345,28 @@ fn when_simulate_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepErro
     let model_ref = model_bytes
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let allowed_overcut = world.simulation.allowed_overcut_mm;
-    let shallow_overcut = world.simulation.shallow_overcut_mm;
-    let [lx, ly, _lz] = world.simulation.part_size_xyz_mm;
 
-    let tool_id = find_flat_endmill_id(&proj_spoil)?;
     let preset_id = proj_spoil
         .tool(&tool_id)
         .and_then(|t| t.presets.first().map(|p| p.id.clone()));
 
-    // Spoilboard beneath StockBottom with allowed_overcut, cut shallowly within allowance
-    let mut spoilboard = FixtureBody::default_spoilboard("fix_spoil", "MDF Spoilboard");
-    spoilboard.allowed_overcut = ParamLength::from_mm(allowed_overcut);
-    proj_spoil.setups[0].fixtures.push(spoilboard);
+    let setup_id = {
+        let setup = proj_spoil
+            .setups
+            .get_mut(setup_idx)
+            .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
+        // Isolate the spoilboard fixture configured by contextual Given steps for the overcut test.
+        setup
+            .fixtures
+            .retain(|f| matches!(f.kind, FixtureKind::Spoilboard { .. }));
+        setup.id.clone()
+    };
 
     let half_w = 0.25 * lx;
     let half_h = 0.25 * ly;
-    let mut sk = SketchLayer::new("sk_thru_pocket", "Through Pocket", "setup_1");
+    let mut sk = SketchLayer::new("sk_thru_pocket", "Through Pocket", &setup_id);
     sk.anchor = SketchAnchor::SetupXy {
-        setup_id: "setup_1".to_string(),
+        setup_id,
         plane_ref: SketchPlaneRef::StockTop,
         z_offset: ParamLength::from_mm(0.0),
     };
@@ -571,7 +402,9 @@ fn when_simulate_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepErro
     if let StrategyParams::Pocket2D(p) = op_spoil.strategy_mut() {
         p.strategy = PocketStrategyKind::ContourParallel;
     }
-    proj_spoil.setups[0].operations.push(op_spoil);
+    if let Some(setup) = proj_spoil.setups.get_mut(setup_idx) {
+        setup.operations.push(op_spoil);
+    }
 
     let mut cache_spoil = chip_project::ToolpathCache::new(16);
     if world.driver_kind == crate::driver::DriverKind::InProcess {
@@ -585,7 +418,7 @@ fn when_simulate_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepErro
     }
     let sim_spoil = world.driver.simulate_setup(DriverSimSetupRequest::new(
         &proj_spoil,
-        0,
+        setup_idx,
         doc,
         1,
         &cache_spoil,
@@ -632,85 +465,7 @@ fn then_spoilboard_sim_reports_no_fixture_collision(world: &mut BddWorld) -> Res
     verify_diagnostics_lack(&sim.diagnostics, SimIssueKind::FixtureCollision)
 }
 
-// ── Tool Holder Collision ────────────────────────────────────────────────────────────────────────
-
-fn given_setup_with_short_stickout_cutter(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("holder_part_x_mm", 56.0, 74.0, 2.0);
-    let ly = world.rng.f64_step("holder_part_y_mm", 46.0, 62.0, 2.0);
-    let lz = world.rng.f64_step("holder_part_z_mm", 22.0, 28.0, 2.0);
-    let stickout = world
-        .rng
-        .f64_step("holder_short_stickout_mm", 7.0, 10.0, 1.0);
-    let cut_depth = stickout + world.rng.f64_step("holder_extra_depth_mm", 4.0, 7.0, 1.0);
-
-    let (mut project, doc, step_bytes) = build_plate_project_with_stock(
-        "Holder Collision Sim Project",
-        "bdd_holder_collision.step",
-        [lx, ly, lz],
-        2.0,
-        2.0,
-        0.0,
-    )?;
-    world.set_primary_model_bytes("bdd_holder_collision.step", step_bytes);
-
-    let short_tool = custom_flat_endmill_with_preset(
-        "tool_short_stickout",
-        91,
-        6.0,
-        stickout.min(7.0),
-        stickout,
-    );
-    let preset_id = short_tool.presets.first().map(|p| p.id.clone());
-    let tool_id = short_tool.id.clone();
-    project.ensure_tool_embedded(&short_tool);
-
-    // Narrow interior pocket surrounded by uncut stock walls so the wide collet/holder strikes the rim!
-    let half_w = world
-        .rng
-        .f64_step("holder_pocket_half_w_mm", 7.0, 10.0, 1.0);
-    let mut sk = SketchLayer::new("sk_deep_pocket", "Deep Narrow Pocket", "setup_1");
-    sk.anchor = SketchAnchor::SetupXy {
-        setup_id: "setup_1".to_string(),
-        plane_ref: SketchPlaneRef::StockTop,
-        z_offset: ParamLength::from_mm(0.0),
-    };
-    sk.entities.push(SketchEntityEntry {
-        id: "e_deep_pocket".to_string(),
-        name: "Deep Pocket".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(rect_ccw_polyline(-half_w, -half_w, half_w, half_w)),
-    });
-    sk.rebuild_regions(None);
-    let reg_id = sk
-        .regions
-        .first()
-        .ok_or_else(|| StepError::Execution("holder pocket sketch has no region".to_string()))?
-        .id
-        .clone();
-    project.sketches.push(sk);
-
-    let mut op = Operation::new("op_deep_pocket", "Deep Pocket", OperationKind::Pocket2D);
-    op.tool_id = Some(tool_id);
-    op.preset_id = preset_id;
-    op.selections.push(GeometrySelectionItem::SketchRegion {
-        sketch_id: "sk_deep_pocket".to_string(),
-        region_id: reg_id,
-    });
-    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -cut_depth);
-    op.passes.multiple_depths = true;
-    op.passes.max_stepdown = ParamLength::from_mm(3.0);
-    if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
-        p.strategy = PocketStrategyKind::ContourParallel;
-    }
-    project.setups[0].operations.push(op);
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.simulation.part_size_xyz_mm = [lx, ly, lz];
-    Ok(())
-}
+// ── Tool Holder Collision & Flute-Reach Diagnostics ──────────────────────────────────────────────
 
 pub(super) fn then_sim_reports_critical_holder_collision(
     world: &mut BddWorld,
@@ -724,52 +479,6 @@ pub(super) fn then_sim_reports_critical_holder_collision(
         SimIssueKind::HolderCollision,
         Some(SimSeverity::CriticalError),
     )
-}
-
-// ── Flute-Reach Diagnostic ───────────────────────────────────────────────────────────────────────
-
-fn given_setup_with_cut_deeper_than_flute_length(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("flute_part_x_mm", 46.0, 66.0, 2.0);
-    let ly = world.rng.f64_step("flute_part_y_mm", 36.0, 52.0, 2.0);
-    let lz = world.rng.f64_step("flute_part_z_mm", 14.0, 20.0, 1.0);
-    let flute_len = world.rng.f64_step("flute_short_len_mm", 4.0, 6.0, 0.5);
-    let excess = world.rng.f64_step("flute_excess_depth_mm", 2.0, 4.0, 0.5);
-    let cut_depth = flute_len + excess;
-    let top_extra = cut_depth + 2.0;
-
-    let (mut project, doc, step_bytes) = build_plate_project_with_stock(
-        "Flute Reach Sim Project",
-        "bdd_flute_reach.step",
-        [lx, ly, lz],
-        2.0,
-        top_extra,
-        0.0,
-    )?;
-    world.set_primary_model_bytes("bdd_flute_reach.step", step_bytes);
-
-    // Short flute length with generous stickout so shank rubs uncut stock without hitting the holder
-    let short_flute_tool =
-        custom_flat_endmill_with_preset("tool_short_flute", 92, 6.0, flute_len, 30.0);
-    let preset_id = short_flute_tool.presets.first().map(|p| p.id.clone());
-    let tool_id = short_flute_tool.id.clone();
-    project.ensure_tool_embedded(&short_flute_tool);
-
-    let mut op = Operation::new(
-        "op_deep_face",
-        "Single-Depth Deep Cut",
-        OperationKind::Facing,
-    );
-    op.tool_id = Some(tool_id);
-    op.preset_id = preset_id;
-    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -cut_depth);
-    op.passes.multiple_depths = false;
-    project.setups[0].operations.push(op);
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.simulation.part_size_xyz_mm = [lx, ly, lz];
-    Ok(())
 }
 
 pub(super) fn then_sim_reports_flute_reach_diagnostic(
