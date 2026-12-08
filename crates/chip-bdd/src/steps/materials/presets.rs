@@ -25,10 +25,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "I invoke Undo to restore the prior cutting preset",
         when_invoke_undo_to_restore_prior_cutting_preset,
     );
-    reg.then(
-        "Undo restores the prior cutting preset",
-        then_undo_restores_prior_cutting_preset,
-    );
 
     // ── behavior/cam/workpiece_material_presets.feature ──────────────────────────────────────
     reg.given(
@@ -122,7 +118,9 @@ fn when_invoke_undo_to_restore_prior_cutting_preset(world: &mut BddWorld) -> Res
     Ok(())
 }
 
-fn then_undo_restores_prior_cutting_preset(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn then_undo_restores_prior_cutting_preset(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let expected = world
         .materials
         .expected_preset_id_after_undo

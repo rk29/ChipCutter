@@ -20,7 +20,10 @@ use chip_tools::{CutterGeometry, default_starter_tool_library};
 use crate::{
     driver::DriverPostRequest,
     registry::{StepError, StepRegistry},
-    steps::cad::build_parametric_plate_step,
+    steps::{
+        cad::build_parametric_plate_step,
+        params::{PostRejectReason, ProfileKind},
+    },
     world::BddWorld,
 };
 
@@ -43,10 +46,10 @@ pub fn register(reg: &mut StepRegistry) {
         then_cloned_custom_profile_persists_updates,
     );
 
-    // Built-in post-processor read-only guards & custom cloning
-    reg.given(
-        "a built-in read-only post-processor profile",
-        given_builtin_readonly_post_profile,
+    // Built-in post-processor & machine read-only guards & custom cloning
+    reg.given_param(
+        "a built-in read-only {profile:ProfileKind} profile",
+        given_builtin_readonly_profile,
     );
     reg.when(
         "I delete the custom post-processor profile",
@@ -62,13 +65,9 @@ pub fn register(reg: &mut StepRegistry) {
         "a setup with no enabled operations and a custom post-processor profile containing unsafe injected control characters",
         given_empty_setup_and_unsafe_control_char_post,
     );
-    reg.then(
-        "G-code posting rejects the empty setup with a clear error",
-        then_post_rejects_empty_setup,
-    );
-    reg.then(
-        "G-code posting rejects the unsafe injected control characters with a clear error",
-        then_post_rejects_unsafe_control_chars,
+    reg.then_param(
+        "G-code posting rejects the {reason:PostRejectReason} with a clear error",
+        then_post_rejects_reason,
     );
 
     // CLI build pre-post crash gate
@@ -86,10 +85,6 @@ pub fn register(reg: &mut StepRegistry) {
     );
 
     // Built-in machine profile read-only guards & cloning
-    reg.given(
-        "a built-in read-only machine profile",
-        given_builtin_readonly_machine_profile,
-    );
     reg.then(
         "the built-in machine profile remains read-only",
         then_builtin_machine_profile_remains_readonly,
@@ -102,7 +97,29 @@ pub fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Built-in post-processor guards & custom cloning ──────────────────────────────────────────────
+// ── Built-in post-processor & machine guards & custom cloning ────────────────────────────────────
+
+fn given_builtin_readonly_profile(
+    world: &mut BddWorld,
+    profile: ProfileKind,
+) -> Result<(), StepError> {
+    match profile {
+        ProfileKind::Machine => given_builtin_readonly_machine_profile(world),
+        ProfileKind::PostProcessor => given_builtin_readonly_post_profile(world),
+    }
+}
+
+fn then_post_rejects_reason(
+    world: &mut BddWorld,
+    reason: PostRejectReason,
+) -> Result<(), StepError> {
+    match reason {
+        PostRejectReason::EmptySetup => then_post_rejects_empty_setup(world),
+        PostRejectReason::UnsafeInjectedControlChars => {
+            then_post_rejects_unsafe_control_chars(world)
+        }
+    }
+}
 
 fn given_builtin_readonly_post_profile(world: &mut BddWorld) -> Result<(), StepError> {
     let builtins = builtin_post_profiles();

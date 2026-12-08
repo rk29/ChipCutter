@@ -41,7 +41,10 @@ use crate::{
         new_headless_app, pump_ui_frame,
     },
     registry::{StepError, StepRegistry},
-    steps::cad::build_parametric_plate_step,
+    steps::{
+        cad::build_parametric_plate_step,
+        params::{FormulaInputKind, ViewportPickRole},
+    },
     world::BddWorld,
 };
 
@@ -115,13 +118,9 @@ pub fn register(reg: &mut StepRegistry) {
         "a formula expression input configured with generated cutting tool and stock variables",
         given_expression_input_with_scoped_vars,
     );
-    reg.when(
-        "I enter valid mixed-unit and variable formula expressions into the input",
-        when_enter_valid_expressions,
-    );
-    reg.when(
-        "I enter an invalid formula expression into the input",
-        when_enter_invalid_expression,
+    reg.when_param(
+        "I enter {kind:FormulaInputKind} into the input",
+        when_enter_formula_input,
     );
     reg.then(
         "the valid mixed-unit and variable expressions evaluate to exact lengths",
@@ -163,22 +162,41 @@ pub fn register(reg: &mut StepRegistry) {
         "an open CAD model with planar faces and cylindrical through-holes in the 3D viewport",
         given_open_cad_model_in_3d_viewport,
     );
-    reg.when(
-        "I pick a planar face and a cylindrical bore in the 3D viewport for cutting targets",
-        when_pick_face_and_bore_for_cutting_targets,
+    reg.when_param(
+        "I pick a planar face and a cylindrical bore in the 3D viewport for {role:ViewportPickRole} targets",
+        when_pick_face_and_bore_for_targets,
     );
-    reg.when(
-        "I pick a planar face and a cylindrical bore in the 3D viewport for keep-out targets",
-        when_pick_face_and_bore_for_keepout_targets,
+    reg.then_param(
+        "the {role:ViewportPickRole} target viewport picks bind the exact targeted planar face and cylindrical bore",
+        then_verify_viewport_picks_for_role,
     );
-    reg.then(
-        "the cutting target viewport picks bind the exact targeted planar face and cylindrical bore",
-        then_verify_cutting_viewport_picks,
-    );
-    reg.then(
-        "the keep-out target viewport picks bind the exact targeted planar face and cylindrical bore",
-        then_verify_keepout_viewport_picks,
-    );
+}
+
+fn when_enter_formula_input(world: &mut BddWorld, kind: FormulaInputKind) -> Result<(), StepError> {
+    match kind {
+        FormulaInputKind::ValidMixedUnitAndVariables => when_enter_valid_expressions(world),
+        FormulaInputKind::InvalidExpression => when_enter_invalid_expression(world),
+    }
+}
+
+fn when_pick_face_and_bore_for_targets(
+    world: &mut BddWorld,
+    role: ViewportPickRole,
+) -> Result<(), StepError> {
+    match role {
+        ViewportPickRole::Cutting => when_pick_face_and_bore_for_cutting_targets(world),
+        ViewportPickRole::KeepOut => when_pick_face_and_bore_for_keepout_targets(world),
+    }
+}
+
+fn then_verify_viewport_picks_for_role(
+    world: &mut BddWorld,
+    role: ViewportPickRole,
+) -> Result<(), StepError> {
+    match role {
+        ViewportPickRole::Cutting => then_verify_cutting_viewport_picks(world),
+        ViewportPickRole::KeepOut => then_verify_keepout_viewport_picks(world),
+    }
 }
 
 // ── Shared headless egui helpers ────────────────────────────────────────────────────────────────

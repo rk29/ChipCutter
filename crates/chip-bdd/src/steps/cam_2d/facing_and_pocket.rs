@@ -57,10 +57,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 
     // File 4: contour_tabs_and_rest.feature
-    reg.given(
-        "rectangular holding tabs shorter than the part height",
-        given_setup_with_outer_contour_rectangular_tabs,
-    );
     reg.then(
         "the toolpath retracts vertically up and bridges horizontally across every generated rectangular tab location",
         then_toolpath_retracts_vertically_over_rectangular_tabs,
@@ -674,7 +670,9 @@ fn given_setup_with_wide_inside_out_pocket_small_leaf(
 
 // ── File 4: Rectangular Holding Tabs & 2D Rest Machining ─────────────────────────────────────────
 
-fn given_setup_with_outer_contour_rectangular_tabs(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn given_setup_with_outer_contour_rectangular_tabs(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let st = world
         .holding_tabs
         .as_ref()

@@ -13,6 +13,10 @@ mod workspace_polish;
 use crate::registry::StepRegistry;
 
 pub use mcp_agent_status::McpAgentStatusCapture;
+#[cfg(test)]
+pub use mcp_agent_status::{
+    TrackedAgentSession, verify_status_bar_active_connections, verify_status_bar_plural_multi_agent,
+};
 pub use state::GuiState;
 #[cfg(test)]
 pub use viewport_and_hover::{

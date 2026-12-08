@@ -63,10 +63,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_viewport_camera_perturbed_away_from_default,
     );
     reg.given(
-        "the local automation server is configured for local mode",
-        given_mcp_configured_for_local_mode,
-    );
-    reg.given(
         "the local automation server is configured for network mode without an access token",
         given_mcp_configured_for_network_without_token,
     );
@@ -200,15 +196,6 @@ fn given_open_desktop_workspace(world: &mut BddWorld) -> Result<(), StepError> {
         frame_time: 1.0,
         ..Default::default()
     };
-    Ok(())
-}
-
-fn given_mcp_configured_for_local_mode(world: &mut BddWorld) -> Result<(), StepError> {
-    let app =
-        world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
-    app.configure_mcp_prefs_headless("127.0.0.1", 0, None);
     Ok(())
 }
 

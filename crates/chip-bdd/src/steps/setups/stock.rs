@@ -10,6 +10,7 @@ use super::{helpers::verify_validation_report_has_error_matching, state::StockEx
 use crate::{
     builders::project::build_plate_project_and_doc_named,
     registry::{StepError, StepRegistry},
+    steps::params::InvalidCarryoverRef,
     world::BddWorld,
 };
 
@@ -40,14 +41,20 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a multi-setup project with a 3D part model",
         given_multi_setup_project_with_3d_part,
     );
-    reg.when(
-        "I configure stock carryover to reference the same setup",
-        when_configure_carryover_self_reference,
+    reg.when_param(
+        "I configure stock carryover to reference {rel:InvalidCarryoverRef} setup",
+        when_configure_invalid_carryover_ref,
     );
-    reg.when(
-        "I configure stock carryover to reference a later setup",
-        when_configure_carryover_later_setup,
-    );
+}
+
+fn when_configure_invalid_carryover_ref(
+    world: &mut BddWorld,
+    rel: InvalidCarryoverRef,
+) -> Result<(), StepError> {
+    match rel {
+        InvalidCarryoverRef::Later => when_configure_carryover_later_setup(world),
+        InvalidCarryoverRef::Same => when_configure_carryover_self_reference(world),
+    }
 }
 
 // ── Stock Modes & Validation ─────────────────────────────────────────────────────────────────────

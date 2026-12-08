@@ -14,6 +14,7 @@ pub mod keepout_reach;
 pub mod materials;
 pub mod mcp_automation;
 pub mod orientation_workholding;
+pub mod params;
 pub mod post;
 pub mod project;
 pub mod setups;
@@ -26,6 +27,7 @@ use crate::registry::StepRegistry;
 #[must_use]
 pub fn build_default_registry() -> StepRegistry {
     let mut reg = StepRegistry::new();
+    params::register_all(&mut reg);
     cad::register(&mut reg);
     sketches::register(&mut reg);
     setups::register(&mut reg);

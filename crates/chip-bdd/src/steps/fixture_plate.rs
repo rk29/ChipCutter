@@ -29,6 +29,7 @@ use crate::{
     },
     gen_ctx::GenCtx,
     registry::{StepError, StepRegistry},
+    steps::params::DowelPinZDatum,
     world::BddWorld,
 };
 
@@ -75,13 +76,9 @@ pub fn register(reg: &mut StepRegistry) {
         "I run the vise-to-fixture-plate dowel flip wizard with generated plate preset, flip axis, pin count, and clamp count",
         when_run_plate_flip_wizard,
     );
-    reg.when(
-        "I anchor the setup work coordinate system to the reference dowel pin with a stock top Z datum",
-        when_anchor_wcs_to_pin_stock_top,
-    );
-    reg.when(
-        "I anchor the setup work coordinate system to the reference dowel pin with a plate top Z datum",
-        when_anchor_wcs_to_pin_plate_top,
+    reg.when_param(
+        "I anchor the setup work coordinate system to the reference dowel pin with a {datum:DowelPinZDatum} top Z datum",
+        when_anchor_wcs_to_pin_with_z_datum,
     );
     reg.when(
         "I keep the setup work coordinate system at stock center with the opt-in probe macro header enabled",
@@ -503,6 +500,16 @@ fn anchor_wcs_to_pin_with_z_datum(
     world.mark_driver_exercised();
     world.project = Some(project);
     Ok(datum)
+}
+
+fn when_anchor_wcs_to_pin_with_z_datum(
+    world: &mut BddWorld,
+    datum: DowelPinZDatum,
+) -> Result<(), StepError> {
+    match datum {
+        DowelPinZDatum::Plate => when_anchor_wcs_to_pin_plate_top(world),
+        DowelPinZDatum::Stock => when_anchor_wcs_to_pin_stock_top(world),
+    }
 }
 
 fn when_anchor_wcs_to_pin_stock_top(world: &mut BddWorld) -> Result<(), StepError> {

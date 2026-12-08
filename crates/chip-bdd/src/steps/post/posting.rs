@@ -12,14 +12,14 @@ use crate::{
     builders::tools::flat_endmill,
     driver::DriverPostRequest,
     registry::{StepError, StepRegistry},
-    steps::cad::build_parametric_plate_step,
+    steps::{cad::build_parametric_plate_step, params::ToolChangePostTarget},
     world::{AtcPostState, BddWorld},
 };
 
 pub fn register(reg: &mut StepRegistry) {
-    reg.given(
-        "a project targeting an ATC-capable machine profile",
-        given_project_targeting_atc_machine,
+    reg.given_param(
+        "a project targeting {target:ToolChangePostTarget} profile",
+        given_project_targeting_tool_change_profile,
     );
     reg.given(
         "a setup containing generated operations that use distinct tools",
@@ -38,6 +38,18 @@ pub fn register(reg: &mut StepRegistry) {
         "the posted G-code emits a valid ATC tool-change sequence referencing each generated tool number whenever the active tool changes",
         then_gcode_emits_valid_atc_tool_changes,
     );
+}
+
+fn given_project_targeting_tool_change_profile(
+    world: &mut BddWorld,
+    target: ToolChangePostTarget,
+) -> Result<(), StepError> {
+    match target {
+        ToolChangePostTarget::AtcCapableMachine => given_project_targeting_atc_machine(world),
+        ToolChangePostTarget::SplitByToolPostProcessor => {
+            super::dialects_and_split::given_project_targeting_split_by_tool_post(world)
+        }
+    }
 }
 
 fn given_project_targeting_atc_machine(world: &mut BddWorld) -> Result<(), StepError> {

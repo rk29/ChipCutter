@@ -25,6 +25,7 @@ use crate::{
         common::{
             cached_toolpath, flat_endmill, project_with_model, rect_ccw_centered, twist_drill,
         },
+        params::SuppressionOutput,
     },
     world::BddWorld,
 };
@@ -45,13 +46,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "I edit the upstream roughing operation parameters",
         when_edit_upstream_roughing_op,
     );
-    reg.then(
-        "the suppressed operation is excluded from the generated toolpaths",
-        then_suppressed_op_excluded_from_generated_toolpaths,
-    );
-    reg.then(
-        "the suppressed operation is excluded from the posted G-code",
-        then_suppressed_op_excluded_from_posted_gcode,
+    reg.then_param(
+        "the suppressed operation is excluded from the {artifact:SuppressionOutput}",
+        then_suppressed_op_excluded_from_artifact,
     );
     reg.then(
         "both the edited roughing operation and the downstream rest machining operation are flagged out of date",
@@ -288,6 +285,18 @@ fn when_edit_upstream_roughing_op(world: &mut BddWorld) -> Result<(), StepError>
     )?;
     world.mark_driver_exercised();
     Ok(())
+}
+
+fn then_suppressed_op_excluded_from_artifact(
+    world: &mut BddWorld,
+    artifact: SuppressionOutput,
+) -> Result<(), StepError> {
+    match artifact {
+        SuppressionOutput::GeneratedToolpaths => {
+            then_suppressed_op_excluded_from_generated_toolpaths(world)
+        }
+        SuppressionOutput::PostedGcode => then_suppressed_op_excluded_from_posted_gcode(world),
+    }
 }
 
 /// Verifies that the suppressed operation was excluded from `posted_files`.

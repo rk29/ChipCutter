@@ -41,18 +41,10 @@ pub fn register(reg: &mut StepRegistry) {
         "a setup with uncut raw stock and an operation whose rapid clearance height drops below the stock top",
         given_setup_with_rapid_below_stock_top,
     );
-    reg.then(
-        "stock simulation reports a critical rapid crash diagnostic",
-        then_sim_reports_critical_rapid_crash,
-    );
 
     reg.given(
         "a setup with a 3D part model and an operation cutting deeper into the part than the gouge tolerance",
         given_setup_cutting_deeper_than_gouge_tol,
-    );
-    reg.then(
-        "stock simulation reports a critical target-part gouge diagnostic",
-        then_sim_reports_critical_target_gouge,
     );
 
     reg.given(
@@ -68,10 +60,6 @@ pub fn register(reg: &mut StepRegistry) {
         "a setup with deep uncut stock and a cutter whose stickout is shorter than the cut depth",
         given_setup_with_short_stickout_cutter,
     );
-    reg.then(
-        "stock simulation reports a critical tool holder collision diagnostic",
-        then_sim_reports_critical_holder_collision,
-    );
 
     reg.given(
         "a setup with uncut stock and a single-depth cut deeper than the cutter flute length",
@@ -86,10 +74,6 @@ pub fn register(reg: &mut StepRegistry) {
     reg.given(
         "a setup with raw stock and a T-slot undercut operation machined beneath an overhanging roof",
         given_setup_with_tslot_undercut_op,
-    );
-    reg.when(
-        "I run volumetric 3D stock simulation for the setup",
-        when_run_volumetric_stock_simulation,
     );
     reg.then(
         "volumetric stock simulation carves the undercut cavity while preserving the overhanging roof",
@@ -316,7 +300,7 @@ fn given_setup_with_rapid_below_stock_top(world: &mut BddWorld) -> Result<(), St
     Ok(())
 }
 
-fn then_sim_reports_critical_rapid_crash(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_sim_reports_critical_rapid_crash(world: &mut BddWorld) -> Result<(), StepError> {
     let sim = world
         .driver_sim_results
         .first()
@@ -367,7 +351,9 @@ fn given_setup_cutting_deeper_than_gouge_tol(world: &mut BddWorld) -> Result<(),
     Ok(())
 }
 
-fn then_sim_reports_critical_target_gouge(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_sim_reports_critical_target_gouge(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let sim = world
         .driver_sim_results
         .first()
@@ -727,7 +713,9 @@ fn given_setup_with_short_stickout_cutter(world: &mut BddWorld) -> Result<(), St
     Ok(())
 }
 
-fn then_sim_reports_critical_holder_collision(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_sim_reports_critical_holder_collision(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let sim = world
         .driver_sim_results
         .first()
@@ -894,7 +882,7 @@ fn given_setup_with_tslot_undercut_op(world: &mut BddWorld) -> Result<(), StepEr
     Ok(())
 }
 
-fn when_run_volumetric_stock_simulation(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_run_volumetric_stock_simulation(world: &mut BddWorld) -> Result<(), StepError> {
     if let Some(res) = crate::steps::cam_rotary::try_run_volumetric_rotary_sim(world) {
         return res;
     }

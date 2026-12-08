@@ -30,6 +30,7 @@ use crate::{
             generate_project_for_world, make_rect_sketch, make_single_setup_project,
             simulate_project_setup, simulate_setup_for_world, sketch_layer_all, twist_drill,
         },
+        params::EnableDisable,
     },
     world::BddWorld,
 };
@@ -45,13 +46,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a setup with multiple drilled holes and a toe clamp positioned across the rapid path between holes",
         given_drill_holes_with_bridge_clamp,
     );
-    reg.when(
-        "I disable automatic rapid fixture avoidance for the setup",
-        when_disable_rapid_avoid,
-    );
-    reg.when(
-        "I enable automatic rapid fixture avoidance for the setup",
-        when_enable_rapid_avoid,
+    reg.when_param(
+        "I {toggle:EnableDisable} automatic rapid fixture avoidance for the setup",
+        when_toggle_rapid_avoid,
     );
     reg.then(
         "disabling automatic rapid fixture avoidance inserts zero rapid lifts and reports a fixture collision",
@@ -98,6 +95,13 @@ pub(super) fn register(reg: &mut StepRegistry) {
 }
 
 // ── Scenario K1: Automatic rapid fixture avoidance off vs on ─────────────────────────────────────
+
+fn when_toggle_rapid_avoid(world: &mut BddWorld, toggle: EnableDisable) -> Result<(), StepError> {
+    match toggle {
+        EnableDisable::Disable => when_disable_rapid_avoid(world),
+        EnableDisable::Enable => when_enable_rapid_avoid(world),
+    }
+}
 
 fn given_drill_holes_with_bridge_clamp(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("plate_x_mm", 90.0, 110.0, 5.0);

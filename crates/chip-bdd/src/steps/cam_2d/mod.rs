@@ -13,7 +13,10 @@ mod tests;
 
 use crate::{
     registry::{StepError, StepRegistry},
-    steps::common::generate_project_for_world,
+    steps::{
+        common::generate_project_for_world,
+        params::{UndoRestoreScope, ValidationSeverity},
+    },
     world::BddWorld,
 };
 
@@ -27,6 +30,7 @@ pub use drilling_and_thread::{
     verify_drill_cycles_and_tip_breakthrough, verify_helical_bore_inner_arc_feed,
     verify_thread_mill_helical_entry_exit_and_pitch,
 };
+pub(crate) use facing_and_pocket::given_setup_with_outer_contour_rectangular_tabs;
 #[cfg(test)]
 pub use facing_and_pocket::{
     verify_enclosed_pocket_helical_entry, verify_facing_bounds_and_z,
@@ -46,13 +50,9 @@ pub fn register(reg: &mut StepRegistry) {
         "I attempt to generate toolpaths for the setup",
         when_attempt_generate_toolpaths_for_setup,
     );
-    reg.then(
-        "project validation reports a validation error",
-        then_project_validation_reports_error,
-    );
-    reg.then(
-        "project validation reports a validation warning",
-        then_project_validation_reports_warning,
+    reg.then_param(
+        "project validation reports a validation {severity:ValidationSeverity}",
+        then_project_validation_reports_severity,
     );
     reg.then(
         "toolpath generation fails with an actionable error",
@@ -66,9 +66,9 @@ pub fn register(reg: &mut StepRegistry) {
         "reloading the saved project preserves the configured state identically",
         then_reloading_saved_project_preserves_state,
     );
-    reg.then(
-        "Undo restores the prior project state",
-        then_undo_restores_prior_project_state,
+    reg.then_param(
+        "Undo restores the prior {scope:UndoRestoreScope}",
+        then_undo_restores_prior_scope,
     );
     reg.then(
         "the imported model bounds match the generated dimensions within geometric tolerance",
@@ -175,18 +175,24 @@ pub fn verify_toolpath_generation_failed_actionably(
     Ok(())
 }
 
-fn then_project_validation_reports_error(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(check) = world.cam_2d.expected_validation_error {
-        return check(world);
+fn then_project_validation_reports_severity(
+    world: &mut BddWorld,
+    severity: ValidationSeverity,
+) -> Result<(), StepError> {
+    match severity {
+        ValidationSeverity::Error => {
+            if let Some(check) = world.cam_2d.expected_validation_error {
+                return check(world);
+            }
+            verify_validation_report_has_error(world.cam_2d.validation_report.as_ref())
+        }
+        ValidationSeverity::Warning => {
+            if let Some(check) = world.cam_2d.expected_validation_warning {
+                return check(world);
+            }
+            verify_validation_report_has_warning(world.cam_2d.validation_report.as_ref())
+        }
     }
-    verify_validation_report_has_error(world.cam_2d.validation_report.as_ref())
-}
-
-fn then_project_validation_reports_warning(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(check) = world.cam_2d.expected_validation_warning {
-        return check(world);
-    }
-    verify_validation_report_has_warning(world.cam_2d.validation_report.as_ref())
 }
 
 fn then_toolpath_generation_fails_with_error(world: &mut BddWorld) -> Result<(), StepError> {
@@ -215,12 +221,22 @@ fn then_reloading_saved_project_preserves_state(world: &mut BddWorld) -> Result<
     check(world)
 }
 
-fn then_undo_restores_prior_project_state(world: &mut BddWorld) -> Result<(), StepError> {
-    let check = world
-        .cam_2d
-        .expected_undo_check
-        .ok_or_else(|| StepError::MissingState("expected_undo_check".to_string()))?;
-    check(world)
+fn then_undo_restores_prior_scope(
+    world: &mut BddWorld,
+    scope: UndoRestoreScope,
+) -> Result<(), StepError> {
+    match scope {
+        UndoRestoreScope::CuttingPreset => {
+            crate::steps::materials::then_undo_restores_prior_cutting_preset(world)
+        }
+        UndoRestoreScope::ProjectState => {
+            let check = world
+                .cam_2d
+                .expected_undo_check
+                .ok_or_else(|| StepError::MissingState("expected_undo_check".to_string()))?;
+            check(world)
+        }
+    }
 }
 
 fn then_imported_model_bounds_match(world: &mut BddWorld) -> Result<(), StepError> {

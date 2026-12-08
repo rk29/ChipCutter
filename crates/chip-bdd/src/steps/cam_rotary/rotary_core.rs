@@ -33,10 +33,6 @@ use super::{
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // Shared reusable rotary stock simulation & assertion steps
-    reg.when(
-        "I run 4th-axis rotary stock simulation for the setup",
-        when_run_rotary_stock_simulation_for_setup,
-    );
     reg.then(
         "every 2-linear-plus-rotary move stays locked to the rotary centerline",
         then_rotary_2linear_centerline_locked,
@@ -95,7 +91,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
 // ── Shared reusable rotary stock simulation step ─────────────────────────────────────────────────
 
-fn when_run_rotary_stock_simulation_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn when_run_rotary_stock_simulation_for_setup(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     if let Some(res) = super::try_run_rotary_sim(world) {
         return res;
     }

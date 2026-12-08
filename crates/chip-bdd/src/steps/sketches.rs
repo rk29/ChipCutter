@@ -18,6 +18,7 @@ use crate::{
     builders::geometry::{build_parametric_plate_step, build_synthetic_dxf_bytes},
     driver::DriverParametricSketchSpec,
     registry::{StepError, StepRegistry},
+    steps::params::SketchAnchorFace,
     world::BddWorld,
 };
 
@@ -157,9 +158,9 @@ pub fn register(reg: &mut StepRegistry) {
     );
 
     // Face-anchored 3D sketches & spindle alignment
-    reg.given(
-        "a project with an imported STEP model and a 2D sketch anchored to its top planar face",
-        given_project_with_top_face_anchored_sketch,
+    reg.given_param(
+        "a project with an imported STEP model and a 2D sketch anchored to {face:SketchAnchorFace}",
+        given_project_with_face_anchored_sketch,
     );
     reg.when(
         "I reload a revised STEP model whose top planar face height has changed",
@@ -172,10 +173,6 @@ pub fn register(reg: &mut StepRegistry) {
     reg.then(
         "the sketch plane aligns with the revised planar face height and orientation",
         then_sketch_plane_aligns_with_revised_face,
-    );
-    reg.given(
-        "a project with an imported STEP model and a 2D sketch anchored to a side planar face perpendicular to the setup spindle axis",
-        given_project_with_side_face_anchored_sketch,
     );
     reg.when(
         "I attempt to extract machinable features from the misaligned face-anchored sketch for the setup",
@@ -190,10 +187,6 @@ pub fn register(reg: &mut StepRegistry) {
     reg.given(
         "a DXF drawing with generated inch dimensions, a non-printing layer, a small endpoint gap, and an inner island",
         given_dxf_drawing_with_inch_gap_layer_island,
-    );
-    reg.when(
-        "I import the DXF drawing with an inch unit override",
-        when_import_dxf_with_inch_override,
     );
     reg.then(
         "the imported sketch dimensions match the generated parameters",
@@ -1023,7 +1016,19 @@ fn given_dxf_drawing_with_inch_gap_layer_island(world: &mut BddWorld) -> Result<
     Ok(())
 }
 
-fn when_import_dxf_with_inch_override(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_project_with_face_anchored_sketch(
+    world: &mut BddWorld,
+    face: SketchAnchorFace,
+) -> Result<(), StepError> {
+    match face {
+        SketchAnchorFace::TopPlanarFace => given_project_with_top_face_anchored_sketch(world),
+        SketchAnchorFace::SidePlanarFacePerpendicularToSpindle => {
+            given_project_with_side_face_anchored_sketch(world)
+        }
+    }
+}
+
+pub(crate) fn when_import_dxf_with_inch_override(world: &mut BddWorld) -> Result<(), StepError> {
     let bytes = world
         .sketches
         .dxf_import

@@ -23,6 +23,7 @@ use crate::{
     },
     driver::DriverGenerateRequest,
     registry::{StepError, StepRegistry},
+    steps::params::HoldingTabShape,
     world::{AdaptiveFixtureState, BddWorld, Finishing3dState, HoldingTabsState, VCarveState},
 };
 
@@ -60,9 +61,9 @@ pub fn register(reg: &mut StepRegistry) {
         "roughing passes and a finishing pass",
         given_roughing_passes_and_finishing_pass,
     );
-    reg.given(
-        "triangular holding tabs shorter than the part height",
-        given_triangular_holding_tabs,
+    reg.given_param(
+        "{shape:HoldingTabShape} holding tabs shorter than the part height",
+        given_holding_tabs_shorter_than_part_height,
     );
     reg.given(
         "automatic triangular holding tabs including a tab near the perimeter start point",
@@ -870,6 +871,18 @@ pub(crate) fn attach_manual_holding_tabs(
         st.ramp_angle_deg = ramp_angle_deg;
     }
     Ok(())
+}
+
+fn given_holding_tabs_shorter_than_part_height(
+    world: &mut BddWorld,
+    shape: HoldingTabShape,
+) -> Result<(), StepError> {
+    match shape {
+        HoldingTabShape::Rectangular => {
+            crate::steps::cam_2d::given_setup_with_outer_contour_rectangular_tabs(world)
+        }
+        HoldingTabShape::Triangular => given_triangular_holding_tabs(world),
+    }
 }
 
 fn given_triangular_holding_tabs(world: &mut BddWorld) -> Result<(), StepError> {

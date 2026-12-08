@@ -9,6 +9,7 @@ mod rotary_quality;
 mod state;
 mod verify;
 
+pub(crate) use rotary_core::when_run_rotary_stock_simulation_for_setup;
 pub use state::*;
 
 use crate::{

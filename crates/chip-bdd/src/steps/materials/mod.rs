@@ -5,6 +5,7 @@ mod state;
 
 use crate::registry::StepRegistry;
 
+pub(crate) use presets::then_undo_restores_prior_cutting_preset;
 pub use state::MaterialsState;
 
 /// Registers all workpiece material and preset-matching BDD steps on `reg`.

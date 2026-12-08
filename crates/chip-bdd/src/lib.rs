@@ -18,6 +18,8 @@ pub(crate) mod workflows;
 pub(crate) mod world;
 
 #[cfg(test)]
+mod param_negative_tests;
+#[cfg(test)]
 mod template_tests;
 #[cfg(test)]
 mod tests;

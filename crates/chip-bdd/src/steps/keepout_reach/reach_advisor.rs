@@ -20,7 +20,10 @@ use chip_tools::{ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, ProjectMaterialSelect
 use crate::{
     builders::tools::lollipop_endmill,
     registry::{StepError, StepRegistry},
-    steps::common::{flat_endmill, make_single_setup_project},
+    steps::{
+        common::{flat_endmill, make_single_setup_project},
+        params::MachinePowerTier,
+    },
     world::BddWorld,
 };
 
@@ -76,13 +79,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "I reduce the facing cut depth",
         when_reduce_facing_cut_depth,
     );
-    reg.when(
-        "I select the lower-power machine profile for the setup",
-        when_select_lower_power_machine,
-    );
-    reg.when(
-        "I select the higher-power mill profile for the setup",
-        when_select_higher_power_mill,
+    reg.when_param(
+        "I select the {tier:MachinePowerTier} profile for the setup",
+        when_select_machine_power_tier,
     );
     reg.then(
         "the lower-power machine flags a critical spindle-power stall",
@@ -98,6 +97,16 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a deep helical bore operation in aluminum without inner-arc feed compensation, with a full-depth finish pass, and without chip-clearing retracts",
         given_advisor_deep_helical_bore,
     );
+}
+
+fn when_select_machine_power_tier(
+    world: &mut BddWorld,
+    tier: MachinePowerTier,
+) -> Result<(), StepError> {
+    match tier {
+        MachinePowerTier::HigherPowerMill => when_select_higher_power_mill(world),
+        MachinePowerTier::LowerPowerMachine => when_select_lower_power_machine(world),
+    }
 }
 
 fn when_inspect_tool_reach_for_setup(world: &mut BddWorld) -> Result<(), StepError> {

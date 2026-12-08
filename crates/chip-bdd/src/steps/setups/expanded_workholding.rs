@@ -22,15 +22,18 @@ use crate::{
     },
     driver::{DriverGenerateRequest, DriverSimSetupRequest},
     registry::{StepError, StepRegistry},
+    steps::params::WorkholdingStockCase,
     world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // V-Block workholding
-    reg.given(
-        "a setup with cylindrical raw stock and a machining operation across the stock",
-        given_setup_with_cylindrical_stock_and_op,
+    // Consolidated expanded workholding raw-stock setup cases
+    reg.given_param(
+        "a setup with {stock_case:WorkholdingStockCase}",
+        given_workholding_stock_case,
     );
+
+    // V-Block workholding
     reg.when(
         "I add a V-block fixture with an overhead clamp to the setup",
         when_add_vblock_with_overhead_clamp,
@@ -45,10 +48,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 
     // Low-profile vise preset within capacity + reversible step jaws
-    reg.given(
-        "a setup with raw stock within the low-profile vise jaw capacity and a machining operation",
-        given_setup_within_low_profile_vise_capacity,
-    );
     reg.when(
         "I add a low-profile vise preset with reversible step jaws to the setup",
         when_add_low_profile_vise_step_jaws,
@@ -59,20 +58,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 
     // Low-profile vise capacity validation error
-    reg.given(
-        "a setup with raw stock wider than the low-profile vise maximum jaw opening",
-        given_setup_wider_than_low_profile_vise_capacity,
-    );
     reg.when(
         "I add a low-profile vise preset to the setup",
         when_add_low_profile_vise_serrated,
     );
 
     // Matched machinist parallels
-    reg.given(
-        "a setup with raw stock and a central through-cut machining operation",
-        given_setup_with_central_through_cut,
-    );
     reg.when(
         "I add matched machinist parallels supporting the stock outer edges to the setup",
         when_add_matched_parallels,
@@ -83,10 +74,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 
     // 1-2-3 setup blocks
-    reg.given(
-        "a setup with raw stock and a machining operation across the stock",
-        given_setup_with_stock_and_op_across_stock,
-    );
     reg.when(
         "I add 1-2-3 setup blocks in a selected face-up orientation to the setup",
         when_add_block123_in_selected_orientation,
@@ -95,6 +82,27 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the 1-2-3 setup blocks match the selected face-up orientation height",
         then_block123_matches_orientation_height,
     );
+}
+
+fn given_workholding_stock_case(
+    world: &mut BddWorld,
+    stock_case: WorkholdingStockCase,
+) -> Result<(), StepError> {
+    match stock_case {
+        WorkholdingStockCase::CylindricalStockAndOp => {
+            given_setup_with_cylindrical_stock_and_op(world)
+        }
+        WorkholdingStockCase::WithinLowProfileViseCapacity => {
+            given_setup_within_low_profile_vise_capacity(world)
+        }
+        WorkholdingStockCase::WiderThanLowProfileViseCapacity => {
+            given_setup_wider_than_low_profile_vise_capacity(world)
+        }
+        WorkholdingStockCase::CentralThroughCutOp => given_setup_with_central_through_cut(world),
+        WorkholdingStockCase::RawStockAndOpAcrossStock => {
+            given_setup_with_stock_and_op_across_stock(world)
+        }
+    }
 }
 
 // ── Shared Setup Construction Helpers ────────────────────────────────────────────────────────────

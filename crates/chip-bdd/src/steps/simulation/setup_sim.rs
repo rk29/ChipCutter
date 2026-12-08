@@ -7,6 +7,7 @@ use chip_sim::{SetupSimulationResult, SimEngineKind, SimResolution, SimVerificat
 use crate::{
     driver::DriverSimSetupRequest,
     registry::{StepError, StepRegistry},
+    steps::params::{CriticalSimDiagnostic, SimMode},
     world::BddWorld,
 };
 
@@ -16,12 +17,16 @@ pub fn register(reg: &mut StepRegistry) {
         "I run stock simulation for the setup",
         when_run_stock_simulation_for_setup,
     );
+    reg.when_param(
+        "I run {mode:SimMode} stock simulation for the setup",
+        when_run_specialized_stock_simulation,
+    );
     reg.when(
         "I configure a cutter pass encroaching into the setup fixture",
         when_configure_encroaching_fixture_pass,
     );
 
-    // Shared canonical zero-crash / zero-collision / fixture-collision Then assertions
+    // Shared canonical zero-crash / zero-collision / critical-diagnostic Then assertions
     reg.then(
         "stock simulation reports zero critical crashes or gouges",
         then_stock_sim_zero_critical,
@@ -38,9 +43,9 @@ pub fn register(reg: &mut StepRegistry) {
         "stock simulation reports zero fixture collisions",
         then_stock_sim_zero_fixture_collisions,
     );
-    reg.then(
-        "stock simulation reports a critical fixture collision diagnostic",
-        then_stock_sim_critical_fixture_collision,
+    reg.then_param(
+        "stock simulation reports a critical {diag:CriticalSimDiagnostic} diagnostic",
+        then_stock_sim_critical_diagnostic,
     );
 
     // Holding tab bridge material check
@@ -449,6 +454,38 @@ fn then_stock_sim_zero_fixture_collisions(world: &mut BddWorld) -> Result<(), St
         return res;
     }
     verify_zero_fixture_collisions_in_results(&world.driver_sim_results, "stock simulation")
+}
+
+fn when_run_specialized_stock_simulation(
+    world: &mut BddWorld,
+    mode: SimMode,
+) -> Result<(), StepError> {
+    match mode {
+        SimMode::Volumetric3d => {
+            super::volumetric_and_collision::when_run_volumetric_stock_simulation(world)
+        }
+        SimMode::Rotary4thAxis => {
+            crate::steps::cam_rotary::when_run_rotary_stock_simulation_for_setup(world)
+        }
+    }
+}
+
+fn then_stock_sim_critical_diagnostic(
+    world: &mut BddWorld,
+    diag: CriticalSimDiagnostic,
+) -> Result<(), StepError> {
+    match diag {
+        CriticalSimDiagnostic::FixtureCollision => then_stock_sim_critical_fixture_collision(world),
+        CriticalSimDiagnostic::RapidCrash => {
+            super::volumetric_and_collision::then_sim_reports_critical_rapid_crash(world)
+        }
+        CriticalSimDiagnostic::TargetPartGouge => {
+            super::volumetric_and_collision::then_sim_reports_critical_target_gouge(world)
+        }
+        CriticalSimDiagnostic::ToolHolderCollision => {
+            super::volumetric_and_collision::then_sim_reports_critical_holder_collision(world)
+        }
+    }
 }
 
 fn then_stock_sim_critical_fixture_collision(world: &mut BddWorld) -> Result<(), StepError> {

@@ -18,9 +18,12 @@ use super::{
 };
 use crate::{
     registry::{StepError, StepRegistry},
-    steps::common::{
-        ball_endmill, cached_toolpath, flat_endmill, is_cut_or_finish_motion, max_non_rapid_xy,
-        project_with_model,
+    steps::{
+        common::{
+            ball_endmill, cached_toolpath, flat_endmill, is_cut_or_finish_motion, max_non_rapid_xy,
+            project_with_model,
+        },
+        params::ThroughHoleFillBehavior,
     },
     world::BddWorld,
 };
@@ -57,14 +60,24 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a setup with a hollow ring part and 3D Adaptive roughing operations comparing filled versus unfilled model silhouette through-holes",
         given_hollow_ring_silhouette_fill_holes,
     );
-    reg.then(
-        "filling through-holes machines inside the central through-hole void",
-        then_hollow_ring_filled_machines_interior_void,
+    reg.then_param(
+        "{behavior:ThroughHoleFillBehavior} the central through-hole void",
+        then_hollow_ring_through_hole_behavior,
     );
-    reg.then(
-        "keeping through-holes unfilled skips the central through-hole void",
-        then_hollow_ring_unfilled_skips_interior_void,
-    );
+}
+
+fn then_hollow_ring_through_hole_behavior(
+    world: &mut BddWorld,
+    behavior: ThroughHoleFillBehavior,
+) -> Result<(), StepError> {
+    match behavior {
+        ThroughHoleFillBehavior::FilledMachinesInside => {
+            then_hollow_ring_filled_machines_interior_void(world)
+        }
+        ThroughHoleFillBehavior::UnfilledSkips => {
+            then_hollow_ring_unfilled_skips_interior_void(world)
+        }
+    }
 }
 
 // ── Circular Dome ModelSilhouette ────────────────────────────────────────────────────────────────

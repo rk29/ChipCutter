@@ -22,6 +22,7 @@ use super::state::{
 use crate::{
     builders::geometry::{box_triangles, build_parametric_plate_step, build_stored_zip_bytes},
     registry::{StepError, StepRegistry},
+    steps::params::InchImportAsset,
     world::BddWorld,
 };
 
@@ -80,14 +81,14 @@ pub fn register(reg: &mut StepRegistry) {
         when_attempt_import_invalid_file,
     );
 
-    // Mesh import & unit overrides & archive safety
+    // Mesh & DXF import with inch unit override & archive safety
     reg.given(
         "a triangle mesh file with generated box dimensions in inches",
         given_triangle_mesh_box_in_inches,
     );
-    reg.when(
-        "I import the triangle mesh with an inch unit override",
-        when_import_triangle_mesh_inch_override,
+    reg.when_param(
+        "I import the {asset:InchImportAsset} with an inch unit override",
+        when_import_asset_with_inch_override,
     );
     reg.given(
         "a malformed or path-traversal triangle mesh archive",
@@ -579,6 +580,18 @@ fn given_triangle_mesh_box_in_inches(world: &mut BddWorld) -> Result<(), StepErr
     });
     world.cam_2d.expected_model_bounds_check = Some(then_mesh_bounds_match_converted_mm);
     Ok(())
+}
+
+fn when_import_asset_with_inch_override(
+    world: &mut BddWorld,
+    asset: InchImportAsset,
+) -> Result<(), StepError> {
+    match asset {
+        InchImportAsset::DxfDrawing => {
+            crate::steps::sketches::when_import_dxf_with_inch_override(world)
+        }
+        InchImportAsset::TriangleMesh => when_import_triangle_mesh_inch_override(world),
+    }
 }
 
 fn when_import_triangle_mesh_inch_override(world: &mut BddWorld) -> Result<(), StepError> {

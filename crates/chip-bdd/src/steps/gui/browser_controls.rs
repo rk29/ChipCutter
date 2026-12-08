@@ -13,14 +13,15 @@ use crate::{
         find_text_rect_containing, key_press, trailing_widget_clusters,
     },
     registry::{StepError, StepRegistry},
+    steps::params::{BrowserDupTarget, BrowserOpKind},
     world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // ── behavior/gui/browser_controls_and_menus.feature ──────────────────────────────────────
-    reg.given(
-        "an open project containing a hidden operation in the Project Browser",
-        given_project_with_hidden_op_in_browser,
+    reg.given_param(
+        "an open project containing a {state:BrowserOpKind} operation in the Project Browser",
+        given_project_with_browser_op_kind,
     );
     reg.when(
         "I hover over the hidden operation's visibility control in the Project Browser",
@@ -64,10 +65,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_setup_hover_controls_stationary_with_trash_leftmost,
     );
 
-    reg.given(
-        "an open project containing a named operation in the Project Browser",
-        given_project_with_named_op_for_rename,
-    );
     reg.when(
         "I start inline renaming on the operation in the Project Browser",
         when_start_inline_rename_on_operation,
@@ -101,17 +98,13 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "I apply and suppress the keep-out region from its Project Browser context menu",
         when_context_menu_apply_and_suppress_keepout,
     );
-    reg.when(
-        "I duplicate the setup from its Project Browser context menu",
-        when_context_menu_duplicate_setup,
+    reg.when_param(
+        "I duplicate the {target:BrowserDupTarget} from its Project Browser context menu",
+        when_context_menu_duplicate_target,
     );
     reg.when(
         "I sync the embedded tool from the machine library via the Project Browser context menu",
         when_context_menu_sync_tool_from_machine_library,
-    );
-    reg.when(
-        "I duplicate the fixture from its Project Browser context menu",
-        when_context_menu_duplicate_fixture,
     );
     reg.when(
         "I collapse and expand all tree children from the project root context menu",
@@ -133,6 +126,26 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "collapsing and expanding all tree children hides and reveals nested items in the Project Browser",
         then_verify_collapse_and_expand_all_context_menu_actions,
     );
+}
+
+fn given_project_with_browser_op_kind(
+    world: &mut BddWorld,
+    kind: BrowserOpKind,
+) -> Result<(), StepError> {
+    match kind {
+        BrowserOpKind::Hidden => given_project_with_hidden_op_in_browser(world),
+        BrowserOpKind::Named => given_project_with_named_op_for_rename(world),
+    }
+}
+
+fn when_context_menu_duplicate_target(
+    world: &mut BddWorld,
+    target: BrowserDupTarget,
+) -> Result<(), StepError> {
+    match target {
+        BrowserDupTarget::Fixture => when_context_menu_duplicate_fixture(world),
+        BrowserDupTarget::Setup => when_context_menu_duplicate_setup(world),
+    }
 }
 
 // ════════════════════════════════════════════════════════════════════════════════════════════════

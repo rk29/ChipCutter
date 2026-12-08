@@ -29,10 +29,6 @@ use crate::{
 
 pub fn register(reg: &mut StepRegistry) {
     // Split-by-tool posting
-    reg.given(
-        "a project targeting a split-by-tool post-processor profile",
-        given_project_targeting_split_by_tool_post,
-    );
     reg.then(
         "the posted output contains separate ordered G-code files per tool with setup header summaries",
         then_split_by_tool_files_ordered_with_headers,
@@ -100,7 +96,9 @@ fn parse_word_f64(line: &str, prefix: char) -> Option<f64> {
 
 // ── Split-by-tool posting ────────────────────────────────────────────────────────────────────────
 
-fn given_project_targeting_split_by_tool_post(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn given_project_targeting_split_by_tool_post(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let split_profiles: Vec<_> = builtin_post_profiles()
         .into_iter()
         .filter(|p| p.tool_change_mode == ToolChangeMode::SplitFilesByTool && !p.rotary.enabled)
