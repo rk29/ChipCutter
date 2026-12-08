@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.39.0" date="2026-12-08">
+      <description>
+        <p>Feature release completing Phase 39 Parameterized BDD Step Templates, Behavioral Coverage Telemetry, and Makera Carvera Built-In Post-Processor Profiles (p39-m1–p39-m5):</p>
+        <ul>
+          <li>Added dedicated built-in Makera Carvera and Carvera 4-Axis post-processor profiles (carvera.post.toml and carvera_4axis.post.toml) using G28/M2 homing/program-end sequences (avoiding G53 Z0) and inline G-code template documentation, wired as defaults for Carvera, Carvera Air, and Makera Z1 machines.</li>
+          <li>Built a zero-dependency pure-Rust typed parameterized step template engine in chip-bdd ({name:type} for typed integers and closed-set StepParam enums plus optional plural suffixes) enforcing Rule 1 without wildcards, backed by static ambiguity audits, unused_enum_variants checks, and bdd-report --step-stats [--json].</li>
+          <li>Expanded multi-agent MCP status bar connection scenarios and consolidated 23 zero-edit families plus 25 Rule 5 convergence families onto 59 parameterized templates (58 StepParam enums matching 334 invocations), lifting template-aware BDD step reuse from 12.54% to 20.72% (110/531, 1.94× ratio across 1,031 invocations) with 201 Active scenarios across 74 features (574/574 3-driver parity, 0 @ignore, 0 unsupported).</li>
+          <li>Upgraded the progression dashboard and verification suite with template-aware BDD step-stats parity (--check-step-stats-parity) plus BDD Behavioral Coverage and Functional Area Breakdown charts.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.38.0" date="2026-12-07">
       <description>
         <p>Feature release completing Phase 38 Surface Cutting-Speed &amp; Finish-Estimate Heatmap, Live MCP Session Tracking &amp; Status Bar Connected-Agent Indicator, BDD Step Convergence, Planning Reorganization, and Windows DX12/FXC GPU Tri-Dexel Hardening (p38-m1–p38-m5):</p>

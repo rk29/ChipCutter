@@ -1,13 +1,13 @@
 # ChipCutter CLI Reference (`chipcutter`)
 
-> **Auto-Generated Reference (`v0.38.0`)** — Introspected directly from `Cli::command()` via `cargo run --locked -p chip-cli --example generate_cli_docs`. Do not hand-edit this file; edit `clap` doc comments or `crates/chip-cli/src/docgen/` and regenerate.
+> **Auto-Generated Reference (`v0.39.0`)** — Introspected directly from `Cli::command()` via `cargo run --locked -p chip-cli --example generate_cli_docs`. Do not hand-edit this file; edit `clap` doc comments or `crates/chip-cli/src/docgen/` and regenerate.
 > **Interactive Searchable Version:** [https://rk29.github.io/ChipCutter/cli-reference.html](https://rk29.github.io/ChipCutter/cli-reference.html) · **Guided Walkthrough:** [Tutorial 33: Scriptable Headless CLI Project Authoring](tutorials/33-scriptable-cli-project-authoring.md)
 
 ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP inspection, measurement, reach, advisor, generation, validation, simulation, G-code build, & profile libraries)
 
 | Metric | Count |
 |---|---|
-| Binary | `chipcutter` (`v0.38.0`) |
+| Binary | `chipcutter` (`v0.39.0`) |
 | Top-Level Commands | 25 |
 | Total Commands & Subcommands | 126 (114 executable leaves) |
 | Documented Arguments & Flags | 1093 |
@@ -32,7 +32,7 @@ chipcutter --version
 | Flag | Description |
 |---|---|
 | `-h`, `--help` | Print command usage, flags, and subcommands (available on every command and subcommand). |
-| `-V`, `--version` | Print the `chipcutter` semantic version (`0.38.0`). |
+| `-V`, `--version` | Print the `chipcutter` semantic version (`0.39.0`). |
 
 ## Command Directory
 
