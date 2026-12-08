@@ -143,6 +143,17 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "and Windows DX12/FXC GPU Tri-Dexel/metrics WGSL hardening + automated GPU self-test (c1e4ca3); "
         "1,097 distinct tests (899 #[test] + 198 BDD), all-time low avg_fn_cx 4.74, 0 files >2.5k"
     ),
+    "v0.39.0": (
+        "Phase 39 (p39-m1\u2013p39-m5) + Carvera Built-In Posts: Parameterized BDD Step Templates, Behavioral Coverage Telemetry, "
+        "& Makera Carvera G28/M2 Post Profiles \u2014 "
+        "built-in carvera.post.toml & carvera_4axis.post.toml profiles (G28/M2, no G53 Z0) wired to Carvera/Carvera Air/Makera Z1 (b9fe0c3), "
+        "zero-dep pure-Rust typed parameterized step template engine in chip-bdd ({name:type} for integers & closed-set StepParam enums + optional plural suffixes, static ambiguity & unused_enum_variants audits, bdd-report --step-stats [--json]) (p39-m1), "
+        "multi-agent MCP status bar connection scenarios + 23 zero-edit templates (p39-m2), "
+        "template-aware progression reuse parity (--check-step-stats-parity) & BDD behavioral coverage / area breakdown dashboard panels (p39-m3), "
+        "25 Rule 5 convergence families consolidated onto 59 parameterized templates (58 StepParam enums, 334 matched invocations) lifting reuse 12.54% -> 20.72% (110/531, 1.94x across 1,031 inv) (p39-m4), "
+        "and Phase 39 spec/rules/release-gate sync (p39-m5); "
+        "1,130 distinct tests (929 #[test] + 201 BDD across 74 features, 574/574 3-driver parity, 0 NYS, 0 @ignore), all-time low avg_fn_cx 4.69, 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -180,6 +191,11 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "629bf0c": [148],  # p38-m3
     "419c78d": [149],  # p38-m4
     "24847ee": [150],  # p38-m5
+    "8642451": [151],  # p39-m1
+    "b264650": [152],  # p39-m2
+    "d519b8f": [153],  # p39-m3
+    "1c63162": [154],  # p39-m4
+    "885dc1f": [155],  # p39-m5
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -241,6 +257,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1796663854,
         "label": "Phase 38 \u00b7 v0.38.0 Finish/MCP/BDD",
         "detail": "p38-m1\u2013p38-m5 + PLANNING.md/BACKLOG.md reorg + MCP session revival + Windows DX12/FXC GPU Tri-Dexel hardening: Surface Cutting-Speed & Finish-Estimate Heatmap (CPU/GPU/CLI/MCP/viewport), lock-isolated MCP session tracking & Status Bar agent indicator, BDD step convergence (778 -> 646 unique, 81/646 = 12.54%, 1.56x, 1,008 inv), 198 BDD (568/568, 0 NYS, 0 @ignore), 1,097 tests, Cx -> 4.74, 0 >2.5k",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1796744236,
+        "label": "Phase 39 \u00b7 v0.39.0 BDD Templates",
+        "detail": "p39-m1\u2013p39-m5 + Carvera built-in G28/M2 posts: typed parameterized BDD step templates (59 templates, 58 StepParam enums, 334 matched inv), multi-agent MCP status bar scenarios, template-aware reuse parity & BDD coverage/area dashboard charts, step reuse 12.54% -> 20.72% (110/531, 1.94x, 1,031 inv), 201 BDD across 74 features (574/574, 0 NYS, 0 @ignore), 1,130 tests, Cx -> 4.69, 0 >2.5k",
         "kind": "milestone",
     },
 ]
@@ -1459,6 +1481,8 @@ def parse_milestones_from_subject(sha: str, subj: str, old_ms_map: dict[str, lis
 def fmt_ms_id(m: int) -> str:
     if 146 <= m <= 150:
         return f"p38-m{m - 145}"
+    if 151 <= m <= 155:
+        return f"p39-m{m - 150}"
     return f"M{m}"
 
 
